@@ -1,3 +1,5 @@
+mod log;
+
 use clap::{Parser, Subcommand};
 use komrade_core::{
     branch::BranchNameBuilder,
@@ -8,7 +10,6 @@ use komrade_core::{
 };
 use thiserror::Error;
 use tracing::info;
-use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
 #[derive(Error, Debug)]
 pub enum Error {
@@ -55,10 +56,7 @@ enum Commands {
 
 #[tokio::main]
 async fn main() -> Result<(), Error> {
-    tracing_subscriber::registry()
-        .with(tracing_subscriber::fmt::layer())
-        .with(tracing_subscriber::EnvFilter::from_default_env())
-        .init();
+    log::init();
 
     let cli = Cli::parse();
 
