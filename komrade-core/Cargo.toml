@@ -5,7 +5,7 @@ edition.workspace = true
 authors.workspace = true
 license.workspace = true
 rust-version.workspace = true
-description = "Core library for komrade git worktree manager"
+description = "Core library for komrade"
 
 [dependencies]
 gix.workspace = true
