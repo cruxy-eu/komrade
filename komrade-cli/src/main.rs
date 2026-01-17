@@ -1,13 +1,26 @@
 use clap::{Parser, Subcommand};
 use komrade_core::{
     branch::BranchNameBuilder,
-    config::Config,
-    git::{GitBackend, GitoxideBackend},
-    tmux::Tmux,
-    worktree::WorktreeManager,
+    config::{Config, ConfigError},
+    git::{GitBackend, GitError, GitoxideBackend},
+    tmux::{Tmux, TmuxError},
+    worktree::{WorktreeError, WorktreeManager},
 };
+use thiserror::Error;
 use tracing::info;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
+
+#[derive(Error, Debug)]
+pub enum Error {
+    #[error(transparent)]
+    Config(#[from] ConfigError),
+    #[error(transparent)]
+    Git(#[from] GitError),
+    #[error(transparent)]
+    Worktree(#[from] WorktreeError),
+    #[error(transparent)]
+    Tmux(#[from] TmuxError),
+}
 
 #[derive(Parser)]
 #[command(name = "komrade")]
@@ -41,7 +54,7 @@ enum Commands {
 }
 
 #[tokio::main]
-async fn main() -> anyhow::Result<()> {
+async fn main() -> Result<(), Error> {
     tracing_subscriber::registry()
         .with(tracing_subscriber::fmt::layer())
         .with(tracing_subscriber::EnvFilter::from_default_env())
@@ -68,7 +81,7 @@ async fn start_worktree(
     branch_override: Option<String>,
     config_path: Option<std::path::PathBuf>,
     no_tmux: bool,
-) -> anyhow::Result<()> {
+) -> Result<(), Error> {
     let config = match config_path {
         Some(path) => path.try_into()?,
         None => Config::load()?,
