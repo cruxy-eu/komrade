@@ -1,0 +1,6 @@
+[branch]
+components = ["api", "operator", "console", "ui"]
+default_type = "feat"
+
+[tmux]
+on_create = ["nvim ."]

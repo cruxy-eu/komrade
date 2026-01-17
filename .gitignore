@@ -1,0 +1,7 @@
+/target
+.env
+.idea/
+.vscode/
+.DS_Store
+*.swp
+*.swo
