@@ -5,9 +5,10 @@ use komrade_core::{
     branch::BranchNameBuilder,
     config::{Config, ConfigError},
     git::{GitBackend, GitError, GitoxideBackend},
-    tmux::{Tmux, TmuxError},
     worktree::{WorktreeError, WorktreeManager},
+    Session, Store, StoreError,
 };
+use komrade_tmux::{TmuxError, TmuxStore, TmuxWindow};
 use thiserror::Error;
 use tracing::info;
 
@@ -21,6 +22,8 @@ pub enum Error {
     Worktree(#[from] WorktreeError),
     #[error(transparent)]
     Tmux(#[from] TmuxError),
+    #[error(transparent)]
+    Store(#[from] StoreError),
 }
 
 #[derive(Parser)]
@@ -101,15 +104,22 @@ async fn start_worktree(
     info!("Worktree directory: {}", worktree_dir_name);
 
     let git: Box<dyn GitBackend> = Box::new(GitoxideBackend::open_current_dir()?);
+    let repo_root = git.repo_root()?;
     let worktree_manager = WorktreeManager::new(git);
 
     let worktree_path = worktree_manager.create(&branch_name, &worktree_dir_name)?;
     println!("Created worktree at: {}", worktree_path.display());
 
-    if !no_tmux && Tmux::is_inside_tmux() {
-        let tmux = Tmux::new(&config.tmux);
-        tmux.create_window(&branch_name, &worktree_path)?;
+    if !no_tmux && TmuxWindow::is_inside_tmux() {
+        let tmux = TmuxWindow::new(&config.tmux);
+        let window_id = tmux.create(&branch_name, &worktree_path)?;
         println!("Created tmux window: {}", branch_name);
+
+        // Store session metadata in tmux window options
+        let store = TmuxStore::new();
+        let session = Session::new(window_id, repo_root, worktree_path, branch_name);
+        store.save(&session).await?;
+        info!("Stored session metadata in tmux window");
     } else if !no_tmux {
         println!("Not inside tmux session, skipping window creation");
     }

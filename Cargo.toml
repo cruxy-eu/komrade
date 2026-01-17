@@ -1,5 +1,5 @@
 [workspace]
-members = ["komrade-cli", "komrade-core"]
+members = ["komrade-cli", "komrade-core", "komrade-tmux"]
 resolver = "2"
 
 [workspace.package]
@@ -20,6 +20,7 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 reqwest = { version = "0.12", features = ["json"] }
 komrade-core = { path = "komrade-core" }
+komrade-tmux = { path = "komrade-tmux" }
 
 [profile.dev]
 opt-level = 1
