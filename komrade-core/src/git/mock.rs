@@ -1,0 +1,137 @@
+use super::{GitBackend, GitError};
+use std::cell::RefCell;
+use std::collections::HashSet;
+use std::path::PathBuf;
+
+/// A mock git backend for testing purposes.
+#[derive(Default)]
+pub struct MockGitBackend {
+    repo_root: PathBuf,
+    branches: RefCell<HashSet<String>>,
+    worktrees: RefCell<Vec<(PathBuf, String)>>,
+    current_branch: String,
+    default_branch: String,
+}
+
+impl MockGitBackend {
+    pub fn new(repo_root: PathBuf) -> Self {
+        Self {
+            repo_root,
+            branches: RefCell::new(HashSet::new()),
+            worktrees: RefCell::new(Vec::new()),
+            current_branch: "main".to_string(),
+            default_branch: "main".to_string(),
+        }
+    }
+
+    pub fn with_current_branch(mut self, branch: &str) -> Self {
+        self.current_branch = branch.to_string();
+        self
+    }
+
+    pub fn with_default_branch(mut self, branch: &str) -> Self {
+        self.default_branch = branch.to_string();
+        self
+    }
+
+    pub fn with_branch(self, branch: &str) -> Self {
+        self.branches.borrow_mut().insert(branch.to_string());
+        self
+    }
+
+    /// Get the worktrees that were created
+    pub fn created_worktrees(&self) -> Vec<(PathBuf, String)> {
+        self.worktrees.borrow().clone()
+    }
+}
+
+impl GitBackend for MockGitBackend {
+    fn repo_root(&self) -> Result<PathBuf, GitError> {
+        Ok(self.repo_root.clone())
+    }
+
+    fn create_branch(&self, name: &str, _start_point: Option<&str>) -> Result<(), GitError> {
+        let mut branches = self.branches.borrow_mut();
+        if branches.contains(name) {
+            return Err(GitError::BranchExists(name.to_string()));
+        }
+        branches.insert(name.to_string());
+        Ok(())
+    }
+
+    fn branch_exists(&self, name: &str) -> Result<bool, GitError> {
+        Ok(self.branches.borrow().contains(name))
+    }
+
+    fn add_worktree(&self, path: &PathBuf, branch: &str) -> Result<(), GitError> {
+        if path.exists() {
+            return Err(GitError::WorktreeExists(path.display().to_string()));
+        }
+        self.worktrees
+            .borrow_mut()
+            .push((path.clone(), branch.to_string()));
+        Ok(())
+    }
+
+    fn current_branch(&self) -> Result<String, GitError> {
+        Ok(self.current_branch.clone())
+    }
+
+    fn default_branch(&self) -> Result<String, GitError> {
+        Ok(self.default_branch.clone())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_mock_repo_root() {
+        let mock = MockGitBackend::new(PathBuf::from("/test/repo"));
+        assert_eq!(mock.repo_root().unwrap(), PathBuf::from("/test/repo"));
+    }
+
+    #[test]
+    fn test_mock_branch_operations() {
+        let mock = MockGitBackend::new(PathBuf::from("/test/repo"));
+
+        assert!(!mock.branch_exists("feature").unwrap());
+
+        mock.create_branch("feature", None).unwrap();
+        assert!(mock.branch_exists("feature").unwrap());
+
+        // Creating same branch again should fail
+        assert!(mock.create_branch("feature", None).is_err());
+    }
+
+    #[test]
+    fn test_mock_with_existing_branch() {
+        let mock = MockGitBackend::new(PathBuf::from("/test/repo")).with_branch("existing");
+
+        assert!(mock.branch_exists("existing").unwrap());
+    }
+
+    #[test]
+    fn test_mock_current_branch() {
+        let mock =
+            MockGitBackend::new(PathBuf::from("/test/repo")).with_current_branch("feat/test");
+
+        assert_eq!(mock.current_branch().unwrap(), "feat/test");
+    }
+
+    #[test]
+    fn test_mock_worktree_tracking() {
+        let mock = MockGitBackend::new(PathBuf::from("/test/repo"));
+
+        mock.add_worktree(&PathBuf::from("/test/worktree1"), "branch1")
+            .unwrap();
+        mock.add_worktree(&PathBuf::from("/test/worktree2"), "branch2")
+            .unwrap();
+
+        let worktrees = mock.created_worktrees();
+        assert_eq!(worktrees.len(), 2);
+        assert_eq!(worktrees[0], (PathBuf::from("/test/worktree1"), "branch1".to_string()));
+        assert_eq!(worktrees[1], (PathBuf::from("/test/worktree2"), "branch2".to_string()));
+    }
+}

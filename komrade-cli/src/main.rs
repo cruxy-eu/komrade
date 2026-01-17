@@ -3,10 +3,10 @@ mod log;
 use clap::{Parser, Subcommand};
 use komrade_core::{
     branch::BranchNameBuilder,
-    config::{Config, ConfigError},
+    config::ConfigError,
     git::{GitBackend, GitError, GitoxideBackend},
     worktree::{WorktreeError, WorktreeManager},
-    Session, Store, StoreError,
+    ConfigResolver, Session, Store, StoreError,
 };
 use komrade_tmux::{TmuxError, TmuxStore, TmuxWindow};
 use thiserror::Error;
@@ -83,10 +83,7 @@ async fn start_worktree(
     config_path: Option<std::path::PathBuf>,
     no_tmux: bool,
 ) -> Result<(), Error> {
-    let config = match config_path {
-        Some(path) => path.try_into()?,
-        None => Config::load()?,
-    };
+    let config = ConfigResolver::load(config_path)?;
     let input = description.join(" ");
 
     info!("Starting worktree with description: {}", input);
@@ -103,11 +100,16 @@ async fn start_worktree(
     info!("Branch name: {}", branch_name);
     info!("Worktree directory: {}", worktree_dir_name);
 
-    let git: Box<dyn GitBackend> = Box::new(GitoxideBackend::open_current_dir()?);
+    let git = GitoxideBackend::open_current_dir()?;
     let repo_root = git.repo_root()?;
     let worktree_manager = WorktreeManager::new(git);
 
-    let worktree_path = worktree_manager.create(&branch_name, &worktree_dir_name)?;
+    let worktree_path = worktree_manager.create(
+        &branch_name,
+        &worktree_dir_name,
+        Some(&config.worktree),
+        config.config_dir.as_deref(),
+    )?;
     println!("Created worktree at: {}", worktree_path.display());
 
     if !no_tmux && TmuxWindow::is_inside_tmux() {

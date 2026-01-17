@@ -17,6 +17,29 @@ pub struct Config {
     pub branch: BranchConfig,
     #[serde(default)]
     pub tmux: TmuxConfig,
+    #[serde(default)]
+    pub worktree: WorktreeConfig,
+    /// Directory where the config file was loaded from (not serialized)
+    #[serde(skip)]
+    pub config_dir: Option<PathBuf>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct WorktreeConfig {
+    #[serde(default = "default_worktree_target")]
+    pub default_target: String,
+    #[serde(default)]
+    pub rules: Vec<WorktreeRule>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WorktreeRule {
+    pub pattern: String,
+    pub target: String,
+}
+
+fn default_worktree_target() -> String {
+    "..".to_string()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -64,8 +87,15 @@ impl Default for TmuxConfig {
 
 impl Config {
     pub fn load() -> Result<Self, ConfigError> {
+        Self::load_with_main_repo(None)
+    }
+
+    /// Load config with an optional main repo root for worktree fallback.
+    /// If in a worktree and no .komrade.toml exists in current dir,
+    /// will check main_repo_root for config.
+    pub fn load_with_main_repo(main_repo_root: Option<&PathBuf>) -> Result<Self, ConfigError> {
         let user_config = Self::load_user_config()?;
-        let repo_config = Self::load_repo_config()?;
+        let repo_config = Self::load_repo_config_with_fallback(main_repo_root)?;
 
         Ok(Self::merge(user_config, repo_config))
     }
@@ -87,32 +117,43 @@ impl Config {
             .map(|p| p.join(".komrade.toml"))
     }
 
+    fn load_config_from_path(path: &PathBuf) -> Result<Option<Config>, ConfigError> {
+        if !path.exists() {
+            return Ok(None);
+        }
+
+        let content = std::fs::read_to_string(path)?;
+        let mut config: Config = toml::from_str(&content)?;
+        config.config_dir = path.parent().map(|p| p.to_path_buf());
+        Ok(Some(config))
+    }
+
     fn load_user_config() -> Result<Option<Config>, ConfigError> {
         let Some(path) = Self::user_config_path() else {
             return Ok(None);
         };
-
-        if !path.exists() {
-            return Ok(None);
-        }
-
-        let content = std::fs::read_to_string(&path)?;
-        let config: Config = toml::from_str(&content)?;
-        Ok(Some(config))
+        Self::load_config_from_path(&path)
     }
 
-    fn load_repo_config() -> Result<Option<Config>, ConfigError> {
-        let Some(path) = Self::repo_config_path() else {
-            return Ok(None);
-        };
-
-        if !path.exists() {
-            return Ok(None);
+    fn load_repo_config_with_fallback(
+        main_repo_root: Option<&PathBuf>,
+    ) -> Result<Option<Config>, ConfigError> {
+        // First check current directory
+        if let Some(path) = Self::repo_config_path() {
+            if path.exists() {
+                return Self::load_config_from_path(&path);
+            }
         }
 
-        let content = std::fs::read_to_string(&path)?;
-        let config: Config = toml::from_str(&content)?;
-        Ok(Some(config))
+        // If not found and main_repo_root is provided, check there
+        if let Some(root) = main_repo_root {
+            let main_repo_config = root.join(".komrade.toml");
+            if main_repo_config.exists() {
+                return Self::load_config_from_path(&main_repo_config);
+            }
+        }
+
+        Ok(None)
     }
 
     fn merge(user: Option<Config>, repo: Option<Config>) -> Config {
@@ -140,6 +181,20 @@ impl Config {
                         repo.tmux.on_create
                     },
                 },
+                worktree: WorktreeConfig {
+                    default_target: if repo.worktree.default_target == default_worktree_target() {
+                        user.worktree.default_target
+                    } else {
+                        repo.worktree.default_target
+                    },
+                    rules: if repo.worktree.rules.is_empty() {
+                        user.worktree.rules
+                    } else {
+                        repo.worktree.rules
+                    },
+                },
+                // Use repo's config_dir if available, otherwise user's
+                config_dir: repo.config_dir.or(user.config_dir),
             },
         }
     }
@@ -149,8 +204,11 @@ impl TryFrom<PathBuf> for Config {
     type Error = ConfigError;
 
     fn try_from(path: PathBuf) -> Result<Self, Self::Error> {
-        let file = std::fs::File::open(path)?;
-        Self::from_reader(file)
+        let config_dir = path.parent().map(|p| p.to_path_buf());
+        let file = std::fs::File::open(&path)?;
+        let mut config = Self::from_reader(file)?;
+        config.config_dir = config_dir;
+        Ok(config)
     }
 }
 
@@ -158,8 +216,11 @@ impl TryFrom<&std::path::Path> for Config {
     type Error = ConfigError;
 
     fn try_from(path: &std::path::Path) -> Result<Self, Self::Error> {
+        let config_dir = path.parent().map(|p| p.to_path_buf());
         let file = std::fs::File::open(path)?;
-        Self::from_reader(file)
+        let mut config = Self::from_reader(file)?;
+        config.config_dir = config_dir;
+        Ok(config)
     }
 }
 
@@ -209,6 +270,8 @@ on_create = ["nvim ."]
             tmux: TmuxConfig {
                 on_create: vec!["nvim .".to_string()],
             },
+            worktree: WorktreeConfig::default(),
+            config_dir: None,
         };
 
         let repo = Config {
@@ -219,6 +282,8 @@ on_create = ["nvim ."]
             tmux: TmuxConfig {
                 on_create: vec![],
             },
+            worktree: WorktreeConfig::default(),
+            config_dir: None,
         };
 
         let merged = Config::merge(Some(user), Some(repo));

@@ -1,8 +1,10 @@
 mod cli;
 mod gitoxide;
+mod mock;
 
 pub use cli::CliBackend;
 pub use gitoxide::GitoxideBackend;
+pub use mock::MockGitBackend;
 
 use std::path::PathBuf;
 use thiserror::Error;
