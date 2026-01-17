@@ -23,8 +23,9 @@ impl GitoxideBackend {
     fn repo_path(&self) -> Result<PathBuf, GitError> {
         self.repo
             .workdir()
-            .map(|p| p.to_path_buf())
-            .ok_or(GitError::NotARepository)
+            .ok_or(GitError::NotARepository)?
+            .canonicalize()
+            .map_err(|e| GitError::OpenError(e.to_string()))
     }
 
     fn git(&self, args: &[&str]) -> Result<String, GitError> {
