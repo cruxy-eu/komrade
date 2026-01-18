@@ -222,7 +222,7 @@ target = "./releases"
 - [x] Central registry module (`~/.local/share/komrade/sessions/`)
 - [x] Session matching logic (fuzzy, partial)
 - [x] `komrade list` command
-- [ ] `komrade tree` command
+- [x] `komrade tree` command
 - [ ] `komrade rm` command
 - [ ] `komrade open` command
 - [ ] `--open`/`--no-open` flags for start

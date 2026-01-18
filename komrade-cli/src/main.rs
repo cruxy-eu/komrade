@@ -59,6 +59,8 @@ enum Commands {
     },
     /// List all sessions
     List,
+    /// Show all sessions as a tree based on origin relationships
+    Tree,
 }
 
 #[tokio::main]
@@ -78,6 +80,9 @@ async fn main() -> Result<(), Error> {
         }
         Commands::List => {
             commands::list_sessions()?;
+        }
+        Commands::Tree => {
+            commands::tree_sessions()?;
         }
     }
 

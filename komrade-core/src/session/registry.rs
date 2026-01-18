@@ -1,4 +1,6 @@
+use super::tree::SessionTree;
 use super::Session;
+use crate::worktree::OriginError;
 use std::fs;
 use std::path::{Path, PathBuf};
 use thiserror::Error;
@@ -19,6 +21,8 @@ pub enum RegistryError {
     RemoveError(#[source] std::io::Error),
     #[error("Could not determine data directory")]
     NoDataDir,
+    #[error("Failed to read origin file: {0}")]
+    OriginError(#[from] OriginError),
 }
 
 /// Central registry for session storage at ~/.local/share/komrade/sessions/
@@ -101,6 +105,15 @@ impl Registry {
             fs::remove_file(&path).map_err(RegistryError::RemoveError)?;
         }
         Ok(())
+    }
+
+    /// Get all sessions as a tree structure
+    ///
+    /// Sessions are linked based on their origin.worktree field.
+    /// Sessions whose parent is not in the registry become root nodes (orphans).
+    pub fn tree(&self) -> Result<SessionTree, RegistryError> {
+        let sessions = self.list()?;
+        Ok(SessionTree::build(sessions)?)
     }
 
     /// Load a session from a file

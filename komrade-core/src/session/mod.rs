@@ -1,8 +1,10 @@
 mod matcher;
 mod registry;
+mod tree;
 
 pub use matcher::SessionMatcher;
 pub use registry::{Registry, RegistryError};
+pub use tree::{SessionNode, SessionTree};
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
