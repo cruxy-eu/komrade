@@ -1,13 +1,13 @@
+//! Worktree management - git operations for creating and managing worktrees.
+
 mod copy;
 mod origin;
 
 pub use copy::{copy_files, CopyError};
-pub use origin::{OriginError, WorktreeOrigin};
+pub use origin::{relative_path, OriginError, WorktreeOrigin};
 
 use crate::config::WorktreeConfig;
 use crate::git::{GitBackend, GitError};
-use crate::session::Session;
-use origin::relative_path;
 use std::path::{Path, PathBuf};
 use thiserror::Error;
 
@@ -17,99 +17,111 @@ pub enum WorktreeError {
     GitError(#[from] GitError),
     #[error("Parent directory does not exist: {0}")]
     ParentNotFound(String),
-    #[error("Origin error: {0}")]
-    OriginError(#[from] OriginError),
     #[error("Copy error: {0}")]
     CopyError(#[from] CopyError),
 }
 
-/// Options for starting a new session
-pub struct StartOptions<'a> {
-    /// The branch name for the new session
+/// Options for creating a new worktree.
+pub struct WorktreeOptions<'a> {
+    /// The branch name for the worktree
     pub branch_name: &'a str,
-    /// The directory name for the session
+    /// The directory name for the worktree
     pub dir_name: &'a str,
-    /// The original prompt/description for this session
-    pub prompt: &'a str,
     /// Worktree configuration
     pub config: Option<&'a WorktreeConfig>,
     /// Directory where the config file is located
     pub config_dir: Option<&'a Path>,
-    /// Current session path (for sibling placement)
-    pub current_session: Option<&'a Path>,
-    /// Current branch (source branch for the new session)
+    /// Current worktree path (for sibling placement and file copying)
+    pub current_worktree: Option<&'a Path>,
+    /// Source branch (for origin tracking)
     pub source_branch: Option<&'a str>,
 }
 
-pub struct SessionManager<G: GitBackend> {
+/// Result of worktree creation.
+#[derive(Debug, Clone)]
+pub struct WorktreeResult {
+    /// Path to the created worktree directory
+    pub path: PathBuf,
+    /// Branch name checked out in the worktree
+    pub branch: String,
+    /// Source branch (if created from another branch)
+    pub source_branch: Option<String>,
+    /// Relative path to source worktree (for origin tracking)
+    pub source_worktree_relative: Option<String>,
+}
+
+/// Manages git worktree operations.
+///
+/// This struct handles:
+/// - Creating git worktrees
+/// - Branch creation if needed
+/// - File copying from source worktree
+///
+/// Note: This does NOT create Session objects or write origin files.
+/// Use `SessionService` and the application layer for that.
+pub struct WorktreeManager<G: GitBackend> {
     git: G,
 }
 
-impl<G: GitBackend> SessionManager<G> {
+impl<G: GitBackend> WorktreeManager<G> {
     pub fn new(git: G) -> Self {
         Self { git }
     }
 
-    /// Start a new session (creates a git worktree)
+    /// Create a new git worktree.
     ///
-    /// Returns the created Session which should be registered with the Registry.
-    pub fn start(&self, opts: StartOptions) -> Result<Session, WorktreeError> {
+    /// This method:
+    /// 1. Resolves the target directory based on config rules
+    /// 2. Creates the branch if it doesn't exist
+    /// 3. Creates the git worktree
+    /// 4. Copies files from source worktree if configured
+    ///
+    /// Returns `WorktreeResult` with path and branch info.
+    /// Use `SessionService` to create and register the session.
+    pub fn create(&self, opts: WorktreeOptions) -> Result<WorktreeResult, WorktreeError> {
         let repo_root = self.git.repo_root()?;
 
-        // Determine target directory:
-        // 1. If current session has origin info, create as sibling
-        // 2. Otherwise use config rules
-        // 3. Fall back to parent of repo root
+        // Determine target directory
         let target_dir = self.resolve_target_dir(&opts, &repo_root)?;
+        let worktree_path = target_dir.join(opts.dir_name);
 
-        let session_path = target_dir.join(opts.dir_name);
-
+        // Create branch if needed
         if !self.git.branch_exists(opts.branch_name)? {
             self.git.create_branch(opts.branch_name, None)?;
         }
 
-        self.git.add_worktree(&session_path, opts.branch_name)?;
+        // Create the worktree
+        self.git.add_worktree(&worktree_path, opts.branch_name)?;
 
         // Copy files from source worktree if configured
-        if let Some(current) = opts.current_session {
+        if let Some(current) = opts.current_worktree {
             if let Some(config) = opts.config {
                 if !config.copy.include.is_empty() {
-                    copy_files(current, &session_path, &config.copy)?;
+                    copy_files(current, &worktree_path, &config.copy)?;
                 }
             }
         }
 
-        // Create the session
-        let session = Session::new(
-            session_path.clone(),
-            opts.branch_name.to_string(),
-            opts.prompt.to_string(),
-        );
+        // Calculate relative path to source worktree (for origin tracking)
+        let source_worktree_relative = opts
+            .current_worktree
+            .and_then(|cw| relative_path(&worktree_path, cw));
 
-        // Write origin file with session ID
-        if let Some(source_branch) = opts.source_branch {
-            let from_worktree = opts
-                .current_session
-                .and_then(|cw| relative_path(&session_path, cw));
-
-            let origin = WorktreeOrigin::new(&session.id, source_branch, from_worktree);
-            origin.write(&session_path)?;
-        } else {
-            // Always write the origin file to store the session ID
-            let origin = WorktreeOrigin::new(&session.id, opts.branch_name, None);
-            origin.write(&session_path)?;
-        }
-
-        Ok(session)
+        Ok(WorktreeResult {
+            path: worktree_path,
+            branch: opts.branch_name.to_string(),
+            source_branch: opts.source_branch.map(|s| s.to_string()),
+            source_worktree_relative,
+        })
     }
 
     fn resolve_target_dir(
         &self,
-        opts: &StartOptions,
+        opts: &WorktreeOptions,
         repo_root: &Path,
     ) -> Result<PathBuf, WorktreeError> {
-        // First check if current session has origin info → create as sibling
-        if let Some(current) = opts.current_session {
+        // First check if current worktree has origin info → create as sibling
+        if let Some(current) = opts.current_worktree {
             if let Ok(Some(_origin)) = WorktreeOrigin::read(current) {
                 // Has origin info, create as sibling
                 if let Some(parent) = current.parent() {
@@ -183,90 +195,106 @@ mod tests {
     use tempfile::tempdir;
 
     #[test]
-    fn test_session_start_with_config() {
+    fn test_worktree_create_with_config() {
         let dir = tempdir().unwrap();
         let worktrees_dir = dir.path().join("worktrees");
         std::fs::create_dir_all(&worktrees_dir).unwrap();
 
         let mock = MockGitBackend::new(dir.path().join("repo"));
-        let manager = SessionManager::new(mock);
+        let manager = WorktreeManager::new(mock);
 
         let config = WorktreeConfig::new()
             .with_default_target("..")
             .with_rule("feat/*", "./worktrees");
 
-        let session = manager
-            .start(StartOptions {
+        let result = manager
+            .create(WorktreeOptions {
                 branch_name: "feat/login",
                 dir_name: "feat-login",
-                prompt: "add login feature",
                 config: Some(&config),
                 config_dir: Some(dir.path()),
-                current_session: None,
+                current_worktree: None,
                 source_branch: None,
             })
             .unwrap();
 
         // Should resolve to config_dir + ./worktrees + dir_name
-        assert_eq!(session.path, worktrees_dir.join("feat-login"));
-        assert_eq!(session.branch, "feat/login");
-        assert_eq!(session.prompt, "add login feature");
-        assert_eq!(session.id.len(), 26); // ULID length
-
-        // Verify origin file was written
-        let origin_file = session.path.join(".komrade.local.toml");
-        assert!(origin_file.exists());
+        assert_eq!(result.path, worktrees_dir.join("feat-login"));
+        assert_eq!(result.branch, "feat/login");
     }
 
     #[test]
-    fn test_session_start_without_config() {
+    fn test_worktree_create_without_config() {
         let dir = tempdir().unwrap();
         let repo_dir = dir.path().join("repo");
         std::fs::create_dir_all(&repo_dir).unwrap();
 
         let mock = MockGitBackend::new(repo_dir);
-        let manager = SessionManager::new(mock);
+        let manager = WorktreeManager::new(mock);
 
-        let session = manager
-            .start(StartOptions {
+        let result = manager
+            .create(WorktreeOptions {
                 branch_name: "feat/login",
                 dir_name: "feat-login",
-                prompt: "add login",
                 config: None,
                 config_dir: None,
-                current_session: None,
+                current_worktree: None,
                 source_branch: None,
             })
             .unwrap();
 
         // Should fallback to parent of repo root
-        assert_eq!(session.path, dir.path().join("feat-login"));
+        assert_eq!(result.path, dir.path().join("feat-login"));
     }
 
     #[test]
-    fn test_session_start_uses_default_target() {
+    fn test_worktree_create_uses_default_target() {
         let dir = tempdir().unwrap();
         let worktrees_dir = dir.path().join("worktrees");
         std::fs::create_dir_all(&worktrees_dir).unwrap();
 
         let mock = MockGitBackend::new(dir.path().join("repo"));
-        let manager = SessionManager::new(mock);
+        let manager = WorktreeManager::new(mock);
 
         let config = WorktreeConfig::new().with_default_target("./worktrees");
 
-        let session = manager
-            .start(StartOptions {
+        let result = manager
+            .create(WorktreeOptions {
                 branch_name: "fix/bug",
                 dir_name: "fix-bug",
-                prompt: "fix the bug",
                 config: Some(&config),
                 config_dir: Some(dir.path()),
-                current_session: None,
+                current_worktree: None,
                 source_branch: None,
             })
             .unwrap();
 
-        assert_eq!(session.path, worktrees_dir.join("fix-bug"));
+        assert_eq!(result.path, worktrees_dir.join("fix-bug"));
+    }
+
+    #[test]
+    fn test_worktree_create_with_source_branch() {
+        let dir = tempdir().unwrap();
+        let worktrees_dir = dir.path().join("worktrees");
+        std::fs::create_dir_all(&worktrees_dir).unwrap();
+
+        let mock = MockGitBackend::new(dir.path().join("repo"));
+        let manager = WorktreeManager::new(mock);
+
+        let config = WorktreeConfig::new().with_default_target("./worktrees");
+
+        let result = manager
+            .create(WorktreeOptions {
+                branch_name: "feat/test",
+                dir_name: "feat-test",
+                config: Some(&config),
+                config_dir: Some(dir.path()),
+                current_worktree: None,
+                source_branch: Some("main"),
+            })
+            .unwrap();
+
+        assert_eq!(result.source_branch, Some("main".to_string()));
     }
 
     #[test]
@@ -366,87 +394,85 @@ mod tests {
     }
 
     #[test]
-    fn test_session_start_copies_files() {
+    fn test_worktree_create_copies_files() {
         let dir = tempdir().unwrap();
         let worktrees_dir = dir.path().join("worktrees");
         std::fs::create_dir_all(&worktrees_dir).unwrap();
 
-        // Create a "current session" directory with files to copy
-        let current_session = dir.path().join("current");
-        std::fs::create_dir_all(&current_session).unwrap();
-        std::fs::write(current_session.join(".envrc"), "export FOO=bar").unwrap();
-        std::fs::write(current_session.join("README.md"), "# Readme").unwrap();
-        std::fs::create_dir_all(current_session.join("config")).unwrap();
-        std::fs::write(current_session.join("config/local.json"), "{}").unwrap();
+        // Create a "current worktree" directory with files to copy
+        let current_worktree = dir.path().join("current");
+        std::fs::create_dir_all(&current_worktree).unwrap();
+        std::fs::write(current_worktree.join(".envrc"), "export FOO=bar").unwrap();
+        std::fs::write(current_worktree.join("README.md"), "# Readme").unwrap();
+        std::fs::create_dir_all(current_worktree.join("config")).unwrap();
+        std::fs::write(current_worktree.join("config/local.json"), "{}").unwrap();
 
         let mock = MockGitBackend::new(dir.path().join("repo"));
-        let manager = SessionManager::new(mock);
+        let manager = WorktreeManager::new(mock);
 
         let config = WorktreeConfig::new()
             .with_default_target("./worktrees")
             .with_copy_include(".envrc")
             .with_copy_include("config/**");
 
-        let session = manager
-            .start(StartOptions {
+        let result = manager
+            .create(WorktreeOptions {
                 branch_name: "feat/copy-test",
                 dir_name: "feat-copy-test",
-                prompt: "test copying files",
                 config: Some(&config),
                 config_dir: Some(dir.path()),
-                current_session: Some(&current_session),
+                current_worktree: Some(&current_worktree),
                 source_branch: Some("main"),
             })
             .unwrap();
 
         // Verify files were copied
-        assert!(session.path.join(".envrc").exists());
-        assert!(session.path.join("config/local.json").exists());
+        assert!(result.path.join(".envrc").exists());
+        assert!(result.path.join("config/local.json").exists());
         // README.md should not be copied (not in include patterns)
-        assert!(!session.path.join("README.md").exists());
+        assert!(!result.path.join("README.md").exists());
 
         // Verify content
         assert_eq!(
-            std::fs::read_to_string(session.path.join(".envrc")).unwrap(),
+            std::fs::read_to_string(result.path.join(".envrc")).unwrap(),
             "export FOO=bar"
         );
     }
 
     #[test]
-    fn test_session_start_copies_files_with_exclude() {
+    fn test_worktree_create_copies_files_with_exclude() {
         let dir = tempdir().unwrap();
         let worktrees_dir = dir.path().join("worktrees");
         std::fs::create_dir_all(&worktrees_dir).unwrap();
 
-        // Create a "current session" directory with files
-        let current_session = dir.path().join("current");
-        std::fs::create_dir_all(current_session.join("config")).unwrap();
-        std::fs::write(current_session.join("config/settings.json"), "{}").unwrap();
-        std::fs::write(current_session.join("config/secrets.json"), "secret!").unwrap();
+        // Create a "current worktree" directory with files
+        let current_worktree = dir.path().join("current");
+        std::fs::create_dir_all(current_worktree.join("config")).unwrap();
+        std::fs::write(current_worktree.join("config/settings.json"), "{}").unwrap();
+        std::fs::write(current_worktree.join("config/secrets.json"), "secret!").unwrap();
 
         let mock = MockGitBackend::new(dir.path().join("repo"));
-        let manager = SessionManager::new(mock);
+        let manager = WorktreeManager::new(mock);
 
         let config = WorktreeConfig::new()
             .with_default_target("./worktrees")
             .with_copy_include("config/**")
             .with_copy_exclude("**/secrets.json");
 
-        let session = manager
-            .start(StartOptions {
+        let result = manager
+            .create(WorktreeOptions {
                 branch_name: "feat/exclude-test",
                 dir_name: "feat-exclude-test",
-                prompt: "test exclude patterns",
                 config: Some(&config),
                 config_dir: Some(dir.path()),
-                current_session: Some(&current_session),
+                current_worktree: Some(&current_worktree),
                 source_branch: Some("main"),
             })
             .unwrap();
 
         // settings.json should be copied
-        assert!(session.path.join("config/settings.json").exists());
+        assert!(result.path.join("config/settings.json").exists());
         // secrets.json should NOT be copied (excluded)
-        assert!(!session.path.join("config/secrets.json").exists());
+        assert!(!result.path.join("config/secrets.json").exists());
     }
 }
