@@ -226,6 +226,7 @@ target = "./releases"
 - [ ] `komrade rm` command
 - [ ] `komrade open` command
 - [ ] `--open`/`--no-open` flags for start
+- [ ] Make branch type prefix in dir/window name configurable (e.g., only add `fix-` for bugfix branches, skip prefix for feat/chore/etc)
 
 ## Phase 2: Issue Integrations
 - GitHub issues (`start #3`)
