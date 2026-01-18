@@ -8,6 +8,6 @@ pub mod worktree;
 
 pub use config::Config;
 pub use config_resolver::ConfigResolver;
-pub use session::{Registry, RegistryError, Session, SessionMatcher};
+pub use session::{Registry, RegistryError, Session, SessionMatcher, SessionNode, SessionTree};
 pub use store::{InMemoryStore, Store, StoreError};
 pub use worktree::WorktreeOrigin;

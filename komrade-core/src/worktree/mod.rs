@@ -1,11 +1,11 @@
 mod origin;
 
-pub use origin::WorktreeOrigin;
+pub use origin::{OriginError, WorktreeOrigin};
 
 use crate::config::WorktreeConfig;
 use crate::git::{GitBackend, GitError};
 use crate::session::Session;
-use origin::{relative_path, OriginError};
+use origin::relative_path;
 use std::path::{Path, PathBuf};
 use thiserror::Error;
 
