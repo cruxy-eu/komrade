@@ -228,6 +228,53 @@ target = "./releases"
 - [ ] `--open`/`--no-open` flags for start
 - [ ] Make branch type prefix in dir/window name configurable (e.g., only add `fix-` for bugfix branches, skip prefix for feat/chore/etc)
 
+## Phase 1.6: Architecture Refactoring
+
+### Problem
+1. `SessionManager` is really a `WorktreeManager` - takes GitBackend, creates worktrees
+2. Session creation and Registry registration are split - caller must remember to register
+3. Business logic in `main.rs::start_worktree()` should be in a command module
+4. No event system for session lifecycle
+
+### Target Architecture
+```
+CLI (commands/start.rs) - thin adapter
+         │
+         ▼
+StartSession (application service)
+   - Orchestrates the full "start" use case
+   - Coordinates WorktreeManager + SessionService
+         │
+    ┌────┴────┐
+    ▼         ▼
+WorktreeManager    SessionService
+(worktree domain)  (session domain)
+- Takes GitBackend - Owns Registry
+- Creates worktree  - Creates Session
+- Copies files      - Emits events
+- Returns path only
+                         │
+                         ▼
+                    EventBus
+                    - SessionCreated
+                    - SessionDeleted
+```
+
+### New Files
+- `komrade-core/src/events.rs` - `SessionEvent`, `EventBus`
+- `komrade-core/src/session/service.rs` - `SessionService`
+- `komrade-core/src/application/mod.rs` - Application services
+- `komrade-core/src/application/start_session.rs` - `StartSession`
+- `komrade-cli/src/commands/start.rs` - Thin CLI adapter
+
+### Migration Steps
+- [ ] Add `events.rs` with `SessionEvent` and `EventBus` (tokio broadcast)
+- [ ] Create `SessionService` in session domain (owns Registry + EventBus)
+- [ ] Rename `SessionManager` → `WorktreeManager`, return `WorktreeResult { path, branch }`
+- [ ] Create `StartSession` application service
+- [ ] Extract CLI to `commands/start.rs`
+- [ ] Make tmux window creation event-driven (optional)
+
 ## Phase 2: Issue Integrations
 - GitHub issues (`start #3`)
 - Linear issues (`start CYM-123`)
