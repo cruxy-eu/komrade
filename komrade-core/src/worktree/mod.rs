@@ -3,8 +3,8 @@
 mod copy;
 mod origin;
 
-pub use copy::{copy_files, CopyError};
-pub use origin::{relative_path, OriginError, WorktreeOrigin};
+pub use copy::{CopyError, copy_files};
+pub use origin::{OriginError, WorktreeOrigin, relative_path};
 
 use crate::config::WorktreeConfig;
 use crate::git::{GitBackend, GitError};
@@ -56,9 +56,6 @@ pub struct WorktreeResult {
 /// - Creating git worktrees
 /// - Branch creation if needed
 /// - File copying from source worktree
-///
-/// Note: This does NOT create Session objects or write origin files.
-/// Use `SessionService` and the application layer for that.
 pub struct WorktreeManager<G: GitBackend> {
     git: G,
 }
@@ -77,7 +74,6 @@ impl<G: GitBackend> WorktreeManager<G> {
     /// 4. Copies files from source worktree if configured
     ///
     /// Returns `WorktreeResult` with path and branch info.
-    /// Use `SessionService` to create and register the session.
     pub fn create(&self, opts: WorktreeOptions) -> Result<WorktreeResult, WorktreeError> {
         let repo_root = self.git.repo_root()?;
 
