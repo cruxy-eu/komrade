@@ -5,7 +5,7 @@ use komrade_core::{
     branch::BranchNameBuilder,
     config::ConfigError,
     git::{GitBackend, GitError, GitoxideBackend},
-    worktree::{WorktreeError, WorktreeManager},
+    worktree::{expand_path, SessionManager, StartOptions, WorktreeError},
     ConfigResolver, Session, Store, StoreError,
 };
 use komrade_tmux::{TmuxError, TmuxStore, TmuxWindow};
@@ -100,26 +100,38 @@ async fn start_worktree(
     info!("Branch name: {}", branch_name);
     info!("Worktree directory: {}", worktree_dir_name);
 
-    let git = GitoxideBackend::open_current_dir()?;
+    // Open git repo from configured path or current directory
+    let git = match (&config.worktree.repo, &config.config_dir) {
+        (Some(repo_path), Some(config_dir)) => {
+            let resolved = expand_path(repo_path, config_dir);
+            info!("Using configured repo path: {}", resolved.display());
+            GitoxideBackend::open(&resolved)?
+        }
+        _ => GitoxideBackend::open_current_dir()?,
+    };
+    let current_branch = git.current_branch().ok();
     let repo_root = git.repo_root()?;
-    let worktree_manager = WorktreeManager::new(git);
+    let current_dir = std::env::current_dir().ok();
+    let session_manager = SessionManager::new(git);
 
-    let worktree_path = worktree_manager.create(
-        &branch_name,
-        &worktree_dir_name,
-        Some(&config.worktree),
-        config.config_dir.as_deref(),
-    )?;
-    println!("Created worktree at: {}", worktree_path.display());
+    let session_path = session_manager.start(StartOptions {
+        branch_name: &branch_name,
+        dir_name: &worktree_dir_name,
+        config: Some(&config.worktree),
+        config_dir: config.config_dir.as_deref(),
+        current_session: current_dir.as_deref(),
+        source_branch: current_branch.as_deref(),
+    })?;
+    println!("Created session at: {}", session_path.display());
 
     if !no_tmux && TmuxWindow::is_inside_tmux() {
         let tmux = TmuxWindow::new(&config.tmux);
-        let window_id = tmux.create(&branch_name, &worktree_path)?;
+        let window_id = tmux.create(&branch_name, &session_path)?;
         println!("Created tmux window: {}", branch_name);
 
         // Store session metadata in tmux window options
         let store = TmuxStore::new();
-        let session = Session::new(window_id, repo_root, worktree_path, branch_name);
+        let session = Session::new(window_id, repo_root, session_path, branch_name);
         store.save(&session).await?;
         info!("Stored session metadata in tmux window");
     } else if !no_tmux {

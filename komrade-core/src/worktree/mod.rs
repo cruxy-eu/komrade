@@ -1,5 +1,10 @@
+mod origin;
+
+pub use origin::WorktreeOrigin;
+
 use crate::config::WorktreeConfig;
 use crate::git::{GitBackend, GitError};
+use origin::{relative_path, OriginError};
 use std::path::{Path, PathBuf};
 use thiserror::Error;
 
@@ -9,48 +14,91 @@ pub enum WorktreeError {
     GitError(#[from] GitError),
     #[error("Parent directory does not exist: {0}")]
     ParentNotFound(String),
+    #[error("Origin error: {0}")]
+    OriginError(#[from] OriginError),
 }
 
-pub struct WorktreeManager<G: GitBackend> {
+/// Options for starting a new session
+pub struct StartOptions<'a> {
+    /// The branch name for the new session
+    pub branch_name: &'a str,
+    /// The directory name for the session
+    pub dir_name: &'a str,
+    /// Worktree configuration
+    pub config: Option<&'a WorktreeConfig>,
+    /// Directory where the config file is located
+    pub config_dir: Option<&'a Path>,
+    /// Current session path (for sibling placement)
+    pub current_session: Option<&'a Path>,
+    /// Current branch (source branch for the new session)
+    pub source_branch: Option<&'a str>,
+}
+
+pub struct SessionManager<G: GitBackend> {
     git: G,
 }
 
-impl<G: GitBackend> WorktreeManager<G> {
+impl<G: GitBackend> SessionManager<G> {
     pub fn new(git: G) -> Self {
         Self { git }
     }
 
-    /// Create a worktree with target directory resolved from config.
-    /// If config_dir is None, falls back to parent of repo root.
-    pub fn create(
-        &self,
-        branch_name: &str,
-        dir_name: &str,
-        worktree_config: Option<&WorktreeConfig>,
-        config_dir: Option<&Path>,
-    ) -> Result<PathBuf, WorktreeError> {
+    /// Start a new session (creates a git worktree)
+    pub fn start(&self, opts: StartOptions) -> Result<PathBuf, WorktreeError> {
         let repo_root = self.git.repo_root()?;
 
-        let target_dir = match (worktree_config, config_dir) {
-            (Some(config), Some(dir)) => resolve_target_dir(config, branch_name, dir),
-            _ => {
-                // Fallback: use parent of repo root
-                repo_root
-                    .parent()
-                    .ok_or_else(|| WorktreeError::ParentNotFound(repo_root.display().to_string()))?
-                    .to_path_buf()
-            }
-        };
+        // Determine target directory:
+        // 1. If current session has origin info, create as sibling
+        // 2. Otherwise use config rules
+        // 3. Fall back to parent of repo root
+        let target_dir = self.resolve_target_dir(&opts, &repo_root)?;
 
-        let worktree_path = target_dir.join(dir_name);
+        let session_path = target_dir.join(opts.dir_name);
 
-        if !self.git.branch_exists(branch_name)? {
-            self.git.create_branch(branch_name, None)?;
+        if !self.git.branch_exists(opts.branch_name)? {
+            self.git.create_branch(opts.branch_name, None)?;
         }
 
-        self.git.add_worktree(&worktree_path, branch_name)?;
+        self.git.add_worktree(&session_path, opts.branch_name)?;
 
-        Ok(worktree_path)
+        // Write origin file
+        if let Some(source_branch) = opts.source_branch {
+            let from_worktree = opts
+                .current_session
+                .and_then(|cw| relative_path(&session_path, cw));
+
+            let origin = WorktreeOrigin::new(source_branch, from_worktree);
+            origin.write(&session_path)?;
+        }
+
+        Ok(session_path)
+    }
+
+    fn resolve_target_dir(
+        &self,
+        opts: &StartOptions,
+        repo_root: &Path,
+    ) -> Result<PathBuf, WorktreeError> {
+        // First check if current session has origin info → create as sibling
+        if let Some(current) = opts.current_session {
+            if let Ok(Some(_origin)) = WorktreeOrigin::read(current) {
+                // Has origin info, create as sibling
+                if let Some(parent) = current.parent() {
+                    return Ok(parent.to_path_buf());
+                }
+            }
+        }
+
+        // Use config rules if available
+        if let (Some(config), Some(dir)) = (opts.config, opts.config_dir) {
+            return Ok(resolve_target_dir(config, opts.branch_name, dir));
+        }
+
+        // Fallback: parent of repo root
+        repo_root
+            .parent()
+            .map(|p| p.to_path_buf())
+            .ok_or_else(|| WorktreeError::ParentNotFound(repo_root.display().to_string()))
     }
 }
 
@@ -80,11 +128,11 @@ fn resolve_target_dir(config: &WorktreeConfig, current_branch: &str, config_dir:
     expand_path(target, config_dir)
 }
 
-/// Expand a target path:
+/// Expand a path:
 /// - ~/... → home directory
 /// - /... → absolute path
-/// - ./... or ... → relative to config_dir
-fn expand_path(target: &str, config_dir: &Path) -> PathBuf {
+/// - ./... or ... → relative to base_dir
+pub fn expand_path(target: &str, base_dir: &Path) -> PathBuf {
     if target.starts_with('~') {
         let home = std::env::var("HOME").unwrap_or_else(|_| "/".to_string());
         if target.len() > 1 {
@@ -95,32 +143,34 @@ fn expand_path(target: &str, config_dir: &Path) -> PathBuf {
     } else if target.starts_with('/') {
         PathBuf::from(target)
     } else {
-        config_dir.join(target)
+        base_dir.join(target)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::WorktreeRule;
     use crate::git::MockGitBackend;
 
     #[test]
-    fn test_worktree_manager_create_with_config() {
+    fn test_session_start_with_config() {
         let mock = MockGitBackend::new(PathBuf::from("/test/repo"));
-        let manager = WorktreeManager::new(mock);
+        let manager = SessionManager::new(mock);
 
-        let config = WorktreeConfig {
-            default_target: "..".to_string(),
-            rules: vec![WorktreeRule {
-                pattern: "feat/*".to_string(),
-                target: "./worktrees".to_string(),
-            }],
-        };
+        let config = WorktreeConfig::new()
+            .with_default_target("..")
+            .with_rule("feat/*", "./worktrees");
         let config_dir = PathBuf::from("/projects");
 
         let result = manager
-            .create("feat/login", "feat-login", Some(&config), Some(&config_dir))
+            .start(StartOptions {
+                branch_name: "feat/login",
+                dir_name: "feat-login",
+                config: Some(&config),
+                config_dir: Some(&config_dir),
+                current_session: None,
+                source_branch: None,
+            })
             .unwrap();
 
         // Should resolve to config_dir + ./worktrees + dir_name
@@ -128,30 +178,43 @@ mod tests {
     }
 
     #[test]
-    fn test_worktree_manager_create_without_config() {
+    fn test_session_start_without_config() {
         let mock = MockGitBackend::new(PathBuf::from("/test/repo"));
-        let manager = WorktreeManager::new(mock);
+        let manager = SessionManager::new(mock);
 
-        let result = manager.create("feat/login", "feat-login", None, None).unwrap();
+        let result = manager
+            .start(StartOptions {
+                branch_name: "feat/login",
+                dir_name: "feat-login",
+                config: None,
+                config_dir: None,
+                current_session: None,
+                source_branch: None,
+            })
+            .unwrap();
 
         // Should fallback to parent of repo root
         assert_eq!(result, PathBuf::from("/test/feat-login"));
     }
 
     #[test]
-    fn test_worktree_manager_uses_default_target() {
+    fn test_session_start_uses_default_target() {
         let mock = MockGitBackend::new(PathBuf::from("/test/repo"));
-        let manager = WorktreeManager::new(mock);
+        let manager = SessionManager::new(mock);
 
-        let config = WorktreeConfig {
-            default_target: "~/worktrees".to_string(),
-            rules: vec![], // No rules, will use default
-        };
+        let config = WorktreeConfig::new().with_default_target("~/worktrees");
         let config_dir = PathBuf::from("/projects");
         let home = std::env::var("HOME").unwrap_or_else(|_| "/".to_string());
 
         let result = manager
-            .create("fix/bug", "fix-bug", Some(&config), Some(&config_dir))
+            .start(StartOptions {
+                branch_name: "fix/bug",
+                dir_name: "fix-bug",
+                config: Some(&config),
+                config_dir: Some(&config_dir),
+                current_session: None,
+                source_branch: None,
+            })
             .unwrap();
 
         assert_eq!(result, PathBuf::from(home).join("worktrees/fix-bug"));
@@ -213,19 +276,10 @@ mod tests {
 
     #[test]
     fn test_resolve_target_dir_with_matching_rule() {
-        let config = WorktreeConfig {
-            default_target: "..".to_string(),
-            rules: vec![
-                WorktreeRule {
-                    pattern: "main".to_string(),
-                    target: "~/worktrees/main".to_string(),
-                },
-                WorktreeRule {
-                    pattern: "feat/*".to_string(),
-                    target: "./features".to_string(),
-                },
-            ],
-        };
+        let config = WorktreeConfig::new()
+            .with_default_target("..")
+            .with_rule("main", "~/worktrees/main")
+            .with_rule("feat/*", "./features");
         let config_dir = PathBuf::from("/home/user/project");
 
         // Matches first rule
@@ -250,19 +304,10 @@ mod tests {
 
     #[test]
     fn test_resolve_target_dir_first_match_wins() {
-        let config = WorktreeConfig {
-            default_target: "..".to_string(),
-            rules: vec![
-                WorktreeRule {
-                    pattern: "feat/*".to_string(),
-                    target: "./first".to_string(),
-                },
-                WorktreeRule {
-                    pattern: "feat/*".to_string(),
-                    target: "./second".to_string(),
-                },
-            ],
-        };
+        let config = WorktreeConfig::new()
+            .with_default_target("..")
+            .with_rule("feat/*", "./first")
+            .with_rule("feat/*", "./second");
         let config_dir = PathBuf::from("/project");
 
         assert_eq!(
