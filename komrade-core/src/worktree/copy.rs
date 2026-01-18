@@ -1,7 +1,7 @@
 //! File copying functionality for worktrees using glob patterns.
 
+use super::pattern::{PatternError, PatternSet};
 use crate::config::WorktreeCopyConfig;
-use globset::{Glob, GlobSet, GlobSetBuilder};
 use std::fs;
 use std::io;
 use std::path::Path;
@@ -15,42 +15,23 @@ pub enum CopyError {
     CopyFile { path: String, source: io::Error },
     #[error("Failed to create directory {path}: {source}")]
     CreateDir { path: String, source: io::Error },
-    #[error("Invalid glob pattern '{pattern}': {source}")]
-    InvalidPattern {
-        pattern: String,
-        source: globset::Error,
-    },
-}
-
-/// Builds a GlobSet from a list of glob patterns.
-fn build_glob_set(patterns: &[String]) -> Result<GlobSet, CopyError> {
-    let mut builder = GlobSetBuilder::new();
-    for pattern in patterns {
-        let glob = Glob::new(pattern).map_err(|e| CopyError::InvalidPattern {
-            pattern: pattern.clone(),
-            source: e,
-        })?;
-        builder.add(glob);
-    }
-    builder.build().map_err(|e| CopyError::InvalidPattern {
-        pattern: "<combined>".to_string(),
-        source: e,
-    })
+    #[error("Invalid pattern: {0}")]
+    InvalidPattern(#[from] PatternError),
 }
 
 /// Determines whether a path should be copied based on include/exclude patterns.
 ///
 /// The path should be relative to the source directory (e.g., ".envrc", "config/settings.json").
-fn should_copy(relative_path: &Path, include: &GlobSet, exclude: &GlobSet) -> bool {
+fn should_copy(relative_path: &Path, include: &PatternSet, exclude: &PatternSet) -> bool {
     let path_str = relative_path.to_string_lossy();
 
     // Must match at least one include pattern
-    if !include.is_match(&*path_str) {
+    if !include.is_match(&path_str) {
         return false;
     }
 
     // Must not match any exclude pattern
-    !exclude.is_match(&*path_str)
+    !exclude.is_match(&path_str)
 }
 
 /// Copies files from source to destination based on the copy configuration.
@@ -66,8 +47,8 @@ pub fn copy_files(source: &Path, dest: &Path, config: &WorktreeCopyConfig) -> Re
         return Ok(0);
     }
 
-    let include = build_glob_set(&config.include)?;
-    let exclude = build_glob_set(&config.exclude)?;
+    let include = PatternSet::new(&config.include)?;
+    let exclude = PatternSet::new(&config.exclude)?;
 
     copy_recursive(source, dest, source, &include, &exclude)
 }
@@ -77,8 +58,8 @@ fn copy_recursive(
     current: &Path,
     dest_base: &Path,
     source_base: &Path,
-    include: &GlobSet,
-    exclude: &GlobSet,
+    include: &PatternSet,
+    exclude: &PatternSet,
 ) -> Result<usize, CopyError> {
     let mut count = 0;
 
@@ -132,8 +113,8 @@ mod tests {
 
     #[test]
     fn test_should_copy_basic() {
-        let include = build_glob_set(&vec![".envrc".to_string()]).unwrap();
-        let exclude = build_glob_set(&vec![]).unwrap();
+        let include = PatternSet::new(&vec![".envrc".to_string()]).unwrap();
+        let exclude = PatternSet::empty();
 
         assert!(should_copy(Path::new(".envrc"), &include, &exclude));
         assert!(!should_copy(Path::new("other.txt"), &include, &exclude));
@@ -141,8 +122,8 @@ mod tests {
 
     #[test]
     fn test_should_copy_with_exclude() {
-        let include = build_glob_set(&vec!["**/*.json".to_string()]).unwrap();
-        let exclude = build_glob_set(&vec!["**/secret.json".to_string()]).unwrap();
+        let include = PatternSet::new(&vec!["**/*.json".to_string()]).unwrap();
+        let exclude = PatternSet::new(&vec!["**/secret.json".to_string()]).unwrap();
 
         assert!(should_copy(Path::new("config.json"), &include, &exclude));
         assert!(should_copy(
@@ -160,13 +141,13 @@ mod tests {
 
     #[test]
     fn test_should_copy_glob_patterns() {
-        let include = build_glob_set(&vec![
+        let include = PatternSet::new(&vec![
             ".envrc".to_string(),
             "*.local".to_string(),
             "config/**".to_string(),
         ])
         .unwrap();
-        let exclude = build_glob_set(&vec![]).unwrap();
+        let exclude = PatternSet::empty();
 
         assert!(should_copy(Path::new(".envrc"), &include, &exclude));
         assert!(should_copy(Path::new("settings.local"), &include, &exclude));

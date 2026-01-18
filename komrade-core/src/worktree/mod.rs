@@ -2,9 +2,11 @@
 
 mod copy;
 mod origin;
+pub mod pattern;
 
 pub use copy::{CopyError, copy_files};
 pub use origin::{OriginError, WorktreeOrigin, relative_path};
+pub use pattern::{PatternError, PatternSet};
 
 use crate::config::WorktreeConfig;
 use crate::git::{GitBackend, GitError};
@@ -139,26 +141,13 @@ impl<G: GitBackend> WorktreeManager<G> {
     }
 }
 
-/// Check if a branch name matches a pattern.
-/// Patterns support:
-/// - Exact match: "main" matches "main"
-/// - Glob-style prefix: "feat/*" matches "feat/foo", "feat/bar/baz"
-fn matches_pattern(branch: &str, pattern: &str) -> bool {
-    if pattern.contains('*') {
-        let prefix = pattern.trim_end_matches('*');
-        branch.starts_with(prefix)
-    } else {
-        branch == pattern
-    }
-}
-
 /// Resolve the target directory based on worktree config and current branch.
 /// Returns the directory where the worktree should be created.
 fn resolve_target_dir(config: &WorktreeConfig, current_branch: &str, config_dir: &Path) -> PathBuf {
     let target = config
         .rules
         .iter()
-        .find(|r| matches_pattern(current_branch, &r.pattern))
+        .find(|r| pattern::matches(current_branch, &r.pattern))
         .map(|r| r.target.as_str())
         .unwrap_or(&config.default_target);
 
@@ -291,28 +280,6 @@ mod tests {
             .unwrap();
 
         assert_eq!(result.source_branch, Some("main".to_string()));
-    }
-
-    #[test]
-    fn test_matches_pattern_exact() {
-        assert!(matches_pattern("main", "main"));
-        assert!(!matches_pattern("main", "master"));
-        assert!(!matches_pattern("main-branch", "main"));
-    }
-
-    #[test]
-    fn test_matches_pattern_glob() {
-        assert!(matches_pattern("feat/foo", "feat/*"));
-        assert!(matches_pattern("feat/bar/baz", "feat/*"));
-        assert!(matches_pattern("feat/", "feat/*"));
-        assert!(!matches_pattern("feature/foo", "feat/*"));
-        assert!(!matches_pattern("fix/foo", "feat/*"));
-    }
-
-    #[test]
-    fn test_matches_pattern_release() {
-        assert!(matches_pattern("release/1.0", "release/*"));
-        assert!(matches_pattern("release/2.0.0", "release/*"));
     }
 
     #[test]

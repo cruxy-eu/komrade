@@ -44,7 +44,50 @@ default_type = "feat"
 # Commands to run when a new tmux window is created
 # {worktree_path} is replaced with the actual path
 on_create = ["nvim ."]
+
+[worktree]
+# Default directory for new worktrees (relative to config file location)
+default_target = ".."
+
+# Rules for placing worktrees based on branch patterns
+[[worktree.rules]]
+pattern = "release/*"
+target = "~/worktrees/releases"
+
+[[worktree.rules]]
+pattern = "feat/**"
+target = "./features"
+
+# Copy files from source worktree to new worktrees
+[worktree.copy]
+include = [".envrc", ".env.local", "config/**"]
+exclude = ["**/secrets.json", "**/*.key"]
 ```
+
+### Glob Pattern Syntax
+
+Komrade uses glob patterns for branch rules and file copying:
+
+| Pattern | Description | Example |
+|---------|-------------|---------|
+| `*` | Matches any characters except `/` | `feat/*` matches `feat/login` but not `feat/auth/oauth` |
+| `**` | Matches any characters including `/` | `feat/**` matches `feat/login` and `feat/auth/oauth` |
+| `?` | Matches any single character except `/` | `v?` matches `v1`, `v2` but not `v10` |
+| `[abc]` | Matches any character in brackets | `[fb]oo` matches `foo` and `boo` |
+
+### Worktree Configuration
+
+| Option | Description | Default |
+|--------|-------------|---------|
+| `default_target` | Directory for new worktrees | `..` (parent of repo) |
+| `rules` | Branch pattern → target directory mappings | `[]` |
+| `copy.include` | Glob patterns for files to copy | `[]` |
+| `copy.exclude` | Glob patterns to exclude from copying | `[]` |
+
+**Target paths** can be:
+- Absolute: `/home/user/worktrees`
+- Home-relative: `~/worktrees`
+- Config-relative: `./worktrees` or `../worktrees`
 
 ### Branch Type Keywords
 
