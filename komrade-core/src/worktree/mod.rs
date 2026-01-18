@@ -1,5 +1,7 @@
+mod copy;
 mod origin;
 
+pub use copy::{copy_files, CopyError};
 pub use origin::{OriginError, WorktreeOrigin};
 
 use crate::config::WorktreeConfig;
@@ -17,6 +19,8 @@ pub enum WorktreeError {
     ParentNotFound(String),
     #[error("Origin error: {0}")]
     OriginError(#[from] OriginError),
+    #[error("Copy error: {0}")]
+    CopyError(#[from] CopyError),
 }
 
 /// Options for starting a new session
@@ -65,6 +69,15 @@ impl<G: GitBackend> SessionManager<G> {
         }
 
         self.git.add_worktree(&session_path, opts.branch_name)?;
+
+        // Copy files from source worktree if configured
+        if let Some(current) = opts.current_session {
+            if let Some(config) = opts.config {
+                if !config.copy.include.is_empty() {
+                    copy_files(current, &session_path, &config.copy)?;
+                }
+            }
+        }
 
         // Create the session
         let session = Session::new(
@@ -350,5 +363,90 @@ mod tests {
             resolve_target_dir(&config, "feat/foo", &config_dir),
             PathBuf::from("/project/./first")
         );
+    }
+
+    #[test]
+    fn test_session_start_copies_files() {
+        let dir = tempdir().unwrap();
+        let worktrees_dir = dir.path().join("worktrees");
+        std::fs::create_dir_all(&worktrees_dir).unwrap();
+
+        // Create a "current session" directory with files to copy
+        let current_session = dir.path().join("current");
+        std::fs::create_dir_all(&current_session).unwrap();
+        std::fs::write(current_session.join(".envrc"), "export FOO=bar").unwrap();
+        std::fs::write(current_session.join("README.md"), "# Readme").unwrap();
+        std::fs::create_dir_all(current_session.join("config")).unwrap();
+        std::fs::write(current_session.join("config/local.json"), "{}").unwrap();
+
+        let mock = MockGitBackend::new(dir.path().join("repo"));
+        let manager = SessionManager::new(mock);
+
+        let config = WorktreeConfig::new()
+            .with_default_target("./worktrees")
+            .with_copy_include(".envrc")
+            .with_copy_include("config/**");
+
+        let session = manager
+            .start(StartOptions {
+                branch_name: "feat/copy-test",
+                dir_name: "feat-copy-test",
+                prompt: "test copying files",
+                config: Some(&config),
+                config_dir: Some(dir.path()),
+                current_session: Some(&current_session),
+                source_branch: Some("main"),
+            })
+            .unwrap();
+
+        // Verify files were copied
+        assert!(session.path.join(".envrc").exists());
+        assert!(session.path.join("config/local.json").exists());
+        // README.md should not be copied (not in include patterns)
+        assert!(!session.path.join("README.md").exists());
+
+        // Verify content
+        assert_eq!(
+            std::fs::read_to_string(session.path.join(".envrc")).unwrap(),
+            "export FOO=bar"
+        );
+    }
+
+    #[test]
+    fn test_session_start_copies_files_with_exclude() {
+        let dir = tempdir().unwrap();
+        let worktrees_dir = dir.path().join("worktrees");
+        std::fs::create_dir_all(&worktrees_dir).unwrap();
+
+        // Create a "current session" directory with files
+        let current_session = dir.path().join("current");
+        std::fs::create_dir_all(current_session.join("config")).unwrap();
+        std::fs::write(current_session.join("config/settings.json"), "{}").unwrap();
+        std::fs::write(current_session.join("config/secrets.json"), "secret!").unwrap();
+
+        let mock = MockGitBackend::new(dir.path().join("repo"));
+        let manager = SessionManager::new(mock);
+
+        let config = WorktreeConfig::new()
+            .with_default_target("./worktrees")
+            .with_copy_include("config/**")
+            .with_copy_exclude("**/secrets.json");
+
+        let session = manager
+            .start(StartOptions {
+                branch_name: "feat/exclude-test",
+                dir_name: "feat-exclude-test",
+                prompt: "test exclude patterns",
+                config: Some(&config),
+                config_dir: Some(dir.path()),
+                current_session: Some(&current_session),
+                source_branch: Some("main"),
+            })
+            .unwrap();
+
+        // settings.json should be copied
+        assert!(session.path.join("config/settings.json").exists());
+        // secrets.json should NOT be copied (excluded)
+        assert!(!session.path.join("config/secrets.json").exists());
     }
 }

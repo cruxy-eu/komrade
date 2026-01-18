@@ -4,3 +4,21 @@ default_type = "feat"
 
 [tmux]
 on_create = ["nvim ."]
+
+[worktree]
+default_target = ".."
+
+[[worktree.rules]]
+pattern = "feat/*"
+target = "."
+
+[[worktree.rules]]
+pattern = "release/*"
+target = "./releases"
+
+# Copy files from source worktree to new worktrees
+[worktree.copy]
+# Glob patterns for files/directories to include
+include = [".envrc", ".env.local", "config/**"]
+# Glob patterns for files/directories to exclude (applied after include)
+exclude = ["**/secrets.*", "**/*.key"]

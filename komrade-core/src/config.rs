@@ -33,6 +33,20 @@ pub struct WorktreeConfig {
     pub default_target: String,
     #[serde(default)]
     pub rules: Vec<WorktreeRule>,
+    /// Configuration for copying files to new worktrees
+    #[serde(default)]
+    pub copy: WorktreeCopyConfig,
+}
+
+/// Configuration for copying files from the source worktree to new worktrees
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct WorktreeCopyConfig {
+    /// Glob patterns for files/directories to include (if empty, nothing is copied)
+    #[serde(default)]
+    pub include: Vec<String>,
+    /// Glob patterns for files/directories to exclude (applied after include)
+    #[serde(default)]
+    pub exclude: Vec<String>,
 }
 
 impl WorktreeConfig {
@@ -55,6 +69,16 @@ impl WorktreeConfig {
             pattern: pattern.into(),
             target: target.into(),
         });
+        self
+    }
+
+    pub fn with_copy_include(mut self, pattern: impl Into<String>) -> Self {
+        self.copy.include.push(pattern.into());
+        self
+    }
+
+    pub fn with_copy_exclude(mut self, pattern: impl Into<String>) -> Self {
+        self.copy.exclude.push(pattern.into());
         self
     }
 }
@@ -219,6 +243,18 @@ impl Config {
                         user.worktree.rules
                     } else {
                         repo.worktree.rules
+                    },
+                    copy: WorktreeCopyConfig {
+                        include: if repo.worktree.copy.include.is_empty() {
+                            user.worktree.copy.include
+                        } else {
+                            repo.worktree.copy.include
+                        },
+                        exclude: if repo.worktree.copy.exclude.is_empty() {
+                            user.worktree.copy.exclude
+                        } else {
+                            repo.worktree.copy.exclude
+                        },
                     },
                 },
                 // Use repo's config_dir if available, otherwise user's
