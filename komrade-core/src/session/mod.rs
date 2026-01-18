@@ -4,7 +4,7 @@ mod service;
 mod tree;
 
 pub use matcher::SessionMatcher;
-pub use registry::{Registry, RegistryError};
+pub use registry::{ListOpts, Registry, RegistryError};
 pub use service::{SessionService, SessionServiceError};
 pub use tree::{SessionNode, SessionTree};
 

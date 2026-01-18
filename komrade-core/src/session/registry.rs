@@ -5,6 +5,28 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use thiserror::Error;
 
+/// Options for listing sessions
+#[derive(Debug, Clone, Default)]
+pub struct ListOpts {
+    /// Include sessions whose worktree path no longer exists.
+    /// When false (default), only sessions with existing paths are returned.
+    /// When true, all sessions are returned including stale ones.
+    pub include_stale: bool,
+}
+
+impl ListOpts {
+    /// Create new ListOpts with default values
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Include stale sessions in the results
+    pub fn include_stale(mut self, include: bool) -> Self {
+        self.include_stale = include;
+        self
+    }
+}
+
 #[derive(Error, Debug)]
 pub enum RegistryError {
     #[error("Failed to create registry directory: {0}")]
@@ -58,7 +80,7 @@ impl Registry {
     }
 
     /// List all sessions in the registry
-    pub fn list(&self) -> Result<Vec<Session>, RegistryError> {
+    pub fn list(&self, opts: ListOpts) -> Result<Vec<Session>, RegistryError> {
         let mut sessions = Vec::new();
 
         let entries = fs::read_dir(&self.sessions_dir).map_err(RegistryError::ReadError)?;
@@ -68,12 +90,8 @@ impl Registry {
             if path.extension().is_some_and(|ext| ext == "toml") {
                 match self.load_session(&path) {
                     Ok(session) => {
-                        // Verify the path still exists, skip stale entries
-                        if session.path.exists() {
+                        if session.path.exists() || opts.include_stale {
                             sessions.push(session);
-                        } else {
-                            // Clean up stale entry
-                            let _ = fs::remove_file(&path);
                         }
                     }
                     Err(e) => {
@@ -111,8 +129,9 @@ impl Registry {
     ///
     /// Sessions are linked based on their origin.worktree field.
     /// Sessions whose parent is not in the registry become root nodes (orphans).
+    /// Includes stale sessions (worktree path doesn't exist).
     pub fn tree(&self) -> Result<SessionTree, RegistryError> {
-        let sessions = self.list()?;
+        let sessions = self.list(ListOpts::new().include_stale(true))?;
         Ok(SessionTree::build(sessions)?)
     }
 
@@ -142,7 +161,7 @@ mod tests {
 
         registry.save(&session).unwrap();
 
-        let sessions = registry.list().unwrap();
+        let sessions = registry.list(ListOpts::default()).unwrap();
         assert_eq!(sessions.len(), 1);
         assert_eq!(sessions[0].id, session.id);
         assert_eq!(sessions[0].branch, "fix/api-bug");
@@ -185,12 +204,12 @@ mod tests {
         registry.save(&session).unwrap();
         registry.remove(&id).unwrap();
 
-        let sessions = registry.list().unwrap();
+        let sessions = registry.list(ListOpts::default()).unwrap();
         assert!(sessions.is_empty());
     }
 
     #[test]
-    fn test_registry_cleans_stale_entries() {
+    fn test_registry_excludes_stale_by_default() {
         let dir = tempdir().unwrap();
         let registry = Registry::with_path(dir.path().to_path_buf()).unwrap();
 
@@ -203,11 +222,39 @@ mod tests {
 
         registry.save(&session).unwrap();
 
-        // List should clean up the stale entry
-        let sessions = registry.list().unwrap();
+        // Default list should exclude stale entries
+        let sessions = registry.list(ListOpts::default()).unwrap();
         assert!(sessions.is_empty());
 
-        // File should be removed
-        assert!(!registry.session_path(&session.id).exists());
+        // But file should still exist (no auto-removal)
+        assert!(registry.session_path(&session.id).exists());
+    }
+
+    #[test]
+    fn test_registry_includes_stale_when_requested() {
+        let dir = tempdir().unwrap();
+        let registry = Registry::with_path(dir.path().to_path_buf()).unwrap();
+
+        // Create a session with a non-existent path
+        let session = Session::new(
+            PathBuf::from("/nonexistent/path"),
+            "fix/api-bug".to_string(),
+            "fix the api bug".to_string(),
+        );
+        let id = session.id.clone();
+
+        registry.save(&session).unwrap();
+
+        // List with include_stale should include the stale entry
+        let sessions = registry
+            .list(ListOpts {
+                include_stale: true,
+            })
+            .unwrap();
+        assert_eq!(sessions.len(), 1);
+        assert_eq!(sessions[0].id, id);
+
+        // File should still exist
+        assert!(registry.session_path(&id).exists());
     }
 }

@@ -62,6 +62,12 @@ enum Commands {
     List,
     /// Show all sessions as a tree based on origin relationships
     Tree,
+    /// Remove stale session entries whose worktrees no longer exist
+    Prune {
+        /// Show what would be pruned without removing
+        #[arg(long)]
+        dry_run: bool,
+    },
 }
 
 #[tokio::main]
@@ -89,6 +95,9 @@ async fn main() -> Result<(), Error> {
         }
         Commands::Tree => {
             commands::tree_sessions()?;
+        }
+        Commands::Prune { dry_run } => {
+            commands::prune_sessions(dry_run)?;
         }
     }
 

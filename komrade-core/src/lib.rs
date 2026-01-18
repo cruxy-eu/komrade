@@ -11,7 +11,7 @@ pub use application::{StartSession, StartSessionError, StartSessionInput};
 pub use config::Config;
 pub use config_resolver::ConfigResolver;
 pub use session::{
-    Registry, RegistryError, Session, SessionMatcher, SessionNode, SessionService,
+    ListOpts, Registry, RegistryError, Session, SessionMatcher, SessionNode, SessionService,
     SessionServiceError, SessionTree,
 };
 pub use store::{InMemoryStore, Store, StoreError};

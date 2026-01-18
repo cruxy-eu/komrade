@@ -110,6 +110,21 @@ Behavior:
 - Tree structure based on `origin.worktree` relationships
 - Current session context affects ordering (relevant first)
 
+### `komrade prune`
+Removes stale session entries whose worktrees no longer exist.
+
+```bash
+komrade prune           # Remove stale sessions
+komrade prune --dry-run # Show what would be pruned without removing
+```
+
+Behavior:
+- Lists all sessions with `include_stale: true`
+- Filters for sessions where `path` doesn't exist
+- Shows table of stale sessions (ID, DIR, BRANCH)
+- With `--dry-run`: shows count and exits
+- Without: removes stale session entries from registry
+
 ### `komrade rm <session>`
 Removes a session.
 
@@ -223,6 +238,7 @@ target = "./releases"
 - [x] Session matching logic (fuzzy, partial)
 - [x] `komrade list` command
 - [x] `komrade tree` command
+- [x] `komrade prune` command
 - [ ] `komrade rm` command
 - [ ] `komrade open` command
 - [ ] `--open`/`--no-open` flags for start

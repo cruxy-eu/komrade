@@ -48,10 +48,15 @@ fn print_nodes(nodes: &[&SessionNode], prefix: &str, is_orphan: bool) {
         } else {
             String::new()
         };
+        let stale_indicator = if !node.session.path.exists() {
+            " [stale]"
+        } else {
+            ""
+        };
 
         println!(
-            "{}{}{} {}{}",
-            prefix, connector, dir_name, branch_info, origin_info
+            "{}{}{}{} {}{}",
+            prefix, connector, dir_name, stale_indicator, branch_info, origin_info
         );
 
         // Recursively print children

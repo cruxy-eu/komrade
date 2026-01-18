@@ -1,6 +1,6 @@
 //! Session domain service for managing session lifecycle.
 
-use super::{Registry, RegistryError, Session};
+use super::{ListOpts, Registry, RegistryError, Session};
 use std::path::PathBuf;
 use thiserror::Error;
 
@@ -56,8 +56,8 @@ impl SessionService {
     }
 
     /// List all sessions.
-    pub fn list(&self) -> Result<Vec<Session>, SessionServiceError> {
-        Ok(self.registry.list()?)
+    pub fn list(&self, opts: ListOpts) -> Result<Vec<Session>, SessionServiceError> {
+        Ok(self.registry.list(opts)?)
     }
 
     /// Get a session by ID.
@@ -121,7 +121,7 @@ mod tests {
             .create(path2, "feat/two".to_string(), "second".to_string())
             .unwrap();
 
-        let sessions = service.list().unwrap();
+        let sessions = service.list(ListOpts::default()).unwrap();
         assert_eq!(sessions.len(), 2);
     }
 

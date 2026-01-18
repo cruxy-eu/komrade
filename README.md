@@ -22,6 +22,12 @@ komrade start --branch feature/my-branch some description
 
 # Skip tmux window creation
 komrade start --no-tmux adding new feature
+
+# Remove stale session entries (worktrees that no longer exist)
+komrade prune
+
+# Preview what would be pruned without removing
+komrade prune --dry-run
 ```
 
 ## Configuration
