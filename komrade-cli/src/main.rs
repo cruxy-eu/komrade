@@ -1,4 +1,6 @@
+mod commands;
 mod log;
+mod table;
 
 use clap::{Parser, Subcommand};
 use komrade_core::{
@@ -55,6 +57,8 @@ enum Commands {
         #[arg(long)]
         no_tmux: bool,
     },
+    /// List all sessions
+    List,
 }
 
 #[tokio::main]
@@ -71,6 +75,9 @@ async fn main() -> Result<(), Error> {
             no_tmux,
         } => {
             start_worktree(description, branch, config, no_tmux).await?;
+        }
+        Commands::List => {
+            commands::list_sessions()?;
         }
     }
 
