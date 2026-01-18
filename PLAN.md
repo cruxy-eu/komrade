@@ -218,9 +218,9 @@ target = "./releases"
 - [x] Basic `komrade start` command
 
 ## Phase 1.5: Session Management
-- [ ] Add `id` and `prompt` fields to session
-- [ ] Central registry module (`~/.local/share/komrade/sessions/`)
-- [ ] Session matching logic (fuzzy, partial)
+- [x] Add `id` and `prompt` fields to session
+- [x] Central registry module (`~/.local/share/komrade/sessions/`)
+- [x] Session matching logic (fuzzy, partial)
 - [ ] `komrade list` command
 - [ ] `komrade tree` command
 - [ ] `komrade rm` command

@@ -6,9 +6,9 @@ use komrade_core::{
     config::ConfigError,
     git::{GitBackend, GitError, GitoxideBackend},
     worktree::{expand_path, SessionManager, StartOptions, WorktreeError},
-    ConfigResolver, Session, Store, StoreError,
+    ConfigResolver, Registry, RegistryError,
 };
-use komrade_tmux::{TmuxError, TmuxStore, TmuxWindow};
+use komrade_tmux::{TmuxError, TmuxWindow};
 use thiserror::Error;
 use tracing::info;
 
@@ -23,7 +23,7 @@ pub enum Error {
     #[error(transparent)]
     Tmux(#[from] TmuxError),
     #[error(transparent)]
-    Store(#[from] StoreError),
+    Registry(#[from] RegistryError),
 }
 
 #[derive(Parser)]
@@ -110,30 +110,31 @@ async fn start_worktree(
         _ => GitoxideBackend::open_current_dir()?,
     };
     let current_branch = git.current_branch().ok();
-    let repo_root = git.repo_root()?;
     let current_dir = std::env::current_dir().ok();
     let session_manager = SessionManager::new(git);
 
-    let session_path = session_manager.start(StartOptions {
+    let session = session_manager.start(StartOptions {
         branch_name: &branch_name,
         dir_name: &worktree_dir_name,
+        prompt: &input,
         config: Some(&config.worktree),
         config_dir: config.config_dir.as_deref(),
         current_session: current_dir.as_deref(),
         source_branch: current_branch.as_deref(),
     })?;
-    println!("Created session at: {}", session_path.display());
+
+    // Register session in central registry
+    let registry = Registry::new()?;
+    registry.save(&session)?;
+    info!("Registered session {} in registry", session.short_id());
+
+    println!("Created session at: {}", session.path.display());
+    println!("Session ID: {}", session.short_id());
 
     if !no_tmux && TmuxWindow::is_inside_tmux() {
         let tmux = TmuxWindow::new(&config.tmux);
-        let window_id = tmux.create(&branch_name, &session_path)?;
+        tmux.create(&branch_name, &session.path)?;
         println!("Created tmux window: {}", branch_name);
-
-        // Store session metadata in tmux window options
-        let store = TmuxStore::new();
-        let session = Session::new(window_id, repo_root, session_path, branch_name);
-        store.save(&session).await?;
-        info!("Stored session metadata in tmux window");
     } else if !no_tmux {
         println!("Not inside tmux session, skipping window creation");
     }

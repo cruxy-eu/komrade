@@ -4,6 +4,7 @@ pub use origin::WorktreeOrigin;
 
 use crate::config::WorktreeConfig;
 use crate::git::{GitBackend, GitError};
+use crate::session::Session;
 use origin::{relative_path, OriginError};
 use std::path::{Path, PathBuf};
 use thiserror::Error;
@@ -24,6 +25,8 @@ pub struct StartOptions<'a> {
     pub branch_name: &'a str,
     /// The directory name for the session
     pub dir_name: &'a str,
+    /// The original prompt/description for this session
+    pub prompt: &'a str,
     /// Worktree configuration
     pub config: Option<&'a WorktreeConfig>,
     /// Directory where the config file is located
@@ -44,7 +47,9 @@ impl<G: GitBackend> SessionManager<G> {
     }
 
     /// Start a new session (creates a git worktree)
-    pub fn start(&self, opts: StartOptions) -> Result<PathBuf, WorktreeError> {
+    ///
+    /// Returns the created Session which should be registered with the Registry.
+    pub fn start(&self, opts: StartOptions) -> Result<Session, WorktreeError> {
         let repo_root = self.git.repo_root()?;
 
         // Determine target directory:
@@ -61,17 +66,28 @@ impl<G: GitBackend> SessionManager<G> {
 
         self.git.add_worktree(&session_path, opts.branch_name)?;
 
-        // Write origin file
+        // Create the session
+        let session = Session::new(
+            session_path.clone(),
+            opts.branch_name.to_string(),
+            opts.prompt.to_string(),
+        );
+
+        // Write origin file with session ID
         if let Some(source_branch) = opts.source_branch {
             let from_worktree = opts
                 .current_session
                 .and_then(|cw| relative_path(&session_path, cw));
 
-            let origin = WorktreeOrigin::new(source_branch, from_worktree);
+            let origin = WorktreeOrigin::new(&session.id, source_branch, from_worktree);
+            origin.write(&session_path)?;
+        } else {
+            // Always write the origin file to store the session ID
+            let origin = WorktreeOrigin::new(&session.id, opts.branch_name, None);
             origin.write(&session_path)?;
         }
 
-        Ok(session_path)
+        Ok(session)
     }
 
     fn resolve_target_dir(
@@ -151,41 +167,58 @@ pub fn expand_path(target: &str, base_dir: &Path) -> PathBuf {
 mod tests {
     use super::*;
     use crate::git::MockGitBackend;
+    use tempfile::tempdir;
 
     #[test]
     fn test_session_start_with_config() {
-        let mock = MockGitBackend::new(PathBuf::from("/test/repo"));
+        let dir = tempdir().unwrap();
+        let worktrees_dir = dir.path().join("worktrees");
+        std::fs::create_dir_all(&worktrees_dir).unwrap();
+
+        let mock = MockGitBackend::new(dir.path().join("repo"));
         let manager = SessionManager::new(mock);
 
         let config = WorktreeConfig::new()
             .with_default_target("..")
             .with_rule("feat/*", "./worktrees");
-        let config_dir = PathBuf::from("/projects");
 
-        let result = manager
+        let session = manager
             .start(StartOptions {
                 branch_name: "feat/login",
                 dir_name: "feat-login",
+                prompt: "add login feature",
                 config: Some(&config),
-                config_dir: Some(&config_dir),
+                config_dir: Some(dir.path()),
                 current_session: None,
                 source_branch: None,
             })
             .unwrap();
 
         // Should resolve to config_dir + ./worktrees + dir_name
-        assert_eq!(result, PathBuf::from("/projects/./worktrees/feat-login"));
+        assert_eq!(session.path, worktrees_dir.join("feat-login"));
+        assert_eq!(session.branch, "feat/login");
+        assert_eq!(session.prompt, "add login feature");
+        assert_eq!(session.id.len(), 26); // ULID length
+
+        // Verify origin file was written
+        let origin_file = session.path.join(".komrade.local.toml");
+        assert!(origin_file.exists());
     }
 
     #[test]
     fn test_session_start_without_config() {
-        let mock = MockGitBackend::new(PathBuf::from("/test/repo"));
+        let dir = tempdir().unwrap();
+        let repo_dir = dir.path().join("repo");
+        std::fs::create_dir_all(&repo_dir).unwrap();
+
+        let mock = MockGitBackend::new(repo_dir);
         let manager = SessionManager::new(mock);
 
-        let result = manager
+        let session = manager
             .start(StartOptions {
                 branch_name: "feat/login",
                 dir_name: "feat-login",
+                prompt: "add login",
                 config: None,
                 config_dir: None,
                 current_session: None,
@@ -194,30 +227,33 @@ mod tests {
             .unwrap();
 
         // Should fallback to parent of repo root
-        assert_eq!(result, PathBuf::from("/test/feat-login"));
+        assert_eq!(session.path, dir.path().join("feat-login"));
     }
 
     #[test]
     fn test_session_start_uses_default_target() {
-        let mock = MockGitBackend::new(PathBuf::from("/test/repo"));
+        let dir = tempdir().unwrap();
+        let worktrees_dir = dir.path().join("worktrees");
+        std::fs::create_dir_all(&worktrees_dir).unwrap();
+
+        let mock = MockGitBackend::new(dir.path().join("repo"));
         let manager = SessionManager::new(mock);
 
-        let config = WorktreeConfig::new().with_default_target("~/worktrees");
-        let config_dir = PathBuf::from("/projects");
-        let home = std::env::var("HOME").unwrap_or_else(|_| "/".to_string());
+        let config = WorktreeConfig::new().with_default_target("./worktrees");
 
-        let result = manager
+        let session = manager
             .start(StartOptions {
                 branch_name: "fix/bug",
                 dir_name: "fix-bug",
+                prompt: "fix the bug",
                 config: Some(&config),
-                config_dir: Some(&config_dir),
+                config_dir: Some(dir.path()),
                 current_session: None,
                 source_branch: None,
             })
             .unwrap();
 
-        assert_eq!(result, PathBuf::from(home).join("worktrees/fix-bug"));
+        assert_eq!(session.path, worktrees_dir.join("fix-bug"));
     }
 
     #[test]

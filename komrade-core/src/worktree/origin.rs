@@ -16,6 +16,8 @@ pub enum OriginError {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WorktreeOrigin {
+    /// Session ID (lowercase ULID)
+    pub id: String,
     pub origin: Origin,
 }
 
@@ -28,8 +30,9 @@ pub struct Origin {
 }
 
 impl WorktreeOrigin {
-    pub fn new(branch: impl Into<String>, worktree: Option<String>) -> Self {
+    pub fn new(id: impl Into<String>, branch: impl Into<String>, worktree: Option<String>) -> Self {
         Self {
+            id: id.into(),
             origin: Origin {
                 branch: branch.into(),
                 worktree,
@@ -99,9 +102,15 @@ mod tests {
 
     #[test]
     fn test_worktree_origin_serialization() {
-        let origin = WorktreeOrigin::new("release/0.13", Some("../main".to_string()));
+        let origin = WorktreeOrigin::new(
+            "01aryz6s41tsp7tt7k0k5ks1ks",
+            "release/0.13",
+            Some("../main".to_string()),
+        );
         let toml_str = toml::to_string_pretty(&origin).unwrap();
-        let expected = r#"[origin]
+        let expected = r#"id = "01aryz6s41tsp7tt7k0k5ks1ks"
+
+[origin]
 branch = "release/0.13"
 worktree = "../main"
 "#;
@@ -110,9 +119,11 @@ worktree = "../main"
 
     #[test]
     fn test_worktree_origin_serialization_without_worktree() {
-        let origin = WorktreeOrigin::new("main", None);
+        let origin = WorktreeOrigin::new("01aryz6s41tsp7tt7k0k5ks1ks", "main", None);
         let toml_str = toml::to_string_pretty(&origin).unwrap();
-        let expected = r#"[origin]
+        let expected = r#"id = "01aryz6s41tsp7tt7k0k5ks1ks"
+
+[origin]
 branch = "main"
 "#;
         assert_eq!(toml_str, expected);
@@ -120,7 +131,7 @@ branch = "main"
 
     #[test]
     fn test_sibling_dir() {
-        let origin = WorktreeOrigin::new("main", None);
+        let origin = WorktreeOrigin::new("01aryz6s41tsp7tt7k0k5ks1ks", "main", None);
         let current = PathBuf::from("/project/0.13/feature-a");
         assert_eq!(origin.sibling_dir(&current), PathBuf::from("/project/0.13"));
     }

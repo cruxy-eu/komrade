@@ -67,6 +67,9 @@ impl GitBackend for MockGitBackend {
         if path.exists() {
             return Err(GitError::WorktreeExists(path.display().to_string()));
         }
+        // Create the worktree directory (mock simulates git worktree add)
+        std::fs::create_dir_all(path)
+            .map_err(|e| GitError::WorktreeExists(format!("Failed to create directory: {}", e)))?;
         self.worktrees
             .borrow_mut()
             .push((path.clone(), branch.to_string()));
@@ -122,16 +125,18 @@ mod tests {
 
     #[test]
     fn test_mock_worktree_tracking() {
-        let mock = MockGitBackend::new(PathBuf::from("/test/repo"));
+        let dir = tempfile::tempdir().unwrap();
+        let mock = MockGitBackend::new(dir.path().join("repo"));
 
-        mock.add_worktree(&PathBuf::from("/test/worktree1"), "branch1")
-            .unwrap();
-        mock.add_worktree(&PathBuf::from("/test/worktree2"), "branch2")
-            .unwrap();
+        let wt1 = dir.path().join("worktree1");
+        let wt2 = dir.path().join("worktree2");
+
+        mock.add_worktree(&wt1, "branch1").unwrap();
+        mock.add_worktree(&wt2, "branch2").unwrap();
 
         let worktrees = mock.created_worktrees();
         assert_eq!(worktrees.len(), 2);
-        assert_eq!(worktrees[0], (PathBuf::from("/test/worktree1"), "branch1".to_string()));
-        assert_eq!(worktrees[1], (PathBuf::from("/test/worktree2"), "branch2".to_string()));
+        assert_eq!(worktrees[0], (wt1, "branch1".to_string()));
+        assert_eq!(worktrees[1], (wt2, "branch2".to_string()));
     }
 }

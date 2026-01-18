@@ -19,6 +19,10 @@ thiserror = "2"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 reqwest = { version = "0.12", features = ["json"] }
+ulid = { version = "1", features = ["serde"] }
+dirs = "6"
+chrono = { version = "0.4", features = ["serde"] }
+tempfile = "3"
 komrade-core = { path = "komrade-core" }
 komrade-tmux = { path = "komrade-tmux" }
 
