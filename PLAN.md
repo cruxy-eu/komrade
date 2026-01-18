@@ -221,7 +221,7 @@ target = "./releases"
 - [x] Add `id` and `prompt` fields to session
 - [x] Central registry module (`~/.local/share/komrade/sessions/`)
 - [x] Session matching logic (fuzzy, partial)
-- [ ] `komrade list` command
+- [x] `komrade list` command
 - [ ] `komrade tree` command
 - [ ] `komrade rm` command
 - [ ] `komrade open` command
