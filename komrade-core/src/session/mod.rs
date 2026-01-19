@@ -62,9 +62,10 @@ impl Session {
         self.path.file_name().and_then(|n| n.to_str())
     }
 
-    /// Get a short ID (first 8 characters)
+    /// Get a short ID (last 8 characters - the random part of ULID)
     pub fn short_id(&self) -> &str {
-        &self.id[..8.min(self.id.len())]
+        let len = self.id.len();
+        &self.id[len.saturating_sub(8)..]
     }
 }
 
