@@ -13,16 +13,12 @@ pub fn list_sessions() -> Result<(), Error> {
 
     let mut table = Table::new().headers(vec!["ID", "PATH", "BRANCH", "STATUS", "PROMPT"]);
     for session in sessions {
-        let status = if session.path.exists() {
-            "ok".to_string()
-        } else {
-            "stale".to_string()
-        };
+        let status = if session.is_stale() { "stale" } else { "ok" };
         table = table.row(vec![
             session.short_id().to_string(),
             session.short_path(),
             session.branch.clone(),
-            status,
+            status.to_string(),
             format!("\"{}\"", session.prompt),
         ]);
     }

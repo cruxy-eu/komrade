@@ -98,7 +98,7 @@ impl Registry {
             if path.extension().is_some_and(|ext| ext == "toml") {
                 match self.load_session(&path) {
                     Ok(session) => {
-                        if session.path.exists() || opts.include_stale {
+                        if !session.is_stale() || opts.include_stale {
                             sessions.push(session);
                         }
                     }

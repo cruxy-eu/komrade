@@ -41,10 +41,9 @@ pub fn open_session(query: &str) -> Result<(), Error> {
         std::process::exit(1);
     }
 
-    // Check if worktree still exists
-    if !session.path.exists() {
+    if session.is_stale() {
         eprintln!(
-            "Session '{}' worktree no longer exists at {}",
+            "Session '{}' is stale (worktree no longer exists at {})",
             session.short_id(),
             session.path.display()
         );

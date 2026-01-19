@@ -13,7 +13,7 @@ pub enum SessionServiceError {
 /// Service for session lifecycle management.
 ///
 /// This service handles:
-/// - Creating sessions (generating ULID, storing in registry)
+/// - Creating sessions (generating ID, storing in registry)
 /// - Deleting sessions (removing from registry)
 /// - Listing sessions
 ///

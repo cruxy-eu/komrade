@@ -29,8 +29,7 @@ pub fn remove_session(query: &str, force: bool) -> Result<(), Error> {
 
     let session = matches[0];
 
-    // Check if worktree exists
-    if session.path.exists() {
+    if !session.is_stale() {
         // Check for uncommitted changes
         if !force && has_uncommitted_changes(&session.path)? {
             eprintln!(

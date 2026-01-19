@@ -9,9 +9,9 @@ pub use service::{SessionService, SessionServiceError};
 pub use tree::{SessionNode, SessionTree};
 
 use chrono::{DateTime, Utc};
+use nanoid::nanoid;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
-use nanoid::nanoid;
 
 const ID_ALPHABET: [char; 36] = [
     '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i',
@@ -21,7 +21,7 @@ const ID_ALPHABET: [char; 36] = [
 /// A komrade session representing a worktree with its associated context
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Session {
-    /// Unique identifier (lowercase ULID)
+    /// Unique identifier
     pub id: String,
     /// Path to the worktree directory
     pub path: PathBuf,
@@ -70,6 +70,11 @@ impl Session {
     /// Get a short ID (first 8 characters)
     pub fn short_id(&self) -> &str {
         &self.id[..8.min(self.id.len())]
+    }
+
+    /// Check if the session is stale (worktree no longer exists)
+    pub fn is_stale(&self) -> bool {
+        !self.path.exists()
     }
 
     /// Get a shortened path for display: ~/g/t/k/main instead of /Users/tom/git/tomverelst/komrade/main
@@ -128,7 +133,12 @@ mod tests {
         // nanoid is 21 characters
         assert_eq!(session.id.len(), 21);
         // Should be lowercase alphanumeric only
-        assert!(session.id.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit()));
+        assert!(
+            session
+                .id
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+        );
     }
 
     #[test]
