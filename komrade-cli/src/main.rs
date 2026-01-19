@@ -77,6 +77,11 @@ enum Commands {
         #[arg(short, long)]
         force: bool,
     },
+    /// Open a session in a tmux window (or switch to it if already open)
+    Open {
+        /// Session query (id, directory name, branch, or prompt word)
+        query: String,
+    },
 }
 
 #[tokio::main]
@@ -110,6 +115,9 @@ async fn main() -> Result<(), Error> {
         }
         Commands::Rm { query, force } => {
             commands::remove_session(&query, force)?;
+        }
+        Commands::Open { query } => {
+            commands::open_session(&query)?;
         }
     }
 

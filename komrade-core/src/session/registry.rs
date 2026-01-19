@@ -1,17 +1,25 @@
-use super::tree::SessionTree;
 use super::Session;
+use super::tree::SessionTree;
 use crate::worktree::OriginError;
 use std::fs;
 use std::path::{Path, PathBuf};
 use thiserror::Error;
 
 /// Options for listing sessions
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct ListOpts {
     /// Include sessions whose worktree path no longer exists.
     /// When false (default), only sessions with existing paths are returned.
     /// When true, all sessions are returned including stale ones.
     pub include_stale: bool,
+}
+
+impl Default for ListOpts {
+    fn default() -> Self {
+        Self {
+            include_stale: true,
+        }
+    }
 }
 
 impl ListOpts {

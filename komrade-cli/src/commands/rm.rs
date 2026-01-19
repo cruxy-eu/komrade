@@ -1,5 +1,5 @@
 use crate::Error;
-use komrade_core::{ListOpts, Registry, SessionMatcher};
+use komrade_core::{ListOpts, Registry, SessionMatch};
 use std::path::Path;
 use std::process::Command;
 
@@ -7,7 +7,7 @@ pub fn remove_session(query: &str, force: bool) -> Result<(), Error> {
     let registry = Registry::new()?;
     let sessions = registry.list(ListOpts::new().include_stale(true))?;
 
-    let matches = SessionMatcher::find_matches(&sessions, query);
+    let matches = sessions.find_matches(query);
 
     if matches.is_empty() {
         eprintln!("No session found matching '{}'", query);

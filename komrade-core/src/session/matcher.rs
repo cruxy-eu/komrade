@@ -1,9 +1,7 @@
 use super::Session;
 
-/// Match sessions by various criteria
-pub struct SessionMatcher;
-
-impl SessionMatcher {
+/// Extension trait for matching sessions by query
+pub trait SessionMatch {
     /// Find sessions matching a query string
     ///
     /// Matches against (in order of priority):
@@ -12,16 +10,23 @@ impl SessionMatcher {
     /// 3. Directory name match
     /// 4. Branch name match
     /// 5. Prompt word match (partial)
-    pub fn find_matches<'a>(sessions: &'a [Session], query: &str) -> Vec<&'a Session> {
+    fn find_matches(&self, query: &str) -> Vec<&Session>;
+
+    /// Find a single session by query, returns None if zero or multiple matches
+    fn find_one(&self, query: &str) -> Option<&Session>;
+}
+
+impl SessionMatch for [Session] {
+    fn find_matches(&self, query: &str) -> Vec<&Session> {
         let query_lower = query.to_lowercase();
 
         // First try exact ID match
-        if let Some(session) = sessions.iter().find(|s| s.id == query_lower) {
+        if let Some(session) = self.iter().find(|s| s.id == query_lower) {
             return vec![session];
         }
 
         // Try ID prefix match
-        let id_matches: Vec<_> = sessions
+        let id_matches: Vec<_> = self
             .iter()
             .filter(|s| s.id.starts_with(&query_lower))
             .collect();
@@ -30,7 +35,7 @@ impl SessionMatcher {
         }
 
         // Try directory name match
-        let dir_matches: Vec<_> = sessions
+        let dir_matches: Vec<_> = self
             .iter()
             .filter(|s| {
                 s.dir_name()
@@ -42,7 +47,7 @@ impl SessionMatcher {
         }
 
         // Try branch name match
-        let branch_matches: Vec<_> = sessions
+        let branch_matches: Vec<_> = self
             .iter()
             .filter(|s| s.branch.to_lowercase().contains(&query_lower))
             .collect();
@@ -51,9 +56,9 @@ impl SessionMatcher {
         }
 
         // Try prompt word match
-        let prompt_matches: Vec<_> = sessions
+        let prompt_matches: Vec<_> = self
             .iter()
-            .filter(|s| Self::matches_prompt(&s.prompt, &query_lower))
+            .filter(|s| matches_prompt(&s.prompt, &query_lower))
             .collect();
         if !prompt_matches.is_empty() {
             return prompt_matches;
@@ -62,23 +67,22 @@ impl SessionMatcher {
         vec![]
     }
 
-    /// Check if any word in the prompt matches the query
-    fn matches_prompt(prompt: &str, query: &str) -> bool {
-        prompt
-            .to_lowercase()
-            .split_whitespace()
-            .any(|word| word.contains(query))
-    }
-
-    /// Find a single session by query, returns None if zero or multiple matches
-    pub fn find_one<'a>(sessions: &'a [Session], query: &str) -> Option<&'a Session> {
-        let matches = Self::find_matches(sessions, query);
+    fn find_one(&self, query: &str) -> Option<&Session> {
+        let matches = self.find_matches(query);
         if matches.len() == 1 {
             Some(matches[0])
         } else {
             None
         }
     }
+}
+
+/// Check if any word in the prompt matches the query
+fn matches_prompt(prompt: &str, query: &str) -> bool {
+    prompt
+        .to_lowercase()
+        .split_whitespace()
+        .any(|word| word.contains(query))
 }
 
 #[cfg(test)]
@@ -114,7 +118,7 @@ mod tests {
             ),
         ];
 
-        let matches = SessionMatcher::find_matches(&sessions, "01aryz6s41tsp7tt7k0k5ks1ks");
+        let matches = sessions.find_matches("01aryz6s41tsp7tt7k0k5ks1ks");
         assert_eq!(matches.len(), 1);
         assert_eq!(matches[0].branch, "fix/bug");
     }
@@ -136,7 +140,7 @@ mod tests {
             ),
         ];
 
-        let matches = SessionMatcher::find_matches(&sessions, "01aryz6s41");
+        let matches = sessions.find_matches("01aryz6s41");
         assert_eq!(matches.len(), 1);
         assert_eq!(matches[0].branch, "fix/bug");
     }
@@ -158,7 +162,7 @@ mod tests {
             ),
         ];
 
-        let matches = SessionMatcher::find_matches(&sessions, "fix-bug");
+        let matches = sessions.find_matches("fix-bug");
         assert_eq!(matches.len(), 1);
         assert_eq!(matches[0].branch, "fix/bug");
     }
@@ -180,7 +184,7 @@ mod tests {
             ),
         ];
 
-        let matches = SessionMatcher::find_matches(&sessions, "api-bug");
+        let matches = sessions.find_matches("api-bug");
         assert_eq!(matches.len(), 1);
         assert_eq!(matches[0].branch, "fix/api-bug");
     }
@@ -202,7 +206,7 @@ mod tests {
             ),
         ];
 
-        let matches = SessionMatcher::find_matches(&sessions, "stupid");
+        let matches = sessions.find_matches("stupid");
         assert_eq!(matches.len(), 1);
         assert_eq!(matches[0].prompt, "fix this stupid thing");
     }
@@ -216,9 +220,9 @@ mod tests {
             "Fix the BUG",
         )];
 
-        assert_eq!(SessionMatcher::find_matches(&sessions, "fix-bug").len(), 1);
-        assert_eq!(SessionMatcher::find_matches(&sessions, "FIX-BUG").len(), 1);
-        assert_eq!(SessionMatcher::find_matches(&sessions, "bug").len(), 1);
+        assert_eq!(sessions.find_matches("fix-bug").len(), 1);
+        assert_eq!(sessions.find_matches("FIX-BUG").len(), 1);
+        assert_eq!(sessions.find_matches("bug").len(), 1);
     }
 
     #[test]
@@ -239,10 +243,10 @@ mod tests {
         ];
 
         // "fix" matches both
-        assert!(SessionMatcher::find_one(&sessions, "fix").is_none());
+        assert!(sessions.find_one("fix").is_none());
 
         // Specific match works
-        assert!(SessionMatcher::find_one(&sessions, "bug-1").is_some());
+        assert!(sessions.find_one("bug-1").is_some());
     }
 
     #[test]
@@ -254,7 +258,7 @@ mod tests {
             "fix the bug",
         )];
 
-        let matches = SessionMatcher::find_matches(&sessions, "nonexistent");
+        let matches = sessions.find_matches("nonexistent");
         assert!(matches.is_empty());
     }
 }
