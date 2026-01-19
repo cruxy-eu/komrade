@@ -71,6 +71,46 @@ impl Session {
     pub fn short_id(&self) -> &str {
         &self.id[..8.min(self.id.len())]
     }
+
+    /// Get a shortened path for display: ~/g/t/k/main instead of /Users/tom/git/tomverelst/komrade/main
+    pub fn short_path(&self) -> String {
+        let path_str = self.path.display().to_string();
+
+        // Replace home directory with ~
+        let shortened = if let Some(home) = dirs::home_dir() {
+            let home_str = home.display().to_string();
+            if path_str.starts_with(&home_str) {
+                path_str.replacen(&home_str, "~", 1)
+            } else {
+                path_str
+            }
+        } else {
+            path_str
+        };
+
+        // Split into components, filter out empty
+        let parts: Vec<&str> = shortened.split('/').filter(|s| !s.is_empty()).collect();
+        if parts.len() <= 2 {
+            return shortened;
+        }
+
+        // Keep first and last, shorten middle
+        let mut result = Vec::new();
+        for (i, part) in parts.iter().enumerate() {
+            if i == 0 || i == parts.len() - 1 {
+                result.push(part.to_string());
+            } else {
+                // Take first char of middle directories
+                result.push(part.chars().next().unwrap_or('.').to_string());
+            }
+        }
+
+        if shortened.starts_with('/') {
+            format!("/{}", result.join("/"))
+        } else {
+            result.join("/")
+        }
+    }
 }
 
 #[cfg(test)]
@@ -111,5 +151,17 @@ mod tests {
         );
 
         assert_eq!(session.dir_name(), Some("fix-bug"));
+    }
+
+    #[test]
+    fn test_session_short_path() {
+        let session = Session::new(
+            PathBuf::from("/home/user/git/project/worktree"),
+            "fix/api-bug".to_string(),
+            "fix the api bug".to_string(),
+        );
+
+        // First and last kept, middle shortened to first char
+        assert_eq!(session.short_path(), "/home/u/g/p/worktree");
     }
 }

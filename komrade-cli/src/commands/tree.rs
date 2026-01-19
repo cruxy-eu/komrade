@@ -39,7 +39,7 @@ fn print_nodes(nodes: &[&SessionNode], prefix: &str, is_orphan: bool) {
         let is_last = i == nodes.len() - 1;
         let connector = if is_last { "└── " } else { "├── " };
 
-        let dir_name = node.session.dir_name().unwrap_or("-");
+        let path = node.session.short_path();
         let branch_info = format!("({})", node.session.branch);
         let origin_info = if is_orphan {
             node.origin_branch()
@@ -56,7 +56,7 @@ fn print_nodes(nodes: &[&SessionNode], prefix: &str, is_orphan: bool) {
 
         println!(
             "{}{}{}{} {}{}",
-            prefix, connector, dir_name, stale_indicator, branch_info, origin_info
+            prefix, connector, path, stale_indicator, branch_info, origin_info
         );
 
         // Recursively print children

@@ -11,7 +11,7 @@ pub fn list_sessions() -> Result<(), Error> {
         return Ok(());
     }
 
-    let mut table = Table::new().headers(vec!["ID", "DIR", "BRANCH", "STATUS", "PROMPT"]);
+    let mut table = Table::new().headers(vec!["ID", "PATH", "BRANCH", "STATUS", "PROMPT"]);
     for session in sessions {
         let status = if session.path.exists() {
             "ok".to_string()
@@ -20,7 +20,7 @@ pub fn list_sessions() -> Result<(), Error> {
         };
         table = table.row(vec![
             session.short_id().to_string(),
-            session.dir_name().unwrap_or("-").to_string(),
+            session.short_path(),
             session.branch.clone(),
             status,
             format!("\"{}\"", session.prompt),
