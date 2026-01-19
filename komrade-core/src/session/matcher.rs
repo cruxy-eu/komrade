@@ -29,15 +29,6 @@ impl SessionMatcher {
             return id_matches;
         }
 
-        // Try ID suffix match (short_id returns last 8 chars)
-        let id_suffix_matches: Vec<_> = sessions
-            .iter()
-            .filter(|s| s.id.ends_with(&query_lower))
-            .collect();
-        if !id_suffix_matches.is_empty() {
-            return id_suffix_matches;
-        }
-
         // Try directory name match
         let dir_matches: Vec<_> = sessions
             .iter()
@@ -146,29 +137,6 @@ mod tests {
         ];
 
         let matches = SessionMatcher::find_matches(&sessions, "01aryz6s41");
-        assert_eq!(matches.len(), 1);
-        assert_eq!(matches[0].branch, "fix/bug");
-    }
-
-    #[test]
-    fn test_match_by_id_suffix() {
-        let sessions = vec![
-            make_session(
-                "01aryz6s41tsp7tt7k0k5ks1ks",
-                "/project/fix-bug",
-                "fix/bug",
-                "fix the bug",
-            ),
-            make_session(
-                "01aryz6s42abc8tt9k1k6ks2lt",
-                "/project/feat-login",
-                "feat/login",
-                "add login",
-            ),
-        ];
-
-        // Match by last 8 chars (short_id)
-        let matches = SessionMatcher::find_matches(&sessions, "k5ks1ks");
         assert_eq!(matches.len(), 1);
         assert_eq!(matches[0].branch, "fix/bug");
     }

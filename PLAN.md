@@ -12,7 +12,7 @@ A Rust CLI tool for managing git worktrees with smart branch naming, tmux integr
 - **thiserror + tracing** - errors with context + logging
 - **toml + serde** - config parsing
 - **dirs** - XDG directory paths
-- **ulid** - session IDs (lowercase, e.g., `01aryz6s41tsp7tt7k0k5ks1ks`)
+- **nanoid** - session IDs (random 21-char lowercase alphanumeric)
 
 ## Project Structure
 ```

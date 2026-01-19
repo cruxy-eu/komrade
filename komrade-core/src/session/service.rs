@@ -101,7 +101,7 @@ mod tests {
         assert_eq!(session.path, worktree_path);
         assert_eq!(session.branch, "feat/test");
         assert_eq!(session.prompt, "test feature");
-        assert_eq!(session.id.len(), 26); // ULID length
+        assert_eq!(session.id.len(), 21); // nanoid length
     }
 
     #[test]

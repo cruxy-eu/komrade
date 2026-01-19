@@ -11,7 +11,12 @@ pub use tree::{SessionNode, SessionTree};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
-use ulid::Ulid;
+use nanoid::nanoid;
+
+const ID_ALPHABET: [char; 36] = [
+    '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i',
+    'j', 'k', 'l', 'm', 'n', 'o', 'p', 'q', 'r', 's', 't', 'u', 'v', 'w', 'x', 'y', 'z',
+];
 
 /// A komrade session representing a worktree with its associated context
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -29,10 +34,10 @@ pub struct Session {
 }
 
 impl Session {
-    /// Create a new session with a generated ULID
+    /// Create a new session with a generated nanoid
     pub fn new(path: PathBuf, branch: String, prompt: String) -> Self {
         Self {
-            id: Ulid::new().to_string().to_lowercase(),
+            id: nanoid!(21, &ID_ALPHABET),
             path,
             branch,
             prompt,
@@ -62,10 +67,9 @@ impl Session {
         self.path.file_name().and_then(|n| n.to_str())
     }
 
-    /// Get a short ID (last 8 characters - the random part of ULID)
+    /// Get a short ID (first 8 characters)
     pub fn short_id(&self) -> &str {
-        let len = self.id.len();
-        &self.id[len.saturating_sub(8)..]
+        &self.id[..8.min(self.id.len())]
     }
 }
 
@@ -74,17 +78,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_session_new_generates_ulid() {
+    fn test_session_new_generates_nanoid() {
         let session = Session::new(
             PathBuf::from("/project/fix-bug"),
             "fix/api-bug".to_string(),
             "fix the api bug".to_string(),
         );
 
-        // ULID is 26 characters
-        assert_eq!(session.id.len(), 26);
-        // Should be lowercase
-        assert_eq!(session.id, session.id.to_lowercase());
+        // nanoid is 21 characters
+        assert_eq!(session.id.len(), 21);
+        // Should be lowercase alphanumeric only
+        assert!(session.id.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit()));
     }
 
     #[test]

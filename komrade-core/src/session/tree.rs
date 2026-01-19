@@ -163,7 +163,7 @@ mod tests {
 
     fn make_session(path: &std::path::Path, branch: &str) -> Session {
         Session::with_id(
-            ulid::Ulid::new().to_string().to_lowercase(),
+            nanoid::nanoid!(),
             path.to_path_buf(),
             branch.to_string(),
             format!("test {}", branch),
