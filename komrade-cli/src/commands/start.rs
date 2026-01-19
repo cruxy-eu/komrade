@@ -5,7 +5,7 @@ use komrade_core::{
     branch::BranchNameBuilder,
     expand_path,
     git::{GitBackend, GitoxideBackend},
-    Registry, SessionService, StartSession, StartSessionInput, WorktreeManager,
+    Registry, StartSession, StartSessionInput, WorktreeManager,
 };
 use komrade_tmux::TmuxWindow;
 use std::path::PathBuf;
@@ -51,13 +51,10 @@ pub fn start_session(args: StartArgs) -> Result<(), Error> {
     let current_branch = git.current_branch().ok();
     let current_dir = std::env::current_dir().ok();
 
-    // Set up domain services
     let worktree_manager = WorktreeManager::new(git);
     let registry = Registry::new()?;
-    let session_service = SessionService::new(registry);
 
-    // Execute the application service
-    let start = StartSession::new(&worktree_manager, &session_service);
+    let start = StartSession::new(&worktree_manager, &registry);
     let session = start.execute(StartSessionInput {
         branch_name: &branch_name,
         dir_name: &worktree_dir_name,

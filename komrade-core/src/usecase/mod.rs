@@ -1,4 +1,4 @@
-//! Application services that orchestrate domain operations.
+//! Use cases that orchestrate domain operations.
 
 mod start_session;
 

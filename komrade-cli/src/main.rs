@@ -4,9 +4,7 @@ mod table;
 
 use clap::{Parser, Subcommand};
 use komrade_core::{
-    config::ConfigError,
-    git::GitError,
-    RegistryError, SessionServiceError, StartSessionError, WorktreeError,
+    config::ConfigError, git::GitError, RegistryError, StartSessionError, WorktreeError,
 };
 use komrade_tmux::TmuxError;
 use thiserror::Error;
@@ -23,8 +21,6 @@ pub enum Error {
     Tmux(#[from] TmuxError),
     #[error(transparent)]
     Registry(#[from] RegistryError),
-    #[error(transparent)]
-    Session(#[from] SessionServiceError),
     #[error(transparent)]
     StartSession(#[from] StartSessionError),
 }

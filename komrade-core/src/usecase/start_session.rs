@@ -2,7 +2,7 @@
 
 use crate::config::WorktreeConfig;
 use crate::git::GitBackend;
-use crate::session::{Session, SessionService, SessionServiceError};
+use crate::session::{Registry, RegistryError, Session};
 use crate::worktree::{WorktreeError, WorktreeManager, WorktreeOptions, WorktreeOrigin};
 use std::path::Path;
 use thiserror::Error;
@@ -12,7 +12,7 @@ pub enum StartSessionError {
     #[error(transparent)]
     Worktree(#[from] WorktreeError),
     #[error(transparent)]
-    Session(#[from] SessionServiceError),
+    Registry(#[from] RegistryError),
     #[error("Failed to write origin file: {0}")]
     Origin(#[from] crate::worktree::OriginError),
 }
@@ -38,21 +38,21 @@ pub struct StartSessionInput<'a> {
 /// Application service that orchestrates the "start session" use case.
 ///
 /// This service coordinates between:
-/// - `WorktreeManager` (worktree domain) - creates git worktrees
-/// - `SessionService` (session domain) - creates and registers sessions
+/// - `WorktreeManager` - creates git worktrees
+/// - `Registry` - persists sessions
 ///
 /// It also handles writing the origin file which needs both the worktree path
 /// and the session ID.
 pub struct StartSession<'a, G: GitBackend> {
     worktree_manager: &'a WorktreeManager<G>,
-    session_service: &'a SessionService,
+    registry: &'a Registry,
 }
 
 impl<'a, G: GitBackend> StartSession<'a, G> {
-    pub fn new(worktree_manager: &'a WorktreeManager<G>, session_service: &'a SessionService) -> Self {
+    pub fn new(worktree_manager: &'a WorktreeManager<G>, registry: &'a Registry) -> Self {
         Self {
             worktree_manager,
-            session_service,
+            registry,
         }
     }
 
@@ -60,7 +60,7 @@ impl<'a, G: GitBackend> StartSession<'a, G> {
     ///
     /// This method:
     /// 1. Creates a git worktree via `WorktreeManager`
-    /// 2. Creates and registers a session via `SessionService`
+    /// 2. Creates and saves a session to the registry
     /// 3. Writes the origin file (`.komrade.local.toml`) with session ID and origin info
     ///
     /// Returns the created `Session`.
@@ -75,12 +75,13 @@ impl<'a, G: GitBackend> StartSession<'a, G> {
             source_branch: input.source_branch,
         })?;
 
-        // 2. Create and register the session
-        let session = self.session_service.create(
+        // 2. Create and save the session
+        let session = Session::new(
             worktree_result.path.clone(),
             worktree_result.branch.clone(),
             input.prompt.to_string(),
-        )?;
+        );
+        self.registry.save(&session)?;
 
         // 3. Write the origin file with session ID
         let origin_branch = worktree_result
@@ -103,7 +104,6 @@ impl<'a, G: GitBackend> StartSession<'a, G> {
 mod tests {
     use super::*;
     use crate::git::MockGitBackend;
-    use crate::session::Registry;
     use tempfile::tempdir;
 
     #[test]
@@ -112,17 +112,12 @@ mod tests {
         let worktrees_dir = dir.path().join("worktrees");
         std::fs::create_dir_all(&worktrees_dir).unwrap();
 
-        // Set up dependencies
         let git = MockGitBackend::new(dir.path().join("repo"));
         let worktree_manager = WorktreeManager::new(git);
-
         let registry = Registry::with_path(dir.path().join("sessions")).unwrap();
-        let session_service = SessionService::new(registry);
-
         let config = WorktreeConfig::new().with_default_target("./worktrees");
 
-        // Execute
-        let start = StartSession::new(&worktree_manager, &session_service);
+        let start = StartSession::new(&worktree_manager, &registry);
         let session = start
             .execute(StartSessionInput {
                 branch_name: "feat/test",
@@ -135,7 +130,6 @@ mod tests {
             })
             .unwrap();
 
-        // Verify session
         assert_eq!(session.branch, "feat/test");
         assert_eq!(session.prompt, "test feature");
         assert_eq!(session.path, worktrees_dir.join("feat-test"));
@@ -144,7 +138,6 @@ mod tests {
         let origin_file = session.path.join(".komrade.local.toml");
         assert!(origin_file.exists());
 
-        // Verify origin contents
         let origin = WorktreeOrigin::read(&session.path).unwrap().unwrap();
         assert_eq!(origin.id, session.id);
         assert_eq!(origin.origin.branch, "feat/test");
@@ -158,13 +151,10 @@ mod tests {
 
         let git = MockGitBackend::new(dir.path().join("repo"));
         let worktree_manager = WorktreeManager::new(git);
-
         let registry = Registry::with_path(dir.path().join("sessions")).unwrap();
-        let session_service = SessionService::new(registry);
-
         let config = WorktreeConfig::new().with_default_target("./worktrees");
 
-        let start = StartSession::new(&worktree_manager, &session_service);
+        let start = StartSession::new(&worktree_manager, &registry);
         let session = start
             .execute(StartSessionInput {
                 branch_name: "feat/child",
@@ -177,7 +167,6 @@ mod tests {
             })
             .unwrap();
 
-        // Verify origin has the source branch
         let origin = WorktreeOrigin::read(&session.path).unwrap().unwrap();
         assert_eq!(origin.origin.branch, "main");
     }
@@ -190,13 +179,10 @@ mod tests {
 
         let git = MockGitBackend::new(dir.path().join("repo"));
         let worktree_manager = WorktreeManager::new(git);
-
         let registry = Registry::with_path(dir.path().join("sessions")).unwrap();
-        let session_service = SessionService::new(registry);
-
         let config = WorktreeConfig::new().with_default_target("./worktrees");
 
-        let start = StartSession::new(&worktree_manager, &session_service);
+        let start = StartSession::new(&worktree_manager, &registry);
         let session = start
             .execute(StartSessionInput {
                 branch_name: "feat/registered",
@@ -209,8 +195,7 @@ mod tests {
             })
             .unwrap();
 
-        // Verify session is in registry
-        let found = session_service.get(&session.id).unwrap();
+        let found = registry.get(&session.id).unwrap();
         assert!(found.is_some());
         assert_eq!(found.unwrap().id, session.id);
     }

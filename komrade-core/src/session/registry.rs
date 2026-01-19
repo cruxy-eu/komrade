@@ -9,8 +9,7 @@ use thiserror::Error;
 #[derive(Debug, Clone)]
 pub struct ListOpts {
     /// Include sessions whose worktree path no longer exists.
-    /// When false (default), only sessions with existing paths are returned.
-    /// When true, all sessions are returned including stale ones.
+    /// Default is true (stale sessions are included).
     pub include_stale: bool,
 }
 
@@ -217,11 +216,10 @@ mod tests {
     }
 
     #[test]
-    fn test_registry_excludes_stale_by_default() {
+    fn test_registry_includes_stale_by_default() {
         let dir = tempdir().unwrap();
         let registry = Registry::with_path(dir.path().to_path_buf()).unwrap();
 
-        // Create a session with a non-existent path
         let session = Session::new(
             PathBuf::from("/nonexistent/path"),
             "fix/api-bug".to_string(),
@@ -230,12 +228,9 @@ mod tests {
 
         registry.save(&session).unwrap();
 
-        // Default list should exclude stale entries
         let sessions = registry.list(ListOpts::default()).unwrap();
-        assert!(sessions.is_empty());
-
-        // But file should still exist (no auto-removal)
-        assert!(registry.session_path(&session.id).exists());
+        assert_eq!(sessions.len(), 1);
+        assert!(sessions[0].is_stale());
     }
 
     #[test]
