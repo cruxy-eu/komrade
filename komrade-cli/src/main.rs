@@ -3,9 +3,7 @@ mod log;
 mod table;
 
 use clap::{Parser, Subcommand};
-use komrade_core::{
-    config::ConfigError, git::GitError, RegistryError, StartSessionError, WorktreeError,
-};
+use komrade_core::{config::ConfigError, RegistryError, StartSessionError};
 use komrade_tmux::TmuxError;
 use thiserror::Error;
 
@@ -13,10 +11,6 @@ use thiserror::Error;
 pub enum Error {
     #[error(transparent)]
     Config(#[from] ConfigError),
-    #[error(transparent)]
-    Git(#[from] GitError),
-    #[error(transparent)]
-    Worktree(#[from] WorktreeError),
     #[error(transparent)]
     Tmux(#[from] TmuxError),
     #[error(transparent)]
@@ -93,7 +87,7 @@ async fn main() -> Result<(), Error> {
             config,
             no_tmux,
         } => {
-            commands::start_session(commands::StartArgs {
+            commands::start(commands::StartArgs {
                 description,
                 branch_override: branch,
                 config_path: config,

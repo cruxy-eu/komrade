@@ -7,7 +7,7 @@ pub mod session;
 pub mod store;
 pub mod worktree;
 
-pub use usecase::{StartSession, StartSessionError, StartSessionInput};
+pub use usecase::{start_session, StartSessionError, StartSessionInput, StartSessionResult};
 pub use config::Config;
 pub use config_resolver::ConfigResolver;
 pub use session::{

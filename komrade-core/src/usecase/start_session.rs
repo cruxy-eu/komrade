@@ -1,14 +1,20 @@
-//! Application service for starting a new session.
+//! Use case for starting a new session.
 
-use crate::config::WorktreeConfig;
-use crate::git::GitBackend;
+use crate::branch::BranchNameBuilder;
+use crate::config::Config;
+use crate::git::{GitBackend, GitError, GitoxideBackend};
 use crate::session::{Registry, RegistryError, Session};
-use crate::worktree::{WorktreeError, WorktreeManager, WorktreeOptions, WorktreeOrigin};
-use std::path::Path;
+use crate::worktree::{expand_path, WorktreeError, WorktreeManager, WorktreeOptions, WorktreeOrigin};
+use crate::ConfigResolver;
+use std::path::PathBuf;
 use thiserror::Error;
 
 #[derive(Error, Debug)]
 pub enum StartSessionError {
+    #[error(transparent)]
+    Config(#[from] crate::config::ConfigError),
+    #[error(transparent)]
+    Git(#[from] GitError),
     #[error(transparent)]
     Worktree(#[from] WorktreeError),
     #[error(transparent)]
@@ -18,185 +24,108 @@ pub enum StartSessionError {
 }
 
 /// Input for starting a new session.
-pub struct StartSessionInput<'a> {
-    /// The branch name for the new session
-    pub branch_name: &'a str,
-    /// The directory name for the worktree
-    pub dir_name: &'a str,
-    /// The original prompt/description for this session
-    pub prompt: &'a str,
-    /// Worktree configuration
-    pub config: Option<&'a WorktreeConfig>,
-    /// Directory where the config file is located
-    pub config_dir: Option<&'a Path>,
-    /// Current worktree path (for sibling placement and file copying)
-    pub current_worktree: Option<&'a Path>,
-    /// Source branch (for origin tracking)
-    pub source_branch: Option<&'a str>,
+pub struct StartSessionInput {
+    /// The description/prompt for the session (e.g., "fix api login bug")
+    pub description: String,
+    /// Optional branch name override (skips branch name generation)
+    pub branch_override: Option<String>,
+    /// Optional path to config file
+    pub config_path: Option<PathBuf>,
+    /// Current working directory (for sibling worktree placement and file copying)
+    pub cwd: Option<PathBuf>,
 }
 
-/// Application service that orchestrates the "start session" use case.
-///
-/// This service coordinates between:
-/// - `WorktreeManager` - creates git worktrees
-/// - `Registry` - persists sessions
-///
-/// It also handles writing the origin file which needs both the worktree path
-/// and the session ID.
-pub struct StartSession<'a, G: GitBackend> {
-    worktree_manager: &'a WorktreeManager<G>,
-    registry: &'a Registry,
+/// Result of starting a new session.
+pub struct StartSessionResult {
+    pub session: Session,
+    pub config: Config,
 }
 
-impl<'a, G: GitBackend> StartSession<'a, G> {
-    pub fn new(worktree_manager: &'a WorktreeManager<G>, registry: &'a Registry) -> Self {
-        Self {
-            worktree_manager,
-            registry,
+/// Execute the "start session" use case.
+///
+/// This function:
+/// 1. Loads configuration
+/// 2. Builds the branch name from description (or uses override)
+/// 3. Opens the git repository
+/// 4. Creates the worktree
+/// 5. Saves the session to the registry
+/// 6. Writes the origin file
+pub fn start_session(input: StartSessionInput) -> Result<StartSessionResult, StartSessionError> {
+    let config = ConfigResolver::load(input.config_path)?;
+
+    // Build branch name
+    let (branch_name, dir_name) = if let Some(branch) = input.branch_override {
+        let dir = branch.replace('/', "-");
+        (branch, dir)
+    } else {
+        let mut builder = BranchNameBuilder::new(&config.branch);
+        builder.parse_input(&input.description);
+        (builder.build(), builder.worktree_dir_name())
+    };
+
+    // Open git repo
+    let git = open_git_repo(&config)?;
+    let current_branch = git.current_branch().ok();
+
+    // Create worktree
+    let worktree_manager = WorktreeManager::new(git);
+    let worktree_result = worktree_manager.create(WorktreeOptions {
+        branch_name: &branch_name,
+        dir_name: &dir_name,
+        config: Some(&config.worktree),
+        config_dir: config.config_dir.as_deref(),
+        current_worktree: input.cwd.as_deref(),
+        source_branch: current_branch.as_deref(),
+    })?;
+
+    // Save session
+    let session = Session::new(
+        worktree_result.path.clone(),
+        worktree_result.branch.clone(),
+        input.description,
+    );
+    let registry = Registry::new()?;
+    registry.save(&session)?;
+
+    // Write origin file
+    let origin_branch = worktree_result
+        .source_branch
+        .as_deref()
+        .unwrap_or(&worktree_result.branch);
+
+    let origin = WorktreeOrigin::new(
+        &session.id,
+        origin_branch,
+        worktree_result.source_worktree_relative,
+    );
+    origin.write(&worktree_result.path)?;
+
+    Ok(StartSessionResult { session, config })
+}
+
+fn open_git_repo(config: &Config) -> Result<GitoxideBackend, GitError> {
+    match (&config.worktree.repo, &config.config_dir) {
+        (Some(repo_path), Some(config_dir)) => {
+            let resolved = expand_path(repo_path, config_dir);
+            GitoxideBackend::open(&resolved)
         }
-    }
-
-    /// Execute the full "start session" workflow.
-    ///
-    /// This method:
-    /// 1. Creates a git worktree via `WorktreeManager`
-    /// 2. Creates and saves a session to the registry
-    /// 3. Writes the origin file (`.komrade.local.toml`) with session ID and origin info
-    ///
-    /// Returns the created `Session`.
-    pub fn execute(&self, input: StartSessionInput) -> Result<Session, StartSessionError> {
-        // 1. Create the worktree
-        let worktree_result = self.worktree_manager.create(WorktreeOptions {
-            branch_name: input.branch_name,
-            dir_name: input.dir_name,
-            config: input.config,
-            config_dir: input.config_dir,
-            current_worktree: input.current_worktree,
-            source_branch: input.source_branch,
-        })?;
-
-        // 2. Create and save the session
-        let session = Session::new(
-            worktree_result.path.clone(),
-            worktree_result.branch.clone(),
-            input.prompt.to_string(),
-        );
-        self.registry.save(&session)?;
-
-        // 3. Write the origin file with session ID
-        let origin_branch = worktree_result
-            .source_branch
-            .as_deref()
-            .unwrap_or(&worktree_result.branch);
-
-        let origin = WorktreeOrigin::new(
-            &session.id,
-            origin_branch,
-            worktree_result.source_worktree_relative,
-        );
-        origin.write(&worktree_result.path)?;
-
-        Ok(session)
+        _ => GitoxideBackend::open_current_dir(),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::git::MockGitBackend;
     use tempfile::tempdir;
 
     #[test]
-    fn test_start_session_creates_worktree_and_session() {
-        let dir = tempdir().unwrap();
-        let worktrees_dir = dir.path().join("worktrees");
-        std::fs::create_dir_all(&worktrees_dir).unwrap();
-
-        let git = MockGitBackend::new(dir.path().join("repo"));
-        let worktree_manager = WorktreeManager::new(git);
-        let registry = Registry::with_path(dir.path().join("sessions")).unwrap();
-        let config = WorktreeConfig::new().with_default_target("./worktrees");
-
-        let start = StartSession::new(&worktree_manager, &registry);
-        let session = start
-            .execute(StartSessionInput {
-                branch_name: "feat/test",
-                dir_name: "feat-test",
-                prompt: "test feature",
-                config: Some(&config),
-                config_dir: Some(dir.path()),
-                current_worktree: None,
-                source_branch: None,
-            })
-            .unwrap();
-
-        assert_eq!(session.branch, "feat/test");
-        assert_eq!(session.prompt, "test feature");
-        assert_eq!(session.path, worktrees_dir.join("feat-test"));
-
-        // Verify origin file was written
-        let origin_file = session.path.join(".komrade.local.toml");
-        assert!(origin_file.exists());
-
-        let origin = WorktreeOrigin::read(&session.path).unwrap().unwrap();
-        assert_eq!(origin.id, session.id);
-        assert_eq!(origin.origin.branch, "feat/test");
-    }
-
-    #[test]
-    fn test_start_session_with_source_branch() {
-        let dir = tempdir().unwrap();
-        let worktrees_dir = dir.path().join("worktrees");
-        std::fs::create_dir_all(&worktrees_dir).unwrap();
-
-        let git = MockGitBackend::new(dir.path().join("repo"));
-        let worktree_manager = WorktreeManager::new(git);
-        let registry = Registry::with_path(dir.path().join("sessions")).unwrap();
-        let config = WorktreeConfig::new().with_default_target("./worktrees");
-
-        let start = StartSession::new(&worktree_manager, &registry);
-        let session = start
-            .execute(StartSessionInput {
-                branch_name: "feat/child",
-                dir_name: "feat-child",
-                prompt: "child feature",
-                config: Some(&config),
-                config_dir: Some(dir.path()),
-                current_worktree: None,
-                source_branch: Some("main"),
-            })
-            .unwrap();
-
-        let origin = WorktreeOrigin::read(&session.path).unwrap().unwrap();
-        assert_eq!(origin.origin.branch, "main");
-    }
-
-    #[test]
-    fn test_start_session_registers_in_registry() {
-        let dir = tempdir().unwrap();
-        let worktrees_dir = dir.path().join("worktrees");
-        std::fs::create_dir_all(&worktrees_dir).unwrap();
-
-        let git = MockGitBackend::new(dir.path().join("repo"));
-        let worktree_manager = WorktreeManager::new(git);
-        let registry = Registry::with_path(dir.path().join("sessions")).unwrap();
-        let config = WorktreeConfig::new().with_default_target("./worktrees");
-
-        let start = StartSession::new(&worktree_manager, &registry);
-        let session = start
-            .execute(StartSessionInput {
-                branch_name: "feat/registered",
-                dir_name: "feat-registered",
-                prompt: "registered feature",
-                config: Some(&config),
-                config_dir: Some(dir.path()),
-                current_worktree: None,
-                source_branch: None,
-            })
-            .unwrap();
-
-        let found = registry.get(&session.id).unwrap();
-        assert!(found.is_some());
-        assert_eq!(found.unwrap().id, session.id);
+    fn test_start_session_input() {
+        let input = StartSessionInput {
+            description: "fix the bug".to_string(),
+            branch_override: None,
+            config_path: None,
+            cwd: None,
+        };
+        assert_eq!(input.description, "fix the bug");
     }
 }

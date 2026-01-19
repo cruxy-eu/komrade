@@ -1,5 +1,5 @@
 use crate::Error;
-use komrade_core::{Config, ListOpts, Registry, SessionMatch};
+use komrade_core::{ConfigResolver, ListOpts, Registry, SessionMatch};
 use komrade_tmux::TmuxWindow;
 use std::path::Path;
 use std::process::Command;
@@ -61,7 +61,7 @@ pub fn open_session(query: &str) -> Result<(), Error> {
         );
     } else {
         // Create a new window
-        let config = Config::load()?;
+        let config = ConfigResolver::load(None)?;
         let tmux = TmuxWindow::new(&config.tmux);
         let name = session.dir_name().unwrap_or(&session.short_id());
         tmux.create(name, &session.path)?;

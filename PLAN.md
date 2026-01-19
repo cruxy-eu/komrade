@@ -240,47 +240,48 @@ target = "./releases"
 - [x] `komrade tree` command
 - [x] `komrade prune` command
 - [x] `komrade rm` command
-- [ ] `komrade open` command
+- [x] `komrade open` command
 - [ ] `--open`/`--no-open` flags for start
 - [ ] Make branch type prefix in dir/window name configurable (e.g., only add `fix-` for bugfix branches, skip prefix for feat/chore/etc)
 
 ## Phase 1.6: Architecture Refactoring
 
-### Problem
-1. `SessionManager` is really a `WorktreeManager` - takes GitBackend, creates worktrees
-2. Session creation and Registry registration are split - caller must remember to register
-3. Business logic in `main.rs::start_worktree()` should be in a command module
+Done. See SPEC.md for style guide.
 
-### Target Architecture
+### Architecture
 ```
 CLI (commands/start.rs) - thin adapter
          │
          ▼
-StartSession (application service)
-   - Orchestrates the full "start" use case
-   - Coordinates WorktreeManager + SessionService
+start_session() (use case function)
+   - Loads config
+   - Opens git repo
+   - Creates worktree
+   - Saves session to registry
+   - Writes origin file
          │
     ┌────┴────┐
     ▼         ▼
-WorktreeManager    SessionService
-(worktree domain)  (session domain)
-- Takes GitBackend - Owns Registry
-- Creates worktree  - Creates Session
-- Copies files      - Returns Session
-- Returns path only
+WorktreeManager    Registry
+- Creates worktree  - Saves/loads sessions
+- Copies files
 ```
 
-### New Files
-- `komrade-core/src/session/service.rs` - `SessionService`
-- `komrade-core/src/application/mod.rs` - Application services
-- `komrade-core/src/application/start_session.rs` - `StartSession`
-- `komrade-cli/src/commands/start.rs` - Thin CLI adapter
+### Key Decisions
+- Use case as function, not struct (no unnecessary DI)
+- No SessionService wrapper (use Registry directly)
+- CLI provides context (cwd), core doesn't assume environment
+- Extension traits for clean APIs (`sessions.find_matches(query)`)
+- Domain methods over leaking internals (`session.is_stale()`)
 
-### Migration Steps
-- [x] Create `SessionService` in session domain (owns Registry)
-- [x] Rename `SessionManager` → `WorktreeManager`, return `WorktreeResult { path, branch }`
-- [x] Create `StartSession` application service
-- [x] Extract CLI to `commands/start.rs`
+### Completed
+- [x] Rename `SessionManager` → `WorktreeManager`
+- [x] Create `start_session` use case function
+- [x] Thin CLI adapter in `commands/start.rs`
+- [x] Remove unnecessary `SessionService` wrapper
+- [x] Rename `application` → `usecase` module
+- [x] Add `Session::is_stale()` method
+- [x] Add `SessionMatch` trait for `sessions.find_matches(query)`
 
 ## Phase 2: Issue Integrations
 - GitHub issues (`start #3`)
