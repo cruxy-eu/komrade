@@ -239,7 +239,7 @@ target = "./releases"
 - [x] `komrade list` command
 - [x] `komrade tree` command
 - [x] `komrade prune` command
-- [ ] `komrade rm` command
+- [x] `komrade rm` command
 - [ ] `komrade open` command
 - [ ] `--open`/`--no-open` flags for start
 - [ ] Make branch type prefix in dir/window name configurable (e.g., only add `fix-` for bugfix branches, skip prefix for feat/chore/etc)

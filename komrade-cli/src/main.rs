@@ -68,6 +68,15 @@ enum Commands {
         #[arg(long)]
         dry_run: bool,
     },
+    /// Remove a session and its associated worktree
+    Rm {
+        /// Session query (id, directory name, branch, or prompt word)
+        query: String,
+
+        /// Force removal even with uncommitted or unpushed changes
+        #[arg(short, long)]
+        force: bool,
+    },
 }
 
 #[tokio::main]
@@ -98,6 +107,9 @@ async fn main() -> Result<(), Error> {
         }
         Commands::Prune { dry_run } => {
             commands::prune_sessions(dry_run)?;
+        }
+        Commands::Rm { query, force } => {
+            commands::remove_session(&query, force)?;
         }
     }
 
