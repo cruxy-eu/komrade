@@ -152,7 +152,7 @@ Behavior:
 ## Session Identification
 
 Multiple ways to match a session:
-- **Long ID**: UD stored in `.komrade.local.toml` (e.g., `01aryz6s41tsp7tt7k0k5ks1ks`)
+- **Long ID**: ID stored in `.komrade.local.toml` (e.g., `01aryz6s41tsp7tt7k0k5ks1ks`)
 - **Short ID**: prefix of long ID (like git/docker, e.g., `01ary`)
 - **Directory name**: the worktree folder name
 - **Tmux window name**: if tmux window exists
