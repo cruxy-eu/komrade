@@ -1,9 +1,12 @@
 layout {
-    pane command="nvim ." size="60%" {
+    pane command="nvim" size="60%" {
+        args "."
         focus true
     }
     pane split_direction="vertical" {
-        pane command="cargo watch -x test"
+        pane command="cargo" {
+            args "watch" "-x" "test"
+        }
         pane
     }
 }

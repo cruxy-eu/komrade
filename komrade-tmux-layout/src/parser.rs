@@ -66,6 +66,17 @@ fn parse_pane(node: &KdlNode) -> Result<Pane, LayoutError> {
         })
         .unwrap_or(false);
 
+    // Parse args from child node: args "arg1" "arg2" ...
+    let args = children_doc
+        .and_then(|c| c.get("args"))
+        .map(|n| {
+            n.entries()
+                .iter()
+                .filter_map(|e| e.value().as_string().map(String::from))
+                .collect()
+        })
+        .unwrap_or_default();
+
     let children = children_doc
         .map(|c| {
             c.nodes()
@@ -79,6 +90,7 @@ fn parse_pane(node: &KdlNode) -> Result<Pane, LayoutError> {
 
     Ok(Pane {
         command,
+        args,
         size,
         split_direction,
         children,
@@ -233,5 +245,23 @@ layout {
         let layout = parse(input).unwrap();
         assert!(!layout.panes[0].focus);
         assert!(layout.panes[1].focus);
+    }
+
+    #[test]
+    fn test_parse_args() {
+        let input = r#"
+layout {
+    pane command="cargo" {
+        args "watch" "-x" "test"
+    }
+}
+"#;
+        let layout = parse(input).unwrap();
+        assert_eq!(layout.panes[0].command, Some("cargo".to_string()));
+        assert_eq!(layout.panes[0].args, vec!["watch", "-x", "test"]);
+        assert_eq!(
+            layout.panes[0].full_command(),
+            Some("cargo watch -x test".to_string())
+        );
     }
 }

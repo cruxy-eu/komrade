@@ -9,6 +9,8 @@ pub struct Layout {
 pub struct Pane {
     /// Command to run in this pane (None = shell)
     pub command: Option<String>,
+    /// Arguments for the command
+    pub args: Vec<String>,
     /// Size of the pane (percentage or fixed)
     pub size: Option<Size>,
     /// How children are arranged when this pane has nested panes
@@ -23,6 +25,7 @@ impl Default for Pane {
     fn default() -> Self {
         Self {
             command: None,
+            args: Vec::new(),
             size: None,
             split_direction: SplitDirection::Horizontal,
             children: Vec::new(),
@@ -40,6 +43,17 @@ impl Pane {
     /// Returns true if this is a leaf pane (no children).
     pub fn is_leaf(&self) -> bool {
         self.children.is_empty()
+    }
+
+    /// Returns the full command string (command + args joined).
+    pub fn full_command(&self) -> Option<String> {
+        self.command.as_ref().map(|cmd| {
+            if self.args.is_empty() {
+                cmd.clone()
+            } else {
+                format!("{} {}", cmd, self.args.join(" "))
+            }
+        })
     }
 }
 

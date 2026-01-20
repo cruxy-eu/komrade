@@ -212,8 +212,8 @@ impl<'a> TmuxWindow<'a> {
             if pane.focus {
                 *focused_pane = Some(pane_id.to_string());
             }
-            if let Some(cmd) = &pane.command {
-                send_keys_to_pane(pane_id, cmd)?;
+            if let Some(cmd) = pane.full_command() {
+                send_keys_to_pane(pane_id, &cmd)?;
             }
         }
         Ok(())
