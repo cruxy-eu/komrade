@@ -290,17 +290,276 @@ WorktreeManager    Registry
 - [x] Add `Session::is_stale()` method
 - [x] Add `SessionMatch` trait for `sessions.find_matches(query)`
 
+## Phase 1.7: Status Check System
+
+An extensible status check system that tracks session health, Claude agent status, git changes, and custom checks. Uses a **plugin architecture** for extensibility.
+
+**Initial Scope**: Core status system + CLI integration (list, tree commands)
+**Future**: TUI grid, Tmux integration, desktop overlay
+
+### Session States
+| State | Description | Visual |
+|-------|-------------|--------|
+| `active` | Worktree exists, ready to use | Green |
+| `working` | Claude agent currently running | Green + spinner |
+| `replied` | Agent finished, awaiting review | Yellow |
+| `stale` | Worktree path no longer exists | Dim gray |
+| `dirty` | Has uncommitted changes | Orange |
+| `ahead` | Has unpushed commits | Blue |
+
+### Status Dimensions
+```
+Session     State              Git        Agent      Activity
+fix/auth    ● active           +45 -12    🤖 working  3m ago
+add/tests   ○ stale            -          -          2d ago
+refactor    ● dirty            +120 -0    ✓ replied   5m ago
+```
+
+### Architecture
+```
+komrade-core/src/status/
+├── mod.rs              # Module exports
+├── types.rs            # SessionState, StatusValue, CheckResult
+├── check.rs            # StatusCheck trait (extensible)
+├── config.rs           # StatusConfig (TOML)
+├── runner.rs           # StatusRunner (orchestration)
+├── output.rs           # StatusOutput trait + adapters
+└── checks/
+    ├── mod.rs          # Registry of built-in checks
+    ├── git_changes.rs  # Uncommitted + unpushed
+    ├── git_stats.rs    # +lines/-lines counts
+    └── shell.rs        # Custom commands
+```
+
+### Key Data Structures
+
+```rust
+pub struct SessionStatus {
+    pub session_id: String,
+    pub state: SessionState,
+    pub git: GitStatus,
+    pub agent: Option<AgentStatus>,
+    pub checks: HashMap<String, CheckResult>,
+    pub last_activity: DateTime<Utc>,
+}
+
+pub struct GitStatus {
+    pub uncommitted: u32,
+    pub unpushed: u32,
+    pub lines_added: u32,
+    pub lines_removed: u32,
+}
+
+pub struct AgentStatus {
+    pub session_id: String,       // Claude session ID for --resume
+    pub state: AgentState,        // idle, working, replied, error
+    pub pid: Option<u32>,         // If currently running
+    pub tool_calls: u32,          // Progress counter
+    pub last_active: DateTime<Utc>,
+}
+```
+
+### StatusCheck Trait
+```rust
+pub trait StatusCheck: Send + Sync {
+    fn id(&self) -> &str;
+    fn name(&self) -> &str;
+    fn check(&self, session: &Session) -> Result<CheckResult, StatusCheckError>;
+    fn requires_worktree(&self) -> bool { true }
+}
+```
+
+### StatusOutput Trait
+```rust
+pub trait StatusOutput {
+    fn format_state(&self, state: &SessionState) -> String;
+    fn format_git(&self, git: &GitStatus) -> String;
+    fn format_agent(&self, agent: &Option<AgentStatus>) -> String;
+    fn format_activity(&self, last: DateTime<Utc>) -> String;
+    fn format_row(&self, status: &SessionStatus) -> Vec<String>;
+}
+```
+
+### Plugin System
+
+Checks are registered via a plugin-style registry pattern:
+
+```rust
+pub struct CheckRegistry {
+    checks: HashMap<String, BoxedStatusCheck>,
+}
+
+impl CheckRegistry {
+    pub fn register(&mut self, check: impl StatusCheck + 'static) { ... }
+    pub fn from_config(config: &StatusConfig) -> Self { ... }
+    pub fn run_all(&self, session: &Session) -> Vec<CheckResult> { ... }
+}
+```
+
+### Custom Checks via Config
+```toml
+[[status.custom]]
+id = "build"
+name = "Build Check"
+command = "cargo"
+args = ["check", "--quiet"]
+success_pattern = ""           # Optional regex for output parsing
+failure_severity = "warning"   # info, warning, error
+```
+
+### Configuration
+```toml
+[status]
+enabled = true
+
+[status.git]
+enabled = true
+show_line_counts = true    # +45 -12 style
+
+[status.agent]
+enabled = true
+track_sessions = true      # Store Claude session IDs
+
+[status.cache]
+enabled = true
+ttl_seconds = 30
+
+[[status.custom]]
+id = "build"
+name = "Build"
+command = "cargo"
+args = ["check", "--quiet"]
+```
+
+### Agent Session Tracking
+
+Store Claude session info alongside komrade sessions:
+```toml
+# ~/.local/share/komrade/sessions/<id>.toml
+[session]
+id = "abc123"
+path = "/path/to/worktree"
+branch = "feat/thing"
+
+[agent]
+claude_session_id = "session-xyz"  # For --resume
+state = "replied"                   # idle, working, replied, error
+tool_calls = 42
+last_active = "2024-01-20T10:30:00Z"
+```
+
+### Implementation Checklist
+
+#### Sub-phase 1: Core Types & Traits
+- [ ] Create `komrade-core/src/status/mod.rs` - module exports
+- [ ] Create `komrade-core/src/status/types.rs` - SessionState, GitStatus, AgentStatus, CheckResult, StatusValue
+- [ ] Create `komrade-core/src/status/check.rs` - StatusCheck trait + CheckRegistry
+
+#### Sub-phase 2: Configuration
+- [ ] Create `komrade-core/src/status/config.rs` - StatusConfig, GitStatusConfig, CustomCheckConfig
+- [ ] Update `komrade-core/src/config.rs` - add `status: StatusConfig` field, update merge logic
+
+#### Sub-phase 3: Built-in Checks
+- [ ] Create `komrade-core/src/status/checks/mod.rs` - check registry
+- [ ] Create `komrade-core/src/status/checks/git_changes.rs` - uncommitted/unpushed counts
+- [ ] Create `komrade-core/src/status/checks/git_stats.rs` - line count diffs (+/-lines)
+- [ ] Create `komrade-core/src/status/checks/shell.rs` - custom command checks
+
+#### Sub-phase 4: Runner & Output
+- [ ] Create `komrade-core/src/status/runner.rs` - StatusRunner orchestration with caching
+- [ ] Create `komrade-core/src/status/output.rs` - StatusOutput trait + CliTableOutput
+
+#### Sub-phase 5: Session Integration
+- [ ] Update `komrade-core/src/session/mod.rs` - add AgentInfo struct to Session
+- [ ] Update session serialization for agent tracking
+
+#### Sub-phase 6: CLI Integration
+- [ ] Update `komrade-cli/src/commands/list.rs` - use StatusRunner, show status columns
+- [ ] Update `komrade-cli/src/commands/tree.rs` - show status indicators in tree view
+- [ ] Add `komrade-cli/src/commands/status.rs` - dedicated `komrade status [session]` command
+- [ ] Update `komrade-cli/src/commands/mod.rs` - add status command
+
+### Files to Modify
+
+| File | Change |
+|------|--------|
+| `komrade-core/src/lib.rs` | Export status module |
+| `komrade-core/src/config.rs` | Add StatusConfig field, update merge logic |
+| `komrade-core/src/session/mod.rs` | Add AgentInfo to Session struct |
+| `komrade-cli/src/commands/mod.rs` | Add status command |
+| `komrade-cli/src/commands/list.rs` | Integrate StatusRunner for status columns |
+| `komrade-cli/src/commands/tree.rs` | Show status indicators in tree |
+
+### New Files
+
+| File | Purpose |
+|------|---------|
+| `komrade-core/src/status/mod.rs` | Module exports |
+| `komrade-core/src/status/types.rs` | SessionState, GitStatus, AgentStatus, CheckResult |
+| `komrade-core/src/status/check.rs` | StatusCheck trait + CheckRegistry |
+| `komrade-core/src/status/config.rs` | StatusConfig, GitStatusConfig, CustomCheckConfig |
+| `komrade-core/src/status/runner.rs` | StatusRunner with caching |
+| `komrade-core/src/status/output.rs` | StatusOutput trait + CliTableOutput |
+| `komrade-core/src/status/checks/mod.rs` | Built-in check registry |
+| `komrade-core/src/status/checks/git_changes.rs` | Uncommitted/unpushed counts |
+| `komrade-core/src/status/checks/git_stats.rs` | Line count diffs (+/-) |
+| `komrade-core/src/status/checks/shell.rs` | Custom command checks |
+| `komrade-cli/src/commands/status.rs` | Dedicated status command |
+
 ## Phase 2: Issue Integrations
 - GitHub issues (`start #3`)
 - Linear issues (`start CYM-123`)
 - Auto-detect branch type from issue labels
 
-## Phase 3: Dioxus GUI
+## Phase 3: Desktop GUI
+
+Desktop overlay with grid of session status tiles. Two framework options:
+
+### Framework Options
+
+| Framework | Pros | Cons |
+|-----------|------|------|
+| **gpui** (Zed's framework) | Fast, Rust-native, GPU-accelerated, excellent for grids | macOS-only currently, less documentation |
+| **Dioxus** | Cross-platform, React-like, good docs | Heavier, web-oriented abstractions |
+
+**Recommendation**: Start with gpui for macOS-first approach (matches Zed's architecture), consider Dioxus if cross-platform is critical.
+
+### Features
 - Desktop overlay with grid of session status tiles
-- Configurable status checks
+- Integrates with Status Check System from Phase 1.7
 - Click to focus tmux window
 - Add EventBus for event-driven architecture (SessionCreated, SessionDeleted)
 - Make tmux window creation event-driven (optional)
+
+### Grid Overlay Concept
+```
+┌─────────────────────────────────┐
+│  ■ ■ ■ ■ ■ ■ ■ ■               │
+│  fix/auth  feat/ui  refactor   │
+│  🟢        🟡       🟠         │
+└─────────────────────────────────┘
+```
+
+### Color Scheme
+- 🟢 Green: Active, clean
+- 🟡 Yellow: Agent replied, needs review
+- 🟠 Orange: Dirty (uncommitted changes)
+- 🔴 Red: Error or stale
+- 🔵 Blue: Ahead (unpushed commits)
+- ⬜ Gray: Inactive/idle
+- 🟣 Purple: Agent working (pulsing)
+
+### Architecture (gpui)
+```
+komrade-gui/
+├── Cargo.toml
+├── src/
+│   ├── main.rs           # Entry point, window setup
+│   ├── app.rs            # App state, event loop
+│   ├── grid.rs           # Grid view component
+│   ├── cell.rs           # Individual session cell
+│   └── theme.rs          # Colors, styling
+```
 
 ## Verification
 1. `cargo build` - compiles
