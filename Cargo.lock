@@ -1324,6 +1324,7 @@ dependencies = [
  "clap",
  "komrade-core",
  "komrade-tmux",
+ "komrade-tmux-layout",
  "thiserror 2.0.17",
  "tokio",
  "toml",

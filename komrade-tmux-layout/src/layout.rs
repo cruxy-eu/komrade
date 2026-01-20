@@ -1,7 +1,47 @@
+/// Template variables for layout substitution.
+#[derive(Debug, Clone, Default)]
+pub struct TemplateVars {
+    /// The original prompt/description (e.g., "fix the auth bug")
+    pub prompt: String,
+    /// The git branch name (e.g., "feat/fix-auth-bug")
+    pub branch: String,
+    /// The worktree directory name (e.g., "fix-auth-bug")
+    pub dir: String,
+}
+
+impl TemplateVars {
+    /// Create new template variables.
+    pub fn new(prompt: impl Into<String>, branch: impl Into<String>, dir: impl Into<String>) -> Self {
+        Self {
+            prompt: prompt.into(),
+            branch: branch.into(),
+            dir: dir.into(),
+        }
+    }
+
+    /// Substitute template variables in a string.
+    /// Replaces `{{prompt}}`, `{{branch}}`, and `{{dir}}` with their values.
+    pub fn substitute(&self, s: &str) -> String {
+        s.replace("{{prompt}}", &self.prompt)
+            .replace("{{branch}}", &self.branch)
+            .replace("{{dir}}", &self.dir)
+    }
+}
+
 /// Represents a complete tmux layout configuration.
 #[derive(Debug, Clone, Default)]
 pub struct Layout {
     pub panes: Vec<Pane>,
+}
+
+impl Layout {
+    /// Substitute template variables in all pane commands and args.
+    /// Returns a new Layout with substituted values.
+    pub fn substitute_variables(&self, vars: &TemplateVars) -> Self {
+        Self {
+            panes: self.panes.iter().map(|p| p.substitute_variables(vars)).collect(),
+        }
+    }
 }
 
 /// Represents a single pane or a container with nested panes.
@@ -54,6 +94,19 @@ impl Pane {
                 format!("{} {}", cmd, self.args.join(" "))
             }
         })
+    }
+
+    /// Substitute template variables in command, args, and children.
+    /// Returns a new Pane with substituted values.
+    pub fn substitute_variables(&self, vars: &TemplateVars) -> Self {
+        Self {
+            command: self.command.as_ref().map(|c| vars.substitute(c)),
+            args: self.args.iter().map(|a| vars.substitute(a)).collect(),
+            size: self.size,
+            split_direction: self.split_direction,
+            children: self.children.iter().map(|p| p.substitute_variables(vars)).collect(),
+            focus: self.focus,
+        }
     }
 }
 
@@ -115,5 +168,58 @@ mod tests {
     fn test_size_as_percent() {
         assert_eq!(Size::Percent(60).as_percent(), Some(60));
         assert_eq!(Size::Fixed(10).as_percent(), None);
+    }
+
+    #[test]
+    fn test_template_vars_substitute() {
+        let vars = TemplateVars::new("fix the auth bug", "feat/fix-auth", "fix-auth");
+
+        assert_eq!(vars.substitute("{{prompt}}"), "fix the auth bug");
+        assert_eq!(vars.substitute("{{branch}}"), "feat/fix-auth");
+        assert_eq!(vars.substitute("{{dir}}"), "fix-auth");
+        assert_eq!(
+            vars.substitute("claude -p \"{{prompt}}\""),
+            "claude -p \"fix the auth bug\""
+        );
+        assert_eq!(vars.substitute("no vars here"), "no vars here");
+    }
+
+    #[test]
+    fn test_pane_substitute_variables() {
+        let vars = TemplateVars::new("fix bug", "feat/fix", "fix");
+        let pane = Pane {
+            command: Some("claude".to_string()),
+            args: vec!["-p".to_string(), "{{prompt}}".to_string()],
+            ..Default::default()
+        };
+
+        let substituted = pane.substitute_variables(&vars);
+        assert_eq!(substituted.command, Some("claude".to_string()));
+        assert_eq!(substituted.args, vec!["-p", "fix bug"]);
+    }
+
+    #[test]
+    fn test_layout_substitute_variables_recursive() {
+        let vars = TemplateVars::new("task", "main", "dir");
+        let layout = Layout {
+            panes: vec![Pane {
+                command: Some("echo".to_string()),
+                args: vec!["{{branch}}".to_string()],
+                children: vec![Pane {
+                    command: Some("{{dir}}".to_string()),
+                    args: vec!["{{prompt}}".to_string()],
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }],
+        };
+
+        let substituted = layout.substitute_variables(&vars);
+        assert_eq!(substituted.panes[0].args, vec!["main"]);
+        assert_eq!(
+            substituted.panes[0].children[0].command,
+            Some("dir".to_string())
+        );
+        assert_eq!(substituted.panes[0].children[0].args, vec!["task"]);
     }
 }

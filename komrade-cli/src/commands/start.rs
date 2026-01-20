@@ -3,6 +3,7 @@
 use crate::Error;
 use komrade_core::{start_session, StartSessionInput};
 use komrade_tmux::TmuxWindow;
+use komrade_tmux_layout::TemplateVars;
 use std::path::PathBuf;
 
 /// Arguments for the start command.
@@ -30,6 +31,16 @@ pub fn start(args: StartArgs) -> Result<(), Error> {
 
         // Check if a layout is configured
         if let Some(layout) = tmux.load_layout(result.config.config_dir.as_deref())? {
+            // Substitute template variables in layout commands
+            let dir_name = result
+                .session
+                .path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("");
+            let vars = TemplateVars::new(&result.session.prompt, &result.session.branch, dir_name);
+            let layout = layout.substitute_variables(&vars);
+
             tmux.create_with_layout(&result.session.branch, &result.session.path, &layout)?;
             println!("Created tmux window with layout: {}", result.session.branch);
         } else {

@@ -223,6 +223,14 @@ default_type = "feat"
 auto_open = false  # --open/--no-open override
 on_create = ["nvim ."]
 
+# Layout with template variables
+# Available: {{prompt}}, {{branch}}, {{dir}}
+layout = """
+layout {
+    pane command="claude" args=["-p", "{{prompt}}"]
+}
+"""
+
 [worktree]
 repo = "./main"  # optional, for gitless dirs
 default_target = "."
@@ -257,6 +265,7 @@ target = "./releases"
 - [x] `komrade open` command
 - [ ] `--open`/`--no-open` flags for start
 - [ ] Make branch type prefix in dir/window name configurable (e.g., only add `fix-` for bugfix branches, skip prefix for feat/chore/etc)
+- [x] Layout template variables (`{{prompt}}`, `{{branch}}`, `{{dir}}`) for passing session context to commands
 
 ## Phase 1.6: Architecture Refactoring
 
