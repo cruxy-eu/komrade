@@ -33,6 +33,12 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
+    /// Initialize a new .komrade.toml configuration file
+    Init {
+        /// Overwrite existing config file
+        #[arg(short, long)]
+        force: bool,
+    },
     /// Start a new worktree with smart branch naming
     Start {
         /// Description for the branch (e.g., "fixing api login-bug")
@@ -103,6 +109,9 @@ async fn main() -> Result<(), Error> {
     let cli = Cli::parse();
 
     match cli.command {
+        Commands::Init { force } => {
+            commands::init(force)?;
+        }
         Commands::Start {
             description,
             branch,
