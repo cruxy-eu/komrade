@@ -4,6 +4,18 @@ default_type = "feat"
 
 [tmux]
 on_create = ["nvim ."]
+# Layout file (path relative to config dir)
+# layout_file = "layout.kdl"
+# Or inline KDL layout
+# layout = """
+# layout {
+#     pane command="nvim ." size="60%"
+#     pane split_direction="vertical" {
+#         pane command="cargo watch -x test"
+#         pane
+#     }
+# }
+# """
 
 [worktree]
 default_target = ".."
