@@ -44,13 +44,20 @@ komrade/
 │       ├── worktree/       # worktree domain
 │       │   ├── mod.rs      # WorktreeManager
 │       │   └── origin.rs   # .komrade.local.toml
+│       ├── status/         # status system core
+│       │   ├── mod.rs      # types, traits, runner
+│       │   ├── check.rs    # StatusCheck trait
+│       │   └── ...
 │       └── git/            # git abstraction
 │           ├── mod.rs      # GitBackend trait
 │           ├── gitoxide.rs # gix implementation
 │           └── mock.rs     # testing
 ├── komrade-tmux/           # tmux integration
+├── komrade-check-git/      # (Phase 1.7) git status plugin
+├── komrade-check-shell/    # (Phase 1.7) shell command plugin
+├── komrade-check-claude/    # (Phase 1.7) Claude Code session tracking plugin
 ├── komrade-integrations/   # (Phase 2) GitHub, Linear APIs
-└── komrade-gui/            # (Phase 3) Dioxus desktop overlay
+└── komrade-gui/            # (Phase 3) Dioxus/gpui desktop overlay
 ```
 
 ## Commands
@@ -316,20 +323,40 @@ refactor    ● dirty            +120 -0    ✓ replied   5m ago
 ```
 
 ### Architecture
+
+Status core lives in `komrade-core`, each check plugin is a separate crate:
+
 ```
-komrade-core/src/status/
-├── mod.rs              # Module exports
-├── types.rs            # SessionState, StatusValue, CheckResult
-├── check.rs            # StatusCheck trait (extensible)
-├── config.rs           # StatusConfig (TOML)
-├── runner.rs           # StatusRunner (orchestration)
-├── output.rs           # StatusOutput trait + adapters
-└── checks/
-    ├── mod.rs          # Registry of built-in checks
-    ├── git_changes.rs  # Uncommitted + unpushed
-    ├── git_stats.rs    # +lines/-lines counts
-    └── shell.rs        # Custom commands
+komrade/
+├── komrade-core/               # Core status system
+│   └── src/status/
+│       ├── mod.rs              # Module exports
+│       ├── types.rs            # SessionState, StatusValue, CheckResult
+│       ├── check.rs            # StatusCheck trait + CheckRegistry
+│       ├── config.rs           # StatusConfig (TOML)
+│       ├── runner.rs           # StatusRunner (orchestration)
+│       └── output.rs           # StatusOutput trait + adapters
+│
+├── komrade-check-git/          # Git status plugin
+│   └── src/
+│       ├── lib.rs              # Plugin registration
+│       ├── changes.rs          # Uncommitted + unpushed counts
+│       └── stats.rs            # Line count diffs (+/-)
+│
+├── komrade-check-shell/        # Shell command plugin
+│   └── src/
+│       └── lib.rs              # Custom command checks
+│
+└── komrade-check-claude/        # Claude Code session tracking plugin
+    └── src/
+        └── lib.rs              # Claude session state, session IDs
 ```
+
+Benefits:
+- Independent versioning per plugin
+- Optional dependencies (e.g., skip Claude tracking if not needed)
+- Clean plugin API for third-party checks
+- Plugins enabled via cargo features in `komrade-cli`
 
 ### Key Data Structures
 
@@ -452,28 +479,35 @@ last_active = "2024-01-20T10:30:00Z"
 
 #### Sub-phase 1: Core Types & Traits
 - [ ] Create `komrade-core/src/status/mod.rs` - module exports
-- [ ] Create `komrade-core/src/status/types.rs` - SessionState, GitStatus, AgentStatus, CheckResult, StatusValue
+- [ ] Create `komrade-core/src/status/types.rs` - SessionState, CheckResult, StatusValue
 - [ ] Create `komrade-core/src/status/check.rs` - StatusCheck trait + CheckRegistry
 
 #### Sub-phase 2: Configuration
-- [ ] Create `komrade-core/src/status/config.rs` - StatusConfig, GitStatusConfig, CustomCheckConfig
+- [ ] Create `komrade-core/src/status/config.rs` - StatusConfig, CustomCheckConfig
 - [ ] Update `komrade-core/src/config.rs` - add `status: StatusConfig` field, update merge logic
 
-#### Sub-phase 3: Built-in Checks
-- [ ] Create `komrade-core/src/status/checks/mod.rs` - check registry
-- [ ] Create `komrade-core/src/status/checks/git_changes.rs` - uncommitted/unpushed counts
-- [ ] Create `komrade-core/src/status/checks/git_stats.rs` - line count diffs (+/-lines)
-- [ ] Create `komrade-core/src/status/checks/shell.rs` - custom command checks
-
-#### Sub-phase 4: Runner & Output
+#### Sub-phase 3: Runner & Output
 - [ ] Create `komrade-core/src/status/runner.rs` - StatusRunner orchestration with caching
 - [ ] Create `komrade-core/src/status/output.rs` - StatusOutput trait + CliTableOutput
 
-#### Sub-phase 5: Session Integration
-- [ ] Update `komrade-core/src/session/mod.rs` - add AgentInfo struct to Session
-- [ ] Update session serialization for agent tracking
+#### Sub-phase 4: Git Check Plugin (`komrade-check-git`)
+- [ ] Create `komrade-check-git/Cargo.toml` - depends on `komrade-core`
+- [ ] Create `komrade-check-git/src/lib.rs` - plugin registration, re-exports
+- [ ] Create `komrade-check-git/src/changes.rs` - uncommitted/unpushed counts
+- [ ] Create `komrade-check-git/src/stats.rs` - line count diffs (+/-)
 
-#### Sub-phase 6: CLI Integration
+#### Sub-phase 5: Shell Check Plugin (`komrade-check-shell`)
+- [ ] Create `komrade-check-shell/Cargo.toml` - depends on `komrade-core`
+- [ ] Create `komrade-check-shell/src/lib.rs` - custom command checks from config
+
+#### Sub-phase 6: Claude Check Plugin (`komrade-check-claude`)
+- [ ] Create `komrade-check-claude/Cargo.toml` - depends on `komrade-core`
+- [ ] Create `komrade-check-claude/src/lib.rs` - ClaudeStatus, session state tracking
+- [ ] Update `komrade-core/src/session/mod.rs` - add optional ClaudeInfo to Session
+- [ ] Update session serialization for Claude tracking
+
+#### Sub-phase 7: CLI Integration
+- [ ] Update `komrade-cli/Cargo.toml` - add plugin crates as optional features
 - [ ] Update `komrade-cli/src/commands/list.rs` - use StatusRunner, show status columns
 - [ ] Update `komrade-cli/src/commands/tree.rs` - show status indicators in tree view
 - [ ] Add `komrade-cli/src/commands/status.rs` - dedicated `komrade status [session]` command
@@ -483,27 +517,38 @@ last_active = "2024-01-20T10:30:00Z"
 
 | File | Change |
 |------|--------|
+| `Cargo.toml` | Add new plugin crates to workspace members |
 | `komrade-core/src/lib.rs` | Export status module |
 | `komrade-core/src/config.rs` | Add StatusConfig field, update merge logic |
-| `komrade-core/src/session/mod.rs` | Add AgentInfo to Session struct |
+| `komrade-core/src/session/mod.rs` | Add optional ClaudeInfo to Session struct |
+| `komrade-cli/Cargo.toml` | Add plugin dependencies as features |
 | `komrade-cli/src/commands/mod.rs` | Add status command |
 | `komrade-cli/src/commands/list.rs` | Integrate StatusRunner for status columns |
 | `komrade-cli/src/commands/tree.rs` | Show status indicators in tree |
 
-### New Files
+### New Crates
+
+| Crate | Purpose |
+|-------|---------|
+| `komrade-check-git` | Git status checks (uncommitted, unpushed, line diffs) |
+| `komrade-check-shell` | Custom shell command checks |
+| `komrade-check-claude` | Claude Code session tracking |
+
+### New Files in `komrade-core`
 
 | File | Purpose |
 |------|---------|
 | `komrade-core/src/status/mod.rs` | Module exports |
-| `komrade-core/src/status/types.rs` | SessionState, GitStatus, AgentStatus, CheckResult |
+| `komrade-core/src/status/types.rs` | SessionState, CheckResult, StatusValue |
 | `komrade-core/src/status/check.rs` | StatusCheck trait + CheckRegistry |
-| `komrade-core/src/status/config.rs` | StatusConfig, GitStatusConfig, CustomCheckConfig |
+| `komrade-core/src/status/config.rs` | StatusConfig, CustomCheckConfig |
 | `komrade-core/src/status/runner.rs` | StatusRunner with caching |
 | `komrade-core/src/status/output.rs` | StatusOutput trait + CliTableOutput |
-| `komrade-core/src/status/checks/mod.rs` | Built-in check registry |
-| `komrade-core/src/status/checks/git_changes.rs` | Uncommitted/unpushed counts |
-| `komrade-core/src/status/checks/git_stats.rs` | Line count diffs (+/-) |
-| `komrade-core/src/status/checks/shell.rs` | Custom command checks |
+
+### New Files in CLI
+
+| File | Purpose |
+|------|---------|
 | `komrade-cli/src/commands/status.rs` | Dedicated status command |
 
 ## Phase 2: Issue Integrations
