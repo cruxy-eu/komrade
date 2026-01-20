@@ -10,7 +10,8 @@
 
 ### Use Cases
 
-Use cases live in `komrade-core/src/usecase/`. They orchestrate domain operations.
+Use cases live in `komrade-core/src/usecase/`.
+They orchestrate domain operations.
 
 ```rust
 // Good: simple function that takes an input struct
@@ -23,7 +24,8 @@ pub struct StartSession<'a, G: GitBackend> {
 }
 ```
 
-The CLI should just pass simple inputs. The core handles all orchestration (loading config, opening git, creating worktrees, etc.).
+The CLI should just pass simple inputs.
+The core handles all orchestration (loading config, opening git, creating worktrees, etc.).
 
 ```rust
 // Good: CLI is thin
@@ -99,7 +101,8 @@ let status = if session.is_stale() { "stale" } else { "ok" };
 
 ### CLI Provides Context
 
-The CLI knows the runtime context. Don't have core assume it.
+The CLI knows the runtime context.
+Don't have core assume it.
 
 ```rust
 // Bad: core reads environment
@@ -139,7 +142,8 @@ pub enum StartSessionError {
 
 ## Testing
 
-Tests live in the same file as the code they test, in a `#[cfg(test)]` module.
+Tests live in the same file as the code they test,
+in a `#[cfg(test)]` module.
 
 ```rust
 #[cfg(test)]
@@ -150,3 +154,53 @@ mod tests {
     fn test_something() { ... }
 }
 ```
+
+## Examples
+
+Example configurations live in `examples/`.
+Each example gets its own directory and should be fully working.
+Prefix directory names with the feature they demonstrate (e.g., `layout-`, `worktree-`).
+
+```
+examples/
+├── layout-dev/          # Editor + test watcher + shell
+│   ├── .komrade.toml
+│   └── layout.kdl
+├── layout-split/        # Simple two-pane split
+│   ├── .komrade.toml
+│   └── layout.kdl
+└── layout-inline/       # Inline KDL in TOML
+    └── .komrade.toml
+```
+
+To use an example,
+copy its `.komrade.toml` (and any referenced files) to your project root.
+
+## Documentation
+
+### One Sentence Per Line
+
+Write documentation as if you were writing code.
+Start a new line at the end of each sentence,
+and split sentences at natural breaks between clauses.
+
+This allows commenting on specific sentences in a pull request.
+If a change is made to a sentence,
+the diff will only show the difference between the old and new sentence,
+not the complete paragraph.
+
+### Guides vs Reference
+
+Guides are written in the second person (you),
+and are intended to be read from start to finish.
+
+Reference material is written in the third person (it),
+and is intended to be used as a reference in non-linear fashion.
+
+### Active Voice
+
+Use the active voice.
+It is more direct, easier to read, and more concise.
+
+- "The item is created" (active)
+- "You can configure the item" (active)

@@ -9,5 +9,6 @@ description = "Tmux integration for komrade"
 
 [dependencies]
 komrade-core.workspace = true
+komrade-tmux-layout.workspace = true
 thiserror.workspace = true
 tracing.workspace = true

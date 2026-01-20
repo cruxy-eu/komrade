@@ -64,7 +64,13 @@ pub fn open_session(query: &str) -> Result<(), Error> {
         let config = ConfigResolver::load(None)?;
         let tmux = TmuxWindow::new(&config.tmux);
         let name = session.dir_name().unwrap_or(&session.short_id());
-        tmux.create(name, &session.path)?;
+
+        // Check if a layout is configured
+        if let Some(layout) = tmux.load_layout(config.config_dir.as_deref())? {
+            tmux.create_with_layout(name, &session.path, &layout)?;
+        } else {
+            tmux.create(name, &session.path)?;
+        }
         println!(
             "Opened session {} ({})",
             session.short_id(),

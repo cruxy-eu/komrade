@@ -27,8 +27,15 @@ pub fn start(args: StartArgs) -> Result<(), Error> {
 
     if !args.no_tmux && TmuxWindow::is_inside_tmux() {
         let tmux = TmuxWindow::new(&result.config.tmux);
-        tmux.create(&result.session.branch, &result.session.path)?;
-        println!("Created tmux window: {}", result.session.branch);
+
+        // Check if a layout is configured
+        if let Some(layout) = tmux.load_layout(result.config.config_dir.as_deref())? {
+            tmux.create_with_layout(&result.session.branch, &result.session.path, &layout)?;
+            println!("Created tmux window with layout: {}", result.session.branch);
+        } else {
+            tmux.create(&result.session.branch, &result.session.path)?;
+            println!("Created tmux window: {}", result.session.branch);
+        }
     } else if !args.no_tmux {
         println!("Not inside tmux session, skipping window creation");
     }

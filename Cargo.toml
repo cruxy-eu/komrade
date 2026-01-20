@@ -1,5 +1,5 @@
 [workspace]
-members = ["komrade-cli", "komrade-core", "komrade-tmux"]
+members = ["komrade-cli", "komrade-core", "komrade-tmux", "komrade-tmux-layout"]
 resolver = "2"
 
 [workspace.package]
@@ -26,6 +26,7 @@ tempfile = "3"
 globset = "0.4"
 komrade-core = { path = "komrade-core" }
 komrade-tmux = { path = "komrade-tmux" }
+komrade-tmux-layout = { path = "komrade-tmux-layout" }
 
 [profile.dev]
 opt-level = 1

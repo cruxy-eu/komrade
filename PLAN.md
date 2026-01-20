@@ -18,28 +18,35 @@ A Rust CLI tool for managing git worktrees with smart branch naming, tmux integr
 ```
 komrade/
 ├── Cargo.toml              # workspace manifest
-├── .komrade.toml.example   # example repo config
-├── komrade-cli/            # CLI binary
-│   ├── Cargo.toml
+├── SPEC.md                 # style guide
+├── PLAN.md                 # this file
+├── komrade-cli/            # CLI binary (thin adapter)
 │   └── src/
-│       └── main.rs
+│       ├── main.rs
+│       └── commands/       # command handlers
+│           ├── start.rs
+│           ├── open.rs
+│           ├── list.rs
+│           ├── rm.rs
+│           └── ...
 ├── komrade-core/           # core logic
-│   ├── Cargo.toml
 │   └── src/
 │       ├── lib.rs
 │       ├── config.rs       # config loading & merging
 │       ├── branch.rs       # branch name parsing & generation
-│       ├── session/        # session management
-│       │   ├── mod.rs      # SessionManager
-│       │   ├── registry.rs # central registry (~/.local/share/komrade/)
-│       │   └── matcher.rs  # fuzzy session matching
-│       ├── worktree/       # worktree operations
-│       │   ├── mod.rs      # worktree creation
+│       ├── usecase/        # use case functions
+│       │   └── start_session.rs
+│       ├── session/        # session domain
+│       │   ├── mod.rs      # Session struct
+│       │   ├── registry.rs # central registry
+│       │   ├── matcher.rs  # SessionMatch trait
+│       │   └── tree.rs     # tree visualization
+│       ├── worktree/       # worktree domain
+│       │   ├── mod.rs      # WorktreeManager
 │       │   └── origin.rs   # .komrade.local.toml
-│       └── git/
-│           ├── mod.rs      # Git trait facade
+│       └── git/            # git abstraction
+│           ├── mod.rs      # GitBackend trait
 │           ├── gitoxide.rs # gix implementation
-│           ├── cli.rs      # fallback git CLI
 │           └── mock.rs     # testing
 ├── komrade-tmux/           # tmux integration
 ├── komrade-integrations/   # (Phase 2) GitHub, Linear APIs
@@ -65,19 +72,19 @@ Flags:
 - `--no-open` - don't open tmux (overrides config)
 - `--branch <name>` - override branch name
 
-### `komrade open [session]`
+### `komrade open <session>`
 Opens/focuses tmux window for a session.
 
 ```bash
-komrade open           # current directory
 komrade open stupid    # match by prompt word
 komrade open a1b2      # match by short ID
+komrade open fix-bug   # match by dir name
 ```
 
 Behavior:
-- Creates tmux window if session exists but no window
-- Focuses existing tmux window
-- On first create: cd into session directory
+- If tmux window exists for session path: switch to it
+- If no window: create new tmux window at session path
+- Fails if session is stale (worktree doesn't exist)
 
 ### `komrade list`
 Lists all sessions.

@@ -1,0 +1,7 @@
+layout {
+    pane command="nvim ." size="60%"
+    pane split_direction="vertical" {
+        pane command="cargo watch -x test"
+        pane
+    }
+}

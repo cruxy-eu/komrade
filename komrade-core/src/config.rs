@@ -122,6 +122,12 @@ impl Default for BranchConfig {
 pub struct TmuxConfig {
     #[serde(default = "default_on_create")]
     pub on_create: Vec<String>,
+    /// Inline KDL layout configuration
+    #[serde(default)]
+    pub layout: Option<String>,
+    /// Path to a KDL layout file (relative to config dir)
+    #[serde(default)]
+    pub layout_file: Option<String>,
 }
 
 fn default_on_create() -> Vec<String> {
@@ -132,6 +138,8 @@ impl Default for TmuxConfig {
     fn default() -> Self {
         Self {
             on_create: default_on_create(),
+            layout: None,
+            layout_file: None,
         }
     }
 }
@@ -231,6 +239,8 @@ impl Config {
                     } else {
                         repo.tmux.on_create
                     },
+                    layout: repo.tmux.layout.or(user.tmux.layout),
+                    layout_file: repo.tmux.layout_file.or(user.tmux.layout_file),
                 },
                 worktree: WorktreeConfig {
                     repo: repo.worktree.repo.or(user.worktree.repo),
@@ -333,6 +343,8 @@ on_create = ["nvim ."]
             },
             tmux: TmuxConfig {
                 on_create: vec!["nvim .".to_string()],
+                layout: None,
+                layout_file: None,
             },
             worktree: WorktreeConfig::default(),
             config_dir: None,
@@ -345,6 +357,8 @@ on_create = ["nvim ."]
             },
             tmux: TmuxConfig {
                 on_create: vec![],
+                layout: None,
+                layout_file: None,
             },
             worktree: WorktreeConfig::default(),
             config_dir: None,

@@ -1,0 +1,12 @@
+[package]
+name = "komrade-tmux-layout"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "KDL-based tmux layout parsing for komrade"
+
+[dependencies]
+kdl = "6"
+thiserror.workspace = true
