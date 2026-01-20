@@ -21,14 +21,14 @@ impl SessionMatch for [Session] {
         let query_lower = query.to_lowercase();
 
         // First try exact ID match
-        if let Some(session) = self.iter().find(|s| s.id == query_lower) {
+        if let Some(session) = self.iter().find(|s| s.id.as_str() == query_lower) {
             return vec![session];
         }
 
         // Try ID prefix match
         let id_matches: Vec<_> = self
             .iter()
-            .filter(|s| s.id.starts_with(&query_lower))
+            .filter(|s| s.id.as_str().starts_with(&query_lower))
             .collect();
         if !id_matches.is_empty() {
             return id_matches;
@@ -88,17 +88,14 @@ fn matches_prompt(prompt: &str, query: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::Utc;
-    use std::path::PathBuf;
 
     fn make_session(id: &str, path: &str, branch: &str, prompt: &str) -> Session {
-        Session::with_id(
-            id.to_string(),
-            PathBuf::from(path),
-            branch.to_string(),
-            prompt.to_string(),
-            Utc::now(),
-        )
+        Session::builder()
+            .id(id)
+            .path(path)
+            .branch(branch)
+            .prompt(prompt)
+            .build()
     }
 
     #[test]

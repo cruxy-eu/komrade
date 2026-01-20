@@ -16,11 +16,57 @@ const ID_ALPHABET: [char; 36] = [
     'j', 'k', 'l', 'm', 'n', 'o', 'p', 'q', 'r', 's', 't', 'u', 'v', 'w', 'x', 'y', 'z',
 ];
 
+/// Unique identifier for a session
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct SessionId(pub String);
+
+impl SessionId {
+    /// Generate a new random session ID
+    pub fn new() -> Self {
+        Self(nanoid!(21, &ID_ALPHABET))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl Default for SessionId {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl std::fmt::Display for SessionId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
+impl From<String> for SessionId {
+    fn from(s: String) -> Self {
+        Self(s)
+    }
+}
+
+impl From<&str> for SessionId {
+    fn from(s: &str) -> Self {
+        Self(s.to_string())
+    }
+}
+
+impl AsRef<str> for SessionId {
+    fn as_ref(&self) -> &str {
+        &self.0
+    }
+}
+
 /// A komrade session representing a worktree with its associated context
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Session {
     /// Unique identifier
-    pub id: String,
+    pub id: SessionId,
     /// Path to the worktree directory
     pub path: PathBuf,
     /// Branch name checked out in this worktree
@@ -29,35 +75,15 @@ pub struct Session {
     pub prompt: String,
     /// When the session was created
     pub created_at: DateTime<Utc>,
+    /// Parent session ID (if spawned from another session)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<SessionId>,
 }
 
 impl Session {
-    /// Create a new session with a generated nanoid
-    pub fn new(path: PathBuf, branch: String, prompt: String) -> Self {
-        Self {
-            id: nanoid!(21, &ID_ALPHABET),
-            path,
-            branch,
-            prompt,
-            created_at: Utc::now(),
-        }
-    }
-
-    /// Create a session with a specific ID (for testing or loading from file)
-    pub fn with_id(
-        id: String,
-        path: PathBuf,
-        branch: String,
-        prompt: String,
-        created_at: DateTime<Utc>,
-    ) -> Self {
-        Self {
-            id,
-            path,
-            branch,
-            prompt,
-            created_at,
-        }
+    /// Create a new session builder
+    pub fn builder() -> SessionBuilder {
+        SessionBuilder::new()
     }
 
     /// Get the directory name (last component of path)
@@ -67,7 +93,8 @@ impl Session {
 
     /// Get a short ID (first 8 characters)
     pub fn short_id(&self) -> &str {
-        &self.id[..8.min(self.id.len())]
+        let id = self.id.as_str();
+        &id[..8.min(id.len())]
     }
 
     /// Check if the session is stale (worktree no longer exists)
@@ -116,58 +143,136 @@ impl Session {
     }
 }
 
+pub struct SessionBuilder {
+    id: Option<SessionId>,
+    path: Option<PathBuf>,
+    branch: Option<String>,
+    prompt: Option<String>,
+    created_at: Option<DateTime<Utc>>,
+    parent: Option<SessionId>,
+}
+
+impl SessionBuilder {
+    pub fn new() -> Self {
+        Self {
+            id: None,
+            path: None,
+            branch: None,
+            prompt: None,
+            created_at: None,
+            parent: None,
+        }
+    }
+
+    pub fn id(mut self, id: impl Into<SessionId>) -> Self {
+        self.id = Some(id.into());
+        self
+    }
+
+    pub fn path(mut self, path: impl Into<PathBuf>) -> Self {
+        self.path = Some(path.into());
+        self
+    }
+
+    pub fn branch(mut self, branch: impl Into<String>) -> Self {
+        self.branch = Some(branch.into());
+        self
+    }
+
+    pub fn prompt(mut self, prompt: impl Into<String>) -> Self {
+        self.prompt = Some(prompt.into());
+        self
+    }
+
+    pub fn created_at(mut self, created_at: DateTime<Utc>) -> Self {
+        self.created_at = Some(created_at);
+        self
+    }
+
+    pub fn parent(mut self, parent: impl Into<SessionId>) -> Self {
+        self.parent = Some(parent.into());
+        self
+    }
+
+    pub fn build(self) -> Session {
+        Session {
+            id: self.id.unwrap_or_else(SessionId::new),
+            path: self.path.expect("path is required"),
+            branch: self.branch.expect("branch is required"),
+            prompt: self.prompt.unwrap_or_default(),
+            created_at: self.created_at.unwrap_or_else(Utc::now),
+            parent: self.parent,
+        }
+    }
+}
+
+impl Default for SessionBuilder {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn test_session_new_generates_nanoid() {
-        let session = Session::new(
-            PathBuf::from("/project/fix-bug"),
-            "fix/api-bug".to_string(),
-            "fix the api bug".to_string(),
-        );
+    fn test_session_generates_id() {
+        let session = Session::builder()
+            .path("/project/fix-bug")
+            .branch("fix/api-bug")
+            .prompt("fix the api bug")
+            .build();
 
-        // nanoid is 21 characters
-        assert_eq!(session.id.len(), 21);
+        // ID is 21 characters
+        assert_eq!(session.id.as_str().len(), 21);
         // Should be lowercase alphanumeric only
-        assert!(
-            session
-                .id
-                .chars()
-                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
-        );
+        assert!(session
+            .id
+            .as_str()
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit()));
+        // No parent by default
+        assert!(session.parent.is_none());
+    }
+
+    #[test]
+    fn test_session_with_parent() {
+        let session = Session::builder()
+            .path("/project/fix-bug")
+            .branch("fix/api-bug")
+            .parent("parent123")
+            .build();
+
+        assert_eq!(session.parent, Some("parent123".into()));
     }
 
     #[test]
     fn test_session_short_id() {
-        let session = Session::new(
-            PathBuf::from("/project/fix-bug"),
-            "fix/api-bug".to_string(),
-            "fix the api bug".to_string(),
-        );
+        let session = Session::builder()
+            .path("/project/fix-bug")
+            .branch("fix/api-bug")
+            .build();
 
         assert_eq!(session.short_id().len(), 8);
     }
 
     #[test]
     fn test_session_dir_name() {
-        let session = Session::new(
-            PathBuf::from("/project/0.13/fix-bug"),
-            "fix/api-bug".to_string(),
-            "fix the api bug".to_string(),
-        );
+        let session = Session::builder()
+            .path("/project/0.13/fix-bug")
+            .branch("fix/api-bug")
+            .build();
 
         assert_eq!(session.dir_name(), Some("fix-bug"));
     }
 
     #[test]
     fn test_session_short_path() {
-        let session = Session::new(
-            PathBuf::from("/home/user/git/project/worktree"),
-            "fix/api-bug".to_string(),
-            "fix the api bug".to_string(),
-        );
+        let session = Session::builder()
+            .path("/home/user/git/project/worktree")
+            .branch("fix/api-bug")
+            .build();
 
         // First and last kept, middle shortened to first char
         assert_eq!(session.short_path(), "/home/u/g/p/worktree");

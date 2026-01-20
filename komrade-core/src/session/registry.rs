@@ -1,6 +1,5 @@
 use super::Session;
 use super::tree::SessionTree;
-use crate::worktree::OriginError;
 use std::fs;
 use std::path::{Path, PathBuf};
 use thiserror::Error;
@@ -50,8 +49,6 @@ pub enum RegistryError {
     RemoveError(#[source] std::io::Error),
     #[error("Could not determine data directory")]
     NoDataDir,
-    #[error("Failed to read origin file: {0}")]
-    OriginError(#[from] OriginError),
 }
 
 /// Central registry for session storage at ~/.local/share/komrade/sessions/
@@ -80,7 +77,7 @@ impl Registry {
 
     /// Save a session to the registry
     pub fn save(&self, session: &Session) -> Result<(), RegistryError> {
-        let path = self.session_path(&session.id);
+        let path = self.session_path(session.id.as_str());
         let content = toml::to_string_pretty(session).map_err(RegistryError::SerializeError)?;
         fs::write(&path, content).map_err(RegistryError::WriteError)?;
         Ok(())
@@ -115,8 +112,8 @@ impl Registry {
     }
 
     /// Get a session by ID
-    pub fn get(&self, id: &str) -> Result<Option<Session>, RegistryError> {
-        let path = self.session_path(id);
+    pub fn get(&self, id: impl AsRef<str>) -> Result<Option<Session>, RegistryError> {
+        let path = self.session_path(id.as_ref());
         if !path.exists() {
             return Ok(None);
         }
@@ -124,8 +121,8 @@ impl Registry {
     }
 
     /// Remove a session from the registry
-    pub fn remove(&self, id: &str) -> Result<(), RegistryError> {
-        let path = self.session_path(id);
+    pub fn remove(&self, id: impl AsRef<str>) -> Result<(), RegistryError> {
+        let path = self.session_path(id.as_ref());
         if path.exists() {
             fs::remove_file(&path).map_err(RegistryError::RemoveError)?;
         }
@@ -134,12 +131,12 @@ impl Registry {
 
     /// Get all sessions as a tree structure
     ///
-    /// Sessions are linked based on their origin.worktree field.
+    /// Sessions are linked based on their `parent` field.
     /// Sessions whose parent is not in the registry become root nodes (orphans).
     /// Includes stale sessions (worktree path doesn't exist).
     pub fn tree(&self) -> Result<SessionTree, RegistryError> {
         let sessions = self.list(ListOpts::new().include_stale(true))?;
-        Ok(SessionTree::build(sessions)?)
+        Ok(SessionTree::build(sessions))
     }
 
     /// Load a session from a file
@@ -160,11 +157,11 @@ mod tests {
         let registry = Registry::with_path(dir.path().to_path_buf()).unwrap();
 
         // Create a session with a path that exists (use the temp dir itself)
-        let session = Session::new(
-            dir.path().to_path_buf(),
-            "fix/api-bug".to_string(),
-            "fix the api bug".to_string(),
-        );
+        let session = Session::builder()
+            .path(dir.path())
+            .branch("fix/api-bug")
+            .prompt("fix the api bug")
+            .build();
 
         registry.save(&session).unwrap();
 
@@ -179,11 +176,11 @@ mod tests {
         let dir = tempdir().unwrap();
         let registry = Registry::with_path(dir.path().to_path_buf()).unwrap();
 
-        let session = Session::new(
-            dir.path().to_path_buf(),
-            "fix/api-bug".to_string(),
-            "fix the api bug".to_string(),
-        );
+        let session = Session::builder()
+            .path(dir.path())
+            .branch("fix/api-bug")
+            .prompt("fix the api bug")
+            .build();
         let id = session.id.clone();
 
         registry.save(&session).unwrap();
@@ -201,11 +198,11 @@ mod tests {
         let dir = tempdir().unwrap();
         let registry = Registry::with_path(dir.path().to_path_buf()).unwrap();
 
-        let session = Session::new(
-            dir.path().to_path_buf(),
-            "fix/api-bug".to_string(),
-            "fix the api bug".to_string(),
-        );
+        let session = Session::builder()
+            .path(dir.path())
+            .branch("fix/api-bug")
+            .prompt("fix the api bug")
+            .build();
         let id = session.id.clone();
 
         registry.save(&session).unwrap();
@@ -220,11 +217,11 @@ mod tests {
         let dir = tempdir().unwrap();
         let registry = Registry::with_path(dir.path().to_path_buf()).unwrap();
 
-        let session = Session::new(
-            PathBuf::from("/nonexistent/path"),
-            "fix/api-bug".to_string(),
-            "fix the api bug".to_string(),
-        );
+        let session = Session::builder()
+            .path("/nonexistent/path")
+            .branch("fix/api-bug")
+            .prompt("fix the api bug")
+            .build();
 
         registry.save(&session).unwrap();
 
@@ -239,11 +236,11 @@ mod tests {
         let registry = Registry::with_path(dir.path().to_path_buf()).unwrap();
 
         // Create a session with a non-existent path
-        let session = Session::new(
-            PathBuf::from("/nonexistent/path"),
-            "fix/api-bug".to_string(),
-            "fix the api bug".to_string(),
-        );
+        let session = Session::builder()
+            .path("/nonexistent/path")
+            .branch("fix/api-bug")
+            .prompt("fix the api bug")
+            .build();
         let id = session.id.clone();
 
         registry.save(&session).unwrap();
@@ -258,6 +255,6 @@ mod tests {
         assert_eq!(sessions[0].id, id);
 
         // File should still exist
-        assert!(registry.session_path(&id).exists());
+        assert!(registry.session_path(id.as_str()).exists());
     }
 }

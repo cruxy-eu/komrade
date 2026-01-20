@@ -4,7 +4,7 @@ use crate::branch::BranchNameBuilder;
 use crate::config::Config;
 use crate::git::{GitBackend, GitError, GitoxideBackend};
 use crate::session::{Registry, RegistryError, Session};
-use crate::worktree::{expand_path, WorktreeError, WorktreeManager, WorktreeOptions, WorktreeOrigin};
+use crate::worktree::{expand_path, WorktreeError, WorktreeManager, WorktreeOptions};
 use crate::ConfigResolver;
 use std::path::PathBuf;
 use thiserror::Error;
@@ -19,8 +19,6 @@ pub enum StartSessionError {
     Worktree(#[from] WorktreeError),
     #[error(transparent)]
     Registry(#[from] RegistryError),
-    #[error("Failed to write origin file: {0}")]
-    Origin(#[from] crate::worktree::OriginError),
 }
 
 /// Input for starting a new session.
@@ -49,7 +47,6 @@ pub struct StartSessionResult {
 /// 3. Opens the git repository
 /// 4. Creates the worktree
 /// 5. Saves the session to the registry
-/// 6. Writes the origin file
 pub fn start_session(input: StartSessionInput) -> Result<StartSessionResult, StartSessionError> {
     let config = ConfigResolver::load(input.config_path)?;
 
@@ -79,26 +76,13 @@ pub fn start_session(input: StartSessionInput) -> Result<StartSessionResult, Sta
     })?;
 
     // Save session
-    let session = Session::new(
-        worktree_result.path.clone(),
-        worktree_result.branch.clone(),
-        input.description,
-    );
+    let session = Session::builder()
+        .path(worktree_result.path.clone())
+        .branch(worktree_result.branch.clone())
+        .prompt(input.description)
+        .build();
     let registry = Registry::new()?;
     registry.save(&session)?;
-
-    // Write origin file
-    let origin_branch = worktree_result
-        .source_branch
-        .as_deref()
-        .unwrap_or(&worktree_result.branch);
-
-    let origin = WorktreeOrigin::new(
-        &session.id,
-        origin_branch,
-        worktree_result.source_worktree_relative,
-    );
-    origin.write(&worktree_result.path)?;
 
     Ok(StartSessionResult { session, config })
 }
@@ -116,7 +100,6 @@ fn open_git_repo(config: &Config) -> Result<GitoxideBackend, GitError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tempfile::tempdir;
 
     #[test]
     fn test_start_session_input() {

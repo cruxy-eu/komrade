@@ -10,13 +10,13 @@ pub fn tree_sessions() -> Result<(), Error> {
         return Ok(());
     }
 
-    // Separate orphans (roots with origin but no parent in registry) from true roots
+    // Separate orphans (roots that have a parent set but parent not in registry) from true roots
     let (orphans, roots): (Vec<_>, Vec<_>) = tree
         .roots
         .iter()
-        .partition(|n| n.origin_worktree().is_some());
+        .partition(|n| n.session.parent.is_some());
 
-    // Print true roots first (sessions without origin.worktree)
+    // Print true roots first (sessions without parent)
     if !roots.is_empty() {
         print_nodes(&roots, "", false);
     }
@@ -41,9 +41,11 @@ fn print_nodes(nodes: &[&SessionNode], prefix: &str, is_orphan: bool) {
 
         let path = node.session.short_path();
         let branch_info = format!("({})", node.session.branch);
-        let origin_info = if is_orphan {
-            node.origin_branch()
-                .map(|b| format!(" from {}", b))
+        let orphan_info = if is_orphan {
+            node.session
+                .parent
+                .as_ref()
+                .map(|p| format!(" (parent: {})", &p.as_str()[..8.min(p.as_str().len())]))
                 .unwrap_or_default()
         } else {
             String::new()
@@ -56,7 +58,7 @@ fn print_nodes(nodes: &[&SessionNode], prefix: &str, is_orphan: bool) {
 
         println!(
             "{}{}{}{} {}{}",
-            prefix, connector, path, stale_indicator, branch_info, origin_info
+            prefix, connector, path, stale_indicator, branch_info, orphan_info
         );
 
         // Recursively print children

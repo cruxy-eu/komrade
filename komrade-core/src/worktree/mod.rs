@@ -1,11 +1,9 @@
 //! Worktree management - git operations for creating and managing worktrees.
 
 mod copy;
-mod origin;
 pub mod pattern;
 
-pub use copy::{CopyError, copy_files};
-pub use origin::{OriginError, WorktreeOrigin, relative_path};
+pub use copy::{copy_files, CopyError};
 pub use pattern::{PatternError, PatternSet};
 
 use crate::config::WorktreeConfig;
@@ -48,8 +46,6 @@ pub struct WorktreeResult {
     pub branch: String,
     /// Source branch (if created from another branch)
     pub source_branch: Option<String>,
-    /// Relative path to source worktree (for origin tracking)
-    pub source_worktree_relative: Option<String>,
 }
 
 /// Manages git worktree operations.
@@ -100,16 +96,10 @@ impl<G: GitBackend> WorktreeManager<G> {
             }
         }
 
-        // Calculate relative path to source worktree (for origin tracking)
-        let source_worktree_relative = opts
-            .current_worktree
-            .and_then(|cw| relative_path(&worktree_path, cw));
-
         Ok(WorktreeResult {
             path: worktree_path,
             branch: opts.branch_name.to_string(),
             source_branch: opts.source_branch.map(|s| s.to_string()),
-            source_worktree_relative,
         })
     }
 
@@ -118,13 +108,10 @@ impl<G: GitBackend> WorktreeManager<G> {
         opts: &WorktreeOptions,
         repo_root: &Path,
     ) -> Result<PathBuf, WorktreeError> {
-        // First check if current worktree has origin info → create as sibling
+        // If we have a current worktree, create as sibling
         if let Some(current) = opts.current_worktree {
-            if let Ok(Some(_origin)) = WorktreeOrigin::read(current) {
-                // Has origin info, create as sibling
-                if let Some(parent) = current.parent() {
-                    return Ok(parent.to_path_buf());
-                }
+            if let Some(parent) = current.parent() {
+                return Ok(parent.to_path_buf());
             }
         }
 
