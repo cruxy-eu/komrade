@@ -227,7 +227,9 @@ on_create = ["nvim ."]
 # Available: {{prompt}}, {{branch}}, {{dir}}
 layout = """
 layout {
-    pane command="claude" args=["-p", "{{prompt}}"]
+    pane command="claude" {
+        args "{{prompt}}"
+    }
 }
 """
 

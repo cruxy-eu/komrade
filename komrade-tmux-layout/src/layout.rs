@@ -86,12 +86,31 @@ impl Pane {
     }
 
     /// Returns the full command string (command + args joined).
+    /// Args containing spaces or special characters are quoted.
     pub fn full_command(&self) -> Option<String> {
         self.command.as_ref().map(|cmd| {
             if self.args.is_empty() {
                 cmd.clone()
             } else {
-                format!("{} {}", cmd, self.args.join(" "))
+                let quoted_args: Vec<String> = self
+                    .args
+                    .iter()
+                    .map(|arg| {
+                        // Quote args that contain spaces or shell special characters
+                        if arg.contains(' ')
+                            || arg.contains('"')
+                            || arg.contains('\'')
+                            || arg.contains('$')
+                            || arg.contains('\\')
+                        {
+                            // Use single quotes and escape any single quotes in the arg
+                            format!("'{}'", arg.replace("'", "'\\''"))
+                        } else {
+                            arg.clone()
+                        }
+                    })
+                    .collect();
+                format!("{} {}", cmd, quoted_args.join(" "))
             }
         })
     }
@@ -221,5 +240,31 @@ mod tests {
             Some("dir".to_string())
         );
         assert_eq!(substituted.panes[0].children[0].args, vec!["task"]);
+    }
+
+    #[test]
+    fn test_full_command_quotes_args_with_spaces() {
+        let pane = Pane {
+            command: Some("claude".to_string()),
+            args: vec!["-p".to_string(), "fix the auth bug".to_string()],
+            ..Default::default()
+        };
+        assert_eq!(
+            pane.full_command(),
+            Some("claude -p 'fix the auth bug'".to_string())
+        );
+    }
+
+    #[test]
+    fn test_full_command_escapes_single_quotes() {
+        let pane = Pane {
+            command: Some("echo".to_string()),
+            args: vec!["it's working".to_string()],
+            ..Default::default()
+        };
+        assert_eq!(
+            pane.full_command(),
+            Some("echo 'it'\\''s working'".to_string())
+        );
     }
 }
