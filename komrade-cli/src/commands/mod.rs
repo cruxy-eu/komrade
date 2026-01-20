@@ -8,6 +8,6 @@ mod tree;
 pub use list::list_sessions;
 pub use open::open_session;
 pub use prune::prune_sessions;
-pub use rm::remove_session;
+pub use rm::remove_session_cmd as remove_session;
 pub use start::{start, StartArgs};
 pub use tree::tree_sessions;

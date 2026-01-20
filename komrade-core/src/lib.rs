@@ -13,5 +13,10 @@ pub use session::{
     ListOpts, Registry, RegistryError, Session, SessionBuilder, SessionId, SessionMatch,
     SessionNode, SessionTree,
 };
-pub use usecase::{start_session, StartSessionError, StartSessionInput, StartSessionResult};
-pub use worktree::{expand_path, WorktreeError, WorktreeManager, WorktreeOptions, WorktreeResult};
+pub use usecase::{
+    remove_session, RemoveSessionError, RemoveSessionInput, RemoveSessionResult, start_session,
+    StartSessionError, StartSessionInput, StartSessionResult,
+};
+pub use worktree::{
+    expand_path, Worktree, WorktreeError, WorktreeManager, WorktreeOptions, WorktreeResult,
+};

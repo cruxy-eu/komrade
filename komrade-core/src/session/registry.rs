@@ -1,4 +1,5 @@
 use super::Session;
+use super::matcher::SessionMatch;
 use super::tree::SessionTree;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -49,6 +50,10 @@ pub enum RegistryError {
     RemoveError(#[source] std::io::Error),
     #[error("Could not determine data directory")]
     NoDataDir,
+    #[error("No session found matching '{0}'")]
+    NotFound(String),
+    #[error("Multiple sessions match '{0}'")]
+    Ambiguous(String, Vec<Session>),
 }
 
 /// Central registry for session storage at ~/.local/share/komrade/sessions/
@@ -114,10 +119,33 @@ impl Registry {
     /// Get a session by ID
     pub fn get(&self, id: impl AsRef<str>) -> Result<Option<Session>, RegistryError> {
         let path = self.session_path(id.as_ref());
-        if !path.exists() {
-            return Ok(None);
+        match self.load_session(&path) {
+            Ok(session) => Ok(Some(session)),
+            Err(RegistryError::ReadError(e)) if e.kind() == std::io::ErrorKind::NotFound => {
+                Ok(None)
+            }
+            Err(e) => Err(e),
         }
-        self.load_session(&path).map(Some)
+    }
+
+    /// Find sessions matching a query (id, directory name, branch, or prompt word).
+    ///
+    /// Returns all matching sessions. Caller decides how to handle 0, 1, or many results.
+    pub fn find(&self, query: &str) -> Result<Vec<Session>, RegistryError> {
+        let sessions = self.list(ListOpts::new())?;
+        Ok(sessions.find_matches(query).into_iter().cloned().collect())
+    }
+
+    /// Find exactly one session matching a query.
+    ///
+    /// Returns an error if no session is found or if multiple sessions match.
+    pub fn find_one(&self, query: &str) -> Result<Session, RegistryError> {
+        let matches = self.find(query)?;
+        match &matches[..] {
+            [] => Err(RegistryError::NotFound(query.to_string())),
+            [session] => Ok(session.clone()),
+            _ => Err(RegistryError::Ambiguous(query.to_string(), matches)),
+        }
     }
 
     /// Remove a session from the registry
@@ -135,7 +163,7 @@ impl Registry {
     /// Sessions whose parent is not in the registry become root nodes (orphans).
     /// Includes stale sessions (worktree path doesn't exist).
     pub fn tree(&self) -> Result<SessionTree, RegistryError> {
-        let sessions = self.list(ListOpts::new().include_stale(true))?;
+        let sessions = self.list(ListOpts::new())?;
         Ok(SessionTree::build(sessions))
     }
 

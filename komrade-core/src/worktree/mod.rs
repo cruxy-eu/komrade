@@ -2,9 +2,11 @@
 
 mod copy;
 pub mod pattern;
+mod worktree;
 
 pub use copy::{copy_files, CopyError};
 pub use pattern::{PatternError, PatternSet};
+pub use worktree::Worktree;
 
 use crate::config::WorktreeConfig;
 use crate::git::{GitBackend, GitError};

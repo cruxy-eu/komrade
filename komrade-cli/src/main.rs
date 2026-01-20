@@ -1,9 +1,10 @@
 mod commands;
 mod log;
+mod prompt;
 mod table;
 
 use clap::{Parser, Subcommand};
-use komrade_core::{config::ConfigError, RegistryError, StartSessionError};
+use komrade_core::{config::ConfigError, RegistryError, RemoveSessionError, StartSessionError};
 use komrade_tmux::TmuxError;
 use thiserror::Error;
 
@@ -17,6 +18,8 @@ pub enum Error {
     Registry(#[from] RegistryError),
     #[error(transparent)]
     StartSession(#[from] StartSessionError),
+    #[error(transparent)]
+    RemoveSession(#[from] RemoveSessionError),
 }
 
 #[derive(Parser)]
@@ -63,6 +66,10 @@ enum Commands {
         /// Session query (id, directory name, branch, or prompt word)
         query: String,
 
+        /// Skip confirmation prompt
+        #[arg(short = 'y', long)]
+        yes: bool,
+
         /// Force removal even with uncommitted or unpushed changes
         #[arg(short, long)]
         force: bool,
@@ -103,8 +110,8 @@ async fn main() -> Result<(), Error> {
         Commands::Prune { dry_run } => {
             commands::prune_sessions(dry_run)?;
         }
-        Commands::Rm { query, force } => {
-            commands::remove_session(&query, force)?;
+        Commands::Rm { query, yes, force } => {
+            commands::remove_session(&query, yes, force)?;
         }
         Commands::Open { query } => {
             commands::open_session(&query)?;

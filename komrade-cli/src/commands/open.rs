@@ -1,39 +1,27 @@
 use crate::Error;
-use komrade_core::{ConfigResolver, ListOpts, Registry, SessionMatch};
+use komrade_core::{ConfigResolver, Registry, RegistryError};
 use komrade_tmux::TmuxWindow;
 use std::path::Path;
 use std::process::Command;
 
 pub fn open_session(query: &str) -> Result<(), Error> {
     let registry = Registry::new()?;
-    let sessions = registry.list(ListOpts::new())?;
 
-    if sessions.is_empty() {
-        eprintln!("No sessions found");
-        std::process::exit(1);
-    }
-
-    let matches = sessions.find_matches(query);
-
-    if matches.is_empty() {
-        eprintln!("No session found matching '{}'", query);
-        std::process::exit(1);
-    }
-
-    if matches.len() > 1 {
-        eprintln!("Multiple sessions match '{}'. Be more specific:", query);
-        for session in matches {
-            eprintln!(
-                "  {} {} ({})",
-                session.short_id(),
-                session.dir_name().unwrap_or("-"),
-                session.branch
-            );
+    let session = registry.find_one(query).map_err(|e| match e {
+        RegistryError::Ambiguous(q, sessions) => {
+            eprintln!("Multiple sessions match '{}'. Be more specific:", q);
+            for s in sessions {
+                eprintln!(
+                    "  {} {} ({})",
+                    s.short_id(),
+                    s.dir_name().unwrap_or("-"),
+                    s.branch
+                );
+            }
+            std::process::exit(1);
         }
-        std::process::exit(1);
-    }
-
-    let session = matches[0];
+        other => Error::Registry(other),
+    })?;
 
     // Check if we're inside tmux
     if !TmuxWindow::is_inside_tmux() {
