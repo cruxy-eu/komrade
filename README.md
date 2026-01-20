@@ -28,6 +28,9 @@ komrade prune
 
 # Preview what would be pruned without removing
 komrade prune --dry-run
+
+# View current configuration and config file locations
+komrade config view
 ```
 
 ## Configuration

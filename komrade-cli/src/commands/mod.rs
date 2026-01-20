@@ -1,3 +1,4 @@
+mod config;
 mod list;
 mod open;
 mod prune;
@@ -5,6 +6,7 @@ mod rm;
 mod start;
 mod tree;
 
+pub use config::view_config;
 pub use list::list_sessions;
 pub use open::open_session;
 pub use prune::prune_sessions;

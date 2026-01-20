@@ -79,6 +79,21 @@ enum Commands {
         /// Session query (id, directory name, branch, or prompt word)
         query: String,
     },
+    /// Manage configuration
+    Config {
+        #[command(subcommand)]
+        command: ConfigCommands,
+    },
+}
+
+#[derive(Subcommand)]
+enum ConfigCommands {
+    /// View the current merged configuration
+    View {
+        /// Path to config file
+        #[arg(short, long)]
+        config: Option<std::path::PathBuf>,
+    },
 }
 
 #[tokio::main]
@@ -116,6 +131,11 @@ async fn main() -> Result<(), Error> {
         Commands::Open { query } => {
             commands::open_session(&query)?;
         }
+        Commands::Config { command } => match command {
+            ConfigCommands::View { config } => {
+                commands::view_config(config)?;
+            }
+        },
     }
 
     Ok(())
