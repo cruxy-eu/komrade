@@ -130,8 +130,9 @@ impl<'a> TmuxWindow<'a> {
         let initial_pane_id = parts.first().unwrap_or(&"").to_string();
         let window_id = parts.get(1).unwrap_or(&"").to_string();
 
-        // Track all created panes for selecting the first one at the end
+        // Track created panes and which one should be focused
         let mut created_panes: Vec<String> = Vec::new();
+        let mut focused_pane: Option<String> = None;
 
         // Apply layout: create panes recursively
         self.apply_layout_panes(
@@ -140,11 +141,13 @@ impl<'a> TmuxWindow<'a> {
             &layout.panes,
             SplitDirection::Horizontal,
             &mut created_panes,
+            &mut focused_pane,
         )?;
 
-        // Select the first pane
-        if let Some(first_pane) = created_panes.first() {
-            select_pane(first_pane)?;
+        // Select the focused pane, or fall back to the first pane
+        let pane_to_select = focused_pane.as_ref().or(created_panes.first());
+        if let Some(pane_id) = pane_to_select {
+            select_pane(pane_id)?;
         }
 
         Ok(window_id)
@@ -158,6 +161,7 @@ impl<'a> TmuxWindow<'a> {
         panes: &[Pane],
         direction: SplitDirection,
         created_panes: &mut Vec<String>,
+        focused_pane: &mut Option<String>,
     ) -> Result<(), TmuxError> {
         if panes.is_empty() {
             return Ok(());
@@ -165,7 +169,7 @@ impl<'a> TmuxWindow<'a> {
 
         // The first pane reuses the base pane
         let first_pane = &panes[0];
-        self.setup_pane(base_pane_id, worktree_path, first_pane, created_panes)?;
+        self.setup_pane(base_pane_id, worktree_path, first_pane, created_panes, focused_pane)?;
 
         // Subsequent panes are created by splitting
         let mut current_pane_id = base_pane_id.to_string();
@@ -176,7 +180,7 @@ impl<'a> TmuxWindow<'a> {
             let percent = 100 / remaining;
 
             let new_pane_id = split_pane(&current_pane_id, worktree_path, direction, percent)?;
-            self.setup_pane(&new_pane_id, worktree_path, pane, created_panes)?;
+            self.setup_pane(&new_pane_id, worktree_path, pane, created_panes, focused_pane)?;
             current_pane_id = new_pane_id;
         }
 
@@ -190,6 +194,7 @@ impl<'a> TmuxWindow<'a> {
         worktree_path: &Path,
         pane: &Pane,
         created_panes: &mut Vec<String>,
+        focused_pane: &mut Option<String>,
     ) -> Result<(), TmuxError> {
         if pane.is_container() {
             // Recursively apply children
@@ -199,10 +204,14 @@ impl<'a> TmuxWindow<'a> {
                 &pane.children,
                 pane.split_direction,
                 created_panes,
+                focused_pane,
             )?;
         } else {
             // Leaf pane: track it and send command if specified
             created_panes.push(pane_id.to_string());
+            if pane.focus {
+                *focused_pane = Some(pane_id.to_string());
+            }
             if let Some(cmd) = &pane.command {
                 send_keys_to_pane(pane_id, cmd)?;
             }

@@ -15,6 +15,8 @@ pub struct Pane {
     pub split_direction: SplitDirection,
     /// Nested child panes
     pub children: Vec<Pane>,
+    /// Whether this pane should be focused after layout creation
+    pub focus: bool,
 }
 
 impl Default for Pane {
@@ -24,6 +26,7 @@ impl Default for Pane {
             size: None,
             split_direction: SplitDirection::Horizontal,
             children: Vec::new(),
+            focus: false,
         }
     }
 }

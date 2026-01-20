@@ -51,8 +51,22 @@ fn parse_pane(node: &KdlNode) -> Result<Pane, LayoutError> {
         })
         .unwrap_or(SplitDirection::Horizontal);
 
-    let children = node
-        .children()
+    let children_doc = node.children();
+
+    // Check for focus: first as property (focus=true), then as child node (focus true)
+    let focus = node
+        .get("focus")
+        .and_then(|e| e.as_bool())
+        .or_else(|| {
+            children_doc.and_then(|c| {
+                c.get("focus")
+                    .and_then(|n| n.get(0))
+                    .and_then(|v| v.as_bool())
+            })
+        })
+        .unwrap_or(false);
+
+    let children = children_doc
         .map(|c| {
             c.nodes()
                 .iter()
@@ -68,6 +82,7 @@ fn parse_pane(node: &KdlNode) -> Result<Pane, LayoutError> {
         size,
         split_direction,
         children,
+        focus,
     })
 }
 
@@ -190,5 +205,33 @@ pane command="nvim"
         let input = "this is not valid kdl {{{";
         let result = parse(input);
         assert!(matches!(result, Err(LayoutError::KdlError(_))));
+    }
+
+    #[test]
+    fn test_parse_focus_child_node() {
+        let input = r#"
+layout {
+    pane command="nvim ."
+    pane command="cargo watch" {
+        focus true
+    }
+}
+"#;
+        let layout = parse(input).unwrap();
+        assert!(!layout.panes[0].focus);
+        assert!(layout.panes[1].focus);
+    }
+
+    #[test]
+    fn test_parse_focus_property() {
+        let input = r#"
+layout {
+    pane command="nvim ."
+    pane command="cargo watch" focus=true
+}
+"#;
+        let layout = parse(input).unwrap();
+        assert!(!layout.panes[0].focus);
+        assert!(layout.panes[1].focus);
     }
 }
