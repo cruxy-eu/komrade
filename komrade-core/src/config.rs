@@ -93,12 +93,28 @@ fn default_worktree_target() -> String {
     "..".to_string()
 }
 
+/// Behavior when a branch already exists during session creation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum OnConflict {
+    /// Fail with an error (default)
+    #[default]
+    Error,
+    /// Reuse the existing branch and worktree if it exists
+    Reuse,
+    /// Add a numeric suffix to create a unique branch (e.g., feat/fix-bug-2)
+    Suffix,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BranchConfig {
     #[serde(default = "default_components")]
     pub components: Vec<String>,
     #[serde(default = "default_branch_type")]
     pub default_type: String,
+    /// Behavior when branch already exists
+    #[serde(default)]
+    pub on_conflict: OnConflict,
 }
 
 fn default_components() -> Vec<String> {
@@ -114,6 +130,7 @@ impl Default for BranchConfig {
         Self {
             components: default_components(),
             default_type: default_branch_type(),
+            on_conflict: OnConflict::default(),
         }
     }
 }
@@ -232,6 +249,11 @@ impl Config {
                     } else {
                         repo.branch.default_type
                     },
+                    on_conflict: if repo.branch.on_conflict == OnConflict::default() {
+                        user.branch.on_conflict
+                    } else {
+                        repo.branch.on_conflict
+                    },
                 },
                 tmux: TmuxConfig {
                     on_create: if repo.tmux.on_create.is_empty() {
@@ -340,6 +362,7 @@ on_create = ["nvim ."]
             branch: BranchConfig {
                 components: vec!["api".to_string(), "ui".to_string()],
                 default_type: "feat".to_string(),
+                on_conflict: OnConflict::default(),
             },
             tmux: TmuxConfig {
                 on_create: vec!["nvim .".to_string()],
@@ -354,6 +377,7 @@ on_create = ["nvim ."]
             branch: BranchConfig {
                 components: vec!["backend".to_string()],
                 default_type: "feat".to_string(),
+                on_conflict: OnConflict::default(),
             },
             tmux: TmuxConfig {
                 on_create: vec![],

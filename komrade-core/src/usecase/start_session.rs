@@ -3,8 +3,8 @@
 use crate::branch::BranchNameBuilder;
 use crate::config::Config;
 use crate::git::{GitBackend, GitError, GitoxideBackend};
-use crate::session::{Registry, RegistryError, Session};
-use crate::worktree::{expand_path, WorktreeError, WorktreeManager, WorktreeOptions};
+use crate::session::{ListOpts, Registry, RegistryError, Session};
+use crate::worktree::{expand_path, CreateOptions, WorktreeError, WorktreeManager};
 use crate::ConfigResolver;
 use std::path::PathBuf;
 use thiserror::Error;
@@ -45,13 +45,13 @@ pub struct StartSessionResult {
 /// 1. Loads configuration
 /// 2. Builds the branch name from description (or uses override)
 /// 3. Opens the git repository
-/// 4. Creates the worktree
-/// 5. Saves the session to the registry
+/// 4. Creates the worktree (handles branch conflicts based on config)
+/// 5. Saves the session to the registry (or returns existing for reuse)
 pub fn start_session(input: StartSessionInput) -> Result<StartSessionResult, StartSessionError> {
     let config = ConfigResolver::load(input.config_path)?;
 
     // Build branch name
-    let (branch_name, dir_name) = if let Some(branch) = input.branch_override {
+    let (branch_name, dir_name) = if let Some(branch) = input.branch_override.clone() {
         let dir = branch.replace('/', "-");
         (branch, dir)
     } else {
@@ -64,16 +64,29 @@ pub fn start_session(input: StartSessionInput) -> Result<StartSessionResult, Sta
     let git = open_git_repo(&config)?;
     let current_branch = git.current_branch().ok();
 
-    // Create worktree
-    let worktree_manager = WorktreeManager::new(git);
-    let worktree_result = worktree_manager.create(WorktreeOptions {
-        branch_name: &branch_name,
-        dir_name: &dir_name,
-        config: Some(&config.worktree),
-        config_dir: config.config_dir.as_deref(),
-        current_worktree: input.cwd.as_deref(),
-        source_branch: current_branch.as_deref(),
-    })?;
+    // Create worktree (handles branch conflicts internally)
+    let worktree_manager = WorktreeManager::new(git, &config.worktree, config.config_dir.as_deref());
+    let worktree_result = worktree_manager.create(
+        &branch_name,
+        &dir_name,
+        CreateOptions {
+            current_worktree: input.cwd.as_deref(),
+            source_branch: current_branch.as_deref(),
+            on_conflict: config.branch.on_conflict,
+        },
+    )?;
+
+    // If reused and session exists, return existing session
+    if worktree_result.reused {
+        let registry = Registry::new()?;
+        let sessions = registry.list(ListOpts::new())?;
+        if let Some(existing) = sessions.iter().find(|s| s.branch == worktree_result.branch) {
+            return Ok(StartSessionResult {
+                session: existing.clone(),
+                config,
+            });
+        }
+    }
 
     // Save session
     let session = Session::builder()

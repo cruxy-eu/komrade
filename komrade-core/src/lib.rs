@@ -18,5 +18,5 @@ pub use usecase::{
     StartSessionError, StartSessionInput, StartSessionResult,
 };
 pub use worktree::{
-    expand_path, Worktree, WorktreeError, WorktreeManager, WorktreeOptions, WorktreeResult,
+    expand_path, CreateOptions, Worktree, WorktreeError, WorktreeManager, WorktreeResult,
 };

@@ -10,4 +10,4 @@ pub use crate::session::{
     SessionNode, SessionTree,
 };
 pub use crate::usecase::{start_session, StartSessionError, StartSessionInput, StartSessionResult};
-pub use crate::worktree::{WorktreeError, WorktreeManager, WorktreeOptions, WorktreeResult};
+pub use crate::worktree::{CreateOptions, WorktreeError, WorktreeManager, WorktreeResult};

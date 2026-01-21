@@ -140,6 +140,7 @@ mod tests {
                 "ui".to_string(),
             ],
             default_type: "feat".to_string(),
+            on_conflict: crate::config::OnConflict::default(),
         }
     }
 
