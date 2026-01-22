@@ -57,6 +57,7 @@ pub enum RegistryError {
 }
 
 /// Central registry for session storage at ~/.local/share/komrade/sessions/
+#[derive(Clone)]
 pub struct Registry {
     sessions_dir: PathBuf,
 }

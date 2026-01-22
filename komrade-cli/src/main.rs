@@ -69,8 +69,9 @@ enum Commands {
     },
     /// Remove a session and its associated worktree
     Rm {
-        /// Session query (id, directory name, branch, or prompt word)
-        query: String,
+        /// Session query (id, directory name, branch, or prompt words)
+        #[arg(required = true, num_args = 1..)]
+        query: Vec<String>,
 
         /// Skip confirmation prompt
         #[arg(short = 'y', long)]
@@ -135,7 +136,7 @@ async fn main() -> Result<(), Error> {
             commands::prune_sessions(dry_run)?;
         }
         Commands::Rm { query, yes, force } => {
-            commands::remove_session(&query, yes, force)?;
+            commands::remove_session_cmd(query, yes, force)?;
         }
         Commands::Open { query } => {
             commands::open_session(&query)?;
