@@ -1,3 +1,3 @@
 pub mod window;
 
-pub use window::{TmuxError, TmuxWindow};
+pub use window::{set_window_option, TmuxError, TmuxWindow, Window};

@@ -368,3 +368,57 @@ pub fn list_windows() -> Result<Vec<String>, TmuxError> {
 
     Ok(windows)
 }
+
+/// A handle to a specific tmux window.
+pub struct Window {
+    window_id: String,
+}
+
+impl Window {
+    /// Create a Window handle from an existing window ID.
+    pub fn from_id(window_id: impl Into<String>) -> Self {
+        Self {
+            window_id: window_id.into(),
+        }
+    }
+
+    /// Get the window ID.
+    pub fn id(&self) -> &str {
+        &self.window_id
+    }
+
+    /// Find a window by a custom option value (e.g., @komrade_session).
+    ///
+    /// Searches all tmux windows for one with the specified option set to the given value.
+    /// Returns `Ok(None)` if no matching window is found.
+    pub fn find_by(key: &str, value: &str) -> Result<Option<Self>, TmuxError> {
+        for window_id in list_windows()? {
+            if let Some(v) = get_window_option(&window_id, key)?
+                && v == value
+            {
+                return Ok(Some(Self::from_id(window_id)));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Kill this window.
+    pub fn kill(&self) -> Result<(), TmuxError> {
+        let output = Command::new("tmux")
+            .args(["kill-window", "-t", &self.window_id])
+            .output()
+            .map_err(|e| TmuxError::CommandError(e.to_string()))?;
+
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            return Err(TmuxError::CommandError(stderr.to_string()));
+        }
+
+        Ok(())
+    }
+
+    /// Set a custom option on this window.
+    pub fn set_option(&self, key: &str, value: &str) -> Result<(), TmuxError> {
+        set_window_option(&self.window_id, key, value)
+    }
+}
