@@ -1,7 +1,7 @@
 //! Use case for starting a new session.
 
 use crate::branch::BranchNameBuilder;
-use crate::config::Config;
+use crate::config::{Config, OnConflict};
 use crate::git::{GitBackend, GitError, GitoxideBackend};
 use crate::session::{ListOpts, Registry, RegistryError, Session};
 use crate::worktree::{expand_path, CreateOptions, WorktreeError, WorktreeManager};
@@ -19,6 +19,8 @@ pub enum StartSessionError {
     Worktree(#[from] WorktreeError),
     #[error(transparent)]
     Registry(#[from] RegistryError),
+    #[error("Branch already exists: {0}. Use on_conflict config to change this behavior.")]
+    BranchConflict(String),
 }
 
 /// Input for starting a new session.
@@ -45,13 +47,14 @@ pub struct StartSessionResult {
 /// 1. Loads configuration
 /// 2. Builds the branch name from description (or uses override)
 /// 3. Opens the git repository
-/// 4. Creates the worktree (handles branch conflicts based on config)
-/// 5. Saves the session to the registry (or returns existing for reuse)
+/// 4. Handles branch conflicts based on on_conflict config
+/// 5. Creates the worktree
+/// 6. Saves the session to the registry
 pub fn start_session(input: StartSessionInput) -> Result<StartSessionResult, StartSessionError> {
     let config = ConfigResolver::load(input.config_path)?;
 
     // Build branch name
-    let (branch_name, dir_name) = if let Some(branch) = input.branch_override.clone() {
+    let (mut branch_name, mut dir_name) = if let Some(branch) = input.branch_override.clone() {
         let dir = branch.replace('/', "-");
         (branch, dir)
     } else {
@@ -64,7 +67,45 @@ pub fn start_session(input: StartSessionInput) -> Result<StartSessionResult, Sta
     let git = open_git_repo(&config)?;
     let current_branch = git.current_branch().ok();
 
-    // Create worktree (handles branch conflicts internally)
+    // Handle branch conflicts
+    if git.branch_exists(&branch_name)? {
+        match config.branch.on_conflict {
+            OnConflict::Error => {
+                return Err(StartSessionError::BranchConflict(branch_name));
+            }
+            OnConflict::Reuse => {
+                // Try to find existing session with this branch
+                let registry = Registry::new()?;
+                let sessions = registry.list(ListOpts::new())?;
+                if let Some(existing) = sessions.iter().find(|s| s.branch == branch_name) {
+                    return Ok(StartSessionResult {
+                        session: existing.clone(),
+                        config,
+                    });
+                }
+                // Branch exists but no session - continue to create worktree with existing branch
+            }
+            OnConflict::Suffix => {
+                // Find a unique branch name with suffix
+                let base_branch = branch_name.clone();
+                let base_dir = dir_name.clone();
+                let mut suffix = 2;
+                while git.branch_exists(&branch_name)? {
+                    branch_name = format!("{}-{}", base_branch, suffix);
+                    dir_name = format!("{}-{}", base_dir, suffix);
+                    suffix += 1;
+                    if suffix > 100 {
+                        return Err(StartSessionError::BranchConflict(format!(
+                            "{} (too many conflicts)",
+                            base_branch
+                        )));
+                    }
+                }
+            }
+        }
+    }
+
+    // Create worktree
     let worktree_manager = WorktreeManager::new(git, &config.worktree, config.config_dir.as_deref());
     let worktree_result = worktree_manager.create(
         &branch_name,
@@ -72,21 +113,8 @@ pub fn start_session(input: StartSessionInput) -> Result<StartSessionResult, Sta
         CreateOptions {
             current_worktree: input.cwd.as_deref(),
             source_branch: current_branch.as_deref(),
-            on_conflict: config.branch.on_conflict,
         },
     )?;
-
-    // If reused and session exists, return existing session
-    if worktree_result.reused {
-        let registry = Registry::new()?;
-        let sessions = registry.list(ListOpts::new())?;
-        if let Some(existing) = sessions.iter().find(|s| s.branch == worktree_result.branch) {
-            return Ok(StartSessionResult {
-                session: existing.clone(),
-                config,
-            });
-        }
-    }
 
     // Save session
     let session = Session::builder()

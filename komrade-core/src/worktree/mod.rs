@@ -8,7 +8,7 @@ pub use copy::{CopyError, copy_files};
 pub use pattern::{PatternError, PatternSet};
 pub use worktree::Worktree;
 
-use crate::config::{OnConflict, WorktreeConfig};
+use crate::config::WorktreeConfig;
 use crate::git::{GitBackend, GitError};
 use std::path::{Path, PathBuf};
 use thiserror::Error;
@@ -47,8 +47,6 @@ pub struct CreateOptions<'a> {
     pub current_worktree: Option<&'a Path>,
     /// Source branch name (for tracking where the branch was created from)
     pub source_branch: Option<&'a str>,
-    /// Behavior when branch already exists
-    pub on_conflict: OnConflict,
 }
 
 /// Manages git worktree operations.
@@ -76,11 +74,10 @@ impl<'a, G: GitBackend> WorktreeManager<'a, G> {
     /// Create a new git worktree.
     ///
     /// This method:
-    /// 1. Handles branch conflicts based on on_conflict setting
-    /// 2. Resolves the target directory based on config rules
-    /// 3. Creates the branch if it doesn't exist
-    /// 4. Creates the git worktree
-    /// 5. Copies files from source worktree if configured
+    /// 1. Resolves the target directory based on config rules
+    /// 2. Creates the branch if it doesn't exist
+    /// 3. Creates the git worktree
+    /// 4. Copies files from source worktree if configured
     ///
     /// Returns `WorktreeResult` with path and branch info.
     pub fn create(
@@ -91,22 +88,17 @@ impl<'a, G: GitBackend> WorktreeManager<'a, G> {
     ) -> Result<WorktreeResult, WorktreeError> {
         let repo_root = self.git.repo_root()?;
 
-        // Handle branch conflicts
-        let (final_branch, final_dir, reused) =
-            self.resolve_branch_conflict(branch_name, dir_name, opts.on_conflict)?;
-
         // Determine target directory
-        let target_dir =
-            self.resolve_target_dir(&final_branch, opts.current_worktree, &repo_root)?;
-        let worktree_path = target_dir.join(&final_dir);
+        let target_dir = self.resolve_target_dir(branch_name, opts.current_worktree, &repo_root)?;
+        let worktree_path = target_dir.join(dir_name);
 
         // Create branch if needed
-        if !self.git.branch_exists(&final_branch)? {
-            self.git.create_branch(&final_branch, None)?;
+        if !self.git.branch_exists(branch_name)? {
+            self.git.create_branch(branch_name, None)?;
         }
 
         // Create the worktree
-        self.git.add_worktree(&worktree_path, &final_branch)?;
+        self.git.add_worktree(&worktree_path, branch_name)?;
 
         // Copy files from source worktree if configured
         if let Some(current) = opts.current_worktree {
@@ -117,45 +109,11 @@ impl<'a, G: GitBackend> WorktreeManager<'a, G> {
 
         Ok(WorktreeResult {
             path: worktree_path,
-            branch: final_branch,
-            dir_name: final_dir,
+            branch: branch_name.to_string(),
+            dir_name: dir_name.to_string(),
             source_branch: opts.source_branch.map(|s| s.to_string()),
-            reused,
+            reused: false,
         })
-    }
-
-    fn resolve_branch_conflict(
-        &self,
-        branch_name: &str,
-        dir_name: &str,
-        on_conflict: OnConflict,
-    ) -> Result<(String, String, bool), WorktreeError> {
-        if !self.git.branch_exists(branch_name)? {
-            return Ok((branch_name.to_string(), dir_name.to_string(), false));
-        }
-
-        match on_conflict {
-            OnConflict::Error => Err(WorktreeError::BranchConflict(branch_name.to_string())),
-            OnConflict::Reuse => Ok((branch_name.to_string(), dir_name.to_string(), true)),
-            OnConflict::Suffix => {
-                let mut final_branch = branch_name.to_string();
-                let mut final_dir = dir_name.to_string();
-                let mut suffix = 2;
-
-                while self.git.branch_exists(&final_branch)? {
-                    final_branch = format!("{}-{}", branch_name, suffix);
-                    final_dir = format!("{}-{}", dir_name, suffix);
-                    suffix += 1;
-                    if suffix > 100 {
-                        return Err(WorktreeError::BranchConflict(format!(
-                            "{} (too many conflicts)",
-                            branch_name
-                        )));
-                    }
-                }
-                Ok((final_branch, final_dir, false))
-            }
-        }
     }
 
     fn resolve_target_dir(
@@ -312,75 +270,6 @@ mod tests {
     }
 
     #[test]
-    fn test_worktree_create_conflict_error() {
-        let dir = tempdir().unwrap();
-        let mock = MockGitBackend::new(dir.path().join("repo")).with_branch("feat/exists");
-        let config = WorktreeConfig::default();
-
-        let manager = WorktreeManager::new(mock, &config, None);
-
-        let result = manager.create(
-            "feat/exists",
-            "feat-exists",
-            CreateOptions {
-                on_conflict: OnConflict::Error,
-                ..Default::default()
-            },
-        );
-
-        assert!(matches!(result, Err(WorktreeError::BranchConflict(_))));
-    }
-
-    #[test]
-    fn test_worktree_create_conflict_reuse() {
-        let dir = tempdir().unwrap();
-        let mock = MockGitBackend::new(dir.path().join("repo")).with_branch("feat/exists");
-        let config = WorktreeConfig::default();
-
-        let manager = WorktreeManager::new(mock, &config, None);
-
-        let result = manager
-            .create(
-                "feat/exists",
-                "feat-exists",
-                CreateOptions {
-                    on_conflict: OnConflict::Reuse,
-                    ..Default::default()
-                },
-            )
-            .unwrap();
-
-        assert!(result.reused);
-        assert_eq!(result.branch, "feat/exists");
-    }
-
-    #[test]
-    fn test_worktree_create_conflict_suffix() {
-        let dir = tempdir().unwrap();
-        let mock = MockGitBackend::new(dir.path().join("repo"))
-            .with_branch("feat/test")
-            .with_branch("feat/test-2");
-        let config = WorktreeConfig::default();
-
-        let manager = WorktreeManager::new(mock, &config, None);
-
-        let result = manager
-            .create(
-                "feat/test",
-                "feat-test",
-                CreateOptions {
-                    on_conflict: OnConflict::Suffix,
-                    ..Default::default()
-                },
-            )
-            .unwrap();
-
-        assert!(!result.reused);
-        assert_eq!(result.branch, "feat/test-3");
-        assert_eq!(result.dir_name, "feat-test-3");
-    }
-
-    #[test]
     fn test_expand_path_home() {
         let config_dir = PathBuf::from("/some/dir");
         let result = expand_path("~/worktrees", &config_dir);
@@ -469,16 +358,12 @@ mod tests {
         std::fs::write(current_worktree.join("config/local.json"), "{}").unwrap();
 
         let mock = MockGitBackend::new(dir.path().join("repo"));
-        let config = Config {
-            worktree: WorktreeConfig::new()
-                .with_default_target("./worktrees")
-                .with_copy_include(".envrc")
-                .with_copy_include("config/**"),
-            config_dir: Some(dir.path().to_path_buf()),
-            ..Default::default()
-        };
+        let config = WorktreeConfig::new()
+            .with_default_target("./worktrees")
+            .with_copy_include(".envrc")
+            .with_copy_include("config/**");
 
-        let manager = WorktreeManager::new(mock, &config);
+        let manager = WorktreeManager::new(mock, &config, Some(dir.path()));
 
         let result = manager
             .create(
@@ -487,7 +372,6 @@ mod tests {
                 CreateOptions {
                     current_worktree: Some(&current_worktree),
                     source_branch: Some("main"),
-                    ..Default::default()
                 },
             )
             .unwrap();
@@ -518,16 +402,12 @@ mod tests {
         std::fs::write(current_worktree.join("config/secrets.json"), "secret!").unwrap();
 
         let mock = MockGitBackend::new(dir.path().join("repo"));
-        let config = Config {
-            worktree: WorktreeConfig::new()
-                .with_default_target("./worktrees")
-                .with_copy_include("config/**")
-                .with_copy_exclude("**/secrets.json"),
-            config_dir: Some(dir.path().to_path_buf()),
-            ..Default::default()
-        };
+        let config = WorktreeConfig::new()
+            .with_default_target("./worktrees")
+            .with_copy_include("config/**")
+            .with_copy_exclude("**/secrets.json");
 
-        let manager = WorktreeManager::new(mock, &config);
+        let manager = WorktreeManager::new(mock, &config, Some(dir.path()));
 
         let result = manager
             .create(
@@ -536,7 +416,6 @@ mod tests {
                 CreateOptions {
                     current_worktree: Some(&current_worktree),
                     source_branch: Some("main"),
-                    ..Default::default()
                 },
             )
             .unwrap();
