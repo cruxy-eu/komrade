@@ -45,7 +45,7 @@ pub fn remove_session(
     let session = input.session;
 
     if !session.is_stale() {
-        let worktree = Worktree::new(&session.path);
+        let worktree = Worktree::new(&session.path)?;
 
         // Check for uncommitted changes
         if !input.force && worktree.has_uncommitted_changes()? {

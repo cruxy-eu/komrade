@@ -1,7 +1,9 @@
+use super::command::{self, run_git_at};
 use super::{GitBackend, GitError};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
+#[derive(Debug)]
 pub struct CliBackend {
     repo_path: PathBuf,
 }
@@ -47,18 +49,7 @@ impl CliBackend {
     }
 
     fn git(&self, args: &[&str]) -> Result<String, GitError> {
-        let output = Command::new("git")
-            .args(["-C", &self.repo_path.display().to_string()])
-            .args(args)
-            .output()
-            .map_err(|e| GitError::CommandError(e.to_string()))?;
-
-        if !output.status.success() {
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            return Err(GitError::CommandError(stderr.to_string()));
-        }
-
-        Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
+        run_git_at(&self.repo_path, args)
     }
 }
 
@@ -89,7 +80,7 @@ impl GitBackend for CliBackend {
         Ok(result.is_ok())
     }
 
-    fn add_worktree(&self, path: &PathBuf, branch: &str) -> Result<(), GitError> {
+    fn add_worktree(&self, path: &Path, branch: &str) -> Result<(), GitError> {
         if path.exists() {
             return Err(GitError::WorktreeExists(path.display().to_string()));
         }
@@ -119,5 +110,17 @@ impl GitBackend for CliBackend {
         }
 
         Err(GitError::BranchError("Could not determine default branch".to_string()))
+    }
+
+    fn has_uncommitted_changes(&self, worktree_path: &Path) -> Result<bool, GitError> {
+        command::has_uncommitted_changes(worktree_path)
+    }
+
+    fn has_unpushed_commits(&self, worktree_path: &Path) -> Result<bool, GitError> {
+        command::has_unpushed_commits(worktree_path)
+    }
+
+    fn remove_worktree(&self, worktree_path: &Path, force: bool) -> Result<(), GitError> {
+        command::remove_worktree(&self.repo_path, worktree_path, force)
     }
 }

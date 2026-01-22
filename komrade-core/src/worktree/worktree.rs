@@ -1,19 +1,50 @@
 //! Worktree domain object representing a git worktree.
 
-use crate::git::GitError;
+use crate::git::{GitBackend, GitError, GitoxideBackend};
+use std::convert::TryFrom;
+use std::fmt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 /// Represents a git worktree at a specific path.
-#[derive(Debug, Clone)]
 pub struct Worktree {
     path: PathBuf,
+    git: Box<dyn GitBackend>,
+}
+
+impl fmt::Debug for Worktree {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Worktree")
+            .field("path", &self.path)
+            .field("git", &self.git)
+            .finish()
+    }
 }
 
 impl Worktree {
     /// Create a new Worktree reference from a path.
-    pub fn new(path: impl Into<PathBuf>) -> Self {
-        Self { path: path.into() }
+    ///
+    /// This attempts to discover a git repository at or above the given path.
+    /// If that fails, it tries to discover a repository from the current directory.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if no git repository can be found.
+    pub fn new(path: impl Into<PathBuf>) -> Result<Self, GitError> {
+        let path = path.into();
+        let git: Box<dyn GitBackend> = if let Ok(backend) = GitoxideBackend::open(&path) {
+            Box::new(backend)
+        } else {
+            Box::new(GitoxideBackend::open_current_dir()?)
+        };
+        Ok(Self { path, git })
+    }
+
+    /// Create a new Worktree with a custom git backend.
+    pub fn with_backend(path: impl Into<PathBuf>, git: Box<dyn GitBackend>) -> Self {
+        Self {
+            path: path.into(),
+            git,
+        }
     }
 
     /// Get the path to the worktree.
@@ -28,78 +59,32 @@ impl Worktree {
 
     /// Check if the worktree has uncommitted changes.
     pub fn has_uncommitted_changes(&self) -> Result<bool, GitError> {
-        let output = Command::new("git")
-            .args(["-C", &self.path.display().to_string(), "status", "--porcelain"])
-            .output()
-            .map_err(|e| GitError::CommandError(e.to_string()))?;
-
-        Ok(!output.stdout.is_empty())
+        self.git.has_uncommitted_changes(&self.path)
     }
 
     /// Check if the worktree has unpushed commits.
     pub fn has_unpushed_commits(&self) -> Result<bool, GitError> {
-        // First check if there's an upstream configured
-        let upstream = Command::new("git")
-            .args([
-                "-C",
-                &self.path.display().to_string(),
-                "rev-parse",
-                "--abbrev-ref",
-                "@{u}",
-            ])
-            .output();
-
-        // If no upstream, we can't check for unpushed commits
-        if upstream.is_err() || !upstream.as_ref().unwrap().status.success() {
-            return Ok(false);
-        }
-
-        // Check for commits that are ahead of upstream
-        let output = Command::new("git")
-            .args([
-                "-C",
-                &self.path.display().to_string(),
-                "log",
-                "@{u}..",
-                "--oneline",
-            ])
-            .output()
-            .map_err(|e| GitError::CommandError(e.to_string()))?;
-
-        Ok(!output.stdout.is_empty())
+        self.git.has_unpushed_commits(&self.path)
     }
 
     /// Remove the worktree.
     pub fn remove(&self, force: bool) -> Result<(), GitError> {
-        let path_str = self.path.display().to_string();
-        let mut args = vec!["worktree", "remove", &path_str];
-
-        if force {
-            args.push("--force");
-        }
-
-        let output = Command::new("git")
-            .args(&args)
-            .output()
-            .map_err(|e| GitError::CommandError(e.to_string()))?;
-
-        if !output.status.success() {
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            return Err(GitError::WorktreeError(stderr.to_string()));
-        }
-
-        Ok(())
+        self.git.remove_worktree(&self.path, force)
     }
 }
 
-impl From<PathBuf> for Worktree {
-    fn from(path: PathBuf) -> Self {
+impl TryFrom<PathBuf> for Worktree {
+    type Error = GitError;
+
+    fn try_from(path: PathBuf) -> Result<Self, Self::Error> {
         Self::new(path)
     }
 }
 
-impl From<&Path> for Worktree {
-    fn from(path: &Path) -> Self {
+impl TryFrom<&Path> for Worktree {
+    type Error = GitError;
+
+    fn try_from(path: &Path) -> Result<Self, Self::Error> {
         Self::new(path.to_path_buf())
     }
 }
@@ -107,16 +92,42 @@ impl From<&Path> for Worktree {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::git::MockGitBackend;
 
     #[test]
-    fn test_worktree_new() {
-        let wt = Worktree::new("/tmp/test");
+    fn test_worktree_with_backend() {
+        let mock = MockGitBackend::new(PathBuf::from("/repo"));
+        let wt = Worktree::with_backend("/tmp/test", Box::new(mock));
         assert_eq!(wt.path(), Path::new("/tmp/test"));
     }
 
     #[test]
-    fn test_worktree_from_path() {
-        let wt: Worktree = PathBuf::from("/tmp/test").into();
-        assert_eq!(wt.path(), Path::new("/tmp/test"));
+    fn test_worktree_has_uncommitted_changes() {
+        let mock = MockGitBackend::new(PathBuf::from("/repo"))
+            .with_uncommitted_changes("/tmp/test");
+        let wt = Worktree::with_backend("/tmp/test", Box::new(mock));
+        assert!(wt.has_uncommitted_changes().unwrap());
+    }
+
+    #[test]
+    fn test_worktree_has_no_uncommitted_changes() {
+        let mock = MockGitBackend::new(PathBuf::from("/repo"));
+        let wt = Worktree::with_backend("/tmp/test", Box::new(mock));
+        assert!(!wt.has_uncommitted_changes().unwrap());
+    }
+
+    #[test]
+    fn test_worktree_has_unpushed_commits() {
+        let mock = MockGitBackend::new(PathBuf::from("/repo"))
+            .with_unpushed_commits("/tmp/test");
+        let wt = Worktree::with_backend("/tmp/test", Box::new(mock));
+        assert!(wt.has_unpushed_commits().unwrap());
+    }
+
+    #[test]
+    fn test_worktree_has_no_unpushed_commits() {
+        let mock = MockGitBackend::new(PathBuf::from("/repo"));
+        let wt = Worktree::with_backend("/tmp/test", Box::new(mock));
+        assert!(!wt.has_unpushed_commits().unwrap());
     }
 }
