@@ -44,18 +44,15 @@ komrade/
 │       ├── worktree/       # worktree domain
 │       │   ├── mod.rs      # WorktreeManager
 │       │   └── origin.rs   # .komrade.local.toml
-│       ├── status/         # status system core
-│       │   ├── mod.rs      # types, traits, runner
-│       │   ├── check.rs    # StatusCheck trait
-│       │   └── ...
+│       ├── status.rs         # status system core
 │       └── git/            # git abstraction
 │           ├── mod.rs      # GitBackend trait
 │           ├── gitoxide.rs # gix implementation
 │           └── mock.rs     # testing
 ├── komrade-tmux/           # tmux integration
-├── komrade-check-git/      # (Phase 1.7) git status plugin
-├── komrade-check-shell/    # (Phase 1.7) shell command plugin
-├── komrade-check-claude/    # (Phase 1.7) Claude Code session tracking plugin
+├── komrade-status-git/      # (Phase 1.7) git status plugin
+├── komrade-status-shell/    # (Phase 1.7) shell command plugin
+├── komrade-status-claude/    # (Phase 1.7) Claude Code session tracking plugin
 ├── komrade-integrations/   # (Phase 2) GitHub, Linear APIs
 └── komrade-gui/            # (Phase 3) Dioxus/gpui desktop overlay
 ```

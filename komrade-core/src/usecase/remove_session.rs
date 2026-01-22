@@ -20,6 +20,7 @@ pub enum RemoveSessionError {
 /// Input for removing a session.
 pub struct RemoveSessionInput {
     /// The session to remove
+    /// TODO GET RID OF DOMAIN OBJECTS AS INPUT OF THE COMMAND!!!!!!!
     pub session: Session,
     /// Force removal even with uncommitted or unpushed changes
     pub force: bool,
@@ -38,7 +39,9 @@ pub struct RemoveSessionResult {
 /// 2. Checks for unpushed commits (unless force)
 /// 3. Removes the git worktree
 /// 4. Removes the session from the registry
-pub fn remove_session(input: RemoveSessionInput) -> Result<RemoveSessionResult, RemoveSessionError> {
+pub fn remove_session(
+    input: RemoveSessionInput,
+) -> Result<RemoveSessionResult, RemoveSessionError> {
     let session = input.session;
 
     if !session.is_stale() {
