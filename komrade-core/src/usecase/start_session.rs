@@ -11,16 +11,36 @@ use thiserror::Error;
 
 #[derive(Error, Debug)]
 pub enum StartSessionError {
-    #[error(transparent)]
+    #[error("Failed to load config: {0}")]
     Config(#[from] crate::config::ConfigError),
-    #[error(transparent)]
-    Git(#[from] GitError),
-    #[error(transparent)]
-    Worktree(#[from] WorktreeError),
+    #[error("{0}")]
+    Git(String),
+    #[error("{0}")]
+    Worktree(String),
     #[error(transparent)]
     Registry(#[from] RegistryError),
-    #[error("Branch already exists: {0}. Use on_conflict config to change this behavior.")]
+    #[error("Branch '{0}' already exists")]
     BranchConflict(String),
+}
+
+impl From<GitError> for StartSessionError {
+    fn from(e: GitError) -> Self {
+        match e {
+            GitError::BranchExists(name) => StartSessionError::BranchConflict(name),
+            other => StartSessionError::Git(other.to_string()),
+        }
+    }
+}
+
+impl From<WorktreeError> for StartSessionError {
+    fn from(e: WorktreeError) -> Self {
+        match e {
+            WorktreeError::GitError(GitError::BranchExists(name)) => {
+                StartSessionError::BranchConflict(name)
+            }
+            other => StartSessionError::Worktree(other.to_string()),
+        }
+    }
 }
 
 /// Input for starting a new session.
@@ -141,6 +161,7 @@ fn open_git_repo(config: &Config) -> Result<GitoxideBackend, GitError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::worktree::WorktreeError;
 
     #[test]
     fn test_start_session_input() {
@@ -151,5 +172,26 @@ mod tests {
             cwd: None,
         };
         assert_eq!(input.description, "fix the bug");
+    }
+
+    #[test]
+    fn test_git_error_branch_exists_converts_to_branch_conflict() {
+        let git_error = GitError::BranchExists("feat/login".to_string());
+        let start_error: StartSessionError = git_error.into();
+        assert!(matches!(start_error, StartSessionError::BranchConflict(name) if name == "feat/login"));
+    }
+
+    #[test]
+    fn test_worktree_error_branch_exists_converts_to_branch_conflict() {
+        let worktree_error = WorktreeError::GitError(GitError::BranchExists("fix/bug".to_string()));
+        let start_error: StartSessionError = worktree_error.into();
+        assert!(matches!(start_error, StartSessionError::BranchConflict(name) if name == "fix/bug"));
+    }
+
+    #[test]
+    fn test_other_worktree_errors_convert_to_worktree() {
+        let worktree_error = WorktreeError::ParentNotFound("/some/path".to_string());
+        let start_error: StartSessionError = worktree_error.into();
+        assert!(matches!(start_error, StartSessionError::Worktree(_)));
     }
 }

@@ -8,15 +8,13 @@ pub struct GitoxideBackend {
 
 impl GitoxideBackend {
     pub fn open_current_dir() -> Result<Self, GitError> {
-        let repo =
-            gix::discover(".").map_err(|e| GitError::OpenError(e.to_string()))?;
+        let repo = gix::discover(".").map_err(|e| GitError::OpenError(e.to_string()))?;
         Ok(Self { repo })
     }
 
     #[allow(dead_code)]
     pub fn open(path: &PathBuf) -> Result<Self, GitError> {
-        let repo =
-            gix::discover(path).map_err(|e| GitError::OpenError(e.to_string()))?;
+        let repo = gix::discover(path).map_err(|e| GitError::OpenError(e.to_string()))?;
         Ok(Self { repo })
     }
 
@@ -62,11 +60,12 @@ impl GitBackend for GitoxideBackend {
                     .map_err(|e| GitError::BranchError(e.to_string()))?
                     .id
             }
-            None => self
-                .repo
-                .head_commit()
-                .map_err(|e| GitError::BranchError(e.to_string()))?
-                .id,
+            None => {
+                self.repo
+                    .head_commit()
+                    .map_err(|e| GitError::BranchError(e.to_string()))?
+                    .id
+            }
         };
 
         let ref_name = format!("refs/heads/{}", name);
@@ -78,10 +77,12 @@ impl GitBackend for GitoxideBackend {
                 format!("branch: Created from komrade"),
             )
             .map_err(|e| {
-                if e.to_string().contains("exists") {
+                let msg = e.to_string();
+                // gix returns "reflog could not be created" when branch already exists
+                if msg.contains("reflog could not be created") {
                     GitError::BranchExists(name.to_string())
                 } else {
-                    GitError::BranchError(e.to_string())
+                    GitError::BranchError(msg)
                 }
             })?;
 
@@ -118,9 +119,9 @@ impl GitBackend for GitoxideBackend {
                 let name = reference.name.shorten().to_string();
                 Ok(name)
             }
-            gix::head::Kind::Detached { .. } | gix::head::Kind::Unborn(_) => {
-                Err(GitError::BranchError("HEAD is detached or unborn".to_string()))
-            }
+            gix::head::Kind::Detached { .. } | gix::head::Kind::Unborn(_) => Err(
+                GitError::BranchError("HEAD is detached or unborn".to_string()),
+            ),
         }
     }
 
@@ -132,7 +133,8 @@ impl GitBackend for GitoxideBackend {
                 if let Ok(reference) = self.repo.find_reference(&ref_name) {
                     if let Some(target) = reference.target().try_name() {
                         let full = target.as_bstr().to_string();
-                        if let Some(branch) = full.strip_prefix(&format!("refs/remotes/{}/", name_str))
+                        if let Some(branch) =
+                            full.strip_prefix(&format!("refs/remotes/{}/", name_str))
                         {
                             return Ok(branch.to_string());
                         }
