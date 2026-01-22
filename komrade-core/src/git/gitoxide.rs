@@ -1,7 +1,8 @@
+use super::command::{self, run_git_at};
 use super::{GitBackend, GitError};
-use std::path::PathBuf;
-use std::process::Command;
+use std::path::{Path, PathBuf};
 
+#[derive(Debug)]
 pub struct GitoxideBackend {
     repo: gix::Repository,
 }
@@ -28,18 +29,7 @@ impl GitoxideBackend {
 
     fn git(&self, args: &[&str]) -> Result<String, GitError> {
         let repo_path = self.repo_path()?;
-        let output = Command::new("git")
-            .args(["-C", &repo_path.display().to_string()])
-            .args(args)
-            .output()
-            .map_err(|e| GitError::CommandError(e.to_string()))?;
-
-        if !output.status.success() {
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            return Err(GitError::CommandError(stderr.to_string()));
-        }
-
-        Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
+        run_git_at(&repo_path, args)
     }
 }
 
@@ -97,7 +87,7 @@ impl GitBackend for GitoxideBackend {
         }
     }
 
-    fn add_worktree(&self, path: &PathBuf, branch: &str) -> Result<(), GitError> {
+    fn add_worktree(&self, path: &Path, branch: &str) -> Result<(), GitError> {
         if path.exists() {
             return Err(GitError::WorktreeExists(path.display().to_string()));
         }
@@ -153,5 +143,18 @@ impl GitBackend for GitoxideBackend {
         Err(GitError::BranchError(
             "Could not determine default branch".to_string(),
         ))
+    }
+
+    fn has_uncommitted_changes(&self, worktree_path: &Path) -> Result<bool, GitError> {
+        command::has_uncommitted_changes(worktree_path)
+    }
+
+    fn has_unpushed_commits(&self, worktree_path: &Path) -> Result<bool, GitError> {
+        command::has_unpushed_commits(worktree_path)
+    }
+
+    fn remove_worktree(&self, worktree_path: &Path, force: bool) -> Result<(), GitError> {
+        let repo_path = self.repo_path()?;
+        command::remove_worktree(&repo_path, worktree_path, force)
     }
 }

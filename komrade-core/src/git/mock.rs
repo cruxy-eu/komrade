@@ -1,16 +1,20 @@
 use super::{GitBackend, GitError};
 use std::cell::RefCell;
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// A mock git backend for testing purposes.
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub struct MockGitBackend {
     repo_root: PathBuf,
     branches: RefCell<HashSet<String>>,
     worktrees: RefCell<Vec<(PathBuf, String)>>,
     current_branch: String,
     default_branch: String,
+    uncommitted_changes: RefCell<HashSet<PathBuf>>,
+    unpushed_commits: RefCell<HashSet<PathBuf>>,
+    removed_worktrees: RefCell<Vec<PathBuf>>,
+    remove_error_paths: RefCell<HashSet<PathBuf>>,
 }
 
 impl MockGitBackend {
@@ -21,6 +25,10 @@ impl MockGitBackend {
             worktrees: RefCell::new(Vec::new()),
             current_branch: "main".to_string(),
             default_branch: "main".to_string(),
+            uncommitted_changes: RefCell::new(HashSet::new()),
+            unpushed_commits: RefCell::new(HashSet::new()),
+            removed_worktrees: RefCell::new(Vec::new()),
+            remove_error_paths: RefCell::new(HashSet::new()),
         }
     }
 
@@ -39,9 +47,30 @@ impl MockGitBackend {
         self
     }
 
+    pub fn with_uncommitted_changes(self, path: impl Into<PathBuf>) -> Self {
+        self.uncommitted_changes.borrow_mut().insert(path.into());
+        self
+    }
+
+    pub fn with_unpushed_commits(self, path: impl Into<PathBuf>) -> Self {
+        self.unpushed_commits.borrow_mut().insert(path.into());
+        self
+    }
+
+    /// Configure the mock to return an error when removing the specified worktree path.
+    pub fn with_remove_error(self, path: impl Into<PathBuf>) -> Self {
+        self.remove_error_paths.borrow_mut().insert(path.into());
+        self
+    }
+
     /// Get the worktrees that were created
     pub fn created_worktrees(&self) -> Vec<(PathBuf, String)> {
         self.worktrees.borrow().clone()
+    }
+
+    /// Get the worktrees that were removed
+    pub fn removed_worktrees(&self) -> Vec<PathBuf> {
+        self.removed_worktrees.borrow().clone()
     }
 }
 
@@ -63,7 +92,7 @@ impl GitBackend for MockGitBackend {
         Ok(self.branches.borrow().contains(name))
     }
 
-    fn add_worktree(&self, path: &PathBuf, branch: &str) -> Result<(), GitError> {
+    fn add_worktree(&self, path: &Path, branch: &str) -> Result<(), GitError> {
         if path.exists() {
             return Err(GitError::WorktreeExists(path.display().to_string()));
         }
@@ -72,7 +101,7 @@ impl GitBackend for MockGitBackend {
             .map_err(|e| GitError::WorktreeExists(format!("Failed to create directory: {}", e)))?;
         self.worktrees
             .borrow_mut()
-            .push((path.clone(), branch.to_string()));
+            .push((path.to_path_buf(), branch.to_string()));
         Ok(())
     }
 
@@ -82,6 +111,27 @@ impl GitBackend for MockGitBackend {
 
     fn default_branch(&self) -> Result<String, GitError> {
         Ok(self.default_branch.clone())
+    }
+
+    fn has_uncommitted_changes(&self, worktree_path: &Path) -> Result<bool, GitError> {
+        Ok(self.uncommitted_changes.borrow().contains(worktree_path))
+    }
+
+    fn has_unpushed_commits(&self, worktree_path: &Path) -> Result<bool, GitError> {
+        Ok(self.unpushed_commits.borrow().contains(worktree_path))
+    }
+
+    fn remove_worktree(&self, worktree_path: &Path, _force: bool) -> Result<(), GitError> {
+        if self.remove_error_paths.borrow().contains(worktree_path) {
+            return Err(GitError::WorktreeError(format!(
+                "Failed to remove worktree: {}",
+                worktree_path.display()
+            )));
+        }
+        self.removed_worktrees
+            .borrow_mut()
+            .push(worktree_path.to_path_buf());
+        Ok(())
     }
 }
 
