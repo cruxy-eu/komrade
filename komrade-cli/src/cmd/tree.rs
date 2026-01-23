@@ -11,10 +11,8 @@ pub fn tree() -> Result<(), Error> {
     }
 
     // Separate orphans (roots that have a parent set but parent not in registry) from true roots
-    let (orphans, roots): (Vec<_>, Vec<_>) = tree
-        .roots
-        .iter()
-        .partition(|n| n.session.parent.is_some());
+    let (orphans, roots): (Vec<_>, Vec<_>) =
+        tree.roots.iter().partition(|n| n.session.parent.is_some());
 
     // Print true roots first (sessions without parent)
     if !roots.is_empty() {

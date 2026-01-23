@@ -41,7 +41,11 @@ fn should_copy(relative_path: &Path, include: &PatternSet, exclude: &PatternSet)
 /// - `config`: The copy configuration with include/exclude patterns
 ///
 /// Returns the number of files copied.
-pub fn copy_files(source: &Path, dest: &Path, config: &WorktreeCopyConfig) -> Result<usize, CopyError> {
+pub fn copy_files(
+    source: &Path,
+    dest: &Path,
+    config: &WorktreeCopyConfig,
+) -> Result<usize, CopyError> {
     // If no include patterns, nothing to copy
     if config.include.is_empty() {
         return Ok(0);

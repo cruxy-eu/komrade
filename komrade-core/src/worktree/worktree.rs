@@ -103,8 +103,8 @@ mod tests {
 
     #[test]
     fn test_worktree_has_uncommitted_changes() {
-        let mock = MockGitBackend::new(PathBuf::from("/repo"))
-            .with_uncommitted_changes("/tmp/test");
+        let mock =
+            MockGitBackend::new(PathBuf::from("/repo")).with_uncommitted_changes("/tmp/test");
         let wt = Worktree::with_backend("/tmp/test", Box::new(mock));
         assert!(wt.has_uncommitted_changes().unwrap());
     }
@@ -118,8 +118,7 @@ mod tests {
 
     #[test]
     fn test_worktree_has_unpushed_commits() {
-        let mock = MockGitBackend::new(PathBuf::from("/repo"))
-            .with_unpushed_commits("/tmp/test");
+        let mock = MockGitBackend::new(PathBuf::from("/repo")).with_unpushed_commits("/tmp/test");
         let wt = Worktree::with_backend("/tmp/test", Box::new(mock));
         assert!(wt.has_unpushed_commits().unwrap());
     }

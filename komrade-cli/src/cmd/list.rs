@@ -1,5 +1,5 @@
-use crate::table::Table;
 use crate::Error;
+use crate::table::Table;
 use komrade_core::{ListOpts, Registry};
 
 pub fn list() -> Result<(), Error> {

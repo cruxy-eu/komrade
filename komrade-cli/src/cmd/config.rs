@@ -42,10 +42,16 @@ fn user_config_path() -> Option<PathBuf> {
     std::env::var("XDG_CONFIG_HOME")
         .ok()
         .map(PathBuf::from)
-        .or_else(|| std::env::var("HOME").ok().map(|h| PathBuf::from(h).join(".config")))
+        .or_else(|| {
+            std::env::var("HOME")
+                .ok()
+                .map(|h| PathBuf::from(h).join(".config"))
+        })
         .map(|p| p.join("komrade").join("config.toml"))
 }
 
 fn repo_config_path() -> Option<PathBuf> {
-    std::env::current_dir().ok().map(|p| p.join(".komrade.toml"))
+    std::env::current_dir()
+        .ok()
+        .map(|p| p.join(".komrade.toml"))
 }

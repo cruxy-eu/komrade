@@ -11,7 +11,11 @@ pub struct TemplateVars {
 
 impl TemplateVars {
     /// Create new template variables.
-    pub fn new(prompt: impl Into<String>, branch: impl Into<String>, dir: impl Into<String>) -> Self {
+    pub fn new(
+        prompt: impl Into<String>,
+        branch: impl Into<String>,
+        dir: impl Into<String>,
+    ) -> Self {
         Self {
             prompt: prompt.into(),
             branch: branch.into(),
@@ -39,7 +43,11 @@ impl Layout {
     /// Returns a new Layout with substituted values.
     pub fn substitute_variables(&self, vars: &TemplateVars) -> Self {
         Self {
-            panes: self.panes.iter().map(|p| p.substitute_variables(vars)).collect(),
+            panes: self
+                .panes
+                .iter()
+                .map(|p| p.substitute_variables(vars))
+                .collect(),
         }
     }
 }
@@ -123,7 +131,11 @@ impl Pane {
             args: self.args.iter().map(|a| vars.substitute(a)).collect(),
             size: self.size,
             split_direction: self.split_direction,
-            children: self.children.iter().map(|p| p.substitute_variables(vars)).collect(),
+            children: self
+                .children
+                .iter()
+                .map(|p| p.substitute_variables(vars))
+                .collect(),
             focus: self.focus,
         }
     }

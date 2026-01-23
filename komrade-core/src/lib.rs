@@ -18,5 +18,5 @@ pub use session::{
     SessionNode, SessionTree,
 };
 pub use worktree::{
-    expand_path, CreateOptions, Worktree, WorktreeError, WorktreeManager, WorktreeResult,
+    CreateOptions, Worktree, WorktreeError, WorktreeManager, WorktreeResult, expand_path,
 };

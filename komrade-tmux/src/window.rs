@@ -169,7 +169,13 @@ impl<'a> TmuxWindow<'a> {
 
         // The first pane reuses the base pane
         let first_pane = &panes[0];
-        self.setup_pane(base_pane_id, worktree_path, first_pane, created_panes, focused_pane)?;
+        self.setup_pane(
+            base_pane_id,
+            worktree_path,
+            first_pane,
+            created_panes,
+            focused_pane,
+        )?;
 
         // Subsequent panes are created by splitting
         let mut current_pane_id = base_pane_id.to_string();
@@ -180,7 +186,13 @@ impl<'a> TmuxWindow<'a> {
             let percent = 100 / remaining;
 
             let new_pane_id = split_pane(&current_pane_id, worktree_path, direction, percent)?;
-            self.setup_pane(&new_pane_id, worktree_path, pane, created_panes, focused_pane)?;
+            self.setup_pane(
+                &new_pane_id,
+                worktree_path,
+                pane,
+                created_panes,
+                focused_pane,
+            )?;
             current_pane_id = new_pane_id;
         }
 

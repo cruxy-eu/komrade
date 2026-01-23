@@ -227,11 +227,13 @@ mod tests {
         // ID is 21 characters
         assert_eq!(session.id.as_str().len(), 21);
         // Should be lowercase alphanumeric only
-        assert!(session
-            .id
-            .as_str()
-            .chars()
-            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit()));
+        assert!(
+            session
+                .id
+                .as_str()
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+        );
         // No parent by default
         assert!(session.parent.is_none());
     }

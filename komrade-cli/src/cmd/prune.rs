@@ -1,5 +1,5 @@
-use crate::table::Table;
 use crate::Error;
+use crate::table::Table;
 use clap::Args;
 use komrade_core::{ListOpts, Registry};
 
@@ -18,10 +18,7 @@ pub fn prune(args: PruneArgs) -> Result<(), Error> {
     let sessions = registry.list(ListOpts::new().include_stale(true))?;
 
     // Filter for stale sessions (worktree path doesn't exist)
-    let stale: Vec<_> = sessions
-        .into_iter()
-        .filter(|s| !s.path.exists())
-        .collect();
+    let stale: Vec<_> = sessions.into_iter().filter(|s| !s.path.exists()).collect();
 
     if stale.is_empty() {
         println!("No stale sessions found.");
