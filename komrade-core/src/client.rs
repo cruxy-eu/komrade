@@ -102,6 +102,23 @@ pub enum StartSessionError {
     BranchConflict(String),
 }
 
+#[derive(Error, Debug)]
+pub enum OpenSessionError {
+    #[error("No session found matching '{0}'")]
+    NotFound(String),
+    #[error("Multiple sessions match '{0}'")]
+    Ambiguous(String, Vec<Session>),
+    #[error("Session is stale (worktree no longer exists)")]
+    Stale(Session),
+    #[error(transparent)]
+    Registry(#[from] RegistryError),
+}
+
+pub struct OpenSessionOutput {
+    pub session: Session,
+    pub config: Config,
+}
+
 impl From<GitError> for StartSessionError {
     fn from(e: GitError) -> Self {
         match e {
@@ -243,6 +260,26 @@ impl Client {
         self.registry.remove(&session.id)?;
 
         Ok(RemoveSessionOutput { session })
+    }
+
+    /// Open an existing session by query.
+    pub fn open_session(&self, query: &str) -> Result<OpenSessionOutput, OpenSessionError> {
+        // Find session
+        let session = self.registry.find_one(query).map_err(|e| match e {
+            RegistryError::NotFound(q) => OpenSessionError::NotFound(q),
+            RegistryError::Ambiguous(q, sessions) => OpenSessionError::Ambiguous(q, sessions),
+            other => OpenSessionError::Registry(other),
+        })?;
+
+        // Check if stale
+        if session.is_stale() {
+            return Err(OpenSessionError::Stale(session));
+        }
+
+        Ok(OpenSessionOutput {
+            session,
+            config: self.config.clone(),
+        })
     }
 
     /// Start a new session.

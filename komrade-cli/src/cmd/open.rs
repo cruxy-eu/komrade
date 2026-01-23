@@ -1,6 +1,6 @@
 use crate::Error;
 use clap::Args;
-use komrade_core::{ConfigResolver, Registry, RegistryError};
+use komrade_core::{Client, OpenSessionError};
 use komrade_tmux::TmuxWindow;
 use std::path::Path;
 use std::process::Command;
@@ -13,11 +13,11 @@ pub struct OpenArgs {
 }
 
 pub fn open(args: OpenArgs) -> Result<(), Error> {
-    let query = &args.query;
-    let registry = Registry::new()?;
+    let client = Client::new()?;
 
-    let session = registry.find_one(query).map_err(|e| match e {
-        RegistryError::Ambiguous(q, sessions) => {
+    let output = match client.open_session(&args.query) {
+        Ok(output) => output,
+        Err(OpenSessionError::Ambiguous(q, sessions)) => {
             eprintln!("Multiple sessions match '{}'. Be more specific:", q);
             for s in sessions {
                 eprintln!(
@@ -29,21 +29,27 @@ pub fn open(args: OpenArgs) -> Result<(), Error> {
             }
             std::process::exit(1);
         }
-        other => Error::Registry(other),
-    })?;
+        Err(OpenSessionError::Stale(session)) => {
+            eprintln!(
+                "Session '{}' is stale (worktree no longer exists at {})",
+                session.short_id(),
+                session.path.display()
+            );
+            std::process::exit(1);
+        }
+        Err(OpenSessionError::NotFound(q)) => {
+            eprintln!("No session found matching '{}'", q);
+            std::process::exit(1);
+        }
+        Err(e) => return Err(e.into()),
+    };
+
+    let session = output.session;
+    let config = output.config;
 
     // Check if we're inside tmux
     if !TmuxWindow::is_inside_tmux() {
         eprintln!("Not inside a tmux session. Cannot open window.");
-        std::process::exit(1);
-    }
-
-    if session.is_stale() {
-        eprintln!(
-            "Session '{}' is stale (worktree no longer exists at {})",
-            session.short_id(),
-            session.path.display()
-        );
         std::process::exit(1);
     }
 
@@ -58,9 +64,8 @@ pub fn open(args: OpenArgs) -> Result<(), Error> {
         );
     } else {
         // Create a new window
-        let config = ConfigResolver::load(None)?;
         let tmux = TmuxWindow::new(&config.tmux);
-        let name = session.dir_name().unwrap_or(&session.short_id());
+        let name = session.dir_name().unwrap_or(session.short_id());
 
         // Check if a layout is configured
         if let Some(layout) = tmux.load_layout(config.config_dir.as_deref())? {

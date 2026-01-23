@@ -8,9 +8,9 @@ pub mod session;
 pub mod worktree;
 
 pub use client::{
-    Client, ClientError, PruneSessionsError, PruneSessionsOpts, PruneSessionsOutput,
-    RemoveSessionError, RemoveSessionOpts, RemoveSessionOutput, StartSessionError,
-    StartSessionOpts, StartSessionOutput,
+    Client, ClientError, OpenSessionError, OpenSessionOutput, PruneSessionsError,
+    PruneSessionsOpts, PruneSessionsOutput, RemoveSessionError, RemoveSessionOpts,
+    RemoveSessionOutput, StartSessionError, StartSessionOpts, StartSessionOutput,
 };
 pub use config::{init_config, Config, InitError, InitOpts, InitOutput, DEFAULT_CONFIG};
 pub use config_resolver::ConfigResolver;
