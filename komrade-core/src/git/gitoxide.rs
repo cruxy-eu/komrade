@@ -68,8 +68,10 @@ impl GitBackend for GitoxideBackend {
             )
             .map_err(|e| {
                 let msg = e.to_string();
-                // gix returns "reflog could not be created" when branch already exists
-                if msg.contains("reflog could not be created") {
+                // gix returns various error messages when branch already exists with MustNotExist constraint
+                if msg.contains("reflog could not be created")
+                    || msg.contains("An IO error occurred while applying an edit")
+                {
                     GitError::BranchExists(name.to_string())
                 } else {
                     GitError::BranchError(msg)

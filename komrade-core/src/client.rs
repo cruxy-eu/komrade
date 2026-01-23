@@ -289,6 +289,7 @@ impl Client {
         opts: StartSessionOpts,
     ) -> Result<StartSessionOutput, StartSessionError> {
         // Build branch name
+        let explicit_branch = opts.branch.is_some();
         let (mut branch_name, mut dir_name) = if let Some(branch) = opts.branch.clone() {
             let dir = branch.replace('/', "-");
             (branch, dir)
@@ -301,8 +302,16 @@ impl Client {
         let current_branch = self.git.current_branch().ok();
 
         // Handle branch conflicts
+        // When branch is auto-generated (not explicit), always use suffix to find unique name
+        // When branch is explicitly specified, use the configured on_conflict behavior
         if self.git.branch_exists(&branch_name)? {
-            match self.config.branch.on_conflict {
+            let conflict_strategy = if explicit_branch {
+                self.config.branch.on_conflict.clone()
+            } else {
+                OnConflict::Suffix
+            };
+
+            match conflict_strategy {
                 OnConflict::Error => {
                     return Err(StartSessionError::BranchConflict(branch_name));
                 }
