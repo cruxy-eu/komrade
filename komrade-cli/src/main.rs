@@ -4,12 +4,14 @@ mod prompt;
 mod table;
 
 use clap::{Parser, Subcommand};
-use komrade_core::{config::ConfigError, RegistryError, RemoveSessionError, StartSessionError};
+use komrade_core::{ClientError, RegistryError, RemoveSessionError, StartSessionError, config::ConfigError};
 use komrade_tmux::TmuxError;
 use thiserror::Error;
 
 #[derive(Error, Debug)]
 pub enum Error {
+    #[error(transparent)]
+    Client(#[from] ClientError),
     #[error(transparent)]
     Config(#[from] ConfigError),
     #[error(transparent)]

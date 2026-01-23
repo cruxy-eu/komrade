@@ -163,16 +163,8 @@ impl Default for TmuxConfig {
 
 impl Config {
     pub fn load() -> Result<Self, ConfigError> {
-        Self::load_with_main_repo(None)
-    }
-
-    /// Load config with an optional main repo root for worktree fallback.
-    /// If in a worktree and no .komrade.toml exists in current dir,
-    /// will check main_repo_root for config.
-    pub fn load_with_main_repo(main_repo_root: Option<&PathBuf>) -> Result<Self, ConfigError> {
         let user_config = Self::load_user_config()?;
-        let repo_config = Self::load_repo_config_with_fallback(main_repo_root)?;
-
+        let repo_config = Self::load_repo_config()?;
         Ok(Self::merge(user_config, repo_config))
     }
 
@@ -211,25 +203,11 @@ impl Config {
         Self::load_config_from_path(&path)
     }
 
-    fn load_repo_config_with_fallback(
-        main_repo_root: Option<&PathBuf>,
-    ) -> Result<Option<Config>, ConfigError> {
-        // First check current directory
-        if let Some(path) = Self::repo_config_path() {
-            if path.exists() {
-                return Self::load_config_from_path(&path);
-            }
-        }
-
-        // If not found and main_repo_root is provided, check there
-        if let Some(root) = main_repo_root {
-            let main_repo_config = root.join(".komrade.toml");
-            if main_repo_config.exists() {
-                return Self::load_config_from_path(&main_repo_config);
-            }
-        }
-
-        Ok(None)
+    fn load_repo_config() -> Result<Option<Config>, ConfigError> {
+        let Some(path) = Self::repo_config_path() else {
+            return Ok(None);
+        };
+        Self::load_config_from_path(&path)
     }
 
     fn merge(user: Option<Config>, repo: Option<Config>) -> Config {
@@ -294,6 +272,10 @@ impl Config {
             },
         }
     }
+
+    pub fn tmux(&self) -> &TmuxConfig {
+        &self.tmux
+    }
 }
 
 impl TryFrom<PathBuf> for Config {
@@ -324,7 +306,11 @@ fn dirs_path() -> Option<PathBuf> {
     std::env::var("XDG_CONFIG_HOME")
         .ok()
         .map(PathBuf::from)
-        .or_else(|| std::env::var("HOME").ok().map(|h| PathBuf::from(h).join(".config")))
+        .or_else(|| {
+            std::env::var("HOME")
+                .ok()
+                .map(|h| PathBuf::from(h).join(".config"))
+        })
         .map(|p| p.join("komrade"))
 }
 

@@ -8,8 +8,8 @@ pub mod session;
 pub mod worktree;
 
 pub use client::{
-    Client, RemoveSessionError, RemoveSessionOpts, RemoveSessionOutput, StartSessionError,
-    StartSessionOpts, StartSessionOutput,
+    Client, ClientError, RemoveSessionError, RemoveSessionOpts, RemoveSessionOutput,
+    StartSessionError, StartSessionOpts, StartSessionOutput,
 };
 pub use config::Config;
 pub use config_resolver::ConfigResolver;
