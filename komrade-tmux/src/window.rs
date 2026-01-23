@@ -423,9 +423,12 @@ impl Window {
 
         if !output.status.success() {
             let stderr = String::from_utf8_lossy(&output.stderr);
-            return Err(TmuxError::CommandError(stderr.to_string()));
+            let err = TmuxError::CommandError(stderr.to_string());
+            tracing::debug!(window_id = %self.window_id, error = %err, "Failed to kill tmux window");
+            return Err(err);
         }
 
+        tracing::debug!(window_id = %self.window_id, "Killed tmux window");
         Ok(())
     }
 
