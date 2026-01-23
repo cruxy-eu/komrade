@@ -158,7 +158,7 @@ mod tests {
         ];
 
         let matches = sessions.find_matches("01aryz6s41tsp7tt7k0k5ks1ks");
-        assert_eq2(matches.len(), 1);
+        assert_eq!(matches.len(), 1);
         assert_eq!(matches[0].branch, "fix/bug");
     }
 
