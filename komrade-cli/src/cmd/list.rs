@@ -1,10 +1,10 @@
 use crate::Error;
 use crate::table::Table;
-use komrade_core::{ListOpts, Registry};
+use komrade_core::{Client, ListOpts};
 
 pub fn list() -> Result<(), Error> {
-    let registry = Registry::new()?;
-    let sessions = registry.list(ListOpts::new().include_stale(true))?;
+    let client = Client::new()?;
+    let sessions = client.list_sessions(ListOpts::new().include_stale(true))?;
 
     if sessions.is_empty() {
         println!("No sessions found");
