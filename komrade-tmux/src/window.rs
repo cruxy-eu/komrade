@@ -14,6 +14,10 @@ pub enum TmuxError {
     LayoutError(#[from] komrade_tmux_layout::LayoutError),
     #[error("Failed to read layout file: {0}")]
     LayoutFileError(String),
+    #[error("Layout configuration is empty. Either remove the 'layout' setting or provide a valid KDL layout")]
+    EmptyLayout,
+    #[error("Layout file is empty: {0}. Either remove the 'layout_file' setting or provide a valid KDL layout")]
+    EmptyLayoutFile(String),
 }
 
 pub struct TmuxWindow<'a> {
@@ -235,6 +239,9 @@ impl<'a> TmuxWindow<'a> {
     pub fn load_layout(&self, config_dir: Option<&Path>) -> Result<Option<Layout>, TmuxError> {
         // Check for inline layout first
         if let Some(inline) = &self.config.layout {
+            if inline.trim().is_empty() {
+                return Err(TmuxError::EmptyLayout);
+            }
             let layout = komrade_tmux_layout::parse(inline)?;
             return Ok(Some(layout));
         }
@@ -250,6 +257,10 @@ impl<'a> TmuxWindow<'a> {
             let content = std::fs::read_to_string(&layout_path).map_err(|e| {
                 TmuxError::LayoutFileError(format!("{}: {}", layout_path.display(), e))
             })?;
+
+            if content.trim().is_empty() {
+                return Err(TmuxError::EmptyLayoutFile(layout_path.display().to_string()));
+            }
 
             let layout = komrade_tmux_layout::parse(&content)?;
             return Ok(Some(layout));
@@ -432,5 +443,80 @@ impl Window {
     /// Set a custom option on this window.
     pub fn set_option(&self, key: &str, value: &str) -> Result<(), TmuxError> {
         set_window_option(&self.window_id, key, value)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn config_with_layout(layout: Option<String>, layout_file: Option<String>) -> TmuxConfig {
+        TmuxConfig {
+            on_create: vec![],
+            layout,
+            layout_file,
+        }
+    }
+
+    #[test]
+    fn test_load_layout_returns_none_when_no_layout_configured() {
+        let config = config_with_layout(None, None);
+        let tmux = TmuxWindow::new(&config);
+        let result = tmux.load_layout(None).unwrap();
+        assert!(result.is_none());
+    }
+
+    #[test]
+    fn test_load_layout_errors_on_empty_inline_layout() {
+        let config = config_with_layout(Some("".to_string()), None);
+        let tmux = TmuxWindow::new(&config);
+        let result = tmux.load_layout(None);
+        assert!(matches!(result, Err(TmuxError::EmptyLayout)));
+    }
+
+    #[test]
+    fn test_load_layout_errors_on_whitespace_only_inline_layout() {
+        let config = config_with_layout(Some("   \n\t  ".to_string()), None);
+        let tmux = TmuxWindow::new(&config);
+        let result = tmux.load_layout(None);
+        assert!(matches!(result, Err(TmuxError::EmptyLayout)));
+    }
+
+    #[test]
+    fn test_load_layout_parses_valid_inline_layout() {
+        let layout_kdl = r#"layout { pane command="nvim" }"#;
+        let config = config_with_layout(Some(layout_kdl.to_string()), None);
+        let tmux = TmuxWindow::new(&config);
+        let result = tmux.load_layout(None).unwrap();
+        assert!(result.is_some());
+        let layout = result.unwrap();
+        assert_eq!(layout.panes.len(), 1);
+        assert_eq!(layout.panes[0].command, Some("nvim".to_string()));
+    }
+
+    #[test]
+    fn test_load_layout_errors_on_empty_layout_file() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let layout_path = temp_dir.path().join("layout.kdl");
+        std::fs::write(&layout_path, "").unwrap();
+
+        let config = config_with_layout(None, Some("layout.kdl".to_string()));
+        let tmux = TmuxWindow::new(&config);
+        let result = tmux.load_layout(Some(temp_dir.path()));
+        assert!(matches!(result, Err(TmuxError::EmptyLayoutFile(_))));
+    }
+
+    #[test]
+    fn test_load_layout_parses_valid_layout_file() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let layout_path = temp_dir.path().join("layout.kdl");
+        std::fs::write(&layout_path, r#"layout { pane command="cargo test" }"#).unwrap();
+
+        let config = config_with_layout(None, Some("layout.kdl".to_string()));
+        let tmux = TmuxWindow::new(&config);
+        let result = tmux.load_layout(Some(temp_dir.path())).unwrap();
+        assert!(result.is_some());
+        let layout = result.unwrap();
+        assert_eq!(layout.panes[0].command, Some("cargo test".to_string()));
     }
 }
