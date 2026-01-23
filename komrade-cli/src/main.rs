@@ -1,4 +1,4 @@
-mod commands;
+mod cmd;
 mod log;
 mod prompt;
 mod table;
@@ -38,12 +38,12 @@ enum Commands {
     /// Initialize a new .komrade.toml configuration file
     Init {
         #[command(flatten)]
-        args: commands::InitArgs,
+        args: cmd::InitArgs,
     },
     /// Start a new worktree with smart branch naming
     Start {
         #[command(flatten)]
-        args: commands::StartArgs,
+        args: cmd::StartArgs,
     },
     /// List all sessions
     List,
@@ -52,17 +52,17 @@ enum Commands {
     /// Remove stale session entries whose worktrees no longer exist
     Prune {
         #[command(flatten)]
-        args: commands::PruneArgs,
+        args: cmd::PruneArgs,
     },
     /// Remove a session and its associated worktree
     Rm {
         #[command(flatten)]
-        args: commands::RmArgs,
+        args: cmd::RmArgs,
     },
     /// Open a session in a tmux window (or switch to it if already open)
     Open {
         #[command(flatten)]
-        args: commands::OpenArgs,
+        args: cmd::OpenArgs,
     },
     /// Manage configuration
     Config {
@@ -76,7 +76,7 @@ enum ConfigCommands {
     /// View the current merged configuration
     View {
         #[command(flatten)]
-        args: commands::ConfigViewArgs,
+        args: cmd::ConfigViewArgs,
     },
 }
 
@@ -88,29 +88,29 @@ async fn main() -> Result<(), Error> {
 
     match cli.command {
         Commands::Init { args } => {
-            commands::init(args)?;
+            cmd::init(args)?;
         }
         Commands::Start { args } => {
-            commands::start(args)?;
+            cmd::start(args)?;
         }
         Commands::List => {
-            commands::list()?;
+            cmd::list()?;
         }
         Commands::Tree => {
-            commands::tree()?;
+            cmd::tree()?;
         }
         Commands::Prune { args } => {
-            commands::prune(args)?;
+            cmd::prune(args)?;
         }
         Commands::Rm { args } => {
-            commands::rm(args)?;
+            cmd::rm(args)?;
         }
         Commands::Open { args } => {
-            commands::open(args)?;
+            cmd::open(args)?;
         }
         Commands::Config { command } => match command {
             ConfigCommands::View { args } => {
-                commands::view(args)?;
+                cmd::view(args)?;
             }
         },
     }
