@@ -37,27 +37,13 @@ struct Cli {
 enum Commands {
     /// Initialize a new .komrade.toml configuration file
     Init {
-        /// Overwrite existing config file
-        #[arg(short, long)]
-        force: bool,
+        #[command(flatten)]
+        args: commands::InitArgs,
     },
     /// Start a new worktree with smart branch naming
     Start {
-        /// Description for the branch (e.g., "fixing api login-bug")
-        #[arg(required = true, num_args = 1..)]
-        description: Vec<String>,
-
-        /// Override the branch name entirely
-        #[arg(short, long)]
-        branch: Option<String>,
-
-        /// Path to config file
-        #[arg(short, long)]
-        config: Option<std::path::PathBuf>,
-
-        /// Skip tmux window creation
-        #[arg(long)]
-        no_tmux: bool,
+        #[command(flatten)]
+        args: commands::StartArgs,
     },
     /// List all sessions
     List,
@@ -65,28 +51,18 @@ enum Commands {
     Tree,
     /// Remove stale session entries whose worktrees no longer exist
     Prune {
-        /// Show what would be pruned without removing
-        #[arg(long)]
-        dry_run: bool,
+        #[command(flatten)]
+        args: commands::PruneArgs,
     },
     /// Remove a session and its associated worktree
     Rm {
-        /// Session query (id, directory name, branch, or prompt words)
-        #[arg(required = true, num_args = 1..)]
-        query: Vec<String>,
-
-        /// Skip confirmation prompt
-        #[arg(short = 'y', long)]
-        yes: bool,
-
-        /// Force removal even with uncommitted or unpushed changes
-        #[arg(short, long)]
-        force: bool,
+        #[command(flatten)]
+        args: commands::RmArgs,
     },
     /// Open a session in a tmux window (or switch to it if already open)
     Open {
-        /// Session query (id, directory name, branch, or prompt word)
-        query: String,
+        #[command(flatten)]
+        args: commands::OpenArgs,
     },
     /// Manage configuration
     Config {
@@ -99,9 +75,8 @@ enum Commands {
 enum ConfigCommands {
     /// View the current merged configuration
     View {
-        /// Path to config file
-        #[arg(short, long)]
-        config: Option<std::path::PathBuf>,
+        #[command(flatten)]
+        args: commands::ConfigViewArgs,
     },
 }
 
@@ -112,40 +87,30 @@ async fn main() -> Result<(), Error> {
     let cli = Cli::parse();
 
     match cli.command {
-        Commands::Init { force } => {
-            commands::init(force)?;
+        Commands::Init { args } => {
+            commands::init(args)?;
         }
-        Commands::Start {
-            description,
-            branch,
-            config,
-            no_tmux,
-        } => {
-            commands::start(commands::StartArgs {
-                description,
-                branch_override: branch,
-                config_path: config,
-                no_tmux,
-            })?;
+        Commands::Start { args } => {
+            commands::start(args)?;
         }
         Commands::List => {
-            commands::list_sessions()?;
+            commands::list()?;
         }
         Commands::Tree => {
-            commands::tree_sessions()?;
+            commands::tree()?;
         }
-        Commands::Prune { dry_run } => {
-            commands::prune_sessions(dry_run)?;
+        Commands::Prune { args } => {
+            commands::prune(args)?;
         }
-        Commands::Rm { query, yes, force } => {
-            commands::remove_session_cmd(query, yes, force)?;
+        Commands::Rm { args } => {
+            commands::rm(args)?;
         }
-        Commands::Open { query } => {
-            commands::open_session(&query)?;
+        Commands::Open { args } => {
+            commands::open(args)?;
         }
         Commands::Config { command } => match command {
-            ConfigCommands::View { config } => {
-                commands::view_config(config)?;
+            ConfigCommands::View { args } => {
+                commands::view(args)?;
             }
         },
     }

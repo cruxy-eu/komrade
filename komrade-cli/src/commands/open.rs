@@ -1,10 +1,19 @@
 use crate::Error;
+use clap::Args;
 use komrade_core::{ConfigResolver, Registry, RegistryError};
 use komrade_tmux::TmuxWindow;
 use std::path::Path;
 use std::process::Command;
 
-pub fn open_session(query: &str) -> Result<(), Error> {
+/// Arguments for the open command.
+#[derive(Args)]
+pub struct OpenArgs {
+    /// Session query (id, directory name, branch, or prompt word)
+    pub query: String,
+}
+
+pub fn open(args: OpenArgs) -> Result<(), Error> {
+    let query = &args.query;
     let registry = Registry::new()?;
 
     let session = registry.find_one(query).map_err(|e| match e {

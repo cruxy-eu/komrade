@@ -1,13 +1,30 @@
 use crate::prompt;
 use crate::Error;
+use clap::Args;
 use komrade_core::{Client, RemoveSessionError, RemoveSessionOpts};
 use komrade_tmux::Window;
 
-pub fn remove_session_cmd(query: Vec<String>, yes: bool, force: bool) -> Result<(), Error> {
-    let query = query.join(" ");
+/// Arguments for the rm command.
+#[derive(Args)]
+pub struct RmArgs {
+    /// Session query (id, directory name, branch, or prompt words)
+    #[arg(required = true, num_args = 1..)]
+    pub query: Vec<String>,
 
-    let opts = RemoveSessionOpts::default().force(force);
-    let opts = if yes {
+    /// Skip confirmation prompt
+    #[arg(short = 'y', long)]
+    pub yes: bool,
+
+    /// Force removal even with uncommitted or unpushed changes
+    #[arg(short, long)]
+    pub force: bool,
+}
+
+pub fn rm(args: RmArgs) -> Result<(), Error> {
+    let query = args.query.join(" ");
+
+    let opts = RemoveSessionOpts::default().force(args.force);
+    let opts = if args.yes {
         opts
     } else {
         opts.confirm(|session| {
