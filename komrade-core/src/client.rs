@@ -359,11 +359,14 @@ impl Client {
         )?;
 
         // Save session
-        let session = Session::builder()
+        let mut builder = Session::builder()
             .path(worktree_result.path.clone())
             .branch(worktree_result.branch.clone())
-            .prompt(prompt)
-            .build();
+            .prompt(prompt);
+        if let Some(cwd) = &opts.cwd {
+            builder = builder.source_path(cwd.clone());
+        }
+        let session = builder.build();
         self.registry.save(&session)?;
 
         Ok(StartSessionOutput {

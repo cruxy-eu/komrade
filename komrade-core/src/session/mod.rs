@@ -75,6 +75,9 @@ pub struct Session {
     pub prompt: String,
     /// When the session was created
     pub created_at: DateTime<Utc>,
+    /// The worktree path from which this session was created
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_path: Option<PathBuf>,
     /// Parent session ID (if spawned from another session)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent: Option<SessionId>,
@@ -149,6 +152,7 @@ pub struct SessionBuilder {
     branch: Option<String>,
     prompt: Option<String>,
     created_at: Option<DateTime<Utc>>,
+    source_path: Option<PathBuf>,
     parent: Option<SessionId>,
 }
 
@@ -160,6 +164,7 @@ impl SessionBuilder {
             branch: None,
             prompt: None,
             created_at: None,
+            source_path: None,
             parent: None,
         }
     }
@@ -189,6 +194,11 @@ impl SessionBuilder {
         self
     }
 
+    pub fn source_path(mut self, source_path: impl Into<PathBuf>) -> Self {
+        self.source_path = Some(source_path.into());
+        self
+    }
+
     pub fn parent(mut self, parent: impl Into<SessionId>) -> Self {
         self.parent = Some(parent.into());
         self
@@ -201,6 +211,7 @@ impl SessionBuilder {
             branch: self.branch.expect("branch is required"),
             prompt: self.prompt.unwrap_or_default(),
             created_at: self.created_at.unwrap_or_else(Utc::now),
+            source_path: self.source_path,
             parent: self.parent,
         }
     }
