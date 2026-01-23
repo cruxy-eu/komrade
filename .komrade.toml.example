@@ -1,29 +1,122 @@
+# Komrade Configuration File
+#
+# Configuration file locations:
+#
+#   1. User config:  ~/.config/komrade/config.toml
+#      Global settings that apply to all repositories.
+#
+#   2. Repository config:  .komrade.toml (in repository root)
+#      Project-specific settings that override user config.
+#
+# Settings are merged: repository config takes precedence over user config.
+
+
+# Branch Configuration
+#
+# Controls how branch names are generated.
+#
+# Branch naming format:
+#   <type>/<component>/<slug>   (with component)
+#   <type>/<slug>               (without component)
+#
 [branch]
+
+# Valid component names for your project.
+# Components help organize branches by area of the codebase.
+# When a word matches a component, it's extracted from the slug.
+#
 components = ["api", "operator", "console", "ui"]
+
+# Default branch type when none is specified.
+# Common types: feat, fix, chore, docs, refactor, test, style, perf
+#
+# Default: "feat"
 default_type = "feat"
 
-[tmux]
-on_create = ["nvim ."]
-# Layout file (path relative to config dir)
-# layout_file = "layout.kdl"
-# Or inline KDL layout
-# layout = """
-# layout {
-#     pane command="nvim" size="60%" {
-#         args "."
-#         focus true
-#     }
-#     pane split_direction="vertical" {
-#         pane command="cargo" {
-#             args "watch" "-x" "test"
-#         }
-#         pane
-#     }
-# }
-# """
+# Behavior when a branch with the same name already exists.
+# Options:
+#   "error"  - Fail with an error (default)
+#   "reuse"  - Reuse the existing branch and worktree
+#   "suffix" - Add a numeric suffix (e.g., feat/my-feature-2)
+#
+# Default: "error"
+on_conflict = "error"
 
+
+# Tmux Configuration
+#
+# Controls tmux session setup when creating new worktrees.
+#
+[tmux]
+
+# Commands to run in the tmux session after creation.
+# Each command runs in sequence in the main pane.
+#
+on_create = ["nvim ."]
+
+# Tmux Layouts (KDL format)
+#
+# Define custom pane layouts using KDL (https://kdl.dev) syntax.
+# Use either layout (inline) OR layout_file (external) - not both!
+#
+# KDL pane attributes:
+#   command="..."                      - Command to run (e.g., "nvim", "npm")
+#   args "x" "y"                       - Arguments for the command (child node)
+#   size="N%"                          - Percentage of parent size
+#   focus=true                         - This pane receives initial focus
+#   split_direction="vertical|horizontal" - How child panes are split
+
+# Option 1: External layout file (path relative to config directory)
+# layout_file = "layout.kdl"
+
+# Option 2: Inline KDL layout (wrapped in TOML triple-quoted string)
+layout = """
+layout {
+    pane command="nvim" size="60%" {
+        args "."
+        focus true
+    }
+    pane split_direction="vertical" {
+        pane command="cargo" size="50%" {
+            args "watch" "-x" "test"
+        }
+        pane
+    }
+}
+"""
+
+
+# Worktree Configuration
+#
+# Controls where git worktrees are created on disk.
+#
 [worktree]
+
+# Path to the main repository (only needed when running outside a git repo).
+# repo = "~/projects/myrepo"
+
+# Default directory for new worktrees (relative to current worktree).
+# Use ".." to create worktrees as siblings of the current worktree.
+#
+# Example directory structure with default_target = "..":
+#   ~/projects/myrepo/
+#   ├── main/              <- main branch worktree
+#   ├── feat-new-feature/  <- feature worktree (sibling)
+#   └── fix-bug-123/       <- fix worktree (sibling)
+#
+# Default: ".."
 default_target = ".."
+
+# Worktree Placement Rules
+#
+# Place worktrees in different directories based on branch patterns.
+# Rules are evaluated in order; first match wins.
+#
+# Pattern examples:
+#   "feat/*"       - All feature branches
+#   "release/*"    - All release branches
+#   "fix/urgent-*" - Urgent fixes only
+#
 
 [[worktree.rules]]
 pattern = "feat/*"
@@ -33,9 +126,15 @@ target = "."
 pattern = "release/*"
 target = "./releases"
 
-# Copy files from source worktree to new worktrees
+# File Copying
+#
+# Copy files from the source worktree to new worktrees.
+# Useful for environment files, local configs, and other untracked files.
+#
 [worktree.copy]
-# Glob patterns for files/directories to include
+
+# Glob patterns for files/directories to copy (if empty, nothing is copied).
 include = [".envrc", ".env.local", "config/**"]
-# Glob patterns for files/directories to exclude (applied after include)
-exclude = ["**/secrets.*", "**/*.key"]
+
+# Glob patterns to exclude (applied after include).
+exclude = ["**/secrets.*", "**/*.key", "**/*.pem"]
