@@ -1,7 +1,7 @@
 use crate::Error;
 use crate::table::Table;
 use clap::Args;
-use komrade_core::{ListOpts, Registry};
+use komrade_core::{Client, PruneSessionsOpts};
 
 /// Arguments for the prune command.
 #[derive(Args)]
@@ -12,22 +12,20 @@ pub struct PruneArgs {
 }
 
 pub fn prune(args: PruneArgs) -> Result<(), Error> {
-    let registry = Registry::new()?;
+    let client = Client::new()?;
 
-    // Get all sessions including stale ones
-    let sessions = registry.list(ListOpts::new().include_stale(true))?;
+    let opts = PruneSessionsOpts::default().dry_run(args.dry_run);
 
-    // Filter for stale sessions (worktree path doesn't exist)
-    let stale: Vec<_> = sessions.into_iter().filter(|s| !s.path.exists()).collect();
+    let output = client.prune_sessions(opts)?;
 
-    if stale.is_empty() {
+    if output.sessions.is_empty() {
         println!("No stale sessions found.");
         return Ok(());
     }
 
     // Show table of stale sessions
     let mut table = Table::new().headers(vec!["ID", "DIR", "BRANCH"]);
-    for session in &stale {
+    for session in &output.sessions {
         table = table.row(vec![
             session.short_id().to_string(),
             session.dir_name().unwrap_or("-").to_string(),
@@ -36,18 +34,14 @@ pub fn prune(args: PruneArgs) -> Result<(), Error> {
     }
     table.print();
 
-    if args.dry_run {
+    if output.dry_run {
         println!(
             "\nWould prune {} session(s). Run without --dry-run to remove.",
-            stale.len()
+            output.sessions.len()
         );
-        return Ok(());
+    } else {
+        println!("\nPruned {} session(s).", output.sessions.len());
     }
-
-    for session in &stale {
-        registry.remove(&session.id)?;
-    }
-    println!("\nPruned {} session(s).", stale.len());
 
     Ok(())
 }

@@ -60,6 +60,37 @@ pub struct RemoveSessionOutput {
 }
 
 #[derive(Error, Debug)]
+pub enum PruneSessionsError {
+    #[error("Pruning cancelled")]
+    Cancelled,
+    #[error(transparent)]
+    Registry(#[from] RegistryError),
+}
+
+#[derive(Default)]
+pub struct PruneSessionsOpts {
+    pub dry_run: bool,
+    pub confirm: Option<Box<dyn FnOnce(&[Session]) -> bool>>,
+}
+
+impl PruneSessionsOpts {
+    pub fn dry_run(mut self, dry_run: bool) -> Self {
+        self.dry_run = dry_run;
+        self
+    }
+
+    pub fn confirm<F: FnOnce(&[Session]) -> bool + 'static>(mut self, f: F) -> Self {
+        self.confirm = Some(Box::new(f));
+        self
+    }
+}
+
+pub struct PruneSessionsOutput {
+    pub sessions: Vec<Session>,
+    pub dry_run: bool,
+}
+
+#[derive(Error, Debug)]
 pub enum StartSessionError {
     #[error("{0}")]
     Git(String),
@@ -289,6 +320,49 @@ impl Client {
             config: self.config.clone(),
         })
     }
+
+    /// Prune stale sessions (sessions whose worktree path no longer exists).
+    pub fn prune_sessions(
+        &self,
+        opts: PruneSessionsOpts,
+    ) -> Result<PruneSessionsOutput, PruneSessionsError> {
+        // Get all sessions including stale ones
+        let sessions = self.registry.list(ListOpts::new().include_stale(true))?;
+
+        // Filter for stale sessions (worktree path doesn't exist)
+        let stale: Vec<_> = sessions.into_iter().filter(|s| !s.path.exists()).collect();
+
+        if stale.is_empty() {
+            return Ok(PruneSessionsOutput {
+                sessions: vec![],
+                dry_run: opts.dry_run,
+            });
+        }
+
+        // Confirmation
+        if let Some(confirm) = opts.confirm {
+            if !confirm(&stale) {
+                return Err(PruneSessionsError::Cancelled);
+            }
+        }
+
+        if opts.dry_run {
+            return Ok(PruneSessionsOutput {
+                sessions: stale,
+                dry_run: true,
+            });
+        }
+
+        // Remove stale sessions from registry
+        for session in &stale {
+            self.registry.remove(&session.id)?;
+        }
+
+        Ok(PruneSessionsOutput {
+            sessions: stale,
+            dry_run: false,
+        })
+    }
 }
 
 #[cfg(test)]
@@ -417,5 +491,124 @@ mod tests {
 
         assert!(result.is_ok());
         assert!(registry.get(&session_id).unwrap().is_none());
+    }
+
+    #[test]
+    fn test_prune_sessions_no_stale() {
+        let dir = tempdir().unwrap();
+        let registry = Registry::with_path(dir.path().to_path_buf()).unwrap();
+
+        // Create a session with an existing path (not stale)
+        let session = Session::builder()
+            .path(dir.path())
+            .branch("test")
+            .prompt("test")
+            .build();
+        registry.save(&session).unwrap();
+
+        let git = mock_git(dir.path().to_path_buf());
+        let client = Client::new()
+            .unwrap()
+            .with_registry(registry)
+            .with_backend(git);
+
+        let result = client.prune_sessions(PruneSessionsOpts::default());
+
+        assert!(result.is_ok());
+        let output = result.unwrap();
+        assert!(output.sessions.is_empty());
+        assert!(!output.dry_run);
+    }
+
+    #[test]
+    fn test_prune_sessions_with_stale() {
+        let dir = tempdir().unwrap();
+        let registry = Registry::with_path(dir.path().to_path_buf()).unwrap();
+
+        // Create a session with a non-existent path (stale)
+        let stale_path = dir.path().join("nonexistent");
+        let session = Session::builder()
+            .path(&stale_path)
+            .branch("stale-branch")
+            .prompt("stale session")
+            .build();
+        let session_id = session.id.clone();
+        registry.save(&session).unwrap();
+
+        let git = mock_git(dir.path().to_path_buf());
+        let client = Client::new()
+            .unwrap()
+            .with_registry(registry.clone())
+            .with_backend(git);
+
+        let result = client.prune_sessions(PruneSessionsOpts::default());
+
+        assert!(result.is_ok());
+        let output = result.unwrap();
+        assert_eq!(output.sessions.len(), 1);
+        assert_eq!(output.sessions[0].id, session_id);
+        assert!(!output.dry_run);
+        // Session should be removed from registry
+        assert!(registry.get(&session_id).unwrap().is_none());
+    }
+
+    #[test]
+    fn test_prune_sessions_dry_run() {
+        let dir = tempdir().unwrap();
+        let registry = Registry::with_path(dir.path().to_path_buf()).unwrap();
+
+        // Create a stale session
+        let stale_path = dir.path().join("nonexistent");
+        let session = Session::builder()
+            .path(&stale_path)
+            .branch("stale-branch")
+            .prompt("stale session")
+            .build();
+        let session_id = session.id.clone();
+        registry.save(&session).unwrap();
+
+        let git = mock_git(dir.path().to_path_buf());
+        let client = Client::new()
+            .unwrap()
+            .with_registry(registry.clone())
+            .with_backend(git);
+
+        let result = client.prune_sessions(PruneSessionsOpts::default().dry_run(true));
+
+        assert!(result.is_ok());
+        let output = result.unwrap();
+        assert_eq!(output.sessions.len(), 1);
+        assert!(output.dry_run);
+        // Session should NOT be removed from registry in dry run
+        assert!(registry.get(&session_id).unwrap().is_some());
+    }
+
+    #[test]
+    fn test_prune_sessions_cancelled() {
+        let dir = tempdir().unwrap();
+        let registry = Registry::with_path(dir.path().to_path_buf()).unwrap();
+
+        // Create a stale session
+        let stale_path = dir.path().join("nonexistent");
+        let session = Session::builder()
+            .path(&stale_path)
+            .branch("stale-branch")
+            .prompt("stale session")
+            .build();
+        let session_id = session.id.clone();
+        registry.save(&session).unwrap();
+
+        let git = mock_git(dir.path().to_path_buf());
+        let client = Client::new()
+            .unwrap()
+            .with_registry(registry.clone())
+            .with_backend(git);
+
+        let result =
+            client.prune_sessions(PruneSessionsOpts::default().confirm(|_| false));
+
+        assert!(matches!(result, Err(PruneSessionsError::Cancelled)));
+        // Session should NOT be removed from registry
+        assert!(registry.get(&session_id).unwrap().is_some());
     }
 }
