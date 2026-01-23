@@ -12,7 +12,7 @@ pub use client::{
     RemoveSessionError, RemoveSessionOpts, RemoveSessionOutput, StartSessionError,
     StartSessionOpts, StartSessionOutput,
 };
-pub use config::Config;
+pub use config::{init_config, Config, InitError, InitOpts, InitOutput, DEFAULT_CONFIG};
 pub use config_resolver::ConfigResolver;
 pub use session::{
     ListOpts, Registry, RegistryError, Session, SessionBuilder, SessionId, SessionMatch,
