@@ -1,8 +1,17 @@
 use crate::table::Table;
 use crate::Error;
+use clap::Args;
 use komrade_core::{ListOpts, Registry};
 
-pub fn prune_sessions(dry_run: bool) -> Result<(), Error> {
+/// Arguments for the prune command.
+#[derive(Args)]
+pub struct PruneArgs {
+    /// Show what would be pruned without removing
+    #[arg(long)]
+    pub dry_run: bool,
+}
+
+pub fn prune(args: PruneArgs) -> Result<(), Error> {
     let registry = Registry::new()?;
 
     // Get all sessions including stale ones
@@ -30,7 +39,7 @@ pub fn prune_sessions(dry_run: bool) -> Result<(), Error> {
     }
     table.print();
 
-    if dry_run {
+    if args.dry_run {
         println!(
             "\nWould prune {} session(s). Run without --dry-run to remove.",
             stale.len()

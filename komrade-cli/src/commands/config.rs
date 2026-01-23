@@ -1,13 +1,22 @@
+use clap::Args;
 use komrade_core::ConfigResolver;
 use std::path::PathBuf;
 
 use crate::Error;
 
-pub fn view_config(config_path: Option<std::path::PathBuf>) -> Result<(), Error> {
-    let config = ConfigResolver::load(config_path.clone())?;
+/// Arguments for the config view command.
+#[derive(Args)]
+pub struct ConfigViewArgs {
+    /// Path to config file
+    #[arg(short, long)]
+    pub config: Option<PathBuf>,
+}
+
+pub fn view(args: ConfigViewArgs) -> Result<(), Error> {
+    let config = ConfigResolver::load(args.config.clone())?;
 
     // Show config file locations
-    if let Some(path) = &config_path {
+    if let Some(path) = &args.config {
         println!("Config file: {}", path.display());
     } else {
         println!("Config files:");

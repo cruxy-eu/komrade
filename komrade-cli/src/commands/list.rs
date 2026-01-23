@@ -2,7 +2,7 @@ use crate::table::Table;
 use crate::Error;
 use komrade_core::{ListOpts, Registry};
 
-pub fn list_sessions() -> Result<(), Error> {
+pub fn list() -> Result<(), Error> {
     let registry = Registry::new()?;
     let sessions = registry.list(ListOpts::new().include_stale(true))?;
 

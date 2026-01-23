@@ -1,6 +1,15 @@
 use std::path::PathBuf;
 
 use crate::Error;
+use clap::Args;
+
+/// Arguments for the init command.
+#[derive(Args)]
+pub struct InitArgs {
+    /// Overwrite existing config file
+    #[arg(short, long)]
+    pub force: bool,
+}
 
 const DEFAULT_CONFIG: &str = r#"# Komrade configuration
 # See https://github.com/cruxy-eu/komrade for documentation
@@ -44,10 +53,10 @@ const DEFAULT_CONFIG: &str = r#"# Komrade configuration
 # exclude = []
 "#;
 
-pub fn init(force: bool) -> Result<(), Error> {
+pub fn init(args: InitArgs) -> Result<(), Error> {
     let config_path = PathBuf::from(".komrade.toml");
 
-    if config_path.exists() && !force {
+    if config_path.exists() && !args.force {
         println!("Config file already exists: {}", config_path.display());
         println!("Use --force to overwrite");
         return Ok(());

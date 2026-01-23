@@ -1,7 +1,7 @@
 use crate::Error;
 use komrade_core::{Registry, SessionNode};
 
-pub fn tree_sessions() -> Result<(), Error> {
+pub fn tree() -> Result<(), Error> {
     let registry = Registry::new()?;
     let tree = registry.tree()?;
 

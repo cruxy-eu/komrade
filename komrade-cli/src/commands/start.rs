@@ -1,16 +1,29 @@
 //! Start command - creates a new session with worktree.
 
 use crate::Error;
+use clap::Args;
 use komrade_core::{Client, StartSessionOpts};
 use komrade_tmux::{TmuxWindow, set_window_option};
 use komrade_tmux_layout::TemplateVars;
 use std::path::PathBuf;
 
 /// Arguments for the start command.
+#[derive(Args)]
 pub struct StartArgs {
+    /// Description for the branch (e.g., "fixing api login-bug")
+    #[arg(required = true, num_args = 1..)]
     pub description: Vec<String>,
-    pub branch_override: Option<String>,
-    pub config_path: Option<PathBuf>,
+
+    /// Override the branch name entirely
+    #[arg(short, long)]
+    pub branch: Option<String>,
+
+    /// Path to config file
+    #[arg(short, long)]
+    pub config: Option<PathBuf>,
+
+    /// Skip tmux window creation
+    #[arg(long)]
     pub no_tmux: bool,
 }
 
@@ -18,13 +31,13 @@ pub struct StartArgs {
 pub fn start(args: StartArgs) -> Result<(), Error> {
     let prompt = args.description.join(" ");
 
-    let client = match args.config_path {
+    let client = match args.config {
         Some(path) => Client::from_config_path(path)?,
         None => Client::new()?,
     };
 
     let mut opts = StartSessionOpts::default();
-    if let Some(branch) = args.branch_override {
+    if let Some(branch) = args.branch {
         opts = opts.branch(branch);
     }
     if let Some(cwd) = std::env::current_dir().ok() {
