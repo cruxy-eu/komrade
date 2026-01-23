@@ -21,3 +21,4 @@ tokio = { workspace = true, features = ["sync"] }
 
 [dev-dependencies]
 tempfile.workspace = true
+proptest.workspace = true
