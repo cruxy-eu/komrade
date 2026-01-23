@@ -1,5 +1,5 @@
-use crate::prompt;
 use crate::Error;
+use crate::prompt;
 use clap::Args;
 use komrade_core::{Client, RemoveSessionError, RemoveSessionOpts};
 use komrade_tmux::Window;

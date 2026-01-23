@@ -7,11 +7,11 @@ mod rm;
 mod start;
 mod tree;
 
-pub use config::{view, ConfigViewArgs};
-pub use init::{init, InitArgs};
+pub use config::{ConfigViewArgs, view};
+pub use init::{InitArgs, init};
 pub use list::list;
-pub use open::{open, OpenArgs};
-pub use prune::{prune, PruneArgs};
-pub use rm::{rm, RmArgs};
-pub use start::{start, StartArgs};
+pub use open::{OpenArgs, open};
+pub use prune::{PruneArgs, prune};
+pub use rm::{RmArgs, rm};
+pub use start::{StartArgs, start};
 pub use tree::tree;

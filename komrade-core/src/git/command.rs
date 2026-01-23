@@ -39,7 +39,11 @@ pub fn has_unpushed_commits(worktree_path: &Path) -> Result<bool, GitError> {
 }
 
 /// Remove a worktree using a git command run from a specific repo path.
-pub fn remove_worktree(repo_path: &Path, worktree_path: &Path, force: bool) -> Result<(), GitError> {
+pub fn remove_worktree(
+    repo_path: &Path,
+    worktree_path: &Path,
+    force: bool,
+) -> Result<(), GitError> {
     let path_str = worktree_path.display().to_string();
     let mut args = vec!["worktree", "remove", &path_str];
 

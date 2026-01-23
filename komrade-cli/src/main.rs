@@ -4,7 +4,9 @@ mod prompt;
 mod table;
 
 use clap::{Parser, Subcommand};
-use komrade_core::{ClientError, RegistryError, RemoveSessionError, StartSessionError, config::ConfigError};
+use komrade_core::{
+    ClientError, RegistryError, RemoveSessionError, StartSessionError, config::ConfigError,
+};
 use komrade_tmux::TmuxError;
 use thiserror::Error;
 
