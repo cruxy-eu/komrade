@@ -80,6 +80,7 @@ impl<'a, G: GitBackend> WorktreeManager<'a, G> {
     /// 4. Copies files from source worktree if configured
     ///
     /// Returns `WorktreeResult` with path and branch info.
+    #[tracing::instrument(skip_all, fields(branch_name, dir_name))]
     pub fn create(
         &self,
         branch_name: &str,

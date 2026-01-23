@@ -90,6 +90,7 @@ impl Registry {
     }
 
     /// List all sessions in the registry
+    #[tracing::instrument(skip_all)]
     pub fn list(&self, opts: ListOpts) -> Result<Vec<Session>, RegistryError> {
         let mut sessions = Vec::new();
 
@@ -132,6 +133,7 @@ impl Registry {
     /// Find sessions matching a query (id, directory name, branch, or prompt word).
     ///
     /// Returns all matching sessions. Caller decides how to handle 0, 1, or many results.
+    #[tracing::instrument(skip_all, fields(query))]
     pub fn find(&self, query: &str) -> Result<Vec<Session>, RegistryError> {
         let sessions = self.list(ListOpts::new())?;
         Ok(sessions.find_matches(query).into_iter().cloned().collect())

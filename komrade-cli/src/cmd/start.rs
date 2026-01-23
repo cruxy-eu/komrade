@@ -28,6 +28,7 @@ pub struct StartArgs {
 }
 
 /// Execute the start command.
+#[tracing::instrument(skip_all)]
 pub fn start(args: StartArgs) -> Result<(), Error> {
     let prompt = args.description.join(" ");
 

@@ -17,6 +17,7 @@ impl<'a> BranchNameBuilder<'a> {
         }
     }
 
+    #[tracing::instrument(skip_all)]
     pub fn parse_input(&mut self, input: &str) {
         let words: Vec<&str> = input.split_whitespace().collect();
         let mut remaining_words: Vec<&str> = Vec::new();

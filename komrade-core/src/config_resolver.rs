@@ -9,6 +9,7 @@ impl ConfigResolver {
     /// 1. CLI --config flag (if provided)
     /// 2. .komrade.toml in current directory
     /// 3. ~/.config/komrade/config.toml (user defaults)
+    #[tracing::instrument(skip_all)]
     pub fn load(config_path: Option<PathBuf>) -> Result<Config, ConfigError> {
         if let Some(path) = config_path {
             return Config::try_from(path);
