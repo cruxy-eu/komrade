@@ -77,12 +77,27 @@ impl SessionMatch for [Session] {
     }
 }
 
-/// Check if any word in the prompt matches the query
+/// Check if the prompt matches the query.
+///
+/// Matches if:
+/// 1. The prompt contains the full query as a substring, OR
+/// 2. All words in the query are found in the prompt (in any order)
 fn matches_prompt(prompt: &str, query: &str) -> bool {
-    prompt
-        .to_lowercase()
-        .split_whitespace()
-        .any(|word| word.contains(query))
+    let prompt_lower = prompt.to_lowercase();
+    let query_lower = query.to_lowercase();
+
+    // Check if prompt contains the full query
+    if prompt_lower.contains(&query_lower) {
+        return true;
+    }
+
+    // Check if all query words are present in the prompt
+    let prompt_words: Vec<&str> = prompt_lower.split_whitespace().collect();
+    let query_words: Vec<&str> = query_lower.split_whitespace().collect();
+
+    query_words
+        .iter()
+        .all(|qw| prompt_words.iter().any(|pw| pw.contains(qw)))
 }
 
 #[cfg(test)]
@@ -257,5 +272,38 @@ mod tests {
 
         let matches = sessions.find_matches("nonexistent");
         assert!(matches.is_empty());
+    }
+
+    #[test]
+    fn test_match_by_multi_word_prompt() {
+        let sessions = vec![
+            make_session(
+                "01aryz6s41tsp7tt7k0k5ks1ks",
+                "/project/feat-doing-shit",
+                "feat/doing-shit",
+                "doing shit",
+            ),
+            make_session(
+                "01aryz6s42abc8tt9k1k6ks2lt",
+                "/project/feat-login",
+                "feat/login",
+                "add login page",
+            ),
+        ];
+
+        // Multi-word query should match
+        let matches = sessions.find_matches("doing shit");
+        assert_eq!(matches.len(), 1);
+        assert_eq!(matches[0].prompt, "doing shit");
+
+        // Words in different order should also match
+        let matches = sessions.find_matches("shit doing");
+        assert_eq!(matches.len(), 1);
+        assert_eq!(matches[0].prompt, "doing shit");
+
+        // Partial words should match
+        let matches = sessions.find_matches("do shi");
+        assert_eq!(matches.len(), 1);
+        assert_eq!(matches[0].prompt, "doing shit");
     }
 }
