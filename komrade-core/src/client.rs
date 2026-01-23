@@ -283,6 +283,7 @@ impl Client {
     }
 
     /// Start a new session.
+    #[tracing::instrument(skip_all, fields(prompt))]
     pub fn start_session(
         &self,
         prompt: &str,

@@ -8,12 +8,14 @@ pub struct GitoxideBackend {
 }
 
 impl GitoxideBackend {
+    #[tracing::instrument]
     pub fn open_current_dir() -> Result<Self, GitError> {
         let repo = gix::discover(".").map_err(|e| GitError::OpenError(e.to_string()))?;
         Ok(Self { repo })
     }
 
     #[allow(dead_code)]
+    #[tracing::instrument(skip_all)]
     pub fn open(path: &PathBuf) -> Result<Self, GitError> {
         let repo = gix::discover(path).map_err(|e| GitError::OpenError(e.to_string()))?;
         Ok(Self { repo })
@@ -34,10 +36,12 @@ impl GitoxideBackend {
 }
 
 impl GitBackend for GitoxideBackend {
+    #[tracing::instrument(skip_all)]
     fn repo_root(&self) -> Result<PathBuf, GitError> {
         self.repo_path()
     }
 
+    #[tracing::instrument(skip_all, fields(name))]
     fn create_branch(&self, name: &str, start_point: Option<&str>) -> Result<(), GitError> {
         let start = match start_point {
             Some(ref_name) => {
@@ -81,6 +85,7 @@ impl GitBackend for GitoxideBackend {
         Ok(())
     }
 
+    #[tracing::instrument(skip_all, fields(name))]
     fn branch_exists(&self, name: &str) -> Result<bool, GitError> {
         let ref_name = format!("refs/heads/{}", name);
         match self.repo.find_reference(&ref_name) {
@@ -89,6 +94,7 @@ impl GitBackend for GitoxideBackend {
         }
     }
 
+    #[tracing::instrument(skip_all, fields(branch))]
     fn add_worktree(&self, path: &Path, branch: &str) -> Result<(), GitError> {
         if path.exists() {
             return Err(GitError::WorktreeExists(path.display().to_string()));
