@@ -1,7 +1,7 @@
 use crate::Error;
 use clap::Args;
 use komrade_core::{Client, OpenSessionError};
-use komrade_tmux::TmuxWindow;
+use komrade_tmux::{TmuxWindow, generate_window_name};
 use std::path::Path;
 use std::process::Command;
 
@@ -65,13 +65,18 @@ pub fn open(args: OpenArgs) -> Result<(), Error> {
     } else {
         // Create a new window
         let tmux = TmuxWindow::new(&config.tmux);
-        let name = session.dir_name().unwrap_or(session.short_id());
+        let name_source = if session.prompt.is_empty() {
+            session.dir_name().unwrap_or(session.short_id())
+        } else {
+            &session.prompt
+        };
+        let window_name = generate_window_name(name_source)?;
 
         // Check if a layout is configured
         if let Some(layout) = tmux.load_layout(config.config_dir.as_deref())? {
-            tmux.create_with_layout(name, &session.path, &layout)?;
+            tmux.create_with_layout(&window_name, &session.path, &layout)?;
         } else {
-            tmux.create(name, &session.path)?;
+            tmux.create(&window_name, &session.path)?;
         }
         println!(
             "Opened session {} ({})",

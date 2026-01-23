@@ -3,7 +3,7 @@
 use crate::Error;
 use clap::Args;
 use komrade_core::{Client, StartSessionOpts};
-use komrade_tmux::{TmuxWindow, set_window_option};
+use komrade_tmux::{TmuxWindow, generate_window_name, set_window_option};
 use komrade_tmux_layout::TemplateVars;
 use std::path::PathBuf;
 
@@ -52,6 +52,7 @@ pub fn start(args: StartArgs) -> Result<(), Error> {
     // TODO move to core
     if !args.no_tmux && TmuxWindow::is_inside_tmux() {
         let tmux = TmuxWindow::new(client.config().tmux());
+        let window_name = generate_window_name(&result.session.prompt)?;
 
         // Check if a layout is configured
         let window_id = if let Some(layout) =
@@ -68,12 +69,12 @@ pub fn start(args: StartArgs) -> Result<(), Error> {
             let layout = layout.substitute_variables(&vars);
 
             let window_id =
-                tmux.create_with_layout(&result.session.branch, &result.session.path, &layout)?;
-            println!("Created tmux window with layout: {}", result.session.branch);
+                tmux.create_with_layout(&window_name, &result.session.path, &layout)?;
+            println!("Created tmux window: {}", window_name);
             window_id
         } else {
-            let window_id = tmux.create(&result.session.branch, &result.session.path)?;
-            println!("Created tmux window: {}", result.session.branch);
+            let window_id = tmux.create(&window_name, &result.session.path)?;
+            println!("Created tmux window: {}", window_name);
             window_id
         };
 

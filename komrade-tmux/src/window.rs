@@ -381,6 +381,91 @@ pub fn list_windows() -> Result<Vec<String>, TmuxError> {
     Ok(windows)
 }
 
+/// List all tmux window names in the current session
+pub fn list_window_names() -> Result<Vec<String>, TmuxError> {
+    let output = Command::new("tmux")
+        .args(["list-windows", "-F", "#{window_name}"])
+        .output()
+        .map_err(|e| TmuxError::CommandError(e.to_string()))?;
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(TmuxError::CommandError(stderr.to_string()));
+    }
+
+    let names = String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .map(|s| s.to_string())
+        .collect();
+
+    Ok(names)
+}
+
+/// Maximum length for a tmux window name
+const MAX_WINDOW_NAME_LENGTH: usize = 24;
+
+/// Generate a window name from a prompt.
+///
+/// Converts the prompt to a short, clean name suitable for tmux windows:
+/// - Slugifies the text (lowercase, alphanumeric, dashes)
+/// - Truncates to a reasonable length
+/// - Adds numeric suffix if name already exists
+pub fn generate_window_name(prompt: &str) -> Result<String, TmuxError> {
+    let base_name = slugify_for_window(prompt);
+    let existing_names = list_window_names()?;
+
+    // If base name doesn't exist, use it
+    if !existing_names.contains(&base_name) {
+        return Ok(base_name);
+    }
+
+    // Otherwise, find a unique suffix
+    for i in 2..=100 {
+        let candidate = format!("{}-{}", base_name, i);
+        if !existing_names.contains(&candidate) {
+            return Ok(candidate);
+        }
+    }
+
+    // Fallback: use timestamp
+    let timestamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    Ok(format!("{}-{}", base_name, timestamp))
+}
+
+/// Convert a prompt to a slugified window name.
+fn slugify_for_window(text: &str) -> String {
+    let slugified: String = text
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() {
+                c.to_ascii_lowercase()
+            } else {
+                '-'
+            }
+        })
+        .collect::<String>()
+        .split('-')
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join("-");
+
+    // Truncate to max length, but don't cut in the middle of a word
+    if slugified.len() <= MAX_WINDOW_NAME_LENGTH {
+        return slugified;
+    }
+
+    // Find a good break point
+    let truncated = &slugified[..MAX_WINDOW_NAME_LENGTH];
+    if let Some(last_dash) = truncated.rfind('-') {
+        truncated[..last_dash].to_string()
+    } else {
+        truncated.to_string()
+    }
+}
+
 /// A handle to a specific tmux window.
 pub struct Window {
     window_id: String,
@@ -435,5 +520,46 @@ impl Window {
     /// Set a custom option on this window.
     pub fn set_option(&self, key: &str, value: &str) -> Result<(), TmuxError> {
         set_window_option(&self.window_id, key, value)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_slugify_basic() {
+        assert_eq!(slugify_for_window("something"), "something");
+        assert_eq!(slugify_for_window("Hello World"), "hello-world");
+        assert_eq!(slugify_for_window("fix the API bug"), "fix-the-api-bug");
+    }
+
+    #[test]
+    fn test_slugify_special_chars() {
+        assert_eq!(slugify_for_window("foo--bar"), "foo-bar");
+        assert_eq!(slugify_for_window("  spaces  "), "spaces");
+        assert_eq!(slugify_for_window("under_score"), "under-score");
+    }
+
+    #[test]
+    fn test_slugify_truncates_long_names() {
+        let long_prompt = "this is a very long prompt that should be truncated to fit";
+        let result = slugify_for_window(long_prompt);
+        assert!(result.len() <= MAX_WINDOW_NAME_LENGTH);
+        // Should truncate at word boundary
+        assert!(!result.ends_with('-'));
+    }
+
+    #[test]
+    fn test_slugify_truncates_at_word_boundary() {
+        // 24 chars max, "this-is-a-test-prompt" is 21 chars, fits
+        let prompt = "this is a test prompt";
+        assert_eq!(slugify_for_window(prompt), "this-is-a-test-prompt");
+
+        // Longer prompt should truncate at word boundary
+        let long_prompt = "this is a very long test prompt here";
+        let result = slugify_for_window(long_prompt);
+        assert!(result.len() <= MAX_WINDOW_NAME_LENGTH);
+        assert!(!result.ends_with('-'));
     }
 }
