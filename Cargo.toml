@@ -27,6 +27,7 @@ globset = "0.4"
 komrade-core = { path = "komrade-core" }
 komrade-tmux = { path = "komrade-tmux" }
 komrade-tmux-layout = { path = "komrade-tmux-layout" }
+proptest = "1"
 
 [profile.dev]
 opt-level = 1
