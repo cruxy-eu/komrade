@@ -11,6 +11,93 @@ pub enum ConfigError {
     ParseError(#[from] toml::de::Error),
 }
 
+#[derive(Error, Debug)]
+pub enum InitError {
+    #[error("Config file already exists: {0}")]
+    AlreadyExists(PathBuf),
+    #[error("Failed to write config file: {0}")]
+    WriteError(#[source] std::io::Error),
+}
+
+/// Options for initializing a config file.
+pub struct InitOpts {
+    /// Overwrite existing config file if it exists.
+    pub force: bool,
+}
+
+/// Output from initializing a config file.
+pub struct InitOutput {
+    /// Path to the config file.
+    pub path: PathBuf,
+    /// Whether the file was created (false if it already existed and force was not set).
+    pub created: bool,
+}
+
+/// The default configuration template.
+pub const DEFAULT_CONFIG: &str = r#"# Komrade configuration
+# See https://github.com/cruxy-eu/komrade for documentation
+
+[branch]
+# Valid component names for branch naming (e.g., "api", "ui", "core")
+# components = []
+
+# Default branch type when none specified
+# default_type = "feat"
+
+[tmux]
+# Commands to run when creating a new tmux window
+# on_create = ["nvim ."]
+
+# Inline KDL layout (mutually exclusive with layout_file)
+# layout = """
+# layout {
+#     pane split_direction="vertical" {
+#         pane command="npm run dev" size="30%"
+#         pane
+#     }
+# }
+# """
+
+# Path to external KDL layout file
+# layout_file = "layout.kdl"
+
+[worktree]
+# Default directory for new worktrees (relative to current worktree)
+# default_target = ".."
+
+# Rules for placing worktrees based on branch patterns
+# [[worktree.rules]]
+# pattern = "release/*"
+# target = "~/releases"
+
+# Copy files from source worktree to new worktrees
+# [worktree.copy]
+# include = [".envrc", ".env.local"]
+# exclude = []
+"#;
+
+/// Initialize a config file at the specified path.
+///
+/// This is a standalone function (not a `Client` method) because `init`
+/// doesn't require git repository access, session registry, or config resolution.
+pub fn init_config(path: impl Into<PathBuf>, opts: InitOpts) -> Result<InitOutput, InitError> {
+    let path = path.into();
+
+    if path.exists() && !opts.force {
+        return Ok(InitOutput {
+            path,
+            created: false,
+        });
+    }
+
+    std::fs::write(&path, DEFAULT_CONFIG).map_err(InitError::WriteError)?;
+
+    Ok(InitOutput {
+        path,
+        created: true,
+    })
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct Config {
     #[serde(default)]
@@ -324,6 +411,12 @@ mod tests {
         assert_eq!(config.branch.default_type, "feat");
         assert!(config.branch.components.is_empty());
         assert!(config.tmux.on_create.is_empty());
+    }
+
+    #[test]
+    fn default_config_is_valid_toml() {
+        toml::from_str::<Config>(DEFAULT_CONFIG)
+            .expect("DEFAULT_CONFIG should be valid TOML that parses into Config");
     }
 
     #[test]

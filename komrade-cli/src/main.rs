@@ -5,8 +5,8 @@ mod table;
 
 use clap::{Parser, Subcommand};
 use komrade_core::{
-    ClientError, PruneSessionsError, RegistryError, RemoveSessionError, StartSessionError,
-    config::ConfigError,
+    ClientError, InitError, PruneSessionsError, RegistryError, RemoveSessionError,
+    StartSessionError, config::ConfigError,
 };
 use komrade_tmux::TmuxError;
 use thiserror::Error;
@@ -17,6 +17,8 @@ pub enum Error {
     Client(#[from] ClientError),
     #[error(transparent)]
     Config(#[from] ConfigError),
+    #[error(transparent)]
+    Init(#[from] InitError),
     #[error(transparent)]
     Tmux(#[from] TmuxError),
     #[error(transparent)]
