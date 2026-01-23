@@ -8,20 +8,8 @@
 - `komrade-cli` - Thin CLI layer, just parses args and calls core
 - `komrade-tmux` - Tmux integration
 
-### Use Cases
+### Client operations
 
-Use cases live in `komrade-core/src/usecase/`.
-They orchestrate domain operations.
-
-```rust
-// Good: simple function that takes an input struct
-pub fn start_session(input: StartSessionInput) -> Result<StartSessionResult, StartSessionError>
-
-// Bad: struct with constructor that requires wiring up dependencies
-pub struct StartSession<'a, G: GitBackend> {
-    worktree_manager: &'a WorktreeManager<G>,
-    registry: &'a Registry,
-}
 ```
 
 The CLI should just pass simple inputs.
@@ -29,13 +17,11 @@ The core handles all orchestration (loading config, opening git, creating worktr
 
 ```rust
 // Good: CLI is thin
-let result = start_session(StartSessionInput {
-    description: args.description.join(" "),
-    branch_override: args.branch_override,
-    config_path: args.config_path,
-    cwd: std::env::current_dir().ok(),
-})?;
+let client = Client::new()?;
+let result = client.start_session(&prompt, opts)?;
+```
 
+```rust
 // Bad: CLI does setup
 let config = ConfigResolver::load(args.config_path)?;
 let git = GitoxideBackend::open(&config.worktree.repo)?;
