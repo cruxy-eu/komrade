@@ -201,6 +201,11 @@ impl Client {
         &self.config
     }
 
+    /// List sessions.
+    pub fn list_sessions(&self, opts: ListOpts) -> Result<Vec<Session>, RegistryError> {
+        self.registry.list(opts)
+    }
+
     /// Remove a session by query.
     pub fn remove_session(
         &self,
