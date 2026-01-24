@@ -52,27 +52,28 @@ pub fn rm(args: RmArgs) -> Result<(), Error> {
     let client = args.client()?;
     let output = match client.remove_session(&query, opts) {
         Ok(output) => output,
-        Err(RemoveSessionError::NotFound(q)) => {
-            eprintln!("No session found matching '{}'", q);
-            std::process::exit(1);
-        }
-        Err(RemoveSessionError::Ambiguous(q, sessions)) => {
-            eprintln!("Multiple sessions match '{}'. Be more specific:", q);
-            for s in sessions {
-                eprintln!(
-                    "  {} {} ({})",
-                    s.short_id(),
-                    s.dir_name().unwrap_or("-"),
-                    s.branch
-                );
+        Err(e) => match e.current_value() {
+            RemoveSessionError::NotFound(q) => {
+                return Err(Error::RunCommand(format!("No session found matching '{}'", q)));
             }
-            std::process::exit(1);
-        }
-        Err(RemoveSessionError::Cancelled) => {
-            println!("Aborted.");
-            return Ok(());
-        }
-        Err(e) => return Err(e.into()),
+            RemoveSessionError::Ambiguous(q, sessions) => {
+                let mut msg = format!("Multiple sessions match '{}'. Be more specific:", q);
+                for s in sessions {
+                    msg.push_str(&format!(
+                        "\n  {} {} ({})",
+                        s.short_id(),
+                        s.dir_name().unwrap_or("-"),
+                        s.branch
+                    ));
+                }
+                return Err(Error::RunCommand(msg));
+            }
+            RemoveSessionError::Cancelled => {
+                println!("Aborted.");
+                return Ok(());
+            }
+            _ => return Err(Error::RunCommand(format!("rm: {}", e.current_value()))),
+        },
     };
 
     // Kill tmux window if it exists
