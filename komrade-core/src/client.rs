@@ -204,11 +204,8 @@ impl Client {
     }
 
     /// List sessions.
-    pub fn list_sessions(
-        &self,
-        opts: ListOpts,
-    ) -> std::result::Result<Vec<Session>, RegistryError> {
-        self.registry.list(opts)
+    pub fn list_sessions(&self, opts: ListOpts) -> Result<Vec<Session>, RegistryError> {
+        self.registry.list(opts).map_err(Exn::new)
     }
 
     /// Remove a session by query.
