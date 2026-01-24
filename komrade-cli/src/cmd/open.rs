@@ -53,7 +53,7 @@ pub fn open(args: OpenArgs) -> Result<(), Error> {
                     q
                 )));
             }
-            _ => return Err(Error::RunCommand(format!("open: {}", e.current_value()))),
+            _ => return Err(Error::RunCommand(format!("{:?}", e))),
         },
     };
 
