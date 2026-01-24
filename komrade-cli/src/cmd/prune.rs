@@ -1,7 +1,8 @@
 use crate::Error;
+use crate::cmd::global::{GlobalArgs, HasGlobalArgs, ToClient};
 use crate::table::Table;
 use clap::Args;
-use komrade_core::{Client, PruneSessionsOpts};
+use komrade_core::PruneSessionsOpts;
 use komrade_tmux::Window;
 
 /// Arguments for the prune command.
@@ -10,10 +11,19 @@ pub struct PruneArgs {
     /// Show what would be pruned without removing
     #[arg(long)]
     pub dry_run: bool,
+
+    #[command(flatten)]
+    pub global: GlobalArgs,
+}
+
+impl HasGlobalArgs for PruneArgs {
+    fn global(&self) -> &GlobalArgs {
+        &self.global
+    }
 }
 
 pub fn prune(args: PruneArgs) -> Result<(), Error> {
-    let client = Client::new()?;
+    let client = args.client()?;
 
     let opts = PruneSessionsOpts::default().dry_run(args.dry_run);
 

@@ -1,11 +1,11 @@
 //! Start command - creates a new session with worktree.
 
 use crate::Error;
+use crate::cmd::global::{GlobalArgs, HasGlobalArgs, ToClient};
 use clap::Args;
-use komrade_core::{Client, StartSessionOpts};
+use komrade_core::StartSessionOpts;
 use komrade_tmux::{TmuxWindow, generate_window_name, set_window_option};
 use komrade_tmux_layout::TemplateVars;
-use std::path::PathBuf;
 
 /// Arguments for the start command.
 #[derive(Args)]
@@ -18,24 +18,25 @@ pub struct StartArgs {
     #[arg(short, long)]
     pub branch: Option<String>,
 
-    /// Path to config file
-    #[arg(short, long)]
-    pub config: Option<PathBuf>,
-
     /// Skip tmux window creation
     #[arg(long)]
     pub no_tmux: bool,
+
+    #[command(flatten)]
+    pub global: GlobalArgs,
+}
+
+impl HasGlobalArgs for StartArgs {
+    fn global(&self) -> &GlobalArgs {
+        &self.global
+    }
 }
 
 /// Execute the start command.
 #[tracing::instrument(skip_all)]
 pub fn start(args: StartArgs) -> Result<(), Error> {
     let prompt = args.description.join(" ");
-
-    let client = match args.config {
-        Some(path) => Client::from_config_path(path)?,
-        None => Client::new()?,
-    };
+    let client = args.client()?;
 
     let mut opts = StartSessionOpts::default();
     if let Some(branch) = args.branch {

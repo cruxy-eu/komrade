@@ -1,6 +1,7 @@
 use crate::Error;
+use crate::cmd::global::{GlobalArgs, HasGlobalArgs, ToClient};
 use clap::Args;
-use komrade_core::{Client, OpenSessionError};
+use komrade_core::OpenSessionError;
 use komrade_tmux::{TmuxWindow, generate_window_name};
 use std::path::Path;
 use std::process::Command;
@@ -10,10 +11,19 @@ use std::process::Command;
 pub struct OpenArgs {
     /// Session query (id, directory name, branch, or prompt word)
     pub query: String,
+
+    #[command(flatten)]
+    pub global: GlobalArgs,
+}
+
+impl HasGlobalArgs for OpenArgs {
+    fn global(&self) -> &GlobalArgs {
+        &self.global
+    }
 }
 
 pub fn open(args: OpenArgs) -> Result<(), Error> {
-    let client = Client::new()?;
+    let client = args.client()?;
 
     let output = match client.open_session(&args.query) {
         Ok(output) => output,

@@ -1,7 +1,23 @@
 use crate::Error;
+use crate::cmd::global::{GlobalArgs, HasGlobalArgs};
+use clap::Args;
 use komrade_core::{Registry, SessionNode};
 
-pub fn tree() -> Result<(), Error> {
+/// Arguments for the tree command.
+#[derive(Args)]
+pub struct TreeArgs {
+    #[command(flatten)]
+    pub global: GlobalArgs,
+}
+
+impl HasGlobalArgs for TreeArgs {
+    fn global(&self) -> &GlobalArgs {
+        &self.global
+    }
+}
+
+pub fn tree(args: TreeArgs) -> Result<(), Error> {
+    let _ = &args.global; // Available for future use
     let registry = Registry::new()?;
     let tree = registry.tree()?;
 

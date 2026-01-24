@@ -1,7 +1,8 @@
 use crate::Error;
+use crate::cmd::global::{GlobalArgs, HasGlobalArgs, ToClient};
 use crate::prompt;
 use clap::Args;
-use komrade_core::{Client, RemoveSessionError, RemoveSessionOpts};
+use komrade_core::{RemoveSessionError, RemoveSessionOpts};
 use komrade_tmux::Window;
 
 /// Arguments for the rm command.
@@ -18,6 +19,15 @@ pub struct RmArgs {
     /// Force removal even with uncommitted or unpushed changes
     #[arg(short, long)]
     pub force: bool,
+
+    #[command(flatten)]
+    pub global: GlobalArgs,
+}
+
+impl HasGlobalArgs for RmArgs {
+    fn global(&self) -> &GlobalArgs {
+        &self.global
+    }
 }
 
 pub fn rm(args: RmArgs) -> Result<(), Error> {
@@ -39,7 +49,7 @@ pub fn rm(args: RmArgs) -> Result<(), Error> {
         })
     };
 
-    let client = Client::new()?;
+    let client = args.client()?;
     let output = match client.remove_session(&query, opts) {
         Ok(output) => output,
         Err(RemoveSessionError::NotFound(q)) => {
