@@ -24,7 +24,7 @@ let result = client.start_session(&prompt, opts)?;
 ```rust
 // Bad: CLI does setup
 let config = ConfigResolver::load(args.config_path)?;
-let git = GitoxideBackend::open(&config.worktree.repo)?;
+let git = GitoxideBackend::open(Some(&repo_path), config.git)?;
 let worktree_manager = WorktreeManager::new(git);
 let registry = Registry::new()?;
 let start = StartSession::new(&worktree_manager, &registry);
