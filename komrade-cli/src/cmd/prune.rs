@@ -27,7 +27,9 @@ pub fn prune(args: PruneArgs) -> Result<(), Error> {
 
     let opts = PruneSessionsOpts::default().dry_run(args.dry_run);
 
-    let output = client.prune_sessions(opts)?;
+    let output = client
+        .prune_sessions(opts)
+        .map_err(|e| Error::RunCommand(format!("prune: {}", e.current_value())))?;
 
     if output.sessions.is_empty() {
         println!("No stale sessions found.");

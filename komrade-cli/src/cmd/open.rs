@@ -27,31 +27,34 @@ pub fn open(args: OpenArgs) -> Result<(), Error> {
 
     let output = match client.open_session(&args.query) {
         Ok(output) => output,
-        Err(OpenSessionError::Ambiguous(q, sessions)) => {
-            eprintln!("Multiple sessions match '{}'. Be more specific:", q);
-            for s in sessions {
-                eprintln!(
-                    "  {} {} ({})",
-                    s.short_id(),
-                    s.dir_name().unwrap_or("-"),
-                    s.branch
-                );
+        Err(e) => match e.current_value() {
+            OpenSessionError::Ambiguous(q, sessions) => {
+                let mut msg = format!("Multiple sessions match '{}'. Be more specific:", q);
+                for s in sessions {
+                    msg.push_str(&format!(
+                        "\n  {} {} ({})",
+                        s.short_id(),
+                        s.dir_name().unwrap_or("-"),
+                        s.branch
+                    ));
+                }
+                return Err(Error::RunCommand(msg));
             }
-            std::process::exit(1);
-        }
-        Err(OpenSessionError::Stale(session)) => {
-            eprintln!(
-                "Session '{}' is stale (worktree no longer exists at {})",
-                session.short_id(),
-                session.path.display()
-            );
-            std::process::exit(1);
-        }
-        Err(OpenSessionError::NotFound(q)) => {
-            eprintln!("No session found matching '{}'", q);
-            std::process::exit(1);
-        }
-        Err(e) => return Err(e.into()),
+            OpenSessionError::Stale(session) => {
+                return Err(Error::RunCommand(format!(
+                    "Session '{}' is stale (worktree no longer exists at {})",
+                    session.short_id(),
+                    session.path.display()
+                )));
+            }
+            OpenSessionError::NotFound(q) => {
+                return Err(Error::RunCommand(format!(
+                    "No session found matching '{}'",
+                    q
+                )));
+            }
+            _ => return Err(Error::RunCommand(format!("open: {}", e.current_value()))),
+        },
     };
 
     let session = output.session;
@@ -59,8 +62,9 @@ pub fn open(args: OpenArgs) -> Result<(), Error> {
 
     // Check if we're inside tmux
     if !TmuxWindow::is_inside_tmux() {
-        eprintln!("Not inside a tmux session. Cannot open window.");
-        std::process::exit(1);
+        return Err(Error::RunCommand(
+            "Not inside a tmux session. Cannot open window.".to_string(),
+        ));
     }
 
     // Try to find existing tmux window for this path
