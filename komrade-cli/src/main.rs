@@ -4,17 +4,15 @@ mod prompt;
 mod table;
 
 use clap::{Parser, Subcommand};
-use komrade_core::{
-    ClientError, InitError, OpenSessionError, PruneSessionsError, RegistryError,
-    RemoveSessionError, StartSessionError, config::ConfigError,
-};
+use komrade_core::prelude::*;
+use komrade_core::{InitError, RegistryError, config::ConfigError};
 use komrade_tmux::TmuxError;
 use thiserror::Error;
 
 #[derive(Error, Debug)]
 pub enum Error {
-    #[error(transparent)]
-    Client(#[from] ClientError),
+    #[error("Failed to run command `{0}`")]
+    RunCommand(String),
     #[error(transparent)]
     Config(#[from] ConfigError),
     #[error(transparent)]
@@ -23,14 +21,6 @@ pub enum Error {
     Tmux(#[from] TmuxError),
     #[error(transparent)]
     Registry(#[from] RegistryError),
-    #[error(transparent)]
-    StartSession(#[from] StartSessionError),
-    #[error(transparent)]
-    RemoveSession(#[from] RemoveSessionError),
-    #[error(transparent)]
-    PruneSessions(#[from] PruneSessionsError),
-    #[error(transparent)]
-    OpenSession(#[from] OpenSessionError),
 }
 
 #[derive(Parser)]
