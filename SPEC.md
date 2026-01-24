@@ -112,18 +112,27 @@ cwd: std::env::current_dir().ok(),
 
 ## Error Handling
 
-Use `thiserror` with transparent errors for composition.
+Public error types describe what the user was trying to do, not internal implementation details.
+Internal errors are preserved in the exn chain for debugging.
+
+Use `thiserror` for defining error enums and `exn` for error chaining with `or_raise()`.
 
 ```rust
+use komrade_core::prelude::*;
+
 #[derive(Error, Debug)]
 pub enum StartSessionError {
-    #[error(transparent)]
-    Config(#[from] ConfigError),
-    #[error(transparent)]
-    Git(#[from] GitError),
-    #[error(transparent)]
-    Registry(#[from] RegistryError),
+    #[error("Failed to create branch")]
+    BranchFailed,
+    #[error("Failed to create worktree")]
+    WorktreeFailed,
+    #[error("Failed to create session")]
+    SessionFailed,
 }
+
+// Wrap internal errors with user-facing messages
+self.git.branch_exists(&name).or_raise(|| StartSessionError::BranchFailed)?;
+self.registry.save(&session).or_raise(|| StartSessionError::SessionFailed)?;
 ```
 
 ## Testing
