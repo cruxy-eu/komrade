@@ -4,9 +4,12 @@
 //! use komrade_core::prelude::*;
 //! ```
 
+pub use exn::{Exn, Result, ResultExt, bail};
+
 pub use crate::client::{
-    Client, RemoveSessionError, RemoveSessionOpts, RemoveSessionOutput, StartSessionError,
-    StartSessionOpts, StartSessionOutput,
+    Client, ClientError, OpenSessionError, PruneSessionsError, RemoveSessionError,
+    RemoveSessionOpts, RemoveSessionOutput, StartSessionError, StartSessionOpts,
+    StartSessionOutput,
 };
 pub use crate::config::Config;
 pub use crate::session::{
