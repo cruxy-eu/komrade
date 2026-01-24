@@ -1,9 +1,12 @@
 mod command;
 mod gitoxide;
+
+#[cfg(test)]
 mod mock;
+#[cfg(test)]
+pub use mock::MockGitBackend;
 
 pub use gitoxide::GitoxideBackend;
-pub use mock::MockGitBackend;
 
 use std::fmt::Debug;
 use std::path::{Path, PathBuf};
