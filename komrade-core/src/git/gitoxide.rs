@@ -1,24 +1,46 @@
 use super::command::{self, run_git_at};
 use super::{GitBackend, GitError};
+use crate::config::GitConfig;
 use std::path::{Path, PathBuf};
 
 #[derive(Debug)]
 pub struct GitoxideBackend {
     repo: gix::Repository,
+    git_config: GitConfig,
 }
 
 impl GitoxideBackend {
-    #[tracing::instrument]
-    pub fn open_current_dir() -> Result<Self, GitError> {
-        let repo = gix::discover(".").map_err(|e| GitError::OpenError(e.to_string()))?;
-        Ok(Self { repo })
-    }
-
-    #[allow(dead_code)]
     #[tracing::instrument(skip_all)]
-    pub fn open(path: &PathBuf) -> Result<Self, GitError> {
-        let repo = gix::discover(path).map_err(|e| GitError::OpenError(e.to_string()))?;
-        Ok(Self { repo })
+    pub fn open(path: Option<&PathBuf>, config: GitConfig) -> Result<Self, GitError> {
+        use gix::open::Options;
+        use gix::sec::trust::Mapping;
+
+        let overrides: Vec<String> = config
+            .options
+            .iter()
+            .map(|(k, v)| format!("{}={}", k, v))
+            .collect();
+
+        let options = Options::default().cli_overrides(overrides);
+
+        let repo = match path {
+            Some(p) => gix::ThreadSafeRepository::open_opts(p, options)
+                .map_err(|e| GitError::OpenError(e.to_string()))?,
+            None => {
+                let trust_map = Mapping {
+                    full: options.clone(),
+                    reduced: options,
+                };
+                gix::ThreadSafeRepository::discover_opts(".", Default::default(), trust_map)
+                    .map_err(|e| GitError::OpenError(e.to_string()))?
+            }
+        }
+        .to_thread_local();
+
+        Ok(Self {
+            repo,
+            git_config: config,
+        })
     }
 
     fn repo_path(&self) -> Result<PathBuf, GitError> {
@@ -31,7 +53,13 @@ impl GitoxideBackend {
 
     fn git(&self, args: &[&str]) -> Result<String, GitError> {
         let repo_path = self.repo_path()?;
-        run_git_at(&repo_path, args)
+        let config_args = self.git_config.to_args();
+
+        // Prepend -c flags before other args
+        let mut full_args: Vec<&str> = config_args.iter().map(|s| s.as_str()).collect();
+        full_args.extend(args);
+
+        run_git_at(&repo_path, &full_args)
     }
 }
 
@@ -99,10 +127,9 @@ impl GitBackend for GitoxideBackend {
         if path.exists() {
             return Err(GitError::WorktreeExists(path.display().to_string()));
         }
-
-        self.git(&["worktree", "add", &path.display().to_string(), branch])
+        let path_str = path.display().to_string();
+        self.git(&["worktree", "add", &path_str, branch])
             .map_err(|e| GitError::WorktreeError(e.to_string()))?;
-
         Ok(())
     }
 

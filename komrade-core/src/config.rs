@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::io::Read;
 use std::path::PathBuf;
 use thiserror::Error;
@@ -74,6 +75,12 @@ pub const DEFAULT_CONFIG: &str = r#"# Komrade configuration
 # [worktree.copy]
 # include = [".envrc", ".env.local"]
 # exclude = []
+
+[git]
+# Git config options passed via -c flags during worktree creation
+# Useful for disabling hooks that slow down worktree creation
+# "core.hooksPath" = "/dev/null"
+# "core.autocrlf" = "false"
 "#;
 
 /// Initialize a config file at the specified path.
@@ -98,6 +105,42 @@ pub fn init_config(path: impl Into<PathBuf>, opts: InitOpts) -> Result<InitOutpu
     })
 }
 
+/// Git configuration options for worktree operations.
+///
+/// Allows setting arbitrary git config values that are passed via `-c` flags
+/// to git commands (e.g., `git -c core.hooksPath=/dev/null worktree add`).
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct GitConfig {
+    /// Key-value pairs of git config options (e.g., "core.hooksPath" = "/dev/null")
+    #[serde(flatten)]
+    pub options: HashMap<String, String>,
+}
+
+impl GitConfig {
+    /// Merge CLI overrides with config file options.
+    /// CLI options take precedence for the same keys.
+    pub fn merge(&self, overrides: &[(String, String)]) -> Self {
+        let mut merged = self.options.clone();
+        for (k, v) in overrides {
+            merged.insert(k.clone(), v.clone());
+        }
+        Self { options: merged }
+    }
+
+    /// Check if there are any config options set.
+    pub fn is_empty(&self) -> bool {
+        self.options.is_empty()
+    }
+
+    /// Generate `-c key=value` args for git commands.
+    pub fn to_args(&self) -> Vec<String> {
+        self.options
+            .iter()
+            .flat_map(|(k, v)| vec!["-c".to_string(), format!("{}={}", k, v)])
+            .collect()
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct Config {
     #[serde(default)]
@@ -106,6 +149,9 @@ pub struct Config {
     pub tmux: TmuxConfig,
     #[serde(default)]
     pub worktree: WorktreeConfig,
+    /// Git configuration options for worktree operations
+    #[serde(default)]
+    pub git: GitConfig,
     /// Directory where the config file was loaded from (not serialized)
     #[serde(skip)]
     pub config_dir: Option<PathBuf>,
@@ -354,6 +400,14 @@ impl Config {
                         },
                     },
                 },
+                // Merge git config: user as base, repo overrides
+                git: GitConfig {
+                    options: {
+                        let mut merged = user.git.options;
+                        merged.extend(repo.git.options);
+                        merged
+                    },
+                },
                 // Use repo's config_dir if available, otherwise user's
                 config_dir: repo.config_dir.or(user.config_dir),
             },
@@ -449,6 +503,7 @@ on_create = ["nvim ."]
                 layout_file: None,
             },
             worktree: WorktreeConfig::default(),
+            git: GitConfig::default(),
             config_dir: None,
         };
 
@@ -464,11 +519,108 @@ on_create = ["nvim ."]
                 layout_file: None,
             },
             worktree: WorktreeConfig::default(),
+            git: GitConfig::default(),
             config_dir: None,
         };
 
         let merged = Config::merge(Some(user), Some(repo));
         assert_eq!(merged.branch.components, vec!["backend"]);
         assert_eq!(merged.tmux.on_create, vec!["nvim ."]);
+    }
+
+    #[test]
+    fn test_git_config_merge() {
+        let mut options = HashMap::new();
+        options.insert("core.hooksPath".to_string(), "/dev/null".to_string());
+        options.insert("core.autocrlf".to_string(), "true".to_string());
+        let config = GitConfig { options };
+
+        let overrides = vec![
+            ("core.autocrlf".to_string(), "false".to_string()),
+            ("user.name".to_string(), "Test".to_string()),
+        ];
+
+        let merged = config.merge(&overrides);
+
+        assert_eq!(
+            merged.options.get("core.hooksPath"),
+            Some(&"/dev/null".to_string())
+        );
+        assert_eq!(
+            merged.options.get("core.autocrlf"),
+            Some(&"false".to_string())
+        );
+        assert_eq!(merged.options.get("user.name"), Some(&"Test".to_string()));
+    }
+
+    #[test]
+    fn test_parse_git_config() {
+        let toml_str = r#"
+[git]
+"core.hooksPath" = "/dev/null"
+"core.autocrlf" = "false"
+"#;
+        let config: Config = toml::from_str(toml_str).unwrap();
+        assert_eq!(
+            config.git.options.get("core.hooksPath"),
+            Some(&"/dev/null".to_string())
+        );
+        assert_eq!(
+            config.git.options.get("core.autocrlf"),
+            Some(&"false".to_string())
+        );
+    }
+
+    #[test]
+    fn test_merge_git_configs() {
+        let mut user_git = HashMap::new();
+        user_git.insert("core.hooksPath".to_string(), "/user/hooks".to_string());
+        user_git.insert("user.email".to_string(), "user@example.com".to_string());
+
+        let mut repo_git = HashMap::new();
+        repo_git.insert("core.hooksPath".to_string(), "/dev/null".to_string());
+
+        let user = Config {
+            git: GitConfig { options: user_git },
+            ..Default::default()
+        };
+
+        let repo = Config {
+            git: GitConfig { options: repo_git },
+            ..Default::default()
+        };
+
+        let merged = Config::merge(Some(user), Some(repo));
+
+        // Repo value should override user value
+        assert_eq!(
+            merged.git.options.get("core.hooksPath"),
+            Some(&"/dev/null".to_string())
+        );
+        // User value should be preserved when not in repo
+        assert_eq!(
+            merged.git.options.get("user.email"),
+            Some(&"user@example.com".to_string())
+        );
+    }
+
+    #[test]
+    fn test_git_config_to_args() {
+        let mut options = HashMap::new();
+        options.insert("core.hooksPath".to_string(), "/dev/null".to_string());
+        let config = GitConfig { options };
+
+        let args = config.to_args();
+
+        assert_eq!(args.len(), 2);
+        assert_eq!(args[0], "-c");
+        assert_eq!(args[1], "core.hooksPath=/dev/null");
+    }
+
+    #[test]
+    fn test_git_config_to_args_empty() {
+        let config = GitConfig::default();
+        let args = config.to_args();
+        assert!(args.is_empty());
     }
 }
