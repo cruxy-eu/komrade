@@ -138,3 +138,25 @@ include = [".envrc", ".env.local", "config/**"]
 
 # Glob patterns to exclude (applied after include).
 exclude = ["**/secrets.*", "**/*.key", "**/*.pem"]
+
+
+# Git Configuration
+#
+# Override git config values for worktree operations.
+# These are passed as -c flags to git commands (e.g., git -c key=value ...).
+#
+# Useful for speeding up worktree creation by disabling hooks that
+# install dependencies or run other slow initialization tasks.
+#
+[git]
+
+# Disable git hooks during worktree creation.
+# Set to "/dev/null" to skip all hooks (post-checkout, etc.).
+#
+# "core.hooksPath" = "/dev/null"
+
+# Other git config overrides.
+# Any valid git config key can be used here.
+#
+# "core.autocrlf" = "false"
+# "user.email" = "work@example.com"
