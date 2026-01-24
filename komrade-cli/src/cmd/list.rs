@@ -19,7 +19,9 @@ impl HasGlobalArgs for ListArgs {
 
 pub fn list(args: ListArgs) -> Result<(), Error> {
     let client = args.client()?;
-    let sessions = client.list_sessions(ListOpts::new().include_stale(true))?;
+    let sessions = client
+        .list_sessions(ListOpts::new().include_stale(true))
+        .map_err(|e| Error::RunCommand(format!("{:?}", e)))?;
 
     if sessions.is_empty() {
         println!("No sessions found");
