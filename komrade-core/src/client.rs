@@ -192,13 +192,14 @@ impl Client {
 
     fn open_git(config: &Config) -> Result<Box<dyn GitBackend>, GitError> {
         use crate::worktree::expand_path;
-        match (&config.worktree.repo, &config.config_dir) {
+        let backend = match (&config.worktree.repo, &config.config_dir) {
             (Some(repo_path), Some(config_dir)) => {
                 let resolved = expand_path(repo_path, config_dir);
-                Ok(Box::new(GitoxideBackend::open(&resolved)?))
+                GitoxideBackend::open(Some(&resolved), config.git.clone())?
             }
-            _ => Ok(Box::new(GitoxideBackend::open_current_dir()?)),
-        }
+            _ => GitoxideBackend::open(None, config.git.clone())?,
+        };
+        Ok(Box::new(backend))
     }
 
     /// Use a custom git backend (for testing).

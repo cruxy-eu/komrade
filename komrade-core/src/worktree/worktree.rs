@@ -30,11 +30,14 @@ impl Worktree {
     ///
     /// Returns an error if no git repository can be found.
     pub fn new(path: impl Into<PathBuf>) -> Result<Self, GitError> {
+        use crate::config::GitConfig;
         let path = path.into();
-        let git: Box<dyn GitBackend> = if let Ok(backend) = GitoxideBackend::open(&path) {
+        let git: Box<dyn GitBackend> = if let Ok(backend) =
+            GitoxideBackend::open(Some(&path), GitConfig::default())
+        {
             Box::new(backend)
         } else {
-            Box::new(GitoxideBackend::open_current_dir()?)
+            Box::new(GitoxideBackend::open(None, GitConfig::default())?)
         };
         Ok(Self { path, git })
     }
