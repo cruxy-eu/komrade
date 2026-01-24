@@ -1,22 +1,27 @@
-use clap::Args;
-use komrade_core::ConfigResolver;
-use std::path::PathBuf;
-
 use crate::Error;
+use crate::cmd::global::{GlobalArgs, HasGlobalArgs, ToClient};
+use clap::Args;
+use std::path::PathBuf;
 
 /// Arguments for the config view command.
 #[derive(Args)]
 pub struct ConfigViewArgs {
-    /// Path to config file
-    #[arg(short, long)]
-    pub config: Option<PathBuf>,
+    #[command(flatten)]
+    pub global: GlobalArgs,
+}
+
+impl HasGlobalArgs for ConfigViewArgs {
+    fn global(&self) -> &GlobalArgs {
+        &self.global
+    }
 }
 
 pub fn view(args: ConfigViewArgs) -> Result<(), Error> {
-    let config = ConfigResolver::load(args.config.clone())?;
+    let client = args.client()?;
+    let config = client.config();
 
     // Show config file locations
-    if let Some(path) = &args.config {
+    if let Some(path) = &args.global.config {
         println!("Config file: {}", path.display());
     } else {
         println!("Config files:");

@@ -1,9 +1,24 @@
 use crate::Error;
+use crate::cmd::global::{GlobalArgs, HasGlobalArgs, ToClient};
 use crate::table::Table;
-use komrade_core::{Client, ListOpts};
+use clap::Args;
+use komrade_core::ListOpts;
 
-pub fn list() -> Result<(), Error> {
-    let client = Client::new()?;
+/// Arguments for the list command.
+#[derive(Args)]
+pub struct ListArgs {
+    #[command(flatten)]
+    pub global: GlobalArgs,
+}
+
+impl HasGlobalArgs for ListArgs {
+    fn global(&self) -> &GlobalArgs {
+        &self.global
+    }
+}
+
+pub fn list(args: ListArgs) -> Result<(), Error> {
+    let client = args.client()?;
     let sessions = client.list_sessions(ListOpts::new().include_stale(true))?;
 
     if sessions.is_empty() {

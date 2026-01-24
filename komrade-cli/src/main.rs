@@ -55,9 +55,15 @@ enum Commands {
         args: cmd::StartArgs,
     },
     /// List all sessions
-    List,
+    List {
+        #[command(flatten)]
+        args: cmd::ListArgs,
+    },
     /// Show all sessions as a tree based on origin relationships
-    Tree,
+    Tree {
+        #[command(flatten)]
+        args: cmd::TreeArgs,
+    },
     /// Remove stale session entries whose worktrees no longer exist
     Prune {
         #[command(flatten)]
@@ -102,11 +108,11 @@ async fn main() -> Result<(), Error> {
         Commands::Start { args } => {
             cmd::start(args)?;
         }
-        Commands::List => {
-            cmd::list()?;
+        Commands::List { args } => {
+            cmd::list(args)?;
         }
-        Commands::Tree => {
-            cmd::tree()?;
+        Commands::Tree { args } => {
+            cmd::tree(args)?;
         }
         Commands::Prune { args } => {
             cmd::prune(args)?;
