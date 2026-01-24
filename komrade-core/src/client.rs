@@ -2,21 +2,22 @@
 
 use crate::ConfigResolver;
 use crate::branch::BranchNameBuilder;
-use crate::config::{Config, ConfigError, OnConflict};
-use crate::git::{GitBackend, GitError, GitoxideBackend};
+use crate::config::{Config, OnConflict};
+use crate::git::{GitBackend, GitoxideBackend};
+use crate::prelude::*;
 use crate::session::{ListOpts, Registry, RegistryError, Session};
-use crate::worktree::{CreateOptions, WorktreeError, WorktreeManager};
+use crate::worktree::{CreateOptions, WorktreeManager};
 use std::path::PathBuf;
 use thiserror::Error;
 
 #[derive(Error, Debug)]
 pub enum ClientError {
-    #[error(transparent)]
-    Config(#[from] ConfigError),
-    #[error(transparent)]
-    Registry(#[from] RegistryError),
-    #[error(transparent)]
-    Git(#[from] GitError),
+    #[error("Failed to load configuration")]
+    ConfigFailed,
+    #[error("Failed to open git repository")]
+    GitFailed,
+    #[error("Failed to initialize session store")]
+    SessionStoreFailed,
 }
 
 #[derive(Error, Debug)]
@@ -31,10 +32,8 @@ pub enum RemoveSessionError {
     UncommittedChanges,
     #[error("Session has unpushed commits. Use --force to remove anyway.")]
     UnpushedCommits,
-    #[error(transparent)]
-    Git(#[from] GitError),
-    #[error(transparent)]
-    Registry(#[from] RegistryError),
+    #[error("Failed to remove worktree")]
+    WorktreeFailed,
 }
 
 #[derive(Default)]
@@ -55,6 +54,7 @@ impl RemoveSessionOpts {
     }
 }
 
+#[derive(Debug)]
 pub struct RemoveSessionOutput {
     pub session: Session,
 }
@@ -63,8 +63,8 @@ pub struct RemoveSessionOutput {
 pub enum PruneSessionsError {
     #[error("Pruning cancelled")]
     Cancelled,
-    #[error(transparent)]
-    Registry(#[from] RegistryError),
+    #[error("Failed to prune sessions")]
+    PruneFailed,
 }
 
 #[derive(Default)]
@@ -85,6 +85,7 @@ impl PruneSessionsOpts {
     }
 }
 
+#[derive(Debug)]
 pub struct PruneSessionsOutput {
     pub sessions: Vec<Session>,
     pub dry_run: bool,
@@ -92,14 +93,12 @@ pub struct PruneSessionsOutput {
 
 #[derive(Error, Debug)]
 pub enum StartSessionError {
-    #[error("{0}")]
-    Git(String),
-    #[error("{0}")]
-    Worktree(String),
-    #[error(transparent)]
-    Registry(#[from] RegistryError),
-    #[error("Branch '{0}' already exists")]
-    BranchConflict(String),
+    #[error("Failed to create branch")]
+    BranchFailed,
+    #[error("Failed to create worktree")]
+    WorktreeFailed,
+    #[error("Failed to create session")]
+    SessionFailed,
 }
 
 #[derive(Error, Debug)]
@@ -110,8 +109,8 @@ pub enum OpenSessionError {
     Ambiguous(String, Vec<Session>),
     #[error("Session is stale (worktree no longer exists)")]
     Stale(Session),
-    #[error(transparent)]
-    Registry(#[from] RegistryError),
+    #[error("Not inside a tmux session")]
+    NotInsideTmux,
 }
 
 pub struct OpenSessionOutput {
@@ -119,25 +118,6 @@ pub struct OpenSessionOutput {
     pub config: Config,
 }
 
-impl From<GitError> for StartSessionError {
-    fn from(e: GitError) -> Self {
-        match e {
-            GitError::BranchExists(name) => StartSessionError::BranchConflict(name),
-            other => StartSessionError::Git(other.to_string()),
-        }
-    }
-}
-
-impl From<WorktreeError> for StartSessionError {
-    fn from(e: WorktreeError) -> Self {
-        match e {
-            WorktreeError::GitError(GitError::BranchExists(name)) => {
-                StartSessionError::BranchConflict(name)
-            }
-            other => StartSessionError::Worktree(other.to_string()),
-        }
-    }
-}
 
 #[derive(Default)]
 pub struct StartSessionOpts {
@@ -172,25 +152,29 @@ pub struct Client {
 impl Client {
     /// Create a new client with the default config.
     pub fn new() -> Result<Self, ClientError> {
-        Self::from_config(ConfigResolver::load(None)?)
+        let config = ConfigResolver::load(None).or_raise(|| ClientError::ConfigFailed)?;
+        Self::from_config(config)
     }
 
     /// Create a client from a config file path.
     pub fn from_config_path(path: impl Into<PathBuf>) -> Result<Self, ClientError> {
-        Self::from_config(ConfigResolver::load(Some(path.into()))?)
+        let config =
+            ConfigResolver::load(Some(path.into())).or_raise(|| ClientError::ConfigFailed)?;
+        Self::from_config(config)
     }
 
     /// Create a client from a config.
     pub fn from_config(config: Config) -> Result<Self, ClientError> {
-        let git = Self::open_git(&config)?;
+        let git = Self::open_git(&config).or_raise(|| ClientError::GitFailed)?;
+        let registry = Registry::new().or_raise(|| ClientError::SessionStoreFailed)?;
         Ok(Self {
             config,
-            registry: Registry::new()?,
+            registry,
             git,
         })
     }
 
-    fn open_git(config: &Config) -> Result<Box<dyn GitBackend>, GitError> {
+    fn open_git(config: &Config) -> std::result::Result<Box<dyn GitBackend>, crate::git::GitError> {
         use crate::worktree::expand_path;
         let backend = match (&config.worktree.repo, &config.config_dir) {
             (Some(repo_path), Some(config_dir)) => {
@@ -220,7 +204,10 @@ impl Client {
     }
 
     /// List sessions.
-    pub fn list_sessions(&self, opts: ListOpts) -> Result<Vec<Session>, RegistryError> {
+    pub fn list_sessions(
+        &self,
+        opts: ListOpts,
+    ) -> std::result::Result<Vec<Session>, RegistryError> {
         self.registry.list(opts)
     }
 
@@ -231,34 +218,49 @@ impl Client {
         opts: RemoveSessionOpts,
     ) -> Result<RemoveSessionOutput, RemoveSessionError> {
         // Find session
-        let session = self.registry.find_one(query).map_err(|e| match e {
-            RegistryError::NotFound(q) => RemoveSessionError::NotFound(q),
-            RegistryError::Ambiguous(q, sessions) => RemoveSessionError::Ambiguous(q, sessions),
-            other => RemoveSessionError::Registry(other),
-        })?;
+        let session = match self.registry.find_one(query) {
+            Ok(s) => s,
+            Err(RegistryError::NotFound(q)) => bail!(RemoveSessionError::NotFound(q)),
+            Err(RegistryError::Ambiguous(q, sessions)) => {
+                bail!(RemoveSessionError::Ambiguous(q, sessions))
+            }
+            Err(e) => return Err(e).or_raise(|| RemoveSessionError::WorktreeFailed),
+        };
 
         // Confirmation
         if let Some(confirm) = opts.confirm {
             if !confirm(&session) {
-                return Err(RemoveSessionError::Cancelled);
+                bail!(RemoveSessionError::Cancelled);
             }
         }
 
         // Check worktree status and remove (skip for stale sessions)
         if !session.is_stale() {
-            if !opts.force && self.git.has_uncommitted_changes(&session.path)? {
-                return Err(RemoveSessionError::UncommittedChanges);
+            let has_uncommitted = self
+                .git
+                .has_uncommitted_changes(&session.path)
+                .or_raise(|| RemoveSessionError::WorktreeFailed)?;
+            if !opts.force && has_uncommitted {
+                bail!(RemoveSessionError::UncommittedChanges);
             }
 
-            if !opts.force && self.git.has_unpushed_commits(&session.path)? {
-                return Err(RemoveSessionError::UnpushedCommits);
+            let has_unpushed = self
+                .git
+                .has_unpushed_commits(&session.path)
+                .or_raise(|| RemoveSessionError::WorktreeFailed)?;
+            if !opts.force && has_unpushed {
+                bail!(RemoveSessionError::UnpushedCommits);
             }
 
-            self.git.remove_worktree(&session.path, opts.force)?;
+            self.git
+                .remove_worktree(&session.path, opts.force)
+                .or_raise(|| RemoveSessionError::WorktreeFailed)?;
         }
 
         // Remove from registry
-        self.registry.remove(&session.id)?;
+        self.registry
+            .remove(&session.id)
+            .or_raise(|| RemoveSessionError::WorktreeFailed)?;
 
         Ok(RemoveSessionOutput { session })
     }
@@ -266,15 +268,18 @@ impl Client {
     /// Open an existing session by query.
     pub fn open_session(&self, query: &str) -> Result<OpenSessionOutput, OpenSessionError> {
         // Find session
-        let session = self.registry.find_one(query).map_err(|e| match e {
-            RegistryError::NotFound(q) => OpenSessionError::NotFound(q),
-            RegistryError::Ambiguous(q, sessions) => OpenSessionError::Ambiguous(q, sessions),
-            other => OpenSessionError::Registry(other),
-        })?;
+        let session = match self.registry.find_one(query) {
+            Ok(s) => s,
+            Err(RegistryError::NotFound(q)) => bail!(OpenSessionError::NotFound(q)),
+            Err(RegistryError::Ambiguous(q, sessions)) => {
+                bail!(OpenSessionError::Ambiguous(q, sessions))
+            }
+            Err(_) => bail!(OpenSessionError::NotFound(query.to_string())),
+        };
 
         // Check if stale
         if session.is_stale() {
-            return Err(OpenSessionError::Stale(session));
+            bail!(OpenSessionError::Stale(session));
         }
 
         Ok(OpenSessionOutput {
@@ -290,6 +295,8 @@ impl Client {
         prompt: &str,
         opts: StartSessionOpts,
     ) -> Result<StartSessionOutput, StartSessionError> {
+        use crate::git::GitError;
+
         // Build branch name
         let explicit_branch = opts.branch.is_some();
         let (mut branch_name, mut dir_name) = if let Some(branch) = opts.branch.clone() {
@@ -306,7 +313,12 @@ impl Client {
         // Handle branch conflicts
         // When branch is auto-generated (not explicit), always use suffix to find unique name
         // When branch is explicitly specified, use the configured on_conflict behavior
-        if self.git.branch_exists(&branch_name)? {
+        let branch_exists = self
+            .git
+            .branch_exists(&branch_name)
+            .or_raise(|| StartSessionError::BranchFailed)?;
+
+        if branch_exists {
             let conflict_strategy = if explicit_branch {
                 self.config.branch.on_conflict.clone()
             } else {
@@ -315,10 +327,14 @@ impl Client {
 
             match conflict_strategy {
                 OnConflict::Error => {
-                    return Err(StartSessionError::BranchConflict(branch_name));
+                    return Err(GitError::BranchExists(branch_name.clone()))
+                        .or_raise(|| StartSessionError::BranchFailed);
                 }
                 OnConflict::Reuse => {
-                    let sessions = self.registry.list(ListOpts::new())?;
+                    let sessions = self
+                        .registry
+                        .list(ListOpts::new())
+                        .or_raise(|| StartSessionError::SessionFailed)?;
                     if let Some(existing) = sessions.iter().find(|s| s.branch == branch_name) {
                         return Ok(StartSessionOutput {
                             session: existing.clone(),
@@ -330,15 +346,23 @@ impl Client {
                     let base_branch = branch_name.clone();
                     let base_dir = dir_name.clone();
                     let mut suffix = 2;
-                    while self.git.branch_exists(&branch_name)? {
+                    loop {
+                        let exists = self
+                            .git
+                            .branch_exists(&branch_name)
+                            .or_raise(|| StartSessionError::BranchFailed)?;
+                        if !exists {
+                            break;
+                        }
                         branch_name = format!("{}-{}", base_branch, suffix);
                         dir_name = format!("{}-{}", base_dir, suffix);
                         suffix += 1;
                         if suffix > 100 {
-                            return Err(StartSessionError::BranchConflict(format!(
+                            return Err(GitError::BranchExists(format!(
                                 "{} (too many conflicts)",
                                 base_branch
-                            )));
+                            )))
+                            .or_raise(|| StartSessionError::BranchFailed);
                         }
                     }
                 }
@@ -351,14 +375,16 @@ impl Client {
             &self.config.worktree,
             self.config.config_dir.as_deref(),
         );
-        let worktree_result = worktree_manager.create(
-            &branch_name,
-            &dir_name,
-            CreateOptions {
-                current_worktree: opts.cwd.as_deref(),
-                source_branch: current_branch.as_deref(),
-            },
-        )?;
+        let worktree_result = worktree_manager
+            .create(
+                &branch_name,
+                &dir_name,
+                CreateOptions {
+                    current_worktree: opts.cwd.as_deref(),
+                    source_branch: current_branch.as_deref(),
+                },
+            )
+            .or_raise(|| StartSessionError::WorktreeFailed)?;
 
         // Save session
         let mut builder = Session::builder()
@@ -369,7 +395,9 @@ impl Client {
             builder = builder.source_path(cwd.clone());
         }
         let session = builder.build();
-        self.registry.save(&session)?;
+        self.registry
+            .save(&session)
+            .or_raise(|| StartSessionError::SessionFailed)?;
 
         Ok(StartSessionOutput {
             session,
@@ -383,7 +411,10 @@ impl Client {
         opts: PruneSessionsOpts,
     ) -> Result<PruneSessionsOutput, PruneSessionsError> {
         // Get all sessions including stale ones
-        let sessions = self.registry.list(ListOpts::new().include_stale(true))?;
+        let sessions = self
+            .registry
+            .list(ListOpts::new().include_stale(true))
+            .or_raise(|| PruneSessionsError::PruneFailed)?;
 
         // Filter for stale sessions (worktree path doesn't exist)
         let stale: Vec<_> = sessions.into_iter().filter(|s| !s.path.exists()).collect();
@@ -398,7 +429,7 @@ impl Client {
         // Confirmation
         if let Some(confirm) = opts.confirm {
             if !confirm(&stale) {
-                return Err(PruneSessionsError::Cancelled);
+                bail!(PruneSessionsError::Cancelled);
             }
         }
 
@@ -411,7 +442,9 @@ impl Client {
 
         // Remove stale sessions from registry
         for session in &stale {
-            self.registry.remove(&session.id)?;
+            self.registry
+                .remove(&session.id)
+                .or_raise(|| PruneSessionsError::PruneFailed)?;
         }
 
         Ok(PruneSessionsOutput {
@@ -442,7 +475,11 @@ mod tests {
             .with_backend(git);
 
         let result = client.remove_session("nonexistent", RemoveSessionOpts::default());
-        assert!(matches!(result, Err(RemoveSessionError::NotFound(_))));
+        assert!(result.is_err());
+        assert!(matches!(
+            result.unwrap_err().current_value(),
+            RemoveSessionError::NotFound(_)
+        ));
     }
 
     #[test]
@@ -465,7 +502,11 @@ mod tests {
 
         let result = client.remove_session("test", RemoveSessionOpts::default().confirm(|_| false));
 
-        assert!(matches!(result, Err(RemoveSessionError::Cancelled)));
+        assert!(result.is_err());
+        assert!(matches!(
+            result.unwrap_err().current_value(),
+            RemoveSessionError::Cancelled
+        ));
     }
 
     #[test]
@@ -515,9 +556,10 @@ mod tests {
             .with_backend(git);
 
         let result = client.remove_session("test", RemoveSessionOpts::default());
+        assert!(result.is_err());
         assert!(matches!(
-            result,
-            Err(RemoveSessionError::UncommittedChanges)
+            result.unwrap_err().current_value(),
+            RemoveSessionError::UncommittedChanges
         ));
     }
 
@@ -663,7 +705,11 @@ mod tests {
         let result =
             client.prune_sessions(PruneSessionsOpts::default().confirm(|_| false));
 
-        assert!(matches!(result, Err(PruneSessionsError::Cancelled)));
+        assert!(result.is_err());
+        assert!(matches!(
+            result.unwrap_err().current_value(),
+            PruneSessionsError::Cancelled
+        ));
         // Session should NOT be removed from registry
         assert!(registry.get(&session_id).unwrap().is_some());
     }
