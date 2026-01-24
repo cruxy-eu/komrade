@@ -72,7 +72,7 @@ pub fn rm(args: RmArgs) -> Result<(), Error> {
                 println!("Aborted.");
                 return Ok(());
             }
-            _ => return Err(Error::RunCommand(format!("rm: {}", e.current_value()))),
+            _ => return Err(Error::RunCommand(format!("{:?}", e))),
         },
     };
 

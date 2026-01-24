@@ -32,8 +32,7 @@ impl GlobalArgs {
         if !self.git_config.is_empty() {
             config.git = config.git.merge(&self.git_config);
         }
-        Client::from_config(config)
-            .map_err(|e| crate::Error::RunCommand(e.current_value().to_string()))
+        Client::from_config(config).map_err(|e| crate::Error::RunCommand(format!("{:?}", e)))
     }
 }
 

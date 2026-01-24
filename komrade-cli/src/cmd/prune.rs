@@ -29,7 +29,7 @@ pub fn prune(args: PruneArgs) -> Result<(), Error> {
 
     let output = client
         .prune_sessions(opts)
-        .map_err(|e| Error::RunCommand(format!("prune: {}", e.current_value())))?;
+        .map_err(|e| Error::RunCommand(format!("{:?}", e)))?;
 
     if output.sessions.is_empty() {
         println!("No stale sessions found.");

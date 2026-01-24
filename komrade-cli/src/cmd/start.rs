@@ -48,7 +48,7 @@ pub fn start(args: StartArgs) -> Result<(), Error> {
 
     let result = client
         .start_session(&prompt, opts)
-        .map_err(|e| Error::RunCommand(format!("start: {}", e.current_value())))?;
+        .map_err(|e| Error::RunCommand(format!("{:?}", e)))?;
 
     println!("Created session at: {}", result.session.path.display());
     println!("Session ID: {}", result.session.short_id());
