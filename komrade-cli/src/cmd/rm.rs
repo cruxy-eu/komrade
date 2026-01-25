@@ -1,8 +1,9 @@
-use crate::Error;
+use crate::cmd::CmdError;
 use crate::cmd::global::{GlobalArgs, HasGlobalArgs, ToClient};
+use crate::fmt::list::WriteList;
 use crate::prompt;
 use clap::Args;
-use komrade_core::{RemoveSessionError, RemoveSessionOpts};
+use komrade_core::prelude::*;
 use komrade_tmux::Window;
 
 /// Arguments for the rm command.
@@ -30,7 +31,7 @@ impl HasGlobalArgs for RmArgs {
     }
 }
 
-pub fn rm(args: RmArgs) -> Result<(), Error> {
+pub fn rm(args: RmArgs) -> Result<(), CmdError> {
     let query = args.query.join(" ");
 
     let opts = RemoveSessionOpts::default().force(args.force);
@@ -49,34 +50,49 @@ pub fn rm(args: RmArgs) -> Result<(), Error> {
         })
     };
 
-    let client = args.client()?;
+    let client = args
+        .client()
+        .or_raise(|| CmdError::failed("Failed to create client"))?;
+
     let output = match client.remove_session(&query, opts) {
-        Ok(output) => output,
+        Ok(o) => o,
         Err(e) => match e.current_value() {
-            RemoveSessionError::NotFound(q) => {
-                return Err(Error::RunCommand(format!("No session found matching '{}'", q)));
-            }
-            RemoveSessionError::Ambiguous(q, sessions) => {
-                let mut msg = format!("Multiple sessions match '{}'. Be more specific:", q);
-                for s in sessions {
-                    msg.push_str(&format!(
-                        "\n  {} {} ({})",
-                        s.short_id(),
-                        s.dir_name().unwrap_or("-"),
-                        s.branch
-                    ));
-                }
-                return Err(Error::RunCommand(msg));
-            }
             RemoveSessionError::Cancelled => {
                 println!("Aborted.");
                 return Ok(());
             }
-            _ => return Err(Error::RunCommand(format!("{:?}", e))),
+            RemoveSessionError::NotFound(q) => {
+                bail!(CmdError::failed(format!("No session found matching '{q}'")));
+            }
+            RemoveSessionError::Ambiguous(q, sessions) => {
+                if sessions.len() > 5 {
+                    bail!(CmdError::failed(format!(
+                        "Too many sessions match '{q}'. Be more specific."
+                    )));
+                }
+                let mut buf = Vec::new();
+                let _ = sessions.write_list(&mut buf);
+                let list = String::from_utf8_lossy(&buf);
+                bail!(CmdError::failed(format!(
+                    "Multiple sessions match '{q}'. Be more specific:\n{list}"
+                )));
+            }
+            RemoveSessionError::UncommittedChanges => {
+                bail!(CmdError::failed(
+                    "Uncommitted changes found. Please commit or stash them before removing the session."
+                ));
+            }
+            RemoveSessionError::UnpushedCommits => {
+                bail!(CmdError::failed(
+                    "Unpushed commits found. Please push or stash them before removing the session."
+                ));
+            }
+            _ => return Err(e.raise(CmdError::failed("Failed to remove session"))),
         },
     };
 
     // Kill tmux window if it exists
+    // TODO: Move to core Client
     if let Ok(Some(window)) = Window::find_by("@komrade_session", output.session.id.as_str()) {
         let _ = window.kill();
     }

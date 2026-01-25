@@ -1,11 +1,12 @@
 //! Global CLI arguments shared across all commands.
 
 use clap::Args;
-use komrade_core::Client;
+use komrade_core::prelude::*;
+use komrade_core::ConfigResolver;
 use std::path::PathBuf;
 
 /// Parse a git config option in the format "key=value".
-pub fn parse_git_config(s: &str) -> Result<(String, String), String> {
+pub fn parse_git_config(s: &str) -> std::result::Result<(String, String), String> {
     let pos = s
         .find('=')
         .ok_or_else(|| format!("invalid git config format: expected 'key=value', got '{}'", s))?;
@@ -25,14 +26,13 @@ pub struct GlobalArgs {
 }
 
 impl GlobalArgs {
-    pub fn client(&self) -> Result<Client, crate::Error> {
-        use komrade_core::ConfigResolver;
-
-        let mut config = ConfigResolver::load(self.config.clone())?;
+    pub fn client(&self) -> Result<Client, ClientError> {
+        let mut config = ConfigResolver::load(self.config.clone())
+            .or_raise(|| ClientError::ConfigFailed)?;
         if !self.git_config.is_empty() {
             config.git = config.git.merge(&self.git_config);
         }
-        Client::from_config(config).map_err(|e| crate::Error::RunCommand(format!("{:?}", e)))
+        Client::from_config(config)
     }
 }
 
@@ -43,11 +43,11 @@ pub trait HasGlobalArgs {
 
 /// Trait to create a Client from command args.
 pub trait ToClient {
-    fn client(&self) -> Result<Client, crate::Error>;
+    fn client(&self) -> Result<Client, ClientError>;
 }
 
 impl<T: HasGlobalArgs> ToClient for T {
-    fn client(&self) -> Result<Client, crate::Error> {
+    fn client(&self) -> Result<Client, ClientError> {
         self.global().client()
     }
 }

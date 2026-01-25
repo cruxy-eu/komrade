@@ -1,6 +1,7 @@
-use crate::Error;
 use crate::cmd::global::{GlobalArgs, HasGlobalArgs, ToClient};
+use crate::cmd::CmdError;
 use clap::Args;
+use komrade_core::prelude::*;
 use std::path::PathBuf;
 
 /// Arguments for the config view command.
@@ -16,8 +17,8 @@ impl HasGlobalArgs for ConfigViewArgs {
     }
 }
 
-pub fn view(args: ConfigViewArgs) -> Result<(), Error> {
-    let client = args.client()?;
+pub fn view(args: ConfigViewArgs) -> Result<(), CmdError> {
+    let client = args.client().or_raise(|| CmdError::failed("Failed to create client"))?;
     let config = client.config();
 
     // Show config file locations
