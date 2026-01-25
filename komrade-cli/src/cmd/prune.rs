@@ -1,8 +1,9 @@
-use crate::Error;
 use crate::cmd::global::{GlobalArgs, HasGlobalArgs, ToClient};
-use crate::table::Table;
+use crate::cmd::CmdError;
+use crate::fmt::table::Table;
 use clap::Args;
-use komrade_core::PruneSessionsOpts;
+use komrade_core::prelude::*;
+use komrade_core::{PruneSessionsError, PruneSessionsOpts};
 use komrade_tmux::Window;
 
 /// Arguments for the prune command.
@@ -22,14 +23,19 @@ impl HasGlobalArgs for PruneArgs {
     }
 }
 
-pub fn prune(args: PruneArgs) -> Result<(), Error> {
-    let client = args.client()?;
-
+pub fn prune(args: PruneArgs) -> Result<(), CmdError> {
+    let client = args.client().or_raise(|| CmdError::failed("Failed to create client"))?;
     let opts = PruneSessionsOpts::default().dry_run(args.dry_run);
-
-    let output = client
-        .prune_sessions(opts)
-        .map_err(|e| Error::RunCommand(format!("{:?}", e)))?;
+    let output = match client.prune_sessions(opts) {
+        Ok(o) => o,
+        Err(e) => match e.current_value() {
+            PruneSessionsError::Cancelled => {
+                println!("Aborted.");
+                return Ok(());
+            }
+            err => bail!(CmdError::failed(err.to_string())),
+        },
+    };
 
     if output.sessions.is_empty() {
         println!("No stale sessions found.");

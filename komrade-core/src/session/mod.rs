@@ -100,6 +100,10 @@ impl Session {
         &id[..8.min(id.len())]
     }
 
+    pub fn branch(&self) -> &str {
+        self.branch.as_str()
+    }
+
     /// Check if the session is stale (worktree no longer exists)
     pub fn is_stale(&self) -> bool {
         !self.path.exists()

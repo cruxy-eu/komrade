@@ -1,27 +1,12 @@
 mod cmd;
+mod fmt;
 mod log;
 mod prompt;
-mod table;
+
+use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
-use komrade_core::prelude::*;
-use komrade_core::{InitError, RegistryError, config::ConfigError};
-use komrade_tmux::TmuxError;
-use thiserror::Error;
-
-#[derive(Error, Debug)]
-pub enum Error {
-    #[error("Failed to run command `{0}`")]
-    RunCommand(String),
-    #[error(transparent)]
-    Config(#[from] ConfigError),
-    #[error(transparent)]
-    Init(#[from] InitError),
-    #[error(transparent)]
-    Tmux(#[from] TmuxError),
-    #[error(transparent)]
-    Registry(#[from] RegistryError),
-}
+use cmd::CmdError;
 
 #[derive(Parser)]
 #[command(name = "komrade")]
@@ -85,40 +70,35 @@ enum ConfigCommands {
     },
 }
 
+fn run(result: std::result::Result<(), komrade_core::prelude::Exn<CmdError>>) -> ExitCode {
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            let msg = e.current_value().to_string();
+            if !msg.is_empty() {
+                eprintln!("{msg}");
+            }
+            ExitCode::FAILURE
+        }
+    }
+}
+
 #[tokio::main]
-async fn main() -> Result<(), Error> {
+async fn main() -> ExitCode {
     log::init();
 
     let cli = Cli::parse();
 
     match cli.command {
-        Commands::Init { args } => {
-            cmd::init(args)?;
-        }
-        Commands::Start { args } => {
-            cmd::start(args)?;
-        }
-        Commands::List { args } => {
-            cmd::list(args)?;
-        }
-        Commands::Tree { args } => {
-            cmd::tree(args)?;
-        }
-        Commands::Prune { args } => {
-            cmd::prune(args)?;
-        }
-        Commands::Rm { args } => {
-            cmd::rm(args)?;
-        }
-        Commands::Open { args } => {
-            cmd::open(args)?;
-        }
+        Commands::Init { args } => run(cmd::init(args)),
+        Commands::Start { args } => run(cmd::start(args)),
+        Commands::List { args } => run(cmd::list(args)),
+        Commands::Tree { args } => run(cmd::tree(args)),
+        Commands::Prune { args } => run(cmd::prune(args)),
+        Commands::Rm { args } => run(cmd::rm(args)),
+        Commands::Open { args } => run(cmd::open(args)),
         Commands::Config { command } => match command {
-            ConfigCommands::View { args } => {
-                cmd::view(args)?;
-            }
+            ConfigCommands::View { args } => run(cmd::view(args)),
         },
     }
-
-    Ok(())
 }

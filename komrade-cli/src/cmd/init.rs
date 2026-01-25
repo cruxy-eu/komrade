@@ -1,6 +1,7 @@
-use crate::Error;
+use crate::cmd::CmdError;
 use crate::cmd::global::{GlobalArgs, HasGlobalArgs};
 use clap::Args;
+use komrade_core::prelude::*;
 use komrade_core::{InitOpts, init_config};
 
 /// Arguments for the init command.
@@ -20,9 +21,12 @@ impl HasGlobalArgs for InitArgs {
     }
 }
 
-pub fn init(args: InitArgs) -> Result<(), Error> {
+pub fn init(args: InitArgs) -> Result<(), CmdError> {
     let _ = &args.global; // Available for future use
-    let result = init_config(".komrade.toml", InitOpts { force: args.force })?;
+    let result = match init_config(".komrade.toml", InitOpts { force: args.force }) {
+        Ok(r) => r,
+        Err(e) => bail!(CmdError::failed(e.to_string())),
+    };
 
     if result.created {
         println!("Created {}", result.path.display());
