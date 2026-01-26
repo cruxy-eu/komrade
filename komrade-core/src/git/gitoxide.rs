@@ -1,3 +1,5 @@
+#![allow(clippy::collapsible_if)]
+
 use super::command::{self, run_git_at};
 use super::{GitBackend, GitError};
 use crate::config::GitConfig;
@@ -96,7 +98,7 @@ impl GitBackend for GitoxideBackend {
                 ref_name,
                 start,
                 gix::refs::transaction::PreviousValue::MustNotExist,
-                format!("branch: Created from komrade"),
+                "branch: Created from komrade".to_string(),
             )
             .map_err(|e| {
                 let msg = e.to_string();

@@ -210,7 +210,7 @@ impl SessionBuilder {
 
     pub fn build(self) -> Session {
         Session {
-            id: self.id.unwrap_or_else(SessionId::new),
+            id: self.id.unwrap_or_default(),
             path: self.path.expect("path is required"),
             branch: self.branch.expect("branch is required"),
             prompt: self.prompt.unwrap_or_default(),

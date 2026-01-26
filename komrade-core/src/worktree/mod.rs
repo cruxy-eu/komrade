@@ -1,4 +1,6 @@
 //! Worktree management - git operations for creating and managing worktrees.
+#![allow(clippy::collapsible_if)]
+#![allow(clippy::module_inception)]
 
 mod copy;
 pub mod pattern;

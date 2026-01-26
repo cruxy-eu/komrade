@@ -25,7 +25,7 @@ pub fn parse(input: &str) -> Result<Layout, LayoutError> {
                 .nodes()
                 .iter()
                 .filter(|n| n.name().value() == "pane")
-                .map(|n| parse_pane(n))
+                .map(parse_pane)
                 .collect::<Result<Vec<_>, _>>()
         })
         .transpose()?
@@ -40,7 +40,7 @@ fn parse_pane(node: &KdlNode) -> Result<Pane, LayoutError> {
         .and_then(|e| e.as_string())
         .map(String::from);
 
-    let size = node.get("size").and_then(|e| parse_size(e)).transpose()?;
+    let size = node.get("size").and_then(parse_size).transpose()?;
 
     let split_direction = node
         .get("split_direction")
@@ -82,7 +82,7 @@ fn parse_pane(node: &KdlNode) -> Result<Pane, LayoutError> {
             c.nodes()
                 .iter()
                 .filter(|n| n.name().value() == "pane")
-                .map(|n| parse_pane(n))
+                .map(parse_pane)
                 .collect::<Result<Vec<_>, _>>()
         })
         .transpose()?

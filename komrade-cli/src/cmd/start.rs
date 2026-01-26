@@ -41,7 +41,7 @@ pub fn start(args: StartArgs) -> Result<(), CmdError> {
     if let Some(branch) = args.branch {
         opts = opts.branch(branch);
     }
-    if let Some(cwd) = std::env::current_dir().ok() {
+    if let Ok(cwd) = std::env::current_dir() {
         opts = opts.cwd(cwd);
     }
 
