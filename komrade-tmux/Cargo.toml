@@ -8,7 +8,7 @@ rust-version.workspace = true
 description = "Tmux integration for komrade"
 
 [dependencies]
-komrade-core.workspace = true
 komrade-tmux-layout.workspace = true
+serde.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
