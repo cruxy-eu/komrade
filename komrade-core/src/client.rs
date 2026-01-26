@@ -1,4 +1,5 @@
 //! Komrade client for interacting with sessions.
+#![allow(clippy::collapsible_if)]
 
 use crate::ConfigResolver;
 use crate::branch::BranchNameBuilder;
@@ -14,6 +15,11 @@ use thiserror::Error;
 /// Tmux window option key used to associate a tmux window with a komrade session.
 /// This allows finding and managing tmux windows for sessions.
 const TMUX_SESSION_ID_KEY: &str = "@komrade_session";
+
+/// Type alias for session confirmation callback.
+type SessionConfirmFn = Box<dyn FnOnce(&Session) -> bool>;
+/// Type alias for sessions list confirmation callback.
+type SessionsConfirmFn = Box<dyn FnOnce(&[Session]) -> bool>;
 
 #[derive(Error, Debug)]
 pub enum ClientError {
@@ -44,7 +50,7 @@ pub enum RemoveSessionError {
 #[derive(Default)]
 pub struct RemoveSessionOpts {
     pub force: bool,
-    pub confirm: Option<Box<dyn FnOnce(&Session) -> bool>>,
+    pub confirm: Option<SessionConfirmFn>,
 }
 
 impl RemoveSessionOpts {
@@ -75,7 +81,7 @@ pub enum PruneSessionsError {
 #[derive(Default)]
 pub struct PruneSessionsOpts {
     pub dry_run: bool,
-    pub confirm: Option<Box<dyn FnOnce(&[Session]) -> bool>>,
+    pub confirm: Option<SessionsConfirmFn>,
 }
 
 impl PruneSessionsOpts {
@@ -389,7 +395,7 @@ impl Client {
 
         if branch_exists {
             let conflict_strategy = if explicit_branch {
-                self.config.branch.on_conflict.clone()
+                self.config.branch.on_conflict
             } else {
                 OnConflict::Suffix
             };

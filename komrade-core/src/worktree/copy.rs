@@ -1,4 +1,5 @@
 //! File copying functionality for worktrees using glob patterns.
+#![allow(clippy::collapsible_if)]
 
 use super::pattern::{PatternError, PatternSet};
 use crate::config::WorktreeCopyConfig;

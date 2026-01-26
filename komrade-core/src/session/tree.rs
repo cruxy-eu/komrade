@@ -1,3 +1,5 @@
+#![allow(clippy::collapsible_if)]
+
 use super::{Session, SessionId};
 use std::collections::HashMap;
 
