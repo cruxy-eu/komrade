@@ -4,7 +4,6 @@ use crate::fmt::list::WriteList;
 use crate::prompt;
 use clap::Args;
 use komrade_core::prelude::*;
-use komrade_tmux::Window;
 
 /// Arguments for the rm command.
 #[derive(Args)]
@@ -90,12 +89,6 @@ pub fn rm(args: RmArgs) -> Result<(), CmdError> {
             _ => return Err(e.raise(CmdError::failed("Failed to remove session"))),
         },
     };
-
-    // Kill tmux window if it exists
-    // TODO: Move to core Client
-    if let Ok(Some(window)) = Window::find_by("@komrade_session", output.session.id.as_str()) {
-        let _ = window.kill();
-    }
 
     println!(
         "Removed session {} ({})",

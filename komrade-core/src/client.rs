@@ -7,8 +7,13 @@ use crate::git::{GitBackend, GitoxideBackend};
 use crate::prelude::*;
 use crate::session::{ListOpts, Registry, RegistryError, Session};
 use crate::worktree::{CreateOptions, WorktreeManager};
+use komrade_tmux::{TmuxError, TmuxWindow, Window, generate_window_name};
 use std::path::PathBuf;
 use thiserror::Error;
+
+/// Tmux window option key used to associate a tmux window with a komrade session.
+/// This allows finding and managing tmux windows for sessions.
+const TMUX_SESSION_ID_KEY: &str = "@komrade_session";
 
 #[derive(Error, Debug)]
 pub enum ClientError {
@@ -111,11 +116,22 @@ pub enum OpenSessionError {
     Stale(Session),
     #[error("Not inside a tmux session")]
     NotInsideTmux,
+    #[error("Failed to interact with tmux")]
+    TmuxFailed(#[from] TmuxError),
+}
+
+/// Whether the session window was newly created or switched to an existing one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OpenSessionAction {
+    /// Switched to an existing tmux window
+    Switched,
+    /// Created a new tmux window
+    Created,
 }
 
 pub struct OpenSessionOutput {
     pub session: Session,
-    pub config: Config,
+    pub action: OpenSessionAction,
 }
 
 
@@ -259,11 +275,25 @@ impl Client {
             .remove(&session.id)
             .or_raise(|| RemoveSessionError::WorktreeFailed)?;
 
+        // Kill tmux window if it exists
+        if let Ok(Some(window)) = Window::find_by(TMUX_SESSION_ID_KEY, session.id.as_str()) {
+            if let Err(e) = window.kill() {
+                tracing::debug!(session_id = %session.id, error = %e, "Failed to kill tmux window");
+            }
+        }
+
         Ok(RemoveSessionOutput { session })
     }
 
     /// Open an existing session by query.
+    ///
+    /// This will find or create a tmux window for the session.
     pub fn open_session(&self, query: &str) -> Result<OpenSessionOutput, OpenSessionError> {
+        // Check if we're inside tmux
+        if !TmuxWindow::is_inside_tmux() {
+            bail!(OpenSessionError::NotInsideTmux);
+        }
+
         // Find session
         let session = match self.registry.find_one(query) {
             Ok(s) => s,
@@ -279,9 +309,51 @@ impl Client {
             bail!(OpenSessionError::Stale(session));
         }
 
+        // Try to find existing tmux window for this session
+        let existing_window = Window::find_by(TMUX_SESSION_ID_KEY, session.id.as_str())
+            .map_err(OpenSessionError::TmuxFailed)?;
+
+        if let Some(window) = existing_window {
+            // Window exists, switch to it
+            window.select().map_err(OpenSessionError::TmuxFailed)?;
+            return Ok(OpenSessionOutput {
+                session,
+                action: OpenSessionAction::Switched,
+            });
+        }
+
+        // Create a new window
+        let tmux = TmuxWindow::new(&self.config.tmux);
+        let name_source = if session.prompt.is_empty() {
+            session.dir_name().unwrap_or(session.short_id())
+        } else {
+            &session.prompt
+        };
+        let window_name =
+            generate_window_name(name_source).map_err(OpenSessionError::TmuxFailed)?;
+
+        // Check if a layout is configured
+        let layout = tmux
+            .load_layout(self.config.config_dir.as_deref())
+            .map_err(OpenSessionError::TmuxFailed)?;
+
+        let window_id = if let Some(layout) = layout {
+            tmux.create_with_layout(&window_name, &session.path, &layout)
+                .map_err(OpenSessionError::TmuxFailed)?
+        } else {
+            tmux.create(&window_name, &session.path)
+                .map_err(OpenSessionError::TmuxFailed)?
+        };
+
+        // Store session ID in window option for later lookup
+        let window = Window::from_id(&window_id);
+        if let Err(e) = window.set_option(TMUX_SESSION_ID_KEY, session.id.as_str()) {
+            tracing::debug!(session_id = %session.id, window_id = %window_id, error = %e, "Failed to set tmux window option");
+        }
+
         Ok(OpenSessionOutput {
             session,
-            config: self.config.clone(),
+            action: OpenSessionAction::Created,
         })
     }
 
@@ -437,11 +509,18 @@ impl Client {
             });
         }
 
-        // Remove stale sessions from registry
+        // Remove stale sessions from registry and kill tmux windows
         for session in &stale {
             self.registry
                 .remove(&session.id)
                 .or_raise(|| PruneSessionsError::PruneFailed)?;
+
+            // Kill tmux window if it exists
+            if let Ok(Some(window)) = Window::find_by(TMUX_SESSION_ID_KEY, session.id.as_str()) {
+                if let Err(e) = window.kill() {
+                    tracing::debug!(session_id = %session.id, error = %e, "Failed to kill tmux window");
+                }
+            }
         }
 
         Ok(PruneSessionsOutput {

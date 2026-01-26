@@ -1,4 +1,4 @@
-use komrade_core::config::TmuxConfig;
+use crate::config::TmuxConfig;
 use komrade_tmux_layout::{Layout, Pane, SplitDirection};
 use std::path::Path;
 use std::process::Command;
@@ -520,6 +520,22 @@ impl Window {
     /// Set a custom option on this window.
     pub fn set_option(&self, key: &str, value: &str) -> Result<(), TmuxError> {
         set_window_option(&self.window_id, key, value)
+    }
+
+    /// Select (switch to) this window.
+    pub fn select(&self) -> Result<(), TmuxError> {
+        let output = Command::new("tmux")
+            .args(["select-window", "-t", &self.window_id])
+            .output()
+            .map_err(|e| TmuxError::CommandError(e.to_string()))?;
+
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            return Err(TmuxError::CommandError(stderr.to_string()));
+        }
+
+        tracing::debug!(window_id = %self.window_id, "Selected tmux window");
+        Ok(())
     }
 }
 

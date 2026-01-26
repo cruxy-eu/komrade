@@ -4,7 +4,6 @@ use crate::fmt::table::Table;
 use clap::Args;
 use komrade_core::prelude::*;
 use komrade_core::{PruneSessionsError, PruneSessionsOpts};
-use komrade_tmux::Window;
 
 /// Arguments for the prune command.
 #[derive(Args)]
@@ -59,13 +58,6 @@ pub fn prune(args: PruneArgs) -> Result<(), CmdError> {
             output.sessions.len()
         );
     } else {
-        // Kill tmux windows for pruned sessions
-        for session in &output.sessions {
-            if let Ok(Some(window)) = Window::find_by("@komrade_session", session.id.as_str()) {
-                let _ = window.kill();
-            }
-        }
-
         println!("\nPruned {} session(s).", output.sessions.len());
     }
 
