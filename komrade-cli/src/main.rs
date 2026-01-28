@@ -74,10 +74,7 @@ fn run(result: std::result::Result<(), komrade_core::prelude::Exn<CmdError>>) ->
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            let msg = e.current_value().to_string();
-            if !msg.is_empty() {
-                eprintln!("{msg}");
-            }
+            eprintln!("{e:?}");
             ExitCode::FAILURE
         }
     }
