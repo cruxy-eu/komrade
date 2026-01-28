@@ -45,10 +45,9 @@ pub fn start(args: StartArgs) -> Result<(), CmdError> {
         opts = opts.cwd(cwd);
     }
 
-    let output = match client.start_session(&prompt, opts) {
-        Ok(o) => o,
-        Err(e) => bail!(CmdError::failed(e.current_value().to_string())),
-    };
+    let output = client
+        .start_session(&prompt, opts)
+        .or_raise(|| CmdError::failed("Failed to start session"))?;
 
     println!("Created session at: {}", output.session.path.display());
     println!("Session ID: {}", output.session.short_id());

@@ -16,7 +16,7 @@ gix = { version = "0.77", default-features = false, features = ["worktree-mutati
 serde = { version = "1", features = ["derive"] }
 toml = "0.8"
 thiserror = "2"
-exn = "0.1"
+exn = "0.2"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 reqwest = { version = "0.12", features = ["json"] }

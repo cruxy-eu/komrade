@@ -1,8 +1,8 @@
-use crate::cmd::global::{GlobalArgs, HasGlobalArgs};
 use crate::cmd::CmdError;
+use crate::cmd::global::{GlobalArgs, HasGlobalArgs};
 use clap::Args;
-use komrade_core::prelude::*;
 use komrade_core::SessionNode;
+use komrade_core::prelude::*;
 
 /// Arguments for the tree command.
 #[derive(Args)]
@@ -19,14 +19,11 @@ impl HasGlobalArgs for TreeArgs {
 
 pub fn tree(args: TreeArgs) -> Result<(), CmdError> {
     let _ = &args.global; // Available for future use
-    let registry = match Registry::new() {
-        Ok(r) => r,
-        Err(e) => bail!(CmdError::failed(e.to_string())),
-    };
-    let tree = match registry.tree() {
-        Ok(t) => t,
-        Err(e) => bail!(CmdError::failed(e.to_string())),
-    };
+    let registry = Registry::new().or_raise(|| CmdError::failed("Failed to construct registry"))?;
+
+    let tree = registry
+        .tree()
+        .or_raise(|| CmdError::failed("Failed to get tree"))?;
 
     if tree.is_empty() {
         println!("No sessions found");
@@ -53,7 +50,6 @@ pub fn tree(args: TreeArgs) -> Result<(), CmdError> {
 
     Ok(())
 }
-
 
 /// Print nodes with box-drawing characters
 fn print_nodes(nodes: &[&SessionNode], prefix: &str, is_orphan: bool) {

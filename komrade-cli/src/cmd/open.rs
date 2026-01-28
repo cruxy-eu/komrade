@@ -26,7 +26,7 @@ pub fn open(args: OpenArgs) -> Result<(), CmdError> {
 
     let output = match client.open_session(&args.query) {
         Ok(o) => o,
-        Err(e) => match e.current_value() {
+        Err(e) => match e.as_error() {
             OpenSessionError::Ambiguous(q, sessions) => {
                 if sessions.len() > 5 {
                     bail!(CmdError::failed(format!(
