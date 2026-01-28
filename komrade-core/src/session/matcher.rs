@@ -140,7 +140,7 @@ mod tests {
 
     #[test]
     fn test_match_by_exact_id() {
-        let sessions = vec![
+        let sessions = [
             TestSession {
                 id: "01aryz6s41tsp7tt7k0k5ks1ks",
                 dir: "fix-bug",
@@ -164,7 +164,7 @@ mod tests {
 
     #[test]
     fn test_match_by_id_prefix() {
-        let sessions = vec![
+        let sessions = [
             TestSession {
                 id: "01aryz6s41tsp7tt7k0k5ks1ks",
                 dir: "fix-bug",
@@ -188,7 +188,7 @@ mod tests {
 
     #[test]
     fn test_match_by_directory_name() {
-        let sessions = vec![
+        let sessions = [
             TestSession {
                 id: "01aryz6s41tsp7tt7k0k5ks1ks",
                 dir: "fix-bug",
@@ -212,7 +212,7 @@ mod tests {
 
     #[test]
     fn test_match_by_branch() {
-        let sessions = vec![
+        let sessions = [
             TestSession {
                 id: "01aryz6s41tsp7tt7k0k5ks1ks",
                 dir: "fix-bug",
@@ -236,7 +236,7 @@ mod tests {
 
     #[test]
     fn test_match_by_prompt_word() {
-        let sessions = vec![
+        let sessions = [
             TestSession {
                 id: "01aryz6s41tsp7tt7k0k5ks1ks",
                 dir: "fix-bug",
@@ -260,15 +260,13 @@ mod tests {
 
     #[test]
     fn test_match_case_insensitive() {
-        let sessions = vec![
-            TestSession {
-                id: "01aryz6s41tsp7tt7k0k5ks1ks",
-                dir: "Fix-Bug",
-                branch: "fix/Bug",
-                prompt: "Fix the BUG",
-            }
-            .build(),
-        ];
+        let sessions = [TestSession {
+            id: "01aryz6s41tsp7tt7k0k5ks1ks",
+            dir: "Fix-Bug",
+            branch: "fix/Bug",
+            prompt: "Fix the BUG",
+        }
+        .build()];
 
         assert_eq!(sessions.find_matches("fix-bug").len(), 1);
         assert_eq!(sessions.find_matches("FIX-BUG").len(), 1);
@@ -277,7 +275,7 @@ mod tests {
 
     #[test]
     fn test_find_one_returns_none_for_multiple() {
-        let sessions = vec![
+        let sessions = [
             TestSession {
                 id: "01aryz6s41tsp7tt7k0k5ks1ks",
                 dir: "fix-bug-1",
@@ -303,15 +301,13 @@ mod tests {
 
     #[test]
     fn test_no_matches() {
-        let sessions = vec![
-            TestSession {
-                id: "01aryz6s41tsp7tt7k0k5ks1ks",
-                dir: "fix-bug",
-                branch: "fix/bug",
-                prompt: "fix the bug",
-            }
-            .build(),
-        ];
+        let sessions = [TestSession {
+            id: "01aryz6s41tsp7tt7k0k5ks1ks",
+            dir: "fix-bug",
+            branch: "fix/bug",
+            prompt: "fix the bug",
+        }
+        .build()];
 
         let matches = sessions.find_matches("nonexistent");
         assert!(matches.is_empty());
@@ -319,7 +315,7 @@ mod tests {
 
     #[test]
     fn test_match_by_multi_word_directory() {
-        let sessions = vec![
+        let sessions = [
             TestSession {
                 id: "01aryz6s41tsp7tt7k0k5ks1ks",
                 dir: "foo-2",
@@ -353,7 +349,7 @@ mod tests {
 
     #[test]
     fn test_match_by_multi_word_directory_word_order() {
-        let sessions = vec![
+        let sessions = [
             TestSession {
                 id: "01aryz6s41tsp7tt7k0k5ks1ks",
                 dir: "foo-bar-2",
@@ -386,7 +382,7 @@ mod tests {
 
     #[test]
     fn test_match_by_multi_word_directory_case_insensitive() {
-        let sessions = vec![
+        let sessions = [
             TestSession {
                 id: "01aryz6s41tsp7tt7k0k5ks1ks",
                 dir: "Foo-Bar-2",
@@ -415,7 +411,7 @@ mod tests {
 
     #[test]
     fn test_match_by_multi_word_directory_partial_words() {
-        let sessions = vec![
+        let sessions = [
             TestSession {
                 id: "01aryz6s41tsp7tt7k0k5ks1ks",
                 dir: "feature-authentication",
@@ -444,7 +440,7 @@ mod tests {
 
     #[test]
     fn test_match_by_multi_word_no_match() {
-        let sessions = vec![
+        let sessions = [
             TestSession {
                 id: "01aryz6s41tsp7tt7k0k5ks1ks",
                 dir: "foo-2",
@@ -472,7 +468,7 @@ mod tests {
 
     #[test]
     fn test_match_by_multi_word_branch() {
-        let sessions = vec![
+        let sessions = [
             TestSession {
                 id: "01aryz6s41tsp7tt7k0k5ks1ks",
                 dir: "work-1",
@@ -501,7 +497,7 @@ mod tests {
 
     #[test]
     fn test_match_by_multi_word_branch_with_slashes() {
-        let sessions = vec![
+        let sessions = [
             TestSession {
                 id: "01aryz6s41tsp7tt7k0k5ks1ks",
                 dir: "work-1",
@@ -530,7 +526,7 @@ mod tests {
 
     #[test]
     fn test_match_by_multi_word_prompt() {
-        let sessions = vec![
+        let sessions = [
             TestSession {
                 id: "01aryz6s41tsp7tt7k0k5ks1ks",
                 dir: "feat-doing-shit",
@@ -565,7 +561,7 @@ mod tests {
 
     #[test]
     fn test_find_one_with_multi_word_narrowing() {
-        let sessions = vec![
+        let sessions = [
             TestSession {
                 id: "01aryz6s41tsp7tt7k0k5ks1ks",
                 dir: "crap-2",
@@ -627,15 +623,13 @@ mod tests {
 
     #[test]
     fn test_match_whitespace_query() {
-        let sessions = vec![
-            TestSession {
-                id: "01aryz6s41tsp7tt7k0k5ks1ks",
-                dir: "foo-bar",
-                branch: "feat/foo-bar",
-                prompt: "foo bar",
-            }
-            .build(),
-        ];
+        let sessions = [TestSession {
+            id: "01aryz6s41tsp7tt7k0k5ks1ks",
+            dir: "foo-bar",
+            branch: "feat/foo-bar",
+            prompt: "foo bar",
+        }
+        .build()];
 
         // Extra whitespace should be handled
         let matches = sessions.find_matches("  foo   bar  ");
@@ -644,7 +638,7 @@ mod tests {
 
     #[test]
     fn test_match_priority_directory_over_branch() {
-        let sessions = vec![
+        let sessions = [
             TestSession {
                 id: "01aryz6s41tsp7tt7k0k5ks1ks",
                 dir: "api-v2",
@@ -669,7 +663,7 @@ mod tests {
 
     #[test]
     fn test_match_falls_through_to_branch() {
-        let sessions = vec![
+        let sessions = [
             TestSession {
                 id: "01aryz6s41tsp7tt7k0k5ks1ks",
                 dir: "work-1",
@@ -698,7 +692,7 @@ mod tests {
 
     #[test]
     fn test_match_falls_through_to_prompt() {
-        let sessions = vec![
+        let sessions = [
             TestSession {
                 id: "01aryz6s41tsp7tt7k0k5ks1ks",
                 dir: "work-1",
@@ -727,7 +721,7 @@ mod tests {
 
     #[test]
     fn test_match_numbers_only() {
-        let sessions = vec![
+        let sessions = [
             TestSession {
                 id: "01aryz6s41tsp7tt7k0k5ks1ks",
                 dir: "task-123",
@@ -754,15 +748,13 @@ mod tests {
 
     #[test]
     fn test_empty_query() {
-        let sessions = vec![
-            TestSession {
-                id: "01aryz6s41tsp7tt7k0k5ks1ks",
-                dir: "foo-bar",
-                branch: "feat/foo-bar",
-                prompt: "foo bar",
-            }
-            .build(),
-        ];
+        let sessions = [TestSession {
+            id: "01aryz6s41tsp7tt7k0k5ks1ks",
+            dir: "foo-bar",
+            branch: "feat/foo-bar",
+            prompt: "foo bar",
+        }
+        .build()];
 
         // Empty query should not match anything
         let matches = sessions.find_matches("");
@@ -773,15 +765,13 @@ mod tests {
 
     #[test]
     fn test_whitespace_only_query() {
-        let sessions = vec![
-            TestSession {
-                id: "01aryz6s41tsp7tt7k0k5ks1ks",
-                dir: "foo-bar",
-                branch: "feat/foo-bar",
-                prompt: "foo bar",
-            }
-            .build(),
-        ];
+        let sessions = [TestSession {
+            id: "01aryz6s41tsp7tt7k0k5ks1ks",
+            dir: "foo-bar",
+            branch: "feat/foo-bar",
+            prompt: "foo bar",
+        }
+        .build()];
 
         // Whitespace-only queries should not match
         let matches = sessions.find_matches("   ");
@@ -793,7 +783,7 @@ mod tests {
 
     #[test]
     fn test_special_characters_in_query() {
-        let sessions = vec![
+        let sessions = [
             TestSession {
                 id: "01aryz6s41tsp7tt7k0k5ks1ks",
                 dir: "fix-bug#123",
@@ -827,15 +817,13 @@ mod tests {
 
     #[test]
     fn test_unicode_in_query() {
-        let sessions = vec![
-            TestSession {
-                id: "01aryz6s41tsp7tt7k0k5ks1ks",
-                dir: "feature-日本語",
-                branch: "feat/日本語",
-                prompt: "add 日本語 support",
-            }
-            .build(),
-        ];
+        let sessions = [TestSession {
+            id: "01aryz6s41tsp7tt7k0k5ks1ks",
+            dir: "feature-日本語",
+            branch: "feat/日本語",
+            prompt: "add 日本語 support",
+        }
+        .build()];
 
         let matches = sessions.find_matches("日本語");
         assert_eq!(matches.len(), 1);
@@ -846,15 +834,13 @@ mod tests {
 
     #[test]
     fn test_emoji_in_query() {
-        let sessions = vec![
-            TestSession {
-                id: "01aryz6s41tsp7tt7k0k5ks1ks",
-                dir: "fix-🐛-bug",
-                branch: "fix/🐛",
-                prompt: "fix 🐛 bug",
-            }
-            .build(),
-        ];
+        let sessions = [TestSession {
+            id: "01aryz6s41tsp7tt7k0k5ks1ks",
+            dir: "fix-🐛-bug",
+            branch: "fix/🐛",
+            prompt: "fix 🐛 bug",
+        }
+        .build()];
 
         let matches = sessions.find_matches("🐛");
         assert_eq!(matches.len(), 1);
@@ -865,15 +851,13 @@ mod tests {
 
     #[test]
     fn test_very_long_query() {
-        let sessions = vec![
-            TestSession {
-                id: "01aryz6s41tsp7tt7k0k5ks1ks",
-                dir: "short",
-                branch: "feat/short",
-                prompt: "short prompt",
-            }
-            .build(),
-        ];
+        let sessions = [TestSession {
+            id: "01aryz6s41tsp7tt7k0k5ks1ks",
+            dir: "short",
+            branch: "feat/short",
+            prompt: "short prompt",
+        }
+        .build()];
 
         // Very long query that doesn't match
         let long_query = "a".repeat(1000);
@@ -883,15 +867,13 @@ mod tests {
 
     #[test]
     fn test_query_with_regex_metacharacters() {
-        let sessions = vec![
-            TestSession {
-                id: "01aryz6s41tsp7tt7k0k5ks1ks",
-                dir: "fix-bug.v2",
-                branch: "fix/bug.v2",
-                prompt: "fix bug (v2)",
-            }
-            .build(),
-        ];
+        let sessions = [TestSession {
+            id: "01aryz6s41tsp7tt7k0k5ks1ks",
+            dir: "fix-bug.v2",
+            branch: "fix/bug.v2",
+            prompt: "fix bug (v2)",
+        }
+        .build()];
 
         // Dot (regex metachar)
         let matches = sessions.find_matches("bug.v2");
@@ -918,7 +900,7 @@ mod tests {
             .branch("feat/foo")
             .prompt("")
             .build();
-        let sessions = vec![session];
+        let sessions = [session];
 
         // Should still match on directory
         let matches = sessions.find_matches("foo");
@@ -931,7 +913,7 @@ mod tests {
 
     #[test]
     fn test_single_character_query() {
-        let sessions = vec![
+        let sessions = [
             TestSession {
                 id: "01aryz6s41tsp7tt7k0k5ks1ks",
                 dir: "x-work",
@@ -964,15 +946,13 @@ mod tests {
 
     #[test]
     fn test_query_with_newlines_and_tabs() {
-        let sessions = vec![
-            TestSession {
-                id: "01aryz6s41tsp7tt7k0k5ks1ks",
-                dir: "foo-bar",
-                branch: "feat/foo-bar",
-                prompt: "foo bar",
-            }
-            .build(),
-        ];
+        let sessions = [TestSession {
+            id: "01aryz6s41tsp7tt7k0k5ks1ks",
+            dir: "foo-bar",
+            branch: "feat/foo-bar",
+            prompt: "foo bar",
+        }
+        .build()];
 
         // Newlines and tabs should be treated as whitespace separators
         let matches = sessions.find_matches("foo\nbar");
@@ -984,15 +964,13 @@ mod tests {
 
     #[test]
     fn test_duplicate_words_in_query() {
-        let sessions = vec![
-            TestSession {
-                id: "01aryz6s41tsp7tt7k0k5ks1ks",
-                dir: "foo-bar",
-                branch: "feat/foo-bar",
-                prompt: "foo bar",
-            }
-            .build(),
-        ];
+        let sessions = [TestSession {
+            id: "01aryz6s41tsp7tt7k0k5ks1ks",
+            dir: "foo-bar",
+            branch: "feat/foo-bar",
+            prompt: "foo bar",
+        }
+        .build()];
 
         // Duplicate words in query should still work
         let matches = sessions.find_matches("foo foo");
@@ -1034,14 +1012,12 @@ mod proptests {
         /// Property: find_matches should never panic regardless of input
         #[test]
         fn find_matches_never_panics(query in ".*") {
-            let sessions = vec![
-                Session::builder()
+            let sessions = [Session::builder()
                     .id("01aryz6s41tsp7tt7k0k5ks1ks")
                     .path("/project/test-dir")
                     .branch("feat/test")
                     .prompt("test prompt")
-                    .build(),
-            ];
+                    .build()];
 
             // Should not panic
             let _ = sessions.find_matches(&query);
@@ -1050,7 +1026,7 @@ mod proptests {
         /// Property: find_one should never panic regardless of input
         #[test]
         fn find_one_never_panics(query in ".*") {
-            let sessions = vec![
+            let sessions = [
                 Session::builder()
                     .id("01aryz6s41tsp7tt7k0k5ks1ks")
                     .path("/project/test-dir")
@@ -1077,7 +1053,7 @@ mod proptests {
                 .branch(branch.as_str())
                 .prompt(prompt.as_str())
                 .build();
-            let sessions = vec![session];
+            let sessions = [session];
 
             let matches = sessions.find_matches(&id);
             prop_assert_eq!(matches.len(), 1);
@@ -1098,7 +1074,7 @@ mod proptests {
                 .branch(branch.as_str())
                 .prompt(prompt.as_str())
                 .build();
-            let sessions = vec![session];
+            let sessions = [session];
 
             let lower_matches = sessions.find_matches(&dir.to_lowercase());
             let upper_matches = sessions.find_matches(&dir.to_uppercase());
@@ -1122,7 +1098,7 @@ mod proptests {
                 .branch("feat/test")
                 .prompt("test")
                 .build();
-            let sessions = vec![session];
+            let sessions = [session];
 
             // Query with both words (in any order)
             let query = format!("{} {}", word1, word2);
@@ -1150,7 +1126,7 @@ mod proptests {
                 .branch("feat/test")
                 .prompt("test")
                 .build();
-            let sessions = vec![session];
+            let sessions = [session];
 
             // Single word match
             let single_matches = sessions.find_matches(&dir);
@@ -1173,7 +1149,7 @@ mod proptests {
                 .branch("feat/test")
                 .prompt("test")
                 .build();
-            let sessions = vec![session];
+            let sessions = [session];
 
             let matches = sessions.find_matches(&query);
             let find_one_result = sessions.find_one(&query);
@@ -1198,7 +1174,7 @@ mod proptests {
                 .branch(branch.as_str())
                 .prompt(prompt.as_str())
                 .build();
-            let sessions = vec![session];
+            let sessions = [session];
 
             let matches = sessions.find_matches("");
             prop_assert!(matches.is_empty());
@@ -1216,7 +1192,7 @@ mod proptests {
                 .branch("feat/test")
                 .prompt("test")
                 .build();
-            let sessions = vec![session];
+            let sessions = [session];
 
             let matches = sessions.find_matches(&whitespace);
             prop_assert!(matches.is_empty());
