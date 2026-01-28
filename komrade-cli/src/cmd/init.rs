@@ -23,15 +23,13 @@ impl HasGlobalArgs for InitArgs {
 
 pub fn init(args: InitArgs) -> Result<(), CmdError> {
     let _ = &args.global; // Available for future use
-    let result = match init_config(".komrade.toml", InitOpts { force: args.force }) {
-        Ok(r) => r,
-        Err(e) => bail!(CmdError::failed(e.to_string())),
-    };
+    let output = init_config(".komrade.toml", InitOpts { force: args.force })
+        .or_raise(|| CmdError::failed("Failed to init config"))?;
 
-    if result.created {
-        println!("Created {}", result.path.display());
+    if output.created {
+        println!("Created {}", output.path.display());
     } else {
-        println!("Config file already exists: {}", result.path.display());
+        println!("Config file already exists: {}", output.path.display());
         println!("Use --force to overwrite");
     }
 

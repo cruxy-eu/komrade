@@ -324,12 +324,9 @@ dependencies = [
 
 [[package]]
 name = "exn"
-version = "0.1.4"
+version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ad531ab3fcb77c0c10fe196702d84eb008a5db0dc4f8a9f34ff9c27f7d3d0085"
-dependencies = [
- "rustversion",
-]
+checksum = "bad13781b9dd97d4489a74e38bb913254d2877840b0b8dece279193761f1d50f"
 
 [[package]]
 name = "faster-hex"
