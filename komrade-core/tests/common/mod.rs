@@ -1,9 +1,10 @@
 //! Test helpers for integration tests.
 
+use komrade_core::Client;
 use komrade_core::config::{BranchConfig, Config, WorktreeConfig};
 use komrade_core::git::GitoxideBackend;
 use komrade_core::session::Registry;
-use komrade_core::Client;
+use komrade_tmux::{MockTmuxBackend, TmuxBackend};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use tempfile::TempDir;
@@ -110,15 +111,18 @@ impl<'a> TestClientBuilder<'a> {
             ..Config::default()
         };
 
-        let git =
-            GitoxideBackend::open(Some(&self.repo.path), komrade_core::config::GitConfig::default())
-                .expect("Failed to open git backend");
-        let registry =
-            Registry::with_path(self.registry_dir).expect("Failed to create registry");
+        let git = GitoxideBackend::open(
+            Some(&self.repo.path),
+            komrade_core::config::GitConfig::default(),
+        )
+        .expect("Failed to open git backend");
+        let tmux = MockTmuxBackend::new();
+        let registry = Registry::with_path(self.registry_dir).expect("Failed to create registry");
 
         Client::from_config(config)
             .expect("Failed to create client")
-            .with_backend(git)
+            .with_git_backend(git)
+            .with_tmux_backend(MockTmuxBackend::new())
             .with_registry(registry)
     }
 }

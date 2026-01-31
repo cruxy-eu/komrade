@@ -1,0 +1,179 @@
+use std::sync::Arc;
+
+use crate::client::{Client, Execute, Operations};
+use crate::prelude::*;
+
+use super::context::Context;
+use super::tmux_window::TmuxWindow;
+
+pub struct TmuxWindows<C: Context> {
+    ctx: Arc<C>,
+}
+
+impl<C: Context> TmuxWindows<C> {
+    pub fn new(ctx: Arc<C>) -> Self {
+        Self { ctx }
+    }
+
+    fn client(&self) -> Client<&C::Backend> {
+        Client::with_backend(self.ctx.backend())
+    }
+}
+
+impl<C: Context> Windows for TmuxWindows<C> {
+    type Window = TmuxWindow<C>;
+
+    fn list_windows(&self) -> Result<Vec<TmuxWindow<C>>, TmuxError> {
+        let output = self
+            .client()
+            .list_windows()
+            .format("#{window_id}\t#{window_name}")
+            .execute()?;
+
+        let mut windows = Vec::new();
+        for line in output.lines {
+            let parts: Vec<&str> = line.splitn(2, '\t').collect();
+            if parts.len() == 2 {
+                let id = WindowId::new(parts[0])?;
+                let name = parts[1].to_string();
+                windows.push(TmuxWindow::new(id, name, Arc::clone(&self.ctx)));
+            }
+        }
+        Ok(windows)
+    }
+
+    fn create_new<P: AsRef<std::path::Path>>(
+        &self,
+        name: &str,
+        path: P,
+    ) -> Result<TmuxWindow<C>, TmuxError> {
+        let output = self
+            .client()
+            .new_window()
+            .detached()
+            .print()
+            .format("#{window_id}")
+            .name(name)
+            .start_directory(path.as_ref().to_str().unwrap_or("."))
+            .execute()?;
+
+        let id_str = output
+            .line
+            .ok_or_else(|| TmuxError::CommandError("new-window returned no output".to_string()))?;
+        let id = WindowId::new(&id_str)?;
+
+        Ok(TmuxWindow::new(id, name.to_string(), Arc::clone(&self.ctx)))
+    }
+
+    fn find_by_id(&self, id: WindowId) -> Result<Option<TmuxWindow<C>>, TmuxError> {
+        let windows = self.list_windows()?;
+        Ok(windows.into_iter().find(|w| *w.id() == id))
+    }
+
+    fn find_by_option(&self, key: &str, value: &str) -> Result<Option<TmuxWindow<C>>, TmuxError> {
+        let windows = self.list_windows()?;
+        for window in windows {
+            if let Ok(Some(opt_value)) = window.get_option(key) {
+                if opt_value == value {
+                    return Ok(Some(window));
+                }
+            }
+        }
+        Ok(None)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::client::test_helpers::MockBackend;
+    use crate::window::context::MockContext;
+
+    fn mock_windows(backend: MockBackend) -> TmuxWindows<MockContext> {
+        let ctx = Arc::new(MockContext::new(backend));
+        TmuxWindows::new(ctx)
+    }
+
+    #[test]
+    fn test_list_windows() {
+        let backend = MockBackend::new().with_stdout("@1\tdev\n@2\tbuild\n");
+        let ws = mock_windows(backend);
+        let windows = ws.list_windows().unwrap();
+        assert_eq!(windows.len(), 2);
+        assert_eq!(windows[0].id().to_string(), "@1");
+        assert_eq!(windows[0].name(), "dev");
+        assert_eq!(windows[1].id().to_string(), "@2");
+        assert_eq!(windows[1].name(), "build");
+    }
+
+    #[test]
+    fn test_list_windows_empty() {
+        let backend = MockBackend::new().with_stdout("");
+        let ws = mock_windows(backend);
+        let windows = ws.list_windows().unwrap();
+        assert!(windows.is_empty());
+    }
+
+    #[test]
+    fn test_create_new() {
+        let backend = MockBackend::new().with_stdout("@3\n");
+        let ws = mock_windows(backend);
+        let window = ws.create_new("editor", "/home/user").unwrap();
+        assert_eq!(window.id().to_string(), "@3");
+        assert_eq!(window.name(), "editor");
+        let args = ws.ctx.backend().last_args();
+        assert_eq!(
+            args,
+            vec![
+                "new-window",
+                "-d",
+                "-P",
+                "-n",
+                "editor",
+                "-c",
+                "/home/user",
+                "-F",
+                "#{window_id}"
+            ]
+        );
+    }
+
+    #[test]
+    fn test_find_by_id_found() {
+        let backend = MockBackend::new().with_stdout("@1\tdev\n@2\tbuild\n");
+        let ws = mock_windows(backend);
+        let id = WindowId::new("@2").unwrap();
+        let window = ws.find_by_id(id).unwrap().unwrap();
+        assert_eq!(window.name(), "build");
+    }
+
+    #[test]
+    fn test_find_by_id_not_found() {
+        let backend = MockBackend::new().with_stdout("@1\tdev\n");
+        let ws = mock_windows(backend);
+        let id = WindowId::new("@99").unwrap();
+        let window = ws.find_by_id(id).unwrap();
+        assert!(window.is_none());
+    }
+
+    #[test]
+    fn test_find_by_option() {
+        // First call: list-windows returns two windows
+        // Second call: show-options for @1 returns "wrong"
+        // Third call: show-options for @2 returns "match"
+        let backend =
+            MockBackend::new().with_responses(vec!["@1\tdev\n@2\tbuild\n", "wrong\n", "match\n"]);
+        let ws = mock_windows(backend);
+        let window = ws.find_by_option("@my-key", "match").unwrap().unwrap();
+        assert_eq!(window.id().to_string(), "@2");
+        assert_eq!(window.name(), "build");
+    }
+
+    #[test]
+    fn test_find_by_option_not_found() {
+        let backend = MockBackend::new().with_responses(vec!["@1\tdev\n", "other\n"]);
+        let ws = mock_windows(backend);
+        let result = ws.find_by_option("@my-key", "match").unwrap();
+        assert!(result.is_none());
+    }
+}

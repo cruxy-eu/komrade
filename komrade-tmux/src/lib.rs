@@ -1,7 +1,32 @@
-pub mod config;
-pub mod window;
+//! Tmux integration for komrade.
 
-pub use config::TmuxConfig;
+pub mod config;
+pub use crate::config::TmuxConfig;
+pub mod window;
 pub use window::{
-    TmuxError, TmuxWindow, Window, generate_window_name, list_windows, set_window_option,
+    Context, MockCall, MockContext, MockWindow, MockWindows, TmuxContext, TmuxWindow, TmuxWindows,
+    Window, WindowId, Windows,
 };
+pub mod client;
+pub mod prelude;
+pub use client::Client;
+
+#[derive(thiserror::Error, Debug)]
+pub enum TmuxError {
+    #[error("Failed to execute tmux command: {0}")]
+    CommandError(String),
+    #[error("tmux is not available")]
+    NotAvailable,
+    #[error("Not inside a tmux session")]
+    NotInsideTmux,
+    #[error("Failed to parse layout: {0}")]
+    LayoutError(#[from] komrade_tmux_layout::LayoutError),
+    #[error("Failed to read layout file: {0}")]
+    LayoutFileError(String),
+    #[error("Invalid window ID: {0}")]
+    InvalidWindowId(String),
+    #[error("{0}")]
+    IoError(#[from] std::io::Error),
+    #[error("Command failed")]
+    CommandFailed,
+}

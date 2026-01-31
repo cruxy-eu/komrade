@@ -1,3 +1,5 @@
+use crate::prelude::*;
+
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::io::Read;
@@ -162,9 +164,6 @@ pub struct Config {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct WorktreeConfig {
-    /// Path to the main repository (if running from outside a git repo)
-    #[serde(default)]
-    pub repo: Option<String>,
     #[serde(default = "default_worktree_target")]
     pub default_target: String,
     #[serde(default)]
@@ -271,7 +270,6 @@ impl Default for BranchConfig {
     }
 }
 
-
 impl Config {
     pub fn load() -> Result<Self, ConfigError> {
         let user_config = Self::load_user_config()?;
@@ -354,7 +352,6 @@ impl Config {
                     layout_file: repo.tmux.layout_file.or(user.tmux.layout_file),
                 },
                 worktree: WorktreeConfig {
-                    repo: repo.worktree.repo.or(user.worktree.repo),
                     default_target: if repo.worktree.default_target == default_worktree_target() {
                         user.worktree.default_target
                     } else {
