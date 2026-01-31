@@ -4,7 +4,7 @@
 A Rust CLI tool for managing git worktrees with smart branch naming, tmux integration, session tracking, and later a Dioxus desktop overlay GUI.
 
 ## Tech Stack
-- **Rust 1.92**, 2024 edition
+- **Rust 1.93**, 2024 edition
 - **clap** (derive) - CLI parsing
 - **tokio** - async runtime
 - **reqwest** - HTTP client (for later integrations)
@@ -17,44 +17,75 @@ A Rust CLI tool for managing git worktrees with smart branch naming, tmux integr
 ## Project Structure
 ```
 komrade/
-├── Cargo.toml              # workspace manifest
-├── SPEC.md                 # style guide
-├── PLAN.md                 # this file
-├── komrade-cli/            # CLI binary (thin adapter)
+├── Cargo.toml                  # workspace manifest
+├── SPEC.md                     # style guide
+├── PLAN.md                     # this file
+├── komrade-cli/                # CLI binary (thin adapter)
 │   └── src/
 │       ├── main.rs
-│       └── commands/       # command handlers
-│           ├── start.rs
-│           ├── open.rs
+│       ├── log.rs              # logging setup
+│       ├── prompt.rs           # user prompts
+│       ├── cmd/                # command handlers
+│       │   ├── mod.rs
+│       │   ├── global.rs       # global args
+│       │   ├── config.rs
+│       │   ├── init.rs
+│       │   ├── start.rs
+│       │   ├── open.rs
+│       │   ├── list.rs
+│       │   ├── tree.rs
+│       │   ├── prune.rs
+│       │   └── rm.rs
+│       └── fmt/                # output formatting
+│           ├── mod.rs
 │           ├── list.rs
-│           ├── rm.rs
-│           └── ...
-├── komrade-core/           # core logic
+│           └── table.rs
+├── komrade-core/               # core logic
+│   ├── src/
+│   │   ├── lib.rs
+│   │   ├── prelude.rs          # common imports
+│   │   ├── client.rs           # Client API for all operations
+│   │   ├── config.rs           # config schema
+│   │   ├── config_resolver.rs  # config loading & merging
+│   │   ├── branch.rs           # branch name parsing & generation
+│   │   ├── session/            # session domain
+│   │   │   ├── mod.rs          # Session struct
+│   │   │   ├── registry.rs     # central registry
+│   │   │   ├── matcher.rs      # fuzzy matching
+│   │   │   └── tree.rs         # tree visualization
+│   │   ├── worktree/           # worktree domain
+│   │   │   ├── mod.rs          # WorktreeManager
+│   │   │   ├── worktree.rs     # worktree operations
+│   │   │   ├── copy.rs         # file copying
+│   │   │   └── pattern.rs      # glob patterns
+│   │   └── git/                # git abstraction
+│   │       ├── mod.rs          # GitBackend trait
+│   │       ├── gitoxide.rs     # gix implementation
+│   │       ├── command.rs      # git CLI fallback
+│   │       └── mock.rs         # testing
+│   └── tests/                  # integration tests
+│       ├── common/mod.rs
+│       ├── start_session.rs
+│       ├── open_session.rs
+│       ├── remove_session.rs
+│       ├── prune_sessions.rs
+│       ├── session_lifecycle.rs
+│       └── session_registry.rs
+├── komrade-tmux/               # tmux integration
 │   └── src/
 │       ├── lib.rs
-│       ├── config.rs       # config loading & merging
-│       ├── branch.rs       # branch name parsing & generation
-│       ├── usecase/        # use case functions
-│       │   └── start_session.rs
-│       ├── session/        # session domain
-│       │   ├── mod.rs      # Session struct
-│       │   ├── registry.rs # central registry
-│       │   ├── matcher.rs  # SessionMatch trait
-│       │   └── tree.rs     # tree visualization
-│       ├── worktree/       # worktree domain
-│       │   ├── mod.rs      # WorktreeManager
-│       │   └── origin.rs   # .komrade.local.toml
-│       ├── status.rs         # status system core
-│       └── git/            # git abstraction
-│           ├── mod.rs      # GitBackend trait
-│           ├── gitoxide.rs # gix implementation
-│           └── mock.rs     # testing
-├── komrade-tmux/           # tmux integration
-├── komrade-status-git/      # (Phase 1.7) git status plugin
-├── komrade-status-shell/    # (Phase 1.7) shell command plugin
-├── komrade-status-claude/    # (Phase 1.7) Claude Code session tracking plugin
-├── komrade-integrations/   # (Phase 2) GitHub, Linear APIs
-└── komrade-gui/            # (Phase 3) Dioxus/gpui desktop overlay
+│       ├── config.rs           # tmux config
+│       └── window.rs           # window management
+├── komrade-tmux-layout/        # tmux layout parsing
+│   └── src/
+│       ├── lib.rs
+│       ├── layout.rs           # layout types
+│       └── parser.rs           # layout parser
+├── komrade-check-git/          # (Phase 1.7) git status plugin
+├── komrade-check-shell/        # (Phase 1.7) shell command plugin
+├── komrade-check-claude/       # (Phase 1.7) Claude Code session tracking
+├── komrade-integrations/       # (Phase 2) GitHub, Linear APIs
+└── komrade-gui/                # (Phase 3) desktop overlay
 ```
 
 ## Commands
@@ -274,15 +305,14 @@ Done. See SPEC.md for style guide.
 
 ### Architecture
 ```
-CLI (commands/start.rs) - thin adapter
+CLI (cmd/start.rs) - thin adapter
          │
          ▼
-start_session() (use case function)
+Client.start_session()
    - Loads config
    - Opens git repo
    - Creates worktree
    - Saves session to registry
-   - Writes origin file
          │
     ┌────┴────┐
     ▼         ▼
@@ -357,7 +387,7 @@ komrade/
 │   └── src/
 │       └── lib.rs              # Custom command checks
 │
-└── komrade-check-claude/        # Claude Code session tracking plugin
+└── komrade-check-claude/       # Claude Code session tracking plugin
     └── src/
         └── lib.rs              # Claude session state, session IDs
 ```
