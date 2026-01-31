@@ -32,6 +32,10 @@ pub enum ClientError {
 }
 
 #[derive(Error, Debug)]
+#[error("Git repository not available")]
+struct GitUnavailable;
+
+#[derive(Error, Debug)]
 pub enum RemoveSessionError {
     #[error("No session found matching '{0}'")]
     NotFound(String),
@@ -45,6 +49,8 @@ pub enum RemoveSessionError {
     UnpushedCommits,
     #[error("Failed to remove worktree")]
     WorktreeFailed,
+    #[error("This operation requires a git repository")]
+    GitRequired,
 }
 
 #[derive(Default)]
@@ -110,6 +116,8 @@ pub enum StartSessionError {
     WorktreeFailed,
     #[error("Failed to create session")]
     SessionFailed,
+    #[error("This operation requires a git repository")]
+    GitRequired,
 }
 
 #[derive(Error, Debug)]
@@ -159,6 +167,7 @@ impl StartSessionOpts {
     }
 }
 
+#[derive(Debug)]
 pub struct StartSessionOutput {
     pub session: Session,
     pub config: Config,
@@ -168,7 +177,7 @@ pub struct StartSessionOutput {
 pub struct Client {
     config: Config,
     registry: Registry,
-    git: Box<dyn GitBackend>,
+    git: Option<Box<dyn GitBackend>>,
 }
 
 impl Client {
@@ -187,7 +196,7 @@ impl Client {
 
     /// Create a client from a config.
     pub fn from_config(config: Config) -> Result<Self, ClientError> {
-        let git = Self::open_git(&config).or_raise(|| ClientError::GitFailed)?;
+        let git = Self::open_git(&config).ok();
         let registry = Registry::new().or_raise(|| ClientError::SessionStoreFailed)?;
         Ok(Self {
             config,
@@ -209,8 +218,8 @@ impl Client {
     }
 
     /// Use a custom git backend (for testing).
-    pub fn with_backend(mut self, git: Box<dyn GitBackend>) -> Self {
-        self.git = git;
+    pub fn with_backend(mut self, git: impl GitBackend + 'static) -> Self {
+        self.git = Some(Box::new(git));
         self
     }
 
@@ -223,6 +232,14 @@ impl Client {
     /// Get the config.
     pub fn config(&self) -> &Config {
         &self.config
+    }
+
+    /// Get the git backend, or an error if not available.
+    fn require_git(&self) -> Result<&dyn GitBackend, GitUnavailable> {
+        self.git
+            .as_deref()
+            .ok_or(GitUnavailable)
+            .map_err(Exn::new)
     }
 
     /// List sessions.
@@ -255,24 +272,23 @@ impl Client {
 
         // Check worktree status and remove (skip for stale sessions)
         if !session.is_stale() {
-            let has_uncommitted = self
-                .git
+            let git = self.require_git().or_raise(|| RemoveSessionError::GitRequired)?;
+
+            let has_uncommitted = git
                 .has_uncommitted_changes(&session.path)
                 .or_raise(|| RemoveSessionError::WorktreeFailed)?;
             if !opts.force && has_uncommitted {
                 bail!(RemoveSessionError::UncommittedChanges);
             }
 
-            let has_unpushed = self
-                .git
+            let has_unpushed = git
                 .has_unpushed_commits(&session.path)
                 .or_raise(|| RemoveSessionError::WorktreeFailed)?;
             if !opts.force && has_unpushed {
                 bail!(RemoveSessionError::UnpushedCommits);
             }
 
-            self.git
-                .remove_worktree(&session.path, opts.force)
+            git.remove_worktree(&session.path, opts.force)
                 .or_raise(|| RemoveSessionError::WorktreeFailed)?;
         }
 
@@ -372,6 +388,8 @@ impl Client {
     ) -> Result<StartSessionOutput, StartSessionError> {
         use crate::git::GitError;
 
+        let git = self.require_git().or_raise(|| StartSessionError::GitRequired)?;
+
         // Build branch name
         let explicit_branch = opts.branch.is_some();
         let (mut branch_name, mut dir_name) = if let Some(branch) = opts.branch.clone() {
@@ -383,13 +401,12 @@ impl Client {
             (builder.build(), builder.worktree_dir_name())
         };
 
-        let current_branch = self.git.current_branch().ok();
+        let current_branch = git.current_branch().ok();
 
         // Handle branch conflicts
         // When branch is auto-generated (not explicit), always use suffix to find unique name
         // When branch is explicitly specified, use the configured on_conflict behavior
-        let branch_exists = self
-            .git
+        let branch_exists = git
             .branch_exists(&branch_name)
             .or_raise(|| StartSessionError::BranchFailed)?;
 
@@ -422,8 +439,7 @@ impl Client {
                     let base_dir = dir_name.clone();
                     let mut suffix = 2;
                     loop {
-                        let exists = self
-                            .git
+                        let exists = git
                             .branch_exists(&branch_name)
                             .or_raise(|| StartSessionError::BranchFailed)?;
                         if !exists {
@@ -446,7 +462,7 @@ impl Client {
 
         // Create worktree
         let worktree_manager = WorktreeManager::new(
-            &self.git,
+            git,
             &self.config.worktree,
             self.config.config_dir.as_deref(),
         );
@@ -542,8 +558,8 @@ mod tests {
     use crate::git::MockGitBackend;
     use tempfile::tempdir;
 
-    fn mock_git(repo_root: PathBuf) -> Box<dyn GitBackend> {
-        Box::new(MockGitBackend::new(repo_root))
+    fn mock_git(repo_root: PathBuf) -> MockGitBackend {
+        MockGitBackend::new(repo_root)
     }
 
     #[test]
@@ -629,8 +645,7 @@ mod tests {
         registry.save(&session).unwrap();
 
         let path = dir.path().to_path_buf();
-        let git: Box<dyn GitBackend> =
-            Box::new(MockGitBackend::new(path.clone()).with_uncommitted_changes(path));
+        let git = MockGitBackend::new(path.clone()).with_uncommitted_changes(path);
 
         let client = Client::new()
             .unwrap()
@@ -659,8 +674,7 @@ mod tests {
         registry.save(&session).unwrap();
 
         let path = dir.path().to_path_buf();
-        let git: Box<dyn GitBackend> =
-            Box::new(MockGitBackend::new(path.clone()).with_uncommitted_changes(path));
+        let git = MockGitBackend::new(path.clone()).with_uncommitted_changes(path);
 
         let client = Client::new()
             .unwrap()
@@ -794,5 +808,136 @@ mod tests {
         ));
         // Session should NOT be removed from registry
         assert!(registry.get(&session_id).unwrap().is_some());
+    }
+
+    #[test]
+    fn test_start_session_without_git_fails() {
+        let dir = tempdir().unwrap();
+        let registry = Registry::with_path(dir.path().to_path_buf()).unwrap();
+
+        // Create client without git backend (simulating non-git directory)
+        let client = Client {
+            config: Config::default(),
+            registry,
+            git: None,
+        };
+
+        let result = client.start_session("test prompt", StartSessionOpts::default());
+
+        assert!(result.is_err());
+        assert!(matches!(
+            result.unwrap_err().as_error(),
+            StartSessionError::GitRequired
+        ));
+    }
+
+    #[test]
+    fn test_list_sessions_without_git_succeeds() {
+        let dir = tempdir().unwrap();
+        let registry = Registry::with_path(dir.path().to_path_buf()).unwrap();
+
+        // Create a session
+        let session = Session::builder()
+            .path(dir.path())
+            .branch("test")
+            .prompt("test")
+            .build();
+        registry.save(&session).unwrap();
+
+        // Create client without git backend
+        let client = Client {
+            config: Config::default(),
+            registry,
+            git: None,
+        };
+
+        let result = client.list_sessions(ListOpts::new());
+
+        assert!(result.is_ok());
+        assert_eq!(result.unwrap().len(), 1);
+    }
+
+    #[test]
+    fn test_prune_sessions_without_git_succeeds() {
+        let dir = tempdir().unwrap();
+        let registry = Registry::with_path(dir.path().to_path_buf()).unwrap();
+
+        // Create a stale session (path doesn't exist)
+        let stale_path = dir.path().join("nonexistent");
+        let session = Session::builder()
+            .path(&stale_path)
+            .branch("stale-branch")
+            .prompt("stale session")
+            .build();
+        registry.save(&session).unwrap();
+
+        // Create client without git backend
+        let client = Client {
+            config: Config::default(),
+            registry: registry.clone(),
+            git: None,
+        };
+
+        let result = client.prune_sessions(PruneSessionsOpts::default());
+
+        assert!(result.is_ok());
+        assert_eq!(result.unwrap().sessions.len(), 1);
+    }
+
+    #[test]
+    fn test_remove_session_stale_without_git_succeeds() {
+        let dir = tempdir().unwrap();
+        let registry = Registry::with_path(dir.path().to_path_buf()).unwrap();
+
+        // Create a stale session (path doesn't exist)
+        let stale_path = dir.path().join("nonexistent");
+        let session = Session::builder()
+            .path(&stale_path)
+            .branch("stale-branch")
+            .prompt("stale session")
+            .build();
+        let session_id = session.id.clone();
+        registry.save(&session).unwrap();
+
+        // Create client without git backend
+        let client = Client {
+            config: Config::default(),
+            registry: registry.clone(),
+            git: None,
+        };
+
+        let result = client.remove_session("stale", RemoveSessionOpts::default());
+
+        assert!(result.is_ok());
+        assert!(registry.get(&session_id).unwrap().is_none());
+    }
+
+    #[test]
+    fn test_remove_session_non_stale_without_git_fails() {
+        let dir = tempdir().unwrap();
+        let registry = Registry::with_path(dir.path().to_path_buf()).unwrap();
+
+        // Create a non-stale session (path exists)
+        let session = Session::builder()
+            .path(dir.path())
+            .branch("test")
+            .prompt("test")
+            .build();
+        registry.save(&session).unwrap();
+
+        // Create client without git backend
+        let client = Client {
+            config: Config::default(),
+            registry,
+            git: None,
+        };
+
+        let result = client.remove_session("test", RemoveSessionOpts::default());
+
+        assert!(result.is_err());
+        assert!(matches!(
+            result.unwrap_err().as_error(),
+            RemoveSessionError::GitRequired
+        ));
     }
 }
