@@ -196,13 +196,7 @@ impl Client {
 
     /// Create a client from a config.
     pub fn from_config(config: Config) -> Result<Self, ClientError> {
-        use crate::git::GitError;
-
-        let git = match Self::open_git(&config) {
-            Ok(backend) => Some(backend),
-            Err(GitError::NotARepository) => None,
-            Err(e) => return Err(e).or_raise(|| ClientError::GitFailed),
-        };
+        let git = Self::open_git(&config).ok();
         let registry = Registry::new().or_raise(|| ClientError::SessionStoreFailed)?;
         Ok(Self {
             config,
