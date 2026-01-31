@@ -110,10 +110,9 @@ impl<'a> TestClientBuilder<'a> {
             ..Config::default()
         };
 
-        let git = Box::new(
+        let git =
             GitoxideBackend::open(Some(&self.repo.path), komrade_core::config::GitConfig::default())
-                .expect("Failed to open git backend"),
-        );
+                .expect("Failed to open git backend");
         let registry =
             Registry::with_path(self.registry_dir).expect("Failed to create registry");
 
