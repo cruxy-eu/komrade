@@ -33,7 +33,7 @@ pub enum ClientError {
 
 #[derive(Error, Debug)]
 #[error("Git repository not available")]
-pub struct GitUnavailable;
+struct GitUnavailable;
 
 #[derive(Error, Debug)]
 pub enum RemoveSessionError {
