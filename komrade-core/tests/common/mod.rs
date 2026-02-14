@@ -1,12 +1,109 @@
 //! Test helpers for integration tests.
 
-use komrade_core::Client;
-use komrade_core::config::{BranchConfig, Config, WorktreeConfig};
+use komrade_core::prelude::*;
+use komrade_core::config::{BranchConfig, TmuxConfig, WorktreeConfig};
 use komrade_core::git::GitoxideBackend;
-use komrade_core::session::Registry;
+use komrade_core::window::SessionWindows;
+use komrade_tmux::MockWindows;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Mutex;
 use tempfile::TempDir;
+
+pub struct MockRegistry {
+    sessions: Mutex<Vec<Session>>,
+}
+
+impl MockRegistry {
+    pub fn new() -> Self {
+        Self {
+            sessions: Mutex::new(Vec::new()),
+        }
+    }
+}
+
+impl SessionStore for MockRegistry {
+    fn save(&self, session: &Session) -> Result<(), RegistryError> {
+        let mut sessions = self.sessions.lock().unwrap();
+        // Update if exists, otherwise insert
+        if let Some(existing) = sessions.iter_mut().find(|s| s.id == session.id) {
+            *existing = session.clone();
+        } else {
+            sessions.push(session.clone());
+        }
+        Ok(())
+    }
+
+    fn list(&self, opts: ListOpts) -> Result<Vec<Session>, RegistryError> {
+        let sessions = self.sessions.lock().unwrap();
+        let mut result: Vec<_> = sessions
+            .iter()
+            .filter(|s| opts.include_stale || !s.is_stale())
+            .cloned()
+            .collect();
+        result.sort_by_key(|s| std::cmp::Reverse(s.created_at));
+        Ok(result)
+    }
+
+    fn get(&self, id: impl AsRef<str>) -> Result<Option<Session>, RegistryError> {
+        let sessions = self.sessions.lock().unwrap();
+        Ok(sessions.iter().find(|s| s.id.as_str() == id.as_ref()).cloned())
+    }
+
+    fn find(&self, query: &str) -> Result<Vec<Session>, RegistryError> {
+        let sessions = self.list(ListOpts::new())?;
+        Ok(sessions.find_matches(query).into_iter().cloned().collect())
+    }
+
+    fn find_one(&self, query: &str) -> Result<Session, RegistryError> {
+        let matches = self.find(query)?;
+        match &matches[..] {
+            [] => bail!(RegistryError::NotFound(query.to_string())),
+            [session] => Ok(session.clone()),
+            _ => bail!(RegistryError::Ambiguous(query.to_string(), matches)),
+        }
+    }
+
+    fn remove(&self, id: impl AsRef<str>) -> Result<(), RegistryError> {
+        let mut sessions = self.sessions.lock().unwrap();
+        sessions.retain(|s| s.id.as_str() != id.as_ref());
+        Ok(())
+    }
+
+    fn tree(&self) -> Result<SessionTree, RegistryError> {
+        let sessions = self.list(ListOpts::new())?;
+        Ok(SessionTree::build(sessions))
+    }
+}
+
+pub struct TestContext {
+    config: Config,
+    git: Option<GitoxideBackend>,
+    sessions: MockRegistry,
+    windows: Option<SessionWindows<MockWindows>>,
+}
+
+impl Context for TestContext {
+    type Git = GitoxideBackend;
+    type Sessions = MockRegistry;
+    type Windows = MockWindows;
+
+    fn config(&self) -> &Config {
+        &self.config
+    }
+
+    fn git(&self) -> Result<&GitoxideBackend, GitUnavailable> {
+        self.git.as_ref().ok_or(GitUnavailable.into())
+    }
+
+    fn sessions(&self) -> &MockRegistry {
+        &self.sessions
+    }
+
+    fn windows(&self) -> Option<&SessionWindows<MockWindows>> {
+        self.windows.as_ref()
+    }
+}
 
 /// A temporary git repository for testing.
 ///
@@ -76,23 +173,21 @@ impl TempRepo {
     }
 
     /// Create a client builder for this repository.
-    pub fn client(&self, registry_dir: &Path) -> TestClientBuilder {
-        TestClientBuilder::new(self, registry_dir)
+    pub fn client(&self) -> TestClientBuilder<'_> {
+        TestClientBuilder::new(self)
     }
 }
 
 /// Builder for creating test clients.
 pub struct TestClientBuilder<'a> {
     repo: &'a TempRepo,
-    registry_dir: PathBuf,
     branch_config: BranchConfig,
 }
 
 impl<'a> TestClientBuilder<'a> {
-    fn new(repo: &'a TempRepo, registry_dir: &Path) -> Self {
+    fn new(repo: &'a TempRepo) -> Self {
         Self {
             repo,
-            registry_dir: registry_dir.to_path_buf(),
             branch_config: BranchConfig::default(),
         }
     }
@@ -102,7 +197,7 @@ impl<'a> TestClientBuilder<'a> {
         self
     }
 
-    pub fn build(self) -> Client {
+    pub fn build(self) -> Client<TestContext> {
         let config = Config {
             branch: self.branch_config,
             worktree: WorktreeConfig::new()
@@ -115,14 +210,17 @@ impl<'a> TestClientBuilder<'a> {
             komrade_core::config::GitConfig::default(),
         )
         .expect("Failed to open git backend");
-        let tmux = MockTmuxBackend::new();
-        let registry = Registry::with_path(self.registry_dir).expect("Failed to create registry");
 
-        Client::from_config(config)
-            .expect("Failed to create client")
-            .with_git_backend(git)
-            .with_tmux_backend(MockTmuxBackend::new())
-            .with_registry(registry)
+        let windows = SessionWindows::new(MockWindows::new(), TmuxConfig::default());
+
+        let context = TestContext {
+            config,
+            git: Some(git),
+            sessions: MockRegistry::new(),
+            windows: Some(windows),
+        };
+
+        Client::new(context)
     }
 }
 

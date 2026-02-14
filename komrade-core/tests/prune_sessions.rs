@@ -3,15 +3,14 @@
 mod common;
 
 use common::TempRepo;
-use komrade_core::session::ListOpts;
+use komrade_core::client::ListSessionsOpts;
 use komrade_core::{PruneSessionsOpts, StartSessionOpts};
-use tempfile::tempdir;
+
 
 #[test]
 fn removes_stale_sessions() {
     let repo = TempRepo::new();
-    let registry_dir = tempdir().unwrap();
-    let client = repo.client(registry_dir.path()).build();
+    let client = repo.client().build();
 
     let result = client
         .start_session("work that will become stale", StartSessionOpts::default())
@@ -24,7 +23,7 @@ fn removes_stale_sessions() {
     std::fs::remove_dir_all(&worktree_path).expect("Failed to remove worktree dir");
 
     let sessions = client
-        .list_sessions(ListOpts::new().include_stale(true))
+        .list_sessions(ListSessionsOpts::default())
         .expect("Failed to list sessions");
     assert_eq!(sessions.len(), 1);
     assert!(sessions[0].is_stale());
@@ -37,7 +36,7 @@ fn removes_stale_sessions() {
     assert_eq!(prune_result.sessions[0].id, session_id);
 
     let sessions = client
-        .list_sessions(ListOpts::new().include_stale(true))
+        .list_sessions(ListSessionsOpts::default())
         .expect("Failed to list sessions");
     assert!(sessions.is_empty());
 }

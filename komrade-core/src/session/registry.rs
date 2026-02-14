@@ -1,6 +1,7 @@
 use super::Session;
 use super::matcher::SessionMatch;
 use super::tree::SessionTree;
+use crate::prelude::*;
 use std::fs;
 use std::path::PathBuf;
 use thiserror::Error;
@@ -156,7 +157,7 @@ impl SessionStore for Registry {
             Err(RegistryError::ReadError(e)) if e.kind() == std::io::ErrorKind::NotFound => {
                 Ok(None)
             }
-            Err(e) => Err(e),
+            Err(e) => Err(e.into()),
         }
     }
 
@@ -170,9 +171,9 @@ impl SessionStore for Registry {
     fn find_one(&self, query: &str) -> Result<Session, RegistryError> {
         let matches = self.find(query)?;
         match &matches[..] {
-            [] => Err(RegistryError::NotFound(query.to_string())),
+            [] => bail!(RegistryError::NotFound(query.to_string())),
             [session] => Ok(session.clone()),
-            _ => Err(RegistryError::Ambiguous(query.to_string(), matches)),
+            _ => bail!(RegistryError::Ambiguous(query.to_string(), matches)),
         }
     }
 

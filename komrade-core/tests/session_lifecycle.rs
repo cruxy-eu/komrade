@@ -3,15 +3,14 @@
 mod common;
 
 use common::TempRepo;
-use komrade_core::session::ListOpts;
+use komrade_core::client::ListSessionsOpts;
 use komrade_core::{RemoveSessionOpts, StartSessionOpts};
-use tempfile::tempdir;
+
 
 #[test]
 fn start_list_remove() {
     let repo = TempRepo::new();
-    let registry_dir = tempdir().unwrap();
-    let client = repo.client(registry_dir.path()).build();
+    let client = repo.client().build();
 
     // Start
     let start_result = client
@@ -23,7 +22,7 @@ fn start_list_remove() {
 
     // List
     let sessions = client
-        .list_sessions(ListOpts::new())
+        .list_sessions(ListSessionsOpts::default())
         .expect("Failed to list sessions");
     assert_eq!(sessions.len(), 1);
     assert_eq!(sessions[0].id, session_id);
@@ -37,7 +36,7 @@ fn start_list_remove() {
     assert!(!worktree_path.exists());
 
     let sessions = client
-        .list_sessions(ListOpts::new())
+        .list_sessions(ListSessionsOpts::default())
         .expect("Failed to list sessions");
     assert!(sessions.is_empty());
 }

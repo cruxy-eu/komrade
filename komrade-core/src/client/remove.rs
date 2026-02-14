@@ -52,11 +52,13 @@ pub fn remove_session<C: Context>(
     // Find session
     let session = match ctx.sessions().find_one(query) {
         Ok(s) => s,
-        Err(RegistryError::NotFound(q)) => bail!(RemoveSessionError::NotFound(q)),
-        Err(RegistryError::Ambiguous(q, sessions)) => {
-            bail!(RemoveSessionError::Ambiguous(q, sessions))
-        }
-        Err(e) => return Err(e).or_raise(|| RemoveSessionError::WorktreeFailed),
+        Err(e) => match e.as_error() {
+            RegistryError::NotFound(q) => bail!(RemoveSessionError::NotFound(q.clone())),
+            RegistryError::Ambiguous(q, sessions) => {
+                bail!(RemoveSessionError::Ambiguous(q.clone(), sessions.clone()))
+            }
+            _ => bail!(RemoveSessionError::WorktreeFailed),
+        },
     };
 
     // Confirmation

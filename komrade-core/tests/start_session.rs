@@ -5,13 +5,12 @@ mod common;
 use common::TempRepo;
 use komrade_core::config::{BranchConfig, OnConflict};
 use komrade_core::StartSessionOpts;
-use tempfile::tempdir;
+
 
 #[test]
 fn creates_worktree() {
     let repo = TempRepo::new();
-    let registry_dir = tempdir().unwrap();
-    let client = repo.client(registry_dir.path()).build();
+    let client = repo.client().build();
 
     let result = client
         .start_session("add user authentication", StartSessionOpts::default())
@@ -34,8 +33,7 @@ fn creates_worktree() {
 #[test]
 fn creates_branch() {
     let repo = TempRepo::new();
-    let registry_dir = tempdir().unwrap();
-    let client = repo.client(registry_dir.path()).build();
+    let client = repo.client().build();
 
     let result = client
         .start_session("fix api bug", StartSessionOpts::default())
@@ -51,8 +49,7 @@ fn creates_branch() {
 #[test]
 fn with_explicit_branch() {
     let repo = TempRepo::new();
-    let registry_dir = tempdir().unwrap();
-    let client = repo.client(registry_dir.path()).build();
+    let client = repo.client().build();
 
     let result = client
         .start_session(
@@ -68,10 +65,8 @@ fn with_explicit_branch() {
 #[test]
 fn branch_conflict_suffix() {
     let repo = TempRepo::new();
-    let registry_dir = tempdir().unwrap();
-
     let client = repo
-        .client(registry_dir.path())
+        .client()
         .branch_config(BranchConfig {
             on_conflict: OnConflict::Suffix,
             ..BranchConfig::default()
@@ -110,8 +105,7 @@ fn branch_conflict_suffix() {
 #[test]
 fn multiple_sessions() {
     let repo = TempRepo::new();
-    let registry_dir = tempdir().unwrap();
-    let client = repo.client(registry_dir.path()).build();
+    let client = repo.client().build();
 
     let result1 = client
         .start_session("fix bug 1", StartSessionOpts::default())
