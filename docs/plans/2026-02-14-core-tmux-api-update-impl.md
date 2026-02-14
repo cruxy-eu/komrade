@@ -51,7 +51,7 @@ git commit -m "refactor: exclude client_old.rs from compilation"
 **Files:**
 - Modify: `komrade-core/src/prelude.rs`
 
-**Step 1: Replace TmuxBackend with Windows trait**
+**Step 1: Remove stale TmuxBackend export**
 
 ```rust
 //! Convenience re-exports for common types.
@@ -71,8 +71,9 @@ pub use crate::session::{
 pub use crate::worktree::{CreateOptions, WorktreeError, WorktreeManager, WorktreeResult};
 
 pub use crate::git::GitBackend;
-pub use komrade_tmux::{TmuxError, Window, Windows};
 ```
+
+Note: Do NOT re-export komrade_tmux types here. Files that need Windows/Window traits import them directly.
 
 **Step 2: Commit**
 

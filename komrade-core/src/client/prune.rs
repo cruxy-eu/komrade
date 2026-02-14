@@ -1,4 +1,8 @@
-#[derive(Error, Debug)]
+use crate::client::{Context, SessionsConfirmFn};
+use crate::prelude::*;
+use komrade_tmux::Window;
+
+#[derive(thiserror::Error, Debug)]
 pub enum PruneSessionsError {
     #[error("Pruning cancelled")]
     Cancelled,
@@ -30,8 +34,6 @@ pub struct PruneSessionsOutput {
     pub dry_run: bool,
 }
 
-/// Prune stale sessions (sessions whose worktree path no longer exists).
-/// TODO Add predicate to filter sessions
 #[tracing::instrument(skip_all)]
 pub fn prune_sessions<C: Context>(
     context: &C,
@@ -39,12 +41,10 @@ pub fn prune_sessions<C: Context>(
 ) -> Result<PruneSessionsOutput, PruneSessionsError> {
     let sessions = context.sessions();
 
-    // Get all sessions including stale ones
     let all_sessions = sessions
         .list(ListOpts::new().include_stale(true))
         .or_raise(|| PruneSessionsError::PruneFailed)?;
 
-    // Filter for stale sessions (worktree path doesn't exist)
     let stale: Vec<_> = all_sessions
         .into_iter()
         .filter(|s| !s.path.exists())
@@ -57,11 +57,10 @@ pub fn prune_sessions<C: Context>(
         });
     }
 
-    // Confirmation
-    if let Some(confirm) = opts.confirm {
-        if !confirm(&stale) {
-            bail!(PruneSessionsError::Cancelled);
-        }
+    if let Some(confirm) = opts.confirm
+        && !confirm(&stale)
+    {
+        bail!(PruneSessionsError::Cancelled);
     }
 
     if opts.dry_run {
@@ -71,26 +70,17 @@ pub fn prune_sessions<C: Context>(
         });
     }
 
-    // Remove stale sessions from registry and kill tmux windows
     for session in &stale {
-        self.registry
+        sessions
             .remove(&session.id)
             .or_raise(|| PruneSessionsError::PruneFailed)?;
 
-        // Kill tmux window if it exists
-        if let Some(ref tmux) = self.tmux {
-            if let Ok(Some(window)) = tmux.find_by_session(session.id.as_str()) {
-                if let Err(e) = window.kill() {
-                    tracing::debug!(session_id = %session.id, error = %e, "Failed to kill tmux window");
-                }
-            }
-        } else {
-            // Fallback to legacy Window for backward compatibility
-            if let Ok(Some(window)) = Window::find_by(TMUX_SESSION_ID_KEY, session.id.as_str()) {
-                if let Err(e) = window.kill() {
-                    tracing::debug!(session_id = %session.id, error = %e, "Failed to kill tmux window");
-                }
-            }
+        // Kill window if it exists
+        if let Some(sw) = context.windows()
+            && let Ok(Some(window)) = sw.find_by_session(session.id.as_str())
+            && let Err(e) = window.kill()
+        {
+            tracing::debug!(session_id = %session.id, error = %e, "Failed to kill window");
         }
     }
 

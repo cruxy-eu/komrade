@@ -1,4 +1,6 @@
-use crate::{client::SessionConfirmFn, prelude::*};
+use crate::client::{Context, SessionConfirmFn};
+use crate::prelude::*;
+use komrade_tmux::Window;
 
 #[derive(thiserror::Error, Debug)]
 pub enum RemoveSessionError {
@@ -87,30 +89,18 @@ pub fn remove_session<C: Context>(
     }
 
     // Remove from registry
-    context
-        .sessions()
+    ctx.sessions()
         .remove(&session.id)
         .or_raise(|| RemoveSessionError::WorktreeFailed)?;
 
-    // Kill tmux window
-    // let window_kill: bool = {
-    //     match context.tmux() {
-    //         Ok(tmux) => {
-    //             if let Ok(Some(window)) = tmux.find_by_session(session.id.as_str()) {
-    //                 if Ok(()) = window.kill() {
-    //                     false
-    //                 } else {
-    //                     tracing::debug!(session_id = %session.id, error = %e, "Failed to kill tmux window");
-    //                 }
-    //             }
-    //             false
-    //         }
-    //         Err(e) => {
-    //             tracing::debug!(session_id = %session.id, error = %e, "Failed to kill tmux window");
-    //             false
-    //         }
-    //     }
-    // }
+    // Kill window if it exists
+    if let Some(sw) = ctx.windows() {
+        if let Ok(Some(window)) = sw.find_by_session(session.id.as_str()) {
+            if let Err(e) = window.kill() {
+                tracing::debug!(session_id = %session.id, error = %e, "Failed to kill window");
+            }
+        }
+    }
 
     Ok(RemoveSessionOutput { session })
 }

@@ -1,6 +1,10 @@
 use std::path::PathBuf;
 
-use crate::{config::OnConflict, git::GitError, prelude::*};
+use crate::client::Context;
+use crate::config::OnConflict;
+use crate::git::GitError;
+use crate::prelude::*;
+use komrade_tmux::Window;
 
 #[derive(thiserror::Error, Debug)]
 pub enum StartSessionError {
@@ -12,19 +16,15 @@ pub enum StartSessionError {
     SessionFailed,
     #[error("This operation requires a git repository")]
     GitRequired,
-    #[error("This operation requires tmux")]
-    TmuxRequired,
-    #[error("Failed to open window")]
-    OpenWindowFailed,
+    #[error("Failed to create window")]
+    CreateWindowFailed,
+    #[error("Failed to select window")]
+    SelectWindowFailed,
 }
 
-/// Options for starting a new session.
 pub struct StartSessionOpts {
-    /// Override the branch name
     pub branch: Option<String>,
-    /// Current working directory (used to determine source worktree)
     pub cwd: Option<PathBuf>,
-    /// Whether to open a tmux window for the session (default: true)
     pub open: bool,
 }
 
@@ -55,12 +55,9 @@ impl StartSessionOpts {
     }
 }
 
-/// Output from starting a session.
 #[derive(Debug)]
 pub struct StartSessionOutput {
-    /// The created session
     pub session: Session,
-    /// Whether a tmux window was opened for the session
     pub opened: bool,
 }
 
@@ -72,7 +69,6 @@ pub fn start_session<C: Context>(
 ) -> Result<StartSessionOutput, StartSessionError> {
     let git = ctx.git().or_raise(|| StartSessionError::GitRequired)?;
 
-    // TODO MOVE THIS BRANCH SHIT TO WORKTREE MANAGER
     let explicit_branch = opts.branch.is_some();
     let (mut branch_name, mut dir_name) = if let Some(branch) = opts.branch.clone() {
         let dir = branch.replace('/', "-");
@@ -86,8 +82,6 @@ pub fn start_session<C: Context>(
     let current_branch = git.current_branch().ok();
 
     // Handle branch conflicts
-    // When branch is auto-generated (not explicit), always use suffix to find unique name
-    // When branch is explicitly specified, use the configured on_conflict behavior
     let branch_exists = git
         .branch_exists(&branch_name)
         .or_raise(|| StartSessionError::BranchFailed)?;
@@ -105,7 +99,6 @@ pub fn start_session<C: Context>(
                     .or_raise(|| StartSessionError::BranchFailed);
             }
             OnConflict::Reuse => {
-                // TODO avoid listing sessions
                 let sessions = ctx
                     .sessions()
                     .list(ListOpts::new())
@@ -113,7 +106,6 @@ pub fn start_session<C: Context>(
                 if let Some(existing) = sessions.iter().find(|s| s.branch == branch_name) {
                     return Ok(StartSessionOutput {
                         session: existing.clone(),
-                        config: ctx.config().clone(),
                         opened: false,
                     });
                 }
@@ -145,10 +137,11 @@ pub fn start_session<C: Context>(
     }
 
     // Create worktree
+    let config = ctx.config();
     let worktree_manager = WorktreeManager::new(
         git,
-        &self.config.worktree,
-        self.config.config_dir.as_deref(),
+        &config.worktree,
+        config.config_dir.as_deref(),
     );
     let worktree_result = worktree_manager
         .create(
@@ -170,48 +163,35 @@ pub fn start_session<C: Context>(
         builder = builder.source_path(cwd.clone());
     }
     let session = builder.build();
-    self.registry
+    ctx.sessions()
         .save(&session)
         .or_raise(|| StartSessionError::SessionFailed)?;
 
-    // Open tmux window if requested and tmux is available
-    if opts.open {
-        let tmux = self
-            .require_tmux()
-            .or_raise(StartSessionError::TmuxRequired)?;
-
-        // Find or create tmux window for this session
-        let (window, created) = tmux
-            .find_or_create_for_session(&session)
-            .map_err(OpenSessionError::TmuxFailed)?;
-
-        // If window already existed, switch to it
-        if !created {
-            window.open().map_err(OpenSessionError::TmuxFailed)?;
+    // Open window if requested
+    let opened = if opts.open {
+        if let Some(sw) = ctx.windows() {
+            match sw.find_or_create_for_session(&session) {
+                Ok((window, created)) => {
+                    if !created {
+                        let _ = window.select();
+                    }
+                    true
+                }
+                Err(e) => {
+                    tracing::debug!(
+                        session_id = %session.id,
+                        error = %e,
+                        "Failed to open window for session"
+                    );
+                    false
+                }
+            }
+        } else {
+            false
         }
-        .or_raise(StartSessionError::OpenWindowFailed)
-    }
-    let opened = false;
-    // TODO implement
-    // let opened = if opts.open {
-    //     if let Some(ref tmux) = ctx.windows() {
-    //         match tmux.create_for_session(&session) {
-    //             Ok(_window) => true,
-    //             Err(e) => {
-    //                 tracing::debug!(
-    //                     session_id = %session.id,
-    //                     error = %e,
-    //                     "Failed to create tmux window for session"
-    //                 );
-    //                 false
-    //             }
-    //         }
-    //     } else {
-    //         false
-    //     }
-    // } else {
-    //     false
-    // };
+    } else {
+        false
+    };
 
     Ok(StartSessionOutput { session, opened })
 }

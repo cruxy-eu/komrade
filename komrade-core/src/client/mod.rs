@@ -1,6 +1,7 @@
-use std::path::Path;
-
+use crate::config::Config;
+use crate::git::{GitBackend, GitoxideBackend};
 use crate::prelude::*;
+use crate::window::SessionWindows;
 
 mod remove;
 pub use remove::{RemoveSessionError, RemoveSessionOpts, RemoveSessionOutput};
@@ -12,12 +13,12 @@ mod start;
 pub use start::{StartSessionError, StartSessionOpts, StartSessionOutput};
 
 mod open;
-pub use open::{OpenSessionError, OpenSessionOpts, OpenSessionOutput};
+pub use open::{OpenSessionAction, OpenSessionError, OpenSessionOpts, OpenSessionOutput};
 
 mod list;
 pub use list::{ListSessionsError, ListSessionsOpts, ListSessionsOutput};
 
-use komrade_tmux::{Tmux, TmuxBackend};
+use komrade_tmux::{TmuxContext, TmuxWindows, Windows};
 
 /// Type alias for session confirmation callback.
 type SessionConfirmFn = Box<dyn FnOnce(&Session) -> bool>;
@@ -34,138 +35,103 @@ pub enum ClientError {
     SessionStoreFailed,
 }
 
-pub struct KomradeClient<C: Context> {
-    config: Config,
-    context: C,
-}
-
-impl KomradeClient<DefaultContext> {
-    pub fn open<P: AsRef<Path>>(
-        path: P,
-        config: &Config,
-    ) -> Result<KomradeClient<DefaultContext>, ClientError> {
-        let context = DefaultContext::new(path, &config)?;
-
-        let client = KomradeClient { config, context };
-
-        Ok(client)
-    }
-}
-
-pub trait Client {
-    fn start_session(
-        &self,
-        prompt: &str,
-        opts: StartSessionOpts,
-    ) -> Result<StartSessionOutput, StartSessionError>;
-
-    /// List sessions.
-    fn list_sessions(&self, opts: ListOpts) -> Result<Vec<Session>, ListSessionsError>;
-
-    /// Opens an existing session that matches the given query.
-    fn open_session(
-        &self,
-        query: &str,
-        opts: OpenSessionOpts,
-    ) -> Result<OpenSessionOutput, OpenSessionError>;
-
-    fn prune_sessions(
-        &self,
-        opts: PruneSessionsOpts,
-    ) -> Result<PruneSessionsOutput, PruneSessionsError>;
-
-    fn remove_session(
-        &self,
-        id: SessionId,
-        opts: RemoveSessionOpts,
-    ) -> Result<RemoveSessionOutput, RemoveSessionError>;
-}
-
+/// Core context providing access to config, git, sessions, and windows.
 pub trait Context {
     type Git: GitBackend;
-    type Tmux: TmuxBackend;
     type Sessions: SessionStore;
+    type Windows: Windows;
 
     fn config(&self) -> &Config;
-    fn git(&self) -> Result<&Git, GitUnavailable>;
-    fn tmux(&self) -> Result<&Tmux, TmuxUnavailable>;
-    fn sessions(&self) -> Result<&Sessions, SessionsUnavailable>;
-    fn worktrees(&self) -> Result<&WorktreeManager, WorktreesUnavailable>;
+    fn git(&self) -> Result<&Self::Git, GitUnavailable>;
+    fn sessions(&self) -> &Self::Sessions;
+    fn windows(&self) -> Option<&SessionWindows<Self::Windows>>;
 }
 
-#[derive(Error, Debug)]
+#[derive(thiserror::Error, Debug)]
 #[error("Git repository not available")]
 pub struct GitUnavailable;
-#[derive(Error, Debug)]
+#[derive(thiserror::Error, Debug)]
 #[error("tmux not available")]
 pub struct TmuxUnavailable;
-#[derive(Error, Debug)]
+#[derive(thiserror::Error, Debug)]
 #[error("sessions not available")]
 pub struct SessionsUnavailable;
-#[derive(Error, Debug)]
+#[derive(thiserror::Error, Debug)]
 #[error("worktrees not available")]
 pub struct WorktreesUnavailable;
 
-#[derive(Debug)]
+/// Default context using real implementations.
 pub struct DefaultContext {
-    cfg: Config,
-    git: Option<GitOxideBackend>,
-    tmux: Option<Tmux>,
+    config: Config,
+    git: Option<GitoxideBackend>,
     sessions: Registry,
+    windows: Option<SessionWindows<TmuxWindows<TmuxContext>>>,
 }
 
 impl DefaultContext {
-    pub fn new<P: AsRef<Path>>(path: P, cfg: &Config) -> Result<Self, ClientError> {
-        let git = GitOxideBackend::new(path.as_ref(), cfg)?;
-        let tmux = Tmux::new(cfg)?;
-        let sessions = Registry::new(cfg)?;
+    pub fn new(config: Config) -> Result<Self, ClientError> {
+        let git = GitoxideBackend::open(None, config.git.clone()).ok();
+        let sessions = Registry::new().or_raise(|| ClientError::SessionStoreFailed)?;
+
+        let windows = TmuxWindows::open()
+            .ok()
+            .map(|w| SessionWindows::new(w, config.tmux.clone()));
 
         Ok(DefaultContext {
-            cfg,
+            config,
             git,
-            tmux,
             sessions,
+            windows,
         })
     }
 }
 
 impl Context for DefaultContext {
     type Git = GitoxideBackend;
-    type Tmux = tmux_komrade::Tmux;
-    type Sessions: Registry;
+    type Sessions = Registry;
+    type Windows = TmuxWindows<TmuxContext>;
 
     fn config(&self) -> &Config {
         &self.config
     }
 
-    fn git(&self) -> Result<&Git, GitUnavailable> {
-        self.git.as_ref().ok_or(GitUnavailable)
+    fn git(&self) -> Result<&GitoxideBackend, GitUnavailable> {
+        self.git.as_ref().ok_or(GitUnavailable.into())
     }
 
-    fn tmux(&self) -> Result<&Tmux, TmuxUnavailable> {
-        self.tmux.as_ref().ok_or(TmuxUnavailable)
+    fn sessions(&self) -> &Registry {
+        &self.sessions
     }
 
-    fn sessions(&self) -> Result<&Sessions, SessionsUnavailable> {
-        Ok(sessions)
-    }
-
-    fn worktrees(&self) -> Result<WorktreeManager<Git>, WorktreesUnavailable> {
-        let git = self.git().or_raise(|| WorktreesUnavailable)?;
-        let worktrees = WorktreeManager::new(git)?;
-        Ok(&worktrees)
+    fn windows(&self) -> Option<&SessionWindows<TmuxWindows<TmuxContext>>> {
+        self.windows.as_ref()
     }
 }
 
-impl Client for KomradeClient<C>
-where
-    C: Context,
-{
-    fn list_sessions(&self, opts: ListOpts) -> Result<Vec<Session>, RegistryError> {
-        list::list_sessions(&self.context, opts)
+/// The komrade client.
+pub struct KomradeClient<C: Context> {
+    context: C,
+}
+
+impl KomradeClient<DefaultContext> {
+    /// Create a client from config.
+    pub fn from_config(config: Config) -> Result<Self, ClientError> {
+        let context = DefaultContext::new(config)?;
+        Ok(KomradeClient { context })
+    }
+}
+
+impl<C: Context> KomradeClient<C> {
+    /// Create a client with explicit context.
+    pub fn new(context: C) -> Self {
+        KomradeClient { context }
     }
 
-    fn start_session(
+    pub fn config(&self) -> &Config {
+        self.context.config()
+    }
+
+    pub fn start_session(
         &self,
         prompt: &str,
         opts: StartSessionOpts,
@@ -173,7 +139,14 @@ where
         start::start_session(&self.context, prompt, opts)
     }
 
-    fn open_session(
+    pub fn list_sessions(
+        &self,
+        opts: ListSessionsOpts,
+    ) -> Result<Vec<Session>, ListSessionsError> {
+        list::list_sessions(&self.context, opts)
+    }
+
+    pub fn open_session(
         &self,
         query: &str,
         opts: OpenSessionOpts,
@@ -181,10 +154,18 @@ where
         open::open_session(&self.context, query, opts)
     }
 
-    fn prune_sessions(
+    pub fn prune_sessions(
         &self,
         opts: PruneSessionsOpts,
     ) -> Result<PruneSessionsOutput, PruneSessionsError> {
         prune::prune_sessions(&self.context, opts)
+    }
+
+    pub fn remove_session(
+        &self,
+        query: &str,
+        opts: RemoveSessionOpts,
+    ) -> Result<RemoveSessionOutput, RemoveSessionError> {
+        remove::remove_session(&self.context, query, opts)
     }
 }

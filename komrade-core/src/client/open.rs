@@ -1,12 +1,11 @@
-//! Module for opening sessions.
-//! One should not use this module directly, but call the Client's open_session method.
+//! Open an existing session.
 
+use crate::client::Context;
 use crate::prelude::*;
+use komrade_tmux::Window;
 
 #[derive(Debug, Default)]
-pub struct OpenSessionOpts {
-    // Nothing yet...
-}
+pub struct OpenSessionOpts {}
 
 #[derive(thiserror::Error, Debug)]
 pub enum OpenSessionError {
@@ -16,10 +15,12 @@ pub enum OpenSessionError {
     Ambiguous(String, Vec<Session>),
     #[error("Session is stale (worktree no longer exists)")]
     Stale(Session),
-    #[error("Not inside a tmux session")]
-    NotInsideTmux,
-    #[error("Failed to interact with tmux")]
-    TmuxFailed(#[from] TmuxError),
+    #[error("No window manager available")]
+    WindowsUnavailable,
+    #[error("Failed to create window")]
+    CreateWindowFailed,
+    #[error("Failed to select window")]
+    SelectWindowFailed,
 }
 
 #[derive(Debug)]
@@ -28,26 +29,21 @@ pub struct OpenSessionOutput {
     pub action: OpenSessionAction,
 }
 
-/// Whether the session window was newly created or switched to an existing one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OpenSessionAction {
-    /// Switched to an existing tmux window
     Switched,
-    /// Created a new tmux window
     Created,
 }
 
-#[tracing::instrument(skip_all)]
 pub(in crate::client) fn open_session<C: Context>(
-    context: &C,
+    ctx: &C,
     query: &str,
-    opts: OpenSessionOpts,
+    _opts: OpenSessionOpts,
 ) -> Result<OpenSessionOutput, OpenSessionError> {
-    let tmux = context.tmux().or_raise(OpenSessionError::TmuxRequired)?;
-    let sessions = context.sessions();
+    let windows = ctx.windows().ok_or_raise(|| OpenSessionError::WindowsUnavailable)?;
 
     // Find session
-    let session = match sessions.find_one(query) {
+    let session = match ctx.sessions().find_one(query) {
         Ok(s) => s,
         Err(RegistryError::NotFound(q)) => bail!(OpenSessionError::NotFound(q)),
         Err(RegistryError::Ambiguous(q, sessions)) => {
@@ -61,14 +57,14 @@ pub(in crate::client) fn open_session<C: Context>(
         bail!(OpenSessionError::Stale(session));
     }
 
-    // Find or create tmux window for this session
-    let (window, created) = tmux
+    // Find or create window
+    let (window, created) = windows
         .find_or_create_for_session(&session)
-        .map_err(OpenSessionError::TmuxFailed)?;
+        .or_raise(|| OpenSessionError::CreateWindowFailed)?;
 
     // If window already existed, switch to it
     if !created {
-        window.open().map_err(OpenSessionError::TmuxFailed)?;
+        window.select().or_raise(|| OpenSessionError::SelectWindowFailed)?;
     }
 
     let action = if created {

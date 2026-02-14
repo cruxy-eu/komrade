@@ -3,7 +3,7 @@ use std::sync::Arc;
 use crate::client::{Client, Execute, Operations};
 use crate::prelude::*;
 
-use super::context::Context;
+use super::context::{Context, TmuxContext};
 use super::tmux_window::TmuxWindow;
 
 pub struct TmuxWindows<C: Context> {
@@ -20,6 +20,16 @@ impl<C: Context> TmuxWindows<C> {
     }
 }
 
+impl TmuxWindows<TmuxContext> {
+    pub fn open() -> Result<Self, TmuxError> {
+        if std::env::var("TMUX").is_err() {
+            return Err(TmuxError::NotInsideTmux);
+        }
+        let ctx = Arc::new(TmuxContext::new());
+        Ok(Self { ctx })
+    }
+}
+
 impl<C: Context> Windows for TmuxWindows<C> {
     type Window = TmuxWindow<C>;
 
@@ -32,11 +42,12 @@ impl<C: Context> Windows for TmuxWindows<C> {
 
         let mut windows = Vec::new();
         for line in output.lines {
-            let parts: Vec<&str> = line.splitn(2, '\t').collect();
-            if parts.len() == 2 {
-                let id = WindowId::new(parts[0])?;
-                let name = parts[1].to_string();
-                windows.push(TmuxWindow::new(id, name, Arc::clone(&self.ctx)));
+            match line.splitn(2, '\t').collect::<Vec<_>>()[..] {
+                [id, name] => {
+                    let id = WindowId::new(id)?;
+                    windows.push(TmuxWindow::new(id, name.to_string(), Arc::clone(&self.ctx)));
+                }
+                _ => continue,
             }
         }
         Ok(windows)
@@ -71,12 +82,20 @@ impl<C: Context> Windows for TmuxWindows<C> {
     }
 
     fn find_by_option(&self, key: &str, value: &str) -> Result<Option<TmuxWindow<C>>, TmuxError> {
-        let windows = self.list_windows()?;
-        for window in windows {
-            if let Ok(Some(opt_value)) = window.get_option(key) {
-                if opt_value == value {
-                    return Ok(Some(window));
+        let format = format!("#{{window_id}}\t#{{window_name}}\t#{{{key}}}");
+        let output = self
+            .client()
+            .list_windows()
+            .format(&format)
+            .execute()?;
+
+        for line in output.lines {
+            match line.splitn(3, '\t').collect::<Vec<_>>()[..] {
+                [id, name, opt] if opt == value => {
+                    let id = WindowId::new(id)?;
+                    return Ok(Some(TmuxWindow::new(id, name.to_string(), Arc::clone(&self.ctx))));
                 }
+                _ => continue,
             }
         }
         Ok(None)
@@ -158,11 +177,8 @@ mod tests {
 
     #[test]
     fn test_find_by_option() {
-        // First call: list-windows returns two windows
-        // Second call: show-options for @1 returns "wrong"
-        // Third call: show-options for @2 returns "match"
         let backend =
-            MockBackend::new().with_responses(vec!["@1\tdev\n@2\tbuild\n", "wrong\n", "match\n"]);
+            MockBackend::new().with_stdout("@1\tdev\twrong\n@2\tbuild\tmatch\n");
         let ws = mock_windows(backend);
         let window = ws.find_by_option("@my-key", "match").unwrap().unwrap();
         assert_eq!(window.id().to_string(), "@2");
@@ -171,7 +187,7 @@ mod tests {
 
     #[test]
     fn test_find_by_option_not_found() {
-        let backend = MockBackend::new().with_responses(vec!["@1\tdev\n", "other\n"]);
+        let backend = MockBackend::new().with_stdout("@1\tdev\tother\n");
         let ws = mock_windows(backend);
         let result = ws.find_by_option("@my-key", "match").unwrap();
         assert!(result.is_none());

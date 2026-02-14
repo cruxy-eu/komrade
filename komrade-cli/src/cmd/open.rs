@@ -3,7 +3,7 @@ use crate::cmd::CmdError;
 use crate::fmt::list::WriteList;
 use clap::Args;
 use komrade_core::prelude::*;
-use komrade_core::OpenSessionAction;
+use komrade_core::client::{OpenSessionAction, OpenSessionOpts};
 
 /// Arguments for the open command.
 #[derive(Args)]
@@ -24,7 +24,7 @@ impl HasGlobalArgs for OpenArgs {
 pub fn open(args: OpenArgs) -> Result<(), CmdError> {
     let client = args.client().or_raise(|| CmdError::failed("Failed to create client"))?;
 
-    let output = match client.open_session(&args.query) {
+    let output = match client.open_session(&args.query, OpenSessionOpts::default()) {
         Ok(o) => o,
         Err(e) => match e.as_error() {
             OpenSessionError::Ambiguous(q, sessions) => {
@@ -50,11 +50,14 @@ pub fn open(args: OpenArgs) -> Result<(), CmdError> {
                     session.path.display()
                 )));
             }
-            OpenSessionError::NotInsideTmux => {
-                bail!(CmdError::failed("Not inside tmux"));
+            OpenSessionError::WindowsUnavailable => {
+                bail!(CmdError::failed("No window manager available"));
             }
-            OpenSessionError::TmuxFailed(e) => {
-                bail!(CmdError::failed(format!("Tmux error: {e}")));
+            OpenSessionError::CreateWindowFailed => {
+                bail!(CmdError::failed("Failed to create window"));
+            }
+            OpenSessionError::SelectWindowFailed => {
+                bail!(CmdError::failed("Failed to select window"));
             }
         },
     };

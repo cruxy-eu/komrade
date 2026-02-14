@@ -1,5 +1,3 @@
-use crate::prelude::*;
-
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::io::Read;
@@ -187,11 +185,6 @@ pub struct WorktreeCopyConfig {
 impl WorktreeConfig {
     pub fn new() -> Self {
         Self::default()
-    }
-
-    pub fn with_repo(mut self, repo: impl Into<String>) -> Self {
-        self.repo = Some(repo.into());
-        self
     }
 
     pub fn with_default_target(mut self, target: impl Into<String>) -> Self {
