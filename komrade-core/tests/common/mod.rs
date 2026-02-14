@@ -4,7 +4,6 @@ use komrade_core::Client;
 use komrade_core::config::{BranchConfig, Config, WorktreeConfig};
 use komrade_core::git::GitoxideBackend;
 use komrade_core::session::Registry;
-use komrade_tmux::{MockTmuxBackend, TmuxBackend};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use tempfile::TempDir;

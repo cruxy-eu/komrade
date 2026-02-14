@@ -60,10 +60,10 @@ pub fn remove_session<C: Context>(
     };
 
     // Confirmation
-    if let Some(confirm) = opts.confirm {
-        if !confirm(&session) {
-            bail!(RemoveSessionError::Cancelled);
-        }
+    if let Some(confirm) = opts.confirm
+        && !confirm(&session)
+    {
+        bail!(RemoveSessionError::Cancelled);
     }
 
     // Check worktree status and remove (skip for stale sessions)
@@ -94,12 +94,11 @@ pub fn remove_session<C: Context>(
         .or_raise(|| RemoveSessionError::WorktreeFailed)?;
 
     // Kill window if it exists
-    if let Some(sw) = ctx.windows() {
-        if let Ok(Some(window)) = sw.find_by_session(session.id.as_str()) {
-            if let Err(e) = window.kill() {
-                tracing::debug!(session_id = %session.id, error = %e, "Failed to kill window");
-            }
-        }
+    if let Some(sw) = ctx.windows()
+        && let Ok(Some(window)) = sw.find_by_session(session.id.as_str())
+        && let Err(e) = window.kill()
+    {
+        tracing::debug!(session_id = %session.id, error = %e, "Failed to kill window");
     }
 
     Ok(RemoveSessionOutput { session })

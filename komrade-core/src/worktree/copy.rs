@@ -118,7 +118,7 @@ mod tests {
 
     #[test]
     fn test_should_copy_basic() {
-        let include = PatternSet::new(&vec![".envrc".to_string()]).unwrap();
+        let include = PatternSet::new(&[".envrc".to_string()]).unwrap();
         let exclude = PatternSet::empty();
 
         assert!(should_copy(Path::new(".envrc"), &include, &exclude));
@@ -127,8 +127,8 @@ mod tests {
 
     #[test]
     fn test_should_copy_with_exclude() {
-        let include = PatternSet::new(&vec!["**/*.json".to_string()]).unwrap();
-        let exclude = PatternSet::new(&vec!["**/secret.json".to_string()]).unwrap();
+        let include = PatternSet::new(&["**/*.json".to_string()]).unwrap();
+        let exclude = PatternSet::new(&["**/secret.json".to_string()]).unwrap();
 
         assert!(should_copy(Path::new("config.json"), &include, &exclude));
         assert!(should_copy(
@@ -146,7 +146,7 @@ mod tests {
 
     #[test]
     fn test_should_copy_glob_patterns() {
-        let include = PatternSet::new(&vec![
+        let include = PatternSet::new(&[
             ".envrc".to_string(),
             "*.local".to_string(),
             "config/**".to_string(),
