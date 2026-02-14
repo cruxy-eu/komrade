@@ -109,22 +109,28 @@ impl Context for DefaultContext {
 }
 
 /// The komrade client.
-pub struct KomradeClient<C: Context> {
+pub struct Client<C: Context> {
     context: C,
 }
 
-impl KomradeClient<DefaultContext> {
-    /// Create a client from config.
-    pub fn from_config(config: Config) -> Result<Self, ClientError> {
-        let context = DefaultContext::new(config)?;
-        Ok(KomradeClient { context })
+impl<C: Context> Client<C> {
+    pub fn with_context(context: C) -> Self {
+        Client { context }
     }
 }
 
-impl<C: Context> KomradeClient<C> {
+impl Client<DefaultContext> {
+    /// Create a client from config.
+    pub fn from_config(config: Config) -> Result<Self, ClientError> {
+        let context = DefaultContext::new(config)?;
+        Ok(Client { context })
+    }
+}
+
+impl<C: Context> Client<C> {
     /// Create a client with explicit context.
     pub fn new(context: C) -> Self {
-        KomradeClient { context }
+        Client { context }
     }
 
     pub fn config(&self) -> &Config {
@@ -139,10 +145,7 @@ impl<C: Context> KomradeClient<C> {
         start::start_session(&self.context, prompt, opts)
     }
 
-    pub fn list_sessions(
-        &self,
-        opts: ListSessionsOpts,
-    ) -> Result<Vec<Session>, ListSessionsError> {
+    pub fn list_sessions(&self, opts: ListSessionsOpts) -> Result<Vec<Session>, ListSessionsError> {
         list::list_sessions(&self.context, opts)
     }
 

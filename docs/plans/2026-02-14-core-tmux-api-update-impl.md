@@ -347,10 +347,10 @@ git commit -m "refactor: rewrite SessionWindows to use Windows trait"
 Key changes:
 - Remove `type Tmux` from `Context` trait
 - Remove `fn tmux()` from `Context` trait
-- Add `fn windows()` that returns `Option<&SessionWindows<W>>` — but this is tricky with generics. Instead, keep the Context simple and let the `KomradeClient` manage `SessionWindows` directly.
+- Add `fn windows()` that returns `Option<&SessionWindows<W>>` — but this is tricky with generics. Instead, keep the Context simple and let the `Client` manage `SessionWindows` directly.
 - Fix `DefaultContext` to not hold `Tmux` — it's no longer generic over tmux
 - Fix field name `cfg` vs `config`
-- Fix `Client` trait impl for `KomradeClient`
+- Fix `Client` trait impl for `Client`
 - Fix all return type issues
 
 The Context trait provides: config, git, sessions, worktrees.
@@ -457,12 +457,12 @@ impl Context for DefaultContext {
 }
 
 /// The komrade client.
-pub struct KomradeClient<C: Context, W: Windows> {
+pub struct Client<C: Context, W: Windows> {
     context: C,
     windows: Option<SessionWindows<W>>,
 }
 
-impl KomradeClient<DefaultContext, TmuxWindows<TmuxContext>> {
+impl Client<DefaultContext, TmuxWindows<TmuxContext>> {
     /// Create a client from config.
     pub fn from_config(config: Config) -> Result<Self, ClientError> {
         let tmux_config = config.tmux.clone();
@@ -473,14 +473,14 @@ impl KomradeClient<DefaultContext, TmuxWindows<TmuxContext>> {
             .ok()
             .map(|w| SessionWindows::new(w, tmux_config));
 
-        Ok(KomradeClient { context, windows })
+        Ok(Client { context, windows })
     }
 }
 
-impl<C: Context, W: Windows> KomradeClient<C, W> {
+impl<C: Context, W: Windows> Client<C, W> {
     /// Create a client with explicit context and windows.
     pub fn new(context: C, windows: Option<SessionWindows<W>>) -> Self {
-        KomradeClient { context, windows }
+        Client { context, windows }
     }
 
     pub fn start_session(
@@ -534,7 +534,7 @@ Expected: client/mod.rs errors resolved; remaining errors in operation files
 
 ```bash
 git add komrade-core/src/client/mod.rs
-git commit -m "refactor: rewrite client Context trait and KomradeClient"
+git commit -m "refactor: rewrite client Context trait and Client"
 ```
 
 ---
@@ -1144,7 +1144,7 @@ git commit -m "fix: update remove.rs to use Context and SessionWindows"
 
 ### Task 10: Add TmuxWindows::open() convenience constructor
 
-The `KomradeClient::from_config` calls `TmuxWindows::open()` which may not exist. We need a way to create `TmuxWindows<TmuxContext>` that checks tmux availability.
+The `Client::from_config` calls `TmuxWindows::open()` which may not exist. We need a way to create `TmuxWindows<TmuxContext>` that checks tmux availability.
 
 **Files:**
 - Modify: `komrade-tmux/src/window/tmux_windows.rs`
@@ -1190,26 +1190,26 @@ git commit -m "feat: add TmuxWindows::open() convenience constructor"
 
 **Step 1: Update Client references**
 
-The CLI uses `Client::from_config(config)` which now is `KomradeClient::from_config(config)`.
+The CLI uses `Client::from_config(config)` which now is `Client::from_config(config)`.
 Update the import and type references.
 
 ```rust
 use clap::Args;
 use komrade_core::prelude::*;
 use komrade_core::config_resolver::ConfigResolver;
-use komrade_core::client::{KomradeClient, ClientError};
+use komrade_core::client::{Client, ClientError};
 use std::path::PathBuf;
 
 // ... parse_git_config stays the same ...
 
 impl GlobalArgs {
-    pub fn client(&self) -> Result<KomradeClient<DefaultContext, TmuxWindows<TmuxContext>>, ClientError> {
+    pub fn client(&self) -> Result<Client<DefaultContext, TmuxWindows<TmuxContext>>, ClientError> {
         let mut config = ConfigResolver::load(self.config.clone())
             .or_raise(|| ClientError::ConfigFailed)?;
         if !self.git_config.is_empty() {
             config.git = config.git.merge(&self.git_config);
         }
-        KomradeClient::from_config(config)
+        Client::from_config(config)
     }
 }
 ```
@@ -1225,7 +1225,7 @@ Expected: May need further CLI fixes
 
 ```bash
 git add komrade-cli/src/cmd/global.rs
-git commit -m "fix: update CLI to use new KomradeClient API"
+git commit -m "fix: update CLI to use new Client API"
 ```
 
 ---
