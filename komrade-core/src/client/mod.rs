@@ -4,7 +4,10 @@ use crate::prelude::*;
 use crate::window::SessionWindows;
 
 mod remove;
-pub use remove::{RemoveSessionError, RemoveSessionOpts, RemoveSessionOutput};
+pub use remove::{
+    RemoveSessionError, RemoveSessionInfo, RemoveSessionOpts, RemoveSessionOutput, SessionInfo,
+    WindowInfo,
+};
 
 mod prune;
 pub use prune::{PruneSessionsError, PruneSessionsOpts, PruneSessionsOutput};
@@ -21,7 +24,7 @@ pub use list::{ListSessionsError, ListSessionsOpts, ListSessionsOutput};
 use komrade_tmux::{TmuxContext, TmuxWindows, Windows};
 
 /// Type alias for session confirmation callback.
-type SessionConfirmFn = Box<dyn FnOnce(&Session) -> bool>;
+type SessionConfirmFn = Box<dyn FnOnce(&RemoveSessionInfo) -> bool>;
 /// Type alias for sessions list confirmation callback.
 type SessionsConfirmFn = Box<dyn FnOnce(&[Session]) -> bool>;
 

@@ -17,6 +17,7 @@ pub enum MockCall {
 pub struct MockWindow {
     id: WindowId,
     name: String,
+    index: usize,
     calls: Mutex<Vec<MockCall>>,
     option_values: Mutex<Vec<(String, String)>>,
 }
@@ -26,6 +27,7 @@ impl MockWindow {
         Self {
             id,
             name: name.to_string(),
+            index: 0,
             calls: Mutex::new(Vec::new()),
             option_values: Mutex::new(Vec::new()),
         }
@@ -51,6 +53,10 @@ impl Window for MockWindow {
 
     fn name(&self) -> &str {
         &self.name
+    }
+
+    fn index(&self) -> usize {
+        self.index
     }
 
     fn select(&self) -> Result<(), TmuxError> {
@@ -129,7 +135,8 @@ impl Windows for MockWindows {
         Ok(windows
             .iter()
             .map(|w| {
-                let mock = MockWindow::new(w.id.clone(), &w.name);
+                let mut mock = MockWindow::new(w.id.clone(), &w.name);
+                mock.index = w.index;
                 let opts = w.option_values.lock().unwrap();
                 for (k, v) in opts.iter() {
                     mock.option_values

@@ -20,6 +20,47 @@ pub enum RemoveSessionError {
     GitRequired,
 }
 
+/// Plain data about a tmux window.
+pub struct WindowInfo {
+    pub name: String,
+    pub index: usize,
+}
+
+impl<W: Window> From<&W> for WindowInfo {
+    fn from(window: &W) -> Self {
+        Self {
+            name: window.name().to_string(),
+            index: window.index(),
+        }
+    }
+}
+
+/// Plain data about a session.
+pub struct SessionInfo {
+    pub short_id: String,
+    pub dir_name: Option<String>,
+    pub branch: String,
+    pub path: String,
+}
+
+impl From<&Session> for SessionInfo {
+    fn from(session: &Session) -> Self {
+        Self {
+            short_id: session.short_id().to_string(),
+            dir_name: session.dir_name().map(|s| s.to_string()),
+            branch: session.branch.clone(),
+            path: session.path.display().to_string(),
+        }
+    }
+}
+
+/// Information about a session being removed, passed to the confirmation callback.
+pub struct RemoveSessionInfo {
+    pub session: SessionInfo,
+    /// Associated tmux window, if any.
+    pub window: Option<WindowInfo>,
+}
+
 #[derive(Default)]
 pub struct RemoveSessionOpts {
     pub force: bool,
@@ -32,7 +73,7 @@ impl RemoveSessionOpts {
         self
     }
 
-    pub fn confirm<F: FnOnce(&Session) -> bool + 'static>(mut self, f: F) -> Self {
+    pub fn confirm<F: FnOnce(&RemoveSessionInfo) -> bool + 'static>(mut self, f: F) -> Self {
         self.confirm = Some(Box::new(f));
         self
     }
@@ -61,11 +102,20 @@ pub fn remove_session<C: Context>(
         },
     };
 
+    // Look up associated tmux window (before confirmation so we can show it)
+    let window = ctx
+        .windows()
+        .and_then(|sw| sw.find_by_session(session.id.as_str()).ok().flatten());
+
     // Confirmation
-    if let Some(confirm) = opts.confirm
-        && !confirm(&session)
-    {
-        bail!(RemoveSessionError::Cancelled);
+    if let Some(confirm) = opts.confirm {
+        let info = RemoveSessionInfo {
+            session: (&session).into(),
+            window: window.as_ref().map(|w| w.into()),
+        };
+        if !confirm(&info) {
+            bail!(RemoveSessionError::Cancelled);
+        }
     }
 
     // Check worktree status and remove (skip for stale sessions)
@@ -96,8 +146,7 @@ pub fn remove_session<C: Context>(
         .or_raise(|| RemoveSessionError::WorktreeFailed)?;
 
     // Kill window if it exists
-    if let Some(sw) = ctx.windows()
-        && let Ok(Some(window)) = sw.find_by_session(session.id.as_str())
+    if let Some(window) = window
         && let Err(e) = window.kill()
     {
         tracing::debug!(session_id = %session.id, error = %e, "Failed to kill window");

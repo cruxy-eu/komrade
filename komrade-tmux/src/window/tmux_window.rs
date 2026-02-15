@@ -8,12 +8,13 @@ use super::context::Context;
 pub struct TmuxWindow<C: Context> {
     id: WindowId,
     name: String,
+    index: usize,
     ctx: Arc<C>,
 }
 
 impl<C: Context> TmuxWindow<C> {
-    pub fn new(id: WindowId, name: String, ctx: Arc<C>) -> Self {
-        Self { id, name, ctx }
+    pub fn new(id: WindowId, name: String, index: usize, ctx: Arc<C>) -> Self {
+        Self { id, name, index, ctx }
     }
 
     fn client(&self) -> Client<&C::Backend> {
@@ -28,6 +29,10 @@ impl<C: Context> Window for TmuxWindow<C> {
 
     fn name(&self) -> &str {
         &self.name
+    }
+
+    fn index(&self) -> usize {
+        self.index
     }
 
     fn select(&self) -> Result<(), TmuxError> {
@@ -63,6 +68,7 @@ impl<C: Context> Window for TmuxWindow<C> {
         let result = self
             .client()
             .show_options()
+            .window()
             .target(&self.id.to_string())
             .option(option)
             .value_only()
@@ -78,6 +84,7 @@ impl<C: Context> Window for TmuxWindow<C> {
     fn set_option(&self, option: &str, value: &str) -> Result<(), TmuxError> {
         self.client()
             .set_option(option)
+            .window()
             .target(&self.id.to_string())
             .value(value)
             .execute()
@@ -93,7 +100,7 @@ mod tests {
     fn mock_window(backend: MockBackend) -> TmuxWindow<MockContext> {
         let ctx = Arc::new(MockContext::new(backend));
         let id = WindowId::new("@1").unwrap();
-        TmuxWindow::new(id, "test".to_string(), ctx)
+        TmuxWindow::new(id, "test".to_string(), 0, ctx)
     }
 
     #[test]
@@ -140,7 +147,7 @@ mod tests {
         let args = window.ctx.backend().last_args();
         assert_eq!(
             args,
-            vec!["set-option", "-t", "@1", "@my-option", "my-value"]
+            vec!["set-option", "-w", "-t", "@1", "@my-option", "my-value"]
         );
     }
 
@@ -151,7 +158,7 @@ mod tests {
         let value = window.get_option("@my-option").unwrap();
         assert_eq!(value, Some("my-value".to_string()));
         let args = window.ctx.backend().last_args();
-        assert_eq!(args, vec!["show-options", "-v", "-t", "@1", "@my-option"]);
+        assert_eq!(args, vec!["show-options", "-w", "-v", "-t", "@1", "@my-option"]);
     }
 
     #[test]
