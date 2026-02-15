@@ -94,7 +94,7 @@ impl<'a, G: GitBackend> WorktreeManager<'a, G> {
     ) -> Result<WorktreeResult, WorktreeError> {
         let dir_name = branch.replace('/', "-");
         let (branch_name, dir_name) = self.resolve_conflict(branch, &dir_name, &opts)?;
-        self.create_worktree(&branch_name, &dir_name, &opts)
+        self.create(&branch_name, &dir_name, &opts)
     }
 
     /// Create a worktree from a natural-language prompt.
@@ -112,10 +112,10 @@ impl<'a, G: GitBackend> WorktreeManager<'a, G> {
         let branch = builder.build();
         let dir_name = builder.worktree_dir_name();
         let (branch_name, dir_name) = self.resolve_conflict(&branch, &dir_name, &opts)?;
-        self.create_worktree(&branch_name, &dir_name, &opts)
+        self.create(&branch_name, &dir_name, &opts)
     }
 
-    fn create_worktree(
+    fn create(
         &self,
         branch_name: &str,
         dir_name: &str,
@@ -264,7 +264,7 @@ mod tests {
         let manager = WorktreeManager::new(mock, &config, &branch_config, Some(dir.path()));
 
         let result = manager
-            .create_worktree("feat/login", "feat-login", &CreateOpts::default())
+            .create("feat/login", "feat-login", &CreateOpts::default())
             .unwrap();
 
         assert_eq!(result.path, worktrees_dir.join("feat-login"));
@@ -284,7 +284,7 @@ mod tests {
         let manager = WorktreeManager::new(mock, &config, &branch_config, None);
 
         let result = manager
-            .create_worktree("feat/login", "feat-login", &CreateOpts::default())
+            .create("feat/login", "feat-login", &CreateOpts::default())
             .unwrap();
 
         // Should fallback to parent of repo root
@@ -304,7 +304,7 @@ mod tests {
         let manager = WorktreeManager::new(mock, &config, &branch_config, Some(dir.path()));
 
         let result = manager
-            .create_worktree("fix/bug", "fix-bug", &CreateOpts::default())
+            .create("fix/bug", "fix-bug", &CreateOpts::default())
             .unwrap();
 
         assert_eq!(result.path, worktrees_dir.join("fix-bug"));
@@ -323,7 +323,7 @@ mod tests {
         let manager = WorktreeManager::new(mock, &config, &branch_config, Some(dir.path()));
 
         let result = manager
-            .create_worktree(
+            .create(
                 "feat/test",
                 "feat-test",
                 &CreateOpts {
@@ -434,7 +434,7 @@ mod tests {
         let manager = WorktreeManager::new(mock, &config, &branch_config, Some(dir.path()));
 
         let result = manager
-            .create_worktree(
+            .create(
                 "feat/copy-test",
                 "feat-copy-test",
                 &CreateOpts {
@@ -480,7 +480,7 @@ mod tests {
         let manager = WorktreeManager::new(mock, &config, &branch_config, Some(dir.path()));
 
         let result = manager
-            .create_worktree(
+            .create(
                 "feat/exclude-test",
                 "feat-exclude-test",
                 &CreateOpts {
