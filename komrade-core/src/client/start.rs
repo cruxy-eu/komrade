@@ -98,18 +98,6 @@ pub fn start_session<C: Context>(
                 return Err(GitError::BranchExists(branch_name.clone()))
                     .or_raise(|| StartSessionError::BranchFailed);
             }
-            OnConflict::Reuse => {
-                let sessions = ctx
-                    .sessions()
-                    .list(ListOpts::new())
-                    .or_raise(|| StartSessionError::SessionFailed)?;
-                if let Some(existing) = sessions.iter().find(|s| s.branch == branch_name) {
-                    return Ok(StartSessionOutput {
-                        session: existing.clone(),
-                        opened: false,
-                    });
-                }
-            }
             OnConflict::Suffix => {
                 let base_branch = branch_name.clone();
                 let base_dir = dir_name.clone();

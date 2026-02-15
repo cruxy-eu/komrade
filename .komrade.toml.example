@@ -36,7 +36,6 @@ default_type = "feat"
 # Behavior when a branch with the same name already exists.
 # Options:
 #   "error"  - Fail with an error (default)
-#   "reuse"  - Reuse the existing branch and worktree
 #   "suffix" - Add a numeric suffix (e.g., feat/my-feature-2)
 #
 # Default: "error"

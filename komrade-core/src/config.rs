@@ -228,8 +228,6 @@ pub enum OnConflict {
     /// Fail with an error (default)
     #[default]
     Error,
-    /// Reuse the existing branch and worktree if it exists
-    Reuse,
     /// Add a numeric suffix to create a unique branch (e.g., feat/fix-bug-2)
     Suffix,
 }
