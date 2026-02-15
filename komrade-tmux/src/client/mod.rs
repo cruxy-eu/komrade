@@ -1,0 +1,92 @@
+use crate::prelude::*;
+
+mod cmd;
+pub use cmd::*;
+mod raw;
+pub use raw::RawBackend;
+
+pub trait Backend: Send + Sync {
+    fn call<A: Args>(&self, args: &A) -> Result<CmdProcess, TmuxError>;
+}
+
+pub trait Operations<B: Backend> {
+    fn is_available(&self) -> bool;
+    fn find_window(&self, match_string: &str) -> FindWindow<'_, B>;
+    fn kill_window(&self) -> KillWindow<'_, B>;
+    fn list_windows(&self) -> ListWindows<'_, B>;
+    fn new_window(&self) -> NewWindow<'_, B>;
+    fn rename_window(&self, new_name: &str) -> RenameWindow<'_, B>;
+    fn select_window(&self) -> SelectWindow<'_, B>;
+    fn send_keys(&self) -> SendKeys<'_, B>;
+    fn set_option(&self, option: &str) -> SetOption<'_, B>;
+    fn show_options(&self) -> ShowOptions<'_, B>;
+    fn split_window(&self) -> SplitWindow<'_, B>;
+}
+
+pub struct Client<B: Backend> {
+    backend: B,
+}
+
+impl<B: Backend> Client<B> {
+    pub fn with_backend(backend: B) -> Self {
+        Self { backend }
+    }
+}
+
+impl<B: Backend> Operations<B> for Client<B> {
+    fn find_window(&self, match_string: &str) -> FindWindow<'_, B> {
+        FindWindow::new(&self.backend, match_string)
+    }
+
+    fn kill_window(&self) -> KillWindow<'_, B> {
+        KillWindow::new(&self.backend)
+    }
+
+    fn list_windows(&self) -> ListWindows<'_, B> {
+        ListWindows::new(&self.backend)
+    }
+
+    fn new_window(&self) -> NewWindow<'_, B> {
+        NewWindow::new(&self.backend)
+    }
+
+    fn rename_window(&self, new_name: &str) -> RenameWindow<'_, B> {
+        RenameWindow::new(&self.backend, new_name)
+    }
+
+    fn select_window(&self) -> SelectWindow<'_, B> {
+        SelectWindow::new(&self.backend)
+    }
+
+    fn send_keys(&self) -> SendKeys<'_, B> {
+        SendKeys::new(&self.backend)
+    }
+
+    fn set_option(&self, option: &str) -> SetOption<'_, B> {
+        SetOption::new(&self.backend, option)
+    }
+
+    fn show_options(&self) -> ShowOptions<'_, B> {
+        ShowOptions::new(&self.backend)
+    }
+
+    fn split_window(&self) -> SplitWindow<'_, B> {
+        SplitWindow::new(&self.backend)
+    }
+
+    fn is_available(&self) -> bool {
+        todo!()
+    }
+}
+
+impl Client<RawBackend> {
+    pub fn raw() -> Self {
+        Self::with_backend(RawBackend::new())
+    }
+}
+
+impl<B: Backend> Backend for &B {
+    fn call<A: Args>(&self, args: &A) -> Result<CmdProcess, TmuxError> {
+        (*self).call(args)
+    }
+}

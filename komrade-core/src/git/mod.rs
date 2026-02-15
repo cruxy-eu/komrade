@@ -90,7 +90,7 @@ impl GitBackend for Box<dyn GitBackend> {
     }
 }
 
-impl GitBackend for &dyn GitBackend {
+impl<T: GitBackend + ?Sized> GitBackend for &T {
     fn repo_root(&self) -> Result<PathBuf, GitError> {
         (**self).repo_root()
     }

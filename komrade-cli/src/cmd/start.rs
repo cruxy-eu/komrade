@@ -44,6 +44,8 @@ pub fn start(args: StartArgs) -> Result<(), CmdError> {
     if let Ok(cwd) = std::env::current_dir() {
         opts = opts.cwd(cwd);
     }
+    // Pass --no-tmux flag as inverted open option
+    opts = opts.open(!args.no_tmux);
 
     let output = client
         .start_session(&prompt, opts)
@@ -51,6 +53,10 @@ pub fn start(args: StartArgs) -> Result<(), CmdError> {
 
     println!("Created session at: {}", output.session.path.display());
     println!("Session ID: {}", output.session.short_id());
+
+    if output.opened {
+        println!("Tmux window opened");
+    }
 
     Ok(())
 }

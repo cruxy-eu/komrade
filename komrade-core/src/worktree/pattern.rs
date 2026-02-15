@@ -142,7 +142,7 @@ mod tests {
 
     #[test]
     fn test_pattern_set_basic() {
-        let set = PatternSet::new(&vec![".envrc".to_string()]).unwrap();
+        let set = PatternSet::new(&[".envrc".to_string()]).unwrap();
 
         assert!(set.is_match(".envrc"));
         assert!(!set.is_match("other.txt"));
@@ -150,7 +150,7 @@ mod tests {
 
     #[test]
     fn test_pattern_set_multiple() {
-        let set = PatternSet::new(&vec![
+        let set = PatternSet::new(&[
             ".envrc".to_string(),
             "*.local".to_string(),
             "config/**".to_string(),
@@ -173,7 +173,7 @@ mod tests {
 
     #[test]
     fn test_pattern_set_is_match_path() {
-        let set = PatternSet::new(&vec!["**/*.json".to_string()]).unwrap();
+        let set = PatternSet::new(&["**/*.json".to_string()]).unwrap();
 
         assert!(set.is_match_path(Path::new("config.json")));
         assert!(set.is_match_path(Path::new("dir/settings.json")));

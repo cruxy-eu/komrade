@@ -4,13 +4,12 @@ mod common;
 
 use common::TempRepo;
 use komrade_core::{RemoveSessionOpts, StartSessionOpts};
-use tempfile::tempdir;
+
 
 #[test]
 fn deletes_worktree() {
     let repo = TempRepo::new();
-    let registry_dir = tempdir().unwrap();
-    let client = repo.client(registry_dir.path()).build();
+    let client = repo.client().build();
 
     let result = client
         .start_session("temporary work", StartSessionOpts::default())

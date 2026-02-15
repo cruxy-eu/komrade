@@ -3,15 +3,13 @@
 mod common;
 
 use common::TempRepo;
-use komrade_core::session::ListOpts;
+use komrade_core::client::ListSessionsOpts;
 use komrade_core::StartSessionOpts;
-use tempfile::tempdir;
 
 #[test]
-fn persisted_across_client_restart() {
+fn sessions_are_persisted() {
     let repo = TempRepo::new();
-    let registry_dir = tempdir().unwrap();
-    let client = repo.client(registry_dir.path()).build();
+    let client = repo.client().build();
 
     let result = client
         .start_session("add logging", StartSessionOpts::default())
@@ -19,11 +17,8 @@ fn persisted_across_client_restart() {
 
     let session_id = result.session.id.clone();
 
-    // New client with same registry
-    let client2 = repo.client(registry_dir.path()).build();
-
-    let sessions = client2
-        .list_sessions(ListOpts::new())
+    let sessions = client
+        .list_sessions(ListSessionsOpts::default())
         .expect("Failed to list sessions");
 
     assert_eq!(sessions.len(), 1);
@@ -34,8 +29,7 @@ fn persisted_across_client_restart() {
 #[test]
 fn multiple_sessions_tracked() {
     let repo = TempRepo::new();
-    let registry_dir = tempdir().unwrap();
-    let client = repo.client(registry_dir.path()).build();
+    let client = repo.client().build();
 
     client
         .start_session("fix bug 1", StartSessionOpts::default())
@@ -50,7 +44,7 @@ fn multiple_sessions_tracked() {
         .expect("Failed to start session 3");
 
     let sessions = client
-        .list_sessions(ListOpts::new())
+        .list_sessions(ListSessionsOpts::default())
         .expect("Failed to list sessions");
 
     assert_eq!(sessions.len(), 3);

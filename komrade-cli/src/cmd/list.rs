@@ -2,7 +2,7 @@ use crate::cmd::CmdError;
 use crate::cmd::global::{GlobalArgs, HasGlobalArgs, ToClient};
 use crate::fmt::table::Table;
 use clap::Args;
-use komrade_core::ListOpts;
+use komrade_core::client::ListSessionsOpts;
 use komrade_core::prelude::*;
 
 /// Arguments for the list command.
@@ -21,7 +21,7 @@ impl HasGlobalArgs for ListArgs {
 pub fn list(args: ListArgs) -> Result<(), CmdError> {
     let client = args.client().or_raise(|| CmdError::failed("Failed to create client"))?;
     let sessions = client
-        .list_sessions(ListOpts::new())
+        .list_sessions(ListSessionsOpts::default())
         .or_raise(|| CmdError::failed("Failed to list sessions"))?;
 
     if sessions.is_empty() {

@@ -4,181 +4,19 @@
 use crate::ConfigResolver;
 use crate::branch::BranchNameBuilder;
 use crate::config::{Config, OnConflict};
-use crate::git::{GitBackend, GitoxideBackend};
+use crate::git::{GitBackend, GitError, GitoxideBackend};
 use crate::prelude::*;
 use crate::session::{ListOpts, Registry, RegistryError, Session};
+use crate::window::{SessionWindows, TMUX_SESSION_ID_KEY};
 use crate::worktree::{CreateOptions, WorktreeManager};
-use komrade_tmux::{TmuxError, TmuxWindow, Window, generate_window_name};
+use exn::OptionExt;
+use komrade_tmux::{Tmux, TmuxBackend, TmuxError};
 use std::path::PathBuf;
+use std::sync::Arc;
 use thiserror::Error;
 
-/// Tmux window option key used to associate a tmux window with a komrade session.
-/// This allows finding and managing tmux windows for sessions.
-const TMUX_SESSION_ID_KEY: &str = "@komrade_session";
-
-/// Type alias for session confirmation callback.
-type SessionConfirmFn = Box<dyn FnOnce(&Session) -> bool>;
-/// Type alias for sessions list confirmation callback.
-type SessionsConfirmFn = Box<dyn FnOnce(&[Session]) -> bool>;
-
-#[derive(Error, Debug)]
-pub enum ClientError {
-    #[error("Failed to load configuration")]
-    ConfigFailed,
-    #[error("Failed to open git repository")]
-    GitFailed,
-    #[error("Failed to initialize session store")]
-    SessionStoreFailed,
-}
-
-#[derive(Error, Debug)]
-#[error("Git repository not available")]
-struct GitUnavailable;
-
-#[derive(Error, Debug)]
-pub enum RemoveSessionError {
-    #[error("No session found matching '{0}'")]
-    NotFound(String),
-    #[error("Multiple sessions match '{0}'")]
-    Ambiguous(String, Vec<Session>),
-    #[error("Removal cancelled")]
-    Cancelled,
-    #[error("Session has uncommitted changes. Use --force to remove anyway.")]
-    UncommittedChanges,
-    #[error("Session has unpushed commits. Use --force to remove anyway.")]
-    UnpushedCommits,
-    #[error("Failed to remove worktree")]
-    WorktreeFailed,
-    #[error("This operation requires a git repository")]
-    GitRequired,
-}
-
-#[derive(Default)]
-pub struct RemoveSessionOpts {
-    pub force: bool,
-    pub confirm: Option<SessionConfirmFn>,
-}
-
-impl RemoveSessionOpts {
-    pub fn force(mut self, force: bool) -> Self {
-        self.force = force;
-        self
-    }
-
-    pub fn confirm<F: FnOnce(&Session) -> bool + 'static>(mut self, f: F) -> Self {
-        self.confirm = Some(Box::new(f));
-        self
-    }
-}
-
-#[derive(Debug)]
-pub struct RemoveSessionOutput {
-    pub session: Session,
-}
-
-#[derive(Error, Debug)]
-pub enum PruneSessionsError {
-    #[error("Pruning cancelled")]
-    Cancelled,
-    #[error("Failed to prune sessions")]
-    PruneFailed,
-}
-
-#[derive(Default)]
-pub struct PruneSessionsOpts {
-    pub dry_run: bool,
-    pub confirm: Option<SessionsConfirmFn>,
-}
-
-impl PruneSessionsOpts {
-    pub fn dry_run(mut self, dry_run: bool) -> Self {
-        self.dry_run = dry_run;
-        self
-    }
-
-    pub fn confirm<F: FnOnce(&[Session]) -> bool + 'static>(mut self, f: F) -> Self {
-        self.confirm = Some(Box::new(f));
-        self
-    }
-}
-
-#[derive(Debug)]
-pub struct PruneSessionsOutput {
-    pub sessions: Vec<Session>,
-    pub dry_run: bool,
-}
-
-#[derive(Error, Debug)]
-pub enum StartSessionError {
-    #[error("Failed to create branch")]
-    BranchFailed,
-    #[error("Failed to create worktree")]
-    WorktreeFailed,
-    #[error("Failed to create session")]
-    SessionFailed,
-    #[error("This operation requires a git repository")]
-    GitRequired,
-}
-
-#[derive(Error, Debug)]
-pub enum OpenSessionError {
-    #[error("No session found matching '{0}'")]
-    NotFound(String),
-    #[error("Multiple sessions match '{0}'")]
-    Ambiguous(String, Vec<Session>),
-    #[error("Session is stale (worktree no longer exists)")]
-    Stale(Session),
-    #[error("Not inside a tmux session")]
-    NotInsideTmux,
-    #[error("Failed to interact with tmux")]
-    TmuxFailed(#[from] TmuxError),
-}
-
-/// Whether the session window was newly created or switched to an existing one.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum OpenSessionAction {
-    /// Switched to an existing tmux window
-    Switched,
-    /// Created a new tmux window
-    Created,
-}
-
-pub struct OpenSessionOutput {
-    pub session: Session,
-    pub action: OpenSessionAction,
-}
-
-
-#[derive(Default)]
-pub struct StartSessionOpts {
-    pub branch: Option<String>,
-    pub cwd: Option<PathBuf>,
-}
-
-impl StartSessionOpts {
-    pub fn branch(mut self, branch: impl Into<String>) -> Self {
-        self.branch = Some(branch.into());
-        self
-    }
-
-    pub fn cwd(mut self, cwd: impl Into<PathBuf>) -> Self {
-        self.cwd = Some(cwd.into());
-        self
-    }
-}
-
-#[derive(Debug)]
-pub struct StartSessionOutput {
-    pub session: Session,
-    pub config: Config,
-}
-
-/// Client for komrade operations.
-pub struct Client {
-    config: Config,
-    registry: Registry,
-    git: Option<Box<dyn GitBackend>>,
-}
+// Re-export for backward compatibility
+use komrade_tmux::Window;
 
 impl Client {
     /// Create a new client with the default config.
@@ -197,29 +35,52 @@ impl Client {
     /// Create a client from a config.
     pub fn from_config(config: Config) -> Result<Self, ClientError> {
         let git = Self::open_git(&config).ok();
+        let tmux = Self::open_tmux(&config).ok();
         let registry = Registry::new().or_raise(|| ClientError::SessionStoreFailed)?;
+
+        // Try to open TmuxManager (will be None if not inside tmux)
+
         Ok(Self {
             config,
             registry,
             git,
+            tmux,
         })
     }
 
-    fn open_git(config: &Config) -> std::result::Result<Box<dyn GitBackend>, crate::git::GitError> {
-        use crate::worktree::expand_path;
-        let backend = match (&config.worktree.repo, &config.config_dir) {
-            (Some(repo_path), Some(config_dir)) => {
-                let resolved = expand_path(repo_path, config_dir);
-                GitoxideBackend::open(Some(&resolved), config.git.clone())?
-            }
-            _ => GitoxideBackend::open(None, config.git.clone())?,
-        };
+    fn open_git(config: &Config) -> Result<Box<dyn GitBackend>, git::GitError> {
+        let backend = GitoxideBackend::open(None, config.git.clone())?;
+        Ok(Box::new(backend))
+    }
+
+    fn worktrees<G>(&self) -> Result<WorktreeManager<G>, WorktreesUnavailable>
+    where
+        G: GitBackend,
+    {
+        let git = self.require_git().or_raise(|| WorktreesUnavailable)?;
+
+        let worktrees = WorktreeManager::new(
+            git,
+            &self.config.worktree,
+            self.config.config_dir.as_deref(),
+        );
+
+        Ok(worktrees)
+    }
+
+    fn open_tmux(config: &Config) -> std::core::Result<dyn TmuxBackend, tmux::TmuxError> {
+        let backend = Tmux::open()?;
         Ok(Box::new(backend))
     }
 
     /// Use a custom git backend (for testing).
-    pub fn with_backend(mut self, git: impl GitBackend + 'static) -> Self {
+    pub fn with_git_backend(mut self, git: impl GitBackend + 'static) -> Self {
         self.git = Some(Box::new(git));
+        self
+    }
+
+    pub fn with_tmux_backend(mut self, tmux: impl TmuxBackend + 'static) -> Self {
+        self.tmux = Some(Box::new(tmux));
         self
     }
 
@@ -236,15 +97,11 @@ impl Client {
 
     /// Get the git backend, or an error if not available.
     fn require_git(&self) -> Result<&dyn GitBackend, GitUnavailable> {
-        self.git
-            .as_deref()
-            .ok_or(GitUnavailable)
-            .map_err(Exn::new)
+        self.git.as_deref().ok_or_raise(|| GitUnavailable)
     }
 
-    /// List sessions.
-    pub fn list_sessions(&self, opts: ListOpts) -> Result<Vec<Session>, RegistryError> {
-        self.registry.list(opts).map_err(Exn::new)
+    fn require_tmux(&self) -> Result<&dyn TmuxBackend, TmuxUnavailable> {
+        self.tmux.as_deref().ok_or_raise(|| TmuxUnavailable)
     }
 
     /// Remove a session by query.
@@ -272,7 +129,9 @@ impl Client {
 
         // Check worktree status and remove (skip for stale sessions)
         if !session.is_stale() {
-            let git = self.require_git().or_raise(|| RemoveSessionError::GitRequired)?;
+            let git = self
+                .require_git()
+                .or_raise(|| RemoveSessionError::GitRequired)?;
 
             let has_uncommitted = git
                 .has_uncommitted_changes(&session.path)
@@ -298,9 +157,18 @@ impl Client {
             .or_raise(|| RemoveSessionError::WorktreeFailed)?;
 
         // Kill tmux window if it exists
-        if let Ok(Some(window)) = Window::find_by(TMUX_SESSION_ID_KEY, session.id.as_str()) {
-            if let Err(e) = window.kill() {
-                tracing::debug!(session_id = %session.id, error = %e, "Failed to kill tmux window");
+        if let Some(ref tmux) = self.tmux {
+            if let Ok(Some(window)) = tmux.find_by_session(session.id.as_str()) {
+                if let Err(e) = window.kill() {
+                    tracing::debug!(session_id = %session.id, error = %e, "Failed to kill tmux window");
+                }
+            }
+        } else {
+            // Fallback to legacy Window for backward compatibility
+            if let Ok(Some(window)) = Window::find_by(TMUX_SESSION_ID_KEY, session.id.as_str()) {
+                if let Err(e) = window.kill() {
+                    tracing::debug!(session_id = %session.id, error = %e, "Failed to kill tmux window");
+                }
             }
         }
 
@@ -311,10 +179,7 @@ impl Client {
     ///
     /// This will find or create a tmux window for the session.
     pub fn open_session(&self, query: &str) -> Result<OpenSessionOutput, OpenSessionError> {
-        // Check if we're inside tmux
-        if !TmuxWindow::is_inside_tmux() {
-            bail!(OpenSessionError::NotInsideTmux);
-        }
+        let tmux = self.tmux.as_ref().ok_or(OpenSessionError::TmuxRequired)?;
 
         // Find session
         let session = match self.registry.find_one(query) {
@@ -331,52 +196,23 @@ impl Client {
             bail!(OpenSessionError::Stale(session));
         }
 
-        // Try to find existing tmux window for this session
-        let existing_window = Window::find_by(TMUX_SESSION_ID_KEY, session.id.as_str())
+        // Find or create tmux window for this session
+        let (window, created) = tmux
+            .find_or_create_for_session(&session)
             .map_err(OpenSessionError::TmuxFailed)?;
 
-        if let Some(window) = existing_window {
-            // Window exists, switch to it
-            window.select().map_err(OpenSessionError::TmuxFailed)?;
-            return Ok(OpenSessionOutput {
-                session,
-                action: OpenSessionAction::Switched,
-            });
+        // If window already existed, switch to it
+        if !created {
+            window.open().map_err(OpenSessionError::TmuxFailed)?;
         }
 
-        // Create a new window
-        let tmux = TmuxWindow::new(&self.config.tmux);
-        let name_source = if session.prompt.is_empty() {
-            session.dir_name().unwrap_or(session.short_id())
+        let action = if created {
+            OpenSessionAction::Created
         } else {
-            &session.prompt
-        };
-        let window_name =
-            generate_window_name(name_source).map_err(OpenSessionError::TmuxFailed)?;
-
-        // Check if a layout is configured
-        let layout = tmux
-            .load_layout(self.config.config_dir.as_deref())
-            .map_err(OpenSessionError::TmuxFailed)?;
-
-        let window_id = if let Some(layout) = layout {
-            tmux.create_with_layout(&window_name, &session.path, &layout)
-                .map_err(OpenSessionError::TmuxFailed)?
-        } else {
-            tmux.create(&window_name, &session.path)
-                .map_err(OpenSessionError::TmuxFailed)?
+            OpenSessionAction::Switched
         };
 
-        // Store session ID in window option for later lookup
-        let window = Window::from_id(&window_id);
-        if let Err(e) = window.set_option(TMUX_SESSION_ID_KEY, session.id.as_str()) {
-            tracing::debug!(session_id = %session.id, window_id = %window_id, error = %e, "Failed to set tmux window option");
-        }
-
-        Ok(OpenSessionOutput {
-            session,
-            action: OpenSessionAction::Created,
-        })
+        Ok(OpenSessionOutput { session, action })
     }
 
     /// Start a new session.
@@ -388,9 +224,11 @@ impl Client {
     ) -> Result<StartSessionOutput, StartSessionError> {
         use crate::git::GitError;
 
-        let git = self.require_git().or_raise(|| StartSessionError::GitRequired)?;
+        let git = self
+            .require_git()
+            .or_raise(|| StartSessionError::GitRequired)?;
 
-        // Build branch name
+        // TODO MOVE THIS BRANCH SHIT TO WORKTREE MANAGER
         let explicit_branch = opts.branch.is_some();
         let (mut branch_name, mut dir_name) = if let Some(branch) = opts.branch.clone() {
             let dir = branch.replace('/', "-");
@@ -430,7 +268,7 @@ impl Client {
                     if let Some(existing) = sessions.iter().find(|s| s.branch == branch_name) {
                         return Ok(StartSessionOutput {
                             session: existing.clone(),
-                            config: self.config.clone(),
+                            opened: false,
                         });
                     }
                 }
@@ -490,10 +328,44 @@ impl Client {
             .save(&session)
             .or_raise(|| StartSessionError::SessionFailed)?;
 
-        Ok(StartSessionOutput {
-            session,
-            config: self.config.clone(),
-        })
+        // Open tmux window if requested and tmux is available
+        if opts.open {
+            let tmux = self
+                .require_tmux()
+                .or_raise(StartSessionError::TmuxRequired)?;
+
+            // Find or create tmux window for this session
+            let (window, created) = tmux
+                .find_or_create_for_session(&session)
+                .map_err(OpenSessionError::TmuxFailed)?;
+
+            // If window already existed, switch to it
+            if !created {
+                window.open().map_err(OpenSessionError::TmuxFailed)?;
+            }
+            .or_raise(StartSessionError::OpenWindowFailed)
+        }
+        // let opened = if opts.open {
+        //     if let Some(ref tmux) = self.tmux {
+        //         match tmux.create_for_session(&session) {
+        //             Ok(_window) => true,
+        //             Err(e) => {
+        //                 tracing::debug!(
+        //                     session_id = %session.id,
+        //                     error = %e,
+        //                     "Failed to create tmux window for session"
+        //                 );
+        //                 false
+        //             }
+        //         }
+        //     } else {
+        //         false
+        //     }
+        // } else {
+        //     false
+        // };
+
+        Ok(StartSessionOutput { session, opened })
     }
 
     /// Prune stale sessions (sessions whose worktree path no longer exists).
@@ -538,9 +410,19 @@ impl Client {
                 .or_raise(|| PruneSessionsError::PruneFailed)?;
 
             // Kill tmux window if it exists
-            if let Ok(Some(window)) = Window::find_by(TMUX_SESSION_ID_KEY, session.id.as_str()) {
-                if let Err(e) = window.kill() {
-                    tracing::debug!(session_id = %session.id, error = %e, "Failed to kill tmux window");
+            if let Some(ref tmux) = self.tmux {
+                if let Ok(Some(window)) = tmux.find_by_session(session.id.as_str()) {
+                    if let Err(e) = window.kill() {
+                        tracing::debug!(session_id = %session.id, error = %e, "Failed to kill tmux window");
+                    }
+                }
+            } else {
+                // Fallback to legacy Window for backward compatibility
+                if let Ok(Some(window)) = Window::find_by(TMUX_SESSION_ID_KEY, session.id.as_str())
+                {
+                    if let Err(e) = window.kill() {
+                        tracing::debug!(session_id = %session.id, error = %e, "Failed to kill tmux window");
+                    }
                 }
             }
         }
@@ -570,7 +452,8 @@ mod tests {
         let client = Client::new()
             .unwrap()
             .with_registry(registry)
-            .with_backend(git);
+            .with_git_backend(git)
+            .with_tmux_manager(None);
 
         let result = client.remove_session("nonexistent", RemoveSessionOpts::default());
         assert!(result.is_err());
@@ -596,7 +479,8 @@ mod tests {
         let client = Client::new()
             .unwrap()
             .with_registry(registry)
-            .with_backend(git);
+            .with_git_backend(git)
+            .with_tmux_manager(None);
 
         let result = client.remove_session("test", RemoveSessionOpts::default().confirm(|_| false));
 
@@ -624,7 +508,8 @@ mod tests {
         let client = Client::new()
             .unwrap()
             .with_registry(registry.clone())
-            .with_backend(git);
+            .with_git_backend(git)
+            .with_tmux_manager(None);
 
         let result = client.remove_session("test", RemoveSessionOpts::default());
 
@@ -650,7 +535,8 @@ mod tests {
         let client = Client::new()
             .unwrap()
             .with_registry(registry)
-            .with_backend(git);
+            .with_git_backend(git)
+            .with_tmux_manager(None);
 
         let result = client.remove_session("test", RemoveSessionOpts::default());
         assert!(result.is_err());
@@ -679,7 +565,8 @@ mod tests {
         let client = Client::new()
             .unwrap()
             .with_registry(registry.clone())
-            .with_backend(git);
+            .with_git_backend(git)
+            .with_tmux_manager(None);
 
         let result = client.remove_session("test", RemoveSessionOpts::default().force(true));
 
@@ -704,7 +591,8 @@ mod tests {
         let client = Client::new()
             .unwrap()
             .with_registry(registry)
-            .with_backend(git);
+            .with_git_backend(git)
+            .with_tmux_manager(None);
 
         let result = client.prune_sessions(PruneSessionsOpts::default());
 
@@ -733,7 +621,8 @@ mod tests {
         let client = Client::new()
             .unwrap()
             .with_registry(registry.clone())
-            .with_backend(git);
+            .with_git_backend(git)
+            .with_tmux_manager(None);
 
         let result = client.prune_sessions(PruneSessionsOpts::default());
 
@@ -765,7 +654,8 @@ mod tests {
         let client = Client::new()
             .unwrap()
             .with_registry(registry.clone())
-            .with_backend(git);
+            .with_git_backend(git)
+            .with_tmux_manager(None);
 
         let result = client.prune_sessions(PruneSessionsOpts::default().dry_run(true));
 
@@ -796,10 +686,10 @@ mod tests {
         let client = Client::new()
             .unwrap()
             .with_registry(registry.clone())
-            .with_backend(git);
+            .with_git_backend(git)
+            .with_tmux_manager(None);
 
-        let result =
-            client.prune_sessions(PruneSessionsOpts::default().confirm(|_| false));
+        let result = client.prune_sessions(PruneSessionsOpts::default().confirm(|_| false));
 
         assert!(result.is_err());
         assert!(matches!(
@@ -820,6 +710,7 @@ mod tests {
             config: Config::default(),
             registry,
             git: None,
+            tmux: None,
         };
 
         let result = client.start_session("test prompt", StartSessionOpts::default());
@@ -849,6 +740,7 @@ mod tests {
             config: Config::default(),
             registry,
             git: None,
+            tmux: None,
         };
 
         let result = client.list_sessions(ListOpts::new());
@@ -876,6 +768,7 @@ mod tests {
             config: Config::default(),
             registry: registry.clone(),
             git: None,
+            tmux: None,
         };
 
         let result = client.prune_sessions(PruneSessionsOpts::default());
@@ -904,6 +797,7 @@ mod tests {
             config: Config::default(),
             registry: registry.clone(),
             git: None,
+            tmux: None,
         };
 
         let result = client.remove_session("stale", RemoveSessionOpts::default());
@@ -930,6 +824,7 @@ mod tests {
             config: Config::default(),
             registry,
             git: None,
+            tmux: None,
         };
 
         let result = client.remove_session("test", RemoveSessionOpts::default());
@@ -939,5 +834,44 @@ mod tests {
             result.unwrap_err().as_error(),
             RemoveSessionError::GitRequired
         ));
+    }
+
+    #[test]
+    fn test_open_session_without_tmux_fails() {
+        let dir = tempdir().unwrap();
+        let registry = Registry::with_path(dir.path().to_path_buf()).unwrap();
+
+        let session = Session::builder()
+            .path(dir.path())
+            .branch("test")
+            .prompt("test")
+            .build();
+        registry.save(&session).unwrap();
+
+        let client = Client {
+            config: Config::default(),
+            registry,
+            git: None,
+            tmux: None,
+        };
+
+        let result = client.open_session("test");
+        assert!(result.is_err());
+        assert!(matches!(
+            result.unwrap_err().as_error(),
+            OpenSessionError::NotInsideTmux
+        ));
+    }
+
+    #[test]
+    fn test_start_session_opts_open_default() {
+        let opts = StartSessionOpts::default();
+        assert!(opts.open);
+    }
+
+    #[test]
+    fn test_start_session_opts_open_false() {
+        let opts = StartSessionOpts::default().open(false);
+        assert!(!opts.open);
     }
 }

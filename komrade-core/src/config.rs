@@ -162,9 +162,6 @@ pub struct Config {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct WorktreeConfig {
-    /// Path to the main repository (if running from outside a git repo)
-    #[serde(default)]
-    pub repo: Option<String>,
     #[serde(default = "default_worktree_target")]
     pub default_target: String,
     #[serde(default)]
@@ -188,11 +185,6 @@ pub struct WorktreeCopyConfig {
 impl WorktreeConfig {
     pub fn new() -> Self {
         Self::default()
-    }
-
-    pub fn with_repo(mut self, repo: impl Into<String>) -> Self {
-        self.repo = Some(repo.into());
-        self
     }
 
     pub fn with_default_target(mut self, target: impl Into<String>) -> Self {
@@ -270,7 +262,6 @@ impl Default for BranchConfig {
         }
     }
 }
-
 
 impl Config {
     pub fn load() -> Result<Self, ConfigError> {
@@ -354,7 +345,6 @@ impl Config {
                     layout_file: repo.tmux.layout_file.or(user.tmux.layout_file),
                 },
                 worktree: WorktreeConfig {
-                    repo: repo.worktree.repo.or(user.worktree.repo),
                     default_target: if repo.worktree.default_target == default_worktree_target() {
                         user.worktree.default_target
                     } else {

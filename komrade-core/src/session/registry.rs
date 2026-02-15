@@ -1,9 +1,36 @@
 use super::Session;
 use super::matcher::SessionMatch;
 use super::tree::SessionTree;
+use crate::prelude::*;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use thiserror::Error;
+
+pub trait SessionStore {
+    fn save(&self, session: &Session) -> Result<(), RegistryError>;
+    fn list(&self, opts: ListOpts) -> Result<Vec<Session>, RegistryError>;
+    fn get(&self, id: impl AsRef<str>) -> Result<Option<Session>, RegistryError>;
+
+    /// Find sessions matching a query (id, directory name, branch, or prompt word).
+    /// Returns all matching sessions. Caller decides how to handle 0, 1, or many results.
+    fn find(&self, query: &str) -> Result<Vec<Session>, RegistryError>;
+
+    /// Find exactly one session matching a query.
+    /// Returns an error if no session is found or if multiple sessions match.
+    fn find_one(&self, query: &str) -> Result<Session, RegistryError>;
+
+    /// Remove a session from the registry
+    fn remove(&self, id: impl AsRef<str>) -> Result<(), RegistryError>;
+
+    /// Get all sessions as a tree structure
+    /// Sessions are linked based on their `parent` field.
+    /// Sessions whose parent is not in the registry become root nodes (orphans).
+    /// Includes stale sessions (worktree path doesn't exist).
+    fn tree(&self) -> Result<SessionTree, RegistryError> {
+        let sessions = self.list(ListOpts::new())?;
+        Ok(SessionTree::build(sessions))
+    }
+}
 
 /// Options for listing sessions
 #[derive(Debug, Clone)]
@@ -80,9 +107,12 @@ impl Registry {
     fn session_path(&self, id: &str) -> PathBuf {
         self.sessions_dir.join(format!("{}.toml", id))
     }
+}
 
+impl SessionStore for Registry {
     /// Save a session to the registry
-    pub fn save(&self, session: &Session) -> Result<(), RegistryError> {
+    #[tracing::instrument(skip_all)]
+    fn save(&self, session: &Session) -> Result<(), RegistryError> {
         let path = self.session_path(session.id.as_str());
         let content = toml::to_string_pretty(session).map_err(RegistryError::SerializeError)?;
         fs::write(&path, content).map_err(RegistryError::WriteError)?;
@@ -91,7 +121,7 @@ impl Registry {
 
     /// List all sessions in the registry
     #[tracing::instrument(skip_all)]
-    pub fn list(&self, opts: ListOpts) -> Result<Vec<Session>, RegistryError> {
+    fn list(&self, opts: ListOpts) -> Result<Vec<Session>, RegistryError> {
         let mut sessions = Vec::new();
 
         let entries = fs::read_dir(&self.sessions_dir).map_err(RegistryError::ReadError)?;
@@ -99,7 +129,7 @@ impl Registry {
         for entry in entries.flatten() {
             let path = entry.path();
             if path.extension().is_some_and(|ext| ext == "toml") {
-                match self.load_session(&path) {
+                match Session::from_file(&path) {
                     Ok(session) => {
                         if opts.include_stale || !session.is_stale() {
                             sessions.push(session);
@@ -119,61 +149,40 @@ impl Registry {
     }
 
     /// Get a session by ID
-    pub fn get(&self, id: impl AsRef<str>) -> Result<Option<Session>, RegistryError> {
+    #[tracing::instrument(skip_all)]
+    fn get(&self, id: impl AsRef<str>) -> Result<Option<Session>, RegistryError> {
         let path = self.session_path(id.as_ref());
-        match self.load_session(&path) {
+        match Session::from_file(&path) {
             Ok(session) => Ok(Some(session)),
             Err(RegistryError::ReadError(e)) if e.kind() == std::io::ErrorKind::NotFound => {
                 Ok(None)
             }
-            Err(e) => Err(e),
+            Err(e) => Err(e.into()),
         }
     }
 
-    /// Find sessions matching a query (id, directory name, branch, or prompt word).
-    ///
-    /// Returns all matching sessions. Caller decides how to handle 0, 1, or many results.
     #[tracing::instrument(skip_all, fields(query))]
-    pub fn find(&self, query: &str) -> Result<Vec<Session>, RegistryError> {
+    fn find(&self, query: &str) -> Result<Vec<Session>, RegistryError> {
         let sessions = self.list(ListOpts::new())?;
         Ok(sessions.find_matches(query).into_iter().cloned().collect())
     }
 
-    /// Find exactly one session matching a query.
-    ///
-    /// Returns an error if no session is found or if multiple sessions match.
-    pub fn find_one(&self, query: &str) -> Result<Session, RegistryError> {
+    #[tracing::instrument(skip_all, fields(query))]
+    fn find_one(&self, query: &str) -> Result<Session, RegistryError> {
         let matches = self.find(query)?;
         match &matches[..] {
-            [] => Err(RegistryError::NotFound(query.to_string())),
+            [] => bail!(RegistryError::NotFound(query.to_string())),
             [session] => Ok(session.clone()),
-            _ => Err(RegistryError::Ambiguous(query.to_string(), matches)),
+            _ => bail!(RegistryError::Ambiguous(query.to_string(), matches)),
         }
     }
 
-    /// Remove a session from the registry
-    pub fn remove(&self, id: impl AsRef<str>) -> Result<(), RegistryError> {
+    fn remove(&self, id: impl AsRef<str>) -> Result<(), RegistryError> {
         let path = self.session_path(id.as_ref());
         if path.exists() {
             fs::remove_file(&path).map_err(RegistryError::RemoveError)?;
         }
         Ok(())
-    }
-
-    /// Get all sessions as a tree structure
-    ///
-    /// Sessions are linked based on their `parent` field.
-    /// Sessions whose parent is not in the registry become root nodes (orphans).
-    /// Includes stale sessions (worktree path doesn't exist).
-    pub fn tree(&self) -> Result<SessionTree, RegistryError> {
-        let sessions = self.list(ListOpts::new())?;
-        Ok(SessionTree::build(sessions))
-    }
-
-    /// Load a session from a file
-    fn load_session(&self, path: &Path) -> Result<Session, RegistryError> {
-        let content = fs::read_to_string(path).map_err(RegistryError::ReadError)?;
-        toml::from_str(&content).map_err(RegistryError::ParseError)
     }
 }
 
