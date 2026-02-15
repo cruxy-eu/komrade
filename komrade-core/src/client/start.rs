@@ -1,14 +1,11 @@
 use std::path::PathBuf;
 
 use crate::client::Context;
-use crate::config::OnConflict;
 use crate::prelude::*;
 use komrade_tmux::Window;
 
 #[derive(thiserror::Error, Debug)]
 pub enum StartSessionError {
-    #[error("Failed to create branch")]
-    BranchFailed,
     #[error("Failed to create worktree")]
     WorktreeFailed,
     #[error("Failed to create session")]
@@ -17,8 +14,6 @@ pub enum StartSessionError {
     GitRequired,
     #[error("Failed to create window")]
     CreateWindowFailed,
-    #[error("Failed to select window")]
-    SelectWindowFailed,
 }
 
 pub struct StartSessionOpts {
@@ -66,33 +61,19 @@ pub fn start_session<C: Context>(
     prompt: &str,
     opts: StartSessionOpts,
 ) -> Result<StartSessionOutput, StartSessionError> {
-    let git = ctx.git().or_raise(|| StartSessionError::GitRequired)?;
+    let worktrees = ctx.worktrees().or_raise(|| StartSessionError::GitRequired)?;
+    let current_branch = ctx.git().ok().and_then(|g| g.current_branch().ok());
 
-    let current_branch = git.current_branch().ok();
-
-    let on_conflict = if opts.branch.is_some() {
-        ctx.config().branch.on_conflict
-    } else {
-        OnConflict::Suffix
-    };
-
-    // Create worktree
-    let config = ctx.config();
-    let worktree_manager = WorktreeManager::new(
-        git,
-        &config.worktree,
-        &config.branch,
-        config.config_dir.as_deref(),
-    );
     let create_opts = CreateOpts {
         current_worktree: opts.cwd.as_deref(),
         source_branch: current_branch.as_deref(),
-        on_conflict,
+        on_conflict: ctx.config().branch.on_conflict,
     };
+
     let worktree_result = if let Some(branch) = &opts.branch {
-        worktree_manager.create_from_branch(branch, create_opts)
+        worktrees.create_from_branch(branch, create_opts)
     } else {
-        worktree_manager.create_from_prompt(prompt, create_opts)
+        worktrees.create_from_prompt(prompt, create_opts)
     }
     .or_raise(|| StartSessionError::WorktreeFailed)?;
 
@@ -110,30 +91,29 @@ pub fn start_session<C: Context>(
         .or_raise(|| StartSessionError::SessionFailed)?;
 
     // Open window if requested
-    let opened = if opts.open {
-        if let Some(sw) = ctx.windows() {
-            match sw.find_or_create_for_session(&session) {
-                Ok((window, created)) => {
-                    if !created {
-                        let _ = window.select();
-                    }
-                    true
-                }
-                Err(e) => {
-                    tracing::debug!(
-                        session_id = %session.id,
-                        error = %e,
-                        "Failed to open window for session"
-                    );
-                    false
-                }
-            }
-        } else {
-            false
-        }
-    } else {
-        false
-    };
+    let opened = opts.open && try_open_window(ctx, &session);
 
     Ok(StartSessionOutput { session, opened })
+}
+
+fn try_open_window<C: Context>(ctx: &C, session: &Session) -> bool {
+    let Some(sw) = ctx.windows() else {
+        return false;
+    };
+    match sw.find_or_create_for_session(session) {
+        Ok((window, created)) => {
+            if !created {
+                let _ = window.select();
+            }
+            true
+        }
+        Err(e) => {
+            tracing::debug!(
+                session_id = %session.id,
+                error = %e,
+                "Failed to open window for session"
+            );
+            false
+        }
+    }
 }

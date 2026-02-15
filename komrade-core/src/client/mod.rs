@@ -167,7 +167,7 @@ impl<C: Context> Client<C> {
     /// 1. **Branch resolution** — Derives a branch name from the `prompt` using
     ///    [`BranchNameBuilder`](crate::branch::BranchNameBuilder), or uses `opts.branch`
     ///    if provided explicitly. Branch conflicts are resolved according to
-    ///    [`OnConflict`](crate::config::OnConflict) (suffix, reuse, or error).
+    ///    [`OnConflict`](crate::config::OnConflict) (suffix or error).
     /// 2. **Worktree creation** — Creates a new git worktree via [`WorktreeManager`],
     ///    including copying any configured files (e.g. `.env`, `node_modules`).
     /// 3. **Session persistence** — Saves a [`Session`] record to the [`SessionStore`]
@@ -179,9 +179,7 @@ impl<C: Context> Client<C> {
     /// # Errors
     ///
     /// - [`StartSessionError::GitRequired`] — No git repository available.
-    /// - [`StartSessionError::BranchFailed`] — Branch already exists and conflict
-    ///   strategy is `Error`, or too many suffix conflicts (>100).
-    /// - [`StartSessionError::WorktreeFailed`] — Git worktree creation failed.
+    /// - [`StartSessionError::WorktreeFailed`] — Worktree or branch creation failed.
     /// - [`StartSessionError::SessionFailed`] — Failed to persist the session.
     pub fn start_session(
         &self,
