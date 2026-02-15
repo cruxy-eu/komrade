@@ -2,6 +2,7 @@ use crate::config::Config;
 use crate::git::{GitBackend, GitoxideBackend};
 use crate::prelude::*;
 use crate::window::SessionWindows;
+use crate::worktree::WorktreeManager;
 
 mod remove;
 pub use remove::{
@@ -48,6 +49,7 @@ pub trait Context {
     fn git(&self) -> Result<&Self::Git, GitUnavailable>;
     fn sessions(&self) -> &Self::Sessions;
     fn windows(&self) -> Option<&SessionWindows<Self::Windows>>;
+    fn worktrees(&self) -> Result<WorktreeManager<'_, &Self::Git>, WorktreesUnavailable>;
 }
 
 #[derive(thiserror::Error, Debug)]
@@ -108,6 +110,16 @@ impl Context for DefaultContext {
 
     fn windows(&self) -> Option<&SessionWindows<TmuxWindows<TmuxContext>>> {
         self.windows.as_ref()
+    }
+
+    fn worktrees(&self) -> Result<WorktreeManager<'_, &GitoxideBackend>, WorktreesUnavailable> {
+        let git = self.git.as_ref().ok_or(WorktreesUnavailable)?;
+        Ok(WorktreeManager::new(
+            git,
+            &self.config.worktree,
+            &self.config.branch,
+            self.config.config_dir.as_deref(),
+        ))
     }
 }
 
