@@ -246,7 +246,7 @@ worktree = "../main"
 [branch]
 components = ["api", "operator", "console", "ui"]
 default_type = "feat"
-on_conflict = "suffix"  # error | reuse | suffix
+on_conflict = "suffix"  # error | suffix
 
 [tmux]
 auto_open = false  # --open/--no-open override
@@ -297,7 +297,7 @@ target = "./releases"
 - [ ] `--open`/`--no-open` flags for start
 - [ ] Make branch type prefix in dir/window name configurable (e.g., only add `fix-` for bugfix branches, skip prefix for feat/chore/etc)
 - [x] Layout template variables (`{{prompt}}`, `{{branch}}`, `{{dir}}`) for passing session context to commands
-- [x] Branch conflict handling (`on_conflict: error | reuse | suffix`)
+- [x] Branch conflict handling (`on_conflict: error | suffix`)
 
 ## Phase 1.6: Architecture Refactoring
 

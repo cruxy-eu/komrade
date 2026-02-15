@@ -4,6 +4,7 @@ use komrade_core::prelude::*;
 use komrade_core::config::{BranchConfig, TmuxConfig, WorktreeConfig};
 use komrade_core::git::GitoxideBackend;
 use komrade_core::window::SessionWindows;
+use komrade_core::worktree::WorktreeManager;
 use komrade_tmux::MockWindows;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -102,6 +103,16 @@ impl Context for TestContext {
 
     fn windows(&self) -> Option<&SessionWindows<MockWindows>> {
         self.windows.as_ref()
+    }
+
+    fn worktrees(&self) -> Result<WorktreeManager<'_, &GitoxideBackend>, WorktreesUnavailable> {
+        let git = self.git().or_raise(|| WorktreesUnavailable)?;
+        Ok(WorktreeManager::new(
+            git,
+            &self.config.worktree,
+            &self.config.branch,
+            self.config.config_dir.as_deref(),
+        ))
     }
 }
 
