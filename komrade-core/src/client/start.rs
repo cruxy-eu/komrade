@@ -129,6 +129,7 @@ pub fn start_session<C: Context>(
     let worktree_manager = WorktreeManager::new(
         git,
         &config.worktree,
+        &config.branch,
         config.config_dir.as_deref(),
     );
     let worktree_result = worktree_manager
