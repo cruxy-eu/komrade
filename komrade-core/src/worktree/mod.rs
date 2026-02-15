@@ -125,6 +125,24 @@ impl<'a, G: GitBackend> WorktreeManager<'a, G> {
         self.create_worktree(&branch_name, &dir_name, &opts)
     }
 
+    /// Create a worktree from a natural-language prompt.
+    ///
+    /// Uses [`BranchNameBuilder`] to derive the branch name and directory name
+    /// from the prompt. Branch conflicts are resolved according to `opts.on_conflict`.
+    #[tracing::instrument(skip_all, fields(prompt))]
+    pub fn create_from_prompt(
+        &self,
+        prompt: &str,
+        opts: CreateOpts,
+    ) -> Result<WorktreeResult, WorktreeError> {
+        let mut builder = crate::branch::BranchNameBuilder::new(self.branch_config);
+        builder.parse_input(prompt);
+        let branch = builder.build();
+        let dir_name = builder.worktree_dir_name();
+        let (branch_name, dir_name) = self.resolve_conflict(&branch, &dir_name, &opts)?;
+        self.create_worktree(&branch_name, &dir_name, &opts)
+    }
+
     fn create_worktree(
         &self,
         branch_name: &str,
@@ -579,5 +597,57 @@ mod tests {
         );
 
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn test_create_from_prompt() {
+        let dir = tempdir().unwrap();
+        let worktrees_dir = dir.path().join("worktrees");
+        std::fs::create_dir_all(&worktrees_dir).unwrap();
+
+        let mock = MockGitBackend::new(dir.path().join("repo"));
+        let config = WorktreeConfig::new().with_default_target("./worktrees");
+        let branch_config = BranchConfig {
+            components: vec!["api".to_string()],
+            ..BranchConfig::default()
+        };
+
+        let manager = WorktreeManager::new(mock, &config, &branch_config, Some(dir.path()));
+
+        let result = manager
+            .create_from_prompt("fix api login bug", CreateOpts::default())
+            .unwrap();
+
+        assert_eq!(result.branch, "fix/api/login-bug");
+        assert_eq!(result.dir_name, "fix-api-login-bug");
+        assert_eq!(result.path, worktrees_dir.join("fix-api-login-bug"));
+    }
+
+    #[test]
+    fn test_create_from_prompt_suffix_conflict() {
+        let dir = tempdir().unwrap();
+        let worktrees_dir = dir.path().join("worktrees");
+        std::fs::create_dir_all(&worktrees_dir).unwrap();
+
+        let mock = MockGitBackend::new(dir.path().join("repo"));
+        mock.create_branch("feat/something", None).unwrap();
+
+        let config = WorktreeConfig::new().with_default_target("./worktrees");
+        let branch_config = BranchConfig::default();
+
+        let manager = WorktreeManager::new(mock, &config, &branch_config, Some(dir.path()));
+
+        let result = manager
+            .create_from_prompt(
+                "something",
+                CreateOpts {
+                    on_conflict: OnConflict::Suffix,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+
+        assert_eq!(result.branch, "feat/something-2");
+        assert_eq!(result.dir_name, "feat-something-2");
     }
 }
