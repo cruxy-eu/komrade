@@ -2,7 +2,6 @@ use std::path::PathBuf;
 
 use crate::client::Context;
 use crate::config::OnConflict;
-use crate::git::GitError;
 use crate::prelude::*;
 use komrade_tmux::Window;
 
@@ -69,60 +68,13 @@ pub fn start_session<C: Context>(
 ) -> Result<StartSessionOutput, StartSessionError> {
     let git = ctx.git().or_raise(|| StartSessionError::GitRequired)?;
 
-    let explicit_branch = opts.branch.is_some();
-    let (mut branch_name, mut dir_name) = if let Some(branch) = opts.branch.clone() {
-        let dir = branch.replace('/', "-");
-        (branch, dir)
-    } else {
-        let mut builder = crate::branch::BranchNameBuilder::new(&ctx.config().branch);
-        builder.parse_input(prompt);
-        (builder.build(), builder.worktree_dir_name())
-    };
-
     let current_branch = git.current_branch().ok();
 
-    // Handle branch conflicts
-    let branch_exists = git
-        .branch_exists(&branch_name)
-        .or_raise(|| StartSessionError::BranchFailed)?;
-
-    if branch_exists {
-        let conflict_strategy = if explicit_branch {
-            ctx.config().branch.on_conflict
-        } else {
-            OnConflict::Suffix
-        };
-
-        match conflict_strategy {
-            OnConflict::Error => {
-                return Err(GitError::BranchExists(branch_name.clone()))
-                    .or_raise(|| StartSessionError::BranchFailed);
-            }
-            OnConflict::Suffix => {
-                let base_branch = branch_name.clone();
-                let base_dir = dir_name.clone();
-                let mut suffix = 2;
-                loop {
-                    let exists = git
-                        .branch_exists(&branch_name)
-                        .or_raise(|| StartSessionError::BranchFailed)?;
-                    if !exists {
-                        break;
-                    }
-                    branch_name = format!("{}-{}", base_branch, suffix);
-                    dir_name = format!("{}-{}", base_dir, suffix);
-                    suffix += 1;
-                    if suffix > 100 {
-                        return Err(GitError::BranchExists(format!(
-                            "{} (too many conflicts)",
-                            base_branch
-                        )))
-                        .or_raise(|| StartSessionError::BranchFailed);
-                    }
-                }
-            }
-        }
-    }
+    let on_conflict = if opts.branch.is_some() {
+        ctx.config().branch.on_conflict
+    } else {
+        OnConflict::Suffix
+    };
 
     // Create worktree
     let config = ctx.config();
@@ -132,16 +84,17 @@ pub fn start_session<C: Context>(
         &config.branch,
         config.config_dir.as_deref(),
     );
-    let worktree_result = worktree_manager
-        .create(
-            &branch_name,
-            &dir_name,
-            CreateOptions {
-                current_worktree: opts.cwd.as_deref(),
-                source_branch: current_branch.as_deref(),
-            },
-        )
-        .or_raise(|| StartSessionError::WorktreeFailed)?;
+    let create_opts = CreateOpts {
+        current_worktree: opts.cwd.as_deref(),
+        source_branch: current_branch.as_deref(),
+        on_conflict,
+    };
+    let worktree_result = if let Some(branch) = &opts.branch {
+        worktree_manager.create_from_branch(branch, create_opts)
+    } else {
+        worktree_manager.create_from_prompt(prompt, create_opts)
+    }
+    .or_raise(|| StartSessionError::WorktreeFailed)?;
 
     // Save session
     let mut builder = Session::builder()

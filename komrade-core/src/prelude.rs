@@ -13,6 +13,6 @@ pub use crate::session::{
     ListOpts, Registry, RegistryError, Session, SessionBuilder, SessionId, SessionMatch,
     SessionNode, SessionStore, SessionTree,
 };
-pub use crate::worktree::{CreateOptions, WorktreeError, WorktreeManager, WorktreeResult};
+pub use crate::worktree::{CreateOpts, WorktreeError, WorktreeManager, WorktreeResult};
 
 pub use crate::git::GitBackend;

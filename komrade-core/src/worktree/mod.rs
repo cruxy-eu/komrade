@@ -42,15 +42,6 @@ pub struct WorktreeResult {
     pub reused: bool,
 }
 
-/// Optional parameters for worktree creation.
-#[derive(Debug, Default)]
-pub struct CreateOptions<'a> {
-    /// Current worktree path (for sibling placement and file copying)
-    pub current_worktree: Option<&'a Path>,
-    /// Source branch name (for tracking where the branch was created from)
-    pub source_branch: Option<&'a str>,
-}
-
 /// Options for worktree creation.
 #[derive(Debug, Default)]
 pub struct CreateOpts<'a> {
@@ -89,25 +80,6 @@ impl<'a, G: GitBackend> WorktreeManager<'a, G> {
             branch_config,
             config_dir,
         }
-    }
-
-    /// Create a new git worktree (legacy API, will be removed in a future refactor).
-    #[tracing::instrument(skip_all, fields(branch_name, dir_name))]
-    pub fn create(
-        &self,
-        branch_name: &str,
-        dir_name: &str,
-        opts: CreateOptions,
-    ) -> Result<WorktreeResult, WorktreeError> {
-        self.create_worktree(
-            branch_name,
-            dir_name,
-            &CreateOpts {
-                current_worktree: opts.current_worktree,
-                source_branch: opts.source_branch,
-                on_conflict: OnConflict::Error,
-            },
-        )
     }
 
     /// Create a worktree from an explicit branch name.
