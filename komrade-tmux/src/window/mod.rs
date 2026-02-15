@@ -17,6 +17,7 @@ pub use mock::{MockCall, MockWindow, MockWindows};
 pub trait Window {
     fn id(&self) -> &WindowId;
     fn name(&self) -> &str;
+    fn index(&self) -> usize;
     fn select(&self) -> Result<(), TmuxError>;
     fn rename(&self, new_name: &str) -> Result<(), TmuxError>;
     fn kill(&self) -> Result<(), TmuxError>;
