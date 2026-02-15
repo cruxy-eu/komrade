@@ -106,7 +106,7 @@ impl Context for TestContext {
     }
 
     fn worktrees(&self) -> Result<WorktreeManager<'_, &GitoxideBackend>, WorktreesUnavailable> {
-        let git = self.git.as_ref().ok_or(WorktreesUnavailable)?;
+        let git = self.git().or_raise(|| WorktreesUnavailable)?;
         Ok(WorktreeManager::new(
             git,
             &self.config.worktree,
