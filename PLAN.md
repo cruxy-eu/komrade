@@ -44,12 +44,20 @@ komrade/
 │   ├── src/
 │   │   ├── lib.rs
 │   │   ├── prelude.rs          # common imports
-│   │   ├── client.rs           # Client API for all operations
+│   │   ├── client/             # Client API for all operations
+│   │   │   ├── mod.rs          # Client struct + Context trait
+│   │   │   ├── start.rs        # start session operation
+│   │   │   ├── open.rs         # open session operation
+│   │   │   ├── list.rs         # list sessions operation
+│   │   │   ├── remove.rs       # remove session operation
+│   │   │   └── prune.rs        # prune stale sessions operation
 │   │   ├── config.rs           # config schema
 │   │   ├── config_resolver.rs  # config loading & merging
 │   │   ├── branch.rs           # branch name parsing & generation
+│   │   ├── window.rs           # Window trait for tmux abstraction
 │   │   ├── session/            # session domain
 │   │   │   ├── mod.rs          # Session struct
+│   │   │   ├── id.rs           # session ID generation
 │   │   │   ├── registry.rs     # central registry
 │   │   │   ├── matcher.rs      # fuzzy matching
 │   │   │   └── tree.rs         # tree visualization
@@ -74,8 +82,18 @@ komrade/
 ├── komrade-tmux/               # tmux integration
 │   └── src/
 │       ├── lib.rs
+│       ├── prelude.rs          # common imports
 │       ├── config.rs           # tmux config
-│       └── window.rs           # window management
+│       ├── client/             # tmux command client
+│       │   ├── mod.rs
+│       │   ├── raw.rs          # raw tmux command execution
+│       │   └── cmd/            # individual tmux commands
+│       └── window/             # window trait implementations
+│           ├── mod.rs           # Window/Windows traits
+│           ├── context.rs       # WindowContext
+│           ├── mock.rs          # MockWindow/MockWindows for testing
+│           ├── tmux_window.rs   # TmuxWindow implementation
+│           └── tmux_windows.rs  # TmuxWindows implementation
 ├── komrade-tmux-layout/        # tmux layout parsing
 │   └── src/
 │       ├── lib.rs
