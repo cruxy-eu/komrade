@@ -1,0 +1,15 @@
+[package]
+name = "komrade-check-git"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Git status checks for komrade"
+
+[dependencies]
+komrade-core.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

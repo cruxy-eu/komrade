@@ -1,5 +1,5 @@
 [workspace]
-members = ["komrade-cli", "komrade-core", "komrade-tmux", "komrade-tmux-layout"]
+members = ["komrade-cli", "komrade-core", "komrade-tmux", "komrade-tmux-layout", "komrade-check-git"]
 resolver = "2"
 
 [workspace.package]
@@ -25,6 +25,7 @@ dirs = "6"
 chrono = { version = "0.4", features = ["serde"] }
 tempfile = "3"
 globset = "0.4"
+komrade-check-git = { path = "komrade-check-git" }
 komrade-core = { path = "komrade-core" }
 komrade-tmux = { path = "komrade-tmux" }
 komrade-tmux-layout = { path = "komrade-tmux-layout" }

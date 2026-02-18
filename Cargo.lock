@@ -1339,6 +1339,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "komrade-check-git"
+version = "0.1.0"
+dependencies = [
+ "komrade-core",
+ "tempfile",
+ "thiserror 2.0.17",
+]
+
+[[package]]
 name = "komrade-cli"
 version = "0.1.0"
 dependencies = [
