@@ -129,12 +129,17 @@ impl GitBackend for MockGitBackend {
     }
 
     fn status(&self, path: &Path) -> Result<GitStatus, GitError> {
-        Ok(self.status_map.borrow().get(path).cloned().unwrap_or(GitStatus {
-            uncommitted: 0,
-            unpushed: 0,
-            lines_added: 0,
-            lines_removed: 0,
-        }))
+        Ok(self
+            .status_map
+            .borrow()
+            .get(path)
+            .cloned()
+            .unwrap_or(GitStatus {
+                uncommitted: 0,
+                unpushed: 0,
+                lines_added: 0,
+                lines_removed: 0,
+            }))
     }
 
     fn remove_worktree(&self, worktree_path: &Path, _force: bool) -> Result<(), GitError> {

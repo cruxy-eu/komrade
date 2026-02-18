@@ -106,16 +106,12 @@ mod tests {
             Ok(())
         }
         fn status(&self, path: &Path) -> Result<GitStatus, GitError> {
-            Ok(self
-                .status_map
-                .get(path)
-                .cloned()
-                .unwrap_or(GitStatus {
-                    uncommitted: 0,
-                    unpushed: 0,
-                    lines_added: 0,
-                    lines_removed: 0,
-                }))
+            Ok(self.status_map.get(path).cloned().unwrap_or(GitStatus {
+                uncommitted: 0,
+                unpushed: 0,
+                lines_added: 0,
+                lines_removed: 0,
+            }))
         }
     }
 
@@ -132,10 +128,7 @@ mod tests {
             },
         );
         let check = DiffCheck::new(git);
-        let session = Session::builder()
-            .path(&path)
-            .branch("feat/thing")
-            .build();
+        let session = Session::builder().path(&path).branch("feat/thing").build();
 
         let result = check.check(&session).unwrap();
 
@@ -154,10 +147,7 @@ mod tests {
         let path = PathBuf::from("/tmp/test-worktree");
         let git = TestGitBackend::new();
         let check = DiffCheck::new(git);
-        let session = Session::builder()
-            .path(&path)
-            .branch("feat/thing")
-            .build();
+        let session = Session::builder().path(&path).branch("feat/thing").build();
 
         let result = check.check(&session).unwrap();
 

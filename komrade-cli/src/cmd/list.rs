@@ -25,7 +25,9 @@ impl HasGlobalArgs for ListArgs {
 }
 
 pub fn list(args: ListArgs) -> Result<(), CmdError> {
-    let client = args.client().or_raise(|| CmdError::failed("Failed to create client"))?;
+    let client = args
+        .client()
+        .or_raise(|| CmdError::failed("Failed to create client"))?;
     let sessions = client
         .list_sessions(ListSessionsOpts::default())
         .or_raise(|| CmdError::failed("Failed to list sessions"))?;

@@ -1,7 +1,7 @@
 use std::process::Stdio;
 
-use super::cmd::{Args, CmdBuilder, CmdProcess, CommandBuilder};
 use super::Backend;
+use super::cmd::{Args, CmdBuilder, CmdProcess, CommandBuilder};
 use crate::prelude::*;
 
 pub struct RawBackend {

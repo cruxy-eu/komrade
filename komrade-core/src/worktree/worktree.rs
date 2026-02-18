@@ -32,13 +32,12 @@ impl Worktree {
     pub fn new(path: impl Into<PathBuf>) -> Result<Self, GitError> {
         use crate::config::GitConfig;
         let path = path.into();
-        let git: Box<dyn GitBackend> = if let Ok(backend) =
-            GitoxideBackend::open(Some(&path), GitConfig::default())
-        {
-            Box::new(backend)
-        } else {
-            Box::new(GitoxideBackend::open(None, GitConfig::default())?)
-        };
+        let git: Box<dyn GitBackend> =
+            if let Ok(backend) = GitoxideBackend::open(Some(&path), GitConfig::default()) {
+                Box::new(backend)
+            } else {
+                Box::new(GitoxideBackend::open(None, GitConfig::default())?)
+            };
         Ok(Self { path, git })
     }
 

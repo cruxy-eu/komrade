@@ -46,7 +46,12 @@ impl<C: Context> Windows for TmuxWindows<C> {
                 [id, name, index] => {
                     let id = WindowId::new(id)?;
                     let index = index.parse().unwrap_or(0);
-                    windows.push(TmuxWindow::new(id, name.to_string(), index, Arc::clone(&self.ctx)));
+                    windows.push(TmuxWindow::new(
+                        id,
+                        name.to_string(),
+                        index,
+                        Arc::clone(&self.ctx),
+                    ));
                 }
                 _ => continue,
             }
@@ -76,7 +81,12 @@ impl<C: Context> Windows for TmuxWindows<C> {
         let id = WindowId::new(id_str)?;
         let index = index_str.parse().unwrap_or(0);
 
-        Ok(TmuxWindow::new(id, name.to_string(), index, Arc::clone(&self.ctx)))
+        Ok(TmuxWindow::new(
+            id,
+            name.to_string(),
+            index,
+            Arc::clone(&self.ctx),
+        ))
     }
 
     fn find_by_id(&self, id: WindowId) -> Result<Option<TmuxWindow<C>>, TmuxError> {
@@ -86,18 +96,19 @@ impl<C: Context> Windows for TmuxWindows<C> {
 
     fn find_by_option(&self, key: &str, value: &str) -> Result<Option<TmuxWindow<C>>, TmuxError> {
         let format = format!("#{{window_id}}\t#{{window_name}}\t#{{window_index}}\t#{{{key}}}");
-        let output = self
-            .client()
-            .list_windows()
-            .format(&format)
-            .execute()?;
+        let output = self.client().list_windows().format(&format).execute()?;
 
         for line in output.lines {
             match line.splitn(4, '\t').collect::<Vec<_>>()[..] {
                 [id, name, index, opt] if opt == value => {
                     let id = WindowId::new(id)?;
                     let index = index.parse().unwrap_or(0);
-                    return Ok(Some(TmuxWindow::new(id, name.to_string(), index, Arc::clone(&self.ctx))));
+                    return Ok(Some(TmuxWindow::new(
+                        id,
+                        name.to_string(),
+                        index,
+                        Arc::clone(&self.ctx),
+                    )));
                 }
                 _ => continue,
             }
@@ -184,8 +195,7 @@ mod tests {
 
     #[test]
     fn test_find_by_option() {
-        let backend =
-            MockBackend::new().with_stdout("@1\tdev\t0\twrong\n@2\tbuild\t1\tmatch\n");
+        let backend = MockBackend::new().with_stdout("@1\tdev\t0\twrong\n@2\tbuild\t1\tmatch\n");
         let ws = mock_windows(backend);
         let window = ws.find_by_option("@my-key", "match").unwrap().unwrap();
         assert_eq!(window.id().to_string(), "@2");

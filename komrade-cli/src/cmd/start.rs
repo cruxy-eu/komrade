@@ -1,10 +1,10 @@
 //! Start command - creates a new session with worktree.
 
-use crate::cmd::global::{GlobalArgs, HasGlobalArgs, ToClient};
 use crate::cmd::CmdError;
+use crate::cmd::global::{GlobalArgs, HasGlobalArgs, ToClient};
 use clap::Args;
-use komrade_core::prelude::*;
 use komrade_core::StartSessionOpts;
+use komrade_core::prelude::*;
 
 /// Arguments for the start command.
 #[derive(Args)]
@@ -35,7 +35,9 @@ impl HasGlobalArgs for StartArgs {
 #[tracing::instrument(skip_all)]
 pub fn start(args: StartArgs) -> Result<(), CmdError> {
     let prompt = args.description.join(" ");
-    let client = args.client().or_raise(|| CmdError::failed("Failed to create client"))?;
+    let client = args
+        .client()
+        .or_raise(|| CmdError::failed("Failed to create client"))?;
 
     let mut opts = StartSessionOpts::default();
     if let Some(branch) = args.branch {

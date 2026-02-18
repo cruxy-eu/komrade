@@ -37,7 +37,9 @@ pub fn tree(args: TreeArgs) -> Result<(), CmdError> {
     }
 
     // Build check registry if checks enabled
-    let client = args.client().or_raise(|| CmdError::failed("Failed to create client"))?;
+    let client = args
+        .client()
+        .or_raise(|| CmdError::failed("Failed to create client"))?;
     let checks = if !args.skip_checks {
         if let Ok(git) = client.git() {
             let mut reg = CheckRegistry::new();

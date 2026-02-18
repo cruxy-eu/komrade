@@ -6,7 +6,6 @@ use common::TempRepo;
 use komrade_core::client::ListSessionsOpts;
 use komrade_core::{PruneSessionsOpts, StartSessionOpts};
 
-
 #[test]
 fn removes_stale_sessions() {
     let repo = TempRepo::new();

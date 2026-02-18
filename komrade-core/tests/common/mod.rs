@@ -1,8 +1,8 @@
 //! Test helpers for integration tests.
 
-use komrade_core::prelude::*;
 use komrade_core::config::{BranchConfig, TmuxConfig, WorktreeConfig};
 use komrade_core::git::GitoxideBackend;
+use komrade_core::prelude::*;
 use komrade_core::window::SessionWindows;
 use komrade_core::worktree::WorktreeManager;
 use komrade_tmux::MockWindows;
@@ -48,7 +48,10 @@ impl SessionStore for MockRegistry {
 
     fn get(&self, id: impl AsRef<str>) -> Result<Option<Session>, RegistryError> {
         let sessions = self.sessions.lock().unwrap();
-        Ok(sessions.iter().find(|s| s.id.as_str() == id.as_ref()).cloned())
+        Ok(sessions
+            .iter()
+            .find(|s| s.id.as_str() == id.as_ref())
+            .cloned())
     }
 
     fn find(&self, query: &str) -> Result<Vec<Session>, RegistryError> {

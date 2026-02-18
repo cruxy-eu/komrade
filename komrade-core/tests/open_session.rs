@@ -3,9 +3,8 @@
 mod common;
 
 use common::TempRepo;
-use komrade_core::client::OpenSessionOpts;
 use komrade_core::StartSessionOpts;
-
+use komrade_core::client::OpenSessionOpts;
 
 #[test]
 fn open_by_id() {

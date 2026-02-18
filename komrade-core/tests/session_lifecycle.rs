@@ -6,7 +6,6 @@ use common::TempRepo;
 use komrade_core::client::ListSessionsOpts;
 use komrade_core::{RemoveSessionOpts, StartSessionOpts};
 
-
 #[test]
 fn start_list_remove() {
     let repo = TempRepo::new();
@@ -29,7 +28,10 @@ fn start_list_remove() {
 
     // Remove
     client
-        .remove_session(session_id.as_str(), RemoveSessionOpts::default().force(true))
+        .remove_session(
+            session_id.as_str(),
+            RemoveSessionOpts::default().force(true),
+        )
         .expect("Failed to remove session");
 
     // Verify cleanup

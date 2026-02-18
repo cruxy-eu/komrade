@@ -3,8 +3,8 @@
 mod common;
 
 use common::TempRepo;
-use komrade_core::client::ListSessionsOpts;
 use komrade_core::StartSessionOpts;
+use komrade_core::client::ListSessionsOpts;
 
 #[test]
 fn sessions_are_persisted() {

@@ -5,7 +5,6 @@ mod common;
 use common::TempRepo;
 use komrade_core::{RemoveSessionOpts, StartSessionOpts};
 
-
 #[test]
 fn deletes_worktree() {
     let repo = TempRepo::new();
@@ -24,7 +23,10 @@ fn deletes_worktree() {
     assert!(worktrees_before.len() >= 2);
 
     client
-        .remove_session(session_id.as_str(), RemoveSessionOpts::default().force(true))
+        .remove_session(
+            session_id.as_str(),
+            RemoveSessionOpts::default().force(true),
+        )
         .expect("Failed to remove session");
 
     assert!(!worktree_path.exists());
