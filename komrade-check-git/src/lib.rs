@@ -19,7 +19,7 @@ impl<G: GitBackend> DiffCheck<G> {
     }
 }
 
-impl<G: GitBackend + Send + Sync> StatusCheck for DiffCheck<G> {
+impl<G: GitBackend> StatusCheck for DiffCheck<G> {
     fn id(&self) -> &str {
         "diff"
     }

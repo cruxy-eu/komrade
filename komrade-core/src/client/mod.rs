@@ -159,6 +159,11 @@ impl<C: Context> Client<C> {
         self.context.config()
     }
 
+    /// Access the git backend, if available.
+    pub fn git(&self) -> Result<&C::Git, GitUnavailable> {
+        self.context.git()
+    }
+
     /// Start a new session.
     ///
     /// This is the main entry point for creating a new komrade session. It performs

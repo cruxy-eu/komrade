@@ -10,7 +10,7 @@ pub enum StatusCheckError {
 }
 
 /// A status check that can be run against a session.
-pub trait StatusCheck: Send + Sync {
+pub trait StatusCheck {
     /// Unique identifier for this check.
     fn id(&self) -> &str;
 
@@ -22,16 +22,22 @@ pub trait StatusCheck: Send + Sync {
 }
 
 /// Registry of status checks.
-pub struct CheckRegistry {
-    checks: Vec<Box<dyn StatusCheck>>,
+pub struct CheckRegistry<'a> {
+    checks: Vec<Box<dyn StatusCheck + 'a>>,
 }
 
-impl CheckRegistry {
+impl<'a> Default for CheckRegistry<'a> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<'a> CheckRegistry<'a> {
     pub fn new() -> Self {
         Self { checks: Vec::new() }
     }
 
-    pub fn register(&mut self, check: impl StatusCheck + 'static) {
+    pub fn register(&mut self, check: impl StatusCheck + 'a) {
         self.checks.push(Box::new(check));
     }
 

@@ -1352,6 +1352,7 @@ name = "komrade-cli"
 version = "0.1.0"
 dependencies = [
  "clap",
+ "komrade-check-git",
  "komrade-core",
  "komrade-tmux",
  "komrade-tmux-layout",
