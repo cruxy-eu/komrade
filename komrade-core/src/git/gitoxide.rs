@@ -1,7 +1,7 @@
 #![allow(clippy::collapsible_if)]
 
 use super::command::{self, run_git_at};
-use super::{GitBackend, GitError};
+use super::{GitBackend, GitError, GitStatus};
 use crate::config::GitConfig;
 use std::path::{Path, PathBuf};
 
@@ -188,6 +188,10 @@ impl GitBackend for GitoxideBackend {
 
     fn has_unpushed_commits(&self, worktree_path: &Path) -> Result<bool, GitError> {
         command::has_unpushed_commits(worktree_path)
+    }
+
+    fn status(&self, path: &Path) -> Result<GitStatus, GitError> {
+        command::status(path)
     }
 
     fn remove_worktree(&self, worktree_path: &Path, force: bool) -> Result<(), GitError> {

@@ -38,6 +38,58 @@ pub fn has_unpushed_commits(worktree_path: &Path) -> Result<bool, GitError> {
     Ok(!output.is_empty())
 }
 
+/// Gather aggregated git status for a working directory.
+pub fn status(path: &Path) -> Result<super::GitStatus, GitError> {
+    // Uncommitted: count lines from git status --porcelain
+    let porcelain = run_git_at(path, &["status", "--porcelain"])?;
+    let uncommitted = porcelain.lines().filter(|l| !l.is_empty()).count() as u32;
+
+    // Unpushed: count commits ahead of upstream
+    let unpushed = if run_git_at(path, &["rev-parse", "--abbrev-ref", "@{u}"]).is_ok() {
+        let log = run_git_at(path, &["log", "@{u}..", "--oneline"])?;
+        log.lines().filter(|l| !l.is_empty()).count() as u32
+    } else {
+        0
+    };
+
+    // Diff stats: lines added/removed vs upstream
+    let (lines_added, lines_removed) =
+        if let Ok(upstream) = run_git_at(path, &["rev-parse", "--abbrev-ref", "@{u}"]) {
+            match run_git_at(path, &["diff", "--numstat", &upstream]) {
+                Ok(numstat) => parse_numstat(&numstat),
+                Err(_) => (0, 0),
+            }
+        } else {
+            (0, 0)
+        };
+
+    Ok(super::GitStatus {
+        uncommitted,
+        unpushed,
+        lines_added,
+        lines_removed,
+    })
+}
+
+/// Parse `git diff --numstat` output into (added, removed) totals.
+fn parse_numstat(output: &str) -> (u32, u32) {
+    let mut added = 0u32;
+    let mut removed = 0u32;
+    for line in output.lines() {
+        let parts: Vec<&str> = line.split('\t').collect();
+        if parts.len() >= 2 {
+            // Binary files show "-" instead of numbers
+            if let Ok(a) = parts[0].parse::<u32>() {
+                added += a;
+            }
+            if let Ok(r) = parts[1].parse::<u32>() {
+                removed += r;
+            }
+        }
+    }
+    (added, removed)
+}
+
 /// Remove a worktree using a git command run from a specific repo path.
 pub fn remove_worktree(
     repo_path: &Path,
@@ -53,4 +105,26 @@ pub fn remove_worktree(
 
     run_git_at(repo_path, &args).map_err(|e| GitError::WorktreeError(e.to_string()))?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_numstat_counts_lines() {
+        let input = "10\t5\tsrc/main.rs\n3\t0\tsrc/lib.rs";
+        assert_eq!(parse_numstat(input), (13, 5));
+    }
+
+    #[test]
+    fn parse_numstat_skips_binary_files() {
+        let input = "-\t-\timage.png\n10\t2\tsrc/main.rs";
+        assert_eq!(parse_numstat(input), (10, 2));
+    }
+
+    #[test]
+    fn parse_numstat_empty_input() {
+        assert_eq!(parse_numstat(""), (0, 0));
+    }
 }
