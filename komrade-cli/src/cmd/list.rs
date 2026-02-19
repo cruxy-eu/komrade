@@ -1,6 +1,6 @@
 use crate::cmd::CmdError;
 use crate::cmd::global::{GlobalArgs, HasGlobalArgs, ToClient};
-use crate::fmt::checks::format_diff_stats;
+use crate::fmt::checks::{collect_check_columns, format_check_column};
 use crate::fmt::table::Table;
 use clap::Args;
 use komrade_core::client::ListSessionsOpts;
@@ -42,20 +42,31 @@ pub async fn list(args: ListArgs) -> Result<(), CmdError> {
         return Ok(());
     }
 
-    let mut table = Table::new().headers(vec!["ID", "PATH", "BRANCH", "STATUS", "GIT", "PROMPT"]);
-    for entry in entries {
+    let check_columns = collect_check_columns(&entries);
+
+    let mut headers = vec!["ID", "PATH", "BRANCH", "STATUS", "PROMPT"];
+    let check_headers: Vec<String> = check_columns.iter().map(|id| id.to_uppercase()).collect();
+    for h in &check_headers {
+        headers.push(h);
+    }
+
+    let mut table = Table::new().headers(headers);
+    for entry in &entries {
         let session = &entry.session;
         let status = if session.is_stale() { "stale" } else { "ok" };
-        let git_col = format_diff_stats(&entry.checks);
 
-        table = table.row(vec![
+        let mut row = vec![
             session.short_id().to_string(),
             session.short_path(),
             session.branch.clone(),
             status.to_string(),
-            git_col,
             format!("\"{}\"", session.prompt),
-        ]);
+        ];
+        for col in &check_columns {
+            row.push(format_check_column(&entry.checks, col));
+        }
+
+        table = table.row(row);
     }
     table.print();
 
