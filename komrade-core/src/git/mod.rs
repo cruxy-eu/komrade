@@ -58,7 +58,7 @@ pub trait GitBackend: Debug {
 
     fn has_unpushed_commits(&self, worktree_path: &Path) -> Result<bool, GitError>;
 
-    fn status(&self, path: &Path) -> Result<GitStatus, GitError>;
+    fn status(&self, path: &Path, base_branch: Option<&str>) -> Result<GitStatus, GitError>;
 
     fn remove_worktree(&self, worktree_path: &Path, force: bool) -> Result<(), GitError>;
 }
@@ -96,8 +96,8 @@ impl GitBackend for Box<dyn GitBackend> {
         (**self).has_unpushed_commits(worktree_path)
     }
 
-    fn status(&self, path: &Path) -> Result<GitStatus, GitError> {
-        (**self).status(path)
+    fn status(&self, path: &Path, base_branch: Option<&str>) -> Result<GitStatus, GitError> {
+        (**self).status(path, base_branch)
     }
 
     fn remove_worktree(&self, worktree_path: &Path, force: bool) -> Result<(), GitError> {
@@ -138,8 +138,8 @@ impl<T: GitBackend + ?Sized> GitBackend for &T {
         (**self).has_unpushed_commits(worktree_path)
     }
 
-    fn status(&self, path: &Path) -> Result<GitStatus, GitError> {
-        (**self).status(path)
+    fn status(&self, path: &Path, base_branch: Option<&str>) -> Result<GitStatus, GitError> {
+        (**self).status(path, base_branch)
     }
 
     fn remove_worktree(&self, worktree_path: &Path, force: bool) -> Result<(), GitError> {

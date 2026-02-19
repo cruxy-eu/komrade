@@ -87,6 +87,9 @@ pub fn start_session<C: Context>(
     if let Some(cwd) = &opts.cwd {
         builder = builder.source_path(cwd.clone());
     }
+    if let Some(ref branch) = current_branch {
+        builder = builder.source_branch(branch.clone());
+    }
     let session = builder.build();
     ctx.sessions()
         .save(&session)

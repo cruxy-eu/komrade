@@ -110,6 +110,7 @@ mod tests {
             created_at: chrono::Utc::now(),
             source_path: None,
             parent: None,
+            source_branch: None,
         }
     }
 

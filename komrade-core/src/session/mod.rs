@@ -34,6 +34,9 @@ pub struct Session {
     /// Parent session ID (if spawned from another session)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent: Option<SessionId>,
+    /// Branch from which this session's worktree was created
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_branch: Option<String>,
 }
 
 impl Session {
@@ -117,6 +120,7 @@ pub struct SessionBuilder {
     created_at: Option<DateTime<Utc>>,
     source_path: Option<PathBuf>,
     parent: Option<SessionId>,
+    source_branch: Option<String>,
 }
 
 impl SessionBuilder {
@@ -129,6 +133,7 @@ impl SessionBuilder {
             created_at: None,
             source_path: None,
             parent: None,
+            source_branch: None,
         }
     }
 
@@ -167,6 +172,11 @@ impl SessionBuilder {
         self
     }
 
+    pub fn source_branch(mut self, source_branch: impl Into<String>) -> Self {
+        self.source_branch = Some(source_branch.into());
+        self
+    }
+
     pub fn build(self) -> Session {
         Session {
             id: self.id.unwrap_or_default(),
@@ -176,6 +186,7 @@ impl SessionBuilder {
             created_at: self.created_at.unwrap_or_else(Utc::now),
             source_path: self.source_path,
             parent: self.parent,
+            source_branch: self.source_branch,
         }
     }
 }

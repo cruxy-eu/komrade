@@ -128,7 +128,7 @@ impl GitBackend for MockGitBackend {
         Ok(self.unpushed_commits.borrow().contains(worktree_path))
     }
 
-    fn status(&self, path: &Path) -> Result<GitStatus, GitError> {
+    fn status(&self, path: &Path, _base_branch: Option<&str>) -> Result<GitStatus, GitError> {
         Ok(self
             .status_map
             .borrow()

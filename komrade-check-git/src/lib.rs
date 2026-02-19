@@ -31,7 +31,7 @@ impl<G: GitBackend> StatusCheck for DiffCheck<G> {
     fn check(&self, session: &Session) -> Result<CheckResult, StatusCheckError> {
         let status = self
             .git
-            .status(&session.path)
+            .status(&session.path, session.source_branch.as_deref())
             .map_err(|e| StatusCheckError::Failed(e.to_string()))?;
 
         let mut data = HashMap::new();
@@ -105,7 +105,7 @@ mod tests {
         fn remove_worktree(&self, _: &Path, _: bool) -> Result<(), GitError> {
             Ok(())
         }
-        fn status(&self, path: &Path) -> Result<GitStatus, GitError> {
+        fn status(&self, path: &Path, _base_branch: Option<&str>) -> Result<GitStatus, GitError> {
             Ok(self.status_map.get(path).cloned().unwrap_or(GitStatus {
                 uncommitted: 0,
                 unpushed: 0,

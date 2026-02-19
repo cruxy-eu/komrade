@@ -190,8 +190,8 @@ impl GitBackend for GitoxideBackend {
         command::has_unpushed_commits(worktree_path)
     }
 
-    fn status(&self, path: &Path) -> Result<GitStatus, GitError> {
-        command::status(path)
+    fn status(&self, path: &Path, base_branch: Option<&str>) -> Result<GitStatus, GitError> {
+        command::status(path, base_branch)
     }
 
     fn remove_worktree(&self, worktree_path: &Path, force: bool) -> Result<(), GitError> {

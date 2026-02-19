@@ -39,29 +39,30 @@ pub fn has_unpushed_commits(worktree_path: &Path) -> Result<bool, GitError> {
 }
 
 /// Gather aggregated git status for a working directory.
-pub fn status(path: &Path) -> Result<super::GitStatus, GitError> {
-    // Uncommitted: count lines from git status --porcelain
+///
+/// Uses at most 3 git subprocess calls:
+/// 1. `git status --porcelain` for uncommitted count
+/// 2. `git rev-list @{u}..HEAD --count` for unpushed count (skipped if no upstream)
+/// 3. `git diff --numstat <base>...HEAD` for line stats (skipped if no base branch)
+pub fn status(path: &Path, base_branch: Option<&str>) -> Result<super::GitStatus, GitError> {
     let porcelain = run_git_at(path, &["status", "--porcelain"])?;
     let uncommitted = porcelain.lines().filter(|l| !l.is_empty()).count() as u32;
 
-    // Unpushed: count commits ahead of upstream
-    let unpushed = if run_git_at(path, &["rev-parse", "--abbrev-ref", "@{u}"]).is_ok() {
-        let log = run_git_at(path, &["log", "@{u}..", "--oneline"])?;
-        log.lines().filter(|l| !l.is_empty()).count() as u32
-    } else {
-        0
+    let unpushed = match run_git_at(path, &["rev-list", "@{u}..HEAD", "--count"]) {
+        Ok(count) => count.trim().parse().unwrap_or(0),
+        Err(_) => 0,
     };
 
-    // Diff stats: lines added/removed vs upstream
-    let (lines_added, lines_removed) =
-        if let Ok(upstream) = run_git_at(path, &["rev-parse", "--abbrev-ref", "@{u}"]) {
-            match run_git_at(path, &["diff", "--numstat", &upstream]) {
+    let (lines_added, lines_removed) = match base_branch {
+        Some(base) => {
+            let range = format!("{}...HEAD", base);
+            match run_git_at(path, &["diff", "--numstat", &range]) {
                 Ok(numstat) => parse_numstat(&numstat),
                 Err(_) => (0, 0),
             }
-        } else {
-            (0, 0)
-        };
+        }
+        None => (0, 0),
+    };
 
     Ok(super::GitStatus {
         uncommitted,
