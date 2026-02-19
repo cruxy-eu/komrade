@@ -1,10 +1,10 @@
 //! Test helpers for integration tests.
 
 use komrade_core::config::{BranchConfig, TmuxConfig, WorktreeConfig};
-use komrade_core::git::GitoxideBackend;
 use komrade_core::prelude::*;
 use komrade_core::window::SessionWindows;
 use komrade_core::worktree::WorktreeManager;
+use komrade_git::GitoxideBackend;
 use komrade_tmux::MockWindows;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -219,11 +219,8 @@ impl<'a> TestClientBuilder<'a> {
             ..Config::default()
         };
 
-        let git = GitoxideBackend::open(
-            Some(&self.repo.path),
-            komrade_core::config::GitConfig::default(),
-        )
-        .expect("Failed to open git backend");
+        let git = GitoxideBackend::open(Some(&self.repo.path), std::collections::HashMap::new())
+            .expect("Failed to open git backend");
 
         let windows = SessionWindows::new(MockWindows::new(), TmuxConfig::default());
 

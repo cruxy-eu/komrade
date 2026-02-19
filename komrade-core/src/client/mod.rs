@@ -20,7 +20,7 @@ mod open;
 pub use open::{OpenSessionAction, OpenSessionError, OpenSessionOpts, OpenSessionOutput};
 
 mod list;
-pub use list::{ListSessionsError, ListSessionsOpts, ListSessionsOutput};
+pub use list::{ListSessionsError, ListSessionsOpts, ListSessionsOutput, SessionEntry};
 
 use komrade_tmux::{TmuxContext, TmuxWindows, Windows};
 
@@ -75,7 +75,7 @@ pub struct DefaultContext {
 
 impl DefaultContext {
     pub fn new(config: Config) -> Result<Self, ClientError> {
-        let git = GitoxideBackend::open(None, config.git.clone()).ok();
+        let git = GitoxideBackend::open(None, config.git.options.clone()).ok();
         let sessions = Registry::new().or_raise(|| ClientError::SessionStoreFailed)?;
 
         let windows = TmuxWindows::open()
@@ -201,8 +201,11 @@ impl<C: Context> Client<C> {
     /// By default, stale sessions are included.
     ///
     /// Sessions are sorted by creation time, newest first.
-    pub fn list_sessions(&self, opts: ListSessionsOpts) -> Result<Vec<Session>, ListSessionsError> {
-        list::list_sessions(&self.context, opts)
+    pub async fn list_sessions(
+        &self,
+        opts: ListSessionsOpts,
+    ) -> Result<Vec<SessionEntry>, ListSessionsError> {
+        list::list_sessions(&self.context, opts).await
     }
 
     /// Open an existing session by query.

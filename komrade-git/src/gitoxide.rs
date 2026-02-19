@@ -1,24 +1,26 @@
 #![allow(clippy::collapsible_if)]
 
-use super::command::{self, run_git_at};
-use super::{GitBackend, GitError, GitStatus};
-use crate::config::GitConfig;
+use crate::command::{self, run_git_at};
+use crate::{GitBackend, GitError, GitStatus};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 #[derive(Debug)]
 pub struct GitoxideBackend {
     repo: gix::Repository,
-    git_config: GitConfig,
+    git_options: HashMap<String, String>,
 }
 
 impl GitoxideBackend {
     #[tracing::instrument(skip_all)]
-    pub fn open(path: Option<&PathBuf>, config: GitConfig) -> Result<Self, GitError> {
+    pub fn open(
+        path: Option<&PathBuf>,
+        git_options: HashMap<String, String>,
+    ) -> Result<Self, GitError> {
         use gix::open::Options;
         use gix::sec::trust::Mapping;
 
-        let overrides: Vec<String> = config
-            .options
+        let overrides: Vec<String> = git_options
             .iter()
             .map(|(k, v)| format!("{}={}", k, v))
             .collect();
@@ -39,10 +41,7 @@ impl GitoxideBackend {
         }
         .to_thread_local();
 
-        Ok(Self {
-            repo,
-            git_config: config,
-        })
+        Ok(Self { repo, git_options })
     }
 
     fn repo_path(&self) -> Result<PathBuf, GitError> {
@@ -55,13 +54,21 @@ impl GitoxideBackend {
 
     fn git(&self, args: &[&str]) -> Result<String, GitError> {
         let repo_path = self.repo_path()?;
-        let config_args = self.git_config.to_args();
+        let config_args = self.options_to_args();
 
         // Prepend -c flags before other args
         let mut full_args: Vec<&str> = config_args.iter().map(|s| s.as_str()).collect();
         full_args.extend(args);
 
         run_git_at(&repo_path, &full_args)
+    }
+
+    /// Convert git options to `-c key=value` CLI arguments.
+    fn options_to_args(&self) -> Vec<String> {
+        self.git_options
+            .iter()
+            .flat_map(|(k, v)| vec!["-c".to_string(), format!("{}={}", k, v)])
+            .collect()
     }
 }
 

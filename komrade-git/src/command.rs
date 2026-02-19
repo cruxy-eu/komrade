@@ -1,7 +1,8 @@
 //! Shared git command execution utilities.
 
-use super::GitError;
+use crate::GitError;
 use std::path::Path;
+use std::path::PathBuf;
 use std::process::Command;
 
 /// Run a git command at a specific path and return the output.
@@ -44,7 +45,7 @@ pub fn has_unpushed_commits(worktree_path: &Path) -> Result<bool, GitError> {
 /// 1. `git status --porcelain` for uncommitted count
 /// 2. `git rev-list @{u}..HEAD --count` for unpushed count (skipped if no upstream)
 /// 3. `git diff --numstat <base>...HEAD` for line stats (skipped if no base branch)
-pub fn status(path: &Path, base_branch: Option<&str>) -> Result<super::GitStatus, GitError> {
+pub fn status(path: &Path, base_branch: Option<&str>) -> Result<crate::GitStatus, GitError> {
     let porcelain = run_git_at(path, &["status", "--porcelain"])?;
     let uncommitted = porcelain.lines().filter(|l| !l.is_empty()).count() as u32;
 
@@ -64,7 +65,7 @@ pub fn status(path: &Path, base_branch: Option<&str>) -> Result<super::GitStatus
         None => (0, 0),
     };
 
-    Ok(super::GitStatus {
+    Ok(crate::GitStatus {
         uncommitted,
         unpushed,
         lines_added,
@@ -106,6 +107,71 @@ pub fn remove_worktree(
 
     run_git_at(repo_path, &args).map_err(|e| GitError::WorktreeError(e.to_string()))?;
     Ok(())
+}
+
+/// Run a git command asynchronously at a specific path and return the output.
+async fn run_git_at_async(path: PathBuf, args: Vec<String>) -> Result<String, GitError> {
+    let output = tokio::process::Command::new("git")
+        .args(["-C".to_string(), path.display().to_string()])
+        .args(&args)
+        .output()
+        .await
+        .map_err(|e| GitError::CommandError(e.to_string()))?;
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(GitError::CommandError(stderr.to_string()));
+    }
+
+    Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
+}
+
+/// Async version of [`status`] using `tokio::process::Command`.
+///
+/// Runs up to 3 git subprocess calls concurrently where possible.
+pub async fn status_async(
+    path: PathBuf,
+    base_branch: Option<String>,
+) -> Result<crate::GitStatus, GitError> {
+    let porcelain =
+        run_git_at_async(path.clone(), vec!["status".into(), "--porcelain".into()]).await?;
+    let uncommitted = porcelain.lines().filter(|l| !l.is_empty()).count() as u32;
+
+    let unpushed_fut = run_git_at_async(
+        path.clone(),
+        vec!["rev-list".into(), "@{u}..HEAD".into(), "--count".into()],
+    );
+
+    let diff_fut = async {
+        match base_branch {
+            Some(base) => {
+                let range = format!("{}...HEAD", base);
+                run_git_at_async(path.clone(), vec!["diff".into(), "--numstat".into(), range])
+                    .await
+                    .ok()
+            }
+            None => None,
+        }
+    };
+
+    let (unpushed_result, diff_result) = tokio::join!(unpushed_fut, diff_fut);
+
+    let unpushed = unpushed_result
+        .ok()
+        .and_then(|s| s.trim().parse().ok())
+        .unwrap_or(0);
+
+    let (lines_added, lines_removed) = match diff_result {
+        Some(numstat) => parse_numstat(&numstat),
+        None => (0, 0),
+    };
+
+    Ok(crate::GitStatus {
+        uncommitted,
+        unpushed,
+        lines_added,
+        lines_removed,
+    })
 }
 
 #[cfg(test)]

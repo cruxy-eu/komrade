@@ -1,6 +1,5 @@
 use crate::session::Session;
 use crate::status::types::{CheckResult, CheckStatus, StatusValue};
-use std::collections::HashMap;
 use thiserror::Error;
 
 #[derive(Error, Debug)]
@@ -51,11 +50,7 @@ impl<'a> CheckRegistry<'a> {
                 check.check(session).unwrap_or_else(|e| CheckResult {
                     check_id: check.id().to_string(),
                     status: CheckStatus::Error,
-                    data: {
-                        let mut data = HashMap::new();
-                        data.insert("error".to_string(), StatusValue::Text(e.to_string()));
-                        data
-                    },
+                    value: StatusValue::Text(e.to_string()),
                 })
             })
             .collect()
@@ -66,7 +61,6 @@ impl<'a> CheckRegistry<'a> {
 mod tests {
     use super::*;
     use crate::session::Session;
-    use std::collections::HashMap;
 
     struct FakeCheck {
         id: &'static str,
@@ -86,7 +80,7 @@ mod tests {
             Ok(CheckResult {
                 check_id: self.id.to_string(),
                 status: CheckStatus::Ok,
-                data: HashMap::new(),
+                value: StatusValue::Bool(true),
             })
         }
     }

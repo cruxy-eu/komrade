@@ -89,7 +89,7 @@ async fn main() -> ExitCode {
     match cli.command {
         Commands::Init { args } => run(cmd::init(args)),
         Commands::Start { args } => run(cmd::start(args)),
-        Commands::List { args } => run(cmd::list(args)),
+        Commands::List { args } => run(cmd::list(args).await),
         Commands::Tree { args } => run(cmd::tree(args)),
         Commands::Prune { args } => run(cmd::prune(args)),
         Commands::Rm { args } => run(cmd::rm(args)),

@@ -13,7 +13,6 @@ path = "src/main.rs"
 
 [dependencies]
 komrade-core.workspace = true
-komrade-check-git.workspace = true
 komrade-tmux.workspace = true
 komrade-tmux-layout.workspace = true
 clap.workspace = true

@@ -6,8 +6,8 @@ use common::TempRepo;
 use komrade_core::client::ListSessionsOpts;
 use komrade_core::{RemoveSessionOpts, StartSessionOpts};
 
-#[test]
-fn start_list_remove() {
+#[tokio::test]
+async fn start_list_remove() {
     let repo = TempRepo::new();
     let client = repo.client().build();
 
@@ -22,9 +22,10 @@ fn start_list_remove() {
     // List
     let sessions = client
         .list_sessions(ListSessionsOpts::default())
+        .await
         .expect("Failed to list sessions");
     assert_eq!(sessions.len(), 1);
-    assert_eq!(sessions[0].id, session_id);
+    assert_eq!(sessions[0].session.id, session_id);
 
     // Remove
     client
@@ -39,6 +40,7 @@ fn start_list_remove() {
 
     let sessions = client
         .list_sessions(ListSessionsOpts::default())
+        .await
         .expect("Failed to list sessions");
     assert!(sessions.is_empty());
 }

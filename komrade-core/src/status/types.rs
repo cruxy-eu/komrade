@@ -1,5 +1,3 @@
-use std::collections::HashMap;
-
 /// Overall status of a check.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CheckStatus {
@@ -15,7 +13,7 @@ pub struct GitDiffStats {
     pub lines_removed: u32,
 }
 
-/// A typed value in check result data.
+/// A typed value produced by a status check.
 #[derive(Debug, Clone, PartialEq)]
 pub enum StatusValue {
     Int(i64),
@@ -29,5 +27,5 @@ pub enum StatusValue {
 pub struct CheckResult {
     pub check_id: String,
     pub status: CheckStatus,
-    pub data: HashMap<String, StatusValue>,
+    pub value: StatusValue,
 }
