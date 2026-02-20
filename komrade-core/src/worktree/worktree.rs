@@ -1,6 +1,6 @@
 //! Worktree domain object representing a git worktree.
 
-use crate::git::{GitBackend, GitError, GitoxideBackend};
+use komrade_git::{GitBackend, GitError, GitoxideBackend};
 use std::convert::TryFrom;
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -94,7 +94,7 @@ impl TryFrom<&Path> for Worktree {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::git::MockGitBackend;
+    use komrade_git::MockGitBackend;
 
     #[test]
     fn test_worktree_with_backend() {

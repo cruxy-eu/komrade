@@ -1,5 +1,5 @@
 use crate::config::Config;
-use crate::git::{GitBackend, GitoxideBackend};
+use komrade_git::{GitBackend, GitoxideBackend};
 use crate::prelude::*;
 use crate::window::SessionWindows;
 use crate::worktree::WorktreeManager;
