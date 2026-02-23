@@ -8,6 +8,12 @@ pub struct RawBackend {
     bin: String,
 }
 
+impl Default for RawBackend {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl RawBackend {
     pub fn new() -> Self {
         RawBackend {

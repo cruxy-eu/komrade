@@ -114,6 +114,12 @@ pub struct MockWindows {
     windows: Mutex<Vec<MockWindow>>,
 }
 
+impl Default for MockWindows {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl MockWindows {
     pub fn new() -> Self {
         Self {
@@ -168,11 +174,10 @@ impl Windows for MockWindows {
     fn find_by_option(&self, key: &str, value: &str) -> Result<Option<MockWindow>, TmuxError> {
         let windows = self.list_windows()?;
         for w in windows {
-            if let Ok(Some(v)) = w.get_option(key) {
-                if v == value {
+            if let Ok(Some(v)) = w.get_option(key)
+                && v == value {
                     return Ok(Some(w));
                 }
-            }
         }
         Ok(None)
     }
