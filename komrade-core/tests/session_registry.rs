@@ -3,11 +3,11 @@
 mod common;
 
 use common::TempRepo;
-use komrade_core::client::ListSessionsOpts;
 use komrade_core::StartSessionOpts;
+use komrade_core::client::ListSessionsOpts;
 
-#[test]
-fn sessions_are_persisted() {
+#[tokio::test]
+async fn sessions_are_persisted() {
     let repo = TempRepo::new();
     let client = repo.client().build();
 
@@ -19,15 +19,16 @@ fn sessions_are_persisted() {
 
     let sessions = client
         .list_sessions(ListSessionsOpts::default())
+        .await
         .expect("Failed to list sessions");
 
     assert_eq!(sessions.len(), 1);
-    assert_eq!(sessions[0].id, session_id);
-    assert_eq!(sessions[0].prompt, "add logging");
+    assert_eq!(sessions[0].session.id, session_id);
+    assert_eq!(sessions[0].session.prompt, "add logging");
 }
 
-#[test]
-fn multiple_sessions_tracked() {
+#[tokio::test]
+async fn multiple_sessions_tracked() {
     let repo = TempRepo::new();
     let client = repo.client().build();
 
@@ -45,6 +46,7 @@ fn multiple_sessions_tracked() {
 
     let sessions = client
         .list_sessions(ListSessionsOpts::default())
+        .await
         .expect("Failed to list sessions");
 
     assert_eq!(sessions.len(), 3);

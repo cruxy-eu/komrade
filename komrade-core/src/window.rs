@@ -110,6 +110,7 @@ mod tests {
             created_at: chrono::Utc::now(),
             source_path: None,
             parent: None,
+            source_branch: None,
         }
     }
 
@@ -149,10 +150,7 @@ mod tests {
     fn test_create_for_session_sends_on_create_commands() {
         let ws = MockWindows::new();
         let config = TmuxConfig {
-            on_create: vec![
-                "cd {worktree_path}".to_string(),
-                "git status".to_string(),
-            ],
+            on_create: vec!["cd {worktree_path}".to_string(), "git status".to_string()],
             ..Default::default()
         };
         let sw = SessionWindows::new(ws, config);

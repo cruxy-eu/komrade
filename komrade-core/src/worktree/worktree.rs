@@ -1,6 +1,6 @@
 //! Worktree domain object representing a git worktree.
 
-use crate::git::{GitBackend, GitError, GitoxideBackend};
+use komrade_git::{GitBackend, GitError, GitoxideBackend};
 use std::convert::TryFrom;
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -30,15 +30,14 @@ impl Worktree {
     ///
     /// Returns an error if no git repository can be found.
     pub fn new(path: impl Into<PathBuf>) -> Result<Self, GitError> {
-        use crate::config::GitConfig;
+        use std::collections::HashMap;
         let path = path.into();
-        let git: Box<dyn GitBackend> = if let Ok(backend) =
-            GitoxideBackend::open(Some(&path), GitConfig::default())
-        {
-            Box::new(backend)
-        } else {
-            Box::new(GitoxideBackend::open(None, GitConfig::default())?)
-        };
+        let git: Box<dyn GitBackend> =
+            if let Ok(backend) = GitoxideBackend::open(Some(&path), HashMap::new()) {
+                Box::new(backend)
+            } else {
+                Box::new(GitoxideBackend::open(None, HashMap::new())?)
+            };
         Ok(Self { path, git })
     }
 
@@ -95,7 +94,7 @@ impl TryFrom<&Path> for Worktree {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::git::MockGitBackend;
+    use komrade_git::MockGitBackend;
 
     #[test]
     fn test_worktree_with_backend() {

@@ -6,9 +6,8 @@ use common::TempRepo;
 use komrade_core::client::ListSessionsOpts;
 use komrade_core::{PruneSessionsOpts, StartSessionOpts};
 
-
-#[test]
-fn removes_stale_sessions() {
+#[tokio::test]
+async fn removes_stale_sessions() {
     let repo = TempRepo::new();
     let client = repo.client().build();
 
@@ -24,9 +23,10 @@ fn removes_stale_sessions() {
 
     let sessions = client
         .list_sessions(ListSessionsOpts::default())
+        .await
         .expect("Failed to list sessions");
     assert_eq!(sessions.len(), 1);
-    assert!(sessions[0].is_stale());
+    assert!(sessions[0].session.is_stale());
 
     let prune_result = client
         .prune_sessions(PruneSessionsOpts::default())
@@ -37,6 +37,7 @@ fn removes_stale_sessions() {
 
     let sessions = client
         .list_sessions(ListSessionsOpts::default())
+        .await
         .expect("Failed to list sessions");
     assert!(sessions.is_empty());
 }

@@ -1,7 +1,6 @@
 use crate::cmd::CmdError;
 use crate::cmd::global::{GlobalArgs, HasGlobalArgs};
 use clap::Args;
-use komrade_core::SessionNode;
 use komrade_core::prelude::*;
 
 /// Arguments for the tree command.
@@ -18,7 +17,7 @@ impl HasGlobalArgs for TreeArgs {
 }
 
 pub fn tree(args: TreeArgs) -> Result<(), CmdError> {
-    let _ = &args.global; // Available for future use
+    let _ = &args.global;
     let registry = Registry::new().or_raise(|| CmdError::failed("Failed to construct registry"))?;
 
     let tree = registry

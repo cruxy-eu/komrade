@@ -8,7 +8,7 @@ rust-version.workspace = true
 description = "Core library for komrade"
 
 [dependencies]
-gix.workspace = true
+komrade-git.workspace = true
 serde.workspace = true
 toml.workspace = true
 thiserror.workspace = true
@@ -18,9 +18,11 @@ nanoid.workspace = true
 dirs.workspace = true
 chrono.workspace = true
 globset.workspace = true
-tokio = { workspace = true, features = ["sync"] }
+tokio = { workspace = true, features = ["sync", "rt"] }
 komrade-tmux.workspace = true
 
 [dev-dependencies]
+komrade-git = { workspace = true, features = ["test-support"] }
 tempfile.workspace = true
 proptest.workspace = true
+tokio = { workspace = true, features = ["macros"] }

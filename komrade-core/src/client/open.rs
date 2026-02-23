@@ -40,7 +40,9 @@ pub(in crate::client) fn open_session<C: Context>(
     query: &str,
     _opts: OpenSessionOpts,
 ) -> Result<OpenSessionOutput, OpenSessionError> {
-    let windows = ctx.windows().ok_or_raise(|| OpenSessionError::WindowsUnavailable)?;
+    let windows = ctx
+        .windows()
+        .ok_or_raise(|| OpenSessionError::WindowsUnavailable)?;
 
     // Find session
     let session = match ctx.sessions().find_one(query) {
@@ -66,7 +68,9 @@ pub(in crate::client) fn open_session<C: Context>(
 
     // If window already existed, switch to it
     if !created {
-        window.select().or_raise(|| OpenSessionError::SelectWindowFailed)?;
+        window
+            .select()
+            .or_raise(|| OpenSessionError::SelectWindowFailed)?;
     }
 
     let action = if created {

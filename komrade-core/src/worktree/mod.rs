@@ -11,7 +11,7 @@ pub use pattern::{PatternError, PatternSet};
 pub use worktree::Worktree;
 
 use crate::config::{BranchConfig, OnConflict, WorktreeConfig};
-use crate::git::{GitBackend, GitError};
+use komrade_git::{GitBackend, GitError};
 use std::path::{Path, PathBuf};
 use thiserror::Error;
 
@@ -246,7 +246,7 @@ pub fn expand_path(target: &str, base_dir: &Path) -> PathBuf {
 mod tests {
     use super::*;
     use crate::config::{BranchConfig, OnConflict};
-    use crate::git::MockGitBackend;
+    use komrade_git::MockGitBackend;
     use tempfile::tempdir;
 
     #[test]

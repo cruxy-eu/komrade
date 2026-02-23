@@ -14,7 +14,12 @@ pub struct TmuxWindow<C: Context> {
 
 impl<C: Context> TmuxWindow<C> {
     pub fn new(id: WindowId, name: String, index: usize, ctx: Arc<C>) -> Self {
-        Self { id, name, index, ctx }
+        Self {
+            id,
+            name,
+            index,
+            ctx,
+        }
     }
 
     fn client(&self) -> Client<&C::Backend> {
@@ -158,7 +163,10 @@ mod tests {
         let value = window.get_option("@my-option").unwrap();
         assert_eq!(value, Some("my-value".to_string()));
         let args = window.ctx.backend().last_args();
-        assert_eq!(args, vec!["show-options", "-w", "-v", "-t", "@1", "@my-option"]);
+        assert_eq!(
+            args,
+            vec!["show-options", "-w", "-v", "-t", "@1", "@my-option"]
+        );
     }
 
     #[test]

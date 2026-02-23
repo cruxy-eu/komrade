@@ -1,9 +1,9 @@
-mod command;
+pub mod command;
 mod gitoxide;
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 mod mock;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub use mock::MockGitBackend;
 
 pub use gitoxide::GitoxideBackend;
@@ -32,6 +32,15 @@ pub enum GitError {
     Other(String),
 }
 
+/// Aggregated git status for a working directory.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GitStatus {
+    pub uncommitted: u32,
+    pub unpushed: u32,
+    pub lines_added: u32,
+    pub lines_removed: u32,
+}
+
 pub trait GitBackend: Debug {
     fn repo_root(&self) -> Result<PathBuf, GitError>;
 
@@ -48,6 +57,8 @@ pub trait GitBackend: Debug {
     fn has_uncommitted_changes(&self, worktree_path: &Path) -> Result<bool, GitError>;
 
     fn has_unpushed_commits(&self, worktree_path: &Path) -> Result<bool, GitError>;
+
+    fn status(&self, path: &Path, base_branch: Option<&str>) -> Result<GitStatus, GitError>;
 
     fn remove_worktree(&self, worktree_path: &Path, force: bool) -> Result<(), GitError>;
 }
@@ -83,6 +94,10 @@ impl GitBackend for Box<dyn GitBackend> {
 
     fn has_unpushed_commits(&self, worktree_path: &Path) -> Result<bool, GitError> {
         (**self).has_unpushed_commits(worktree_path)
+    }
+
+    fn status(&self, path: &Path, base_branch: Option<&str>) -> Result<GitStatus, GitError> {
+        (**self).status(path, base_branch)
     }
 
     fn remove_worktree(&self, worktree_path: &Path, force: bool) -> Result<(), GitError> {
@@ -121,6 +136,10 @@ impl<T: GitBackend + ?Sized> GitBackend for &T {
 
     fn has_unpushed_commits(&self, worktree_path: &Path) -> Result<bool, GitError> {
         (**self).has_unpushed_commits(worktree_path)
+    }
+
+    fn status(&self, path: &Path, base_branch: Option<&str>) -> Result<GitStatus, GitError> {
+        (**self).status(path, base_branch)
     }
 
     fn remove_worktree(&self, worktree_path: &Path, force: bool) -> Result<(), GitError> {

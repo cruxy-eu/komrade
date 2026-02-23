@@ -61,7 +61,9 @@ pub fn start_session<C: Context>(
     prompt: &str,
     opts: StartSessionOpts,
 ) -> Result<StartSessionOutput, StartSessionError> {
-    let worktrees = ctx.worktrees().or_raise(|| StartSessionError::GitRequired)?;
+    let worktrees = ctx
+        .worktrees()
+        .or_raise(|| StartSessionError::GitRequired)?;
     let current_branch = ctx.git().ok().and_then(|g| g.current_branch().ok());
 
     let create_opts = CreateOpts {
@@ -84,6 +86,9 @@ pub fn start_session<C: Context>(
         .prompt(prompt);
     if let Some(cwd) = &opts.cwd {
         builder = builder.source_path(cwd.clone());
+    }
+    if let Some(ref branch) = current_branch {
+        builder = builder.source_branch(branch.clone());
     }
     let session = builder.build();
     ctx.sessions()

@@ -1,9 +1,9 @@
-use crate::cmd::global::{GlobalArgs, HasGlobalArgs, ToClient};
 use crate::cmd::CmdError;
+use crate::cmd::global::{GlobalArgs, HasGlobalArgs, ToClient};
 use crate::fmt::list::WriteList;
 use clap::Args;
-use komrade_core::prelude::*;
 use komrade_core::client::{OpenSessionAction, OpenSessionOpts};
+use komrade_core::prelude::*;
 
 /// Arguments for the open command.
 #[derive(Args)]
@@ -22,7 +22,9 @@ impl HasGlobalArgs for OpenArgs {
 }
 
 pub fn open(args: OpenArgs) -> Result<(), CmdError> {
-    let client = args.client().or_raise(|| CmdError::failed("Failed to create client"))?;
+    let client = args
+        .client()
+        .or_raise(|| CmdError::failed("Failed to create client"))?;
 
     let output = match client.open_session(&args.query, OpenSessionOpts::default()) {
         Ok(o) => o,

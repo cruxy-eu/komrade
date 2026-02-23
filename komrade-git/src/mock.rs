@@ -1,6 +1,6 @@
-use super::{GitBackend, GitError};
+use crate::{GitBackend, GitError, GitStatus};
 use std::cell::RefCell;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 /// A mock git backend for testing purposes.
@@ -15,6 +15,7 @@ pub struct MockGitBackend {
     unpushed_commits: RefCell<HashSet<PathBuf>>,
     removed_worktrees: RefCell<Vec<PathBuf>>,
     remove_error_paths: RefCell<HashSet<PathBuf>>,
+    status_map: RefCell<HashMap<PathBuf, GitStatus>>,
 }
 
 impl MockGitBackend {
@@ -29,6 +30,7 @@ impl MockGitBackend {
             unpushed_commits: RefCell::new(HashSet::new()),
             removed_worktrees: RefCell::new(Vec::new()),
             remove_error_paths: RefCell::new(HashSet::new()),
+            status_map: RefCell::new(HashMap::new()),
         }
     }
 
@@ -54,6 +56,11 @@ impl MockGitBackend {
 
     pub fn with_unpushed_commits(self, path: impl Into<PathBuf>) -> Self {
         self.unpushed_commits.borrow_mut().insert(path.into());
+        self
+    }
+
+    pub fn with_status(self, path: impl Into<PathBuf>, status: GitStatus) -> Self {
+        self.status_map.borrow_mut().insert(path.into(), status);
         self
     }
 
@@ -119,6 +126,20 @@ impl GitBackend for MockGitBackend {
 
     fn has_unpushed_commits(&self, worktree_path: &Path) -> Result<bool, GitError> {
         Ok(self.unpushed_commits.borrow().contains(worktree_path))
+    }
+
+    fn status(&self, path: &Path, _base_branch: Option<&str>) -> Result<GitStatus, GitError> {
+        Ok(self
+            .status_map
+            .borrow()
+            .get(path)
+            .cloned()
+            .unwrap_or(GitStatus {
+                uncommitted: 0,
+                unpushed: 0,
+                lines_added: 0,
+                lines_removed: 0,
+            }))
     }
 
     fn remove_worktree(&self, worktree_path: &Path, _force: bool) -> Result<(), GitError> {

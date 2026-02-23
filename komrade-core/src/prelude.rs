@@ -15,4 +15,4 @@ pub use crate::session::{
 };
 pub use crate::worktree::{CreateOpts, WorktreeError, WorktreeManager, WorktreeResult};
 
-pub use crate::git::GitBackend;
+pub use komrade_git::GitBackend;

@@ -1,5 +1,5 @@
-use crate::cmd::global::{GlobalArgs, HasGlobalArgs, ToClient};
 use crate::cmd::CmdError;
+use crate::cmd::global::{GlobalArgs, HasGlobalArgs, ToClient};
 use crate::fmt::table::Table;
 use clap::Args;
 use komrade_core::prelude::*;
@@ -23,7 +23,9 @@ impl HasGlobalArgs for PruneArgs {
 }
 
 pub fn prune(args: PruneArgs) -> Result<(), CmdError> {
-    let client = args.client().or_raise(|| CmdError::failed("Failed to create client"))?;
+    let client = args
+        .client()
+        .or_raise(|| CmdError::failed("Failed to create client"))?;
     let opts = PruneSessionsOpts::default().dry_run(args.dry_run);
     let output = match client.prune_sessions(opts) {
         Ok(o) => o,

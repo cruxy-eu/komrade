@@ -3,9 +3,8 @@
 mod common;
 
 use common::TempRepo;
-use komrade_core::config::{BranchConfig, OnConflict};
 use komrade_core::StartSessionOpts;
-
+use komrade_core::config::{BranchConfig, OnConflict};
 
 #[test]
 fn creates_worktree() {
@@ -74,26 +73,17 @@ fn branch_conflict_suffix() {
         .build();
 
     let result1 = client
-        .start_session(
-            "work 1",
-            StartSessionOpts::default().branch("test-branch"),
-        )
+        .start_session("work 1", StartSessionOpts::default().branch("test-branch"))
         .expect("Failed to start session 1");
     assert_eq!(result1.session.branch, "test-branch");
 
     let result2 = client
-        .start_session(
-            "work 2",
-            StartSessionOpts::default().branch("test-branch"),
-        )
+        .start_session("work 2", StartSessionOpts::default().branch("test-branch"))
         .expect("Failed to start session 2");
     assert_eq!(result2.session.branch, "test-branch-2");
 
     let result3 = client
-        .start_session(
-            "work 3",
-            StartSessionOpts::default().branch("test-branch"),
-        )
+        .start_session("work 3", StartSessionOpts::default().branch("test-branch"))
         .expect("Failed to start session 3");
     assert_eq!(result3.session.branch, "test-branch-3");
 
