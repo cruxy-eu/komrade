@@ -9,6 +9,7 @@ description = "Core library for komrade"
 
 [dependencies]
 komrade-git.workspace = true
+komrade-pty.workspace = true
 serde.workspace = true
 toml.workspace = true
 thiserror.workspace = true

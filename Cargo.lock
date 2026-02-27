@@ -1390,6 +1390,7 @@ dependencies = [
  "exn",
  "globset",
  "komrade-git",
+ "komrade-pty",
  "komrade-tmux",
  "nanoid",
  "proptest",
@@ -1416,6 +1417,7 @@ dependencies = [
 name = "komrade-pty"
 version = "0.1.0"
 dependencies = [
+ "exn",
  "thiserror 2.0.17",
  "tracing",
  "which",
