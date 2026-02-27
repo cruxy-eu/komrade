@@ -1,5 +1,5 @@
 [workspace]
-members = ["komrade-cli", "komrade-core", "komrade-git", "komrade-tmux", "komrade-tmux-layout", "komrade-check-git"]
+members = ["komrade-cli", "komrade-core", "komrade-git", "komrade-pty", "komrade-tmux", "komrade-tmux-layout", "komrade-check-git"]
 resolver = "2"
 
 [workspace.package]
@@ -29,8 +29,10 @@ komrade-check-git = { path = "komrade-check-git" }
 komrade-core = { path = "komrade-core" }
 komrade-git = { path = "komrade-git" }
 komrade-tmux = { path = "komrade-tmux" }
+komrade-pty = { path = "komrade-pty" }
 komrade-tmux-layout = { path = "komrade-tmux-layout" }
 proptest = "1"
+which = "7"
 
 [profile.dev]
 opt-level = 1
