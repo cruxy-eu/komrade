@@ -1,5 +1,6 @@
 use crate::config::Config;
 use komrade_git::{GitBackend, GitoxideBackend};
+use komrade_pty::{DtachBackend, PtyBackend};
 use crate::prelude::*;
 use crate::window::SessionWindows;
 use crate::worktree::WorktreeManager;
@@ -44,11 +45,13 @@ pub trait Context {
     type Git: GitBackend;
     type Sessions: SessionStore;
     type Windows: Windows;
+    type Pty: PtyBackend;
 
     fn config(&self) -> &Config;
     fn git(&self) -> Result<&Self::Git, GitUnavailable>;
     fn sessions(&self) -> &Self::Sessions;
     fn windows(&self) -> Option<&SessionWindows<Self::Windows>>;
+    fn pty(&self) -> Option<&Self::Pty>;
     fn worktrees(&self) -> Result<WorktreeManager<'_, &Self::Git>, WorktreesUnavailable>;
 }
 
@@ -71,6 +74,7 @@ pub struct DefaultContext {
     git: Option<GitoxideBackend>,
     sessions: Registry,
     windows: Option<SessionWindows<TmuxWindows<TmuxContext>>>,
+    pty: Option<DtachBackend>,
 }
 
 impl DefaultContext {
@@ -82,11 +86,14 @@ impl DefaultContext {
             .ok()
             .map(|w| SessionWindows::new(w, config.tmux.clone()));
 
+        let pty = DtachBackend::new().ok();
+
         Ok(DefaultContext {
             config,
             git,
             sessions,
             windows,
+            pty,
         })
     }
 }
@@ -95,6 +102,7 @@ impl Context for DefaultContext {
     type Git = GitoxideBackend;
     type Sessions = Registry;
     type Windows = TmuxWindows<TmuxContext>;
+    type Pty = DtachBackend;
 
     fn config(&self) -> &Config {
         &self.config
@@ -110,6 +118,10 @@ impl Context for DefaultContext {
 
     fn windows(&self) -> Option<&SessionWindows<TmuxWindows<TmuxContext>>> {
         self.windows.as_ref()
+    }
+
+    fn pty(&self) -> Option<&DtachBackend> {
+        self.pty.as_ref()
     }
 
     fn worktrees(&self) -> Result<WorktreeManager<'_, &GitoxideBackend>, WorktreesUnavailable> {

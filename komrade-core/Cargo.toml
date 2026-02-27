@@ -24,6 +24,7 @@ komrade-tmux.workspace = true
 
 [dev-dependencies]
 komrade-git = { workspace = true, features = ["test-support"] }
+komrade-pty = { workspace = true, features = ["test-support"] }
 tempfile.workspace = true
 proptest.workspace = true
 tokio = { workspace = true, features = ["macros"] }

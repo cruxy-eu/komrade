@@ -5,6 +5,7 @@ use komrade_core::prelude::*;
 use komrade_core::window::SessionWindows;
 use komrade_core::worktree::WorktreeManager;
 use komrade_git::GitoxideBackend;
+use komrade_pty::MockPtyBackend;
 use komrade_tmux::MockWindows;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -85,12 +86,14 @@ pub struct TestContext {
     git: Option<GitoxideBackend>,
     sessions: MockRegistry,
     windows: Option<SessionWindows<MockWindows>>,
+    pty: Option<MockPtyBackend>,
 }
 
 impl Context for TestContext {
     type Git = GitoxideBackend;
     type Sessions = MockRegistry;
     type Windows = MockWindows;
+    type Pty = MockPtyBackend;
 
     fn config(&self) -> &Config {
         &self.config
@@ -106,6 +109,10 @@ impl Context for TestContext {
 
     fn windows(&self) -> Option<&SessionWindows<MockWindows>> {
         self.windows.as_ref()
+    }
+
+    fn pty(&self) -> Option<&MockPtyBackend> {
+        self.pty.as_ref()
     }
 
     fn worktrees(&self) -> Result<WorktreeManager<'_, &GitoxideBackend>, WorktreesUnavailable> {
@@ -229,6 +236,7 @@ impl<'a> TestClientBuilder<'a> {
             git: Some(git),
             sessions: MockRegistry::new(),
             windows: Some(windows),
+            pty: Some(MockPtyBackend::new()),
         };
 
         Client::new(context)
