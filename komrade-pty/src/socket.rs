@@ -19,6 +19,12 @@ impl Socket {
     }
 }
 
+impl<T: Into<PathBuf>> From<T> for Socket {
+    fn from(path: T) -> Self {
+        Self(path.into())
+    }
+}
+
 impl AsRef<Path> for Socket {
     fn as_ref(&self) -> &Path {
         &self.0

@@ -47,22 +47,14 @@ impl MockPtyBackend {
     }
 
     /// Mark a socket as alive (is_alive will return true).
-    pub fn with_alive_socket(self, socket: impl Into<PathBuf>) -> Self {
-        self.inner
-            .lock()
-            .unwrap()
-            .alive_sockets
-            .insert(Socket::new(socket));
+    pub fn with_alive_socket(self, socket: impl Into<Socket>) -> Self {
+        self.inner.lock().unwrap().alive_sockets.insert(socket.into());
         self
     }
 
     /// Configure spawn to fail for a given socket path.
-    pub fn with_spawn_error(self, socket: impl Into<PathBuf>) -> Self {
-        self.inner
-            .lock()
-            .unwrap()
-            .spawn_errors
-            .insert(Socket::new(socket));
+    pub fn with_spawn_error(self, socket: impl Into<Socket>) -> Self {
+        self.inner.lock().unwrap().spawn_errors.insert(socket.into());
         self
     }
 
