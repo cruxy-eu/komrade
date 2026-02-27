@@ -11,6 +11,7 @@ description = "PTY backend abstraction for komrade"
 test-support = []
 
 [dependencies]
+exn.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 which.workspace = true
