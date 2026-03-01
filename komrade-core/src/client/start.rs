@@ -99,7 +99,7 @@ pub fn start_session<C: Context>(
         .or_raise(|| StartSessionError::SessionFailed)?;
 
     // Spawn process via PTY backend
-    let pty_handle = spawn_pty(ctx, &session).or_raise(|| StartSessionError::SpawnProcessFailed)?;
+    let pty_handle = try_spawn_pty(ctx, &session).or_raise(|| StartSessionError::SpawnProcessFailed)?;
 
     // Open window if requested
     if opts.open {
@@ -118,7 +118,7 @@ pub enum SpawnPtyError {
     SpawnFailed,
 }
 
-fn spawn_pty<C: Context>(
+fn try_spawn_pty<C: Context>(
     ctx: &C,
     session: &Session,
 ) -> Result<<C::Pty as PtyBackend>::Pty, SpawnPtyError> {
