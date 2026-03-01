@@ -166,6 +166,16 @@ impl<C: Context> Client<C> {
         Client { context }
     }
 
+    /// Access the underlying context.
+    pub fn context(&self) -> &C {
+        &self.context
+    }
+
+    /// Access the PTY backend, if available.
+    pub fn pty(&self) -> Option<&C::Pty> {
+        self.context.pty()
+    }
+
     /// Access the client configuration.
     pub fn config(&self) -> &Config {
         self.context.config()

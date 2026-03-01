@@ -56,9 +56,5 @@ pub fn start(args: StartArgs) -> Result<(), CmdError> {
     println!("Created session at: {}", output.session.path.display());
     println!("Session ID: {}", output.session.short_id());
 
-    if output.opened {
-        println!("Tmux window opened");
-    }
-
     Ok(())
 }
