@@ -269,13 +269,22 @@ mod tests {
 
     #[test]
     fn test_session_pty_socket() {
+        // SAFETY: test runs single-threaded; no other thread reads this env var.
+        unsafe { std::env::set_var("XDG_RUNTIME_DIR", "/run/user/1000") };
+
         let session = Session::builder()
             .id("abc123")
             .path("/project/fix-bug")
             .branch("fix/api-bug")
             .build();
 
-        assert!(session.pty_socket().to_string().ends_with("komrade/abc123.sock"));
+        assert_eq!(
+            session.pty_socket(),
+            Socket::new("/run/user/1000/komrade/abc123.sock"),
+        );
+
+        // SAFETY: test runs single-threaded; no other thread reads this env var.
+        unsafe { std::env::remove_var("XDG_RUNTIME_DIR") };
     }
 
     #[test]
