@@ -20,17 +20,25 @@ pub struct MockWindow {
     index: usize,
     calls: Mutex<Vec<MockCall>>,
     option_values: Mutex<Vec<(String, String)>>,
+    send_keys_error: Mutex<Option<TmuxError>>,
 }
 
 impl MockWindow {
-    pub fn new(id: WindowId, name: &str) -> Self {
+    pub fn new(id: impl Into<WindowId>, name: &str) -> Self {
         Self {
-            id,
+            id: id.into(),
             name: name.to_string(),
             index: 0,
             calls: Mutex::new(Vec::new()),
             option_values: Mutex::new(Vec::new()),
+            send_keys_error: Mutex::new(None),
         }
+    }
+
+    /// Configure send_keys to return an error.
+    pub fn with_send_keys_error(self, error: TmuxError) -> Self {
+        *self.send_keys_error.lock().unwrap() = Some(error);
+        self
     }
 
     pub fn with_option(self, key: &str, value: &str) -> Self {
@@ -43,6 +51,12 @@ impl MockWindow {
 
     pub fn calls(&self) -> Vec<MockCall> {
         self.calls.lock().unwrap().clone()
+    }
+
+    /// Assert that the recorded calls match the expected calls exactly.
+    #[track_caller]
+    pub fn assert_calls(&self, expected: &[MockCall]) {
+        assert_eq!(self.calls(), expected);
     }
 }
 
@@ -82,6 +96,9 @@ impl Window for MockWindow {
             .lock()
             .unwrap()
             .push(MockCall::SendKeys(keys.to_string()));
+        if let Some(err) = self.send_keys_error.lock().unwrap().take() {
+            return Err(err);
+        }
         Ok(())
     }
 
@@ -231,8 +248,8 @@ mod tests {
 
     #[test]
     fn test_mock_windows_list() {
-        let w1 = MockWindow::new(WindowId::new("@1").unwrap(), "dev");
-        let w2 = MockWindow::new(WindowId::new("@2").unwrap(), "build");
+        let w1 = MockWindow::new("@1","dev");
+        let w2 = MockWindow::new("@2","build");
         let ws = MockWindows::new().with_window(w1).with_window(w2);
         let windows = ws.list_windows().unwrap();
         assert_eq!(windows.len(), 2);
@@ -249,7 +266,7 @@ mod tests {
 
     #[test]
     fn test_mock_windows_find_by_id() {
-        let w1 = MockWindow::new(WindowId::new("@1").unwrap(), "dev");
+        let w1 = MockWindow::new("@1","dev");
         let ws = MockWindows::new().with_window(w1);
         let found = ws
             .find_by_id(WindowId::new("@1").unwrap())
@@ -266,9 +283,9 @@ mod tests {
     #[test]
     fn test_mock_windows_find_by_option() {
         let w1 =
-            MockWindow::new(WindowId::new("@1").unwrap(), "dev").with_option("@role", "editor");
+            MockWindow::new("@1","dev").with_option("@role", "editor");
         let w2 =
-            MockWindow::new(WindowId::new("@2").unwrap(), "build").with_option("@role", "runner");
+            MockWindow::new("@2","build").with_option("@role", "runner");
         let ws = MockWindows::new().with_window(w1).with_window(w2);
         let found = ws.find_by_option("@role", "runner").unwrap().unwrap();
         assert_eq!(found.name(), "build");

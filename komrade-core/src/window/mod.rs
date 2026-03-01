@@ -1,5 +1,8 @@
 //! Session-aware tmux window management.
 
+mod pty;
+pub use pty::{WindowAttachPtyError, WindowPtyExt};
+
 use crate::config::TmuxConfig;
 use crate::session::Session;
 use komrade_tmux::{TmuxError, Window, Windows};
@@ -98,7 +101,7 @@ impl<W: Windows> SessionWindows<W> {
 mod tests {
     use super::*;
     use crate::session::{Session, SessionId};
-    use komrade_tmux::{MockCall, MockWindow, MockWindows, TmuxConfig, WindowId};
+    use komrade_tmux::{MockCall, MockWindow, MockWindows, TmuxConfig};
     use std::path::PathBuf;
 
     fn test_session() -> Session {
@@ -124,8 +127,7 @@ mod tests {
 
     #[test]
     fn test_find_by_session_found() {
-        let w = MockWindow::new(WindowId::new("@1").unwrap(), "dev")
-            .with_option(TMUX_SESSION_ID_KEY, "session-123");
+        let w = MockWindow::new("@1", "dev").with_option(TMUX_SESSION_ID_KEY, "session-123");
         let ws = MockWindows::new().with_window(w);
         let sw = SessionWindows::new(ws, TmuxConfig::default());
 
@@ -184,8 +186,7 @@ mod tests {
     #[test]
     fn test_find_or_create_finds_existing() {
         let session = test_session();
-        let w = MockWindow::new(WindowId::new("@1").unwrap(), "dev")
-            .with_option(TMUX_SESSION_ID_KEY, session.id.as_str());
+        let w = MockWindow::new("@1", "dev").with_option(TMUX_SESSION_ID_KEY, session.id.as_str());
         let ws = MockWindows::new().with_window(w);
         let sw = SessionWindows::new(ws, TmuxConfig::default());
 

@@ -6,16 +6,9 @@ pub trait Context: Send + Sync {
     fn backend(&self) -> &Self::Backend;
 }
 
+#[derive(Default)]
 pub struct TmuxContext {
     backend: RawBackend,
-}
-
-impl Default for TmuxContext {
-    fn default() -> Self {
-        Self {
-            backend: RawBackend::new(),
-        }
-    }
 }
 
 impl TmuxContext {
