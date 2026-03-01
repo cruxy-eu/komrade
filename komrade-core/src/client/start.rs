@@ -2,6 +2,8 @@ use std::path::PathBuf;
 
 use crate::client::Context;
 use crate::prelude::*;
+use crate::window::WindowPtyExt;
+use komrade_pty::PtyBackend;
 use komrade_tmux::Window;
 
 #[derive(thiserror::Error, Debug)]
@@ -13,7 +15,9 @@ pub enum StartSessionError {
     #[error("This operation requires a git repository")]
     GitRequired,
     #[error("Failed to create window")]
-    CreateWindowFailed,
+    OpenWindowFailed,
+    #[error("Failed to spawn process")]
+    SpawnProcessFailed,
 }
 
 pub struct StartSessionOpts {
@@ -52,7 +56,6 @@ impl StartSessionOpts {
 #[derive(Debug)]
 pub struct StartSessionOutput {
     pub session: Session,
-    pub opened: bool,
 }
 
 #[tracing::instrument(skip_all, fields(prompt))]
@@ -95,30 +98,61 @@ pub fn start_session<C: Context>(
         .save(&session)
         .or_raise(|| StartSessionError::SessionFailed)?;
 
-    // Open window if requested
-    let opened = opts.open && try_open_window(ctx, &session);
+    // Spawn process via PTY backend
+    let pty_handle = try_spawn_pty(ctx, &session).or_raise(|| StartSessionError::SpawnProcessFailed)?;
 
-    Ok(StartSessionOutput { session, opened })
+    // Open window if requested
+    if opts.open {
+        try_open_window(ctx, &session, &pty_handle)
+            .or_raise(|| StartSessionError::OpenWindowFailed)?;
+    }
+
+    Ok(StartSessionOutput { session })
 }
 
-fn try_open_window<C: Context>(ctx: &C, session: &Session) -> bool {
-    let Some(sw) = ctx.windows() else {
-        return false;
-    };
-    match sw.find_or_create_for_session(session) {
-        Ok((window, created)) => {
-            if !created {
-                let _ = window.select();
-            }
-            true
-        }
-        Err(e) => {
-            tracing::debug!(
-                session_id = %session.id,
-                error = %e,
-                "Failed to open window for session"
-            );
-            false
-        }
+#[derive(thiserror::Error, Debug)]
+pub enum SpawnPtyError {
+    #[error("PTY backend not available")]
+    Unavailable,
+    #[error("Failed to spawn PTY process")]
+    SpawnFailed,
+}
+
+fn try_spawn_pty<C: Context>(
+    ctx: &C,
+    session: &Session,
+) -> Result<<C::Pty as PtyBackend>::Pty, SpawnPtyError> {
+    let pty_backend = ctx.pty().ok_or_raise(|| SpawnPtyError::Unavailable)?;
+    let cmd = std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".to_string());
+    pty_backend
+        .spawn(&cmd, &session.pty_socket(), &session.path)
+        .or_raise(|| SpawnPtyError::SpawnFailed)
+}
+
+#[derive(thiserror::Error, Debug)]
+pub enum OpenWindowError {
+    #[error("Windows not available")]
+    Unavailable,
+    #[error("Failed to create window")]
+    CreateFailed,
+    #[error("Failed to attach PTY to window")]
+    AttachPtyFailed,
+}
+
+fn try_open_window<C: Context>(
+    ctx: &C,
+    session: &Session,
+    pty: &<C::Pty as PtyBackend>::Pty,
+) -> Result<(), OpenWindowError> {
+    let sw = ctx.windows().ok_or_raise(|| OpenWindowError::Unavailable)?;
+    let (window, created) = sw
+        .find_or_create_for_session(session)
+        .or_raise(|| OpenWindowError::CreateFailed)?;
+    window
+        .attach_pty(pty)
+        .or_raise(|| OpenWindowError::AttachPtyFailed)?;
+    if !created {
+        let _ = window.select();
     }
+    Ok(())
 }

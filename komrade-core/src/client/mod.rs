@@ -1,9 +1,9 @@
 use crate::config::Config;
-use komrade_git::{GitBackend, GitoxideBackend};
-use komrade_pty::{DtachBackend, PtyBackend};
 use crate::prelude::*;
 use crate::window::SessionWindows;
 use crate::worktree::WorktreeManager;
+use komrade_git::{GitBackend, GitoxideBackend};
+use komrade_pty::{DtachBackend, PtyBackend};
 
 mod remove;
 pub use remove::{
@@ -164,6 +164,16 @@ impl<C: Context> Client<C> {
     /// which auto-discovers git repos and tmux availability.
     pub fn new(context: C) -> Self {
         Client { context }
+    }
+
+    /// Access the underlying context.
+    pub fn context(&self) -> &C {
+        &self.context
+    }
+
+    /// Access the PTY backend, if available.
+    pub fn pty(&self) -> Option<&C::Pty> {
+        self.context.pty()
     }
 
     /// Access the client configuration.
