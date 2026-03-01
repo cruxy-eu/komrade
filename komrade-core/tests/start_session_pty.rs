@@ -46,10 +46,7 @@ fn start_without_open_still_spawns_pty() {
     let client = repo.client().build();
 
     client
-        .start_session(
-            "headless session",
-            StartSessionOpts::default().open(false),
-        )
+        .start_session("headless session", StartSessionOpts::default().open(false))
         .expect("Failed to start session");
 
     // PTY spawn should still have happened

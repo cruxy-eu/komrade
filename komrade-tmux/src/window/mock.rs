@@ -192,9 +192,10 @@ impl Windows for MockWindows {
         let windows = self.list_windows()?;
         for w in windows {
             if let Ok(Some(v)) = w.get_option(key)
-                && v == value {
-                    return Ok(Some(w));
-                }
+                && v == value
+            {
+                return Ok(Some(w));
+            }
         }
         Ok(None)
     }
@@ -248,8 +249,8 @@ mod tests {
 
     #[test]
     fn test_mock_windows_list() {
-        let w1 = MockWindow::new("@1","dev");
-        let w2 = MockWindow::new("@2","build");
+        let w1 = MockWindow::new("@1", "dev");
+        let w2 = MockWindow::new("@2", "build");
         let ws = MockWindows::new().with_window(w1).with_window(w2);
         let windows = ws.list_windows().unwrap();
         assert_eq!(windows.len(), 2);
@@ -266,7 +267,7 @@ mod tests {
 
     #[test]
     fn test_mock_windows_find_by_id() {
-        let w1 = MockWindow::new("@1","dev");
+        let w1 = MockWindow::new("@1", "dev");
         let ws = MockWindows::new().with_window(w1);
         let found = ws
             .find_by_id(WindowId::new("@1").unwrap())
@@ -282,10 +283,8 @@ mod tests {
 
     #[test]
     fn test_mock_windows_find_by_option() {
-        let w1 =
-            MockWindow::new("@1","dev").with_option("@role", "editor");
-        let w2 =
-            MockWindow::new("@2","build").with_option("@role", "runner");
+        let w1 = MockWindow::new("@1", "dev").with_option("@role", "editor");
+        let w2 = MockWindow::new("@2", "build").with_option("@role", "runner");
         let ws = MockWindows::new().with_window(w1).with_window(w2);
         let found = ws.find_by_option("@role", "runner").unwrap().unwrap();
         assert_eq!(found.name(), "build");

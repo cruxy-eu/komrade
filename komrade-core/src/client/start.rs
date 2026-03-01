@@ -99,8 +99,7 @@ pub fn start_session<C: Context>(
         .or_raise(|| StartSessionError::SessionFailed)?;
 
     // Spawn process via PTY backend
-    let pty_handle = spawn_pty(ctx, &session)
-        .or_raise(|| StartSessionError::SpawnProcessFailed)?;
+    let pty_handle = spawn_pty(ctx, &session).or_raise(|| StartSessionError::SpawnProcessFailed)?;
 
     // Open window if requested
     if opts.open {
@@ -145,9 +144,7 @@ fn try_open_window<C: Context>(
     session: &Session,
     pty: &<C::Pty as PtyBackend>::Pty,
 ) -> Result<(), OpenWindowError> {
-    let sw = ctx
-        .windows()
-        .ok_or_raise(|| OpenWindowError::Unavailable)?;
+    let sw = ctx.windows().ok_or_raise(|| OpenWindowError::Unavailable)?;
     let (window, created) = sw
         .find_or_create_for_session(session)
         .or_raise(|| OpenWindowError::CreateFailed)?;
