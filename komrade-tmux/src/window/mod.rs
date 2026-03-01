@@ -63,6 +63,12 @@ impl WindowId {
     }
 }
 
+impl From<&str> for WindowId {
+    fn from(s: &str) -> Self {
+        Self::new(s).expect("invalid window ID")
+    }
+}
+
 impl FromStr for WindowId {
     type Err = TmuxError;
 
