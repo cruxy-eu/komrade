@@ -9,6 +9,7 @@ pub use registry::{ListOpts, Registry, RegistryError, SessionStore};
 pub use tree::{SessionNode, SessionTree};
 
 use chrono::{DateTime, Utc};
+use komrade_pty::Socket;
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
@@ -63,6 +64,18 @@ impl Session {
     /// Check if the session is stale (worktree no longer exists)
     pub fn is_stale(&self) -> bool {
         !self.path.exists()
+    }
+
+    /// Derive the PTY socket for this session.
+    ///
+    /// Uses `$XDG_RUNTIME_DIR/komrade/` if set, otherwise `/tmp/komrade-<user>/`.
+    pub fn pty_socket(&self) -> Socket {
+        let base = if let Ok(runtime_dir) = std::env::var("XDG_RUNTIME_DIR") {
+            PathBuf::from(runtime_dir).join("komrade")
+        } else {
+            std::env::temp_dir().join("komrade")
+        };
+        Socket::new(base.join(format!("{}.sock", self.id)))
     }
 
     /// Get a shortened path for display: ~/g/t/k/main instead of /Users/tom/git/tomverelst/komrade/main
@@ -252,6 +265,26 @@ mod tests {
             .build();
 
         assert_eq!(session.dir_name(), Some("fix-bug"));
+    }
+
+    #[test]
+    fn test_session_pty_socket() {
+        // SAFETY: test runs single-threaded; no other thread reads this env var.
+        unsafe { std::env::set_var("XDG_RUNTIME_DIR", "/run/user/1000") };
+
+        let session = Session::builder()
+            .id("abc123")
+            .path("/project/fix-bug")
+            .branch("fix/api-bug")
+            .build();
+
+        assert_eq!(
+            session.pty_socket(),
+            Socket::new("/run/user/1000/komrade/abc123.sock"),
+        );
+
+        // SAFETY: test runs single-threaded; no other thread reads this env var.
+        unsafe { std::env::remove_var("XDG_RUNTIME_DIR") };
     }
 
     #[test]
