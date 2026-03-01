@@ -2,6 +2,8 @@
 
 use crate::client::Context;
 use crate::prelude::*;
+use crate::window::WindowPtyExt;
+use komrade_pty::{Pty, PtyBackend};
 use komrade_tmux::Window;
 
 #[derive(Debug, Default)]
@@ -17,10 +19,14 @@ pub enum OpenSessionError {
     Stale(Session),
     #[error("No window manager available")]
     WindowsUnavailable,
+    #[error("No PTY backend available")]
+    PtyUnavailable,
     #[error("Failed to create window")]
     CreateWindowFailed,
     #[error("Failed to select window")]
     SelectWindowFailed,
+    #[error("Failed to attach PTY to window")]
+    AttachPtyFailed,
 }
 
 #[derive(Debug)]
@@ -31,8 +37,9 @@ pub struct OpenSessionOutput {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OpenSessionAction {
-    Switched,
-    Created,
+    OpenedWindow,
+    CreatedWindow,
+    AttachedPty,
 }
 
 pub(in crate::client) fn open_session<C: Context>(
@@ -40,10 +47,6 @@ pub(in crate::client) fn open_session<C: Context>(
     query: &str,
     _opts: OpenSessionOpts,
 ) -> Result<OpenSessionOutput, OpenSessionError> {
-    let windows = ctx
-        .windows()
-        .ok_or_raise(|| OpenSessionError::WindowsUnavailable)?;
-
     // Find session
     let session = match ctx.sessions().find_one(query) {
         Ok(s) => s,
@@ -61,23 +64,51 @@ pub(in crate::client) fn open_session<C: Context>(
         bail!(OpenSessionError::Stale(session));
     }
 
-    // Find or create window
-    let (window, created) = windows
-        .find_or_create_for_session(&session)
-        .or_raise(|| OpenSessionError::CreateWindowFailed)?;
+    // Attach to existing PTY session
+    let pty_handle = try_attach_pty(ctx, &session)?;
 
-    // If window already existed, switch to it
-    if !created {
+    // If tmux available, open/switch window and attach PTY
+    if let Some(windows) = ctx.windows() {
+        let (window, created) = windows
+            .find_or_create_for_session(&session)
+            .or_raise(|| OpenSessionError::CreateWindowFailed)?;
+
         window
-            .select()
-            .or_raise(|| OpenSessionError::SelectWindowFailed)?;
+            .attach_pty(&pty_handle)
+            .or_raise(|| OpenSessionError::AttachPtyFailed)?;
+
+        if !created {
+            window
+                .select()
+                .or_raise(|| OpenSessionError::SelectWindowFailed)?;
+        }
+
+        let action = if created {
+            OpenSessionAction::CreatedWindow
+        } else {
+            OpenSessionAction::OpenedWindow
+        };
+
+        return Ok(OpenSessionOutput { session, action });
     }
 
-    let action = if created {
-        OpenSessionAction::Created
-    } else {
-        OpenSessionAction::Switched
-    };
+    // No tmux — attach directly
+    pty_handle
+        .attach()
+        .or_raise(|| OpenSessionError::AttachPtyFailed)?;
 
-    Ok(OpenSessionOutput { session, action })
+    Ok(OpenSessionOutput {
+        session,
+        action: OpenSessionAction::AttachedPty,
+    })
+}
+
+fn try_attach_pty<C: Context>(
+    ctx: &C,
+    session: &Session,
+) -> Result<<C::Pty as PtyBackend>::Pty, OpenSessionError> {
+    let backend = ctx.pty().ok_or_raise(|| OpenSessionError::PtyUnavailable)?;
+    backend
+        .connect(&session.pty_socket())
+        .or_raise(|| OpenSessionError::AttachPtyFailed)
 }

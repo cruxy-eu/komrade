@@ -55,27 +55,40 @@ pub fn open(args: OpenArgs) -> Result<(), CmdError> {
             OpenSessionError::WindowsUnavailable => {
                 bail!(CmdError::failed("No window manager available"));
             }
+            OpenSessionError::PtyUnavailable => {
+                bail!(CmdError::failed("No PTY backend available"));
+            }
             OpenSessionError::CreateWindowFailed => {
                 bail!(CmdError::failed("Failed to create window"));
             }
             OpenSessionError::SelectWindowFailed => {
                 bail!(CmdError::failed("Failed to select window"));
             }
+            OpenSessionError::AttachPtyFailed => {
+                bail!(CmdError::failed("Failed to attach PTY to window"));
+            }
         },
     };
 
     let session = &output.session;
     match output.action {
-        OpenSessionAction::Switched => {
+        OpenSessionAction::OpenedWindow => {
             println!(
                 "Switched to session {} ({})",
                 session.short_id(),
                 session.dir_name().unwrap_or("-")
             );
         }
-        OpenSessionAction::Created => {
+        OpenSessionAction::CreatedWindow => {
             println!(
                 "Opened session {} ({})",
+                session.short_id(),
+                session.dir_name().unwrap_or("-")
+            );
+        }
+        OpenSessionAction::AttachedPty => {
+            println!(
+                "Attached to session {} ({})",
                 session.short_id(),
                 session.dir_name().unwrap_or("-")
             );

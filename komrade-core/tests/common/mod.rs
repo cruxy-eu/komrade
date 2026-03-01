@@ -203,6 +203,8 @@ impl TempRepo {
 pub struct TestClientBuilder<'a> {
     repo: &'a TempRepo,
     branch_config: BranchConfig,
+    windows: bool,
+    pty: bool,
 }
 
 impl<'a> TestClientBuilder<'a> {
@@ -210,11 +212,23 @@ impl<'a> TestClientBuilder<'a> {
         Self {
             repo,
             branch_config: BranchConfig::default(),
+            windows: true,
+            pty: true,
         }
     }
 
     pub fn branch_config(mut self, config: BranchConfig) -> Self {
         self.branch_config = config;
+        self
+    }
+
+    pub fn without_windows(mut self) -> Self {
+        self.windows = false;
+        self
+    }
+
+    pub fn without_pty(mut self) -> Self {
+        self.pty = false;
         self
     }
 
@@ -229,14 +243,27 @@ impl<'a> TestClientBuilder<'a> {
         let git = GitoxideBackend::open(Some(&self.repo.path), std::collections::HashMap::new())
             .expect("Failed to open git backend");
 
-        let windows = SessionWindows::new(MockWindows::new(), TmuxConfig::default());
+        let windows = if self.windows {
+            Some(SessionWindows::new(
+                MockWindows::new(),
+                TmuxConfig::default(),
+            ))
+        } else {
+            None
+        };
+
+        let pty = if self.pty {
+            Some(MockPtyBackend::new())
+        } else {
+            None
+        };
 
         let context = TestContext {
             config,
             git: Some(git),
             sessions: MockRegistry::new(),
-            windows: Some(windows),
-            pty: Some(MockPtyBackend::new()),
+            windows,
+            pty,
         };
 
         Client::new(context)
