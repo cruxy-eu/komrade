@@ -2,7 +2,7 @@
 
 use crate::client::Context;
 use crate::prelude::*;
-use crate::window::WindowPtyExt;
+use crate::window::{FindOrCreateResult, WindowPtyExt};
 use komrade_pty::{Pty, PtyBackend};
 use komrade_tmux::Window;
 
@@ -64,37 +64,33 @@ pub(in crate::client) fn open_session<C: Context>(
         bail!(OpenSessionError::Stale(session));
     }
 
-    // Attach to existing PTY session
-    let pty_handle = try_attach_pty(ctx, &session)?;
-
-    // If tmux available, open/switch window and attach PTY
+    // If tmux available, find or create a window
     if let Some(windows) = ctx.windows() {
-        let (window, created) = windows
+        let action = match windows
             .find_or_create_for_session(&session)
-            .or_raise(|| OpenSessionError::CreateWindowFailed)?;
-
-        window
-            .attach_pty(&pty_handle)
-            .or_raise(|| OpenSessionError::AttachPtyFailed)?;
-
-        if !created {
-            window
-                .select()
-                .or_raise(|| OpenSessionError::SelectWindowFailed)?;
-        }
-
-        let action = if created {
-            OpenSessionAction::CreatedWindow
-        } else {
-            OpenSessionAction::OpenedWindow
+            .or_raise(|| OpenSessionError::CreateWindowFailed)?
+        {
+            FindOrCreateResult::Created(window) => {
+                let pty = find_pty(ctx, &session)?;
+                window
+                    .attach_pty(&pty)
+                    .or_raise(|| OpenSessionError::AttachPtyFailed)?;
+                OpenSessionAction::CreatedWindow
+            }
+            FindOrCreateResult::Found(window) => {
+                window
+                    .select()
+                    .or_raise(|| OpenSessionError::SelectWindowFailed)?;
+                OpenSessionAction::OpenedWindow
+            }
         };
 
         return Ok(OpenSessionOutput { session, action });
     }
 
-    // No tmux — attach directly
-    pty_handle
-        .attach()
+    // No tmux — attach PTY directly
+    let pty = find_pty(ctx, &session)?;
+    pty.attach()
         .or_raise(|| OpenSessionError::AttachPtyFailed)?;
 
     Ok(OpenSessionOutput {
@@ -103,7 +99,7 @@ pub(in crate::client) fn open_session<C: Context>(
     })
 }
 
-fn try_attach_pty<C: Context>(
+fn find_pty<C: Context>(
     ctx: &C,
     session: &Session,
 ) -> Result<<C::Pty as PtyBackend>::Pty, OpenSessionError> {
