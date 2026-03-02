@@ -10,6 +10,24 @@ use komrade_tmux::{TmuxError, Window, Windows};
 /// Tmux window option key used to associate a tmux window with a komrade session.
 pub const TMUX_SESSION_ID_KEY: &str = "@komrade_session";
 
+/// Result of finding or creating a tmux window for a session.
+#[derive(Debug)]
+pub enum FindOrCreateResult<W> {
+    /// An existing window was found.
+    Found(W),
+    /// A new window was created.
+    Created(W),
+}
+
+impl<W> FindOrCreateResult<W> {
+    /// Unwrap into the inner window regardless of variant.
+    pub fn into_window(self) -> W {
+        match self {
+            Self::Found(w) | Self::Created(w) => w,
+        }
+    }
+}
+
 /// Session-aware wrapper around tmux Windows.
 ///
 /// Provides higher-level window operations:
@@ -71,17 +89,15 @@ impl<W: Windows> SessionWindows<W> {
     }
 
     /// Find or create a tmux window for a session.
-    ///
-    /// Returns `(window, created)` — `created` is true if a new window was made.
     pub fn find_or_create_for_session(
         &self,
         session: &Session,
-    ) -> Result<(W::Window, bool), TmuxError> {
+    ) -> Result<FindOrCreateResult<W::Window>, TmuxError> {
         if let Some(window) = self.find_by_session(session.id.as_str())? {
-            Ok((window, false))
+            Ok(FindOrCreateResult::Found(window))
         } else {
             let window = self.create_for_session(session)?;
-            Ok((window, true))
+            Ok(FindOrCreateResult::Created(window))
         }
     }
 
@@ -179,8 +195,8 @@ mod tests {
         let sw = SessionWindows::new(ws, TmuxConfig::default());
         let session = test_session();
 
-        let (_, created) = sw.find_or_create_for_session(&session).unwrap();
-        assert!(created);
+        let result = sw.find_or_create_for_session(&session).unwrap();
+        assert!(matches!(result, FindOrCreateResult::Created(_)));
     }
 
     #[test]
@@ -190,9 +206,9 @@ mod tests {
         let ws = MockWindows::new().with_window(w);
         let sw = SessionWindows::new(ws, TmuxConfig::default());
 
-        let (window, created) = sw.find_or_create_for_session(&session).unwrap();
-        assert!(!created);
-        assert_eq!(window.id().to_string(), "@1");
+        let result = sw.find_or_create_for_session(&session).unwrap();
+        assert!(matches!(&result, FindOrCreateResult::Found(_)));
+        assert_eq!(result.into_window().id().to_string(), "@1");
     }
 
     #[test]

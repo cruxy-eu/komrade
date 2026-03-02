@@ -4,7 +4,6 @@ use crate::client::Context;
 use crate::prelude::*;
 use crate::window::WindowPtyExt;
 use komrade_pty::PtyBackend;
-use komrade_tmux::Window;
 
 #[derive(thiserror::Error, Debug)]
 pub enum StartSessionError {
@@ -99,7 +98,8 @@ pub fn start_session<C: Context>(
         .or_raise(|| StartSessionError::SessionFailed)?;
 
     // Spawn process via PTY backend
-    let pty_handle = try_spawn_pty(ctx, &session).or_raise(|| StartSessionError::SpawnProcessFailed)?;
+    let pty_handle =
+        try_spawn_pty(ctx, &session).or_raise(|| StartSessionError::SpawnProcessFailed)?;
 
     // Open window if requested
     if opts.open {
@@ -145,14 +145,12 @@ fn try_open_window<C: Context>(
     pty: &<C::Pty as PtyBackend>::Pty,
 ) -> Result<(), OpenWindowError> {
     let sw = ctx.windows().ok_or_raise(|| OpenWindowError::Unavailable)?;
-    let (window, created) = sw
+    let result = sw
         .find_or_create_for_session(session)
         .or_raise(|| OpenWindowError::CreateFailed)?;
+    let window = result.into_window();
     window
         .attach_pty(pty)
         .or_raise(|| OpenWindowError::AttachPtyFailed)?;
-    if !created {
-        let _ = window.select();
-    }
     Ok(())
 }
