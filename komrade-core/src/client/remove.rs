@@ -1,5 +1,6 @@
 use crate::client::{Context, SessionConfirmFn};
 use crate::prelude::*;
+use komrade_pty::PtyBackend;
 use komrade_tmux::Window;
 
 #[derive(thiserror::Error, Debug)]
@@ -115,6 +116,20 @@ pub fn remove_session<C: Context>(
         };
         if !confirm(&info) {
             bail!(RemoveSessionError::Cancelled);
+        }
+    }
+
+    // Kill PTY process if backend available
+    if let Some(pty_backend) = ctx.pty() {
+        let socket = session.pty_socket();
+        if let Ok(pty) = pty_backend.connect(&socket)
+            && let Err(e) = pty.kill()
+        {
+            tracing::debug!(
+                session_id = %session.id,
+                error = %e,
+                "Failed to kill PTY process"
+            );
         }
     }
 
