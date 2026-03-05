@@ -154,6 +154,10 @@ impl GitBackend for MockGitBackend {
             .push(worktree_path.to_path_buf());
         Ok(())
     }
+
+    fn prune_worktrees(&self) -> Result<(), GitError> {
+        Ok(())
+    }
 }
 
 #[cfg(test)]
