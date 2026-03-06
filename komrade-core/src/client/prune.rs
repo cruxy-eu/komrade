@@ -1,5 +1,6 @@
 use crate::client::{Context, SessionsConfirmFn};
 use crate::prelude::*;
+use komrade_pty::PtyBackend;
 use komrade_tmux::Window;
 
 #[derive(thiserror::Error, Debug)]
@@ -71,6 +72,20 @@ pub fn prune_sessions<C: Context>(
     }
 
     for session in &stale {
+        // Kill PTY process if still running
+        if let Some(pty_backend) = context.pty() {
+            let socket = session.pty_socket();
+            if let Ok(pty) = pty_backend.connect(&socket)
+                && let Err(e) = pty.kill()
+            {
+                tracing::debug!(
+                    session_id = %session.id,
+                    error = %e,
+                    "Failed to kill PTY process during prune"
+                );
+            }
+        }
+
         sessions
             .remove(&session.id)
             .or_raise(|| PruneSessionsError::PruneFailed)?;

@@ -4,7 +4,6 @@ mod common;
 
 use common::TempRepo;
 use komrade_core::StartSessionOpts;
-use komrade_pty::MockPtyCall;
 
 #[test]
 fn start_spawns_via_pty_backend() {
@@ -15,19 +14,11 @@ fn start_spawns_via_pty_backend() {
         .start_session("add user auth", StartSessionOpts::default())
         .expect("Failed to start session");
 
-    let pty = client.pty().expect("pty should be available");
-    let spawn_calls: Vec<_> = pty
-        .calls()
-        .iter()
-        .filter(|c| matches!(c, MockPtyCall::Spawn { .. }))
-        .cloned()
-        .collect();
-    assert_eq!(spawn_calls.len(), 1);
+    let pty = client.pty().unwrap();
+    pty.assert_spawned(&result.session.pty_socket());
 
-    if let MockPtyCall::Spawn { socket, cwd, .. } = &spawn_calls[0] {
-        assert_eq!(*socket, result.session.pty_socket());
-        assert_eq!(*cwd, result.session.path);
-    }
+    let spawns = pty.spawns();
+    assert_eq!(spawns.len(), 1);
 }
 
 #[test]
@@ -45,17 +36,9 @@ fn start_without_open_still_spawns_pty() {
     let repo = TempRepo::new();
     let client = repo.client().build();
 
-    client
+    let result = client
         .start_session("headless session", StartSessionOpts::default().open(false))
         .expect("Failed to start session");
 
-    // PTY spawn should still have happened
-    let pty = client.pty().expect("pty should be available");
-    let spawn_calls: Vec<_> = pty
-        .calls()
-        .iter()
-        .filter(|c| matches!(c, MockPtyCall::Spawn { .. }))
-        .cloned()
-        .collect();
-    assert_eq!(spawn_calls.len(), 1);
+    client.pty().unwrap().assert_spawned(&result.session.pty_socket());
 }

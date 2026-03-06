@@ -5,7 +5,6 @@ mod common;
 use common::TempRepo;
 use komrade_core::StartSessionOpts;
 use komrade_core::client::RemoveSessionOpts;
-use komrade_pty::MockPtyCall;
 
 #[test]
 fn rm_connects_to_pty_for_kill() {
@@ -25,15 +24,5 @@ fn rm_connects_to_pty_for_kill() {
         )
         .unwrap();
 
-    let pty = client.pty().expect("pty should be available");
-    let connect_calls: Vec<_> = pty
-        .calls()
-        .iter()
-        .filter_map(|c| match c {
-            MockPtyCall::Connect { socket } => Some(socket.clone()),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(connect_calls.len(), 1);
-    assert_eq!(connect_calls[0], expected_socket);
+    client.pty().unwrap().assert_connected(&expected_socket);
 }

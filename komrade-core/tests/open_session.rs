@@ -6,7 +6,6 @@ use common::TempRepo;
 use komrade_core::StartSessionOpts;
 use komrade_core::client::{Context, OpenSessionAction, OpenSessionOpts};
 use komrade_core::prelude::SessionStore;
-use komrade_pty::MockPtyCall;
 
 #[test]
 fn open_by_id() {
@@ -63,16 +62,7 @@ fn open_attaches_pty_to_window() {
         .expect("Failed to open session");
 
     assert_eq!(open_result.action, OpenSessionAction::CreatedWindow);
-
-    // Verify PTY backend received a Connect call
-    let pty = client.pty().expect("PTY backend should be available");
-    let calls = pty.calls();
-    assert!(
-        calls
-            .iter()
-            .any(|c| matches!(c, MockPtyCall::Connect { socket: s } if *s == socket)),
-        "Expected Connect call for socket {socket}, got: {calls:?}"
-    );
+    client.pty().unwrap().assert_connected(&socket);
 }
 
 #[test]
