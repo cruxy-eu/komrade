@@ -61,6 +61,9 @@ pub trait GitBackend: Debug {
     fn status(&self, path: &Path, base_branch: Option<&str>) -> Result<GitStatus, GitError>;
 
     fn remove_worktree(&self, worktree_path: &Path, force: bool) -> Result<(), GitError>;
+
+    /// Remove stale worktree entries whose working directories no longer exist.
+    fn prune_worktrees(&self) -> Result<(), GitError>;
 }
 
 impl GitBackend for Box<dyn GitBackend> {
@@ -103,6 +106,10 @@ impl GitBackend for Box<dyn GitBackend> {
     fn remove_worktree(&self, worktree_path: &Path, force: bool) -> Result<(), GitError> {
         (**self).remove_worktree(worktree_path, force)
     }
+
+    fn prune_worktrees(&self) -> Result<(), GitError> {
+        (**self).prune_worktrees()
+    }
 }
 
 impl<T: GitBackend + ?Sized> GitBackend for &T {
@@ -144,5 +151,9 @@ impl<T: GitBackend + ?Sized> GitBackend for &T {
 
     fn remove_worktree(&self, worktree_path: &Path, force: bool) -> Result<(), GitError> {
         (**self).remove_worktree(worktree_path, force)
+    }
+
+    fn prune_worktrees(&self) -> Result<(), GitError> {
+        (**self).prune_worktrees()
     }
 }

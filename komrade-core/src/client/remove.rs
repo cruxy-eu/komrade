@@ -1,5 +1,6 @@
 use crate::client::{Context, SessionConfirmFn};
 use crate::prelude::*;
+use komrade_pty::PtyBackend;
 use komrade_tmux::Window;
 
 #[derive(thiserror::Error, Debug)]
@@ -118,26 +119,52 @@ pub fn remove_session<C: Context>(
         }
     }
 
+    // Kill PTY process if backend available
+    if let Some(pty_backend) = ctx.pty() {
+        let socket = session.pty_socket();
+        if let Ok(pty) = pty_backend.connect(&socket)
+            && let Err(e) = pty.kill()
+        {
+            tracing::debug!(
+                session_id = %session.id,
+                error = %e,
+                "Failed to kill PTY process"
+            );
+        }
+    }
+
     // Check worktree status and remove (skip for stale sessions)
     if !session.is_stale() {
         let git = ctx.git().or_raise(|| RemoveSessionError::GitRequired)?;
 
-        let has_uncommitted = git
-            .has_uncommitted_changes(&session.path)
-            .or_raise(|| RemoveSessionError::WorktreeFailed)?;
-        if !opts.force && has_uncommitted {
-            bail!(RemoveSessionError::UncommittedChanges);
+        if !opts.force {
+            let has_uncommitted = git
+                .has_uncommitted_changes(&session.path)
+                .or_raise(|| RemoveSessionError::WorktreeFailed)?;
+            if has_uncommitted {
+                bail!(RemoveSessionError::UncommittedChanges);
+            }
+
+            let has_unpushed = git
+                .has_unpushed_commits(&session.path)
+                .or_raise(|| RemoveSessionError::WorktreeFailed)?;
+            if has_unpushed {
+                bail!(RemoveSessionError::UnpushedCommits);
+            }
         }
 
-        let has_unpushed = git
-            .has_unpushed_commits(&session.path)
-            .or_raise(|| RemoveSessionError::WorktreeFailed)?;
-        if !opts.force && has_unpushed {
-            bail!(RemoveSessionError::UnpushedCommits);
+        if let Err(e) = git.remove_worktree(&session.path, opts.force) {
+            if !opts.force {
+                return Err(e).or_raise(|| RemoveSessionError::WorktreeFailed);
+            }
+            // Worktree broken — remove directory and prune stale metadata
+            if session.path.exists() {
+                std::fs::remove_dir_all(&session.path)
+                    .or_raise(|| RemoveSessionError::WorktreeFailed)?;
+            }
+            git.prune_worktrees()
+                .or_raise(|| RemoveSessionError::WorktreeFailed)?;
         }
-
-        git.remove_worktree(&session.path, opts.force)
-            .or_raise(|| RemoveSessionError::WorktreeFailed)?;
     }
 
     // Remove from registry

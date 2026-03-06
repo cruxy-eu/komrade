@@ -205,4 +205,21 @@ impl GitBackend for GitoxideBackend {
         let repo_path = self.repo_path()?;
         command::remove_worktree(&repo_path, worktree_path, force)
     }
+
+    fn prune_worktrees(&self) -> Result<(), GitError> {
+        let worktrees = self
+            .repo
+            .worktrees()
+            .map_err(|e| GitError::WorktreeError(e.to_string()))?;
+
+        for proxy in worktrees {
+            let base_exists = proxy.base().is_ok_and(|base| base.exists());
+            if !base_exists && !proxy.is_locked() {
+                std::fs::remove_dir_all(proxy.git_dir())
+                    .map_err(|e| GitError::WorktreeError(e.to_string()))?;
+            }
+        }
+
+        Ok(())
+    }
 }
