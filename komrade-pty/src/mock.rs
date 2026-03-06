@@ -70,6 +70,48 @@ impl MockPtyBackend {
     pub fn calls(&self) -> Vec<MockPtyCall> {
         self.inner.lock().unwrap().calls.clone()
     }
+
+    /// Get sockets from all `Spawn` calls.
+    pub fn spawns(&self) -> Vec<Socket> {
+        self.calls()
+            .into_iter()
+            .filter_map(|c| match c {
+                MockPtyCall::Spawn { socket, .. } => Some(socket),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Get sockets from all `Connect` calls.
+    pub fn connects(&self) -> Vec<Socket> {
+        self.calls()
+            .into_iter()
+            .filter_map(|c| match c {
+                MockPtyCall::Connect { socket } => Some(socket),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Assert that a `Spawn` call was recorded for the given socket.
+    #[track_caller]
+    pub fn assert_spawned(&self, socket: &Socket) {
+        assert!(
+            self.spawns().contains(socket),
+            "expected Spawn for {socket}, got: {:?}",
+            self.calls()
+        );
+    }
+
+    /// Assert that a `Connect` call was recorded for the given socket.
+    #[track_caller]
+    pub fn assert_connected(&self, socket: &Socket) {
+        assert!(
+            self.connects().contains(socket),
+            "expected Connect for {socket}, got: {:?}",
+            self.calls()
+        );
+    }
 }
 
 impl PtyBackend for MockPtyBackend {
