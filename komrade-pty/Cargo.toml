@@ -14,4 +14,3 @@ test-support = []
 exn.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
-which.workspace = true

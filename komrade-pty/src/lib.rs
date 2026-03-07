@@ -1,4 +1,3 @@
-mod dtach;
 mod socket;
 
 #[cfg(any(test, feature = "test-support"))]
@@ -6,7 +5,6 @@ mod mock;
 #[cfg(any(test, feature = "test-support"))]
 pub use mock::{MockPty, MockPtyBackend, MockPtyCall};
 
-pub use dtach::{DtachBackend, DtachNotFound, DtachPty};
 pub use socket::Socket;
 
 use exn::Result;

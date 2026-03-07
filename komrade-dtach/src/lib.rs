@@ -1,4 +1,4 @@
-use crate::{
+use komrade_pty::{
     AliveError, AttachError, ConnectError, KillError, Pty, PtyBackend, Socket, SpawnError,
 };
 use exn::{Result, ResultExt, bail};
@@ -114,7 +114,7 @@ impl Pty for DtachPty {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Socket;
+    use komrade_pty::Socket;
 
     #[test]
     fn new_succeeds_when_dtach_available() {
