@@ -458,7 +458,7 @@ mod tests {
         let result = client.remove_session("nonexistent", RemoveSessionOpts::default());
         assert!(result.is_err());
         assert!(matches!(
-            result.unwrap_err().as_error(),
+            result.unwrap_err().deref(),
             RemoveSessionError::NotFound(_)
         ));
     }
@@ -486,7 +486,7 @@ mod tests {
 
         assert!(result.is_err());
         assert!(matches!(
-            result.unwrap_err().as_error(),
+            result.unwrap_err().deref(),
             RemoveSessionError::Cancelled
         ));
     }
@@ -541,7 +541,7 @@ mod tests {
         let result = client.remove_session("test", RemoveSessionOpts::default());
         assert!(result.is_err());
         assert!(matches!(
-            result.unwrap_err().as_error(),
+            result.unwrap_err().deref(),
             RemoveSessionError::UncommittedChanges
         ));
     }
@@ -693,7 +693,7 @@ mod tests {
 
         assert!(result.is_err());
         assert!(matches!(
-            result.unwrap_err().as_error(),
+            result.unwrap_err().deref(),
             PruneSessionsError::Cancelled
         ));
         // Session should NOT be removed from registry
@@ -717,7 +717,7 @@ mod tests {
 
         assert!(result.is_err());
         assert!(matches!(
-            result.unwrap_err().as_error(),
+            result.unwrap_err().deref(),
             StartSessionError::GitRequired
         ));
     }
@@ -831,7 +831,7 @@ mod tests {
 
         assert!(result.is_err());
         assert!(matches!(
-            result.unwrap_err().as_error(),
+            result.unwrap_err().deref(),
             RemoveSessionError::GitRequired
         ));
     }
@@ -858,7 +858,7 @@ mod tests {
         let result = client.open_session("test");
         assert!(result.is_err());
         assert!(matches!(
-            result.unwrap_err().as_error(),
+            result.unwrap_err().deref(),
             OpenSessionError::NotInsideTmux
         ));
     }

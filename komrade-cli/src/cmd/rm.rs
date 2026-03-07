@@ -59,7 +59,7 @@ pub fn rm(args: RmArgs) -> Result<(), CmdError> {
 
     let output = match client.remove_session(&query, opts) {
         Ok(o) => o,
-        Err(e) => match e.as_error() {
+        Err(e) => match &*e {
             RemoveSessionError::Cancelled => {
                 println!("Aborted.");
                 return Ok(());

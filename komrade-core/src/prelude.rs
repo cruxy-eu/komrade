@@ -4,7 +4,7 @@
 //! use komrade_core::prelude::*;
 //! ```
 
-pub use exn::{Exn, OptionExt, Result, ResultExt, bail};
+pub use exn::{ErrorExt, Exn, OptionExt, Result, ResultExt, bail};
 
 pub use crate::client::*;
 pub use crate::config::{Config, InitOpts, init_config};

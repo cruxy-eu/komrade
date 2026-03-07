@@ -50,7 +50,7 @@ pub(in crate::client) fn open_session<C: Context>(
     // Find session
     let session = match ctx.sessions().find_one(query) {
         Ok(s) => s,
-        Err(e) => match e.as_error() {
+        Err(e) => match &*e {
             RegistryError::NotFound(q) => bail!(OpenSessionError::NotFound(q.clone())),
             RegistryError::Ambiguous(q, sessions) => {
                 bail!(OpenSessionError::Ambiguous(q.clone(), sessions.clone()))

@@ -29,7 +29,7 @@ pub fn prune(args: PruneArgs) -> Result<(), CmdError> {
     let opts = PruneSessionsOpts::default().dry_run(args.dry_run);
     let output = match client.prune_sessions(opts) {
         Ok(o) => o,
-        Err(e) => match e.as_error() {
+        Err(e) => match &*e {
             PruneSessionsError::Cancelled => {
                 println!("Aborted.");
                 return Ok(());
