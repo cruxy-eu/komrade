@@ -151,12 +151,13 @@ impl FullTmuxContext {
         let git = GitoxideBackend::open(None, config.git.options.clone()).ok();
         let sessions = Registry::new().or_raise(|| ClientError::SessionStoreFailed)?;
 
-        let windows = TmuxWindows::open()
-            .ok()
-            .map(|w| SessionWindows::new(w, config.tmux.clone()));
-
         let tmux_ctx = Arc::new(TmuxContext::new());
-        let mut backend = TmuxPtyBackend::new(tmux_ctx);
+
+        let windows = std::env::var("TMUX")
+            .ok()
+            .map(|_| SessionWindows::new(TmuxWindows::new(Arc::clone(&tmux_ctx)), config.tmux.clone()));
+
+        let mut backend = TmuxPtyBackend::new(Arc::clone(&tmux_ctx));
         if let Some(scrollback) = config.pty.scrollback {
             backend = backend.with_scrollback(scrollback);
         }
