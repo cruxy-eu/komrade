@@ -1389,6 +1389,7 @@ dependencies = [
  "dirs",
  "exn",
  "globset",
+ "komrade-dtach",
  "komrade-git",
  "komrade-pty",
  "komrade-tmux",
@@ -1400,6 +1401,16 @@ dependencies = [
  "tokio",
  "toml",
  "tracing",
+]
+
+[[package]]
+name = "komrade-dtach"
+version = "0.1.0"
+dependencies = [
+ "exn",
+ "komrade-pty",
+ "thiserror 2.0.17",
+ "which",
 ]
 
 [[package]]
@@ -1420,7 +1431,6 @@ dependencies = [
  "exn",
  "thiserror 2.0.17",
  "tracing",
- "which",
 ]
 
 [[package]]

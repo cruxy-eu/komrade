@@ -19,10 +19,13 @@ Rust 1.93 toolchain, 2024 edition. See `rust-toolchain.toml`.
 
 ## Architecture
 
-Four-crate workspace:
+Seven-crate workspace:
 
 - **komrade-cli** — Thin CLI layer. Parses args with clap derive, calls core, formats output. No business logic here.
 - **komrade-core** — All business logic: client API, config, sessions, worktrees, git, branch naming.
+- **komrade-dtach** — dtach PTY backend: `DtachBackend`/`DtachPty` implementing `PtyBackend`/`Pty` traits.
+- **komrade-git** — Git backend abstraction: `GitBackend` trait, `GitoxideBackend` (production), `MockGitBackend` (testing).
+- **komrade-pty** — PTY backend abstraction: `PtyBackend` trait (factory), `Pty` trait (session handle), `Socket` newtype, mocks for testing.
 - **komrade-tmux** — Tmux integration: window traits, tmux command wrappers, session-aware windows.
 - **komrade-tmux-layout** — KDL-based tmux layout parsing with template variable substitution.
 

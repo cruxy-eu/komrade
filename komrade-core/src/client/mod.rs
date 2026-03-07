@@ -3,7 +3,8 @@ use crate::prelude::*;
 use crate::window::SessionWindows;
 use crate::worktree::WorktreeManager;
 use komrade_git::{GitBackend, GitoxideBackend};
-use komrade_pty::{DtachBackend, PtyBackend};
+use komrade_pty::PtyBackend;
+use komrade_dtach::DtachBackend;
 
 mod remove;
 pub use remove::{
