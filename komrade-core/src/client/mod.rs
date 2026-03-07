@@ -1,12 +1,10 @@
-use crate::config::{Config, PtyBackendKind};
+use crate::config::Config;
 use crate::prelude::*;
 use crate::window::SessionWindows;
 use crate::worktree::WorktreeManager;
 use komrade_dtach::DtachBackend;
 use komrade_git::{GitBackend, GitoxideBackend};
-use komrade_pty::{
-    AliveError, AttachError, ConnectError, KillError, Pty, PtyBackend, Socket, SpawnError,
-};
+use komrade_pty::PtyBackend;
 use std::sync::Arc;
 
 mod remove;
@@ -27,84 +25,7 @@ pub use open::{OpenSessionAction, OpenSessionError, OpenSessionOpts, OpenSession
 mod list;
 pub use list::{ListSessionsError, ListSessionsOpts, ListSessionsOutput, SessionEntry};
 
-use komrade_tmux::{TmuxContext, TmuxPty, TmuxPtyBackend, TmuxWindows, Windows};
-
-/// Runtime-selected PTY backend.
-///
-/// Wraps the concrete backends so `DefaultContext` can dispatch based on config
-/// without requiring separate context types.
-#[derive(Debug)]
-pub enum PtyBackendSelector {
-    Dtach(DtachBackend),
-    Tmux(TmuxPtyBackend<TmuxContext>),
-}
-
-impl PtyBackend for PtyBackendSelector {
-    type Pty = PtySelector;
-
-    fn spawn(
-        &self,
-        cmd: &str,
-        socket: &Socket,
-        cwd: &std::path::Path,
-    ) -> exn::Result<PtySelector, SpawnError> {
-        match self {
-            Self::Dtach(b) => b.spawn(cmd, socket, cwd).map(PtySelector::Dtach),
-            Self::Tmux(b) => b.spawn(cmd, socket, cwd).map(PtySelector::Tmux),
-        }
-    }
-
-    fn connect(&self, socket: &Socket) -> exn::Result<PtySelector, ConnectError> {
-        match self {
-            Self::Dtach(b) => b.connect(socket).map(PtySelector::Dtach),
-            Self::Tmux(b) => b.connect(socket).map(PtySelector::Tmux),
-        }
-    }
-}
-
-/// Runtime-selected PTY session handle.
-#[derive(Debug)]
-pub enum PtySelector {
-    Dtach(komrade_dtach::DtachPty),
-    Tmux(TmuxPty<TmuxContext>),
-}
-
-impl Pty for PtySelector {
-    fn attach(&self) -> exn::Result<(), AttachError> {
-        match self {
-            Self::Dtach(p) => p.attach(),
-            Self::Tmux(p) => p.attach(),
-        }
-    }
-
-    fn attach_cmd(&self, target: &str) -> String {
-        match self {
-            Self::Dtach(p) => p.attach_cmd(target),
-            Self::Tmux(p) => p.attach_cmd(target),
-        }
-    }
-
-    fn is_alive(&self) -> exn::Result<bool, AliveError> {
-        match self {
-            Self::Dtach(p) => p.is_alive(),
-            Self::Tmux(p) => p.is_alive(),
-        }
-    }
-
-    fn kill(&self) -> exn::Result<(), KillError> {
-        match self {
-            Self::Dtach(p) => p.kill(),
-            Self::Tmux(p) => p.kill(),
-        }
-    }
-
-    fn socket(&self) -> &Socket {
-        match self {
-            Self::Dtach(p) => p.socket(),
-            Self::Tmux(p) => p.socket(),
-        }
-    }
-}
+use komrade_tmux::{TmuxContext, TmuxPtyBackend, TmuxWindows, Windows};
 
 /// Type alias for session confirmation callback.
 type SessionConfirmFn = Box<dyn FnOnce(&RemoveSessionInfo) -> bool>;
@@ -149,13 +70,13 @@ pub struct SessionsUnavailable;
 #[error("worktrees not available")]
 pub struct WorktreesUnavailable;
 
-/// Default context using real implementations.
+/// Default context using dtach PTY backend.
 pub struct DefaultContext {
     config: Config,
     git: Option<GitoxideBackend>,
     sessions: Registry,
     windows: Option<SessionWindows<TmuxWindows<TmuxContext>>>,
-    pty: Option<PtyBackendSelector>,
+    pty: Option<DtachBackend>,
 }
 
 impl DefaultContext {
@@ -167,17 +88,7 @@ impl DefaultContext {
             .ok()
             .map(|w| SessionWindows::new(w, config.tmux.clone()));
 
-        let pty: Option<PtyBackendSelector> = match config.pty.backend {
-            PtyBackendKind::Dtach => DtachBackend::new().ok().map(PtyBackendSelector::Dtach),
-            PtyBackendKind::Tmux => {
-                let tmux_ctx = Arc::new(TmuxContext::new());
-                let mut backend = TmuxPtyBackend::new(tmux_ctx);
-                if let Some(scrollback) = config.pty.scrollback {
-                    backend = backend.with_scrollback(scrollback);
-                }
-                Some(PtyBackendSelector::Tmux(backend))
-            }
-        };
+        let pty = DtachBackend::new().ok();
 
         Ok(DefaultContext {
             config,
@@ -193,7 +104,7 @@ impl Context for DefaultContext {
     type Git = GitoxideBackend;
     type Sessions = Registry;
     type Windows = TmuxWindows<TmuxContext>;
-    type Pty = PtyBackendSelector;
+    type Pty = DtachBackend;
 
     fn config(&self) -> &Config {
         &self.config
@@ -211,7 +122,79 @@ impl Context for DefaultContext {
         self.windows.as_ref()
     }
 
-    fn pty(&self) -> Option<&PtyBackendSelector> {
+    fn pty(&self) -> Option<&DtachBackend> {
+        self.pty.as_ref()
+    }
+
+    fn worktrees(&self) -> Result<WorktreeManager<'_, &GitoxideBackend>, WorktreesUnavailable> {
+        let git = self.git().or_raise(|| WorktreesUnavailable)?;
+        Ok(WorktreeManager::new(
+            git,
+            &self.config.worktree,
+            &self.config.branch,
+            self.config.config_dir.as_deref(),
+        ))
+    }
+}
+
+/// Context using tmux as both PTY backend and window manager.
+pub struct FullTmuxContext {
+    config: Config,
+    git: Option<GitoxideBackend>,
+    sessions: Registry,
+    windows: Option<SessionWindows<TmuxWindows<TmuxContext>>>,
+    pty: Option<TmuxPtyBackend<TmuxContext>>,
+}
+
+impl FullTmuxContext {
+    pub fn new(config: Config) -> Result<Self, ClientError> {
+        let git = GitoxideBackend::open(None, config.git.options.clone()).ok();
+        let sessions = Registry::new().or_raise(|| ClientError::SessionStoreFailed)?;
+
+        let windows = TmuxWindows::open()
+            .ok()
+            .map(|w| SessionWindows::new(w, config.tmux.clone()));
+
+        let tmux_ctx = Arc::new(TmuxContext::new());
+        let mut backend = TmuxPtyBackend::new(tmux_ctx);
+        if let Some(scrollback) = config.pty.scrollback {
+            backend = backend.with_scrollback(scrollback);
+        }
+        let pty = Some(backend);
+
+        Ok(FullTmuxContext {
+            config,
+            git,
+            sessions,
+            windows,
+            pty,
+        })
+    }
+}
+
+impl Context for FullTmuxContext {
+    type Git = GitoxideBackend;
+    type Sessions = Registry;
+    type Windows = TmuxWindows<TmuxContext>;
+    type Pty = TmuxPtyBackend<TmuxContext>;
+
+    fn config(&self) -> &Config {
+        &self.config
+    }
+
+    fn git(&self) -> Result<&GitoxideBackend, GitUnavailable> {
+        self.git.as_ref().ok_or(GitUnavailable.into())
+    }
+
+    fn sessions(&self) -> &Registry {
+        &self.sessions
+    }
+
+    fn windows(&self) -> Option<&SessionWindows<TmuxWindows<TmuxContext>>> {
+        self.windows.as_ref()
+    }
+
+    fn pty(&self) -> Option<&TmuxPtyBackend<TmuxContext>> {
         self.pty.as_ref()
     }
 
