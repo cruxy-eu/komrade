@@ -3,7 +3,6 @@
 mod pty;
 pub use pty::{WindowAttachPtyError, WindowPtyExt};
 
-use crate::config::TmuxConfig;
 use crate::session::Session;
 use komrade_tmux::{TmuxError, Window, Windows};
 
@@ -37,13 +36,12 @@ impl<W> FindOrCreateResult<W> {
 #[derive(Debug)]
 pub struct SessionWindows<W: Windows> {
     windows: W,
-    config: TmuxConfig,
 }
 
 impl<W: Windows> SessionWindows<W> {
     /// Create a new SessionWindows.
-    pub fn new(windows: W, config: TmuxConfig) -> Self {
-        Self { windows, config }
+    pub fn new(windows: W) -> Self {
+        Self { windows }
     }
 
     /// Find a tmux window associated with a session.
@@ -58,7 +56,6 @@ impl<W: Windows> SessionWindows<W> {
     ///
     /// The window name is derived from the session prompt or directory name.
     /// The session ID is stored in the `@komrade_session` window option.
-    /// Configured `on_create` commands are executed.
     pub fn create_for_session(&self, session: &Session) -> Result<W::Window, TmuxError> {
         let name = self.get_name_source(session);
         let window = self.windows.create_new(&name, &session.path)?;
@@ -70,19 +67,6 @@ impl<W: Windows> SessionWindows<W> {
                 error = %e,
                 "Failed to set tmux window option"
             );
-        }
-
-        // Execute configured on_create commands
-        for cmd in &self.config.on_create {
-            let expanded = cmd.replace("{worktree_path}", &session.path.display().to_string());
-            if let Err(e) = window.send_keys(&expanded) {
-                tracing::debug!(
-                    session_id = %session.id,
-                    command = %cmd,
-                    error = %e,
-                    "Failed to execute on_create command"
-                );
-            }
         }
 
         Ok(window)
@@ -117,7 +101,7 @@ impl<W: Windows> SessionWindows<W> {
 mod tests {
     use super::*;
     use crate::session::{Session, SessionId};
-    use komrade_tmux::{MockCall, MockWindow, MockWindows, TmuxConfig};
+    use komrade_tmux::{MockWindow, MockWindows};
     use std::path::PathBuf;
 
     fn test_session() -> Session {
@@ -136,7 +120,7 @@ mod tests {
     #[test]
     fn test_find_by_session_not_found() {
         let ws = MockWindows::new();
-        let sw = SessionWindows::new(ws, TmuxConfig::default());
+        let sw = SessionWindows::new(ws);
         let result = sw.find_by_session("nonexistent").unwrap();
         assert!(result.is_none());
     }
@@ -145,7 +129,7 @@ mod tests {
     fn test_find_by_session_found() {
         let w = MockWindow::new("@1", "dev").with_option(TMUX_SESSION_ID_KEY, "session-123");
         let ws = MockWindows::new().with_window(w);
-        let sw = SessionWindows::new(ws, TmuxConfig::default());
+        let sw = SessionWindows::new(ws);
 
         let result = sw.find_by_session("session-123").unwrap();
         assert!(result.is_some());
@@ -155,7 +139,7 @@ mod tests {
     #[test]
     fn test_create_for_session_sets_option() {
         let ws = MockWindows::new();
-        let sw = SessionWindows::new(ws, TmuxConfig::default());
+        let sw = SessionWindows::new(ws);
         let session = test_session();
 
         let window = sw.create_for_session(&session).unwrap();
@@ -165,34 +149,9 @@ mod tests {
     }
 
     #[test]
-    fn test_create_for_session_sends_on_create_commands() {
-        let ws = MockWindows::new();
-        let config = TmuxConfig {
-            on_create: vec!["cd {worktree_path}".to_string(), "git status".to_string()],
-            ..Default::default()
-        };
-        let sw = SessionWindows::new(ws, config);
-        let session = test_session();
-
-        let window = sw.create_for_session(&session).unwrap();
-        let calls = window.calls();
-        // Just check that SendKeys calls are present
-        let send_keys: Vec<_> = calls
-            .iter()
-            .filter_map(|c| match c {
-                MockCall::SendKeys(s) => Some(s.as_str()),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(send_keys.len(), 2);
-        assert_eq!(send_keys[0], "cd /tmp/worktree");
-        assert_eq!(send_keys[1], "git status");
-    }
-
-    #[test]
     fn test_find_or_create_creates_new() {
         let ws = MockWindows::new();
-        let sw = SessionWindows::new(ws, TmuxConfig::default());
+        let sw = SessionWindows::new(ws);
         let session = test_session();
 
         let result = sw.find_or_create_for_session(&session).unwrap();
@@ -204,7 +163,7 @@ mod tests {
         let session = test_session();
         let w = MockWindow::new("@1", "dev").with_option(TMUX_SESSION_ID_KEY, session.id.as_str());
         let ws = MockWindows::new().with_window(w);
-        let sw = SessionWindows::new(ws, TmuxConfig::default());
+        let sw = SessionWindows::new(ws);
 
         let result = sw.find_or_create_for_session(&session).unwrap();
         assert!(matches!(&result, FindOrCreateResult::Found(_)));
@@ -214,7 +173,7 @@ mod tests {
     #[test]
     fn test_name_from_prompt() {
         let ws = MockWindows::new();
-        let sw = SessionWindows::new(ws, TmuxConfig::default());
+        let sw = SessionWindows::new(ws);
         let session = test_session();
         let window = sw.create_for_session(&session).unwrap();
         assert_eq!(window.name(), "test prompt");
@@ -223,7 +182,7 @@ mod tests {
     #[test]
     fn test_name_from_dir_when_no_prompt() {
         let ws = MockWindows::new();
-        let sw = SessionWindows::new(ws, TmuxConfig::default());
+        let sw = SessionWindows::new(ws);
         let mut session = test_session();
         session.prompt = String::new();
         let window = sw.create_for_session(&session).unwrap();

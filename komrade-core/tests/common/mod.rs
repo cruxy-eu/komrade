@@ -1,6 +1,6 @@
 //! Test helpers for integration tests.
 
-use komrade_core::config::{BranchConfig, TmuxConfig, WorktreeConfig};
+use komrade_core::config::{BranchConfig, WorktreeConfig};
 use komrade_core::prelude::*;
 use komrade_core::window::SessionWindows;
 use komrade_core::worktree::WorktreeManager;
@@ -244,10 +244,7 @@ impl<'a> TestClientBuilder<'a> {
             .expect("Failed to open git backend");
 
         let windows = if self.windows {
-            Some(SessionWindows::new(
-                MockWindows::new(),
-                TmuxConfig::default(),
-            ))
+            Some(SessionWindows::new(MockWindows::new()))
         } else {
             None
         };

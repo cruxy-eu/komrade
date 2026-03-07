@@ -13,23 +13,11 @@ use super::TmuxPty;
 /// PTY backend using tmux detached sessions.
 pub struct TmuxPtyBackend<C: Context> {
     ctx: Arc<C>,
-    scrollback: Option<usize>,
 }
 
 impl<C: Context> TmuxPtyBackend<C> {
     pub fn new(ctx: Arc<C>) -> Self {
-        Self {
-            ctx,
-            scrollback: None,
-        }
-    }
-
-    /// Set the scrollback buffer size in lines.
-    ///
-    /// Currently stored for future use; the tmux default (2000 lines) applies.
-    pub fn with_scrollback(mut self, lines: usize) -> Self {
-        self.scrollback = Some(lines);
-        self
+        Self { ctx }
     }
 
     fn client(&self) -> Client<&C::Backend> {
@@ -39,9 +27,7 @@ impl<C: Context> TmuxPtyBackend<C> {
 
 impl<C: Context> fmt::Debug for TmuxPtyBackend<C> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("TmuxPtyBackend")
-            .field("scrollback", &self.scrollback)
-            .finish()
+        f.debug_struct("TmuxPtyBackend").finish()
     }
 }
 

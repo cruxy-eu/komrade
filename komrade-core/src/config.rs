@@ -49,9 +49,6 @@ pub const DEFAULT_CONFIG: &str = r#"# Komrade configuration
 # default_type = "feat"
 
 [tmux]
-# Commands to run when creating a new tmux window
-# on_create = ["nvim ."]
-
 # Inline KDL layout (mutually exclusive with layout_file)
 # layout = """
 # layout {
@@ -64,6 +61,9 @@ pub const DEFAULT_CONFIG: &str = r#"# Komrade configuration
 
 # Path to external KDL layout file
 # layout_file = "layout.kdl"
+
+# Scrollback buffer size (lines)
+# scrollback = 10000
 
 [worktree]
 # Default directory for new worktrees (relative to current worktree)
@@ -88,9 +88,6 @@ pub const DEFAULT_CONFIG: &str = r#"# Komrade configuration
 [pty]
 # PTY backend: "dtach" (default) or "tmux"
 # backend = "dtach"
-
-# Scrollback buffer size (lines)
-# scrollback = 10000
 "#;
 
 /// Initialize a config file at the specified path.
@@ -246,9 +243,6 @@ pub struct PtyConfig {
     /// Which PTY backend to use.
     #[serde(default)]
     pub backend: PtyBackendKind,
-    /// Scrollback buffer size (lines).
-    #[serde(default)]
-    pub scrollback: Option<usize>,
 }
 
 /// Behavior when a branch already exists during session creation.
@@ -364,13 +358,9 @@ impl Config {
                     },
                 },
                 tmux: TmuxConfig {
-                    on_create: if repo.tmux.on_create.is_empty() {
-                        user.tmux.on_create
-                    } else {
-                        repo.tmux.on_create
-                    },
                     layout: repo.tmux.layout.or(user.tmux.layout),
                     layout_file: repo.tmux.layout_file.or(user.tmux.layout_file),
+                    scrollback: repo.tmux.scrollback.or(user.tmux.scrollback),
                 },
                 worktree: WorktreeConfig {
                     default_target: if repo.worktree.default_target == default_worktree_target() {
@@ -403,7 +393,6 @@ impl Config {
                     } else {
                         repo.pty.backend
                     },
-                    scrollback: repo.pty.scrollback.or(user.pty.scrollback),
                 },
                 // Merge git config: user as base, repo overrides
                 git: GitConfig {
@@ -469,7 +458,6 @@ mod tests {
         let config = Config::default();
         assert_eq!(config.branch.default_type, "feat");
         assert!(config.branch.components.is_empty());
-        assert!(config.tmux.on_create.is_empty());
     }
 
     #[test]
@@ -484,14 +472,10 @@ mod tests {
 [branch]
 components = ["api", "ui", "core"]
 default_type = "fix"
-
-[tmux]
-on_create = ["nvim ."]
 "#;
         let config: Config = toml::from_str(toml_str).unwrap();
         assert_eq!(config.branch.default_type, "fix");
         assert_eq!(config.branch.components, vec!["api", "ui", "core"]);
-        assert_eq!(config.tmux.on_create, vec!["nvim ."]);
     }
 
     #[test]
@@ -502,11 +486,7 @@ on_create = ["nvim ."]
                 default_type: "feat".to_string(),
                 on_conflict: OnConflict::default(),
             },
-            tmux: TmuxConfig {
-                on_create: vec!["nvim .".to_string()],
-                layout: None,
-                layout_file: None,
-            },
+            tmux: TmuxConfig::default(),
             worktree: WorktreeConfig::default(),
             git: GitConfig::default(),
             pty: PtyConfig::default(),
@@ -519,11 +499,7 @@ on_create = ["nvim ."]
                 default_type: "feat".to_string(),
                 on_conflict: OnConflict::default(),
             },
-            tmux: TmuxConfig {
-                on_create: vec![],
-                layout: None,
-                layout_file: None,
-            },
+            tmux: TmuxConfig::default(),
             worktree: WorktreeConfig::default(),
             git: GitConfig::default(),
             pty: PtyConfig::default(),
@@ -532,7 +508,6 @@ on_create = ["nvim ."]
 
         let merged = Config::merge(Some(user), Some(repo));
         assert_eq!(merged.branch.components, vec!["backend"]);
-        assert_eq!(merged.tmux.on_create, vec!["nvim ."]);
     }
 
     #[test]

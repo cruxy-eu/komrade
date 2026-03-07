@@ -21,11 +21,11 @@ impl<C: Context> TmuxWindows<C> {
 }
 
 impl TmuxWindows<TmuxContext> {
-    pub fn open() -> Result<Self, TmuxError> {
+    pub fn open(config: TmuxConfig) -> Result<Self, TmuxError> {
         if std::env::var("TMUX").is_err() {
             return Err(TmuxError::NotInsideTmux);
         }
-        let ctx = Arc::new(TmuxContext::new());
+        let ctx = Arc::new(TmuxContext::new(config));
         Ok(Self { ctx })
     }
 }

@@ -84,9 +84,9 @@ impl DefaultContext {
         let git = GitoxideBackend::open(None, config.git.options.clone()).ok();
         let sessions = Registry::new().or_raise(|| ClientError::SessionStoreFailed)?;
 
-        let windows = TmuxWindows::open()
+        let windows = TmuxWindows::open(config.tmux.clone())
             .ok()
-            .map(|w| SessionWindows::new(w, config.tmux.clone()));
+            .map(SessionWindows::new);
 
         let pty = DtachBackend::new().ok();
 
@@ -151,17 +151,13 @@ impl FullTmuxContext {
         let git = GitoxideBackend::open(None, config.git.options.clone()).ok();
         let sessions = Registry::new().or_raise(|| ClientError::SessionStoreFailed)?;
 
-        let tmux_ctx = Arc::new(TmuxContext::new());
+        let tmux_ctx = Arc::new(TmuxContext::new(config.tmux.clone()));
 
         let windows = std::env::var("TMUX")
             .ok()
-            .map(|_| SessionWindows::new(TmuxWindows::new(Arc::clone(&tmux_ctx)), config.tmux.clone()));
+            .map(|_| SessionWindows::new(TmuxWindows::new(Arc::clone(&tmux_ctx))));
 
-        let mut backend = TmuxPtyBackend::new(Arc::clone(&tmux_ctx));
-        if let Some(scrollback) = config.pty.scrollback {
-            backend = backend.with_scrollback(scrollback);
-        }
-        let pty = Some(backend);
+        let pty = Some(TmuxPtyBackend::new(Arc::clone(&tmux_ctx)));
 
         Ok(FullTmuxContext {
             config,
@@ -276,7 +272,7 @@ impl<C: Context> Client<C> {
     ///    with the worktree path, branch name, prompt, and source path.
     /// 4. **Window creation** (optional) — If `opts.open` is true and tmux is available,
     ///    creates or switches to a tmux window for the session. The window is tagged with
-    ///    the `@komrade_session` option and configured `on_create` commands are executed.
+    ///    the `@komrade_session` option.
     ///
     /// # Errors
     ///
