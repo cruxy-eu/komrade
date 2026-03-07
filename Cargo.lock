@@ -1437,8 +1437,11 @@ dependencies = [
 name = "komrade-tmux"
 version = "0.1.0"
 dependencies = [
+ "exn",
+ "komrade-pty",
  "komrade-tmux-layout",
  "serde",
+ "tempfile",
  "thiserror 2.0.17",
  "tracing",
 ]
