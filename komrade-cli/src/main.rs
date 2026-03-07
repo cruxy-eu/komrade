@@ -30,6 +30,7 @@ enum Commands {
         args: cmd::StartArgs,
     },
     /// List all sessions
+    #[command(alias = "ls")]
     List {
         #[command(flatten)]
         args: cmd::ListArgs,
