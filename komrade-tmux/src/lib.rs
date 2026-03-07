@@ -2,6 +2,8 @@
 
 pub mod config;
 pub use crate::config::TmuxConfig;
+pub mod pty;
+pub use pty::{TmuxPty, TmuxPtyBackend};
 pub mod window;
 pub use window::{
     Context, MockCall, MockContext, MockWindow, MockWindows, TmuxContext, TmuxWindow, TmuxWindows,

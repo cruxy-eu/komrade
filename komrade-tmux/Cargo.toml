@@ -9,7 +9,12 @@ tokio.workspace = true
 description = "Tmux integration for komrade"
 
 [dependencies]
+komrade-pty.workspace = true
 komrade-tmux-layout.workspace = true
+exn.workspace = true
 serde.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
