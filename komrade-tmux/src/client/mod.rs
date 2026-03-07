@@ -11,9 +11,14 @@ pub trait Backend: Send + Sync {
 
 pub trait Operations<B: Backend> {
     fn is_available(&self) -> bool;
+    fn attach_session(&self, target: &str) -> AttachSession<'_, B>;
     fn find_window(&self, match_string: &str) -> FindWindow<'_, B>;
+    fn has_session(&self, target: &str) -> HasSession<'_, B>;
+    fn kill_session(&self, target: &str) -> KillSession<'_, B>;
     fn kill_window(&self) -> KillWindow<'_, B>;
     fn list_windows(&self) -> ListWindows<'_, B>;
+    fn move_window(&self, source: &str, target: &str) -> MoveWindow<'_, B>;
+    fn new_session(&self) -> NewSession<'_, B>;
     fn new_window(&self) -> NewWindow<'_, B>;
     fn rename_window(&self, new_name: &str) -> RenameWindow<'_, B>;
     fn select_window(&self) -> SelectWindow<'_, B>;
@@ -34,8 +39,20 @@ impl<B: Backend> Client<B> {
 }
 
 impl<B: Backend> Operations<B> for Client<B> {
+    fn attach_session(&self, target: &str) -> AttachSession<'_, B> {
+        AttachSession::new(&self.backend, target)
+    }
+
     fn find_window(&self, match_string: &str) -> FindWindow<'_, B> {
         FindWindow::new(&self.backend, match_string)
+    }
+
+    fn has_session(&self, target: &str) -> HasSession<'_, B> {
+        HasSession::new(&self.backend, target)
+    }
+
+    fn kill_session(&self, target: &str) -> KillSession<'_, B> {
+        KillSession::new(&self.backend, target)
     }
 
     fn kill_window(&self) -> KillWindow<'_, B> {
@@ -44,6 +61,14 @@ impl<B: Backend> Operations<B> for Client<B> {
 
     fn list_windows(&self) -> ListWindows<'_, B> {
         ListWindows::new(&self.backend)
+    }
+
+    fn move_window(&self, source: &str, target: &str) -> MoveWindow<'_, B> {
+        MoveWindow::new(&self.backend, source, target)
+    }
+
+    fn new_session(&self) -> NewSession<'_, B> {
+        NewSession::new(&self.backend)
     }
 
     fn new_window(&self) -> NewWindow<'_, B> {

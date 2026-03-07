@@ -3,12 +3,22 @@ use crate::prelude::*;
 
 use std::{io::Read, process::Command};
 
+mod attach_session;
+pub use attach_session::AttachSession;
 mod find_window;
 pub use find_window::{FindWindow, FindWindowOutput};
+mod has_session;
+pub use has_session::HasSession;
+mod kill_session;
+pub use kill_session::KillSession;
 mod kill_window;
 pub use kill_window::KillWindow;
 mod list_windows;
 pub use list_windows::ListWindows;
+mod move_window;
+pub use move_window::MoveWindow;
+mod new_session;
+pub use new_session::NewSession;
 mod new_window;
 pub use new_window::{NewWindow, NewWindowOutput};
 mod rename_window;
