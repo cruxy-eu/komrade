@@ -71,13 +71,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             backend.last_args(),
-            vec![
-                "-S",
-                "/tmp/tmux.sock",
-                "attach-session",
-                "-t",
-                "my-session"
-            ]
+            vec!["-S", "/tmp/tmux.sock", "attach-session", "-t", "my-session"]
         );
     }
 }

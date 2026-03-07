@@ -3,8 +3,8 @@ use std::sync::Arc;
 
 use komrade_pty::{AliveError, AttachError, KillError, Pty, Socket};
 
-use crate::client::{Client, Execute, Operations};
 use crate::Context;
+use crate::client::{Client, Execute, Operations};
 
 /// Handle to a tmux-managed PTY session.
 pub struct TmuxPty<C: Context> {
@@ -92,8 +92,8 @@ impl<C: Context + 'static> Pty for TmuxPty<C> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::client::test_helpers::MockBackend;
     use crate::MockContext;
+    use crate::client::test_helpers::MockBackend;
     use tempfile::TempDir;
 
     fn mock_pty(backend: MockBackend, socket: Socket) -> TmuxPty<MockContext> {

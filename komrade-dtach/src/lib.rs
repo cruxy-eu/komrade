@@ -1,7 +1,7 @@
+use exn::{Result, ResultExt, bail};
 use komrade_pty::{
     AliveError, AttachError, ConnectError, KillError, Pty, PtyBackend, Socket, SpawnError,
 };
-use exn::{Result, ResultExt, bail};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::Command;

@@ -40,5 +40,8 @@ fn start_without_open_still_spawns_pty() {
         .start_session("headless session", StartSessionOpts::default().open(false))
         .expect("Failed to start session");
 
-    client.pty().unwrap().assert_spawned(&result.session.pty_socket());
+    client
+        .pty()
+        .unwrap()
+        .assert_spawned(&result.session.pty_socket());
 }

@@ -4,8 +4,8 @@ use std::sync::Arc;
 
 use komrade_pty::{ConnectError, PtyBackend, Socket, SpawnError};
 
-use crate::client::{Client, Execute, Operations};
 use crate::Context;
+use crate::client::{Client, Execute, Operations};
 
 use super::TmuxPty;
 
@@ -47,17 +47,11 @@ impl<C: Context> fmt::Debug for TmuxPtyBackend<C> {
 impl<C: Context + 'static> PtyBackend for TmuxPtyBackend<C> {
     type Pty = TmuxPty<C>;
 
-    fn spawn(
-        &self,
-        cmd: &str,
-        socket: &Socket,
-        cwd: &Path,
-    ) -> exn::Result<TmuxPty<C>, SpawnError> {
+    fn spawn(&self, cmd: &str, socket: &Socket, cwd: &Path) -> exn::Result<TmuxPty<C>, SpawnError> {
         use exn::ResultExt;
 
         if let Some(parent) = socket.path().parent() {
-            std::fs::create_dir_all(parent)
-                .or_raise(|| SpawnError::Failed(cmd.to_string()))?;
+            std::fs::create_dir_all(parent).or_raise(|| SpawnError::Failed(cmd.to_string()))?;
         }
 
         let socket_str = socket.to_string();
@@ -103,8 +97,8 @@ impl<C: Context + 'static> PtyBackend for TmuxPtyBackend<C> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::client::test_helpers::MockBackend;
     use crate::MockContext;
+    use crate::client::test_helpers::MockBackend;
     use tempfile::TempDir;
 
     fn mock_backend(backend: MockBackend) -> TmuxPtyBackend<MockContext> {
