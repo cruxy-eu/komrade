@@ -6,6 +6,7 @@ use komrade_pty::{ConnectError, PtyBackend, Socket, SpawnError};
 
 use crate::Context;
 use crate::client::{Client, Execute, Operations};
+use crate::prelude::*;
 
 use super::TmuxPty;
 
@@ -48,8 +49,6 @@ impl<C: Context + 'static> PtyBackend for TmuxPtyBackend<C> {
     type Pty = TmuxPty<C>;
 
     fn spawn(&self, cmd: &str, socket: &Socket, cwd: &Path) -> exn::Result<TmuxPty<C>, SpawnError> {
-        use exn::ResultExt;
-
         if let Some(parent) = socket.path().parent() {
             std::fs::create_dir_all(parent).or_raise(|| SpawnError::Failed(cmd.to_string()))?;
         }
@@ -72,8 +71,6 @@ impl<C: Context + 'static> PtyBackend for TmuxPtyBackend<C> {
     }
 
     fn connect(&self, socket: &Socket) -> exn::Result<TmuxPty<C>, ConnectError> {
-        use exn::bail;
-
         if !socket.exists() {
             bail!(ConnectError::NotFound);
         }
