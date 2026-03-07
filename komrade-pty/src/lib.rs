@@ -65,7 +65,7 @@ pub trait Pty: Debug {
     fn attach(&self) -> Result<(), AttachError>;
 
     /// Return the shell command that attaches to this session.
-    fn attach_cmd(&self) -> String;
+    fn attach_cmd(&self, target: &str) -> String;
 
     /// Check if the process is still alive.
     fn is_alive(&self) -> Result<bool, AliveError>;

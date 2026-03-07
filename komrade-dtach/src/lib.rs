@@ -84,7 +84,7 @@ impl Pty for DtachPty {
         Ok(())
     }
 
-    fn attach_cmd(&self) -> String {
+    fn attach_cmd(&self, _target: &str) -> String {
         format!("{} -a {}", self.dtach_path.display(), self.socket)
     }
 

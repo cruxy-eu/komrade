@@ -183,7 +183,7 @@ impl Pty for MockPty {
         Ok(())
     }
 
-    fn attach_cmd(&self) -> String {
+    fn attach_cmd(&self, _target: &str) -> String {
         format!("mock-attach {}", self.socket)
     }
 

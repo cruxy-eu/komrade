@@ -12,7 +12,7 @@ pub trait WindowPtyExt {
 
 impl<W: Window> WindowPtyExt for W {
     fn attach_pty<P: Pty>(&self, pty: &P) -> Result<(), WindowAttachPtyError> {
-        let cmd = pty.attach_cmd();
+        let cmd = pty.attach_cmd(&self.id().to_string());
         self.send_keys(&cmd).or_raise(|| WindowAttachPtyError)
     }
 }
