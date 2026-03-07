@@ -75,6 +75,9 @@ pub(in crate::client) fn open_session<C: Context>(
                 window
                     .attach_pty(&pty)
                     .or_raise(|| OpenSessionError::AttachPtyFailed)?;
+                window
+                    .select()
+                    .or_raise(|| OpenSessionError::SelectWindowFailed)?;
                 OpenSessionAction::CreatedWindow
             }
             FindOrCreateResult::Found(window) => {
