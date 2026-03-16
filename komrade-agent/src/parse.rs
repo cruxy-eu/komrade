@@ -148,18 +148,14 @@ identity:
     #[test]
     fn parse_missing_frontmatter() {
         let content = "Just some text without delimiters.";
-        let err = MarkdownAgentParser
-            .parse(content.as_bytes())
-            .unwrap_err();
+        let err = MarkdownAgentParser.parse(content.as_bytes()).unwrap_err();
         assert!(matches!(err, AgentParseError::MissingFrontmatter));
     }
 
     #[test]
     fn parse_invalid_yaml() {
         let content = "---\n[invalid yaml::::\n---\n";
-        let err = MarkdownAgentParser
-            .parse(content.as_bytes())
-            .unwrap_err();
+        let err = MarkdownAgentParser.parse(content.as_bytes()).unwrap_err();
         assert!(matches!(err, AgentParseError::InvalidYaml(_)));
     }
 
