@@ -1,9 +1,9 @@
+use std::io::Read;
+
 use serde::Deserialize;
 use thiserror::Error;
 
-use crate::agent::{
-    Agent, AgentId, AgentIdentity, AgentModel, AgentPrompt, AgentTag, AgentTool,
-};
+use crate::agent::{AgentIdentity, AgentModel, AgentPrompt, AgentSpec, AgentTag, AgentTool};
 
 #[derive(Error, Debug)]
 pub enum AgentParseError {
@@ -12,6 +12,25 @@ pub enum AgentParseError {
 
     #[error("invalid frontmatter YAML")]
     InvalidYaml(#[from] serde_yaml::Error),
+
+    #[error("failed to read input")]
+    ReadFailed(#[from] std::io::Error),
+}
+
+/// Parses raw input into an `AgentSpec`.
+pub trait AgentParser {
+    fn parse<R: Read>(&self, input: R) -> Result<AgentSpec, AgentParseError>;
+}
+
+/// Parses agent markdown files with YAML frontmatter.
+pub struct MarkdownAgentParser;
+
+impl AgentParser for MarkdownAgentParser {
+    fn parse<R: Read>(&self, mut input: R) -> Result<AgentSpec, AgentParseError> {
+        let mut content = String::new();
+        input.read_to_string(&mut content)?;
+        parse_markdown(&content)
+    }
 }
 
 #[derive(Deserialize)]
@@ -27,28 +46,11 @@ struct AgentFrontmatter {
     tags: Vec<AgentTag>,
 }
 
-/// Splits markdown content into (frontmatter, body) by `---` delimiters.
-fn split_frontmatter(content: &str) -> Option<(&str, &str)> {
-    let trimmed = content.trim_start();
-    let rest = trimmed.strip_prefix("---")?;
-    let end = rest.find("\n---")?;
-    let frontmatter = rest[..end].trim();
-    let body = rest[end + 4..].trim();
-    Some((frontmatter, body))
-}
-
-/// Parses an agent markdown file into an `Agent`.
-///
-/// The file must start with YAML frontmatter delimited by `---`.
-/// Everything after the closing delimiter is the agent's prompt.
-pub fn parse_agent_markdown(id: AgentId, content: &str) -> Result<Agent, AgentParseError> {
-    let (frontmatter, body) = split_frontmatter(content)
-        .ok_or(AgentParseError::MissingFrontmatter)?;
-
+fn parse_markdown(content: &str) -> Result<AgentSpec, AgentParseError> {
+    let (frontmatter, body) = split_frontmatter(content)?;
     let fm: AgentFrontmatter = serde_yaml::from_str(frontmatter)?;
 
-    Ok(Agent {
-        id,
+    Ok(AgentSpec {
         identity: fm.identity,
         description: fm.description,
         model: fm.model,
@@ -56,6 +58,20 @@ pub fn parse_agent_markdown(id: AgentId, content: &str) -> Result<Agent, AgentPa
         tags: fm.tags,
         prompt: AgentPrompt::from(body),
     })
+}
+
+/// Splits markdown content into (frontmatter, body) by `---` delimiters.
+fn split_frontmatter(content: &str) -> Result<(&str, &str), AgentParseError> {
+    let trimmed = content.trim_start();
+    let rest = trimmed
+        .strip_prefix("---")
+        .ok_or(AgentParseError::MissingFrontmatter)?;
+    let end = rest
+        .find("\n---")
+        .ok_or(AgentParseError::MissingFrontmatter)?;
+    let frontmatter = rest[..end].trim();
+    let body = rest[end + 4..].trim();
+    Ok((frontmatter, body))
 }
 
 #[cfg(test)]
@@ -82,20 +98,19 @@ You are a senior software architect.
 
 Focus on clean design.
 "#;
-        let agent = parse_agent_markdown(AgentId::from("architect"), content).unwrap();
-        assert_eq!(agent.id.as_str(), "architect");
-        assert_eq!(agent.identity.name.as_str(), "Bob");
-        assert_eq!(agent.identity.role.as_str(), "Software Architect");
-        assert_eq!(agent.description, "Designs system architecture");
-        assert_eq!(agent.model.unwrap().as_str(), "opus");
-        assert_eq!(agent.tools.len(), 2);
-        assert_eq!(agent.tools[0].as_str(), "Read");
-        assert_eq!(agent.tools[1].as_str(), "Grep");
-        assert_eq!(agent.tags.len(), 2);
-        assert_eq!(agent.tags[0].as_str(), "design");
-        assert_eq!(agent.tags[1].as_str(), "review");
-        assert!(agent.prompt.as_str().contains("senior software architect"));
-        assert!(agent.prompt.as_str().contains("clean design"));
+        let spec = MarkdownAgentParser.parse(content.as_bytes()).unwrap();
+        assert_eq!(spec.identity.name.as_str(), "Bob");
+        assert_eq!(spec.identity.role.as_str(), "Software Architect");
+        assert_eq!(spec.description, "Designs system architecture");
+        assert_eq!(spec.model.unwrap().as_str(), "opus");
+        assert_eq!(spec.tools.len(), 2);
+        assert_eq!(spec.tools[0].as_str(), "Read");
+        assert_eq!(spec.tools[1].as_str(), "Grep");
+        assert_eq!(spec.tags.len(), 2);
+        assert_eq!(spec.tags[0].as_str(), "design");
+        assert_eq!(spec.tags[1].as_str(), "review");
+        assert!(spec.prompt.as_str().contains("senior software architect"));
+        assert!(spec.prompt.as_str().contains("clean design"));
     }
 
     #[test]
@@ -108,14 +123,13 @@ identity:
 ---
 You help.
 "#;
-        let agent = parse_agent_markdown(AgentId::from("minimal"), content).unwrap();
-        assert_eq!(agent.id.as_str(), "minimal");
-        assert_eq!(agent.identity.name.as_str(), "Eve");
-        assert_eq!(agent.description, "");
-        assert!(agent.model.is_none());
-        assert!(agent.tools.is_empty());
-        assert!(agent.tags.is_empty());
-        assert_eq!(agent.prompt.as_str(), "You help.");
+        let spec = MarkdownAgentParser.parse(content.as_bytes()).unwrap();
+        assert_eq!(spec.identity.name.as_str(), "Eve");
+        assert_eq!(spec.description, "");
+        assert!(spec.model.is_none());
+        assert!(spec.tools.is_empty());
+        assert!(spec.tags.is_empty());
+        assert_eq!(spec.prompt.as_str(), "You help.");
     }
 
     #[test]
@@ -127,21 +141,25 @@ identity:
   role: Assistant
 ---
 "#;
-        let agent = parse_agent_markdown(AgentId::from("empty"), content).unwrap();
-        assert_eq!(agent.prompt.as_str(), "");
+        let spec = MarkdownAgentParser.parse(content.as_bytes()).unwrap();
+        assert_eq!(spec.prompt.as_str(), "");
     }
 
     #[test]
     fn parse_missing_frontmatter() {
         let content = "Just some text without delimiters.";
-        let err = parse_agent_markdown(AgentId::from("bad"), content).unwrap_err();
+        let err = MarkdownAgentParser
+            .parse(content.as_bytes())
+            .unwrap_err();
         assert!(matches!(err, AgentParseError::MissingFrontmatter));
     }
 
     #[test]
     fn parse_invalid_yaml() {
         let content = "---\n[invalid yaml::::\n---\n";
-        let err = parse_agent_markdown(AgentId::from("bad"), content).unwrap_err();
+        let err = MarkdownAgentParser
+            .parse(content.as_bytes())
+            .unwrap_err();
         assert!(matches!(err, AgentParseError::InvalidYaml(_)));
     }
 
@@ -159,9 +177,27 @@ Line one.
 
 Line after blank.
 "#;
-        let agent = parse_agent_markdown(AgentId::from("ws"), content).unwrap();
-        let body = agent.prompt.as_str();
+        let spec = MarkdownAgentParser.parse(content.as_bytes()).unwrap();
+        let body = spec.prompt.as_str();
         assert!(body.contains("\n\n  Indented line."));
         assert!(body.contains("\n\nLine after blank."));
+    }
+
+    #[test]
+    fn spec_into_agent() {
+        use crate::agent::AgentId;
+
+        let content = r#"---
+identity:
+  name: Bob
+  emoji: "\U0001F3D7\uFE0F"
+  role: Architect
+---
+Prompt.
+"#;
+        let spec = MarkdownAgentParser.parse(content.as_bytes()).unwrap();
+        let agent = spec.into_agent(AgentId::from("architect"));
+        assert_eq!(agent.id.as_str(), "architect");
+        assert_eq!(agent.identity.name.as_str(), "Bob");
     }
 }

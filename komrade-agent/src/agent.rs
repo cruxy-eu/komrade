@@ -55,7 +55,33 @@ pub struct AgentIdentity {
     pub role: AgentRole,
 }
 
-/// An agent definition loaded from a markdown file.
+/// The parsed content of an agent file, without an id.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentSpec {
+    pub identity: AgentIdentity,
+    pub description: String,
+    pub model: Option<AgentModel>,
+    pub tools: Vec<AgentTool>,
+    pub tags: Vec<AgentTag>,
+    pub prompt: AgentPrompt,
+}
+
+impl AgentSpec {
+    /// Attach an id to produce a full `Agent`.
+    pub fn into_agent(self, id: AgentId) -> Agent {
+        Agent {
+            id,
+            identity: self.identity,
+            description: self.description,
+            model: self.model,
+            tools: self.tools,
+            tags: self.tags,
+            prompt: self.prompt,
+        }
+    }
+}
+
+/// An agent definition with its id.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Agent {
     pub id: AgentId,
