@@ -12,10 +12,13 @@ test-support = []
 
 [dependencies]
 exn.workspace = true
+futures.workspace = true
 serde.workspace = true
 serde_yaml.workspace = true
 thiserror.workspace = true
+tokio = { workspace = true, features = ["fs"] }
 tracing.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
+tokio = { workspace = true, features = ["rt", "macros"] }

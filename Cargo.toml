@@ -11,6 +11,7 @@ rust-version = "1.92"
 
 [workspace.dependencies]
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
+futures = "0.3"
 clap = { version = "4", features = ["derive"] }
 gix = { version = "0.77", default-features = false, features = ["worktree-mutation", "blocking-network-client"] }
 serde = { version = "1", features = ["derive"] }
