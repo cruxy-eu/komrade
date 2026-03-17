@@ -1,9 +1,9 @@
 use std::fs::File;
 use std::path::PathBuf;
 
-use crate::agent::{Agent, AgentId};
-use crate::loader::{AgentLoadError, AgentLoader};
-use crate::parse::AgentParser;
+use tracing::warn;
+
+use crate::prelude::*;
 
 /// Loads agents from markdown files in a directory.
 pub struct FsAgentLoader {
@@ -32,13 +32,20 @@ impl AgentLoader for FsAgentLoader {
                     .to_string_lossy();
                 let id = AgentId::from(stem.as_ref());
 
-                let file = File::open(&path)?;
-                let spec = parser.parse(file).map_err(|source| AgentLoadError::Parse {
-                    path: path.display().to_string(),
-                    source,
-                })?;
+                let file = match File::open(&path) {
+                    Ok(f) => f,
+                    Err(e) => {
+                        warn!("skipping {}: {e}", path.display());
+                        continue;
+                    }
+                };
 
-                agents.push(spec.into_agent(id));
+                match parser.parse(file) {
+                    Ok(spec) => agents.push(spec.into_agent(id)),
+                    Err(e) => {
+                        warn!("skipping {}: {e}", path.display());
+                    }
+                }
             }
         }
 
@@ -57,7 +64,15 @@ mod tests {
 
     fn agent_md(name: &str, role: &str) -> String {
         format!(
-            "---\nidentity:\n  name: {name}\n  emoji: sparkles\n  role: {role}\n---\nYou are {name}.\n"
+            "\
+---
+identity:
+  name: {name}
+  emoji: sparkles
+  role: {role}
+---
+You are {name}.
+"
         )
     }
 
@@ -126,12 +141,14 @@ mod tests {
     }
 
     #[test]
-    fn invalid_agent_file_returns_parse_error() {
+    fn skips_invalid_agent_files() {
         let dir = TempDir::new().unwrap();
+        fs::write(dir.path().join("good.md"), agent_md("Bob", "Architect")).unwrap();
         fs::write(dir.path().join("bad.md"), "no frontmatter here").unwrap();
 
         let loader = FsAgentLoader::new(dir.path());
-        let err = loader.load(&MarkdownAgentParser).unwrap_err();
-        assert!(matches!(err, AgentLoadError::Parse { .. }));
+        let agents = loader.load(&MarkdownAgentParser).unwrap();
+        assert_eq!(agents.len(), 1);
+        assert_eq!(agents[0].identity.name.as_str(), "Bob");
     }
 }

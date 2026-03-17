@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use crate::agent::{Agent, AgentId, AgentTag};
+use crate::prelude::*;
 
 /// In-memory store for agent definitions.
 pub struct AgentRegistry {
@@ -46,7 +46,7 @@ impl Default for AgentRegistry {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::agent::{AgentIdentity, AgentName, AgentPrompt, AgentRole, Emoji, Tags};
+    use crate::prelude::*;
 
     fn make_agent(id: &str, tags: &[&str]) -> Agent {
         Agent {

@@ -3,7 +3,7 @@ use std::io::Read;
 use serde::Deserialize;
 use thiserror::Error;
 
-use crate::agent::{AgentIdentity, AgentModel, AgentPrompt, AgentSpec, AgentTag, AgentTool, Tags};
+use crate::prelude::*;
 
 #[derive(Error, Debug)]
 pub enum AgentParseError {
