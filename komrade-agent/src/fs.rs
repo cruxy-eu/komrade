@@ -57,7 +57,7 @@ mod tests {
 
     fn agent_md(name: &str, role: &str) -> String {
         format!(
-            "---\nidentity:\n  name: {name}\n  emoji: \"\u{2728}\"\n  role: {role}\n---\nYou are {name}.\n"
+            "---\nidentity:\n  name: {name}\n  emoji: sparkles\n  role: {role}\n---\nYou are {name}.\n"
         )
     }
 

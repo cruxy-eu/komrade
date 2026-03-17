@@ -3,7 +3,7 @@ use std::io::Read;
 use serde::Deserialize;
 use thiserror::Error;
 
-use crate::agent::{AgentIdentity, AgentModel, AgentPrompt, AgentSpec, AgentTag, AgentTool};
+use crate::agent::{AgentIdentity, AgentModel, AgentPrompt, AgentSpec, AgentTag, AgentTool, Tags};
 
 #[derive(Error, Debug)]
 pub enum AgentParseError {
@@ -55,7 +55,7 @@ fn parse_markdown(content: &str) -> Result<AgentSpec, AgentParseError> {
         description: fm.description,
         model: fm.model,
         tools: fm.tools,
-        tags: fm.tags,
+        tags: Tags::new(fm.tags),
         prompt: AgentPrompt::from(body),
     })
 }
@@ -83,7 +83,7 @@ mod tests {
         let content = r#"---
 identity:
   name: Bob
-  emoji: "\U0001F3D7\uFE0F"
+  emoji: hammer
   role: Software Architect
 description: Designs system architecture
 model: opus
@@ -102,13 +102,13 @@ Focus on clean design.
         assert_eq!(spec.identity.name.as_str(), "Bob");
         assert_eq!(spec.identity.role.as_str(), "Software Architect");
         assert_eq!(spec.description, "Designs system architecture");
-        assert_eq!(spec.model.unwrap().as_str(), "opus");
+        assert_eq!(spec.identity.emoji, crate::agent::Emoji::Hammer);
+        assert_eq!(spec.model, Some(crate::agent::AgentModel::Opus));
         assert_eq!(spec.tools.len(), 2);
         assert_eq!(spec.tools[0].as_str(), "Read");
         assert_eq!(spec.tools[1].as_str(), "Grep");
-        assert_eq!(spec.tags.len(), 2);
-        assert_eq!(spec.tags[0].as_str(), "design");
-        assert_eq!(spec.tags[1].as_str(), "review");
+        assert!(spec.tags.contains(&AgentTag::from("design")));
+        assert!(spec.tags.contains(&AgentTag::from("review")));
         assert!(spec.prompt.as_str().contains("senior software architect"));
         assert!(spec.prompt.as_str().contains("clean design"));
     }
@@ -118,7 +118,7 @@ Focus on clean design.
         let content = r#"---
 identity:
   name: Eve
-  emoji: "\u2728"
+  emoji: sparkles
   role: Assistant
 ---
 You help.
@@ -137,7 +137,7 @@ You help.
         let content = r#"---
 identity:
   name: Eve
-  emoji: "\u2728"
+  emoji: sparkles
   role: Assistant
 ---
 "#;
@@ -164,7 +164,7 @@ identity:
         let content = r#"---
 identity:
   name: Eve
-  emoji: "\u2728"
+  emoji: sparkles
   role: Assistant
 ---
 Line one.
@@ -186,7 +186,7 @@ Line after blank.
         let content = r#"---
 identity:
   name: Bob
-  emoji: "\U0001F3D7\uFE0F"
+  emoji: hammer
   role: Architect
 ---
 Prompt.

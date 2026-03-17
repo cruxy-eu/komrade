@@ -6,7 +6,7 @@ pub mod registry;
 
 pub use agent::{
     Agent, AgentId, AgentIdentity, AgentModel, AgentName, AgentPrompt, AgentRole, AgentSpec,
-    AgentTag, AgentTool, Emoji,
+    AgentTag, AgentTool, Emoji, Tags,
 };
 pub use fs::FsAgentLoader;
 pub use loader::{AgentLoadError, AgentLoader};

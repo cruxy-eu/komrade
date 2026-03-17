@@ -46,20 +46,20 @@ impl Default for AgentRegistry {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::agent::{AgentIdentity, AgentName, AgentPrompt, AgentRole, Emoji};
+    use crate::agent::{AgentIdentity, AgentName, AgentPrompt, AgentRole, Emoji, Tags};
 
     fn make_agent(id: &str, tags: &[&str]) -> Agent {
         Agent {
             id: AgentId::from(id),
             identity: AgentIdentity {
                 name: AgentName::from(id),
-                emoji: Emoji::from("✨"),
+                emoji: Emoji::Sparkles,
                 role: AgentRole::from("Test"),
             },
             description: String::new(),
             model: None,
             tools: vec![],
-            tags: tags.iter().map(|t| AgentTag::from(*t)).collect(),
+            tags: Tags::new(tags.iter().map(|t| AgentTag::from(*t)).collect()),
             prompt: AgentPrompt::from("prompt"),
         }
     }
