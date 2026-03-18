@@ -133,7 +133,6 @@ impl Agent {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::Tag;
 
     #[test]
     fn agent_id_from_str() {

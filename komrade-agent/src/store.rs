@@ -71,7 +71,6 @@ mod tests {
     use futures::TryStreamExt;
 
     use super::*;
-    use crate::prelude::*;
 
     #[test]
     fn register_and_get() {
