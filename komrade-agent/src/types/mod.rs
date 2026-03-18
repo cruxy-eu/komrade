@@ -5,7 +5,7 @@ pub mod emoji;
 pub mod model;
 pub mod tag;
 
-pub use agent::{Agent, AgentId, AgentIdentity, AgentName, AgentPrompt, AgentRole, AgentTool};
+pub use agent::{Agent, AgentBuilder, AgentId, AgentIdentity, AgentName, AgentPrompt, AgentRole, AgentTool};
 pub use emoji::Emoji;
 pub use model::AgentModel;
 pub use tag::{Tag, Tags};

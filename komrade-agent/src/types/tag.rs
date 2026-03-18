@@ -55,20 +55,45 @@ impl From<Vec<Tag>> for Tags {
     }
 }
 
+impl From<&str> for Tags {
+    /// Parses comma-separated tags, trimming whitespace.
+    fn from(s: &str) -> Self {
+        if s.is_empty() {
+            return Self::default();
+        }
+        Self(s.split(',').map(|t| Tag::from(t.trim())).collect())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn contains() {
-        let tags = Tags::new(vec![Tag::from("design"), Tag::from("review")]);
+        let tags = Tags::from("design, review");
         assert!(tags.contains(&Tag::from("design")));
         assert!(!tags.contains(&Tag::from("ops")));
     }
 
     #[test]
+    fn from_comma_separated() {
+        let tags = Tags::from("design, review, ops");
+        assert_eq!(tags.len(), 3);
+        assert!(tags.contains(&Tag::from("design")));
+        assert!(tags.contains(&Tag::from("review")));
+        assert!(tags.contains(&Tag::from("ops")));
+    }
+
+    #[test]
+    fn from_empty_string() {
+        let tags = Tags::from("");
+        assert!(tags.is_empty());
+    }
+
+    #[test]
     fn iter() {
-        let tags = Tags::new(vec![Tag::from("a"), Tag::from("b")]);
+        let tags = Tags::from("a, b");
         let names: Vec<&str> = tags.iter().map(|t| t.as_str()).collect();
         assert_eq!(names, vec!["a", "b"]);
     }

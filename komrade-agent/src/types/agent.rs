@@ -32,6 +32,85 @@ pub struct Agent {
     pub prompt: AgentPrompt,
 }
 
+impl Agent {
+    /// Creates a builder for constructing an agent with the given id.
+    pub fn builder(id: impl Into<AgentId>) -> AgentBuilder {
+        AgentBuilder {
+            id: id.into(),
+            identity: AgentIdentity::default(),
+            description: None,
+            model: None,
+            tools: Vec::new(),
+            tags: Tags::default(),
+            prompt: AgentPrompt::from(""),
+        }
+    }
+}
+
+pub struct AgentBuilder {
+    id: AgentId,
+    identity: AgentIdentity,
+    description: Option<String>,
+    model: Option<AgentModel>,
+    tools: Vec<AgentTool>,
+    tags: Tags,
+    prompt: AgentPrompt,
+}
+
+impl AgentBuilder {
+    pub fn name(mut self, name: impl Into<AgentName>) -> Self {
+        self.identity.name = Some(name.into());
+        self
+    }
+
+    pub fn emoji(mut self, emoji: Emoji) -> Self {
+        self.identity.emoji = Some(emoji);
+        self
+    }
+
+    pub fn role(mut self, role: impl Into<AgentRole>) -> Self {
+        self.identity.role = Some(role.into());
+        self
+    }
+
+    pub fn description(mut self, description: impl Into<String>) -> Self {
+        self.description = Some(description.into());
+        self
+    }
+
+    pub fn model(mut self, model: AgentModel) -> Self {
+        self.model = Some(model);
+        self
+    }
+
+    pub fn tools(mut self, tools: Vec<AgentTool>) -> Self {
+        self.tools = tools;
+        self
+    }
+
+    pub fn tags(mut self, tags: impl Into<Tags>) -> Self {
+        self.tags = tags.into();
+        self
+    }
+
+    pub fn prompt(mut self, prompt: impl Into<AgentPrompt>) -> Self {
+        self.prompt = prompt.into();
+        self
+    }
+
+    pub fn build(self) -> Agent {
+        Agent {
+            id: self.id,
+            identity: self.identity,
+            description: self.description,
+            model: self.model,
+            tools: self.tools,
+            tags: self.tags,
+            prompt: self.prompt,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -85,20 +164,17 @@ mod tests {
     }
 
     #[test]
-    fn agent_construction() {
-        let agent = Agent {
-            id: AgentId::from("architect"),
-            identity: AgentIdentity {
-                name: Some(AgentName::from("Bob")),
-                emoji: Some(Emoji::Hammer),
-                role: Some(AgentRole::from("Software Architect")),
-            },
-            description: Some("Designs system architecture".to_string()),
-            model: Some(AgentModel::Opus),
-            tools: vec![AgentTool::from("Read"), AgentTool::from("Grep")],
-            tags: Tags::new(vec![Tag::from("design"), Tag::from("review")]),
-            prompt: AgentPrompt::from("You are a senior software architect."),
-        };
+    fn agent_builder_full() {
+        let agent = Agent::builder("architect")
+            .name("Bob")
+            .emoji(Emoji::Hammer)
+            .role("Software Architect")
+            .description("Designs system architecture")
+            .model(AgentModel::Opus)
+            .tools(vec![AgentTool::from("Read"), AgentTool::from("Grep")])
+            .tags("design, review")
+            .prompt("You are a senior software architect.")
+            .build();
         assert_eq!(agent.id.as_str(), "architect");
         assert_eq!(agent.identity.name.unwrap().as_str(), "Bob");
         assert_eq!(agent.description, Some("Designs system architecture".to_string()));
@@ -108,16 +184,10 @@ mod tests {
     }
 
     #[test]
-    fn agent_optional_fields_default_to_none_and_empty() {
-        let agent = Agent {
-            id: AgentId::from("minimal"),
-            identity: AgentIdentity::default(),
-            description: None,
-            model: None,
-            tools: vec![],
-            tags: Tags::default(),
-            prompt: AgentPrompt::from("You help."),
-        };
+    fn agent_builder_minimal() {
+        let agent = Agent::builder("minimal")
+            .prompt("You help.")
+            .build();
         assert!(agent.identity.name.is_none());
         assert!(agent.model.is_none());
         assert!(agent.description.is_none());

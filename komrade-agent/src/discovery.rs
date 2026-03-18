@@ -5,16 +5,19 @@ use futures::stream::BoxStream;
 use futures::stream::{self, StreamExt};
 use serde::Deserialize;
 use thiserror::Error;
-use tracing::warn;
 
 use crate::prelude::*;
-
-// --- Errors ---
 
 #[derive(Error, Debug)]
 pub enum AgentLoadError {
     #[error("failed to read agent directory")]
-    ReadDir(#[source] std::io::Error),
+    ReadDirFailed,
+
+    #[error("failed to read agent file '{0}'")]
+    ReadFileFailed(String),
+
+    #[error("failed to parse agent file '{0}'")]
+    ParseFailed(String),
 }
 
 #[derive(Error, Debug)]
@@ -23,25 +26,19 @@ pub enum AgentParseError {
     MissingFrontmatter,
 
     #[error("invalid frontmatter YAML")]
-    InvalidYaml(#[from] serde_yaml::Error),
+    InvalidYaml,
 
     #[error("failed to read input")]
-    ReadFailed(#[from] std::io::Error),
+    ReadFailed,
 }
-
-// --- Stream ---
 
 /// A stream of agents produced by a loader.
 pub type AgentStream = BoxStream<'static, Result<Agent, AgentLoadError>>;
-
-// --- Loader trait ---
 
 /// Loads agent definitions from a source.
 pub trait AgentLoader {
     fn load(&self) -> AgentStream;
 }
-
-// --- AgentMarkdown ---
 
 /// Parsed agent markdown content.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -71,9 +68,12 @@ impl AgentMarkdown {
     /// Parses agent markdown with YAML frontmatter.
     pub fn parse<R: Read>(mut input: R) -> Result<Self, AgentParseError> {
         let mut content = String::new();
-        input.read_to_string(&mut content)?;
+        input
+            .read_to_string(&mut content)
+            .or_raise(|| AgentParseError::ReadFailed)?;
         let (frontmatter, body) = split_frontmatter(&content)?;
-        let fm: AgentFrontmatter = serde_yaml::from_str(frontmatter)?;
+        let fm: AgentFrontmatter =
+            serde_yaml::from_str(frontmatter).or_raise(|| AgentParseError::InvalidYaml)?;
 
         Ok(Self {
             identity: fm.identity,
@@ -105,16 +105,14 @@ fn split_frontmatter(content: &str) -> Result<(&str, &str), AgentParseError> {
     let trimmed = content.trim_start();
     let rest = trimmed
         .strip_prefix("---")
-        .ok_or(AgentParseError::MissingFrontmatter)?;
+        .ok_or_raise(|| AgentParseError::MissingFrontmatter)?;
     let end = rest
         .find("\n---")
-        .ok_or(AgentParseError::MissingFrontmatter)?;
+        .ok_or_raise(|| AgentParseError::MissingFrontmatter)?;
     let frontmatter = rest[..end].trim();
     let body = rest[end + 4..].trim();
     Ok((frontmatter, body))
 }
-
-// --- FsAgentLoader ---
 
 /// Loads agents from markdown files in a directory.
 pub struct FsAgentLoader {
@@ -133,13 +131,13 @@ impl AgentLoader for FsAgentLoader {
         let s = stream::once(async move {
             let mut entries = tokio::fs::read_dir(&dir)
                 .await
-                .map_err(AgentLoadError::ReadDir)?;
+                .or_raise(|| AgentLoadError::ReadDirFailed)?;
 
             let mut agents = Vec::new();
             while let Some(entry) = entries
                 .next_entry()
                 .await
-                .map_err(AgentLoadError::ReadDir)?
+                .or_raise(|| AgentLoadError::ReadDirFailed)?
             {
                 let path = entry.path();
                 if path.extension().is_none_or(|ext| ext != "md") {
@@ -155,7 +153,9 @@ impl AgentLoader for FsAgentLoader {
                 let bytes = match tokio::fs::read(&path).await {
                     Ok(b) => b,
                     Err(e) => {
-                        warn!("skipping {}: {e}", path.display());
+                        let path_str = path.display().to_string();
+                        agents.push(Err(Exn::from(e)
+                            .raise(AgentLoadError::ReadFileFailed(path_str))));
                         continue;
                     }
                 };
@@ -163,7 +163,8 @@ impl AgentLoader for FsAgentLoader {
                 match AgentMarkdown::parse(bytes.as_slice()) {
                     Ok(md) => agents.push(Ok(md.into_agent(id))),
                     Err(e) => {
-                        warn!("skipping {}: {e}", path.display());
+                        let path_str = path.display().to_string();
+                        agents.push(Err(e.raise(AgentLoadError::ParseFailed(path_str))));
                     }
                 }
             }
@@ -187,8 +188,6 @@ mod tests {
     use tempfile::TempDir;
 
     use super::*;
-
-    // --- AgentMarkdown tests ---
 
     #[test]
     fn parse_full_agent() {
@@ -261,14 +260,14 @@ identity:
     fn parse_missing_frontmatter() {
         let content = "Just some text without delimiters.";
         let err = AgentMarkdown::parse(content.as_bytes()).unwrap_err();
-        assert!(matches!(err, AgentParseError::MissingFrontmatter));
+        assert!(matches!(*err, AgentParseError::MissingFrontmatter));
     }
 
     #[test]
     fn parse_invalid_yaml() {
         let content = "---\n[invalid yaml::::\n---\n";
         let err = AgentMarkdown::parse(content.as_bytes()).unwrap_err();
-        assert!(matches!(err, AgentParseError::InvalidYaml(_)));
+        assert!(matches!(*err, AgentParseError::InvalidYaml));
     }
 
     #[test]
@@ -290,8 +289,6 @@ Line after blank.
         assert!(body.contains("\n\n  Indented line."));
         assert!(body.contains("\n\nLine after blank."));
     }
-
-    // --- FsAgentLoader tests ---
 
     fn agent_md(name: &str, role: &str) -> String {
         format!(
@@ -373,14 +370,21 @@ You are {name}.
     }
 
     #[tokio::test]
-    async fn skips_invalid_agent_files() {
+    async fn streams_parse_errors_for_invalid_files() {
         let dir = TempDir::new().unwrap();
         fs::write(dir.path().join("good.md"), agent_md("Bob", "Architect")).unwrap();
         fs::write(dir.path().join("bad.md"), "no frontmatter here").unwrap();
 
         let loader = FsAgentLoader::new(dir.path());
-        let agents: Vec<_> = loader.load().try_collect().await.unwrap();
-        assert_eq!(agents.len(), 1);
-        assert_eq!(agents[0].identity.name.as_ref().unwrap().as_str(), "Bob");
+        let results: Vec<_> = loader.load().collect().await;
+        assert_eq!(results.len(), 2);
+
+        let ok_count = results.iter().filter(|r| r.is_ok()).count();
+        let err_count = results.iter().filter(|r| r.is_err()).count();
+        assert_eq!(ok_count, 1);
+        assert_eq!(err_count, 1);
+
+        let err = results.iter().find(|r| r.is_err()).unwrap().as_ref().unwrap_err();
+        assert!(matches!(**err, AgentLoadError::ParseFailed(_)));
     }
 }

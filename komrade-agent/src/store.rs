@@ -73,26 +73,10 @@ mod tests {
     use super::*;
     use crate::prelude::*;
 
-    fn make_agent(id: &str, tags: &[&str]) -> Agent {
-        Agent {
-            id: AgentId::from(id),
-            identity: AgentIdentity {
-                name: Some(AgentName::from(id)),
-                emoji: Some(Emoji::Sparkles),
-                role: Some(AgentRole::from("Test")),
-            },
-            description: None,
-            model: None,
-            tools: vec![],
-            tags: Tags::new(tags.iter().map(|t| Tag::from(*t)).collect()),
-            prompt: AgentPrompt::from("prompt"),
-        }
-    }
-
     #[test]
     fn register_and_get() {
         let mut store = AgentStore::new();
-        store.register(make_agent("architect", &[]));
+        store.register(Agent::builder("architect").build());
         let agent = store.get(&AgentId::from("architect")).unwrap();
         assert_eq!(agent.id.as_str(), "architect");
     }
@@ -100,13 +84,8 @@ mod tests {
     #[test]
     fn register_overwrites_on_collision() {
         let mut store = AgentStore::new();
-        let mut first = make_agent("architect", &[]);
-        first.description = Some("first".to_string());
-        store.register(first);
-
-        let mut second = make_agent("architect", &[]);
-        second.description = Some("second".to_string());
-        store.register(second);
+        store.register(Agent::builder("architect").description("first").build());
+        store.register(Agent::builder("architect").description("second").build());
 
         let agent = store.get(&AgentId::from("architect")).unwrap();
         assert_eq!(agent.description, Some("second".to_string()));
@@ -115,18 +94,18 @@ mod tests {
     #[test]
     fn list_returns_all_agents() {
         let mut store = AgentStore::new();
-        store.register(make_agent("a", &[]));
-        store.register(make_agent("b", &[]));
-        store.register(make_agent("c", &[]));
+        store.register(Agent::builder("a").build());
+        store.register(Agent::builder("b").build());
+        store.register(Agent::builder("c").build());
         assert_eq!(store.list().len(), 3);
     }
 
     #[test]
     fn find_by_tag() {
         let mut store = AgentStore::new();
-        store.register(make_agent("a", &["design", "review"]));
-        store.register(make_agent("b", &["review"]));
-        store.register(make_agent("c", &["ops"]));
+        store.register(Agent::builder("a").tags("design, review").build());
+        store.register(Agent::builder("b").tags("review").build());
+        store.register(Agent::builder("c").tags("ops").build());
 
         let design = store.find_by_tag(&Tag::from("design"));
         assert_eq!(design.len(), 1);
