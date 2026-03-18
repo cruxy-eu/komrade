@@ -76,7 +76,7 @@ mod tests {
     #[test]
     fn register_and_get() {
         let mut store = AgentStore::new();
-        store.register(Agent::builder("architect").build());
+        store.register(Agent::new("architect"));
         let agent = store.get(&AgentId::from("architect")).unwrap();
         assert_eq!(agent.id.as_str(), "architect");
     }
@@ -84,8 +84,8 @@ mod tests {
     #[test]
     fn register_overwrites_on_collision() {
         let mut store = AgentStore::new();
-        store.register(Agent::builder("architect").description("first").build());
-        store.register(Agent::builder("architect").description("second").build());
+        store.register(Agent::new("architect").description("first"));
+        store.register(Agent::new("architect").description("second"));
 
         let agent = store.get(&AgentId::from("architect")).unwrap();
         assert_eq!(agent.description, Some("second".to_string()));
@@ -94,18 +94,18 @@ mod tests {
     #[test]
     fn list_returns_all_agents() {
         let mut store = AgentStore::new();
-        store.register(Agent::builder("a").build());
-        store.register(Agent::builder("b").build());
-        store.register(Agent::builder("c").build());
+        store.register(Agent::new("a"));
+        store.register(Agent::new("b"));
+        store.register(Agent::new("c"));
         assert_eq!(store.list().len(), 3);
     }
 
     #[test]
     fn find_by_tag() {
         let mut store = AgentStore::new();
-        store.register(Agent::builder("a").tags("design, review").build());
-        store.register(Agent::builder("b").tags("review").build());
-        store.register(Agent::builder("c").tags("ops").build());
+        store.register(Agent::new("a").tags("design, review"));
+        store.register(Agent::new("b").tags("review"));
+        store.register(Agent::new("c").tags("ops"));
 
         let design = store.find_by_tag(&Tag::from("design"));
         assert_eq!(design.len(), 1);

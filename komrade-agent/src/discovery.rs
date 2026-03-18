@@ -46,7 +46,7 @@ pub struct AgentMarkdown {
     pub identity: AgentIdentity,
     pub description: Option<String>,
     pub model: Option<AgentModel>,
-    pub tools: Vec<AgentTool>,
+    pub tools: Tools,
     pub tags: Tags,
     pub prompt: AgentPrompt,
 }
@@ -79,7 +79,7 @@ impl AgentMarkdown {
             identity: fm.identity,
             description: fm.description,
             model: fm.model,
-            tools: fm.tools,
+            tools: Tools::from(fm.tools),
             tags: Tags::new(fm.tags),
             prompt: AgentPrompt::from(body),
         })
@@ -150,17 +150,18 @@ impl AgentLoader for FsAgentLoader {
                     .to_string_lossy();
                 let id = AgentId::from(stem.as_ref());
 
-                let bytes = match tokio::fs::read(&path).await {
-                    Ok(b) => b,
+                let file = match std::fs::File::open(&path) {
+                    Ok(f) => f,
                     Err(e) => {
                         let path_str = path.display().to_string();
-                        agents.push(Err(Exn::from(e)
+                        agents.push(Err(e
+                            .raise()
                             .raise(AgentLoadError::ReadFileFailed(path_str))));
                         continue;
                     }
                 };
 
-                match AgentMarkdown::parse(bytes.as_slice()) {
+                match AgentMarkdown::parse(file) {
                     Ok(md) => agents.push(Ok(md.into_agent(id))),
                     Err(e) => {
                         let path_str = path.display().to_string();
