@@ -1,0 +1,24 @@
+[package]
+name = "komrade-agent"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Agent definitions and discovery for komrade"
+
+[features]
+test-support = []
+
+[dependencies]
+exn.workspace = true
+futures.workspace = true
+serde.workspace = true
+serde_yaml.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["fs"] }
+tracing.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+tokio = { workspace = true, features = ["rt", "macros"] }
