@@ -43,7 +43,8 @@ pub struct Session {
 }
 ```
 
-`Socket` needs `Serialize` / `Deserialize` derives in `komrade-pty`.
+Add `serde` as a dependency to `komrade-pty`.
+`Socket` gets `#[derive(Serialize, Deserialize)]` with `#[serde(transparent)]` since it's a newtype over `PathBuf`.
 
 ### Socket resolution
 
@@ -76,11 +77,35 @@ For each non-stale session:
 2. If `socket.exists()` is false → `down`.
 3. If socket exists, call `PtyBackend::connect()` then `Pty::is_alive()` → `up` if alive, `down` if dead (zombie socket).
 
+If `connect()` succeeds, that already implies the session is reachable.
+The `is_alive()` call after connect guards against edge cases where the socket file exists but the process behind it is dead.
+
+When no PTY backend is available (`ctx.pty()` returns `None`), skip the check entirely — produce no `pty` check result for that session.
+
+### Zombie socket cleanup
+
+When the check detects a zombie socket (file exists but `connect()` fails or `is_alive()` returns false), remove the stale socket file.
+This prevents dtach from failing to bind on respawn due to an existing socket file at the same path.
+
 ### Integration
 
-The check runs inside `run_checks()` in `komrade-core/src/client/list.rs`.
-The PTY backend needs to be available in the check runner.
-Since checks run in spawned async tasks and `PtyBackend` is `Send + Sync`, pass an `Arc` or reference to the backend.
+The check runs in `run_checks()` in `komrade-core/src/client/list.rs`.
+Currently `run_checks` takes only `path` and `source_branch` and runs inside `tokio::spawn` (requires `'static`).
+
+To make the PTY backend available across the spawn boundary:
+
+- The PTY liveness check does not need the full `PtyBackend`.
+  It only needs `socket.exists()` and a way to probe liveness.
+- Extract the check into a standalone function that takes the `Socket` and runs the file-exists + connect + is_alive logic.
+- Pass the socket path into the spawned task (it's `Clone + Send + 'static`).
+- For the `connect` + `is_alive` probe, pass a closure or boxed function from the caller that captures the backend.
+  Alternatively, add `Clone` to `PtyBackend` and clone it into the task.
+
+The simplest approach: run the PTY check **outside** the spawned task, synchronously, since it's a fast local operation (file stat + socket probe).
+The `diff` check is the slow one (git operations).
+Restructure `list_sessions` to:
+1. Spawn async `diff` checks as today.
+2. Run PTY liveness checks synchronously in the main task after collecting results.
 
 The check produces a `CheckResult`:
 
@@ -106,36 +131,49 @@ If connect fails (dead socket), the operation errors with `AttachPtyFailed`.
 
 ### New behavior
 
-When `find_pty` fails:
-
-1. Call `PtyBackend::spawn()` with the session's working directory.
-2. Get the new `Pty` handle and its socket via `pty.socket()`.
-3. Update `session.pty_socket` with the new socket path.
-4. Re-save the session via `SessionStore::save()`.
-5. Proceed with the new PTY handle (attach to window or terminal).
-
 `find_pty` is not modified.
-A new helper (e.g., `find_or_respawn_pty`) wraps the try-connect-then-spawn logic.
+
+When `find_pty` fails in `open_session`:
+
+1. Remove the stale socket file if it exists (prevents dtach bind failure).
+2. Call `PtyBackend::spawn()` with the session's working directory.
+3. Get the new `Pty` handle and its socket via `pty.socket()`.
+4. Update `session.pty_socket` with the new socket path.
+5. Re-save the session via `SessionStore::save()`.
+6. Proceed with the new PTY handle (attach to window or terminal).
+
+The respawn logic lives in a new helper `respawn_pty` that takes the full `Context` (needs both `PtyBackend` for spawn and `SessionStore` for save).
+It takes a `&mut Session` so it can update the socket field before saving.
 
 ### Error handling
 
-New error variant on `OpenSessionError`:
+New error variants on `OpenSessionError`:
 
 ```rust
 #[error("Failed to respawn PTY")]
-RespawnFailed,
+PtyRespawnFailed,
+
+#[error("Failed to save session after PTY respawn")]
+PtyRespawnSaveFailed,
 ```
 
-If both connect and spawn fail, return `RespawnFailed`.
+If spawn fails, return `PtyRespawnFailed`.
+If spawn succeeds but save fails, return `PtyRespawnSaveFailed`.
 
 ## `start_session` Changes
 
-After spawning the PTY, persist the socket:
+Currently, the session is saved first (line 97), then `try_spawn_pty` is called (line 101).
+After spawning the PTY, persist the socket with a second save:
 
 1. `PtyBackend::spawn()` returns a `Pty` handle.
 2. Read `pty.socket()` to get the actual socket path.
 3. Set `session.pty_socket = Some(pty.socket().clone())`.
 4. Re-save the session.
+
+This means two saves: once to create the session record, once to add the socket.
+This is intentional — the first save ensures the session exists even if spawn fails.
+A failed spawn with a saved session is recoverable (user can retry or remove).
+A successful spawn with no session record would be an orphaned PTY.
 
 ## Testing
 
@@ -143,6 +181,7 @@ After spawning the PTY, persist the socket:
 
 - `Session` serialization round-trip with `pty_socket` field present and absent.
 - `resolve_pty_socket()` returns persisted value when present, derived fallback when absent.
+- `Socket` serde round-trip (serialize then deserialize).
 
 ### Integration tests
 
@@ -155,9 +194,16 @@ After spawning the PTY, persist the socket:
 
 `MockPtyBackend` already supports `spawn()`, `connect()`, `is_alive()`, and `kill()`.
 Tests simulate dead sockets by having `connect()` return `ConnectError::NotFound`.
+For respawn tests, `connect()` fails on first call, then `spawn()` succeeds — the mock's `alive_sockets` tracking handles this naturally.
 
 ## Migration
 
 No migration needed.
 Sessions without a `pty_socket` field deserialize with `None` (serde default).
 `resolve_pty_socket()` falls back to the derived path, preserving backward compatibility.
+
+## Known Tech Debt
+
+`derive_pty_socket()` reads `$XDG_RUNTIME_DIR` from the environment directly.
+This violates the convention that core never reads environment (CLI provides runtime context).
+This predates this spec and is accepted tech debt — not addressed here.
