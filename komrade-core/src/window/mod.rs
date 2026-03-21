@@ -114,6 +114,7 @@ mod tests {
             source_path: None,
             parent: None,
             source_branch: None,
+            pty_socket: None,
         }
     }
 

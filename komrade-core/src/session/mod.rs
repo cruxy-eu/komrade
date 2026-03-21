@@ -38,6 +38,10 @@ pub struct Session {
     /// Branch from which this session's worktree was created
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_branch: Option<String>,
+    /// Socket path for the PTY session.
+    /// `None` for sessions created before this field existed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pty_socket: Option<Socket>,
 }
 
 impl Session {
@@ -66,10 +70,17 @@ impl Session {
         !self.path.exists()
     }
 
+    /// Resolve the PTY socket: persisted value or derived fallback.
+    pub fn resolve_pty_socket(&self) -> Socket {
+        self.pty_socket
+            .clone()
+            .unwrap_or_else(|| self.derive_pty_socket())
+    }
+
     /// Derive the PTY socket for this session.
     ///
     /// Uses `$XDG_RUNTIME_DIR/komrade/` if set, otherwise `/tmp/komrade-<user>/`.
-    pub fn pty_socket(&self) -> Socket {
+    fn derive_pty_socket(&self) -> Socket {
         let base = if let Ok(runtime_dir) = std::env::var("XDG_RUNTIME_DIR") {
             PathBuf::from(runtime_dir).join("komrade")
         } else {
@@ -134,6 +145,7 @@ pub struct SessionBuilder {
     source_path: Option<PathBuf>,
     parent: Option<SessionId>,
     source_branch: Option<String>,
+    pty_socket: Option<Socket>,
 }
 
 impl SessionBuilder {
@@ -147,6 +159,7 @@ impl SessionBuilder {
             source_path: None,
             parent: None,
             source_branch: None,
+            pty_socket: None,
         }
     }
 
@@ -190,6 +203,11 @@ impl SessionBuilder {
         self
     }
 
+    pub fn pty_socket(mut self, socket: impl Into<Socket>) -> Self {
+        self.pty_socket = Some(socket.into());
+        self
+    }
+
     pub fn build(self) -> Session {
         Session {
             id: self.id.unwrap_or_default(),
@@ -200,6 +218,7 @@ impl SessionBuilder {
             source_path: self.source_path,
             parent: self.parent,
             source_branch: self.source_branch,
+            pty_socket: self.pty_socket,
         }
     }
 }
@@ -268,8 +287,52 @@ mod tests {
     }
 
     #[test]
-    fn test_session_pty_socket() {
-        // SAFETY: test runs single-threaded; no other thread reads this env var.
+    fn session_with_pty_socket_round_trip() {
+        let session = Session::builder()
+            .path("/project/fix-bug")
+            .branch("fix/api-bug")
+            .prompt("fix the api bug")
+            .pty_socket(Socket::new("/run/user/1000/komrade/abc.sock"))
+            .build();
+
+        let toml_str = toml::to_string_pretty(&session).unwrap();
+        let deserialized: Session = toml::from_str(&toml_str).unwrap();
+        assert_eq!(
+            deserialized.pty_socket,
+            Some(Socket::new("/run/user/1000/komrade/abc.sock"))
+        );
+    }
+
+    #[test]
+    fn session_without_pty_socket_deserializes() {
+        let session = Session::builder()
+            .path("/project/fix-bug")
+            .branch("fix/api-bug")
+            .build();
+
+        let toml_str = toml::to_string_pretty(&session).unwrap();
+        assert!(!toml_str.contains("pty_socket"));
+        let deserialized: Session = toml::from_str(&toml_str).unwrap();
+        assert_eq!(deserialized.pty_socket, None);
+    }
+
+    #[test]
+    fn resolve_pty_socket_uses_persisted_value() {
+        let session = Session::builder()
+            .id("abc123")
+            .path("/project/fix-bug")
+            .branch("fix/api-bug")
+            .pty_socket(Socket::new("/custom/path.sock"))
+            .build();
+
+        assert_eq!(
+            session.resolve_pty_socket(),
+            Socket::new("/custom/path.sock"),
+        );
+    }
+
+    #[test]
+    fn resolve_pty_socket_falls_back_to_derived() {
         unsafe { std::env::set_var("XDG_RUNTIME_DIR", "/run/user/1000") };
 
         let session = Session::builder()
@@ -279,11 +342,10 @@ mod tests {
             .build();
 
         assert_eq!(
-            session.pty_socket(),
+            session.resolve_pty_socket(),
             Socket::new("/run/user/1000/komrade/abc123.sock"),
         );
 
-        // SAFETY: test runs single-threaded; no other thread reads this env var.
         unsafe { std::env::remove_var("XDG_RUNTIME_DIR") };
     }
 
