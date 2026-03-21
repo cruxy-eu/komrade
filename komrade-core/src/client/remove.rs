@@ -121,7 +121,7 @@ pub fn remove_session<C: Context>(
 
     // Kill PTY process if backend available
     if let Some(pty_backend) = ctx.pty() {
-        let socket = session.pty_socket();
+        let socket = session.resolve_pty_socket();
         if let Ok(pty) = pty_backend.connect(&socket)
             && let Err(e) = pty.kill()
         {

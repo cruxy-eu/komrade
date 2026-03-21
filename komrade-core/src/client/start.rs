@@ -125,7 +125,7 @@ fn try_spawn_pty<C: Context>(
     let pty_backend = ctx.pty().ok_or_raise(|| SpawnPtyError::Unavailable)?;
     let cmd = std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".to_string());
     pty_backend
-        .spawn(&cmd, &session.pty_socket(), &session.path)
+        .spawn(&cmd, &session.resolve_pty_socket(), &session.path)
         .or_raise(|| SpawnPtyError::SpawnFailed)
 }
 

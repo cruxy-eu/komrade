@@ -14,7 +14,7 @@ fn prune_connects_to_pty_for_kill() {
         .start_session("stale pty session", StartSessionOpts::default())
         .expect("Failed to start session");
 
-    let expected_socket = result.session.pty_socket();
+    let expected_socket = result.session.resolve_pty_socket();
 
     // Simulate external deletion to make session stale
     std::fs::remove_dir_all(&result.session.path).expect("Failed to remove worktree dir");

@@ -108,6 +108,6 @@ fn find_pty<C: Context>(
 ) -> Result<<C::Pty as PtyBackend>::Pty, OpenSessionError> {
     let backend = ctx.pty().ok_or_raise(|| OpenSessionError::PtyUnavailable)?;
     backend
-        .connect(&session.pty_socket())
+        .connect(&session.resolve_pty_socket())
         .or_raise(|| OpenSessionError::AttachPtyFailed)
 }

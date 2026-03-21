@@ -15,7 +15,7 @@ fn start_spawns_via_pty_backend() {
         .expect("Failed to start session");
 
     let pty = client.pty().unwrap();
-    pty.assert_spawned(&result.session.pty_socket());
+    pty.assert_spawned(&result.session.resolve_pty_socket());
 
     let spawns = pty.spawns();
     assert_eq!(spawns.len(), 1);
@@ -43,5 +43,5 @@ fn start_without_open_still_spawns_pty() {
     client
         .pty()
         .unwrap()
-        .assert_spawned(&result.session.pty_socket());
+        .assert_spawned(&result.session.resolve_pty_socket());
 }

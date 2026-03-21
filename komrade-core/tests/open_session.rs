@@ -55,7 +55,7 @@ fn open_attaches_pty_to_window() {
         .expect("Failed to start session");
 
     let session = &start_result.session;
-    let socket = session.pty_socket();
+    let socket = session.resolve_pty_socket();
 
     let open_result = client
         .open_session(session.id.as_str(), OpenSessionOpts::default())
