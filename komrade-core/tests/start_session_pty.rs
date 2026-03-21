@@ -3,6 +3,8 @@
 mod common;
 
 use common::TempRepo;
+use komrade_core::client::Context;
+use komrade_core::prelude::*;
 use komrade_core::StartSessionOpts;
 
 #[test]
@@ -29,6 +31,29 @@ fn start_opens_window_with_pty_attach() {
     client
         .start_session("test window attach", StartSessionOpts::default())
         .expect("Failed to start session");
+}
+
+#[test]
+fn start_persists_pty_socket_on_session() {
+    let repo = TempRepo::new();
+    let client = repo.client().build();
+
+    let result = client
+        .start_session("persist socket test", StartSessionOpts::default())
+        .expect("Failed to start session");
+
+    // Re-read session from store to verify persistence
+    let stored = client
+        .context()
+        .sessions()
+        .get(result.session.id.as_str())
+        .unwrap()
+        .expect("Session not found in store");
+
+    assert!(
+        stored.pty_socket.is_some(),
+        "pty_socket should be persisted after start"
+    );
 }
 
 #[test]
