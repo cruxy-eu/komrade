@@ -83,6 +83,36 @@ fn open_without_tmux_returns_attached_pty() {
 }
 
 #[test]
+fn open_respawns_dead_pty() {
+    let repo = TempRepo::new();
+    let client = repo.client().build();
+
+    let start_result = client
+        .start_session("respawn test", StartSessionOpts::default())
+        .expect("Failed to start session");
+
+    let session = &start_result.session;
+    client
+        .pty()
+        .unwrap()
+        .mark_dead(&session.resolve_pty_socket());
+
+    let open_result = client
+        .open_session(session.id.as_str(), OpenSessionOpts::default())
+        .expect("open should succeed by respawning");
+
+    assert_eq!(client.pty().unwrap().spawns().len(), 2);
+
+    let stored = client
+        .context()
+        .sessions()
+        .get(open_result.session.id.as_str())
+        .unwrap()
+        .expect("Session should exist");
+    assert!(stored.pty_socket.is_some());
+}
+
+#[test]
 fn open_without_tmux_or_pty_returns_error() {
     let repo = TempRepo::new();
     let client = repo.client().without_windows().without_pty().build();

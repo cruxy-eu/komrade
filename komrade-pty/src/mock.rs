@@ -103,6 +103,11 @@ impl MockPtyBackend {
         );
     }
 
+    /// Remove a socket from alive tracking (simulates reboot / socket gone).
+    pub fn mark_dead(&self, socket: &Socket) {
+        self.inner.lock().unwrap().alive_sockets.remove(socket);
+    }
+
     /// Assert that a `Connect` call was recorded for the given socket.
     #[track_caller]
     pub fn assert_connected(&self, socket: &Socket) {

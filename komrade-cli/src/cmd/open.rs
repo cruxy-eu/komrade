@@ -67,6 +67,9 @@ pub fn open(args: OpenArgs) -> Result<(), CmdError> {
             OpenSessionError::AttachPtyFailed => {
                 bail!(CmdError::failed("Failed to attach PTY to window"));
             }
+            OpenSessionError::RespawnPtyFailed => {
+                bail!(CmdError::failed("Failed to respawn PTY"));
+            }
         },
     };
 
