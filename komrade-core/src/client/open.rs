@@ -73,8 +73,7 @@ pub(in crate::client) fn open_session<C: Context>(
             .or_raise(|| OpenSessionError::CreateWindowFailed)?
         {
             FindOrCreateResult::Created(window) => {
-                let pty = find_pty(ctx, &session)
-                    .or_else(|_| respawn_pty(ctx, &mut session))?;
+                let pty = find_pty(ctx, &session).or_else(|_| respawn_pty(ctx, &mut session))?;
                 window
                     .attach_pty(&pty)
                     .or_raise(|| OpenSessionError::AttachPtyFailed)?;
@@ -101,8 +100,7 @@ pub(in crate::client) fn open_session<C: Context>(
     }
 
     // No tmux — attach PTY directly
-    let pty = find_pty(ctx, &session)
-        .or_else(|_| respawn_pty(ctx, &mut session))?;
+    let pty = find_pty(ctx, &session).or_else(|_| respawn_pty(ctx, &mut session))?;
     pty.attach()
         .or_raise(|| OpenSessionError::AttachPtyFailed)?;
 

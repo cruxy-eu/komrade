@@ -3,9 +3,9 @@
 mod common;
 
 use common::TempRepo;
+use komrade_core::StartSessionOpts;
 use komrade_core::client::Context;
 use komrade_core::prelude::*;
-use komrade_core::StartSessionOpts;
 
 #[test]
 fn start_spawns_via_pty_backend() {
