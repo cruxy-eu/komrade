@@ -2,6 +2,7 @@
 use crate::client::Context;
 use crate::prelude::*;
 use crate::status::{CheckResult, CheckStatus, GitDiffStats, StatusValue};
+use komrade_pty::{Pty, PtyBackend};
 
 /// Options for listing sessions.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -78,6 +79,36 @@ pub(in crate::client) async fn list_sessions<C: Context>(
     for (session, handle) in sessions.into_iter().zip(handles) {
         let checks = handle.await.unwrap_or_default();
         entries.push(SessionEntry { session, checks });
+    }
+
+    // Run PTY liveness checks synchronously (fast local operation)
+    if let Some(pty_backend) = context.pty() {
+        for entry in &mut entries {
+            if entry.session.is_stale() {
+                continue;
+            }
+            let socket = entry.session.resolve_pty_socket();
+            let (status, value) = match pty_backend.connect(&socket) {
+                Ok(pty) => match pty.is_alive() {
+                    Ok(true) => (CheckStatus::Ok, "up".to_string()),
+                    _ => {
+                        // Zombie socket — clean up file if present
+                        let _ = std::fs::remove_file(socket.path());
+                        (CheckStatus::Error, "down".to_string())
+                    }
+                },
+                Err(_) => {
+                    // Dead socket — clean up file if present
+                    let _ = std::fs::remove_file(socket.path());
+                    (CheckStatus::Error, "down".to_string())
+                }
+            };
+            entry.checks.push(CheckResult {
+                check_id: "pty".to_string(),
+                status,
+                value: StatusValue::Text(value),
+            });
+        }
     }
 
     Ok(entries)

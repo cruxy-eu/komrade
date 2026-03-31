@@ -4,6 +4,8 @@ mod common;
 
 use common::TempRepo;
 use komrade_core::StartSessionOpts;
+use komrade_core::client::Context;
+use komrade_core::prelude::*;
 
 #[test]
 fn start_spawns_via_pty_backend() {
@@ -15,7 +17,7 @@ fn start_spawns_via_pty_backend() {
         .expect("Failed to start session");
 
     let pty = client.pty().unwrap();
-    pty.assert_spawned(&result.session.pty_socket());
+    pty.assert_spawned(&result.session.resolve_pty_socket());
 
     let spawns = pty.spawns();
     assert_eq!(spawns.len(), 1);
@@ -32,6 +34,29 @@ fn start_opens_window_with_pty_attach() {
 }
 
 #[test]
+fn start_persists_pty_socket_on_session() {
+    let repo = TempRepo::new();
+    let client = repo.client().build();
+
+    let result = client
+        .start_session("persist socket test", StartSessionOpts::default())
+        .expect("Failed to start session");
+
+    // Re-read session from store to verify persistence
+    let stored = client
+        .context()
+        .sessions()
+        .get(result.session.id.as_str())
+        .unwrap()
+        .expect("Session not found in store");
+
+    assert!(
+        stored.pty_socket.is_some(),
+        "pty_socket should be persisted after start"
+    );
+}
+
+#[test]
 fn start_without_open_still_spawns_pty() {
     let repo = TempRepo::new();
     let client = repo.client().build();
@@ -43,5 +68,5 @@ fn start_without_open_still_spawns_pty() {
     client
         .pty()
         .unwrap()
-        .assert_spawned(&result.session.pty_socket());
+        .assert_spawned(&result.session.resolve_pty_socket());
 }

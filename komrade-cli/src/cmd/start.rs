@@ -55,7 +55,7 @@ pub fn start(args: StartArgs) -> Result<(), CmdError> {
 
     println!("Created session at: {}", output.session.path.display());
     println!("Session ID: {}", output.session.short_id());
-    println!("PTY socket: {}", output.session.pty_socket());
+    println!("PTY socket: {}", output.session.resolve_pty_socket());
 
     Ok(())
 }

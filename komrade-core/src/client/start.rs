@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use crate::client::Context;
 use crate::prelude::*;
 use crate::window::WindowPtyExt;
-use komrade_pty::PtyBackend;
+use komrade_pty::{Pty, PtyBackend};
 
 #[derive(thiserror::Error, Debug)]
 pub enum StartSessionError {
@@ -92,7 +92,7 @@ pub fn start_session<C: Context>(
     if let Some(ref branch) = current_branch {
         builder = builder.source_branch(branch.clone());
     }
-    let session = builder.build();
+    let mut session = builder.build();
     ctx.sessions()
         .save(&session)
         .or_raise(|| StartSessionError::SessionFailed)?;
@@ -100,6 +100,12 @@ pub fn start_session<C: Context>(
     // Spawn process via PTY backend
     let pty_handle =
         try_spawn_pty(ctx, &session).or_raise(|| StartSessionError::SpawnProcessFailed)?;
+
+    // Persist the actual PTY socket path on the session
+    session.pty_socket = Some(pty_handle.socket().clone());
+    ctx.sessions()
+        .save(&session)
+        .or_raise(|| StartSessionError::SessionFailed)?;
 
     // Open window if requested
     if opts.open {
@@ -125,7 +131,7 @@ fn try_spawn_pty<C: Context>(
     let pty_backend = ctx.pty().ok_or_raise(|| SpawnPtyError::Unavailable)?;
     let cmd = std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".to_string());
     pty_backend
-        .spawn(&cmd, &session.pty_socket(), &session.path)
+        .spawn(&cmd, &session.resolve_pty_socket(), &session.path)
         .or_raise(|| SpawnPtyError::SpawnFailed)
 }
 

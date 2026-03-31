@@ -2,7 +2,8 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 /// Path to a PTY session socket.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(transparent)]
 pub struct Socket(PathBuf);
 
 impl Socket {
@@ -67,5 +68,14 @@ mod tests {
         let c = Socket::new("/tmp/c.sock");
         assert_eq!(a, b);
         assert_ne!(a, c);
+    }
+
+    #[test]
+    fn serde_round_trip() {
+        let socket = Socket::new("/tmp/komrade/abc123.sock");
+        let json = serde_json::to_string(&socket).unwrap();
+        assert_eq!(json, r#""/tmp/komrade/abc123.sock""#);
+        let deserialized: Socket = serde_json::from_str(&json).unwrap();
+        assert_eq!(deserialized, socket);
     }
 }

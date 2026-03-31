@@ -74,7 +74,7 @@ pub fn prune_sessions<C: Context>(
     for session in &stale {
         // Kill PTY process if still running
         if let Some(pty_backend) = context.pty() {
-            let socket = session.pty_socket();
+            let socket = session.resolve_pty_socket();
             if let Ok(pty) = pty_backend.connect(&socket)
                 && let Err(e) = pty.kill()
             {
