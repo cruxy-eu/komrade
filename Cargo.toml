@@ -1,5 +1,5 @@
 [workspace]
-members = ["komrade", "komrade-agent", "komrade-api-spec", "komrade-cli", "komrade-core", "komrade-git", "komrade-pty", "komrade-dtach", "komrade-tmux", "komrade-tmux-layout", "komrade-check-git"]
+members = ["komrade", "komrade-agent", "komrade-api-client", "komrade-api-spec", "komrade-cli", "komrade-core", "komrade-git", "komrade-pty", "komrade-dtach", "komrade-tmux", "komrade-tmux-layout", "komrade-check-git"]
 resolver = "2"
 
 [workspace.package]
@@ -29,6 +29,7 @@ globset = "0.4"
 axum = "0.8"
 komrade = { path = "komrade" }
 komrade-agent = { path = "komrade-agent" }
+komrade-api-client = { path = "komrade-api-client" }
 komrade-api-spec = { path = "komrade-api-spec" }
 komrade-check-git = { path = "komrade-check-git" }
 komrade-core = { path = "komrade-core" }
