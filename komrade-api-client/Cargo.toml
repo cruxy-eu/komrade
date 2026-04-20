@@ -1,0 +1,14 @@
+[package]
+name = "komrade-api-client"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "HTTP client for the komrade API"
+
+[dependencies]
+komrade-api-spec.workspace = true
+reqwest = { workspace = true, features = ["json"] }
+serde.workspace = true
+thiserror.workspace = true

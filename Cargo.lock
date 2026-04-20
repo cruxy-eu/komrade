@@ -1854,6 +1854,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "komrade-api-client"
+version = "0.1.0"
+dependencies = [
+ "komrade-api-spec",
+ "reqwest",
+ "serde",
+ "thiserror 2.0.17",
+]
+
+[[package]]
 name = "komrade-api-spec"
 version = "0.1.0"
 dependencies = [
