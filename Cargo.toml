@@ -1,5 +1,5 @@
 [workspace]
-members = ["komrade-agent", "komrade-api-spec", "komrade-cli", "komrade-core", "komrade-git", "komrade-pty", "komrade-dtach", "komrade-tmux", "komrade-tmux-layout", "komrade-check-git"]
+members = ["komrade", "komrade-agent", "komrade-api-spec", "komrade-cli", "komrade-core", "komrade-git", "komrade-pty", "komrade-dtach", "komrade-tmux", "komrade-tmux-layout", "komrade-check-git"]
 resolver = "2"
 
 [workspace.package]
@@ -12,7 +12,7 @@ rust-version = "1.92"
 [workspace.dependencies]
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 futures = "0.3"
-clap = { version = "4", features = ["derive"] }
+clap = { version = "4", features = ["derive", "env"] }
 gix = { version = "0.77", default-features = false, features = ["worktree-mutation", "blocking-network-client"] }
 serde = { version = "1", features = ["derive"] }
 toml = "0.8"
@@ -26,6 +26,8 @@ dirs = "6"
 chrono = { version = "0.4", features = ["serde"] }
 tempfile = "3"
 globset = "0.4"
+axum = "0.8"
+komrade = { path = "komrade" }
 komrade-agent = { path = "komrade-agent" }
 komrade-api-spec = { path = "komrade-api-spec" }
 komrade-check-git = { path = "komrade-check-git" }
