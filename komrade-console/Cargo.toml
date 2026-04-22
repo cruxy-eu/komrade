@@ -1,0 +1,14 @@
+[package]
+name = "komrade-console"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+dioxus = { workspace = true }
+komrade-api-spec = { workspace = true }
+
+[features]
+default = ["web"]
+web = ["dioxus/web"]
