@@ -213,7 +213,10 @@ Focus on clean design.
         let md = AgentMarkdown::parse(content.as_bytes()).unwrap();
         assert_eq!(md.identity.name.unwrap().as_str(), "Bob");
         assert_eq!(md.identity.role.unwrap().as_str(), "Software Architect");
-        assert_eq!(md.description, Some("Designs system architecture".to_string()));
+        assert_eq!(
+            md.description,
+            Some("Designs system architecture".to_string())
+        );
         assert_eq!(md.identity.emoji, Some(Emoji::Hammer));
         assert_eq!(md.model, Some(AgentModel::Opus));
         assert_eq!(md.tools.len(), 2);
@@ -385,7 +388,12 @@ You are {name}.
         assert_eq!(ok_count, 1);
         assert_eq!(err_count, 1);
 
-        let err = results.iter().find(|r| r.is_err()).unwrap().as_ref().unwrap_err();
+        let err = results
+            .iter()
+            .find(|r| r.is_err())
+            .unwrap()
+            .as_ref()
+            .unwrap_err();
         assert!(matches!(**err, AgentLoadError::ParseFailed(_)));
     }
 }
