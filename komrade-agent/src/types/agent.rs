@@ -194,7 +194,10 @@ mod tests {
             .prompt("You are a senior software architect.");
         assert_eq!(agent.id.as_str(), "architect");
         assert_eq!(agent.identity.name.unwrap().as_str(), "Bob");
-        assert_eq!(agent.description, Some("Designs system architecture".to_string()));
+        assert_eq!(
+            agent.description,
+            Some("Designs system architecture".to_string())
+        );
         assert_eq!(agent.model, Some(AgentModel::Opus));
         assert_eq!(agent.tools.len(), 2);
         assert_eq!(agent.tags.len(), 2);
@@ -202,8 +205,7 @@ mod tests {
 
     #[test]
     fn agent_minimal() {
-        let agent = Agent::new("minimal")
-            .prompt("You help.");
+        let agent = Agent::new("minimal").prompt("You help.");
         assert!(agent.identity.name.is_none());
         assert!(agent.model.is_none());
         assert!(agent.description.is_none());
