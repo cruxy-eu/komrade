@@ -30,7 +30,6 @@ Used by the console (WASM target).
 ### komrade-console
 
 Dioxus WASM frontend.
-Kanban board / social feed for dispatching work to agents.
 
 **Contents for scaffolding:**
 - Dioxus project initialized with `dx` tooling
