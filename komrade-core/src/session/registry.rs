@@ -191,6 +191,15 @@ mod tests {
     use super::*;
     use tempfile::tempdir;
 
+    fn assert_send<T: Send>() {}
+    fn assert_sync<T: Sync>() {}
+
+    #[test]
+    fn registry_is_send_and_sync() {
+        assert_send::<Registry>();
+        assert_sync::<Registry>();
+    }
+
     #[test]
     fn test_registry_save_and_list() {
         let dir = tempdir().unwrap();

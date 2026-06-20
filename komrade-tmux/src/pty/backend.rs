@@ -89,6 +89,15 @@ mod tests {
         TmuxPtyBackend::new(ctx)
     }
 
+    fn assert_send<T: Send>() {}
+    fn assert_sync<T: Sync>() {}
+
+    #[test]
+    fn tmux_pty_backend_is_send_and_sync() {
+        assert_send::<TmuxPtyBackend<crate::TmuxContext>>();
+        assert_sync::<TmuxPtyBackend<crate::TmuxContext>>();
+    }
+
     #[test]
     fn spawn_calls_new_session_detached_with_socket() {
         let dir = TempDir::new().unwrap();

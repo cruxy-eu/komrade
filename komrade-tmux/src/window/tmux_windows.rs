@@ -128,6 +128,15 @@ mod tests {
         TmuxWindows::new(ctx)
     }
 
+    fn assert_send<T: Send>() {}
+    fn assert_sync<T: Sync>() {}
+
+    #[test]
+    fn tmux_windows_is_send_and_sync() {
+        assert_send::<TmuxWindows<TmuxContext>>();
+        assert_sync::<TmuxWindows<TmuxContext>>();
+    }
+
     #[test]
     fn test_list_windows() {
         let backend = MockBackend::new().with_stdout("@1\tdev\t0\n@2\tbuild\t1\n");
