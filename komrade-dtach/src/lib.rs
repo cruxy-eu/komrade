@@ -116,6 +116,15 @@ mod tests {
     use super::*;
     use komrade_pty::Socket;
 
+    fn assert_send<T: Send>() {}
+    fn assert_sync<T: Sync>() {}
+
+    #[test]
+    fn dtach_backend_is_send_and_sync() {
+        assert_send::<DtachBackend>();
+        assert_sync::<DtachBackend>();
+    }
+
     #[test]
     fn new_succeeds_when_dtach_available() {
         if std::process::Command::new("dtach")
