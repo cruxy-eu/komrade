@@ -29,8 +29,11 @@ The fix is contained to `komrade-git/src/gitoxide.rs`, which already *opens* a `
 
 - Store `repo: gix::ThreadSafeRepository` (drop the `.to_thread_local()` in `open`).
 - Prepend `let repo = self.repo.to_thread_local();` in each method that uses `self.repo` (`repo_path`, `create_branch`, `branch_exists`, `current_branch`, `default_branch`, `prune_worktrees`), and use the local `repo`.
+- Enable the `parallel` feature on the workspace `gix` dependency.
+  This is load-bearing, not incidental: `ThreadSafeRepository` is only actually `Send + Sync` under `parallel`, which switches gix's internal `OwnShared`/`MutableOnDemand` from `Rc`/`RefCell` to `Arc`/`parking_lot::RwLock`.
+  Without it the type compiles but is still `!Sync` despite its name.
 
-`to_thread_local()` is cheap (clones handles, no I/O). The `GitBackend` trait signature is unchanged, so no callers are affected.
+`to_thread_local()` is cheap (clones `Arc`-backed handles plus a fresh in-memory ODB cache handle, no filesystem I/O). The `GitBackend` trait signature is unchanged, so no callers are affected.
 This makes `GitoxideBackend` → `DefaultContext` → `Client<DefaultContext>` all `Send + Sync`.
 
 ### Thread-safety guards
