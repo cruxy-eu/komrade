@@ -1,0 +1,34 @@
+use axum::Json;
+use komrade_api_spec::HealthResponse;
+
+/// Health endpoint: returns the structured health payload.
+pub async fn health() -> Json<HealthResponse> {
+    Json(HealthResponse {
+        status: "ok".to_string(),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{TestOps, router};
+    use axum::body::Body;
+    use axum::http::{Request, StatusCode};
+    use komrade_api_spec::HealthResponse;
+    use std::sync::Arc;
+    use tower::ServiceExt;
+
+    #[tokio::test]
+    async fn health_returns_ok() {
+        let app = router(Arc::new(TestOps));
+        let resp = app
+            .oneshot(Request::get("/health").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let health: HealthResponse = serde_json::from_slice(&body).unwrap();
+        assert_eq!(health.status, "ok");
+    }
+}
