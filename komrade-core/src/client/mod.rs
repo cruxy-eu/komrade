@@ -379,3 +379,27 @@ impl<C: Context> Client<C> {
         remove::remove_session(&self.context, query, opts)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn assert_send<T: Send>() {}
+    fn assert_sync<T: Sync>() {}
+
+    #[test]
+    fn default_context_client_is_send_and_sync() {
+        assert_send::<DefaultContext>();
+        assert_sync::<DefaultContext>();
+        assert_send::<Client<DefaultContext>>();
+        assert_sync::<Client<DefaultContext>>();
+    }
+
+    #[test]
+    fn full_tmux_context_client_is_send_and_sync() {
+        assert_send::<FullTmuxContext>();
+        assert_sync::<FullTmuxContext>();
+        assert_send::<Client<FullTmuxContext>>();
+        assert_sync::<Client<FullTmuxContext>>();
+    }
+}
