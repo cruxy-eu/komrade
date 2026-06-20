@@ -141,7 +141,9 @@ impl GitBackend for GitoxideBackend {
 
     fn current_branch(&self) -> Result<String, GitError> {
         let repo = self.repo.to_thread_local();
-        let head = repo.head().map_err(|e| GitError::OpenError(e.to_string()))?;
+        let head = repo
+            .head()
+            .map_err(|e| GitError::OpenError(e.to_string()))?;
 
         match &head.kind {
             gix::head::Kind::Symbolic(reference) => {
