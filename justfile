@@ -22,3 +22,9 @@ check: lint test
 
 install:
     cargo install --path komrade-cli
+
+dimitri *args:
+    cargo run --bin dimitri -- {{args}}
+
+boris *args:
+    cargo run --bin boris -- {{args}}
