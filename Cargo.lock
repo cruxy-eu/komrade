@@ -2825,14 +2825,10 @@ dependencies = [
 name = "komrade"
 version = "0.1.0"
 dependencies = [
- "axum",
  "clap",
- "komrade-api-spec",
- "reqwest",
- "serde",
- "serde_json",
+ "komrade-api-server",
+ "komrade-core",
  "tokio",
- "tower",
  "tracing",
  "tracing-subscriber",
 ]
