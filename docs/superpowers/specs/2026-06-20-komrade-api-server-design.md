@@ -18,6 +18,29 @@ That restructure is out of scope here; this step only makes it possible.
 The api-server is a thin HTTP adapter over those use cases — exactly as the CLI is today a thin in-process adapter over them.
 There is no new application layer to build.
 
+## Prerequisite: thread-safe git backend
+
+`CoreServer` holds a live `Client<DefaultContext>` in axum shared state, and axum requires state to be `Clone + Send + Sync + 'static`.
+Today `Client<DefaultContext>` is **neither `Send` nor `Sync`**: `komrade-git`'s `GitoxideBackend` stores a `gix::Repository`, which holds `Rc<…>` internally.
+
+A static-assertion probe confirmed `GitoxideBackend` is the **only** offender — `Registry`, `DtachBackend`, `TmuxWindows<TmuxContext>`, and `TmuxPtyBackend<TmuxContext>` are all already `Send + Sync`.
+
+The fix is contained to `komrade-git/src/gitoxide.rs`, which already *opens* a `gix::ThreadSafeRepository` and then downgrades it via `.to_thread_local()`:
+
+- Store `repo: gix::ThreadSafeRepository` (drop the `.to_thread_local()` in `open`).
+- Prepend `let repo = self.repo.to_thread_local();` in each method that uses `self.repo` (`repo_path`, `create_branch`, `branch_exists`, `current_branch`, `default_branch`, `prune_worktrees`), and use the local `repo`.
+
+`to_thread_local()` is cheap (clones handles, no I/O). The `GitBackend` trait signature is unchanged, so no callers are affected.
+This makes `GitoxideBackend` → `DefaultContext` → `Client<DefaultContext>` all `Send + Sync`.
+
+### Thread-safety guards
+
+`Send + Sync` is a non-obvious, easily-regressed property the daemon depends on, so it is locked in with compile-time `assert_send::<T>()` / `assert_sync::<T>()` guards, layered so a regression fails close to its cause:
+
+- **Leaf guards** (in each backend's own crate): `Registry` (komrade-core), `DtachBackend` (komrade-dtach), `TmuxWindows<TmuxContext>` and `TmuxPtyBackend<TmuxContext>` (komrade-tmux), `GitoxideBackend` (komrade-git, added with the change above).
+- **Composite guards** (komrade-core): `DefaultContext` + `Client<DefaultContext>`, and `FullTmuxContext` + `Client<FullTmuxContext>`. These catch a future `!Send` field that all leaf guards would miss.
+- **State-type guard** (komrade): `CoreServer`, the literal axum state type.
+
 ## Crate boundaries
 
 ```
@@ -121,20 +144,24 @@ komrade/
 
 ### Adapters
 
-`CoreServer<C>` wraps a `komrade-core` `Client<C>` and implements `ServerOps` by delegating to its use cases.
+`CoreServer` wraps a live `komrade-core` `Client<DefaultContext>` and implements `ServerOps` by delegating to its use cases.
+It is concrete over `DefaultContext` (what `boris` builds via `Client::from_config`), so it is not generic.
 `DevServer` implements `ServerOps` directly with canned/seed data — no core involved, so none of core's test mocks are needed.
 
 Both start trivial because `ServerOps` is empty for this step:
 
 ```rust
 // core.rs
-pub struct CoreServer<C: Context> { client: Client<C> }
-impl<C: Context + Send + Sync + 'static> komrade_api_server::ServerOps for CoreServer<C> {}
+pub struct CoreServer { client: Client<DefaultContext> }   // Send + Sync once git is thread-safe
+impl CoreServer { pub fn new(client: Client<DefaultContext>) -> Self { Self { client } } }
+impl komrade_api_server::ServerOps for CoreServer {}
 
 // dev.rs
 pub struct DevServer; // will carry seed data
 impl komrade_api_server::ServerOps for DevServer {}
 ```
+
+When real methods land, `CoreServer` calls core's (synchronous, blocking) use cases via `tokio::task::spawn_blocking(move || self.client.…)` — possible precisely because the client is now `Send`.
 
 ### Binaries
 
@@ -142,10 +169,13 @@ impl komrade_api_server::ServerOps for DevServer {}
 They differ only in which `ServerOps` they build:
 
 ```rust
-// boris.rs:   serve(addr, Arc::new(CoreServer::new(Client::from_config(config)?))).await
-// dimitri.rs: serve(addr, Arc::new(DevServer::seeded())).await
+// boris.rs:   let config = ConfigResolver::load(None)?;            // same as the CLI
+//             let client = Client::from_config(config)?;          // Client<DefaultContext>
+//             serve(addr, Arc::new(CoreServer::new(client))).await
+// dimitri.rs: serve(addr, Arc::new(DevServer)).await
 ```
 
+Building a real client makes `main` fallible beyond `std::io::Error`, so both binaries return `Result<(), Box<dyn std::error::Error>>`.
 Ports stay as today: `boris` 8080, `dimitri` 3000, both `--port` / `KOMRADE_PORT` overridable.
 
 ## Workspace integration
