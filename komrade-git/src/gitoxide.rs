@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 #[derive(Debug)]
 pub struct GitoxideBackend {
-    repo: gix::Repository,
+    repo: gix::ThreadSafeRepository,
     git_options: HashMap<String, String>,
 }
 
@@ -38,15 +38,14 @@ impl GitoxideBackend {
                 gix::ThreadSafeRepository::discover_opts(".", Default::default(), trust_map)
                     .map_err(|e| GitError::OpenError(e.to_string()))?
             }
-        }
-        .to_thread_local();
+        };
 
         Ok(Self { repo, git_options })
     }
 
     fn repo_path(&self) -> Result<PathBuf, GitError> {
-        self.repo
-            .workdir()
+        let repo = self.repo.to_thread_local();
+        repo.workdir()
             .ok_or(GitError::NotARepository)?
             .canonicalize()
             .map_err(|e| GitError::OpenError(e.to_string()))
@@ -80,10 +79,10 @@ impl GitBackend for GitoxideBackend {
 
     #[tracing::instrument(skip_all, fields(name))]
     fn create_branch(&self, name: &str, start_point: Option<&str>) -> Result<(), GitError> {
+        let repo = self.repo.to_thread_local();
         let start = match start_point {
             Some(ref_name) => {
-                let mut reference = self
-                    .repo
+                let mut reference = repo
                     .find_reference(ref_name)
                     .map_err(|e| GitError::BranchError(e.to_string()))?;
                 reference
@@ -92,40 +91,38 @@ impl GitBackend for GitoxideBackend {
                     .id
             }
             None => {
-                self.repo
-                    .head_commit()
+                repo.head_commit()
                     .map_err(|e| GitError::BranchError(e.to_string()))?
                     .id
             }
         };
 
         let ref_name = format!("refs/heads/{}", name);
-        self.repo
-            .reference(
-                ref_name,
-                start,
-                gix::refs::transaction::PreviousValue::MustNotExist,
-                "branch: Created from komrade".to_string(),
-            )
-            .map_err(|e| {
-                let msg = e.to_string();
-                // gix returns various error messages when branch already exists with MustNotExist constraint
-                if msg.contains("reflog could not be created")
-                    || msg.contains("An IO error occurred while applying an edit")
-                {
-                    GitError::BranchExists(name.to_string())
-                } else {
-                    GitError::BranchError(msg)
-                }
-            })?;
+        repo.reference(
+            ref_name,
+            start,
+            gix::refs::transaction::PreviousValue::MustNotExist,
+            "branch: Created from komrade".to_string(),
+        )
+        .map_err(|e| {
+            let msg = e.to_string();
+            if msg.contains("reflog could not be created")
+                || msg.contains("An IO error occurred while applying an edit")
+            {
+                GitError::BranchExists(name.to_string())
+            } else {
+                GitError::BranchError(msg)
+            }
+        })?;
 
         Ok(())
     }
 
     #[tracing::instrument(skip_all, fields(name))]
     fn branch_exists(&self, name: &str) -> Result<bool, GitError> {
+        let repo = self.repo.to_thread_local();
         let ref_name = format!("refs/heads/{}", name);
-        match self.repo.find_reference(&ref_name) {
+        match repo.find_reference(&ref_name) {
             Ok(_) => Ok(true),
             Err(_) => Ok(false),
         }
@@ -143,10 +140,8 @@ impl GitBackend for GitoxideBackend {
     }
 
     fn current_branch(&self) -> Result<String, GitError> {
-        let head = self
-            .repo
-            .head()
-            .map_err(|e| GitError::OpenError(e.to_string()))?;
+        let repo = self.repo.to_thread_local();
+        let head = repo.head().map_err(|e| GitError::OpenError(e.to_string()))?;
 
         match &head.kind {
             gix::head::Kind::Symbolic(reference) => {
@@ -160,11 +155,12 @@ impl GitBackend for GitoxideBackend {
     }
 
     fn default_branch(&self) -> Result<String, GitError> {
-        if let Some(Ok(remote)) = self.repo.find_default_remote(gix::remote::Direction::Fetch) {
+        let repo = self.repo.to_thread_local();
+        if let Some(Ok(remote)) = repo.find_default_remote(gix::remote::Direction::Fetch) {
             if let Some(name) = remote.name() {
                 let name_str = name.as_bstr().to_string();
                 let ref_name = format!("refs/remotes/{}/HEAD", name_str);
-                if let Ok(reference) = self.repo.find_reference(&ref_name) {
+                if let Ok(reference) = repo.find_reference(&ref_name) {
                     if let Some(target) = reference.target().try_name() {
                         let full = target.as_bstr().to_string();
                         if let Some(branch) =
@@ -179,7 +175,7 @@ impl GitBackend for GitoxideBackend {
 
         for name in ["main", "master"] {
             let ref_name = format!("refs/heads/{}", name);
-            if self.repo.find_reference(&ref_name).is_ok() {
+            if repo.find_reference(&ref_name).is_ok() {
                 return Ok(name.to_string());
             }
         }
@@ -207,8 +203,8 @@ impl GitBackend for GitoxideBackend {
     }
 
     fn prune_worktrees(&self) -> Result<(), GitError> {
-        let worktrees = self
-            .repo
+        let repo = self.repo.to_thread_local();
+        let worktrees = repo
             .worktrees()
             .map_err(|e| GitError::WorktreeError(e.to_string()))?;
 
@@ -221,5 +217,19 @@ impl GitBackend for GitoxideBackend {
         }
 
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn assert_send<T: Send>() {}
+    fn assert_sync<T: Sync>() {}
+
+    #[test]
+    fn gitoxide_backend_is_send_and_sync() {
+        assert_send::<GitoxideBackend>();
+        assert_sync::<GitoxideBackend>();
     }
 }
