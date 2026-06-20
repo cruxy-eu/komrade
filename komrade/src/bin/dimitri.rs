@@ -1,4 +1,8 @@
+use std::net::SocketAddr;
+use std::sync::Arc;
+
 use clap::Parser;
+use komrade::server::DevServer;
 
 #[derive(Debug, Parser)]
 struct Args {
@@ -7,7 +11,7 @@ struct Args {
 }
 
 #[tokio::main]
-async fn main() -> std::io::Result<()> {
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
@@ -16,8 +20,10 @@ async fn main() -> std::io::Result<()> {
         .init();
 
     let args = Args::parse();
-    let app = komrade::router();
+    let ops = Arc::new(DevServer);
 
+    let addr = SocketAddr::from(([0, 0, 0, 0], args.port));
     tracing::info!("dimitri reporting for duty! (dev mode)");
-    komrade::serve(app, args.port).await
+    komrade_api_server::serve(addr, ops).await?;
+    Ok(())
 }
