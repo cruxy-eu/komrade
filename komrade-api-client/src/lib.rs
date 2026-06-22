@@ -4,7 +4,7 @@ pub mod health;
 use serde::de::DeserializeOwned;
 
 pub use error::ApiError;
-pub use health::HealthApi;
+pub use health::{HealthApi, HealthError};
 
 #[derive(Clone)]
 pub struct ApiClient {
@@ -24,15 +24,20 @@ impl ApiClient {
         HealthApi(self)
     }
 
-    pub(crate) async fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T, ApiError> {
+    pub(crate) async fn get<T, E>(&self, path: &str) -> Result<T, E>
+    where
+        T: DeserializeOwned,
+        E: ApiError,
+    {
         let path = path.strip_prefix('/').unwrap_or(path);
         let resp = self
             .client
             .get(format!("{}/{path}", self.api_url))
             .send()
-            .await?;
+            .await
+            .map_err(E::from_request)?;
         if resp.status().is_success() {
-            Ok(resp.json::<T>().await?)
+            resp.json::<T>().await.map_err(E::from_request)
         } else {
             let status = resp.status().as_u16();
             let message = resp
@@ -40,7 +45,7 @@ impl ApiClient {
                 .await
                 .map(|e| e.message)
                 .unwrap_or_else(|_| "unknown error".to_string());
-            Err(ApiError::Api { status, message })
+            Err(E::from_response(status, message))
         }
     }
 }
