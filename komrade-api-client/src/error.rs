@@ -1,12 +1,33 @@
-/// Error contract every endpoint's error type implements.
+/// Endpoint-specific API error.
 ///
-/// The shared request helper ([`ApiClient::get`](crate::ApiClient)) is generic
-/// over this trait, so each endpoint reports its own specific error type while
-/// the transport/decoding plumbing stays in one place.
-pub trait ApiError {
-    /// Build from a transport- or decoding-level reqwest failure.
-    fn from_request(error: reqwest::Error) -> Self;
+/// Implemented by each endpoint's error type so the shared request helper can
+/// map a non-success response into that endpoint's own variants. Endpoints with
+/// no specific errors of their own use an uninhabited type (see
+/// [`crate::HealthError`]); their `from_response` simply never yields a value.
+pub trait ApiError: Sized {
+    /// Map a non-success response to an endpoint-specific error, or return
+    /// `None` to surface it as a generic [`RequestError::Http`].
+    fn from_response(status: u16, message: &str) -> Option<Self>;
+}
 
-    /// Build from a non-success API response carrying a status and message.
-    fn from_response(status: u16, message: String) -> Self;
+/// Everything a request can fail with.
+///
+/// The generic variants ([`Transport`](RequestError::Transport),
+/// [`Http`](RequestError::Http)) are common to every endpoint and live here
+/// once; [`Endpoint`](RequestError::Endpoint) carries the endpoint-specific
+/// error `E`.
+#[derive(Debug, thiserror::Error)]
+pub enum RequestError<E> {
+    /// Transport or response-decoding failure (timeout, connection refused,
+    /// malformed body).
+    #[error(transparent)]
+    Transport(reqwest::Error),
+
+    /// A non-success response the endpoint did not claim as its own.
+    #[error("API error (HTTP {status}): {message}")]
+    Http { status: u16, message: String },
+
+    /// An endpoint-specific error.
+    #[error(transparent)]
+    Endpoint(E),
 }
