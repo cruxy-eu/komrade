@@ -1,30 +1,23 @@
-use crate::{ApiClient, ApiError};
+use crate::{ApiClient, ApiError, RequestError};
 use komrade_api_spec::HealthResponse;
 
-/// Errors specific to the health endpoint.
+/// The health endpoint has no endpoint-specific errors.
+///
+/// This is uninhabited: a health call can only ever fail generically
+/// (see [`RequestError`]), never with a health-specific error.
 #[derive(Debug, thiserror::Error)]
-pub enum HealthError {
-    #[error("health check failed (HTTP {status}): {message}")]
-    Api { status: u16, message: String },
-
-    #[error(transparent)]
-    Request(reqwest::Error),
-}
+pub enum HealthError {}
 
 impl ApiError for HealthError {
-    fn from_request(error: reqwest::Error) -> Self {
-        Self::Request(error)
-    }
-
-    fn from_response(status: u16, message: String) -> Self {
-        Self::Api { status, message }
+    fn from_response(_status: u16, _message: &str) -> Option<Self> {
+        None
     }
 }
 
 pub struct HealthApi<'a>(pub(crate) &'a ApiClient);
 
 impl HealthApi<'_> {
-    pub async fn check(&self) -> Result<HealthResponse, HealthError> {
+    pub async fn check(&self) -> Result<HealthResponse, RequestError<HealthError>> {
         self.0.get("/health").await
     }
 }
