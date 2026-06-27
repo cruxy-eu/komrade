@@ -1,3 +1,5 @@
+console_bundle := justfile_directory() / "target/dx/komrade-console/debug/web/public"
+
 default:
     @just --list
 
@@ -28,3 +30,15 @@ dimitri *args:
 
 boris *args:
     cargo run --bin boris -- {{args}}
+
+# Build the console WASM bundle (debug)
+console:
+    dx build --package komrade-console --web
+
+# Build the console, then run dimitri serving it at http://127.0.0.1:3000
+run: console
+    KOMRADE_ASSETS="{{console_bundle}}" cargo run --bin dimitri
+
+# Hot-reloading console dev server (UI only — no API; use `just run` for the full app)
+serve-console:
+    dx serve --package komrade-console --web

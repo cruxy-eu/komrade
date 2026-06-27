@@ -27,6 +27,7 @@ chrono = { version = "0.4", features = ["serde"] }
 tempfile = "3"
 globset = "0.4"
 axum = "0.8"
+tower-http = { version = "0.7", features = ["fs"] }
 dioxus = { version = "0.7", features = ["web"] }
 komrade = { path = "komrade" }
 komrade-console = { path = "komrade-console" }
