@@ -1,0 +1,34 @@
+@import "tailwindcss";
+
+/* Class-based dark mode: toggled by adding `.dark` to <html>. */
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* Semantic design tokens. Each --color-* auto-generates bg-*, text-*,
+   border-* utilities. Values are the light theme. */
+@theme {
+    --color-bg: #ffffff;
+    --color-surface: #f4f4f5;
+    --color-surface-hover: #e4e4e7;
+    --color-border: #e4e4e7;
+    --color-fg: #18181b;
+    --color-muted: #71717a;
+    --color-accent: #6366f1;
+    --color-accent-hover: #4f46e5;
+    --color-warning: #b45309;
+    --color-danger: #dc2626;
+}
+
+/* Dark theme: same tokens, different values. Utilities reference the vars,
+   so everything adapts when <html> has `.dark`. */
+.dark {
+    --color-bg: #0a0a0a;
+    --color-surface: #18181b;
+    --color-surface-hover: #27272a;
+    --color-border: #27272a;
+    --color-fg: #fafafa;
+    --color-muted: #a1a1aa;
+    --color-accent: #818cf8;
+    --color-accent-hover: #a5b4fc;
+    --color-warning: #fbbf24;
+    --color-danger: #f87171;
+}
