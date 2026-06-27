@@ -10,6 +10,7 @@ description = "Komrade HTTP API server"
 [dependencies]
 komrade-api-spec.workspace = true
 axum.workspace = true
+thiserror.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net"] }
 tracing.workspace = true
 

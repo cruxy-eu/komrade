@@ -35,8 +35,12 @@ boris *args:
 console:
     dx build --package komrade-console --web
 
-# Build the console, then run dimitri serving it at http://127.0.0.1:3000
+# Build the console, then run the real server serving it at http://127.0.0.1:8080
 run: console
+    KOMRADE_ASSETS="{{console_bundle}}" cargo run --bin boris
+
+# Same, but with the seeded dev server (fake sessions, no komrade-core)
+run-dev: console
     KOMRADE_ASSETS="{{console_bundle}}" cargo run --bin dimitri
 
 # Hot-reloading console dev server (UI only — no API; use `just run` for the full app)

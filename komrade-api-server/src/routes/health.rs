@@ -19,9 +19,9 @@ mod tests {
 
     #[tokio::test]
     async fn health_returns_ok() {
-        let app = router(Arc::new(TestOps));
+        let app = router(Arc::new(TestOps::default()));
         let resp = app
-            .oneshot(Request::get("/health").body(Body::empty()).unwrap())
+            .oneshot(Request::get("/api/health").body(Body::empty()).unwrap())
             .await
             .unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
