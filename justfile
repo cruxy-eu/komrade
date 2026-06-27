@@ -29,7 +29,7 @@ install:
 console:
     dx build --package komrade-console --web
 
-# Build the console, then serve it + seeded dev sessions at http://127.0.0.1:3000
+# Build the console, then serve it + seeded dev sessions at http://127.0.0.1:8080
 dimitri: console
     KOMRADE_ASSETS="{{console_bundle}}" cargo run --bin dimitri
 

@@ -7,7 +7,7 @@ use komrade::server::{DevServer, with_console_assets};
 
 #[derive(Debug, Parser)]
 struct Args {
-    #[clap(long, env = "KOMRADE_PORT", default_value = "3000")]
+    #[clap(long, env = "KOMRADE_PORT", default_value = "8080")]
     port: u16,
 
     /// Directory holding the built console bundle to serve. API-only if unset.
