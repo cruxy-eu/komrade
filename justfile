@@ -25,24 +25,22 @@ check: lint test
 install:
     cargo install --path komrade-cli
 
-dimitri *args:
-    cargo run --bin dimitri -- {{args}}
-
-boris *args:
-    cargo run --bin boris -- {{args}}
-
 # Build the console WASM bundle (debug)
 console:
     dx build --package komrade-console --web
 
-# Build the console, then run the real server serving it at http://127.0.0.1:8080
+# Build the console, then serve it + seeded dev sessions at http://127.0.0.1:3000
+dimitri: console
+    KOMRADE_ASSETS="{{console_bundle}}" cargo run --bin dimitri
+
+# Build the console, then serve it + your real sessions at http://127.0.0.1:8080
 run: console
     KOMRADE_ASSETS="{{console_bundle}}" cargo run --bin boris
 
-# Same, but with the seeded dev server (fake sessions, no komrade-core)
-run-dev: console
-    KOMRADE_ASSETS="{{console_bundle}}" cargo run --bin dimitri
+# Bare API server with your real sessions, no console
+boris *args:
+    cargo run --bin boris -- {{args}}
 
-# Hot-reloading console dev server (UI only — no API; use `just run` for the full app)
+# Hot-reloading console dev server (UI only — no API; proxies /api to boris on :8080)
 serve-console:
     dx serve --package komrade-console --web
