@@ -1,23 +1,64 @@
-use komrade_api_server::ServerOps;
-use komrade_core::{Client, DefaultContext};
+use std::future::Future;
+use std::sync::Arc;
 
-/// Production `ServerOps` adapter holding a live core client.
-///
-/// `client` is unused until the first data endpoint lands; it is held here
-/// so real `ServerOps` methods can call core's blocking use cases via
-/// `tokio::task::spawn_blocking(move || self.client. …)`.
+use komrade_api_server::{ServerError, ServerOps, SessionsOps};
+use komrade_api_spec::SessionSummary;
+use komrade_core::{Client, DefaultContext, ListSessionsOpts, SessionEntry};
+
+/// Production `ServerOps` adapter backed by a live core client.
 pub struct CoreServer {
-    #[allow(dead_code)]
-    client: Client<DefaultContext>,
+    sessions: CoreSessions,
 }
 
 impl CoreServer {
     pub fn new(client: Client<DefaultContext>) -> Self {
-        Self { client }
+        Self {
+            sessions: CoreSessions {
+                client: Arc::new(client),
+            },
+        }
     }
 }
 
-impl ServerOps for CoreServer {}
+impl ServerOps for CoreServer {
+    type Sessions = CoreSessions;
+
+    fn sessions(&self) -> &CoreSessions {
+        &self.sessions
+    }
+}
+
+/// Session operations backed by `komrade-core`.
+pub struct CoreSessions {
+    client: Arc<Client<DefaultContext>>,
+}
+
+impl SessionsOps for CoreSessions {
+    // `async fn` can't express the `+ Send` bound the generic handler needs.
+    #[allow(clippy::manual_async_fn)]
+    fn list(&self) -> impl Future<Output = Result<Vec<SessionSummary>, ServerError>> + Send {
+        let client = Arc::clone(&self.client);
+        async move {
+            let entries = client
+                .list_sessions(ListSessionsOpts::default())
+                .await
+                .map_err(|e| ServerError::internal(e.to_string()))?;
+            Ok(entries.into_iter().map(summary).collect())
+        }
+    }
+}
+
+/// Project a core [`SessionEntry`] onto the wire [`SessionSummary`].
+fn summary(entry: SessionEntry) -> SessionSummary {
+    let session = entry.session;
+    SessionSummary {
+        id: session.id.as_str().to_string(),
+        branch: session.branch.clone(),
+        prompt: session.prompt.clone(),
+        created_at: session.created_at.to_rfc3339(),
+        is_stale: session.is_stale(),
+    }
+}
 
 #[cfg(test)]
 mod tests {

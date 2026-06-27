@@ -1,10 +1,16 @@
 pub mod error;
 pub mod health;
+pub mod sessions;
 
 use serde::de::DeserializeOwned;
 
 pub use error::{ApiError, RequestError};
 pub use health::{HealthApi, HealthError};
+pub use sessions::{SessionsApi, SessionsError};
+
+// Re-export the spec types that appear in this client's API surface, so
+// consumers depend on the client alone, not on komrade-api-spec directly.
+pub use komrade_api_spec::{HealthResponse, SessionSummary};
 
 #[derive(Clone)]
 pub struct ApiClient {
@@ -22,6 +28,10 @@ impl ApiClient {
 
     pub fn health(&self) -> HealthApi<'_> {
         HealthApi(self)
+    }
+
+    pub fn sessions(&self) -> SessionsApi<'_> {
+        SessionsApi(self)
     }
 
     pub(crate) async fn get<T, E>(&self, path: &str) -> Result<T, RequestError<E>>

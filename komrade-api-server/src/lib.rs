@@ -1,3 +1,4 @@
+pub mod error;
 pub mod ops;
 pub mod routes;
 
@@ -7,17 +8,19 @@ use std::sync::Arc;
 use axum::Router;
 use axum::routing::get;
 
-pub use ops::ServerOps;
+pub use error::ServerError;
+pub use ops::{ServerOps, SessionsOps};
 
-/// Build the application router over a `ServerOps` implementation.
+/// Build the API router over a `ServerOps` implementation.
 ///
-/// `/` is intentionally not routed here: the composition root serves the
-/// console bundle at the root via a fallback, so the API only owns explicit
-/// paths like `/health`.
+/// All API routes are nested under `/api`, leaving the root free for the
+/// composition root to serve the console bundle as a fallback.
 pub fn router<S: ServerOps>(ops: Arc<S>) -> Router {
-    Router::new()
+    let api = Router::new()
         .route("/health", get(routes::health::health))
-        .with_state(ops)
+        .route("/sessions", get(routes::sessions::list::<S>))
+        .with_state(ops);
+    Router::new().nest("/api", api)
 }
 
 /// Bind `addr` and serve a composed [`Router`] until shutdown.
@@ -30,9 +33,39 @@ pub async fn serve(addr: SocketAddr, app: Router) -> std::io::Result<()> {
     axum::serve(listener, app).await
 }
 
-/// Empty `ServerOps` used to exercise the router in tests.
 #[cfg(test)]
-pub(crate) struct TestOps;
+pub(crate) use test_support::TestOps;
 
+/// Minimal `ServerOps` used to exercise the router in tests.
 #[cfg(test)]
-impl ServerOps for TestOps {}
+mod test_support {
+    use super::*;
+    use komrade_api_spec::SessionSummary;
+
+    #[derive(Default)]
+    pub(crate) struct TestOps {
+        sessions: TestSessions,
+    }
+
+    #[derive(Default)]
+    pub(crate) struct TestSessions;
+
+    impl ServerOps for TestOps {
+        type Sessions = TestSessions;
+
+        fn sessions(&self) -> &TestSessions {
+            &self.sessions
+        }
+    }
+
+    impl SessionsOps for TestSessions {
+        // `async fn` can't express the `+ Send` bound the generic handler needs.
+        #[allow(clippy::manual_async_fn)]
+        fn list(
+            &self,
+        ) -> impl std::future::Future<Output = Result<Vec<SessionSummary>, ServerError>> + Send
+        {
+            async { Ok(Vec::new()) }
+        }
+    }
+}

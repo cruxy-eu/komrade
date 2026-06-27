@@ -2834,6 +2834,7 @@ dependencies = [
  "axum",
  "clap",
  "komrade-api-server",
+ "komrade-api-spec",
  "komrade-core",
  "tokio",
  "tower-http 0.7.0",
@@ -2872,6 +2873,7 @@ dependencies = [
  "axum",
  "komrade-api-spec",
  "serde_json",
+ "thiserror 2.0.17",
  "tokio",
  "tower",
  "tracing",
@@ -2916,7 +2918,7 @@ name = "komrade-console"
 version = "0.1.0"
 dependencies = [
  "dioxus",
- "komrade-api-spec",
+ "komrade-api-client",
 ]
 
 [[package]]
