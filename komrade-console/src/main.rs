@@ -4,7 +4,7 @@ mod client;
 mod sessions;
 
 use client::use_api_client_provider;
-use sessions::Sessions;
+use sessions::SessionsOverview;
 
 fn main() {
     dioxus::launch(App);
@@ -17,7 +17,7 @@ fn App() -> Element {
     rsx! {
         div { class: "min-h-screen bg-gray-950 text-gray-100 p-8",
             h1 { class: "text-3xl font-bold mb-6", "Komrade Sessions" }
-            Sessions {}
+            SessionsOverview {}
         }
     }
 }

@@ -5,7 +5,7 @@ use crate::client::use_api_client;
 
 /// Fetches and renders the list of sessions.
 #[component]
-pub fn Sessions() -> Element {
+pub fn SessionsOverview() -> Element {
     let client = use_api_client();
     let sessions = use_resource(move || {
         let client = client.clone();
