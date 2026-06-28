@@ -48,7 +48,7 @@ fn SessionCard(session: SessionSummary) -> Element {
         li {
             Card { class: "flex aspect-golden flex-col overflow-hidden",
                 div { class: "flex items-center gap-2",
-                    div { class: "min-w-0 flex-1 truncate text-lg font-semibold text-fg", "{session.branch}" }
+                    div { class: "min-w-0 flex-1 truncate font-mono text-lg font-semibold text-fg", "{session.branch}" }
                     if session.is_stale {
                         span { class: "shrink-0 rounded border border-warning px-1.5 py-0.5 text-xs text-warning", "stale" }
                     }
