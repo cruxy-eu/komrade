@@ -42,7 +42,11 @@ impl SessionsOps for DevSessions {
 
     // No real worktrees in dev — removing is a no-op.
     #[allow(clippy::manual_async_fn)]
-    fn remove(&self, _id: String) -> impl Future<Output = Result<(), ServerError>> + Send {
+    fn remove(
+        &self,
+        _id: String,
+        _force: bool,
+    ) -> impl Future<Output = Result<(), ServerError>> + Send {
         async move { Ok(()) }
     }
 }

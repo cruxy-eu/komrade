@@ -13,5 +13,11 @@ pub trait SessionsOps: Send + Sync {
     fn open(&self, id: String) -> impl Future<Output = Result<(), ServerError>> + Send;
 
     /// Remove the session by id (worktree + registry entry).
-    fn remove(&self, id: String) -> impl Future<Output = Result<(), ServerError>> + Send;
+    ///
+    /// `force` skips the uncommitted-changes / unpushed-commits safety checks.
+    fn remove(
+        &self,
+        id: String,
+        force: bool,
+    ) -> impl Future<Output = Result<(), ServerError>> + Send;
 }
