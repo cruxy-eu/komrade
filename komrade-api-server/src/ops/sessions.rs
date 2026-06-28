@@ -11,4 +11,7 @@ pub trait SessionsOps: Send + Sync {
 
     /// Open the session by id in the user's terminal (tmux).
     fn open(&self, id: String) -> impl Future<Output = Result<(), ServerError>> + Send;
+
+    /// Remove the session by id (worktree + registry entry).
+    fn remove(&self, id: String) -> impl Future<Output = Result<(), ServerError>> + Send;
 }

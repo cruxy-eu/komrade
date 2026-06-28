@@ -34,59 +34,53 @@ impl ApiClient {
         SessionsApi(self)
     }
 
+    /// Full URL for an API `path`.
+    fn url(&self, path: &str) -> String {
+        let path = path.strip_prefix('/').unwrap_or(path);
+        format!("{}/{path}", self.api_url)
+    }
+
     pub(crate) async fn get<T, E>(&self, path: &str) -> Result<T, RequestError<E>>
     where
         T: DeserializeOwned,
         E: ApiError,
     {
-        let path = path.strip_prefix('/').unwrap_or(path);
-        let resp = self
-            .client
-            .get(format!("{}/{path}", self.api_url))
-            .send()
-            .await
-            .map_err(RequestError::Transport)?;
+        let resp = self.client.get(self.url(path)).send().await?;
         if resp.status().is_success() {
-            resp.json::<T>().await.map_err(RequestError::Transport)
+            Ok(resp.json::<T>().await?)
         } else {
-            let status = resp.status().as_u16();
-            let message = resp
-                .json::<komrade_api_spec::ErrorResponse>()
-                .await
-                .map(|e| e.message)
-                .unwrap_or_else(|_| "unknown error".to_string());
-            Err(match E::from_response(status, &message) {
-                Some(e) => RequestError::Endpoint(e),
-                None => RequestError::Http { status, message },
-            })
+            Err(Self::error(resp).await)
         }
     }
 
     /// POST with no request or response body; succeeds on any 2xx.
-    pub(crate) async fn post_empty<E>(&self, path: &str) -> Result<(), RequestError<E>>
-    where
-        E: ApiError,
-    {
-        let path = path.strip_prefix('/').unwrap_or(path);
-        let resp = self
-            .client
-            .post(format!("{}/{path}", self.api_url))
-            .send()
-            .await
-            .map_err(RequestError::Transport)?;
+    pub(crate) async fn post_empty<E: ApiError>(&self, path: &str) -> Result<(), RequestError<E>> {
+        Self::drain(self.client.post(self.url(path))).await
+    }
+
+    /// DELETE with no response body; succeeds on any 2xx.
+    pub(crate) async fn delete<E: ApiError>(&self, path: &str) -> Result<(), RequestError<E>> {
+        Self::drain(self.client.delete(self.url(path))).await
+    }
+
+    /// Send a built request, discarding a successful (2xx) body.
+    async fn drain<E: ApiError>(request: reqwest::RequestBuilder) -> Result<(), RequestError<E>> {
+        let resp = request.send().await?;
         if resp.status().is_success() {
             Ok(())
         } else {
-            let status = resp.status().as_u16();
-            let message = resp
-                .json::<komrade_api_spec::ErrorResponse>()
-                .await
-                .map(|e| e.message)
-                .unwrap_or_else(|_| "unknown error".to_string());
-            Err(match E::from_response(status, &message) {
-                Some(e) => RequestError::Endpoint(e),
-                None => RequestError::Http { status, message },
-            })
+            Err(Self::error(resp).await)
         }
+    }
+
+    /// Read a non-success response into an endpoint error.
+    async fn error<E: ApiError>(resp: reqwest::Response) -> RequestError<E> {
+        let status = resp.status().as_u16();
+        let message = resp
+            .json::<komrade_api_spec::ErrorResponse>()
+            .await
+            .map(|e| e.message)
+            .unwrap_or_else(|_| "unknown error".to_string());
+        (status, message).into()
     }
 }

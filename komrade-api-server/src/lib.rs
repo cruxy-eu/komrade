@@ -6,7 +6,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 
 use axum::Router;
-use axum::routing::{get, post};
+use axum::routing::{delete, get, post};
 
 pub use error::ServerError;
 pub use ops::{ServerOps, SessionsOps};
@@ -19,6 +19,7 @@ pub fn router<S: ServerOps>(ops: Arc<S>) -> Router {
     let api = Router::new()
         .route("/health", get(routes::health::health))
         .route("/sessions", get(routes::sessions::list::<S>))
+        .route("/sessions/{id}", delete(routes::sessions::remove::<S>))
         .route("/sessions/{id}/open", post(routes::sessions::open::<S>))
         .with_state(ops);
     Router::new().nest("/api", api)
@@ -71,6 +72,14 @@ mod test_support {
 
         #[allow(clippy::manual_async_fn)]
         fn open(
+            &self,
+            _id: String,
+        ) -> impl std::future::Future<Output = Result<(), ServerError>> + Send {
+            async { Ok(()) }
+        }
+
+        #[allow(clippy::manual_async_fn)]
+        fn remove(
             &self,
             _id: String,
         ) -> impl std::future::Future<Output = Result<(), ServerError>> + Send {

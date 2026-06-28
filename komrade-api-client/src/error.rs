@@ -21,7 +21,7 @@ pub enum RequestError<E> {
     /// Transport or response-decoding failure (timeout, connection refused,
     /// malformed body).
     #[error(transparent)]
-    Transport(reqwest::Error),
+    Transport(#[from] reqwest::Error),
 
     /// A non-success response the endpoint did not claim as its own.
     #[error("API error (HTTP {status}): {message}")]
@@ -30,4 +30,15 @@ pub enum RequestError<E> {
     /// An endpoint-specific error.
     #[error(transparent)]
     Endpoint(E),
+}
+
+/// Build from a non-success response's `(status, message)`: the endpoint claims
+/// it via [`ApiError::from_response`], else it falls back to [`RequestError::Http`].
+impl<E: ApiError> From<(u16, String)> for RequestError<E> {
+    fn from((status, message): (u16, String)) -> Self {
+        match E::from_response(status, &message) {
+            Some(e) => RequestError::Endpoint(e),
+            None => RequestError::Http { status, message },
+        }
+    }
 }
