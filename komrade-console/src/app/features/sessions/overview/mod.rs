@@ -2,6 +2,7 @@ use dioxus::prelude::*;
 use komrade_api_client::SessionSummary;
 
 use crate::app::core::client::use_api_client;
+use crate::app::features::sessions::components::open_button::OpenButton;
 use crate::app::shared::components::card::Card;
 use crate::app::shared::components::copyable::Copyable;
 use crate::app::shared::components::page_header::PageHeader;
@@ -47,10 +48,11 @@ fn SessionCard(session: SessionSummary) -> Element {
         li {
             Card { class: "flex aspect-golden flex-col overflow-hidden",
                 div { class: "flex items-center gap-2",
-                    div { class: "truncate text-lg font-semibold text-fg", "{session.branch}" }
+                    div { class: "min-w-0 flex-1 truncate text-lg font-semibold text-fg", "{session.branch}" }
                     if session.is_stale {
-                        span { class: "rounded border border-warning px-1.5 py-0.5 text-xs text-warning", "stale" }
+                        span { class: "shrink-0 rounded border border-warning px-1.5 py-0.5 text-xs text-warning", "stale" }
                     }
+                    OpenButton { id: session.id.clone() }
                 }
                 p { class: "mt-1 flex-1 overflow-hidden text-sm text-muted", "{session.prompt}" }
                 div { class: "mt-2 flex items-center justify-between text-xs text-muted",
