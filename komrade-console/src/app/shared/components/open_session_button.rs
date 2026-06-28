@@ -4,7 +4,7 @@ use crate::app::core::client::use_api_client;
 
 /// Opens a session in the user's terminal (tmux) via the API.
 #[component]
-pub fn OpenButton(id: String) -> Element {
+pub fn OpenSessionButton(id: String) -> Element {
     let client = use_api_client();
 
     rsx! {
