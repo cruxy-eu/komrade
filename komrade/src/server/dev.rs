@@ -33,6 +33,12 @@ impl SessionsOps for DevSessions {
     fn list(&self) -> impl Future<Output = Result<Vec<SessionSummary>, ServerError>> + Send {
         async move { Ok(seed()) }
     }
+
+    // No real worktrees in dev — opening is a no-op.
+    #[allow(clippy::manual_async_fn)]
+    fn open(&self, _id: String) -> impl Future<Output = Result<(), ServerError>> + Send {
+        async move { Ok(()) }
+    }
 }
 
 fn seed() -> Vec<SessionSummary> {

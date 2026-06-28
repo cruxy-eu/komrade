@@ -20,4 +20,9 @@ impl SessionsApi<'_> {
     pub async fn list(&self) -> Result<Vec<SessionSummary>, RequestError<SessionsError>> {
         self.0.get("/sessions").await
     }
+
+    /// Open the session in the user's terminal (tmux).
+    pub async fn open(&self, id: &str) -> Result<(), RequestError<SessionsError>> {
+        self.0.post_empty(&format!("/sessions/{id}/open")).await
+    }
 }

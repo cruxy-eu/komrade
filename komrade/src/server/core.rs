@@ -46,6 +46,23 @@ impl SessionsOps for CoreSessions {
             Ok(entries.into_iter().map(summary).collect())
         }
     }
+
+    // `async fn` can't express the `+ Send` bound the generic handler needs.
+    #[allow(clippy::manual_async_fn)]
+    fn open(&self, id: String) -> impl Future<Output = Result<(), ServerError>> + Send {
+        let client = Arc::clone(&self.client);
+        async move {
+            // sessionize shells out to tmux (blocking), so run it off the runtime.
+            tokio::task::spawn_blocking(move || {
+                client
+                    .sessionize(&id)
+                    .map(|_| ())
+                    .map_err(|e| ServerError::internal(e.to_string()))
+            })
+            .await
+            .map_err(|e| ServerError::internal(e.to_string()))?
+        }
+    }
 }
 
 /// Project a core [`SessionEntry`] onto the wire [`SessionSummary`].

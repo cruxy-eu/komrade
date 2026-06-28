@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use axum::Json;
-use axum::extract::State;
+use axum::extract::{Path, State};
 use komrade_api_spec::SessionSummary;
 
 use crate::ops::SessionsOps;
@@ -13,6 +13,14 @@ pub async fn list<S: ServerOps>(
 ) -> Result<Json<Vec<SessionSummary>>, ServerError> {
     let sessions = ops.sessions().list().await?;
     Ok(Json(sessions))
+}
+
+/// `POST /api/sessions/{id}/open` — open the session in the user's terminal.
+pub async fn open<S: ServerOps>(
+    State(ops): State<Arc<S>>,
+    Path(id): Path<String>,
+) -> Result<(), ServerError> {
+    ops.sessions().open(id).await
 }
 
 #[cfg(test)]

@@ -8,4 +8,7 @@ use crate::ServerError;
 pub trait SessionsOps: Send + Sync {
     /// List all sessions.
     fn list(&self) -> impl Future<Output = Result<Vec<SessionSummary>, ServerError>> + Send;
+
+    /// Open the session by id in the user's terminal (tmux).
+    fn open(&self, id: String) -> impl Future<Output = Result<(), ServerError>> + Send;
 }
