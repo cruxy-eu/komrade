@@ -116,19 +116,19 @@ fn SessionCard(session: SessionSummary, on_deleted: EventHandler<()>) -> Element
                         strong { class: "font-mono", "{branch}" }
                         "?"
                     }
-                    label { class: "mt-4 flex w-fit cursor-pointer items-center gap-2 text-sm text-muted",
-                        input {
-                            r#type: "checkbox",
-                            checked: force(),
-                            onchange: move |event| force.set(event.checked()),
-                        }
-                        "force"
-                    }
                     div { class: "mt-5 flex items-center justify-end gap-4",
                         button {
                             class: "cursor-pointer text-sm text-muted hover:text-fg",
                             onclick: move |_| confirming.set(false),
                             "Keep"
+                        }
+                        label { class: "flex cursor-pointer items-center gap-2 text-sm text-muted",
+                            input {
+                                r#type: "checkbox",
+                                checked: force(),
+                                onchange: move |event| force.set(event.checked()),
+                            }
+                            "force"
                         }
                         Button { variant: ButtonVariant::Danger, onclick: remove,
                             "Remove"
