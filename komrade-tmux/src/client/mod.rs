@@ -26,6 +26,7 @@ pub trait Operations<B: Backend> {
     fn set_option(&self, option: &str) -> SetOption<'_, B>;
     fn show_options(&self) -> ShowOptions<'_, B>;
     fn split_window(&self) -> SplitWindow<'_, B>;
+    fn switch_client(&self, target: &str) -> SwitchClient<'_, B>;
 }
 
 pub struct Client<B: Backend> {
@@ -97,6 +98,10 @@ impl<B: Backend> Operations<B> for Client<B> {
 
     fn split_window(&self) -> SplitWindow<'_, B> {
         SplitWindow::new(&self.backend)
+    }
+
+    fn switch_client(&self, target: &str) -> SwitchClient<'_, B> {
+        SwitchClient::new(&self.backend, target)
     }
 
     fn is_available(&self) -> bool {
