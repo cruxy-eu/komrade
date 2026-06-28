@@ -8,7 +8,7 @@ pub fn Copyable(value: String) -> Element {
 
     rsx! {
         button {
-            class: "inline-flex items-center gap-1 text-muted hover:text-fg",
+            class: "inline-flex cursor-pointer items-center gap-1 text-muted hover:text-fg",
             title: "Copy",
             onclick: move |_| {
                 copy_to_clipboard(&to_copy);
