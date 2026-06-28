@@ -26,8 +26,10 @@ impl SessionsApi<'_> {
         self.0.post_empty(&format!("/sessions/{id}/open")).await
     }
 
-    /// Remove the session.
-    pub async fn delete(&self, id: &str) -> Result<(), RequestError<SessionsError>> {
-        self.0.delete(&format!("/sessions/{id}")).await
+    /// Remove the session. `force` skips the worktree safety checks.
+    pub async fn delete(&self, id: &str, force: bool) -> Result<(), RequestError<SessionsError>> {
+        self.0
+            .delete(&format!("/sessions/{id}?force={force}"))
+            .await
     }
 }

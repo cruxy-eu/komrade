@@ -1,11 +1,18 @@
 use std::sync::Arc;
 
 use axum::Json;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use komrade_api_spec::SessionSummary;
+use serde::Deserialize;
 
 use crate::ops::SessionsOps;
 use crate::{ServerError, ServerOps};
+
+#[derive(Debug, Default, Deserialize)]
+pub struct RemoveQuery {
+    #[serde(default)]
+    pub force: bool,
+}
 
 /// `GET /api/sessions` — list all sessions.
 pub async fn list<S: ServerOps>(
@@ -23,12 +30,13 @@ pub async fn open<S: ServerOps>(
     ops.sessions().open(id).await
 }
 
-/// `DELETE /api/sessions/{id}` — remove the session.
+/// `DELETE /api/sessions/{id}?force=` — remove the session.
 pub async fn remove<S: ServerOps>(
     State(ops): State<Arc<S>>,
     Path(id): Path<String>,
+    Query(query): Query<RemoveQuery>,
 ) -> Result<(), ServerError> {
-    ops.sessions().remove(id).await
+    ops.sessions().remove(id, query.force).await
 }
 
 #[cfg(test)]

@@ -65,13 +65,21 @@ impl SessionsOps for CoreSessions {
     }
 
     #[allow(clippy::manual_async_fn)]
-    fn remove(&self, id: String) -> impl Future<Output = Result<(), ServerError>> + Send {
+    fn remove(
+        &self,
+        id: String,
+        force: bool,
+    ) -> impl Future<Output = Result<(), ServerError>> + Send {
         let client = Arc::clone(&self.client);
         async move {
             // remove_session touches git/registry (blocking).
             tokio::task::spawn_blocking(move || {
+                let opts = RemoveSessionOpts {
+                    force,
+                    confirm: None,
+                };
                 client
-                    .remove_session(&id, RemoveSessionOpts::default())
+                    .remove_session(&id, opts)
                     .map(|_| ())
                     .map_err(|e| ServerError::internal(e.to_string()))
             })

@@ -82,6 +82,7 @@ mod test_support {
         fn remove(
             &self,
             _id: String,
+            _force: bool,
         ) -> impl std::future::Future<Output = Result<(), ServerError>> + Send {
             async { Ok(()) }
         }
