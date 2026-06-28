@@ -162,9 +162,34 @@ pub struct Config {
     /// PTY configuration
     #[serde(default)]
     pub pty: PtyConfig,
+    /// Terminal configuration
+    #[serde(default)]
+    pub terminal: TerminalConfig,
     /// Directory where the config file was loaded from (not serialized)
     #[serde(skip)]
     pub config_dir: Option<PathBuf>,
+}
+
+/// Terminal integration configuration.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct TerminalConfig {
+    /// Shell command that brings the terminal window to the foreground
+    /// (e.g. `open -a Alacritty` on macOS). Optional.
+    #[serde(default)]
+    pub focus: Option<String>,
+}
+
+impl TerminalConfig {
+    /// Bring the terminal window to the foreground using the configured `focus`
+    /// command, if one is set. Best-effort: failures are ignored.
+    pub fn bring_to_front(&self) {
+        if let Some(command) = &self.focus {
+            let _ = std::process::Command::new("sh")
+                .arg("-c")
+                .arg(command)
+                .status();
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -402,6 +427,10 @@ impl Config {
                         merged
                     },
                 },
+                // Terminal config: repo overrides user
+                terminal: TerminalConfig {
+                    focus: repo.terminal.focus.or(user.terminal.focus),
+                },
                 // Use repo's config_dir if available, otherwise user's
                 config_dir: repo.config_dir.or(user.config_dir),
             },
@@ -490,6 +519,7 @@ default_type = "fix"
             worktree: WorktreeConfig::default(),
             git: GitConfig::default(),
             pty: PtyConfig::default(),
+            terminal: TerminalConfig::default(),
             config_dir: None,
         };
 
@@ -503,6 +533,7 @@ default_type = "fix"
             worktree: WorktreeConfig::default(),
             git: GitConfig::default(),
             pty: PtyConfig::default(),
+            terminal: TerminalConfig::default(),
             config_dir: None,
         };
 
