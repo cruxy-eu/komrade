@@ -1,4 +1,5 @@
+pub mod button;
 pub mod card;
 pub mod copyable;
-pub mod open_session_button;
+pub mod icons;
 pub mod page_header;

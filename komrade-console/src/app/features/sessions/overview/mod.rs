@@ -2,9 +2,10 @@ use dioxus::prelude::*;
 use komrade_api_client::SessionSummary;
 
 use crate::app::core::client::use_api_client;
+use crate::app::shared::components::button::{Button, ButtonVariant};
 use crate::app::shared::components::card::Card;
 use crate::app::shared::components::copyable::Copyable;
-use crate::app::shared::components::open_session_button::OpenSessionButton;
+use crate::app::shared::components::icons::{Icon, IconName};
 use crate::app::shared::components::page_header::PageHeader;
 use crate::app::shared::time::RelativeTime;
 
@@ -12,7 +13,7 @@ use crate::app::shared::time::RelativeTime;
 #[component]
 pub fn SessionsOverview() -> Element {
     let client = use_api_client();
-    let sessions = use_resource(move || {
+    let mut sessions = use_resource(move || {
         let client = client.clone();
         async move { client.sessions().list().await }
     });
@@ -32,7 +33,11 @@ pub fn SessionsOverview() -> Element {
             Some(Ok(list)) => rsx! {
                 ul { class: "grid gap-4 grid-cols-[repeat(auto-fill,minmax(18rem,1fr))]",
                     for session in list.iter() {
-                        SessionCard { key: "{session.id}", session: session.clone() }
+                        SessionCard {
+                            key: "{session.id}",
+                            session: session.clone(),
+                            on_deleted: move |_| sessions.restart(),
+                        }
                     }
                 }
             },
@@ -42,8 +47,37 @@ pub fn SessionsOverview() -> Element {
 
 /// A single session card (golden-ratio aspect).
 #[component]
-fn SessionCard(session: SessionSummary) -> Element {
+fn SessionCard(session: SessionSummary, on_deleted: EventHandler<()>) -> Element {
+    let client = use_api_client();
     let when = session.created_at.relative_time();
+    let id = session.id.clone();
+
+    let open = {
+        let client = client.clone();
+        let id = id.clone();
+        move |_| {
+            let client = client.clone();
+            let id = id.clone();
+            spawn(async move {
+                let _ = client.sessions().open(&id).await;
+            });
+        }
+    };
+
+    let delete = {
+        let client = client.clone();
+        let id = id.clone();
+        move |_| {
+            let client = client.clone();
+            let id = id.clone();
+            spawn(async move {
+                if client.sessions().delete(&id).await.is_ok() {
+                    on_deleted.call(());
+                }
+            });
+        }
+    };
+
     rsx! {
         li {
             Card { class: "flex aspect-golden flex-col overflow-hidden",
@@ -52,11 +86,19 @@ fn SessionCard(session: SessionSummary) -> Element {
                     if session.is_stale {
                         span { class: "shrink-0 rounded border border-warning px-1.5 py-0.5 text-xs text-warning", "stale" }
                     }
-                    OpenSessionButton { id: session.id.clone() }
                 }
                 p { class: "mt-1 flex-1 overflow-hidden text-sm text-muted", "{session.prompt}" }
+                div { class: "flex items-center gap-2",
+                    Button { onclick: open,
+                        "Open"
+                        Icon { name: IconName::External }
+                    }
+                    Button { variant: ButtonVariant::Danger, onclick: delete,
+                        Icon { name: IconName::Trash }
+                    }
+                }
                 div { class: "mt-2 flex items-center justify-between text-xs text-muted",
-                    Copyable { value: session.id.clone() }
+                    Copyable { value: id.clone() }
                     span { "{when}" }
                 }
             }
