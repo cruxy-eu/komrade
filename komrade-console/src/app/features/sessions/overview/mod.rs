@@ -3,8 +3,9 @@ use komrade_api_client::SessionSummary;
 
 use crate::app::core::client::use_api_client;
 use crate::app::shared::components::card::Card;
+use crate::app::shared::time::RelativeTime;
 
-/// Fetches and renders the list of sessions.
+/// Fetches and renders the grid of sessions.
 #[component]
 pub fn SessionsOverview() -> Element {
     let client = use_api_client();
@@ -14,7 +15,7 @@ pub fn SessionsOverview() -> Element {
     });
 
     rsx! {
-        h1 { class: "mb-6 text-3xl font-bold", "Sessions" }
+        h1 { class: "mb-8 text-3xl font-bold leading-none text-fg", "Sessions" }
         {match &*sessions.read_unchecked() {
             None => rsx! {
                 p { class: "text-muted", "Loading…" }
@@ -26,9 +27,9 @@ pub fn SessionsOverview() -> Element {
                 p { class: "text-muted", "No sessions yet." }
             },
             Some(Ok(list)) => rsx! {
-                ul { class: "space-y-3",
+                ul { class: "grid gap-4 grid-cols-[repeat(auto-fill,minmax(18rem,1fr))]",
                     for session in list.iter() {
-                        SessionRow { key: "{session.id}", session: session.clone() }
+                        SessionCard { key: "{session.id}", session: session.clone() }
                     }
                 }
             },
@@ -36,21 +37,22 @@ pub fn SessionsOverview() -> Element {
     }
 }
 
-/// A single session row.
+/// A single session card (golden-ratio aspect).
 #[component]
-fn SessionRow(session: SessionSummary) -> Element {
+fn SessionCard(session: SessionSummary) -> Element {
+    let when = session.created_at.relative_time();
     rsx! {
         li {
-            Card {
-                div { class: "flex items-center gap-3",
-                    span { class: "font-mono text-sm text-muted", "{session.id}" }
-                    span { class: "font-semibold text-fg", "{session.branch}" }
+            Card { class: "flex aspect-[1.618/1] flex-col overflow-hidden",
+                div { class: "flex items-center gap-2",
+                    span { class: "font-mono text-xs text-muted", "{session.id}" }
                     if session.is_stale {
-                        span { class: "rounded border border-warning px-2 py-0.5 text-xs text-warning", "stale" }
+                        span { class: "rounded border border-warning px-1.5 py-0.5 text-xs text-warning", "stale" }
                     }
                 }
-                p { class: "mt-1 text-fg", "{session.prompt}" }
-                p { class: "mt-1 text-xs text-muted", "{session.created_at}" }
+                div { class: "mt-2 truncate text-lg font-semibold text-fg", "{session.branch}" }
+                p { class: "mt-1 flex-1 overflow-hidden text-sm text-muted", "{session.prompt}" }
+                div { class: "mt-2 text-xs text-muted", "{when}" }
             }
         }
     }
