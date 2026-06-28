@@ -3,6 +3,7 @@ use komrade_api_client::SessionSummary;
 
 use crate::app::core::client::use_api_client;
 use crate::app::shared::components::card::Card;
+use crate::app::shared::components::page_header::PageHeader;
 use crate::app::shared::time::RelativeTime;
 
 /// Fetches and renders the grid of sessions.
@@ -15,7 +16,7 @@ pub fn SessionsOverview() -> Element {
     });
 
     rsx! {
-        h1 { class: "mb-8 text-3xl font-bold leading-none text-fg", "Sessions" }
+        PageHeader { title: "Sessions" }
         {match &*sessions.read_unchecked() {
             None => rsx! {
                 p { class: "text-muted", "Loading…" }
@@ -43,7 +44,7 @@ fn SessionCard(session: SessionSummary) -> Element {
     let when = session.created_at.relative_time();
     rsx! {
         li {
-            Card { class: "flex aspect-[1.618/1] flex-col overflow-hidden",
+            Card { class: "flex aspect-golden flex-col overflow-hidden",
                 div { class: "flex items-center gap-2",
                     span { class: "font-mono text-xs text-muted", "{session.id}" }
                     if session.is_stale {
