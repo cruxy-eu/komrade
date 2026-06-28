@@ -35,6 +35,7 @@
     --color-accent: #6366f1;
     --color-warning: #b45309;
     --color-danger: #dc2626;
+    --color-danger-fg: #ffffff;
     --aspect-golden: 1.618 / 1;
   }
 }
@@ -226,9 +227,6 @@
   .mt-3 {
     margin-top: calc(var(--spacing) * 3);
   }
-  .mt-4 {
-    margin-top: calc(var(--spacing) * 4);
-  }
   .mt-5 {
     margin-top: calc(var(--spacing) * 5);
   }
@@ -268,9 +266,6 @@
   }
   .w-56 {
     width: calc(var(--spacing) * 56);
-  }
-  .w-fit {
-    width: fit-content;
   }
   .w-full {
     width: 100%;
@@ -352,9 +347,6 @@
   .border-border {
     border-color: var(--color-border);
   }
-  .border-danger {
-    border-color: var(--color-danger);
-  }
   .border-warning {
     border-color: var(--color-warning);
   }
@@ -366,6 +358,9 @@
     @supports (color: color-mix(in lab, red, red)) {
       background-color: color-mix(in oklab, var(--color-black) 50%, transparent);
     }
+  }
+  .bg-danger {
+    background-color: var(--color-danger);
   }
   .bg-surface {
     background-color: var(--color-surface);
@@ -447,6 +442,9 @@
   .text-danger {
     color: var(--color-danger);
   }
+  .text-danger-fg {
+    color: var(--color-danger-fg);
+  }
   .text-fg {
     color: var(--color-fg);
   }
@@ -475,16 +473,6 @@
       }
     }
   }
-  .hover\:bg-danger\/10 {
-    &:hover {
-      @media (hover: hover) {
-        background-color: color-mix(in srgb, #dc2626 10%, transparent);
-        @supports (color: color-mix(in lab, red, red)) {
-          background-color: color-mix(in oklab, var(--color-danger) 10%, transparent);
-        }
-      }
-    }
-  }
   .hover\:bg-surface-hover {
     &:hover {
       @media (hover: hover) {
@@ -496,6 +484,13 @@
     &:hover {
       @media (hover: hover) {
         color: var(--color-fg);
+      }
+    }
+  }
+  .hover\:opacity-90 {
+    &:hover {
+      @media (hover: hover) {
+        opacity: 90%;
       }
     }
   }
@@ -511,6 +506,7 @@
   --color-accent-hover: #a5b4fc;
   --color-warning: #fbbf24;
   --color-danger: #f87171;
+  --color-danger-fg: #18181b;
 }
 @property --tw-space-y-reverse {
   syntax: "*";

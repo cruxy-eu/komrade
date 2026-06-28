@@ -17,7 +17,7 @@ impl ButtonVariant {
         match self {
             ButtonVariant::Default => "border border-border text-fg hover:bg-surface-hover",
             ButtonVariant::Ghost => "text-muted hover:text-fg",
-            ButtonVariant::Danger => "border border-danger text-danger hover:bg-danger/10",
+            ButtonVariant::Danger => "bg-danger text-danger-fg hover:opacity-90",
         }
     }
 }
