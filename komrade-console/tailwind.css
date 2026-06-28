@@ -16,6 +16,9 @@
     --color-accent-hover: #4f46e5;
     --color-warning: #b45309;
     --color-danger: #dc2626;
+
+    /* Generates the `aspect-golden` utility. */
+    --aspect-golden: 1.618 / 1;
 }
 
 /* Dark theme: same tokens, different values. Utilities reference the vars,

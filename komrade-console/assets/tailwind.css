@@ -29,6 +29,7 @@
     --color-muted: #71717a;
     --color-warning: #b45309;
     --color-danger: #dc2626;
+    --aspect-golden: 1.618 / 1;
   }
 }
 @layer base {
@@ -228,8 +229,8 @@
   .grid {
     display: grid;
   }
-  .aspect-\[1\.618\/1\] {
-    aspect-ratio: 1.618/1;
+  .aspect-golden {
+    aspect-ratio: var(--aspect-golden);
   }
   .min-h-screen {
     min-height: 100vh;
