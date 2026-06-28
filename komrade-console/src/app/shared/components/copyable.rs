@@ -8,7 +8,7 @@ pub fn Copyable(value: String) -> Element {
 
     rsx! {
         button {
-            class: "inline-flex cursor-pointer items-center gap-1 text-muted hover:text-fg",
+            class: "group inline-flex cursor-pointer items-center gap-1 text-muted hover:text-fg",
             title: "Copy",
             onclick: move |_| {
                 copy_to_clipboard(&to_copy);
@@ -16,10 +16,12 @@ pub fn Copyable(value: String) -> Element {
             },
             onmouseleave: move |_| copied.set(false),
             span { class: "font-mono", "{value}" }
-            if copied() {
-                CheckIcon {}
-            } else {
-                CopyIcon {}
+            span { class: "opacity-0 transition-opacity group-hover:opacity-100",
+                if copied() {
+                    CheckIcon {}
+                } else {
+                    CopyIcon {}
+                }
             }
         }
     }
