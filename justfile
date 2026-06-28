@@ -33,9 +33,9 @@ console:
 dimitri: console
     KOMRADE_ASSETS="{{console_bundle}}" cargo run --bin dimitri
 
-# Build the console, then serve it + your real sessions at http://127.0.0.1:8080
-run: console
-    KOMRADE_ASSETS="{{console_bundle}}" cargo run --bin boris
+# Build the console, then serve it + your real sessions (default http://127.0.0.1:8080)
+run port="8080": console
+    KOMRADE_ASSETS="{{console_bundle}}" cargo run --bin boris -- --port {{port}}
 
 # Bare API server with your real sessions, no console
 boris *args:

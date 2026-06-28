@@ -33,6 +33,8 @@ mod show_options;
 pub use show_options::{ShowOptions, ShowOptionsOutput};
 mod split_window;
 pub use split_window::{SplitWindow, SplitWindowOutput};
+mod switch_client;
+pub use switch_client::SwitchClient;
 
 pub mod test_helpers;
 
