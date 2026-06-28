@@ -6,6 +6,7 @@ use crate::app::shared::components::button::{Button, ButtonVariant};
 use crate::app::shared::components::card::Card;
 use crate::app::shared::components::copyable::Copyable;
 use crate::app::shared::components::icons::{Icon, IconName};
+use crate::app::shared::components::modal::Modal;
 use crate::app::shared::components::page_header::PageHeader;
 use crate::app::shared::time::RelativeTime;
 
@@ -51,6 +52,9 @@ fn SessionCard(session: SessionSummary, on_deleted: EventHandler<()>) -> Element
     let client = use_api_client();
     let when = session.created_at.relative_time();
     let id = session.id.clone();
+    let branch = session.branch.clone();
+    let mut confirming = use_signal(|| false);
+    let mut force = use_signal(|| false);
 
     let open = {
         let client = client.clone();
@@ -64,14 +68,16 @@ fn SessionCard(session: SessionSummary, on_deleted: EventHandler<()>) -> Element
         }
     };
 
-    let delete = {
+    let remove = {
         let client = client.clone();
         let id = id.clone();
         move |_| {
             let client = client.clone();
             let id = id.clone();
+            let force = force();
             spawn(async move {
-                if client.sessions().delete(&id).await.is_ok() {
+                if client.sessions().delete(&id, force).await.is_ok() {
+                    confirming.set(false);
                     on_deleted.call(());
                 }
             });
@@ -86,20 +92,48 @@ fn SessionCard(session: SessionSummary, on_deleted: EventHandler<()>) -> Element
                     if session.is_stale {
                         span { class: "shrink-0 rounded border border-warning px-1.5 py-0.5 text-xs text-warning", "stale" }
                     }
+                    Button { variant: ButtonVariant::Ghost, onclick: move |_| confirming.set(true),
+                        Icon { name: IconName::Trash }
+                    }
                 }
                 p { class: "mt-1 flex-1 overflow-hidden text-sm text-muted", "{session.prompt}" }
-                div { class: "flex items-center gap-2",
+                div { class: "mt-3",
                     Button { onclick: open,
                         "Open"
                         Icon { name: IconName::External }
                     }
-                    Button { variant: ButtonVariant::Danger, onclick: delete,
-                        Icon { name: IconName::Trash }
-                    }
                 }
-                div { class: "mt-2 flex items-center justify-between text-xs text-muted",
+                div { class: "mt-3 flex items-center justify-between text-xs text-muted",
                     Copyable { value: id.clone() }
                     span { "{when}" }
+                }
+            }
+
+            if confirming() {
+                Modal { on_close: move |_| confirming.set(false),
+                    p { class: "text-fg",
+                        "Are you sure you want to remove "
+                        strong { class: "font-mono", "{branch}" }
+                        "?"
+                    }
+                    label { class: "mt-4 flex w-fit cursor-pointer items-center gap-2 text-sm text-muted",
+                        input {
+                            r#type: "checkbox",
+                            checked: force(),
+                            onchange: move |event| force.set(event.checked()),
+                        }
+                        "force"
+                    }
+                    div { class: "mt-5 flex items-center justify-end gap-4",
+                        button {
+                            class: "cursor-pointer text-sm text-muted hover:text-fg",
+                            onclick: move |_| confirming.set(false),
+                            "Keep"
+                        }
+                        Button { variant: ButtonVariant::Danger, onclick: remove,
+                            "Remove"
+                        }
+                    }
                 }
             }
         }
