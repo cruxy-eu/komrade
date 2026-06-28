@@ -29,6 +29,8 @@ pub(in crate::client) fn sessionize<C: Context>(
     open_or_switch(&tmux_session_name(&session), &session.path)
         .or_raise(|| SessionizeError::TmuxFailed)?;
 
+    ctx.config().terminal.bring_to_front();
+
     Ok(session)
 }
 

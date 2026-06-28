@@ -71,6 +71,11 @@ target = "./features"
 [worktree.copy]
 include = [".envrc", ".env.local", "config/**"]
 exclude = ["**/secrets.json", "**/*.key"]
+
+[terminal]
+# Command to bring your terminal emulator to the foreground
+# (e.g. when opening a session from the console). macOS example:
+focus = "open -a Alacritty"
 ```
 
 ### Glob Pattern Syntax

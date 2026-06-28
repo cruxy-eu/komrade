@@ -159,3 +159,20 @@ exclude = ["**/secrets.*", "**/*.key", "**/*.pem"]
 #
 # "core.autocrlf" = "false"
 # "user.email" = "work@example.com"
+
+
+# Terminal Configuration
+#
+# Integration with your terminal emulator.
+#
+[terminal]
+
+# Shell command that brings the terminal window to the foreground.
+# tmux can switch sessions but can't raise the emulator window, so set this
+# if you open sessions from somewhere outside the terminal (e.g. the console).
+#
+# macOS:
+# focus = "open -a Alacritty"
+#
+# Or via AppleScript:
+# focus = "osascript -e 'tell application \"Alacritty\" to activate'"
