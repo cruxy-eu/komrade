@@ -23,6 +23,14 @@ pub async fn open<S: ServerOps>(
     ops.sessions().open(id).await
 }
 
+/// `DELETE /api/sessions/{id}` — remove the session.
+pub async fn remove<S: ServerOps>(
+    State(ops): State<Arc<S>>,
+    Path(id): Path<String>,
+) -> Result<(), ServerError> {
+    ops.sessions().remove(id).await
+}
+
 #[cfg(test)]
 mod tests {
     use crate::{TestOps, router};

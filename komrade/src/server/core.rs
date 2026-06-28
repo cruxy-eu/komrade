@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use komrade_api_server::{ServerError, ServerOps, SessionsOps};
 use komrade_api_spec::SessionSummary;
-use komrade_core::{Client, DefaultContext, ListSessionsOpts, SessionEntry};
+use komrade_core::{Client, DefaultContext, ListSessionsOpts, RemoveSessionOpts, SessionEntry};
 
 /// Production `ServerOps` adapter backed by a live core client.
 pub struct CoreServer {
@@ -56,6 +56,22 @@ impl SessionsOps for CoreSessions {
             tokio::task::spawn_blocking(move || {
                 client
                     .sessionize(&id)
+                    .map(|_| ())
+                    .map_err(|e| ServerError::internal(e.to_string()))
+            })
+            .await
+            .map_err(|e| ServerError::internal(e.to_string()))?
+        }
+    }
+
+    #[allow(clippy::manual_async_fn)]
+    fn remove(&self, id: String) -> impl Future<Output = Result<(), ServerError>> + Send {
+        let client = Arc::clone(&self.client);
+        async move {
+            // remove_session touches git/registry (blocking).
+            tokio::task::spawn_blocking(move || {
+                client
+                    .remove_session(&id, RemoveSessionOpts::default())
                     .map(|_| ())
                     .map_err(|e| ServerError::internal(e.to_string()))
             })

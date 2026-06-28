@@ -39,6 +39,12 @@ impl SessionsOps for DevSessions {
     fn open(&self, _id: String) -> impl Future<Output = Result<(), ServerError>> + Send {
         async move { Ok(()) }
     }
+
+    // No real worktrees in dev — removing is a no-op.
+    #[allow(clippy::manual_async_fn)]
+    fn remove(&self, _id: String) -> impl Future<Output = Result<(), ServerError>> + Send {
+        async move { Ok(()) }
+    }
 }
 
 fn seed() -> Vec<SessionSummary> {
