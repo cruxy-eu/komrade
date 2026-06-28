@@ -25,6 +25,9 @@ pub use open::{OpenSessionAction, OpenSessionError, OpenSessionOpts, OpenSession
 mod list;
 pub use list::{ListSessionsError, ListSessionsOpts, ListSessionsOutput, SessionEntry};
 
+mod sessionize;
+pub use sessionize::SessionizeError;
+
 use komrade_tmux::{TmuxContext, TmuxPtyBackend, TmuxWindows, Windows};
 
 /// Type alias for session confirmation callback.
@@ -255,6 +258,14 @@ impl<C: Context> Client<C> {
     /// Access the git backend, if available.
     pub fn git(&self) -> Result<&C::Git, GitUnavailable> {
         self.context.git()
+    }
+
+    /// Open (or switch to) a tmux session for a session's worktree.
+    ///
+    /// Mirrors the tmux-sessionizer workflow: create-or-switch a tmux session
+    /// named after the worktree directory, rooted at the worktree path.
+    pub fn sessionize(&self, query: &str) -> Result<Session, SessionizeError> {
+        sessionize::sessionize(&self.context, query)
     }
 
     /// Start a new session.
