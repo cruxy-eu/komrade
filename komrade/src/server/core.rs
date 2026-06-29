@@ -3,7 +3,10 @@ use std::sync::Arc;
 
 use komrade_api_server::{ServerError, ServerOps, SessionsOps};
 use komrade_api_spec::SessionSummary;
-use komrade_core::{Client, DefaultContext, ListSessionsOpts, RemoveSessionOpts, SessionEntry};
+use komrade_core::{
+    Client, DefaultContext, Exn, ListSessionsOpts, RemoveSessionError, RemoveSessionOpts,
+    SessionEntry, SessionizeError,
+};
 
 /// Production `ServerOps` adapter backed by a live core client.
 pub struct CoreServer {
@@ -42,7 +45,7 @@ impl SessionsOps for CoreSessions {
             let entries = client
                 .list_sessions(ListSessionsOpts::default())
                 .await
-                .map_err(|e| ServerError::internal(e.to_string()))?;
+                .map_err(internal)?;
             Ok(entries.into_iter().map(summary).collect())
         }
     }
@@ -54,13 +57,10 @@ impl SessionsOps for CoreSessions {
         async move {
             // sessionize shells out to tmux (blocking), so run it off the runtime.
             tokio::task::spawn_blocking(move || {
-                client
-                    .sessionize(&id)
-                    .map(|_| ())
-                    .map_err(|e| ServerError::internal(e.to_string()))
+                client.sessionize(&id).map(|_| ()).map_err(map_sessionize)
             })
             .await
-            .map_err(|e| ServerError::internal(e.to_string()))?
+            .map_err(internal)?
         }
     }
 
@@ -81,10 +81,10 @@ impl SessionsOps for CoreSessions {
                 client
                     .remove_session(&id, opts)
                     .map(|_| ())
-                    .map_err(|e| ServerError::internal(e.to_string()))
+                    .map_err(map_remove)
             })
             .await
-            .map_err(|e| ServerError::internal(e.to_string()))?
+            .map_err(internal)?
         }
     }
 }

@@ -1,5 +1,21 @@
 [workspace]
-members = ["komrade", "komrade-agent", "komrade-api-client", "komrade-api-server", "komrade-api-spec", "komrade-cli", "komrade-console", "komrade-core", "komrade-git", "komrade-pty", "komrade-dtach", "komrade-tmux", "komrade-tmux-layout", "komrade-check-git"]
+members = [
+    "komrade",
+    "komrade-agent",
+    "komrade-api-client",
+    "komrade-api-server",
+    "komrade-api-spec",
+    "komrade-check-git",
+    "komrade-cli",
+    "komrade-console",
+    "komrade-core",
+    "komrade-dtach",
+    "komrade-git",
+    "komrade-logging",
+    "komrade-pty",
+    "komrade-tmux",
+    "komrade-tmux-layout",
+]
 resolver = "2"
 
 [workspace.package]
@@ -27,7 +43,7 @@ chrono = { version = "0.4", features = ["serde"] }
 tempfile = "3"
 globset = "0.4"
 axum = "0.8"
-tower-http = { version = "0.7", features = ["fs"] }
+tower-http = { version = "0.7", features = ["fs", "trace"] }
 dioxus = { version = "0.7.9", features = ["web"] }
 komrade = { path = "komrade" }
 komrade-console = { path = "komrade-console" }
@@ -38,6 +54,7 @@ komrade-api-spec = { path = "komrade-api-spec" }
 komrade-check-git = { path = "komrade-check-git" }
 komrade-core = { path = "komrade-core" }
 komrade-git = { path = "komrade-git" }
+komrade-logging = { path = "komrade-logging" }
 komrade-tmux = { path = "komrade-tmux" }
 komrade-pty = { path = "komrade-pty" }
 komrade-dtach = { path = "komrade-dtach" }

@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use clap::Parser;
-use komrade::server::{DevServer, with_console_assets};
+use komrade::server::{DevServer, RouterExt};
 
 #[derive(Debug, Parser)]
 struct Args {
@@ -17,12 +17,7 @@ struct Args {
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
-        )
-        .init();
+    komrade_logging::init();
 
     let args = Args::parse();
     let ops = Arc::new(DevServer::new());
@@ -30,8 +25,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut app = komrade_api_server::router(ops);
     if let Some(assets) = &args.assets {
         tracing::info!("serving console bundle from {}", assets.display());
-        app = with_console_assets(app, assets);
+        app = app.with_console_assets(assets);
     }
+    let app = app.with_tracing();
 
     let addr = SocketAddr::from(([0, 0, 0, 0], args.port));
     tracing::info!("dimitri reporting for duty! (dev mode)");
