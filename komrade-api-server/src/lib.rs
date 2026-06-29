@@ -18,6 +18,7 @@ pub use ops::{ServerOps, SessionsOps};
 pub fn router<S: ServerOps>(ops: Arc<S>) -> Router {
     let api = Router::new()
         .route("/health", get(routes::health::health))
+        .route("/events", get(routes::events::events::<S>))
         .route("/sessions", get(routes::sessions::list::<S>))
         .route("/sessions/{id}", delete(routes::sessions::remove::<S>))
         .route("/sessions/{id}/open", post(routes::sessions::open::<S>))
@@ -57,6 +58,10 @@ mod test_support {
 
         fn sessions(&self) -> &TestSessions {
             &self.sessions
+        }
+
+        fn subscribe(&self) -> tokio::sync::broadcast::Receiver<komrade_api_spec::ConsoleEvent> {
+            tokio::sync::broadcast::channel(1).1
         }
     }
 
