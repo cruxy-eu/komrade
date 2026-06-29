@@ -1,4 +1,5 @@
 use std::future::Future;
+use std::sync::Mutex;
 
 use komrade_api_server::{ServerError, ServerOps, SessionsOps};
 use komrade_api_spec::SessionSummary;
@@ -23,15 +24,26 @@ impl ServerOps for DevServer {
     }
 }
 
-/// Seeded session operations for local UI development.
-#[derive(Default)]
-pub struct DevSessions;
+/// Seeded session operations for local UI development, backed by mutable
+/// in-memory state so removes actually take effect.
+pub struct DevSessions {
+    sessions: Mutex<Vec<SessionSummary>>,
+}
+
+impl Default for DevSessions {
+    fn default() -> Self {
+        Self {
+            sessions: Mutex::new(seed()),
+        }
+    }
+}
 
 impl SessionsOps for DevSessions {
     // `async fn` can't express the `+ Send` bound the generic handler needs.
     #[allow(clippy::manual_async_fn)]
     fn list(&self) -> impl Future<Output = Result<Vec<SessionSummary>, ServerError>> + Send {
-        async move { Ok(seed()) }
+        let sessions = self.sessions.lock().unwrap().clone();
+        async move { Ok(sessions) }
     }
 
     // No real worktrees in dev — opening is a no-op.
@@ -40,13 +52,13 @@ impl SessionsOps for DevSessions {
         async move { Ok(()) }
     }
 
-    // No real worktrees in dev — removing is a no-op.
     #[allow(clippy::manual_async_fn)]
     fn remove(
         &self,
-        _id: String,
+        id: String,
         _force: bool,
     ) -> impl Future<Output = Result<(), ServerError>> + Send {
+        self.sessions.lock().unwrap().retain(|s| s.id != id);
         async move { Ok(()) }
     }
 }
