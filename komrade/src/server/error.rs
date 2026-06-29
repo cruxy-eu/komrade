@@ -1,0 +1,59 @@
+//! Translation of `komrade-core` errors into HTTP [`ServerError`]s.
+//!
+//! `komrade-api-server` is core-agnostic, so the mapping lives here in the
+//! composition root.
+
+use std::error::Error;
+
+use axum::http::StatusCode;
+use komrade_api_server::ServerError;
+use komrade_core::{Exn, ListSessionsError, RemoveSessionError, SessionizeError};
+
+/// The HTTP status a core error maps to.
+trait HttpError {
+    fn status(&self) -> StatusCode;
+}
+
+/// Convert a core/runtime error into an HTTP [`ServerError`].
+pub trait IntoServerError {
+    fn into_server_error(self) -> ServerError;
+}
+
+impl<E: HttpError + Error + Send + Sync + 'static> IntoServerError for Exn<E> {
+    fn into_server_error(self) -> ServerError {
+        ServerError::new(self.status(), self.to_string())
+    }
+}
+
+impl IntoServerError for tokio::task::JoinError {
+    fn into_server_error(self) -> ServerError {
+        ServerError::internal(self.to_string())
+    }
+}
+
+impl HttpError for RemoveSessionError {
+    fn status(&self) -> StatusCode {
+        match self {
+            Self::NotFound(_) => StatusCode::NOT_FOUND,
+            Self::Ambiguous(..) | Self::UncommittedChanges | Self::UnpushedCommits => {
+                StatusCode::CONFLICT
+            }
+            _ => StatusCode::INTERNAL_SERVER_ERROR,
+        }
+    }
+}
+
+impl HttpError for SessionizeError {
+    fn status(&self) -> StatusCode {
+        match self {
+            Self::NotFound(_) => StatusCode::NOT_FOUND,
+            _ => StatusCode::INTERNAL_SERVER_ERROR,
+        }
+    }
+}
+
+impl HttpError for ListSessionsError {
+    fn status(&self) -> StatusCode {
+        StatusCode::INTERNAL_SERVER_ERROR
+    }
+}
