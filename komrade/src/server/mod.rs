@@ -1,6 +1,7 @@
 mod core;
 mod dev;
 mod error;
+mod events;
 
 use std::path::Path;
 

@@ -2,22 +2,28 @@ use std::future::Future;
 use std::sync::Arc;
 
 use komrade_api_server::{ServerError, ServerOps, SessionsOps};
-use komrade_api_spec::SessionSummary;
+use komrade_api_spec::{ConsoleEvent, SessionSummary};
 use komrade_core::{Client, DefaultContext, ListSessionsOpts, RemoveSessionOpts, SessionEntry};
+use tokio::sync::broadcast;
 
 use super::error::IntoServerError;
+use super::events::EventBus;
 
 /// Production `ServerOps` adapter backed by a live core client.
 pub struct CoreServer {
     sessions: CoreSessions,
+    events: EventBus,
 }
 
 impl CoreServer {
     pub fn new(client: Client<DefaultContext>) -> Self {
+        let events = EventBus::new();
         Self {
             sessions: CoreSessions {
                 client: Arc::new(client),
+                events: events.clone(),
             },
+            events,
         }
     }
 }
@@ -28,11 +34,16 @@ impl ServerOps for CoreServer {
     fn sessions(&self) -> &CoreSessions {
         &self.sessions
     }
+
+    fn subscribe(&self) -> broadcast::Receiver<ConsoleEvent> {
+        self.events.subscribe()
+    }
 }
 
 /// Session operations backed by `komrade-core`.
 pub struct CoreSessions {
     client: Arc<Client<DefaultContext>>,
+    events: EventBus,
 }
 
 impl SessionsOps for CoreSessions {
@@ -73,7 +84,9 @@ impl SessionsOps for CoreSessions {
         force: bool,
     ) -> impl Future<Output = Result<(), ServerError>> + Send {
         let client = Arc::clone(&self.client);
+        let events = self.events.clone();
         async move {
+            let removed_id = id.clone();
             // remove_session touches git/registry (blocking).
             tokio::task::spawn_blocking(move || {
                 let opts = RemoveSessionOpts {
@@ -86,7 +99,10 @@ impl SessionsOps for CoreSessions {
                     .map_err(IntoServerError::into_server_error)
             })
             .await
-            .map_err(IntoServerError::into_server_error)?
+            .map_err(IntoServerError::into_server_error)??;
+
+            events.emit(ConsoleEvent::SessionRemoved { id: removed_id });
+            Ok(())
         }
     }
 }
