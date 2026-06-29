@@ -1,7 +1,8 @@
 use dioxus::prelude::*;
-use komrade_api_client::SessionSummary;
+use komrade_api_client::{ConsoleEvent, SessionSummary};
 
 use crate::app::core::client::use_api_client;
+use crate::app::core::events::use_console_events;
 use crate::app::shared::components::button::{Button, ButtonVariant};
 use crate::app::shared::components::card::Card;
 use crate::app::shared::components::copyable::Copyable;
@@ -10,13 +11,24 @@ use crate::app::shared::components::modal::Modal;
 use crate::app::shared::components::page_header::PageHeader;
 use crate::app::shared::time::RelativeTime;
 
-/// Fetches and renders the grid of sessions.
+/// Fetches and renders the grid of sessions, kept live via SSE.
 #[component]
 pub fn SessionsOverview() -> Element {
     let client = use_api_client();
     let mut sessions = use_resource(move || {
         let client = client.clone();
         async move { client.sessions().list().await }
+    });
+
+    // Patch the list in place as server events arrive.
+    use_console_events(move |event| match event {
+        ConsoleEvent::SessionRemoved { id } => {
+            if let Ok(mut guard) = sessions.try_write()
+                && let Some(Ok(list)) = guard.as_mut()
+            {
+                list.retain(|session| session.id != id);
+            }
+        }
     });
 
     rsx! {
@@ -34,11 +46,7 @@ pub fn SessionsOverview() -> Element {
             Some(Ok(list)) => rsx! {
                 ul { class: "grid gap-4 grid-cols-[repeat(auto-fill,minmax(18rem,1fr))]",
                     for session in list.iter() {
-                        SessionCard {
-                            key: "{session.id}",
-                            session: session.clone(),
-                            on_deleted: move |_| sessions.restart(),
-                        }
+                        SessionCard { key: "{session.id}", session: session.clone() }
                     }
                 }
             },
@@ -48,7 +56,7 @@ pub fn SessionsOverview() -> Element {
 
 /// A single session card (golden-ratio aspect).
 #[component]
-fn SessionCard(session: SessionSummary, on_deleted: EventHandler<()>) -> Element {
+fn SessionCard(session: SessionSummary) -> Element {
     let client = use_api_client();
     let when = session.created_at.relative_time();
     let id = session.id.clone();
@@ -76,9 +84,9 @@ fn SessionCard(session: SessionSummary, on_deleted: EventHandler<()>) -> Element
             let id = id.clone();
             let force = force();
             spawn(async move {
+                // On success the SSE `SessionRemoved` event drops the card.
                 if client.sessions().delete(&id, force).await.is_ok() {
                     confirming.set(false);
-                    on_deleted.call(());
                 }
             });
         }
