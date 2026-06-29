@@ -2,17 +2,33 @@ use std::future::Future;
 use std::sync::Mutex;
 
 use komrade_api_server::{ServerError, ServerOps, SessionsOps};
-use komrade_api_spec::SessionSummary;
+use komrade_api_spec::{ConsoleEvent, SessionSummary};
+use tokio::sync::broadcast;
+
+use super::events::EventBus;
 
 /// Dev `ServerOps` stub for `dimitri`, backed by seed data instead of core.
-#[derive(Default)]
 pub struct DevServer {
     sessions: DevSessions,
+    events: EventBus,
+}
+
+impl Default for DevServer {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl DevServer {
     pub fn new() -> Self {
-        Self::default()
+        let events = EventBus::new();
+        Self {
+            sessions: DevSessions {
+                sessions: Mutex::new(seed()),
+                events: events.clone(),
+            },
+            events,
+        }
     }
 }
 
@@ -22,20 +38,17 @@ impl ServerOps for DevServer {
     fn sessions(&self) -> &DevSessions {
         &self.sessions
     }
+
+    fn subscribe(&self) -> broadcast::Receiver<ConsoleEvent> {
+        self.events.subscribe()
+    }
 }
 
 /// Seeded session operations for local UI development, backed by mutable
 /// in-memory state so removes actually take effect.
 pub struct DevSessions {
     sessions: Mutex<Vec<SessionSummary>>,
-}
-
-impl Default for DevSessions {
-    fn default() -> Self {
-        Self {
-            sessions: Mutex::new(seed()),
-        }
-    }
+    events: EventBus,
 }
 
 impl SessionsOps for DevSessions {
@@ -59,6 +72,7 @@ impl SessionsOps for DevSessions {
         _force: bool,
     ) -> impl Future<Output = Result<(), ServerError>> + Send {
         self.sessions.lock().unwrap().retain(|s| s.id != id);
+        self.events.emit(ConsoleEvent::SessionRemoved { id });
         async move { Ok(()) }
     }
 }
