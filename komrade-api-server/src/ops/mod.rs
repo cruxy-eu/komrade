@@ -9,6 +9,9 @@
 
 pub mod sessions;
 
+use komrade_api_spec::ConsoleEvent;
+use tokio::sync::broadcast;
+
 pub use sessions::SessionsOps;
 
 /// Root port describing the API's domains.
@@ -17,4 +20,7 @@ pub trait ServerOps: Send + Sync + 'static {
 
     /// Session-related operations.
     fn sessions(&self) -> &Self::Sessions;
+
+    /// Subscribe to the real-time event stream (for SSE).
+    fn subscribe(&self) -> broadcast::Receiver<ConsoleEvent>;
 }
