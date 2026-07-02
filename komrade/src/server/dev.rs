@@ -2,7 +2,7 @@ use std::future::Future;
 use std::sync::Mutex;
 
 use komrade_api_server::{ServerError, ServerOps, SessionsOps};
-use komrade_api_spec::{Event, SessionSummary};
+use komrade_api_spec::{Event, SessionId, SessionSummary};
 use tokio::sync::broadcast;
 
 use super::events::EventBus;
@@ -71,6 +71,7 @@ impl SessionsOps for DevSessions {
         id: String,
         _force: bool,
     ) -> impl Future<Output = Result<(), ServerError>> + Send {
+        let id = SessionId::from(id);
         self.sessions.lock().unwrap().retain(|s| s.id != id);
         self.events.emit(Event::SessionRemoved { id });
         async move { Ok(()) }
@@ -80,21 +81,21 @@ impl SessionsOps for DevSessions {
 fn seed() -> Vec<SessionSummary> {
     vec![
         SessionSummary {
-            id: "a1b2c3d4".to_string(),
+            id: SessionId::from("a1b2c3d4"),
             branch: "feat/login".to_string(),
             prompt: "add login form".to_string(),
             created_at: "2026-06-25T14:32:00Z".to_string(),
             is_stale: false,
         },
         SessionSummary {
-            id: "e5f6a7b8".to_string(),
+            id: SessionId::from("e5f6a7b8"),
             branch: "fix/api-timeout".to_string(),
             prompt: "fix the api timeout".to_string(),
             created_at: "2026-06-26T09:10:00Z".to_string(),
             is_stale: false,
         },
         SessionSummary {
-            id: "0099aabb".to_string(),
+            id: SessionId::from("0099aabb"),
             branch: "chore/cleanup".to_string(),
             prompt: "remove dead code".to_string(),
             created_at: "2026-06-20T11:00:00Z".to_string(),

@@ -101,7 +101,9 @@ impl SessionsOps for CoreSessions {
             .await
             .map_err(IntoServerError::into_server_error)??;
 
-            events.emit(Event::SessionRemoved { id: removed_id });
+            events.emit(Event::SessionRemoved {
+                id: removed_id.into(),
+            });
             Ok(())
         }
     }
@@ -111,7 +113,7 @@ impl SessionsOps for CoreSessions {
 fn summary(entry: SessionEntry) -> SessionSummary {
     let session = entry.session;
     SessionSummary {
-        id: session.id.as_str().to_string(),
+        id: session.id.clone(),
         branch: session.branch.clone(),
         prompt: session.prompt.clone(),
         created_at: session.created_at.to_rfc3339(),
