@@ -1,53 +1,32 @@
+use komrade_kernel::SessionId;
 use nanoid::nanoid;
-use serde::{Deserialize, Serialize};
 
 const ID_ALPHABET: [char; 36] = [
     '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i',
     'j', 'k', 'l', 'm', 'n', 'o', 'p', 'q', 'r', 's', 't', 'u', 'v', 'w', 'x', 'y', 'z',
 ];
 
-/// Unique identifier for a session
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct SessionId(pub String);
+/// A generatable id. Defined here (not in kernel) because generation pulls in
+/// `nanoid`; a local trait can be implemented for kernel's foreign id types.
+pub trait Id {
+    fn generate() -> Self;
+}
 
-impl SessionId {
-    /// Generate a new random session ID
-    pub fn new() -> Self {
-        Self(nanoid!(21, &ID_ALPHABET))
-    }
-
-    pub fn as_str(&self) -> &str {
-        &self.0
+impl Id for SessionId {
+    fn generate() -> Self {
+        SessionId::from(nanoid!(21, &ID_ALPHABET))
     }
 }
 
-impl Default for SessionId {
-    fn default() -> Self {
-        Self::new()
-    }
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-impl std::fmt::Display for SessionId {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}", self.0)
-    }
-}
-
-impl From<String> for SessionId {
-    fn from(s: String) -> Self {
-        Self(s)
-    }
-}
-
-impl From<&str> for SessionId {
-    fn from(s: &str) -> Self {
-        Self(s.to_string())
-    }
-}
-
-impl AsRef<str> for SessionId {
-    fn as_ref(&self) -> &str {
-        &self.0
+    #[test]
+    fn generate_produces_distinct_21_char_ids() {
+        let a = SessionId::generate();
+        let b = SessionId::generate();
+        assert_eq!(a.as_str().len(), 21);
+        assert_ne!(a, b);
     }
 }
