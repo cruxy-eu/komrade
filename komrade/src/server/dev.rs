@@ -2,7 +2,7 @@ use std::future::Future;
 use std::sync::Mutex;
 
 use komrade_api_server::{ServerError, ServerOps, SessionsOps};
-use komrade_api_spec::{ConsoleEvent, SessionSummary};
+use komrade_api_spec::{Event, SessionSummary};
 use tokio::sync::broadcast;
 
 use super::events::EventBus;
@@ -39,7 +39,7 @@ impl ServerOps for DevServer {
         &self.sessions
     }
 
-    fn subscribe(&self) -> broadcast::Receiver<ConsoleEvent> {
+    fn subscribe(&self) -> broadcast::Receiver<Event> {
         self.events.subscribe()
     }
 }
@@ -72,7 +72,7 @@ impl SessionsOps for DevSessions {
         _force: bool,
     ) -> impl Future<Output = Result<(), ServerError>> + Send {
         self.sessions.lock().unwrap().retain(|s| s.id != id);
-        self.events.emit(ConsoleEvent::SessionRemoved { id });
+        self.events.emit(Event::SessionRemoved { id });
         async move { Ok(()) }
     }
 }

@@ -60,7 +60,7 @@ mod test_support {
             &self.sessions
         }
 
-        fn subscribe(&self) -> tokio::sync::broadcast::Receiver<komrade_api_spec::ConsoleEvent> {
+        fn subscribe(&self) -> tokio::sync::broadcast::Receiver<komrade_api_spec::Event> {
             tokio::sync::broadcast::channel(1).1
         }
     }

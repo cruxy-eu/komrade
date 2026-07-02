@@ -2,7 +2,7 @@ use std::future::Future;
 use std::sync::Arc;
 
 use komrade_api_server::{ServerError, ServerOps, SessionsOps};
-use komrade_api_spec::{ConsoleEvent, SessionSummary};
+use komrade_api_spec::{Event, SessionSummary};
 use komrade_core::{Client, DefaultContext, ListSessionsOpts, RemoveSessionOpts, SessionEntry};
 use tokio::sync::broadcast;
 
@@ -35,7 +35,7 @@ impl ServerOps for CoreServer {
         &self.sessions
     }
 
-    fn subscribe(&self) -> broadcast::Receiver<ConsoleEvent> {
+    fn subscribe(&self) -> broadcast::Receiver<Event> {
         self.events.subscribe()
     }
 }
@@ -101,7 +101,7 @@ impl SessionsOps for CoreSessions {
             .await
             .map_err(IntoServerError::into_server_error)??;
 
-            events.emit(ConsoleEvent::SessionRemoved { id: removed_id });
+            events.emit(Event::SessionRemoved { id: removed_id });
             Ok(())
         }
     }

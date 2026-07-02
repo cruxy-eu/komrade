@@ -1,5 +1,5 @@
 use dioxus::prelude::*;
-use komrade_api_client::{ConsoleEvent, SessionSummary};
+use komrade_api_client::{Event, SessionSummary};
 
 use crate::app::core::client::use_api_client;
 use crate::app::core::events::use_console_events;
@@ -20,9 +20,8 @@ pub fn SessionsOverview() -> Element {
         async move { client.sessions().list().await }
     });
 
-    // Patch the list in place as server events arrive.
     use_console_events(move |event| match event {
-        ConsoleEvent::SessionRemoved { id } => {
+        Event::SessionRemoved { id } => {
             if let Ok(mut guard) = sessions.try_write()
                 && let Some(Ok(list)) = guard.as_mut()
             {
@@ -84,7 +83,6 @@ fn SessionCard(session: SessionSummary) -> Element {
             let id = id.clone();
             let force = force();
             spawn(async move {
-                // On success the SSE `SessionRemoved` event drops the card.
                 if client.sessions().delete(&id, force).await.is_ok() {
                     confirming.set(false);
                 }

@@ -1,10 +1,10 @@
-use komrade_api_spec::ConsoleEvent;
+use komrade_api_spec::Event;
 use tokio::sync::broadcast;
 
-/// In-process fan-out of [`ConsoleEvent`]s to connected SSE clients.
+/// In-process fan-out of [`Event`]s to connected SSE clients.
 #[derive(Clone)]
 pub struct EventBus {
-    sender: broadcast::Sender<ConsoleEvent>,
+    sender: broadcast::Sender<Event>,
 }
 
 impl Default for EventBus {
@@ -20,12 +20,12 @@ impl EventBus {
     }
 
     /// Subscribe to the stream (one receiver per SSE connection).
-    pub fn subscribe(&self) -> broadcast::Receiver<ConsoleEvent> {
+    pub fn subscribe(&self) -> broadcast::Receiver<Event> {
         self.sender.subscribe()
     }
 
     /// Publish an event; dropped if there are no subscribers.
-    pub fn emit(&self, event: ConsoleEvent) {
+    pub fn emit(&self, event: Event) {
         let _ = self.sender.send(event);
     }
 }
