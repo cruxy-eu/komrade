@@ -3,7 +3,8 @@ mod matcher;
 mod registry;
 mod tree;
 
-pub use id::SessionId;
+pub use id::Id;
+pub use komrade_kernel::SessionId;
 pub use matcher::SessionMatch;
 pub use registry::{ListOpts, Registry, RegistryError, SessionStore};
 pub use tree::{SessionNode, SessionTree};
@@ -210,7 +211,7 @@ impl SessionBuilder {
 
     pub fn build(self) -> Session {
         Session {
-            id: self.id.unwrap_or_default(),
+            id: self.id.unwrap_or_else(SessionId::generate),
             path: self.path.expect("path is required"),
             branch: self.branch.expect("branch is required"),
             prompt: self.prompt.unwrap_or_default(),
