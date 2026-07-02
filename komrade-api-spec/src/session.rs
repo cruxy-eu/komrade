@@ -26,6 +26,10 @@ mod tests {
             is_stale: false,
         };
         let json = serde_json::to_string(&summary).unwrap();
+        assert_eq!(
+            json,
+            r#"{"id":"a1b2c3d4","branch":"feat/login","prompt":"add login form","created_at":"2026-06-25T14:32:00Z","is_stale":false}"#
+        );
         let back: SessionSummary = serde_json::from_str(&json).unwrap();
         assert_eq!(back, summary);
     }
