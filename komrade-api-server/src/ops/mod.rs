@@ -9,7 +9,7 @@
 
 pub mod sessions;
 
-use komrade_api_spec::ConsoleEvent;
+use komrade_api_spec::Event;
 use tokio::sync::broadcast;
 
 pub use sessions::SessionsOps;
@@ -22,5 +22,5 @@ pub trait ServerOps: Send + Sync + 'static {
     fn sessions(&self) -> &Self::Sessions;
 
     /// Subscribe to the real-time event stream (for SSE).
-    fn subscribe(&self) -> broadcast::Receiver<ConsoleEvent>;
+    fn subscribe(&self) -> broadcast::Receiver<Event>;
 }

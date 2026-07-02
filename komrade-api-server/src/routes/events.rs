@@ -9,7 +9,7 @@ use tokio_stream::wrappers::BroadcastStream;
 
 use crate::ServerOps;
 
-/// `GET /api/events` — stream real-time [`ConsoleEvent`]s over SSE.
+/// `GET /api/events` — stream real-time `komrade_api_spec::Event`s over SSE.
 pub async fn events<S: ServerOps>(
     State(ops): State<Arc<S>>,
 ) -> Sse<impl futures::Stream<Item = Result<Event, Infallible>>> {
