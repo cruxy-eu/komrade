@@ -1,3 +1,4 @@
+use komrade_kernel::SessionId;
 use serde::{Deserialize, Serialize};
 
 /// A real-time event describing a change to komrade state.
@@ -5,7 +6,7 @@ use serde::{Deserialize, Serialize};
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Event {
     /// A session was removed.
-    SessionRemoved { id: String },
+    SessionRemoved { id: SessionId },
 }
 
 #[cfg(test)]
@@ -15,7 +16,7 @@ mod tests {
     #[test]
     fn session_removed_roundtrip() {
         let event = Event::SessionRemoved {
-            id: "a1b2c3d4".to_string(),
+            id: SessionId::from("a1b2c3d4"),
         };
         let json = serde_json::to_string(&event).unwrap();
         assert_eq!(json, r#"{"type":"session_removed","id":"a1b2c3d4"}"#);

@@ -1,9 +1,10 @@
+use komrade_kernel::SessionId;
 use serde::{Deserialize, Serialize};
 
 /// A session as shown in listings.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SessionSummary {
-    pub id: String,
+    pub id: SessionId,
     pub branch: String,
     pub prompt: String,
     /// Creation time, RFC 3339.
@@ -18,7 +19,7 @@ mod tests {
     #[test]
     fn session_summary_roundtrip() {
         let summary = SessionSummary {
-            id: "a1b2c3d4".to_string(),
+            id: SessionId::from("a1b2c3d4"),
             branch: "feat/login".to_string(),
             prompt: "add login form".to_string(),
             created_at: "2026-06-25T14:32:00Z".to_string(),
