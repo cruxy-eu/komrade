@@ -58,7 +58,7 @@ pub fn SessionsOverview() -> Element {
 fn SessionCard(session: SessionSummary) -> Element {
     let client = use_api_client();
     let when = session.created_at.relative_time();
-    let id = session.id.clone();
+    let id = session.id.to_string();
     let branch = session.branch.clone();
     let mut confirming = use_signal(|| false);
     let mut force = use_signal(|| false);

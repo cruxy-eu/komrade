@@ -10,7 +10,7 @@ pub use sessions::{SessionsApi, SessionsError};
 
 // Re-export the spec types that appear in this client's API surface, so
 // consumers depend on the client alone, not on komrade-api-spec directly.
-pub use komrade_api_spec::{Event, HealthResponse, SessionSummary};
+pub use komrade_api_spec::{Event, HealthResponse, SessionId, SessionSummary};
 
 #[derive(Clone)]
 pub struct ApiClient {
