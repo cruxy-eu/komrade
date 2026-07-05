@@ -1,4 +1,4 @@
-use komrade_kernel::{IssueNumber, PhaseId, SessionId};
+use komrade_kernel::{IssueNumber, IssueTitle, PhaseId, SessionId};
 use serde::{Deserialize, Serialize};
 
 /// A real-time event describing a change to komrade state.
@@ -11,7 +11,7 @@ pub enum Event {
     IssueCreated {
         number: IssueNumber,
         phase: PhaseId,
-        title: String,
+        title: IssueTitle,
         description: String,
     },
 }
@@ -36,7 +36,7 @@ mod tests {
         let event = Event::IssueCreated {
             number: komrade_kernel::IssueNumber::from(7),
             phase: komrade_kernel::PhaseId::new("backlog"),
-            title: "Add dark mode".into(),
+            title: komrade_kernel::IssueTitle::new("Add dark mode").unwrap(),
             description: "Respect the system preference.".into(),
         };
         let json = serde_json::to_string(&event).unwrap();

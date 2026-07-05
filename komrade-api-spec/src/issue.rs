@@ -1,4 +1,4 @@
-use komrade_kernel::{IssueNumber, PhaseId};
+use komrade_kernel::{IssueNumber, IssueTitle, PhaseId};
 use serde::{Deserialize, Serialize};
 
 /// An issue as shown in listings.
@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 pub struct IssueSummary {
     pub number: IssueNumber,
     pub phase: PhaseId,
-    pub title: String,
+    pub title: IssueTitle,
     pub description: String,
 }
 
@@ -41,10 +41,14 @@ mod tests {
         let summary = IssueSummary {
             number: IssueNumber::from(1),
             phase: PhaseId::new("backlog"),
-            title: "Add dark mode".into(),
+            title: IssueTitle::new("Add dark mode").unwrap(),
             description: "Respect the system preference.".into(),
         };
         let json = serde_json::to_string(&summary).unwrap();
+        assert_eq!(
+            json,
+            r#"{"number":1,"phase":"backlog","title":"Add dark mode","description":"Respect the system preference."}"#
+        );
         let back: IssueSummary = serde_json::from_str(&json).unwrap();
         assert_eq!(back, summary);
     }

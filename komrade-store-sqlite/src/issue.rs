@@ -1,6 +1,6 @@
 //! An [`IssueRepository`] over a shared database handle.
 
-use komrade_issue::{Issue, IssueRepository, IssueRepositoryError};
+use komrade_issue::{Issue, IssueRepository, IssueRepositoryError, IssueTitle};
 use komrade_kernel::{IssueNumber, PhaseId};
 use turso::Database;
 
@@ -54,7 +54,7 @@ impl IssueRepository for SqliteIssueRepository {
             (
                 issue.number.value() as i64,
                 issue.phase.as_str().to_string(),
-                issue.title,
+                String::from(issue.title),
                 issue.description,
             ),
         )
@@ -111,10 +111,13 @@ fn issue_number(row: &turso::Row, idx: usize) -> Result<IssueNumber, IssueReposi
 
 /// Rebuild an [`Issue`] from a result row.
 fn row_to_issue(row: &turso::Row) -> Result<Issue, IssueRepositoryError> {
+    let title = IssueTitle::try_from(text(row, 2)?).map_err(|e| {
+        IssueRepositoryError::Backend(format!("stored title is invalid (data corruption): {e}"))
+    })?;
     Ok(Issue {
         number: issue_number(row, 0)?,
         phase: PhaseId::from(text(row, 1)?),
-        title: text(row, 2)?,
+        title,
         description: text(row, 3)?,
     })
 }
@@ -131,7 +134,7 @@ mod tests {
         Issue {
             number: IssueNumber::from(number),
             phase: PhaseId::new("backlog"),
-            title: "First".into(),
+            title: IssueTitle::new("First").unwrap(),
             description: "desc".into(),
         }
     }
@@ -149,7 +152,7 @@ mod tests {
         let all = repo.list().await.unwrap();
         assert_eq!(all.len(), 1);
         let got = repo.get(&IssueNumber::from(1)).await.unwrap().unwrap();
-        assert_eq!(got.title, "First");
+        assert_eq!(got.title.as_str(), "First");
         assert_eq!(got.number, IssueNumber::from(1));
         assert_eq!(got.phase, PhaseId::new("backlog"));
     }

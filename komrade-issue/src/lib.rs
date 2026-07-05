@@ -7,7 +7,7 @@
 pub mod numbers;
 pub mod repository;
 
-pub use komrade_kernel::{IssueNumber, PhaseId};
+pub use komrade_kernel::{IssueNumber, IssueTitle, IssueTitleError, PhaseId};
 pub use numbers::{NumberError, next_issue_number};
 pub use repository::{IssueRepository, IssueRepositoryError};
 
@@ -22,7 +22,7 @@ pub struct Issue {
     pub number: IssueNumber,
     /// Which workflow phase the issue sits in.
     pub phase: PhaseId,
-    pub title: String,
+    pub title: IssueTitle,
     /// Free text; a future agent session's prompt draws from this.
     pub description: String,
 }
@@ -36,7 +36,7 @@ mod tests {
         let issue = Issue {
             number: IssueNumber::from(1),
             phase: PhaseId::new("backlog"),
-            title: "Add dark mode".into(),
+            title: IssueTitle::new("Add dark mode").unwrap(),
             description: "Respect the system preference.".into(),
         };
         let json = serde_json::to_string(&issue).unwrap();

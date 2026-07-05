@@ -8,6 +8,8 @@
 
 use dioxus::prelude::*;
 
+use komrade_api_client::IssueTitle;
+
 use crate::app::features::tickets::states::store::{TicketsStore, use_tickets_store};
 use crate::app::features::tickets::{Ticket, TicketId};
 use crate::app::features::workflow::states::store::use_workflow_store;
@@ -99,8 +101,8 @@ pub fn LaneColumn(phase: Phase) -> Element {
         let phase_id = phase.id.clone();
         let store = store.clone();
         move |_| {
-            let title = new_title().trim().to_string();
-            if !title.is_empty() {
+            let title = new_title();
+            if IssueTitle::new(title.clone()).is_ok() {
                 store.create(
                     title,
                     new_description().trim().to_string(),

@@ -6,7 +6,7 @@
 //! command's concern.
 
 use komrade_issue::{Issue, IssueRepository, next_issue_number};
-use komrade_kernel::{IssueNumber, PhaseId};
+use komrade_kernel::{IssueNumber, IssueTitle, PhaseId};
 use serde::Serialize;
 
 use crate::{Event, FailureEvent, Store, command};
@@ -16,7 +16,7 @@ use crate::{Event, FailureEvent, Store, command};
 pub struct IssueCreated {
     pub number: IssueNumber,
     pub phase: PhaseId,
-    pub title: String,
+    pub title: IssueTitle,
     pub description: String,
 }
 
@@ -27,6 +27,9 @@ impl Event for IssueCreated {
 /// Why creating an issue failed.
 #[derive(Debug, PartialEq, Serialize, thiserror::Error)]
 pub enum CreateIssueFailed {
+    /// The title was empty or whitespace-only.
+    #[error("title cannot be empty")]
+    EmptyTitle,
     /// The requested phase is not part of the workflow.
     #[error("unknown phase: {0}")]
     UnknownPhase(PhaseId),
@@ -49,6 +52,7 @@ pub async fn create_issue<S: Store>(
     description: String,
     phase: Option<PhaseId>,
 ) -> Result<IssueCreated, CreateIssueFailed> {
+    let title = IssueTitle::new(title).map_err(|_| CreateIssueFailed::EmptyTitle)?;
     let phase = phase.unwrap_or_else(|| PhaseId::from("backlog"));
     if store.workflow().phase(&phase).is_none() {
         return Err(CreateIssueFailed::UnknownPhase(phase));
@@ -60,13 +64,13 @@ pub async fn create_issue<S: Store>(
     let issue = Issue {
         number,
         phase,
-        title,
+        title: title.clone(),
         description,
     };
     let created = IssueCreated {
         number: issue.number,
         phase: issue.phase.clone(),
-        title: issue.title.clone(),
+        title,
         description: issue.description.clone(),
     };
     store
@@ -92,7 +96,7 @@ mod tests {
             .unwrap();
         assert_eq!(created.phase, PhaseId::from("backlog"));
         assert_eq!(created.number, IssueNumber::from(1));
-        assert_eq!(created.title, "Title");
+        assert_eq!(created.title, IssueTitle::new("Title").unwrap());
         assert_eq!(created.description, "Desc");
     }
 
@@ -103,6 +107,15 @@ mod tests {
             .await
             .unwrap_err();
         assert_eq!(err, CreateIssueFailed::UnknownPhase(PhaseId::from("nope")));
+    }
+
+    #[tokio::test]
+    async fn rejects_empty_title() {
+        let store = MockStore::default();
+        let err = create_issue(&store, "   ".into(), "d".into(), None)
+            .await
+            .unwrap_err();
+        assert_eq!(err, CreateIssueFailed::EmptyTitle);
     }
 
     #[tokio::test]

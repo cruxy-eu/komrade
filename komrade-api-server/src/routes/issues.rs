@@ -68,6 +68,6 @@ mod tests {
             .await
             .unwrap();
         let issue: IssueSummary = serde_json::from_slice(&bytes).unwrap();
-        assert_eq!(issue.title, "T");
+        assert_eq!(issue.title.as_str(), "T");
     }
 }

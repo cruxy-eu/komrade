@@ -3,8 +3,8 @@ use std::sync::Mutex;
 
 use komrade_api_server::{IssuesOps, ServerError, ServerOps, SessionsOps, WorkflowOps};
 use komrade_api_spec::{
-    CreateIssueRequest, Event, IssueNumber, IssueSummary, Phase, PhaseAction, PhaseId, SessionId,
-    SessionSummary, Workflow,
+    CreateIssueRequest, Event, IssueNumber, IssueSummary, IssueTitle, Phase, PhaseAction, PhaseId,
+    SessionId, SessionSummary, Workflow,
 };
 use tokio::sync::broadcast;
 
@@ -116,27 +116,37 @@ impl IssuesOps for DevIssues {
         &self,
         request: CreateIssueRequest,
     ) -> impl Future<Output = Result<IssueSummary, ServerError>> + Send {
-        let phase = request.phase.unwrap_or_else(|| PhaseId::from("backlog"));
-        let summary = {
-            let mut issues = self.issues.lock().unwrap();
-            let number =
-                IssueNumber::from(issues.iter().map(|i| i.number.value()).max().unwrap_or(0) + 1);
-            let summary = IssueSummary {
-                number,
-                phase: phase.clone(),
-                title: request.title.clone(),
-                description: request.description.clone(),
+        let result: Result<IssueSummary, ServerError> = (|| {
+            let title = IssueTitle::new(request.title).map_err(|_| {
+                ServerError::new(
+                    axum::http::StatusCode::UNPROCESSABLE_ENTITY,
+                    "title cannot be empty",
+                )
+            })?;
+            let phase = request.phase.unwrap_or_else(|| PhaseId::from("backlog"));
+            let summary = {
+                let mut issues = self.issues.lock().unwrap();
+                let number = IssueNumber::from(
+                    issues.iter().map(|i| i.number.value()).max().unwrap_or(0) + 1,
+                );
+                let summary = IssueSummary {
+                    number,
+                    phase: phase.clone(),
+                    title: title.clone(),
+                    description: request.description.clone(),
+                };
+                issues.push(summary.clone());
+                summary
             };
-            issues.push(summary.clone());
-            summary
-        };
-        self.events.emit(Event::IssueCreated {
-            number: summary.number,
-            phase,
-            title: request.title,
-            description: request.description,
-        });
-        async move { Ok(summary) }
+            self.events.emit(Event::IssueCreated {
+                number: summary.number,
+                phase,
+                title,
+                description: request.description,
+            });
+            Ok(summary)
+        })();
+        async move { result }
     }
 }
 
@@ -180,7 +190,7 @@ fn seed_issues() -> Vec<IssueSummary> {
     let issue = |number: u64, phase: &str, title: &str, description: &str| IssueSummary {
         number: IssueNumber::from(number),
         phase: PhaseId::from(phase),
-        title: title.into(),
+        title: IssueTitle::new(title).unwrap(),
         description: description.into(),
     };
     vec![

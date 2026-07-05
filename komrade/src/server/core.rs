@@ -220,6 +220,9 @@ fn create_issue_error(err: komrade_usecase::CreateIssueFailed) -> ServerError {
     use komrade_usecase::CreateIssueFailed;
     let message = err.to_string();
     match err {
+        CreateIssueFailed::EmptyTitle => {
+            ServerError::new(StatusCode::UNPROCESSABLE_ENTITY, message)
+        }
         CreateIssueFailed::UnknownPhase(_) => {
             ServerError::new(StatusCode::UNPROCESSABLE_ENTITY, message)
         }

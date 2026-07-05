@@ -15,8 +15,8 @@ pub use workflow::{WorkflowApi, WorkflowError};
 // Re-export the spec types that appear in this client's API surface, so
 // consumers depend on the client alone, not on komrade-api-spec directly.
 pub use komrade_api_spec::{
-    CreateIssueRequest, Event, HealthResponse, IssueSummary, ListIssuesResponse, Phase,
-    PhaseAction, PhaseId, SessionId, SessionSummary, Workflow,
+    CreateIssueRequest, Event, HealthResponse, IssueSummary, IssueTitle, IssueTitleError,
+    ListIssuesResponse, Phase, PhaseAction, PhaseId, SessionId, SessionSummary, Workflow,
 };
 
 #[derive(Clone)]

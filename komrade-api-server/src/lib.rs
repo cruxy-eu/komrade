@@ -49,7 +49,8 @@ pub(crate) use test_support::TestOps;
 mod test_support {
     use super::*;
     use komrade_api_spec::{
-        CreateIssueRequest, IssueNumber, IssueSummary, PhaseId, SessionSummary, Workflow,
+        CreateIssueRequest, IssueNumber, IssueSummary, IssueTitle, PhaseId, SessionSummary,
+        Workflow,
     };
 
     #[derive(Default)]
@@ -86,7 +87,7 @@ mod test_support {
                 Ok(IssueSummary {
                     number: IssueNumber::from(1),
                     phase: request.phase.unwrap_or_else(|| PhaseId::from("backlog")),
-                    title: request.title,
+                    title: IssueTitle::new(request.title).unwrap(),
                     description: request.description,
                 })
             }
