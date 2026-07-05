@@ -7,8 +7,12 @@ use turso::Database;
 ///
 /// Each counter operation opens its own connection via [`crate::connect`],
 /// which sets `busy_timeout` so that a second concurrent writer waits for the
-/// WAL write lock instead of receiving `SQLITE_BUSY`.  No application-level
-/// lock or retry loop is required.
+/// WAL write lock instead of receiving `SQLITE_BUSY`.
+/// No application-level lock or retry loop is required.
+///
+/// Counter rows are created on first mint via a single atomic upsert
+/// (`INSERT ... ON CONFLICT DO UPDATE ... RETURNING`); no separate seed write
+/// is needed.
 #[derive(Clone)]
 pub struct SqliteCounters {
     db: Database,
@@ -42,23 +46,17 @@ impl Counter for SqliteCounter {
     async fn next(&self) -> Result<u64, CounterError> {
         let conn = crate::connect(&self.db).map_err(backend)?;
 
-        // Ensure the row exists at 0 (idempotent — safe under concurrent mints).
-        conn.execute(
-            "INSERT OR IGNORE INTO counters (name, value) VALUES (?1, 0)",
-            [self.name.clone()],
-        )
-        .await
-        .map_err(backend)?;
-
-        // Atomically increment and return the new value in one statement.
-        // `UPDATE ... RETURNING` is supported by turso 0.6.1 (libSQL parser
-        // has the RETURNING clause).  Each mint runs on its own connection;
-        // WAL serializes concurrent writes so every call sees its own distinct
-        // post-increment value.  `busy_timeout` (set by `crate::connect`)
-        // makes a colliding writer wait for the lock rather than error.
+        // One atomic upsert: first mint for a name inserts the row at 1;
+        // every later mint conflicts on the primary key and increments the
+        // existing value — RETURNING the new value in the same statement.
+        // turso 0.6.1 supports `INSERT ... ON CONFLICT DO UPDATE ... RETURNING`.
+        // WAL serializes concurrent writers; `busy_timeout` (set by
+        // `crate::connect`) makes a colliding writer wait rather than error.
         let mut rows = conn
             .query(
-                "UPDATE counters SET value = value + 1 WHERE name = ?1 RETURNING value",
+                "INSERT INTO counters (name, value) VALUES (?1, 1) \
+                 ON CONFLICT(name) DO UPDATE SET value = counters.value + 1 \
+                 RETURNING value",
                 [self.name.clone()],
             )
             .await
@@ -68,7 +66,7 @@ impl Counter for SqliteCounter {
             .next()
             .await
             .map_err(backend)?
-            .ok_or_else(|| CounterError::Backend("counter row missing after UPDATE".into()))?;
+            .ok_or_else(|| CounterError::Backend("counter upsert returned no row".into()))?;
 
         let value = *row
             .get_value(0)
