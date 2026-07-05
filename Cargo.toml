@@ -14,10 +14,10 @@ members = [
     "komrade-kernel",
     "komrade-logging",
     "komrade-pty",
-    "komrade-tmux",
-    "komrade-tmux-layout",
     "komrade-store-sqlite",
     "komrade-ticket",
+    "komrade-tmux",
+    "komrade-tmux-layout",
     "komrade-workflow",
 ]
 resolver = "2"
@@ -49,26 +49,26 @@ tempfile = "3"
 globset = "0.4"
 axum = "0.8"
 tower-http = { version = "0.7", features = ["fs", "trace"] }
+turso = "0.6.1"
 dioxus = { version = "0.7.9", features = ["web", "router"] }
 komrade = { path = "komrade" }
-komrade-console = { path = "komrade-console" }
 komrade-agent = { path = "komrade-agent" }
 komrade-api-client = { path = "komrade-api-client" }
 komrade-api-server = { path = "komrade-api-server" }
 komrade-api-spec = { path = "komrade-api-spec" }
 komrade-check-git = { path = "komrade-check-git" }
+komrade-console = { path = "komrade-console" }
 komrade-core = { path = "komrade-core" }
+komrade-dtach = { path = "komrade-dtach" }
 komrade-git = { path = "komrade-git" }
 komrade-kernel = { path = "komrade-kernel" }
-komrade-ticket = { path = "komrade-ticket" }
-komrade-workflow = { path = "komrade-workflow" }
-komrade-store-sqlite = { path = "komrade-store-sqlite" }
-turso = "0.6.1"
 komrade-logging = { path = "komrade-logging" }
-komrade-tmux = { path = "komrade-tmux" }
 komrade-pty = { path = "komrade-pty" }
-komrade-dtach = { path = "komrade-dtach" }
+komrade-store-sqlite = { path = "komrade-store-sqlite" }
+komrade-ticket = { path = "komrade-ticket" }
+komrade-tmux = { path = "komrade-tmux" }
 komrade-tmux-layout = { path = "komrade-tmux-layout" }
+komrade-workflow = { path = "komrade-workflow" }
 serde_json = "1"
 serde_yaml = "0.9"
 proptest = "1"

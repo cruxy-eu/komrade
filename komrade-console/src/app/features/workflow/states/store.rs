@@ -1,8 +1,8 @@
 //! Reactive store for the [`Workflow`].
 //!
-//! The workflow is small and mostly static (phases are hardcoded), so this
-//! store keeps the whole [`Workflow`] in one reactive cell rather than scoping
-//! per phase. Reads clone out plain values; the view never holds a lock.
+//! The store holds a [`Workflow`] fetched from the API, seeded empty until the
+//! fetch resolves.
+//! Reads clone out plain values; the view never holds a lock.
 
 use dioxus::prelude::*;
 

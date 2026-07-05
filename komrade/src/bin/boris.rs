@@ -15,6 +15,7 @@ struct Args {
     #[clap(long, env = "KOMRADE_ASSETS")]
     assets: Option<PathBuf>,
 
+    /// Path to the Turso ticket database (created if absent).
     #[clap(long, env = "KOMRADE_DATABASE", default_value = "komrade.db")]
     database: String,
 }
