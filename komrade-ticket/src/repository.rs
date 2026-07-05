@@ -9,7 +9,7 @@ use std::future::Future;
 
 use komrade_kernel::{PhaseId, TicketId};
 
-use crate::{Ticket, TicketState};
+use crate::Ticket;
 
 /// An error raised by a [`TicketRepository`].
 #[derive(Debug, thiserror::Error)]
@@ -45,13 +45,6 @@ pub trait TicketRepository: Send + Sync {
         &self,
         id: &TicketId,
         phase: PhaseId,
-    ) -> impl Future<Output = Result<(), TicketRepositoryError>> + Send;
-
-    /// Set a ticket's run-state.
-    fn set_state(
-        &self,
-        id: &TicketId,
-        state: TicketState,
     ) -> impl Future<Output = Result<(), TicketRepositoryError>> + Send;
 
     /// Delete a ticket.

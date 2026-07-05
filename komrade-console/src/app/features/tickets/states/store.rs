@@ -85,8 +85,12 @@ pub fn use_tickets_store_provider() {
         let client = client.clone();
         let mut tickets = tickets;
         async move {
-            if let Ok(list) = client.tickets().list().await {
-                let map = list.into_iter().map(|t| (t.id.clone(), t)).collect();
+            if let Ok(response) = client.tickets().list().await {
+                let map = response
+                    .tickets
+                    .into_iter()
+                    .map(|t| (t.id.clone(), t))
+                    .collect();
                 *tickets.write() = map;
             }
         }

@@ -3555,8 +3555,10 @@ dependencies = [
 name = "komrade-store-sqlite"
 version = "0.1.0"
 dependencies = [
+ "dirs",
  "komrade-kernel",
  "komrade-ticket",
+ "thiserror 2.0.17",
  "tokio",
  "turso",
 ]

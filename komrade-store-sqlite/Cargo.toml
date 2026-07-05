@@ -5,12 +5,14 @@ edition.workspace = true
 authors.workspace = true
 license.workspace = true
 rust-version.workspace = true
-description = "Turso/libSQL-backed TicketRepository for komrade"
+description = "Embedded SQLite persistence for komrade"
 
 [dependencies]
 komrade-ticket.workspace = true
 komrade-kernel.workspace = true
 turso.workspace = true
+thiserror.workspace = true
+dirs.workspace = true
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["rt", "macros"] }

@@ -29,9 +29,7 @@ impl CoreServer {
                 client: Arc::new(client),
                 events: events.clone(),
             },
-            tickets: CoreTickets {
-                repo: Arc::new(tickets),
-            },
+            tickets: CoreTickets { repo: tickets },
             workflow: CoreWorkflow,
             events,
         }
@@ -141,15 +139,15 @@ fn summary(entry: SessionEntry) -> SessionSummary {
     }
 }
 
-/// Ticket operations backed by a Turso store.
+/// Ticket operations backed by the SQLite store.
 pub struct CoreTickets {
-    repo: Arc<SqliteTicketRepository>,
+    repo: SqliteTicketRepository,
 }
 
 impl TicketsOps for CoreTickets {
     #[allow(clippy::manual_async_fn)]
     fn list(&self) -> impl Future<Output = Result<Vec<TicketSummary>, ServerError>> + Send {
-        let repo = Arc::clone(&self.repo);
+        let repo = self.repo.clone();
         async move {
             let tickets = repo
                 .list()
