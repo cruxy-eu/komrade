@@ -46,7 +46,7 @@ tempfile = "3"
 globset = "0.4"
 axum = "0.8"
 tower-http = { version = "0.7", features = ["fs", "trace"] }
-dioxus = { version = "0.7.9", features = ["web"] }
+dioxus = { version = "0.7.9", features = ["web", "router"] }
 komrade = { path = "komrade" }
 komrade-console = { path = "komrade-console" }
 komrade-agent = { path = "komrade-agent" }
