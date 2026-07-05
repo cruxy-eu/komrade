@@ -10,6 +10,7 @@ description = "Embedded SQLite persistence for komrade"
 [dependencies]
 komrade-issue.workspace = true
 komrade-kernel.workspace = true
+komrade-counter.workspace = true
 turso.workspace = true
 thiserror.workspace = true
 dirs.workspace = true

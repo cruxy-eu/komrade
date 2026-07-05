@@ -67,6 +67,11 @@ impl SqliteStore {
     pub fn issues(&self) -> SqliteIssueRepository {
         SqliteIssueRepository::new(Arc::clone(&self.conn))
     }
+
+    /// A registry of named counters over this store's connection.
+    pub fn counters(&self) -> crate::counters::SqliteCounters {
+        crate::counters::SqliteCounters::new(Arc::clone(&self.conn))
+    }
 }
 
 /// Map a database error into a [`StoreError`].
@@ -82,6 +87,15 @@ async fn migrate(conn: &Connection) -> Result<(), StoreError> {
             phase       TEXT NOT NULL,
             title       TEXT NOT NULL,
             description TEXT NOT NULL
+        )"#,
+        (),
+    )
+    .await
+    .map_err(db_err)?;
+    conn.execute(
+        r#"CREATE TABLE IF NOT EXISTS counters (
+            name  TEXT PRIMARY KEY,
+            value INTEGER NOT NULL
         )"#,
         (),
     )
