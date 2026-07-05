@@ -7,8 +7,9 @@ use turso::Database;
 ///
 /// Each counter operation opens its own connection; turso's WAL mode serializes
 /// concurrent writers at the database level.  When two writers collide, turso
-/// returns `Busy`; the counter retries until the write succeeds.  No
-/// application-level lock is required.
+/// returns `Busy`; the counter retries up to [`MAX_ATTEMPTS`] times, yielding
+/// cooperatively to the async runtime before each retry so the writer holding
+/// the lock can make progress.  No application-level lock is required.
 #[derive(Clone)]
 pub struct SqliteCounters {
     db: Database,
@@ -45,15 +46,48 @@ fn is_busy_counter(err: &CounterError) -> bool {
     msg.contains("database is locked") || msg.contains("Busy") || msg.contains("SQLITE_BUSY")
 }
 
+/// Maximum number of times [`SqliteCounter::next`] will retry on a busy/locked
+/// database before giving up with an error.
+const MAX_ATTEMPTS: usize = 256;
+
+/// Cooperatively yield `n` times to the async runtime, runtime-agnostic (no
+/// tokio dependency).  Yielding multiple times gives writers holding the lock
+/// enough async poll cycles to complete their multi-step operation (connect,
+/// INSERT, UPDATE, fetch) before we retry.
+async fn yield_n(n: usize) {
+    for _ in 0..n {
+        let mut yielded = false;
+        std::future::poll_fn(|cx| {
+            if yielded {
+                std::task::Poll::Ready(())
+            } else {
+                yielded = true;
+                cx.waker().wake_by_ref();
+                std::task::Poll::Pending
+            }
+        })
+        .await;
+    }
+}
+
 impl Counter for SqliteCounter {
     async fn next(&self) -> Result<u64, CounterError> {
-        loop {
+        let mut last_err = None;
+        for _ in 0..MAX_ATTEMPTS {
             match self.try_next().await {
                 Ok(v) => return Ok(v),
-                Err(ref e) if is_busy_counter(e) => continue,
+                Err(e) if is_busy_counter(&e) => {
+                    last_err = Some(e);
+                    // Yield multiple poll cycles so the writer holding the lock
+                    // has time to complete its multi-step async operation before
+                    // we retry.
+                    yield_n(16).await;
+                }
                 Err(e) => return Err(e),
             }
         }
+        Err(last_err
+            .unwrap_or_else(|| CounterError::Backend("counter busy: retries exhausted".into())))
     }
 }
 
