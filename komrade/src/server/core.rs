@@ -1,28 +1,38 @@
 use std::future::Future;
 use std::sync::Arc;
 
-use komrade_api_server::{ServerError, ServerOps, SessionsOps};
-use komrade_api_spec::{Event, SessionSummary};
+use komrade_api_server::{ServerError, ServerOps, SessionsOps, TicketsOps, WorkflowOps};
+use komrade_api_spec::{Event, SessionSummary, TicketSummary, WorkflowView};
 use komrade_core::{Client, DefaultContext, ListSessionsOpts, RemoveSessionOpts, SessionEntry};
+use komrade_store_sqlite::SqliteTicketRepository;
+use komrade_ticket::TicketRepository;
+use komrade_workflow::Workflow;
 use tokio::sync::broadcast;
 
+use super::convert::{ticket_summary, workflow_view};
 use super::error::IntoServerError;
 use super::events::EventBus;
 
 /// Production `ServerOps` adapter backed by a live core client.
 pub struct CoreServer {
     sessions: CoreSessions,
+    tickets: CoreTickets,
+    workflow: CoreWorkflow,
     events: EventBus,
 }
 
 impl CoreServer {
-    pub fn new(client: Client<DefaultContext>) -> Self {
+    pub fn new(client: Client<DefaultContext>, tickets: SqliteTicketRepository) -> Self {
         let events = EventBus::new();
         Self {
             sessions: CoreSessions {
                 client: Arc::new(client),
                 events: events.clone(),
             },
+            tickets: CoreTickets {
+                repo: Arc::new(tickets),
+            },
+            workflow: CoreWorkflow,
             events,
         }
     }
@@ -30,9 +40,19 @@ impl CoreServer {
 
 impl ServerOps for CoreServer {
     type Sessions = CoreSessions;
+    type Tickets = CoreTickets;
+    type Workflow = CoreWorkflow;
 
     fn sessions(&self) -> &CoreSessions {
         &self.sessions
+    }
+
+    fn tickets(&self) -> &CoreTickets {
+        &self.tickets
+    }
+
+    fn workflow(&self) -> &CoreWorkflow {
+        &self.workflow
     }
 
     fn subscribe(&self) -> broadcast::Receiver<Event> {
@@ -118,6 +138,35 @@ fn summary(entry: SessionEntry) -> SessionSummary {
         prompt: session.prompt.clone(),
         created_at: session.created_at.to_rfc3339(),
         is_stale: session.is_stale(),
+    }
+}
+
+/// Ticket operations backed by a Turso store.
+pub struct CoreTickets {
+    repo: Arc<SqliteTicketRepository>,
+}
+
+impl TicketsOps for CoreTickets {
+    #[allow(clippy::manual_async_fn)]
+    fn list(&self) -> impl Future<Output = Result<Vec<TicketSummary>, ServerError>> + Send {
+        let repo = Arc::clone(&self.repo);
+        async move {
+            let tickets = repo
+                .list()
+                .await
+                .map_err(|e| ServerError::internal(e.to_string()))?;
+            Ok(tickets.into_iter().map(ticket_summary).collect())
+        }
+    }
+}
+
+/// Workflow operations — hardcoded for now.
+pub struct CoreWorkflow;
+
+impl WorkflowOps for CoreWorkflow {
+    #[allow(clippy::manual_async_fn)]
+    fn get(&self) -> impl Future<Output = Result<WorkflowView, ServerError>> + Send {
+        async { Ok(workflow_view(Workflow::default_workflow())) }
     }
 }
 

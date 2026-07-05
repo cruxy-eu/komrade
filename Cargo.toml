@@ -61,6 +61,8 @@ komrade-core = { path = "komrade-core" }
 komrade-git = { path = "komrade-git" }
 komrade-kernel = { path = "komrade-kernel" }
 komrade-ticket = { path = "komrade-ticket" }
+komrade-workflow = { path = "komrade-workflow" }
+komrade-store-sqlite = { path = "komrade-store-sqlite" }
 turso = "0.6.1"
 komrade-logging = { path = "komrade-logging" }
 komrade-tmux = { path = "komrade-tmux" }

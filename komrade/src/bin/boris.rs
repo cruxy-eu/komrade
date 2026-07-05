@@ -14,6 +14,9 @@ struct Args {
     /// Directory holding the built console bundle to serve. API-only if unset.
     #[clap(long, env = "KOMRADE_ASSETS")]
     assets: Option<PathBuf>,
+
+    #[clap(long, env = "KOMRADE_DATABASE", default_value = "komrade.db")]
+    database: String,
 }
 
 #[tokio::main]
@@ -23,7 +26,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args = Args::parse();
     let config = ConfigResolver::load(None)?;
     let client = Client::from_config(config)?;
-    let ops = Arc::new(CoreServer::new(client));
+    let tickets = komrade_store_sqlite::SqliteTicketRepository::open(&args.database).await?;
+    let ops = Arc::new(CoreServer::new(client, tickets));
 
     let mut app = komrade_api_server::router(ops);
     if let Some(assets) = &args.assets {
