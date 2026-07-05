@@ -3534,10 +3534,12 @@ dependencies = [
 name = "komrade-issue"
 version = "0.1.0"
 dependencies = [
+ "komrade-counter",
  "komrade-kernel",
  "serde",
  "serde_json",
  "thiserror 2.0.17",
+ "tokio",
 ]
 
 [[package]]

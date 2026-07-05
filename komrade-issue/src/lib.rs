@@ -4,9 +4,11 @@
 //! also carries derived run-state — is a separate, view-side concept and lives
 //! in the console, not here.
 
+pub mod numbers;
 pub mod repository;
 
 pub use komrade_kernel::{IssueNumber, PhaseId};
+pub use numbers::{NumberError, next_issue_number};
 pub use repository::{IssueRepository, IssueRepositoryError};
 
 use serde::{Deserialize, Serialize};
