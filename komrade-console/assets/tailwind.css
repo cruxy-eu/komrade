@@ -247,6 +247,9 @@
   .mt-auto {
     margin-top: auto;
   }
+  .mr-1 {
+    margin-right: calc(var(--spacing) * 1);
+  }
   .mb-6 {
     margin-bottom: calc(var(--spacing) * 6);
   }
