@@ -12,6 +12,7 @@ komrade-kernel.workspace = true
 komrade-issue.workspace = true
 komrade-workflow.workspace = true
 komrade-counter.workspace = true
+komrade-usecase-macros.workspace = true
 serde.workspace = true
 thiserror.workspace = true
 

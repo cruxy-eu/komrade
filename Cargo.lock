@@ -3611,11 +3611,21 @@ dependencies = [
  "komrade-counter",
  "komrade-issue",
  "komrade-kernel",
+ "komrade-usecase-macros",
  "komrade-workflow",
  "serde",
  "serde_json",
  "thiserror 2.0.17",
  "tokio",
+]
+
+[[package]]
+name = "komrade-usecase-macros"
+version = "0.1.0"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn",
 ]
 
 [[package]]

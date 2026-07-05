@@ -3,5 +3,6 @@
 mod store;
 mod traits;
 
+pub use komrade_usecase_macros::{command, query};
 pub use store::Store;
 pub use traits::{Command, Event, FailureEvent, Query};

@@ -21,6 +21,7 @@ members = [
     "komrade-workflow",
     "komrade-counter",
     "komrade-usecase",
+    "komrade-usecase-macros",
 ]
 resolver = "2"
 
@@ -73,8 +74,12 @@ komrade-tmux-layout = { path = "komrade-tmux-layout" }
 komrade-workflow = { path = "komrade-workflow" }
 komrade-counter = { path = "komrade-counter" }
 komrade-usecase = { path = "komrade-usecase" }
+komrade-usecase-macros = { path = "komrade-usecase-macros" }
 serde_json = "1"
 serde_yaml = "0.9"
+syn = { version = "2", features = ["full"] }
+quote = "1"
+proc-macro2 = "1"
 proptest = "1"
 which = "7"
 
