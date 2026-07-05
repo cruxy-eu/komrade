@@ -6,17 +6,18 @@
 
 pub mod repository;
 
-pub use komrade_kernel::{IssueId, PhaseId};
+pub use komrade_kernel::{IssueNumber, PhaseId};
 pub use repository::{IssueRepository, IssueRepositoryError};
 
 use serde::{Deserialize, Serialize};
 
 /// A single issue: a numbered unit of work in a workflow phase.
+///
+/// The [`number`](Issue::number) is the identity — issues are referred to by it
+/// (`#42`), so there is no separate opaque id.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Issue {
-    pub id: IssueId,
-    /// Human-facing issue number (e.g. `#42`).
-    pub number: u64,
+    pub number: IssueNumber,
     /// Which workflow phase the issue sits in.
     pub phase: PhaseId,
     pub title: String,
@@ -31,8 +32,7 @@ mod tests {
     #[test]
     fn issue_roundtrips_through_json() {
         let issue = Issue {
-            id: IssueId::from("seed-1"),
-            number: 1,
+            number: IssueNumber::from(1),
             phase: PhaseId::new("backlog"),
             title: "Add dark mode".into(),
             description: "Respect the system preference.".into(),

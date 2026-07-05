@@ -7,7 +7,6 @@ use komrade_workflow::{Phase, PhaseAction, Workflow};
 /// Project a domain [`Issue`] onto the wire [`IssueSummary`].
 pub fn issue_summary(issue: Issue) -> IssueSummary {
     IssueSummary {
-        id: issue.id,
         number: issue.number,
         phase: issue.phase,
         title: issue.title,

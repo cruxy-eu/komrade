@@ -1,13 +1,17 @@
 //! The persistence port for issues.
 //!
 //! The domain owns the trait; storage backends (e.g. `komrade-store-sqlite`)
-//! implement it. Methods return `impl Future + Send` to match the codebase's
-//! established async-trait style and to keep the futures usable behind the
-//! api-server's `+ Send` handler bounds.
+//! implement it. It is a collection of the [`Issue`] aggregate root — list /
+//! get / save / remove — not a home for domain behaviour. Moving an issue
+//! between phases is a change on the aggregate, then a `save`.
+//!
+//! Methods return `impl Future + Send` to match the codebase's established
+//! async-trait style and to keep the futures usable behind the api-server's
+//! `+ Send` handler bounds.
 
 use std::future::Future;
 
-use komrade_kernel::{IssueId, PhaseId};
+use komrade_kernel::IssueNumber;
 
 use crate::Issue;
 
@@ -18,34 +22,28 @@ pub enum IssueRepositoryError {
     #[error("issue store backend error: {0}")]
     Backend(String),
 
-    /// No issue with the given id exists.
+    /// No issue with the given number exists.
     #[error("issue not found")]
     NotFound,
 }
 
-/// Storage of issues.
+/// A collection of [`Issue`] aggregate roots.
 pub trait IssueRepository: Send + Sync {
     /// Every issue, unordered.
     fn list(&self) -> impl Future<Output = Result<Vec<Issue>, IssueRepositoryError>> + Send;
 
-    /// One issue by id, if present.
+    /// One issue by number, if present.
     fn get(
         &self,
-        id: &IssueId,
+        number: &IssueNumber,
     ) -> impl Future<Output = Result<Option<Issue>, IssueRepositoryError>> + Send;
 
-    /// Insert a new issue.
-    fn create(&self, issue: Issue)
-    -> impl Future<Output = Result<(), IssueRepositoryError>> + Send;
-
-    /// Move an issue into a different phase.
-    fn move_to(
-        &self,
-        id: &IssueId,
-        phase: PhaseId,
-    ) -> impl Future<Output = Result<(), IssueRepositoryError>> + Send;
+    /// Insert or update an issue.
+    fn save(&self, issue: Issue) -> impl Future<Output = Result<(), IssueRepositoryError>> + Send;
 
     /// Delete an issue.
-    fn remove(&self, id: &IssueId)
-    -> impl Future<Output = Result<(), IssueRepositoryError>> + Send;
+    fn remove(
+        &self,
+        number: &IssueNumber,
+    ) -> impl Future<Output = Result<(), IssueRepositoryError>> + Send;
 }

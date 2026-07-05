@@ -3,7 +3,8 @@ use std::sync::Mutex;
 
 use komrade_api_server::{IssuesOps, ServerError, ServerOps, SessionsOps, WorkflowOps};
 use komrade_api_spec::{
-    Event, IssueSummary, Phase, PhaseAction, PhaseId, SessionId, SessionSummary, Workflow,
+    Event, IssueNumber, IssueSummary, Phase, PhaseAction, PhaseId, SessionId, SessionSummary,
+    Workflow,
 };
 use tokio::sync::broadcast;
 
@@ -146,37 +147,32 @@ fn seed() -> Vec<SessionSummary> {
 }
 
 fn seed_issues() -> Vec<IssueSummary> {
-    let issue = |id: &str, number: u64, phase: &str, title: &str, description: &str| IssueSummary {
-        id: id.into(),
-        number,
+    let issue = |number: u64, phase: &str, title: &str, description: &str| IssueSummary {
+        number: IssueNumber::from(number),
         phase: PhaseId::from(phase),
         title: title.into(),
         description: description.into(),
     };
     vec![
         issue(
-            "seed-1",
             1,
             "backlog",
             "Add dark mode toggle",
             "Persist the choice and respect the system preference.",
         ),
         issue(
-            "seed-2",
             2,
             "ready",
             "Rename branch helper",
             "Derive a short branch name from the issue description.",
         ),
         issue(
-            "seed-3",
             3,
             "coding",
             "Wire session start endpoint",
             "Expose POST /sessions over the daemon so the console can start work.",
         ),
         issue(
-            "seed-4",
             4,
             "testing",
             "Cover the worktree prune path",

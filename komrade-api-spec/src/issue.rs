@@ -1,4 +1,4 @@
-use komrade_kernel::{IssueId, PhaseId};
+use komrade_kernel::{IssueNumber, PhaseId};
 use serde::{Deserialize, Serialize};
 
 /// An issue as shown in listings.
@@ -7,8 +7,7 @@ use serde::{Deserialize, Serialize};
 /// board/ticket concern the console derives, not part of the record.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct IssueSummary {
-    pub id: IssueId,
-    pub number: u64,
+    pub number: IssueNumber,
     pub phase: PhaseId,
     pub title: String,
     pub description: String,
@@ -30,8 +29,7 @@ mod tests {
     #[test]
     fn issue_summary_roundtrip() {
         let summary = IssueSummary {
-            id: IssueId::from("seed-1"),
-            number: 1,
+            number: IssueNumber::from(1),
             phase: PhaseId::new("backlog"),
             title: "Add dark mode".into(),
             description: "Respect the system preference.".into(),

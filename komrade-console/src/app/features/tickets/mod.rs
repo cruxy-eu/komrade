@@ -8,14 +8,14 @@
 pub mod states;
 
 pub use komrade_api_client::IssueSummary;
-pub use komrade_kernel::IssueId;
+pub use komrade_kernel::IssueNumber;
 
 /// A ticket's identity on the board.
 ///
-/// A zero-cost newtype over [`IssueId`] for now — every ticket wraps an issue —
+/// A zero-cost newtype over [`IssueNumber`] for now — every ticket wraps an issue —
 /// but a distinct type so a ticket can later exist without a backing issue.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct TicketId(pub IssueId);
+pub struct TicketId(pub IssueNumber);
 
 impl std::fmt::Display for TicketId {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -50,10 +50,10 @@ pub struct Ticket {
 impl Ticket {
     /// A ticket wrapping `issue`, idle until a session says otherwise.
     ///
-    /// Its id is derived from the issue's for now.
+    /// Its id is derived from the issue's number for now.
     pub fn new(issue: IssueSummary) -> Self {
         Self {
-            id: TicketId(issue.id.clone()),
+            id: TicketId(issue.number),
             issue,
             state: TicketState::Idle,
         }

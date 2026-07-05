@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use komrade_issue::{Issue, IssueRepository, IssueRepositoryError};
-use komrade_kernel::{IssueId, PhaseId};
+use komrade_kernel::{IssueNumber, PhaseId};
 use turso::Connection;
 
 /// An issue repository sharing a [`SqliteStore`](crate::SqliteStore)'s connection.
@@ -23,10 +23,7 @@ impl IssueRepository for SqliteIssueRepository {
     async fn list(&self) -> Result<Vec<Issue>, IssueRepositoryError> {
         let mut rows = self
             .conn
-            .query(
-                "SELECT id, number, phase, title, description FROM issues",
-                (),
-            )
+            .query("SELECT number, phase, title, description FROM issues", ())
             .await
             .map_err(backend)?;
         let mut issues = Vec::new();
@@ -36,12 +33,12 @@ impl IssueRepository for SqliteIssueRepository {
         Ok(issues)
     }
 
-    async fn get(&self, id: &IssueId) -> Result<Option<Issue>, IssueRepositoryError> {
+    async fn get(&self, number: &IssueNumber) -> Result<Option<Issue>, IssueRepositoryError> {
         let mut rows = self
             .conn
             .query(
-                "SELECT id, number, phase, title, description FROM issues WHERE id = ?1",
-                [id.as_str()],
+                "SELECT number, phase, title, description FROM issues WHERE number = ?1",
+                [number.value() as i64],
             )
             .await
             .map_err(backend)?;
@@ -51,14 +48,13 @@ impl IssueRepository for SqliteIssueRepository {
         }
     }
 
-    async fn create(&self, issue: Issue) -> Result<(), IssueRepositoryError> {
+    async fn save(&self, issue: Issue) -> Result<(), IssueRepositoryError> {
         self.conn
             .execute(
-                "INSERT INTO issues (id, number, phase, title, description) \
-                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                "INSERT OR REPLACE INTO issues (number, phase, title, description) \
+                 VALUES (?1, ?2, ?3, ?4)",
                 (
-                    issue.id.as_str().to_string(),
-                    issue.number as i64,
+                    issue.number.value() as i64,
                     issue.phase.as_str().to_string(),
                     issue.title,
                     issue.description,
@@ -69,22 +65,13 @@ impl IssueRepository for SqliteIssueRepository {
         Ok(())
     }
 
-    async fn move_to(&self, id: &IssueId, phase: PhaseId) -> Result<(), IssueRepositoryError> {
+    async fn remove(&self, number: &IssueNumber) -> Result<(), IssueRepositoryError> {
         let affected = self
             .conn
             .execute(
-                "UPDATE issues SET phase = ?1 WHERE id = ?2",
-                (phase.as_str().to_string(), id.as_str().to_string()),
+                "DELETE FROM issues WHERE number = ?1",
+                [number.value() as i64],
             )
-            .await
-            .map_err(backend)?;
-        ensure_found(affected)
-    }
-
-    async fn remove(&self, id: &IssueId) -> Result<(), IssueRepositoryError> {
-        let affected = self
-            .conn
-            .execute("DELETE FROM issues WHERE id = ?1", [id.as_str()])
             .await
             .map_err(backend)?;
         ensure_found(affected)
@@ -114,24 +101,23 @@ fn text(row: &turso::Row, idx: usize) -> Result<String, IssueRepositoryError> {
         .ok_or_else(|| IssueRepositoryError::Backend(format!("column {idx} is not text")))
 }
 
-/// Read an integer column as a `u64`.
-fn number(row: &turso::Row, idx: usize) -> Result<u64, IssueRepositoryError> {
+/// Read an integer column as an [`IssueNumber`].
+fn issue_number(row: &turso::Row, idx: usize) -> Result<IssueNumber, IssueRepositoryError> {
     let n = *row
         .get_value(idx)
         .map_err(backend)?
         .as_integer()
         .ok_or_else(|| IssueRepositoryError::Backend(format!("column {idx} is not an integer")))?;
-    Ok(n as u64)
+    Ok(IssueNumber::from(n as u64))
 }
 
 /// Rebuild an [`Issue`] from a result row.
 fn row_to_issue(row: &turso::Row) -> Result<Issue, IssueRepositoryError> {
     Ok(Issue {
-        id: IssueId::from(text(row, 0)?),
-        number: number(row, 1)?,
-        phase: PhaseId::from(text(row, 2)?),
-        title: text(row, 3)?,
-        description: text(row, 4)?,
+        number: issue_number(row, 0)?,
+        phase: PhaseId::from(text(row, 1)?),
+        title: text(row, 2)?,
+        description: text(row, 3)?,
     })
 }
 
@@ -143,10 +129,9 @@ mod tests {
 
     use super::*;
 
-    fn issue(id: &str, number: u64) -> Issue {
+    fn issue(number: u64) -> Issue {
         Issue {
-            id: IssueId::from(id),
-            number,
+            number: IssueNumber::from(number),
             phase: PhaseId::new("backlog"),
             title: "First".into(),
             description: "desc".into(),
@@ -156,7 +141,7 @@ mod tests {
     async fn seeded() -> SqliteIssueRepository {
         let store = SqliteStore::open_at(":memory:").await.unwrap();
         let repo = store.issues();
-        repo.create(issue("t1", 1)).await.unwrap();
+        repo.save(issue(1)).await.unwrap();
         repo
     }
 
@@ -165,26 +150,27 @@ mod tests {
         let repo = seeded().await;
         let all = repo.list().await.unwrap();
         assert_eq!(all.len(), 1);
-        let got = repo.get(&IssueId::from("t1")).await.unwrap().unwrap();
+        let got = repo.get(&IssueNumber::from(1)).await.unwrap().unwrap();
         assert_eq!(got.title, "First");
-        assert_eq!(got.number, 1);
+        assert_eq!(got.number, IssueNumber::from(1));
         assert_eq!(got.phase, PhaseId::new("backlog"));
     }
 
     #[tokio::test]
     async fn get_missing_is_none() {
         let repo = seeded().await;
-        assert!(repo.get(&IssueId::from("nope")).await.unwrap().is_none());
+        assert!(repo.get(&IssueNumber::from(999)).await.unwrap().is_none());
     }
 
     #[tokio::test]
-    async fn move_to_changes_phase() {
+    async fn save_updates_an_existing_issue() {
         let repo = seeded().await;
-        repo.move_to(&IssueId::from("t1"), PhaseId::new("coding"))
-            .await
-            .unwrap();
-        let got = repo.get(&IssueId::from("t1")).await.unwrap().unwrap();
+        let mut moved = repo.get(&IssueNumber::from(1)).await.unwrap().unwrap();
+        moved.phase = PhaseId::new("coding");
+        repo.save(moved).await.unwrap();
+        let got = repo.get(&IssueNumber::from(1)).await.unwrap().unwrap();
         assert_eq!(got.phase, PhaseId::new("coding"));
+        assert_eq!(repo.list().await.unwrap().len(), 1);
     }
 
     #[tokio::test]
@@ -192,21 +178,15 @@ mod tests {
         let store = SqliteStore::open_at(":memory:").await.unwrap();
         let writer = store.issues();
         let reader = store.issues();
-        writer.create(issue("shared", 7)).await.unwrap();
+        writer.save(issue(7)).await.unwrap();
         // The second repository sees the first's write: same connection, same db.
-        assert!(
-            reader
-                .get(&IssueId::from("shared"))
-                .await
-                .unwrap()
-                .is_some()
-        );
+        assert!(reader.get(&IssueNumber::from(7)).await.unwrap().is_some());
     }
 
     #[tokio::test]
     async fn remove_deletes() {
         let repo = seeded().await;
-        repo.remove(&IssueId::from("t1")).await.unwrap();
+        repo.remove(&IssueNumber::from(1)).await.unwrap();
         assert!(repo.list().await.unwrap().is_empty());
     }
 }

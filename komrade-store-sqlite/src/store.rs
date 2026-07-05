@@ -78,8 +78,7 @@ fn db_err(err: turso::Error) -> StoreError {
 async fn migrate(conn: &Connection) -> Result<(), StoreError> {
     conn.execute(
         r#"CREATE TABLE IF NOT EXISTS issues (
-            id          TEXT PRIMARY KEY,
-            number      INTEGER NOT NULL,
+            number      INTEGER PRIMARY KEY,
             phase       TEXT NOT NULL,
             title       TEXT NOT NULL,
             description TEXT NOT NULL

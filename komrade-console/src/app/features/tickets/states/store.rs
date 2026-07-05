@@ -15,7 +15,7 @@ use dioxus::prelude::*;
 use komrade_api_client::{IssueSummary, PhaseId};
 
 use crate::app::core::client::use_api_client;
-use crate::app::features::tickets::{IssueId, Ticket, TicketId, TicketState};
+use crate::app::features::tickets::{IssueNumber, Ticket, TicketId, TicketState};
 
 /// Shared, reactive access to all board tickets.
 #[derive(Clone, Copy)]
@@ -39,9 +39,11 @@ impl TicketsStore {
     }
 
     /// Create a new ticket (and its issue) in `phase` and return its id.
+    ///
+    /// The issue number is minted locally here only because creation is not yet
+    /// wired through the daemon; once it is, the issue domain assigns the number.
     pub fn add(&self, title: String, description: String, phase: PhaseId) -> TicketId {
         let ticket = Ticket::new(IssueSummary {
-            id: next_issue_id(),
             number: next_number(),
             phase,
             title,
@@ -104,16 +106,12 @@ pub fn use_tickets_store() -> TicketsStore {
     use_context::<TicketsStore>()
 }
 
-/// Monotonic id source for issues created at runtime.
-fn next_issue_id() -> IssueId {
-    static COUNTER: AtomicU64 = AtomicU64::new(0);
-    IssueId::from(format!("new-{}", COUNTER.fetch_add(1, Ordering::Relaxed)))
-}
-
 /// Monotonic issue-number source for issues created at runtime.
 ///
-/// Starts high so runtime numbers don't collide with the seeded ones.
-fn next_number() -> u64 {
+/// Starts high so runtime numbers don't collide with the seeded ones. A
+/// stopgap until issue creation runs through the daemon and the domain assigns
+/// the number.
+fn next_number() -> IssueNumber {
     static COUNTER: AtomicU64 = AtomicU64::new(1000);
-    COUNTER.fetch_add(1, Ordering::Relaxed)
+    IssueNumber::from(COUNTER.fetch_add(1, Ordering::Relaxed))
 }
