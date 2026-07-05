@@ -13,6 +13,16 @@ pub struct IssueSummary {
     pub description: String,
 }
 
+/// Request body for `POST /api/issues`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AddIssueRequest {
+    pub title: String,
+    pub description: String,
+    /// Target phase; the server defaults to `backlog` when absent.
+    #[serde(default)]
+    pub phase: Option<PhaseId>,
+}
+
 /// Response body for `GET /api/issues`.
 ///
 /// Wraps the list in an object rather than returning a bare top-level JSON
@@ -37,5 +47,12 @@ mod tests {
         let json = serde_json::to_string(&summary).unwrap();
         let back: IssueSummary = serde_json::from_str(&json).unwrap();
         assert_eq!(back, summary);
+    }
+
+    #[test]
+    fn add_issue_request_defaults_phase_to_none() {
+        let req: AddIssueRequest =
+            serde_json::from_str(r#"{"title":"T","description":"D"}"#).unwrap();
+        assert_eq!(req.phase, None);
     }
 }
