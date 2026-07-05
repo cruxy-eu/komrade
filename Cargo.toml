@@ -16,6 +16,7 @@ members = [
     "komrade-pty",
     "komrade-tmux",
     "komrade-tmux-layout",
+    "komrade-store-sqlite",
     "komrade-ticket",
     "komrade-workflow",
 ]
@@ -59,6 +60,8 @@ komrade-check-git = { path = "komrade-check-git" }
 komrade-core = { path = "komrade-core" }
 komrade-git = { path = "komrade-git" }
 komrade-kernel = { path = "komrade-kernel" }
+komrade-ticket = { path = "komrade-ticket" }
+turso = "0.6.1"
 komrade-logging = { path = "komrade-logging" }
 komrade-tmux = { path = "komrade-tmux" }
 komrade-pty = { path = "komrade-pty" }

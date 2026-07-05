@@ -1,0 +1,16 @@
+[package]
+name = "komrade-store-sqlite"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Turso/libSQL-backed TicketRepository for komrade"
+
+[dependencies]
+komrade-ticket.workspace = true
+komrade-kernel.workspace = true
+turso.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["rt", "macros"] }
