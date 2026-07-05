@@ -6,6 +6,7 @@
 
 use dioxus::prelude::*;
 
+use crate::app::core::client::use_api_client;
 use crate::app::features::workflow::{Phase, PhaseId, Workflow};
 
 /// Shared, reactive access to the workflow's phases.
@@ -22,7 +23,12 @@ impl WorkflowStore {
 
     /// Look up a phase by id.
     pub fn phase(&self, id: &PhaseId) -> Option<Phase> {
-        self.workflow.read().phase(id).cloned()
+        self.workflow
+            .read()
+            .phases
+            .iter()
+            .find(|p| &p.id == id)
+            .cloned()
     }
 
     /// Toggle a phase's auto-play flag.
@@ -34,10 +40,21 @@ impl WorkflowStore {
     }
 }
 
-/// Install the [`WorkflowStore`] into context. Call once, high up.
+/// Install the [`WorkflowStore`] into context and load the workflow from the API.
 pub fn use_workflow_store_provider() {
-    let workflow = use_store(Workflow::default_workflow);
+    let workflow = use_store(|| Workflow { phases: Vec::new() });
     use_context_provider(|| WorkflowStore { workflow });
+
+    let client = use_api_client();
+    use_future(move || {
+        let client = client.clone();
+        let mut workflow = workflow;
+        async move {
+            if let Ok(view) = client.workflow().get().await {
+                *workflow.write() = view;
+            }
+        }
+    });
 }
 
 /// Access the shared [`WorkflowStore`].

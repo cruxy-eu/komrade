@@ -11,9 +11,10 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use dioxus::prelude::*;
+use komrade_api_client::PhaseId;
 
+use crate::app::core::client::use_api_client;
 use crate::app::features::tickets::{Ticket, TicketId, TicketState};
-use crate::app::features::workflow::PhaseId;
 
 /// Shared, reactive access to all tickets.
 #[derive(Clone, Copy)]
@@ -74,10 +75,22 @@ impl TicketsStore {
     }
 }
 
-/// Install the [`TicketsStore`] into context. Call once, high up.
+/// Install the [`TicketsStore`] into context and load tickets from the API.
 pub fn use_tickets_store_provider() {
-    let tickets = use_store(seed_tickets);
+    let tickets = use_store(HashMap::new);
     use_context_provider(|| TicketsStore { tickets });
+
+    let client = use_api_client();
+    use_future(move || {
+        let client = client.clone();
+        let mut tickets = tickets;
+        async move {
+            if let Ok(list) = client.tickets().list().await {
+                let map = list.into_iter().map(|t| (t.id.clone(), t)).collect();
+                *tickets.write() = map;
+            }
+        }
+    });
 }
 
 /// Access the shared [`TicketsStore`].
@@ -89,47 +102,4 @@ pub fn use_tickets_store() -> TicketsStore {
 fn next_ticket_id() -> TicketId {
     static COUNTER: AtomicU64 = AtomicU64::new(0);
     TicketId::from(format!("new-{}", COUNTER.fetch_add(1, Ordering::Relaxed)))
-}
-
-/// A few sample tickets so the board isn't empty on first load.
-fn seed_tickets() -> HashMap<TicketId, Ticket> {
-    let seed = |id: &str, phase: &str, title: &str, description: &str| {
-        (
-            TicketId::from(id),
-            Ticket {
-                id: TicketId::from(id),
-                phase: PhaseId::new(phase),
-                title: title.into(),
-                description: description.into(),
-                state: TicketState::Idle,
-            },
-        )
-    };
-
-    HashMap::from([
-        seed(
-            "seed-1",
-            "backlog",
-            "Add dark mode toggle",
-            "Persist the choice and respect the system preference.",
-        ),
-        seed(
-            "seed-2",
-            "ready",
-            "Rename branch helper",
-            "Derive a short branch name from the ticket description.",
-        ),
-        seed(
-            "seed-3",
-            "coding",
-            "Wire session start endpoint",
-            "Expose POST /sessions over the daemon so the console can start work.",
-        ),
-        seed(
-            "seed-4",
-            "testing",
-            "Cover the worktree prune path",
-            "Add an integration test for pruning stale worktrees.",
-        ),
-    ])
 }
