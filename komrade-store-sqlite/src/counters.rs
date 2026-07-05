@@ -1,26 +1,23 @@
 //! A SQLite-backed [`Counters`] registry over a `counters(name, value)` table.
 
-use std::sync::Arc;
-
 use komrade_counter::{Counter, CounterError, Counters};
-use tokio::sync::Mutex;
-use turso::Connection;
+use turso::Database;
 
-/// A registry of named counters sharing a [`SqliteStore`](crate::SqliteStore)'s connection.
+/// A registry of named counters backed by a [`turso::Database`].
+///
+/// Each counter operation opens its own connection; turso's WAL mode serializes
+/// concurrent writers at the database level.  When two writers collide, turso
+/// returns `Busy`; the counter retries until the write succeeds.  No
+/// application-level lock is required.
 #[derive(Clone)]
 pub struct SqliteCounters {
-    conn: Arc<Connection>,
-    /// Serialization gate shared with all other repositories on the same
-    /// [`SqliteStore`].  Turso's connection allows only one active operation at
-    /// a time, so every caller must hold this lock while the connection is in
-    /// use.
-    db_lock: Arc<Mutex<()>>,
+    db: Database,
 }
 
 impl SqliteCounters {
-    /// Construct over `conn` and the store-wide `db_lock`. Called by the store.
-    pub(crate) fn new(conn: Arc<Connection>, db_lock: Arc<Mutex<()>>) -> Self {
-        Self { conn, db_lock }
+    /// Construct over `db`. Called by the store.
+    pub(crate) fn new(db: Database) -> Self {
+        Self { db }
     }
 }
 
@@ -29,65 +26,77 @@ impl Counters for SqliteCounters {
 
     fn get(&self, name: &str) -> SqliteCounter {
         SqliteCounter {
-            conn: Arc::clone(&self.conn),
+            db: self.db.clone(),
             name: name.to_string(),
-            db_lock: Arc::clone(&self.db_lock),
         }
     }
 }
 
 /// One named counter row.
 pub struct SqliteCounter {
-    conn: Arc<Connection>,
+    db: Database,
     name: String,
-    /// Store-wide serialization gate; see [`SqliteCounters`].
-    db_lock: Arc<Mutex<()>>,
+}
+
+/// Whether a mapped [`CounterError`] wraps a transient lock/busy condition that
+/// warrants a retry.
+fn is_busy_counter(err: &CounterError) -> bool {
+    let CounterError::Backend(msg) = err;
+    msg.contains("database is locked") || msg.contains("Busy") || msg.contains("SQLITE_BUSY")
 }
 
 impl Counter for SqliteCounter {
     async fn next(&self) -> Result<u64, CounterError> {
-        // Hold the store-wide lock for the duration of all three statements so
-        // that no two tasks interleave their INSERT/UPDATE/SELECT sequences.
-        // The turso connection rejects concurrent use entirely, and even with a
-        // permissive driver a separate UPDATE then SELECT would have a
-        // read-after-write race; the mutex eliminates both problems.
-        let _guard = self.db_lock.lock().await;
+        loop {
+            match self.try_next().await {
+                Ok(v) => return Ok(v),
+                Err(ref e) if is_busy_counter(e) => continue,
+                Err(e) => return Err(e),
+            }
+        }
+    }
+}
 
-        // Ensure the row exists at 0 (idempotent).
-        self.conn
-            .execute(
-                "INSERT OR IGNORE INTO counters (name, value) VALUES (?1, 0)",
-                [self.name.clone()],
-            )
-            .await
-            .map_err(backend)?;
-        // Bump the counter.
-        self.conn
-            .execute(
-                "UPDATE counters SET value = value + 1 WHERE name = ?1",
-                [self.name.clone()],
-            )
-            .await
-            .map_err(backend)?;
-        // Read back the (now exclusive) new value.
-        let mut rows = self
-            .conn
+impl SqliteCounter {
+    /// One attempt at incrementing the counter; returns `Err` if the database
+    /// was busy (caller retries) or on a real error.
+    async fn try_next(&self) -> Result<u64, CounterError> {
+        let conn = self.db.connect().map_err(backend)?;
+
+        // Ensure the row exists at 0 (idempotent — safe under concurrent mints).
+        conn.execute(
+            "INSERT OR IGNORE INTO counters (name, value) VALUES (?1, 0)",
+            [self.name.clone()],
+        )
+        .await
+        .map_err(backend)?;
+
+        // Atomically increment and return the new value in one statement.
+        // `UPDATE ... RETURNING` is supported by turso 0.6.1 (libSQL parser
+        // has the RETURNING clause).  Each mint runs on its own connection;
+        // WAL serializes the concurrent writes so every call sees its own
+        // distinct post-increment value.  When two writers collide the
+        // second receives a Busy error; the outer `next()` loop retries.
+        let mut rows = conn
             .query(
-                "SELECT value FROM counters WHERE name = ?1",
+                "UPDATE counters SET value = value + 1 WHERE name = ?1 RETURNING value",
                 [self.name.clone()],
             )
             .await
             .map_err(backend)?;
+
         let row = rows
             .next()
             .await
             .map_err(backend)?
-            .ok_or_else(|| CounterError::Backend("counter row missing".into()))?;
+            .ok_or_else(|| CounterError::Backend("counter row missing after UPDATE".into()))?;
+
         let value = *row
             .get_value(0)
             .map_err(backend)?
             .as_integer()
             .ok_or_else(|| CounterError::Backend("counter is not an integer".into()))?;
+
         Ok(value as u64)
     }
 }
@@ -121,14 +130,20 @@ mod tests {
     }
 
     /// Regression test: 50 concurrent `next()` calls must all return distinct
-    /// values `1..=50`. A non-atomic bump+read (UPDATE then SELECT) can produce
-    /// duplicate values when two tasks interleave between the two statements.
+    /// values `1..=50`. The atomic `UPDATE ... RETURNING` combined with
+    /// retry-on-busy guarantees each mint sees its own post-increment value even
+    /// under concurrent writers.
+    ///
+    /// Uses a temporary file rather than `:memory:` because SQLite in-memory
+    /// databases do not support WAL mode; a file database exercises the full
+    /// WAL-backed concurrent-write path.
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn concurrent_mints_are_unique() {
         use std::collections::HashSet;
         use std::sync::Arc;
 
-        let store = Arc::new(SqliteStore::open_at(":memory:").await.unwrap());
+        let tmp = tempfile::NamedTempFile::new().unwrap();
+        let store = Arc::new(SqliteStore::open_at(tmp.path()).await.unwrap());
         const N: usize = 50;
 
         let handles: Vec<_> = (0..N)

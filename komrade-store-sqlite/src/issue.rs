@@ -1,28 +1,26 @@
-//! An [`IssueRepository`] over a shared database connection.
-
-use std::sync::Arc;
+//! An [`IssueRepository`] over a shared database handle.
 
 use komrade_issue::{Issue, IssueRepository, IssueRepositoryError};
 use komrade_kernel::{IssueNumber, PhaseId};
-use turso::Connection;
+use turso::Database;
 
-/// An issue repository sharing a [`SqliteStore`](crate::SqliteStore)'s connection.
+/// An issue repository that opens a fresh connection per operation.
 #[derive(Clone)]
 pub struct SqliteIssueRepository {
-    conn: Arc<Connection>,
+    db: Database,
 }
 
 impl SqliteIssueRepository {
-    /// Construct a repository over `conn`. Called by the store.
-    pub(crate) fn new(conn: Arc<Connection>) -> Self {
-        Self { conn }
+    /// Construct a repository over `db`. Called by the store.
+    pub(crate) fn new(db: Database) -> Self {
+        Self { db }
     }
 }
 
 impl IssueRepository for SqliteIssueRepository {
     async fn list(&self) -> Result<Vec<Issue>, IssueRepositoryError> {
-        let mut rows = self
-            .conn
+        let conn = self.db.connect().map_err(backend)?;
+        let mut rows = conn
             .query("SELECT number, phase, title, description FROM issues", ())
             .await
             .map_err(backend)?;
@@ -34,8 +32,8 @@ impl IssueRepository for SqliteIssueRepository {
     }
 
     async fn get(&self, number: &IssueNumber) -> Result<Option<Issue>, IssueRepositoryError> {
-        let mut rows = self
-            .conn
+        let conn = self.db.connect().map_err(backend)?;
+        let mut rows = conn
             .query(
                 "SELECT number, phase, title, description FROM issues WHERE number = ?1",
                 [number.value() as i64],
@@ -49,25 +47,25 @@ impl IssueRepository for SqliteIssueRepository {
     }
 
     async fn save(&self, issue: Issue) -> Result<(), IssueRepositoryError> {
-        self.conn
-            .execute(
-                "INSERT OR REPLACE INTO issues (number, phase, title, description) \
-                 VALUES (?1, ?2, ?3, ?4)",
-                (
-                    issue.number.value() as i64,
-                    issue.phase.as_str().to_string(),
-                    issue.title,
-                    issue.description,
-                ),
-            )
-            .await
-            .map_err(backend)?;
+        let conn = self.db.connect().map_err(backend)?;
+        conn.execute(
+            "INSERT OR REPLACE INTO issues (number, phase, title, description) \
+             VALUES (?1, ?2, ?3, ?4)",
+            (
+                issue.number.value() as i64,
+                issue.phase.as_str().to_string(),
+                issue.title,
+                issue.description,
+            ),
+        )
+        .await
+        .map_err(backend)?;
         Ok(())
     }
 
     async fn remove(&self, number: &IssueNumber) -> Result<(), IssueRepositoryError> {
-        let affected = self
-            .conn
+        let conn = self.db.connect().map_err(backend)?;
+        let affected = conn
             .execute(
                 "DELETE FROM issues WHERE number = ?1",
                 [number.value() as i64],
@@ -179,7 +177,7 @@ mod tests {
         let writer = store.issues();
         let reader = store.issues();
         writer.save(issue(7)).await.unwrap();
-        // The second repository sees the first's write: same connection, same db.
+        // The second repository sees the first's write: same database, WAL mode.
         assert!(reader.get(&IssueNumber::from(7)).await.unwrap().is_some());
     }
 
