@@ -1,0 +1,36 @@
+error[E0277]: the trait bound `String: Event` is not satisfied
+ --> tests/ui/not_an_event.rs:6:26
+  |
+6 | async fn bad() -> Result<String, ()> {
+  |                          ^^^^^^ the trait `Event` is not implemented for `String`
+  |
+help: the following other types implement trait `Event`
+ --> src/add_issue.rs
+  |
+  | impl Event for IssueAdded {
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^ `IssueAdded`
+...
+  | impl Event for AddIssueFailed {
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `AddIssueFailed`
+note: required by a bound in `komrade_usecase::Command::Ok`
+ --> src/traits.rs
+  |
+  |     type Ok: Event;
+  |              ^^^^^ required by this bound in `Command::Ok`
+
+error[E0277]: the trait bound `(): FailureEvent` is not satisfied
+ --> tests/ui/not_an_event.rs:6:34
+  |
+6 | async fn bad() -> Result<String, ()> {
+  |                                  ^^ the trait `FailureEvent` is not implemented for `()`
+  |
+help: the trait `FailureEvent` is implemented for `AddIssueFailed`
+ --> src/add_issue.rs
+  |
+  | impl FailureEvent for AddIssueFailed {}
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+note: required by a bound in `komrade_usecase::Command::Err`
+ --> src/traits.rs
+  |
+  |     type Err: FailureEvent;
+  |               ^^^^^^^^^^^^ required by this bound in `Command::Err`
