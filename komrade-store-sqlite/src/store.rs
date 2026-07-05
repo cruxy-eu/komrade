@@ -2,14 +2,30 @@
 //!
 //! [`SqliteStore`] owns a [`turso::Database`] handle (cheap to clone — it is an
 //! `Arc` inside).  Each repository method opens its own [`turso::Connection`]
-//! via [`turso::Database::connect`] so that concurrent callers never share a
-//! single connection.  Turso defaults to WAL journal mode, which allows readers
-//! to proceed concurrently with the single serialized writer — no app-level
-//! lock is required.
+//! via [`connect`] so that concurrent callers never share a single connection.
+//! Turso defaults to WAL journal mode, which allows readers to proceed
+//! concurrently with the single serialized writer.  [`connect`] sets
+//! `busy_timeout` so a second writer WAITS for the lock instead of returning
+//! `SQLITE_BUSY` — no application-level lock or retry loop is required.
 
 use std::path::Path;
+use std::time::Duration;
 
-use turso::{Builder, Database};
+use turso::{Builder, Connection, Database};
+
+/// How long a connection waits for a write lock before turso returns
+/// `SQLITE_BUSY`.
+pub(crate) const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Open a fresh connection with the busy timeout configured.
+///
+/// Every per-operation connection should be obtained through this helper so
+/// that `busy_timeout` is always set.
+pub(crate) fn connect(db: &Database) -> Result<Connection, turso::Error> {
+    let conn = db.connect()?;
+    conn.busy_timeout(BUSY_TIMEOUT)?;
+    Ok(conn)
+}
 
 use crate::issue::SqliteIssueRepository;
 

@@ -5,11 +5,10 @@ use turso::Database;
 
 /// A registry of named counters backed by a [`turso::Database`].
 ///
-/// Each counter operation opens its own connection; turso's WAL mode serializes
-/// concurrent writers at the database level.  When two writers collide, turso
-/// returns `Busy`; the counter retries up to [`MAX_ATTEMPTS`] times, yielding
-/// cooperatively to the async runtime before each retry so the writer holding
-/// the lock can make progress.  No application-level lock is required.
+/// Each counter operation opens its own connection via [`crate::connect`],
+/// which sets `busy_timeout` so that a second concurrent writer waits for the
+/// WAL write lock instead of receiving `SQLITE_BUSY`.  No application-level
+/// lock or retry loop is required.
 #[derive(Clone)]
 pub struct SqliteCounters {
     db: Database,
@@ -39,63 +38,9 @@ pub struct SqliteCounter {
     name: String,
 }
 
-/// Whether a mapped [`CounterError`] wraps a transient lock/busy condition that
-/// warrants a retry.
-fn is_busy_counter(err: &CounterError) -> bool {
-    let CounterError::Backend(msg) = err;
-    msg.contains("database is locked") || msg.contains("Busy") || msg.contains("SQLITE_BUSY")
-}
-
-/// Maximum number of times [`SqliteCounter::next`] will retry on a busy/locked
-/// database before giving up with an error.
-const MAX_ATTEMPTS: usize = 256;
-
-/// Cooperatively yield `n` times to the async runtime, runtime-agnostic (no
-/// tokio dependency).  Yielding multiple times gives writers holding the lock
-/// enough async poll cycles to complete their multi-step operation (connect,
-/// INSERT, UPDATE, fetch) before we retry.
-async fn yield_n(n: usize) {
-    for _ in 0..n {
-        let mut yielded = false;
-        std::future::poll_fn(|cx| {
-            if yielded {
-                std::task::Poll::Ready(())
-            } else {
-                yielded = true;
-                cx.waker().wake_by_ref();
-                std::task::Poll::Pending
-            }
-        })
-        .await;
-    }
-}
-
 impl Counter for SqliteCounter {
     async fn next(&self) -> Result<u64, CounterError> {
-        let mut last_err = None;
-        for _ in 0..MAX_ATTEMPTS {
-            match self.try_next().await {
-                Ok(v) => return Ok(v),
-                Err(e) if is_busy_counter(&e) => {
-                    last_err = Some(e);
-                    // Yield multiple poll cycles so the writer holding the lock
-                    // has time to complete its multi-step async operation before
-                    // we retry.
-                    yield_n(16).await;
-                }
-                Err(e) => return Err(e),
-            }
-        }
-        Err(last_err
-            .unwrap_or_else(|| CounterError::Backend("counter busy: retries exhausted".into())))
-    }
-}
-
-impl SqliteCounter {
-    /// One attempt at incrementing the counter; returns `Err` if the database
-    /// was busy (caller retries) or on a real error.
-    async fn try_next(&self) -> Result<u64, CounterError> {
-        let conn = self.db.connect().map_err(backend)?;
+        let conn = crate::connect(&self.db).map_err(backend)?;
 
         // Ensure the row exists at 0 (idempotent — safe under concurrent mints).
         conn.execute(
@@ -108,9 +53,9 @@ impl SqliteCounter {
         // Atomically increment and return the new value in one statement.
         // `UPDATE ... RETURNING` is supported by turso 0.6.1 (libSQL parser
         // has the RETURNING clause).  Each mint runs on its own connection;
-        // WAL serializes the concurrent writes so every call sees its own
-        // distinct post-increment value.  When two writers collide the
-        // second receives a Busy error; the outer `next()` loop retries.
+        // WAL serializes concurrent writes so every call sees its own distinct
+        // post-increment value.  `busy_timeout` (set by `crate::connect`)
+        // makes a colliding writer wait for the lock rather than error.
         let mut rows = conn
             .query(
                 "UPDATE counters SET value = value + 1 WHERE name = ?1 RETURNING value",
@@ -165,8 +110,8 @@ mod tests {
 
     /// Regression test: 50 concurrent `next()` calls must all return distinct
     /// values `1..=50`. The atomic `UPDATE ... RETURNING` combined with
-    /// retry-on-busy guarantees each mint sees its own post-increment value even
-    /// under concurrent writers.
+    /// `busy_timeout` (set on every connection) guarantees each mint sees its
+    /// own distinct post-increment value even under concurrent writers.
     ///
     /// Uses a temporary file rather than `:memory:` because SQLite in-memory
     /// databases do not support WAL mode; a file database exercises the full

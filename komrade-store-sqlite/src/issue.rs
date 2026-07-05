@@ -19,7 +19,7 @@ impl SqliteIssueRepository {
 
 impl IssueRepository for SqliteIssueRepository {
     async fn list(&self) -> Result<Vec<Issue>, IssueRepositoryError> {
-        let conn = self.db.connect().map_err(backend)?;
+        let conn = crate::connect(&self.db).map_err(backend)?;
         let mut rows = conn
             .query("SELECT number, phase, title, description FROM issues", ())
             .await
@@ -32,7 +32,7 @@ impl IssueRepository for SqliteIssueRepository {
     }
 
     async fn get(&self, number: &IssueNumber) -> Result<Option<Issue>, IssueRepositoryError> {
-        let conn = self.db.connect().map_err(backend)?;
+        let conn = crate::connect(&self.db).map_err(backend)?;
         let mut rows = conn
             .query(
                 "SELECT number, phase, title, description FROM issues WHERE number = ?1",
@@ -47,7 +47,7 @@ impl IssueRepository for SqliteIssueRepository {
     }
 
     async fn save(&self, issue: Issue) -> Result<(), IssueRepositoryError> {
-        let conn = self.db.connect().map_err(backend)?;
+        let conn = crate::connect(&self.db).map_err(backend)?;
         conn.execute(
             "INSERT OR REPLACE INTO issues (number, phase, title, description) \
              VALUES (?1, ?2, ?3, ?4)",
@@ -64,7 +64,7 @@ impl IssueRepository for SqliteIssueRepository {
     }
 
     async fn remove(&self, number: &IssueNumber) -> Result<(), IssueRepositoryError> {
-        let conn = self.db.connect().map_err(backend)?;
+        let conn = crate::connect(&self.db).map_err(backend)?;
         let affected = conn
             .execute(
                 "DELETE FROM issues WHERE number = ?1",
