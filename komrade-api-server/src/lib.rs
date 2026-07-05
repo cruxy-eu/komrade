@@ -45,7 +45,7 @@ pub(crate) use test_support::TestOps;
 #[cfg(test)]
 mod test_support {
     use super::*;
-    use komrade_api_spec::{SessionSummary, TicketSummary, WorkflowView};
+    use komrade_api_spec::{SessionSummary, TicketSummary, Workflow};
 
     #[derive(Default)]
     pub(crate) struct TestOps {
@@ -75,10 +75,8 @@ mod test_support {
 
     impl WorkflowOps for TestWorkflow {
         #[allow(clippy::manual_async_fn)]
-        fn get(
-            &self,
-        ) -> impl std::future::Future<Output = Result<WorkflowView, ServerError>> + Send {
-            async { Ok(WorkflowView { phases: Vec::new() }) }
+        fn get(&self) -> impl std::future::Future<Output = Result<Workflow, ServerError>> + Send {
+            async { Ok(Workflow { phases: Vec::new() }) }
         }
     }
 

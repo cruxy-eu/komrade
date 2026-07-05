@@ -6,5 +6,5 @@
 
 pub mod states;
 
-pub use komrade_api_client::{TicketStateDto as TicketState, TicketSummary as Ticket};
+pub use komrade_api_client::{TicketState, TicketSummary as Ticket};
 pub use komrade_kernel::TicketId;

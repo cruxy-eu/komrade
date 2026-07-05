@@ -5,6 +5,4 @@
 
 pub mod states;
 
-pub use komrade_api_client::{
-    PhaseActionDto as PhaseAction, PhaseId, PhaseView as Phase, WorkflowView as Workflow,
-};
+pub use komrade_api_client::{Phase, PhaseAction, PhaseId, Workflow};

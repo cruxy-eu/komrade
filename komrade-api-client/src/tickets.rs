@@ -1,5 +1,5 @@
 use crate::{ApiClient, ApiError, RequestError};
-use komrade_api_spec::TicketSummary;
+use komrade_api_spec::{ListTicketsResponse, TicketSummary};
 
 /// Listing tickets has no endpoint-specific errors.
 ///
@@ -18,6 +18,7 @@ pub struct TicketsApi<'a>(pub(crate) &'a ApiClient);
 
 impl TicketsApi<'_> {
     pub async fn list(&self) -> Result<Vec<TicketSummary>, RequestError<TicketsError>> {
-        self.0.get("/tickets").await
+        let response: ListTicketsResponse = self.0.get("/tickets").await?;
+        Ok(response.tickets)
     }
 }

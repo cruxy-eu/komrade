@@ -2,14 +2,14 @@ use std::future::Future;
 use std::sync::Arc;
 
 use komrade_api_server::{ServerError, ServerOps, SessionsOps, TicketsOps, WorkflowOps};
-use komrade_api_spec::{Event, SessionSummary, TicketSummary, WorkflowView};
+use komrade_api_spec::{self as wire, Event, SessionSummary, TicketSummary};
 use komrade_core::{Client, DefaultContext, ListSessionsOpts, RemoveSessionOpts, SessionEntry};
 use komrade_store_sqlite::SqliteTicketRepository;
 use komrade_ticket::TicketRepository;
 use komrade_workflow::Workflow;
 use tokio::sync::broadcast;
 
-use super::convert::{ticket_summary, workflow_view};
+use super::convert::{self, ticket_summary};
 use super::error::IntoServerError;
 use super::events::EventBus;
 
@@ -165,8 +165,8 @@ pub struct CoreWorkflow;
 
 impl WorkflowOps for CoreWorkflow {
     #[allow(clippy::manual_async_fn)]
-    fn get(&self) -> impl Future<Output = Result<WorkflowView, ServerError>> + Send {
-        async { Ok(workflow_view(Workflow::default_workflow())) }
+    fn get(&self) -> impl Future<Output = Result<wire::Workflow, ServerError>> + Send {
+        async { Ok(convert::workflow(Workflow::default_workflow())) }
     }
 }
 

@@ -1,5 +1,5 @@
 use crate::{ApiClient, ApiError, RequestError};
-use komrade_api_spec::WorkflowView;
+use komrade_api_spec::Workflow;
 
 /// Getting the workflow has no endpoint-specific errors.
 ///
@@ -17,7 +17,7 @@ impl ApiError for WorkflowError {
 pub struct WorkflowApi<'a>(pub(crate) &'a ApiClient);
 
 impl WorkflowApi<'_> {
-    pub async fn get(&self) -> Result<WorkflowView, RequestError<WorkflowError>> {
+    pub async fn get(&self) -> Result<Workflow, RequestError<WorkflowError>> {
         self.0.get("/workflow").await
     }
 }

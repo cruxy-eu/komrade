@@ -3,8 +3,8 @@ use std::sync::Mutex;
 
 use komrade_api_server::{ServerError, ServerOps, SessionsOps, TicketsOps, WorkflowOps};
 use komrade_api_spec::{
-    Event, PhaseActionDto, PhaseId, PhaseView, SessionId, SessionSummary, TicketStateDto,
-    TicketSummary, WorkflowView,
+    Event, Phase, PhaseAction, PhaseId, SessionId, SessionSummary, TicketState, TicketSummary,
+    Workflow,
 };
 use tokio::sync::broadcast;
 
@@ -115,7 +115,7 @@ pub struct DevWorkflow;
 
 impl WorkflowOps for DevWorkflow {
     #[allow(clippy::manual_async_fn)]
-    fn get(&self) -> impl Future<Output = Result<WorkflowView, ServerError>> + Send {
+    fn get(&self) -> impl Future<Output = Result<Workflow, ServerError>> + Send {
         async { Ok(seed_workflow()) }
     }
 }
@@ -152,7 +152,7 @@ fn seed_tickets() -> Vec<TicketSummary> {
         phase: PhaseId::from(phase),
         title: title.into(),
         description: description.into(),
-        state: TicketStateDto::Idle,
+        state: TicketState::Idle,
     };
     vec![
         ticket(
@@ -182,21 +182,21 @@ fn seed_tickets() -> Vec<TicketSummary> {
     ]
 }
 
-fn seed_workflow() -> WorkflowView {
-    let phase = |id: &str, name: &str, action: PhaseActionDto, auto_play: bool| PhaseView {
+fn seed_workflow() -> Workflow {
+    let phase = |id: &str, name: &str, action: PhaseAction, auto_play: bool| Phase {
         id: PhaseId::from(id),
         name: name.into(),
         action,
         auto_play,
     };
-    WorkflowView {
+    Workflow {
         phases: vec![
-            phase("backlog", "Backlog", PhaseActionDto::None, false),
-            phase("ready", "Ready", PhaseActionDto::None, false),
+            phase("backlog", "Backlog", PhaseAction::None, false),
+            phase("ready", "Ready", PhaseAction::None, false),
             phase(
                 "coding",
                 "Coding",
-                PhaseActionDto::StartAgent {
+                PhaseAction::StartAgent {
                     agent_ids: vec!["architect".into()],
                 },
                 true,
@@ -204,12 +204,12 @@ fn seed_workflow() -> WorkflowView {
             phase(
                 "testing",
                 "Testing",
-                PhaseActionDto::RunCmd {
+                PhaseAction::RunCmd {
                     command: "cargo test".into(),
                 },
                 true,
             ),
-            phase("done", "Done", PhaseActionDto::None, false),
+            phase("done", "Done", PhaseAction::None, false),
         ],
     }
 }

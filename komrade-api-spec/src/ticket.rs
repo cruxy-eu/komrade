@@ -3,15 +3,15 @@ use serde::{Deserialize, Serialize};
 
 /// A ticket's run-state on the wire.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub enum TicketStateDto {
+pub enum TicketState {
     Idle,
     Running,
     Paused,
 }
 
-impl TicketStateDto {
+impl TicketState {
     pub fn is_running(&self) -> bool {
-        matches!(self, TicketStateDto::Running)
+        matches!(self, TicketState::Running)
     }
 }
 
@@ -22,7 +22,16 @@ pub struct TicketSummary {
     pub phase: PhaseId,
     pub title: String,
     pub description: String,
-    pub state: TicketStateDto,
+    pub state: TicketState,
+}
+
+/// Response body for `GET /api/tickets`.
+///
+/// Wraps the list in an object rather than returning a bare top-level JSON
+/// array, leaving room to add fields (paging, totals) without a breaking change.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ListTicketsResponse {
+    pub tickets: Vec<TicketSummary>,
 }
 
 #[cfg(test)]
@@ -36,7 +45,7 @@ mod tests {
             phase: PhaseId::new("backlog"),
             title: "Add dark mode".into(),
             description: "Respect the system preference.".into(),
-            state: TicketStateDto::Idle,
+            state: TicketState::Idle,
         };
         let json = serde_json::to_string(&summary).unwrap();
         let back: TicketSummary = serde_json::from_str(&json).unwrap();

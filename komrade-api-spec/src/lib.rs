@@ -10,5 +10,5 @@ pub use event::Event;
 pub use health::HealthResponse;
 pub use komrade_kernel::{PhaseId, SessionId, TicketId};
 pub use session::SessionSummary;
-pub use ticket::{TicketStateDto, TicketSummary};
-pub use workflow::{PhaseActionDto, PhaseView, WorkflowView};
+pub use ticket::{ListTicketsResponse, TicketState, TicketSummary};
+pub use workflow::{Phase, PhaseAction, Workflow};
