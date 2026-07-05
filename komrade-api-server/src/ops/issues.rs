@@ -1,6 +1,6 @@
 use std::future::Future;
 
-use komrade_api_spec::{AddIssueRequest, IssueSummary};
+use komrade_api_spec::{CreateIssueRequest, IssueSummary};
 
 use crate::ServerError;
 
@@ -12,6 +12,6 @@ pub trait IssuesOps: Send + Sync {
     /// Create an issue, returning the stored form.
     fn add(
         &self,
-        request: AddIssueRequest,
+        request: CreateIssueRequest,
     ) -> impl Future<Output = Result<IssueSummary, ServerError>> + Send;
 }

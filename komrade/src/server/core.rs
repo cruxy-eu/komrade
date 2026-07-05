@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use axum::http::StatusCode;
 use komrade_api_server::{IssuesOps, ServerError, ServerOps, SessionsOps, WorkflowOps};
-use komrade_api_spec::{self as wire, AddIssueRequest, Event, IssueSummary, SessionSummary};
+use komrade_api_spec::{self as wire, CreateIssueRequest, Event, IssueSummary, SessionSummary};
 use komrade_core::{Client, DefaultContext, ListSessionsOpts, RemoveSessionOpts, SessionEntry};
 use komrade_issue::IssueRepository;
 use komrade_store_sqlite::{SqliteCounters, SqliteIssueRepository, SqliteStore};
@@ -165,7 +165,7 @@ impl IssuesOps for CoreIssues {
     #[allow(clippy::manual_async_fn)]
     fn add(
         &self,
-        request: AddIssueRequest,
+        request: CreateIssueRequest,
     ) -> impl Future<Output = Result<IssueSummary, ServerError>> + Send {
         let store = ProdStore {
             store: self.store.clone(),

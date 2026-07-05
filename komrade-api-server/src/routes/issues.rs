@@ -3,7 +3,7 @@ use std::sync::Arc;
 use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
-use komrade_api_spec::{AddIssueRequest, IssueSummary, ListIssuesResponse};
+use komrade_api_spec::{CreateIssueRequest, IssueSummary, ListIssuesResponse};
 
 use crate::ops::IssuesOps;
 use crate::{ServerError, ServerOps};
@@ -19,7 +19,7 @@ pub async fn list<S: ServerOps>(
 /// `POST /api/issues` — create an issue.
 pub async fn add<S: ServerOps>(
     State(ops): State<Arc<S>>,
-    Json(request): Json<AddIssueRequest>,
+    Json(request): Json<CreateIssueRequest>,
 ) -> Result<(StatusCode, Json<IssueSummary>), ServerError> {
     let issue = ops.issues().add(request).await?;
     Ok((StatusCode::CREATED, Json(issue)))

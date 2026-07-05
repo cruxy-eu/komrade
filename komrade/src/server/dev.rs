@@ -3,7 +3,7 @@ use std::sync::Mutex;
 
 use komrade_api_server::{IssuesOps, ServerError, ServerOps, SessionsOps, WorkflowOps};
 use komrade_api_spec::{
-    AddIssueRequest, Event, IssueNumber, IssueSummary, Phase, PhaseAction, PhaseId, SessionId,
+    CreateIssueRequest, Event, IssueNumber, IssueSummary, Phase, PhaseAction, PhaseId, SessionId,
     SessionSummary, Workflow,
 };
 use tokio::sync::broadcast;
@@ -114,7 +114,7 @@ impl IssuesOps for DevIssues {
     #[allow(clippy::manual_async_fn)]
     fn add(
         &self,
-        request: AddIssueRequest,
+        request: CreateIssueRequest,
     ) -> impl Future<Output = Result<IssueSummary, ServerError>> + Send {
         let phase = request.phase.unwrap_or_else(|| PhaseId::from("backlog"));
         let summary = {

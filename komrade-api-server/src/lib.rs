@@ -49,7 +49,7 @@ pub(crate) use test_support::TestOps;
 mod test_support {
     use super::*;
     use komrade_api_spec::{
-        AddIssueRequest, IssueNumber, IssueSummary, PhaseId, SessionSummary, Workflow,
+        CreateIssueRequest, IssueNumber, IssueSummary, PhaseId, SessionSummary, Workflow,
     };
 
     #[derive(Default)]
@@ -80,7 +80,7 @@ mod test_support {
         #[allow(clippy::manual_async_fn)]
         fn add(
             &self,
-            request: AddIssueRequest,
+            request: CreateIssueRequest,
         ) -> impl std::future::Future<Output = Result<IssueSummary, ServerError>> + Send {
             async move {
                 Ok(IssueSummary {

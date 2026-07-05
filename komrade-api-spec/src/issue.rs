@@ -15,7 +15,7 @@ pub struct IssueSummary {
 
 /// Request body for `POST /api/issues`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct AddIssueRequest {
+pub struct CreateIssueRequest {
     pub title: String,
     pub description: String,
     /// Target phase; the server defaults to `backlog` when absent.
@@ -51,7 +51,7 @@ mod tests {
 
     #[test]
     fn add_issue_request_defaults_phase_to_none() {
-        let req: AddIssueRequest =
+        let req: CreateIssueRequest =
             serde_json::from_str(r#"{"title":"T","description":"D"}"#).unwrap();
         assert_eq!(req.phase, None);
     }

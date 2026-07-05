@@ -7,6 +7,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
+use tokio::sync::Mutex;
 use turso::{Builder, Connection};
 
 use crate::issue::SqliteIssueRepository;
@@ -28,9 +29,20 @@ pub enum StoreError {
 }
 
 /// A shared handle to komrade's embedded database.
+///
+/// The underlying turso connection rejects concurrent access ("concurrent use
+/// forbidden"), so all callers that share the same [`SqliteStore`] must
+/// serialize their operations through [`SqliteStore::db_lock`].
 #[derive(Clone)]
 pub struct SqliteStore {
     conn: Arc<Connection>,
+    /// Single serialization gate shared across all repositories derived from
+    /// this store.
+    ///
+    /// Turso's in-process SQLite connection permits only one active operation
+    /// at a time.  Repositories clone this `Arc` and hold the guard for the
+    /// duration of each database operation.
+    pub(crate) db_lock: Arc<Mutex<()>>,
 }
 
 impl SqliteStore {
@@ -60,6 +72,7 @@ impl SqliteStore {
         migrate(&conn).await?;
         Ok(Self {
             conn: Arc::new(conn),
+            db_lock: Arc::new(Mutex::new(())),
         })
     }
 
@@ -70,7 +83,7 @@ impl SqliteStore {
 
     /// A registry of named counters over this store's connection.
     pub fn counters(&self) -> crate::counters::SqliteCounters {
-        crate::counters::SqliteCounters::new(Arc::clone(&self.conn))
+        crate::counters::SqliteCounters::new(Arc::clone(&self.conn), Arc::clone(&self.db_lock))
     }
 }
 

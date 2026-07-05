@@ -20,15 +20,13 @@ pub fn SessionsOverview() -> Element {
         async move { client.sessions().list().await }
     });
 
-    use_console_events(move |event| match event {
-        Event::SessionRemoved { id } => {
-            if let Ok(mut guard) = sessions.try_write()
-                && let Some(Ok(list)) = guard.as_mut()
-            {
-                list.retain(|session| session.id != id);
-            }
+    use_console_events(move |event| {
+        if let Event::SessionRemoved { id } = event
+            && let Ok(mut guard) = sessions.try_write()
+            && let Some(Ok(list)) = guard.as_mut()
+        {
+            list.retain(|session| session.id != id);
         }
-        _ => {}
     });
 
     rsx! {

@@ -1,5 +1,5 @@
 use crate::{ApiClient, ApiError, RequestError};
-use komrade_api_spec::{AddIssueRequest, IssueSummary, ListIssuesResponse};
+use komrade_api_spec::{CreateIssueRequest, IssueSummary, ListIssuesResponse};
 
 /// Listing issues has no endpoint-specific errors.
 ///
@@ -23,7 +23,7 @@ impl IssuesApi<'_> {
 
     pub async fn add(
         &self,
-        request: &AddIssueRequest,
+        request: &CreateIssueRequest,
     ) -> Result<IssueSummary, RequestError<IssuesError>> {
         self.0.post_json("/issues", request).await
     }

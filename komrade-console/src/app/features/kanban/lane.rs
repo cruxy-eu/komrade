@@ -7,7 +7,7 @@
 //! `Lane` impls without touching the tickets or workflow domains.
 
 use dioxus::prelude::*;
-use komrade_api_client::AddIssueRequest;
+use komrade_api_client::CreateIssueRequest;
 
 use crate::app::core::client::use_api_client;
 use crate::app::features::tickets::states::store::{TicketsStore, use_tickets_store};
@@ -102,7 +102,7 @@ pub fn LaneColumn(phase: Phase) -> Element {
         move |_| {
             let title = new_title().trim().to_string();
             if !title.is_empty() {
-                let request = AddIssueRequest {
+                let request = CreateIssueRequest {
                     title,
                     description: new_description().trim().to_string(),
                     phase: Some(phase_id.clone()),
