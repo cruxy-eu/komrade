@@ -66,6 +66,9 @@ compiler checks.
 
 ### New crates
 
+- **`komrade-counter`** — a dependency-light generic counter: the `Counter` and
+  `Counters` (named-registry) ports plus `CounterError`.
+  Nothing issue-specific; reusable for any monotonic sequence.
 - **`komrade-usecase-macros`** (`proc-macro = true`) — the `#[command]` and
   `#[query]` attribute macros.
   Standard Rust split, like `serde` / `serde_derive`.
@@ -128,21 +131,33 @@ compiler checks.
 `#[query]` is the sibling attribute; its `Query` trait leaves the `Ok` side
 unconstrained (queries return data, not events).
 
-### Dependency injection
+### Dependency injection — one `Store`, no growing `Ctx`
 
-`IssueRepository` uses return-position `impl Future` (RPITIT), so it is **not**
-object-safe — DI must be by generics, matching core's `Client<C: Context>` style.
-The usecase is generic over a `Ctx` trait:
+`IssueRepository` / `Counters` use return-position `impl Future` (RPITIT), so
+they are **not** object-safe — DI is by generics. Rather than a context that
+grows an associated type per port, a usecase takes a single `Store` facade that
+hands out every backend capability *and* the workflow:
 
 ```rust
-pub trait Ctx: Send + Sync {
+// komrade-usecase
+pub trait Store: Send + Sync {
     type Issues: IssueRepository;
-    fn issues(&self) -> &Self::Issues;
-    fn workflow(&self) -> &Workflow;
+    type Counters: Counters;
+    fn issues(&self) -> Self::Issues;
+    fn counters(&self) -> Self::Counters;
+    fn workflow(&self) -> Workflow;
 }
 ```
 
-First parameter is `cx: &C`; the remaining parameters are the inputs.
+A usecase is generic over `S: Store`; its first parameter is `store: &S`, the
+rest are inputs. A new usecase needing another repository just calls
+`store.<thing>()` — `Store` is the single, rarely-touched extension point, and it
+mirrors how `SqliteStore` already grows. There is no separate context type.
+
+Production wraps `SqliteStore` in a small `ProdStore` (in the composition crate)
+that implements `Store`, keeping `komrade-store-sqlite` free of any dependency on
+the usecase layer. Tests use a `MockStore` bundling an in-memory repo + counter +
+the default workflow.
 
 ### Events return, they do not inject
 
@@ -161,25 +176,44 @@ This keeps `komrade-usecase` free of any SSE/broadcast dependency.
 writes **Issue** (create the record).
 
 1. Resolve the phase: `phase.unwrap_or_else(|| PhaseId::from("backlog"))`.
-2. **Workflow (read):** `cx.workflow().phase(&phase)` — if the phase does not
+2. **Workflow (read):** `store.workflow().phase(&phase)` — if the phase does not
    exist, return `Err(AddIssueFailed::UnknownPhase(phase))`.
-3. **Issue (write):** build a `NewIssue`, call `cx.issues().create(...)`, which
-   assigns the number.
-4. Return `Ok(IssueAdded { number, phase, title, description })`.
+3. **Number (mint):** `next_issue_number(&store.counters())` allocates the next
+   `IssueNumber`.
+4. **Issue (write):** build the fully-formed `Issue` and `store.issues().save(issue)`.
+5. Return `Ok(IssueAdded { number, phase, title, description })`.
 
-### Number assignment
+### Number assignment — a generator function over a counter registry
 
-The repo gains a `create` method distinct from `save`:
+Number allocation is a domain function layered over a generic counter, not a
+storage side-effect:
+
+- **`Counter` / `Counters`** (new `komrade-counter` crate) — a generic monotonic
+  counter and a registry of named counters: `counters.get("issue").next() -> u64`.
+  Nothing issue-specific.
+- **`komrade_issue::next_issue_number`** — the number generator: a plain domain
+  function that calls `counters.get("issue").next()` and maps `u64 -> IssueNumber`.
+  No trait, no store associated type; it never sees SQLite.
+- **`SqliteCounters` / `SqliteCounter`** (`komrade-store-sqlite`) — the one
+  `Counters` implementation, backed by a `counters(name, value)` table keyed by
+  name, so any future sequence reuses it.
 
 ```rust
-fn create(&self, new: NewIssue)
-    -> impl Future<Output = Result<Issue, IssueRepositoryError>> + Send;
+// komrade-counter
+pub trait Counter: Send + Sync {
+    fn next(&self) -> impl Future<Output = Result<u64, CounterError>> + Send;
+}
+pub trait Counters: Send + Sync {
+    type Counter: Counter;
+    fn get(&self, name: &str) -> Self::Counter;
+}
+
+// komrade-issue
+pub async fn next_issue_number(counters: &impl Counters) -> Result<IssueNumber, NumberError>;
 ```
 
-`NewIssue { phase, title, description }` carries everything but the number.
-`create` allocates the next `IssueNumber` (`SELECT COALESCE(MAX(number), 0) + 1
-FROM issues`, then `INSERT`) and returns the persisted `Issue`.
-`save` remains the upsert used for updates/moves.
+The `IssueRepository` stays dumb storage — `list / get / save / remove`, no
+number logic.
 This retires the console's local `next_number()` stopgap.
 
 ### Event types
@@ -222,9 +256,8 @@ render the card straight from the SSE event.
   Event::IssueAdded { number: IssueNumber, phase: PhaseId, title: String, description: String }
   ```
 
-- **Adapter (composition crate):** `CoreIssues` gains the `add` impl — builds a
-  `Ctx` (wiring `SqliteIssueRepository` + `Workflow::default_workflow()`), calls
-  `add_issue`, then:
+- **Adapter (composition crate):** `CoreIssues` gains the `add` impl — wraps
+  `SqliteStore` in a `ProdStore` (implementing `Store`), calls `add_issue`, then:
   - on `Ok(IssueAdded)`: convert to `Event::IssueAdded` (via the existing
     `convert.rs` domain→wire pattern), emit on `EventBus`, return `201` with the
     created `IssueSummary`;
@@ -239,11 +272,12 @@ render the card straight from the SSE event.
 
 ## Testing
 
-- **Usecase tests** in `komrade-usecase` with an in-memory mock `IssueRepository`
-  and the default workflow:
+- **Usecase tests** in `komrade-usecase` with a `MockStore` (in-memory
+  `IssueRepository` + counter + default workflow); the `next_issue_number`↔counter
+  wiring is covered separately in `komrade-issue`:
   - phase defaults to `backlog` when omitted;
   - unknown phase → `AddIssueFailed::UnknownPhase`;
-  - number is assigned by `create`;
+  - the number comes from the generator (increasing across calls);
   - returned `IssueAdded` carries the expected number / phase / title /
     description.
 - **Macro test** via `trybuild`: a `#[command]` returning a non-event
@@ -263,10 +297,15 @@ render the card straight from the SSE event.
   time**.
 - Commands **return** events; the composition crate broadcasts success to SSE
   and returns failure to the caller.
+- Usecases take a single `Store` facade (issues + counters + workflow), so the
+  DI surface never grows per-port; no separate context type. `ProdStore` adapts
+  `SqliteStore` in the composition crate.
 - `add_issue` spans **Workflow (validate phase)** + **Issue (create)**; route
   `POST /api/issues` on the existing `IssuesOps`; phase defaults to `backlog`.
-- Repo gains `create` (server assigns `IssueNumber`), retiring the console
-  stopgap.
+- Number allocation is `komrade_issue::next_issue_number`, a domain function over
+  a generic `Counters` registry (`komrade-counter`, SQLite-backed):
+  `counters.get("issue").next()`. Minted by the usecase, not the repo; the repo
+  stays dumb storage. Retires the console stopgap.
 - Scope now: `#[command]` + `add_issue`.
   `#[query]` shape defined, no query usecase wired.
   Future: phaseless issue creation, phase-action reactors.
