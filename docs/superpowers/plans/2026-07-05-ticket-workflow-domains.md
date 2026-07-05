@@ -498,7 +498,7 @@ git commit -m "feat(ticket): add ticket domain crate with TicketRepository port"
 
 **Interfaces:**
 - Consumes: `komrade_ticket::{Ticket, TicketState, TicketId, PhaseId, TicketRepository, TicketRepositoryError}`.
-- Produces: `TursoTicketRepository` with `TursoTicketRepository::open(path: &str) -> Result<Self, TicketRepositoryError>` (creates the `tickets` table) implementing `TicketRepository`.
+- Produces: `SqliteTicketRepository` with `SqliteTicketRepository::open(path: &str) -> Result<Self, TicketRepositoryError>` (creates the `tickets` table) implementing `TicketRepository`.
 
 - [ ] **Step 1: Add `turso` to the workspace and the crate to members**
 
@@ -556,8 +556,8 @@ use turso::{Builder, Connection};
 mod tests {
     use super::*;
 
-    async fn seeded() -> TursoTicketRepository {
-        let repo = TursoTicketRepository::open(":memory:").await.unwrap();
+    async fn seeded() -> SqliteTicketRepository {
+        let repo = SqliteTicketRepository::open(":memory:").await.unwrap();
         repo.create(Ticket {
             id: TicketId::from("t1"),
             phase: PhaseId::new("backlog"),
@@ -619,19 +619,19 @@ mod tests {
 - [ ] **Step 4: Run tests to verify they fail**
 
 Run: `cargo test -p komrade-store-sqlite`
-Expected: FAIL — `cannot find type TursoTicketRepository`.
+Expected: FAIL — `cannot find type SqliteTicketRepository`.
 
-- [ ] **Step 5: Implement `TursoTicketRepository`**
+- [ ] **Step 5: Implement `SqliteTicketRepository`**
 
 Insert between the `use` lines and the `#[cfg(test)]` module in `komrade-store-sqlite/src/lib.rs`:
 
 ```rust
 /// A ticket store over an embedded Turso database.
-pub struct TursoTicketRepository {
+pub struct SqliteTicketRepository {
     conn: Connection,
 }
 
-impl TursoTicketRepository {
+impl SqliteTicketRepository {
     /// Open (or create) the database at `path` and ensure the schema exists.
     ///
     /// Pass `":memory:"` for an ephemeral database (used in tests).
@@ -657,7 +657,7 @@ impl TursoTicketRepository {
     }
 }
 
-impl TicketRepository for TursoTicketRepository {
+impl TicketRepository for SqliteTicketRepository {
     async fn list(&self) -> Result<Vec<Ticket>, TicketRepositoryError> {
         let mut rows = self
             .conn
@@ -1262,7 +1262,7 @@ git commit -m "feat(api-server): add tickets and workflow ops and routes"
 - Modify: `komrade/src/server/mod.rs`
 
 **Interfaces:**
-- Consumes: `komrade_ticket::{Ticket, TicketState, TicketRepository}`, `komrade_store_sqlite::TursoTicketRepository`, `komrade_workflow::{Workflow, Phase, PhaseAction}`, `komrade_api_spec::{TicketSummary, TicketStateDto, WorkflowView, PhaseView, PhaseActionDto}`, `komrade_api_server::{TicketsOps, WorkflowOps}`.
+- Consumes: `komrade_ticket::{Ticket, TicketState, TicketRepository}`, `komrade_store_sqlite::SqliteTicketRepository`, `komrade_workflow::{Workflow, Phase, PhaseAction}`, `komrade_api_spec::{TicketSummary, TicketStateDto, WorkflowView, PhaseView, PhaseActionDto}`, `komrade_api_server::{TicketsOps, WorkflowOps}`.
 - Produces: `CoreServer`/`DevServer` implement the extended `ServerOps` (tickets + workflow). `boris` opens a Turso database.
 
 - [ ] **Step 1: Add dependencies**
@@ -1347,7 +1347,7 @@ use std::sync::Arc;
 
 use komrade_api_server::{ServerError, ServerOps, SessionsOps, TicketsOps, WorkflowOps};
 use komrade_api_spec::{TicketSummary, WorkflowView};
-use komrade_store_sqlite::TursoTicketRepository;
+use komrade_store_sqlite::SqliteTicketRepository;
 use komrade_ticket::TicketRepository;
 use komrade_workflow::Workflow;
 
@@ -1365,7 +1365,7 @@ pub struct CoreServer {
 }
 
 impl CoreServer {
-    pub fn new(client: Client<DefaultContext>, tickets: TursoTicketRepository) -> Self {
+    pub fn new(client: Client<DefaultContext>, tickets: SqliteTicketRepository) -> Self {
         let events = EventBus::new();
         Self {
             sessions: CoreSessions {
@@ -1413,7 +1413,7 @@ Add the two op adapters at the end of the file (before the `#[cfg(test)]` module
 ```rust
 /// Ticket operations backed by a Turso store.
 pub struct CoreTickets {
-    repo: Arc<TursoTicketRepository>,
+    repo: Arc<SqliteTicketRepository>,
 }
 
 impl TicketsOps for CoreTickets {
@@ -1568,7 +1568,7 @@ Add a `--database` arg and open the repo before building `CoreServer`:
 In `main`, after building `client`:
 
 ```rust
-    let tickets = komrade_store_sqlite::TursoTicketRepository::open(&args.database).await?;
+    let tickets = komrade_store_sqlite::SqliteTicketRepository::open(&args.database).await?;
     let ops = Arc::new(CoreServer::new(client, tickets));
 ```
 

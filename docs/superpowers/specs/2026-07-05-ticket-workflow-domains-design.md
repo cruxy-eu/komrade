@@ -39,7 +39,7 @@ komrade-kernel        + PhaseId  (next to SessionId / TicketId)
 komrade-ticket        Ticket, TicketState, TicketRepository (trait/port)
 komrade-workflow      Workflow, Phase, PhaseAction — hardcoded default_workflow()
   ^
-komrade-store-sqlite  TursoTicketRepository: impl TicketRepository
+komrade-store-sqlite  SqliteTicketRepository: impl TicketRepository
   ^
 komrade (boris/dimitri) — wires repo + workflow into ServerOps
   ^  (serves via)
@@ -101,7 +101,7 @@ No repository — the workflow is hardcoded for now.
 
 Dependencies: `komrade-ticket`, `komrade-kernel`, Turso/libSQL client, `tokio`, `thiserror`, `exn`.
 
-`TursoTicketRepository` implements `TicketRepository` over a single table:
+`SqliteTicketRepository` implements `TicketRepository` over a single table:
 
 ```sql
 CREATE TABLE IF NOT EXISTS tickets (
@@ -143,7 +143,7 @@ Follows the existing nested-namespace `ServerOps` and `RequestError<E>` conventi
 
 Implement the new `ServerOps` methods against the domain:
 
-- tickets: delegate to `TursoTicketRepository`, converting `Ticket` -> `TicketSummary`.
+- tickets: delegate to `SqliteTicketRepository`, converting `Ticket` -> `TicketSummary`.
 - workflow: `Workflow::default_workflow()` converted to `WorkflowView`.
 
 This is the only crate that links `komrade-ticket`, `komrade-workflow`, and `komrade-store-sqlite`.
@@ -167,7 +167,7 @@ console store  --GET-->  api-client  --HTTP-->  api-server (ServerOps)
                                                      |
                                          komrade composition root
                                             /                  \
-                              TursoTicketRepository       Workflow::default_workflow()
+                              SqliteTicketRepository       Workflow::default_workflow()
                                      |
                                  Turso / libSQL
 ```
