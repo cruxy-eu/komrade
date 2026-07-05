@@ -17,11 +17,11 @@ pub async fn list<S: ServerOps>(
 }
 
 /// `POST /api/issues` — create an issue.
-pub async fn add<S: ServerOps>(
+pub async fn create<S: ServerOps>(
     State(ops): State<Arc<S>>,
     Json(request): Json<CreateIssueRequest>,
 ) -> Result<(StatusCode, Json<IssueSummary>), ServerError> {
-    let issue = ops.issues().add(request).await?;
+    let issue = ops.issues().create(request).await?;
     Ok((StatusCode::CREATED, Json(issue)))
 }
 
@@ -50,7 +50,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn add_issue_returns_created() {
+    async fn create_issue_returns_created() {
         use komrade_api_spec::IssueSummary;
         let app = router(Arc::new(TestOps::default()));
         let body = serde_json::json!({ "title": "T", "description": "D" }).to_string();

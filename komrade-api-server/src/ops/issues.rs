@@ -10,7 +10,7 @@ pub trait IssuesOps: Send + Sync {
     fn list(&self) -> impl Future<Output = Result<Vec<IssueSummary>, ServerError>> + Send;
 
     /// Create an issue, returning the stored form.
-    fn add(
+    fn create(
         &self,
         request: CreateIssueRequest,
     ) -> impl Future<Output = Result<IssueSummary, ServerError>> + Send;

@@ -24,7 +24,7 @@ pub fn router<S: ServerOps>(ops: Arc<S>) -> Router {
         .route("/sessions/{id}/open", post(routes::sessions::open::<S>))
         .route(
             "/issues",
-            get(routes::issues::list::<S>).post(routes::issues::add::<S>),
+            get(routes::issues::list::<S>).post(routes::issues::create::<S>),
         )
         .route("/workflow", get(routes::workflow::get::<S>))
         .with_state(ops);
@@ -78,7 +78,7 @@ mod test_support {
         }
 
         #[allow(clippy::manual_async_fn)]
-        fn add(
+        fn create(
             &self,
             request: CreateIssueRequest,
         ) -> impl std::future::Future<Output = Result<IssueSummary, ServerError>> + Send {

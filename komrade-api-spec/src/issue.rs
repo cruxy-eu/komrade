@@ -50,7 +50,7 @@ mod tests {
     }
 
     #[test]
-    fn add_issue_request_defaults_phase_to_none() {
+    fn create_issue_request_defaults_phase_to_none() {
         let req: CreateIssueRequest =
             serde_json::from_str(r#"{"title":"T","description":"D"}"#).unwrap();
         assert_eq!(req.phase, None);

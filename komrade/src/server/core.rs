@@ -10,7 +10,7 @@ use komrade_store_sqlite::{SqliteCounters, SqliteIssueRepository, SqliteStore};
 use komrade_workflow::Workflow;
 use tokio::sync::broadcast;
 
-use super::convert::{self, issue_added, issue_summary};
+use super::convert::{self, issue_created, issue_summary};
 use super::error::IntoServerError;
 use super::events::EventBus;
 
@@ -163,7 +163,7 @@ impl IssuesOps for CoreIssues {
     }
 
     #[allow(clippy::manual_async_fn)]
-    fn add(
+    fn create(
         &self,
         request: CreateIssueRequest,
     ) -> impl Future<Output = Result<IssueSummary, ServerError>> + Send {
@@ -172,7 +172,7 @@ impl IssuesOps for CoreIssues {
         };
         let events = self.events.clone();
         async move {
-            match komrade_usecase::add_issue(
+            match komrade_usecase::create_issue(
                 &store,
                 request.title,
                 request.description,
@@ -180,16 +180,16 @@ impl IssuesOps for CoreIssues {
             )
             .await
             {
-                Ok(added) => {
-                    events.emit(issue_added(&added));
+                Ok(created) => {
+                    events.emit(issue_created(&created));
                     Ok(IssueSummary {
-                        number: added.number,
-                        phase: added.phase,
-                        title: added.title,
-                        description: added.description,
+                        number: created.number,
+                        phase: created.phase,
+                        title: created.title,
+                        description: created.description,
                     })
                 }
-                Err(err) => Err(add_issue_error(err)),
+                Err(err) => Err(create_issue_error(err)),
             }
         }
     }
@@ -216,14 +216,14 @@ impl komrade_usecase::Store for ProdStore {
 }
 
 /// Map a usecase failure onto an HTTP error.
-fn add_issue_error(err: komrade_usecase::AddIssueFailed) -> ServerError {
-    use komrade_usecase::AddIssueFailed;
+fn create_issue_error(err: komrade_usecase::CreateIssueFailed) -> ServerError {
+    use komrade_usecase::CreateIssueFailed;
     let message = err.to_string();
     match err {
-        AddIssueFailed::UnknownPhase(_) => {
+        CreateIssueFailed::UnknownPhase(_) => {
             ServerError::new(StatusCode::UNPROCESSABLE_ENTITY, message)
         }
-        AddIssueFailed::Store(_) => ServerError::internal(message),
+        CreateIssueFailed::Store(_) => ServerError::internal(message),
     }
 }
 

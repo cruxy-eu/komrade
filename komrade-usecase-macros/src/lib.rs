@@ -95,7 +95,7 @@ fn result_types(output: &ReturnType) -> syn::Result<(Type, Type)> {
     }
 }
 
-/// `add_issue` -> `AddIssue`.
+/// `create_issue` -> `CreateIssue`.
 fn pascal_case(snake: &str) -> String {
     snake
         .split('_')

@@ -84,7 +84,7 @@ pub fn use_tickets_store_provider() {
     });
 
     use_console_events(move |event| {
-        if let Event::IssueAdded {
+        if let Event::IssueCreated {
             number,
             phase,
             title,

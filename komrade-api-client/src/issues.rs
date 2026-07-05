@@ -21,7 +21,7 @@ impl IssuesApi<'_> {
         self.0.get("/issues").await
     }
 
-    pub async fn add(
+    pub async fn create(
         &self,
         request: &CreateIssueRequest,
     ) -> Result<IssueSummary, RequestError<IssuesError>> {

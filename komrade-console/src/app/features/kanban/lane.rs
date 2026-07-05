@@ -109,7 +109,7 @@ pub fn LaneColumn(phase: Phase) -> Element {
                 };
                 let client = client.clone();
                 spawn(async move {
-                    let _ = client.issues().add(&request).await;
+                    let _ = client.issues().create(&request).await;
                 });
                 new_title.set(String::new());
                 new_description.set(String::new());

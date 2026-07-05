@@ -38,12 +38,12 @@ fn phase_action(action: PhaseAction) -> wire::PhaseAction {
     }
 }
 
-/// Project a usecase [`IssueAdded`](komrade_usecase::IssueAdded) onto the wire event.
-pub fn issue_added(added: &komrade_usecase::IssueAdded) -> wire::Event {
-    wire::Event::IssueAdded {
-        number: added.number,
-        phase: added.phase.clone(),
-        title: added.title.clone(),
-        description: added.description.clone(),
+/// Project a usecase [`IssueCreated`](komrade_usecase::IssueCreated) onto the wire event.
+pub fn issue_created(created: &komrade_usecase::IssueCreated) -> wire::Event {
+    wire::Event::IssueCreated {
+        number: created.number,
+        phase: created.phase.clone(),
+        title: created.title.clone(),
+        description: created.description.clone(),
     }
 }

@@ -8,7 +8,7 @@ pub enum Event {
     /// A session was removed.
     SessionRemoved { id: SessionId },
     /// An issue was created.
-    IssueAdded {
+    IssueCreated {
         number: IssueNumber,
         phase: PhaseId,
         title: String,
@@ -32,8 +32,8 @@ mod tests {
     }
 
     #[test]
-    fn issue_added_roundtrip() {
-        let event = Event::IssueAdded {
+    fn issue_created_roundtrip() {
+        let event = Event::IssueCreated {
             number: komrade_kernel::IssueNumber::from(7),
             phase: komrade_kernel::PhaseId::new("backlog"),
             title: "Add dark mode".into(),
@@ -42,7 +42,7 @@ mod tests {
         let json = serde_json::to_string(&event).unwrap();
         assert_eq!(
             json,
-            r#"{"type":"issue_added","number":7,"phase":"backlog","title":"Add dark mode","description":"Respect the system preference."}"#
+            r#"{"type":"issue_created","number":7,"phase":"backlog","title":"Add dark mode","description":"Respect the system preference."}"#
         );
         let back: Event = serde_json::from_str(&json).unwrap();
         assert_eq!(back, event);

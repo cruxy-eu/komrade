@@ -5,13 +5,13 @@ error[E0277]: the trait bound `String: Event` is not satisfied
   |                          ^^^^^^ the trait `Event` is not implemented for `String`
   |
 help: the following other types implement trait `Event`
- --> src/add_issue.rs
+ --> src/create_issue.rs
   |
-  | impl Event for IssueAdded {
-  | ^^^^^^^^^^^^^^^^^^^^^^^^^ `IssueAdded`
+  | impl Event for IssueCreated {
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^ `IssueCreated`
 ...
-  | impl Event for AddIssueFailed {
-  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `AddIssueFailed`
+  | impl Event for CreateIssueFailed {
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `CreateIssueFailed`
 note: required by a bound in `komrade_usecase::Command::Ok`
  --> src/traits.rs
   |
@@ -24,11 +24,11 @@ error[E0277]: the trait bound `(): FailureEvent` is not satisfied
 6 | async fn bad() -> Result<String, ()> {
   |                                  ^^ the trait `FailureEvent` is not implemented for `()`
   |
-help: the trait `FailureEvent` is implemented for `AddIssueFailed`
- --> src/add_issue.rs
+help: the trait `FailureEvent` is implemented for `CreateIssueFailed`
+ --> src/create_issue.rs
   |
-  | impl FailureEvent for AddIssueFailed {}
-  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  | impl FailureEvent for CreateIssueFailed {}
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 note: required by a bound in `komrade_usecase::Command::Err`
  --> src/traits.rs
   |

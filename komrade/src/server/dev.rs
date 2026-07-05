@@ -112,7 +112,7 @@ impl IssuesOps for DevIssues {
     }
 
     #[allow(clippy::manual_async_fn)]
-    fn add(
+    fn create(
         &self,
         request: CreateIssueRequest,
     ) -> impl Future<Output = Result<IssueSummary, ServerError>> + Send {
@@ -130,7 +130,7 @@ impl IssuesOps for DevIssues {
             issues.push(summary.clone());
             summary
         };
-        self.events.emit(Event::IssueAdded {
+        self.events.emit(Event::IssueCreated {
             number: summary.number,
             phase,
             title: request.title,
