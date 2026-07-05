@@ -1,15 +1,16 @@
 use std::future::Future;
 use std::sync::Arc;
 
+use axum::http::StatusCode;
 use komrade_api_server::{IssuesOps, ServerError, ServerOps, SessionsOps, WorkflowOps};
-use komrade_api_spec::{self as wire, Event, IssueSummary, SessionSummary};
+use komrade_api_spec::{self as wire, AddIssueRequest, Event, IssueSummary, SessionSummary};
 use komrade_core::{Client, DefaultContext, ListSessionsOpts, RemoveSessionOpts, SessionEntry};
 use komrade_issue::IssueRepository;
-use komrade_store_sqlite::SqliteIssueRepository;
+use komrade_store_sqlite::{SqliteCounters, SqliteIssueRepository, SqliteStore};
 use komrade_workflow::Workflow;
 use tokio::sync::broadcast;
 
-use super::convert::{self, issue_summary};
+use super::convert::{self, issue_added, issue_summary};
 use super::error::IntoServerError;
 use super::events::EventBus;
 
@@ -22,14 +23,17 @@ pub struct CoreServer {
 }
 
 impl CoreServer {
-    pub fn new(client: Client<DefaultContext>, issues: SqliteIssueRepository) -> Self {
+    pub fn new(client: Client<DefaultContext>, store: SqliteStore) -> Self {
         let events = EventBus::new();
         Self {
             sessions: CoreSessions {
                 client: Arc::new(client),
                 events: events.clone(),
             },
-            issues: CoreIssues { repo: issues },
+            issues: CoreIssues {
+                store,
+                events: events.clone(),
+            },
             workflow: CoreWorkflow,
             events,
         }
@@ -141,13 +145,14 @@ fn summary(entry: SessionEntry) -> SessionSummary {
 
 /// Issue operations backed by the SQLite store.
 pub struct CoreIssues {
-    repo: SqliteIssueRepository,
+    store: SqliteStore,
+    events: EventBus,
 }
 
 impl IssuesOps for CoreIssues {
     #[allow(clippy::manual_async_fn)]
     fn list(&self) -> impl Future<Output = Result<Vec<IssueSummary>, ServerError>> + Send {
-        let repo = self.repo.clone();
+        let repo = self.store.issues();
         async move {
             let issues = repo
                 .list()
@@ -155,6 +160,70 @@ impl IssuesOps for CoreIssues {
                 .map_err(|e| ServerError::internal(e.to_string()))?;
             Ok(issues.into_iter().map(issue_summary).collect())
         }
+    }
+
+    #[allow(clippy::manual_async_fn)]
+    fn add(
+        &self,
+        request: AddIssueRequest,
+    ) -> impl Future<Output = Result<IssueSummary, ServerError>> + Send {
+        let store = ProdStore {
+            store: self.store.clone(),
+        };
+        let events = self.events.clone();
+        async move {
+            match komrade_usecase::add_issue(
+                &store,
+                request.title,
+                request.description,
+                request.phase,
+            )
+            .await
+            {
+                Ok(added) => {
+                    events.emit(issue_added(&added));
+                    Ok(IssueSummary {
+                        number: added.number,
+                        phase: added.phase,
+                        title: added.title,
+                        description: added.description,
+                    })
+                }
+                Err(err) => Err(add_issue_error(err)),
+            }
+        }
+    }
+}
+
+/// Adapts `SqliteStore` to the usecase [`Store`](komrade_usecase::Store) facade,
+/// keeping `komrade-store-sqlite` free of any usecase-layer dependency.
+struct ProdStore {
+    store: SqliteStore,
+}
+
+impl komrade_usecase::Store for ProdStore {
+    type Issues = SqliteIssueRepository;
+    type Counters = SqliteCounters;
+    fn issues(&self) -> SqliteIssueRepository {
+        self.store.issues()
+    }
+    fn counters(&self) -> SqliteCounters {
+        self.store.counters()
+    }
+    fn workflow(&self) -> Workflow {
+        Workflow::default_workflow()
+    }
+}
+
+/// Map a usecase failure onto an HTTP error.
+fn add_issue_error(err: komrade_usecase::AddIssueFailed) -> ServerError {
+    use komrade_usecase::AddIssueFailed;
+    let message = err.to_string();
+    match err {
+        AddIssueFailed::UnknownPhase(_) => {
+            ServerError::new(StatusCode::UNPROCESSABLE_ENTITY, message)
+        }
+        AddIssueFailed::Store(_) => ServerError::internal(message),
     }
 }
 

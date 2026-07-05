@@ -3385,6 +3385,7 @@ dependencies = [
  "komrade-issue",
  "komrade-logging",
  "komrade-store-sqlite",
+ "komrade-usecase",
  "komrade-workflow",
  "tokio",
  "tower-http 0.7.0",

@@ -3,8 +3,8 @@ use std::sync::Mutex;
 
 use komrade_api_server::{IssuesOps, ServerError, ServerOps, SessionsOps, WorkflowOps};
 use komrade_api_spec::{
-    Event, IssueNumber, IssueSummary, Phase, PhaseAction, PhaseId, SessionId, SessionSummary,
-    Workflow,
+    AddIssueRequest, Event, IssueNumber, IssueSummary, Phase, PhaseAction, PhaseId, SessionId,
+    SessionSummary, Workflow,
 };
 use tokio::sync::broadcast;
 
@@ -33,7 +33,8 @@ impl DevServer {
                 events: events.clone(),
             },
             issues: DevIssues {
-                issues: seed_issues(),
+                issues: Mutex::new(seed_issues()),
+                events: events.clone(),
             },
             workflow: DevWorkflow,
             events,
@@ -99,14 +100,43 @@ impl SessionsOps for DevSessions {
 
 /// Seeded issue operations for local UI development.
 pub struct DevIssues {
-    issues: Vec<IssueSummary>,
+    issues: Mutex<Vec<IssueSummary>>,
+    events: EventBus,
 }
 
 impl IssuesOps for DevIssues {
     #[allow(clippy::manual_async_fn)]
     fn list(&self) -> impl Future<Output = Result<Vec<IssueSummary>, ServerError>> + Send {
-        let issues = self.issues.clone();
+        let issues = self.issues.lock().unwrap().clone();
         async move { Ok(issues) }
+    }
+
+    #[allow(clippy::manual_async_fn)]
+    fn add(
+        &self,
+        request: AddIssueRequest,
+    ) -> impl Future<Output = Result<IssueSummary, ServerError>> + Send {
+        let phase = request.phase.unwrap_or_else(|| PhaseId::from("backlog"));
+        let summary = {
+            let mut issues = self.issues.lock().unwrap();
+            let number =
+                IssueNumber::from(issues.iter().map(|i| i.number.value()).max().unwrap_or(0) + 1);
+            let summary = IssueSummary {
+                number,
+                phase: phase.clone(),
+                title: request.title.clone(),
+                description: request.description.clone(),
+            };
+            issues.push(summary.clone());
+            summary
+        };
+        self.events.emit(Event::IssueAdded {
+            number: summary.number,
+            phase,
+            title: request.title,
+            description: request.description,
+        });
+        async move { Ok(summary) }
     }
 }
 

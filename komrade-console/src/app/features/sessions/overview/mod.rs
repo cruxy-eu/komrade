@@ -28,6 +28,7 @@ pub fn SessionsOverview() -> Element {
                 list.retain(|session| session.id != id);
             }
         }
+        _ => {}
     });
 
     rsx! {
