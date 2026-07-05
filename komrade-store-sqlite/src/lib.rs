@@ -1,7 +1,7 @@
 //! Embedded SQLite persistence for komrade.
 
+pub mod issue;
 pub mod store;
-pub mod ticket;
 
+pub use issue::SqliteIssueRepository;
 pub use store::{SqliteStore, StoreError};
-pub use ticket::SqliteTicketRepository;

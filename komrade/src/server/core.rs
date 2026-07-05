@@ -1,35 +1,35 @@
 use std::future::Future;
 use std::sync::Arc;
 
-use komrade_api_server::{ServerError, ServerOps, SessionsOps, TicketsOps, WorkflowOps};
-use komrade_api_spec::{self as wire, Event, SessionSummary, TicketSummary};
+use komrade_api_server::{IssuesOps, ServerError, ServerOps, SessionsOps, WorkflowOps};
+use komrade_api_spec::{self as wire, Event, IssueSummary, SessionSummary};
 use komrade_core::{Client, DefaultContext, ListSessionsOpts, RemoveSessionOpts, SessionEntry};
-use komrade_store_sqlite::SqliteTicketRepository;
-use komrade_ticket::TicketRepository;
+use komrade_issue::IssueRepository;
+use komrade_store_sqlite::SqliteIssueRepository;
 use komrade_workflow::Workflow;
 use tokio::sync::broadcast;
 
-use super::convert::{self, ticket_summary};
+use super::convert::{self, issue_summary};
 use super::error::IntoServerError;
 use super::events::EventBus;
 
 /// Production `ServerOps` adapter backed by a live core client.
 pub struct CoreServer {
     sessions: CoreSessions,
-    tickets: CoreTickets,
+    issues: CoreIssues,
     workflow: CoreWorkflow,
     events: EventBus,
 }
 
 impl CoreServer {
-    pub fn new(client: Client<DefaultContext>, tickets: SqliteTicketRepository) -> Self {
+    pub fn new(client: Client<DefaultContext>, issues: SqliteIssueRepository) -> Self {
         let events = EventBus::new();
         Self {
             sessions: CoreSessions {
                 client: Arc::new(client),
                 events: events.clone(),
             },
-            tickets: CoreTickets { repo: tickets },
+            issues: CoreIssues { repo: issues },
             workflow: CoreWorkflow,
             events,
         }
@@ -38,15 +38,15 @@ impl CoreServer {
 
 impl ServerOps for CoreServer {
     type Sessions = CoreSessions;
-    type Tickets = CoreTickets;
+    type Issues = CoreIssues;
     type Workflow = CoreWorkflow;
 
     fn sessions(&self) -> &CoreSessions {
         &self.sessions
     }
 
-    fn tickets(&self) -> &CoreTickets {
-        &self.tickets
+    fn issues(&self) -> &CoreIssues {
+        &self.issues
     }
 
     fn workflow(&self) -> &CoreWorkflow {
@@ -139,21 +139,21 @@ fn summary(entry: SessionEntry) -> SessionSummary {
     }
 }
 
-/// Ticket operations backed by the SQLite store.
-pub struct CoreTickets {
-    repo: SqliteTicketRepository,
+/// Issue operations backed by the SQLite store.
+pub struct CoreIssues {
+    repo: SqliteIssueRepository,
 }
 
-impl TicketsOps for CoreTickets {
+impl IssuesOps for CoreIssues {
     #[allow(clippy::manual_async_fn)]
-    fn list(&self) -> impl Future<Output = Result<Vec<TicketSummary>, ServerError>> + Send {
+    fn list(&self) -> impl Future<Output = Result<Vec<IssueSummary>, ServerError>> + Send {
         let repo = self.repo.clone();
         async move {
-            let tickets = repo
+            let issues = repo
                 .list()
                 .await
                 .map_err(|e| ServerError::internal(e.to_string()))?;
-            Ok(tickets.into_iter().map(ticket_summary).collect())
+            Ok(issues.into_iter().map(issue_summary).collect())
         }
     }
 }

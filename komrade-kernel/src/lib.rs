@@ -38,33 +38,33 @@ impl AsRef<str> for SessionId {
 /// Unique identifier for a ticket.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
-pub struct TicketId(String);
+pub struct IssueId(String);
 
-impl TicketId {
+impl IssueId {
     pub fn as_str(&self) -> &str {
         &self.0
     }
 }
 
-impl std::fmt::Display for TicketId {
+impl std::fmt::Display for IssueId {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{}", self.0)
     }
 }
 
-impl From<String> for TicketId {
+impl From<String> for IssueId {
     fn from(value: String) -> Self {
         Self(value)
     }
 }
 
-impl From<&str> for TicketId {
+impl From<&str> for IssueId {
     fn from(value: &str) -> Self {
         Self(value.to_string())
     }
 }
 
-impl AsRef<str> for TicketId {
+impl AsRef<str> for IssueId {
     fn as_ref(&self) -> &str {
         &self.0
     }
@@ -125,10 +125,10 @@ mod tests {
 
     #[test]
     fn ticket_id_serializes_as_a_bare_string() {
-        let id = TicketId::from("seed-1");
+        let id = IssueId::from("seed-1");
         let json = serde_json::to_string(&id).unwrap();
         assert_eq!(json, r#""seed-1""#);
-        let back: TicketId = serde_json::from_str(&json).unwrap();
+        let back: IssueId = serde_json::from_str(&json).unwrap();
         assert_eq!(back, id);
     }
 

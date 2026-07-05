@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use turso::{Builder, Connection};
 
-use crate::ticket::SqliteTicketRepository;
+use crate::issue::SqliteIssueRepository;
 
 /// An error from opening or migrating the store.
 #[derive(Debug, thiserror::Error)]
@@ -64,8 +64,8 @@ impl SqliteStore {
     }
 
     /// A ticket repository over this store's connection.
-    pub fn tickets(&self) -> SqliteTicketRepository {
-        SqliteTicketRepository::new(Arc::clone(&self.conn))
+    pub fn issues(&self) -> SqliteIssueRepository {
+        SqliteIssueRepository::new(Arc::clone(&self.conn))
     }
 }
 
@@ -77,8 +77,9 @@ fn db_err(err: turso::Error) -> StoreError {
 /// Create every table if it does not already exist.
 async fn migrate(conn: &Connection) -> Result<(), StoreError> {
     conn.execute(
-        r#"CREATE TABLE IF NOT EXISTS tickets (
+        r#"CREATE TABLE IF NOT EXISTS issues (
             id          TEXT PRIMARY KEY,
+            number      INTEGER NOT NULL,
             phase       TEXT NOT NULL,
             title       TEXT NOT NULL,
             description TEXT NOT NULL

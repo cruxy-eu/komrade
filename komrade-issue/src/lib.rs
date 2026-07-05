@@ -1,0 +1,44 @@
+//! The issue domain: numbered units of work placed in a workflow phase.
+//!
+//! An [`Issue`] is the persistent record. The board's *ticket* — a card that
+//! also carries derived run-state — is a separate, view-side concept and lives
+//! in the console, not here.
+
+pub mod repository;
+
+pub use komrade_kernel::{IssueId, PhaseId};
+pub use repository::{IssueRepository, IssueRepositoryError};
+
+use serde::{Deserialize, Serialize};
+
+/// A single issue: a numbered unit of work in a workflow phase.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Issue {
+    pub id: IssueId,
+    /// Human-facing issue number (e.g. `#42`).
+    pub number: u64,
+    /// Which workflow phase the issue sits in.
+    pub phase: PhaseId,
+    pub title: String,
+    /// Free text; a future agent session's prompt draws from this.
+    pub description: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn issue_roundtrips_through_json() {
+        let issue = Issue {
+            id: IssueId::from("seed-1"),
+            number: 1,
+            phase: PhaseId::new("backlog"),
+            title: "Add dark mode".into(),
+            description: "Respect the system preference.".into(),
+        };
+        let json = serde_json::to_string(&issue).unwrap();
+        let back: Issue = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, issue);
+    }
+}

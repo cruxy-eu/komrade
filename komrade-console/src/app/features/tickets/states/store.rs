@@ -1,22 +1,23 @@
-//! Reactive store of all tickets, keyed by id.
+//! Reactive store of all board tickets, keyed by ticket id.
 //!
 //! Tickets live in a `HashMap<TicketId, Ticket>` so find/remove/update by id is
 //! cheap and unambiguous — the map is *storage*, not order. Card order is a lane
-//! concern (the lane sorts by a ticket field), never a side effect of the map.
+//! concern (the lane sorts by a field), never a side effect of the map.
 //!
-//! Reads clone plain values out of the store; mutations go through the keyed
-//! value store so only that ticket's subscribers re-render.
+//! Each ticket wraps the issue fetched from the api plus its derived board
+//! state. Reads clone plain values out; mutations go through the keyed value
+//! store so only that ticket's subscribers re-render.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use dioxus::prelude::*;
-use komrade_api_client::PhaseId;
+use komrade_api_client::{IssueSummary, PhaseId};
 
 use crate::app::core::client::use_api_client;
-use crate::app::features::tickets::{Ticket, TicketId, TicketState};
+use crate::app::features::tickets::{IssueId, Ticket, TicketId, TicketState};
 
-/// Shared, reactive access to all tickets.
+/// Shared, reactive access to all board tickets.
 #[derive(Clone, Copy)]
 pub struct TicketsStore {
     tickets: Store<HashMap<TicketId, Ticket>>,
@@ -28,7 +29,7 @@ impl TicketsStore {
         self.tickets
             .iter()
             .map(|(_, ticket)| ticket.cloned())
-            .filter(|ticket| &ticket.phase == phase)
+            .filter(|ticket| &ticket.issue.phase == phase)
             .collect()
     }
 
@@ -37,20 +38,18 @@ impl TicketsStore {
         self.tickets.get(id.clone()).map(|ticket| ticket.cloned())
     }
 
-    /// Create a new ticket in `phase` and return its id.
+    /// Create a new ticket (and its issue) in `phase` and return its id.
     pub fn add(&self, title: String, description: String, phase: PhaseId) -> TicketId {
-        let id = next_ticket_id();
+        let ticket = Ticket::new(IssueSummary {
+            id: next_issue_id(),
+            number: next_number(),
+            phase,
+            title,
+            description,
+        });
+        let id = ticket.id.clone();
         let mut tickets = self.tickets;
-        tickets.insert(
-            id.clone(),
-            Ticket {
-                id: id.clone(),
-                phase,
-                title,
-                description,
-                state: TicketState::Idle,
-            },
-        );
+        tickets.insert(id.clone(), ticket);
         id
     }
 
@@ -60,10 +59,10 @@ impl TicketsStore {
         tickets.remove(id);
     }
 
-    /// Move a ticket into a different phase (drag-drop).
+    /// Move a ticket's issue into a different phase (drag-drop).
     pub fn move_to(&self, id: &TicketId, phase: PhaseId) {
         if let Some(mut ticket) = self.tickets.get(id.clone()) {
-            ticket.write().phase = phase;
+            ticket.write().issue.phase = phase;
         }
     }
 
@@ -75,7 +74,7 @@ impl TicketsStore {
     }
 }
 
-/// Install the [`TicketsStore`] into context and load tickets from the API.
+/// Install the [`TicketsStore`] into context and load issues from the API.
 pub fn use_tickets_store_provider() {
     let tickets = use_store(HashMap::new);
     use_context_provider(|| TicketsStore { tickets });
@@ -85,11 +84,14 @@ pub fn use_tickets_store_provider() {
         let client = client.clone();
         let mut tickets = tickets;
         async move {
-            if let Ok(response) = client.tickets().list().await {
+            if let Ok(response) = client.issues().list().await {
                 let map = response
-                    .tickets
+                    .issues
                     .into_iter()
-                    .map(|t| (t.id.clone(), t))
+                    .map(|issue| {
+                        let ticket = Ticket::new(issue);
+                        (ticket.id.clone(), ticket)
+                    })
                     .collect();
                 *tickets.write() = map;
             }
@@ -102,8 +104,16 @@ pub fn use_tickets_store() -> TicketsStore {
     use_context::<TicketsStore>()
 }
 
-/// Monotonic id source for tickets created at runtime.
-fn next_ticket_id() -> TicketId {
+/// Monotonic id source for issues created at runtime.
+fn next_issue_id() -> IssueId {
     static COUNTER: AtomicU64 = AtomicU64::new(0);
-    TicketId::from(format!("new-{}", COUNTER.fetch_add(1, Ordering::Relaxed)))
+    IssueId::from(format!("new-{}", COUNTER.fetch_add(1, Ordering::Relaxed)))
+}
+
+/// Monotonic issue-number source for issues created at runtime.
+///
+/// Starts high so runtime numbers don't collide with the seeded ones.
+fn next_number() -> u64 {
+    static COUNTER: AtomicU64 = AtomicU64::new(1000);
+    COUNTER.fetch_add(1, Ordering::Relaxed)
 }

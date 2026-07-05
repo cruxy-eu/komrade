@@ -9,7 +9,7 @@ use axum::Router;
 use axum::routing::{delete, get, post};
 
 pub use error::ServerError;
-pub use ops::{ServerOps, SessionsOps, TicketsOps, WorkflowOps};
+pub use ops::{IssuesOps, ServerOps, SessionsOps, WorkflowOps};
 
 /// Build the API router over a `ServerOps` implementation.
 ///
@@ -22,7 +22,7 @@ pub fn router<S: ServerOps>(ops: Arc<S>) -> Router {
         .route("/sessions", get(routes::sessions::list::<S>))
         .route("/sessions/{id}", delete(routes::sessions::remove::<S>))
         .route("/sessions/{id}/open", post(routes::sessions::open::<S>))
-        .route("/tickets", get(routes::tickets::list::<S>))
+        .route("/issues", get(routes::issues::list::<S>))
         .route("/workflow", get(routes::workflow::get::<S>))
         .with_state(ops);
     Router::new().nest("/api", api)
@@ -45,12 +45,12 @@ pub(crate) use test_support::TestOps;
 #[cfg(test)]
 mod test_support {
     use super::*;
-    use komrade_api_spec::{SessionSummary, TicketSummary, Workflow};
+    use komrade_api_spec::{IssueSummary, SessionSummary, Workflow};
 
     #[derive(Default)]
     pub(crate) struct TestOps {
         sessions: TestSessions,
-        tickets: TestTickets,
+        issues: TestIssues,
         workflow: TestWorkflow,
     }
 
@@ -58,16 +58,16 @@ mod test_support {
     pub(crate) struct TestSessions;
 
     #[derive(Default)]
-    pub(crate) struct TestTickets;
+    pub(crate) struct TestIssues;
 
     #[derive(Default)]
     pub(crate) struct TestWorkflow;
 
-    impl TicketsOps for TestTickets {
+    impl IssuesOps for TestIssues {
         #[allow(clippy::manual_async_fn)]
         fn list(
             &self,
-        ) -> impl std::future::Future<Output = Result<Vec<TicketSummary>, ServerError>> + Send
+        ) -> impl std::future::Future<Output = Result<Vec<IssueSummary>, ServerError>> + Send
         {
             async { Ok(Vec::new()) }
         }
@@ -82,15 +82,15 @@ mod test_support {
 
     impl ServerOps for TestOps {
         type Sessions = TestSessions;
-        type Tickets = TestTickets;
+        type Issues = TestIssues;
         type Workflow = TestWorkflow;
 
         fn sessions(&self) -> &TestSessions {
             &self.sessions
         }
 
-        fn tickets(&self) -> &TestTickets {
-            &self.tickets
+        fn issues(&self) -> &TestIssues {
+            &self.issues
         }
 
         fn workflow(&self) -> &TestWorkflow {

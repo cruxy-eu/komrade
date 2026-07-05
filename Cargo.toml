@@ -15,7 +15,7 @@ members = [
     "komrade-logging",
     "komrade-pty",
     "komrade-store-sqlite",
-    "komrade-ticket",
+    "komrade-issue",
     "komrade-tmux",
     "komrade-tmux-layout",
     "komrade-workflow",
@@ -65,7 +65,7 @@ komrade-kernel = { path = "komrade-kernel" }
 komrade-logging = { path = "komrade-logging" }
 komrade-pty = { path = "komrade-pty" }
 komrade-store-sqlite = { path = "komrade-store-sqlite" }
-komrade-ticket = { path = "komrade-ticket" }
+komrade-issue = { path = "komrade-issue" }
 komrade-tmux = { path = "komrade-tmux" }
 komrade-tmux-layout = { path = "komrade-tmux-layout" }
 komrade-workflow = { path = "komrade-workflow" }

@@ -1,25 +1,17 @@
 //! Domain → wire projections for the API composition root.
 
-use komrade_api_spec::{self as wire, TicketSummary};
-use komrade_ticket::{Ticket, TicketState};
+use komrade_api_spec::{self as wire, IssueSummary};
+use komrade_issue::Issue;
 use komrade_workflow::{Phase, PhaseAction, Workflow};
 
-/// Project a domain [`Ticket`] onto the wire [`TicketSummary`].
-pub fn ticket_summary(ticket: Ticket) -> TicketSummary {
-    TicketSummary {
-        id: ticket.id,
-        phase: ticket.phase,
-        title: ticket.title,
-        description: ticket.description,
-        state: ticket_state(ticket.state),
-    }
-}
-
-fn ticket_state(state: TicketState) -> wire::TicketState {
-    match state {
-        TicketState::Idle => wire::TicketState::Idle,
-        TicketState::Running => wire::TicketState::Running,
-        TicketState::Paused => wire::TicketState::Paused,
+/// Project a domain [`Issue`] onto the wire [`IssueSummary`].
+pub fn issue_summary(issue: Issue) -> IssueSummary {
+    IssueSummary {
+        id: issue.id,
+        number: issue.number,
+        phase: issue.phase,
+        title: issue.title,
+        description: issue.description,
     }
 }
 

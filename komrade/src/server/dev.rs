@@ -1,10 +1,9 @@
 use std::future::Future;
 use std::sync::Mutex;
 
-use komrade_api_server::{ServerError, ServerOps, SessionsOps, TicketsOps, WorkflowOps};
+use komrade_api_server::{IssuesOps, ServerError, ServerOps, SessionsOps, WorkflowOps};
 use komrade_api_spec::{
-    Event, Phase, PhaseAction, PhaseId, SessionId, SessionSummary, TicketState, TicketSummary,
-    Workflow,
+    Event, IssueSummary, Phase, PhaseAction, PhaseId, SessionId, SessionSummary, Workflow,
 };
 use tokio::sync::broadcast;
 
@@ -13,7 +12,7 @@ use super::events::EventBus;
 /// Dev `ServerOps` stub for `dimitri`, backed by seed data instead of core.
 pub struct DevServer {
     sessions: DevSessions,
-    tickets: DevTickets,
+    issues: DevIssues,
     workflow: DevWorkflow,
     events: EventBus,
 }
@@ -32,8 +31,8 @@ impl DevServer {
                 sessions: Mutex::new(seed()),
                 events: events.clone(),
             },
-            tickets: DevTickets {
-                tickets: seed_tickets(),
+            issues: DevIssues {
+                issues: seed_issues(),
             },
             workflow: DevWorkflow,
             events,
@@ -43,15 +42,15 @@ impl DevServer {
 
 impl ServerOps for DevServer {
     type Sessions = DevSessions;
-    type Tickets = DevTickets;
+    type Issues = DevIssues;
     type Workflow = DevWorkflow;
 
     fn sessions(&self) -> &DevSessions {
         &self.sessions
     }
 
-    fn tickets(&self) -> &DevTickets {
-        &self.tickets
+    fn issues(&self) -> &DevIssues {
+        &self.issues
     }
 
     fn workflow(&self) -> &DevWorkflow {
@@ -97,16 +96,16 @@ impl SessionsOps for DevSessions {
     }
 }
 
-/// Seeded ticket operations for local UI development.
-pub struct DevTickets {
-    tickets: Vec<TicketSummary>,
+/// Seeded issue operations for local UI development.
+pub struct DevIssues {
+    issues: Vec<IssueSummary>,
 }
 
-impl TicketsOps for DevTickets {
+impl IssuesOps for DevIssues {
     #[allow(clippy::manual_async_fn)]
-    fn list(&self) -> impl Future<Output = Result<Vec<TicketSummary>, ServerError>> + Send {
-        let tickets = self.tickets.clone();
-        async move { Ok(tickets) }
+    fn list(&self) -> impl Future<Output = Result<Vec<IssueSummary>, ServerError>> + Send {
+        let issues = self.issues.clone();
+        async move { Ok(issues) }
     }
 }
 
@@ -146,35 +145,39 @@ fn seed() -> Vec<SessionSummary> {
     ]
 }
 
-fn seed_tickets() -> Vec<TicketSummary> {
-    let ticket = |id: &str, phase: &str, title: &str, description: &str| TicketSummary {
+fn seed_issues() -> Vec<IssueSummary> {
+    let issue = |id: &str, number: u64, phase: &str, title: &str, description: &str| IssueSummary {
         id: id.into(),
+        number,
         phase: PhaseId::from(phase),
         title: title.into(),
         description: description.into(),
-        state: TicketState::Idle,
     };
     vec![
-        ticket(
+        issue(
             "seed-1",
+            1,
             "backlog",
             "Add dark mode toggle",
             "Persist the choice and respect the system preference.",
         ),
-        ticket(
+        issue(
             "seed-2",
+            2,
             "ready",
             "Rename branch helper",
-            "Derive a short branch name from the ticket description.",
+            "Derive a short branch name from the issue description.",
         ),
-        ticket(
+        issue(
             "seed-3",
+            3,
             "coding",
             "Wire session start endpoint",
             "Expose POST /sessions over the daemon so the console can start work.",
         ),
-        ticket(
+        issue(
             "seed-4",
+            4,
             "testing",
             "Cover the worktree prune path",
             "Add an integration test for pruning stale worktrees.",

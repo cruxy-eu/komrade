@@ -53,7 +53,7 @@ pub fn play_ticket(store: &TicketsStore, action: &PhaseAction, id: &TicketId) {
         PhaseAction::None => {}
         PhaseAction::StartAgent { agent_ids } => log(&format!(
             "[mock] would start agent(s) {agent_ids:?} for ticket {id} — prompt: {:?}",
-            ticket.description
+            ticket.issue.description
         )),
         PhaseAction::RunCmd { command } => {
             log(&format!("[mock] would run `{command}` for ticket {id}"))

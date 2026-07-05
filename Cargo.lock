@@ -3382,9 +3382,9 @@ dependencies = [
  "komrade-api-server",
  "komrade-api-spec",
  "komrade-core",
+ "komrade-issue",
  "komrade-logging",
  "komrade-store-sqlite",
- "komrade-ticket",
  "komrade-workflow",
  "tokio",
  "tower-http 0.7.0",
@@ -3524,6 +3524,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "komrade-issue"
+version = "0.1.0"
+dependencies = [
+ "komrade-kernel",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.17",
+]
+
+[[package]]
 name = "komrade-kernel"
 version = "0.1.0"
 dependencies = [
@@ -3556,21 +3566,11 @@ name = "komrade-store-sqlite"
 version = "0.1.0"
 dependencies = [
  "dirs",
+ "komrade-issue",
  "komrade-kernel",
- "komrade-ticket",
  "thiserror 2.0.17",
  "tokio",
  "turso",
-]
-
-[[package]]
-name = "komrade-ticket"
-version = "0.1.0"
-dependencies = [
- "komrade-kernel",
- "serde",
- "serde_json",
- "thiserror 2.0.17",
 ]
 
 [[package]]
