@@ -26,6 +26,7 @@ pub fn TicketCard(id: TicketId) -> Element {
 
     let toggle = {
         let id = id.clone();
+        let store = store.clone();
         move |_| {
             if running {
                 store.set_state(&id, TicketState::Paused);
@@ -43,6 +44,7 @@ pub fn TicketCard(id: TicketId) -> Element {
 
     let remove = {
         let id = id.clone();
+        let store = store.clone();
         move |_| store.remove(&id)
     };
 

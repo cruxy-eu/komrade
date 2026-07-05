@@ -7,9 +7,7 @@
 //! `Lane` impls without touching the tickets or workflow domains.
 
 use dioxus::prelude::*;
-use komrade_api_client::CreateIssueRequest;
 
-use crate::app::core::client::use_api_client;
 use crate::app::features::tickets::states::store::{TicketsStore, use_tickets_store};
 use crate::app::features::tickets::{Ticket, TicketId};
 use crate::app::features::workflow::states::store::use_workflow_store;
@@ -69,7 +67,6 @@ impl Lane for PhaseLane {
 #[component]
 pub fn LaneColumn(phase: Phase) -> Element {
     let store = use_tickets_store();
-    let client = use_api_client();
     let workflow = use_workflow_store();
     let mut dragged = use_dragged_ticket();
     let mut adding = use_signal(|| false);
@@ -83,6 +80,7 @@ pub fn LaneColumn(phase: Phase) -> Element {
 
     let on_drop = {
         let phase = phase.clone();
+        let store = store.clone();
         move |_| {
             if let Some(id) = dragged() {
                 let lane = PhaseLane {
@@ -99,18 +97,15 @@ pub fn LaneColumn(phase: Phase) -> Element {
 
     let save = {
         let phase_id = phase.id.clone();
+        let store = store.clone();
         move |_| {
             let title = new_title().trim().to_string();
             if !title.is_empty() {
-                let request = CreateIssueRequest {
+                store.create(
                     title,
-                    description: new_description().trim().to_string(),
-                    phase: Some(phase_id.clone()),
-                };
-                let client = client.clone();
-                spawn(async move {
-                    let _ = client.issues().create(&request).await;
-                });
+                    new_description().trim().to_string(),
+                    phase_id.clone(),
+                );
                 new_title.set(String::new());
                 new_description.set(String::new());
                 adding.set(false);

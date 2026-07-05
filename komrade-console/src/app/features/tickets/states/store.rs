@@ -11,16 +11,17 @@
 use std::collections::HashMap;
 
 use dioxus::prelude::*;
-use komrade_api_client::{Event, IssueSummary, PhaseId};
+use komrade_api_client::{ApiClient, CreateIssueRequest, Event, IssueSummary, PhaseId};
 
 use crate::app::core::client::use_api_client;
 use crate::app::core::events::use_console_events;
 use crate::app::features::tickets::{Ticket, TicketId, TicketState};
 
 /// Shared, reactive access to all board tickets.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct TicketsStore {
     tickets: Store<HashMap<TicketId, Ticket>>,
+    client: ApiClient,
 }
 
 impl TicketsStore {
@@ -57,14 +58,33 @@ impl TicketsStore {
             ticket.write().state = state;
         }
     }
+
+    /// Create a ticket via the API.
+    ///
+    /// The card is inserted when the resulting `IssueCreated` event arrives
+    /// over SSE — no local insert here.
+    pub fn create(&self, title: String, description: String, phase: PhaseId) {
+        let request = CreateIssueRequest {
+            title,
+            description,
+            phase: Some(phase),
+        };
+        let client = self.client.clone();
+        spawn(async move {
+            let _ = client.issues().create(&request).await;
+        });
+    }
 }
 
 /// Install the [`TicketsStore`] into context and load issues from the API.
 pub fn use_tickets_store_provider() {
     let mut tickets = use_store(HashMap::new);
-    use_context_provider(|| TicketsStore { tickets });
-
     let client = use_api_client();
+    use_context_provider(|| TicketsStore {
+        tickets,
+        client: client.clone(),
+    });
+
     use_future(move || {
         let client = client.clone();
         let mut tickets = tickets;
