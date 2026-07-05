@@ -1,8 +1,6 @@
 //! Domain → wire projections for the API composition root.
 
-use komrade_api_spec::{
-    PhaseActionDto, PhaseView, TicketStateDto, TicketSummary, WorkflowView,
-};
+use komrade_api_spec::{PhaseActionDto, PhaseView, TicketStateDto, TicketSummary, WorkflowView};
 use komrade_ticket::{Ticket, TicketState};
 use komrade_workflow::{Phase, PhaseAction, Workflow};
 

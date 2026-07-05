@@ -17,10 +17,7 @@ impl SqliteTicketRepository {
     ///
     /// Pass `":memory:"` for an ephemeral database (used in tests).
     pub async fn open(path: &str) -> Result<Self, TicketRepositoryError> {
-        let db = Builder::new_local(path)
-            .build()
-            .await
-            .map_err(backend)?;
+        let db = Builder::new_local(path).build().await.map_err(backend)?;
         let conn = db.connect().map_err(backend)?;
         conn.execute(
             r#"CREATE TABLE IF NOT EXISTS tickets (
