@@ -6,6 +6,8 @@ extern crate self as komrade_usecase;
 
 mod add_issue;
 mod store;
+#[cfg(test)]
+mod test_support;
 mod traits;
 
 pub use add_issue::{AddIssue, AddIssueFailed, IssueAdded, add_issue};
