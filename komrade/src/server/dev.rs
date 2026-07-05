@@ -1,8 +1,11 @@
 use std::future::Future;
 use std::sync::Mutex;
 
-use komrade_api_server::{ServerError, ServerOps, SessionsOps};
-use komrade_api_spec::{Event, SessionId, SessionSummary};
+use komrade_api_server::{IssuesOps, ServerError, ServerOps, SessionsOps, WorkflowOps};
+use komrade_api_spec::{
+    Event, IssueNumber, IssueSummary, Phase, PhaseAction, PhaseId, SessionId, SessionSummary,
+    Workflow,
+};
 use tokio::sync::broadcast;
 
 use super::events::EventBus;
@@ -10,6 +13,8 @@ use super::events::EventBus;
 /// Dev `ServerOps` stub for `dimitri`, backed by seed data instead of core.
 pub struct DevServer {
     sessions: DevSessions,
+    issues: DevIssues,
+    workflow: DevWorkflow,
     events: EventBus,
 }
 
@@ -27,6 +32,10 @@ impl DevServer {
                 sessions: Mutex::new(seed()),
                 events: events.clone(),
             },
+            issues: DevIssues {
+                issues: seed_issues(),
+            },
+            workflow: DevWorkflow,
             events,
         }
     }
@@ -34,9 +43,19 @@ impl DevServer {
 
 impl ServerOps for DevServer {
     type Sessions = DevSessions;
+    type Issues = DevIssues;
+    type Workflow = DevWorkflow;
 
     fn sessions(&self) -> &DevSessions {
         &self.sessions
+    }
+
+    fn issues(&self) -> &DevIssues {
+        &self.issues
+    }
+
+    fn workflow(&self) -> &DevWorkflow {
+        &self.workflow
     }
 
     fn subscribe(&self) -> broadcast::Receiver<Event> {
@@ -78,6 +97,29 @@ impl SessionsOps for DevSessions {
     }
 }
 
+/// Seeded issue operations for local UI development.
+pub struct DevIssues {
+    issues: Vec<IssueSummary>,
+}
+
+impl IssuesOps for DevIssues {
+    #[allow(clippy::manual_async_fn)]
+    fn list(&self) -> impl Future<Output = Result<Vec<IssueSummary>, ServerError>> + Send {
+        let issues = self.issues.clone();
+        async move { Ok(issues) }
+    }
+}
+
+/// Workflow operations — the hardcoded default projected to the wire.
+pub struct DevWorkflow;
+
+impl WorkflowOps for DevWorkflow {
+    #[allow(clippy::manual_async_fn)]
+    fn get(&self) -> impl Future<Output = Result<Workflow, ServerError>> + Send {
+        async { Ok(seed_workflow()) }
+    }
+}
+
 fn seed() -> Vec<SessionSummary> {
     vec![
         SessionSummary {
@@ -102,4 +144,71 @@ fn seed() -> Vec<SessionSummary> {
             is_stale: true,
         },
     ]
+}
+
+fn seed_issues() -> Vec<IssueSummary> {
+    let issue = |number: u64, phase: &str, title: &str, description: &str| IssueSummary {
+        number: IssueNumber::from(number),
+        phase: PhaseId::from(phase),
+        title: title.into(),
+        description: description.into(),
+    };
+    vec![
+        issue(
+            1,
+            "backlog",
+            "Add dark mode toggle",
+            "Persist the choice and respect the system preference.",
+        ),
+        issue(
+            2,
+            "ready",
+            "Rename branch helper",
+            "Derive a short branch name from the issue description.",
+        ),
+        issue(
+            3,
+            "coding",
+            "Wire session start endpoint",
+            "Expose POST /sessions over the daemon so the console can start work.",
+        ),
+        issue(
+            4,
+            "testing",
+            "Cover the worktree prune path",
+            "Add an integration test for pruning stale worktrees.",
+        ),
+    ]
+}
+
+fn seed_workflow() -> Workflow {
+    let phase = |id: &str, name: &str, action: PhaseAction, auto_play: bool| Phase {
+        id: PhaseId::from(id),
+        name: name.into(),
+        action,
+        auto_play,
+    };
+    Workflow {
+        phases: vec![
+            phase("backlog", "Backlog", PhaseAction::None, false),
+            phase("ready", "Ready", PhaseAction::None, false),
+            phase(
+                "coding",
+                "Coding",
+                PhaseAction::StartAgent {
+                    agent_ids: vec!["architect".into()],
+                },
+                true,
+            ),
+            phase(
+                "testing",
+                "Testing",
+                PhaseAction::RunCmd {
+                    command: "cargo test".into(),
+                },
+                true,
+            ),
+            phase("done", "Done", PhaseAction::None, false),
+        ],
+    }
 }

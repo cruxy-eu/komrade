@@ -23,7 +23,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args = Args::parse();
     let config = ConfigResolver::load(None)?;
     let client = Client::from_config(config)?;
-    let ops = Arc::new(CoreServer::new(client));
+    let store = komrade_store_sqlite::SqliteStore::open().await?;
+    let ops = Arc::new(CoreServer::new(client, store.issues()));
 
     let mut app = komrade_api_server::router(ops);
     if let Some(assets) = &args.assets {

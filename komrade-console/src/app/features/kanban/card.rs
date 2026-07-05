@@ -22,7 +22,7 @@ pub fn TicketCard(id: TicketId) -> Element {
         return rsx! {};
     };
     let running = ticket.state.is_running();
-    let phase_id = ticket.phase.clone();
+    let phase_id = ticket.issue.phase.clone();
 
     let toggle = {
         let id = id.clone();
@@ -54,7 +54,10 @@ pub fn TicketCard(id: TicketId) -> Element {
             ondragend: move |_| dragged.set(None),
 
             div { class: "flex items-start justify-between gap-2",
-                span { class: "text-sm font-medium text-fg", "{ticket.title}" }
+                div { class: "min-w-0",
+                    span { class: "mr-1 text-xs text-muted", "#{ticket.issue.number}" }
+                    span { class: "text-sm font-medium text-fg", "{ticket.issue.title}" }
+                }
                 div { class: "flex shrink-0 items-center gap-1",
                     RunStateBadge { state: ticket.state }
                     div { class: "relative",
@@ -84,8 +87,8 @@ pub fn TicketCard(id: TicketId) -> Element {
                     }
                 }
             }
-            if !ticket.description.is_empty() {
-                p { class: "mt-1 text-xs text-muted", "{ticket.description}" }
+            if !ticket.issue.description.is_empty() {
+                p { class: "mt-1 text-xs text-muted", "{ticket.issue.description}" }
             }
             div { class: "mt-3",
                 button {

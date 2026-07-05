@@ -44,9 +44,9 @@ impl Lane for PhaseLane {
     fn tickets(&self, store: &TicketsStore) -> Vec<Ticket> {
         let mut tickets = store.in_phase(&self.phase.id);
         // Ordering is the lane's job, not the store's. There is no real ordering
-        // field on a ticket yet (priority / position / created_at), so sort by
-        // title to keep a stable, non-jumpy order until one exists.
-        tickets.sort_by(|a, b| a.title.cmp(&b.title));
+        // field on an issue yet (priority / position / created_at), so sort by
+        // number to keep a stable, non-jumpy order until one exists.
+        tickets.sort_by_key(|ticket| ticket.issue.number);
         tickets
     }
 

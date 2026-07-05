@@ -1,0 +1,16 @@
+[package]
+name = "komrade-issue"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "The issue domain for komrade: numbered units of work"
+
+[dependencies]
+komrade-kernel.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+serde_json = "1"

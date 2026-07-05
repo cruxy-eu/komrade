@@ -1,0 +1,15 @@
+[package]
+name = "komrade-workflow"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "The workflow domain for komrade: ordered phases a ticket moves through"
+
+[dependencies]
+komrade-kernel.workspace = true
+serde.workspace = true
+
+[dev-dependencies]
+serde_json = "1"
