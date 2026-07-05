@@ -34,26 +34,17 @@ A dependency-light crate holding the generic `Counter` / `Counters` ports.
 **Interfaces:**
 - Produces: `komrade_counter::{Counter, Counters, CounterError}`
 
-- [ ] **Step 1: Register the crate + shared deps in the workspace** — in the root `Cargo.toml`:
+- [ ] **Step 1: Register this crate in the workspace** — in the root `Cargo.toml`.
+
+Register ONLY `komrade-counter` here; the other new crates (`komrade-usecase`, `komrade-usecase-macros`) and the proc-macro/test deps are registered in their own tasks, so the workspace stays buildable at every step (a `members` entry pointing at a non-existent directory breaks all `cargo` commands).
 
 Add to `[workspace] members` (after `"komrade-workflow",`):
 ```toml
     "komrade-counter",
-    "komrade-usecase",
-    "komrade-usecase-macros",
 ```
 Add to `[workspace.dependencies]` (near the other `komrade-*` path deps):
 ```toml
 komrade-counter = { path = "komrade-counter" }
-komrade-usecase = { path = "komrade-usecase" }
-komrade-usecase-macros = { path = "komrade-usecase-macros" }
-```
-Add to `[workspace.dependencies]` (proc-macro toolchain, near `serde_json`):
-```toml
-syn = { version = "2", features = ["full"] }
-quote = "1"
-proc-macro2 = "1"
-trybuild = "1"
 ```
 
 - [ ] **Step 2: Create `komrade-counter/Cargo.toml`**
@@ -431,6 +422,7 @@ git commit -m "feat(issue): next_issue_number generator over a counter"
 Creates the layer crate with the Command → Event traits and the single `Store` DI facade.
 
 **Files:**
+- Modify: `Cargo.toml` (register the `komrade-usecase` member + path dep)
 - Create: `komrade-usecase/Cargo.toml`
 - Create: `komrade-usecase/src/lib.rs`
 - Create: `komrade-usecase/src/traits.rs`
@@ -439,7 +431,17 @@ Creates the layer crate with the Command → Event traits and the single `Store`
 **Interfaces:**
 - Produces: `komrade_usecase::{Event, FailureEvent, Command, Query, Store}`
 
-- [ ] **Step 1: Create `komrade-usecase/Cargo.toml`**
+- [ ] **Step 1: Register the crate in the workspace** — in the root `Cargo.toml`, add to `[workspace] members` (after `"komrade-counter",`):
+```toml
+    "komrade-usecase",
+```
+and to `[workspace.dependencies]`:
+```toml
+komrade-usecase = { path = "komrade-usecase" }
+```
+(The `komrade-usecase-macros` member + dep are added in Task 5, so this crate does NOT depend on the macros crate yet.)
+
+- [ ] **Step 2: Create `komrade-usecase/Cargo.toml`**
 
 ```toml
 [package]
@@ -456,17 +458,15 @@ komrade-kernel.workspace = true
 komrade-issue.workspace = true
 komrade-workflow.workspace = true
 komrade-counter.workspace = true
-komrade-usecase-macros.workspace = true
 serde.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["rt", "macros"] }
 serde_json = "1"
-trybuild = { workspace = true }
 ```
 
-- [ ] **Step 2: Write the marker traits** — create `komrade-usecase/src/traits.rs`:
+- [ ] **Step 3: Write the marker traits** — create `komrade-usecase/src/traits.rs`:
 
 ```rust
 //! The Command → Event contract.
@@ -501,7 +501,7 @@ pub trait Query {
 }
 ```
 
-- [ ] **Step 3: Write the `Store` facade** — create `komrade-usecase/src/store.rs`:
+- [ ] **Step 4: Write the `Store` facade** — create `komrade-usecase/src/store.rs`:
 
 ```rust
 //! The single dependency-injection facade for usecases.
@@ -532,7 +532,7 @@ pub trait Store: Send + Sync {
 }
 ```
 
-- [ ] **Step 4: Write `lib.rs`** — create `komrade-usecase/src/lib.rs`:
+- [ ] **Step 5: Write `lib.rs`** — create `komrade-usecase/src/lib.rs`:
 
 ```rust
 //! The application/usecase layer: commands and queries behind the api-server.
@@ -544,16 +544,16 @@ pub use store::Store;
 pub use traits::{Command, Event, FailureEvent, Query};
 ```
 
-- [ ] **Step 5: Verify it builds**
+- [ ] **Step 6: Verify it builds**
 
 Run: `cargo build -p komrade-usecase`
 Expected: compiles clean.
 
-- [ ] **Step 6: Commit**
+- [ ] **Step 7: Commit**
 
 ```bash
 cargo fmt
-git add Cargo.lock komrade-usecase
+git add Cargo.toml Cargo.lock komrade-usecase
 git commit -m "feat(usecase): add komrade-usecase crate with Command/Event/Store"
 ```
 
@@ -564,15 +564,34 @@ git commit -m "feat(usecase): add komrade-usecase crate with Command/Event/Store
 The proc-macro crate. Parses the annotated function's return type, derives a PascalCase marker type, and emits a `Command`/`Query` impl. Re-exports from `komrade-usecase`.
 
 **Files:**
+- Modify: `Cargo.toml` (register the macros member + path dep + proc-macro deps)
 - Create: `komrade-usecase-macros/Cargo.toml`
 - Create: `komrade-usecase-macros/src/lib.rs`
+- Modify: `komrade-usecase/Cargo.toml` (depend on the macros crate)
 - Modify: `komrade-usecase/src/lib.rs` (re-export the macros)
 
 **Interfaces:**
 - Produces: attribute macros `komrade_usecase_macros::{command, query}`, re-exported as `komrade_usecase::{command, query}`
 - Consumes: `komrade_usecase::{Command, Query}` (referenced by generated code via absolute path `::komrade_usecase::…`)
 
-- [ ] **Step 1: Create `komrade-usecase-macros/Cargo.toml`**
+- [ ] **Step 1: Register the macros crate + proc-macro deps in the workspace** — in the root `Cargo.toml`:
+
+Add to `[workspace] members` (after `"komrade-usecase",`):
+```toml
+    "komrade-usecase-macros",
+```
+Add to `[workspace.dependencies]` (path dep near the other `komrade-*`):
+```toml
+komrade-usecase-macros = { path = "komrade-usecase-macros" }
+```
+Add to `[workspace.dependencies]` (proc-macro toolchain, near `serde_json`):
+```toml
+syn = { version = "2", features = ["full"] }
+quote = "1"
+proc-macro2 = "1"
+```
+
+- [ ] **Step 2: Create `komrade-usecase-macros/Cargo.toml`**
 
 ```toml
 [package]
@@ -593,7 +612,7 @@ quote.workspace = true
 proc-macro2.workspace = true
 ```
 
-- [ ] **Step 2: Write the macro** — create `komrade-usecase-macros/src/lib.rs`:
+- [ ] **Step 3: Write the macro** — create `komrade-usecase-macros/src/lib.rs`:
 
 ```rust
 //! `#[command]` / `#[query]` attribute macros.
@@ -709,22 +728,28 @@ fn pascal_case(snake: &str) -> String {
 }
 ```
 
-- [ ] **Step 3: Re-export the macros** — in `komrade-usecase/src/lib.rs`, add below the existing `pub use`:
+- [ ] **Step 4: Depend on the macros crate** — in `komrade-usecase/Cargo.toml`, add to `[dependencies]`:
+
+```toml
+komrade-usecase-macros.workspace = true
+```
+
+- [ ] **Step 5: Re-export the macros** — in `komrade-usecase/src/lib.rs`, add below the existing `pub use`:
 
 ```rust
 pub use komrade_usecase_macros::{command, query};
 ```
 
-- [ ] **Step 4: Verify it builds**
+- [ ] **Step 6: Verify it builds**
 
 Run: `cargo build -p komrade-usecase-macros -p komrade-usecase`
 Expected: both compile clean.
 
-- [ ] **Step 5: Commit**
+- [ ] **Step 7: Commit**
 
 ```bash
 cargo fmt
-git add Cargo.lock komrade-usecase-macros komrade-usecase/src/lib.rs
+git add Cargo.toml Cargo.lock komrade-usecase-macros komrade-usecase/Cargo.toml komrade-usecase/src/lib.rs
 git commit -m "feat(usecase): add #[command]/#[query] proc-macros"
 ```
 
@@ -954,7 +979,18 @@ pub use add_issue::{AddIssue, AddIssueFailed, IssueAdded, add_issue};
 Run: `cargo test -p komrade-usecase`
 Expected: PASS (three tests) — also proves the `#[command]` marker + `Command` impl compile for a valid command.
 
-- [ ] **Step 4: Write the compile-fail (enforcement) test** — create `komrade-usecase/tests/ui/not_an_event.rs`:
+- [ ] **Step 4: Register `trybuild` + write the compile-fail (enforcement) test**
+
+First register `trybuild`. In the root `Cargo.toml` `[workspace.dependencies]` (near `serde_json`):
+```toml
+trybuild = "1"
+```
+In `komrade-usecase/Cargo.toml` `[dev-dependencies]`:
+```toml
+trybuild = { workspace = true }
+```
+
+Then create `komrade-usecase/tests/ui/not_an_event.rs`:
 
 ```rust
 use komrade_usecase::command;
@@ -989,7 +1025,7 @@ Expected: PASS. A `tests/ui/not_an_event.stderr` is produced; confirm it mention
 
 ```bash
 cargo fmt && cargo clippy -p komrade-usecase
-git add komrade-usecase
+git add Cargo.toml Cargo.lock komrade-usecase
 git commit -m "feat(usecase): add_issue command + compile-time enforcement test"
 ```
 
