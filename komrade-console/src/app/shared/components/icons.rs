@@ -10,6 +10,7 @@ pub enum IconName {
     Play,
     Pause,
     Plus,
+    Kebab,
 }
 
 /// Renders an [`IconName`] as an inline SVG (`size-4`, inherits `currentColor`).
@@ -54,6 +55,11 @@ pub fn Icon(name: IconName, #[props(default)] class: String) -> Element {
                 IconName::Plus => rsx! {
                     path { d: "M12 5v14" }
                     path { d: "M5 12h14" }
+                },
+                IconName::Kebab => rsx! {
+                    circle { cx: "12", cy: "5", r: "1" }
+                    circle { cx: "12", cy: "12", r: "1" }
+                    circle { cx: "12", cy: "19", r: "1" }
                 },
             }}
         }

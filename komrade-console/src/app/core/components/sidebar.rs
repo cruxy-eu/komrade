@@ -1,7 +1,7 @@
 use dioxus::prelude::*;
 
 use super::theme::ThemeSwitcher;
-use crate::app::{View, use_current_view};
+use crate::app::Route;
 
 /// App sidebar with primary navigation and the theme switcher.
 #[component]
@@ -10,8 +10,8 @@ pub fn Sidebar() -> Element {
         aside { class: "flex w-56 shrink-0 flex-col border-r border-border bg-surface p-4",
             div { class: "mb-6 text-lg font-bold text-fg", "Komrade" }
             nav { class: "space-y-1",
-                NavItem { view: View::Sessions, label: "Sessions" }
-                NavItem { view: View::Board, label: "Board" }
+                NavLink { to: Route::Sessions {}, label: "Sessions" }
+                NavLink { to: Route::Board {}, label: "Board" }
             }
             div { class: "mt-auto",
                 ThemeSwitcher {}
@@ -20,17 +20,15 @@ pub fn Sidebar() -> Element {
     }
 }
 
-/// A single sidebar navigation entry. Selecting it switches the active [`View`].
+/// A single sidebar navigation entry. Highlights when its route is active.
 #[component]
-fn NavItem(view: View, label: String) -> Element {
-    let mut current = use_current_view();
-    let active = current() == view;
-    let class = if active {
-        "block w-full rounded bg-surface-hover px-3 py-2 text-left text-sm font-medium text-fg"
-    } else {
-        "block w-full cursor-pointer rounded px-3 py-2 text-left text-sm text-muted hover:bg-surface-hover hover:text-fg"
-    };
+fn NavLink(to: Route, label: String) -> Element {
     rsx! {
-        button { class: "{class}", onclick: move |_| current.set(view), "{label}" }
+        Link {
+            to,
+            class: "block rounded px-3 py-2 text-sm text-muted hover:bg-surface-hover hover:text-fg",
+            active_class: "bg-surface-hover font-medium text-fg",
+            "{label}"
+        }
     }
 }

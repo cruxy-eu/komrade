@@ -122,16 +122,16 @@ pub fn LaneColumn(phase: Phase) -> Element {
                     span { class: "font-medium text-fg", "{lane.title()}" }
                     button {
                         class: if phase.auto_play {
-                            "rounded bg-accent px-1.5 py-0.5 text-[10px] font-medium text-bg"
+                            "cursor-pointer text-accent animate-blink"
                         } else {
-                            "rounded border border-border px-1.5 py-0.5 text-[10px] text-muted hover:text-fg"
+                            "cursor-pointer text-muted hover:text-fg"
                         },
-                        title: "Toggle auto-play",
+                        title: "Auto-play",
                         onclick: {
                             let phase_id = phase.id.clone();
                             move |_| workflow.toggle_auto_play(&phase_id)
                         },
-                        "auto"
+                        Icon { name: IconName::Play }
                     }
                 }
                 span { class: "text-xs text-muted", "{tickets.len()}" }

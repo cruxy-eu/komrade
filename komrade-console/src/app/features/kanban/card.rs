@@ -5,7 +5,6 @@ use dioxus::prelude::*;
 use crate::app::features::tickets::states::store::use_tickets_store;
 use crate::app::features::tickets::{TicketId, TicketState};
 use crate::app::features::workflow::states::store::use_workflow_store;
-use crate::app::shared::components::button::{Button, ButtonVariant};
 use crate::app::shared::components::icons::{Icon, IconName};
 
 use super::{play_ticket, use_dragged_ticket};
@@ -17,6 +16,7 @@ pub fn TicketCard(id: TicketId) -> Element {
     let store = use_tickets_store();
     let workflow = use_workflow_store();
     let mut dragged = use_dragged_ticket();
+    let mut menu_open = use_signal(|| false);
 
     let Some(ticket) = store.get(&id) else {
         return rsx! {};
@@ -55,22 +55,44 @@ pub fn TicketCard(id: TicketId) -> Element {
 
             div { class: "flex items-start justify-between gap-2",
                 span { class: "text-sm font-medium text-fg", "{ticket.title}" }
-                RunStateBadge { state: ticket.state }
+                div { class: "flex shrink-0 items-center gap-1",
+                    RunStateBadge { state: ticket.state }
+                    div { class: "relative",
+                        button {
+                            class: "cursor-pointer text-muted hover:text-fg",
+                            title: "More",
+                            onclick: move |_| {
+                                let open = menu_open();
+                                menu_open.set(!open);
+                            },
+                            Icon { name: IconName::Kebab }
+                        }
+                        if menu_open() {
+                            div {
+                                class: "fixed inset-0 z-10",
+                                onclick: move |_| menu_open.set(false),
+                            }
+                            div { class: "absolute right-0 top-full z-20 mt-1 min-w-24 rounded border border-border bg-surface py-1 shadow-lg",
+                                button {
+                                    class: "flex w-full cursor-pointer items-center gap-2 px-3 py-1.5 text-left text-xs text-danger hover:bg-surface-hover",
+                                    onclick: remove,
+                                    Icon { name: IconName::Trash }
+                                    "Delete"
+                                }
+                            }
+                        }
+                    }
+                }
             }
             if !ticket.description.is_empty() {
                 p { class: "mt-1 text-xs text-muted", "{ticket.description}" }
             }
-            div { class: "mt-2 flex items-center justify-between",
-                Button { variant: ButtonVariant::Ghost, onclick: toggle,
+            div { class: "mt-3",
+                button {
+                    class: "cursor-pointer text-muted hover:text-fg",
+                    title: if running { "Pause" } else { "Play" },
+                    onclick: toggle,
                     Icon { name: if running { IconName::Pause } else { IconName::Play } }
-                    if running {
-                        "Pause"
-                    } else {
-                        "Play"
-                    }
-                }
-                Button { variant: ButtonVariant::Ghost, onclick: remove,
-                    Icon { name: IconName::Trash }
                 }
             }
         }

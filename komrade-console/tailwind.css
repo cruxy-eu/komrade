@@ -20,6 +20,20 @@
 
     /* Generates the `aspect-golden` utility. */
     --aspect-golden: 1.618 / 1;
+
+    /* Generates the `animate-blink` utility (hard on/off blink). */
+    --animate-blink: blink 1s steps(1, end) infinite;
+}
+
+@keyframes blink {
+    0%,
+    50% {
+        opacity: 1;
+    }
+    50.01%,
+    100% {
+        opacity: 0.25;
+    }
 }
 
 /* Dark theme: same tokens, different values. Utilities reference the vars,
