@@ -3605,6 +3605,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "komrade-usecase"
+version = "0.1.0"
+dependencies = [
+ "komrade-counter",
+ "komrade-issue",
+ "komrade-kernel",
+ "komrade-workflow",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.17",
+ "tokio",
+]
+
+[[package]]
 name = "komrade-workflow"
 version = "0.1.0"
 dependencies = [

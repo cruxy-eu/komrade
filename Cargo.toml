@@ -20,6 +20,7 @@ members = [
     "komrade-tmux-layout",
     "komrade-workflow",
     "komrade-counter",
+    "komrade-usecase",
 ]
 resolver = "2"
 
@@ -71,6 +72,7 @@ komrade-tmux = { path = "komrade-tmux" }
 komrade-tmux-layout = { path = "komrade-tmux-layout" }
 komrade-workflow = { path = "komrade-workflow" }
 komrade-counter = { path = "komrade-counter" }
+komrade-usecase = { path = "komrade-usecase" }
 serde_json = "1"
 serde_yaml = "0.9"
 proptest = "1"
