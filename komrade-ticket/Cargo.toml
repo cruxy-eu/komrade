@@ -1,0 +1,16 @@
+[package]
+name = "komrade-ticket"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "The ticket domain for komrade: units of work placed in a workflow phase"
+
+[dependencies]
+komrade-kernel.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+serde_json = "1"
