@@ -20,7 +20,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     komrade_logging::init();
 
     let args = Args::parse();
-    let ops = Arc::new(DevServer::new());
+    let ops = Arc::new(DevServer::new().await?);
 
     let mut app = komrade_api_server::router(ops);
     if let Some(assets) = &args.assets {

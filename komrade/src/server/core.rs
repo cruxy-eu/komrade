@@ -30,10 +30,7 @@ impl CoreServer {
                 client: Arc::new(client),
                 events: events.clone(),
             },
-            issues: CoreIssues {
-                store,
-                events: events.clone(),
-            },
+            issues: CoreIssues::new(store, events.clone()),
             workflow: CoreWorkflow,
             events,
         }
@@ -147,6 +144,13 @@ fn summary(entry: SessionEntry) -> SessionSummary {
 pub struct CoreIssues {
     store: SqliteStore,
     events: EventBus,
+}
+
+impl CoreIssues {
+    /// Build a `CoreIssues` over `store`, emitting on `events`.
+    pub fn new(store: SqliteStore, events: EventBus) -> Self {
+        Self { store, events }
+    }
 }
 
 impl IssuesOps for CoreIssues {
