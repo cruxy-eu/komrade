@@ -17,14 +17,26 @@ pub enum NumberError {
     Backend(String),
 }
 
-/// The next unused issue number.
-pub async fn next_issue_number(counters: &impl Counters) -> Result<IssueNumber, NumberError> {
-    let value = counters
-        .get(ISSUE_COUNTER)
-        .next()
-        .await
-        .map_err(|e: CounterError| NumberError::Backend(e.to_string()))?;
-    Ok(IssueNumber::from(value))
+/// Allocates issue numbers from a counter registry.
+///
+/// An extension trait on [`IssueNumber`] so callers write `IssueNumber::next(&counters)`
+/// rather than importing a free function.
+pub trait NextIssueNumber {
+    /// The next unused issue number, drawn from the `"issue"` counter.
+    fn next(
+        counters: &impl Counters,
+    ) -> impl std::future::Future<Output = Result<IssueNumber, NumberError>> + Send;
+}
+
+impl NextIssueNumber for IssueNumber {
+    async fn next(counters: &impl Counters) -> Result<IssueNumber, NumberError> {
+        let value = counters
+            .get(ISSUE_COUNTER)
+            .next()
+            .await
+            .map_err(|e: CounterError| NumberError::Backend(e.to_string()))?;
+        Ok(IssueNumber::from(value))
+    }
 }
 
 #[cfg(test)]
@@ -61,11 +73,11 @@ mod tests {
     async fn maps_counter_values_to_issue_numbers() {
         let counters = MemCounters::default();
         assert_eq!(
-            next_issue_number(&counters).await.unwrap(),
+            IssueNumber::next(&counters).await.unwrap(),
             IssueNumber::from(1)
         );
         assert_eq!(
-            next_issue_number(&counters).await.unwrap(),
+            IssueNumber::next(&counters).await.unwrap(),
             IssueNumber::from(2)
         );
     }

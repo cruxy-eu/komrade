@@ -5,7 +5,7 @@
 //! (auto_play); that is a downstream reactor on [`IssueCreated`], not this
 //! command's concern.
 
-use komrade_issue::{Issue, IssueRepository, next_issue_number};
+use komrade_issue::{Issue, IssueRepository, NextIssueNumber};
 use komrade_kernel::{IssueNumber, IssueTitle, PhaseId};
 use serde::Serialize;
 
@@ -58,7 +58,7 @@ pub async fn create_issue<S: Store>(
         return Err(CreateIssueFailed::UnknownPhase(phase));
     }
     let counters = store.counters();
-    let number = next_issue_number(&counters)
+    let number = IssueNumber::next(&counters)
         .await
         .map_err(|e| CreateIssueFailed::Store(e.to_string()))?;
     let issue = Issue {

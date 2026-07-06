@@ -8,7 +8,7 @@ pub mod numbers;
 pub mod repository;
 
 pub use komrade_kernel::{IssueNumber, IssueTitle, IssueTitleError, PhaseId};
-pub use numbers::{NumberError, next_issue_number};
+pub use numbers::{NextIssueNumber, NumberError};
 pub use repository::{IssueRepository, IssueRepositoryError};
 
 use serde::{Deserialize, Serialize};
