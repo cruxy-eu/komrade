@@ -2,7 +2,7 @@
 //!
 //! Spans two domains — it reads the workflow (from the store) to validate the
 //! phase, then writes an issue. Landing in a phase can *trigger* actions
-//! (auto_play); that is a downstream reactor on [`IssueCreated`], not this
+//! (auto_play); that is a downstream reactor on [`IssueCreatedEvent`], not this
 //! command's concern.
 
 use komrade_issue::{Issue, IssueRepository, NextIssueNumber};
@@ -13,14 +13,14 @@ use crate::{Event, FailureEvent, Store, command};
 
 /// An issue was created.
 #[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct IssueCreated {
+pub struct IssueCreatedEvent {
     pub number: IssueNumber,
     pub phase: PhaseId,
     pub title: IssueTitle,
     pub description: String,
 }
 
-impl Event for IssueCreated {
+impl Event for IssueCreatedEvent {
     const KIND: &'static str = "issue_created";
 }
 
@@ -51,7 +51,7 @@ pub async fn create_issue<S: Store>(
     title: String,
     description: String,
     phase: Option<PhaseId>,
-) -> Result<IssueCreated, CreateIssueFailed> {
+) -> Result<IssueCreatedEvent, CreateIssueFailed> {
     let title = IssueTitle::new(title).map_err(|_| CreateIssueFailed::EmptyTitle)?;
     let phase = phase.unwrap_or_else(|| PhaseId::from("backlog"));
     if store.workflow().phase(&phase).is_none() {
@@ -67,7 +67,7 @@ pub async fn create_issue<S: Store>(
         title: title.clone(),
         description,
     };
-    let created = IssueCreated {
+    let created = IssueCreatedEvent {
         number: issue.number,
         phase: issue.phase.clone(),
         title,

@@ -10,7 +10,7 @@ mod store;
 mod test_support;
 mod traits;
 
-pub use create_issue::{CreateIssue, CreateIssueFailed, IssueCreated, create_issue};
+pub use create_issue::{CreateIssue, CreateIssueFailed, IssueCreatedEvent, create_issue};
 pub use komrade_usecase_macros::{command, query};
 pub use store::Store;
 pub use traits::{Command, Event, FailureEvent, Query};
