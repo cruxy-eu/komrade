@@ -1,4 +1,4 @@
-use komrade_kernel::SessionId;
+use crate::SessionId;
 use serde::{Deserialize, Serialize};
 
 /// A session as shown in listings.

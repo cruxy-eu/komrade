@@ -1,4 +1,4 @@
-use komrade_kernel::{IssueNumber, IssueTitle, PhaseId};
+use crate::{IssueNumber, IssueTitle, PhaseId};
 use serde::{Deserialize, Serialize};
 
 /// An issue as shown in listings.

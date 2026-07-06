@@ -1,4 +1,4 @@
-use komrade_kernel::PhaseId;
+use crate::PhaseId;
 use serde::{Deserialize, Serialize};
 
 /// What playing a ticket in a phase does, on the wire.
