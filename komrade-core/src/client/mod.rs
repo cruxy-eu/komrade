@@ -22,6 +22,9 @@ pub use start::{StartSessionError, StartSessionOpts, StartSessionOutput};
 mod open;
 pub use open::{OpenSessionAction, OpenSessionError, OpenSessionOpts, OpenSessionOutput};
 
+mod cd;
+pub use cd::{CdSessionError, CdSessionOpts, CdSessionOutput};
+
 mod list;
 pub use list::{ListSessionsError, ListSessionsOpts, ListSessionsOutput, SessionEntry};
 
@@ -336,6 +339,29 @@ impl<C: Context> Client<C> {
         opts: OpenSessionOpts,
     ) -> Result<OpenSessionOutput, OpenSessionError> {
         open::open_session(&self.context, query, opts)
+    }
+
+    /// Resolve the worktree directory of a session by query.
+    ///
+    /// Looks up sessions by `query` (same matching as [`open_session`](Self::open_session):
+    /// session ID, ID prefix, directory name, branch name, or prompt words — see
+    /// [`SessionMatch`](crate::session::SessionMatch)) and returns the **first** match.
+    /// Unlike `open_session`, multiple matches are not an error.
+    ///
+    /// This backs the `komrade cd` command, which prints the resolved directory so a
+    /// shell wrapper can `cd` into it (a child process cannot change its parent shell's
+    /// working directory).
+    ///
+    /// # Errors
+    ///
+    /// - [`CdSessionError::NotFound`] — No session matches the query.
+    /// - [`CdSessionError::Stale`] — The matched session's worktree no longer exists.
+    pub fn cd_session(
+        &self,
+        query: &str,
+        opts: CdSessionOpts,
+    ) -> Result<CdSessionOutput, CdSessionError> {
+        cd::cd_session(&self.context, query, opts)
     }
 
     /// Prune stale sessions.

@@ -1,3 +1,4 @@
+mod cd;
 mod config;
 mod global;
 mod init;
@@ -8,6 +9,7 @@ mod rm;
 mod start;
 mod tree;
 
+pub use cd::{CdArgs, cd};
 pub use config::{ConfigViewArgs, view};
 pub use init::{InitArgs, init};
 pub use list::{ListArgs, list};

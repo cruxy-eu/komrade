@@ -55,6 +55,18 @@ enum Commands {
         #[command(flatten)]
         args: cmd::OpenArgs,
     },
+    /// Print a session's worktree directory (for shell `cd`; see `komrade cd --help`)
+    #[command(
+        long_about = "Print the worktree directory of the first session matching \
+        the query.\n\nA child process cannot change its parent shell's working directory, \
+        so this command only prints the path. Wire up a shell function to actually `cd` \
+        into it, for example:\n\n    kcd() { cd \"$(komrade cd \"$@\")\"; }\n\nThen \
+        `kcd <query>` changes to the matching session's worktree."
+    )]
+    Cd {
+        #[command(flatten)]
+        args: cmd::CdArgs,
+    },
     /// Manage configuration
     Config {
         #[command(subcommand)]
@@ -95,6 +107,7 @@ async fn main() -> ExitCode {
         Commands::Prune { args } => run(cmd::prune(args)),
         Commands::Rm { args } => run(cmd::rm(args)),
         Commands::Open { args } => run(cmd::open(args)),
+        Commands::Cd { args } => run(cmd::cd(args)),
         Commands::Config { command } => match command {
             ConfigCommands::View { args } => run(cmd::view(args)),
         },
