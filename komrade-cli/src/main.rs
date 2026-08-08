@@ -55,14 +55,7 @@ enum Commands {
         #[command(flatten)]
         args: cmd::OpenArgs,
     },
-    /// Print a session's worktree directory (for shell `cd`; see `komrade cd --help`)
-    #[command(
-        long_about = "Print the worktree directory of the first session matching \
-        the query.\n\nA child process cannot change its parent shell's working directory, \
-        so this command only prints the path. Wire up a shell function to actually `cd` \
-        into it, for example:\n\n    kcd() { cd \"$(komrade cd \"$@\")\"; }\n\nThen \
-        `kcd <query>` changes to the matching session's worktree."
-    )]
+    /// Print a session's worktree directory (use with cd: cd "$(komrade cd <query>)")
     Cd {
         #[command(flatten)]
         args: cmd::CdArgs,

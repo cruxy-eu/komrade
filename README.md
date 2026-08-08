@@ -23,8 +23,8 @@ komrade start --branch feature/my-branch some description
 # Skip tmux window creation
 komrade start --no-tmux adding new feature
 
-# Jump to a session's worktree directory (see "Shell Integration" below)
-kcd login-bug
+# Print a session's worktree directory (use with cd: cd "$(komrade cd login-bug)")
+komrade cd login-bug
 
 # Remove stale session entries (worktrees that no longer exist)
 komrade prune
@@ -34,37 +34,6 @@ komrade prune --dry-run
 
 # View current configuration and config file locations
 komrade config view
-```
-
-## Shell Integration
-
-`komrade cd <query>` selects the first session matching the query and prints its
-worktree directory to stdout.
-A child process cannot change its parent shell's working directory, so it only
-prints the path — wrap it in a shell function to actually change directory.
-
-The query matches the same way as `komrade open`: by session id, id prefix,
-directory name, branch, or prompt words.
-
-Add one of the following to your shell config:
-
-```bash
-# bash / zsh (~/.bashrc, ~/.zshrc)
-kcd() { cd "$(komrade cd "$@")"; }
-```
-
-```fish
-# fish (~/.config/fish/functions/kcd.fish)
-function kcd
-    cd (komrade cd $argv)
-end
-```
-
-Then:
-
-```bash
-kcd login-bug     # cd into the first session matching "login-bug"
-kcd fix api       # multi-word queries narrow the match
 ```
 
 ## Configuration
