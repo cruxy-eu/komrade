@@ -33,7 +33,7 @@ pub enum CreateIssueFailed {
     /// The requested phase is not part of the workflow.
     #[error("unknown phase: {0}")]
     UnknownPhase(PhaseId),
-    /// A backend (counter or repository) rejected the write.
+    /// A backend rejected the write.
     #[error("issue store error: {0}")]
     Store(String),
 }
