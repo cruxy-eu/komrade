@@ -9,7 +9,7 @@ use komrade_issue::{Issue, IssueRepository, NextIssueNumber};
 use komrade_kernel::{IssueNumber, IssueTitle, PhaseId};
 use serde::Serialize;
 
-use crate::{Event, UseCaseContext};
+use crate::{Event, UseCaseContext, command};
 
 /// An issue was created.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -39,6 +39,7 @@ pub enum CreateIssueFailed {
 }
 
 /// Create an issue in `phase` (defaulting to `backlog`).
+#[command]
 pub(crate) async fn create_issue(
     cx: &impl UseCaseContext,
     title: String,
@@ -71,27 +72,6 @@ pub(crate) async fn create_issue(
         .await
         .map_err(|e| CreateIssueFailed::Store(e.to_string()))?;
     Ok(created)
-}
-
-/// `create_issue` as a dispatchable [`Command`](crate::Command).
-pub struct CreateIssueCommand {
-    pub title: String,
-    pub description: String,
-    pub phase: Option<PhaseId>,
-}
-
-impl crate::Command for CreateIssueCommand {
-    type Ok = IssueCreatedEvent;
-    type Err = CreateIssueFailed;
-
-    #[allow(clippy::manual_async_fn)]
-    fn handle<C: crate::UseCaseContext>(
-        self,
-        cx: &C,
-    ) -> impl std::future::Future<Output = Result<IssueCreatedEvent, CreateIssueFailed>> + Send
-    {
-        create_issue(cx, self.title, self.description, self.phase)
-    }
 }
 
 #[cfg(test)]

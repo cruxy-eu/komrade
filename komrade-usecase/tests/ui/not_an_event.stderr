@@ -1,16 +1,8 @@
-error[E0438]: const `NAME` is not a member of trait `::komrade_usecase::Command`
- --> tests/ui/not_an_event.rs:5:1
-  |
-5 | #[command]
-  | ^^^^^^^^^^ not a member of trait `::komrade_usecase::Command`
-  |
-  = note: this error originates in the attribute macro `command` (in Nightly builds, run with -Z macro-backtrace for more info)
-
 error[E0277]: the trait bound `String: Event` is not satisfied
- --> tests/ui/not_an_event.rs:6:26
+ --> tests/ui/not_an_event.rs:6:67
   |
-6 | async fn bad() -> Result<String, ()> {
-  |                          ^^^^^^ the trait `Event` is not implemented for `String`
+6 | async fn bad(cx: &impl komrade_usecase::UseCaseContext) -> Result<String, ()> {
+  |                                                                   ^^^^^^ the trait `Event` is not implemented for `String`
   |
 help: the trait `Event` is implemented for `IssueCreatedEvent`
  --> src/create_issue.rs
@@ -24,22 +16,13 @@ note: required by a bound in `komrade_usecase::Command::Ok`
   |              ^^^^^ required by this bound in `Command::Ok`
 
 error[E0277]: the trait bound `(): std::error::Error` is not satisfied
- --> tests/ui/not_an_event.rs:6:34
+ --> tests/ui/not_an_event.rs:6:75
   |
-6 | async fn bad() -> Result<String, ()> {
-  |                                  ^^ the trait `std::error::Error` is not implemented for `()`
+6 | async fn bad(cx: &impl komrade_usecase::UseCaseContext) -> Result<String, ()> {
+  |                                                                           ^^ the trait `std::error::Error` is not implemented for `()`
   |
 note: required by a bound in `komrade_usecase::Command::Err`
  --> src/traits.rs
   |
   |     type Err: std::error::Error;
   |               ^^^^^^^^^^^^^^^^^ required by this bound in `Command::Err`
-
-error[E0046]: not all trait items implemented, missing: `handle`
- --> tests/ui/not_an_event.rs:5:1
-  |
-5 | #[command]
-  | ^^^^^^^^^^ missing `handle` in implementation
-  |
-  = note: this error originates in the attribute macro `command` (in Nightly builds, run with -Z macro-backtrace for more info)
-  = help: implement the missing item: `fn handle<C>(self, _: &C) -> impl Future<Output = Result<<Self as komrade_usecase::Command>::Ok, <Self as komrade_usecase::Command>::Err>> + Send where C: UseCaseContext { todo!() }`
