@@ -58,3 +58,36 @@ impl komrade_usecase::EventSink for EventBusSink {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use komrade_api_spec::{IssueNumber, IssueTitle, PhaseId};
+    use komrade_usecase::{EventSink, IssueCreatedEvent};
+
+    /// The generic KIND + serialized-fields bridge must land a usecase event on
+    /// the exact wire `Event` variant. If the shapes ever drift the sink would
+    /// silently log-and-drop, so this pins the round-trip.
+    #[test]
+    fn usecase_event_bridges_to_the_wire_event() {
+        let bus = EventBus::new();
+        let mut rx = bus.subscribe();
+
+        EventBusSink::new(bus).publish(&IssueCreatedEvent {
+            number: IssueNumber::from(7),
+            phase: PhaseId::from("backlog"),
+            title: IssueTitle::new("Add dark mode").unwrap(),
+            description: "Respect the system preference.".into(),
+        });
+
+        assert_eq!(
+            rx.try_recv().unwrap(),
+            Event::IssueCreated {
+                number: IssueNumber::from(7),
+                phase: PhaseId::from("backlog"),
+                title: IssueTitle::new("Add dark mode").unwrap(),
+                description: "Respect the system preference.".into(),
+            }
+        );
+    }
+}
