@@ -29,3 +29,32 @@ impl EventBus {
         let _ = self.sender.send(event);
     }
 }
+
+/// Bridges a usecase [`Event`](komrade_usecase::Event) onto the wire [`Event`]
+/// and emits it on an [`EventBus`].
+pub struct EventBusSink {
+    bus: EventBus,
+}
+
+impl EventBusSink {
+    /// Publish usecase events onto `bus`.
+    pub fn new(bus: EventBus) -> Self {
+        Self { bus }
+    }
+}
+
+impl komrade_usecase::EventSink for EventBusSink {
+    fn publish<E: komrade_usecase::Event>(&self, event: &E) {
+        let mut value = serde_json::to_value(event).expect("usecase event serializes");
+        if let serde_json::Value::Object(map) = &mut value {
+            map.insert(
+                "type".into(),
+                serde_json::Value::String(E::KIND.to_string()),
+            );
+        }
+        match serde_json::from_value::<Event>(value) {
+            Ok(wire) => self.bus.emit(wire),
+            Err(e) => tracing::error!("usecase event '{}' has no wire mapping: {e}", E::KIND),
+        }
+    }
+}

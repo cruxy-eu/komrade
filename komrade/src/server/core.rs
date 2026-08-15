@@ -10,9 +10,9 @@ use komrade_store_sqlite::{SqliteCounters, SqliteIssueRepository, SqliteStore};
 use komrade_workflow::Workflow;
 use tokio::sync::broadcast;
 
-use super::convert::{self, issue_created, issue_summary};
+use super::convert::{self, issue_summary};
 use super::error::IntoServerError;
-use super::events::EventBus;
+use super::events::{EventBus, EventBusSink};
 
 /// Production `ServerOps` adapter backed by a live core client.
 pub struct CoreServer {
@@ -171,41 +171,39 @@ impl IssuesOps for CoreIssues {
         &self,
         request: CreateIssueRequest,
     ) -> impl Future<Output = Result<IssueSummary, ServerError>> + Send {
-        let store = ProdStore {
-            store: self.store.clone(),
-        };
-        let events = self.events.clone();
+        let dispatcher = komrade_usecase::Dispatcher::new(
+            ProdContext {
+                store: self.store.clone(),
+            },
+            EventBusSink::new(self.events.clone()),
+        );
         async move {
-            match komrade_usecase::create_issue(
-                &store,
-                request.title,
-                request.description,
-                request.phase,
-            )
-            .await
-            {
-                Ok(created) => {
-                    events.emit(issue_created(&created));
-                    Ok(IssueSummary {
-                        number: created.number,
-                        phase: created.phase,
-                        title: created.title,
-                        description: created.description,
-                    })
-                }
+            let command = komrade_usecase::CreateIssueCommand {
+                title: request.title,
+                description: request.description,
+                phase: request.phase,
+            };
+            match dispatcher.dispatch(command).await {
+                Ok(created) => Ok(IssueSummary {
+                    number: created.number,
+                    phase: created.phase,
+                    title: created.title,
+                    description: created.description,
+                }),
                 Err(err) => Err(create_issue_error(err)),
             }
         }
     }
 }
 
-/// Adapts `SqliteStore` to the usecase [`Store`](komrade_usecase::Store) facade,
-/// keeping `komrade-store-sqlite` free of any usecase-layer dependency.
-struct ProdStore {
+/// Adapts `SqliteStore` to the usecase
+/// [`UseCaseContext`](komrade_usecase::UseCaseContext) facade, keeping
+/// `komrade-store-sqlite` free of any usecase-layer dependency.
+struct ProdContext {
     store: SqliteStore,
 }
 
-impl komrade_usecase::Store for ProdStore {
+impl komrade_usecase::UseCaseContext for ProdContext {
     type Issues = SqliteIssueRepository;
     type Counters = SqliteCounters;
     fn issues(&self) -> SqliteIssueRepository {

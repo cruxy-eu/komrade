@@ -4,13 +4,17 @@
 // `#[command]` / `#[query]` proc macros which emit absolute paths).
 extern crate self as komrade_usecase;
 
+mod context;
 mod create_issue;
-mod store;
+mod dispatcher;
+mod event_sink;
 #[cfg(test)]
 mod test_support;
 mod traits;
 
-pub use create_issue::{CreateIssue, CreateIssueFailed, IssueCreatedEvent, create_issue};
+pub use context::UseCaseContext;
+pub use create_issue::{CreateIssueCommand, CreateIssueFailed, IssueCreatedEvent};
+pub use dispatcher::Dispatcher;
+pub use event_sink::EventSink;
 pub use komrade_usecase_macros::{command, query};
-pub use store::Store;
-pub use traits::{Command, Event, FailureEvent, Query};
+pub use traits::{Command, Event, Query};

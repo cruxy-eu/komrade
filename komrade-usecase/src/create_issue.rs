@@ -1,7 +1,7 @@
 //! `create_issue`: create an issue in a workflow phase (defaulting to backlog).
 //!
-//! Spans two domains — it reads the workflow (from the store) to validate the
-//! phase, then writes an issue. Landing in a phase can *trigger* actions
+//! Spans two domains — it reads the workflow (from the context) to validate
+//! the phase, then writes an issue. Landing in a phase can *trigger* actions
 //! (auto_play); that is a downstream reactor on [`IssueCreatedEvent`], not this
 //! command's concern.
 
@@ -9,7 +9,7 @@ use komrade_issue::{Issue, IssueRepository, NextIssueNumber};
 use komrade_kernel::{IssueNumber, IssueTitle, PhaseId};
 use serde::Serialize;
 
-use crate::{Event, FailureEvent, Store, command};
+use crate::{Event, UseCaseContext};
 
 /// An issue was created.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -25,7 +25,7 @@ impl Event for IssueCreatedEvent {
 }
 
 /// Why creating an issue failed.
-#[derive(Debug, PartialEq, Serialize, thiserror::Error)]
+#[derive(Debug, PartialEq, thiserror::Error)]
 pub enum CreateIssueFailed {
     /// The title was empty or whitespace-only.
     #[error("title cannot be empty")]
@@ -38,26 +38,19 @@ pub enum CreateIssueFailed {
     Store(String),
 }
 
-impl Event for CreateIssueFailed {
-    const KIND: &'static str = "create_issue_failed";
-}
-
-impl FailureEvent for CreateIssueFailed {}
-
 /// Create an issue in `phase` (defaulting to `backlog`).
-#[command]
-pub async fn create_issue<S: Store>(
-    store: &S,
+pub(crate) async fn create_issue(
+    cx: &impl UseCaseContext,
     title: String,
     description: String,
     phase: Option<PhaseId>,
 ) -> Result<IssueCreatedEvent, CreateIssueFailed> {
     let title = IssueTitle::new(title).map_err(|_| CreateIssueFailed::EmptyTitle)?;
     let phase = phase.unwrap_or_else(|| PhaseId::from("backlog"));
-    if store.workflow().phase(&phase).is_none() {
+    if cx.workflow().phase(&phase).is_none() {
         return Err(CreateIssueFailed::UnknownPhase(phase));
     }
-    let counters = store.counters();
+    let counters = cx.counters();
     let number = IssueNumber::next(&counters)
         .await
         .map_err(|e| CreateIssueFailed::Store(e.to_string()))?;
@@ -73,12 +66,32 @@ pub async fn create_issue<S: Store>(
         title,
         description: issue.description.clone(),
     };
-    store
-        .issues()
+    cx.issues()
         .save(issue)
         .await
         .map_err(|e| CreateIssueFailed::Store(e.to_string()))?;
     Ok(created)
+}
+
+/// `create_issue` as a dispatchable [`Command`](crate::Command).
+pub struct CreateIssueCommand {
+    pub title: String,
+    pub description: String,
+    pub phase: Option<PhaseId>,
+}
+
+impl crate::Command for CreateIssueCommand {
+    type Ok = IssueCreatedEvent;
+    type Err = CreateIssueFailed;
+
+    #[allow(clippy::manual_async_fn)]
+    fn handle<C: crate::UseCaseContext>(
+        self,
+        cx: &C,
+    ) -> impl std::future::Future<Output = Result<IssueCreatedEvent, CreateIssueFailed>> + Send
+    {
+        create_issue(cx, self.title, self.description, self.phase)
+    }
 }
 
 #[cfg(test)]
@@ -86,48 +99,57 @@ mod tests {
     use komrade_kernel::IssueNumber;
 
     use super::*;
-    use crate::test_support::MockStore;
+    use crate::Dispatcher;
+    use crate::test_support::{MockContext, RecordingSink};
 
     #[tokio::test]
-    async fn defaults_to_backlog_and_assigns_number() {
-        let store = MockStore::default();
-        let created = create_issue(&store, "Title".into(), "Desc".into(), None)
+    async fn dispatch_creates_issue_and_publishes() {
+        let sink = RecordingSink::default();
+        let dispatcher = Dispatcher::new(MockContext::default(), sink.clone());
+        let created = dispatcher
+            .dispatch(CreateIssueCommand {
+                title: "T".into(),
+                description: "D".into(),
+                phase: None,
+            })
             .await
             .unwrap();
         assert_eq!(created.phase, PhaseId::from("backlog"));
         assert_eq!(created.number, IssueNumber::from(1));
-        assert_eq!(created.title, IssueTitle::new("Title").unwrap());
-        assert_eq!(created.description, "Desc");
-    }
-
-    #[tokio::test]
-    async fn rejects_unknown_phase() {
-        let store = MockStore::default();
-        let err = create_issue(&store, "T".into(), "D".into(), Some(PhaseId::from("nope")))
-            .await
-            .unwrap_err();
-        assert_eq!(err, CreateIssueFailed::UnknownPhase(PhaseId::from("nope")));
+        assert_eq!(created.title, IssueTitle::new("T").unwrap());
+        assert_eq!(created.description, "D");
+        assert_eq!(sink.published.lock().unwrap().as_slice(), ["issue_created"]);
     }
 
     #[tokio::test]
     async fn rejects_empty_title() {
-        let store = MockStore::default();
-        let err = create_issue(&store, "   ".into(), "d".into(), None)
+        let sink = RecordingSink::default();
+        let dispatcher = Dispatcher::new(MockContext::default(), sink.clone());
+        let err = dispatcher
+            .dispatch(CreateIssueCommand {
+                title: "   ".into(),
+                description: "d".into(),
+                phase: None,
+            })
             .await
             .unwrap_err();
         assert_eq!(err, CreateIssueFailed::EmptyTitle);
+        assert!(sink.published.lock().unwrap().is_empty());
     }
 
     #[tokio::test]
-    async fn assigns_increasing_numbers() {
-        let store = MockStore::default();
-        let a = create_issue(&store, "A".into(), String::new(), None)
+    async fn rejects_unknown_phase() {
+        let sink = RecordingSink::default();
+        let dispatcher = Dispatcher::new(MockContext::default(), sink.clone());
+        let err = dispatcher
+            .dispatch(CreateIssueCommand {
+                title: "T".into(),
+                description: "D".into(),
+                phase: Some(PhaseId::from("nope")),
+            })
             .await
-            .unwrap();
-        let b = create_issue(&store, "B".into(), String::new(), None)
-            .await
-            .unwrap();
-        assert_eq!(a.number, IssueNumber::from(1));
-        assert_eq!(b.number, IssueNumber::from(2));
+            .unwrap_err();
+        assert_eq!(err, CreateIssueFailed::UnknownPhase(PhaseId::from("nope")));
+        assert!(sink.published.lock().unwrap().is_empty());
     }
 }

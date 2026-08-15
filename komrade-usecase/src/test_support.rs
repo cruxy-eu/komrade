@@ -1,8 +1,8 @@
 //! Shared test scaffolding for usecase tests.
 //!
-//! Provides in-memory mock implementations of `Store`, `IssueRepository`,
-//! `Counters`, and `Counter` so individual usecase test modules only contain
-//! assertions.
+//! Provides in-memory mock implementations of `UseCaseContext`,
+//! `IssueRepository`, `Counters`, `Counter`, and `EventSink` so individual
+//! usecase test modules only contain assertions.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -12,7 +12,7 @@ use komrade_issue::{Issue, IssueRepository, IssueRepositoryError};
 use komrade_kernel::IssueNumber;
 use komrade_workflow::Workflow;
 
-use crate::Store;
+use crate::UseCaseContext;
 
 #[derive(Clone, Default)]
 pub(crate) struct MockRepo {
@@ -73,12 +73,12 @@ impl Counter for MemCounter {
 }
 
 #[derive(Clone, Default)]
-pub(crate) struct MockStore {
+pub(crate) struct MockContext {
     pub(crate) issues: MockRepo,
     pub(crate) counters: MemCounters,
 }
 
-impl Store for MockStore {
+impl UseCaseContext for MockContext {
     type Issues = MockRepo;
     type Counters = MemCounters;
 
@@ -92,5 +92,17 @@ impl Store for MockStore {
 
     fn workflow(&self) -> Workflow {
         Workflow::default_workflow()
+    }
+}
+
+/// Records the `KIND` of every event published to it.
+#[derive(Clone, Default)]
+pub(crate) struct RecordingSink {
+    pub(crate) published: Arc<Mutex<Vec<String>>>,
+}
+
+impl crate::EventSink for RecordingSink {
+    fn publish<E: crate::Event>(&self, _event: &E) {
+        self.published.lock().unwrap().push(E::KIND.to_string());
     }
 }
