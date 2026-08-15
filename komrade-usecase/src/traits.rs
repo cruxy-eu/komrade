@@ -1,8 +1,7 @@
 //! The Command → Event contract.
 //!
-//! `#[command]` generates a [`Command`] impl whose associated-type bounds force
-//! the success type to be an [`Event`]; a usecase that returns anything else
-//! does not compile.
+//! [`Command`]'s associated-type bounds force the success type to be an
+//! [`Event`]; a usecase that returns anything else does not compile.
 
 use serde::Serialize;
 

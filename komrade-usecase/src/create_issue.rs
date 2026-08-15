@@ -9,7 +9,7 @@ use komrade_issue::{Issue, IssueRepository, NextIssueNumber};
 use komrade_kernel::{IssueNumber, IssueTitle, PhaseId};
 use serde::Serialize;
 
-use crate::{Event, UseCaseContext, command};
+use crate::{Command, Event, UseCaseContext};
 
 /// An issue was created.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -38,40 +38,47 @@ pub enum CreateIssueFailed {
     Store(String),
 }
 
-/// Create an issue in `phase` (defaulting to `backlog`).
-#[command]
-pub(crate) async fn create_issue(
-    cx: &impl UseCaseContext,
-    title: String,
-    description: String,
-    phase: Option<PhaseId>,
-) -> Result<IssueCreatedEvent, CreateIssueFailed> {
-    let title = IssueTitle::new(title).map_err(|_| CreateIssueFailed::EmptyTitle)?;
-    let phase = phase.unwrap_or_else(|| PhaseId::from("backlog"));
-    if cx.workflow().phase(&phase).is_none() {
-        return Err(CreateIssueFailed::UnknownPhase(phase));
+/// Command: create an issue in a workflow phase (defaulting to backlog).
+#[derive(Debug, Clone)]
+pub struct CreateIssueCommand {
+    pub title: String,
+    pub description: String,
+    pub phase: Option<PhaseId>,
+}
+
+impl Command for CreateIssueCommand {
+    type Ok = IssueCreatedEvent;
+    type Err = CreateIssueFailed;
+
+    async fn handle<C: UseCaseContext>(
+        self,
+        cx: &C,
+    ) -> Result<IssueCreatedEvent, CreateIssueFailed> {
+        let title = IssueTitle::new(self.title).map_err(|_| CreateIssueFailed::EmptyTitle)?;
+        let phase = self.phase.unwrap_or_else(|| PhaseId::from("backlog"));
+        if cx.workflow().phase(&phase).is_none() {
+            return Err(CreateIssueFailed::UnknownPhase(phase));
+        }
+        let number = IssueNumber::next(&cx.counters())
+            .await
+            .map_err(|e| CreateIssueFailed::Store(e.to_string()))?;
+        let issue = Issue {
+            number,
+            phase: phase.clone(),
+            title: title.clone(),
+            description: self.description.clone(),
+        };
+        cx.issues()
+            .save(issue)
+            .await
+            .map_err(|e| CreateIssueFailed::Store(e.to_string()))?;
+        Ok(IssueCreatedEvent {
+            number,
+            phase,
+            title,
+            description: self.description,
+        })
     }
-    let counters = cx.counters();
-    let number = IssueNumber::next(&counters)
-        .await
-        .map_err(|e| CreateIssueFailed::Store(e.to_string()))?;
-    let issue = Issue {
-        number,
-        phase,
-        title: title.clone(),
-        description,
-    };
-    let created = IssueCreatedEvent {
-        number: issue.number,
-        phase: issue.phase.clone(),
-        title,
-        description: issue.description.clone(),
-    };
-    cx.issues()
-        .save(issue)
-        .await
-        .map_err(|e| CreateIssueFailed::Store(e.to_string()))?;
-    Ok(created)
 }
 
 #[cfg(test)]

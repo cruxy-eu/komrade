@@ -12,11 +12,9 @@ komrade-kernel.workspace = true
 komrade-issue.workspace = true
 komrade-workflow.workspace = true
 komrade-counter.workspace = true
-komrade-usecase-macros.workspace = true
 serde.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["rt", "macros"] }
 serde_json = "1"
-trybuild = { workspace = true }
