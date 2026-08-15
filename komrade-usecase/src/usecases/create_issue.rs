@@ -90,14 +90,12 @@ mod tests {
     use komrade_kernel::IssueNumber;
 
     use super::*;
-    use crate::Dispatcher;
-    use crate::test_support::{FailingContext, MockContext, MockEventBus};
+    use crate::test_support::TestApp;
 
     #[tokio::test]
-    async fn dispatch_creates_issue_and_publishes() {
-        let events = MockEventBus::default();
-        let dispatcher = Dispatcher::new(MockContext::default(), events.clone());
-        let created = dispatcher
+    async fn creates_issue_and_publishes_the_event() {
+        let app = TestApp::new();
+        let created = app
             .dispatch(CreateIssueCommand {
                 title: "T".into(),
                 description: "D".into(),
@@ -105,18 +103,20 @@ mod tests {
             })
             .await
             .unwrap();
-        assert_eq!(created.phase, PhaseId::from("backlog"));
-        assert_eq!(created.number, IssueNumber::from(1));
-        assert_eq!(created.title, IssueTitle::new("T").unwrap());
-        assert_eq!(created.description, "D");
-        assert_eq!(events.published(), ["issue_created"]);
+        let expected = IssueCreatedEvent {
+            number: IssueNumber::from(1),
+            phase: PhaseId::from("backlog"),
+            title: IssueTitle::new("T").unwrap(),
+            description: "D".into(),
+        };
+        assert_eq!(created, expected);
+        assert_eq!(app.published(), [expected]);
     }
 
     #[tokio::test]
     async fn rejects_empty_title() {
-        let events = MockEventBus::default();
-        let dispatcher = Dispatcher::new(MockContext::default(), events.clone());
-        let err = dispatcher
+        let app = TestApp::new();
+        let err = app
             .dispatch(CreateIssueCommand {
                 title: "   ".into(),
                 description: "d".into(),
@@ -125,14 +125,13 @@ mod tests {
             .await
             .unwrap_err();
         assert_eq!(*err, CreateIssueError::EmptyTitle);
-        assert!(events.nothing_published());
+        assert!(app.nothing_published());
     }
 
     #[tokio::test]
     async fn rejects_unknown_phase() {
-        let events = MockEventBus::default();
-        let dispatcher = Dispatcher::new(MockContext::default(), events.clone());
-        let err = dispatcher
+        let app = TestApp::new();
+        let err = app
             .dispatch(CreateIssueCommand {
                 title: "T".into(),
                 description: "D".into(),
@@ -141,14 +140,13 @@ mod tests {
             .await
             .unwrap_err();
         assert_eq!(*err, CreateIssueError::UnknownPhase(PhaseId::from("nope")));
-        assert!(events.nothing_published());
+        assert!(app.nothing_published());
     }
 
     #[tokio::test]
     async fn infra_failure_maps_to_save_failed() {
-        let events = MockEventBus::default();
-        let dispatcher = Dispatcher::new(FailingContext::default(), events.clone());
-        let err = dispatcher
+        let app = TestApp::new().failing_saves();
+        let err = app
             .dispatch(CreateIssueCommand {
                 title: "T".into(),
                 description: "D".into(),
@@ -157,6 +155,6 @@ mod tests {
             .await
             .unwrap_err();
         assert_eq!(*err, CreateIssueError::SaveFailed);
-        assert!(events.nothing_published());
+        assert!(app.nothing_published());
     }
 }
