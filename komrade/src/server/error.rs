@@ -57,3 +57,13 @@ impl HttpError for ListSessionsError {
         StatusCode::INTERNAL_SERVER_ERROR
     }
 }
+
+impl HttpError for komrade_usecase::CreateIssueError {
+    fn status(&self) -> StatusCode {
+        use komrade_usecase::CreateIssueError::*;
+        match self {
+            EmptyTitle | UnknownPhase(_) => StatusCode::UNPROCESSABLE_ENTITY,
+            NumberingFailed | SaveFailed => StatusCode::INTERNAL_SERVER_ERROR,
+        }
+    }
+}

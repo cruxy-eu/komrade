@@ -16,13 +16,13 @@ pub trait Event: Serialize + Send + Sync + 'static {
 /// A mutating usecase: succeeds with an [`Event`], fails with a plain error.
 pub trait Command {
     type Ok: Event;
-    type Err: std::error::Error;
+    type Error: std::error::Error + Send + Sync + 'static;
 
     /// Run the command against `cx`.
     fn handle<C: UseCaseContext>(
         self,
         cx: &C,
-    ) -> impl std::future::Future<Output = Result<Self::Ok, Self::Err>> + Send;
+    ) -> impl std::future::Future<Output = exn::Result<Self::Ok, Self::Error>> + Send;
 }
 
 /// A read-only usecase. Its success side is plain data (not an event).

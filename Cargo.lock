@@ -3612,6 +3612,7 @@ dependencies = [
 name = "komrade-usecase"
 version = "0.1.0"
 dependencies = [
+ "exn",
  "komrade-counter",
  "komrade-issue",
  "komrade-kernel",

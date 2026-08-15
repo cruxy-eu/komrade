@@ -17,7 +17,7 @@ impl<C: UseCaseContext, K: EventSink> Dispatcher<C, K> {
     }
 
     /// Run `command` and publish its success event.
-    pub async fn dispatch<Cmd: Command>(&self, command: Cmd) -> Result<Cmd::Ok, Cmd::Err> {
+    pub async fn dispatch<Cmd: Command>(&self, command: Cmd) -> exn::Result<Cmd::Ok, Cmd::Error> {
         let result = command.handle(&self.context).await;
         if let Ok(event) = &result {
             self.sink.publish(event);

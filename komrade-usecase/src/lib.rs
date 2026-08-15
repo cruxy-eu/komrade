@@ -12,4 +12,4 @@ pub use context::UseCaseContext;
 pub use dispatcher::Dispatcher;
 pub use event_sink::EventSink;
 pub use traits::{Command, Event, Query};
-pub use usecases::create_issue::{CreateIssueCommand, CreateIssueFailed, IssueCreatedEvent};
+pub use usecases::create_issue::{CreateIssueCommand, CreateIssueError, IssueCreatedEvent};

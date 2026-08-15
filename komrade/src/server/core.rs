@@ -1,7 +1,6 @@
 use std::future::Future;
 use std::sync::Arc;
 
-use axum::http::StatusCode;
 use komrade_api_server::{IssuesOps, ServerError, ServerOps, SessionsOps, WorkflowOps};
 use komrade_api_spec::{self as wire, CreateIssueRequest, Event, IssueSummary, SessionSummary};
 use komrade_core::{Client, DefaultContext, ListSessionsOpts, RemoveSessionOpts, SessionEntry};
@@ -190,7 +189,7 @@ impl IssuesOps for CoreIssues {
                     title: created.title,
                     description: created.description,
                 }),
-                Err(err) => Err(create_issue_error(err)),
+                Err(err) => Err(err.into_server_error()),
             }
         }
     }
@@ -214,21 +213,6 @@ impl komrade_usecase::UseCaseContext for ProdContext {
     }
     fn workflow(&self) -> Workflow {
         Workflow::default_workflow()
-    }
-}
-
-/// Map a usecase failure onto an HTTP error.
-fn create_issue_error(err: komrade_usecase::CreateIssueFailed) -> ServerError {
-    use komrade_usecase::CreateIssueFailed;
-    let message = err.to_string();
-    match err {
-        CreateIssueFailed::EmptyTitle => {
-            ServerError::new(StatusCode::UNPROCESSABLE_ENTITY, message)
-        }
-        CreateIssueFailed::UnknownPhase(_) => {
-            ServerError::new(StatusCode::UNPROCESSABLE_ENTITY, message)
-        }
-        CreateIssueFailed::Store(_) => ServerError::internal(message),
     }
 }
 

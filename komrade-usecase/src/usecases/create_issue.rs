@@ -5,6 +5,7 @@
 //! (auto_play); that is a downstream reactor on [`IssueCreatedEvent`], not this
 //! command's concern.
 
+use exn::{ResultExt, bail};
 use komrade_issue::{Issue, IssueRepository, NextIssueNumber};
 use komrade_kernel::{IssueNumber, IssueTitle, PhaseId};
 use serde::Serialize;
@@ -26,16 +27,19 @@ impl Event for IssueCreatedEvent {
 
 /// Why creating an issue failed.
 #[derive(Debug, PartialEq, thiserror::Error)]
-pub enum CreateIssueFailed {
+pub enum CreateIssueError {
     /// The title was empty or whitespace-only.
     #[error("title cannot be empty")]
     EmptyTitle,
     /// The requested phase is not part of the workflow.
     #[error("unknown phase: {0}")]
     UnknownPhase(PhaseId),
-    /// A backend rejected the write.
-    #[error("issue store error: {0}")]
-    Store(String),
+    /// Failed to mint the next issue number.
+    #[error("failed to allocate issue number")]
+    NumberingFailed,
+    /// The repository rejected the write.
+    #[error("failed to save issue")]
+    SaveFailed,
 }
 
 /// Command: create an issue in a workflow phase (defaulting to backlog).
@@ -48,20 +52,20 @@ pub struct CreateIssueCommand {
 
 impl Command for CreateIssueCommand {
     type Ok = IssueCreatedEvent;
-    type Err = CreateIssueFailed;
+    type Error = CreateIssueError;
 
     async fn handle<C: UseCaseContext>(
         self,
         cx: &C,
-    ) -> Result<IssueCreatedEvent, CreateIssueFailed> {
-        let title = IssueTitle::new(self.title).map_err(|_| CreateIssueFailed::EmptyTitle)?;
+    ) -> exn::Result<IssueCreatedEvent, CreateIssueError> {
+        let title = IssueTitle::new(self.title).or_raise(|| CreateIssueError::EmptyTitle)?;
         let phase = self.phase.unwrap_or_else(|| PhaseId::from("backlog"));
         if cx.workflow().phase(&phase).is_none() {
-            return Err(CreateIssueFailed::UnknownPhase(phase));
+            bail!(CreateIssueError::UnknownPhase(phase));
         }
         let number = IssueNumber::next(&cx.counters())
             .await
-            .map_err(|e| CreateIssueFailed::Store(e.to_string()))?;
+            .or_raise(|| CreateIssueError::NumberingFailed)?;
         let issue = Issue {
             number,
             phase: phase.clone(),
@@ -71,7 +75,7 @@ impl Command for CreateIssueCommand {
         cx.issues()
             .save(issue)
             .await
-            .map_err(|e| CreateIssueFailed::Store(e.to_string()))?;
+            .or_raise(|| CreateIssueError::SaveFailed)?;
         Ok(IssueCreatedEvent {
             number,
             phase,
@@ -87,7 +91,7 @@ mod tests {
 
     use super::*;
     use crate::Dispatcher;
-    use crate::test_support::{MockContext, RecordingSink};
+    use crate::test_support::{FailingContext, MockContext, RecordingSink};
 
     #[tokio::test]
     async fn dispatch_creates_issue_and_publishes() {
@@ -120,7 +124,7 @@ mod tests {
             })
             .await
             .unwrap_err();
-        assert_eq!(err, CreateIssueFailed::EmptyTitle);
+        assert_eq!(*err, CreateIssueError::EmptyTitle);
         assert!(sink.published.lock().unwrap().is_empty());
     }
 
@@ -136,7 +140,23 @@ mod tests {
             })
             .await
             .unwrap_err();
-        assert_eq!(err, CreateIssueFailed::UnknownPhase(PhaseId::from("nope")));
+        assert_eq!(*err, CreateIssueError::UnknownPhase(PhaseId::from("nope")));
+        assert!(sink.published.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn infra_failure_maps_to_save_failed() {
+        let sink = RecordingSink::default();
+        let dispatcher = Dispatcher::new(FailingContext::default(), sink.clone());
+        let err = dispatcher
+            .dispatch(CreateIssueCommand {
+                title: "T".into(),
+                description: "D".into(),
+                phase: None,
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(*err, CreateIssueError::SaveFailed);
         assert!(sink.published.lock().unwrap().is_empty());
     }
 }

@@ -95,6 +95,54 @@ impl UseCaseContext for MockContext {
     }
 }
 
+/// An `IssueRepository` whose `save` always fails, for exercising the infra
+/// error channel.
+#[derive(Clone, Default)]
+pub(crate) struct FailingRepo;
+
+impl IssueRepository for FailingRepo {
+    async fn list(&self) -> Result<Vec<Issue>, IssueRepositoryError> {
+        Ok(Vec::new())
+    }
+
+    async fn get(&self, _number: &IssueNumber) -> Result<Option<Issue>, IssueRepositoryError> {
+        Ok(None)
+    }
+
+    async fn save(&self, _issue: Issue) -> Result<(), IssueRepositoryError> {
+        Err(IssueRepositoryError::Backend("boom".into()))
+    }
+
+    async fn remove(&self, _number: &IssueNumber) -> Result<(), IssueRepositoryError> {
+        Ok(())
+    }
+}
+
+/// A context whose issue repository always fails to save, for testing the
+/// infra error channel of commands.
+#[derive(Clone, Default)]
+pub(crate) struct FailingContext {
+    pub(crate) issues: FailingRepo,
+    pub(crate) counters: MemCounters,
+}
+
+impl UseCaseContext for FailingContext {
+    type Issues = FailingRepo;
+    type Counters = MemCounters;
+
+    fn issues(&self) -> FailingRepo {
+        self.issues.clone()
+    }
+
+    fn counters(&self) -> MemCounters {
+        self.counters.clone()
+    }
+
+    fn workflow(&self) -> Workflow {
+        Workflow::default_workflow()
+    }
+}
+
 /// Records the `KIND` of every event published to it.
 #[derive(Clone, Default)]
 pub(crate) struct RecordingSink {
