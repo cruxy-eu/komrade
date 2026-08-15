@@ -143,13 +143,26 @@ impl UseCaseContext for FailingContext {
     }
 }
 
-/// Records the `KIND` of every event published to it.
+/// A test [`EventSink`](crate::EventSink) that records what was published, so
+/// tests can assert on it without reaching into its internals.
 #[derive(Clone, Default)]
-pub(crate) struct RecordingSink {
-    pub(crate) published: Arc<Mutex<Vec<String>>>,
+pub(crate) struct MockEventBus {
+    published: Arc<Mutex<Vec<String>>>,
 }
 
-impl crate::EventSink for RecordingSink {
+impl MockEventBus {
+    /// The `KIND`s of the events published so far, in order.
+    pub(crate) fn published(&self) -> Vec<String> {
+        self.published.lock().unwrap().clone()
+    }
+
+    /// Whether nothing has been published.
+    pub(crate) fn nothing_published(&self) -> bool {
+        self.published.lock().unwrap().is_empty()
+    }
+}
+
+impl crate::EventSink for MockEventBus {
     fn publish<E: crate::Event>(&self, _event: &E) {
         self.published.lock().unwrap().push(E::KIND.to_string());
     }

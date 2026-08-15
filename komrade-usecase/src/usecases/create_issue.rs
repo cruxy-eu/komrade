@@ -91,12 +91,12 @@ mod tests {
 
     use super::*;
     use crate::Dispatcher;
-    use crate::test_support::{FailingContext, MockContext, RecordingSink};
+    use crate::test_support::{FailingContext, MockContext, MockEventBus};
 
     #[tokio::test]
     async fn dispatch_creates_issue_and_publishes() {
-        let sink = RecordingSink::default();
-        let dispatcher = Dispatcher::new(MockContext::default(), sink.clone());
+        let events = MockEventBus::default();
+        let dispatcher = Dispatcher::new(MockContext::default(), events.clone());
         let created = dispatcher
             .dispatch(CreateIssueCommand {
                 title: "T".into(),
@@ -109,13 +109,13 @@ mod tests {
         assert_eq!(created.number, IssueNumber::from(1));
         assert_eq!(created.title, IssueTitle::new("T").unwrap());
         assert_eq!(created.description, "D");
-        assert_eq!(sink.published.lock().unwrap().as_slice(), ["issue_created"]);
+        assert_eq!(events.published(), ["issue_created"]);
     }
 
     #[tokio::test]
     async fn rejects_empty_title() {
-        let sink = RecordingSink::default();
-        let dispatcher = Dispatcher::new(MockContext::default(), sink.clone());
+        let events = MockEventBus::default();
+        let dispatcher = Dispatcher::new(MockContext::default(), events.clone());
         let err = dispatcher
             .dispatch(CreateIssueCommand {
                 title: "   ".into(),
@@ -125,13 +125,13 @@ mod tests {
             .await
             .unwrap_err();
         assert_eq!(*err, CreateIssueError::EmptyTitle);
-        assert!(sink.published.lock().unwrap().is_empty());
+        assert!(events.nothing_published());
     }
 
     #[tokio::test]
     async fn rejects_unknown_phase() {
-        let sink = RecordingSink::default();
-        let dispatcher = Dispatcher::new(MockContext::default(), sink.clone());
+        let events = MockEventBus::default();
+        let dispatcher = Dispatcher::new(MockContext::default(), events.clone());
         let err = dispatcher
             .dispatch(CreateIssueCommand {
                 title: "T".into(),
@@ -141,13 +141,13 @@ mod tests {
             .await
             .unwrap_err();
         assert_eq!(*err, CreateIssueError::UnknownPhase(PhaseId::from("nope")));
-        assert!(sink.published.lock().unwrap().is_empty());
+        assert!(events.nothing_published());
     }
 
     #[tokio::test]
     async fn infra_failure_maps_to_save_failed() {
-        let sink = RecordingSink::default();
-        let dispatcher = Dispatcher::new(FailingContext::default(), sink.clone());
+        let events = MockEventBus::default();
+        let dispatcher = Dispatcher::new(FailingContext::default(), events.clone());
         let err = dispatcher
             .dispatch(CreateIssueCommand {
                 title: "T".into(),
@@ -157,6 +157,6 @@ mod tests {
             .await
             .unwrap_err();
         assert_eq!(*err, CreateIssueError::SaveFailed);
-        assert!(sink.published.lock().unwrap().is_empty());
+        assert!(events.nothing_published());
     }
 }
