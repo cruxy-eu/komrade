@@ -2,9 +2,9 @@
 //!
 //! [`TestApp`] wires a context + event bus into a [`Dispatcher`] so a test is
 //! one line to set up. [`TestApp::new`] uses the default always-succeeding
-//! mocks; a test that needs specific behaviour (e.g. a repository whose `save`
-//! fails) defines that repository itself and passes a context built from it via
-//! [`TestApp::with_context`] — the harness stays agnostic to failure modes.
+//! mocks; a test that needs specific behaviour (e.g. a `save` that fails)
+//! configures a per-instance `mockall` mock (`MockIssues`) and injects it via
+//! [`MockContext::set_issues`] — the harness stays agnostic to failure modes.
 
 use std::any::Any;
 use std::sync::atomic::{AtomicU64, Ordering};
