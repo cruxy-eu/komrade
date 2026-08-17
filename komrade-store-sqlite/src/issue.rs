@@ -17,6 +17,7 @@ impl SqliteIssueRepository {
     }
 }
 
+#[async_trait::async_trait]
 impl IssueRepository for SqliteIssueRepository {
     async fn list(&self) -> Result<Vec<Issue>, IssueRepositoryError> {
         let conn = crate::connect(&self.db).map_err(backend)?;

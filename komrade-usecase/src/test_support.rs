@@ -25,6 +25,7 @@ pub(crate) struct MockRepo {
     issues: Arc<Mutex<Vec<Issue>>>,
 }
 
+#[async_trait::async_trait]
 impl IssueRepository for MockRepo {
     async fn list(&self) -> Result<Vec<Issue>, IssueRepositoryError> {
         Ok(self.issues.lock().unwrap().clone())
@@ -50,6 +51,20 @@ impl IssueRepository for MockRepo {
     async fn remove(&self, number: &IssueNumber) -> Result<(), IssueRepositoryError> {
         self.issues.lock().unwrap().retain(|i| &i.number != number);
         Ok(())
+    }
+}
+
+// --- configurable mock repository (per-instance behaviour via mockall) -----
+
+mockall::mock! {
+    pub Issues {}
+
+    #[async_trait::async_trait]
+    impl IssueRepository for Issues {
+        async fn list(&self) -> Result<Vec<Issue>, IssueRepositoryError>;
+        async fn get(&self, number: &IssueNumber) -> Result<Option<Issue>, IssueRepositoryError>;
+        async fn save(&self, issue: Issue) -> Result<(), IssueRepositoryError>;
+        async fn remove(&self, number: &IssueNumber) -> Result<(), IssueRepositoryError>;
     }
 }
 
@@ -98,12 +113,14 @@ impl Default for MockContext<MockRepo> {
 }
 
 impl<R> MockContext<R> {
-    /// A context over a caller-supplied issue repository (with default counters
-    /// and the default workflow). Use this to inject a repository that fails.
-    pub(crate) fn with_repo(issues: R) -> Self {
-        Self {
-            issues,
-            counters: MemCounters::default(),
+    /// Replace the issue repository (e.g. with a configured mock).
+    pub(crate) fn set_issues(
+        self,
+        issues: impl IssueRepository + 'static,
+    ) -> MockContext<std::sync::Arc<dyn IssueRepository>> {
+        MockContext {
+            issues: std::sync::Arc::new(issues),
+            counters: self.counters,
         }
     }
 }

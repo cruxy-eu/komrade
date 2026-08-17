@@ -8,6 +8,7 @@ rust-version.workspace = true
 description = "Embedded SQLite persistence for komrade"
 
 [dependencies]
+async-trait.workspace = true
 komrade-issue.workspace = true
 komrade-kernel.workspace = true
 komrade-counter.workspace = true

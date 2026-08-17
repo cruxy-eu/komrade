@@ -87,11 +87,11 @@ impl Command for CreateIssueCommand {
 
 #[cfg(test)]
 mod tests {
-    use komrade_issue::{Issue, IssueRepository, IssueRepositoryError};
+    use komrade_issue::IssueRepositoryError;
     use komrade_kernel::IssueNumber;
 
     use super::*;
-    use crate::test_support::{MockContext, TestApp};
+    use crate::test_support::{MockContext, MockIssues, TestApp};
 
     #[tokio::test]
     async fn creates_issue_and_publishes_the_event() {
@@ -145,30 +145,13 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn infra_failure_maps_to_save_failed() {
-        // A repository whose `save` always fails — defined right here, so the
-        // test owns its failure mode rather than a shared harness flag.
-        #[derive(Clone)]
-        struct FailingSaves;
-        impl IssueRepository for FailingSaves {
-            async fn list(&self) -> Result<Vec<Issue>, IssueRepositoryError> {
-                Ok(Vec::new())
-            }
-            async fn get(
-                &self,
-                _number: &IssueNumber,
-            ) -> Result<Option<Issue>, IssueRepositoryError> {
-                Ok(None)
-            }
-            async fn save(&self, _issue: Issue) -> Result<(), IssueRepositoryError> {
-                Err(IssueRepositoryError::Backend("save failed".into()))
-            }
-            async fn remove(&self, _number: &IssueNumber) -> Result<(), IssueRepositoryError> {
-                Ok(())
-            }
-        }
+    async fn reports_a_save_error_as_save_failed() {
+        let mut issues = MockIssues::new();
+        issues
+            .expect_save()
+            .returning(|_| Err(IssueRepositoryError::Backend("save failed".into())));
 
-        let app = TestApp::with_context(MockContext::with_repo(FailingSaves));
+        let app = TestApp::with_context(MockContext::default().set_issues(issues));
         let err = app
             .dispatch(CreateIssueCommand {
                 title: "T".into(),
