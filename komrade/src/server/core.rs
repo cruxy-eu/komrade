@@ -195,22 +195,27 @@ impl IssuesOps for CoreIssues {
     }
 }
 
-/// Adapts `SqliteStore` to the usecase
-/// [`UseCaseContext`](komrade_usecase::UseCaseContext) facade, keeping
+/// Adapts `SqliteStore` to the usecase capability traits (`Has*`), keeping
 /// `komrade-store-sqlite` free of any usecase-layer dependency.
 struct ProdContext {
     store: SqliteStore,
 }
 
-impl komrade_usecase::UseCaseContext for ProdContext {
+impl komrade_usecase::HasIssues for ProdContext {
     type Issues = SqliteIssueRepository;
-    type Counters = SqliteCounters;
     fn issues(&self) -> SqliteIssueRepository {
         self.store.issues()
     }
+}
+
+impl komrade_usecase::HasCounters for ProdContext {
+    type Counters = SqliteCounters;
     fn counters(&self) -> SqliteCounters {
         self.store.counters()
     }
+}
+
+impl komrade_usecase::HasWorkflow for ProdContext {
     fn workflow(&self) -> Workflow {
         Workflow::default_workflow()
     }

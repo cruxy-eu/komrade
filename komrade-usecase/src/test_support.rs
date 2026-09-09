@@ -14,7 +14,7 @@ use komrade_issue::{Issue, IssueRepository, IssueRepositoryError};
 use komrade_kernel::IssueNumber;
 use komrade_workflow::Workflow;
 
-use crate::{Command, Dispatcher, EventSink, UseCaseContext, UseCaseEvent};
+use crate::{Command, Dispatcher, EventSink, HasCounters, HasIssues, HasWorkflow, UseCaseEvent};
 
 // --- default mock repository (always succeeds) -----------------------------
 
@@ -105,18 +105,23 @@ impl<R> MockContext<R> {
     }
 }
 
-impl<R: IssueRepository + Clone> UseCaseContext for MockContext<R> {
+impl<R: IssueRepository + Clone> HasIssues for MockContext<R> {
     type Issues = R;
-    type Counters = MemCounters;
 
     fn issues(&self) -> R {
         self.issues.clone()
     }
+}
+
+impl<R: IssueRepository + Clone> HasCounters for MockContext<R> {
+    type Counters = MemCounters;
 
     fn counters(&self) -> MemCounters {
         self.counters.clone()
     }
+}
 
+impl<R: IssueRepository + Clone> HasWorkflow for MockContext<R> {
     fn workflow(&self) -> Workflow {
         Workflow::default_workflow()
     }
@@ -160,7 +165,7 @@ impl TestApp<MockContext> {
     }
 }
 
-impl<Ctx: UseCaseContext> TestApp<Ctx> {
+impl<Ctx> TestApp<Ctx> {
     /// A test app over a caller-supplied context — e.g. one built from a
     /// repository defined in the test that fails in a specific way.
     pub(crate) fn with_context(context: Ctx) -> Self {
@@ -170,7 +175,7 @@ impl<Ctx: UseCaseContext> TestApp<Ctx> {
     }
 
     /// Run a command through the dispatcher (which publishes its success event).
-    pub(crate) async fn dispatch<Cmd: Command>(
+    pub(crate) async fn dispatch<Cmd: Command<Ctx>>(
         &self,
         command: Cmd,
     ) -> exn::Result<Cmd::Ok, Cmd::Error> {

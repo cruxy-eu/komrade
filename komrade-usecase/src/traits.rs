@@ -3,7 +3,6 @@
 //! [`Command`]'s associated-type bounds force the success type to be an
 //! [`Event`]; a usecase that returns anything else does not compile.
 
-use crate::UseCaseContext;
 use crate::usecases::create_issue::IssueCreatedEvent;
 
 /// The closed set of usecase events.
@@ -23,12 +22,15 @@ pub enum UseCaseEvent {
 pub trait Event: Clone + Into<UseCaseEvent> + Send + Sync + 'static {}
 
 /// A mutating usecase: succeeds with an [`Event`], fails with a plain error.
-pub trait Command {
+///
+/// `C` is the context the command runs against; an implementation bounds it
+/// with only the capability traits (`Has*` in [`crate::context`]) it uses.
+pub trait Command<C> {
     type Ok: Event;
     type Error: std::error::Error + Send + Sync + 'static;
 
     /// Run the command against `cx`.
-    fn handle<C: UseCaseContext>(
+    fn handle(
         self,
         cx: &C,
     ) -> impl std::future::Future<Output = exn::Result<Self::Ok, Self::Error>> + Send;

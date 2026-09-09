@@ -9,7 +9,7 @@ use exn::{ResultExt, bail};
 use komrade_issue::{Issue, IssueRepository, NextIssueNumber};
 use komrade_kernel::{IssueNumber, IssueTitle, PhaseId};
 
-use crate::{Command, Event, UseCaseContext, UseCaseEvent};
+use crate::{Command, Event, HasCounters, HasIssues, HasWorkflow, UseCaseEvent};
 
 /// An issue was created.
 #[derive(Debug, Clone, PartialEq)]
@@ -53,14 +53,11 @@ pub struct CreateIssueCommand {
     pub phase: Option<PhaseId>,
 }
 
-impl Command for CreateIssueCommand {
+impl<C: HasIssues + HasCounters + HasWorkflow> Command<C> for CreateIssueCommand {
     type Ok = IssueCreatedEvent;
     type Error = CreateIssueError;
 
-    async fn handle<C: UseCaseContext>(
-        self,
-        cx: &C,
-    ) -> exn::Result<IssueCreatedEvent, CreateIssueError> {
+    async fn handle(self, cx: &C) -> exn::Result<IssueCreatedEvent, CreateIssueError> {
         let title = IssueTitle::new(self.title).or_raise(|| CreateIssueError::EmptyTitle)?;
         let phase = self.phase.unwrap_or_else(|| PhaseId::from("backlog"));
         if cx.workflow().phase(&phase).is_none() {

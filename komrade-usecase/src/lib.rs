@@ -8,7 +8,7 @@ mod test_support;
 mod traits;
 mod usecases;
 
-pub use context::UseCaseContext;
+pub use context::{HasCounters, HasIssues, HasWorkflow};
 pub use dispatcher::Dispatcher;
 pub use event_sink::EventSink;
 pub use traits::{Command, Event, Query, UseCaseEvent};
