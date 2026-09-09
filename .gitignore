@@ -8,3 +8,5 @@
 .komrade.local.toml
 .komrade.toml
 commit.txt
+.superpowers/
+docs/superpowers/
