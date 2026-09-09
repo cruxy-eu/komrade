@@ -7,24 +7,22 @@ use komrade_api_spec::{
 };
 use tokio::sync::broadcast;
 
-use super::core::CoreIssues;
 use super::events::EventBus;
 
-/// Dev `ServerOps` stub for `dimitri`, backed by seed data instead of core.
-pub struct DevServer {
+/// Dev `ServerOps` stub for `dimitri`: seeded sessions and workflow, with the
+/// issue operations injected by the composition root — this type is agnostic
+/// of whatever store backs them.
+pub struct DevServer<I> {
     sessions: DevSessions,
-    issues: CoreIssues,
+    issues: I,
     workflow: DevWorkflow,
     events: EventBus,
 }
 
-impl DevServer {
-    pub async fn new() -> Result<Self, komrade_store_sqlite::StoreError> {
-        let events = EventBus::new();
-        let store = komrade_store_sqlite::SqliteStore::open_at(":memory:").await?;
-        let issues = CoreIssues::new(store, events.clone());
-        seed_issues(&issues).await;
-        Ok(Self {
+impl<I> DevServer<I> {
+    /// Build a dev server over `issues`, emitting on `events`.
+    pub fn new(events: EventBus, issues: I) -> Self {
+        Self {
             sessions: DevSessions {
                 sessions: Mutex::new(seed()),
                 events: events.clone(),
@@ -32,20 +30,20 @@ impl DevServer {
             issues,
             workflow: DevWorkflow,
             events,
-        })
+        }
     }
 }
 
-impl ServerOps for DevServer {
+impl<I: IssuesOps + 'static> ServerOps for DevServer<I> {
     type Sessions = DevSessions;
-    type Issues = CoreIssues;
+    type Issues = I;
     type Workflow = DevWorkflow;
 
     fn sessions(&self) -> &DevSessions {
         &self.sessions
     }
 
-    fn issues(&self) -> &CoreIssues {
+    fn issues(&self) -> &I {
         &self.issues
     }
 
@@ -131,7 +129,7 @@ fn seed() -> Vec<SessionSummary> {
 /// Seed the demo board by creating issues through the real usecase path, so
 /// the counter and rows stay consistent (user-created issues continue the
 /// sequence).
-async fn seed_issues(issues: &CoreIssues) {
+pub async fn seed_issues(issues: &impl IssuesOps) {
     let seeds = [
         (
             "Add dark mode toggle",
