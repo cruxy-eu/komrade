@@ -91,7 +91,7 @@ mod tests {
     use komrade_kernel::IssueNumber;
 
     use super::*;
-    use crate::test_support::{MockContext, MockIssues, TestApp};
+    use crate::test_support::{MockContext, TestApp};
 
     #[tokio::test]
     async fn creates_issue_and_publishes_the_event() {
@@ -144,14 +144,31 @@ mod tests {
         assert!(app.nothing_published());
     }
 
+    /// A repository whose `save` always fails; everything else succeeds empty.
+    #[derive(Clone)]
+    struct FailingSaveIssues;
+
+    impl IssueRepository for FailingSaveIssues {
+        async fn list(&self) -> Result<Vec<Issue>, IssueRepositoryError> {
+            Ok(Vec::new())
+        }
+
+        async fn get(&self, _: &IssueNumber) -> Result<Option<Issue>, IssueRepositoryError> {
+            Ok(None)
+        }
+
+        async fn save(&self, _: Issue) -> Result<(), IssueRepositoryError> {
+            Err(IssueRepositoryError::Backend("save failed".into()))
+        }
+
+        async fn remove(&self, _: &IssueNumber) -> Result<(), IssueRepositoryError> {
+            Ok(())
+        }
+    }
+
     #[tokio::test]
     async fn reports_a_save_error_as_save_failed() {
-        let mut issues = MockIssues::new();
-        issues
-            .expect_save()
-            .returning(|_| Err(IssueRepositoryError::Backend("save failed".into())));
-
-        let app = TestApp::with_context(MockContext::default().set_issues(issues));
+        let app = TestApp::with_context(MockContext::default().set_issues(FailingSaveIssues));
         let err = app
             .dispatch(CreateIssueCommand {
                 title: "T".into(),

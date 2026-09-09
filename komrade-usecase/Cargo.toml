@@ -18,5 +18,3 @@ thiserror.workspace = true
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["rt", "macros"] }
-async-trait.workspace = true
-mockall.workspace = true

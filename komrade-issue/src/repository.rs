@@ -5,9 +5,11 @@
 //! get / save / remove — not a home for domain behaviour. Moving an issue
 //! between phases is a change on the aggregate, then a `save`.
 //!
-//! It is `#[async_trait]` rather than RPITIT so it can be mocked with
-//! `mockall` in usecase tests (RPITIT traits are not object-safe and mockall
-//! cannot generate a mock for them).
+//! Methods return `impl Future + Send` to match the codebase's established
+//! async-trait style and to keep the futures usable behind the api-server's
+//! `+ Send` handler bounds.
+
+use std::future::Future;
 
 use komrade_kernel::IssueNumber;
 
@@ -26,38 +28,22 @@ pub enum IssueRepositoryError {
 }
 
 /// A collection of [`Issue`] aggregate roots.
-#[async_trait::async_trait]
 pub trait IssueRepository: Send + Sync {
     /// Every issue, unordered.
-    async fn list(&self) -> Result<Vec<Issue>, IssueRepositoryError>;
+    fn list(&self) -> impl Future<Output = Result<Vec<Issue>, IssueRepositoryError>> + Send;
 
     /// One issue by number, if present.
-    async fn get(&self, number: &IssueNumber) -> Result<Option<Issue>, IssueRepositoryError>;
+    fn get(
+        &self,
+        number: &IssueNumber,
+    ) -> impl Future<Output = Result<Option<Issue>, IssueRepositoryError>> + Send;
 
     /// Insert or update an issue.
-    async fn save(&self, issue: Issue) -> Result<(), IssueRepositoryError>;
+    fn save(&self, issue: Issue) -> impl Future<Output = Result<(), IssueRepositoryError>> + Send;
 
     /// Delete an issue.
-    async fn remove(&self, number: &IssueNumber) -> Result<(), IssueRepositoryError>;
-}
-
-/// An `Arc` of any repository is itself a repository, so a boxed/shared mock
-/// (e.g. behind `Arc<dyn IssueRepository>`) can back a context directly.
-#[async_trait::async_trait]
-impl<R: IssueRepository + ?Sized> IssueRepository for std::sync::Arc<R> {
-    async fn list(&self) -> Result<Vec<Issue>, IssueRepositoryError> {
-        (**self).list().await
-    }
-
-    async fn get(&self, number: &IssueNumber) -> Result<Option<Issue>, IssueRepositoryError> {
-        (**self).get(number).await
-    }
-
-    async fn save(&self, issue: Issue) -> Result<(), IssueRepositoryError> {
-        (**self).save(issue).await
-    }
-
-    async fn remove(&self, number: &IssueNumber) -> Result<(), IssueRepositoryError> {
-        (**self).remove(number).await
-    }
+    fn remove(
+        &self,
+        number: &IssueNumber,
+    ) -> impl Future<Output = Result<(), IssueRepositoryError>> + Send;
 }
