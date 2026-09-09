@@ -2,6 +2,7 @@
 
 use komrade_api_spec::{self as wire, IssueSummary};
 use komrade_issue::Issue;
+use komrade_usecase::IssueCreatedEvent;
 use komrade_workflow::{Phase, PhaseAction, Workflow};
 
 /// Project a domain [`Issue`] onto the wire [`IssueSummary`].
@@ -11,6 +12,16 @@ pub fn issue_summary(issue: Issue) -> IssueSummary {
         phase: issue.phase,
         title: issue.title,
         description: issue.description,
+    }
+}
+
+/// Project an [`IssueCreatedEvent`] onto the wire [`IssueSummary`].
+pub fn created_issue_summary(created: IssueCreatedEvent) -> IssueSummary {
+    IssueSummary {
+        number: created.number,
+        phase: created.phase,
+        title: created.title,
+        description: created.description,
     }
 }
 

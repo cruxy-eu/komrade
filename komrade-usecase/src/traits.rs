@@ -35,10 +35,3 @@ pub trait Command<C> {
         cx: &C,
     ) -> impl std::future::Future<Output = exn::Result<Self::Ok, Self::Error>> + Send;
 }
-
-/// A read-only usecase. Its success side is plain data (not an event).
-pub trait Query {
-    type Ok;
-    type Err: std::error::Error;
-    const NAME: &'static str;
-}

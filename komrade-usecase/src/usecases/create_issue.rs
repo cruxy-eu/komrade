@@ -63,6 +63,9 @@ impl<C: HasIssues + HasCounters + HasWorkflow> Command<C> for CreateIssueCommand
         if cx.workflow().phase(&phase).is_none() {
             bail!(CreateIssueError::UnknownPhase(phase));
         }
+        // The number is minted before the save, on a separate connection: a
+        // failed save leaves a gap in the sequence. Acceptable — issue numbers
+        // are identifiers, not a gapless ledger.
         let number = IssueNumber::next(&cx.counters())
             .await
             .or_raise(|| CreateIssueError::NumberingFailed)?;

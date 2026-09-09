@@ -183,12 +183,7 @@ impl IssuesOps for CoreIssues {
                 phase: request.phase,
             };
             match dispatcher.dispatch(command).await {
-                Ok(created) => Ok(IssueSummary {
-                    number: created.number,
-                    phase: created.phase,
-                    title: created.title,
-                    description: created.description,
-                }),
+                Ok(created) => Ok(convert::created_issue_summary(created)),
                 Err(err) => Err(err.into_server_error()),
             }
         }
