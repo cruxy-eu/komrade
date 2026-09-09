@@ -16,8 +16,6 @@ use komrade_workflow::Workflow;
 
 use crate::{Command, Dispatcher, EventSink, HasCounters, HasIssues, HasWorkflow, UseCaseEvent};
 
-// --- default mock repository (always succeeds) -----------------------------
-
 #[derive(Clone, Default)]
 pub(crate) struct MockRepo {
     issues: Arc<Mutex<Vec<Issue>>>,
@@ -51,8 +49,6 @@ impl IssueRepository for MockRepo {
     }
 }
 
-// --- mock counter ----------------------------------------------------------
-
 #[derive(Clone, Default)]
 pub(crate) struct MemCounters {
     value: Arc<AtomicU64>,
@@ -77,8 +73,6 @@ impl Counter for MemCounter {
         Ok(self.value.fetch_add(1, Ordering::Relaxed) + 1)
     }
 }
-
-// --- mock context (generic over the repository) ----------------------------
 
 #[derive(Clone)]
 pub(crate) struct MockContext<R = MockRepo> {
@@ -127,8 +121,6 @@ impl<R: IssueRepository + Clone> HasWorkflow for MockContext<R> {
     }
 }
 
-// --- mock event bus --------------------------------------------------------
-
 /// A test [`EventSink`] that records the actual [`UseCaseEvent`] instances
 /// published to it, so tests assert on real events.
 #[derive(Clone, Default)]
@@ -147,8 +139,6 @@ impl EventSink for MockEventBus {
         self.published.lock().unwrap().push(event);
     }
 }
-
-// --- the test harness ------------------------------------------------------
 
 /// A ready-to-use usecase environment: a context + event bus wired into a
 /// [`Dispatcher`]. Dispatch a command, then assert on the returned event/error
