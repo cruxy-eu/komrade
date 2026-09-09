@@ -5,6 +5,11 @@ use crate::{Command, EventSink, UseCaseContext};
 /// Runs commands against a [`UseCaseContext`] and publishes their success
 /// event to an [`EventSink`]. Failures are returned, never published — this
 /// is the only place a usecase event is published.
+///
+/// Publication is best-effort notification, not a delivery guarantee: the
+/// command's effects are durable once `handle` returns `Ok`, the event may
+/// still be lost (no subscriber, crash after commit). Reactors that must run
+/// should read committed state, not this stream.
 pub struct Dispatcher<C, K> {
     context: C,
     events: K,
@@ -20,7 +25,7 @@ impl<C: UseCaseContext, K: EventSink> Dispatcher<C, K> {
     pub async fn dispatch<Cmd: Command>(&self, command: Cmd) -> exn::Result<Cmd::Ok, Cmd::Error> {
         let result = command.handle(&self.context).await;
         if let Ok(event) = &result {
-            self.events.publish(event);
+            self.events.publish(event.clone().into());
         }
         result
     }

@@ -8,12 +8,11 @@
 use exn::{ResultExt, bail};
 use komrade_issue::{Issue, IssueRepository, NextIssueNumber};
 use komrade_kernel::{IssueNumber, IssueTitle, PhaseId};
-use serde::Serialize;
 
-use crate::{Command, Event, UseCaseContext};
+use crate::{Command, Event, UseCaseContext, UseCaseEvent};
 
 /// An issue was created.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct IssueCreatedEvent {
     pub number: IssueNumber,
     pub phase: PhaseId,
@@ -21,8 +20,12 @@ pub struct IssueCreatedEvent {
     pub description: String,
 }
 
-impl Event for IssueCreatedEvent {
-    const KIND: &'static str = "issue_created";
+impl Event for IssueCreatedEvent {}
+
+impl From<IssueCreatedEvent> for UseCaseEvent {
+    fn from(event: IssueCreatedEvent) -> Self {
+        UseCaseEvent::IssueCreated(event)
+    }
 }
 
 /// Why creating an issue failed.
@@ -111,7 +114,7 @@ mod tests {
             description: "D".into(),
         };
         assert_eq!(created, expected);
-        assert_eq!(app.published(), [expected]);
+        assert_eq!(app.published(), [UseCaseEvent::IssueCreated(expected)]);
     }
 
     #[tokio::test]

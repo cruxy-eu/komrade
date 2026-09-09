@@ -1,7 +1,12 @@
 use komrade_api_spec::Event;
+use komrade_usecase::UseCaseEvent;
 use tokio::sync::broadcast;
 
 /// In-process fan-out of [`Event`]s to connected SSE clients.
+///
+/// Delivery is best-effort and in-memory: an event with no subscriber is
+/// dropped, and nothing is replayed. This bus notifies UIs; automation that
+/// must run has to be driven from durable committed state instead.
 #[derive(Clone)]
 pub struct EventBus {
     sender: broadcast::Sender<Event>,
@@ -30,8 +35,8 @@ impl EventBus {
     }
 }
 
-/// Bridges a usecase [`Event`](komrade_usecase::Event) onto the wire [`Event`]
-/// and emits it on an [`EventBus`].
+/// Bridges [`UseCaseEvent`]s onto the wire [`Event`] and emits them on an
+/// [`EventBus`].
 pub struct EventBusSink {
     bus: EventBus,
 }
@@ -44,18 +49,21 @@ impl EventBusSink {
 }
 
 impl komrade_usecase::EventSink for EventBusSink {
-    fn publish<E: komrade_usecase::Event>(&self, event: &E) {
-        let mut value = serde_json::to_value(event).expect("usecase event serializes");
-        if let serde_json::Value::Object(map) = &mut value {
-            map.insert(
-                "type".into(),
-                serde_json::Value::String(E::KIND.to_string()),
-            );
-        }
-        match serde_json::from_value::<Event>(value) {
-            Ok(wire) => self.bus.emit(wire),
-            Err(e) => tracing::error!("usecase event '{}' has no wire mapping: {e}", E::KIND),
-        }
+    fn publish(&self, event: UseCaseEvent) {
+        self.bus.emit(wire_event(event));
+    }
+}
+
+/// The total usecase→wire event mapping. The `match` is exhaustive, so a new
+/// [`UseCaseEvent`] variant fails to compile until it is mapped here.
+fn wire_event(event: UseCaseEvent) -> Event {
+    match event {
+        UseCaseEvent::IssueCreated(e) => Event::IssueCreated {
+            number: e.number,
+            phase: e.phase,
+            title: e.title,
+            description: e.description,
+        },
     }
 }
 
@@ -65,20 +73,22 @@ mod tests {
     use komrade_api_spec::{IssueNumber, IssueTitle, PhaseId};
     use komrade_usecase::{EventSink, IssueCreatedEvent};
 
-    /// The generic KIND + serialized-fields bridge must land a usecase event on
-    /// the exact wire `Event` variant. If the shapes ever drift the sink would
-    /// silently log-and-drop, so this pins the round-trip.
+    /// Pins the field mapping of the usecase→wire bridge (the compiler already
+    /// guarantees every variant is mapped).
     #[test]
     fn usecase_event_bridges_to_the_wire_event() {
         let bus = EventBus::new();
         let mut rx = bus.subscribe();
 
-        EventBusSink::new(bus).publish(&IssueCreatedEvent {
-            number: IssueNumber::from(7),
-            phase: PhaseId::from("backlog"),
-            title: IssueTitle::new("Add dark mode").unwrap(),
-            description: "Respect the system preference.".into(),
-        });
+        EventBusSink::new(bus).publish(
+            IssueCreatedEvent {
+                number: IssueNumber::from(7),
+                phase: PhaseId::from("backlog"),
+                title: IssueTitle::new("Add dark mode").unwrap(),
+                description: "Respect the system preference.".into(),
+            }
+            .into(),
+        );
 
         assert_eq!(
             rx.try_recv().unwrap(),

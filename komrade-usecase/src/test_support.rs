@@ -6,7 +6,6 @@
 //! configures a per-instance `mockall` mock (`MockIssues`) and injects it via
 //! [`MockContext::set_issues`] — the harness stays agnostic to failure modes.
 
-use std::any::Any;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -15,8 +14,7 @@ use komrade_issue::{Issue, IssueRepository, IssueRepositoryError};
 use komrade_kernel::IssueNumber;
 use komrade_workflow::Workflow;
 
-use crate::usecases::create_issue::IssueCreatedEvent;
-use crate::{Command, Dispatcher, Event, EventSink, UseCaseContext};
+use crate::{Command, Dispatcher, EventSink, UseCaseContext, UseCaseEvent};
 
 // --- default mock repository (always succeeds) -----------------------------
 
@@ -126,40 +124,22 @@ impl<R: IssueRepository + Clone> UseCaseContext for MockContext<R> {
 
 // --- mock event bus --------------------------------------------------------
 
-/// A test [`EventSink`] that records the actual event instances (of type `Ev`)
-/// published to it, so tests assert on real events rather than their `KIND`.
-struct MockEventBus<Ev> {
-    published: Arc<Mutex<Vec<Ev>>>,
+/// A test [`EventSink`] that records the actual [`UseCaseEvent`] instances
+/// published to it, so tests assert on real events.
+#[derive(Clone, Default)]
+struct MockEventBus {
+    published: Arc<Mutex<Vec<UseCaseEvent>>>,
 }
 
-impl<Ev> Default for MockEventBus<Ev> {
-    fn default() -> Self {
-        Self {
-            published: Arc::new(Mutex::new(Vec::new())),
-        }
-    }
-}
-
-impl<Ev> Clone for MockEventBus<Ev> {
-    fn clone(&self) -> Self {
-        Self {
-            published: Arc::clone(&self.published),
-        }
-    }
-}
-
-impl<Ev: Clone> MockEventBus<Ev> {
-    fn published(&self) -> Vec<Ev> {
+impl MockEventBus {
+    fn published(&self) -> Vec<UseCaseEvent> {
         self.published.lock().unwrap().clone()
     }
 }
 
-impl<Ev: Event + Clone> EventSink for MockEventBus<Ev> {
-    fn publish<E: Event>(&self, event: &E) {
-        let any: &dyn Any = event;
-        if let Some(ev) = any.downcast_ref::<Ev>() {
-            self.published.lock().unwrap().push(ev.clone());
-        }
+impl EventSink for MockEventBus {
+    fn publish(&self, event: UseCaseEvent) {
+        self.published.lock().unwrap().push(event);
     }
 }
 
@@ -169,8 +149,8 @@ impl<Ev: Event + Clone> EventSink for MockEventBus<Ev> {
 /// [`Dispatcher`]. Dispatch a command, then assert on the returned event/error
 /// and on what was published.
 pub(crate) struct TestApp<Ctx = MockContext> {
-    events: MockEventBus<IssueCreatedEvent>,
-    dispatcher: Dispatcher<Ctx, MockEventBus<IssueCreatedEvent>>,
+    events: MockEventBus,
+    dispatcher: Dispatcher<Ctx, MockEventBus>,
 }
 
 impl TestApp<MockContext> {
@@ -198,7 +178,7 @@ impl<Ctx: UseCaseContext> TestApp<Ctx> {
     }
 
     /// The events published so far, in order.
-    pub(crate) fn published(&self) -> Vec<IssueCreatedEvent> {
+    pub(crate) fn published(&self) -> Vec<UseCaseEvent> {
         self.events.published()
     }
 

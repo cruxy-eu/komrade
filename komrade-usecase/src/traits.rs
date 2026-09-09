@@ -3,15 +3,24 @@
 //! [`Command`]'s associated-type bounds force the success type to be an
 //! [`Event`]; a usecase that returns anything else does not compile.
 
-use serde::Serialize;
-
 use crate::UseCaseContext;
+use crate::usecases::create_issue::IssueCreatedEvent;
 
-/// A serializable domain event describing something that happened.
-pub trait Event: Serialize + Send + Sync + 'static {
-    /// Stable, snake_case event name (used on the wire and for dispatch).
-    const KIND: &'static str;
+/// The closed set of usecase events.
+///
+/// Adapters map each variant onto their transport with an exhaustive `match`,
+/// so adding a variant here is a compile error until every adapter handles it
+/// — event drift can never silently drop an event at runtime.
+#[derive(Debug, Clone, PartialEq)]
+pub enum UseCaseEvent {
+    /// An issue was created.
+    IssueCreated(IssueCreatedEvent),
 }
+
+/// A domain event describing something that happened. Every event folds into
+/// the closed [`UseCaseEvent`] set, which is what an
+/// [`EventSink`](crate::EventSink) receives.
+pub trait Event: Clone + Into<UseCaseEvent> + Send + Sync + 'static {}
 
 /// A mutating usecase: succeeds with an [`Event`], fails with a plain error.
 pub trait Command {

@@ -13,7 +13,6 @@ komrade-issue.workspace = true
 komrade-workflow.workspace = true
 komrade-counter.workspace = true
 exn.workspace = true
-serde.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]

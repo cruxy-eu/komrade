@@ -3387,7 +3387,6 @@ dependencies = [
  "komrade-store-sqlite",
  "komrade-usecase",
  "komrade-workflow",
- "serde_json",
  "tokio",
  "tower-http 0.7.0",
  "tracing",
@@ -3617,7 +3616,6 @@ dependencies = [
  "komrade-issue",
  "komrade-kernel",
  "komrade-workflow",
- "serde",
  "thiserror 2.0.17",
  "tokio",
 ]
