@@ -13,7 +13,9 @@ use super::convert::{self, issue_summary};
 use super::error::IntoServerError;
 use super::events::{EventBus, EventBusSink};
 
-/// Production `ServerOps` adapter backed by a live core client.
+/// The production facade for `boris`: binds [`ServerOps`]' associated types
+/// to the adapters over a live core client and the on-disk store. The binary
+/// builds the client and store; this type only assembles them.
 pub struct CoreServer {
     sessions: CoreSessions,
     issues: CoreIssues,
