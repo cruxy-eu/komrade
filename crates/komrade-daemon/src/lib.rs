@@ -15,4 +15,4 @@ mod serve;
 
 pub use events::EventBus;
 pub use ops::{CoreIssues, CoreServer, CoreWorkflow};
-pub use serve::{ServeOpts, serve};
+pub use serve::{ServeOpts, default_socket, serve};

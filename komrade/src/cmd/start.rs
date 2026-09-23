@@ -1,60 +1,83 @@
-//! `komrade session start`: a worktree plus a tmux session, with no issue.
+//! `komrade start`: start work through the factory.
+//!
+//! Creates an enabled issue in the workflow's entry phase via the local
+//! daemon; the workflow decides what happens next.
 
-use crate::cmd::CmdError;
-use crate::cmd::global::{GlobalArgs, HasGlobalArgs, ToClient};
+use std::path::PathBuf;
+
 use clap::Args;
-use komrade_machine::StartSessionOpts;
+use komrade_api_client::{ApiClient, RequestError, StartIssueRequest};
 use komrade_machine::prelude::*;
 
-/// Arguments for the start command.
+use crate::cmd::CmdError;
+
+/// Arguments for `komrade start`.
 #[derive(Args)]
 pub struct StartArgs {
-    /// Description for the branch (e.g., "fixing api login-bug")
+    /// What to work on (becomes the issue title)
     #[arg(required = true, num_args = 1..)]
-    pub description: Vec<String>,
+    pub title: Vec<String>,
 
-    /// Override the branch name entirely
-    #[arg(short, long)]
-    pub branch: Option<String>,
+    /// A longer description, used as the agent's brief
+    #[arg(short, long, default_value = "")]
+    pub description: String,
 
-    /// Switch to the new session's tmux session once it runs
-    #[arg(long)]
-    pub switch: bool,
-
-    #[command(flatten)]
-    pub global: GlobalArgs,
+    /// The daemon's Unix socket [default: $XDG_RUNTIME_DIR/komrade/daemon.sock]
+    #[arg(long, env = "KOMRADE_SOCKET")]
+    pub socket: Option<PathBuf>,
 }
 
-impl HasGlobalArgs for StartArgs {
-    fn global(&self) -> &GlobalArgs {
-        &self.global
-    }
-}
+pub async fn start(args: StartArgs) -> Result<(), CmdError> {
+    let socket = args
+        .socket
+        .or_else(|| komrade_daemon::default_socket("daemon"))
+        .ok_or_raise(|| CmdError::failed("No location for the daemon socket; pass --socket"))?;
+    let client =
+        ApiClient::unix(&socket).or_raise(|| CmdError::failed("Failed to create API client"))?;
+    let request = StartIssueRequest {
+        title: args.title.join(" "),
+        description: args.description,
+    };
 
-/// Execute the start command.
-#[tracing::instrument(skip_all)]
-pub fn start(args: StartArgs) -> Result<(), CmdError> {
-    let prompt = args.description.join(" ");
-    let client = args
-        .client()
-        .or_raise(|| CmdError::failed("Failed to create client"))?;
+    let issue = match client.issues().start(&request).await {
+        Ok(issue) => issue,
+        Err(RequestError::Transport(e)) if e.is_connect() => {
+            bail!(CmdError::failed(format!(
+                "No komrade daemon running (nothing listening on {}). Start one with `komrade daemon`.",
+                socket.display()
+            )));
+        }
+        Err(e) => return Err(e).or_raise(|| CmdError::failed("Failed to start work")),
+    };
 
-    let mut opts = StartSessionOpts::default();
-    if let Some(branch) = args.branch {
-        opts = opts.branch(branch);
-    }
-    if let Ok(cwd) = std::env::current_dir() {
-        opts = opts.cwd(cwd);
-    }
-    opts = opts.switch(args.switch);
-
-    let output = client
-        .start_session(&prompt, opts)
-        .or_raise(|| CmdError::failed("Failed to start session"))?;
-
-    println!("Created session at: {}", output.session.path.display());
-    println!("Session ID: {}", output.session.short_id());
-    println!("tmux session: {}", output.session.pty_name());
-
+    println!(
+        "Started #{} \"{}\" in {}",
+        issue.number, issue.title, issue.phase
+    );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn fails_clearly_when_no_daemon_is_running() {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("daemon.sock");
+        let args = StartArgs {
+            title: vec!["fix".into(), "the".into(), "login".into(), "bug".into()],
+            description: String::new(),
+            socket: Some(socket.clone()),
+        };
+        let err = start(args).await.unwrap_err();
+        let CmdError::Failed(message) = &*err;
+        assert!(
+            message.starts_with(&format!(
+                "No komrade daemon running (nothing listening on {})",
+                socket.display()
+            )),
+            "{message}"
+        );
+    }
 }

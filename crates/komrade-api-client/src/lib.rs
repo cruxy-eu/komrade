@@ -17,7 +17,7 @@ pub use workflow::{WorkflowApi, WorkflowError};
 pub use komrade_api_spec::{
     CreateIssueRequest, Event, HealthResponse, IssueNumber, IssueSummary, IssueTitle,
     IssueTitleError, ListIssuesResponse, MoveIssueRequest, Phase, PhaseAction, PhaseId, SessionId,
-    SessionSummary, Workflow,
+    SessionSummary, StartIssueRequest, Workflow,
 };
 
 #[derive(Clone)]
@@ -32,6 +32,19 @@ impl ApiClient {
             client: reqwest::Client::new(),
             api_url: api_url.into().trim_end_matches('/').to_string(),
         }
+    }
+
+    /// A client for a local daemon listening on the Unix socket at `socket`.
+    #[cfg(unix)]
+    pub fn unix(socket: impl Into<std::path::PathBuf>) -> Result<Self, reqwest::Error> {
+        let client = reqwest::Client::builder()
+            .unix_socket(socket.into())
+            .build()?;
+        Ok(Self {
+            client,
+            // The host is not resolved: every request goes over the socket.
+            api_url: "http://komrade/api".to_string(),
+        })
     }
 
     pub fn health(&self) -> HealthApi<'_> {
@@ -126,5 +139,31 @@ impl ApiClient {
             .map(|e| e.message)
             .unwrap_or_else(|_| "unknown error".to_string());
         (status, message).into()
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use axum::{Json, Router, routing::get};
+
+    #[tokio::test]
+    async fn talks_to_a_daemon_over_a_unix_socket() {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("daemon.sock");
+        let listener = tokio::net::UnixListener::bind(&socket).unwrap();
+        let app = Router::new().route(
+            "/api/health",
+            get(|| async {
+                Json(HealthResponse {
+                    status: "ok".into(),
+                })
+            }),
+        );
+        tokio::spawn(async move { axum::serve(listener, app).await });
+
+        let client = ApiClient::unix(&socket).unwrap();
+        let health = client.health().check().await.unwrap();
+        assert_eq!(health.status, "ok");
     }
 }

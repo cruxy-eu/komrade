@@ -18,3 +18,4 @@ pub use usecases::move_issue::{IssueMovedEvent, MoveIssueCommand, MoveIssueError
 pub use usecases::set_issue_enabled::{
     IssueEnabledChangedEvent, SetIssueEnabledCommand, SetIssueEnabledError,
 };
+pub use usecases::start_issue::{StartIssueCommand, StartIssueError};

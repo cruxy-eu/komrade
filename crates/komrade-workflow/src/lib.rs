@@ -89,6 +89,12 @@ impl Workflow {
     pub fn phase(&self, id: &PhaseId) -> Option<&Phase> {
         self.phases.iter().find(|p| &p.id == id)
     }
+
+    /// Where started work lands: the first phase that does something when
+    /// played (today `coding`), or `None` if no phase has an action.
+    pub fn entry_phase(&self) -> Option<&Phase> {
+        self.phases.iter().find(|p| p.action != PhaseAction::None)
+    }
 }
 
 #[cfg(test)]
@@ -102,6 +108,25 @@ mod tests {
         assert_eq!(wf.phase(&PhaseId::new("coding")).unwrap().name, "Coding");
         assert!(wf.phase(&PhaseId::new("coding")).unwrap().auto_play);
         assert!(wf.phase(&PhaseId::new("missing")).is_none());
+    }
+
+    #[test]
+    fn the_entry_phase_is_the_first_phase_with_an_action() {
+        let wf = Workflow::default_workflow();
+        assert_eq!(wf.entry_phase().unwrap().id, PhaseId::new("coding"));
+    }
+
+    #[test]
+    fn a_workflow_without_actions_has_no_entry_phase() {
+        let wf = Workflow {
+            phases: vec![Phase {
+                id: PhaseId::new("backlog"),
+                name: "Backlog".into(),
+                action: PhaseAction::None,
+                auto_play: false,
+            }],
+        };
+        assert!(wf.entry_phase().is_none());
     }
 
     #[test]

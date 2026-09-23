@@ -1,29 +1,74 @@
+use std::io;
 use std::net::SocketAddr;
-use std::path::PathBuf;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use komrade_api_server::ServerOps;
+use tokio::net::{TcpListener, UnixListener};
 use tower_http::trace::TraceLayer;
 
 use crate::console::Console;
 
 /// How the daemon serves.
 pub struct ServeOpts {
-    pub addr: SocketAddr,
+    /// TCP address for the console and the HTTP API. Keep it on loopback
+    /// (`127.0.0.1`) unless the API should be reachable from other hosts: it
+    /// has no authentication.
+    pub listen: SocketAddr,
+    /// Unix socket the CLI talks to. Only the owning user can connect (0600).
+    pub socket: PathBuf,
     /// A console bundle directory to serve. When unset, the embedded bundle is
     /// served if the binary was built with `embed-console`, otherwise the
     /// daemon is API-only.
     pub assets: Option<PathBuf>,
 }
 
-/// Serve the API over `ops`, plus the console, until the server stops.
-pub async fn serve<S: ServerOps>(ops: Arc<S>, opts: ServeOpts) -> std::io::Result<()> {
+/// The default Unix socket for the daemon called `name` (e.g. `daemon`):
+/// under `$XDG_RUNTIME_DIR/komrade/`, falling back to komrade's data dir.
+pub fn default_socket(name: &str) -> Option<PathBuf> {
+    let base = std::env::var_os("XDG_RUNTIME_DIR")
+        .map(PathBuf::from)
+        .or_else(dirs::data_dir)?;
+    Some(base.join("komrade").join(format!("{name}.sock")))
+}
+
+/// Serve the API over `ops`, plus the console, until the server stops: on
+/// `opts.listen` over TCP, and on `opts.socket` for the CLI.
+pub async fn serve<S: ServerOps>(ops: Arc<S>, opts: ServeOpts) -> io::Result<()> {
     let mut app = komrade_api_server::router(ops);
     if let Some(console) = console(&opts) {
         app = console.mount(app);
     }
     let app = app.layer(TraceLayer::new_for_http());
-    komrade_api_server::serve(opts.addr, app).await
+
+    let tcp = TcpListener::bind(opts.listen).await?;
+    tracing::info!("listening on {}", opts.listen);
+    let unix = bind_socket(&opts.socket)?;
+    tracing::info!("listening on {}", opts.socket.display());
+
+    tokio::try_join!(axum::serve(tcp, app.clone()), axum::serve(unix, app))?;
+    Ok(())
+}
+
+/// Bind the CLI socket, replacing a stale socket file but refusing to take
+/// over one a running daemon still answers on.
+fn bind_socket(path: &Path) -> io::Result<UnixListener> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    if path.exists() {
+        if std::os::unix::net::UnixStream::connect(path).is_ok() {
+            return Err(io::Error::new(
+                io::ErrorKind::AddrInUse,
+                format!("a komrade daemon is already running on {}", path.display()),
+            ));
+        }
+        std::fs::remove_file(path)?;
+    }
+    let listener = UnixListener::bind(path)?;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+    Ok(listener)
 }
 
 fn console(opts: &ServeOpts) -> Option<Console<'_>> {
@@ -38,4 +83,31 @@ fn console(opts: &ServeOpts) -> Option<Console<'_>> {
     }
     #[cfg(not(feature = "embed-console"))]
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn bind_socket_replaces_a_stale_socket_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("daemon.sock");
+        std::fs::write(&path, "").unwrap();
+
+        let _listener = bind_socket(&path).unwrap();
+
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
+
+    #[tokio::test]
+    async fn bind_socket_refuses_a_socket_in_use() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("daemon.sock");
+        let _running = bind_socket(&path).unwrap();
+
+        let err = bind_socket(&path).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::AddrInUse);
+    }
 }
