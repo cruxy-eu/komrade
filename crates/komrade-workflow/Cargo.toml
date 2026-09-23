@@ -8,7 +8,6 @@ rust-version.workspace = true
 description = "The workflow domain for komrade: ordered phases a ticket moves through"
 
 [dependencies]
-komrade-kernel.workspace = true
 serde.workspace = true
 
 [dev-dependencies]

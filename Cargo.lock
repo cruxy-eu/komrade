@@ -3474,7 +3474,6 @@ dependencies = [
  "chrono",
  "dioxus",
  "komrade-api-client",
- "komrade-kernel",
  "serde_json",
  "wasm-bindgen",
  "web-sys",
@@ -3504,7 +3503,6 @@ dependencies = [
  "exn",
  "komrade-counter",
  "komrade-issue",
- "komrade-kernel",
  "komrade-workflow",
  "thiserror 2.0.17",
  "tokio",
@@ -3526,7 +3524,7 @@ name = "komrade-issue"
 version = "0.1.0"
 dependencies = [
  "komrade-counter",
- "komrade-kernel",
+ "komrade-workflow",
  "serde",
  "serde_json",
  "thiserror 2.0.17",
@@ -3592,7 +3590,7 @@ dependencies = [
  "dirs",
  "komrade-counter",
  "komrade-issue",
- "komrade-kernel",
+ "komrade-workflow",
  "tempfile",
  "thiserror 2.0.17",
  "tokio",
@@ -3624,7 +3622,6 @@ dependencies = [
 name = "komrade-workflow"
 version = "0.1.0"
 dependencies = [
- "komrade-kernel",
  "serde",
  "serde_json",
 ]

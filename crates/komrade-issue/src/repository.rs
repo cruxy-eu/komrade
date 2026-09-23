@@ -11,7 +11,7 @@
 
 use std::future::Future;
 
-use komrade_kernel::IssueNumber;
+use crate::IssueNumber;
 
 use crate::Issue;
 

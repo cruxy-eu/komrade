@@ -1,8 +1,8 @@
+use komrade_git::GitBackend;
 use komrade_machine::session::Session;
 use komrade_machine::status::{
     CheckResult, CheckStatus, GitDiffStats, StatusCheck, StatusCheckError, StatusValue,
 };
-use komrade_git::GitBackend;
 
 /// Git diff status check.
 ///

@@ -1,7 +1,8 @@
 //! An [`IssueRepository`] over a shared database handle.
 
+use komrade_issue::IssueNumber;
 use komrade_issue::{Issue, IssueRepository, IssueRepositoryError, IssueTitle};
-use komrade_kernel::{IssueNumber, PhaseId};
+use komrade_workflow::PhaseId;
 use turso::Database;
 
 /// An issue repository that opens a fresh connection per operation.

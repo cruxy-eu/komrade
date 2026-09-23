@@ -4,7 +4,10 @@
 //! A phase carries the behavior of being in it — the [`PhaseAction`] that runs
 //! when a ticket plays, and whether entering it auto-plays.
 
-use komrade_kernel::PhaseId;
+mod phase_id;
+
+pub use phase_id::PhaseId;
+
 use serde::{Deserialize, Serialize};
 
 /// What playing a ticket in a phase does.

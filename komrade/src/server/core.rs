@@ -3,8 +3,8 @@ use std::sync::Arc;
 
 use komrade_api_server::{IssuesOps, ServerError, ServerOps, SessionsOps, WorkflowOps};
 use komrade_api_spec::{self as wire, CreateIssueRequest, Event, IssueSummary, SessionSummary};
-use komrade_machine::{Client, DefaultContext, ListSessionsOpts, RemoveSessionOpts, SessionEntry};
 use komrade_issue::IssueRepository;
+use komrade_machine::{Client, DefaultContext, ListSessionsOpts, RemoveSessionOpts, SessionEntry};
 use komrade_store_sqlite::{SqliteCounters, SqliteIssueRepository, SqliteStore};
 use komrade_workflow::Workflow;
 use tokio::sync::broadcast;
@@ -182,7 +182,7 @@ impl IssuesOps for CoreIssues {
             let command = komrade_factory::CreateIssueCommand {
                 title: request.title,
                 description: request.description,
-                phase: request.phase,
+                phase: request.phase.map(convert::domain_phase_id),
             };
             match dispatcher.dispatch(command).await {
                 Ok(created) => Ok(convert::created_issue_summary(created)),

@@ -1,4 +1,6 @@
 use komrade_api_spec::Event;
+
+use super::convert;
 use komrade_factory::UseCaseEvent;
 use tokio::sync::broadcast;
 
@@ -59,9 +61,9 @@ impl komrade_factory::EventSink for EventBusSink {
 fn wire_event(event: UseCaseEvent) -> Event {
     match event {
         UseCaseEvent::IssueCreated(e) => Event::IssueCreated {
-            number: e.number,
-            phase: e.phase,
-            title: e.title,
+            number: convert::issue_number(e.number),
+            phase: convert::phase_id(e.phase),
+            title: convert::issue_title(e.title),
             description: e.description,
         },
     }
@@ -70,8 +72,10 @@ fn wire_event(event: UseCaseEvent) -> Event {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use komrade_api_spec::{IssueNumber, IssueTitle, PhaseId};
+    use komrade_api_spec as wire;
     use komrade_factory::{EventSink, IssueCreatedEvent};
+    use komrade_issue::{IssueNumber, IssueTitle};
+    use komrade_workflow::PhaseId;
 
     /// Pins the field mapping of the usecase→wire bridge (the compiler already
     /// guarantees every variant is mapped).
@@ -93,9 +97,9 @@ mod tests {
         assert_eq!(
             rx.try_recv().unwrap(),
             Event::IssueCreated {
-                number: IssueNumber::from(7),
-                phase: PhaseId::from("backlog"),
-                title: IssueTitle::new("Add dark mode").unwrap(),
+                number: wire::IssueNumber::from(7),
+                phase: wire::PhaseId::from("backlog"),
+                title: wire::IssueTitle::new("Add dark mode").unwrap(),
                 description: "Respect the system preference.".into(),
             }
         );

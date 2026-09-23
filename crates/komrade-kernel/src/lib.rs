@@ -1,14 +1,8 @@
-//! Shared, dependency-light domain primitives for komrade.
+//! Identifiers shared across komrade's layers and wire specs.
 //!
-//! Grouped by domain — session, workflow, issue — and re-exported at the root
-//! so consumers write `komrade_kernel::IssueNumber`.
+//! Only identifiers that both the machine and factory layers (and the specs)
+//! must agree on live here; domain types live with their domain.
 
-mod issue;
 mod session;
-mod title;
-mod workflow;
 
-pub use issue::IssueNumber;
 pub use session::SessionId;
-pub use title::{IssueTitle, IssueTitleError};
-pub use workflow::PhaseId;

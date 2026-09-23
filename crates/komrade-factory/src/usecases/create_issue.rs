@@ -7,7 +7,8 @@
 
 use exn::{ResultExt, bail};
 use komrade_issue::{Issue, IssueRepository, NextIssueNumber};
-use komrade_kernel::{IssueNumber, IssueTitle, PhaseId};
+use komrade_issue::{IssueNumber, IssueTitle};
+use komrade_workflow::PhaseId;
 
 use crate::{Command, Event, HasCounters, HasIssues, HasWorkflow, UseCaseEvent};
 
@@ -90,8 +91,8 @@ impl<C: HasIssues + HasCounters + HasWorkflow> Command<C> for CreateIssueCommand
 
 #[cfg(test)]
 mod tests {
+    use komrade_issue::IssueNumber;
     use komrade_issue::IssueRepositoryError;
-    use komrade_kernel::IssueNumber;
 
     use super::*;
     use crate::test_support::{MockContext, TestApp};

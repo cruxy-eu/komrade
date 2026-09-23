@@ -3,8 +3,8 @@
 //! Minting an issue number is a domain decision, kept out of storage: it draws
 //! the next value from the `"issue"` counter and wraps it as an [`IssueNumber`].
 
+use crate::IssueNumber;
 use komrade_counter::{Counter, CounterError, Counters};
-use komrade_kernel::IssueNumber;
 
 /// The counter name issues draw their numbers from.
 const ISSUE_COUNTER: &str = "issue";

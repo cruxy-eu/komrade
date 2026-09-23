@@ -10,8 +10,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use komrade_counter::{Counter, CounterError, Counters};
+use komrade_issue::IssueNumber;
 use komrade_issue::{Issue, IssueRepository, IssueRepositoryError};
-use komrade_kernel::IssueNumber;
 use komrade_workflow::Workflow;
 
 use crate::{Command, Dispatcher, EventSink, HasCounters, HasIssues, HasWorkflow, UseCaseEvent};

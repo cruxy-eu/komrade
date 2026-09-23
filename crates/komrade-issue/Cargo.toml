@@ -9,7 +9,7 @@ description = "The issue domain for komrade: numbered units of work"
 
 [dependencies]
 komrade-counter.workspace = true
-komrade-kernel.workspace = true
+komrade-workflow.workspace = true
 serde.workspace = true
 thiserror.workspace = true
 
