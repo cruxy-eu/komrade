@@ -1,4 +1,4 @@
-//! A single ticket card: draggable, with an enable/disable (play/pause) button.
+//! A single ticket card: draggable, with a run button showing desired state and status.
 
 use dioxus::prelude::*;
 
@@ -20,6 +20,7 @@ pub fn TicketCard(id: TicketId) -> Element {
         return rsx! {};
     };
     let enabled = ticket.issue.enabled;
+    let running = ticket.running;
 
     let toggle = {
         let id = id.clone();
@@ -51,7 +52,6 @@ pub fn TicketCard(id: TicketId) -> Element {
                     span { class: "text-sm font-medium text-fg", "{ticket.issue.title}" }
                 }
                 div { class: "flex shrink-0 items-center gap-1",
-                    EnabledBadge { enabled }
                     div { class: "relative",
                         button {
                             class: "cursor-pointer text-muted hover:text-fg",
@@ -83,26 +83,43 @@ pub fn TicketCard(id: TicketId) -> Element {
                 p { class: "mt-1 text-xs text-muted", "{ticket.issue.description}" }
             }
             div { class: "mt-3",
-                button {
-                    class: "cursor-pointer text-muted hover:text-fg",
-                    title: if enabled { "Disable" } else { "Enable" },
-                    onclick: toggle,
-                    Icon { name: if enabled { IconName::Pause } else { IconName::Play } }
-                }
+                RunButton { enabled, running, onclick: toggle }
             }
         }
     }
 }
 
-/// Small textual badge for whether a ticket's issue is enabled.
+/// The card's run button. Clicking flips `enabled`; the look combines it with
+/// the run status:
+///
+/// | enabled | running | shows |
+/// |---|---|---|
+/// | yes | no | blinking play: waiting to start |
+/// | yes | yes | green play: running |
+/// | no | yes | blinking pause: stopping |
+/// | no | no | grey play: idle |
 #[component]
-fn EnabledBadge(enabled: bool) -> Element {
-    let (label, class) = if enabled {
-        ("enabled", "text-accent")
-    } else {
-        ("disabled", "text-muted")
+fn RunButton(enabled: bool, running: bool, onclick: EventHandler<MouseEvent>) -> Element {
+    let (icon, class, title) = match (enabled, running) {
+        (true, false) => (
+            IconName::Play,
+            "animate-blink",
+            "Starting — click to disable",
+        ),
+        (true, true) => (IconName::Play, "text-success", "Running — click to disable"),
+        (false, true) => (
+            IconName::Pause,
+            "animate-blink",
+            "Stopping — click to enable",
+        ),
+        (false, false) => (IconName::Play, "text-muted hover:text-fg", "Enable"),
     };
     rsx! {
-        span { class: "shrink-0 text-xs {class}", "{label}" }
+        button {
+            class: "cursor-pointer {class}",
+            title,
+            onclick: move |evt| onclick.call(evt),
+            Icon { name: icon }
+        }
     }
 }

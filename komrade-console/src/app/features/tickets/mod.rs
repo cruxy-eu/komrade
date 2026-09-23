@@ -24,11 +24,15 @@ impl std::fmt::Display for TicketId {
     }
 }
 
-/// A card on the board: an issue, and later its derived run status.
+/// A card on the board: an issue plus its run status.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Ticket {
     pub id: TicketId,
     pub issue: IssueSummary,
+    /// Whether the issue's phase action is actually running (the status, as
+    /// opposed to `issue.enabled`, the desired state). Always false until the
+    /// orchestrator reports it.
+    pub running: bool,
 }
 
 impl Ticket {
@@ -39,6 +43,7 @@ impl Ticket {
         Self {
             id: TicketId(issue.number),
             issue,
+            running: false,
         }
     }
 }
