@@ -11,23 +11,26 @@ cargo install --path komrade
 ## Usage
 
 ```bash
-# Start a new worktree with smart branch naming
-komrade start fixing api login-bug
+# Start a session: a worktree with smart branch naming plus a tmux session
+komrade session start fixing api login-bug
 # Creates: ../fix-api-login-bug (worktree)
 # Branch:  fix/api/login-bug
-# Opens:   tmux window (if inside tmux)
+# tmux:    session "fix-api-login-bug", running in the background (see it in C-b s)
+
+# Switch to it right away
+komrade session start --switch fixing api login-bug
 
 # Override branch name
-komrade start --branch feature/my-branch some description
+komrade session start --branch feature/my-branch some description
 
-# Skip tmux window creation
-komrade start --no-tmux adding new feature
+# Switch to a session (attaches when outside tmux)
+komrade session open login-bug
 
 # Remove stale session entries (worktrees that no longer exist)
-komrade prune
+komrade session prune
 
 # Preview what would be pruned without removing
-komrade prune --dry-run
+komrade session prune --dry-run
 
 # View current configuration and config file locations
 komrade config view
@@ -123,16 +126,16 @@ Komrade recognizes these keywords in your description:
 ### Examples
 
 ```bash
-komrade start fixing api login-bug
+komrade session start fixing api login-bug
 # → fix/api/login-bug
 
-komrade start adding console dark-mode
+komrade session start adding console dark-mode
 # → feat/console/dark-mode
 
-komrade start refactoring core database layer
+komrade session start refactoring core database layer
 # → refactor/core/database-layer
 
-komrade start foo-bar
+komrade session start foo-bar
 # → feat/foo-bar (default type, no component)
 ```
 

@@ -39,16 +39,13 @@ pub fn rm(args: RmArgs) -> Result<(), CmdError> {
     } else {
         opts.confirm(|info| {
             let session = &info.session;
-            let mut message = format!(
+            let message = format!(
                 "Remove session {} ({})?\n  Branch: {}\n  Path: {}",
                 session.short_id,
                 session.dir_name.as_deref().unwrap_or("-"),
                 session.branch,
                 session.path,
             );
-            if let Some(window) = &info.window {
-                message.push_str(&format!("\n  Window: {} ({})", window.index, window.name));
-            }
             prompt::confirm(&message)
         })
     };

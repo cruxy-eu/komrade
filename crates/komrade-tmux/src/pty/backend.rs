@@ -2,15 +2,16 @@ use std::fmt;
 use std::path::Path;
 use std::sync::Arc;
 
-use komrade_pty::{ConnectError, PtyBackend, Socket, SpawnError};
+use komrade_pty::{ConnectError, PtyBackend, PtyName, SpawnError};
 
 use crate::Context;
 use crate::client::{Client, Execute, Operations};
 use crate::prelude::*;
 
-use super::TmuxPty;
+use super::{TmuxPty, exact};
 
-/// PTY backend using tmux detached sessions.
+/// PTY backend where each session is a tmux session on the default tmux
+/// server, so it shows up next to the user's own sessions.
 pub struct TmuxPtyBackend<C: Context> {
     ctx: Arc<C>,
 }
@@ -34,46 +35,29 @@ impl<C: Context> fmt::Debug for TmuxPtyBackend<C> {
 impl<C: Context + 'static> PtyBackend for TmuxPtyBackend<C> {
     type Pty = TmuxPty<C>;
 
-    fn spawn(&self, cmd: &str, socket: &Socket, cwd: &Path) -> exn::Result<TmuxPty<C>, SpawnError> {
-        if let Some(parent) = socket.path().parent() {
-            std::fs::create_dir_all(parent).or_raise(|| SpawnError::Failed(cmd.to_string()))?;
-        }
-
-        let socket_str = socket.to_string();
-        let cwd_str = cwd.to_str().unwrap_or(".");
-
+    fn spawn(&self, cmd: &str, name: &PtyName, cwd: &Path) -> exn::Result<TmuxPty<C>, SpawnError> {
         self.client()
             .new_session()
-            .socket(&socket_str)
             .detached()
-            .start_directory(cwd_str)
+            .session_name(name.as_str())
+            .start_directory(&cwd.to_string_lossy())
             .shell_command(cmd)
             .execute()
             .or_raise(|| SpawnError::Failed(cmd.to_string()))?;
 
-        // TODO: Apply scrollback via set-option with -S socket once supported.
-
-        Ok(TmuxPty::new(socket.clone(), Arc::clone(&self.ctx)))
+        Ok(TmuxPty::new(name.clone(), Arc::clone(&self.ctx)))
     }
 
-    fn connect(&self, socket: &Socket) -> exn::Result<TmuxPty<C>, ConnectError> {
-        if !socket.exists() {
+    fn connect(&self, name: &PtyName) -> exn::Result<TmuxPty<C>, ConnectError> {
+        let exists = self
+            .client()
+            .has_session(&exact(name))
+            .execute()
+            .or_raise(|| ConnectError::Unavailable)?;
+        if !exists {
             bail!(ConnectError::NotFound);
         }
-
-        let socket_str = socket.to_string();
-        let alive = self
-            .client()
-            .has_session("0")
-            .socket(&socket_str)
-            .execute()
-            .unwrap_or(false);
-
-        if !alive {
-            bail!(ConnectError::Unavailable);
-        }
-
-        Ok(TmuxPty::new(socket.clone(), Arc::clone(&self.ctx)))
+        Ok(TmuxPty::new(name.clone(), Arc::clone(&self.ctx)))
     }
 }
 
@@ -82,7 +66,7 @@ mod tests {
     use super::*;
     use crate::MockContext;
     use crate::client::test_helpers::MockBackend;
-    use tempfile::TempDir;
+    use komrade_pty::Pty;
 
     fn mock_backend(backend: MockBackend) -> TmuxPtyBackend<MockContext> {
         let ctx = Arc::new(MockContext::new(backend));
@@ -99,32 +83,33 @@ mod tests {
     }
 
     #[test]
-    fn spawn_calls_new_session_detached_with_socket() {
-        let dir = TempDir::new().unwrap();
-        let socket_path = dir.path().join("test.sock");
-        let socket = Socket::new(&socket_path);
-
-        let backend = MockBackend::new().with_stdout("");
-        let pty_backend = mock_backend(backend);
-        let result = pty_backend.spawn("bash", &socket, dir.path());
-        assert!(result.is_ok());
+    fn spawn_creates_a_named_detached_session_on_the_default_server() {
+        let pty_backend = mock_backend(MockBackend::new().with_stdout(""));
+        let pty = pty_backend
+            .spawn(
+                "bash",
+                &PtyName::new("fix-login"),
+                Path::new("/work/fix-login"),
+            )
+            .unwrap();
+        assert_eq!(pty.name(), &PtyName::new("fix-login"));
 
         let args = pty_backend.ctx.backend().last_args();
-        assert!(args.contains(&"-S".to_string()));
+        assert!(!args.contains(&"-S".to_string()));
         assert!(args.contains(&"new-session".to_string()));
         assert!(args.contains(&"-d".to_string()));
+        assert!(args.windows(2).any(|w| w == ["-s", "fix-login"]));
+        assert!(args.windows(2).any(|w| w == ["-c", "/work/fix-login"]));
         assert!(args.contains(&"bash".to_string()));
-        assert!(args.contains(&socket_path.to_str().unwrap().to_string()));
     }
 
     #[test]
-    fn connect_fails_for_nonexistent_socket() {
-        let dir = TempDir::new().unwrap();
-        let socket = Socket::new(dir.path().join("nonexistent.sock"));
+    fn connect_checks_the_exact_session_name() {
+        let pty_backend = mock_backend(MockBackend::new().with_stdout(""));
+        pty_backend.connect(&PtyName::new("fix-login")).unwrap();
 
-        let backend = MockBackend::new().with_stdout("");
-        let pty_backend = mock_backend(backend);
-        let result = pty_backend.connect(&socket);
-        assert!(result.is_err());
+        let args = pty_backend.ctx.backend().last_args();
+        assert!(args.contains(&"has-session".to_string()));
+        assert!(args.windows(2).any(|w| w == ["-t", "=fix-login"]));
     }
 }

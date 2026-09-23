@@ -4,7 +4,10 @@ use std::sync::Arc;
 use komrade_api_server::{IssuesOps, ServerError, ServerOps, SessionsOps, WorkflowOps};
 use komrade_api_spec::{self as wire, CreateIssueRequest, Event, IssueSummary, SessionSummary};
 use komrade_issue::IssueRepository;
-use komrade_machine::{Client, DefaultContext, ListSessionsOpts, RemoveSessionOpts, SessionEntry};
+use komrade_machine::{
+    Client, DefaultContext, ListSessionsOpts, OpenMode, OpenSessionOpts, RemoveSessionOpts,
+    SessionEntry,
+};
 use komrade_store_sqlite::{SqliteCounters, SqliteIssueRepository, SqliteStore};
 use komrade_workflow::Workflow;
 use tokio::sync::broadcast;
@@ -85,10 +88,14 @@ impl SessionsOps for CoreSessions {
     fn open(&self, id: String) -> impl Future<Output = Result<(), ServerError>> + Send {
         let client = Arc::clone(&self.client);
         async move {
-            // sessionize shells out to tmux (blocking), so run it off the runtime.
+            // Opening shells out to tmux (blocking), so run it off the runtime.
             tokio::task::spawn_blocking(move || {
+                let opts = OpenSessionOpts {
+                    mode: OpenMode::Switch,
+                    focus_terminal: true,
+                };
                 client
-                    .sessionize(&id)
+                    .open_session(&id, opts)
                     .map(|_| ())
                     .map_err(IntoServerError::into_server_error)
             })

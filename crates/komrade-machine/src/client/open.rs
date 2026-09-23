@@ -1,13 +1,27 @@
-//! Open an existing session.
+//! Open an existing session: show its tmux session, restarting it if it is gone.
 
 use crate::client::Context;
 use crate::prelude::*;
-use crate::window::{FindOrCreateResult, WindowPtyExt};
 use komrade_pty::{Pty, PtyBackend};
-use komrade_tmux::Window;
+
+/// How to show the session.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum OpenMode {
+    /// Switch the active tmux client to it, without blocking. Used from inside
+    /// tmux and by the daemon.
+    #[default]
+    Switch,
+    /// Attach the current terminal to it (blocks). Used outside tmux.
+    Attach,
+}
 
 #[derive(Debug, Default)]
-pub struct OpenSessionOpts {}
+pub struct OpenSessionOpts {
+    pub mode: OpenMode,
+    /// Bring the terminal emulator to the foreground afterwards (see the
+    /// `[terminal]` config), e.g. when opening from the console.
+    pub focus_terminal: bool,
+}
 
 #[derive(thiserror::Error, Debug)]
 pub enum OpenSessionError {
@@ -17,39 +31,28 @@ pub enum OpenSessionError {
     Ambiguous(String, Vec<Session>),
     #[error("Session is stale (worktree no longer exists)")]
     Stale(Session),
-    #[error("No window manager available")]
-    WindowsUnavailable,
     #[error("No PTY backend available")]
     PtyUnavailable,
-    #[error("Failed to create window")]
-    CreateWindowFailed,
-    #[error("Failed to select window")]
-    SelectWindowFailed,
-    #[error("Failed to attach PTY to window")]
-    AttachPtyFailed,
-    #[error("Failed to respawn PTY")]
+    #[error("Failed to restart the session")]
     RespawnPtyFailed,
+    #[error("Failed to switch to the session")]
+    SwitchFailed,
+    #[error("Failed to attach to the session")]
+    AttachFailed,
 }
 
 #[derive(Debug)]
 pub struct OpenSessionOutput {
     pub session: Session,
-    pub action: OpenSessionAction,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum OpenSessionAction {
-    OpenedWindow,
-    CreatedWindow,
-    AttachedPty,
+    /// The session's tmux session was gone and has been started again.
+    pub restarted: bool,
 }
 
 pub(in crate::client) fn open_session<C: Context>(
     ctx: &C,
     query: &str,
-    _opts: OpenSessionOpts,
+    opts: OpenSessionOpts,
 ) -> Result<OpenSessionOutput, OpenSessionError> {
-    // Find session
     let mut session = match ctx.sessions().find_one(query) {
         Ok(s) => s,
         Err(e) => match &*e {
@@ -61,81 +64,42 @@ pub(in crate::client) fn open_session<C: Context>(
         },
     };
 
-    // Check if stale
     if session.is_stale() {
         bail!(OpenSessionError::Stale(session));
     }
 
-    // If tmux available, find or create a window
-    if let Some(windows) = ctx.windows() {
-        let action = match windows
-            .find_or_create_for_session(&session)
-            .or_raise(|| OpenSessionError::CreateWindowFailed)?
-        {
-            FindOrCreateResult::Created(window) => {
-                let pty = find_pty(ctx, &session).or_else(|_| respawn_pty(ctx, &mut session))?;
-                window
-                    .attach_pty(&pty)
-                    .or_raise(|| OpenSessionError::AttachPtyFailed)?;
-                window
-                    .select()
-                    .or_raise(|| OpenSessionError::SelectWindowFailed)?;
-                OpenSessionAction::CreatedWindow
-            }
-            FindOrCreateResult::Found(window) => {
-                if find_pty(ctx, &session).is_err() {
-                    let pty = respawn_pty(ctx, &mut session)?;
-                    window
-                        .attach_pty(&pty)
-                        .or_raise(|| OpenSessionError::AttachPtyFailed)?;
-                }
-                window
-                    .select()
-                    .or_raise(|| OpenSessionError::SelectWindowFailed)?;
-                OpenSessionAction::OpenedWindow
-            }
-        };
+    let backend = ctx.pty().ok_or_raise(|| OpenSessionError::PtyUnavailable)?;
+    let (pty, restarted) = match backend.connect(&session.pty_name()) {
+        Ok(pty) => (pty, false),
+        Err(_) => (respawn_pty(ctx, backend, &mut session)?, true),
+    };
 
-        return Ok(OpenSessionOutput { session, action });
+    match opts.mode {
+        OpenMode::Switch => pty
+            .switch_to()
+            .or_raise(|| OpenSessionError::SwitchFailed)?,
+        OpenMode::Attach => pty.attach().or_raise(|| OpenSessionError::AttachFailed)?,
     }
 
-    // No tmux — attach PTY directly
-    let pty = find_pty(ctx, &session).or_else(|_| respawn_pty(ctx, &mut session))?;
-    pty.attach()
-        .or_raise(|| OpenSessionError::AttachPtyFailed)?;
+    if opts.focus_terminal {
+        ctx.config().terminal.bring_to_front();
+    }
 
-    Ok(OpenSessionOutput {
-        session,
-        action: OpenSessionAction::AttachedPty,
-    })
+    Ok(OpenSessionOutput { session, restarted })
 }
 
 fn respawn_pty<C: Context>(
     ctx: &C,
+    backend: &C::Pty,
     session: &mut Session,
 ) -> Result<<C::Pty as PtyBackend>::Pty, OpenSessionError> {
-    let backend = ctx.pty().ok_or_raise(|| OpenSessionError::PtyUnavailable)?;
-    let old_socket = session.resolve_pty_socket();
-    if old_socket.exists() {
-        let _ = std::fs::remove_file(old_socket.path());
-    }
     let cmd = std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".to_string());
     let pty = backend
-        .spawn(&cmd, &session.resolve_pty_socket(), &session.path)
+        .spawn(&cmd, &session.pty_name(), &session.path)
         .or_raise(|| OpenSessionError::RespawnPtyFailed)?;
-    session.pty_socket = Some(pty.socket().clone());
+    session.pty_name = Some(pty.name().clone());
     ctx.sessions()
         .save(session)
         .or_raise(|| OpenSessionError::RespawnPtyFailed)?;
     Ok(pty)
-}
-
-fn find_pty<C: Context>(
-    ctx: &C,
-    session: &Session,
-) -> Result<<C::Pty as PtyBackend>::Pty, OpenSessionError> {
-    let backend = ctx.pty().ok_or_raise(|| OpenSessionError::PtyUnavailable)?;
-    backend
-        .connect(&session.resolve_pty_socket())
-        .or_raise(|| OpenSessionError::AttachPtyFailed)
 }

@@ -1,7 +1,6 @@
 use crate::client::{Context, SessionConfirmFn};
 use crate::prelude::*;
-use komrade_pty::PtyBackend;
-use komrade_tmux::Window;
+use komrade_pty::{Pty, PtyBackend};
 
 #[derive(thiserror::Error, Debug)]
 pub enum RemoveSessionError {
@@ -19,21 +18,6 @@ pub enum RemoveSessionError {
     WorktreeFailed,
     #[error("This operation requires a git repository")]
     GitRequired,
-}
-
-/// Plain data about a tmux window.
-pub struct WindowInfo {
-    pub name: String,
-    pub index: usize,
-}
-
-impl<W: Window> From<&W> for WindowInfo {
-    fn from(window: &W) -> Self {
-        Self {
-            name: window.name().to_string(),
-            index: window.index(),
-        }
-    }
 }
 
 /// Plain data about a session.
@@ -58,8 +42,6 @@ impl From<&Session> for SessionInfo {
 /// Information about a session being removed, passed to the confirmation callback.
 pub struct RemoveSessionInfo {
     pub session: SessionInfo,
-    /// Associated tmux window, if any.
-    pub window: Option<WindowInfo>,
 }
 
 #[derive(Default)]
@@ -103,16 +85,10 @@ pub fn remove_session<C: Context>(
         },
     };
 
-    // Look up associated tmux window (before confirmation so we can show it)
-    let window = ctx
-        .windows()
-        .and_then(|sw| sw.find_by_session(session.id.as_str()).ok().flatten());
-
     // Confirmation
     if let Some(confirm) = opts.confirm {
         let info = RemoveSessionInfo {
             session: (&session).into(),
-            window: window.as_ref().map(|w| w.into()),
         };
         if !confirm(&info) {
             bail!(RemoveSessionError::Cancelled);
@@ -120,9 +96,8 @@ pub fn remove_session<C: Context>(
     }
 
     // Kill PTY process if backend available
-    if let Some(pty_backend) = ctx.pty() {
-        let socket = session.resolve_pty_socket();
-        if let Ok(pty) = pty_backend.connect(&socket)
+    if let Some(pty_backend) = ctx.pty()
+        && let Ok(pty) = pty_backend.connect(&session.pty_name())
             && let Err(e) = pty.kill()
         {
             tracing::debug!(
@@ -131,7 +106,6 @@ pub fn remove_session<C: Context>(
                 "Failed to kill PTY process"
             );
         }
-    }
 
     // Check worktree status and remove (skip for stale sessions)
     if !session.is_stale() {
@@ -171,13 +145,6 @@ pub fn remove_session<C: Context>(
     ctx.sessions()
         .remove(&session.id)
         .or_raise(|| RemoveSessionError::WorktreeFailed)?;
-
-    // Kill window if it exists
-    if let Some(window) = window
-        && let Err(e) = window.kill()
-    {
-        tracing::debug!(session_id = %session.id, error = %e, "Failed to kill window");
-    }
 
     Ok(RemoveSessionOutput { session })
 }

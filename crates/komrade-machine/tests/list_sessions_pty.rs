@@ -43,10 +43,7 @@ async fn list_shows_pty_down_for_dead_session() {
         .expect("Failed to start session");
 
     // Kill the PTY
-    client
-        .pty()
-        .unwrap()
-        .mark_dead(&result.session.resolve_pty_socket());
+    client.pty().unwrap().mark_dead(&result.session.pty_name());
 
     let entries = client
         .list_sessions(ListSessionsOpts::default())

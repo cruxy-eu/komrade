@@ -84,10 +84,6 @@ pub const DEFAULT_CONFIG: &str = r#"# Komrade configuration
 # Useful for disabling hooks that slow down worktree creation
 # "core.hooksPath" = "/dev/null"
 # "core.autocrlf" = "false"
-
-[pty]
-# PTY backend: "dtach" (default) or "tmux"
-# backend = "dtach"
 "#;
 
 /// Initialize a config file at the specified path.
@@ -159,9 +155,6 @@ pub struct Config {
     /// Git configuration options for worktree operations
     #[serde(default)]
     pub git: GitConfig,
-    /// PTY configuration
-    #[serde(default)]
-    pub pty: PtyConfig,
     /// Terminal configuration
     #[serde(default)]
     pub terminal: TerminalConfig,
@@ -251,23 +244,6 @@ pub struct WorktreeRule {
 
 fn default_worktree_target() -> String {
     "..".to_string()
-}
-
-/// The PTY backend to use for session terminals.
-#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
-pub enum PtyBackendKind {
-    #[default]
-    Dtach,
-    Tmux,
-}
-
-/// Configuration for PTY sessions.
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
-pub struct PtyConfig {
-    /// Which PTY backend to use.
-    #[serde(default)]
-    pub backend: PtyBackendKind,
 }
 
 /// Behavior when a branch already exists during session creation.
@@ -411,14 +387,6 @@ impl Config {
                         },
                     },
                 },
-                // PTY config: repo overrides user
-                pty: PtyConfig {
-                    backend: if repo.pty.backend == PtyBackendKind::default() {
-                        user.pty.backend
-                    } else {
-                        repo.pty.backend
-                    },
-                },
                 // Merge git config: user as base, repo overrides
                 git: GitConfig {
                     options: {
@@ -518,7 +486,6 @@ default_type = "fix"
             tmux: TmuxConfig::default(),
             worktree: WorktreeConfig::default(),
             git: GitConfig::default(),
-            pty: PtyConfig::default(),
             terminal: TerminalConfig::default(),
             config_dir: None,
         };
@@ -532,7 +499,6 @@ default_type = "fix"
             tmux: TmuxConfig::default(),
             worktree: WorktreeConfig::default(),
             git: GitConfig::default(),
-            pty: PtyConfig::default(),
             terminal: TerminalConfig::default(),
             config_dir: None,
         };

@@ -2,8 +2,7 @@ use std::path::PathBuf;
 
 use crate::client::Context;
 use crate::prelude::*;
-use crate::window::WindowPtyExt;
-use komrade_pty::{Pty, PtyBackend};
+use komrade_pty::{Pty, PtyBackend, PtyName};
 
 #[derive(thiserror::Error, Debug)]
 pub enum StartSessionError {
@@ -13,26 +12,18 @@ pub enum StartSessionError {
     SessionFailed,
     #[error("This operation requires a git repository")]
     GitRequired,
-    #[error("Failed to create window")]
-    OpenWindowFailed,
+    #[error("Failed to switch to the session")]
+    SwitchFailed,
     #[error("Failed to spawn process")]
     SpawnProcessFailed,
 }
 
+#[derive(Default)]
 pub struct StartSessionOpts {
     pub branch: Option<String>,
     pub cwd: Option<PathBuf>,
-    pub open: bool,
-}
-
-impl Default for StartSessionOpts {
-    fn default() -> Self {
-        Self {
-            branch: None,
-            cwd: None,
-            open: true,
-        }
-    }
+    /// Switch the active tmux client to the new session once it runs.
+    pub switch: bool,
 }
 
 impl StartSessionOpts {
@@ -46,8 +37,8 @@ impl StartSessionOpts {
         self
     }
 
-    pub fn open(mut self, open: bool) -> Self {
-        self.open = open;
+    pub fn switch(mut self, switch: bool) -> Self {
+        self.switch = switch;
         self
     }
 }
@@ -97,20 +88,16 @@ pub fn start_session<C: Context>(
         .save(&session)
         .or_raise(|| StartSessionError::SessionFailed)?;
 
-    // Spawn process via PTY backend
-    let pty_handle =
-        try_spawn_pty(ctx, &session).or_raise(|| StartSessionError::SpawnProcessFailed)?;
+    let pty = try_spawn_pty(ctx, &session).or_raise(|| StartSessionError::SpawnProcessFailed)?;
 
-    // Persist the actual PTY socket path on the session
-    session.pty_socket = Some(pty_handle.socket().clone());
+    session.pty_name = Some(pty.name().clone());
     ctx.sessions()
         .save(&session)
         .or_raise(|| StartSessionError::SessionFailed)?;
 
-    // Open window if requested
-    if opts.open {
-        try_open_window(ctx, &session, &pty_handle)
-            .or_raise(|| StartSessionError::OpenWindowFailed)?;
+    if opts.switch {
+        pty.switch_to()
+            .or_raise(|| StartSessionError::SwitchFailed)?;
     }
 
     Ok(StartSessionOutput { session })
@@ -129,34 +116,45 @@ fn try_spawn_pty<C: Context>(
     session: &Session,
 ) -> Result<<C::Pty as PtyBackend>::Pty, SpawnPtyError> {
     let pty_backend = ctx.pty().ok_or_raise(|| SpawnPtyError::Unavailable)?;
+    let name = free_pty_name(pty_backend, &session.default_pty_name());
     let cmd = std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".to_string());
     pty_backend
-        .spawn(&cmd, &session.resolve_pty_socket(), &session.path)
+        .spawn(&cmd, &name, &session.path)
         .or_raise(|| SpawnPtyError::SpawnFailed)
 }
 
-#[derive(thiserror::Error, Debug)]
-pub enum OpenWindowError {
-    #[error("Windows not available")]
-    Unavailable,
-    #[error("Failed to create window")]
-    CreateFailed,
-    #[error("Failed to attach PTY to window")]
-    AttachPtyFailed,
+/// `base`, or `base-2`, `base-3`, … if a PTY with that name already runs (for
+/// example another repo's worktree with the same directory name).
+fn free_pty_name<B: PtyBackend>(backend: &B, base: &PtyName) -> PtyName {
+    let mut name = base.clone();
+    let mut suffix = 2;
+    while backend.connect(&name).is_ok() {
+        name = PtyName::new(format!("{base}-{suffix}"));
+        suffix += 1;
+    }
+    name
 }
 
-fn try_open_window<C: Context>(
-    ctx: &C,
-    session: &Session,
-    pty: &<C::Pty as PtyBackend>::Pty,
-) -> Result<(), OpenWindowError> {
-    let sw = ctx.windows().ok_or_raise(|| OpenWindowError::Unavailable)?;
-    let result = sw
-        .find_or_create_for_session(session)
-        .or_raise(|| OpenWindowError::CreateFailed)?;
-    let window = result.into_window();
-    window
-        .attach_pty(pty)
-        .or_raise(|| OpenWindowError::AttachPtyFailed)?;
-    Ok(())
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use komrade_pty::MockPtyBackend;
+
+    #[test]
+    fn free_pty_name_is_the_base_when_unused() {
+        let backend = MockPtyBackend::new();
+        let base = PtyName::new("fix-login");
+        assert_eq!(free_pty_name(&backend, &base), base);
+    }
+
+    #[test]
+    fn free_pty_name_suffixes_taken_names() {
+        let backend = MockPtyBackend::new()
+            .with_alive("fix-login")
+            .with_alive("fix-login-2");
+        assert_eq!(
+            free_pty_name(&backend, &PtyName::new("fix-login")),
+            PtyName::new("fix-login-3")
+        );
+    }
 }

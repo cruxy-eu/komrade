@@ -4,7 +4,7 @@ mod common;
 
 use common::TempRepo;
 use komrade_machine::StartSessionOpts;
-use komrade_machine::client::{Context, OpenSessionAction, OpenSessionOpts};
+use komrade_machine::client::{Context, OpenMode, OpenSessionOpts};
 use komrade_machine::prelude::SessionStore;
 
 #[test]
@@ -46,82 +46,87 @@ fn find_by_branch() {
 }
 
 #[test]
-fn open_attaches_pty_to_window() {
+fn open_switches_to_the_running_session() {
     let repo = TempRepo::new();
     let client = repo.client().build();
 
-    let start_result = client
-        .start_session("pty attach test", StartSessionOpts::default())
-        .expect("Failed to start session");
-
-    let session = &start_result.session;
-    let socket = session.resolve_pty_socket();
+    let session = client
+        .start_session("switch test", StartSessionOpts::default())
+        .expect("Failed to start session")
+        .session;
 
     let open_result = client
         .open_session(session.id.as_str(), OpenSessionOpts::default())
         .expect("Failed to open session");
 
-    assert_eq!(open_result.action, OpenSessionAction::CreatedWindow);
-    client.pty().unwrap().assert_connected(&socket);
+    let pty = client.pty().unwrap();
+    assert!(!open_result.restarted);
+    assert_eq!(pty.switches(), vec![session.pty_name()]);
+    assert!(pty.attaches().is_empty());
+    assert_eq!(pty.spawns().len(), 1);
 }
 
 #[test]
-fn open_without_tmux_returns_attached_pty() {
-    let repo = TempRepo::new();
-    let client = repo.client().without_windows().build();
-
-    // Start without opening a window (no tmux)
-    let start_result = client
-        .start_session("headless session", StartSessionOpts::default().open(false))
-        .expect("Failed to start session");
-
-    let open_result = client
-        .open_session(start_result.session.id.as_str(), OpenSessionOpts::default())
-        .expect("Failed to open session");
-
-    assert_eq!(open_result.action, OpenSessionAction::AttachedPty);
-}
-
-#[test]
-fn open_respawns_dead_pty() {
+fn open_in_attach_mode_attaches() {
     let repo = TempRepo::new();
     let client = repo.client().build();
 
-    let start_result = client
-        .start_session("respawn test", StartSessionOpts::default())
-        .expect("Failed to start session");
+    let session = client
+        .start_session("attach test", StartSessionOpts::default())
+        .expect("Failed to start session")
+        .session;
 
-    let session = &start_result.session;
+    let opts = OpenSessionOpts {
+        mode: OpenMode::Attach,
+        ..OpenSessionOpts::default()
+    };
     client
-        .pty()
-        .unwrap()
-        .mark_dead(&session.resolve_pty_socket());
+        .open_session(session.id.as_str(), opts)
+        .expect("Failed to open session");
+
+    let pty = client.pty().unwrap();
+    assert_eq!(pty.attaches(), vec![session.pty_name()]);
+    assert!(pty.switches().is_empty());
+}
+
+#[test]
+fn open_restarts_a_session_that_is_gone() {
+    let repo = TempRepo::new();
+    let client = repo.client().build();
+
+    let session = client
+        .start_session("respawn test", StartSessionOpts::default())
+        .expect("Failed to start session")
+        .session;
+    client.pty().unwrap().mark_dead(&session.pty_name());
 
     let open_result = client
         .open_session(session.id.as_str(), OpenSessionOpts::default())
-        .expect("open should succeed by respawning");
+        .expect("open should succeed by restarting");
 
-    assert_eq!(client.pty().unwrap().spawns().len(), 2);
+    let pty = client.pty().unwrap();
+    assert!(open_result.restarted);
+    assert_eq!(pty.spawns(), vec![session.pty_name(), session.pty_name()]);
+    assert_eq!(pty.switches(), vec![session.pty_name()]);
 
     let stored = client
         .context()
         .sessions()
-        .get(open_result.session.id.as_str())
+        .get(session.id.as_str())
         .unwrap()
         .expect("Session should exist");
-    assert!(stored.pty_socket.is_some());
+    assert_eq!(stored.pty_name, Some(session.pty_name()));
 }
 
 #[test]
-fn open_without_tmux_or_pty_returns_error() {
+fn open_without_pty_returns_error() {
     let repo = TempRepo::new();
-    let client = repo.client().without_windows().without_pty().build();
+    let client = repo.client().without_pty().build();
 
-    // Manually register a session so we can test the windows/pty unavailable path
     let session = komrade_machine::prelude::Session::builder()
         .path(repo.path.clone())
         .branch("main".to_string())
-        .prompt("no tmux no pty")
+        .prompt("no pty")
         .build();
     client
         .context()

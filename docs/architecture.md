@@ -9,9 +9,10 @@ It is a target, not a description of today; see [Status](#status) for what is al
 Done:
 
 - **Workspace restructure** (#66): libraries under `crates/`, `komrade-core` → `komrade-machine`, `komrade-usecase` → `komrade-factory`, issue and phase types moved out of the kernel into their domains, one `komrade` binary with `komrade daemon`.
-- **`komrade-daemon`**: the daemon's composition root and serving extracted into its own crate; the console can be embedded with `embed-console`; `komrade-dev` runs the same daemon over seeded parts.
+- **`komrade-daemon`** (#67): the daemon's composition root and serving extracted into its own crate; the console can be embedded with `embed-console`; `komrade-dev` runs the same daemon over seeded parts.
+- **[tmux sessions](#tmux-sessions)**: every session is a tmux session on the default server, named after its worktree, so it shows up in `C-b s`; `open` and `sessionize` are one operation; dtach is no longer used; session commands live under `komrade session`.
 
-Next: [tmux sessions](#tmux-sessions), replacing dtach, then the local factory loop behind [`komrade start`](#cli).
+Next: the local factory loop behind [`komrade start`](#cli).
 The full sequence is in [Build order](#build-order).
 
 ## Goals
@@ -502,7 +503,7 @@ Naming rules:
 
 1. Restructure: move libraries under `crates/`, rename (`core` → `machine`, `usecase` → `factory`), move issue and phase types out of the kernel, merge `komrade-cli` and the server binary into `komrade/`; no behavior change. (Done.)
 2. Extract `komrade-daemon` from the `komrade` library (adapters, `CoreServer`, serving) and embed the console bundle; `komrade` and `komrade-dev` only build parts. (Done.)
-3. tmux sessions instead of dtach: name-based PTY handle, `TmuxPtyBackend` on the default server, `DefaultContext` switched over, `open` and `sessionize` merged, `komrade-dtach` dropped from `komrade-machine`; session commands move under `komrade session`.
+3. tmux sessions instead of dtach: name-based PTY handle, `TmuxPtyBackend` on the default server, `DefaultContext` switched over, `open` and `sessionize` merged, `komrade-dtach` dropped from `komrade-machine`; session commands move under `komrade session`. (Done.)
 4. Local factory loop, all on one machine: multiple factories (sqlite per factory, `-n` resolution), `komrade start` creates and plays an issue through the local daemon's HTTP API, `komrade-orchestrator` in the daemon with an in-process `Machines` port, the reconcile loop, entry phase.
 5. `komrade-net`, `komrade-machine-spec`, `-server` and `-client`, served by `komrade-daemon`; the CLI talks to its own daemon over iroh; add the `cargo-deny` bans.
 6. Mesh: allowlist, `komrade machine invite|add|ls|rm`, `--on`, the orchestrator's `Machines` port over iroh for remote `sessions.start`, `komrade attach` across machines, remote sessions mirrored as local tmux sessions.

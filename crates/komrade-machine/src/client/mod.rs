@@ -1,8 +1,6 @@
 use crate::config::Config;
 use crate::prelude::*;
-use crate::window::SessionWindows;
 use crate::worktree::WorktreeManager;
-use komrade_dtach::DtachBackend;
 use komrade_git::{GitBackend, GitoxideBackend};
 use komrade_pty::PtyBackend;
 use std::sync::Arc;
@@ -10,7 +8,6 @@ use std::sync::Arc;
 mod remove;
 pub use remove::{
     RemoveSessionError, RemoveSessionInfo, RemoveSessionOpts, RemoveSessionOutput, SessionInfo,
-    WindowInfo,
 };
 
 mod prune;
@@ -20,15 +17,12 @@ mod start;
 pub use start::{StartSessionError, StartSessionOpts, StartSessionOutput};
 
 mod open;
-pub use open::{OpenSessionAction, OpenSessionError, OpenSessionOpts, OpenSessionOutput};
+pub use open::{OpenMode, OpenSessionError, OpenSessionOpts, OpenSessionOutput};
 
 mod list;
 pub use list::{ListSessionsError, ListSessionsOpts, ListSessionsOutput, SessionEntry};
 
-mod sessionize;
-pub use sessionize::SessionizeError;
-
-use komrade_tmux::{TmuxContext, TmuxPtyBackend, TmuxWindows, Windows};
+use komrade_tmux::{TmuxContext, TmuxPtyBackend};
 
 /// Type alias for session confirmation callback.
 type SessionConfirmFn = Box<dyn FnOnce(&RemoveSessionInfo) -> bool>;
@@ -45,17 +39,15 @@ pub enum ClientError {
     SessionStoreFailed,
 }
 
-/// Core context providing access to config, git, sessions, and windows.
+/// Core context providing access to config, git, sessions, and PTYs.
 pub trait Context {
     type Git: GitBackend;
     type Sessions: SessionStore;
-    type Windows: Windows;
     type Pty: PtyBackend;
 
     fn config(&self) -> &Config;
     fn git(&self) -> Result<&Self::Git, GitUnavailable>;
     fn sessions(&self) -> &Self::Sessions;
-    fn windows(&self) -> Option<&SessionWindows<Self::Windows>>;
     fn pty(&self) -> Option<&Self::Pty>;
     fn worktrees(&self) -> Result<WorktreeManager<'_, &Self::Git>, WorktreesUnavailable>;
 }
@@ -73,31 +65,26 @@ pub struct SessionsUnavailable;
 #[error("worktrees not available")]
 pub struct WorktreesUnavailable;
 
-/// Default context using dtach PTY backend.
+/// Default context: real git, the file registry, and sessions as tmux
+/// sessions on the default tmux server.
 pub struct DefaultContext {
     config: Config,
     git: Option<GitoxideBackend>,
     sessions: Registry,
-    windows: Option<SessionWindows<TmuxWindows<TmuxContext>>>,
-    pty: Option<DtachBackend>,
+    pty: Option<TmuxPtyBackend<TmuxContext>>,
 }
 
 impl DefaultContext {
     pub fn new(config: Config) -> Result<Self, ClientError> {
         let git = GitoxideBackend::open(None, config.git.options.clone()).ok();
         let sessions = Registry::new().or_raise(|| ClientError::SessionStoreFailed)?;
-
-        let windows = TmuxWindows::open(config.tmux.clone())
-            .ok()
-            .map(SessionWindows::new);
-
-        let pty = DtachBackend::new().ok();
+        let tmux = Arc::new(TmuxContext::new(config.tmux.clone()));
+        let pty = Some(TmuxPtyBackend::new(tmux));
 
         Ok(DefaultContext {
             config,
             git,
             sessions,
-            windows,
             pty,
         })
     }
@@ -106,76 +93,6 @@ impl DefaultContext {
 impl Context for DefaultContext {
     type Git = GitoxideBackend;
     type Sessions = Registry;
-    type Windows = TmuxWindows<TmuxContext>;
-    type Pty = DtachBackend;
-
-    fn config(&self) -> &Config {
-        &self.config
-    }
-
-    fn git(&self) -> Result<&GitoxideBackend, GitUnavailable> {
-        self.git.as_ref().ok_or(GitUnavailable.into())
-    }
-
-    fn sessions(&self) -> &Registry {
-        &self.sessions
-    }
-
-    fn windows(&self) -> Option<&SessionWindows<TmuxWindows<TmuxContext>>> {
-        self.windows.as_ref()
-    }
-
-    fn pty(&self) -> Option<&DtachBackend> {
-        self.pty.as_ref()
-    }
-
-    fn worktrees(&self) -> Result<WorktreeManager<'_, &GitoxideBackend>, WorktreesUnavailable> {
-        let git = self.git().or_raise(|| WorktreesUnavailable)?;
-        Ok(WorktreeManager::new(
-            git,
-            &self.config.worktree,
-            &self.config.branch,
-            self.config.config_dir.as_deref(),
-        ))
-    }
-}
-
-/// Context using tmux as both PTY backend and window manager.
-pub struct FullTmuxContext {
-    config: Config,
-    git: Option<GitoxideBackend>,
-    sessions: Registry,
-    windows: Option<SessionWindows<TmuxWindows<TmuxContext>>>,
-    pty: Option<TmuxPtyBackend<TmuxContext>>,
-}
-
-impl FullTmuxContext {
-    pub fn new(config: Config) -> Result<Self, ClientError> {
-        let git = GitoxideBackend::open(None, config.git.options.clone()).ok();
-        let sessions = Registry::new().or_raise(|| ClientError::SessionStoreFailed)?;
-
-        let tmux_ctx = Arc::new(TmuxContext::new(config.tmux.clone()));
-
-        let windows = std::env::var("TMUX")
-            .ok()
-            .map(|_| SessionWindows::new(TmuxWindows::new(Arc::clone(&tmux_ctx))));
-
-        let pty = Some(TmuxPtyBackend::new(Arc::clone(&tmux_ctx)));
-
-        Ok(FullTmuxContext {
-            config,
-            git,
-            sessions,
-            windows,
-            pty,
-        })
-    }
-}
-
-impl Context for FullTmuxContext {
-    type Git = GitoxideBackend;
-    type Sessions = Registry;
-    type Windows = TmuxWindows<TmuxContext>;
     type Pty = TmuxPtyBackend<TmuxContext>;
 
     fn config(&self) -> &Config {
@@ -188,10 +105,6 @@ impl Context for FullTmuxContext {
 
     fn sessions(&self) -> &Registry {
         &self.sessions
-    }
-
-    fn windows(&self) -> Option<&SessionWindows<TmuxWindows<TmuxContext>>> {
-        self.windows.as_ref()
     }
 
     fn pty(&self) -> Option<&TmuxPtyBackend<TmuxContext>> {
@@ -232,10 +145,10 @@ impl<C: Context> Client<C> {
     /// Create a client with an explicit [`Context`].
     ///
     /// This is the primary way to construct a `Client` in tests or when you need
-    /// full control over the backing implementations (git, sessions, windows).
+    /// full control over the backing implementations (git, sessions, PTYs).
     ///
     /// For production use, prefer [`Client::from_config`] on `Client<DefaultContext>`,
-    /// which auto-discovers git repos and tmux availability.
+    /// which auto-discovers the git repo and runs sessions on the default tmux server.
     pub fn new(context: C) -> Self {
         Client { context }
     }
@@ -260,14 +173,6 @@ impl<C: Context> Client<C> {
         self.context.git()
     }
 
-    /// Open (or switch to) a tmux session for a session's worktree.
-    ///
-    /// Mirrors the tmux-sessionizer workflow: create-or-switch a tmux session
-    /// named after the worktree directory, rooted at the worktree path.
-    pub fn sessionize(&self, query: &str) -> Result<Session, SessionizeError> {
-        sessionize::sessionize(&self.context, query)
-    }
-
     /// Start a new session.
     ///
     /// This is the main entry point for creating a new komrade session. It performs
@@ -281,9 +186,10 @@ impl<C: Context> Client<C> {
     ///    including copying any configured files (e.g. `.env`, `node_modules`).
     /// 3. **Session persistence** — Saves a [`Session`] record to the [`SessionStore`]
     ///    with the worktree path, branch name, prompt, and source path.
-    /// 4. **Window creation** (optional) — If `opts.open` is true and tmux is available,
-    ///    creates or switches to a tmux window for the session. The window is tagged with
-    ///    the `@komrade_session` option.
+    /// 4. **PTY** — Starts the session's shell as a detached tmux session named after
+    ///    the worktree (with a numeric suffix if that name is taken) and stores the name.
+    /// 5. **Switch** (optional) — If `opts.switch` is true, switches the active tmux
+    ///    client to the new session.
     ///
     /// # Errors
     ///
@@ -315,21 +221,18 @@ impl<C: Context> Client<C> {
     /// Open an existing session by query.
     ///
     /// Looks up a session by `query` (which can match against session ID, ID prefix,
-    /// directory name, branch name, or prompt words — see [`SessionMatch`]) and
-    /// switches to its tmux window. If the session doesn't have a tmux window yet,
-    /// one is created.
-    ///
-    /// The returned [`OpenSessionAction`] indicates whether the window was newly
-    /// created or an existing window was switched to.
+    /// directory name, branch name, or prompt words — see [`SessionMatch`]), restarts
+    /// its tmux session if it is gone, and then either switches the active tmux client
+    /// to it or attaches the current terminal, per [`OpenSessionOpts::mode`].
     ///
     /// # Errors
     ///
     /// - [`OpenSessionError::NotFound`] — No session matches the query.
     /// - [`OpenSessionError::Ambiguous`] — Multiple sessions match.
     /// - [`OpenSessionError::Stale`] — The matched session's worktree no longer exists.
-    /// - [`OpenSessionError::WindowsUnavailable`] — Not running inside tmux.
-    /// - [`OpenSessionError::CreateWindowFailed`] — Failed to create a tmux window.
-    /// - [`OpenSessionError::SelectWindowFailed`] — Failed to switch to the window.
+    /// - [`OpenSessionError::PtyUnavailable`] — No PTY backend.
+    /// - [`OpenSessionError::RespawnPtyFailed`] — The session was gone and restarting it failed.
+    /// - [`OpenSessionError::SwitchFailed`] / [`OpenSessionError::AttachFailed`] — Showing it failed.
     pub fn open_session(
         &self,
         query: &str,
@@ -341,8 +244,7 @@ impl<C: Context> Client<C> {
     /// Prune stale sessions.
     ///
     /// Finds all sessions whose worktree path no longer exists on disk and removes
-    /// them from the registry. If the stale session has an associated tmux window,
-    /// that window is killed too.
+    /// them from the registry, killing their tmux sessions if still running.
     ///
     /// Supports dry-run mode (`opts.dry_run`) which identifies stale sessions without
     /// actually removing them, and an optional confirmation callback (`opts.confirm`)
@@ -366,7 +268,6 @@ impl<C: Context> Client<C> {
     /// 2. **Worktree removal** — Removes the git worktree (and its branch) via
     ///    `git worktree remove`. Skipped for stale sessions.
     /// 3. **Registry cleanup** — Removes the session record from the [`SessionStore`].
-    /// 4. **Window cleanup** — Kills the associated tmux window if one exists.
     ///
     /// An optional confirmation callback (`opts.confirm`) is called before any
     /// destructive action takes place.
@@ -404,13 +305,5 @@ mod tests {
         assert_sync::<DefaultContext>();
         assert_send::<Client<DefaultContext>>();
         assert_sync::<Client<DefaultContext>>();
-    }
-
-    #[test]
-    fn full_tmux_context_client_is_send_and_sync() {
-        assert_send::<FullTmuxContext>();
-        assert_sync::<FullTmuxContext>();
-        assert_send::<Client<FullTmuxContext>>();
-        assert_sync::<Client<FullTmuxContext>>();
     }
 }

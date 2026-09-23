@@ -24,7 +24,26 @@ enum Commands {
         #[command(flatten)]
         args: cmd::InitArgs,
     },
-    /// Start a new worktree with smart branch naming
+    /// Work with sessions directly, without the factory
+    Session {
+        #[command(subcommand)]
+        command: SessionCommands,
+    },
+    /// Run the komrade daemon: the API server and, optionally, the console
+    Daemon {
+        #[command(flatten)]
+        args: cmd::DaemonArgs,
+    },
+    /// Manage configuration
+    Config {
+        #[command(subcommand)]
+        command: ConfigCommands,
+    },
+}
+
+#[derive(Subcommand)]
+enum SessionCommands {
+    /// Start a session: a worktree plus a tmux session, with no issue
     Start {
         #[command(flatten)]
         args: cmd::StartArgs,
@@ -45,25 +64,15 @@ enum Commands {
         #[command(flatten)]
         args: cmd::PruneArgs,
     },
-    /// Remove a session and its associated worktree
+    /// Remove a session, its tmux session and its worktree
     Rm {
         #[command(flatten)]
         args: cmd::RmArgs,
     },
-    /// Open a session in a tmux window (or switch to it if already open)
+    /// Switch to a session's tmux session (attach when outside tmux)
     Open {
         #[command(flatten)]
         args: cmd::OpenArgs,
-    },
-    /// Run the komrade daemon: the API server and, optionally, the console
-    Daemon {
-        #[command(flatten)]
-        args: cmd::DaemonArgs,
-    },
-    /// Manage configuration
-    Config {
-        #[command(subcommand)]
-        command: ConfigCommands,
     },
 }
 
@@ -97,12 +106,14 @@ async fn main() -> ExitCode {
 
     match cli.command {
         Commands::Init { args } => run(cmd::init(args)),
-        Commands::Start { args } => run(cmd::start(args)),
-        Commands::List { args } => run(cmd::list(args).await),
-        Commands::Tree { args } => run(cmd::tree(args)),
-        Commands::Prune { args } => run(cmd::prune(args)),
-        Commands::Rm { args } => run(cmd::rm(args)),
-        Commands::Open { args } => run(cmd::open(args)),
+        Commands::Session { command } => match command {
+            SessionCommands::Start { args } => run(cmd::start(args)),
+            SessionCommands::List { args } => run(cmd::list(args).await),
+            SessionCommands::Tree { args } => run(cmd::tree(args)),
+            SessionCommands::Prune { args } => run(cmd::prune(args)),
+            SessionCommands::Rm { args } => run(cmd::rm(args)),
+            SessionCommands::Open { args } => run(cmd::open(args)),
+        },
         Commands::Daemon { args } => run(cmd::daemon(args).await),
         Commands::Config { command } => match command {
             ConfigCommands::View { args } => run(cmd::view(args)),
