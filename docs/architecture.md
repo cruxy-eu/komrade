@@ -11,7 +11,7 @@ Done:
 - **Workspace restructure** (#66): libraries under `crates/`, `komrade-core` → `komrade-machine`, `komrade-usecase` → `komrade-factory`, issue and phase types moved out of the kernel into their domains, one `komrade` binary with `komrade daemon`.
 - **`komrade-daemon`**: the daemon's composition root and serving extracted into its own crate; the console can be embedded with `embed-console`; `komrade-dev` runs the same daemon over seeded parts.
 
-Next: [tmux sessions](#tmux-sessions), replacing dtach.
+Next: [tmux sessions](#tmux-sessions), replacing dtach, then the local factory loop behind [`komrade start`](#cli).
 The full sequence is in [Build order](#build-order).
 
 ## Goals
@@ -52,6 +52,38 @@ They are separated by crate boundaries, which keeps the option to run factories 
 - **mesh** — the set of machines that trust each other.
 
 A box that only hosts boards is a daemon whose machine role has `capacity = 0`.
+
+## CLI
+
+`komrade start` means "start this work", and what happens next is up to the factory's workflow.
+Running a session by hand, without an issue, is a separate, lower-level command.
+
+| Command | Layer | Does |
+|---|---|---|
+| `komrade start "fix the login bug"` | factory | creates an issue and plays it; the orchestrator starts whatever the workflow's phase needs |
+| `komrade session start "…"` | machine | today's `start`: a worktree plus a session right now, with no issue |
+
+Session-level commands live under `komrade session` (`start`, `ls`, `open`, `rm`, `prune`, `tree`); the top level is for work.
+
+### Choosing the factory: `-n`
+
+Every factory-level command takes `-n <factory>` (like `kubectl -n <namespace>`).
+Without it, the factory is resolved in order:
+
+1. `-n <factory>`;
+2. the `KOMRADE_FACTORY` environment variable;
+3. `factory = "…"` in the repo's `.komrade.toml`, so inside a repo you never type it;
+4. `default_factory` in the user config.
+
+`-n` takes a factory name or a `FactoryId` prefix.
+
+### Where a started issue lands
+
+`komrade start` plays the issue in the workflow's entry phase: the first phase with an action (today `Coding`, which starts the agent).
+A workflow can name an explicit entry phase to override that.
+`--on <machine>` sets the issue's machine override.
+
+`komrade start` goes through the local daemon, where the orchestrator runs; the CLI starts the daemon if it is not running.
 
 ## Overview
 
@@ -216,7 +248,7 @@ The machine layer is `komrade-machine`'s `Client`, served by the daemon.
 
 A komrade session *is* a tmux session in the machine's default tmux server, not a process behind a separate holder like dtach.
 
-- `komrade start` creates the worktree and a detached tmux session named after the worktree (the `sessionize` naming), rooted in it, running the agent or shell.
+- Starting a session (`sessions.start` from the orchestrator, or `komrade session start` by hand) creates the worktree and a detached tmux session named after the worktree (the `sessionize` naming), rooted in it, running the agent or shell.
 - The session keeps running in the background while you are elsewhere, detached, or disconnected; killing that tmux session (or the tmux server) ends it.
 - Because it is an ordinary tmux session, it shows up in your normal session tooling: `C-b s` (`session-switcher.sh`, which lists `tmux list-windows -a`) lists it next to your own sessions, with a live `capture-pane` preview.
 - The screen lives in tmux, so the machine can read it without attaching: previews, and working / blocked / idle detection for [agent reporting](#how-agents-report-back).
@@ -324,7 +356,7 @@ Placement answers "which machine runs this issue's phase".
 The first and only implementation is explicit: the issue's machine override, otherwise the factory's `default_machine`.
 Automatic placement (labels, load, cost) can be added later behind the same call.
 
-By hand, `komrade start --on <machine> …` starts a session directly on a machine, without a factory; without `--on`, it runs locally.
+`komrade start --on <machine> …` sets the issue's machine override; `komrade session start --on <machine> …` starts a bare session directly on a machine, without a factory.
 
 #### Idempotency and recovery
 
@@ -470,10 +502,10 @@ Naming rules:
 
 1. Restructure: move libraries under `crates/`, rename (`core` → `machine`, `usecase` → `factory`), move issue and phase types out of the kernel, merge `komrade-cli` and the server binary into `komrade/`; no behavior change. (Done.)
 2. Extract `komrade-daemon` from the `komrade` library (adapters, `CoreServer`, serving) and embed the console bundle; `komrade` and `komrade-dev` only build parts. (Done.)
-3. tmux sessions instead of dtach: name-based PTY handle, `TmuxPtyBackend` on the default server, `DefaultContext` switched over, `open` and `sessionize` merged, `komrade-dtach` dropped from `komrade-machine`.
-4. `komrade-net`, `komrade-machine-spec`, `-server` and `-client`, served by `komrade-daemon`; the CLI talks to its own daemon; add the `cargo-deny` bans.
-5. Mesh: allowlist, `komrade machine invite|add|ls|rm`, `komrade start --on`, remote `sessions.list`, `komrade attach` across machines.
-6. Multiple factories and `komrade-orchestrator`: the `Machines` port, `default_machine` and per-issue override, remote `sessions.start`, the reconcile loop over issues and session event logs.
+3. tmux sessions instead of dtach: name-based PTY handle, `TmuxPtyBackend` on the default server, `DefaultContext` switched over, `open` and `sessionize` merged, `komrade-dtach` dropped from `komrade-machine`; session commands move under `komrade session`.
+4. Local factory loop, all on one machine: multiple factories (sqlite per factory, `-n` resolution), `komrade start` creates and plays an issue through the local daemon's HTTP API, `komrade-orchestrator` in the daemon with an in-process `Machines` port, the reconcile loop, entry phase.
+5. `komrade-net`, `komrade-machine-spec`, `-server` and `-client`, served by `komrade-daemon`; the CLI talks to its own daemon over iroh; add the `cargo-deny` bans.
+6. Mesh: allowlist, `komrade machine invite|add|ls|rm`, `--on`, the orchestrator's `Machines` port over iroh for remote `sessions.start`, `komrade attach` across machines, remote sessions mirrored as local tmux sessions.
 7. Agent reporting: session event log with cursors, `komrade mcp`, hook injection, phase policies for silent agents.
 8. Console over iroh: api-spec on `komrade/api/1`, iroh backend in `komrade-api-client`, browser pairing, `factories.list` with gateway forwarding, browser terminal.
 9. Optional: Linear and GitHub sync adapters.
