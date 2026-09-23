@@ -129,7 +129,8 @@ Logic never knows how it is reached or how it reaches others.
 Every protocol follows the same four-level stack as today's `komrade-api-*` crates:
 
 ```
-application (komrade-machine, komrade-factory)   ports as RPITIT traits, no irpc/iroh/HTTP
+application (komrade-machine, komrade-factory,   ports as RPITIT traits, no irpc/iroh/HTTP
+             komrade-orchestrator)
         ▲ implements port            ▲ called by
   *-client adapter              *-server adapter        irpc/HTTP, maps spec ⇄ domain types
         └──────────── *-spec ────────────┘              serde types + irpc protocol enum
@@ -138,15 +139,16 @@ application (komrade-machine, komrade-factory)   ports as RPITIT traits, no irpc
 ```
 
 - **Application crates own their ports.**
-  The factory depends on a `Machines` port (start a session, subscribe to its log from a cursor, send input), defined in `komrade-factory` in the usecase style: RPITIT, `Has*` capability traits, no `async_trait`.
+  The orchestrator depends on a `Machines` port (start a session, subscribe to its log from a cursor, send input), defined in `komrade-orchestrator` in the usecase style: RPITIT, `Has*` capability traits, no `async_trait`.
   The machine layer's operations are plain methods on its `Client`.
 - **Spec crates** hold serde types and the irpc protocol enum; irpc itself is transport-agnostic.
   `komrade-api-spec` must still build for WASM with irpc included; verify this early.
 - **Server adapters** map protocol requests onto application calls: `komrade-machine-server` over `komrade-machine`, `komrade-api-server` over the `ServerOps` port.
-- **Client adapters** implement ports over a protocol: `komrade-machine-client` implements the factory's `Machines` port.
+- **Client adapters** implement ports over a protocol: `komrade-machine-client` implements the orchestrator's `Machines` port.
   `komrade-api-client` exposes one typed API with HTTP and iroh backends behind features.
 - **`komrade-net`** is the only crate that knows iroh: endpoint, ALPN routing, the allowlist and roles, pairing tickets.
-- **Binaries** are the only place where net, servers, clients and application crates are wired together (composition roots, no generics leaking out).
+- **`komrade-daemon`** assembles the daemon (see [Daemon crate](#daemon-crate)).
+- **Binaries** are the only place that builds concrete parts (stores, clients, backends) and hands them to the daemon.
 
 Tests use mock ports (`test_support`) for logic, and in-process irpc for adapter roundtrips; no test needs a network.
 
@@ -159,6 +161,24 @@ deny = [
   { name = "irpc", wrappers = ["komrade-machine-spec", "komrade-machine-server", "komrade-machine-client", "komrade-api-spec", "komrade-api-server", "komrade-api-client", "komrade-net"] },
 ]
 ```
+
+## Daemon crate
+
+`komrade-daemon` is a library that holds everything a daemon embeds:
+
+- the machine role (a `komrade-machine` `Client`);
+- the factories it hosts, each a board plus an orchestrator with its scheduler and reconciler loops;
+- the servers: `komrade-machine-server` and `komrade-api-server` (HTTP and iroh), mounted on `komrade-net`;
+- the adapters binding `ServerOps` to the board and machine layers, and the domain ⇄ wire mapping;
+- the console bundle, embedded in the binary at build time (behind a feature, with a directory override for development), so `komrade daemon` serves the console on its own.
+
+It follows the composition style: concrete facades that bind the ports' associated types, no type parameters on composition structs.
+It does not build its parts; binaries build the stores, clients and backends and inject them:
+
+- `komrade` (`komrade daemon`) injects the real machine client and on-disk stores;
+- `dimitri` (`komrade-dev`) injects seeded sessions and in-memory stores.
+
+So both binaries run the same daemon; only the parts differ.
 
 ## Wire specs
 
@@ -216,6 +236,20 @@ A factory is one project: a board of tickets, a workflow, a set of repos, and it
 A daemon hosts any number of factories.
 A factory is identified by a `FactoryId` (a ULID) and has a display name; every factory-scoped API request carries the `FactoryId`.
 
+### Board and orchestrator
+
+A factory has two parts, in two crates:
+
+| Part | Crate | Does | Depends on machines |
+|---|---|---|---|
+| **Board** | `komrade-factory` | the record of work: issue commands (create, move, play), workflows, queries | no |
+| **Orchestrator** | `komrade-orchestrator` | drives machines: the scheduler and the reconciler | yes, through the `Machines` port |
+
+- The dependency points one way: the orchestrator depends on the board, never the reverse.
+- A board works without any machines, so issues can be moved by hand and board logic is tested without mocking machines.
+- The `Machines` port is defined in `komrade-orchestrator`, the only crate that needs it.
+- The orchestrator changes issues only through the board's commands, so every change goes through the same rules and emits the same events as a change made from the console.
+
 ### Where tickets live
 
 Tickets live in komrade-owned sqlite, one database per factory, behind the `IssueRepository` port.
@@ -241,7 +275,7 @@ play / move ticket ──► TicketScheduled (committed to the factory's sqlite,
 - **`TicketScheduled` is stored, not only published.**
   The usecase that plays a ticket writes it to an outbox table in the same transaction as the ticket change.
   The `UseCaseEvent` bus stays best-effort and UI-only; the scheduler never depends on it for correctness.
-- **The scheduler** consumes pending outbox entries, calls placement, starts the session, and marks the entry done.
+- **The scheduler** (in the orchestrator) consumes pending outbox entries, calls placement, starts the session, and marks the entry done.
   After a crash or restart it simply resumes from the outbox.
 - **Placement is a port** that answers "which machine runs this ticket's phase".
   The first and only implementation is explicit: the ticket's machine override, otherwise the factory's `default_machine`.
@@ -253,7 +287,7 @@ By hand, `komrade start --on <machine> …` starts a session directly on a machi
 
 ### Reconciliation
 
-A factory subscribes to the event logs of the sessions it started and advances tickets from them.
+The orchestrator's reconciler subscribes to the event logs of the sessions its factory started, and advances issues through the board's commands.
 If a factory is down, machines keep running agents and keep logging.
 On reconnect, the factory lists its sessions and resumes each subscription from its cursor.
 
@@ -358,8 +392,8 @@ Libraries live under `crates/`; the three deliverables stay at the top level.
 
 ```
 Cargo.toml              members = ["komrade", "komrade-dev", "komrade-console", "crates/*"]
-komrade/                bin `komrade`: the CLI and `komrade daemon` in one binary
-komrade-dev/            bin `dimitri`: a daemon with seeded data for development
+komrade/                bin `komrade`: the CLI, and `komrade daemon` which builds real parts and runs komrade-daemon
+komrade-dev/            bin `dimitri`: builds seeded parts and runs komrade-daemon
 komrade-console/        the Dioxus/WASM console app
 crates/
   # shared
@@ -367,6 +401,7 @@ crates/
   komrade-counter/      generic named counters
   komrade-logging/
   komrade-net/          iroh endpoint, ALPN routing, allowlist, roles, pairing
+  komrade-daemon/       the daemon: roles, servers, adapters, embedded console
   # machine layer
   komrade-machine/      application layer: sessions, worktrees, config (was komrade-core)
   komrade-git/  komrade-pty/  komrade-dtach/  komrade-agent/  komrade-check-git/
@@ -375,7 +410,8 @@ crates/
   # factory layer
   komrade-issue/        issue domain: Issue, IssueNumber, IssueTitle
   komrade-workflow/     workflow domain: Workflow, Phase, PhaseId, PhaseAction
-  komrade-factory/      application layer: ticket usecases, scheduler, reconciliation, Machines port (was komrade-usecase)
+  komrade-factory/      board application layer: issue commands and queries (was komrade-usecase)
+  komrade-orchestrator/ scheduler and reconciler; owns the Machines port
   komrade-store-sqlite/ factory persistence, one database per factory
   # UI and external API
   komrade-api-spec/  komrade-api-server/  komrade-api-client/
@@ -391,10 +427,11 @@ Naming rules:
 
 ## Build order
 
-1. Restructure: move libraries under `crates/`, rename (`core` → `machine`, `usecase` → `factory`), move issue and phase types out of the kernel, merge `komrade-cli` and `boris` into `komrade/`; no behavior change.
-2. `komrade-net`, `komrade-machine-spec`, `-server`, `-client` and `komrade daemon`; the CLI talks to its own daemon; add the `cargo-deny` bans.
-3. Mesh: allowlist, `komrade machine invite|add|ls|rm`, `komrade start --on`, remote `sessions.list`, `komrade attach` across machines.
-4. Multiple factories and the scheduler: the `Machines` port, `default_machine` and per-ticket override, remote `sessions.start`, reconciliation from event logs.
-5. Agent reporting: session event log with cursors, `komrade mcp`, hook injection, phase policies for silent agents.
-6. Console over iroh: api-spec on `komrade/api/1`, iroh backend in `komrade-api-client`, browser pairing, `factories.list` with gateway forwarding, browser terminal.
-7. Optional: Linear and GitHub sync adapters.
+1. Restructure: move libraries under `crates/`, rename (`core` → `machine`, `usecase` → `factory`), move issue and phase types out of the kernel, merge `komrade-cli` and `boris` into `komrade/`; no behavior change. (Done.)
+2. Extract `komrade-daemon` from the `komrade` library (adapters, `CoreServer`/`DevServer`, serving) and embed the console bundle; `komrade` and `dimitri` only build parts.
+3. `komrade-net`, `komrade-machine-spec`, `-server` and `-client`, served by `komrade-daemon`; the CLI talks to its own daemon; add the `cargo-deny` bans.
+4. Mesh: allowlist, `komrade machine invite|add|ls|rm`, `komrade start --on`, remote `sessions.list`, `komrade attach` across machines.
+5. Multiple factories and `komrade-orchestrator`: the `Machines` port, `default_machine` and per-ticket override, remote `sessions.start`, reconciliation from event logs.
+6. Agent reporting: session event log with cursors, `komrade mcp`, hook injection, phase policies for silent agents.
+7. Console over iroh: api-spec on `komrade/api/1`, iroh backend in `komrade-api-client`, browser pairing, `factories.list` with gateway forwarding, browser terminal.
+8. Optional: Linear and GitHub sync adapters.
