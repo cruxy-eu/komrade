@@ -1,13 +1,11 @@
 mod id;
 mod matcher;
 mod registry;
-mod tree;
 
 pub use id::Id;
 pub use komrade_kernel::SessionId;
 pub use matcher::SessionMatch;
 pub use registry::{ListOpts, Registry, RegistryError, SessionStore};
-pub use tree::{SessionNode, SessionTree};
 
 use chrono::{DateTime, Utc};
 use komrade_pty::PtyName;
@@ -33,9 +31,6 @@ pub struct Session {
     /// The worktree path from which this session was created
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_path: Option<PathBuf>,
-    /// Parent session ID (if spawned from another session)
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub parent: Option<SessionId>,
     /// Branch from which this session's worktree was created
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_branch: Option<String>,
@@ -43,6 +38,10 @@ pub struct Session {
     /// `None` for sessions created before this field existed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pty_name: Option<PtyName>,
+    /// Who started the session, as an opaque key (e.g. an orchestrator's
+    /// `issue/42`). Starting again with the same owner returns this session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner: Option<String>,
 }
 
 impl Session {
@@ -144,9 +143,9 @@ pub struct SessionBuilder {
     prompt: Option<String>,
     created_at: Option<DateTime<Utc>>,
     source_path: Option<PathBuf>,
-    parent: Option<SessionId>,
     source_branch: Option<String>,
     pty_name: Option<PtyName>,
+    owner: Option<String>,
 }
 
 impl SessionBuilder {
@@ -158,9 +157,9 @@ impl SessionBuilder {
             prompt: None,
             created_at: None,
             source_path: None,
-            parent: None,
             source_branch: None,
             pty_name: None,
+            owner: None,
         }
     }
 
@@ -194,13 +193,13 @@ impl SessionBuilder {
         self
     }
 
-    pub fn parent(mut self, parent: impl Into<SessionId>) -> Self {
-        self.parent = Some(parent.into());
+    pub fn source_branch(mut self, source_branch: impl Into<String>) -> Self {
+        self.source_branch = Some(source_branch.into());
         self
     }
 
-    pub fn source_branch(mut self, source_branch: impl Into<String>) -> Self {
-        self.source_branch = Some(source_branch.into());
+    pub fn owner(mut self, owner: impl Into<String>) -> Self {
+        self.owner = Some(owner.into());
         self
     }
 
@@ -217,9 +216,9 @@ impl SessionBuilder {
             prompt: self.prompt.unwrap_or_default(),
             created_at: self.created_at.unwrap_or_else(Utc::now),
             source_path: self.source_path,
-            parent: self.parent,
             source_branch: self.source_branch,
             pty_name: self.pty_name,
+            owner: self.owner,
         }
     }
 }
@@ -252,19 +251,6 @@ mod tests {
                 .chars()
                 .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
         );
-        // No parent by default
-        assert!(session.parent.is_none());
-    }
-
-    #[test]
-    fn test_session_with_parent() {
-        let session = Session::builder()
-            .path("/project/fix-bug")
-            .branch("fix/api-bug")
-            .parent("parent123")
-            .build();
-
-        assert_eq!(session.parent, Some("parent123".into()));
     }
 
     #[test]

@@ -24,6 +24,10 @@ pub struct StartSessionOpts {
     pub cwd: Option<PathBuf>,
     /// Switch the active tmux client to the new session once it runs.
     pub switch: bool,
+    /// An opaque key naming who starts the session (e.g. `issue/42`). If a
+    /// live session with this owner exists, it is returned instead of
+    /// starting another.
+    pub owner: Option<String>,
 }
 
 impl StartSessionOpts {
@@ -41,11 +45,18 @@ impl StartSessionOpts {
         self.switch = switch;
         self
     }
+
+    pub fn owner(mut self, owner: impl Into<String>) -> Self {
+        self.owner = Some(owner.into());
+        self
+    }
 }
 
 #[derive(Debug)]
 pub struct StartSessionOutput {
     pub session: Session,
+    /// False when an existing session with the same owner was returned.
+    pub created: bool,
 }
 
 #[tracing::instrument(skip_all, fields(prompt))]
@@ -54,6 +65,15 @@ pub fn start_session<C: Context>(
     prompt: &str,
     opts: StartSessionOpts,
 ) -> Result<StartSessionOutput, StartSessionError> {
+    if let Some(owner) = &opts.owner
+        && let Some(session) = find_by_owner(ctx, owner)?
+    {
+        return Ok(StartSessionOutput {
+            session,
+            created: false,
+        });
+    }
+
     let worktrees = ctx
         .worktrees()
         .or_raise(|| StartSessionError::GitRequired)?;
@@ -83,6 +103,9 @@ pub fn start_session<C: Context>(
     if let Some(ref branch) = current_branch {
         builder = builder.source_branch(branch.clone());
     }
+    if let Some(owner) = &opts.owner {
+        builder = builder.owner(owner.clone());
+    }
     let mut session = builder.build();
     ctx.sessions()
         .save(&session)
@@ -100,7 +123,24 @@ pub fn start_session<C: Context>(
             .or_raise(|| StartSessionError::SwitchFailed)?;
     }
 
-    Ok(StartSessionOutput { session })
+    Ok(StartSessionOutput {
+        session,
+        created: true,
+    })
+}
+
+/// The live (non-stale) session started with `owner`, if any.
+pub(in crate::client) fn find_by_owner<C: Context>(
+    ctx: &C,
+    owner: &str,
+) -> Result<Option<Session>, StartSessionError> {
+    let sessions = ctx
+        .sessions()
+        .list(ListOpts::new())
+        .or_raise(|| StartSessionError::SessionFailed)?;
+    Ok(sessions
+        .into_iter()
+        .find(|s| s.owner.as_deref() == Some(owner) && !s.is_stale()))
 }
 
 #[derive(thiserror::Error, Debug)]

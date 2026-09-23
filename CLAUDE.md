@@ -34,7 +34,6 @@ Libraries live under `crates/`; the deliverables stay at the top level.
 - **komrade-machine** — The machine layer's application layer: client API, config, sessions, worktrees, git, branch naming.
 - **komrade-git** — Git backend abstraction: `GitBackend` trait, `GitoxideBackend` (production), `MockGitBackend` (testing).
 - **komrade-pty** — PTY backend abstraction: `PtyBackend` trait (factory), `Pty` trait (session handle), `PtyName` newtype, mocks for testing.
-- **komrade-dtach** — dtach PTY backend: `DtachBackend`/`DtachPty` implementing `PtyBackend`/`Pty` traits. Kept, but unused: sessions run as tmux sessions.
 - **komrade-tmux** — Tmux integration: tmux command wrappers, `TmuxPtyBackend` (each komrade session is a tmux session on the default server), window traits.
 - **komrade-tmux-layout** — KDL-based tmux layout parsing with template variable substitution.
 - **komrade-check-git** — Git status checks used to report session state.

@@ -1,6 +1,5 @@
 use super::Session;
 use super::matcher::SessionMatch;
-use super::tree::SessionTree;
 use crate::prelude::*;
 use std::fs;
 use std::path::PathBuf;
@@ -21,15 +20,6 @@ pub trait SessionStore {
 
     /// Remove a session from the registry
     fn remove(&self, id: impl AsRef<str>) -> Result<(), RegistryError>;
-
-    /// Get all sessions as a tree structure
-    /// Sessions are linked based on their `parent` field.
-    /// Sessions whose parent is not in the registry become root nodes (orphans).
-    /// Includes stale sessions (worktree path doesn't exist).
-    fn tree(&self) -> Result<SessionTree, RegistryError> {
-        let sessions = self.list(ListOpts::new())?;
-        Ok(SessionTree::build(sessions))
-    }
 }
 
 /// Options for listing sessions

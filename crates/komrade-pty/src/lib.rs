@@ -50,6 +50,32 @@ pub enum AliveError {
     Failed,
 }
 
+/// Error from a window operation.
+#[derive(Error, Debug)]
+pub enum WindowError {
+    #[error("the backend has no windows")]
+    Unsupported,
+    #[error("no window named '{0}'")]
+    NotFound(String),
+    #[error("window operation failed")]
+    Failed,
+}
+
+/// A window inside a PTY session: one command, running or finished.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PtyWindow {
+    pub name: String,
+    pub state: WindowState,
+}
+
+/// Whether a window's command still runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WindowState {
+    Running,
+    /// The command ended with this exit status; the window keeps its output.
+    Exited(i32),
+}
+
 /// Factory for creating and reconnecting to PTY sessions.
 pub trait PtyBackend: Debug + Send + Sync {
     type Pty: Pty;
@@ -79,4 +105,17 @@ pub trait Pty: Debug {
 
     /// This session's name.
     fn name(&self) -> &PtyName;
+
+    /// Run `cmd` in `cwd` in a new window called `window`. The window stays
+    /// after the command ends, keeping its output and exit status.
+    fn run_window(&self, window: &str, cmd: &str, cwd: &Path) -> Result<(), WindowError>;
+
+    /// The session's windows, in order.
+    fn windows(&self) -> Result<Vec<PtyWindow>, WindowError>;
+
+    /// Kill the window called `window`, ending its command.
+    fn kill_window(&self, window: &str) -> Result<(), WindowError>;
+
+    /// Rename the window called `window` to `to`.
+    fn rename_window(&self, window: &str, to: &str) -> Result<(), WindowError>;
 }

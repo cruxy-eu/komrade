@@ -22,6 +22,9 @@ pub use open::{OpenMode, OpenSessionError, OpenSessionOpts, OpenSessionOutput};
 mod list;
 pub use list::{ListSessionsError, ListSessionsOpts, ListSessionsOutput, SessionEntry};
 
+mod windows;
+pub use windows::SessionWindowError;
+
 use komrade_tmux::{TmuxContext, TmuxPtyBackend};
 
 /// Type alias for session confirmation callback.
@@ -239,6 +242,50 @@ impl<C: Context> Client<C> {
         opts: OpenSessionOpts,
     ) -> Result<OpenSessionOutput, OpenSessionError> {
         open::open_session(&self.context, query, opts)
+    }
+
+    /// The live session started with `owner` (see [`StartSessionOpts::owner`]), if any.
+    pub fn find_session_by_owner(&self, owner: &str) -> Result<Option<Session>, StartSessionError> {
+        start::find_by_owner(&self.context, owner)
+    }
+
+    /// The windows of `session`, each running or finished; empty if its tmux
+    /// session is gone.
+    pub fn session_windows(
+        &self,
+        session: &Session,
+    ) -> Result<Vec<komrade_pty::PtyWindow>, SessionWindowError> {
+        windows::windows(&self.context, session)
+    }
+
+    /// Run `cmd` in a new window called `window` of `session`, in its worktree.
+    /// The window keeps its output and exit status after the command ends.
+    pub fn run_in_session(
+        &self,
+        session: &Session,
+        window: &str,
+        cmd: &str,
+    ) -> Result<(), SessionWindowError> {
+        windows::run(&self.context, session, window, cmd)
+    }
+
+    /// Kill the window called `window` of `session`.
+    pub fn kill_session_window(
+        &self,
+        session: &Session,
+        window: &str,
+    ) -> Result<(), SessionWindowError> {
+        windows::kill(&self.context, session, window)
+    }
+
+    /// Rename the window called `window` of `session` to `to`.
+    pub fn rename_session_window(
+        &self,
+        session: &Session,
+        window: &str,
+        to: &str,
+    ) -> Result<(), SessionWindowError> {
+        windows::rename(&self.context, session, window, to)
     }
 
     /// Prune stale sessions.
