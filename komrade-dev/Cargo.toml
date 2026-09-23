@@ -1,0 +1,22 @@
+[package]
+name = "komrade-dev"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "dimitri: a komrade daemon with seeded data for development"
+
+[[bin]]
+name = "dimitri"
+path = "src/main.rs"
+
+[dependencies]
+komrade.workspace = true
+komrade-api-server.workspace = true
+komrade-api-spec.workspace = true
+komrade-logging.workspace = true
+komrade-store-sqlite.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
+clap.workspace = true
+tracing.workspace = true

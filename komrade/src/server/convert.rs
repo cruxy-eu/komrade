@@ -1,16 +1,16 @@
 //! Domain → wire projections for the API composition root.
 
 use komrade_api_spec::{self as wire, IssueSummary};
-use komrade_issue::Issue;
-use komrade_usecase::IssueCreatedEvent;
-use komrade_workflow::{Phase, PhaseAction, Workflow};
+use komrade_factory::IssueCreatedEvent;
+use komrade_issue::{Issue, IssueNumber, IssueTitle};
+use komrade_workflow::{Phase, PhaseAction, PhaseId, Workflow};
 
 /// Project a domain [`Issue`] onto the wire [`IssueSummary`].
 pub fn issue_summary(issue: Issue) -> IssueSummary {
     IssueSummary {
-        number: issue.number,
-        phase: issue.phase,
-        title: issue.title,
+        number: issue_number(issue.number),
+        phase: phase_id(issue.phase),
+        title: issue_title(issue.title),
         description: issue.description,
     }
 }
@@ -18,9 +18,9 @@ pub fn issue_summary(issue: Issue) -> IssueSummary {
 /// Project an [`IssueCreatedEvent`] onto the wire [`IssueSummary`].
 pub fn created_issue_summary(created: IssueCreatedEvent) -> IssueSummary {
     IssueSummary {
-        number: created.number,
-        phase: created.phase,
-        title: created.title,
+        number: issue_number(created.number),
+        phase: phase_id(created.phase),
+        title: issue_title(created.title),
         description: created.description,
     }
 }
@@ -34,7 +34,7 @@ pub fn workflow(workflow: Workflow) -> wire::Workflow {
 
 fn phase(phase: Phase) -> wire::Phase {
     wire::Phase {
-        id: phase.id,
+        id: phase_id(phase.id),
         name: phase.name,
         action: phase_action(phase.action),
         auto_play: phase.auto_play,
@@ -47,4 +47,21 @@ fn phase_action(action: PhaseAction) -> wire::PhaseAction {
         PhaseAction::StartAgent { agent_ids } => wire::PhaseAction::StartAgent { agent_ids },
         PhaseAction::RunCmd { command } => wire::PhaseAction::RunCmd { command },
     }
+}
+
+pub fn issue_number(number: IssueNumber) -> wire::IssueNumber {
+    wire::IssueNumber::new(number.value())
+}
+
+pub fn issue_title(title: IssueTitle) -> wire::IssueTitle {
+    wire::IssueTitle::new(String::from(title)).expect("a domain title is already non-empty")
+}
+
+pub fn phase_id(id: PhaseId) -> wire::PhaseId {
+    wire::PhaseId::new(id.as_str())
+}
+
+/// Parse a wire phase id into the domain one.
+pub fn domain_phase_id(id: wire::PhaseId) -> PhaseId {
+    PhaseId::new(id.as_str())
 }

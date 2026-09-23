@@ -7,8 +7,8 @@
 
 pub mod states;
 
+pub use komrade_api_client::IssueNumber;
 pub use komrade_api_client::IssueSummary;
-pub use komrade_kernel::IssueNumber;
 
 /// A ticket's identity on the board.
 ///

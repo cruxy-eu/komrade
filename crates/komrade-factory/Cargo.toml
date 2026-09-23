@@ -1,0 +1,18 @@
+[package]
+name = "komrade-factory"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "The application/usecase layer for komrade: commands and queries"
+
+[dependencies]
+komrade-issue.workspace = true
+komrade-workflow.workspace = true
+komrade-counter.workspace = true
+exn.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["rt", "macros"] }

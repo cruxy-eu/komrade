@@ -5,19 +5,24 @@ edition.workspace = true
 authors.workspace = true
 license.workspace = true
 rust-version.workspace = true
-description = "Komrade API server"
+description = "komrade: the CLI and the komrade daemon"
 
 [dependencies]
+komrade-tmux.workspace = true
+komrade-tmux-layout.workspace = true
 komrade-api-server.workspace = true
 komrade-api-spec.workspace = true
-komrade-core.workspace = true
+komrade-machine.workspace = true
 komrade-logging.workspace = true
 komrade-issue.workspace = true
 komrade-workflow.workspace = true
 komrade-store-sqlite.workspace = true
-komrade-usecase.workspace = true
+komrade-factory.workspace = true
 axum.workspace = true
 tower-http.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
 clap.workspace = true
 tracing.workspace = true
+tracing-subscriber.workspace = true
+toml.workspace = true
+thiserror.workspace = true

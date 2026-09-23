@@ -1,0 +1,184 @@
+//! Shared test scaffolding for usecase tests.
+//!
+//! [`TestApp`] wires a context + event bus into a [`Dispatcher`] so a test is
+//! one line to set up. [`TestApp::new`] uses the default always-succeeding
+//! mocks; a test that needs specific behaviour (e.g. a `save` that fails)
+//! defines that repository itself and injects it via
+//! [`MockContext::set_issues`] — the harness stays agnostic to failure modes.
+
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+
+use komrade_counter::{Counter, CounterError, Counters};
+use komrade_issue::IssueNumber;
+use komrade_issue::{Issue, IssueRepository, IssueRepositoryError};
+use komrade_workflow::Workflow;
+
+use crate::{Command, Dispatcher, EventSink, HasCounters, HasIssues, HasWorkflow, UseCaseEvent};
+
+#[derive(Clone, Default)]
+pub(crate) struct MockRepo {
+    issues: Arc<Mutex<Vec<Issue>>>,
+}
+
+impl IssueRepository for MockRepo {
+    async fn list(&self) -> Result<Vec<Issue>, IssueRepositoryError> {
+        Ok(self.issues.lock().unwrap().clone())
+    }
+
+    async fn get(&self, number: &IssueNumber) -> Result<Option<Issue>, IssueRepositoryError> {
+        Ok(self
+            .issues
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|i| &i.number == number)
+            .cloned())
+    }
+
+    async fn save(&self, issue: Issue) -> Result<(), IssueRepositoryError> {
+        let mut all = self.issues.lock().unwrap();
+        all.retain(|i| i.number != issue.number);
+        all.push(issue);
+        Ok(())
+    }
+
+    async fn remove(&self, number: &IssueNumber) -> Result<(), IssueRepositoryError> {
+        self.issues.lock().unwrap().retain(|i| &i.number != number);
+        Ok(())
+    }
+}
+
+#[derive(Clone, Default)]
+pub(crate) struct MemCounters {
+    value: Arc<AtomicU64>,
+}
+
+pub(crate) struct MemCounter {
+    value: Arc<AtomicU64>,
+}
+
+impl Counters for MemCounters {
+    type Counter = MemCounter;
+
+    fn get(&self, _name: &str) -> MemCounter {
+        MemCounter {
+            value: self.value.clone(),
+        }
+    }
+}
+
+impl Counter for MemCounter {
+    async fn next(&self) -> Result<u64, CounterError> {
+        Ok(self.value.fetch_add(1, Ordering::Relaxed) + 1)
+    }
+}
+
+#[derive(Clone)]
+pub(crate) struct MockContext<R = MockRepo> {
+    issues: R,
+    counters: MemCounters,
+}
+
+impl Default for MockContext<MockRepo> {
+    fn default() -> Self {
+        Self {
+            issues: MockRepo::default(),
+            counters: MemCounters::default(),
+        }
+    }
+}
+
+impl<R> MockContext<R> {
+    /// Replace the issue repository (e.g. with one that fails a specific way).
+    pub(crate) fn set_issues<R2: IssueRepository>(self, issues: R2) -> MockContext<R2> {
+        MockContext {
+            issues,
+            counters: self.counters,
+        }
+    }
+}
+
+impl<R: IssueRepository + Clone> HasIssues for MockContext<R> {
+    type Issues = R;
+
+    fn issues(&self) -> R {
+        self.issues.clone()
+    }
+}
+
+impl<R: IssueRepository + Clone> HasCounters for MockContext<R> {
+    type Counters = MemCounters;
+
+    fn counters(&self) -> MemCounters {
+        self.counters.clone()
+    }
+}
+
+impl<R: IssueRepository + Clone> HasWorkflow for MockContext<R> {
+    fn workflow(&self) -> Workflow {
+        Workflow::default_workflow()
+    }
+}
+
+/// A test [`EventSink`] that records the actual [`UseCaseEvent`] instances
+/// published to it, so tests assert on real events.
+#[derive(Clone, Default)]
+struct MockEventBus {
+    published: Arc<Mutex<Vec<UseCaseEvent>>>,
+}
+
+impl MockEventBus {
+    fn published(&self) -> Vec<UseCaseEvent> {
+        self.published.lock().unwrap().clone()
+    }
+}
+
+impl EventSink for MockEventBus {
+    fn publish(&self, event: UseCaseEvent) {
+        self.published.lock().unwrap().push(event);
+    }
+}
+
+/// A ready-to-use usecase environment: a context + event bus wired into a
+/// [`Dispatcher`]. Dispatch a command, then assert on the returned event/error
+/// and on what was published.
+pub(crate) struct TestApp<Ctx = MockContext> {
+    events: MockEventBus,
+    dispatcher: Dispatcher<Ctx, MockEventBus>,
+}
+
+impl TestApp<MockContext> {
+    /// A test app over the default, always-succeeding mocks.
+    pub(crate) fn new() -> Self {
+        Self::with_context(MockContext::default())
+    }
+}
+
+impl<Ctx> TestApp<Ctx> {
+    /// A test app over a caller-supplied context — e.g. one built from a
+    /// repository defined in the test that fails in a specific way.
+    pub(crate) fn with_context(context: Ctx) -> Self {
+        let events = MockEventBus::default();
+        let dispatcher = Dispatcher::new(context, events.clone());
+        Self { events, dispatcher }
+    }
+
+    /// Run a command through the dispatcher (which publishes its success event).
+    pub(crate) async fn dispatch<Cmd: Command<Ctx>>(
+        &self,
+        command: Cmd,
+    ) -> exn::Result<Cmd::Ok, Cmd::Error> {
+        self.dispatcher.dispatch(command).await
+    }
+
+    /// The events published so far, in order.
+    pub(crate) fn published(&self) -> Vec<UseCaseEvent> {
+        self.events.published()
+    }
+
+    /// Whether nothing was published.
+    pub(crate) fn nothing_published(&self) -> bool {
+        self.events.published().is_empty()
+    }
+}

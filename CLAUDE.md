@@ -5,56 +5,63 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## Build & Test
 
 ```bash
-cargo build                        # debug build
-cargo build --release              # optimized release build
-cargo test                         # all tests, all crates
-cargo test -p komrade-core         # single crate
-cargo test -p komrade-core session # tests matching "session" in komrade-core
-cargo clippy                       # lint
-cargo fmt                          # format
-cargo install --path komrade-cli   # install binary
+cargo build                           # debug build
+cargo build --release                 # optimized release build
+cargo test                            # all tests, all crates
+cargo test -p komrade-machine         # single crate
+cargo test -p komrade-machine session # tests matching "session" in komrade-machine
+cargo clippy                          # lint
+cargo fmt                             # format
+cargo install --path komrade          # install binary
 ```
 
 Rust 1.96.1 toolchain, 2024 edition. See `rust-toolchain.toml`.
 
 ## Architecture
 
-Sixteen-crate workspace. Core logic lives in `komrade-core`; the CLI, the HTTP daemon, and the web console are all thin adapters over it.
+See `docs/architecture.md` for the target architecture (machine and factory layers, iroh transport, build order).
 
-**Core & primitives**
+Libraries live under `crates/`; the deliverables stay at the top level.
 
-- **komrade-core** — All business logic: client API, config, sessions, worktrees, git, branch naming.
-- **komrade-kernel** — Shared, dependency-light domain primitives (e.g. `SessionId`). A leaf crate depended on by both core and the API spec.
+**Deliverables (top level)**
 
-**CLI**
+- **komrade** — The `komrade` binary: the CLI (clap derive, calls the application crates, formats output) and `komrade daemon` (the HTTP API server, "boris"). Its library holds the daemon's composition root: the adapters that bind `ServerOps` to the machine and factory layers, and the domain ⇄ wire mapping.
+- **komrade-dev** — The `dimitri` binary: a daemon with seeded sessions and an in-memory store, for development.
+- **komrade-console** — Dioxus/WASM web console; talks to the daemon via `komrade-api-client`.
 
-- **komrade-cli** — Thin CLI layer (`komrade` binary). Parses args with clap derive, calls core, formats output. No business logic here.
+**Machine layer** (sessions on one machine)
 
-**Backends (behind traits, mocked in tests)**
-
+- **komrade-machine** — The machine layer's application layer: client API, config, sessions, worktrees, git, branch naming.
 - **komrade-git** — Git backend abstraction: `GitBackend` trait, `GitoxideBackend` (production), `MockGitBackend` (testing).
 - **komrade-pty** — PTY backend abstraction: `PtyBackend` trait (factory), `Pty` trait (session handle), `Socket` newtype, mocks for testing.
 - **komrade-dtach** — dtach PTY backend: `DtachBackend`/`DtachPty` implementing `PtyBackend`/`Pty` traits.
 - **komrade-tmux** — Tmux integration: window traits, tmux command wrappers, session-aware windows.
 - **komrade-tmux-layout** — KDL-based tmux layout parsing with template variable substitution.
 - **komrade-check-git** — Git status checks used to report session state.
-
-**HTTP daemon & web console**
-
-- **komrade-api-spec** — Shared serde wire types (`SessionSummary`, `Event`, `ErrorResponse`). Depends only on serde and kernel; consumed by both server and client.
-- **komrade-api-server** — HTTP layer over a `ServerOps` port trait it owns; core-agnostic (depends on api-spec only). Routes under `/api`, plus an SSE event stream.
-- **komrade-api-client** — Typed HTTP client (WASM-compatible) mirroring the server; re-exports the spec types so consumers depend on the client alone.
-- **komrade** — Composition roots only: the `boris` (prod, over real `komrade-core`) and `dimitri` (dev, seeded) binaries that bind core to `ServerOps` and serve the console.
-- **komrade-console** — Dioxus/WASM web console; talks to the daemon via `komrade-api-client`.
-
-**Other**
-
 - **komrade-agent** — Agent definitions and discovery.
+
+**Factory layer** (issues and workflows)
+
+- **komrade-issue** — Issue domain: `Issue`, `IssueNumber`, `IssueTitle`, the `IssueRepository` port.
+- **komrade-workflow** — Workflow domain: `Workflow`, `Phase`, `PhaseId`, `PhaseAction`.
+- **komrade-factory** — The factory's application layer: commands, `Dispatcher`, `Has*` capability traits, `UseCaseEvent`.
+- **komrade-store-sqlite** — SQLite persistence for issues and counters.
+
+**API**
+
+- **komrade-api-spec** — Serde wire types (`SessionSummary`, `IssueSummary`, `Event`, `ErrorResponse`). Has its own copies of `IssueNumber`/`IssueTitle`/`PhaseId`; never shares domain types. Depends only on serde and kernel.
+- **komrade-api-server** — HTTP layer over a `ServerOps` port trait it owns; depends on api-spec only. Routes under `/api`, plus an SSE event stream.
+- **komrade-api-client** — Typed HTTP client (WASM-compatible) mirroring the server; re-exports the spec types so consumers depend on the client alone.
+
+**Shared**
+
+- **komrade-kernel** — Identifiers shared across layers and specs (`SessionId`) only; domain types live with their domain.
+- **komrade-counter** — Generic named monotonic counters.
 - **komrade-logging** — Shared tracing/logging setup (`komrade_logging::init()`).
 
 ### Key design principle
 
-Core is the application layer. The CLI (`komrade-cli`) and the HTTP daemon (`komrade` binaries over `komrade-api-server`) are both thin adapters over `Client` in komrade-core — one in-process, one over HTTP. All orchestration (config loading, git operations, worktree creation, session management) lives in `Client`. See SPEC.md for the full style guide.
+The application crates (`komrade-machine`, `komrade-factory`) hold all logic. The CLI and the daemon (both in `komrade`) are thin adapters over them — the CLI in-process, the daemon over HTTP. All session orchestration (config loading, git operations, worktree creation, session management) lives in `Client` in `komrade-machine`. See SPEC.md for the full style guide.
 
 ### Dependency injection via Context trait
 
@@ -63,11 +70,11 @@ Core is the application layer. The CLI (`komrade-cli`) and the HTTP daemon (`kom
 - `Sessions: SessionStore` — session persistence (file registry in production, mock in tests)
 - `Windows: Windows` — tmux window management (real tmux in production, mock in tests)
 
-This is the primary testing seam. See `komrade-core/src/client/mod.rs`.
+This is the primary testing seam. See `crates/komrade-machine/src/client/mod.rs`.
 
 ### Client operations pattern
 
-Each operation (start, open, rm, prune) is a separate module under `komrade-core/src/client/` with:
+Each operation (start, open, rm, prune) is a separate module under `crates/komrade-machine/src/client/` with:
 - An `Opts` struct (input options)
 - An `Output` struct (return value)
 - An `Error` enum (operation-specific errors)
@@ -95,7 +102,7 @@ Read SPEC.md for the full style guide. Key points:
 Use `thiserror` for error enums + `exn` crate for error chaining. Always use `or_raise()` — never `#[from]` on error variants for cross-module errors.
 
 ```rust
-use komrade_core::prelude::*;  // re-exports exn::{Exn, Result, ResultExt, OptionExt, bail}
+use komrade_machine::prelude::*;  // re-exports exn::{Exn, Result, ResultExt, OptionExt, bail}
 
 self.git.branch_exists(&name).or_raise(|| StartSessionError::BranchFailed)?;
 ```
@@ -117,7 +124,7 @@ self.git.branch_exists(&name).or_raise(|| StartSessionError::BranchFailed)?;
 ### Testing
 
 - Unit tests in `#[cfg(test)] mod tests` at bottom of source files
-- Integration tests in `komrade-core/tests/` with shared helpers in `tests/common/mod.rs`
+- Integration tests in `crates/komrade-machine/tests/` with shared helpers in `tests/common/mod.rs`
 - `TestContext` implements `Context` with real git (`GitoxideBackend`) + `MockRegistry` + `MockWindows`
 - `TempRepo` creates a real temporary git repo with initial commit (required for worktree tests)
 - `TestClientBuilder` (via `repo.client().build()`) wires up `Client<TestContext>` with sensible defaults

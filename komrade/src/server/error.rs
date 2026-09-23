@@ -1,4 +1,4 @@
-//! Translation of `komrade-core` errors into HTTP [`ServerError`]s.
+//! Translation of `komrade-machine` errors into HTTP [`ServerError`]s.
 //!
 //! `komrade-api-server` is core-agnostic, so the mapping lives here in the
 //! composition root.
@@ -7,7 +7,7 @@ use std::error::Error;
 
 use axum::http::StatusCode;
 use komrade_api_server::ServerError;
-use komrade_core::{Exn, ListSessionsError, RemoveSessionError, SessionizeError};
+use komrade_machine::{Exn, ListSessionsError, RemoveSessionError, SessionizeError};
 
 /// The HTTP status a core error maps to.
 trait HttpError {
@@ -58,9 +58,9 @@ impl HttpError for ListSessionsError {
     }
 }
 
-impl HttpError for komrade_usecase::CreateIssueError {
+impl HttpError for komrade_factory::CreateIssueError {
     fn status(&self) -> StatusCode {
-        use komrade_usecase::CreateIssueError::*;
+        use komrade_factory::CreateIssueError::*;
         match self {
             EmptyTitle | UnknownPhase(_) => StatusCode::UNPROCESSABLE_ENTITY,
             NumberingFailed | SaveFailed => StatusCode::INTERNAL_SERVER_ERROR,

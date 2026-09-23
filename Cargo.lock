@@ -3381,15 +3381,20 @@ dependencies = [
  "clap",
  "komrade-api-server",
  "komrade-api-spec",
- "komrade-core",
+ "komrade-factory",
  "komrade-issue",
  "komrade-logging",
+ "komrade-machine",
  "komrade-store-sqlite",
- "komrade-usecase",
+ "komrade-tmux",
+ "komrade-tmux-layout",
  "komrade-workflow",
+ "thiserror 2.0.17",
  "tokio",
+ "toml",
  "tower-http 0.7.0",
  "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]
@@ -3446,25 +3451,10 @@ dependencies = [
 name = "komrade-check-git"
 version = "0.1.0"
 dependencies = [
- "komrade-core",
  "komrade-git",
+ "komrade-machine",
  "tempfile",
  "thiserror 2.0.17",
-]
-
-[[package]]
-name = "komrade-cli"
-version = "0.1.0"
-dependencies = [
- "clap",
- "komrade-core",
- "komrade-tmux",
- "komrade-tmux-layout",
- "thiserror 2.0.17",
- "tokio",
- "toml",
- "tracing",
- "tracing-subscriber",
 ]
 
 [[package]]
@@ -3474,33 +3464,9 @@ dependencies = [
  "chrono",
  "dioxus",
  "komrade-api-client",
- "komrade-kernel",
  "serde_json",
  "wasm-bindgen",
  "web-sys",
-]
-
-[[package]]
-name = "komrade-core"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "dirs",
- "exn",
- "globset",
- "komrade-dtach",
- "komrade-git",
- "komrade-kernel",
- "komrade-pty",
- "komrade-tmux",
- "nanoid",
- "proptest",
- "serde",
- "tempfile",
- "thiserror 2.0.17",
- "tokio",
- "toml",
- "tracing",
 ]
 
 [[package]]
@@ -3511,6 +3477,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "komrade-dev"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "komrade",
+ "komrade-api-server",
+ "komrade-api-spec",
+ "komrade-logging",
+ "komrade-store-sqlite",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "komrade-dtach"
 version = "0.1.0"
 dependencies = [
@@ -3518,6 +3498,18 @@ dependencies = [
  "komrade-pty",
  "thiserror 2.0.17",
  "which 7.0.3",
+]
+
+[[package]]
+name = "komrade-factory"
+version = "0.1.0"
+dependencies = [
+ "exn",
+ "komrade-counter",
+ "komrade-issue",
+ "komrade-workflow",
+ "thiserror 2.0.17",
+ "tokio",
 ]
 
 [[package]]
@@ -3536,7 +3528,7 @@ name = "komrade-issue"
 version = "0.1.0"
 dependencies = [
  "komrade-counter",
- "komrade-kernel",
+ "komrade-workflow",
  "serde",
  "serde_json",
  "thiserror 2.0.17",
@@ -3562,6 +3554,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "komrade-machine"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "dirs",
+ "exn",
+ "globset",
+ "komrade-dtach",
+ "komrade-git",
+ "komrade-kernel",
+ "komrade-pty",
+ "komrade-tmux",
+ "nanoid",
+ "proptest",
+ "serde",
+ "tempfile",
+ "thiserror 2.0.17",
+ "tokio",
+ "toml",
+ "tracing",
+]
+
+[[package]]
 name = "komrade-pty"
 version = "0.1.0"
 dependencies = [
@@ -3579,7 +3594,7 @@ dependencies = [
  "dirs",
  "komrade-counter",
  "komrade-issue",
- "komrade-kernel",
+ "komrade-workflow",
  "tempfile",
  "thiserror 2.0.17",
  "tokio",
@@ -3608,23 +3623,9 @@ dependencies = [
 ]
 
 [[package]]
-name = "komrade-usecase"
-version = "0.1.0"
-dependencies = [
- "exn",
- "komrade-counter",
- "komrade-issue",
- "komrade-kernel",
- "komrade-workflow",
- "thiserror 2.0.17",
- "tokio",
-]
-
-[[package]]
 name = "komrade-workflow"
 version = "0.1.0"
 dependencies = [
- "komrade-kernel",
  "serde",
  "serde_json",
 ]
