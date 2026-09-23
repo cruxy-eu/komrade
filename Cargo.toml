@@ -56,6 +56,7 @@ komrade-tmux-layout = { path = "crates/komrade-tmux-layout" }
 komrade-workflow = { path = "crates/komrade-workflow" }
 komrade-counter = { path = "crates/komrade-counter" }
 komrade-daemon = { path = "crates/komrade-daemon" }
+komrade-session = { path = "crates/komrade-session" }
 komrade-factory = { path = "crates/komrade-factory" }
 serde_json = "1"
 serde_yaml = "0.9"

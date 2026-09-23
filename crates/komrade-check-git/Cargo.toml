@@ -9,6 +9,7 @@ description = "Git status checks for komrade"
 
 [dependencies]
 komrade-machine.workspace = true
+komrade-session.workspace = true
 komrade-git.workspace = true
 thiserror.workspace = true
 

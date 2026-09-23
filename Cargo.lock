@@ -3499,6 +3499,7 @@ version = "0.1.0"
 dependencies = [
  "komrade-git",
  "komrade-machine",
+ "komrade-session",
  "tempfile",
  "thiserror 2.0.17",
 ]
@@ -3613,16 +3614,14 @@ dependencies = [
 name = "komrade-machine"
 version = "0.1.0"
 dependencies = [
- "chrono",
  "dirs",
  "exn",
  "globset",
  "komrade-git",
  "komrade-kernel",
  "komrade-pty",
+ "komrade-session",
  "komrade-tmux",
- "nanoid",
- "proptest",
  "serde",
  "tempfile",
  "thiserror 2.0.17",
@@ -3639,6 +3638,24 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.17",
+ "tracing",
+]
+
+[[package]]
+name = "komrade-session"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "dirs",
+ "exn",
+ "komrade-kernel",
+ "komrade-pty",
+ "nanoid",
+ "proptest",
+ "serde",
+ "tempfile",
+ "thiserror 2.0.17",
+ "toml",
  "tracing",
 ]
 

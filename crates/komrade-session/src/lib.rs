@@ -1,3 +1,8 @@
+//! The session domain: a worktree plus the tmux session working in it.
+//!
+//! [`Session`] is the record, [`SessionMatch`] finds sessions from a loose
+//! query, and [`SessionStore`] persists them ([`Registry`] on disk).
+
 mod id;
 mod matcher;
 mod registry;

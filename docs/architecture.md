@@ -496,7 +496,8 @@ crates/
   komrade-net/          iroh endpoint, ALPN routing, allowlist, roles, pairing
   komrade-daemon/       the daemon: roles, servers, adapters, embedded console
   # machine layer
-  komrade-machine/      application layer: sessions, worktrees, config (was komrade-core)
+  komrade-machine/      application layer: runs sessions, worktrees, config (was komrade-core)
+  komrade-session/      session domain: Session, matching, the SessionStore port and registry
   komrade-git/  komrade-pty/  komrade-agent/  komrade-check-git/
   komrade-tmux/  komrade-tmux-layout/
   komrade-machine-spec/  komrade-machine-server/  komrade-machine-client/

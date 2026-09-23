@@ -1,0 +1,24 @@
+[package]
+name = "komrade-session"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "The session domain for komrade: sessions, matching, and the session registry"
+
+[dependencies]
+komrade-kernel.workspace = true
+komrade-pty.workspace = true
+serde.workspace = true
+toml.workspace = true
+thiserror.workspace = true
+exn.workspace = true
+nanoid.workspace = true
+dirs.workspace = true
+chrono.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+proptest.workspace = true

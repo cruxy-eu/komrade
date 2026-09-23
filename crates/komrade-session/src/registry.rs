@@ -1,6 +1,6 @@
 use super::Session;
 use super::matcher::SessionMatch;
-use crate::prelude::*;
+use exn::{Result, bail};
 use std::fs;
 use std::path::PathBuf;
 use thiserror::Error;

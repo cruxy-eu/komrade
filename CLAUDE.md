@@ -31,7 +31,8 @@ Libraries live under `crates/`; the deliverables stay at the top level.
 
 **Machine layer** (sessions on one machine)
 
-- **komrade-machine** — The machine layer's application layer: client API, config, sessions, worktrees, git, branch naming.
+- **komrade-machine** — The machine layer's application layer: client API, config, worktrees, git, branch naming; runs sessions.
+- **komrade-session** — Session domain: `Session`, matching (`SessionMatch`), the `SessionStore` port and the on-disk `Registry`.
 - **komrade-git** — Git backend abstraction: `GitBackend` trait, `GitoxideBackend` (production), `MockGitBackend` (testing).
 - **komrade-pty** — PTY backend abstraction: `PtyBackend` trait (factory), `Pty` trait (session handle), `PtyName` newtype, mocks for testing.
 - **komrade-tmux** — Tmux integration: tmux command wrappers, `TmuxPtyBackend` (each komrade session is a tmux session on the default server), window traits.
