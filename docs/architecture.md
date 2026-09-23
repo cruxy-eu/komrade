@@ -2,12 +2,22 @@
 
 This document describes where komrade is heading: an agentic software factory.
 Agents run on many machines, `komrade attach` reaches any session from anywhere, and boards of tickets drive agents through workflow phases.
-It is a target, not a description of today; see [Workspace layout](#workspace-layout) for how current crates map onto it.
+It is a target, not a description of today; see [Status](#status) for what is already built.
+
+## Status
+
+Done:
+
+- **Workspace restructure** (#66): libraries under `crates/`, `komrade-core` → `komrade-machine`, `komrade-usecase` → `komrade-factory`, issue and phase types moved out of the kernel into their domains, one `komrade` binary with `komrade daemon`.
+- **`komrade-daemon`**: the daemon's composition root and serving extracted into its own crate; the console can be embedded with `embed-console`; `komrade-dev` runs the same daemon over seeded parts.
+
+Next: [tmux sessions](#tmux-sessions), replacing dtach.
+The full sequence is in [Build order](#build-order).
 
 ## Goals
 
 - Run agent sessions on any number of machines (laptop, desktop, rented server).
-- Attach to any session from any machine, in your own tmux, as if it were local.
+- See and switch to every session from your own tmux (`C-b s`), as if it were local.
 - Keep tickets and workflows in boards that place work on machines and advance from what agents report.
 - Keep agents running when the network, a laptop, or a board goes away.
 
@@ -17,10 +27,10 @@ The system is split along *who owns the truth*.
 
 | Layer | Owns | Truth lives | Runs on |
 |---|---|---|---|
-| **Machine** | sessions, PTYs, worktrees, tmux views | locally on each machine | every daemon |
+| **Machine** | sessions (tmux sessions), worktrees | locally on each machine | every daemon |
 | **Factory** | tickets, workflows, phases, scheduling | one sqlite per factory | any daemon that enables it |
 
-Sessions are facts about a machine: only that machine knows whether its PTY is alive.
+Sessions are facts about a machine: only that machine knows whether its tmux session is alive.
 So every machine is the source of truth for its own sessions, and nothing is replicated.
 
 Tickets are shared state with a single writer.
@@ -53,13 +63,13 @@ A box that only hosts boards is a daemon whose machine role has `capacity = 0`.
  │  FACTORY "komrade"     FACTORY "website"                │ │
  │   issues · workflows · reconciler (sqlite per factory)  │ │
  │        │ machine client (in-process or over iroh)       │ │
- │  MACHINE role: sessions · dtach PTYs · worktrees        │ │
+ │  MACHINE role: sessions (tmux) · worktrees              │ │
  └────────┬──────────────────────────┬────────────────────┘ │
           │ iroh (QUIC, holepunch,   │                      │
           │ relay fallback)          │                      │
  ┌────────▼─── daemon "herdr" ───┐ ┌─▼──── daemon "laptop" ─▼───┐
  │ MACHINE role                  │ │ MACHINE role               │
- │  agent sessions (dtach)       │ │  local tmux window runs    │
+ │  agent sessions (tmux)        │ │  local tmux session runs   │
  │  worktrees ← fetch/push ──┐   │ │  `komrade attach #42` ────►│ PTY bytes
  └───────────────────────────┼───┘ └────────────────────────────┘ from owner
                              ▼
@@ -200,8 +210,26 @@ A postcard roundtrip test guards this.
 
 ## Machine layer
 
-The machine layer is today's `komrade-core` `Client`, renamed to `komrade-machine` and served by the daemon.
-PTYs stay in dtach, so sessions survive every client disconnecting.
+The machine layer is `komrade-machine`'s `Client`, served by the daemon.
+
+### tmux sessions
+
+A komrade session *is* a tmux session in the machine's default tmux server, not a process behind a separate holder like dtach.
+
+- `komrade start` creates the worktree and a detached tmux session named after the worktree (the `sessionize` naming), rooted in it, running the agent or shell.
+- The session keeps running in the background while you are elsewhere, detached, or disconnected; killing that tmux session (or the tmux server) ends it.
+- Because it is an ordinary tmux session, it shows up in your normal session tooling: `C-b s` (`session-switcher.sh`, which lists `tmux list-windows -a`) lists it next to your own sessions, with a live `capture-pane` preview.
+- The screen lives in tmux, so the machine can read it without attaching: previews, and working / blocked / idle detection for [agent reporting](#how-agents-report-back).
+
+`open` and `sessionize` merge into one operation:
+
+- inside tmux: `switch-client -t <name>`;
+- outside tmux: `tmux attach -t <name>`;
+- if the tmux session is gone: recreate it in the worktree, then switch.
+
+The window-attaches-to-PTY path (`attach_pty`, `find_or_create_for_session`, `respawn_pty`) is removed for local sessions.
+
+In code, the `PtyBackend` handle is identified by a tmux session name instead of a socket path, `TmuxPtyBackend` targets the default server by name (`new-session -d -s`, `has-session`, `kill-session`), `DefaultContext` uses it, and `komrade-machine` no longer depends on `komrade-dtach` (the crate stays in the workspace).
 
 ### Machine protocol
 
@@ -221,12 +249,11 @@ The machine enforces its own capacity and rejects starts beyond it; a factory ke
 
 `komrade attach <query>` searches sessions across every machine in the mesh, using today's matching (id prefix, directory, branch, prompt words).
 
-- A local session attaches to dtach directly.
-- A remote session opens an attach stream over iroh and puts the local terminal in raw mode.
+- A local session is a tmux session; attaching switches to it.
+- A remote session opens an attach stream over iroh, which attaches to the tmux session on the owning machine, and puts the local terminal in raw mode.
 
-tmux is a local *view*, not where a session lives.
-A tmux window runs `komrade attach <id>`, so your own tmux shows agents from every machine.
-The window abstractions in `komrade-tmux` stay; a window's command becomes "attach to this session".
+To keep `C-b s` complete, komrade mirrors each remote session as a *local* tmux session whose window runs `komrade attach <id>`.
+Remote agents then appear next to local ones; inside a mirror you are one tmux level deep, as with `ssh` + `tmux attach` today.
 
 The console opens the same attach stream over iroh and renders it with xterm.js.
 
@@ -316,7 +343,7 @@ The machine layer never learns what a ticket is, and an agent can only affect th
 
 1. **Observed by the machine**, for any agent:
    - process lifecycle and exit code;
-   - activity read from the PTY: working, blocked on input, idle;
+   - activity read from the tmux pane (`capture-pane`): working, blocked on input, idle;
    - commits and pushes on the session's branch.
 2. **Agent hooks.**
    When starting a session, komrade writes hook configuration into the worktree (for Claude Code: `SessionStart`, `Stop`, `Notification`).
@@ -418,7 +445,8 @@ crates/
   komrade-daemon/       the daemon: roles, servers, adapters, embedded console
   # machine layer
   komrade-machine/      application layer: sessions, worktrees, config (was komrade-core)
-  komrade-git/  komrade-pty/  komrade-dtach/  komrade-agent/  komrade-check-git/
+  komrade-git/  komrade-pty/  komrade-agent/  komrade-check-git/
+  komrade-dtach/        dtach PTY backend; kept, but unused once sessions are tmux sessions
   komrade-tmux/  komrade-tmux-layout/
   komrade-machine-spec/  komrade-machine-server/  komrade-machine-client/
   # factory layer
@@ -442,9 +470,10 @@ Naming rules:
 
 1. Restructure: move libraries under `crates/`, rename (`core` → `machine`, `usecase` → `factory`), move issue and phase types out of the kernel, merge `komrade-cli` and the server binary into `komrade/`; no behavior change. (Done.)
 2. Extract `komrade-daemon` from the `komrade` library (adapters, `CoreServer`, serving) and embed the console bundle; `komrade` and `komrade-dev` only build parts. (Done.)
-3. `komrade-net`, `komrade-machine-spec`, `-server` and `-client`, served by `komrade-daemon`; the CLI talks to its own daemon; add the `cargo-deny` bans.
-4. Mesh: allowlist, `komrade machine invite|add|ls|rm`, `komrade start --on`, remote `sessions.list`, `komrade attach` across machines.
-5. Multiple factories and `komrade-orchestrator`: the `Machines` port, `default_machine` and per-issue override, remote `sessions.start`, the reconcile loop over issues and session event logs.
-6. Agent reporting: session event log with cursors, `komrade mcp`, hook injection, phase policies for silent agents.
-7. Console over iroh: api-spec on `komrade/api/1`, iroh backend in `komrade-api-client`, browser pairing, `factories.list` with gateway forwarding, browser terminal.
-8. Optional: Linear and GitHub sync adapters.
+3. tmux sessions instead of dtach: name-based PTY handle, `TmuxPtyBackend` on the default server, `DefaultContext` switched over, `open` and `sessionize` merged, `komrade-dtach` dropped from `komrade-machine`.
+4. `komrade-net`, `komrade-machine-spec`, `-server` and `-client`, served by `komrade-daemon`; the CLI talks to its own daemon; add the `cargo-deny` bans.
+5. Mesh: allowlist, `komrade machine invite|add|ls|rm`, `komrade start --on`, remote `sessions.list`, `komrade attach` across machines.
+6. Multiple factories and `komrade-orchestrator`: the `Machines` port, `default_machine` and per-issue override, remote `sessions.start`, the reconcile loop over issues and session event logs.
+7. Agent reporting: session event log with cursors, `komrade mcp`, hook injection, phase policies for silent agents.
+8. Console over iroh: api-spec on `komrade/api/1`, iroh backend in `komrade-api-client`, browser pairing, `factories.list` with gateway forwarding, browser terminal.
+9. Optional: Linear and GitHub sync adapters.
