@@ -3626,7 +3626,6 @@ dependencies = [
  "dirs",
  "exn",
  "globset",
- "komrade-dtach",
  "komrade-git",
  "komrade-kernel",
  "komrade-pty",

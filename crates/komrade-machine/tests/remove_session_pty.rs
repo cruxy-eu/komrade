@@ -15,7 +15,7 @@ fn rm_connects_to_pty_for_kill() {
         .start_session("test pty rm", StartSessionOpts::default())
         .unwrap();
 
-    let expected_socket = start_result.session.resolve_pty_socket();
+    let expected = start_result.session.pty_name();
 
     client
         .remove_session(
@@ -24,5 +24,5 @@ fn rm_connects_to_pty_for_kill() {
         )
         .unwrap();
 
-    client.pty().unwrap().assert_connected(&expected_socket);
+    client.pty().unwrap().assert_connected(&expected);
 }

@@ -1,6 +1,6 @@
 use exn::{Result, ResultExt, bail};
 use komrade_pty::{
-    AliveError, AttachError, ConnectError, KillError, Pty, PtyBackend, Socket, SpawnError,
+    AliveError, AttachError, ConnectError, KillError, Pty, PtyBackend, PtyName, SpawnError,
 };
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
@@ -13,29 +13,41 @@ use thiserror::Error;
 pub struct DtachNotFound;
 
 /// PTY backend using dtach for detached session management.
+///
+/// A session called `name` lives at the socket `<socket_dir>/<name>.sock`.
 #[derive(Debug)]
 pub struct DtachBackend {
     dtach_path: PathBuf,
+    socket_dir: PathBuf,
 }
 
 impl DtachBackend {
-    /// Create a new backend, locating the dtach binary on PATH.
-    pub fn new() -> Result<Self, DtachNotFound> {
+    /// Create a new backend, locating the dtach binary on PATH and keeping
+    /// sockets in `socket_dir`.
+    pub fn new(socket_dir: impl Into<PathBuf>) -> Result<Self, DtachNotFound> {
         let dtach_path = which::which("dtach").or_raise(|| DtachNotFound)?;
-        Ok(Self { dtach_path })
+        Ok(Self {
+            dtach_path,
+            socket_dir: socket_dir.into(),
+        })
+    }
+
+    fn socket(&self, name: &PtyName) -> PathBuf {
+        self.socket_dir.join(format!("{name}.sock"))
     }
 }
 
 impl PtyBackend for DtachBackend {
     type Pty = DtachPty;
 
-    fn spawn(&self, cmd: &str, socket: &Socket, cwd: &Path) -> Result<DtachPty, SpawnError> {
-        if let Some(parent) = socket.path().parent() {
-            std::fs::create_dir_all(parent).or_raise(|| SpawnError::Failed(cmd.to_string()))?;
-        }
+    fn spawn(&self, cmd: &str, name: &PtyName, cwd: &Path) -> Result<DtachPty, SpawnError> {
+        std::fs::create_dir_all(&self.socket_dir)
+            .or_raise(|| SpawnError::Failed(cmd.to_string()))?;
 
+        let socket = self.socket(name);
         let status = Command::new(&self.dtach_path)
-            .args(["-n", &socket.to_string()])
+            .arg("-n")
+            .arg(&socket)
             .args(["/bin/sh", "-c", cmd])
             .current_dir(cwd)
             .status()
@@ -46,17 +58,20 @@ impl PtyBackend for DtachBackend {
         }
 
         Ok(DtachPty {
-            socket: socket.clone(),
+            name: name.clone(),
+            socket,
             dtach_path: self.dtach_path.clone(),
         })
     }
 
-    fn connect(&self, socket: &Socket) -> Result<DtachPty, ConnectError> {
+    fn connect(&self, name: &PtyName) -> Result<DtachPty, ConnectError> {
+        let socket = self.socket(name);
         if !socket.exists() {
             bail!(ConnectError::NotFound);
         }
         Ok(DtachPty {
-            socket: socket.clone(),
+            name: name.clone(),
+            socket,
             dtach_path: self.dtach_path.clone(),
         })
     }
@@ -65,7 +80,8 @@ impl PtyBackend for DtachBackend {
 /// Handle to a dtach-managed PTY session.
 #[derive(Debug)]
 pub struct DtachPty {
-    socket: Socket,
+    name: PtyName,
+    socket: PathBuf,
     dtach_path: PathBuf,
 }
 
@@ -75,7 +91,8 @@ impl Pty for DtachPty {
             bail!(AttachError::NotFound);
         }
         let status = Command::new(&self.dtach_path)
-            .args(["-a", &self.socket.to_string()])
+            .arg("-a")
+            .arg(&self.socket)
             .status()
             .or_raise(|| AttachError::Failed)?;
         if !status.success() {
@@ -84,15 +101,15 @@ impl Pty for DtachPty {
         Ok(())
     }
 
-    fn attach_cmd(&self, _target: &str) -> String {
-        format!("{} -a {}", self.dtach_path.display(), self.socket)
+    fn switch_to(&self) -> Result<(), AttachError> {
+        bail!(AttachError::Unsupported)
     }
 
     fn is_alive(&self) -> Result<bool, AliveError> {
         if !self.socket.exists() {
             return Ok(false);
         }
-        match UnixStream::connect(self.socket.as_ref()) {
+        match UnixStream::connect(&self.socket) {
             Ok(_) => Ok(true),
             Err(_) => Ok(false),
         }
@@ -102,19 +119,19 @@ impl Pty for DtachPty {
         if !self.socket.exists() {
             return Ok(());
         }
-        std::fs::remove_file(self.socket.as_ref()).or_raise(|| KillError::Failed)?;
+        std::fs::remove_file(&self.socket).or_raise(|| KillError::Failed)?;
         Ok(())
     }
 
-    fn socket(&self) -> &Socket {
-        &self.socket
+    fn name(&self) -> &PtyName {
+        &self.name
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use komrade_pty::Socket;
+    use komrade_pty::PtyName;
 
     fn assert_send<T: Send>() {}
     fn assert_sync<T: Sync>() {}
@@ -134,17 +151,16 @@ mod tests {
         {
             return;
         }
-        assert!(DtachBackend::new().is_ok());
+        assert!(DtachBackend::new(std::env::temp_dir().join("komrade-dtach-test")).is_ok());
     }
 
     #[test]
     fn connect_fails_for_nonexistent_socket() {
-        if DtachBackend::new().is_err() {
+        if DtachBackend::new(std::env::temp_dir().join("komrade-dtach-test")).is_err() {
             return;
         }
-        let backend = DtachBackend::new().unwrap();
-        let socket = Socket::new("/tmp/nonexistent-komrade-test.sock");
-        let result = backend.connect(&socket);
+        let backend = DtachBackend::new(std::env::temp_dir().join("komrade-dtach-test")).unwrap();
+        let result = backend.connect(&PtyName::new("nonexistent"));
         assert!(result.is_err());
     }
 }

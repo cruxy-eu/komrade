@@ -87,21 +87,13 @@ pub(in crate::client) async fn list_sessions<C: Context>(
             if entry.session.is_stale() {
                 continue;
             }
-            let socket = entry.session.resolve_pty_socket();
-            let (status, value) = match pty_backend.connect(&socket) {
-                Ok(pty) => match pty.is_alive() {
-                    Ok(true) => (CheckStatus::Ok, "up".to_string()),
-                    _ => {
-                        // Zombie socket — clean up file if present
-                        let _ = std::fs::remove_file(socket.path());
-                        (CheckStatus::Error, "down".to_string())
-                    }
-                },
-                Err(_) => {
-                    // Dead socket — clean up file if present
-                    let _ = std::fs::remove_file(socket.path());
-                    (CheckStatus::Error, "down".to_string())
-                }
+            let alive = pty_backend
+                .connect(&entry.session.pty_name())
+                .is_ok_and(|pty| pty.is_alive().unwrap_or(false));
+            let (status, value) = if alive {
+                (CheckStatus::Ok, "up".to_string())
+            } else {
+                (CheckStatus::Error, "down".to_string())
             };
             entry.checks.push(CheckResult {
                 check_id: "pty".to_string(),

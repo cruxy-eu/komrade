@@ -2,7 +2,7 @@ use crate::cmd::CmdError;
 use crate::cmd::global::{GlobalArgs, HasGlobalArgs, ToClient};
 use crate::fmt::list::WriteList;
 use clap::Args;
-use komrade_machine::client::{OpenSessionAction, OpenSessionOpts};
+use komrade_machine::client::{OpenMode, OpenSessionOpts};
 use komrade_machine::prelude::*;
 
 /// Arguments for the open command.
@@ -26,7 +26,18 @@ pub fn open(args: OpenArgs) -> Result<(), CmdError> {
         .client()
         .or_raise(|| CmdError::failed("Failed to create client"))?;
 
-    let output = match client.open_session(&args.query, OpenSessionOpts::default()) {
+    // Inside tmux, switch this client to the session; outside, attach to it.
+    let mode = if std::env::var_os("TMUX").is_some() {
+        OpenMode::Switch
+    } else {
+        OpenMode::Attach
+    };
+    let opts = OpenSessionOpts {
+        mode,
+        ..OpenSessionOpts::default()
+    };
+
+    let output = match client.open_session(&args.query, opts) {
         Ok(o) => o,
         Err(e) => match &*e {
             OpenSessionError::Ambiguous(q, sessions) => {
@@ -52,50 +63,28 @@ pub fn open(args: OpenArgs) -> Result<(), CmdError> {
                     session.path.display()
                 )));
             }
-            OpenSessionError::WindowsUnavailable => {
-                bail!(CmdError::failed("No window manager available"));
-            }
             OpenSessionError::PtyUnavailable => {
                 bail!(CmdError::failed("No PTY backend available"));
             }
-            OpenSessionError::CreateWindowFailed => {
-                bail!(CmdError::failed("Failed to create window"));
-            }
-            OpenSessionError::SelectWindowFailed => {
-                bail!(CmdError::failed("Failed to select window"));
-            }
-            OpenSessionError::AttachPtyFailed => {
-                bail!(CmdError::failed("Failed to attach PTY to window"));
-            }
             OpenSessionError::RespawnPtyFailed => {
-                bail!(CmdError::failed("Failed to respawn PTY"));
+                bail!(CmdError::failed("Failed to restart the session"));
+            }
+            OpenSessionError::SwitchFailed => {
+                bail!(CmdError::failed("Failed to switch to the session"));
+            }
+            OpenSessionError::AttachFailed => {
+                bail!(CmdError::failed("Failed to attach to the session"));
             }
         },
     };
 
-    let session = &output.session;
-    match output.action {
-        OpenSessionAction::OpenedWindow => {
-            println!(
-                "Switched to session {} ({})",
-                session.short_id(),
-                session.dir_name().unwrap_or("-")
-            );
-        }
-        OpenSessionAction::CreatedWindow => {
-            println!(
-                "Opened session {} ({})",
-                session.short_id(),
-                session.dir_name().unwrap_or("-")
-            );
-        }
-        OpenSessionAction::AttachedPty => {
-            println!(
-                "Attached to session {} ({})",
-                session.short_id(),
-                session.dir_name().unwrap_or("-")
-            );
-        }
+    if output.restarted {
+        let session = &output.session;
+        println!(
+            "Restarted session {} ({})",
+            session.short_id(),
+            session.pty_name()
+        );
     }
 
     Ok(())

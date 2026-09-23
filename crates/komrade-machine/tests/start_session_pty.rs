@@ -8,7 +8,7 @@ use komrade_machine::client::Context;
 use komrade_machine::prelude::*;
 
 #[test]
-fn start_spawns_via_pty_backend() {
+fn start_spawns_a_pty_named_after_the_worktree() {
     let repo = TempRepo::new();
     let client = repo.client().build();
 
@@ -17,32 +17,18 @@ fn start_spawns_via_pty_backend() {
         .expect("Failed to start session");
 
     let pty = client.pty().unwrap();
-    pty.assert_spawned(&result.session.resolve_pty_socket());
-
-    let spawns = pty.spawns();
-    assert_eq!(spawns.len(), 1);
+    assert_eq!(pty.spawns(), vec![result.session.default_pty_name()]);
 }
 
 #[test]
-fn start_opens_window_with_pty_attach() {
-    let repo = TempRepo::new();
-    let client = repo.client().build();
-
-    client
-        .start_session("test window attach", StartSessionOpts::default())
-        .expect("Failed to start session");
-}
-
-#[test]
-fn start_persists_pty_socket_on_session() {
+fn start_persists_the_pty_name_on_the_session() {
     let repo = TempRepo::new();
     let client = repo.client().build();
 
     let result = client
-        .start_session("persist socket test", StartSessionOpts::default())
+        .start_session("persist name test", StartSessionOpts::default())
         .expect("Failed to start session");
 
-    // Re-read session from store to verify persistence
     let stored = client
         .context()
         .sessions()
@@ -50,23 +36,27 @@ fn start_persists_pty_socket_on_session() {
         .unwrap()
         .expect("Session not found in store");
 
-    assert!(
-        stored.pty_socket.is_some(),
-        "pty_socket should be persisted after start"
-    );
+    assert_eq!(stored.pty_name, Some(result.session.default_pty_name()));
 }
 
 #[test]
-fn start_without_open_still_spawns_pty() {
+fn start_switches_only_when_asked() {
     let repo = TempRepo::new();
     let client = repo.client().build();
 
-    let result = client
-        .start_session("headless session", StartSessionOpts::default().open(false))
-        .expect("Failed to start session");
-
     client
-        .pty()
-        .unwrap()
-        .assert_spawned(&result.session.resolve_pty_socket());
+        .start_session("background session", StartSessionOpts::default())
+        .expect("Failed to start session");
+    assert!(client.pty().unwrap().switches().is_empty());
+
+    let result = client
+        .start_session(
+            "foreground session",
+            StartSessionOpts::default().switch(true),
+        )
+        .expect("Failed to start session");
+    assert_eq!(
+        client.pty().unwrap().switches(),
+        vec![result.session.pty_name()]
+    );
 }

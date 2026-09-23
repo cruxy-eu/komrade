@@ -3,10 +3,8 @@
 use komrade_git::GitoxideBackend;
 use komrade_machine::config::{BranchConfig, WorktreeConfig};
 use komrade_machine::prelude::*;
-use komrade_machine::window::SessionWindows;
 use komrade_machine::worktree::WorktreeManager;
 use komrade_pty::MockPtyBackend;
-use komrade_tmux::MockWindows;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Mutex;
@@ -85,14 +83,12 @@ pub struct TestContext {
     config: Config,
     git: Option<GitoxideBackend>,
     sessions: MockRegistry,
-    windows: Option<SessionWindows<MockWindows>>,
     pty: Option<MockPtyBackend>,
 }
 
 impl Context for TestContext {
     type Git = GitoxideBackend;
     type Sessions = MockRegistry;
-    type Windows = MockWindows;
     type Pty = MockPtyBackend;
 
     fn config(&self) -> &Config {
@@ -105,10 +101,6 @@ impl Context for TestContext {
 
     fn sessions(&self) -> &MockRegistry {
         &self.sessions
-    }
-
-    fn windows(&self) -> Option<&SessionWindows<MockWindows>> {
-        self.windows.as_ref()
     }
 
     fn pty(&self) -> Option<&MockPtyBackend> {
@@ -203,7 +195,6 @@ impl TempRepo {
 pub struct TestClientBuilder<'a> {
     repo: &'a TempRepo,
     branch_config: BranchConfig,
-    windows: bool,
     pty: bool,
 }
 
@@ -212,18 +203,12 @@ impl<'a> TestClientBuilder<'a> {
         Self {
             repo,
             branch_config: BranchConfig::default(),
-            windows: true,
             pty: true,
         }
     }
 
     pub fn branch_config(mut self, config: BranchConfig) -> Self {
         self.branch_config = config;
-        self
-    }
-
-    pub fn without_windows(mut self) -> Self {
-        self.windows = false;
         self
     }
 
@@ -243,12 +228,6 @@ impl<'a> TestClientBuilder<'a> {
         let git = GitoxideBackend::open(Some(&self.repo.path), std::collections::HashMap::new())
             .expect("Failed to open git backend");
 
-        let windows = if self.windows {
-            Some(SessionWindows::new(MockWindows::new()))
-        } else {
-            None
-        };
-
         let pty = if self.pty {
             Some(MockPtyBackend::new())
         } else {
@@ -259,7 +238,6 @@ impl<'a> TestClientBuilder<'a> {
             config,
             git: Some(git),
             sessions: MockRegistry::new(),
-            windows,
             pty,
         };
 

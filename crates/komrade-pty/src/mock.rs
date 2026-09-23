@@ -1,44 +1,50 @@
 use crate::{
-    AliveError, AttachError, ConnectError, KillError, Pty, PtyBackend, Socket, SpawnError,
+    AliveError, AttachError, ConnectError, KillError, Pty, PtyBackend, PtyName, SpawnError,
 };
 use exn::{Result, bail};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
-/// Recorded call to the mock PTY backend.
+/// Recorded call to the mock PTY backend or one of its handles.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MockPtyCall {
     Spawn {
         cmd: String,
-        socket: Socket,
+        name: PtyName,
         cwd: PathBuf,
     },
     Connect {
-        socket: Socket,
+        name: PtyName,
     },
     Attach {
-        socket: Socket,
+        name: PtyName,
+    },
+    SwitchTo {
+        name: PtyName,
     },
     IsAlive {
-        socket: Socket,
+        name: PtyName,
     },
     Kill {
-        socket: Socket,
+        name: PtyName,
     },
 }
 
 #[derive(Debug, Default)]
 struct Inner {
     calls: Vec<MockPtyCall>,
-    alive_sockets: HashSet<Socket>,
-    spawn_errors: HashSet<Socket>,
+    alive: HashSet<PtyName>,
+    spawn_errors: HashSet<PtyName>,
 }
 
 /// Mock PTY backend for testing.
+///
+/// Handles share the backend's call log and liveness, so calls made through a
+/// handle (attach, switch, kill) are visible on the backend.
 #[derive(Debug, Default)]
 pub struct MockPtyBackend {
-    inner: Mutex<Inner>,
+    inner: Arc<Mutex<Inner>>,
 }
 
 impl MockPtyBackend {
@@ -46,23 +52,15 @@ impl MockPtyBackend {
         Self::default()
     }
 
-    /// Mark a socket as alive (is_alive will return true).
-    pub fn with_alive_socket(self, socket: impl Into<Socket>) -> Self {
-        self.inner
-            .lock()
-            .unwrap()
-            .alive_sockets
-            .insert(socket.into());
+    /// Mark a session as alive (connect will succeed).
+    pub fn with_alive(self, name: impl Into<PtyName>) -> Self {
+        self.inner.lock().unwrap().alive.insert(name.into());
         self
     }
 
-    /// Configure spawn to fail for a given socket path.
-    pub fn with_spawn_error(self, socket: impl Into<Socket>) -> Self {
-        self.inner
-            .lock()
-            .unwrap()
-            .spawn_errors
-            .insert(socket.into());
+    /// Configure spawn to fail for a given session name.
+    pub fn with_spawn_error(self, name: impl Into<PtyName>) -> Self {
+        self.inner.lock().unwrap().spawn_errors.insert(name.into());
         self
     }
 
@@ -71,191 +69,202 @@ impl MockPtyBackend {
         self.inner.lock().unwrap().calls.clone()
     }
 
-    /// Get sockets from all `Spawn` calls.
-    pub fn spawns(&self) -> Vec<Socket> {
+    /// Get names from all `Spawn` calls.
+    pub fn spawns(&self) -> Vec<PtyName> {
         self.calls()
             .into_iter()
             .filter_map(|c| match c {
-                MockPtyCall::Spawn { socket, .. } => Some(socket),
+                MockPtyCall::Spawn { name, .. } => Some(name),
                 _ => None,
             })
             .collect()
     }
 
-    /// Get sockets from all `Connect` calls.
-    pub fn connects(&self) -> Vec<Socket> {
+    /// Get names from all `Connect` calls.
+    pub fn connects(&self) -> Vec<PtyName> {
         self.calls()
             .into_iter()
             .filter_map(|c| match c {
-                MockPtyCall::Connect { socket } => Some(socket),
+                MockPtyCall::Connect { name } => Some(name),
                 _ => None,
             })
             .collect()
     }
 
-    /// Assert that a `Spawn` call was recorded for the given socket.
+    /// Get names from all `SwitchTo` calls.
+    pub fn switches(&self) -> Vec<PtyName> {
+        self.calls()
+            .into_iter()
+            .filter_map(|c| match c {
+                MockPtyCall::SwitchTo { name } => Some(name),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Get names from all `Attach` calls.
+    pub fn attaches(&self) -> Vec<PtyName> {
+        self.calls()
+            .into_iter()
+            .filter_map(|c| match c {
+                MockPtyCall::Attach { name } => Some(name),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Assert that a `Spawn` call was recorded for the given name.
     #[track_caller]
-    pub fn assert_spawned(&self, socket: &Socket) {
+    pub fn assert_spawned(&self, name: &PtyName) {
         assert!(
-            self.spawns().contains(socket),
-            "expected Spawn for {socket}, got: {:?}",
+            self.spawns().contains(name),
+            "expected Spawn for {name}, got: {:?}",
             self.calls()
         );
     }
 
-    /// Remove a socket from alive tracking (simulates reboot / socket gone).
-    pub fn mark_dead(&self, socket: &Socket) {
-        self.inner.lock().unwrap().alive_sockets.remove(socket);
+    /// Remove a session from alive tracking (simulates it having been killed).
+    pub fn mark_dead(&self, name: &PtyName) {
+        self.inner.lock().unwrap().alive.remove(name);
     }
 
-    /// Assert that a `Connect` call was recorded for the given socket.
+    /// Assert that a `Connect` call was recorded for the given name.
     #[track_caller]
-    pub fn assert_connected(&self, socket: &Socket) {
+    pub fn assert_connected(&self, name: &PtyName) {
         assert!(
-            self.connects().contains(socket),
-            "expected Connect for {socket}, got: {:?}",
+            self.connects().contains(name),
+            "expected Connect for {name}, got: {:?}",
             self.calls()
         );
+    }
+
+    fn handle(&self, name: &PtyName) -> MockPty {
+        MockPty {
+            name: name.clone(),
+            inner: Arc::clone(&self.inner),
+        }
     }
 }
 
 impl PtyBackend for MockPtyBackend {
     type Pty = MockPty;
 
-    fn spawn(&self, cmd: &str, socket: &Socket, cwd: &Path) -> Result<MockPty, SpawnError> {
+    fn spawn(&self, cmd: &str, name: &PtyName, cwd: &Path) -> Result<MockPty, SpawnError> {
         let mut inner = self.inner.lock().unwrap();
         inner.calls.push(MockPtyCall::Spawn {
             cmd: cmd.to_string(),
-            socket: socket.clone(),
+            name: name.clone(),
             cwd: cwd.to_path_buf(),
         });
-        if inner.spawn_errors.contains(socket) {
+        if inner.spawn_errors.contains(name) {
             bail!(SpawnError::Failed(cmd.to_string()));
         }
-        inner.alive_sockets.insert(socket.clone());
-        Ok(MockPty {
-            socket: socket.clone(),
-            inner: Mutex::new(MockPtyInner {
-                calls: Vec::new(),
-                alive: true,
-            }),
-        })
+        inner.alive.insert(name.clone());
+        drop(inner);
+        Ok(self.handle(name))
     }
 
-    fn connect(&self, socket: &Socket) -> Result<MockPty, ConnectError> {
+    fn connect(&self, name: &PtyName) -> Result<MockPty, ConnectError> {
         let mut inner = self.inner.lock().unwrap();
-        inner.calls.push(MockPtyCall::Connect {
-            socket: socket.clone(),
-        });
-        if !inner.alive_sockets.contains(socket) {
+        inner
+            .calls
+            .push(MockPtyCall::Connect { name: name.clone() });
+        if !inner.alive.contains(name) {
             bail!(ConnectError::NotFound);
         }
-        Ok(MockPty {
-            socket: socket.clone(),
-            inner: Mutex::new(MockPtyInner {
-                calls: Vec::new(),
-                alive: true,
-            }),
-        })
+        drop(inner);
+        Ok(self.handle(name))
     }
-}
-
-#[derive(Debug)]
-struct MockPtyInner {
-    calls: Vec<MockPtyCall>,
-    alive: bool,
 }
 
 /// Mock PTY session handle.
 #[derive(Debug)]
 pub struct MockPty {
-    socket: Socket,
-    inner: Mutex<MockPtyInner>,
+    name: PtyName,
+    inner: Arc<Mutex<Inner>>,
 }
 
 impl MockPty {
-    /// Get all recorded calls on this handle.
-    pub fn calls(&self) -> Vec<MockPtyCall> {
-        self.inner.lock().unwrap().calls.clone()
+    fn record(&self, call: MockPtyCall) {
+        self.inner.lock().unwrap().calls.push(call);
     }
 }
 
 impl Pty for MockPty {
     fn attach(&self) -> Result<(), AttachError> {
-        self.inner.lock().unwrap().calls.push(MockPtyCall::Attach {
-            socket: self.socket.clone(),
+        self.record(MockPtyCall::Attach {
+            name: self.name.clone(),
         });
         Ok(())
     }
 
-    fn attach_cmd(&self, _target: &str) -> String {
-        format!("mock-attach {}", self.socket)
+    fn switch_to(&self) -> Result<(), AttachError> {
+        self.record(MockPtyCall::SwitchTo {
+            name: self.name.clone(),
+        });
+        Ok(())
     }
 
     fn is_alive(&self) -> Result<bool, AliveError> {
-        let mut inner = self.inner.lock().unwrap();
-        inner.calls.push(MockPtyCall::IsAlive {
-            socket: self.socket.clone(),
+        self.record(MockPtyCall::IsAlive {
+            name: self.name.clone(),
         });
-        Ok(inner.alive)
+        Ok(self.inner.lock().unwrap().alive.contains(&self.name))
     }
 
     fn kill(&self) -> Result<(), KillError> {
-        let mut inner = self.inner.lock().unwrap();
-        inner.calls.push(MockPtyCall::Kill {
-            socket: self.socket.clone(),
+        self.record(MockPtyCall::Kill {
+            name: self.name.clone(),
         });
-        inner.alive = false;
+        self.inner.lock().unwrap().alive.remove(&self.name);
         Ok(())
     }
 
-    fn socket(&self) -> &Socket {
-        &self.socket
+    fn name(&self) -> &PtyName {
+        &self.name
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Socket;
 
     #[test]
     fn spawn_records_call_and_marks_alive() {
         let mock = MockPtyBackend::new();
-        let socket = Socket::new("/tmp/test.sock");
         let pty = mock
-            .spawn("echo hello", &socket, Path::new("/tmp"))
+            .spawn("echo hello", &PtyName::new("test"), Path::new("/tmp"))
             .unwrap();
         assert!(pty.is_alive().unwrap());
+        assert_eq!(mock.spawns(), vec![PtyName::new("test")]);
     }
 
     #[test]
     fn kill_marks_dead() {
         let mock = MockPtyBackend::new();
-        let socket = Socket::new("/tmp/test.sock");
         let pty = mock
-            .spawn("echo hello", &socket, Path::new("/tmp"))
+            .spawn("echo hello", &PtyName::new("test"), Path::new("/tmp"))
             .unwrap();
-        assert!(pty.is_alive().unwrap());
         pty.kill().unwrap();
         assert!(!pty.is_alive().unwrap());
+        assert!(mock.connect(&PtyName::new("test")).is_err());
     }
 
     #[test]
-    fn connect_fails_for_unknown_socket() {
+    fn connect_fails_for_unknown_name() {
         let mock = MockPtyBackend::new();
-        let socket = Socket::new("/tmp/unknown.sock");
-        let result = mock.connect(&socket);
-        assert!(result.is_err());
+        assert!(mock.connect(&PtyName::new("unknown")).is_err());
     }
 
     #[test]
-    fn connect_succeeds_after_spawn() {
+    fn handle_calls_are_recorded_on_the_backend() {
         let mock = MockPtyBackend::new();
-        let socket = Socket::new("/tmp/test.sock");
-        mock.spawn("echo hello", &socket, Path::new("/tmp"))
+        let pty = mock
+            .spawn("echo hello", &PtyName::new("test"), Path::new("/tmp"))
             .unwrap();
-        let pty = mock.connect(&socket).unwrap();
-        assert!(pty.is_alive().unwrap());
+        pty.switch_to().unwrap();
+        pty.attach().unwrap();
+        assert_eq!(mock.switches(), vec![PtyName::new("test")]);
+        assert_eq!(mock.attaches(), vec![PtyName::new("test")]);
     }
 }

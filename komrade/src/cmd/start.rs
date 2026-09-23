@@ -1,4 +1,4 @@
-//! Start command - creates a new session with worktree.
+//! `komrade session start`: a worktree plus a tmux session, with no issue.
 
 use crate::cmd::CmdError;
 use crate::cmd::global::{GlobalArgs, HasGlobalArgs, ToClient};
@@ -17,9 +17,9 @@ pub struct StartArgs {
     #[arg(short, long)]
     pub branch: Option<String>,
 
-    /// Skip tmux window creation
+    /// Switch to the new session's tmux session once it runs
     #[arg(long)]
-    pub no_tmux: bool,
+    pub switch: bool,
 
     #[command(flatten)]
     pub global: GlobalArgs,
@@ -46,8 +46,7 @@ pub fn start(args: StartArgs) -> Result<(), CmdError> {
     if let Ok(cwd) = std::env::current_dir() {
         opts = opts.cwd(cwd);
     }
-    // Pass --no-tmux flag as inverted open option
-    opts = opts.open(!args.no_tmux);
+    opts = opts.switch(args.switch);
 
     let output = client
         .start_session(&prompt, opts)
@@ -55,7 +54,7 @@ pub fn start(args: StartArgs) -> Result<(), CmdError> {
 
     println!("Created session at: {}", output.session.path.display());
     println!("Session ID: {}", output.session.short_id());
-    println!("PTY socket: {}", output.session.resolve_pty_socket());
+    println!("tmux session: {}", output.session.pty_name());
 
     Ok(())
 }

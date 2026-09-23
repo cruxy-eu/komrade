@@ -33,9 +33,9 @@ Libraries live under `crates/`; the deliverables stay at the top level.
 
 - **komrade-machine** — The machine layer's application layer: client API, config, sessions, worktrees, git, branch naming.
 - **komrade-git** — Git backend abstraction: `GitBackend` trait, `GitoxideBackend` (production), `MockGitBackend` (testing).
-- **komrade-pty** — PTY backend abstraction: `PtyBackend` trait (factory), `Pty` trait (session handle), `Socket` newtype, mocks for testing.
-- **komrade-dtach** — dtach PTY backend: `DtachBackend`/`DtachPty` implementing `PtyBackend`/`Pty` traits.
-- **komrade-tmux** — Tmux integration: window traits, tmux command wrappers, session-aware windows.
+- **komrade-pty** — PTY backend abstraction: `PtyBackend` trait (factory), `Pty` trait (session handle), `PtyName` newtype, mocks for testing.
+- **komrade-dtach** — dtach PTY backend: `DtachBackend`/`DtachPty` implementing `PtyBackend`/`Pty` traits. Kept, but unused: sessions run as tmux sessions.
+- **komrade-tmux** — Tmux integration: tmux command wrappers, `TmuxPtyBackend` (each komrade session is a tmux session on the default server), window traits.
 - **komrade-tmux-layout** — KDL-based tmux layout parsing with template variable substitution.
 - **komrade-check-git** — Git status checks used to report session state.
 - **komrade-agent** — Agent definitions and discovery.
@@ -72,7 +72,7 @@ The application crates (`komrade-machine`, `komrade-factory`) hold all logic. Th
 `Client<C: Context>` is generic over a `Context` trait that provides:
 - `Git: GitBackend` — git operations (gitoxide in production, mock in tests)
 - `Sessions: SessionStore` — session persistence (file registry in production, mock in tests)
-- `Windows: Windows` — tmux window management (real tmux in production, mock in tests)
+- `Pty: PtyBackend` — session processes (tmux sessions on the default server in production, `MockPtyBackend` in tests)
 
 This is the primary testing seam. See `crates/komrade-machine/src/client/mod.rs`.
 
@@ -129,7 +129,7 @@ self.git.branch_exists(&name).or_raise(|| StartSessionError::BranchFailed)?;
 
 - Unit tests in `#[cfg(test)] mod tests` at bottom of source files
 - Integration tests in `crates/komrade-machine/tests/` with shared helpers in `tests/common/mod.rs`
-- `TestContext` implements `Context` with real git (`GitoxideBackend`) + `MockRegistry` + `MockWindows`
+- `TestContext` implements `Context` with real git (`GitoxideBackend`) + `MockRegistry` + `MockPtyBackend`
 - `TempRepo` creates a real temporary git repo with initial commit (required for worktree tests)
 - `TestClientBuilder` (via `repo.client().build()`) wires up `Client<TestContext>` with sensible defaults
 - For unit tests in komrade-tmux: `MockWindow`, `MockWindows` with call recording via `MockCall` enum
