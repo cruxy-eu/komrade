@@ -7,19 +7,17 @@ license.workspace = true
 rust-version.workspace = true
 description = "komrade: the CLI and the komrade daemon"
 
+[features]
+# Embed the release console bundle; see komrade-daemon.
+embed-console = ["komrade-daemon/embed-console"]
+
 [dependencies]
 komrade-tmux.workspace = true
 komrade-tmux-layout.workspace = true
-komrade-api-server.workspace = true
-komrade-api-spec.workspace = true
+komrade-daemon.workspace = true
 komrade-machine.workspace = true
 komrade-logging.workspace = true
-komrade-issue.workspace = true
-komrade-workflow.workspace = true
 komrade-store-sqlite.workspace = true
-komrade-factory.workspace = true
-axum.workspace = true
-tower-http.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
 clap.workspace = true
 tracing.workspace = true

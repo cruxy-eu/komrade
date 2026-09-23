@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use clap::Parser;
-use komrade::server::{CoreIssues, EventBus, RouterExt};
+use komrade_daemon::{CoreIssues, EventBus, ServeOpts};
 
 mod dev;
 
@@ -32,15 +32,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     seed_issues(&issues).await;
     let ops = Arc::new(DevServer::new(events, issues));
 
-    let mut app = komrade_api_server::router(ops);
-    if let Some(assets) = &args.assets {
-        tracing::info!("serving console bundle from {}", assets.display());
-        app = app.with_console_assets(assets);
-    }
-    let app = app.with_tracing();
-
-    let addr = SocketAddr::from(([0, 0, 0, 0], args.port));
-    tracing::info!("dimitri reporting for duty! (dev mode)");
-    komrade_api_server::serve(addr, app).await?;
+    let opts = ServeOpts {
+        addr: SocketAddr::from(([0, 0, 0, 0], args.port)),
+        assets: args.assets,
+    };
+    komrade_daemon::serve(ops, opts).await?;
     Ok(())
 }

@@ -32,7 +32,7 @@ A factory refers to a session as `(MachineId, SessionId)`.
 
 Both layers ship in the same binary and run in the same process.
 They are separated by crate boundaries, which keeps the option to run factories in their own process later.
-`boris` becomes a config profile of `komrade daemon`; `dimitri` stays a development binary with seeded data.
+`komrade daemon` runs the daemon; `komrade-dev` runs the same daemon with seeded data for development.
 
 ## Vocabulary
 
@@ -175,8 +175,8 @@ deny = [
 It follows the composition style: concrete facades that bind the ports' associated types, no type parameters on composition structs.
 It does not build its parts; binaries build the stores, clients and backends and inject them:
 
-- `komrade` (`komrade daemon`) injects the real machine client and on-disk stores;
-- `dimitri` (`komrade-dev`) injects seeded sessions and in-memory stores.
+- `komrade daemon` injects the real machine client and on-disk stores;
+- `komrade-dev` injects seeded sessions and in-memory stores.
 
 So both binaries run the same daemon; only the parts differ.
 
@@ -366,7 +366,7 @@ Browsers cannot holepunch, so iroh in WASM is relay-only.
 Board traffic is unaffected; terminal traffic sees relay latency.
 Running an `iroh-relay` next to the factory keeps the setup self-sufficient.
 
-HTTP + SSE stays for external systems (webhooks, CI, scripts) and for local development with `dimitri`.
+HTTP + SSE stays for external systems (webhooks, CI, scripts) and for local development with `komrade-dev`.
 
 ### Switching factories
 
@@ -407,7 +407,7 @@ Libraries live under `crates/`; the three deliverables stay at the top level.
 ```
 Cargo.toml              members = ["komrade", "komrade-dev", "komrade-console", "crates/*"]
 komrade/                bin `komrade`: the CLI, and `komrade daemon` which builds real parts and runs komrade-daemon
-komrade-dev/            bin `dimitri`: builds seeded parts and runs komrade-daemon
+komrade-dev/            bin `komrade-dev`: builds seeded parts and runs komrade-daemon
 komrade-console/        the Dioxus/WASM console app
 crates/
   # shared
@@ -436,13 +436,12 @@ Naming rules:
 - Crates are named after their domain or layer, never after a code role like `core`, `usecase` or `kernel` alone.
 - Domain types live with their domain: `IssueNumber` in `komrade-issue`, `PhaseId` in `komrade-workflow`.
   `komrade-kernel` keeps only identifiers that both layers and the specs must share.
-- `boris` is no longer a binary; it is `komrade daemon` with a config profile.
 - The persisted unit of work is an `Issue`; a *ticket* is the board's view of an issue (a card with derived run state) and lives in the console.
 
 ## Build order
 
-1. Restructure: move libraries under `crates/`, rename (`core` → `machine`, `usecase` → `factory`), move issue and phase types out of the kernel, merge `komrade-cli` and `boris` into `komrade/`; no behavior change. (Done.)
-2. Extract `komrade-daemon` from the `komrade` library (adapters, `CoreServer`/`DevServer`, serving) and embed the console bundle; `komrade` and `dimitri` only build parts.
+1. Restructure: move libraries under `crates/`, rename (`core` → `machine`, `usecase` → `factory`), move issue and phase types out of the kernel, merge `komrade-cli` and the server binary into `komrade/`; no behavior change. (Done.)
+2. Extract `komrade-daemon` from the `komrade` library (adapters, `CoreServer`, serving) and embed the console bundle; `komrade` and `komrade-dev` only build parts. (Done.)
 3. `komrade-net`, `komrade-machine-spec`, `-server` and `-client`, served by `komrade-daemon`; the CLI talks to its own daemon; add the `cargo-deny` bans.
 4. Mesh: allowlist, `komrade machine invite|add|ls|rm`, `komrade start --on`, remote `sessions.list`, `komrade attach` across machines.
 5. Multiple factories and `komrade-orchestrator`: the `Machines` port, `default_machine` and per-issue override, remote `sessions.start`, the reconcile loop over issues and session event logs.

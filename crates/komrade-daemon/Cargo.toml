@@ -1,0 +1,27 @@
+[package]
+name = "komrade-daemon"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "The komrade daemon: adapters, serving and the embedded console"
+
+[features]
+# Embed the release console bundle into the binary. Build it first with
+# `dx build --package komrade-console --web --release`.
+embed-console = ["dep:rust-embed"]
+
+[dependencies]
+komrade-api-server.workspace = true
+komrade-api-spec.workspace = true
+komrade-machine.workspace = true
+komrade-issue.workspace = true
+komrade-workflow.workspace = true
+komrade-store-sqlite.workspace = true
+komrade-factory.workspace = true
+axum.workspace = true
+tower-http.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
+tracing.workspace = true
+rust-embed = { workspace = true, optional = true }

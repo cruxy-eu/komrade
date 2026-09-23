@@ -9,11 +9,11 @@ use komrade_store_sqlite::{SqliteCounters, SqliteIssueRepository, SqliteStore};
 use komrade_workflow::Workflow;
 use tokio::sync::broadcast;
 
-use super::convert::{self, issue_summary};
-use super::error::IntoServerError;
-use super::events::{EventBus, EventBusSink};
+use crate::convert::{self, issue_summary};
+use crate::error::IntoServerError;
+use crate::events::{EventBus, EventBusSink};
 
-/// The production facade for `boris`: binds [`ServerOps`]' associated types
+/// The production facade: binds [`ServerOps`]' associated types
 /// to the adapters over a live core client and the on-disk store. The binary
 /// builds the client and store; this type only assembles them.
 pub struct CoreServer {

@@ -17,7 +17,7 @@ index_on_404 = true
 
 watch_path = ["src", "assets"]
 
-# Dev only: `dx serve` forwards /api requests to the running server (boris on
+# Dev only: `dx serve` forwards /api requests to the running daemon (on
 # :8080), so the hot-reloading UI talks to a live API. Ignored by `dx build`.
 [[web.proxy]]
 backend = "http://127.0.0.1:8080/api"

@@ -5,14 +5,10 @@ edition.workspace = true
 authors.workspace = true
 license.workspace = true
 rust-version.workspace = true
-description = "dimitri: a komrade daemon with seeded data for development"
-
-[[bin]]
-name = "dimitri"
-path = "src/main.rs"
+description = "A komrade daemon with seeded data for development"
 
 [dependencies]
-komrade.workspace = true
+komrade-daemon.workspace = true
 komrade-api-server.workspace = true
 komrade-api-spec.workspace = true
 komrade-logging.workspace = true
