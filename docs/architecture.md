@@ -51,7 +51,7 @@ A box that only hosts boards is a daemon whose machine role has `capacity = 0`.
             ▼                                               │
  ┌──────────────── komrade daemon on "home" ──────────────┐ │
  │  FACTORY "komrade"     FACTORY "website"                │ │
- │   tickets · workflows · scheduler  (sqlite per factory) │ │
+ │   issues · workflows · reconciler (sqlite per factory)  │ │
  │        │ machine client (in-process or over iroh)       │ │
  │  MACHINE role: sessions · dtach PTYs · worktrees        │ │
  └────────┬──────────────────────────┬────────────────────┘ │
@@ -167,7 +167,7 @@ deny = [
 `komrade-daemon` is a library that holds everything a daemon embeds:
 
 - the machine role (a `komrade-machine` `Client`);
-- the factories it hosts, each a board plus an orchestrator with its scheduler and reconciler loops;
+- the factories it hosts, each a board plus an orchestrator running its reconcile loop;
 - the servers: `komrade-machine-server` and `komrade-api-server` (HTTP and iroh), mounted on `komrade-net`;
 - the adapters binding `ServerOps` to the board and machine layers, and the domain ⇄ wire mapping;
 - the console bundle, embedded in the binary at build time (behind a feature, with a directory override for development), so `komrade daemon` serves the console on its own.
@@ -243,7 +243,7 @@ A factory has two parts, in two crates:
 | Part | Crate | Does | Depends on machines |
 |---|---|---|---|
 | **Board** | `komrade-factory` | the record of work: issue commands (create, move, play), workflows, queries | no |
-| **Orchestrator** | `komrade-orchestrator` | drives machines: the scheduler and the reconciler | yes, through the `Machines` port |
+| **Orchestrator** | `komrade-orchestrator` | drives machines: the reconcile loop | yes, through the `Machines` port |
 
 - The dependency points one way: the orchestrator depends on the board, never the reverse.
 - A board works without any machines, so issues can be moved by hand and board logic is tested without mocking machines.
@@ -259,39 +259,53 @@ Tickets live in komrade-owned sqlite, one database per factory, behind the `Issu
 - Tickets are not stored as files in git.
   Run state changes too often, and a factory can span several repos.
 
-### Scheduling
+### Orchestration: reconcile loop
 
-Scheduling is event-driven, with durable events:
+The orchestrator is a controller in the Kubernetes sense: it compares desired state with actual state and acts to close the gap.
 
-```
-play / move ticket ──► TicketScheduled (committed to the factory's sqlite, in the same transaction)
-                              │  in-process nudge wakes the scheduler; a periodic sweep covers missed nudges
-                              ▼
-                          Scheduler ──► Placement ──► Machines port: sessions.start(on, key)
-                              │                             │
-                              └── ticket: Running ◄─────────┘  or Waiting (machine unreachable / full)
-```
+| | Lives in | Example |
+|---|---|---|
+| **Desired state** | the issue, in the factory's sqlite | #42 is playing in `coding`, on `herdr` |
+| **Actual state** | sessions on machines and their event logs | #42's session on `herdr` is running, or exited 0 |
 
-- **`TicketScheduled` is stored, not only published.**
-  The usecase that plays a ticket writes it to an outbox table in the same transaction as the ticket change.
-  The `UseCaseEvent` bus stays best-effort and UI-only; the scheduler never depends on it for correctness.
-- **The scheduler** (in the orchestrator) consumes pending outbox entries, calls placement, starts the session, and marks the entry done.
-  After a crash or restart it simply resumes from the outbox.
-- **Placement is a port** that answers "which machine runs this ticket's phase".
-  The first and only implementation is explicit: the ticket's machine override, otherwise the factory's `default_machine`.
-  Automatic placement (labels, load, cost) can be added later as another implementation.
-- **Idempotency:** `sessions.start` carries the key `(factory, ticket, phase, attempt)`, so a retried outbox entry never starts a second session.
-- **Waiting:** if the machine is unreachable or full, the ticket stays in its phase marked as waiting for its machine, and the entry is retried later.
+There is no separate schedule or outbox: the issue row *is* the durable intent.
+
+#### Reconciling one issue
+
+Each pass looks at one issue and does at most one step; running it again is always safe.
+
+- **Should run, no session:** pick the machine (placement) and call `sessions.start`.
+- **Session running:** nothing to do, or apply the phase's policy (for example, flag it when blocked for too long).
+- **Session finished or reported done:** advance the issue through the board's commands, which may make it want to run again in the next phase.
+- **Machine unreachable or full:** mark the issue as waiting for its machine; a later pass retries.
+
+The orchestrator changes issues only through the board's commands, so its changes obey the same rules and emit the same events as changes from the console.
+
+#### When it runs
+
+- after a board command changes an issue (an in-process nudge);
+- when an event arrives on a session log it follows;
+- on a periodic sweep over all issues that are playing.
+
+Passes are level-triggered: they read current state, not the event that caused them.
+So a missed nudge, a lost event, a crash or a restart is fixed by the next pass.
+The `UseCaseEvent` bus stays best-effort and UI-only; nudges only make reconciliation faster, never correct.
+
+#### Placement
+
+Placement answers "which machine runs this issue's phase".
+The first and only implementation is explicit: the issue's machine override, otherwise the factory's `default_machine`.
+Automatic placement (labels, load, cost) can be added later behind the same call.
 
 By hand, `komrade start --on <machine> …` starts a session directly on a machine, without a factory; without `--on`, it runs locally.
 
-### Reconciliation
+#### Idempotency and recovery
 
-The orchestrator's reconciler subscribes to the event logs of the sessions its factory started, and advances issues through the board's commands.
-If a factory is down, machines keep running agents and keep logging.
-On reconnect, the factory lists its sessions and resumes each subscription from its cursor.
+- `sessions.start` carries the key `(factory, issue, phase, attempt)`, so a pass that retries a start never creates a second session.
+- The orchestrator follows each session's event log from a stored cursor.
+  If a factory is down, machines keep running agents and keep logging; on restart, the orchestrator lists its sessions, resumes each log from its cursor, and the sweep reconciles every playing issue.
 
-Machines own session truth; factories own ticket truth.
+Machines own session truth; factories own issue truth.
 
 ## How agents report back
 
@@ -411,7 +425,7 @@ crates/
   komrade-issue/        issue domain: Issue, IssueNumber, IssueTitle
   komrade-workflow/     workflow domain: Workflow, Phase, PhaseId, PhaseAction
   komrade-factory/      board application layer: issue commands and queries (was komrade-usecase)
-  komrade-orchestrator/ scheduler and reconciler; owns the Machines port
+  komrade-orchestrator/ the reconcile loop and placement; owns the Machines port
   komrade-store-sqlite/ factory persistence, one database per factory
   # UI and external API
   komrade-api-spec/  komrade-api-server/  komrade-api-client/
@@ -431,7 +445,7 @@ Naming rules:
 2. Extract `komrade-daemon` from the `komrade` library (adapters, `CoreServer`/`DevServer`, serving) and embed the console bundle; `komrade` and `dimitri` only build parts.
 3. `komrade-net`, `komrade-machine-spec`, `-server` and `-client`, served by `komrade-daemon`; the CLI talks to its own daemon; add the `cargo-deny` bans.
 4. Mesh: allowlist, `komrade machine invite|add|ls|rm`, `komrade start --on`, remote `sessions.list`, `komrade attach` across machines.
-5. Multiple factories and `komrade-orchestrator`: the `Machines` port, `default_machine` and per-ticket override, remote `sessions.start`, reconciliation from event logs.
+5. Multiple factories and `komrade-orchestrator`: the `Machines` port, `default_machine` and per-issue override, remote `sessions.start`, the reconcile loop over issues and session event logs.
 6. Agent reporting: session event log with cursors, `komrade mcp`, hook injection, phase policies for silent agents.
 7. Console over iroh: api-spec on `komrade/api/1`, iroh backend in `komrade-api-client`, browser pairing, `factories.list` with gateway forwarding, browser terminal.
 8. Optional: Linear and GitHub sync adapters.
