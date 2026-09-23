@@ -1,6 +1,7 @@
 use crate::{ApiClient, ApiError, RequestError};
 use komrade_api_spec::{
     CreateIssueRequest, IssueNumber, IssueSummary, ListIssuesResponse, MoveIssueRequest, PhaseId,
+    StartIssueRequest,
 };
 
 /// Issue endpoints have no endpoint-specific errors.
@@ -28,6 +29,14 @@ impl IssuesApi<'_> {
         request: &CreateIssueRequest,
     ) -> Result<IssueSummary, RequestError<IssuesError>> {
         self.0.post_json("/issues", request).await
+    }
+
+    /// Start work: an enabled issue in the workflow's entry phase.
+    pub async fn start(
+        &self,
+        request: &StartIssueRequest,
+    ) -> Result<IssueSummary, RequestError<IssuesError>> {
+        self.0.post_json("/issues/start", request).await
     }
 
     /// Move an issue into another phase.

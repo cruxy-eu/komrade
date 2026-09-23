@@ -1,6 +1,6 @@
 use std::future::Future;
 
-use komrade_api_spec::{CreateIssueRequest, IssueNumber, IssueSummary, PhaseId};
+use komrade_api_spec::{CreateIssueRequest, IssueNumber, IssueSummary, PhaseId, StartIssueRequest};
 
 use crate::ServerError;
 
@@ -13,6 +13,12 @@ pub trait IssuesOps: Send + Sync {
     fn create(
         &self,
         request: CreateIssueRequest,
+    ) -> impl Future<Output = Result<IssueSummary, ServerError>> + Send;
+
+    /// Start work: create an issue in the workflow's entry phase, enabled.
+    fn start(
+        &self,
+        request: StartIssueRequest,
     ) -> impl Future<Output = Result<IssueSummary, ServerError>> + Send;
 
     /// Move an issue into another phase.

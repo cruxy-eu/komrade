@@ -24,6 +24,11 @@ enum Commands {
         #[command(flatten)]
         args: cmd::InitArgs,
     },
+    /// Start work: create an enabled issue in the workflow's entry phase
+    Start {
+        #[command(flatten)]
+        args: cmd::StartArgs,
+    },
     /// Work with sessions directly, without the factory
     Session {
         #[command(subcommand)]
@@ -46,7 +51,7 @@ enum SessionCommands {
     /// Start a session: a worktree plus a tmux session, with no issue
     Start {
         #[command(flatten)]
-        args: cmd::StartArgs,
+        args: cmd::SessionStartArgs,
     },
     /// List all sessions
     #[command(alias = "ls")]
@@ -106,8 +111,9 @@ async fn main() -> ExitCode {
 
     match cli.command {
         Commands::Init { args } => run(cmd::init(args)),
+        Commands::Start { args } => run(cmd::start(args).await),
         Commands::Session { command } => match command {
-            SessionCommands::Start { args } => run(cmd::start(args)),
+            SessionCommands::Start { args } => run(cmd::session_start(args)),
             SessionCommands::List { args } => run(cmd::list(args).await),
             SessionCommands::Tree { args } => run(cmd::tree(args)),
             SessionCommands::Prune { args } => run(cmd::prune(args)),

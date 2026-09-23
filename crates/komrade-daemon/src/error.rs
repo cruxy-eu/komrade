@@ -59,6 +59,16 @@ impl HttpError for ListSessionsError {
     }
 }
 
+impl HttpError for komrade_factory::StartIssueError {
+    fn status(&self) -> StatusCode {
+        use komrade_factory::StartIssueError::*;
+        match self {
+            EmptyTitle | NoEntryPhase => StatusCode::UNPROCESSABLE_ENTITY,
+            CreateFailed => StatusCode::INTERNAL_SERVER_ERROR,
+        }
+    }
+}
+
 impl HttpError for komrade_factory::MoveIssueError {
     fn status(&self) -> StatusCode {
         use komrade_factory::MoveIssueError::*;

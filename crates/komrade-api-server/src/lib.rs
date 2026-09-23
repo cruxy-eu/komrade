@@ -26,6 +26,7 @@ pub fn router<S: ServerOps>(ops: Arc<S>) -> Router {
             "/issues",
             get(routes::issues::list::<S>).post(routes::issues::create::<S>),
         )
+        .route("/issues/start", post(routes::issues::start::<S>))
         .route("/issues/{number}", delete(routes::issues::delete::<S>))
         .route("/issues/{number}/move", post(routes::issues::move_to::<S>))
         .route("/issues/{number}/enable", post(routes::issues::enable::<S>))
@@ -57,7 +58,7 @@ mod test_support {
     use super::*;
     use komrade_api_spec::{
         CreateIssueRequest, IssueNumber, IssueSummary, IssueTitle, PhaseId, SessionSummary,
-        Workflow,
+        StartIssueRequest, Workflow,
     };
 
     #[derive(Default)]
@@ -97,6 +98,22 @@ mod test_support {
                     title: IssueTitle::new(request.title).unwrap(),
                     description: request.description,
                     enabled: false,
+                })
+            }
+        }
+
+        #[allow(clippy::manual_async_fn)]
+        fn start(
+            &self,
+            request: StartIssueRequest,
+        ) -> impl std::future::Future<Output = Result<IssueSummary, ServerError>> + Send {
+            async move {
+                Ok(IssueSummary {
+                    number: IssueNumber::from(1),
+                    phase: PhaseId::from("coding"),
+                    title: IssueTitle::new(request.title).unwrap(),
+                    description: request.description,
+                    enabled: true,
                 })
             }
         }

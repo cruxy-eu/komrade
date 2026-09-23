@@ -13,7 +13,10 @@ Done:
 - **[tmux sessions](#tmux-sessions)** (#68): every session is a tmux session on the default server, named after its worktree, so it shows up in `C-b s`; `open` and `sessionize` are one operation; dtach is no longer used; session commands live under `komrade session`.
 - **Issue lifecycle**: issues move between phases, are enabled or disabled (the desired state, stored and persisted), and are deleted through the API; the console's move, play/pause and delete are real.
 
-Next: `komrade start`, then the orchestrator and its reconcile loop.
+- **`komrade start`**: creates an enabled issue in the workflow's entry phase through the local daemon (`POST /api/issues/start`), failing clearly when no daemon runs.
+- **Local-only daemon**: the CLI reaches the daemon over a Unix socket (0600); the HTTP port binds to `127.0.0.1` by default.
+
+Next: the orchestrator and its reconcile loop.
 The full sequence is in [Build order](#build-order).
 
 ## Goals
@@ -85,7 +88,7 @@ Without it, the factory is resolved in order:
 A workflow can name an explicit entry phase to override that.
 `--on <machine>` sets the issue's machine override.
 
-`komrade start` goes through the local daemon, where the orchestrator runs; the CLI starts the daemon if it is not running.
+`komrade start` goes through the local daemon, where the orchestrator runs; if no daemon is running it fails and says to start one with `komrade daemon`.
 
 ## Overview
 
@@ -165,7 +168,12 @@ Pairing uses invite tickets:
 `komrade machine add --ssh <host>` may later be added as sugar for `ssh <host> komrade machine invite | komrade machine add -`.
 Installing and starting the daemon on a machine is the user's job.
 
-The CLI talks to its own daemon over iroh on loopback, authenticating with the daemon's key from `~/.local/share/komrade/`.
+The CLI never goes over the network to its own daemon: it talks to it over a Unix socket (`$XDG_RUNTIME_DIR/komrade/daemon.sock`, falling back to komrade's data dir), created with mode 0600 so only the owning user can connect.
+File permissions are the authentication; there is no port and no key to manage.
+iroh is only for traffic between machines and from the console.
+
+The daemon's HTTP port (console, and the HTTP API for local tools) binds to `127.0.0.1` by default.
+The HTTP API has no authentication, so exposing it on other interfaces takes an explicit `--listen`.
 
 ## Transport abstraction
 
@@ -230,8 +238,8 @@ There are two wire specs, and they never share types.
 
 | Spec crate | Audience | Transports | Encoding | Stability |
 |---|---|---|---|---|
-| `komrade-machine-spec` | daemon ↔ daemon, CLI ↔ daemon, factory ↔ machine | irpc over iroh, or in-process | postcard | internal; versioned by ALPN, machines upgrade together |
-| `komrade-api-spec` | console, external systems | irpc over iroh (`komrade/api/1`), HTTP + SSE | postcard, JSON | public; evolves compatibly |
+| `komrade-machine-spec` | daemon ↔ daemon, factory ↔ machine | irpc over iroh, or in-process | postcard | internal; versioned by ALPN, machines upgrade together |
+| `komrade-api-spec` | CLI, console, external systems | HTTP over a Unix socket (CLI), irpc over iroh (`komrade/api/1`, console), HTTP + SSE (external) | JSON, postcard | public; evolves compatibly |
 
 Each adapter maps its spec onto machine and factory types.
 Internal protocol changes never leak into the public API, and the other way round.
@@ -395,7 +403,7 @@ The machine layer never learns what a ticket is, and an agent can only affect th
 ### Path
 
 ```
-agent ──stdio──► komrade mcp ──irpc/loopback──► local daemon (machine role)
+agent ──stdio──► komrade mcp ──unix socket──► local daemon (machine role)
    appends SessionReport { seq, kind, payload } to the session's event log
         ──irpc/iroh (event subscription)──► factory that started the session
    factory usecase maps the report onto the ticket
@@ -460,7 +468,7 @@ The git forge is the only channel for code.
 |---|---|---|
 | Console → factory | api-spec over iroh (`komrade/api/1`, via relay) | tickets, board events, browser terminal |
 | External systems → factory | api-spec over HTTP + SSE | integrations, scripts, webhooks |
-| CLI → own daemon | machine-spec over iroh on loopback | local operations, proxy to the mesh |
+| CLI → own daemon | Unix socket (0600) | local operations, proxy to the mesh |
 | CLI or daemon → other machines | machine-spec over iroh | list and attach sessions |
 | Factory → machines | machine-spec, in-process or over iroh | start and stop sessions, event subscriptions, input |
 | Agent → factory | MCP, hooks or CLI → local session log → factory subscription | progress, done, blocked, comments, proposed tickets |
@@ -510,8 +518,8 @@ Naming rules:
 1. Restructure: move libraries under `crates/`, rename (`core` → `machine`, `usecase` → `factory`), move issue and phase types out of the kernel, merge `komrade-cli` and the server binary into `komrade/`; no behavior change. (Done.)
 2. Extract `komrade-daemon` from the `komrade` library (adapters, `CoreServer`, serving) and embed the console bundle; `komrade` and `komrade-dev` only build parts. (Done.)
 3. tmux sessions instead of dtach: name-based PTY handle, `TmuxPtyBackend` on the default server, `DefaultContext` switched over, `open` and `sessionize` merged, `komrade-dtach` dropped from `komrade-machine`; session commands move under `komrade session`. (Done.)
-4. Local factory loop, all on one machine: multiple factories (sqlite per factory, `-n` resolution), `komrade start` creates an enabled issue through the local daemon's HTTP API, `komrade-orchestrator` in the daemon with an in-process `Machines` port, the reconcile loop, entry phase.
-5. `komrade-net`, `komrade-machine-spec`, `-server` and `-client`, served by `komrade-daemon`; the CLI talks to its own daemon over iroh; add the `cargo-deny` bans.
+4. Local factory loop, all on one machine: multiple factories (sqlite per factory, `-n` resolution), `komrade start` creates an enabled issue through the local daemon's Unix socket, `komrade-orchestrator` in the daemon with an in-process `Machines` port, the reconcile loop, entry phase.
+5. `komrade-net`, `komrade-machine-spec`, `-server` and `-client`, served by `komrade-daemon`; the orchestrator's `Machines` port and remote machines over iroh; add the `cargo-deny` bans.
 6. Mesh: allowlist, `komrade machine invite|add|ls|rm`, `--on`, the orchestrator's `Machines` port over iroh for remote `sessions.start`, `komrade attach` across machines, remote sessions mirrored as local tmux sessions.
 7. Agent reporting: session event log with cursors, `komrade mcp`, hook injection, phase policies for silent agents.
 8. Console over iroh: api-spec on `komrade/api/1`, iroh backend in `komrade-api-client`, browser pairing, `factories.list` with gateway forwarding, browser terminal.

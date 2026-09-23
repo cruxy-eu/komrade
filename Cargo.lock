@@ -3431,12 +3431,14 @@ name = "komrade"
 version = "0.1.0"
 dependencies = [
  "clap",
+ "komrade-api-client",
  "komrade-daemon",
  "komrade-logging",
  "komrade-machine",
  "komrade-store-sqlite",
  "komrade-tmux",
  "komrade-tmux-layout",
+ "tempfile",
  "thiserror 2.0.17",
  "tokio",
  "toml",
@@ -3462,10 +3464,13 @@ dependencies = [
 name = "komrade-api-client"
 version = "0.1.0"
 dependencies = [
+ "axum",
  "komrade-api-spec",
  "reqwest",
  "serde",
+ "tempfile",
  "thiserror 2.0.17",
+ "tokio",
 ]
 
 [[package]]
@@ -3528,6 +3533,7 @@ name = "komrade-daemon"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "dirs",
  "komrade-api-server",
  "komrade-api-spec",
  "komrade-factory",
@@ -3536,6 +3542,7 @@ dependencies = [
  "komrade-store-sqlite",
  "komrade-workflow",
  "rust-embed",
+ "tempfile",
  "tokio",
  "tower-http 0.7.0",
  "tracing",

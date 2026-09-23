@@ -11,8 +11,13 @@ use dev::{DevServer, seed_issues};
 
 #[derive(Debug, Parser)]
 struct Args {
-    #[clap(long, env = "KOMRADE_PORT", default_value = "8080")]
-    port: u16,
+    /// Address for the console and the HTTP API.
+    #[clap(long, env = "KOMRADE_LISTEN", default_value = "127.0.0.1:8080")]
+    listen: SocketAddr,
+
+    /// Unix socket the CLI talks to [default: $XDG_RUNTIME_DIR/komrade/komrade-dev.sock]
+    #[clap(long)]
+    socket: Option<PathBuf>,
 
     /// Directory holding the built console bundle to serve. API-only if unset.
     #[clap(long, env = "KOMRADE_ASSETS")]
@@ -32,8 +37,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     seed_issues(&issues).await;
     let ops = Arc::new(DevServer::new(events, issues));
 
+    // A separate socket from the real daemon's, so both can run side by side.
+    let socket = args
+        .socket
+        .or_else(|| komrade_daemon::default_socket("komrade-dev"))
+        .ok_or("no location for the dev socket; pass --socket")?;
     let opts = ServeOpts {
-        addr: SocketAddr::from(([0, 0, 0, 0], args.port)),
+        listen: args.listen,
+        socket,
         assets: args.assets,
     };
     komrade_daemon::serve(ops, opts).await?;

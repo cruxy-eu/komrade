@@ -5,6 +5,7 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use komrade_api_spec::{
     CreateIssueRequest, IssueNumber, IssueSummary, ListIssuesResponse, MoveIssueRequest,
+    StartIssueRequest,
 };
 
 use crate::ops::IssuesOps;
@@ -24,6 +25,15 @@ pub async fn create<S: ServerOps>(
     Json(request): Json<CreateIssueRequest>,
 ) -> Result<(StatusCode, Json<IssueSummary>), ServerError> {
     let issue = ops.issues().create(request).await?;
+    Ok((StatusCode::CREATED, Json(issue)))
+}
+
+/// `POST /api/issues/start` — start work: an enabled issue in the entry phase.
+pub async fn start<S: ServerOps>(
+    State(ops): State<Arc<S>>,
+    Json(request): Json<StartIssueRequest>,
+) -> Result<(StatusCode, Json<IssueSummary>), ServerError> {
+    let issue = ops.issues().start(request).await?;
     Ok((StatusCode::CREATED, Json(issue)))
 }
 
@@ -114,6 +124,26 @@ mod tests {
             .unwrap();
         let issue: IssueSummary = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(issue.title.as_str(), "T");
+    }
+
+    #[tokio::test]
+    async fn start_returns_created() {
+        let app = router(Arc::new(TestOps::default()));
+        let resp = app
+            .oneshot(
+                Request::post("/api/issues/start")
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"title":"fix the login bug"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::CREATED);
+        let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let issue: IssueSummary = serde_json::from_slice(&bytes).unwrap();
+        assert!(issue.enabled);
     }
 
     #[tokio::test]

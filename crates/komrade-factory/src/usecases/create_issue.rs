@@ -66,31 +66,43 @@ impl<C: HasIssues + HasCounters + HasWorkflow> Command<C> for CreateIssueCommand
             bail!(CreateIssueError::UnknownPhase(phase));
         };
         let enabled = entered.auto_play;
-        // The number is minted before the save, on a separate connection: a
-        // failed save leaves a gap in the sequence. Acceptable — issue numbers
-        // are identifiers, not a gapless ledger.
-        let number = IssueNumber::next(&cx.counters())
-            .await
-            .or_raise(|| CreateIssueError::NumberingFailed)?;
-        let issue = Issue {
-            number,
-            phase: phase.clone(),
-            title: title.clone(),
-            description: self.description.clone(),
-            enabled,
-        };
-        cx.issues()
-            .save(issue)
-            .await
-            .or_raise(|| CreateIssueError::SaveFailed)?;
-        Ok(IssueCreatedEvent {
-            number,
-            phase,
-            title,
-            description: self.description,
-            enabled,
-        })
+        insert_issue(cx, title, self.description, phase, enabled).await
     }
+}
+
+/// Mint a number for a new issue and save it, returning the created event.
+/// Shared by the commands that create issues.
+pub(crate) async fn insert_issue<C: HasIssues + HasCounters>(
+    cx: &C,
+    title: IssueTitle,
+    description: String,
+    phase: PhaseId,
+    enabled: bool,
+) -> exn::Result<IssueCreatedEvent, CreateIssueError> {
+    // The number is minted before the save, on a separate connection: a
+    // failed save leaves a gap in the sequence. Acceptable — issue numbers
+    // are identifiers, not a gapless ledger.
+    let number = IssueNumber::next(&cx.counters())
+        .await
+        .or_raise(|| CreateIssueError::NumberingFailed)?;
+    let issue = Issue {
+        number,
+        phase: phase.clone(),
+        title: title.clone(),
+        description: description.clone(),
+        enabled,
+    };
+    cx.issues()
+        .save(issue)
+        .await
+        .or_raise(|| CreateIssueError::SaveFailed)?;
+    Ok(IssueCreatedEvent {
+        number,
+        phase,
+        title,
+        description,
+        enabled,
+    })
 }
 
 #[cfg(test)]

@@ -11,6 +11,10 @@ cargo install --path komrade
 ## Usage
 
 ```bash
+# Start work through the factory: an enabled issue in the workflow's entry
+# phase (needs a running `komrade daemon`)
+komrade start fixing api login-bug --description "The session cookie expires too early"
+
 # Start a session: a worktree with smart branch naming plus a tmux session
 komrade session start fixing api login-bug
 # Creates: ../fix-api-login-bug (worktree)

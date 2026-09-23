@@ -26,6 +26,16 @@ pub struct CreateIssueRequest {
     pub phase: Option<PhaseId>,
 }
 
+/// Request body for `POST /api/issues/start`: start work on something new.
+///
+/// The server places the issue in the workflow's entry phase, enabled.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StartIssueRequest {
+    pub title: String,
+    #[serde(default)]
+    pub description: String,
+}
+
 /// Request body for `POST /api/issues/{number}/move`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MoveIssueRequest {

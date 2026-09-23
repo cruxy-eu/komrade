@@ -194,6 +194,25 @@ impl IssuesOps for CoreIssues {
     }
 
     #[allow(clippy::manual_async_fn)]
+    fn start(
+        &self,
+        request: wire::StartIssueRequest,
+    ) -> impl Future<Output = Result<IssueSummary, ServerError>> + Send {
+        let dispatcher = self.dispatcher();
+        async move {
+            let command = komrade_factory::StartIssueCommand {
+                title: request.title,
+                description: request.description,
+            };
+            dispatcher
+                .dispatch(command)
+                .await
+                .map(convert::created_issue_summary)
+                .map_err(IntoServerError::into_server_error)
+        }
+    }
+
+    #[allow(clippy::manual_async_fn)]
     fn move_to(
         &self,
         number: wire::IssueNumber,
