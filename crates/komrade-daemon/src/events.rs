@@ -1,6 +1,6 @@
 use komrade_api_spec::Event;
 
-use super::convert;
+use crate::convert;
 use komrade_factory::UseCaseEvent;
 use tokio::sync::broadcast;
 

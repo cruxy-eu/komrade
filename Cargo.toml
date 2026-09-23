@@ -35,6 +35,7 @@ globset = "0.4"
 axum = "0.8"
 tower-http = { version = "0.7", features = ["fs", "trace"] }
 turso = "0.6.1"
+rust-embed = { version = "8", features = ["mime-guess"] }
 dioxus = { version = "0.7.9", features = ["web", "router"] }
 komrade = { path = "komrade" }
 komrade-agent = { path = "crates/komrade-agent" }
@@ -55,6 +56,7 @@ komrade-tmux = { path = "crates/komrade-tmux" }
 komrade-tmux-layout = { path = "crates/komrade-tmux-layout" }
 komrade-workflow = { path = "crates/komrade-workflow" }
 komrade-counter = { path = "crates/komrade-counter" }
+komrade-daemon = { path = "crates/komrade-daemon" }
 komrade-factory = { path = "crates/komrade-factory" }
 serde_json = "1"
 serde_yaml = "0.9"

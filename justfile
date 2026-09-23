@@ -22,26 +22,27 @@ lint: (fmt "--check") clippy
 
 check: lint test
 
-install:
-    cargo install --path komrade
+# Install komrade with the release console embedded
+install: console-release
+    cargo install --path komrade --features embed-console
 
 # Build the console WASM bundle (debug)
 console:
     dx build --package komrade-console --web
 
-# Bare API server with seeded dev sessions, no console
-dimitri *args:
-    cargo run --bin dimitri -- {{args}}
+# Build the console WASM bundle (release, the one `embed-console` embeds)
+console-release:
+    dx build --package komrade-console --web --release
 
-# Bare API server with your real sessions, no console
-boris *args:
-    cargo run --bin komrade -- daemon {{args}}
+# Dev daemon with seeded sessions and an in-memory store, API only
+dev-api *args:
+    cargo run -p komrade-dev -- {{args}}
 
-# Build the console, then serve it + seeded dev sessions (default http://127.0.0.1:8080)
+# Build the console, then serve it + the dev daemon (default http://127.0.0.1:8080)
 dev *args: console
-    KOMRADE_ASSETS="{{console_bundle}}" cargo run --bin dimitri -- {{args}}
+    KOMRADE_ASSETS="{{console_bundle}}" cargo run -p komrade-dev -- {{args}}
 
-# Build the console, then serve it + your real sessions (default http://127.0.0.1:8080)
+# Build the console, then run `komrade daemon` over your real sessions (default http://127.0.0.1:8080)
 run *args: console
     KOMRADE_ASSETS="{{console_bundle}}" cargo run --bin komrade -- daemon {{args}}
 

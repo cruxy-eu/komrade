@@ -25,8 +25,8 @@ Libraries live under `crates/`; the deliverables stay at the top level.
 
 **Deliverables (top level)**
 
-- **komrade** — The `komrade` binary: the CLI (clap derive, calls the application crates, formats output) and `komrade daemon` (the HTTP API server, "boris"). Its library holds the daemon's composition root: the adapters that bind `ServerOps` to the machine and factory layers, and the domain ⇄ wire mapping.
-- **komrade-dev** — The `dimitri` binary: a daemon with seeded sessions and an in-memory store, for development.
+- **komrade** — The `komrade` binary: the CLI (clap derive, calls the application crates, formats output) and `komrade daemon`, which builds the real parts (machine client, on-disk store) and runs `komrade-daemon`. The `embed-console` feature bakes the release console into the binary.
+- **komrade-dev** — The `komrade-dev` binary: builds seeded sessions and an in-memory store and runs `komrade-daemon`, for development (`just dev`).
 - **komrade-console** — Dioxus/WASM web console; talks to the daemon via `komrade-api-client`.
 
 **Machine layer** (sessions on one machine)
@@ -53,6 +53,10 @@ Libraries live under `crates/`; the deliverables stay at the top level.
 - **komrade-api-server** — HTTP layer over a `ServerOps` port trait it owns; depends on api-spec only. Routes under `/api`, plus an SSE event stream.
 - **komrade-api-client** — Typed HTTP client (WASM-compatible) mirroring the server; re-exports the spec types so consumers depend on the client alone.
 
+**Daemon**
+
+- **komrade-daemon** — Everything a daemon embeds, assembled from injected parts: the adapters binding `ServerOps` to the machine and factory layers (`CoreServer`), the domain ⇄ wire mapping, the event bus, and serving the API plus the console (a directory, or the embedded bundle behind `embed-console`). Never builds its own parts.
+
 **Shared**
 
 - **komrade-kernel** — Identifiers shared across layers and specs (`SessionId`) only; domain types live with their domain.
@@ -61,7 +65,7 @@ Libraries live under `crates/`; the deliverables stay at the top level.
 
 ### Key design principle
 
-The application crates (`komrade-machine`, `komrade-factory`) hold all logic. The CLI and the daemon (both in `komrade`) are thin adapters over them — the CLI in-process, the daemon over HTTP. All session orchestration (config loading, git operations, worktree creation, session management) lives in `Client` in `komrade-machine`. See SPEC.md for the full style guide.
+The application crates (`komrade-machine`, `komrade-factory`) hold all logic. The CLI and the daemon (both in `komrade`, the daemon via `komrade-daemon`) are thin adapters over them — the CLI in-process, the daemon over HTTP. All session orchestration (config loading, git operations, worktree creation, session management) lives in `Client` in `komrade-machine`. See SPEC.md for the full style guide.
 
 ### Dependency injection via Context trait
 

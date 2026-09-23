@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use clap::Args;
-use komrade::server::{CoreServer, RouterExt};
+use komrade_daemon::{CoreServer, ServeOpts};
 use komrade_machine::prelude::*;
 use komrade_machine::{Client, ConfigResolver};
 
@@ -15,7 +15,8 @@ pub struct DaemonArgs {
     #[arg(long, env = "KOMRADE_PORT", default_value = "8080")]
     pub port: u16,
 
-    /// Directory holding the built console bundle to serve. API-only if unset.
+    /// Directory holding a built console bundle to serve, overriding the
+    /// embedded one. API-only if unset and the console is not embedded.
     #[arg(long, env = "KOMRADE_ASSETS")]
     pub assets: Option<PathBuf>,
 }
@@ -30,16 +31,11 @@ pub async fn daemon(args: DaemonArgs) -> Result<(), CmdError> {
         .or_raise(|| CmdError::failed("Failed to open the store"))?;
     let ops = Arc::new(CoreServer::new(client, store));
 
-    let mut app = komrade_api_server::router(ops);
-    if let Some(assets) = &args.assets {
-        tracing::info!("serving console bundle from {}", assets.display());
-        app = app.with_console_assets(assets);
-    }
-    let app = app.with_tracing();
-
-    let addr = SocketAddr::from(([0, 0, 0, 0], args.port));
-    tracing::info!("boris reporting for duty!");
-    komrade_api_server::serve(addr, app)
+    let opts = ServeOpts {
+        addr: SocketAddr::from(([0, 0, 0, 0], args.port)),
+        assets: args.assets,
+    };
+    komrade_daemon::serve(ops, opts)
         .await
         .or_raise(|| CmdError::failed("Server failed"))?;
     Ok(())
