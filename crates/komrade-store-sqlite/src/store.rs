@@ -101,6 +101,32 @@ fn db_err(err: turso::Error) -> StoreError {
     StoreError::Database(err.to_string())
 }
 
+/// Add `column` to `table` in databases created before it existed.
+async fn add_column_if_missing(
+    conn: &turso::Connection,
+    table: &str,
+    column: &str,
+    definition: &str,
+) -> Result<(), StoreError> {
+    let mut rows = conn
+        .query(&format!("PRAGMA table_info({table})"), ())
+        .await
+        .map_err(db_err)?;
+    while let Some(row) = rows.next().await.map_err(db_err)? {
+        let name = row.get_value(1).map_err(db_err)?;
+        if name.as_text().is_some_and(|name| name == column) {
+            return Ok(());
+        }
+    }
+    conn.execute(
+        &format!("ALTER TABLE {table} ADD COLUMN {column} {definition}"),
+        (),
+    )
+    .await
+    .map_err(db_err)?;
+    Ok(())
+}
+
 /// Create every table if it does not already exist.
 async fn migrate(conn: &turso::Connection) -> Result<(), StoreError> {
     conn.execute(
@@ -108,12 +134,14 @@ async fn migrate(conn: &turso::Connection) -> Result<(), StoreError> {
             number      INTEGER PRIMARY KEY,
             phase       TEXT NOT NULL,
             title       TEXT NOT NULL,
-            description TEXT NOT NULL
+            description TEXT NOT NULL,
+            enabled     INTEGER NOT NULL DEFAULT 0
         )"#,
         (),
     )
     .await
     .map_err(db_err)?;
+    add_column_if_missing(conn, "issues", "enabled", "INTEGER NOT NULL DEFAULT 0").await?;
     conn.execute(
         r#"CREATE TABLE IF NOT EXISTS counters (
             name  TEXT PRIMARY KEY,
@@ -124,4 +152,50 @@ async fn migrate(conn: &turso::Connection) -> Result<(), StoreError> {
     .await
     .map_err(db_err)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use komrade_issue::{IssueNumber, IssueRepository};
+
+    use super::*;
+
+    #[tokio::test]
+    async fn opening_an_older_database_adds_the_enabled_column() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("komrade.db");
+        {
+            let db = Builder::new_local(path.to_str().unwrap())
+                .build()
+                .await
+                .unwrap();
+            let conn = db.connect().unwrap();
+            conn.execute(
+                "CREATE TABLE issues (number INTEGER PRIMARY KEY, phase TEXT NOT NULL, \
+                 title TEXT NOT NULL, description TEXT NOT NULL)",
+                (),
+            )
+            .await
+            .unwrap();
+            conn.execute(
+                "INSERT INTO issues VALUES (1, 'backlog', 'Old issue', '')",
+                (),
+            )
+            .await
+            .unwrap();
+        }
+
+        let store = SqliteStore::open_at(&path).await.unwrap();
+        let issue = store
+            .issues()
+            .get(&IssueNumber::from(1))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(issue.title.as_str(), "Old issue");
+        assert!(!issue.enabled);
+
+        // Opening again is a no-op, not a duplicate-column error.
+        SqliteStore::open_at(&path).await.unwrap();
+    }
 }

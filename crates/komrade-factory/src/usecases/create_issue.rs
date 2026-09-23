@@ -1,9 +1,8 @@
 //! `create_issue`: create an issue in a workflow phase (defaulting to backlog).
 //!
 //! Spans two domains — it reads the workflow (from the context) to validate
-//! the phase, then writes an issue. Landing in a phase can *trigger* actions
-//! (auto_play); that is a downstream reactor on [`IssueCreatedEvent`], not this
-//! command's concern.
+//! the phase, then writes an issue. Landing in an auto-play phase enables the
+//! issue as enabled; acting on that is the orchestrator's job, not this command's.
 
 use exn::{ResultExt, bail};
 use komrade_issue::{Issue, IssueRepository, NextIssueNumber};
@@ -19,6 +18,7 @@ pub struct IssueCreatedEvent {
     pub phase: PhaseId,
     pub title: IssueTitle,
     pub description: String,
+    pub enabled: bool,
 }
 
 impl Event for IssueCreatedEvent {}
@@ -61,9 +61,11 @@ impl<C: HasIssues + HasCounters + HasWorkflow> Command<C> for CreateIssueCommand
     async fn handle(self, cx: &C) -> exn::Result<IssueCreatedEvent, CreateIssueError> {
         let title = IssueTitle::new(self.title).or_raise(|| CreateIssueError::EmptyTitle)?;
         let phase = self.phase.unwrap_or_else(|| PhaseId::from("backlog"));
-        if cx.workflow().phase(&phase).is_none() {
+        let workflow = cx.workflow();
+        let Some(entered) = workflow.phase(&phase) else {
             bail!(CreateIssueError::UnknownPhase(phase));
-        }
+        };
+        let enabled = entered.auto_play;
         // The number is minted before the save, on a separate connection: a
         // failed save leaves a gap in the sequence. Acceptable — issue numbers
         // are identifiers, not a gapless ledger.
@@ -75,6 +77,7 @@ impl<C: HasIssues + HasCounters + HasWorkflow> Command<C> for CreateIssueCommand
             phase: phase.clone(),
             title: title.clone(),
             description: self.description.clone(),
+            enabled,
         };
         cx.issues()
             .save(issue)
@@ -85,6 +88,7 @@ impl<C: HasIssues + HasCounters + HasWorkflow> Command<C> for CreateIssueCommand
             phase,
             title,
             description: self.description,
+            enabled,
         })
     }
 }
@@ -113,9 +117,24 @@ mod tests {
             phase: PhaseId::from("backlog"),
             title: IssueTitle::new("T").unwrap(),
             description: "D".into(),
+            enabled: false,
         };
         assert_eq!(created, expected);
         assert_eq!(app.published(), [UseCaseEvent::IssueCreated(expected)]);
+    }
+
+    #[tokio::test]
+    async fn creating_in_an_auto_play_phase_enables_the_issue() {
+        let app = TestApp::new();
+        let created = app
+            .dispatch(CreateIssueCommand {
+                title: "T".into(),
+                description: "D".into(),
+                phase: Some(PhaseId::from("coding")),
+            })
+            .await
+            .unwrap();
+        assert!(created.enabled);
     }
 
     #[tokio::test]

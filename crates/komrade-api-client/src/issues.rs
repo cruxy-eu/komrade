@@ -1,7 +1,9 @@
 use crate::{ApiClient, ApiError, RequestError};
-use komrade_api_spec::{CreateIssueRequest, IssueSummary, ListIssuesResponse};
+use komrade_api_spec::{
+    CreateIssueRequest, IssueNumber, IssueSummary, ListIssuesResponse, MoveIssueRequest, PhaseId,
+};
 
-/// Listing issues has no endpoint-specific errors.
+/// Issue endpoints have no endpoint-specific errors.
 ///
 /// Uninhabited: an issues call can only ever fail generically (see
 /// [`RequestError`]).
@@ -26,5 +28,36 @@ impl IssuesApi<'_> {
         request: &CreateIssueRequest,
     ) -> Result<IssueSummary, RequestError<IssuesError>> {
         self.0.post_json("/issues", request).await
+    }
+
+    /// Move an issue into another phase.
+    pub async fn move_to(
+        &self,
+        number: IssueNumber,
+        phase: PhaseId,
+    ) -> Result<(), RequestError<IssuesError>> {
+        self.0
+            .post_body(
+                &format!("/issues/{number}/move"),
+                &MoveIssueRequest { phase },
+            )
+            .await
+    }
+
+    /// Enable an issue in its phase.
+    pub async fn enable(&self, number: IssueNumber) -> Result<(), RequestError<IssuesError>> {
+        self.0.post_empty(&format!("/issues/{number}/enable")).await
+    }
+
+    /// Disable an issue in its phase.
+    pub async fn disable(&self, number: IssueNumber) -> Result<(), RequestError<IssuesError>> {
+        self.0
+            .post_empty(&format!("/issues/{number}/disable"))
+            .await
+    }
+
+    /// Delete an issue.
+    pub async fn delete(&self, number: IssueNumber) -> Result<(), RequestError<IssuesError>> {
+        self.0.delete(&format!("/issues/{number}")).await
     }
 }

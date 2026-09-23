@@ -13,7 +13,18 @@ pub enum Event {
         phase: PhaseId,
         title: IssueTitle,
         description: String,
+        enabled: bool,
     },
+    /// An issue moved into another phase.
+    IssueMoved {
+        number: IssueNumber,
+        phase: PhaseId,
+        enabled: bool,
+    },
+    /// An issue was enabled or disabled.
+    IssueEnabledChanged { number: IssueNumber, enabled: bool },
+    /// An issue was deleted.
+    IssueDeleted { number: IssueNumber },
 }
 
 #[cfg(test)]
@@ -38,13 +49,47 @@ mod tests {
             phase: PhaseId::new("backlog"),
             title: IssueTitle::new("Add dark mode").unwrap(),
             description: "Respect the system preference.".into(),
+            enabled: false,
         };
         let json = serde_json::to_string(&event).unwrap();
         assert_eq!(
             json,
-            r#"{"type":"issue_created","number":7,"phase":"backlog","title":"Add dark mode","description":"Respect the system preference."}"#
+            r#"{"type":"issue_created","number":7,"phase":"backlog","title":"Add dark mode","description":"Respect the system preference.","enabled":false}"#
         );
         let back: Event = serde_json::from_str(&json).unwrap();
         assert_eq!(back, event);
+    }
+
+    #[test]
+    fn issue_lifecycle_events_roundtrip() {
+        let events = [
+            (
+                Event::IssueMoved {
+                    number: IssueNumber::from(7),
+                    phase: PhaseId::new("coding"),
+                    enabled: true,
+                },
+                r#"{"type":"issue_moved","number":7,"phase":"coding","enabled":true}"#,
+            ),
+            (
+                Event::IssueEnabledChanged {
+                    number: IssueNumber::from(7),
+                    enabled: false,
+                },
+                r#"{"type":"issue_enabled_changed","number":7,"enabled":false}"#,
+            ),
+            (
+                Event::IssueDeleted {
+                    number: IssueNumber::from(7),
+                },
+                r#"{"type":"issue_deleted","number":7}"#,
+            ),
+        ];
+        for (event, expected) in events {
+            let json = serde_json::to_string(&event).unwrap();
+            assert_eq!(json, expected);
+            let back: Event = serde_json::from_str(&json).unwrap();
+            assert_eq!(back, event);
+        }
     }
 }

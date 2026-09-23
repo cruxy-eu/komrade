@@ -12,6 +12,7 @@ pub fn issue_summary(issue: Issue) -> IssueSummary {
         phase: phase_id(issue.phase),
         title: issue_title(issue.title),
         description: issue.description,
+        enabled: issue.enabled,
     }
 }
 
@@ -22,6 +23,7 @@ pub fn created_issue_summary(created: IssueCreatedEvent) -> IssueSummary {
         phase: phase_id(created.phase),
         title: issue_title(created.title),
         description: created.description,
+        enabled: created.enabled,
     }
 }
 
@@ -59,6 +61,11 @@ pub fn issue_title(title: IssueTitle) -> wire::IssueTitle {
 
 pub fn phase_id(id: PhaseId) -> wire::PhaseId {
     wire::PhaseId::new(id.as_str())
+}
+
+/// Parse a wire issue number into the domain one.
+pub fn domain_issue_number(number: wire::IssueNumber) -> IssueNumber {
+    IssueNumber::new(number.value())
 }
 
 /// Parse a wire phase id into the domain one.

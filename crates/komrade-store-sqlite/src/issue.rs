@@ -22,7 +22,10 @@ impl IssueRepository for SqliteIssueRepository {
     async fn list(&self) -> Result<Vec<Issue>, IssueRepositoryError> {
         let conn = crate::connect(&self.db).map_err(backend)?;
         let mut rows = conn
-            .query("SELECT number, phase, title, description FROM issues", ())
+            .query(
+                "SELECT number, phase, title, description, enabled FROM issues",
+                (),
+            )
             .await
             .map_err(backend)?;
         let mut issues = Vec::new();
@@ -36,7 +39,7 @@ impl IssueRepository for SqliteIssueRepository {
         let conn = crate::connect(&self.db).map_err(backend)?;
         let mut rows = conn
             .query(
-                "SELECT number, phase, title, description FROM issues WHERE number = ?1",
+                "SELECT number, phase, title, description, enabled FROM issues WHERE number = ?1",
                 [number.value() as i64],
             )
             .await
@@ -50,13 +53,14 @@ impl IssueRepository for SqliteIssueRepository {
     async fn save(&self, issue: Issue) -> Result<(), IssueRepositoryError> {
         let conn = crate::connect(&self.db).map_err(backend)?;
         conn.execute(
-            "INSERT OR REPLACE INTO issues (number, phase, title, description) \
-             VALUES (?1, ?2, ?3, ?4)",
+            "INSERT OR REPLACE INTO issues (number, phase, title, description, enabled) \
+             VALUES (?1, ?2, ?3, ?4, ?5)",
             (
                 issue.number.value() as i64,
                 issue.phase.as_str().to_string(),
                 String::from(issue.title),
                 issue.description,
+                i64::from(issue.enabled),
             ),
         )
         .await
@@ -100,14 +104,18 @@ fn text(row: &turso::Row, idx: usize) -> Result<String, IssueRepositoryError> {
         .ok_or_else(|| IssueRepositoryError::Backend(format!("column {idx} is not text")))
 }
 
-/// Read an integer column as an [`IssueNumber`].
-fn issue_number(row: &turso::Row, idx: usize) -> Result<IssueNumber, IssueRepositoryError> {
-    let n = *row
-        .get_value(idx)
+/// Read an integer column, erroring if it is missing or not an integer.
+fn integer(row: &turso::Row, idx: usize) -> Result<i64, IssueRepositoryError> {
+    row.get_value(idx)
         .map_err(backend)?
         .as_integer()
-        .ok_or_else(|| IssueRepositoryError::Backend(format!("column {idx} is not an integer")))?;
-    Ok(IssueNumber::from(n as u64))
+        .copied()
+        .ok_or_else(|| IssueRepositoryError::Backend(format!("column {idx} is not an integer")))
+}
+
+/// Read an integer column as an [`IssueNumber`].
+fn issue_number(row: &turso::Row, idx: usize) -> Result<IssueNumber, IssueRepositoryError> {
+    Ok(IssueNumber::from(integer(row, idx)? as u64))
 }
 
 /// Rebuild an [`Issue`] from a result row.
@@ -120,6 +128,7 @@ fn row_to_issue(row: &turso::Row) -> Result<Issue, IssueRepositoryError> {
         phase: PhaseId::from(text(row, 1)?),
         title,
         description: text(row, 3)?,
+        enabled: integer(row, 4)? != 0,
     })
 }
 
@@ -137,6 +146,7 @@ mod tests {
             phase: PhaseId::new("backlog"),
             title: IssueTitle::new("First").unwrap(),
             description: "desc".into(),
+            enabled: false,
         }
     }
 
@@ -183,6 +193,16 @@ mod tests {
         writer.save(issue(7)).await.unwrap();
         // The second repository sees the first's write: same database, WAL mode.
         assert!(reader.get(&IssueNumber::from(7)).await.unwrap().is_some());
+    }
+
+    #[tokio::test]
+    async fn enabled_round_trips() {
+        let repo = seeded().await;
+        let mut issue = repo.get(&IssueNumber::from(1)).await.unwrap().unwrap();
+        issue.enable();
+        repo.save(issue).await.unwrap();
+        let got = repo.get(&IssueNumber::from(1)).await.unwrap().unwrap();
+        assert!(got.enabled);
     }
 
     #[tokio::test]

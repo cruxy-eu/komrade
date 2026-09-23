@@ -26,6 +26,13 @@ pub fn router<S: ServerOps>(ops: Arc<S>) -> Router {
             "/issues",
             get(routes::issues::list::<S>).post(routes::issues::create::<S>),
         )
+        .route("/issues/{number}", delete(routes::issues::delete::<S>))
+        .route("/issues/{number}/move", post(routes::issues::move_to::<S>))
+        .route("/issues/{number}/enable", post(routes::issues::enable::<S>))
+        .route(
+            "/issues/{number}/disable",
+            post(routes::issues::disable::<S>),
+        )
         .route("/workflow", get(routes::workflow::get::<S>))
         .with_state(ops);
     Router::new().nest("/api", api)
@@ -89,8 +96,35 @@ mod test_support {
                     phase: request.phase.unwrap_or_else(|| PhaseId::from("backlog")),
                     title: IssueTitle::new(request.title).unwrap(),
                     description: request.description,
+                    enabled: false,
                 })
             }
+        }
+
+        #[allow(clippy::manual_async_fn)]
+        fn move_to(
+            &self,
+            _number: IssueNumber,
+            _phase: PhaseId,
+        ) -> impl std::future::Future<Output = Result<(), ServerError>> + Send {
+            async { Ok(()) }
+        }
+
+        #[allow(clippy::manual_async_fn)]
+        fn set_enabled(
+            &self,
+            _number: IssueNumber,
+            _enabled: bool,
+        ) -> impl std::future::Future<Output = Result<(), ServerError>> + Send {
+            async { Ok(()) }
+        }
+
+        #[allow(clippy::manual_async_fn)]
+        fn delete(
+            &self,
+            _number: IssueNumber,
+        ) -> impl std::future::Future<Output = Result<(), ServerError>> + Send {
+            async { Ok(()) }
         }
     }
 

@@ -16,8 +16,8 @@ pub use workflow::{WorkflowApi, WorkflowError};
 // consumers depend on the client alone, not on komrade-api-spec directly.
 pub use komrade_api_spec::{
     CreateIssueRequest, Event, HealthResponse, IssueNumber, IssueSummary, IssueTitle,
-    IssueTitleError, ListIssuesResponse, Phase, PhaseAction, PhaseId, SessionId, SessionSummary,
-    Workflow,
+    IssueTitleError, ListIssuesResponse, MoveIssueRequest, Phase, PhaseAction, PhaseId, SessionId,
+    SessionSummary, Workflow,
 };
 
 #[derive(Clone)]
@@ -91,6 +91,15 @@ impl ApiClient {
         } else {
             Err(Self::error(resp).await)
         }
+    }
+
+    /// POST a JSON body with no response body; succeeds on any 2xx.
+    pub(crate) async fn post_body<B, E>(&self, path: &str, body: &B) -> Result<(), RequestError<E>>
+    where
+        B: serde::Serialize,
+        E: ApiError,
+    {
+        Self::drain(self.client.post(self.url(path)).json(body)).await
     }
 
     /// DELETE with no response body; succeeds on any 2xx.

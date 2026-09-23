@@ -59,6 +59,37 @@ impl HttpError for ListSessionsError {
     }
 }
 
+impl HttpError for komrade_factory::MoveIssueError {
+    fn status(&self) -> StatusCode {
+        use komrade_factory::MoveIssueError::*;
+        match self {
+            NotFound(_) => StatusCode::NOT_FOUND,
+            UnknownPhase(_) => StatusCode::UNPROCESSABLE_ENTITY,
+            SaveFailed => StatusCode::INTERNAL_SERVER_ERROR,
+        }
+    }
+}
+
+impl HttpError for komrade_factory::SetIssueEnabledError {
+    fn status(&self) -> StatusCode {
+        use komrade_factory::SetIssueEnabledError::*;
+        match self {
+            NotFound(_) => StatusCode::NOT_FOUND,
+            SaveFailed => StatusCode::INTERNAL_SERVER_ERROR,
+        }
+    }
+}
+
+impl HttpError for komrade_factory::DeleteIssueError {
+    fn status(&self) -> StatusCode {
+        use komrade_factory::DeleteIssueError::*;
+        match self {
+            NotFound(_) => StatusCode::NOT_FOUND,
+            DeleteFailed => StatusCode::INTERNAL_SERVER_ERROR,
+        }
+    }
+}
+
 impl HttpError for komrade_factory::CreateIssueError {
     fn status(&self) -> StatusCode {
         use komrade_factory::CreateIssueError::*;
