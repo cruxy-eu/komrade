@@ -15,7 +15,7 @@ use komrade_api_client::{ApiClient, CreateIssueRequest, Event, IssueSummary, Pha
 
 use crate::app::core::client::use_api_client;
 use crate::app::core::events::use_console_events;
-use crate::app::features::tickets::{Ticket, TicketId, TicketState};
+use crate::app::features::tickets::{Ticket, TicketId};
 
 /// Shared, reactive access to all board tickets.
 #[derive(Clone)]
@@ -39,24 +39,41 @@ impl TicketsStore {
         self.tickets.get(id.clone()).map(|ticket| ticket.cloned())
     }
 
-    /// Delete a ticket.
+    /// Delete a ticket's issue via the API.
+    ///
+    /// The card disappears when the resulting `IssueDeleted` event arrives.
     pub fn remove(&self, id: &TicketId) {
-        let mut tickets = self.tickets;
-        tickets.remove(id);
+        let client = self.client.clone();
+        let number = id.0;
+        spawn(async move {
+            let _ = client.issues().delete(number).await;
+        });
     }
 
-    /// Move a ticket's issue into a different phase (drag-drop).
+    /// Move a ticket's issue into a different phase (drag-drop) via the API.
+    ///
+    /// The server decides whether the issue is enabled there (auto-play); the
+    /// card updates when the resulting `IssueMoved` event arrives.
     pub fn move_to(&self, id: &TicketId, phase: PhaseId) {
-        if let Some(mut ticket) = self.tickets.get(id.clone()) {
-            ticket.write().issue.phase = phase;
-        }
+        let client = self.client.clone();
+        let number = id.0;
+        spawn(async move {
+            let _ = client.issues().move_to(number, phase).await;
+        });
     }
 
-    /// Set a ticket's mock run-state (play/pause).
-    pub fn set_state(&self, id: &TicketId, state: TicketState) {
-        if let Some(mut ticket) = self.tickets.get(id.clone()) {
-            ticket.write().state = state;
-        }
+    /// Enable or disable a ticket's issue via the API.
+    pub fn set_enabled(&self, id: &TicketId, enabled: bool) {
+        let client = self.client.clone();
+        let number = id.0;
+        spawn(async move {
+            let issues = client.issues();
+            let _ = if enabled {
+                issues.enable(number).await
+            } else {
+                issues.disable(number).await
+            };
+        });
     }
 
     /// Create a ticket via the API.
@@ -103,22 +120,43 @@ pub fn use_tickets_store_provider() {
         }
     });
 
-    use_console_events(move |event| {
-        if let Event::IssueCreated {
+    use_console_events(move |event| match event {
+        Event::IssueCreated {
             number,
             phase,
             title,
             description,
-        } = event
-        {
+            enabled,
+        } => {
             let ticket = Ticket::new(IssueSummary {
                 number,
                 phase,
                 title,
                 description,
+                enabled,
             });
             tickets.write().insert(ticket.id.clone(), ticket);
         }
+        Event::IssueMoved {
+            number,
+            phase,
+            enabled,
+        } => {
+            if let Some(mut ticket) = tickets.get(TicketId(number)) {
+                let mut ticket = ticket.write();
+                ticket.issue.phase = phase;
+                ticket.issue.enabled = enabled;
+            }
+        }
+        Event::IssueEnabledChanged { number, enabled } => {
+            if let Some(mut ticket) = tickets.get(TicketId(number)) {
+                ticket.write().issue.enabled = enabled;
+            }
+        }
+        Event::IssueDeleted { number } => {
+            tickets.write().remove(&TicketId(number));
+        }
+        Event::SessionRemoved { .. } => {}
     });
 }
 

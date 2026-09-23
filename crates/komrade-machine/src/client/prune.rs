@@ -74,14 +74,14 @@ pub fn prune_sessions<C: Context>(
         // Kill PTY process if still running
         if let Some(pty_backend) = context.pty()
             && let Ok(pty) = pty_backend.connect(&session.pty_name())
-                && let Err(e) = pty.kill()
-            {
-                tracing::debug!(
-                    session_id = %session.id,
-                    error = %e,
-                    "Failed to kill PTY process during prune"
-                );
-            }
+            && let Err(e) = pty.kill()
+        {
+            tracing::debug!(
+                session_id = %session.id,
+                error = %e,
+                "Failed to kill PTY process during prune"
+            );
+        }
 
         sessions
             .remove(&session.id)

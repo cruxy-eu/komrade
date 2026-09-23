@@ -4,6 +4,9 @@
 //! [`Event`]; a usecase that returns anything else does not compile.
 
 use crate::usecases::create_issue::IssueCreatedEvent;
+use crate::usecases::delete_issue::IssueDeletedEvent;
+use crate::usecases::move_issue::IssueMovedEvent;
+use crate::usecases::set_issue_enabled::IssueEnabledChangedEvent;
 
 /// The closed set of usecase events.
 ///
@@ -14,6 +17,12 @@ use crate::usecases::create_issue::IssueCreatedEvent;
 pub enum UseCaseEvent {
     /// An issue was created.
     IssueCreated(IssueCreatedEvent),
+    /// An issue moved into another phase.
+    IssueMoved(IssueMovedEvent),
+    /// An issue was enabled or disabled.
+    IssueEnabledChanged(IssueEnabledChangedEvent),
+    /// An issue was deleted.
+    IssueDeleted(IssueDeletedEvent),
 }
 
 /// A domain event describing something that happened. Every event folds into

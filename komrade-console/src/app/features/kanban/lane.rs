@@ -1,7 +1,7 @@
 //! Lanes: the board's columns.
 //!
-//! [`Lane`] is the extension seam — it defines how a column selects its tickets,
-//! what dropping a ticket onto it does, and what playing a ticket in it runs.
+//! [`Lane`] is the extension seam — it defines how a column selects its tickets
+//! and what dropping a ticket onto it does.
 //! [`PhaseLane`] is the one implementation today (a column backed by a workflow
 //! phase). New column kinds — group-by-agent, group-by-assignee — become new
 //! `Lane` impls without touching the tickets or workflow domains.
@@ -12,14 +12,14 @@ use komrade_api_client::IssueTitle;
 
 use crate::app::features::tickets::states::store::{TicketsStore, use_tickets_store};
 use crate::app::features::tickets::{Ticket, TicketId};
+use crate::app::features::workflow::Phase;
 use crate::app::features::workflow::states::store::use_workflow_store;
-use crate::app::features::workflow::{Phase, PhaseAction};
 use crate::app::shared::components::icons::{Icon, IconName};
 
 use super::card::TicketCard;
-use super::{play_ticket, use_dragged_ticket};
+use super::use_dragged_ticket;
 
-/// A board column. Implementations decide grouping, drop behavior, and action.
+/// A board column. Implementations decide grouping and drop behavior.
 pub trait Lane {
     /// Column heading.
     fn title(&self) -> String;
@@ -27,10 +27,6 @@ pub trait Lane {
     fn tickets(&self, store: &TicketsStore) -> Vec<Ticket>;
     /// Make `id` belong to this lane (drag-drop target).
     fn accept(&self, store: &TicketsStore, id: &TicketId);
-    /// Whether dropping a ticket here starts it playing immediately.
-    fn auto_play(&self) -> bool;
-    /// The action a ticket in this lane runs when played.
-    fn action(&self) -> PhaseAction;
 }
 
 /// A lane backed by a single workflow [`Phase`].
@@ -54,14 +50,6 @@ impl Lane for PhaseLane {
 
     fn accept(&self, store: &TicketsStore, id: &TicketId) {
         store.move_to(id, self.phase.id.clone());
-    }
-
-    fn auto_play(&self) -> bool {
-        self.phase.auto_play
-    }
-
-    fn action(&self) -> PhaseAction {
-        self.phase.action.clone()
     }
 }
 
@@ -89,9 +77,6 @@ pub fn LaneColumn(phase: Phase) -> Element {
                     phase: phase.clone(),
                 };
                 lane.accept(&store, &id);
-                if lane.auto_play() {
-                    play_ticket(&store, &lane.action(), &id);
-                }
             }
             dragged.set(None);
         }

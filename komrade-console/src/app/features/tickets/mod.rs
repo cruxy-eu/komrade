@@ -1,9 +1,10 @@
 //! The board's ticket: a card wrapping an issue plus derived board state.
 //!
 //! An *issue* (fetched from the api as [`IssueSummary`]) is the persistent
-//! record. A *ticket* is what the board renders: the issue plus run-state, and
-//! later the attached session, progress, agent, and so on. Components render a
-//! [`Ticket`], never the raw wire type.
+//! record, including whether it is enabled (the desired state). A *ticket* is
+//! what the board renders: the issue plus, later, its run status from the
+//! orchestrator, the attached session, progress, and so on. Components render
+//! a [`Ticket`], never the raw wire type.
 
 pub mod states;
 
@@ -23,39 +24,21 @@ impl std::fmt::Display for TicketId {
     }
 }
 
-/// Run-state of a ticket on the board.
-///
-/// Derived, not persisted — it will come from the issue's attached session.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TicketState {
-    Idle,
-    Running,
-    Paused,
-}
-
-impl TicketState {
-    pub fn is_running(self) -> bool {
-        matches!(self, TicketState::Running)
-    }
-}
-
-/// A card on the board: an issue plus its derived run-state.
+/// A card on the board: an issue, and later its derived run status.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Ticket {
     pub id: TicketId,
     pub issue: IssueSummary,
-    pub state: TicketState,
 }
 
 impl Ticket {
-    /// A ticket wrapping `issue`, idle until a session says otherwise.
+    /// A ticket wrapping `issue`.
     ///
     /// Its id is derived from the issue's number for now.
     pub fn new(issue: IssueSummary) -> Self {
         Self {
             id: TicketId(issue.number),
             issue,
-            state: TicketState::Idle,
         }
     }
 }

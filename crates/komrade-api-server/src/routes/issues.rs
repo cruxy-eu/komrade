@@ -1,9 +1,11 @@
 use std::sync::Arc;
 
 use axum::Json;
-use axum::extract::State;
+use axum::extract::{Path, State};
 use axum::http::StatusCode;
-use komrade_api_spec::{CreateIssueRequest, IssueSummary, ListIssuesResponse};
+use komrade_api_spec::{
+    CreateIssueRequest, IssueNumber, IssueSummary, ListIssuesResponse, MoveIssueRequest,
+};
 
 use crate::ops::IssuesOps;
 use crate::{ServerError, ServerOps};
@@ -23,6 +25,49 @@ pub async fn create<S: ServerOps>(
 ) -> Result<(StatusCode, Json<IssueSummary>), ServerError> {
     let issue = ops.issues().create(request).await?;
     Ok((StatusCode::CREATED, Json(issue)))
+}
+
+/// `POST /api/issues/{number}/move` — move an issue into another phase.
+pub async fn move_to<S: ServerOps>(
+    State(ops): State<Arc<S>>,
+    Path(number): Path<u64>,
+    Json(request): Json<MoveIssueRequest>,
+) -> Result<StatusCode, ServerError> {
+    ops.issues()
+        .move_to(IssueNumber::from(number), request.phase)
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// `POST /api/issues/{number}/enable` — enable an issue in its phase.
+pub async fn enable<S: ServerOps>(
+    State(ops): State<Arc<S>>,
+    Path(number): Path<u64>,
+) -> Result<StatusCode, ServerError> {
+    ops.issues()
+        .set_enabled(IssueNumber::from(number), true)
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// `POST /api/issues/{number}/disable` — disable an issue in its phase.
+pub async fn disable<S: ServerOps>(
+    State(ops): State<Arc<S>>,
+    Path(number): Path<u64>,
+) -> Result<StatusCode, ServerError> {
+    ops.issues()
+        .set_enabled(IssueNumber::from(number), false)
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// `DELETE /api/issues/{number}` — delete an issue.
+pub async fn delete<S: ServerOps>(
+    State(ops): State<Arc<S>>,
+    Path(number): Path<u64>,
+) -> Result<StatusCode, ServerError> {
+    ops.issues().delete(IssueNumber::from(number)).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[cfg(test)]
@@ -69,5 +114,30 @@ mod tests {
             .unwrap();
         let issue: IssueSummary = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(issue.title.as_str(), "T");
+    }
+
+    #[tokio::test]
+    async fn lifecycle_routes_return_no_content() {
+        let requests = [
+            Request::post("/api/issues/1/move")
+                .header("content-type", "application/json")
+                .body(Body::from(r#"{"phase":"coding"}"#))
+                .unwrap(),
+            Request::post("/api/issues/1/enable")
+                .body(Body::empty())
+                .unwrap(),
+            Request::post("/api/issues/1/disable")
+                .body(Body::empty())
+                .unwrap(),
+            Request::delete("/api/issues/1")
+                .body(Body::empty())
+                .unwrap(),
+        ];
+        for request in requests {
+            let app = router(Arc::new(TestOps::default()));
+            let path = request.uri().path().to_string();
+            let resp = app.oneshot(request).await.unwrap();
+            assert_eq!(resp.status(), StatusCode::NO_CONTENT, "{path}");
+        }
     }
 }

@@ -65,6 +65,19 @@ fn wire_event(event: UseCaseEvent) -> Event {
             phase: convert::phase_id(e.phase),
             title: convert::issue_title(e.title),
             description: e.description,
+            enabled: e.enabled,
+        },
+        UseCaseEvent::IssueMoved(e) => Event::IssueMoved {
+            number: convert::issue_number(e.number),
+            phase: convert::phase_id(e.phase),
+            enabled: e.enabled,
+        },
+        UseCaseEvent::IssueEnabledChanged(e) => Event::IssueEnabledChanged {
+            number: convert::issue_number(e.number),
+            enabled: e.enabled,
+        },
+        UseCaseEvent::IssueDeleted(e) => Event::IssueDeleted {
+            number: convert::issue_number(e.number),
         },
     }
 }
@@ -90,6 +103,7 @@ mod tests {
                 phase: PhaseId::from("backlog"),
                 title: IssueTitle::new("Add dark mode").unwrap(),
                 description: "Respect the system preference.".into(),
+                enabled: false,
             }
             .into(),
         );
@@ -101,6 +115,7 @@ mod tests {
                 phase: wire::PhaseId::from("backlog"),
                 title: wire::IssueTitle::new("Add dark mode").unwrap(),
                 description: "Respect the system preference.".into(),
+                enabled: false,
             }
         );
     }

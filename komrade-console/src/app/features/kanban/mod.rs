@@ -8,11 +8,8 @@ pub mod card;
 pub mod lane;
 
 use dioxus::prelude::*;
-use wasm_bindgen::JsValue;
 
-use crate::app::features::tickets::states::store::TicketsStore;
-use crate::app::features::tickets::{TicketId, TicketState};
-use crate::app::features::workflow::PhaseAction;
+use crate::app::features::tickets::TicketId;
 use crate::app::features::workflow::states::store::use_workflow_store;
 use crate::app::shared::components::page_header::PageHeader;
 
@@ -42,26 +39,4 @@ pub fn KanbanBoard() -> Element {
 /// The signal holding the id of the ticket being dragged (if any).
 pub fn use_dragged_ticket() -> Signal<Option<TicketId>> {
     use_context::<Signal<Option<TicketId>>>()
-}
-
-/// Mock "play": resolve a lane's action and record intent, then mark the ticket
-/// running. This is the single seam that later becomes a real call to the daemon
-/// (start a session / run a command) instead of a console log.
-pub fn play_ticket(store: &TicketsStore, action: &PhaseAction, id: &TicketId) {
-    let Some(ticket) = store.get(id) else { return };
-    match action {
-        PhaseAction::None => {}
-        PhaseAction::StartAgent { agent_ids } => log(&format!(
-            "[mock] would start agent(s) {agent_ids:?} for ticket {id} — prompt: {:?}",
-            ticket.issue.description
-        )),
-        PhaseAction::RunCmd { command } => {
-            log(&format!("[mock] would run `{command}` for ticket {id}"))
-        }
-    }
-    store.set_state(id, TicketState::Running);
-}
-
-fn log(message: &str) {
-    web_sys::console::log_1(&JsValue::from_str(message));
 }

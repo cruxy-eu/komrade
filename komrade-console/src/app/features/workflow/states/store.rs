@@ -21,16 +21,6 @@ impl WorkflowStore {
         self.workflow.read().phases.clone()
     }
 
-    /// Look up a phase by id.
-    pub fn phase(&self, id: &PhaseId) -> Option<Phase> {
-        self.workflow
-            .read()
-            .phases
-            .iter()
-            .find(|p| &p.id == id)
-            .cloned()
-    }
-
     /// Toggle a phase's auto-play flag.
     pub fn toggle_auto_play(&self, id: &PhaseId) {
         let mut workflow = self.workflow;

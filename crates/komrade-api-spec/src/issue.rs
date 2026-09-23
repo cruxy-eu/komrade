@@ -11,6 +11,9 @@ pub struct IssueSummary {
     pub phase: PhaseId,
     pub title: IssueTitle,
     pub description: String,
+    /// Whether the issue should be worked on in its phase.
+    #[serde(default)]
+    pub enabled: bool,
 }
 
 /// Request body for `POST /api/issues`.
@@ -21,6 +24,12 @@ pub struct CreateIssueRequest {
     /// Target phase; the server defaults to `backlog` when absent.
     #[serde(default)]
     pub phase: Option<PhaseId>,
+}
+
+/// Request body for `POST /api/issues/{number}/move`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MoveIssueRequest {
+    pub phase: PhaseId,
 }
 
 /// Response body for `GET /api/issues`.
@@ -43,11 +52,12 @@ mod tests {
             phase: PhaseId::new("backlog"),
             title: IssueTitle::new("Add dark mode").unwrap(),
             description: "Respect the system preference.".into(),
+            enabled: true,
         };
         let json = serde_json::to_string(&summary).unwrap();
         assert_eq!(
             json,
-            r#"{"number":1,"phase":"backlog","title":"Add dark mode","description":"Respect the system preference."}"#
+            r#"{"number":1,"phase":"backlog","title":"Add dark mode","description":"Respect the system preference.","enabled":true}"#
         );
         let back: IssueSummary = serde_json::from_str(&json).unwrap();
         assert_eq!(back, summary);

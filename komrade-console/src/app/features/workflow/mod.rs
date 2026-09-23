@@ -5,4 +5,4 @@
 
 pub mod states;
 
-pub use komrade_api_client::{Phase, PhaseAction, PhaseId, Workflow};
+pub use komrade_api_client::{Phase, PhaseId, Workflow};

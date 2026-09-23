@@ -98,14 +98,14 @@ pub fn remove_session<C: Context>(
     // Kill PTY process if backend available
     if let Some(pty_backend) = ctx.pty()
         && let Ok(pty) = pty_backend.connect(&session.pty_name())
-            && let Err(e) = pty.kill()
-        {
-            tracing::debug!(
-                session_id = %session.id,
-                error = %e,
-                "Failed to kill PTY process"
-            );
-        }
+        && let Err(e) = pty.kill()
+    {
+        tracing::debug!(
+            session_id = %session.id,
+            error = %e,
+            "Failed to kill PTY process"
+        );
+    }
 
     // Check worktree status and remove (skip for stale sessions)
     if !session.is_stale() {

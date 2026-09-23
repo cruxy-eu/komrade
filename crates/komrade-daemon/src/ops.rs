@@ -179,12 +179,7 @@ impl IssuesOps for CoreIssues {
         &self,
         request: CreateIssueRequest,
     ) -> impl Future<Output = Result<IssueSummary, ServerError>> + Send {
-        let dispatcher = komrade_factory::Dispatcher::new(
-            ProdContext {
-                store: self.store.clone(),
-            },
-            EventBusSink::new(self.events.clone()),
-        );
+        let dispatcher = self.dispatcher();
         async move {
             let command = komrade_factory::CreateIssueCommand {
                 title: request.title,
@@ -196,6 +191,75 @@ impl IssuesOps for CoreIssues {
                 Err(err) => Err(err.into_server_error()),
             }
         }
+    }
+
+    #[allow(clippy::manual_async_fn)]
+    fn move_to(
+        &self,
+        number: wire::IssueNumber,
+        phase: wire::PhaseId,
+    ) -> impl Future<Output = Result<(), ServerError>> + Send {
+        let dispatcher = self.dispatcher();
+        async move {
+            let command = komrade_factory::MoveIssueCommand {
+                number: convert::domain_issue_number(number),
+                phase: convert::domain_phase_id(phase),
+            };
+            dispatcher
+                .dispatch(command)
+                .await
+                .map(|_| ())
+                .map_err(IntoServerError::into_server_error)
+        }
+    }
+
+    #[allow(clippy::manual_async_fn)]
+    fn set_enabled(
+        &self,
+        number: wire::IssueNumber,
+        enabled: bool,
+    ) -> impl Future<Output = Result<(), ServerError>> + Send {
+        let dispatcher = self.dispatcher();
+        async move {
+            let command = komrade_factory::SetIssueEnabledCommand {
+                number: convert::domain_issue_number(number),
+                enabled,
+            };
+            dispatcher
+                .dispatch(command)
+                .await
+                .map(|_| ())
+                .map_err(IntoServerError::into_server_error)
+        }
+    }
+
+    #[allow(clippy::manual_async_fn)]
+    fn delete(
+        &self,
+        number: wire::IssueNumber,
+    ) -> impl Future<Output = Result<(), ServerError>> + Send {
+        let dispatcher = self.dispatcher();
+        async move {
+            let command = komrade_factory::DeleteIssueCommand {
+                number: convert::domain_issue_number(number),
+            };
+            dispatcher
+                .dispatch(command)
+                .await
+                .map(|_| ())
+                .map_err(IntoServerError::into_server_error)
+        }
+    }
+}
+
+impl CoreIssues {
+    fn dispatcher(&self) -> komrade_factory::Dispatcher<ProdContext, EventBusSink> {
+        komrade_factory::Dispatcher::new(
+            ProdContext {
+                store: self.store.clone(),
+            },
+            EventBusSink::new(self.events.clone()),
+        )
     }
 }
 
