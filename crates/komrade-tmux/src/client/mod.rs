@@ -21,6 +21,7 @@ pub trait Operations<B: Backend> {
     fn new_session(&self) -> NewSession<'_, B>;
     fn new_window(&self) -> NewWindow<'_, B>;
     fn rename_window(&self, new_name: &str) -> RenameWindow<'_, B>;
+    fn respawn_pane(&self, target: WindowId) -> RespawnPane<'_, B>;
     fn select_window(&self) -> SelectWindow<'_, B>;
     fn send_keys(&self) -> SendKeys<'_, B>;
     fn set_option(&self, option: &str) -> SetOption<'_, B>;
@@ -78,6 +79,10 @@ impl<B: Backend> Operations<B> for Client<B> {
 
     fn rename_window(&self, new_name: &str) -> RenameWindow<'_, B> {
         RenameWindow::new(&self.backend, new_name)
+    }
+
+    fn respawn_pane(&self, target: WindowId) -> RespawnPane<'_, B> {
+        RespawnPane::new(&self.backend, target)
     }
 
     fn select_window(&self) -> SelectWindow<'_, B> {

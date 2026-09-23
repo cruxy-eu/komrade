@@ -2,8 +2,8 @@ use std::fmt;
 
 /// Name of a PTY session.
 ///
-/// Opaque to callers: each backend maps it onto its own handle (a tmux session
-/// name, a dtach socket path, …).
+/// Opaque to callers: each backend maps it onto its own handle (for tmux, a
+/// session name).
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 #[serde(transparent)]
 pub struct PtyName(String);

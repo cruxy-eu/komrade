@@ -14,6 +14,7 @@ pub struct ListWindows<'b, B: Backend> {
     all: bool,
     format: Option<String>,
     target_window: Option<WindowId>,
+    target_session: Option<String>,
 }
 
 pub struct ListWindowsOutput {
@@ -27,6 +28,7 @@ impl<'b, B: Backend> ListWindows<'b, B> {
             all: false,
             format: None,
             target_window: None,
+            target_session: None,
         }
     }
 
@@ -37,6 +39,12 @@ impl<'b, B: Backend> ListWindows<'b, B> {
 
     pub fn target(mut self, target_window: WindowId) -> Self {
         self.target_window = Some(target_window);
+        self
+    }
+
+    /// List the windows of `session` (`-t <session>`).
+    pub fn target_session(mut self, session: &str) -> Self {
+        self.target_session = Some(session.to_string());
         self
     }
 
@@ -64,6 +72,9 @@ impl<B: Backend> Args for ListWindows<'_, B> {
         }
         if let Some(target_window) = &self.target_window {
             builder.arg("-t").arg(&target_window.to_string());
+        }
+        if let Some(session) = &self.target_session {
+            builder.arg("-t").arg(session);
         }
     }
 }

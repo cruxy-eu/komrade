@@ -10,9 +10,11 @@ pub struct NewWindow<'b, B: Backend> {
     name: Option<String>,
     start_directory: Option<String>,
     target: Option<WindowId>,
+    target_session: Option<String>,
     format: Option<String>,
     detached: bool,
     print: bool,
+    shell_command: Option<String>,
 }
 
 pub struct NewWindowOutput {
@@ -26,9 +28,11 @@ impl<'b, B: Backend> NewWindow<'b, B> {
             name: None,
             start_directory: None,
             target: None,
+            target_session: None,
             format: None,
             detached: false,
             print: false,
+            shell_command: None,
         }
     }
 
@@ -44,6 +48,18 @@ impl<'b, B: Backend> NewWindow<'b, B> {
 
     pub fn target(mut self, target: WindowId) -> Self {
         self.target = Some(target);
+        self
+    }
+
+    /// Create the window at the next free index of `session` (`-t <session>:`).
+    pub fn target_session(mut self, session: &str) -> Self {
+        self.target_session = Some(session.to_string());
+        self
+    }
+
+    /// Run `command` in the window instead of the default shell.
+    pub fn shell_command(mut self, command: &str) -> Self {
+        self.shell_command = Some(command.to_string());
         self
     }
 
@@ -88,8 +104,14 @@ impl<B: Backend> Args for NewWindow<'_, B> {
         if let Some(target) = &self.target {
             builder.arg("-t").arg(&target.to_string());
         }
+        if let Some(session) = &self.target_session {
+            builder.arg("-t").arg(&format!("{session}:"));
+        }
         if let Some(format) = &self.format {
             builder.arg("-F").arg(format);
+        }
+        if let Some(command) = &self.shell_command {
+            builder.arg(command);
         }
     }
 }

@@ -1,10 +1,13 @@
 use std::fmt;
+use std::path::Path;
 use std::sync::Arc;
 
-use komrade_pty::{AliveError, AttachError, KillError, Pty, PtyName};
+use komrade_pty::{
+    AliveError, AttachError, KillError, Pty, PtyName, PtyWindow, WindowError, WindowState,
+};
 
-use crate::Context;
 use crate::client::{Client, Execute, Operations};
+use crate::{Context, WindowId};
 
 use super::exact;
 
@@ -22,6 +25,50 @@ impl<C: Context> TmuxPty<C> {
     fn client(&self) -> Client<&C::Backend> {
         Client::with_backend(self.ctx.backend())
     }
+
+    /// The tmux ids and states of this session's windows, keyed by name.
+    fn listed_windows(&self) -> Result<Vec<(WindowId, PtyWindow)>, WindowError> {
+        let output = self
+            .client()
+            .list_windows()
+            .target_session(&exact(&self.name))
+            .format("#{window_id}\t#{window_name}\t#{pane_dead}\t#{pane_dead_status}")
+            .execute()
+            .map_err(|_| WindowError::Failed)?;
+        output.lines.iter().map(|line| parse_window(line)).collect()
+    }
+
+    fn window_id(&self, window: &str) -> Result<WindowId, WindowError> {
+        self.listed_windows()?
+            .into_iter()
+            .find(|(_, w)| w.name == window)
+            .map(|(id, _)| id)
+            .ok_or_else(|| WindowError::NotFound(window.to_string()))
+    }
+}
+
+/// Parse a `list-windows` line: id, name, whether the pane is dead, and its
+/// exit status (empty while it runs).
+fn parse_window(line: &str) -> Result<(WindowId, PtyWindow), WindowError> {
+    let mut fields = line.split('\t');
+    let (Some(id), Some(name), Some(dead), status) =
+        (fields.next(), fields.next(), fields.next(), fields.next())
+    else {
+        return Err(WindowError::Failed);
+    };
+    let state = if dead == "1" {
+        WindowState::Exited(status.and_then(|s| s.parse().ok()).unwrap_or(-1))
+    } else {
+        WindowState::Running
+    };
+    let id = WindowId::new(id).map_err(|_| WindowError::Failed)?;
+    Ok((
+        id,
+        PtyWindow {
+            name: name.to_string(),
+            state,
+        },
+    ))
 }
 
 impl<C: Context> fmt::Debug for TmuxPty<C> {
@@ -67,6 +114,72 @@ impl<C: Context + 'static> Pty for TmuxPty<C> {
     fn name(&self) -> &PtyName {
         &self.name
     }
+
+    fn run_window(&self, window: &str, cmd: &str, cwd: &Path) -> exn::Result<(), WindowError> {
+        let cwd = cwd.to_string_lossy();
+        // Open the window on a placeholder, keep it after exit, then swap in the
+        // real command: even a command that ends at once leaves its status.
+        let created = self
+            .client()
+            .new_window()
+            .detached()
+            .print()
+            .format("#{window_id}")
+            .target_session(&exact(&self.name))
+            .name(window)
+            .start_directory(&cwd)
+            .shell_command("cat")
+            .execute()
+            .map_err(|_| WindowError::Failed)?;
+        let id = created
+            .line
+            .as_deref()
+            .and_then(|line| WindowId::new(line).ok())
+            .ok_or(WindowError::Failed)?;
+        self.client()
+            .set_option("remain-on-exit")
+            .window()
+            .target(&id.to_string())
+            .value("on")
+            .execute()
+            .map_err(|_| WindowError::Failed)?;
+        self.client()
+            .respawn_pane(id)
+            .kill()
+            .start_directory(&cwd)
+            .shell_command(cmd)
+            .execute()
+            .map_err(|_| WindowError::Failed)?;
+        Ok(())
+    }
+
+    fn windows(&self) -> exn::Result<Vec<PtyWindow>, WindowError> {
+        Ok(self
+            .listed_windows()?
+            .into_iter()
+            .map(|(_, window)| window)
+            .collect())
+    }
+
+    fn kill_window(&self, window: &str) -> exn::Result<(), WindowError> {
+        let id = self.window_id(window)?;
+        self.client()
+            .kill_window()
+            .target(id)
+            .execute()
+            .map_err(|_| WindowError::Failed)?;
+        Ok(())
+    }
+
+    fn rename_window(&self, window: &str, to: &str) -> exn::Result<(), WindowError> {
+        let id = self.window_id(window)?;
+        self.client()
+            .rename_window(to)
+            .target(id)
+            .execute()
+            .map_err(|_| WindowError::Failed)?;
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -100,6 +213,59 @@ mod tests {
         let args = last_args(&pty);
         assert!(args.contains(&"attach-session".to_string()));
         assert!(args.windows(2).any(|w| w == ["-t", "=fix-login"]));
+    }
+
+    #[test]
+    fn run_window_opens_keeps_and_respawns_the_window() {
+        let ctx = Arc::new(MockContext::new(
+            MockBackend::new().with_responses(vec!["@7", "", ""]),
+        ));
+        let pty = TmuxPty::new(PtyName::new("fix-login"), ctx);
+        pty.run_window("testing", "cargo test", Path::new("/work/fix-login"))
+            .unwrap();
+
+        let calls = pty.ctx.backend().all_args();
+        assert_eq!(calls.len(), 3);
+        assert_eq!(calls[0][0], "new-window");
+        assert!(calls[0].windows(2).any(|w| w == ["-t", "=fix-login:"]));
+        assert!(calls[0].windows(2).any(|w| w == ["-n", "testing"]));
+        assert_eq!(
+            calls[1],
+            vec!["set-option", "-w", "-t", "@7", "remain-on-exit", "on"]
+        );
+        assert_eq!(
+            calls[2],
+            vec![
+                "respawn-pane",
+                "-k",
+                "-c",
+                "/work/fix-login",
+                "-t",
+                "@7",
+                "cargo test"
+            ]
+        );
+    }
+
+    #[test]
+    fn windows_reads_running_and_exited_windows() {
+        let ctx = Arc::new(MockContext::new(
+            MockBackend::new().with_stdout("@1\tshell\t0\t\n@7\ttesting\t1\t101\n"),
+        ));
+        let pty = TmuxPty::new(PtyName::new("fix-login"), ctx);
+        assert_eq!(
+            pty.windows().unwrap(),
+            vec![
+                PtyWindow {
+                    name: "shell".into(),
+                    state: WindowState::Running,
+                },
+                PtyWindow {
+                    name: "testing".into(),
+                    state: WindowState::Exited(101),
+                },
+            ]
+        );
     }
 
     #[test]

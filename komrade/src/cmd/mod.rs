@@ -8,7 +8,6 @@ mod prune;
 mod rm;
 mod session_start;
 mod start;
-mod tree;
 
 pub use config::{ConfigViewArgs, view};
 pub use daemon::{DaemonArgs, daemon};
@@ -19,7 +18,6 @@ pub use prune::{PruneArgs, prune};
 pub use rm::{RmArgs, rm};
 pub use session_start::{SessionStartArgs, session_start};
 pub use start::{StartArgs, start};
-pub use tree::{TreeArgs, tree};
 
 use thiserror::Error;
 

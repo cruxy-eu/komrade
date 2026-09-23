@@ -15,6 +15,7 @@ Done:
 
 - **`komrade start`**: creates an enabled issue in the workflow's entry phase through the local daemon (`POST /api/issues/start`), failing clearly when no daemon runs.
 - **Local-only daemon**: the CLI reaches the daemon over a Unix socket (0600); the HTTP port binds to `127.0.0.1` by default.
+- **Session owners and windows**: a session can have an `owner` (starting again with it returns the same session) and runs commands in named windows that keep their output and exit status; dtach, the `parent` field and `komrade session tree` are gone.
 
 Next: the orchestrator and its reconcile loop.
 The full sequence is in [Build order](#build-order).
@@ -68,7 +69,7 @@ Running a session by hand, without an issue, is a separate, lower-level command.
 | `komrade start "fix the login bug"` | factory | creates an issue and enables it; the orchestrator starts whatever the workflow's phase needs |
 | `komrade session start "…"` | machine | today's `start`: a worktree plus a session right now, with no issue |
 
-Session-level commands live under `komrade session` (`start`, `ls`, `open`, `rm`, `prune`, `tree`); the top level is for work.
+Session-level commands live under `komrade session` (`start`, `ls`, `open`, `rm`, `prune`); the top level is for work.
 
 ### Choosing the factory: `-n`
 
@@ -271,7 +272,7 @@ A komrade session *is* a tmux session in the machine's default tmux server, not 
 
 The window-attaches-to-PTY path (`attach_pty`, `find_or_create_for_session`, `respawn_pty`) is removed for local sessions.
 
-In code, the `PtyBackend` handle is identified by a tmux session name instead of a socket path, `TmuxPtyBackend` targets the default server by name (`new-session -d -s`, `has-session`, `kill-session`), `DefaultContext` uses it, and `komrade-machine` no longer depends on `komrade-dtach` (the crate stays in the workspace).
+In code, the `PtyBackend` handle is identified by a tmux session name instead of a socket path, `TmuxPtyBackend` targets the default server by name (`new-session -d -s`, `has-session`, `kill-session`), `DefaultContext` uses it, and dtach is gone (the `komrade-dtach` crate was removed).
 
 ### Machine protocol
 
@@ -280,7 +281,11 @@ In code, the `PtyBackend` handle is identified by a tmux session name instead of
 - **Events:** a per-session event log with a monotonic `seq`, subscribable from a cursor; it holds state changes (started, working, blocked, idle, exited) and agent reports.
 - **Streams:** PTY attach, carrying input and resize one way and output bytes the other.
 
-`sessions.start` carries an `origin` (which factory and ticket asked for it) and an idempotency key, both opaque to the machine.
+`sessions.start` carries an `owner` (e.g. `issue/42`: which factory and issue manage the session), opaque to the machine.
+It doubles as the idempotency key: starting again with the same owner returns the existing session.
+
+A session runs each command it is given in its own named window (for the orchestrator, one per phase: `coding`, `testing`).
+Windows stay after their command ends, keeping the output and the exit status, which the owner reads to decide what happens next.
 
 ### Admission control
 
@@ -414,7 +419,7 @@ agent ──stdio──► komrade mcp ──unix socket──► local daemon (
 
 - **Attribution.**
   An agent only receives `KOMRADE_SESSION_ID`.
-  The daemon knows the session's `origin`, so an agent never names a ticket or factory and cannot claim another.
+  The daemon knows the session's `owner`, so an agent never names a ticket or factory and cannot claim another.
 - **Durability.**
   Reports are written to the machine's session log first.
   Delivery is at-least-once; factories deduplicate by `(machine, session, seq)`.
@@ -493,7 +498,6 @@ crates/
   # machine layer
   komrade-machine/      application layer: sessions, worktrees, config (was komrade-core)
   komrade-git/  komrade-pty/  komrade-agent/  komrade-check-git/
-  komrade-dtach/        dtach PTY backend; kept, but unused once sessions are tmux sessions
   komrade-tmux/  komrade-tmux-layout/
   komrade-machine-spec/  komrade-machine-server/  komrade-machine-client/
   # factory layer

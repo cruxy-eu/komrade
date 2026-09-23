@@ -23,6 +23,8 @@ mod new_window;
 pub use new_window::{NewWindow, NewWindowOutput};
 mod rename_window;
 pub use rename_window::RenameWindow;
+mod respawn_pane;
+pub use respawn_pane::RespawnPane;
 mod select_window;
 pub use select_window::SelectWindow;
 mod send_keys;

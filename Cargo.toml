@@ -45,7 +45,6 @@ komrade-api-spec = { path = "crates/komrade-api-spec" }
 komrade-check-git = { path = "crates/komrade-check-git" }
 komrade-console = { path = "komrade-console" }
 komrade-machine = { path = "crates/komrade-machine" }
-komrade-dtach = { path = "crates/komrade-dtach" }
 komrade-git = { path = "crates/komrade-git" }
 komrade-kernel = { path = "crates/komrade-kernel" }
 komrade-logging = { path = "crates/komrade-logging" }

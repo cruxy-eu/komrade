@@ -72,11 +72,6 @@ impl SessionStore for MockRegistry {
         sessions.retain(|s| s.id.as_str() != id.as_ref());
         Ok(())
     }
-
-    fn tree(&self) -> Result<SessionTree, RegistryError> {
-        let sessions = self.list(ListOpts::new())?;
-        Ok(SessionTree::build(sessions))
-    }
 }
 
 pub struct TestContext {

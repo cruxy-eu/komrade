@@ -1,8 +1,9 @@
 use crate::{
-    AliveError, AttachError, ConnectError, KillError, Pty, PtyBackend, PtyName, SpawnError,
+    AliveError, AttachError, ConnectError, KillError, Pty, PtyBackend, PtyName, PtyWindow,
+    SpawnError, WindowError, WindowState,
 };
 use exn::{Result, bail};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -29,6 +30,20 @@ pub enum MockPtyCall {
     Kill {
         name: PtyName,
     },
+    RunWindow {
+        name: PtyName,
+        window: String,
+        cmd: String,
+    },
+    KillWindow {
+        name: PtyName,
+        window: String,
+    },
+    RenameWindow {
+        name: PtyName,
+        window: String,
+        to: String,
+    },
 }
 
 #[derive(Debug, Default)]
@@ -36,6 +51,7 @@ struct Inner {
     calls: Vec<MockPtyCall>,
     alive: HashSet<PtyName>,
     spawn_errors: HashSet<PtyName>,
+    windows: HashMap<PtyName, Vec<PtyWindow>>,
 }
 
 /// Mock PTY backend for testing.
@@ -138,6 +154,30 @@ impl MockPtyBackend {
         );
     }
 
+    /// The windows of session `name`.
+    pub fn windows_of(&self, name: &PtyName) -> Vec<PtyWindow> {
+        self.inner
+            .lock()
+            .unwrap()
+            .windows
+            .get(name)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// Set the state of window `window` in session `name` (e.g. simulate the
+    /// command exiting).
+    pub fn set_window_state(&self, name: &PtyName, window: &str, state: WindowState) {
+        let mut inner = self.inner.lock().unwrap();
+        if let Some(w) = inner
+            .windows
+            .get_mut(name)
+            .and_then(|ws| ws.iter_mut().find(|w| w.name == window))
+        {
+            w.state = state;
+        }
+    }
+
     fn handle(&self, name: &PtyName) -> MockPty {
         MockPty {
             name: name.clone(),
@@ -223,6 +263,72 @@ impl Pty for MockPty {
     fn name(&self) -> &PtyName {
         &self.name
     }
+
+    fn run_window(&self, window: &str, cmd: &str, _cwd: &Path) -> Result<(), WindowError> {
+        let mut inner = self.inner.lock().unwrap();
+        inner.calls.push(MockPtyCall::RunWindow {
+            name: self.name.clone(),
+            window: window.to_string(),
+            cmd: cmd.to_string(),
+        });
+        inner
+            .windows
+            .entry(self.name.clone())
+            .or_default()
+            .push(PtyWindow {
+                name: window.to_string(),
+                state: WindowState::Running,
+            });
+        Ok(())
+    }
+
+    fn windows(&self) -> Result<Vec<PtyWindow>, WindowError> {
+        Ok(self
+            .inner
+            .lock()
+            .unwrap()
+            .windows
+            .get(&self.name)
+            .cloned()
+            .unwrap_or_default())
+    }
+
+    fn kill_window(&self, window: &str) -> Result<(), WindowError> {
+        let mut inner = self.inner.lock().unwrap();
+        inner.calls.push(MockPtyCall::KillWindow {
+            name: self.name.clone(),
+            window: window.to_string(),
+        });
+        let windows = inner.windows.entry(self.name.clone()).or_default();
+        let before = windows.len();
+        windows.retain(|w| w.name != window);
+        if windows.len() == before {
+            bail!(WindowError::NotFound(window.to_string()));
+        }
+        Ok(())
+    }
+
+    fn rename_window(&self, window: &str, to: &str) -> Result<(), WindowError> {
+        let mut inner = self.inner.lock().unwrap();
+        inner.calls.push(MockPtyCall::RenameWindow {
+            name: self.name.clone(),
+            window: window.to_string(),
+            to: to.to_string(),
+        });
+        let found = inner
+            .windows
+            .entry(self.name.clone())
+            .or_default()
+            .iter_mut()
+            .find(|w| w.name == window);
+        match found {
+            Some(w) => {
+                w.name = to.to_string();
+                Ok(())
+            }
+            None => bail!(WindowError::NotFound(window.to_string())),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -254,6 +360,28 @@ mod tests {
     fn connect_fails_for_unknown_name() {
         let mock = MockPtyBackend::new();
         assert!(mock.connect(&PtyName::new("unknown")).is_err());
+    }
+
+    #[test]
+    fn windows_run_exit_rename_and_die() {
+        let mock = MockPtyBackend::new();
+        let name = PtyName::new("test");
+        let pty = mock.spawn("sh", &name, Path::new("/tmp")).unwrap();
+
+        pty.run_window("testing", "cargo test", Path::new("/tmp"))
+            .unwrap();
+        mock.set_window_state(&name, "testing", WindowState::Exited(1));
+        pty.rename_window("testing", "testing-1").unwrap();
+        assert_eq!(
+            pty.windows().unwrap(),
+            vec![PtyWindow {
+                name: "testing-1".into(),
+                state: WindowState::Exited(1),
+            }]
+        );
+
+        pty.kill_window("testing-1").unwrap();
+        assert!(pty.windows().unwrap().is_empty());
     }
 
     #[test]

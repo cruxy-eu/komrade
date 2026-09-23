@@ -11,7 +11,7 @@ pub use crate::config::{Config, InitOpts, init_config};
 pub use crate::config_resolver::ConfigResolver;
 pub use crate::session::{
     Id, ListOpts, Registry, RegistryError, Session, SessionBuilder, SessionId, SessionMatch,
-    SessionNode, SessionStore, SessionTree,
+    SessionStore,
 };
 pub use crate::worktree::{CreateOpts, WorktreeError, WorktreeManager, WorktreeResult};
 
