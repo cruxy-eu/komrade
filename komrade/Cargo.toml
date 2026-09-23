@@ -15,6 +15,7 @@ embed-console = ["komrade-daemon/embed-console"]
 komrade-tmux.workspace = true
 komrade-tmux-layout.workspace = true
 komrade-daemon.workspace = true
+komrade-dirs.workspace = true
 komrade-api-client.workspace = true
 komrade-machine.workspace = true
 komrade-logging.workspace = true

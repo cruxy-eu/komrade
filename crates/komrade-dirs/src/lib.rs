@@ -1,0 +1,126 @@
+//! Where komrade keeps its files.
+//!
+//! [`KomradeDirs`] is resolved once, from the environment, by a binary; the
+//! libraries receive the paths they need and never read the environment.
+//! [`RepoDir`] is the komrade-owned part of a repository.
+
+use std::path::{Path, PathBuf};
+
+/// The user's home directory could not be found, so neither could komrade's
+/// directories.
+#[derive(Debug, thiserror::Error)]
+#[error("cannot locate komrade's directories: no home directory")]
+pub struct NoHomeDir;
+
+/// komrade's per-user directories.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KomradeDirs {
+    config: PathBuf,
+    data: PathBuf,
+    runtime: PathBuf,
+}
+
+impl KomradeDirs {
+    /// The directories for the current user:
+    ///
+    /// - config: `$XDG_CONFIG_HOME/komrade`, or `~/.config/komrade`;
+    /// - data: the platform data dir plus `komrade` (`~/.local/share/komrade`
+    ///   on Linux, `~/Library/Application Support/komrade` on macOS);
+    /// - runtime: `$XDG_RUNTIME_DIR/komrade`, or the data dir.
+    pub fn from_env() -> Result<Self, NoHomeDir> {
+        let config = std::env::var_os("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .or_else(|| dirs::home_dir().map(|home| home.join(".config")))
+            .ok_or(NoHomeDir)?
+            .join("komrade");
+        let data = dirs::data_dir().ok_or(NoHomeDir)?.join("komrade");
+        let runtime = std::env::var_os("XDG_RUNTIME_DIR")
+            .map(|dir| PathBuf::from(dir).join("komrade"))
+            .unwrap_or_else(|| data.clone());
+        Ok(Self {
+            config,
+            data,
+            runtime,
+        })
+    }
+
+    /// All directories under `root` (`config/`, `data/`, `run/`), for tests
+    /// and isolated setups.
+    pub fn at(root: impl AsRef<Path>) -> Self {
+        let root = root.as_ref();
+        Self {
+            config: root.join("config"),
+            data: root.join("data"),
+            runtime: root.join("run"),
+        }
+    }
+
+    /// The user config file, `config.toml`.
+    pub fn config_file(&self) -> PathBuf {
+        self.config.join("config.toml")
+    }
+
+    /// The user's agent definitions, one `<id>.md` per agent.
+    pub fn agents(&self) -> PathBuf {
+        self.config.join("agents")
+    }
+
+    /// The session registry, one `<id>.toml` per session.
+    pub fn sessions(&self) -> PathBuf {
+        self.data.join("sessions")
+    }
+
+    /// The factory database.
+    pub fn database(&self) -> PathBuf {
+        self.data.join("komrade.db")
+    }
+
+    /// The Unix socket of the daemon called `name` (e.g. `daemon`).
+    pub fn socket(&self, name: &str) -> PathBuf {
+        self.runtime.join(format!("{name}.sock"))
+    }
+}
+
+/// The komrade-owned files of a repository (or worktree) rooted at a path.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RepoDir {
+    root: PathBuf,
+}
+
+impl RepoDir {
+    pub fn new(root: impl Into<PathBuf>) -> Self {
+        Self { root: root.into() }
+    }
+
+    /// The repository's config file, `.komrade.toml`.
+    pub fn config_file(&self) -> PathBuf {
+        self.root.join(".komrade.toml")
+    }
+
+    /// The repository's agent definitions, `.komrade/agents/`.
+    pub fn agents(&self) -> PathBuf {
+        self.root.join(".komrade").join("agents")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn files_live_in_their_directories() {
+        let dirs = KomradeDirs::at("/k");
+        assert_eq!(dirs.config_file(), Path::new("/k/config/config.toml"));
+        assert_eq!(dirs.agents(), Path::new("/k/config/agents"));
+        assert_eq!(dirs.sessions(), Path::new("/k/data/sessions"));
+        assert_eq!(dirs.database(), Path::new("/k/data/komrade.db"));
+        assert_eq!(dirs.socket("daemon"), Path::new("/k/run/daemon.sock"));
+    }
+
+    #[test]
+    fn repo_files_live_in_the_repo() {
+        let repo = RepoDir::new("/src/app");
+        assert_eq!(repo.config_file(), Path::new("/src/app/.komrade.toml"));
+        assert_eq!(repo.agents(), Path::new("/src/app/.komrade/agents"));
+    }
+}

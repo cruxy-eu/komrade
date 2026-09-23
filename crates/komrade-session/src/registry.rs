@@ -65,29 +65,21 @@ pub enum RegistryError {
     SerializeError(#[source] toml::ser::Error),
     #[error("Failed to remove session file: {0}")]
     RemoveError(#[source] std::io::Error),
-    #[error("Could not determine data directory")]
-    NoDataDir,
     #[error("No session found matching '{0}'")]
     NotFound(String),
     #[error("Multiple sessions match '{0}'")]
     Ambiguous(String, Vec<Session>),
 }
 
-/// Central registry for session storage at ~/.local/share/komrade/sessions/
+/// Central registry for session storage: one `<id>.toml` per session in a
+/// directory (komrade's `sessions` data dir).
 #[derive(Clone)]
 pub struct Registry {
     sessions_dir: PathBuf,
 }
 
 impl Registry {
-    /// Create a registry using the default XDG data directory
-    pub fn new() -> Result<Self, RegistryError> {
-        let data_dir = dirs::data_dir().ok_or(RegistryError::NoDataDir)?;
-        let sessions_dir = data_dir.join("komrade").join("sessions");
-        Self::with_path(sessions_dir)
-    }
-
-    /// Create a registry with a custom path (for testing)
+    /// A registry storing sessions in `sessions_dir`, created if absent.
     pub fn with_path(sessions_dir: PathBuf) -> Result<Self, RegistryError> {
         fs::create_dir_all(&sessions_dir).map_err(RegistryError::CreateDirError)?;
         Ok(Self { sessions_dir })

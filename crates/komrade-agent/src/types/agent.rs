@@ -1,7 +1,8 @@
 use serde::{Deserialize, Serialize};
 
 use super::macros::newtype_string;
-use crate::types::{AgentModel, Emoji, Tags};
+use crate::ShellCommand;
+use crate::types::{AgentModel, Emoji, Harness, Tags};
 
 newtype_string!(AgentId);
 newtype_string!(AgentName);
@@ -69,7 +70,9 @@ pub struct Agent {
     pub id: AgentId,
     pub identity: AgentIdentity,
     pub description: Option<String>,
+    /// The model, as the harness names it.
     pub model: Option<AgentModel>,
+    pub harness: Harness,
     pub tools: Tools,
     pub tags: Tags,
     pub prompt: AgentPrompt,
@@ -83,6 +86,7 @@ impl Agent {
             identity: AgentIdentity::default(),
             description: None,
             model: None,
+            harness: Harness::default(),
             tools: Tools::default(),
             tags: Tags::default(),
             prompt: AgentPrompt::from(""),
@@ -109,9 +113,19 @@ impl Agent {
         self
     }
 
-    pub fn model(mut self, model: AgentModel) -> Self {
-        self.model = Some(model);
+    pub fn model(mut self, model: impl Into<AgentModel>) -> Self {
+        self.model = Some(model.into());
         self
+    }
+
+    pub fn harness(mut self, harness: Harness) -> Self {
+        self.harness = harness;
+        self
+    }
+
+    /// The command that runs this agent on `prompt`, through its harness.
+    pub fn command(&self, prompt: &str) -> ShellCommand {
+        self.harness.command(self, prompt)
     }
 
     pub fn tools(mut self, tools: impl Into<Tools>) -> Self {
@@ -188,7 +202,7 @@ mod tests {
             .emoji(Emoji::Hammer)
             .role("Software Architect")
             .description("Designs system architecture")
-            .model(AgentModel::Opus)
+            .model("opus")
             .tools("Read, Grep")
             .tags("design, review")
             .prompt("You are a senior software architect.");
@@ -198,7 +212,7 @@ mod tests {
             agent.description,
             Some("Designs system architecture".to_string())
         );
-        assert_eq!(agent.model, Some(AgentModel::Opus));
+        assert_eq!(agent.model, Some(AgentModel::from("opus")));
         assert_eq!(agent.tools.len(), 2);
         assert_eq!(agent.tags.len(), 2);
     }

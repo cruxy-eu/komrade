@@ -3,22 +3,27 @@ use std::sync::Arc;
 
 use komrade_api_server::{IssuesOps, ServerError, ServerOps, SessionsOps, WorkflowOps};
 use komrade_api_spec::{self as wire, CreateIssueRequest, Event, IssueSummary, SessionSummary};
+use komrade_factory::{Command, Dispatcher};
 use komrade_issue::IssueRepository;
 use komrade_machine::{
     Client, DefaultContext, ListSessionsOpts, OpenMode, OpenSessionOpts, RemoveSessionOpts,
     SessionEntry,
 };
+use komrade_orchestrator::{Nudge, Orchestrator};
 use komrade_store_sqlite::{SqliteCounters, SqliteIssueRepository, SqliteStore};
 use komrade_workflow::Workflow;
 use tokio::sync::broadcast;
 
+use crate::agents::AgentDirs;
 use crate::convert::{self, issue_summary};
 use crate::error::IntoServerError;
 use crate::events::{EventBus, EventBusSink};
+use crate::machines::LocalMachine;
 
 /// The production facade: binds [`ServerOps`]' associated types
 /// to the adapters over a live core client and the on-disk store. The binary
-/// builds the client and store; this type only assembles them.
+/// builds the client, store and agent directories; this type only assembles
+/// them.
 pub struct CoreServer {
     sessions: CoreSessions,
     issues: CoreIssues,
@@ -27,17 +32,53 @@ pub struct CoreServer {
 }
 
 impl CoreServer {
-    pub fn new(client: Client<DefaultContext>, store: SqliteStore) -> Self {
+    /// The server, plus the [`Reconciler`] that runs the board's issues on
+    /// this machine; the caller runs both.
+    pub fn new(
+        client: Client<DefaultContext>,
+        store: SqliteStore,
+        agents: AgentDirs,
+    ) -> (Self, Reconciler) {
         let events = EventBus::new();
-        Self {
+        let nudge = Nudge::new();
+        let client = Arc::new(client);
+        let reconciler = Reconciler {
+            orchestrator: Orchestrator::new(
+                OrchestratorContext {
+                    board: ProdContext {
+                        store: store.clone(),
+                    },
+                    machine: LocalMachine::new(Arc::clone(&client)),
+                    agents,
+                },
+                EventBusSink::new(events.clone()),
+            ),
+            nudge: nudge.clone(),
+        };
+        let server = Self {
             sessions: CoreSessions {
-                client: Arc::new(client),
+                client,
                 events: events.clone(),
             },
-            issues: CoreIssues::new(store, events.clone()),
+            issues: CoreIssues::new(store, events.clone(), nudge),
             workflow: CoreWorkflow,
             events,
-        }
+        };
+        (server, reconciler)
+    }
+}
+
+/// The reconcile loop over this machine: runs each issue's phase in its
+/// session, driven by a periodic sweep and nudged by board commands.
+pub struct Reconciler {
+    orchestrator: Orchestrator<OrchestratorContext, EventBusSink>,
+    nudge: Nudge,
+}
+
+impl Reconciler {
+    /// Reconcile until the process ends.
+    pub async fn run(self) {
+        self.orchestrator.run(self.nudge).await
     }
 }
 
@@ -152,12 +193,18 @@ fn summary(entry: SessionEntry) -> SessionSummary {
 pub struct CoreIssues {
     store: SqliteStore,
     events: EventBus,
+    nudge: Nudge,
 }
 
 impl CoreIssues {
-    /// Build a `CoreIssues` over `store`, emitting on `events`.
-    pub fn new(store: SqliteStore, events: EventBus) -> Self {
-        Self { store, events }
+    /// Build a `CoreIssues` over `store`, emitting on `events` and nudging
+    /// the reconcile loop after every change.
+    pub fn new(store: SqliteStore, events: EventBus, nudge: Nudge) -> Self {
+        Self {
+            store,
+            events,
+            nudge,
+        }
     }
 }
 
@@ -272,13 +319,35 @@ impl IssuesOps for CoreIssues {
 }
 
 impl CoreIssues {
-    fn dispatcher(&self) -> komrade_factory::Dispatcher<ProdContext, EventBusSink> {
-        komrade_factory::Dispatcher::new(
-            ProdContext {
-                store: self.store.clone(),
-            },
-            EventBusSink::new(self.events.clone()),
-        )
+    fn dispatcher(&self) -> Board {
+        Board {
+            dispatcher: Dispatcher::new(
+                ProdContext {
+                    store: self.store.clone(),
+                },
+                EventBusSink::new(self.events.clone()),
+            ),
+            nudge: self.nudge.clone(),
+        }
+    }
+}
+
+/// Runs board commands, nudging the reconcile loop after each change.
+struct Board {
+    dispatcher: Dispatcher<ProdContext, EventBusSink>,
+    nudge: Nudge,
+}
+
+impl Board {
+    async fn dispatch<Cmd: Command<ProdContext>>(
+        &self,
+        command: Cmd,
+    ) -> exn::Result<Cmd::Ok, Cmd::Error> {
+        let result = self.dispatcher.dispatch(command).await;
+        if result.is_ok() {
+            self.nudge.nudge();
+        }
+        result
     }
 }
 
@@ -305,6 +374,40 @@ impl komrade_factory::HasCounters for ProdContext {
 impl komrade_factory::HasWorkflow for ProdContext {
     fn workflow(&self) -> Workflow {
         Workflow::default_workflow()
+    }
+}
+
+/// The orchestrator's context: the board, this machine and the agents.
+struct OrchestratorContext {
+    board: ProdContext,
+    machine: LocalMachine,
+    agents: AgentDirs,
+}
+
+impl komrade_factory::HasIssues for OrchestratorContext {
+    type Issues = SqliteIssueRepository;
+    fn issues(&self) -> SqliteIssueRepository {
+        self.board.store.issues()
+    }
+}
+
+impl komrade_factory::HasWorkflow for OrchestratorContext {
+    fn workflow(&self) -> Workflow {
+        self.board.workflow()
+    }
+}
+
+impl komrade_orchestrator::HasMachines for OrchestratorContext {
+    type Machines = LocalMachine;
+    fn machines(&self) -> LocalMachine {
+        self.machine.clone()
+    }
+}
+
+impl komrade_orchestrator::HasAgents for OrchestratorContext {
+    type Agents = AgentDirs;
+    fn agents(&self) -> AgentDirs {
+        self.agents.clone()
     }
 }
 

@@ -1,7 +1,9 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::io::Read;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+
+use komrade_dirs::{KomradeDirs, RepoDir};
 use thiserror::Error;
 
 // Re-export TmuxConfig from komrade-tmux
@@ -287,9 +289,11 @@ impl Default for BranchConfig {
 }
 
 impl Config {
-    pub fn load() -> Result<Self, ConfigError> {
-        let user_config = Self::load_user_config()?;
-        let repo_config = Self::load_repo_config()?;
+    /// The user config (in `dirs`) merged with the repository's (in `repo`),
+    /// the repository's winning; defaults where neither exists.
+    pub fn load(dirs: &KomradeDirs, repo: &RepoDir) -> Result<Self, ConfigError> {
+        let user_config = Self::load_config_from_path(&dirs.config_file())?;
+        let repo_config = Self::load_config_from_path(&repo.config_file())?;
         Ok(Self::merge(user_config, repo_config))
     }
 
@@ -300,17 +304,7 @@ impl Config {
         Ok(config)
     }
 
-    fn user_config_path() -> Option<PathBuf> {
-        dirs_path().map(|p| p.join("config.toml"))
-    }
-
-    fn repo_config_path() -> Option<PathBuf> {
-        std::env::current_dir()
-            .ok()
-            .map(|p| p.join(".komrade.toml"))
-    }
-
-    fn load_config_from_path(path: &PathBuf) -> Result<Option<Config>, ConfigError> {
+    fn load_config_from_path(path: &Path) -> Result<Option<Config>, ConfigError> {
         if !path.exists() {
             return Ok(None);
         }
@@ -319,20 +313,6 @@ impl Config {
         let mut config: Config = toml::from_str(&content)?;
         config.config_dir = path.parent().map(|p| p.to_path_buf());
         Ok(Some(config))
-    }
-
-    fn load_user_config() -> Result<Option<Config>, ConfigError> {
-        let Some(path) = Self::user_config_path() else {
-            return Ok(None);
-        };
-        Self::load_config_from_path(&path)
-    }
-
-    fn load_repo_config() -> Result<Option<Config>, ConfigError> {
-        let Some(path) = Self::repo_config_path() else {
-            return Ok(None);
-        };
-        Self::load_config_from_path(&path)
     }
 
     fn merge(user: Option<Config>, repo: Option<Config>) -> Config {
@@ -432,18 +412,6 @@ impl TryFrom<&std::path::Path> for Config {
         config.config_dir = config_dir;
         Ok(config)
     }
-}
-
-fn dirs_path() -> Option<PathBuf> {
-    std::env::var("XDG_CONFIG_HOME")
-        .ok()
-        .map(PathBuf::from)
-        .or_else(|| {
-            std::env::var("HOME")
-                .ok()
-                .map(|h| PathBuf::from(h).join(".config"))
-        })
-        .map(|p| p.join("komrade"))
 }
 
 #[cfg(test)]

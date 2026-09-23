@@ -21,6 +21,11 @@ impl<C, K: EventSink> Dispatcher<C, K> {
         Self { context, events }
     }
 
+    /// The context commands run against, for reads.
+    pub fn context(&self) -> &C {
+        &self.context
+    }
+
     /// Run `command` and publish its success event.
     pub async fn dispatch<Cmd: Command<C>>(
         &self,

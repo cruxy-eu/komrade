@@ -7,6 +7,7 @@ use std::path::PathBuf;
 
 use clap::Args;
 use komrade_api_client::{ApiClient, RequestError, StartIssueRequest};
+use komrade_dirs::KomradeDirs;
 use komrade_machine::prelude::*;
 
 use crate::cmd::CmdError;
@@ -30,7 +31,11 @@ pub struct StartArgs {
 pub async fn start(args: StartArgs) -> Result<(), CmdError> {
     let socket = args
         .socket
-        .or_else(|| komrade_daemon::default_socket("daemon"))
+        .or_else(|| {
+            KomradeDirs::from_env()
+                .ok()
+                .map(|dirs| dirs.socket("daemon"))
+        })
         .ok_or_raise(|| CmdError::failed("No location for the daemon socket; pass --socket"))?;
     let client =
         ApiClient::unix(&socket).or_raise(|| CmdError::failed("Failed to create API client"))?;

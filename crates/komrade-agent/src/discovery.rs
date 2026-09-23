@@ -46,6 +46,7 @@ pub struct AgentMarkdown {
     pub identity: AgentIdentity,
     pub description: Option<String>,
     pub model: Option<AgentModel>,
+    pub harness: Harness,
     pub tools: Tools,
     pub tags: Tags,
     pub prompt: AgentPrompt,
@@ -59,6 +60,7 @@ impl AgentMarkdown {
             identity: self.identity,
             description: self.description,
             model: self.model,
+            harness: self.harness,
             tools: self.tools,
             tags: self.tags,
             prompt: self.prompt,
@@ -79,6 +81,7 @@ impl AgentMarkdown {
             identity: fm.identity,
             description: fm.description,
             model: fm.model,
+            harness: fm.harness,
             tools: Tools::from(fm.tools),
             tags: Tags::new(fm.tags),
             prompt: AgentPrompt::from(body),
@@ -94,6 +97,8 @@ struct AgentFrontmatter {
     description: Option<String>,
     #[serde(default)]
     model: Option<AgentModel>,
+    #[serde(default)]
+    harness: Harness,
     #[serde(default)]
     tools: Vec<AgentTool>,
     #[serde(default)]
@@ -218,7 +223,8 @@ Focus on clean design.
             Some("Designs system architecture".to_string())
         );
         assert_eq!(md.identity.emoji, Some(Emoji::Hammer));
-        assert_eq!(md.model, Some(AgentModel::Opus));
+        assert_eq!(md.model, Some(AgentModel::from("opus")));
+        assert_eq!(md.harness, Harness::ClaudeCode);
         assert_eq!(md.tools.len(), 2);
         assert_eq!(md.tools[0].as_str(), "Read");
         assert_eq!(md.tools[1].as_str(), "Grep");

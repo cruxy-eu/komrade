@@ -1,6 +1,7 @@
 use crate::cmd::CmdError;
-use crate::cmd::global::{GlobalArgs, HasGlobalArgs, ToClient};
+use crate::cmd::global::{GlobalArgs, HasGlobalArgs, ToClient, current_repo};
 use clap::Args;
+use komrade_dirs::KomradeDirs;
 use komrade_machine::prelude::*;
 use std::path::PathBuf;
 
@@ -28,8 +29,9 @@ pub fn view(args: ConfigViewArgs) -> Result<(), CmdError> {
         println!("Config file: {}", path.display());
     } else {
         println!("Config files:");
-        print_config_path("  User", user_config_path());
-        print_config_path("  Repo", repo_config_path());
+        let user = KomradeDirs::from_env().ok().map(|dirs| dirs.config_file());
+        print_config_path("  User", user);
+        print_config_path("  Repo", Some(current_repo().config_file()));
     }
 
     println!();
@@ -44,22 +46,4 @@ fn print_config_path(label: &str, path: Option<PathBuf>) {
         Some(p) => println!("{}: {} (not found)", label, p.display()),
         None => println!("{}: <not available>", label),
     }
-}
-
-fn user_config_path() -> Option<PathBuf> {
-    std::env::var("XDG_CONFIG_HOME")
-        .ok()
-        .map(PathBuf::from)
-        .or_else(|| {
-            std::env::var("HOME")
-                .ok()
-                .map(|h| PathBuf::from(h).join(".config"))
-        })
-        .map(|p| p.join("komrade").join("config.toml"))
-}
-
-fn repo_config_path() -> Option<PathBuf> {
-    std::env::current_dir()
-        .ok()
-        .map(|p| p.join(".komrade.toml"))
 }

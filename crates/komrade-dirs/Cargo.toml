@@ -1,0 +1,12 @@
+[package]
+name = "komrade-dirs"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Where komrade keeps its files: config, data and runtime directories"
+
+[dependencies]
+dirs.workspace = true
+thiserror.workspace = true

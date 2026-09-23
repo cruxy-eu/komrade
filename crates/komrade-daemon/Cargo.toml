@@ -20,6 +20,10 @@ komrade-issue.workspace = true
 komrade-workflow.workspace = true
 komrade-store-sqlite.workspace = true
 komrade-factory.workspace = true
+komrade-orchestrator.workspace = true
+komrade-agent.workspace = true
+futures.workspace = true
+exn.workspace = true
 axum.workspace = true
 tower-http.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }

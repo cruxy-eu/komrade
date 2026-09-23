@@ -1,6 +1,7 @@
 use crate::config::Config;
 use crate::prelude::*;
 use crate::worktree::WorktreeManager;
+use komrade_dirs::KomradeDirs;
 use komrade_git::{GitBackend, GitoxideBackend};
 use komrade_pty::PtyBackend;
 use std::sync::Arc;
@@ -78,9 +79,10 @@ pub struct DefaultContext {
 }
 
 impl DefaultContext {
-    pub fn new(config: Config) -> Result<Self, ClientError> {
+    pub fn new(config: Config, dirs: &KomradeDirs) -> Result<Self, ClientError> {
         let git = GitoxideBackend::open(None, config.git.options.clone()).ok();
-        let sessions = Registry::new().or_raise(|| ClientError::SessionStoreFailed)?;
+        let sessions =
+            Registry::with_path(dirs.sessions()).or_raise(|| ClientError::SessionStoreFailed)?;
         let tmux = Arc::new(TmuxContext::new(config.tmux.clone()));
         let pty = Some(TmuxPtyBackend::new(tmux));
 
@@ -137,9 +139,9 @@ impl<C: Context> Client<C> {
 }
 
 impl Client<DefaultContext> {
-    /// Create a client from config.
-    pub fn from_config(config: Config) -> Result<Self, ClientError> {
-        let context = DefaultContext::new(config)?;
+    /// Create a client from config, keeping sessions in `dirs`.
+    pub fn from_config(config: Config, dirs: &KomradeDirs) -> Result<Self, ClientError> {
+        let context = DefaultContext::new(config, dirs)?;
         Ok(Client { context })
     }
 }

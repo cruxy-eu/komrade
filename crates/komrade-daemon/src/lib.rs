@@ -6,13 +6,17 @@
 //! including the console bundle. It never opens stores or builds clients: the
 //! `komrade` and `komrade-dev` binaries do, and hand the finished parts in.
 
+mod agents;
 mod console;
 mod convert;
 mod error;
 mod events;
+mod machines;
 mod ops;
 mod serve;
 
+pub use agents::AgentDirs;
 pub use events::EventBus;
-pub use ops::{CoreIssues, CoreServer, CoreWorkflow};
-pub use serve::{ServeOpts, default_socket, serve};
+pub use komrade_orchestrator::Nudge;
+pub use ops::{CoreIssues, CoreServer, CoreWorkflow, Reconciler};
+pub use serve::{ServeOpts, serve};

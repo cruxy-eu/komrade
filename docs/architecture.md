@@ -17,7 +17,11 @@ Done:
 - **Local-only daemon**: the CLI reaches the daemon over a Unix socket (0600); the HTTP port binds to `127.0.0.1` by default.
 - **Session owners and windows**: a session can have an `owner` (starting again with it returns the same session) and runs commands in named windows that keep their output and exit status; dtach, the `parent` field and `komrade session tree` are gone.
 
-Next: the orchestrator and its reconcile loop.
+- **Orchestrator**: `komrade-orchestrator` runs in the daemon and reconciles every issue with its session (owner `issue/<n>`, one worktree and tmux session per issue, one window per phase), on a 2s sweep and on nudges after board commands; see [Reconciling one issue](#reconciling-one-issue).
+- **Agents and harnesses**: `StartAgent` names an agent defined in `~/.config/komrade/agents/<id>.md` or the repo's `.komrade/agents/`; its harness (Claude Code today) turns it into a command; a phase whose agent is not defined waits.
+- **`komrade-dirs`**: komrade's config, data and runtime directories are resolved once, by the binaries.
+
+Next: multiple factories and `-n`.
 The full sequence is in [Build order](#build-order).
 
 ## Goals
@@ -353,6 +357,14 @@ Two words, never mixed up:
 
 Each pass looks at one issue and does at most one step; running it again is always safe.
 
+Today, on one machine, the steps are decided from the issue and the windows of its session:
+
+- a phase's window runs while the issue has left that phase or is disabled: kill it;
+- a phase's window exited: rename it to `<phase>-<n>` to keep its output; if it is the enabled issue's current phase, a command advances the issue on exit 0 and disables it otherwise, and an agent disables it (the user decides what's next);
+- the issue is enabled, its phase has an action and no window runs it: run it in a window named after the phase.
+
+The target, across machines:
+
 - **Should run, no session:** pick the machine (placement) and call `sessions.start`.
 - **Session running:** nothing to do, or apply the phase's policy (for example, flag it when blocked for too long).
 - **Session finished or reported done:** advance the issue through the board's commands, which may make it want to run again in the next phase.
@@ -493,6 +505,7 @@ crates/
   komrade-kernel/       cross-layer identifiers only: SessionId, MachineId, FactoryId
   komrade-counter/      generic named counters
   komrade-logging/
+  komrade-dirs/         komrade's config, data and runtime directories
   komrade-net/          iroh endpoint, ALPN routing, allowlist, roles, pairing
   komrade-daemon/       the daemon: roles, servers, adapters, embedded console
   # machine layer
@@ -523,7 +536,7 @@ Naming rules:
 1. Restructure: move libraries under `crates/`, rename (`core` → `machine`, `usecase` → `factory`), move issue and phase types out of the kernel, merge `komrade-cli` and the server binary into `komrade/`; no behavior change. (Done.)
 2. Extract `komrade-daemon` from the `komrade` library (adapters, `CoreServer`, serving) and embed the console bundle; `komrade` and `komrade-dev` only build parts. (Done.)
 3. tmux sessions instead of dtach: name-based PTY handle, `TmuxPtyBackend` on the default server, `DefaultContext` switched over, `open` and `sessionize` merged, `komrade-dtach` dropped from `komrade-machine`; session commands move under `komrade session`. (Done.)
-4. Local factory loop, all on one machine: multiple factories (sqlite per factory, `-n` resolution), `komrade start` creates an enabled issue through the local daemon's Unix socket, `komrade-orchestrator` in the daemon with an in-process `Machines` port, the reconcile loop, entry phase.
+4. Local factory loop, all on one machine: `komrade start` creates an enabled issue through the local daemon's Unix socket, `komrade-orchestrator` in the daemon with an in-process `Machines` port, the reconcile loop, entry phase (done); multiple factories (sqlite per factory, `-n` resolution) remain.
 5. `komrade-net`, `komrade-machine-spec`, `-server` and `-client`, served by `komrade-daemon`; the orchestrator's `Machines` port and remote machines over iroh; add the `cargo-deny` bans.
 6. Mesh: allowlist, `komrade machine invite|add|ls|rm`, `--on`, the orchestrator's `Machines` port over iroh for remote `sessions.start`, `komrade attach` across machines, remote sessions mirrored as local tmux sessions.
 7. Agent reporting: session event log with cursors, `komrade mcp`, hook injection, phase policies for silent agents.

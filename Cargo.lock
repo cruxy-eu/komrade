@@ -3427,6 +3427,7 @@ dependencies = [
  "clap",
  "komrade-api-client",
  "komrade-daemon",
+ "komrade-dirs",
  "komrade-logging",
  "komrade-machine",
  "komrade-store-sqlite",
@@ -3529,11 +3530,15 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "dirs",
+ "exn",
+ "futures",
+ "komrade-agent",
  "komrade-api-server",
  "komrade-api-spec",
  "komrade-factory",
  "komrade-issue",
  "komrade-machine",
+ "komrade-orchestrator",
  "komrade-store-sqlite",
  "komrade-workflow",
  "rust-embed",
@@ -3551,10 +3556,19 @@ dependencies = [
  "komrade-api-server",
  "komrade-api-spec",
  "komrade-daemon",
+ "komrade-dirs",
  "komrade-logging",
  "komrade-store-sqlite",
  "tokio",
  "tracing",
+]
+
+[[package]]
+name = "komrade-dirs"
+version = "0.1.0"
+dependencies = [
+ "dirs",
+ "thiserror 2.0.17",
 ]
 
 [[package]]
@@ -3617,6 +3631,7 @@ dependencies = [
  "dirs",
  "exn",
  "globset",
+ "komrade-dirs",
  "komrade-git",
  "komrade-kernel",
  "komrade-pty",
@@ -3627,6 +3642,20 @@ dependencies = [
  "thiserror 2.0.17",
  "tokio",
  "toml",
+ "tracing",
+]
+
+[[package]]
+name = "komrade-orchestrator"
+version = "0.1.0"
+dependencies = [
+ "exn",
+ "komrade-agent",
+ "komrade-factory",
+ "komrade-issue",
+ "komrade-workflow",
+ "thiserror 2.0.17",
+ "tokio",
  "tracing",
 ]
 
@@ -3663,7 +3692,6 @@ dependencies = [
 name = "komrade-store-sqlite"
 version = "0.1.0"
 dependencies = [
- "dirs",
  "komrade-counter",
  "komrade-issue",
  "komrade-workflow",
