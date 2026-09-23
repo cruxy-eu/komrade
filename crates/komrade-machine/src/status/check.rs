@@ -1,5 +1,5 @@
-use crate::session::Session;
 use crate::status::types::{CheckResult, CheckStatus, StatusValue};
+use komrade_session::Session;
 use thiserror::Error;
 
 #[derive(Error, Debug)]
@@ -60,7 +60,7 @@ impl<'a> CheckRegistry<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::session::Session;
+    use komrade_session::Session;
 
     struct FakeCheck {
         id: &'static str,
