@@ -10,9 +10,11 @@ description = "Embedded SQLite persistence for komrade"
 [dependencies]
 komrade-issue.workspace = true
 komrade-kernel.workspace = true
+komrade-counter.workspace = true
 turso.workspace = true
 thiserror.workspace = true
 dirs.workspace = true
 
 [dev-dependencies]
-tokio = { workspace = true, features = ["rt", "macros"] }
+tokio = { workspace = true, features = ["rt", "rt-multi-thread", "macros"] }
+tempfile.workspace = true

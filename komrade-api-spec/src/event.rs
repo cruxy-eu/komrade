@@ -1,4 +1,4 @@
-use komrade_kernel::SessionId;
+use crate::{IssueNumber, IssueTitle, PhaseId, SessionId};
 use serde::{Deserialize, Serialize};
 
 /// A real-time event describing a change to komrade state.
@@ -7,6 +7,13 @@ use serde::{Deserialize, Serialize};
 pub enum Event {
     /// A session was removed.
     SessionRemoved { id: SessionId },
+    /// An issue was created.
+    IssueCreated {
+        number: IssueNumber,
+        phase: PhaseId,
+        title: IssueTitle,
+        description: String,
+    },
 }
 
 #[cfg(test)]
@@ -20,6 +27,23 @@ mod tests {
         };
         let json = serde_json::to_string(&event).unwrap();
         assert_eq!(json, r#"{"type":"session_removed","id":"a1b2c3d4"}"#);
+        let back: Event = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, event);
+    }
+
+    #[test]
+    fn issue_created_roundtrip() {
+        let event = Event::IssueCreated {
+            number: IssueNumber::from(7),
+            phase: PhaseId::new("backlog"),
+            title: IssueTitle::new("Add dark mode").unwrap(),
+            description: "Respect the system preference.".into(),
+        };
+        let json = serde_json::to_string(&event).unwrap();
+        assert_eq!(
+            json,
+            r#"{"type":"issue_created","number":7,"phase":"backlog","title":"Add dark mode","description":"Respect the system preference."}"#
+        );
         let back: Event = serde_json::from_str(&json).unwrap();
         assert_eq!(back, event);
     }

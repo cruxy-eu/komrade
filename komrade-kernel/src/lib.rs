@@ -5,8 +5,10 @@
 
 mod issue;
 mod session;
+mod title;
 mod workflow;
 
 pub use issue::IssueNumber;
 pub use session::SessionId;
+pub use title::{IssueTitle, IssueTitleError};
 pub use workflow::PhaseId;

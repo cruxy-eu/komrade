@@ -1,13 +1,31 @@
 //! The shared database handle and schema.
 //!
-//! [`SqliteStore`] owns a single connection and the schema; repositories are
-//! cheap handles derived from it (e.g. [`SqliteStore::tickets`]), so several
-//! repositories read and write the same database over the same connection.
+//! [`SqliteStore`] owns a [`turso::Database`] handle (cheap to clone — it is an
+//! `Arc` inside).  Each repository method opens its own [`turso::Connection`]
+//! via [`connect`] so that concurrent callers never share a single connection.
+//! Turso defaults to WAL journal mode, which allows readers to proceed
+//! concurrently with the single serialized writer.  [`connect`] sets
+//! `busy_timeout` so a second writer WAITS for the lock instead of returning
+//! `SQLITE_BUSY` — no application-level lock or retry loop is required.
 
 use std::path::Path;
-use std::sync::Arc;
+use std::time::Duration;
 
-use turso::{Builder, Connection};
+use turso::{Builder, Connection, Database};
+
+/// How long a connection waits for a write lock before turso returns
+/// `SQLITE_BUSY`.
+pub(crate) const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Open a fresh connection with the busy timeout configured.
+///
+/// Every per-operation connection should be obtained through this helper so
+/// that `busy_timeout` is always set.
+pub(crate) fn connect(db: &Database) -> Result<Connection, turso::Error> {
+    let conn = db.connect()?;
+    conn.busy_timeout(BUSY_TIMEOUT)?;
+    Ok(conn)
+}
 
 use crate::issue::SqliteIssueRepository;
 
@@ -28,9 +46,14 @@ pub enum StoreError {
 }
 
 /// A shared handle to komrade's embedded database.
+///
+/// `SqliteStore` is cheap to clone — the inner [`turso::Database`] is an `Arc`.
+/// Each repository derived from this store opens its own connection per
+/// operation; turso's WAL mode lets reads and writes proceed without an
+/// application-level serialization lock.
 #[derive(Clone)]
 pub struct SqliteStore {
-    conn: Arc<Connection>,
+    db: Database,
 }
 
 impl SqliteStore {
@@ -58,14 +81,18 @@ impl SqliteStore {
         let db = Builder::new_local(path).build().await.map_err(db_err)?;
         let conn = db.connect().map_err(db_err)?;
         migrate(&conn).await?;
-        Ok(Self {
-            conn: Arc::new(conn),
-        })
+        drop(conn);
+        Ok(Self { db })
     }
 
-    /// A ticket repository over this store's connection.
+    /// A ticket repository over this store's database.
     pub fn issues(&self) -> SqliteIssueRepository {
-        SqliteIssueRepository::new(Arc::clone(&self.conn))
+        SqliteIssueRepository::new(self.db.clone())
+    }
+
+    /// A registry of named counters over this store's database.
+    pub fn counters(&self) -> crate::counters::SqliteCounters {
+        crate::counters::SqliteCounters::new(self.db.clone())
     }
 }
 
@@ -75,13 +102,22 @@ fn db_err(err: turso::Error) -> StoreError {
 }
 
 /// Create every table if it does not already exist.
-async fn migrate(conn: &Connection) -> Result<(), StoreError> {
+async fn migrate(conn: &turso::Connection) -> Result<(), StoreError> {
     conn.execute(
         r#"CREATE TABLE IF NOT EXISTS issues (
             number      INTEGER PRIMARY KEY,
             phase       TEXT NOT NULL,
             title       TEXT NOT NULL,
             description TEXT NOT NULL
+        )"#,
+        (),
+    )
+    .await
+    .map_err(db_err)?;
+    conn.execute(
+        r#"CREATE TABLE IF NOT EXISTS counters (
+            name  TEXT PRIMARY KEY,
+            value INTEGER NOT NULL
         )"#,
         (),
     )

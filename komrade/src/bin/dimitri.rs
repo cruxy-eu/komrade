@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use clap::Parser;
-use komrade::server::{DevServer, RouterExt};
+use komrade::server::{CoreIssues, DevServer, EventBus, RouterExt, seed_issues};
 
 #[derive(Debug, Parser)]
 struct Args {
@@ -20,7 +20,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     komrade_logging::init();
 
     let args = Args::parse();
-    let ops = Arc::new(DevServer::new());
+
+    // Dev data lives in an in-memory store, created fresh on every start.
+    let events = EventBus::new();
+    let store = komrade_store_sqlite::SqliteStore::open_at(":memory:").await?;
+    let issues = CoreIssues::new(store, events.clone());
+    seed_issues(&issues).await;
+    let ops = Arc::new(DevServer::new(events, issues));
 
     let mut app = komrade_api_server::router(ops);
     if let Some(assets) = &args.assets {

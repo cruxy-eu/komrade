@@ -9,6 +9,7 @@ description = "Shared domain primitives for komrade"
 
 [dependencies]
 serde.workspace = true
+thiserror.workspace = true
 
 [dev-dependencies]
 serde_json = "1"

@@ -15,8 +15,8 @@ pub use workflow::{WorkflowApi, WorkflowError};
 // Re-export the spec types that appear in this client's API surface, so
 // consumers depend on the client alone, not on komrade-api-spec directly.
 pub use komrade_api_spec::{
-    Event, HealthResponse, IssueSummary, ListIssuesResponse, Phase, PhaseAction, PhaseId,
-    SessionId, SessionSummary, Workflow,
+    CreateIssueRequest, Event, HealthResponse, IssueSummary, IssueTitle, IssueTitleError,
+    ListIssuesResponse, Phase, PhaseAction, PhaseId, SessionId, SessionSummary, Workflow,
 };
 
 #[derive(Clone)]
@@ -71,6 +71,25 @@ impl ApiClient {
     /// POST with no request or response body; succeeds on any 2xx.
     pub(crate) async fn post_empty<E: ApiError>(&self, path: &str) -> Result<(), RequestError<E>> {
         Self::drain(self.client.post(self.url(path))).await
+    }
+
+    /// POST a JSON body and decode a JSON response; succeeds on any 2xx.
+    pub(crate) async fn post_json<B, T, E>(
+        &self,
+        path: &str,
+        body: &B,
+    ) -> Result<T, RequestError<E>>
+    where
+        B: serde::Serialize,
+        T: DeserializeOwned,
+        E: ApiError,
+    {
+        let resp = self.client.post(self.url(path)).json(body).send().await?;
+        if resp.status().is_success() {
+            Ok(resp.json::<T>().await?)
+        } else {
+            Err(Self::error(resp).await)
+        }
     }
 
     /// DELETE with no response body; succeeds on any 2xx.

@@ -22,7 +22,10 @@ pub fn router<S: ServerOps>(ops: Arc<S>) -> Router {
         .route("/sessions", get(routes::sessions::list::<S>))
         .route("/sessions/{id}", delete(routes::sessions::remove::<S>))
         .route("/sessions/{id}/open", post(routes::sessions::open::<S>))
-        .route("/issues", get(routes::issues::list::<S>))
+        .route(
+            "/issues",
+            get(routes::issues::list::<S>).post(routes::issues::create::<S>),
+        )
         .route("/workflow", get(routes::workflow::get::<S>))
         .with_state(ops);
     Router::new().nest("/api", api)
@@ -45,7 +48,10 @@ pub(crate) use test_support::TestOps;
 #[cfg(test)]
 mod test_support {
     use super::*;
-    use komrade_api_spec::{IssueSummary, SessionSummary, Workflow};
+    use komrade_api_spec::{
+        CreateIssueRequest, IssueNumber, IssueSummary, IssueTitle, PhaseId, SessionSummary,
+        Workflow,
+    };
 
     #[derive(Default)]
     pub(crate) struct TestOps {
@@ -70,6 +76,21 @@ mod test_support {
         ) -> impl std::future::Future<Output = Result<Vec<IssueSummary>, ServerError>> + Send
         {
             async { Ok(Vec::new()) }
+        }
+
+        #[allow(clippy::manual_async_fn)]
+        fn create(
+            &self,
+            request: CreateIssueRequest,
+        ) -> impl std::future::Future<Output = Result<IssueSummary, ServerError>> + Send {
+            async move {
+                Ok(IssueSummary {
+                    number: IssueNumber::from(1),
+                    phase: request.phase.unwrap_or_else(|| PhaseId::from("backlog")),
+                    title: IssueTitle::new(request.title).unwrap(),
+                    description: request.description,
+                })
+            }
         }
     }
 

@@ -1,4 +1,4 @@
-use komrade_kernel::{IssueNumber, PhaseId};
+use crate::{IssueNumber, IssueTitle, PhaseId};
 use serde::{Deserialize, Serialize};
 
 /// An issue as shown in listings.
@@ -9,8 +9,18 @@ use serde::{Deserialize, Serialize};
 pub struct IssueSummary {
     pub number: IssueNumber,
     pub phase: PhaseId,
+    pub title: IssueTitle,
+    pub description: String,
+}
+
+/// Request body for `POST /api/issues`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CreateIssueRequest {
     pub title: String,
     pub description: String,
+    /// Target phase; the server defaults to `backlog` when absent.
+    #[serde(default)]
+    pub phase: Option<PhaseId>,
 }
 
 /// Response body for `GET /api/issues`.
@@ -31,11 +41,22 @@ mod tests {
         let summary = IssueSummary {
             number: IssueNumber::from(1),
             phase: PhaseId::new("backlog"),
-            title: "Add dark mode".into(),
+            title: IssueTitle::new("Add dark mode").unwrap(),
             description: "Respect the system preference.".into(),
         };
         let json = serde_json::to_string(&summary).unwrap();
+        assert_eq!(
+            json,
+            r#"{"number":1,"phase":"backlog","title":"Add dark mode","description":"Respect the system preference."}"#
+        );
         let back: IssueSummary = serde_json::from_str(&json).unwrap();
         assert_eq!(back, summary);
+    }
+
+    #[test]
+    fn create_issue_request_defaults_phase_to_none() {
+        let req: CreateIssueRequest =
+            serde_json::from_str(r#"{"title":"T","description":"D"}"#).unwrap();
+        assert_eq!(req.phase, None);
     }
 }

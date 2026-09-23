@@ -1,41 +1,34 @@
 use std::future::Future;
 use std::sync::Mutex;
 
-use komrade_api_server::{IssuesOps, ServerError, ServerOps, SessionsOps, WorkflowOps};
-use komrade_api_spec::{
-    Event, IssueNumber, IssueSummary, Phase, PhaseAction, PhaseId, SessionId, SessionSummary,
-    Workflow,
-};
+use komrade_api_server::{IssuesOps, ServerError, ServerOps, SessionsOps};
+use komrade_api_spec::{CreateIssueRequest, Event, PhaseId, SessionId, SessionSummary};
 use tokio::sync::broadcast;
 
+use super::core::{CoreIssues, CoreWorkflow};
 use super::events::EventBus;
 
-/// Dev `ServerOps` stub for `dimitri`, backed by seed data instead of core.
+/// The dev facade for `dimitri`: binds [`ServerOps`]' associated types to
+/// seeded sessions plus the real issue/workflow adapters. Like [`CoreServer`]
+/// (`super::core::CoreServer`) it only holds parts — building them (which
+/// store, seeding) is the binary's job.
 pub struct DevServer {
     sessions: DevSessions,
-    issues: DevIssues,
-    workflow: DevWorkflow,
+    issues: CoreIssues,
+    workflow: CoreWorkflow,
     events: EventBus,
 }
 
-impl Default for DevServer {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 impl DevServer {
-    pub fn new() -> Self {
-        let events = EventBus::new();
+    /// Build a dev server over `issues`, emitting on `events`.
+    pub fn new(events: EventBus, issues: CoreIssues) -> Self {
         Self {
             sessions: DevSessions {
                 sessions: Mutex::new(seed()),
                 events: events.clone(),
             },
-            issues: DevIssues {
-                issues: seed_issues(),
-            },
-            workflow: DevWorkflow,
+            issues,
+            workflow: CoreWorkflow,
             events,
         }
     }
@@ -43,18 +36,18 @@ impl DevServer {
 
 impl ServerOps for DevServer {
     type Sessions = DevSessions;
-    type Issues = DevIssues;
-    type Workflow = DevWorkflow;
+    type Issues = CoreIssues;
+    type Workflow = CoreWorkflow;
 
     fn sessions(&self) -> &DevSessions {
         &self.sessions
     }
 
-    fn issues(&self) -> &DevIssues {
+    fn issues(&self) -> &CoreIssues {
         &self.issues
     }
 
-    fn workflow(&self) -> &DevWorkflow {
+    fn workflow(&self) -> &CoreWorkflow {
         &self.workflow
     }
 
@@ -97,29 +90,6 @@ impl SessionsOps for DevSessions {
     }
 }
 
-/// Seeded issue operations for local UI development.
-pub struct DevIssues {
-    issues: Vec<IssueSummary>,
-}
-
-impl IssuesOps for DevIssues {
-    #[allow(clippy::manual_async_fn)]
-    fn list(&self) -> impl Future<Output = Result<Vec<IssueSummary>, ServerError>> + Send {
-        let issues = self.issues.clone();
-        async move { Ok(issues) }
-    }
-}
-
-/// Workflow operations — the hardcoded default projected to the wire.
-pub struct DevWorkflow;
-
-impl WorkflowOps for DevWorkflow {
-    #[allow(clippy::manual_async_fn)]
-    fn get(&self) -> impl Future<Output = Result<Workflow, ServerError>> + Send {
-        async { Ok(seed_workflow()) }
-    }
-}
-
 fn seed() -> Vec<SessionSummary> {
     vec![
         SessionSummary {
@@ -146,69 +116,39 @@ fn seed() -> Vec<SessionSummary> {
     ]
 }
 
-fn seed_issues() -> Vec<IssueSummary> {
-    let issue = |number: u64, phase: &str, title: &str, description: &str| IssueSummary {
-        number: IssueNumber::from(number),
-        phase: PhaseId::from(phase),
-        title: title.into(),
-        description: description.into(),
-    };
-    vec![
-        issue(
-            1,
-            "backlog",
+/// Seed the demo board by creating issues through the real usecase path, so
+/// the counter and rows stay consistent (user-created issues continue the
+/// sequence).
+pub async fn seed_issues(issues: &CoreIssues) {
+    let seeds = [
+        (
             "Add dark mode toggle",
             "Persist the choice and respect the system preference.",
+            "backlog",
         ),
-        issue(
-            2,
-            "ready",
+        (
             "Rename branch helper",
             "Derive a short branch name from the issue description.",
+            "ready",
         ),
-        issue(
-            3,
-            "coding",
+        (
             "Wire session start endpoint",
             "Expose POST /sessions over the daemon so the console can start work.",
+            "coding",
         ),
-        issue(
-            4,
-            "testing",
+        (
             "Cover the worktree prune path",
             "Add an integration test for pruning stale worktrees.",
+            "testing",
         ),
-    ]
-}
-
-fn seed_workflow() -> Workflow {
-    let phase = |id: &str, name: &str, action: PhaseAction, auto_play: bool| Phase {
-        id: PhaseId::from(id),
-        name: name.into(),
-        action,
-        auto_play,
-    };
-    Workflow {
-        phases: vec![
-            phase("backlog", "Backlog", PhaseAction::None, false),
-            phase("ready", "Ready", PhaseAction::None, false),
-            phase(
-                "coding",
-                "Coding",
-                PhaseAction::StartAgent {
-                    agent_ids: vec!["architect".into()],
-                },
-                true,
-            ),
-            phase(
-                "testing",
-                "Testing",
-                PhaseAction::RunCmd {
-                    command: "cargo test".into(),
-                },
-                true,
-            ),
-            phase("done", "Done", PhaseAction::None, false),
-        ],
+    ];
+    for (title, description, phase) in seeds {
+        let _ = issues
+            .create(CreateIssueRequest {
+                title: title.into(),
+                description: description.into(),
+                phase: Some(PhaseId::from(phase)),
+            })
+            .await; // ignore result: seed data is valid; events have no subscribers yet
     }
 }

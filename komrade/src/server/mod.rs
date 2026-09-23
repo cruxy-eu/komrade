@@ -10,8 +10,9 @@ use axum::Router;
 use tower_http::services::{ServeDir, ServeFile};
 use tower_http::trace::TraceLayer;
 
-pub use core::CoreServer;
-pub use dev::DevServer;
+pub use core::{CoreIssues, CoreServer};
+pub use dev::{DevServer, seed_issues};
+pub use events::EventBus;
 
 /// Composition-root extensions for assembling the served app from the API
 /// [`Router`].

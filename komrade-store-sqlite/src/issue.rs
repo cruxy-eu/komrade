@@ -1,28 +1,26 @@
-//! An [`IssueRepository`] over a shared database connection.
+//! An [`IssueRepository`] over a shared database handle.
 
-use std::sync::Arc;
-
-use komrade_issue::{Issue, IssueRepository, IssueRepositoryError};
+use komrade_issue::{Issue, IssueRepository, IssueRepositoryError, IssueTitle};
 use komrade_kernel::{IssueNumber, PhaseId};
-use turso::Connection;
+use turso::Database;
 
-/// An issue repository sharing a [`SqliteStore`](crate::SqliteStore)'s connection.
+/// An issue repository that opens a fresh connection per operation.
 #[derive(Clone)]
 pub struct SqliteIssueRepository {
-    conn: Arc<Connection>,
+    db: Database,
 }
 
 impl SqliteIssueRepository {
-    /// Construct a repository over `conn`. Called by the store.
-    pub(crate) fn new(conn: Arc<Connection>) -> Self {
-        Self { conn }
+    /// Construct a repository over `db`. Called by the store.
+    pub(crate) fn new(db: Database) -> Self {
+        Self { db }
     }
 }
 
 impl IssueRepository for SqliteIssueRepository {
     async fn list(&self) -> Result<Vec<Issue>, IssueRepositoryError> {
-        let mut rows = self
-            .conn
+        let conn = crate::connect(&self.db).map_err(backend)?;
+        let mut rows = conn
             .query("SELECT number, phase, title, description FROM issues", ())
             .await
             .map_err(backend)?;
@@ -34,8 +32,8 @@ impl IssueRepository for SqliteIssueRepository {
     }
 
     async fn get(&self, number: &IssueNumber) -> Result<Option<Issue>, IssueRepositoryError> {
-        let mut rows = self
-            .conn
+        let conn = crate::connect(&self.db).map_err(backend)?;
+        let mut rows = conn
             .query(
                 "SELECT number, phase, title, description FROM issues WHERE number = ?1",
                 [number.value() as i64],
@@ -49,25 +47,25 @@ impl IssueRepository for SqliteIssueRepository {
     }
 
     async fn save(&self, issue: Issue) -> Result<(), IssueRepositoryError> {
-        self.conn
-            .execute(
-                "INSERT OR REPLACE INTO issues (number, phase, title, description) \
-                 VALUES (?1, ?2, ?3, ?4)",
-                (
-                    issue.number.value() as i64,
-                    issue.phase.as_str().to_string(),
-                    issue.title,
-                    issue.description,
-                ),
-            )
-            .await
-            .map_err(backend)?;
+        let conn = crate::connect(&self.db).map_err(backend)?;
+        conn.execute(
+            "INSERT OR REPLACE INTO issues (number, phase, title, description) \
+             VALUES (?1, ?2, ?3, ?4)",
+            (
+                issue.number.value() as i64,
+                issue.phase.as_str().to_string(),
+                String::from(issue.title),
+                issue.description,
+            ),
+        )
+        .await
+        .map_err(backend)?;
         Ok(())
     }
 
     async fn remove(&self, number: &IssueNumber) -> Result<(), IssueRepositoryError> {
-        let affected = self
-            .conn
+        let conn = crate::connect(&self.db).map_err(backend)?;
+        let affected = conn
             .execute(
                 "DELETE FROM issues WHERE number = ?1",
                 [number.value() as i64],
@@ -113,10 +111,13 @@ fn issue_number(row: &turso::Row, idx: usize) -> Result<IssueNumber, IssueReposi
 
 /// Rebuild an [`Issue`] from a result row.
 fn row_to_issue(row: &turso::Row) -> Result<Issue, IssueRepositoryError> {
+    let title = IssueTitle::try_from(text(row, 2)?).map_err(|e| {
+        IssueRepositoryError::Backend(format!("stored title is invalid (data corruption): {e}"))
+    })?;
     Ok(Issue {
         number: issue_number(row, 0)?,
         phase: PhaseId::from(text(row, 1)?),
-        title: text(row, 2)?,
+        title,
         description: text(row, 3)?,
     })
 }
@@ -133,7 +134,7 @@ mod tests {
         Issue {
             number: IssueNumber::from(number),
             phase: PhaseId::new("backlog"),
-            title: "First".into(),
+            title: IssueTitle::new("First").unwrap(),
             description: "desc".into(),
         }
     }
@@ -151,7 +152,7 @@ mod tests {
         let all = repo.list().await.unwrap();
         assert_eq!(all.len(), 1);
         let got = repo.get(&IssueNumber::from(1)).await.unwrap().unwrap();
-        assert_eq!(got.title, "First");
+        assert_eq!(got.title.as_str(), "First");
         assert_eq!(got.number, IssueNumber::from(1));
         assert_eq!(got.phase, PhaseId::new("backlog"));
     }
@@ -179,7 +180,7 @@ mod tests {
         let writer = store.issues();
         let reader = store.issues();
         writer.save(issue(7)).await.unwrap();
-        // The second repository sees the first's write: same connection, same db.
+        // The second repository sees the first's write: same database, WAL mode.
         assert!(reader.get(&IssueNumber::from(7)).await.unwrap().is_some());
     }
 

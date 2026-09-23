@@ -9,18 +9,19 @@
 //! store so only that ticket's subscribers re-render.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use dioxus::prelude::*;
-use komrade_api_client::{IssueSummary, PhaseId};
+use komrade_api_client::{ApiClient, CreateIssueRequest, Event, IssueSummary, PhaseId};
 
 use crate::app::core::client::use_api_client;
-use crate::app::features::tickets::{IssueNumber, Ticket, TicketId, TicketState};
+use crate::app::core::events::use_console_events;
+use crate::app::features::tickets::{Ticket, TicketId, TicketState};
 
 /// Shared, reactive access to all board tickets.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct TicketsStore {
     tickets: Store<HashMap<TicketId, Ticket>>,
+    client: ApiClient,
 }
 
 impl TicketsStore {
@@ -36,23 +37,6 @@ impl TicketsStore {
     /// A clone of one ticket, if present.
     pub fn get(&self, id: &TicketId) -> Option<Ticket> {
         self.tickets.get(id.clone()).map(|ticket| ticket.cloned())
-    }
-
-    /// Create a new ticket (and its issue) in `phase` and return its id.
-    ///
-    /// The issue number is minted locally here only because creation is not yet
-    /// wired through the daemon; once it is, the issue domain assigns the number.
-    pub fn add(&self, title: String, description: String, phase: PhaseId) -> TicketId {
-        let ticket = Ticket::new(IssueSummary {
-            number: next_number(),
-            phase,
-            title,
-            description,
-        });
-        let id = ticket.id.clone();
-        let mut tickets = self.tickets;
-        tickets.insert(id.clone(), ticket);
-        id
     }
 
     /// Delete a ticket.
@@ -74,14 +58,33 @@ impl TicketsStore {
             ticket.write().state = state;
         }
     }
+
+    /// Create a ticket via the API.
+    ///
+    /// The card is inserted when the resulting `IssueCreated` event arrives
+    /// over SSE — no local insert here.
+    pub fn create(&self, title: String, description: String, phase: PhaseId) {
+        let request = CreateIssueRequest {
+            title,
+            description,
+            phase: Some(phase),
+        };
+        let client = self.client.clone();
+        spawn(async move {
+            let _ = client.issues().create(&request).await;
+        });
+    }
 }
 
 /// Install the [`TicketsStore`] into context and load issues from the API.
 pub fn use_tickets_store_provider() {
-    let tickets = use_store(HashMap::new);
-    use_context_provider(|| TicketsStore { tickets });
-
+    let mut tickets = use_store(HashMap::new);
     let client = use_api_client();
+    use_context_provider(|| TicketsStore {
+        tickets,
+        client: client.clone(),
+    });
+
     use_future(move || {
         let client = client.clone();
         let mut tickets = tickets;
@@ -99,19 +102,27 @@ pub fn use_tickets_store_provider() {
             }
         }
     });
+
+    use_console_events(move |event| {
+        if let Event::IssueCreated {
+            number,
+            phase,
+            title,
+            description,
+        } = event
+        {
+            let ticket = Ticket::new(IssueSummary {
+                number,
+                phase,
+                title,
+                description,
+            });
+            tickets.write().insert(ticket.id.clone(), ticket);
+        }
+    });
 }
 
 /// Access the shared [`TicketsStore`].
 pub fn use_tickets_store() -> TicketsStore {
     use_context::<TicketsStore>()
-}
-
-/// Monotonic issue-number source for issues created at runtime.
-///
-/// Starts high so runtime numbers don't collide with the seeded ones. A
-/// stopgap until issue creation runs through the daemon and the domain assigns
-/// the number.
-fn next_number() -> IssueNumber {
-    static COUNTER: AtomicU64 = AtomicU64::new(1000);
-    IssueNumber::from(COUNTER.fetch_add(1, Ordering::Relaxed))
 }
