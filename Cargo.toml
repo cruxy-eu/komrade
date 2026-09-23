@@ -1,26 +1,9 @@
 [workspace]
 members = [
     "komrade",
-    "komrade-agent",
-    "komrade-api-client",
-    "komrade-api-server",
-    "komrade-api-spec",
-    "komrade-check-git",
     "komrade-cli",
     "komrade-console",
-    "komrade-core",
-    "komrade-dtach",
-    "komrade-git",
-    "komrade-kernel",
-    "komrade-logging",
-    "komrade-pty",
-    "komrade-store-sqlite",
-    "komrade-issue",
-    "komrade-tmux",
-    "komrade-tmux-layout",
-    "komrade-workflow",
-    "komrade-counter",
-    "komrade-usecase",
+    "crates/*",
 ]
 resolver = "2"
 
@@ -54,25 +37,25 @@ tower-http = { version = "0.7", features = ["fs", "trace"] }
 turso = "0.6.1"
 dioxus = { version = "0.7.9", features = ["web", "router"] }
 komrade = { path = "komrade" }
-komrade-agent = { path = "komrade-agent" }
-komrade-api-client = { path = "komrade-api-client" }
-komrade-api-server = { path = "komrade-api-server" }
-komrade-api-spec = { path = "komrade-api-spec" }
-komrade-check-git = { path = "komrade-check-git" }
+komrade-agent = { path = "crates/komrade-agent" }
+komrade-api-client = { path = "crates/komrade-api-client" }
+komrade-api-server = { path = "crates/komrade-api-server" }
+komrade-api-spec = { path = "crates/komrade-api-spec" }
+komrade-check-git = { path = "crates/komrade-check-git" }
 komrade-console = { path = "komrade-console" }
-komrade-core = { path = "komrade-core" }
-komrade-dtach = { path = "komrade-dtach" }
-komrade-git = { path = "komrade-git" }
-komrade-kernel = { path = "komrade-kernel" }
-komrade-logging = { path = "komrade-logging" }
-komrade-pty = { path = "komrade-pty" }
-komrade-store-sqlite = { path = "komrade-store-sqlite" }
-komrade-issue = { path = "komrade-issue" }
-komrade-tmux = { path = "komrade-tmux" }
-komrade-tmux-layout = { path = "komrade-tmux-layout" }
-komrade-workflow = { path = "komrade-workflow" }
-komrade-counter = { path = "komrade-counter" }
-komrade-usecase = { path = "komrade-usecase" }
+komrade-machine = { path = "crates/komrade-machine" }
+komrade-dtach = { path = "crates/komrade-dtach" }
+komrade-git = { path = "crates/komrade-git" }
+komrade-kernel = { path = "crates/komrade-kernel" }
+komrade-logging = { path = "crates/komrade-logging" }
+komrade-pty = { path = "crates/komrade-pty" }
+komrade-store-sqlite = { path = "crates/komrade-store-sqlite" }
+komrade-issue = { path = "crates/komrade-issue" }
+komrade-tmux = { path = "crates/komrade-tmux" }
+komrade-tmux-layout = { path = "crates/komrade-tmux-layout" }
+komrade-workflow = { path = "crates/komrade-workflow" }
+komrade-counter = { path = "crates/komrade-counter" }
+komrade-factory = { path = "crates/komrade-factory" }
 serde_json = "1"
 serde_yaml = "0.9"
 proptest = "1"

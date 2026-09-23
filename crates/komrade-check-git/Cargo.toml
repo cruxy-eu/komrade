@@ -8,7 +8,7 @@ rust-version.workspace = true
 description = "Git status checks for komrade"
 
 [dependencies]
-komrade-core.workspace = true
+komrade-machine.workspace = true
 komrade-git.workspace = true
 thiserror.workspace = true
 

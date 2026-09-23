@@ -71,7 +71,7 @@ enum ConfigCommands {
     },
 }
 
-fn run(result: std::result::Result<(), komrade_core::prelude::Exn<CmdError>>) -> ExitCode {
+fn run(result: std::result::Result<(), komrade_machine::prelude::Exn<CmdError>>) -> ExitCode {
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {

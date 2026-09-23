@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use komrade_api_server::{IssuesOps, ServerError, ServerOps, SessionsOps, WorkflowOps};
 use komrade_api_spec::{self as wire, CreateIssueRequest, Event, IssueSummary, SessionSummary};
-use komrade_core::{Client, DefaultContext, ListSessionsOpts, RemoveSessionOpts, SessionEntry};
+use komrade_machine::{Client, DefaultContext, ListSessionsOpts, RemoveSessionOpts, SessionEntry};
 use komrade_issue::IssueRepository;
 use komrade_store_sqlite::{SqliteCounters, SqliteIssueRepository, SqliteStore};
 use komrade_workflow::Workflow;
@@ -60,7 +60,7 @@ impl ServerOps for CoreServer {
     }
 }
 
-/// Session operations backed by `komrade-core`.
+/// Session operations backed by `komrade-machine`.
 pub struct CoreSessions {
     client: Arc<Client<DefaultContext>>,
     events: EventBus,
@@ -172,14 +172,14 @@ impl IssuesOps for CoreIssues {
         &self,
         request: CreateIssueRequest,
     ) -> impl Future<Output = Result<IssueSummary, ServerError>> + Send {
-        let dispatcher = komrade_usecase::Dispatcher::new(
+        let dispatcher = komrade_factory::Dispatcher::new(
             ProdContext {
                 store: self.store.clone(),
             },
             EventBusSink::new(self.events.clone()),
         );
         async move {
-            let command = komrade_usecase::CreateIssueCommand {
+            let command = komrade_factory::CreateIssueCommand {
                 title: request.title,
                 description: request.description,
                 phase: request.phase,
@@ -198,21 +198,21 @@ struct ProdContext {
     store: SqliteStore,
 }
 
-impl komrade_usecase::HasIssues for ProdContext {
+impl komrade_factory::HasIssues for ProdContext {
     type Issues = SqliteIssueRepository;
     fn issues(&self) -> SqliteIssueRepository {
         self.store.issues()
     }
 }
 
-impl komrade_usecase::HasCounters for ProdContext {
+impl komrade_factory::HasCounters for ProdContext {
     type Counters = SqliteCounters;
     fn counters(&self) -> SqliteCounters {
         self.store.counters()
     }
 }
 
-impl komrade_usecase::HasWorkflow for ProdContext {
+impl komrade_factory::HasWorkflow for ProdContext {
     fn workflow(&self) -> Workflow {
         Workflow::default_workflow()
     }

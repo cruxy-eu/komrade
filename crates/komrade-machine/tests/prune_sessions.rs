@@ -3,8 +3,8 @@
 mod common;
 
 use common::TempRepo;
-use komrade_core::client::ListSessionsOpts;
-use komrade_core::{PruneSessionsOpts, StartSessionOpts};
+use komrade_machine::client::ListSessionsOpts;
+use komrade_machine::{PruneSessionsOpts, StartSessionOpts};
 
 #[tokio::test]
 async fn removes_stale_sessions() {

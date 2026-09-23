@@ -1,4 +1,4 @@
-use komrade_core::status::{CheckResult, StatusValue};
+use komrade_machine::status::{CheckResult, StatusValue};
 
 /// Format a single check result's value as a display string.
 pub fn format_check_value(result: &CheckResult) -> String {
@@ -20,7 +20,7 @@ pub fn format_check_value(result: &CheckResult) -> String {
 }
 
 /// Collect all unique check IDs across entries, preserving insertion order.
-pub fn collect_check_columns(entries: &[komrade_core::client::SessionEntry]) -> Vec<String> {
+pub fn collect_check_columns(entries: &[komrade_machine::client::SessionEntry]) -> Vec<String> {
     let mut columns = Vec::new();
     for entry in entries {
         for check in &entry.checks {

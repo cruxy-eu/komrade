@@ -3,8 +3,8 @@
 use crate::cmd::CmdError;
 use crate::cmd::global::{GlobalArgs, HasGlobalArgs, ToClient};
 use clap::Args;
-use komrade_core::StartSessionOpts;
-use komrade_core::prelude::*;
+use komrade_machine::StartSessionOpts;
+use komrade_machine::prelude::*;
 
 /// Arguments for the start command.
 #[derive(Args)]

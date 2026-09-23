@@ -1,4 +1,4 @@
-use komrade_core::prelude::*;
+use komrade_machine::prelude::*;
 use std::io::{self, Write};
 
 pub trait WriteList {

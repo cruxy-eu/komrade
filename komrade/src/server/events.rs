@@ -1,5 +1,5 @@
 use komrade_api_spec::Event;
-use komrade_usecase::UseCaseEvent;
+use komrade_factory::UseCaseEvent;
 use tokio::sync::broadcast;
 
 /// In-process fan-out of [`Event`]s to connected SSE clients.
@@ -48,7 +48,7 @@ impl EventBusSink {
     }
 }
 
-impl komrade_usecase::EventSink for EventBusSink {
+impl komrade_factory::EventSink for EventBusSink {
     fn publish(&self, event: UseCaseEvent) {
         self.bus.emit(wire_event(event));
     }
@@ -71,7 +71,7 @@ fn wire_event(event: UseCaseEvent) -> Event {
 mod tests {
     use super::*;
     use komrade_api_spec::{IssueNumber, IssueTitle, PhaseId};
-    use komrade_usecase::{EventSink, IssueCreatedEvent};
+    use komrade_factory::{EventSink, IssueCreatedEvent};
 
     /// Pins the field mapping of the usecase→wire bridge (the compiler already
     /// guarantees every variant is mapped).

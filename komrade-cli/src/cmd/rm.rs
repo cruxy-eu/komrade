@@ -3,7 +3,7 @@ use crate::cmd::global::{GlobalArgs, HasGlobalArgs, ToClient};
 use crate::fmt::list::WriteList;
 use crate::prompt;
 use clap::Args;
-use komrade_core::prelude::*;
+use komrade_machine::prelude::*;
 
 /// Arguments for the rm command.
 #[derive(Args)]

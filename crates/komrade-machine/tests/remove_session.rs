@@ -3,8 +3,8 @@
 mod common;
 
 use common::TempRepo;
-use komrade_core::prelude::*;
-use komrade_core::{RemoveSessionOpts, StartSessionOpts};
+use komrade_machine::prelude::*;
+use komrade_machine::{RemoveSessionOpts, StartSessionOpts};
 
 #[test]
 fn deletes_worktree() {

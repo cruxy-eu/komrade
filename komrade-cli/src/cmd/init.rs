@@ -1,8 +1,8 @@
 use crate::cmd::CmdError;
 use crate::cmd::global::{GlobalArgs, HasGlobalArgs};
 use clap::Args;
-use komrade_core::prelude::*;
-use komrade_core::{InitOpts, init_config};
+use komrade_machine::prelude::*;
+use komrade_machine::{InitOpts, init_config};
 
 /// Arguments for the init command.
 #[derive(Args)]

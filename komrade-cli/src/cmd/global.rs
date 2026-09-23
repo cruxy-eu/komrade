@@ -1,9 +1,9 @@
 //! Global CLI arguments shared across all commands.
 
 use clap::Args;
-use komrade_core::ConfigResolver;
-use komrade_core::client::{Client, ClientError, DefaultContext};
-use komrade_core::prelude::*;
+use komrade_machine::ConfigResolver;
+use komrade_machine::client::{Client, ClientError, DefaultContext};
+use komrade_machine::prelude::*;
 use std::path::PathBuf;
 
 /// Parse a git config option in the format "key=value".

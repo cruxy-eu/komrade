@@ -2,7 +2,7 @@
 
 use komrade_api_spec::{self as wire, IssueSummary};
 use komrade_issue::Issue;
-use komrade_usecase::IssueCreatedEvent;
+use komrade_factory::IssueCreatedEvent;
 use komrade_workflow::{Phase, PhaseAction, Workflow};
 
 /// Project a domain [`Issue`] onto the wire [`IssueSummary`].

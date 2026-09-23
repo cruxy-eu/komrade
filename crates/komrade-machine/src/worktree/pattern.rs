@@ -86,7 +86,7 @@ impl Default for PatternSet {
 ///
 /// # Examples
 /// ```
-/// use komrade_core::worktree::pattern::matches;
+/// use komrade_machine::worktree::pattern::matches;
 ///
 /// assert!(matches("feat/login", "feat/*"));
 /// assert!(matches("feat/auth/oauth", "feat/**"));

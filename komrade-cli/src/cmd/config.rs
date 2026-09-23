@@ -1,7 +1,7 @@
 use crate::cmd::CmdError;
 use crate::cmd::global::{GlobalArgs, HasGlobalArgs, ToClient};
 use clap::Args;
-use komrade_core::prelude::*;
+use komrade_machine::prelude::*;
 use std::path::PathBuf;
 
 /// Arguments for the config view command.

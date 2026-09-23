@@ -3,8 +3,8 @@
 mod common;
 
 use common::TempRepo;
-use komrade_core::StartSessionOpts;
-use komrade_core::client::RemoveSessionOpts;
+use komrade_machine::StartSessionOpts;
+use komrade_machine::client::RemoveSessionOpts;
 
 #[test]
 fn rm_connects_to_pty_for_kill() {

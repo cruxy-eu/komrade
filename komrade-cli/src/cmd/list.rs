@@ -3,8 +3,8 @@ use crate::cmd::global::{GlobalArgs, HasGlobalArgs, ToClient};
 use crate::fmt::checks::{collect_check_columns, format_check_column};
 use crate::fmt::table::Table;
 use clap::Args;
-use komrade_core::client::ListSessionsOpts;
-use komrade_core::prelude::*;
+use komrade_machine::client::ListSessionsOpts;
+use komrade_machine::prelude::*;
 
 /// Arguments for the list command.
 #[derive(Args)]

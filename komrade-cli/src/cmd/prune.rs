@@ -2,8 +2,8 @@ use crate::cmd::CmdError;
 use crate::cmd::global::{GlobalArgs, HasGlobalArgs, ToClient};
 use crate::fmt::table::Table;
 use clap::Args;
-use komrade_core::prelude::*;
-use komrade_core::{PruneSessionsError, PruneSessionsOpts};
+use komrade_machine::prelude::*;
+use komrade_machine::{PruneSessionsError, PruneSessionsOpts};
 
 /// Arguments for the prune command.
 #[derive(Args)]

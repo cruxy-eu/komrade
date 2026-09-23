@@ -3,7 +3,7 @@
 mod common;
 
 use common::TempRepo;
-use komrade_core::{PruneSessionsOpts, StartSessionOpts};
+use komrade_machine::{PruneSessionsOpts, StartSessionOpts};
 
 #[test]
 fn prune_connects_to_pty_for_kill() {

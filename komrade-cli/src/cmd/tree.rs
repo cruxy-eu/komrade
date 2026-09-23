@@ -1,7 +1,7 @@
 use crate::cmd::CmdError;
 use crate::cmd::global::{GlobalArgs, HasGlobalArgs};
 use clap::Args;
-use komrade_core::prelude::*;
+use komrade_machine::prelude::*;
 
 /// Arguments for the tree command.
 #[derive(Args)]

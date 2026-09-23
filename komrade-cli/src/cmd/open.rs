@@ -2,8 +2,8 @@ use crate::cmd::CmdError;
 use crate::cmd::global::{GlobalArgs, HasGlobalArgs, ToClient};
 use crate::fmt::list::WriteList;
 use clap::Args;
-use komrade_core::client::{OpenSessionAction, OpenSessionOpts};
-use komrade_core::prelude::*;
+use komrade_machine::client::{OpenSessionAction, OpenSessionOpts};
+use komrade_machine::prelude::*;
 
 /// Arguments for the open command.
 #[derive(Args)]

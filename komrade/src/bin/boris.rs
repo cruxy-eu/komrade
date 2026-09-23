@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use clap::Parser;
 use komrade::server::{CoreServer, RouterExt};
-use komrade_core::{Client, ConfigResolver};
+use komrade_machine::{Client, ConfigResolver};
 
 #[derive(Debug, Parser)]
 struct Args {

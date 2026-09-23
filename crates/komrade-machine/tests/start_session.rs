@@ -3,8 +3,8 @@
 mod common;
 
 use common::TempRepo;
-use komrade_core::StartSessionOpts;
-use komrade_core::config::{BranchConfig, OnConflict};
+use komrade_machine::StartSessionOpts;
+use komrade_machine::config::{BranchConfig, OnConflict};
 
 #[test]
 fn creates_worktree() {

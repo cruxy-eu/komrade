@@ -1,5 +1,5 @@
 [package]
-name = "komrade-usecase"
+name = "komrade-factory"
 version.workspace = true
 edition.workspace = true
 authors.workspace = true

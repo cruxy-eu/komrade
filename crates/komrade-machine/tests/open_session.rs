@@ -3,9 +3,9 @@
 mod common;
 
 use common::TempRepo;
-use komrade_core::StartSessionOpts;
-use komrade_core::client::{Context, OpenSessionAction, OpenSessionOpts};
-use komrade_core::prelude::SessionStore;
+use komrade_machine::StartSessionOpts;
+use komrade_machine::client::{Context, OpenSessionAction, OpenSessionOpts};
+use komrade_machine::prelude::SessionStore;
 
 #[test]
 fn open_by_id() {
@@ -118,7 +118,7 @@ fn open_without_tmux_or_pty_returns_error() {
     let client = repo.client().without_windows().without_pty().build();
 
     // Manually register a session so we can test the windows/pty unavailable path
-    let session = komrade_core::prelude::Session::builder()
+    let session = komrade_machine::prelude::Session::builder()
         .path(repo.path.clone())
         .branch("main".to_string())
         .prompt("no tmux no pty")

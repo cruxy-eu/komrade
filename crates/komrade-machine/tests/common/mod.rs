@@ -1,9 +1,9 @@
 //! Test helpers for integration tests.
 
-use komrade_core::config::{BranchConfig, WorktreeConfig};
-use komrade_core::prelude::*;
-use komrade_core::window::SessionWindows;
-use komrade_core::worktree::WorktreeManager;
+use komrade_machine::config::{BranchConfig, WorktreeConfig};
+use komrade_machine::prelude::*;
+use komrade_machine::window::SessionWindows;
+use komrade_machine::worktree::WorktreeManager;
 use komrade_git::GitoxideBackend;
 use komrade_pty::MockPtyBackend;
 use komrade_tmux::MockWindows;

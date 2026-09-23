@@ -3,8 +3,8 @@
 mod common;
 
 use common::TempRepo;
-use komrade_core::StartSessionOpts;
-use komrade_core::client::ListSessionsOpts;
+use komrade_machine::StartSessionOpts;
+use komrade_machine::client::ListSessionsOpts;
 
 #[tokio::test]
 async fn list_shows_pty_up_for_live_session() {
@@ -29,7 +29,7 @@ async fn list_shows_pty_up_for_live_session() {
 
     assert_eq!(
         pty_check.value,
-        komrade_core::status::StatusValue::Text("up".to_string())
+        komrade_machine::status::StatusValue::Text("up".to_string())
     );
 }
 
@@ -62,6 +62,6 @@ async fn list_shows_pty_down_for_dead_session() {
 
     assert_eq!(
         pty_check.value,
-        komrade_core::status::StatusValue::Text("down".to_string())
+        komrade_machine::status::StatusValue::Text("down".to_string())
     );
 }

@@ -1,7 +1,7 @@
 //! Convenience re-exports for common types.
 //!
 //! ```
-//! use komrade_core::prelude::*;
+//! use komrade_machine::prelude::*;
 //! ```
 
 pub use exn::{ErrorExt, Exn, OptionExt, Result, ResultExt, bail};

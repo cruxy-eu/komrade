@@ -1,5 +1,5 @@
-use komrade_core::session::Session;
-use komrade_core::status::{
+use komrade_machine::session::Session;
+use komrade_machine::status::{
     CheckResult, CheckStatus, GitDiffStats, StatusCheck, StatusCheckError, StatusValue,
 };
 use komrade_git::GitBackend;
