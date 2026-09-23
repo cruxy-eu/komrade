@@ -3,7 +3,11 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use clap::Parser;
-use komrade::server::{CoreIssues, DevServer, EventBus, RouterExt, seed_issues};
+use komrade::server::{CoreIssues, EventBus, RouterExt};
+
+mod dev;
+
+use dev::{DevServer, seed_issues};
 
 #[derive(Debug, Parser)]
 struct Args {

@@ -218,7 +218,7 @@ A factory is identified by a `FactoryId` (a ULID) and has a display name; every 
 
 ### Where tickets live
 
-Tickets live in komrade-owned sqlite, one database per factory, behind the `TicketRepository` port (today's `IssueRepository`).
+Tickets live in komrade-owned sqlite, one database per factory, behind the `IssueRepository` port.
 
 - External trackers (Linear, GitHub Issues) can be added later as import or sync adapters, never as the source of truth.
   Tickets carry fast-changing run state that does not belong in an external tracker.
@@ -373,7 +373,7 @@ crates/
   komrade-tmux/  komrade-tmux-layout/
   komrade-machine-spec/  komrade-machine-server/  komrade-machine-client/
   # factory layer
-  komrade-ticket/       ticket domain: Ticket, TicketNumber, TicketTitle (was komrade-issue + kernel types)
+  komrade-issue/        issue domain: Issue, IssueNumber, IssueTitle
   komrade-workflow/     workflow domain: Workflow, Phase, PhaseId, PhaseAction
   komrade-factory/      application layer: ticket usecases, scheduler, reconciliation, Machines port (was komrade-usecase)
   komrade-store-sqlite/ factory persistence, one database per factory
@@ -384,15 +384,14 @@ crates/
 Naming rules:
 
 - Crates are named after their domain or layer, never after a code role like `core`, `usecase` or `kernel` alone.
-- Domain types live with their domain: `TicketNumber` in `komrade-ticket`, `PhaseId` in `komrade-workflow`.
+- Domain types live with their domain: `IssueNumber` in `komrade-issue`, `PhaseId` in `komrade-workflow`.
   `komrade-kernel` keeps only identifiers that both layers and the specs must share.
 - `boris` is no longer a binary; it is `komrade daemon` with a config profile.
-- One term for the unit of work: *ticket*.
-  The current split between a persisted `Issue` and a console-side ticket card becomes `Ticket` (domain) and a card view model in the console.
+- The persisted unit of work is an `Issue`; a *ticket* is the board's view of an issue (a card with derived run state) and lives in the console.
 
 ## Build order
 
-1. Restructure: move libraries under `crates/`, rename (`core` → `machine`, `usecase` → `factory`, `issue` → `ticket`), move ticket and phase types out of the kernel, merge `komrade-cli` and `boris` into `komrade/`; no behavior change.
+1. Restructure: move libraries under `crates/`, rename (`core` → `machine`, `usecase` → `factory`), move issue and phase types out of the kernel, merge `komrade-cli` and `boris` into `komrade/`; no behavior change.
 2. `komrade-net`, `komrade-machine-spec`, `-server`, `-client` and `komrade daemon`; the CLI talks to its own daemon; add the `cargo-deny` bans.
 3. Mesh: allowlist, `komrade machine invite|add|ls|rm`, `komrade start --on`, remote `sessions.list`, `komrade attach` across machines.
 4. Multiple factories and the scheduler: the `Machines` port, `default_machine` and per-ticket override, remote `sessions.start`, reconciliation from event logs.

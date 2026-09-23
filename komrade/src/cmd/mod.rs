@@ -1,4 +1,5 @@
 mod config;
+mod daemon;
 mod global;
 mod init;
 mod list;
@@ -9,6 +10,7 @@ mod start;
 mod tree;
 
 pub use config::{ConfigViewArgs, view};
+pub use daemon::{DaemonArgs, daemon};
 pub use init::{InitArgs, init};
 pub use list::{ListArgs, list};
 pub use open::{OpenArgs, open};

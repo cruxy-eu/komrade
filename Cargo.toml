@@ -1,7 +1,7 @@
 [workspace]
 members = [
     "komrade",
-    "komrade-cli",
+    "komrade-dev",
     "komrade-console",
     "crates/*",
 ]

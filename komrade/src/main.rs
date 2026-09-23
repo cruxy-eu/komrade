@@ -55,6 +55,11 @@ enum Commands {
         #[command(flatten)]
         args: cmd::OpenArgs,
     },
+    /// Run the komrade daemon: the API server and, optionally, the console
+    Daemon {
+        #[command(flatten)]
+        args: cmd::DaemonArgs,
+    },
     /// Manage configuration
     Config {
         #[command(subcommand)]
@@ -83,9 +88,12 @@ fn run(result: std::result::Result<(), komrade_machine::prelude::Exn<CmdError>>)
 
 #[tokio::main]
 async fn main() -> ExitCode {
-    log::init();
-
     let cli = Cli::parse();
+
+    match cli.command {
+        Commands::Daemon { .. } => komrade_logging::init(),
+        _ => log::init(),
+    }
 
     match cli.command {
         Commands::Init { args } => run(cmd::init(args)),
@@ -95,6 +103,7 @@ async fn main() -> ExitCode {
         Commands::Prune { args } => run(cmd::prune(args)),
         Commands::Rm { args } => run(cmd::rm(args)),
         Commands::Open { args } => run(cmd::open(args)),
+        Commands::Daemon { args } => run(cmd::daemon(args).await),
         Commands::Config { command } => match command {
             ConfigCommands::View { args } => run(cmd::view(args)),
         },

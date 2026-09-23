@@ -3386,10 +3386,15 @@ dependencies = [
  "komrade-logging",
  "komrade-machine",
  "komrade-store-sqlite",
+ "komrade-tmux",
+ "komrade-tmux-layout",
  "komrade-workflow",
+ "thiserror 2.0.17",
  "tokio",
+ "toml",
  "tower-http 0.7.0",
  "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]
@@ -3453,21 +3458,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "komrade-cli"
-version = "0.1.0"
-dependencies = [
- "clap",
- "komrade-machine",
- "komrade-tmux",
- "komrade-tmux-layout",
- "thiserror 2.0.17",
- "tokio",
- "toml",
- "tracing",
- "tracing-subscriber",
-]
-
-[[package]]
 name = "komrade-console"
 version = "0.1.0"
 dependencies = [
@@ -3484,6 +3474,20 @@ name = "komrade-counter"
 version = "0.1.0"
 dependencies = [
  "thiserror 2.0.17",
+]
+
+[[package]]
+name = "komrade-dev"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "komrade",
+ "komrade-api-server",
+ "komrade-api-spec",
+ "komrade-logging",
+ "komrade-store-sqlite",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]

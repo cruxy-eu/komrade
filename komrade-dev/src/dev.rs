@@ -5,12 +5,11 @@ use komrade_api_server::{IssuesOps, ServerError, ServerOps, SessionsOps};
 use komrade_api_spec::{CreateIssueRequest, Event, PhaseId, SessionId, SessionSummary};
 use tokio::sync::broadcast;
 
-use super::core::{CoreIssues, CoreWorkflow};
-use super::events::EventBus;
+use komrade::server::{CoreIssues, CoreWorkflow, EventBus};
 
 /// The dev facade for `dimitri`: binds [`ServerOps`]' associated types to
 /// seeded sessions plus the real issue/workflow adapters. Like [`CoreServer`]
-/// (`super::core::CoreServer`) it only holds parts — building them (which
+/// (`komrade::server::CoreServer`) it only holds parts — building them (which
 /// store, seeding) is the binary's job.
 pub struct DevServer {
     sessions: DevSessions,

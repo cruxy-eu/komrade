@@ -5,7 +5,7 @@ Git worktree manager with smart branch naming and tmux integration.
 ## Installation
 
 ```bash
-cargo install --path komrade-cli
+cargo install --path komrade
 ```
 
 ## Usage
