@@ -21,7 +21,7 @@ Done:
 - **Agents and harnesses**: `StartAgent` names an agent defined in `~/.config/komrade/agents/<id>.md` or the repo's `.komrade/agents/`; its harness (Claude Code today) turns it into a command; a phase whose agent is not defined waits.
 - **`komrade-dirs`**: komrade's config, data and runtime directories are resolved once, by the binaries.
 
-Next: multiple factories and `-n`.
+Next: multiple factories and `-n`; in parallel, exploring [seats](#seats-exploring).
 The full sequence is in [Build order](#build-order).
 
 ## Goals
@@ -397,6 +397,37 @@ Automatic placement (labels, load, cost) can be added later behind the same call
   If a factory is down, machines keep running agents and keep logging; on restart, the orchestrator lists its sessions, resumes each log from its cursor, and the sweep reconciles every enabled issue.
 
 Machines own session truth; factories own issue truth.
+
+### Seats (exploring)
+
+This section is an exploration, not a decision.
+Today every issue owns its work: owner `issue/<n>`, one worktree and one tmux session, and each phase's agent or command runs in a window there.
+Agents have no identity beyond their definition; one runs per phase, then it is gone.
+
+[OpenRig](https://github.com/mvschwarz/openrig) models it the other way round.
+Its long-lived unit is the *seat*: a stable address like `impl@product-team` with an agent definition, a harness and a model, whose conversation can be replaced while the seat stays.
+Work is sent to seats (`rig send impl@product-team "…"`) and queued by them; seats share the rig's checkout, and agents create per-task worktrees themselves.
+
+The idea for komrade is to keep both units, each for what it is good at:
+
+- **The issue owns the code**: its worktree and branch, so phases hand over without copying and the forge carries the branch between machines.
+- **The seat owns the agent**: an address `<seat>@<factory>` (e.g. `coder@komrade`), an agent definition, and a place on a machine.
+  An issue in an agent phase is assigned a seat, and the seat's agent works in the issue's worktree.
+
+What seats could give:
+
+- **Addressing**: review feedback, follow-up prompts and other agents reach an agent by address (`sessions.send`), not by session id.
+- **Capacity**: a machine hosts a fixed number of seats, so admission control counts seats, and issues wait for a free seat instead of failing a start.
+- **Continuity**: a seat keeps its context across issues (skills, memory, `CLAUDE.md`), or resets it per issue, as its policy says.
+- **Visibility**: the board shows who works on what, and `C-b s` could list seats rather than issues.
+
+Open questions:
+
+- Is a seat a tmux session (with one window per assigned issue) or a slot that issue sessions are placed into?
+- Does a seat serve one issue at a time, or queue several?
+- Are seats declared per factory (like a rig spec), per machine, or both?
+- How do seats relate to phases: does a phase name a seat, an agent, or a role that seats fill?
+- What happens to a seat's conversation when it moves to another issue: kept, summarized, or reset?
 
 ## How agents report back
 
