@@ -9,6 +9,7 @@ description = "A komrade daemon with seeded data for development"
 
 [dependencies]
 komrade-daemon.workspace = true
+komrade-dirs.workspace = true
 komrade-api-server.workspace = true
 komrade-api-spec.workspace = true
 komrade-logging.workspace = true

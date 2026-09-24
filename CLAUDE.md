@@ -38,13 +38,14 @@ Libraries live under `crates/`; the deliverables stay at the top level.
 - **komrade-tmux** — Tmux integration: tmux command wrappers, `TmuxPtyBackend` (each komrade session is a tmux session on the default server), window traits.
 - **komrade-tmux-layout** — KDL-based tmux layout parsing with template variable substitution.
 - **komrade-check-git** — Git status checks used to report session state.
-- **komrade-agent** — Agent definitions and discovery.
+- **komrade-agent** — Agent definitions and discovery, and the `Harness` (Claude Code) that turns an agent into a `ShellCommand`.
 
 **Factory layer** (issues and workflows)
 
 - **komrade-issue** — Issue domain: `Issue`, `IssueNumber`, `IssueTitle`, the `IssueRepository` port.
 - **komrade-workflow** — Workflow domain: `Workflow`, `Phase`, `PhaseId`, `PhaseAction`.
 - **komrade-factory** — The factory's application layer: commands, `Dispatcher`, `Has*` capability traits, `UseCaseEvent`.
+- **komrade-orchestrator** — The reconcile loop: a pure `decide` per issue plus an executor, over its `Machines` and `AgentCatalog` ports; changes issues only through the board's commands.
 - **komrade-store-sqlite** — SQLite persistence for issues and counters.
 
 **API**
@@ -55,11 +56,12 @@ Libraries live under `crates/`; the deliverables stay at the top level.
 
 **Daemon**
 
-- **komrade-daemon** — Everything a daemon embeds, assembled from injected parts: the adapters binding `ServerOps` to the machine and factory layers (`CoreServer`), the domain ⇄ wire mapping, the event bus, and serving the API plus the console (a directory, or the embedded bundle behind `embed-console`). Never builds its own parts.
+- **komrade-daemon** — Everything a daemon embeds, assembled from injected parts: the adapters binding `ServerOps` to the machine and factory layers (`CoreServer`), the orchestrator's in-process `Machines` port and its `Reconciler`, the domain ⇄ wire mapping, the event bus, and serving the API plus the console (a directory, or the embedded bundle behind `embed-console`). Never builds its own parts.
 
 **Shared**
 
 - **komrade-kernel** — Identifiers shared across layers and specs (`SessionId`) only; domain types live with their domain.
+- **komrade-dirs** — `KomradeDirs` (config, data, runtime) and `RepoDir`; binaries resolve them, libraries take paths.
 - **komrade-counter** — Generic named monotonic counters.
 - **komrade-logging** — Shared tracing/logging setup (`komrade_logging::init()`).
 

@@ -1,6 +1,7 @@
 //! Global CLI arguments shared across all commands.
 
 use clap::Args;
+use komrade_dirs::{KomradeDirs, RepoDir};
 use komrade_machine::ConfigResolver;
 use komrade_machine::client::{Client, ClientError, DefaultContext};
 use komrade_machine::prelude::*;
@@ -31,13 +32,19 @@ pub struct GlobalArgs {
 
 impl GlobalArgs {
     pub fn client(&self) -> Result<Client<DefaultContext>, ClientError> {
-        let mut config =
-            ConfigResolver::load(self.config.clone()).or_raise(|| ClientError::ConfigFailed)?;
+        let dirs = KomradeDirs::from_env().or_raise(|| ClientError::ConfigFailed)?;
+        let mut config = ConfigResolver::load(self.config.clone(), &dirs, &current_repo())
+            .or_raise(|| ClientError::ConfigFailed)?;
         if !self.git_config.is_empty() {
             config.git = config.git.merge(&self.git_config);
         }
-        Client::from_config(config)
+        Client::from_config(config, &dirs)
     }
+}
+
+/// The repository komrade runs in: the current directory.
+pub fn current_repo() -> RepoDir {
+    RepoDir::new(std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")))
 }
 
 /// Trait for command args that contain global arguments.

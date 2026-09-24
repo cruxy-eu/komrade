@@ -46,7 +46,7 @@ fn phase(phase: Phase) -> wire::Phase {
 fn phase_action(action: PhaseAction) -> wire::PhaseAction {
     match action {
         PhaseAction::None => wire::PhaseAction::None,
-        PhaseAction::StartAgent { agent_ids } => wire::PhaseAction::StartAgent { agent_ids },
+        PhaseAction::StartAgent { agent } => wire::PhaseAction::StartAgent { agent },
         PhaseAction::RunCmd { command } => wire::PhaseAction::RunCmd { command },
     }
 }

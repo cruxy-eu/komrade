@@ -13,7 +13,6 @@ komrade-workflow.workspace = true
 komrade-counter.workspace = true
 turso.workspace = true
 thiserror.workspace = true
-dirs.workspace = true
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["rt", "rt-multi-thread", "macros"] }

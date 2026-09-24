@@ -15,11 +15,13 @@ use serde::{Deserialize, Serialize};
 /// This is the extension seam: new phase behaviors are new variants.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum PhaseAction {
-    /// Playing does nothing but mark the ticket running.
+    /// Nothing runs in this phase; tickets wait in it.
     None,
-    /// Start an agent session for the ticket, using the given agents.
-    StartAgent { agent_ids: Vec<String> },
-    /// Run a shell command (tests are just a command).
+    /// Run the named agent on the ticket until it exits; the user decides
+    /// what comes next.
+    StartAgent { agent: String },
+    /// Run a shell command; the ticket advances when it exits 0.
+    /// `{prompt}` in the command is replaced by the shell-quoted ticket.
     RunCmd { command: String },
 }
 
@@ -63,7 +65,7 @@ impl Workflow {
                     id: PhaseId::new("coding"),
                     name: "Coding".into(),
                     action: PhaseAction::StartAgent {
-                        agent_ids: vec!["architect".into()],
+                        agent: "coder".into(),
                     },
                     auto_play: true,
                 },
@@ -88,6 +90,12 @@ impl Workflow {
     /// Look up a phase by id.
     pub fn phase(&self, id: &PhaseId) -> Option<&Phase> {
         self.phases.iter().find(|p| &p.id == id)
+    }
+
+    /// The phase after `id`, if any.
+    pub fn next_phase(&self, id: &PhaseId) -> Option<&Phase> {
+        let index = self.phases.iter().position(|p| &p.id == id)?;
+        self.phases.get(index + 1)
     }
 
     /// Where started work lands: the first phase that does something when
@@ -136,8 +144,17 @@ mod tests {
         assert_eq!(
             coding.action,
             PhaseAction::StartAgent {
-                agent_ids: vec!["architect".into()]
+                agent: "coder".into()
             }
         );
+    }
+
+    #[test]
+    fn next_phase_follows_the_workflow_order() {
+        let wf = Workflow::default_workflow();
+        let next = wf.next_phase(&PhaseId::new("coding")).unwrap();
+        assert_eq!(next.id, PhaseId::new("testing"));
+        assert!(wf.next_phase(&PhaseId::new("done")).is_none());
+        assert!(wf.next_phase(&PhaseId::new("missing")).is_none());
     }
 }

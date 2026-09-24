@@ -1,0 +1,21 @@
+[package]
+name = "komrade-orchestrator"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "The komrade orchestrator: reconciles issues with the sessions that run their phases"
+
+[dependencies]
+komrade-agent.workspace = true
+komrade-factory.workspace = true
+komrade-issue.workspace = true
+komrade-workflow.workspace = true
+exn.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+tokio = { workspace = true, features = ["sync", "time"] }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["rt", "macros"] }

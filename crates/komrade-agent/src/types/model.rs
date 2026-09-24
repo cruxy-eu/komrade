@@ -1,32 +1,17 @@
-use serde::{Deserialize, Serialize};
+use super::macros::newtype_string;
 
-/// AI model identifier.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum AgentModel {
-    Opus,
-    Sonnet,
-    Haiku,
-}
-
-impl std::fmt::Display for AgentModel {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Opus => write!(f, "opus"),
-            Self::Sonnet => write!(f, "sonnet"),
-            Self::Haiku => write!(f, "haiku"),
-        }
-    }
-}
+newtype_string!(AgentModel);
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn display() {
-        assert_eq!(AgentModel::Opus.to_string(), "opus");
-        assert_eq!(AgentModel::Sonnet.to_string(), "sonnet");
-        assert_eq!(AgentModel::Haiku.to_string(), "haiku");
+    fn any_harness_model_name_is_a_model() {
+        assert_eq!(
+            AgentModel::from("claude-opus-5-5").as_str(),
+            "claude-opus-5-5"
+        );
+        assert_eq!(AgentModel::from("opus").to_string(), "opus");
     }
 }

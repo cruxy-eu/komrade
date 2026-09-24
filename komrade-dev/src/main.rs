@@ -3,7 +3,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use clap::Parser;
-use komrade_daemon::{CoreIssues, EventBus, ServeOpts};
+use komrade_daemon::{CoreIssues, EventBus, Nudge, ServeOpts};
+use komrade_dirs::KomradeDirs;
 
 mod dev;
 
@@ -33,15 +34,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Dev data lives in an in-memory store, created fresh on every start.
     let events = EventBus::new();
     let store = komrade_store_sqlite::SqliteStore::open_at(":memory:").await?;
-    let issues = CoreIssues::new(store, events.clone());
+    // No reconcile loop runs in dev, so nudges go nowhere.
+    let issues = CoreIssues::new(store, events.clone(), Nudge::new());
     seed_issues(&issues).await;
     let ops = Arc::new(DevServer::new(events, issues));
 
     // A separate socket from the real daemon's, so both can run side by side.
-    let socket = args
-        .socket
-        .or_else(|| komrade_daemon::default_socket("komrade-dev"))
-        .ok_or("no location for the dev socket; pass --socket")?;
+    let socket = match args.socket {
+        Some(socket) => socket,
+        None => KomradeDirs::from_env()?.socket("komrade-dev"),
+    };
     let opts = ServeOpts {
         listen: args.listen,
         socket,

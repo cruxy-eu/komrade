@@ -24,15 +24,6 @@ pub struct ServeOpts {
     pub assets: Option<PathBuf>,
 }
 
-/// The default Unix socket for the daemon called `name` (e.g. `daemon`):
-/// under `$XDG_RUNTIME_DIR/komrade/`, falling back to komrade's data dir.
-pub fn default_socket(name: &str) -> Option<PathBuf> {
-    let base = std::env::var_os("XDG_RUNTIME_DIR")
-        .map(PathBuf::from)
-        .or_else(dirs::data_dir)?;
-    Some(base.join("komrade").join(format!("{name}.sock")))
-}
-
 /// Serve the API over `ops`, plus the console, until the server stops: on
 /// `opts.listen` over TCP, and on `opts.socket` for the CLI.
 pub async fn serve<S: ServerOps>(ops: Arc<S>, opts: ServeOpts) -> io::Result<()> {

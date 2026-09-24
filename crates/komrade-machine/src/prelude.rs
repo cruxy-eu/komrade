@@ -16,4 +16,4 @@ pub use komrade_session::{
 };
 
 pub use komrade_git::GitBackend;
-pub use komrade_pty::{Pty, PtyBackend};
+pub use komrade_pty::{Pty, PtyBackend, PtyWindow, WindowState};

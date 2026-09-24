@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum PhaseAction {
     None,
-    StartAgent { agent_ids: Vec<String> },
+    StartAgent { agent: String },
     RunCmd { command: String },
 }
 
@@ -35,7 +35,7 @@ mod tests {
                 id: PhaseId::new("coding"),
                 name: "Coding".into(),
                 action: PhaseAction::StartAgent {
-                    agent_ids: vec!["architect".into()],
+                    agent: "coder".into(),
                 },
                 auto_play: true,
             }],

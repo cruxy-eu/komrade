@@ -32,10 +32,6 @@ use crate::issue::SqliteIssueRepository;
 /// An error from opening or migrating the store.
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
-    /// No XDG data directory could be located.
-    #[error("no data directory available")]
-    NoDataDir,
-
     /// The directory for the database file could not be created.
     #[error("could not create data directory: {0}")]
     CreateDir(std::io::Error),
@@ -57,17 +53,14 @@ pub struct SqliteStore {
 }
 
 impl SqliteStore {
-    /// Open the database at komrade's default location, creating the directory
-    /// and schema if absent.
-    ///
-    /// The file lives next to the session registry, under
-    /// `<data dir>/komrade/komrade.db`.
-    pub async fn open() -> Result<Self, StoreError> {
-        let dir = dirs::data_dir()
-            .ok_or(StoreError::NoDataDir)?
-            .join("komrade");
-        std::fs::create_dir_all(&dir).map_err(StoreError::CreateDir)?;
-        Self::open_at(dir.join("komrade.db")).await
+    /// Open the database file at `path`, creating its directory and the
+    /// schema if absent.
+    pub async fn open(path: impl AsRef<Path>) -> Result<Self, StoreError> {
+        let path = path.as_ref();
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir).map_err(StoreError::CreateDir)?;
+        }
+        Self::open_at(path).await
     }
 
     /// Open the database at `path`.
