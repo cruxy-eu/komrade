@@ -1,8 +1,5 @@
-use serde::{Deserialize, Serialize};
-
 /// Stable identifier for a workflow phase (e.g. `"coding"`).
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(transparent)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct PhaseId(String);
 
 impl PhaseId {
@@ -36,20 +33,5 @@ impl From<&str> for PhaseId {
 impl AsRef<str> for PhaseId {
     fn as_ref(&self) -> &str {
         &self.0
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn serializes_as_a_bare_string() {
-        let id = PhaseId::new("coding");
-        let json = serde_json::to_string(&id).unwrap();
-        assert_eq!(json, r#""coding""#);
-        let back: PhaseId = serde_json::from_str(&json).unwrap();
-        assert_eq!(back, id);
-        assert_eq!(back.as_str(), "coding");
     }
 }

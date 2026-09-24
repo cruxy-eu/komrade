@@ -3600,8 +3600,6 @@ version = "0.1.0"
 dependencies = [
  "komrade-counter",
  "komrade-workflow",
- "serde",
- "serde_json",
  "thiserror 2.0.17",
  "tokio",
 ]
@@ -3725,10 +3723,6 @@ dependencies = [
 [[package]]
 name = "komrade-workflow"
 version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
-]
 
 [[package]]
 name = "konst"

@@ -16,13 +16,11 @@ pub use title::{IssueTitle, IssueTitleError};
 
 use komrade_workflow::{Phase, PhaseId};
 
-use serde::{Deserialize, Serialize};
-
 /// A single issue: a numbered unit of work in a workflow phase.
 ///
 /// The [`number`](Issue::number) is the identity — issues are referred to by it
 /// (`#42`), so there is no separate opaque id.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Issue {
     pub number: IssueNumber,
     /// Which workflow phase the issue sits in.
@@ -32,7 +30,6 @@ pub struct Issue {
     pub description: String,
     /// Whether the issue should be worked on in its phase: the desired state
     /// the orchestrator acts on (start the phase's action, or stop it).
-    #[serde(default)]
     pub enabled: bool,
 }
 
@@ -68,14 +65,6 @@ mod tests {
             description: "Respect the system preference.".into(),
             enabled: false,
         }
-    }
-
-    #[test]
-    fn issue_roundtrips_through_json() {
-        let issue = issue();
-        let json = serde_json::to_string(&issue).unwrap();
-        let back: Issue = serde_json::from_str(&json).unwrap();
-        assert_eq!(back, issue);
     }
 
     #[test]
