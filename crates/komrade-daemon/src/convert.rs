@@ -13,6 +13,7 @@ pub fn issue_summary(issue: Issue) -> IssueSummary {
         title: issue_title(issue.title),
         description: issue.description,
         enabled: issue.enabled,
+        deleted: issue.metadata.is_deleted(),
     }
 }
 
@@ -24,6 +25,7 @@ pub fn created_issue_summary(created: IssueCreatedEvent) -> IssueSummary {
         title: issue_title(created.title),
         description: created.description,
         enabled: created.enabled,
+        deleted: false,
     }
 }
 

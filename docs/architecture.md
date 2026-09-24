@@ -361,7 +361,17 @@ Today, on one machine, the steps are decided from the issue and the windows of i
 
 - a phase's window runs while the issue has left that phase or is disabled: kill it;
 - a phase's window exited: rename it to `<phase>-<n>` to keep its output; if it is the enabled issue's current phase, a command advances the issue on exit 0 and disables it otherwise, and an agent disables it (the user decides what's next);
-- the issue is enabled, its phase has an action and no window runs it: run it in a window named after the phase.
+- the issue is enabled, its phase has an action and no window runs it: run it in a window named after the phase, after marking the issue with the `komrade.io/session` finalizer.
+
+Deleting works as in Kubernetes.
+Every resource carries an `ObjectMeta` (`kibernetika-apimachinery`): a `deletion_timestamp` and a list of finalizers, each naming who must clean up before the resource may go.
+
+- Deleting an issue sets its `deletion_timestamp` and disables it; with no finalizers it is removed at once.
+- Asking to remove the worktree adds the `komrade.io/worktree` finalizer (only when a session exists to clean up).
+- The orchestrator stops the deleted issue's phase windows, removes the worktree and branch if asked (keeping them, with a warning, when they hold uncommitted or unpushed work), then orphans the session: it clears the owner, so the session lives on as a plain session.
+  It removes each finalizer once its cleanup is done, and removing the last one removes the issue.
+- Sessions owned by an issue that no longer exists are orphaned too, never removed.
+- Nothing is blocked while an issue is deleted; the console shows it as "Deleting…" without actions.
 
 The target, across machines:
 
@@ -537,6 +547,8 @@ crates/
   komrade-counter/      generic named counters
   komrade-logging/
   komrade-dirs/         komrade's config, data and runtime directories
+  kibernetika-apimachinery/        Kubernetes-like resources: ObjectMeta, finalizers, the Resource trait
+  kibernetika-controller-runtime/  Kubernetes-like controllers: the reconcile loop, nudges
   komrade-net/          iroh endpoint, ALPN routing, allowlist, roles, pairing
   komrade-daemon/       the daemon: roles, servers, adapters, embedded console
   # machine layer

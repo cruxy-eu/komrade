@@ -1,6 +1,7 @@
 //! A single ticket card: draggable, with a run button showing desired state and status.
 
 use dioxus::prelude::*;
+use komrade_api_client::DeleteIssueOptions;
 
 use crate::app::features::tickets::TicketId;
 use crate::app::features::tickets::states::store::use_tickets_store;
@@ -15,6 +16,8 @@ pub fn TicketCard(id: TicketId) -> Element {
     let store = use_tickets_store();
     let mut dragged = use_dragged_ticket();
     let mut menu_open = use_signal(|| false);
+    let mut confirming = use_signal(|| false);
+    let mut remove_worktree = use_signal(|| false);
 
     let Some(ticket) = store.get(&id) else {
         return rsx! {};
@@ -36,8 +39,24 @@ pub fn TicketCard(id: TicketId) -> Element {
     let remove = {
         let id = id.clone();
         let store = store.clone();
-        move |_| store.remove(&id)
+        move |_| {
+            let options = DeleteIssueOptions {
+                remove_worktree: remove_worktree(),
+            };
+            store.remove(&id, options);
+            confirming.set(false);
+        }
     };
+
+    if ticket.issue.deleted {
+        return rsx! {
+            li { class: "rounded border border-border bg-surface p-3 opacity-50",
+                span { class: "mr-1 text-xs text-muted", "#{ticket.issue.number}" }
+                span { class: "text-sm font-medium text-fg", "{ticket.issue.title}" }
+                p { class: "mt-1 text-xs text-muted", "Deleting…" }
+            }
+        };
+    }
 
     rsx! {
         li {
@@ -70,7 +89,10 @@ pub fn TicketCard(id: TicketId) -> Element {
                             div { class: "absolute right-0 top-full z-20 mt-1 min-w-24 rounded border border-border bg-surface py-1 shadow-lg",
                                 button {
                                     class: "flex w-full cursor-pointer items-center gap-2 px-3 py-1.5 text-left text-xs text-danger hover:bg-surface-hover",
-                                    onclick: remove,
+                                    onclick: move |_| {
+                                        menu_open.set(false);
+                                        confirming.set(true);
+                                    },
                                     Icon { name: IconName::Trash }
                                     "Delete"
                                 }
@@ -84,6 +106,37 @@ pub fn TicketCard(id: TicketId) -> Element {
             }
             div { class: "mt-3",
                 RunButton { enabled, running, onclick: toggle }
+            }
+            if confirming() {
+                div {
+                    class: "fixed inset-0 z-30 flex items-center justify-center bg-bg/60",
+                    onclick: move |_| confirming.set(false),
+                    div {
+                        class: "w-80 cursor-default rounded border border-border bg-surface p-4 shadow-lg",
+                        onclick: move |evt| evt.stop_propagation(),
+                        p { class: "text-sm font-medium text-fg", "Delete #{ticket.issue.number}?" }
+                        label { class: "mt-3 flex items-center gap-2 text-xs text-fg",
+                            input {
+                                r#type: "checkbox",
+                                checked: remove_worktree(),
+                                onchange: move |evt| remove_worktree.set(evt.checked()),
+                            }
+                            "Also remove the worktree and branch"
+                        }
+                        div { class: "mt-4 flex justify-end gap-2",
+                            button {
+                                class: "cursor-pointer text-xs text-muted hover:text-fg",
+                                onclick: move |_| confirming.set(false),
+                                "Cancel"
+                            }
+                            button {
+                                class: "cursor-pointer rounded bg-danger px-2 py-1 text-xs text-danger-fg",
+                                onclick: remove,
+                                "Delete"
+                            }
+                        }
+                    }
+                }
             }
         }
     }

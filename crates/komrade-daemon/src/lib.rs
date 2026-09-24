@@ -17,6 +17,6 @@ mod serve;
 
 pub use agents::AgentDirs;
 pub use events::EventBus;
-pub use komrade_orchestrator::Nudge;
+pub use kibernetika_controller_runtime::Nudge;
 pub use ops::{CoreIssues, CoreServer, CoreWorkflow, Reconciler};
 pub use serve::{ServeOpts, serve};

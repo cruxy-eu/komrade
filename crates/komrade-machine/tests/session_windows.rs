@@ -4,7 +4,7 @@ mod common;
 
 use common::TempRepo;
 use komrade_machine::StartSessionOpts;
-use komrade_pty::{PtyWindow, WindowState};
+use komrade_pty::{PtyBackend, PtyWindow, WindowState};
 
 #[test]
 fn starting_again_with_the_same_owner_returns_the_existing_session() {
@@ -80,4 +80,23 @@ fn running_in_a_gone_session_restarts_it_first() {
     client.run_in_session(&session, "coding", "claude").unwrap();
 
     assert_eq!(client.pty().unwrap().spawns().len(), 2);
+}
+
+#[test]
+fn an_orphaned_session_keeps_running_without_its_owner() {
+    let repo = TempRepo::new();
+    let client = repo.client().build();
+    let session = client
+        .start_session(
+            "fix the login bug",
+            StartSessionOpts::default().owner("issue/42"),
+        )
+        .expect("Failed to start session")
+        .session;
+
+    let orphaned = client.orphan_session(&session).unwrap();
+
+    assert_eq!(orphaned.owner, None);
+    assert!(client.find_session_by_owner("issue/42").unwrap().is_none());
+    assert!(client.pty().unwrap().connect(&session.pty_name()).is_ok());
 }

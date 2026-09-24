@@ -1,7 +1,7 @@
 use crate::{ApiClient, ApiError, RequestError};
 use komrade_api_spec::{
-    CreateIssueRequest, IssueNumber, IssueSummary, ListIssuesResponse, MoveIssueRequest, PhaseId,
-    StartIssueRequest,
+    CreateIssueRequest, DeleteIssueOptions, IssueNumber, IssueSummary, ListIssuesResponse,
+    MoveIssueRequest, PhaseId, StartIssueRequest,
 };
 
 /// Issue endpoints have no endpoint-specific errors.
@@ -65,8 +65,17 @@ impl IssuesApi<'_> {
             .await
     }
 
-    /// Delete an issue.
-    pub async fn delete(&self, number: IssueNumber) -> Result<(), RequestError<IssuesError>> {
-        self.0.delete(&format!("/issues/{number}")).await
+    /// Delete an issue, cleaning up per `options`.
+    pub async fn delete(
+        &self,
+        number: IssueNumber,
+        options: DeleteIssueOptions,
+    ) -> Result<(), RequestError<IssuesError>> {
+        let remove_worktree = options.remove_worktree;
+        self.0
+            .delete(&format!(
+                "/issues/{number}?remove_worktree={remove_worktree}"
+            ))
+            .await
     }
 }

@@ -1,9 +1,13 @@
 //! An [`IssueRepository`] over a shared database handle.
 
-use komrade_issue::IssueNumber;
-use komrade_issue::{Issue, IssueRepository, IssueRepositoryError, IssueTitle};
+use chrono::{DateTime, Utc};
+use kibernetika_apimachinery::{Finalizer, ObjectMeta};
+use komrade_issue::{Issue, IssueNumber, IssueRepository, IssueRepositoryError, IssueTitle};
 use komrade_workflow::PhaseId;
+use serde::{Deserialize, Serialize};
 use turso::Database;
+
+const COLUMNS: &str = "number, phase, title, description, enabled, metadata";
 
 /// An issue repository that opens a fresh connection per operation.
 #[derive(Clone)]
@@ -22,10 +26,7 @@ impl IssueRepository for SqliteIssueRepository {
     async fn list(&self) -> Result<Vec<Issue>, IssueRepositoryError> {
         let conn = crate::connect(&self.db).map_err(backend)?;
         let mut rows = conn
-            .query(
-                "SELECT number, phase, title, description, enabled FROM issues",
-                (),
-            )
+            .query(&format!("SELECT {COLUMNS} FROM issues"), ())
             .await
             .map_err(backend)?;
         let mut issues = Vec::new();
@@ -39,7 +40,7 @@ impl IssueRepository for SqliteIssueRepository {
         let conn = crate::connect(&self.db).map_err(backend)?;
         let mut rows = conn
             .query(
-                "SELECT number, phase, title, description, enabled FROM issues WHERE number = ?1",
+                &format!("SELECT {COLUMNS} FROM issues WHERE number = ?1"),
                 [number.value() as i64],
             )
             .await
@@ -51,16 +52,18 @@ impl IssueRepository for SqliteIssueRepository {
     }
 
     async fn save(&self, issue: Issue) -> Result<(), IssueRepositoryError> {
+        let metadata = serde_json::to_string(&ObjectMetaRow::from(&issue.metadata))
+            .map_err(|e| IssueRepositoryError::Backend(format!("cannot store metadata: {e}")))?;
         let conn = crate::connect(&self.db).map_err(backend)?;
         conn.execute(
-            "INSERT OR REPLACE INTO issues (number, phase, title, description, enabled) \
-             VALUES (?1, ?2, ?3, ?4, ?5)",
+            &format!("INSERT OR REPLACE INTO issues ({COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6)"),
             (
                 issue.number.value() as i64,
                 issue.phase.as_str().to_string(),
                 String::from(issue.title),
                 issue.description,
                 i64::from(issue.enabled),
+                metadata,
             ),
         )
         .await
@@ -78,6 +81,38 @@ impl IssueRepository for SqliteIssueRepository {
             .await
             .map_err(backend)?;
         ensure_found(affected)
+    }
+}
+
+/// How [`ObjectMeta`] is stored: one JSON column. The domain type stays free of
+/// serde; this row type is the store's own.
+#[derive(Serialize, Deserialize)]
+struct ObjectMetaRow {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    deletion_timestamp: Option<DateTime<Utc>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    finalizers: Vec<String>,
+}
+
+impl From<&ObjectMeta> for ObjectMetaRow {
+    fn from(metadata: &ObjectMeta) -> Self {
+        Self {
+            deletion_timestamp: metadata.deletion_timestamp,
+            finalizers: metadata
+                .finalizers
+                .iter()
+                .map(|f| f.as_str().to_string())
+                .collect(),
+        }
+    }
+}
+
+impl From<ObjectMetaRow> for ObjectMeta {
+    fn from(row: ObjectMetaRow) -> Self {
+        Self {
+            deletion_timestamp: row.deletion_timestamp,
+            finalizers: row.finalizers.into_iter().map(Finalizer::new).collect(),
+        }
     }
 }
 
@@ -123,13 +158,13 @@ fn row_to_issue(row: &turso::Row) -> Result<Issue, IssueRepositoryError> {
     let title = IssueTitle::try_from(text(row, 2)?).map_err(|e| {
         IssueRepositoryError::Backend(format!("stored title is invalid (data corruption): {e}"))
     })?;
-    Ok(Issue {
-        number: issue_number(row, 0)?,
-        phase: PhaseId::from(text(row, 1)?),
-        title,
-        description: text(row, 3)?,
-        enabled: integer(row, 4)? != 0,
-    })
+    let metadata: ObjectMetaRow = serde_json::from_str(&text(row, 5)?)
+        .map_err(|e| IssueRepositoryError::Backend(format!("stored metadata is invalid: {e}")))?;
+    let mut issue = Issue::new(issue_number(row, 0)?, PhaseId::from(text(row, 1)?), title)
+        .description(text(row, 3)?)
+        .enabled(integer(row, 4)? != 0);
+    issue.metadata = metadata.into();
+    Ok(issue)
 }
 
 #[cfg(test)]
@@ -141,13 +176,12 @@ mod tests {
     use super::*;
 
     fn issue(number: u64) -> Issue {
-        Issue {
-            number: IssueNumber::from(number),
-            phase: PhaseId::new("backlog"),
-            title: IssueTitle::new("First").unwrap(),
-            description: "desc".into(),
-            enabled: false,
-        }
+        Issue::new(
+            IssueNumber::from(number),
+            PhaseId::new("backlog"),
+            IssueTitle::new("First").unwrap(),
+        )
+        .description("desc")
     }
 
     async fn seeded() -> SqliteIssueRepository {
@@ -203,6 +237,22 @@ mod tests {
         repo.save(issue).await.unwrap();
         let got = repo.get(&IssueNumber::from(1)).await.unwrap().unwrap();
         assert!(got.enabled);
+    }
+
+    #[tokio::test]
+    async fn metadata_round_trips() {
+        let repo = seeded().await;
+        let mut issue = repo.get(&IssueNumber::from(1)).await.unwrap().unwrap();
+        issue
+            .metadata
+            .add_finalizer(Finalizer::new("komrade.io/session"));
+        issue
+            .metadata
+            .delete(DateTime::from_timestamp(1_700_000_000, 0).unwrap());
+        repo.save(issue.clone()).await.unwrap();
+
+        let got = repo.get(&IssueNumber::from(1)).await.unwrap().unwrap();
+        assert_eq!(got.metadata, issue.metadata);
     }
 
     #[tokio::test]

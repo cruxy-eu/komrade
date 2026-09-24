@@ -11,7 +11,9 @@
 use std::collections::HashMap;
 
 use dioxus::prelude::*;
-use komrade_api_client::{ApiClient, CreateIssueRequest, Event, IssueSummary, PhaseId};
+use komrade_api_client::{
+    ApiClient, CreateIssueRequest, DeleteIssueOptions, Event, IssueSummary, PhaseId,
+};
 
 use crate::app::core::client::use_api_client;
 use crate::app::core::events::use_console_events;
@@ -39,14 +41,15 @@ impl TicketsStore {
         self.tickets.get(id.clone()).map(|ticket| ticket.cloned())
     }
 
-    /// Delete a ticket's issue via the API.
+    /// Delete a ticket's issue via the API, cleaning up per `options`.
     ///
-    /// The card disappears when the resulting `IssueDeleted` event arrives.
-    pub fn remove(&self, id: &TicketId) {
+    /// The card shows it is being deleted, then disappears, as the resulting
+    /// `IssueDeleted` events arrive.
+    pub fn remove(&self, id: &TicketId, options: DeleteIssueOptions) {
         let client = self.client.clone();
         let number = id.0;
         spawn(async move {
-            let _ = client.issues().delete(number).await;
+            let _ = client.issues().delete(number, options).await;
         });
     }
 
@@ -134,6 +137,7 @@ pub fn use_tickets_store_provider() {
                 title,
                 description,
                 enabled,
+                deleted: false,
             });
             tickets.write().insert(ticket.id.clone(), ticket);
         }
@@ -153,8 +157,13 @@ pub fn use_tickets_store_provider() {
                 ticket.write().issue.enabled = enabled;
             }
         }
-        Event::IssueDeleted { number } => {
-            tickets.write().remove(&TicketId(number));
+        Event::IssueDeleted { number, removed } => {
+            let id = TicketId(number);
+            if removed {
+                tickets.write().remove(&id);
+            } else if let Some(ticket) = tickets.write().get_mut(&id) {
+                ticket.issue.deleted = true;
+            }
         }
         Event::SessionRemoved { .. } => {}
     });

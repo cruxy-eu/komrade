@@ -128,13 +128,15 @@ async fn migrate(conn: &turso::Connection) -> Result<(), StoreError> {
             phase       TEXT NOT NULL,
             title       TEXT NOT NULL,
             description TEXT NOT NULL,
-            enabled     INTEGER NOT NULL DEFAULT 0
+            enabled     INTEGER NOT NULL DEFAULT 0,
+            metadata    TEXT NOT NULL DEFAULT '{}'
         )"#,
         (),
     )
     .await
     .map_err(db_err)?;
     add_column_if_missing(conn, "issues", "enabled", "INTEGER NOT NULL DEFAULT 0").await?;
+    add_column_if_missing(conn, "issues", "metadata", "TEXT NOT NULL DEFAULT '{}'").await?;
     conn.execute(
         r#"CREATE TABLE IF NOT EXISTS counters (
             name  TEXT PRIMARY KEY,
@@ -187,6 +189,10 @@ mod tests {
             .unwrap();
         assert_eq!(issue.title.as_str(), "Old issue");
         assert!(!issue.enabled);
+        assert_eq!(
+            issue.metadata,
+            kibernetika_apimachinery::ObjectMeta::default()
+        );
 
         // Opening again is a no-op, not a duplicate-column error.
         SqliteStore::open_at(&path).await.unwrap();

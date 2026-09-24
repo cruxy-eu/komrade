@@ -55,13 +55,13 @@ mod tests {
     use super::*;
 
     fn issue(title: &str, description: &str) -> Issue {
-        Issue {
-            number: IssueNumber::from(1),
-            phase: PhaseId::new("coding"),
-            title: IssueTitle::new(title).unwrap(),
-            description: description.into(),
-            enabled: true,
-        }
+        Issue::new(
+            IssueNumber::from(1),
+            PhaseId::new("coding"),
+            IssueTitle::new(title).unwrap(),
+        )
+        .description(description)
+        .enabled(true)
     }
 
     #[test]

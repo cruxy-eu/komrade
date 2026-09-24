@@ -1,4 +1,4 @@
-//! Nudges: a hint that the board changed, so the next pass should not wait.
+//! Nudges: a hint that something changed, so the next pass should not wait.
 
 use std::sync::Arc;
 use std::time::Duration;

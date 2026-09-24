@@ -14,6 +14,18 @@ pub struct IssueSummary {
     /// Whether the issue should be worked on in its phase.
     #[serde(default)]
     pub enabled: bool,
+    /// Whether the issue is deleted and waits to be cleaned up.
+    #[serde(default)]
+    pub deleted: bool,
+}
+
+/// Query of `DELETE /api/issues/{number}`: what to clean up besides the issue.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+pub struct DeleteIssueOptions {
+    /// Remove the issue's worktree and branch too, unless they hold
+    /// uncommitted or unpushed work.
+    #[serde(default)]
+    pub remove_worktree: bool,
 }
 
 /// Request body for `POST /api/issues`.
@@ -63,11 +75,12 @@ mod tests {
             title: IssueTitle::new("Add dark mode").unwrap(),
             description: "Respect the system preference.".into(),
             enabled: true,
+            deleted: false,
         };
         let json = serde_json::to_string(&summary).unwrap();
         assert_eq!(
             json,
-            r#"{"number":1,"phase":"backlog","title":"Add dark mode","description":"Respect the system preference.","enabled":true}"#
+            r#"{"number":1,"phase":"backlog","title":"Add dark mode","description":"Respect the system preference.","enabled":true,"deleted":false}"#
         );
         let back: IssueSummary = serde_json::from_str(&json).unwrap();
         assert_eq!(back, summary);

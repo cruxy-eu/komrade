@@ -9,13 +9,15 @@ description = "The komrade orchestrator: reconciles issues with the sessions tha
 
 [dependencies]
 komrade-agent.workspace = true
+kibernetika-apimachinery.workspace = true
+kibernetika-controller-runtime.workspace = true
 komrade-factory.workspace = true
 komrade-issue.workspace = true
 komrade-workflow.workspace = true
 exn.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
-tokio = { workspace = true, features = ["sync", "time"] }
 
 [dev-dependencies]
+chrono.workspace = true
 tokio = { workspace = true, features = ["rt", "macros"] }

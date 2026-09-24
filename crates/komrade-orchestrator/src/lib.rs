@@ -13,11 +13,9 @@ mod agents;
 mod command;
 mod decide;
 mod machines;
-mod nudge;
 mod orchestrator;
 
 pub use agents::{AgentCatalog, Agents, HasAgents};
 pub use decide::{Step, Transition, decide};
-pub use machines::{HasMachines, MachineError, Machines, Window, WindowState};
-pub use nudge::Nudge;
-pub use orchestrator::{Orchestrator, ReconcileError, owner};
+pub use machines::{HasMachines, MachineError, Machines, Removal, Window, WindowState};
+pub use orchestrator::{Orchestrator, ReconcileError, issue_of, owner};

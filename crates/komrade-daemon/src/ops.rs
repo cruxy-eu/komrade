@@ -1,15 +1,18 @@
 use std::future::Future;
 use std::sync::Arc;
+use std::time::Duration;
 
+use chrono::{DateTime, Utc};
+use kibernetika_controller_runtime::Nudge;
 use komrade_api_server::{IssuesOps, ServerError, ServerOps, SessionsOps, WorkflowOps};
 use komrade_api_spec::{self as wire, CreateIssueRequest, Event, IssueSummary, SessionSummary};
 use komrade_factory::{Command, Dispatcher};
-use komrade_issue::IssueRepository;
+use komrade_issue::{DeleteOptions, IssueRepository};
 use komrade_machine::{
     Client, DefaultContext, ListSessionsOpts, OpenMode, OpenSessionOpts, RemoveSessionOpts,
     SessionEntry,
 };
-use komrade_orchestrator::{Nudge, Orchestrator};
+use komrade_orchestrator::Orchestrator;
 use komrade_store_sqlite::{SqliteCounters, SqliteIssueRepository, SqliteStore};
 use komrade_workflow::Workflow;
 use tokio::sync::broadcast;
@@ -68,6 +71,9 @@ impl CoreServer {
     }
 }
 
+/// How often the reconcile loop sweeps when nothing nudges it.
+const SWEEP_INTERVAL: Duration = Duration::from_secs(2);
+
 /// The reconcile loop over this machine: runs each issue's phase in its
 /// session, driven by a periodic sweep and nudged by board commands.
 pub struct Reconciler {
@@ -78,7 +84,7 @@ pub struct Reconciler {
 impl Reconciler {
     /// Reconcile until the process ends.
     pub async fn run(self) {
-        self.orchestrator.run(self.nudge).await
+        kibernetika_controller_runtime::run(self.orchestrator, self.nudge, SWEEP_INTERVAL).await
     }
 }
 
@@ -303,11 +309,15 @@ impl IssuesOps for CoreIssues {
     fn delete(
         &self,
         number: wire::IssueNumber,
+        options: wire::DeleteIssueOptions,
     ) -> impl Future<Output = Result<(), ServerError>> + Send {
         let dispatcher = self.dispatcher();
         async move {
             let command = komrade_factory::DeleteIssueCommand {
                 number: convert::domain_issue_number(number),
+                options: DeleteOptions {
+                    remove_worktree: options.remove_worktree,
+                },
             };
             dispatcher
                 .dispatch(command)
@@ -374,6 +384,12 @@ impl komrade_factory::HasCounters for ProdContext {
 impl komrade_factory::HasWorkflow for ProdContext {
     fn workflow(&self) -> Workflow {
         Workflow::default_workflow()
+    }
+}
+
+impl komrade_factory::HasClock for ProdContext {
+    fn now(&self) -> DateTime<Utc> {
+        Utc::now()
     }
 }
 

@@ -6,6 +6,7 @@
 //! test double stubs exactly what the command touches, and a new capability is
 //! a new trait — extension, never surgery on a shared facade.
 
+use chrono::{DateTime, Utc};
 use komrade_counter::Counters;
 use komrade_issue::IssueRepository;
 use komrade_workflow::Workflow;
@@ -24,6 +25,12 @@ pub trait HasCounters: Send + Sync {
 
     /// The named-counter registry.
     fn counters(&self) -> Self::Counters;
+}
+
+/// A context that tells the time; the core never reads the clock itself.
+pub trait HasClock: Send + Sync {
+    /// The current time.
+    fn now(&self) -> DateTime<Utc>;
 }
 
 /// A context that provides the active workflow.

@@ -21,6 +21,15 @@ pub enum WindowState {
     Exited(i32),
 }
 
+/// What removing a session's worktree did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Removal {
+    /// The session, its worktree and branch are gone (or never existed).
+    Removed,
+    /// The worktree holds uncommitted or unpushed work, so nothing was removed.
+    Kept,
+}
+
 /// A machine operation failed.
 #[derive(Debug, thiserror::Error)]
 #[error("machine operation failed")]
@@ -51,6 +60,19 @@ pub trait Machines: Send + Sync {
         owner: &str,
         window: &str,
     ) -> impl Future<Output = exn::Result<(), MachineError>> + Send;
+
+    /// The owners of this machine's sessions.
+    fn owners(&self) -> impl Future<Output = exn::Result<Vec<String>, MachineError>> + Send;
+
+    /// Remove `owner`'s session with its worktree and branch, unless the
+    /// worktree holds work that would be lost.
+    fn remove(
+        &self,
+        owner: &str,
+    ) -> impl Future<Output = exn::Result<Removal, MachineError>> + Send;
+
+    /// Let go of `owner`'s session: it keeps running as a plain session.
+    fn orphan(&self, owner: &str) -> impl Future<Output = exn::Result<(), MachineError>> + Send;
 
     /// Rename the window called `window` of `owner`'s session to `to`.
     fn rename(

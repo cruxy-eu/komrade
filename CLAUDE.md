@@ -45,7 +45,7 @@ Libraries live under `crates/`; the deliverables stay at the top level.
 - **komrade-issue** — Issue domain: `Issue`, `IssueNumber`, `IssueTitle`, the `IssueRepository` port.
 - **komrade-workflow** — Workflow domain: `Workflow`, `Phase`, `PhaseId`, `PhaseAction`.
 - **komrade-factory** — The factory's application layer: commands, `Dispatcher`, `Has*` capability traits, `UseCaseEvent`.
-- **komrade-orchestrator** — The reconcile loop: a pure `decide` per issue plus an executor, over its `Machines` and `AgentCatalog` ports; changes issues only through the board's commands.
+- **komrade-orchestrator** — The issue `Controller`: a pure `decide` per issue plus an executor, over its `Machines` and `AgentCatalog` ports; changes issues only through the board's commands.
 - **komrade-store-sqlite** — SQLite persistence for issues and counters.
 
 **API**
@@ -61,6 +61,8 @@ Libraries live under `crates/`; the deliverables stay at the top level.
 **Shared**
 
 - **komrade-kernel** — Identifiers shared across layers and specs (`SessionId`) only; domain types live with their domain.
+- **kibernetika-apimachinery** — Kubernetes-like resources: the `Resource` trait and the `ObjectMeta` every resource carries (`deletion_timestamp`, `finalizers`).
+- **kibernetika-controller-runtime** — Kubernetes-like controllers: the `Controller` trait, `run` (a level-triggered reconcile loop) and `Nudge`.
 - **komrade-dirs** — `KomradeDirs` (config, data, runtime) and `RepoDir`; binaries resolve them, libraries take paths.
 - **komrade-counter** — Generic named monotonic counters.
 - **komrade-logging** — Shared tracing/logging setup (`komrade_logging::init()`).
