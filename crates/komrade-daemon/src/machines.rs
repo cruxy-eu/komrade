@@ -66,8 +66,16 @@ impl Machines for LocalMachine {
             command.to_string(),
         );
         self.blocking(move |client| {
+            // Start from the repository, as the CLI does from inside it, so
+            // the worktree lands next to the repository's own.
+            let repo_root = client
+                .git()
+                .or_raise(|| MachineError)?
+                .repo_root()
+                .or_raise(|| MachineError)?;
+            let opts = StartSessionOpts::default().owner(owner).cwd(repo_root);
             let started = client
-                .start_session(&title, StartSessionOpts::default().owner(owner))
+                .start_session(&title, opts)
                 .or_raise(|| MachineError)?;
             client
                 .run_in_session(&started.session, &window, &command)
