@@ -8,12 +8,10 @@ mod phase_id;
 
 pub use phase_id::PhaseId;
 
-use serde::{Deserialize, Serialize};
-
 /// What playing a ticket in a phase does.
 ///
 /// This is the extension seam: new phase behaviors are new variants.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum PhaseAction {
     /// Nothing runs in this phase; tickets wait in it.
     None,
@@ -26,7 +24,7 @@ pub enum PhaseAction {
 }
 
 /// A single phase in a [`Workflow`].
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Phase {
     pub id: PhaseId,
     pub name: String,
@@ -36,7 +34,7 @@ pub struct Phase {
 }
 
 /// An ordered set of phases a ticket flows through.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Workflow {
     pub phases: Vec<Phase>,
 }

@@ -1,11 +1,11 @@
 use std::sync::Arc;
 
 use axum::Json;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use komrade_api_spec::{
-    CreateIssueRequest, IssueNumber, IssueSummary, ListIssuesResponse, MoveIssueRequest,
-    StartIssueRequest,
+    CreateIssueRequest, DeleteIssueOptions, IssueNumber, IssueSummary, ListIssuesResponse,
+    MoveIssueRequest, StartIssueRequest,
 };
 
 use crate::ops::IssuesOps;
@@ -71,12 +71,15 @@ pub async fn disable<S: ServerOps>(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// `DELETE /api/issues/{number}` — delete an issue.
+/// `DELETE /api/issues/{number}?remove_worktree=…` — delete an issue.
 pub async fn delete<S: ServerOps>(
     State(ops): State<Arc<S>>,
     Path(number): Path<u64>,
+    Query(options): Query<DeleteIssueOptions>,
 ) -> Result<StatusCode, ServerError> {
-    ops.issues().delete(IssueNumber::from(number)).await?;
+    ops.issues()
+        .delete(IssueNumber::from(number), options)
+        .await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -160,6 +163,9 @@ mod tests {
                 .body(Body::empty())
                 .unwrap(),
             Request::delete("/api/issues/1")
+                .body(Body::empty())
+                .unwrap(),
+            Request::delete("/api/issues/1?remove_worktree=true")
                 .body(Body::empty())
                 .unwrap(),
         ];

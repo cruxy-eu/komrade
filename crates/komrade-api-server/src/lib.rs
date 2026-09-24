@@ -57,8 +57,8 @@ pub(crate) use test_support::TestOps;
 mod test_support {
     use super::*;
     use komrade_api_spec::{
-        CreateIssueRequest, IssueNumber, IssueSummary, IssueTitle, PhaseId, SessionSummary,
-        StartIssueRequest, Workflow,
+        CreateIssueRequest, DeleteIssueOptions, IssueNumber, IssueSummary, IssueTitle, PhaseId,
+        SessionSummary, StartIssueRequest, Workflow,
     };
 
     #[derive(Default)]
@@ -98,6 +98,7 @@ mod test_support {
                     title: IssueTitle::new(request.title).unwrap(),
                     description: request.description,
                     enabled: false,
+                    deleted: false,
                 })
             }
         }
@@ -114,6 +115,7 @@ mod test_support {
                     title: IssueTitle::new(request.title).unwrap(),
                     description: request.description,
                     enabled: true,
+                    deleted: false,
                 })
             }
         }
@@ -140,6 +142,7 @@ mod test_support {
         fn delete(
             &self,
             _number: IssueNumber,
+            _options: DeleteIssueOptions,
         ) -> impl std::future::Future<Output = Result<(), ServerError>> + Send {
             async { Ok(()) }
         }

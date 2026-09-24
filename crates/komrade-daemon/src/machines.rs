@@ -3,8 +3,10 @@
 use std::sync::Arc;
 
 use komrade_machine::prelude::*;
-use komrade_machine::{Client, DefaultContext, StartSessionOpts};
-use komrade_orchestrator::{MachineError, Machines, Window};
+use komrade_machine::{
+    Client, Context, DefaultContext, RemoveSessionError, RemoveSessionOpts, StartSessionOpts,
+};
+use komrade_orchestrator::{MachineError, Machines, Removal, Window};
 
 /// This machine, reached in-process. Session operations shell out to git and
 /// tmux, so each runs off the async runtime.
@@ -91,6 +93,51 @@ impl Machines for LocalMachine {
             client
                 .kill_session_window(&session, &window)
                 .or_raise(|| MachineError)
+        })
+        .await
+    }
+
+    async fn owners(&self) -> Result<Vec<String>, MachineError> {
+        self.blocking(|client| {
+            let sessions = client
+                .context()
+                .sessions()
+                .list(ListOpts::new())
+                .or_raise(|| MachineError)?;
+            Ok(sessions.into_iter().filter_map(|s| s.owner).collect())
+        })
+        .await
+    }
+
+    async fn remove(&self, owner: &str) -> Result<Removal, MachineError> {
+        let owner = owner.to_string();
+        self.blocking(move |client| {
+            let Some(session) = session_of(client, &owner)? else {
+                return Ok(Removal::Removed);
+            };
+            let opts = RemoveSessionOpts {
+                force: false,
+                confirm: None,
+            };
+            match client.remove_session(session.id.as_str(), opts) {
+                Ok(_) => Ok(Removal::Removed),
+                Err(err) => match &*err {
+                    RemoveSessionError::UncommittedChanges
+                    | RemoveSessionError::UnpushedCommits => Ok(Removal::Kept),
+                    _ => Err(err).or_raise(|| MachineError),
+                },
+            }
+        })
+        .await
+    }
+
+    async fn orphan(&self, owner: &str) -> Result<(), MachineError> {
+        let owner = owner.to_string();
+        self.blocking(move |client| {
+            if let Some(session) = session_of(client, &owner)? {
+                client.orphan_session(&session).or_raise(|| MachineError)?;
+            }
+            Ok(())
         })
         .await
     }

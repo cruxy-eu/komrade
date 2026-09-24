@@ -9,12 +9,15 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
+use chrono::{DateTime, Utc};
 use komrade_counter::{Counter, CounterError, Counters};
 use komrade_issue::IssueNumber;
 use komrade_issue::{Issue, IssueRepository, IssueRepositoryError};
 use komrade_workflow::Workflow;
 
-use crate::{Command, Dispatcher, EventSink, HasCounters, HasIssues, HasWorkflow, UseCaseEvent};
+use crate::{
+    Command, Dispatcher, EventSink, HasClock, HasCounters, HasIssues, HasWorkflow, UseCaseEvent,
+};
 
 #[derive(Clone, Default)]
 pub(crate) struct MockRepo {
@@ -118,6 +121,12 @@ impl<R: IssueRepository + Clone> HasCounters for MockContext<R> {
 impl<R: IssueRepository + Clone> HasWorkflow for MockContext<R> {
     fn workflow(&self) -> Workflow {
         Workflow::default_workflow()
+    }
+}
+
+impl<R: Send + Sync> HasClock for MockContext<R> {
+    fn now(&self) -> DateTime<Utc> {
+        DateTime::from_timestamp(1_700_000_000, 0).unwrap()
     }
 }
 

@@ -85,13 +85,9 @@ pub(crate) async fn insert_issue<C: HasIssues + HasCounters>(
     let number = IssueNumber::next(&cx.counters())
         .await
         .or_raise(|| CreateIssueError::NumberingFailed)?;
-    let issue = Issue {
-        number,
-        phase: phase.clone(),
-        title: title.clone(),
-        description: description.clone(),
-        enabled,
-    };
+    let issue = Issue::new(number, phase.clone(), title.clone())
+        .description(description.clone())
+        .enabled(enabled);
     cx.issues()
         .save(issue)
         .await

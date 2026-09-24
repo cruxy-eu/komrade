@@ -5,6 +5,7 @@
 
 use crate::usecases::create_issue::IssueCreatedEvent;
 use crate::usecases::delete_issue::IssueDeletedEvent;
+use crate::usecases::finalizers::{FinalizerAddedEvent, FinalizerRemovedEvent};
 use crate::usecases::move_issue::IssueMovedEvent;
 use crate::usecases::set_issue_enabled::IssueEnabledChangedEvent;
 
@@ -21,8 +22,12 @@ pub enum UseCaseEvent {
     IssueMoved(IssueMovedEvent),
     /// An issue was enabled or disabled.
     IssueEnabledChanged(IssueEnabledChangedEvent),
-    /// An issue was deleted.
+    /// An issue was deleted: removed, or marked deleted until cleaned up.
     IssueDeleted(IssueDeletedEvent),
+    /// A finalizer was added to an issue.
+    FinalizerAdded(FinalizerAddedEvent),
+    /// A finalizer was removed from an issue, possibly removing it.
+    FinalizerRemoved(FinalizerRemovedEvent),
 }
 
 /// A domain event describing something that happened. Every event folds into

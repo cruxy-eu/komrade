@@ -52,14 +52,17 @@ impl EventBusSink {
 
 impl komrade_factory::EventSink for EventBusSink {
     fn publish(&self, event: UseCaseEvent) {
-        self.bus.emit(wire_event(event));
+        if let Some(event) = wire_event(event) {
+            self.bus.emit(event);
+        }
     }
 }
 
 /// The total usecase→wire event mapping. The `match` is exhaustive, so a new
-/// [`UseCaseEvent`] variant fails to compile until it is mapped here.
-fn wire_event(event: UseCaseEvent) -> Event {
-    match event {
+/// [`UseCaseEvent`] variant fails to compile until it is mapped here; `None`
+/// for events the UI has no use for.
+fn wire_event(event: UseCaseEvent) -> Option<Event> {
+    let event = match event {
         UseCaseEvent::IssueCreated(e) => Event::IssueCreated {
             number: convert::issue_number(e.number),
             phase: convert::phase_id(e.phase),
@@ -78,8 +81,15 @@ fn wire_event(event: UseCaseEvent) -> Event {
         },
         UseCaseEvent::IssueDeleted(e) => Event::IssueDeleted {
             number: convert::issue_number(e.number),
+            removed: e.removed,
         },
-    }
+        UseCaseEvent::FinalizerRemoved(e) if e.removed => Event::IssueDeleted {
+            number: convert::issue_number(e.number),
+            removed: true,
+        },
+        UseCaseEvent::FinalizerAdded(_) | UseCaseEvent::FinalizerRemoved(_) => return None,
+    };
+    Some(event)
 }
 
 #[cfg(test)]
@@ -117,6 +127,52 @@ mod tests {
                 description: "Respect the system preference.".into(),
                 enabled: false,
             }
+        );
+    }
+
+    #[test]
+    fn deletion_reaches_the_wire_only_when_the_ui_needs_it() {
+        use komrade_factory::{FinalizerAddedEvent, FinalizerRemovedEvent, IssueDeletedEvent};
+        use komrade_issue::finalizers;
+
+        let number = IssueNumber::from(7);
+        let wire_number = wire::IssueNumber::from(7);
+        assert_eq!(
+            wire_event(
+                IssueDeletedEvent {
+                    number,
+                    removed: false
+                }
+                .into()
+            ),
+            Some(Event::IssueDeleted {
+                number: wire_number,
+                removed: false
+            })
+        );
+        assert_eq!(
+            wire_event(
+                FinalizerRemovedEvent {
+                    number,
+                    finalizer: finalizers::session(),
+                    removed: true,
+                }
+                .into()
+            ),
+            Some(Event::IssueDeleted {
+                number: wire_number,
+                removed: true
+            })
+        );
+        assert_eq!(
+            wire_event(
+                FinalizerAddedEvent {
+                    number,
+                    finalizer: finalizers::session(),
+                }
+                .into()
+            ),
+            None
         );
     }
 }

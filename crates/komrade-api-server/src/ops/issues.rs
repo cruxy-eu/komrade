@@ -1,6 +1,8 @@
 use std::future::Future;
 
-use komrade_api_spec::{CreateIssueRequest, IssueNumber, IssueSummary, PhaseId, StartIssueRequest};
+use komrade_api_spec::{
+    CreateIssueRequest, DeleteIssueOptions, IssueNumber, IssueSummary, PhaseId, StartIssueRequest,
+};
 
 use crate::ServerError;
 
@@ -35,6 +37,10 @@ pub trait IssuesOps: Send + Sync {
         enabled: bool,
     ) -> impl Future<Output = Result<(), ServerError>> + Send;
 
-    /// Delete an issue.
-    fn delete(&self, number: IssueNumber) -> impl Future<Output = Result<(), ServerError>> + Send;
+    /// Delete an issue, cleaning up per `options`.
+    fn delete(
+        &self,
+        number: IssueNumber,
+        options: DeleteIssueOptions,
+    ) -> impl Future<Output = Result<(), ServerError>> + Send;
 }

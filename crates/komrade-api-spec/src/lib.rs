@@ -12,7 +12,8 @@ pub use error::ErrorResponse;
 pub use event::Event;
 pub use health::HealthResponse;
 pub use issue::{
-    CreateIssueRequest, IssueSummary, ListIssuesResponse, MoveIssueRequest, StartIssueRequest,
+    CreateIssueRequest, DeleteIssueOptions, IssueSummary, ListIssuesResponse, MoveIssueRequest,
+    StartIssueRequest,
 };
 pub use issue_number::IssueNumber;
 pub use issue_title::{IssueTitle, IssueTitleError};

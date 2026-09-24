@@ -3421,6 +3421,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "kibernetika-apimachinery"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+]
+
+[[package]]
+name = "kibernetika-controller-runtime"
+version = "0.1.0"
+dependencies = [
+ "tokio",
+]
+
+[[package]]
 name = "komrade"
 version = "0.1.0"
 dependencies = [
@@ -3529,9 +3543,11 @@ name = "komrade-daemon"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "chrono",
  "dirs",
  "exn",
  "futures",
+ "kibernetika-controller-runtime",
  "komrade-agent",
  "komrade-api-server",
  "komrade-api-spec",
@@ -3575,7 +3591,9 @@ dependencies = [
 name = "komrade-factory"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "exn",
+ "kibernetika-apimachinery",
  "komrade-counter",
  "komrade-issue",
  "komrade-workflow",
@@ -3598,10 +3616,10 @@ dependencies = [
 name = "komrade-issue"
 version = "0.1.0"
 dependencies = [
+ "chrono",
+ "kibernetika-apimachinery",
  "komrade-counter",
  "komrade-workflow",
- "serde",
- "serde_json",
  "thiserror 2.0.17",
  "tokio",
 ]
@@ -3649,7 +3667,10 @@ dependencies = [
 name = "komrade-orchestrator"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "exn",
+ "kibernetika-apimachinery",
+ "kibernetika-controller-runtime",
  "komrade-agent",
  "komrade-factory",
  "komrade-issue",
@@ -3692,9 +3713,13 @@ dependencies = [
 name = "komrade-store-sqlite"
 version = "0.1.0"
 dependencies = [
+ "chrono",
+ "kibernetika-apimachinery",
  "komrade-counter",
  "komrade-issue",
  "komrade-workflow",
+ "serde",
+ "serde_json",
  "tempfile",
  "thiserror 2.0.17",
  "tokio",
@@ -3725,10 +3750,6 @@ dependencies = [
 [[package]]
 name = "komrade-workflow"
 version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
-]
 
 [[package]]
 name = "konst"

@@ -1,6 +1,6 @@
 //! The decision: what one pass does for one issue, from state alone.
 
-use komrade_issue::Issue;
+use komrade_issue::{Issue, finalizers};
 use komrade_workflow::{PhaseAction, PhaseId, Workflow};
 
 use crate::command::phase_command;
@@ -20,6 +20,14 @@ pub enum Step {
         archive_as: String,
         then: Option<Transition>,
     },
+    /// Mark the issue with the session finalizer, before its session exists.
+    AddFinalizer,
+    /// The deleted issue asked for its worktree to go: remove it (kept if
+    /// dirty), then drop the worktree finalizer.
+    RemoveWorktree,
+    /// The deleted issue lets go of its session: orphan it, then drop the
+    /// session finalizer.
+    Orphan,
 }
 
 /// How a finished phase changes its issue, through the board's commands.
@@ -38,12 +46,13 @@ pub enum Transition {
 /// session's shell, finished phases) is left alone. In order:
 ///
 /// 1. a phase window runs while it should not (another phase, or the issue is
-///    disabled): kill it;
-/// 2. a phase window exited: settle it. Only the current phase's window of an
+///    disabled or deleted): kill it;
+/// 2. the issue is deleted: clean up after it, one finalizer at a time;
+/// 3. a phase window exited: settle it. Only the current phase's window of an
 ///    enabled issue changes the issue: a command advances on exit 0 and
 ///    disables otherwise, an agent disables;
-/// 3. the issue is enabled and its phase runs something that has no window:
-///    run it.
+/// 4. the issue is enabled and its phase runs something that has no window:
+///    mark it with the session finalizer if needed, then run it.
 pub fn decide(
     issue: &Issue,
     workflow: &Workflow,
@@ -52,13 +61,26 @@ pub fn decide(
 ) -> Option<Step> {
     let is_phase = |w: &&Window| workflow.phase(&PhaseId::from(w.name.as_str())).is_some();
     let is_current = |w: &Window| w.name == issue.phase.as_str();
+    let deleted = issue.metadata.is_deleted();
 
     for window in windows.iter().filter(is_phase) {
-        if window.state == WindowState::Running && !(is_current(window) && issue.enabled) {
+        let wanted = is_current(window) && issue.enabled && !deleted;
+        if window.state == WindowState::Running && !wanted {
             return Some(Step::Kill {
                 window: window.name.clone(),
             });
         }
+    }
+
+    if deleted {
+        let metadata = &issue.metadata;
+        if metadata.has_finalizer(&finalizers::worktree()) {
+            return Some(Step::RemoveWorktree);
+        }
+        if metadata.has_finalizer(&finalizers::session()) {
+            return Some(Step::Orphan);
+        }
+        return None;
     }
 
     for window in windows.iter().filter(is_phase) {
@@ -80,13 +102,16 @@ pub fn decide(
         return None;
     }
     let phase = workflow.phase(&issue.phase)?;
-    match phase_command(&phase.action, agents, issue) {
-        Ok(Some(command)) => Some(Step::Run {
-            window: phase.id.to_string(),
-            command,
-        }),
-        Ok(None) | Err(_) => None,
+    let Ok(Some(command)) = phase_command(&phase.action, agents, issue) else {
+        return None;
+    };
+    if !issue.metadata.has_finalizer(&finalizers::session()) {
+        return Some(Step::AddFinalizer);
     }
+    Some(Step::Run {
+        window: phase.id.to_string(),
+        command,
+    })
 }
 
 /// What the current phase's exit with `code` does to `issue`.
@@ -118,19 +143,30 @@ fn archive_name(phase: &str, windows: &[Window]) -> String {
 
 #[cfg(test)]
 mod tests {
+    use chrono::DateTime;
     use komrade_agent::Agent;
-    use komrade_issue::{IssueNumber, IssueTitle};
+    use komrade_issue::{DeleteOptions, IssueNumber, IssueTitle};
 
     use super::*;
 
+    /// An issue the orchestrator already manages: it has the session finalizer.
     fn issue(phase: &str, enabled: bool) -> Issue {
-        Issue {
-            number: IssueNumber::from(42),
-            phase: PhaseId::new(phase),
-            title: IssueTitle::new("fix it").unwrap(),
-            description: String::new(),
-            enabled,
-        }
+        let mut issue = Issue::new(
+            IssueNumber::from(42),
+            PhaseId::new(phase),
+            IssueTitle::new("fix it").unwrap(),
+        )
+        .enabled(enabled);
+        issue.metadata.add_finalizer(finalizers::session());
+        issue
+    }
+
+    fn deleted(mut issue: Issue, remove_worktree: bool) -> Issue {
+        issue.delete(
+            DateTime::from_timestamp(1, 0).unwrap(),
+            DeleteOptions { remove_worktree },
+        );
+        issue
     }
 
     fn window(name: &str, state: WindowState) -> Window {
@@ -323,5 +359,48 @@ mod tests {
             &[window("testing-1", WindowState::Exited(1))],
         );
         assert!(matches!(step, Some(Step::Run { .. })));
+    }
+
+    #[test]
+    fn a_new_issue_is_marked_before_its_session_starts() {
+        let mut fresh = issue("testing", true);
+        fresh.metadata.remove_finalizer(&finalizers::session());
+        assert_eq!(decide_for(&fresh, &[]), Some(Step::AddFinalizer));
+    }
+
+    #[test]
+    fn a_deleted_issue_stops_its_running_phase_first() {
+        let step = decide_for(
+            &deleted(issue("coding", true), true),
+            &[window("coding", WindowState::Running)],
+        );
+        assert_eq!(
+            step,
+            Some(Step::Kill {
+                window: "coding".into()
+            })
+        );
+    }
+
+    #[test]
+    fn a_deleted_issue_removes_its_worktree_then_orphans_its_session() {
+        let issue = deleted(issue("coding", true), true);
+        assert_eq!(decide_for(&issue, &[]), Some(Step::RemoveWorktree));
+
+        let mut issue = issue;
+        issue.metadata.remove_finalizer(&finalizers::worktree());
+        assert_eq!(decide_for(&issue, &[]), Some(Step::Orphan));
+
+        issue.metadata.remove_finalizer(&finalizers::session());
+        assert_eq!(decide_for(&issue, &[]), None);
+    }
+
+    #[test]
+    fn a_deleted_issue_keeping_its_worktree_only_orphans_its_session() {
+        let issue = deleted(issue("coding", true), false);
+        assert_eq!(
+            decide_for(&issue, &[window("coding", WindowState::Exited(0))]),
+            Some(Step::Orphan)
+        );
     }
 }

@@ -1,9 +1,6 @@
-use serde::{Deserialize, Serialize};
-
 /// A non-empty issue title. Constructing one validates + trims the input, so an
 /// empty or whitespace-only title cannot exist.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(try_from = "String", into = "String")]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct IssueTitle(String);
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -65,24 +62,5 @@ mod tests {
     #[test]
     fn rejects_whitespace_only() {
         assert_eq!(IssueTitle::new("   "), Err(IssueTitleError::Empty));
-    }
-
-    #[test]
-    fn serializes_as_bare_string() {
-        let t = IssueTitle::new("hi").unwrap();
-        let json = serde_json::to_string(&t).unwrap();
-        assert_eq!(json, "\"hi\"");
-    }
-
-    #[test]
-    fn deserializes_nonempty() {
-        let t: IssueTitle = serde_json::from_str("\"hi\"").unwrap();
-        assert_eq!(t.as_str(), "hi");
-    }
-
-    #[test]
-    fn deserializing_empty_fails() {
-        let result: Result<IssueTitle, _> = serde_json::from_str("\"\"");
-        assert!(result.is_err());
     }
 }

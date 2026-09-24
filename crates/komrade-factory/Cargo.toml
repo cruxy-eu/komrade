@@ -9,6 +9,8 @@ description = "The application/usecase layer for komrade: commands and queries"
 
 [dependencies]
 komrade-issue.workspace = true
+kibernetika-apimachinery.workspace = true
+chrono.workspace = true
 komrade-workflow.workspace = true
 komrade-counter.workspace = true
 exn.workspace = true

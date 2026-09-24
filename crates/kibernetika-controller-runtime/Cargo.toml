@@ -1,0 +1,14 @@
+[package]
+name = "kibernetika-controller-runtime"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Kubernetes-like controller runtime: level-triggered reconcile loops, nudged by changes"
+
+[dependencies]
+tokio = { workspace = true, features = ["sync", "time"] }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["rt", "macros", "test-util"] }

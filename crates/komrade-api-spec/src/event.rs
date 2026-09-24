@@ -23,8 +23,12 @@ pub enum Event {
     },
     /// An issue was enabled or disabled.
     IssueEnabledChanged { number: IssueNumber, enabled: bool },
-    /// An issue was deleted.
-    IssueDeleted { number: IssueNumber },
+    /// An issue was deleted: gone (`removed`), or waiting to be cleaned up.
+    IssueDeleted {
+        number: IssueNumber,
+        #[serde(default)]
+        removed: bool,
+    },
 }
 
 #[cfg(test)]
@@ -81,8 +85,9 @@ mod tests {
             (
                 Event::IssueDeleted {
                     number: IssueNumber::from(7),
+                    removed: true,
                 },
-                r#"{"type":"issue_deleted","number":7}"#,
+                r#"{"type":"issue_deleted","number":7,"removed":true}"#,
             ),
         ];
         for (event, expected) in events {

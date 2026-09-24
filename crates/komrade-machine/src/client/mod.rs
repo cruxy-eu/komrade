@@ -26,6 +26,9 @@ pub use list::{ListSessionsError, ListSessionsOpts, ListSessionsOutput, SessionE
 mod windows;
 pub use windows::SessionWindowError;
 
+mod orphan;
+pub use orphan::OrphanSessionError;
+
 use komrade_tmux::{TmuxContext, TmuxPtyBackend};
 
 /// Type alias for session confirmation callback.
@@ -288,6 +291,12 @@ impl<C: Context> Client<C> {
         to: &str,
     ) -> Result<(), SessionWindowError> {
         windows::rename(&self.context, session, window, to)
+    }
+
+    /// Orphan `session`: clear its owner, so it lives on as a plain session
+    /// that its former owner no longer manages. It keeps running.
+    pub fn orphan_session(&self, session: &Session) -> Result<Session, OrphanSessionError> {
+        orphan::orphan(&self.context, session)
     }
 
     /// Prune stale sessions.
