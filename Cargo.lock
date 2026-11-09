@@ -3438,6 +3438,7 @@ dependencies = [
 name = "komrade"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "clap",
  "komrade-api-client",
  "komrade-daemon",
@@ -3447,6 +3448,8 @@ dependencies = [
  "komrade-store-sqlite",
  "komrade-tmux",
  "komrade-tmux-layout",
+ "serde",
+ "serde_json",
  "tempfile",
  "thiserror 2.0.17",
  "tokio",
