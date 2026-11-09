@@ -30,6 +30,9 @@ komrade session start --branch feature/my-branch some description
 # Switch to a session (attaches when outside tmux)
 komrade session open login-bug
 
+# Pick a session or worktree to open, or start one, from a terminal UI
+komrade session pick
+
 # Remove stale session entries (worktrees that no longer exist)
 komrade session prune
 

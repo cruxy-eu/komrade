@@ -1,7 +1,7 @@
 #![allow(clippy::collapsible_if)]
 
 use crate::command::{self, run_git_at};
-use crate::{GitBackend, GitError, GitStatus};
+use crate::{GitBackend, GitError, GitStatus, Worktree};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -43,6 +43,17 @@ impl GitoxideBackend {
         Ok(Self { repo, git_options })
     }
 
+    fn canonical(path: PathBuf) -> PathBuf {
+        path.canonicalize().unwrap_or(path)
+    }
+
+    fn branch_name(repo: &gix::Repository) -> Option<String> {
+        match repo.head().ok()?.kind {
+            gix::head::Kind::Symbolic(reference) => Some(reference.name.shorten().to_string()),
+            gix::head::Kind::Detached { .. } | gix::head::Kind::Unborn(_) => None,
+        }
+    }
+
     fn repo_path(&self) -> Result<PathBuf, GitError> {
         let repo = self.repo.to_thread_local();
         repo.workdir()
@@ -75,6 +86,41 @@ impl GitBackend for GitoxideBackend {
     #[tracing::instrument(skip_all)]
     fn repo_root(&self) -> Result<PathBuf, GitError> {
         self.repo_path()
+    }
+
+    #[tracing::instrument(skip_all)]
+    fn list_worktrees(&self) -> Result<Vec<Worktree>, GitError> {
+        let repo = self.repo.to_thread_local();
+        let mut worktrees = Vec::new();
+
+        let main = repo
+            .main_repo()
+            .map_err(|e| GitError::OpenError(e.to_string()))?;
+        if let Some(workdir) = main.workdir() {
+            worktrees.push(Worktree {
+                path: Self::canonical(workdir.to_path_buf()),
+                branch: Self::branch_name(&main),
+            });
+        }
+
+        let linked = repo
+            .worktrees()
+            .map_err(|e| GitError::OpenError(e.to_string()))?;
+        for proxy in linked {
+            let path = proxy
+                .base()
+                .map_err(|e| GitError::OpenError(e.to_string()))?;
+            let branch = proxy
+                .into_repo_with_possibly_inaccessible_worktree()
+                .ok()
+                .and_then(|repo| Self::branch_name(&repo));
+            worktrees.push(Worktree {
+                path: Self::canonical(path),
+                branch,
+            });
+        }
+
+        Ok(worktrees)
     }
 
     #[tracing::instrument(skip_all, fields(name))]

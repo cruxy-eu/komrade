@@ -74,6 +74,11 @@ enum SessionCommands {
         #[command(flatten)]
         args: cmd::OpenArgs,
     },
+    /// Pick a session to open, or start a new one, from a terminal UI
+    Pick {
+        #[command(flatten)]
+        args: cmd::PickArgs,
+    },
 }
 
 #[derive(Subcommand)]
@@ -113,6 +118,7 @@ async fn main() -> ExitCode {
             SessionCommands::Prune { args } => run(cmd::prune(args)),
             SessionCommands::Rm { args } => run(cmd::rm(args)),
             SessionCommands::Open { args } => run(cmd::open(args)),
+            SessionCommands::Pick { args } => run(cmd::pick(args).await),
         },
         Commands::Daemon { args } => run(cmd::daemon(args).await),
         Commands::Config { command } => match command {

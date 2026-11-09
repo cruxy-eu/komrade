@@ -1,4 +1,4 @@
-use crate::{GitBackend, GitError, GitStatus};
+use crate::{GitBackend, GitError, GitStatus, Worktree};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -84,6 +84,18 @@ impl MockGitBackend {
 impl GitBackend for MockGitBackend {
     fn repo_root(&self) -> Result<PathBuf, GitError> {
         Ok(self.repo_root.clone())
+    }
+
+    fn list_worktrees(&self) -> Result<Vec<Worktree>, GitError> {
+        Ok(self
+            .worktrees
+            .borrow()
+            .iter()
+            .map(|(path, branch)| Worktree {
+                path: path.clone(),
+                branch: Some(branch.clone()),
+            })
+            .collect())
     }
 
     fn create_branch(&self, name: &str, _start_point: Option<&str>) -> Result<(), GitError> {

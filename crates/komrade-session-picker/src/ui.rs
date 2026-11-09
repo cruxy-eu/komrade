@@ -1,0 +1,310 @@
+use crate::app::{App, Mode};
+use crate::rows::Row;
+use ratatui::Frame;
+use ratatui::layout::{Constraint, Flex, Layout, Rect};
+use ratatui::style::{Color, Modifier, Style};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::{Block, Borders, Clear, List, ListItem, ListState, Paragraph, Wrap};
+
+struct Columns {
+    dir: usize,
+    branch: usize,
+    status: usize,
+}
+
+impl App {
+    pub(crate) fn render(&self, frame: &mut Frame) {
+        let [main, footer] =
+            Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).areas(frame.area());
+        let [list, details] =
+            Layout::horizontal([Constraint::Percentage(55), Constraint::Percentage(45)])
+                .areas(main);
+
+        self.render_list(frame, list);
+        self.render_details(frame, details);
+        self.render_footer(frame, footer);
+        if let Some((label, _)) = self.create_target() {
+            self.render_dialog(frame, label);
+        }
+    }
+
+    fn render_list(&self, frame: &mut Frame, area: Rect) {
+        let title = match self.mode {
+            Mode::Search => format!(" /{}▏", self.query),
+            _ if !self.query.is_empty() => format!(" sessions  /{} ", self.query),
+            _ => " sessions ".to_string(),
+        };
+        let columns = self.columns(area.width.saturating_sub(4) as usize);
+        let items: Vec<ListItem> = self
+            .visible
+            .iter()
+            .map(|&index| self.list_item(self.rows.rows[index], &columns))
+            .collect();
+        let list = List::new(items)
+            .block(Block::default().borders(Borders::ALL).title(title))
+            .highlight_style(
+                Style::default()
+                    .bg(Color::DarkGray)
+                    .add_modifier(Modifier::BOLD),
+            )
+            .highlight_symbol("▌ ");
+        let mut state = ListState::default().with_selected(Some(self.cursor));
+        frame.render_stateful_widget(list, area, &mut state);
+    }
+
+    fn columns(&self, width: usize) -> Columns {
+        let dir = self
+            .rows
+            .rows
+            .iter()
+            .filter_map(|row| self.dir_name_of(*row))
+            .map(|name| name.chars().count())
+            .max()
+            .unwrap_or(8)
+            .clamp(8, 36);
+        let status = 8;
+        let branch = width.saturating_sub(2 + dir + 2 + status + 1).max(8);
+        Columns {
+            dir,
+            branch,
+            status,
+        }
+    }
+
+    fn dir_name_of(&self, row: Row) -> Option<&str> {
+        match row {
+            Row::Group(_) => None,
+            Row::Session { session, .. } => Some(self.sessions[session].dir_name()),
+            Row::Worktree { worktree, .. } => Some(self.worktrees[worktree].dir_name()),
+        }
+    }
+
+    fn list_item(&self, row: Row, columns: &Columns) -> ListItem<'_> {
+        match row {
+            Row::Group(group) => {
+                let group = &self.rows.groups[group];
+                ListItem::new(Line::from(vec![
+                    Span::styled(
+                        group.label.clone(),
+                        Style::default()
+                            .fg(Color::Cyan)
+                            .add_modifier(Modifier::BOLD),
+                    ),
+                    Span::raw("  "),
+                    Span::styled("+ new session", Self::dim()),
+                ]))
+            }
+            Row::Session { session, .. } => {
+                let entry = &self.sessions[session];
+                let status = if entry.session.is_stale() {
+                    Span::styled("stale", Style::default().fg(Color::Red))
+                } else if entry.live {
+                    Span::styled("● live", Style::default().fg(Color::Green))
+                } else {
+                    Span::styled("○ down", Style::default().fg(Color::Yellow))
+                };
+                ListItem::new(Self::entry_line(
+                    entry.dir_name(),
+                    &entry.session.branch,
+                    status,
+                    columns,
+                ))
+            }
+            Row::Worktree { worktree, .. } => {
+                let entry = &self.worktrees[worktree];
+                let status = if entry.live {
+                    Span::styled("● live", Style::default().fg(Color::Green))
+                } else {
+                    Span::styled("worktree", Self::dim())
+                };
+                ListItem::new(Self::entry_line(
+                    entry.dir_name(),
+                    entry.branch.as_deref().unwrap_or("detached"),
+                    status,
+                    columns,
+                ))
+            }
+        }
+    }
+
+    fn entry_line<'a>(
+        dir_name: &str,
+        branch: &str,
+        status: Span<'a>,
+        columns: &Columns,
+    ) -> Line<'a> {
+        let dir_name = Self::fit(dir_name, columns.dir);
+        let branch = Self::fit(branch, columns.branch);
+        Line::from(vec![
+            Span::raw(format!("  {dir_name:<dw$}  ", dw = columns.dir)),
+            Span::styled(format!("{branch:<bw$} ", bw = columns.branch), Self::dim()),
+            Span::styled(
+                format!("{:>sw$}", status.content, sw = columns.status),
+                status.style,
+            ),
+        ])
+    }
+
+    fn fit(text: &str, width: usize) -> String {
+        if text.chars().count() <= width {
+            return text.to_string();
+        }
+        let mut fitted: String = text.chars().take(width.saturating_sub(1)).collect();
+        fitted.push('…');
+        fitted
+    }
+
+    fn render_details(&self, frame: &mut Frame, area: Rect) {
+        let lines: Vec<Line> = match self.selected_row() {
+            Some(Row::Session { session, .. }) => {
+                let entry = &self.sessions[session];
+                let state = if entry.session.is_stale() {
+                    "stale (worktree gone)"
+                } else if entry.live {
+                    "live"
+                } else {
+                    "down (restarts on open)"
+                };
+                vec![
+                    Self::field("path", entry.session.path.display().to_string()),
+                    Self::field("branch", entry.session.branch.clone()),
+                    Self::field("prompt", entry.session.prompt.clone()),
+                    Self::field("tmux", entry.session.pty_name().to_string()),
+                    Self::field(
+                        "created",
+                        entry
+                            .session
+                            .created_at
+                            .format("%Y-%m-%d %H:%M")
+                            .to_string(),
+                    ),
+                    Self::field("state", state.to_string()),
+                ]
+            }
+            Some(Row::Worktree { worktree, .. }) => {
+                let entry = &self.worktrees[worktree];
+                let state = if entry.live {
+                    "live"
+                } else {
+                    "no tmux session (enter starts one)"
+                };
+                vec![
+                    Self::field("path", entry.path.display().to_string()),
+                    Self::field(
+                        "branch",
+                        entry
+                            .branch
+                            .clone()
+                            .unwrap_or_else(|| "detached".to_string()),
+                    ),
+                    Self::field("state", state.to_string()),
+                ]
+            }
+            Some(Row::Group(group)) => {
+                let count = self.rows.members(group).count();
+                let group = &self.rows.groups[group];
+                vec![
+                    Self::field("path", group.path.display().to_string()),
+                    Self::field("entries", count.to_string()),
+                    Self::field(
+                        "new from",
+                        group
+                            .create_from
+                            .as_ref()
+                            .map(|p| p.display().to_string())
+                            .unwrap_or_else(|| "no usable worktree".to_string()),
+                    ),
+                ]
+            }
+            None => vec![Line::from("nothing to show")],
+        };
+        let details = Paragraph::new(lines)
+            .block(Block::default().borders(Borders::ALL).title(" details "))
+            .wrap(Wrap { trim: false });
+        frame.render_widget(details, area);
+    }
+
+    fn field(name: &str, value: String) -> Line<'static> {
+        Line::from(vec![
+            Span::styled(format!("{name:<9}"), Self::dim()),
+            Span::raw(value),
+        ])
+    }
+
+    fn dim() -> Style {
+        Style::default().fg(Color::DarkGray)
+    }
+
+    fn render_footer(&self, frame: &mut Frame, area: Rect) {
+        let line = if let Some(status) = &self.status {
+            Line::from(Span::styled(
+                format!(" {status}"),
+                Style::default().fg(Color::Red),
+            ))
+        } else {
+            let hints: &[(&str, &str)] = match self.mode {
+                Mode::Normal => &[
+                    ("j/k", "move"),
+                    ("enter", "open"),
+                    ("i", "new session"),
+                    ("/", "search"),
+                    ("q", "quit"),
+                ],
+                Mode::Search => &[("type", "filter"), ("enter", "done"), ("esc", "clear")],
+                Mode::Create { .. } => &[("enter", "create"), ("esc", "cancel")],
+            };
+            let mut spans = Vec::new();
+            for (key, action) in hints {
+                spans.push(Span::styled(
+                    format!(" {key} "),
+                    Style::default().add_modifier(Modifier::BOLD),
+                ));
+                spans.push(Span::styled(format!("{action}  "), Self::dim()));
+            }
+            Line::from(spans)
+        };
+        frame.render_widget(Paragraph::new(line), area);
+    }
+
+    fn render_dialog(&self, frame: &mut Frame, label: &str) {
+        let Mode::Create { input, .. } = &self.mode else {
+            return;
+        };
+        let width = 64.min(frame.area().width.saturating_sub(4));
+        let [area] = Layout::horizontal([Constraint::Length(width)])
+            .flex(Flex::Center)
+            .areas(frame.area());
+        let [area] = Layout::vertical([Constraint::Length(5)])
+            .flex(Flex::Center)
+            .areas(area);
+
+        frame.render_widget(Clear, area);
+        let block = Block::default()
+            .borders(Borders::ALL)
+            .title(format!(" new session in {label} "))
+            .border_style(Style::default().fg(Color::Cyan));
+        let inner = block.inner(area);
+        frame.render_widget(block, area);
+
+        let [prompt_area, hint_area] =
+            Layout::vertical([Constraint::Length(1), Constraint::Length(2)]).areas(inner);
+        frame.render_widget(
+            Paragraph::new(Line::from(vec![
+                Span::styled(" describe> ", Style::default().fg(Color::Cyan)),
+                Span::raw(input.clone()),
+            ])),
+            prompt_area,
+        );
+        frame.render_widget(
+            Paragraph::new(Line::from(Span::styled(
+                " becomes the branch name and the worktree directory",
+                Self::dim(),
+            ))),
+            hint_area,
+        );
+        frame.set_cursor_position((
+            prompt_area.x + 11 + input.chars().count() as u16,
+            prompt_area.y,
+        ));
+    }
+}

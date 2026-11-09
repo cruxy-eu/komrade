@@ -41,8 +41,20 @@ pub struct GitStatus {
     pub lines_removed: u32,
 }
 
+/// A worktree of a repository: the main one, if the repository is not bare,
+/// and every linked one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Worktree {
+    pub path: PathBuf,
+    /// `None` when HEAD is detached or unborn.
+    pub branch: Option<String>,
+}
+
 pub trait GitBackend: Debug {
     fn repo_root(&self) -> Result<PathBuf, GitError>;
+
+    /// All worktrees of the repository, the bare repository excluded.
+    fn list_worktrees(&self) -> Result<Vec<Worktree>, GitError>;
 
     fn create_branch(&self, name: &str, start_point: Option<&str>) -> Result<(), GitError>;
 
@@ -69,6 +81,10 @@ pub trait GitBackend: Debug {
 impl GitBackend for Box<dyn GitBackend> {
     fn repo_root(&self) -> Result<PathBuf, GitError> {
         (**self).repo_root()
+    }
+
+    fn list_worktrees(&self) -> Result<Vec<Worktree>, GitError> {
+        (**self).list_worktrees()
     }
 
     fn create_branch(&self, name: &str, start_point: Option<&str>) -> Result<(), GitError> {
@@ -115,6 +131,10 @@ impl GitBackend for Box<dyn GitBackend> {
 impl<T: GitBackend + ?Sized> GitBackend for &T {
     fn repo_root(&self) -> Result<PathBuf, GitError> {
         (**self).repo_root()
+    }
+
+    fn list_worktrees(&self) -> Result<Vec<Worktree>, GitError> {
+        (**self).list_worktrees()
     }
 
     fn create_branch(&self, name: &str, start_point: Option<&str>) -> Result<(), GitError> {

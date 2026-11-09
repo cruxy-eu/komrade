@@ -60,12 +60,14 @@ komrade-counter = { path = "crates/komrade-counter" }
 komrade-daemon = { path = "crates/komrade-daemon" }
 komrade-dirs = { path = "crates/komrade-dirs" }
 komrade-session = { path = "crates/komrade-session" }
+komrade-session-picker = { path = "crates/komrade-session-picker" }
 komrade-factory = { path = "crates/komrade-factory" }
 komrade-orchestrator = { path = "crates/komrade-orchestrator" }
 serde_json = "1"
 serde_yaml = "0.9"
 proptest = "1"
 which = "7"
+ratatui = "0.30"
 
 [profile.dev]
 opt-level = 1
