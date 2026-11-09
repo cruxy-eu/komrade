@@ -5,7 +5,7 @@ use komrade_dirs::{KomradeDirs, RepoDir};
 use komrade_machine::ConfigResolver;
 use komrade_machine::client::{Client, ClientError, DefaultContext};
 use komrade_machine::prelude::*;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// Parse a git config option in the format "key=value".
 pub fn parse_git_config(s: &str) -> std::result::Result<(String, String), String> {
@@ -33,12 +33,24 @@ pub struct GlobalArgs {
 impl GlobalArgs {
     pub fn client(&self) -> Result<Client<DefaultContext>, ClientError> {
         let dirs = KomradeDirs::from_env().or_raise(|| ClientError::ConfigFailed)?;
-        let mut config = ConfigResolver::load(self.config.clone(), &dirs, &current_repo())
+        let config = self.config(&dirs, &current_repo())?;
+        Client::from_config(config, &dirs)
+    }
+
+    /// A client for the repository containing `worktree`, wherever komrade runs from.
+    pub fn client_in(&self, worktree: &Path) -> Result<Client<DefaultContext>, ClientError> {
+        let dirs = KomradeDirs::from_env().or_raise(|| ClientError::ConfigFailed)?;
+        let config = self.config(&dirs, &RepoDir::new(worktree))?;
+        Client::from_config_in(config, &dirs, worktree)
+    }
+
+    fn config(&self, dirs: &KomradeDirs, repo: &RepoDir) -> Result<Config, ClientError> {
+        let mut config = ConfigResolver::load(self.config.clone(), dirs, repo)
             .or_raise(|| ClientError::ConfigFailed)?;
         if !self.git_config.is_empty() {
             config.git = config.git.merge(&self.git_config);
         }
-        Client::from_config(config, &dirs)
+        Ok(config)
     }
 }
 

@@ -84,6 +84,26 @@ pub struct DefaultContext {
 impl DefaultContext {
     pub fn new(config: Config, dirs: &KomradeDirs) -> Result<Self, ClientError> {
         let git = GitoxideBackend::open(None, config.git.options.clone()).ok();
+        Self::with_git(config, dirs, git)
+    }
+
+    /// Like [`Self::new`], with git opened at `worktree` instead of discovered
+    /// from the current directory.
+    pub fn in_worktree(
+        config: Config,
+        dirs: &KomradeDirs,
+        worktree: &std::path::Path,
+    ) -> Result<Self, ClientError> {
+        let git =
+            GitoxideBackend::open(Some(&worktree.to_path_buf()), config.git.options.clone()).ok();
+        Self::with_git(config, dirs, git)
+    }
+
+    fn with_git(
+        config: Config,
+        dirs: &KomradeDirs,
+        git: Option<GitoxideBackend>,
+    ) -> Result<Self, ClientError> {
         let sessions =
             Registry::with_path(dirs.sessions()).or_raise(|| ClientError::SessionStoreFailed)?;
         let tmux = Arc::new(TmuxContext::new(config.tmux.clone()));
@@ -145,6 +165,16 @@ impl Client<DefaultContext> {
     /// Create a client from config, keeping sessions in `dirs`.
     pub fn from_config(config: Config, dirs: &KomradeDirs) -> Result<Self, ClientError> {
         let context = DefaultContext::new(config, dirs)?;
+        Ok(Client { context })
+    }
+
+    /// Create a client for the repository containing `worktree`.
+    pub fn from_config_in(
+        config: Config,
+        dirs: &KomradeDirs,
+        worktree: &std::path::Path,
+    ) -> Result<Self, ClientError> {
+        let context = DefaultContext::in_worktree(config, dirs, worktree)?;
         Ok(Client { context })
     }
 }
