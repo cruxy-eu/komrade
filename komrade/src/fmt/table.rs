@@ -42,6 +42,10 @@ impl Table {
         self
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.rows.is_empty()
+    }
+
     /// Print table with headers to stderr and rows to stdout (fzf compatible)
     pub fn print(&self) {
         if self.rows.is_empty() {

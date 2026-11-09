@@ -1,7 +1,55 @@
+use crate::fmt::checks::{collect_check_columns, format_check_column};
+use crate::fmt::output::Output;
+use crate::fmt::table::Table;
 use komrade_machine::client::SessionEntry;
 use komrade_machine::status::{CheckResult, CheckStatus, StatusValue};
 use serde::Serialize;
 use std::path::PathBuf;
+
+impl Output for [SessionEntry] {
+    const KIND: &'static str = "sessions";
+    type Record = SessionRecord;
+
+    fn table(&self) -> Table {
+        let check_columns = collect_check_columns(self);
+
+        let mut headers = vec!["ID", "PATH", "BRANCH", "STATUS", "PROMPT"];
+        let check_headers: Vec<String> = check_columns.iter().map(|id| id.to_uppercase()).collect();
+        for h in &check_headers {
+            headers.push(h);
+        }
+
+        let mut table = Table::new().headers(headers);
+        for entry in self {
+            let session = &entry.session;
+            let status = if session.is_stale() { "stale" } else { "ok" };
+
+            let mut row = vec![
+                session.short_id().to_string(),
+                session.short_path(),
+                session.branch.clone(),
+                status.to_string(),
+                format!("\"{}\"", session.prompt),
+            ];
+            for col in &check_columns {
+                row.push(format_check_column(&entry.checks, col));
+            }
+
+            table = table.row(row);
+        }
+        table
+    }
+
+    fn records(&self) -> Vec<SessionRecord> {
+        self.iter().map(SessionRecord::from).collect()
+    }
+
+    fn names(&self) -> Vec<String> {
+        self.iter()
+            .map(|entry| entry.session.id.as_str().to_string())
+            .collect()
+    }
+}
 
 /// A session as `komrade session list -o json` prints it.
 #[derive(Debug, Clone, PartialEq, Serialize)]
