@@ -1,9 +1,10 @@
 use std::net::SocketAddr;
 use std::path::PathBuf;
+use std::process::Command;
 use std::sync::Arc;
 
 use clap::Args;
-use komrade_daemon::{AgentDirs, CoreServer, ServeOpts};
+use komrade_daemon::{AgentDirs, CoreServer, DaemonService, ServeOpts, ServiceManager};
 use komrade_dirs::{KomradeDirs, RepoDir};
 use komrade_machine::prelude::*;
 use komrade_machine::{Client, ConfigResolver};
@@ -36,6 +37,121 @@ pub struct DaemonArgs {
     /// overriding the embedded one.
     #[arg(long, env = "KOMRADE_ASSETS")]
     pub assets: Option<PathBuf>,
+}
+
+impl DaemonArgs {
+    /// The variables a service takes over from the shell that installs it.
+    /// A service does not inherit the shell's environment, so without `PATH`
+    /// the daemon would not find `tmux` and `git`.
+    const SERVICE_ENV: [&str; 5] = [
+        "PATH",
+        "XDG_CONFIG_HOME",
+        "XDG_DATA_HOME",
+        "XDG_RUNTIME_DIR",
+        "TMUX_TMPDIR",
+    ];
+
+    /// The command line that runs the daemon with these arguments.
+    fn to_args(&self) -> Vec<String> {
+        let mut args = vec![
+            "daemon".to_string(),
+            "--listen".to_string(),
+            self.listen.to_string(),
+        ];
+        if let Some(socket) = &self.socket {
+            args.push("--socket".to_string());
+            args.push(socket.to_string_lossy().into_owned());
+        }
+        if self.console {
+            args.push("--console".to_string());
+        }
+        if self.orchestrator {
+            args.push("--orchestrator".to_string());
+        }
+        if let Some(assets) = &self.assets {
+            args.push("--assets".to_string());
+            args.push(assets.to_string_lossy().into_owned());
+        }
+        args
+    }
+
+    /// The service running this binary as the daemon with these arguments.
+    fn service(&self, dirs: &KomradeDirs) -> Result<DaemonService, CmdError> {
+        let program = std::env::current_exe()
+            .or_raise(|| CmdError::failed("Failed to locate the komrade binary"))?;
+        let env = Self::SERVICE_ENV
+            .iter()
+            .filter_map(|name| Some((name.to_string(), std::env::var(name).ok()?)))
+            .collect();
+        Ok(DaemonService {
+            program,
+            args: self.to_args(),
+            env,
+            log: dirs.log("daemon"),
+        })
+    }
+
+    /// The service manager of this machine, for the current user.
+    fn service_manager() -> Result<ServiceManager, CmdError> {
+        let home =
+            std::env::home_dir().ok_or_raise(|| CmdError::failed("No home directory"))?;
+        if cfg!(target_os = "macos") {
+            let output = Command::new("id")
+                .arg("-u")
+                .output()
+                .or_raise(|| CmdError::failed("Failed to read the user id"))?;
+            Ok(ServiceManager::Launchd {
+                agents_dir: home.join("Library/LaunchAgents"),
+                uid: String::from_utf8_lossy(&output.stdout).trim().to_string(),
+            })
+        } else if cfg!(target_os = "linux") {
+            let config = std::env::var_os("XDG_CONFIG_HOME")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| home.join(".config"));
+            Ok(ServiceManager::Systemd {
+                units_dir: config.join("systemd/user"),
+            })
+        } else {
+            bail!(CmdError::failed(
+                "Installing the daemon as a service needs launchd or systemd"
+            ))
+        }
+    }
+}
+
+/// Install the daemon as a service that starts at login, and start it.
+pub fn daemon_install(args: DaemonArgs) -> Result<(), CmdError> {
+    let dirs = KomradeDirs::from_env().or_raise(|| CmdError::failed("No home directory"))?;
+    let service = args.service(&dirs)?;
+    let definition = DaemonArgs::service_manager()?
+        .install(&service)
+        .or_raise(|| CmdError::failed("Failed to install the daemon service"))?;
+    println!("Installed and started the komrade daemon service.");
+    println!("  definition: {}", definition.display());
+    println!(
+        "  runs:       {} {}",
+        service.program.display(),
+        service.args.join(" ")
+    );
+    if cfg!(target_os = "macos") {
+        println!("  log:        {}", service.log.display());
+    }
+    Ok(())
+}
+
+/// Stop the daemon service and remove it.
+pub fn daemon_uninstall() -> Result<(), CmdError> {
+    let removed = DaemonArgs::service_manager()?
+        .uninstall()
+        .or_raise(|| CmdError::failed("Failed to uninstall the daemon service"))?;
+    match removed {
+        Some(definition) => println!(
+            "Stopped the komrade daemon service and removed {}.",
+            definition.display()
+        ),
+        None => println!("No komrade daemon service is installed."),
+    }
+    Ok(())
 }
 
 pub async fn daemon(args: DaemonArgs) -> Result<(), CmdError> {
@@ -73,4 +189,53 @@ pub async fn daemon(args: DaemonArgs) -> Result<(), CmdError> {
         .await
         .or_raise(|| CmdError::failed("Server failed"))?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args() -> DaemonArgs {
+        DaemonArgs {
+            listen: "127.0.0.1:8080".parse().unwrap(),
+            socket: None,
+            console: false,
+            orchestrator: false,
+            assets: None,
+        }
+    }
+
+    #[test]
+    fn a_plain_daemon_only_passes_its_listen_address() {
+        assert_eq!(
+            args().to_args(),
+            vec!["daemon", "--listen", "127.0.0.1:8080"]
+        );
+    }
+
+    #[test]
+    fn every_option_is_carried_into_the_service() {
+        let args = DaemonArgs {
+            listen: "0.0.0.0:9000".parse().unwrap(),
+            socket: Some(PathBuf::from("/run/k.sock")),
+            console: true,
+            orchestrator: true,
+            assets: Some(PathBuf::from("/srv/console")),
+        };
+
+        assert_eq!(
+            args.to_args(),
+            vec![
+                "daemon",
+                "--listen",
+                "0.0.0.0:9000",
+                "--socket",
+                "/run/k.sock",
+                "--console",
+                "--orchestrator",
+                "--assets",
+                "/srv/console",
+            ]
+        );
+    }
 }

@@ -4057,6 +4057,7 @@ dependencies = [
  "komrade-workflow",
  "rust-embed",
  "tempfile",
+ "thiserror 2.0.17",
  "tokio",
  "tower-http 0.7.0",
  "tracing",

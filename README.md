@@ -33,6 +33,13 @@ komrade session open login-bug
 # Pick a session or worktree to open, or start one, from a terminal UI
 komrade session pick
 
+# Run the daemon as a service that starts at login (launchd on macOS, a
+# systemd user unit on Linux); the picker then opens without scanning
+komrade daemon install
+
+# Stop the service and remove it
+komrade daemon uninstall
+
 # Remove stale session entries (worktrees that no longer exist)
 komrade session prune
 

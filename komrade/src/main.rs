@@ -35,9 +35,12 @@ enum Commands {
         command: SessionCommands,
     },
     /// Run the komrade daemon: the API server and, optionally, the console
+    #[command(args_conflicts_with_subcommands = true)]
     Daemon {
         #[command(flatten)]
         args: cmd::DaemonArgs,
+        #[command(subcommand)]
+        command: Option<DaemonCommands>,
     },
     /// Manage configuration
     Config {
@@ -82,6 +85,18 @@ enum SessionCommands {
 }
 
 #[derive(Subcommand)]
+enum DaemonCommands {
+    /// Install the daemon as a service that starts at login (launchd on
+    /// macOS, a systemd user unit on Linux), run with the given options
+    Install {
+        #[command(flatten)]
+        args: cmd::DaemonArgs,
+    },
+    /// Stop the daemon service and remove it
+    Uninstall,
+}
+
+#[derive(Subcommand)]
 enum ConfigCommands {
     /// View the current merged configuration
     View {
@@ -105,7 +120,7 @@ async fn main() -> ExitCode {
     let cli = Cli::parse();
 
     match cli.command {
-        Commands::Daemon { .. } => komrade_logging::init(),
+        Commands::Daemon { command: None, .. } => komrade_logging::init(),
         _ => log::init(),
     }
 
@@ -120,7 +135,11 @@ async fn main() -> ExitCode {
             SessionCommands::Open { args } => run(cmd::open(args)),
             SessionCommands::Pick { args } => run(cmd::pick(args).await),
         },
-        Commands::Daemon { args } => run(cmd::daemon(args).await),
+        Commands::Daemon { args, command } => match command {
+            None => run(cmd::daemon(args).await),
+            Some(DaemonCommands::Install { args }) => run(cmd::daemon_install(args)),
+            Some(DaemonCommands::Uninstall) => run(cmd::daemon_uninstall()),
+        },
         Commands::Config { command } => match command {
             ConfigCommands::View { args } => run(cmd::view(args)),
         },
