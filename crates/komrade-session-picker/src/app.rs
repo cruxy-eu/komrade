@@ -4,6 +4,7 @@ use crate::rows::{
 };
 use komrade_session::{Session, SessionId};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use std::cell::Cell;
 use std::path::{Path, PathBuf};
 
 /// What the user picked.
@@ -115,6 +116,9 @@ pub(crate) struct App {
     pub(crate) rows: Rows,
     pub(crate) visible: Vec<usize>,
     pub(crate) cursor: usize,
+    /// The first row the list showed when it was last drawn, so the list
+    /// only scrolls when the cursor leaves what is on screen.
+    pub(crate) list_offset: Cell<usize>,
     pub(crate) mode: Mode,
     pub(crate) query: String,
     pub(crate) status: Option<String>,
@@ -138,6 +142,7 @@ impl App {
             rows: Rows::build(&[], &[], &[], &[], current_worktree.as_deref()),
             visible: Vec::new(),
             cursor: 0,
+            list_offset: Cell::new(0),
             mode: Mode::Normal,
             query: String::new(),
             status: None,
