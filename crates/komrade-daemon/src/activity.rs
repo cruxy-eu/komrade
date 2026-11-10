@@ -10,17 +10,18 @@ use tokio::time::Instant;
 /// When the overview was last read.
 pub(crate) struct Activity {
     last_read: Mutex<Instant>,
+    /// How long after the last read the daemon goes idle.
+    idle_after: Duration,
     woken: Notify,
 }
 
 impl Activity {
-    /// How long after the last read the daemon goes idle.
-    const IDLE_AFTER: Duration = Duration::from_secs(60);
-
     /// Active as of now, so a daemon that just started fills its caches.
-    pub(crate) fn new() -> Self {
+    /// Idle once nothing was read for `idle_after`.
+    pub(crate) fn new(idle_after: Duration) -> Self {
         Self {
             last_read: Mutex::new(Instant::now()),
+            idle_after,
             woken: Notify::new(),
         }
     }
@@ -35,7 +36,7 @@ impl Activity {
     }
 
     pub(crate) fn is_idle(&self) -> bool {
-        self.last_read.lock().unwrap().elapsed() >= Self::IDLE_AFTER
+        self.last_read.lock().unwrap().elapsed() >= self.idle_after
     }
 
     /// Return at once while active; while idle, wait for the next read.
@@ -59,8 +60,8 @@ mod tests {
     use std::sync::Arc;
 
     #[tokio::test(start_paused = true)]
-    async fn idle_after_a_minute_without_a_read() {
-        let activity = Activity::new();
+    async fn idle_once_nothing_was_read_for_the_configured_time() {
+        let activity = Activity::new(Duration::from_secs(60));
         assert!(!activity.is_idle());
 
         tokio::time::advance(Duration::from_secs(59)).await;
@@ -75,7 +76,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn a_read_reports_that_the_daemon_was_idle_and_wakes_it() {
-        let activity = Activity::new();
+        let activity = Activity::new(Duration::from_secs(60));
         tokio::time::advance(Duration::from_secs(60)).await;
 
         assert!(activity.touch());
@@ -85,7 +86,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn waiting_returns_at_once_while_active_and_on_a_read_while_idle() {
-        let activity = Arc::new(Activity::new());
+        let activity = Arc::new(Activity::new(Duration::from_secs(60)));
         activity.wait_until_active().await;
 
         tokio::time::advance(Duration::from_secs(60)).await;
