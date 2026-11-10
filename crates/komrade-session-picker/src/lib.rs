@@ -41,6 +41,15 @@ pub trait PickerActions: Send + Sync + 'static {
     /// Remove the worktree at `worktree`, one without a session, and its
     /// tmux session. Refuses when work would be lost.
     fn delete_worktree(&self, worktree: &Path) -> Result<(), String>;
+
+    /// Merge `pull_request`, the one of the worktree at `worktree`, on
+    /// GitHub, then bring the local branch it merges into up to date.
+    /// Returns why that local update failed, if it did; the merge stands.
+    fn merge(
+        &self,
+        worktree: &Path,
+        pull_request: &PickerPullRequest,
+    ) -> Result<Option<String>, String>;
 }
 
 #[derive(Debug, Error)]
@@ -148,6 +157,13 @@ impl<S: PickerSource + PickerActions> Picker<S> {
             Action::DeleteWorktree(worktree) => actions
                 .delete_worktree(&worktree.path)
                 .map(|()| Done::Deleted),
+            Action::Merge {
+                worktree,
+                pull_request,
+                ..
+            } => actions
+                .merge(worktree, pull_request)
+                .map(|local_problem| Done::Merged { local_problem }),
         }
     }
 }

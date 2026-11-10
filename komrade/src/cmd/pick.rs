@@ -317,12 +317,15 @@ impl MachineSource {
     /// Have the daemon look at the machine now, and measure the build
     /// directories of `worktrees` again. Without a daemon the picker's next
     /// read scans the disk anyway.
-    fn refresh_daemon(&self, worktrees: Vec<String>) {
+    fn refresh_daemon(&self, worktrees: Vec<String>, pull_requests: Vec<String>) {
         self.runtime.block_on(async {
             let Some(daemon) = MachineOverview::daemon(self.socket.clone()) else {
                 return;
             };
-            let request = RefreshOverviewRequest { worktrees };
+            let request = RefreshOverviewRequest {
+                worktrees,
+                pull_requests,
+            };
             let _ = tokio::time::timeout(
                 MachineOverview::DAEMON_TIMEOUT,
                 daemon.overview().refresh(&request),
@@ -362,7 +365,7 @@ impl PickerActions for MachineSource {
     fn clean(&self, worktree: &Path) -> std::result::Result<u64, String> {
         let git_options = self.client.config().git.options.clone();
         let freed = BuildDirs::clean(worktree, git_options).map_err(|err| err.to_string())?;
-        self.refresh_daemon(vec![worktree.to_string_lossy().into_owned()]);
+        self.refresh_daemon(vec![worktree.to_string_lossy().into_owned()], Vec::new());
         Ok(freed)
     }
 
@@ -376,8 +379,27 @@ impl PickerActions for MachineSource {
                 .map_err(|err| (*err).to_string())?;
             Self::remove_session(&client, session)?;
         }
-        self.refresh_daemon(Vec::new());
+        self.refresh_daemon(Vec::new(), Vec::new());
         Ok(())
+    }
+
+    fn merge(
+        &self,
+        worktree: &Path,
+        pull_request: &PickerPullRequest,
+    ) -> std::result::Result<Option<String>, String> {
+        komrade_github::GhCli
+            .merge(worktree, pull_request.number)
+            .map_err(|err| err.to_string())?;
+        let local_problem = match self.global.client_in(worktree) {
+            Ok(client) => client
+                .fast_forward_branch(&pull_request.base)
+                .err()
+                .map(|err| err.to_string()),
+            Err(err) => Some((*err).to_string()),
+        };
+        self.refresh_daemon(Vec::new(), vec![worktree.to_string_lossy().into_owned()]);
+        Ok(local_problem)
     }
 
     fn delete_worktree(&self, worktree: &Path) -> std::result::Result<(), String> {
@@ -386,7 +408,7 @@ impl PickerActions for MachineSource {
             .map_err(|err| (*err).to_string())?
             .remove_worktree(worktree)
             .map_err(|err| (*err).to_string())?;
-        self.refresh_daemon(Vec::new());
+        self.refresh_daemon(Vec::new(), Vec::new());
         Ok(())
     }
 }

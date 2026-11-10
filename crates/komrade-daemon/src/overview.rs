@@ -111,6 +111,31 @@ impl CoreOverview {
         }
     }
 
+    /// Read the pull requests of the repositories of the worktrees at
+    /// `paths` again. Returns whether anything changed.
+    fn refresh_pull_requests_of<S: PullRequestSource>(
+        workspace: &Workspace,
+        paths: &[String],
+        pull_requests: &PullRequests,
+        source: &S,
+    ) -> bool {
+        let mut changed = false;
+        let worktrees = workspace
+            .groups
+            .iter()
+            .flat_map(|group| &group.worktrees)
+            .chain(&workspace.ungrouped);
+        for worktree in worktrees {
+            let asked = paths
+                .iter()
+                .any(|path| std::path::Path::new(path) == worktree.path);
+            if let (true, Some(repository)) = (asked, &worktree.repository) {
+                changed |= pull_requests.refresh(source, repository, &worktree.path);
+            }
+        }
+        changed
+    }
+
     fn worktree(
         worktree: WorkspaceWorktree,
         sessions: &mut SessionsByPath,
@@ -215,6 +240,7 @@ impl OverviewOps for CoreOverview {
     ) -> impl Future<Output = Result<Overview, ServerError>> + Send {
         let client = Arc::clone(&self.client);
         let cache = Arc::clone(&self.cache);
+        let pull_requests = Arc::clone(&self.pull_requests);
         let events = self.events.clone();
         async move {
             let session_paths = Self::session_paths(&client).await;
@@ -223,7 +249,13 @@ impl OverviewOps for CoreOverview {
                     request.worktrees.iter().map(PathBuf::from).collect();
                 let listed = cache.refresh_worktrees(client.pty(), &session_paths);
                 let measured = cache.refresh_build_dirs_of(&worktrees);
-                listed || measured
+                let asked = Self::refresh_pull_requests_of(
+                    &cache.workspace(Vec::new()),
+                    &request.pull_requests,
+                    &pull_requests,
+                    &GhCli,
+                );
+                listed || measured || asked
             })
             .await
             .map_err(IntoServerError::into_server_error)?;
@@ -535,6 +567,20 @@ mod tests {
                 url: "https://github.com/acme/app/pull/83".to_string(),
             })
         );
+        let asked_again = Workspace {
+            groups: Vec::new(),
+            ungrouped: vec![in_repository(
+                "/work/app-login",
+                "feat/login",
+                "/work/app/.git",
+            )],
+        };
+        assert!(!CoreOverview::refresh_pull_requests_of(
+            &asked_again,
+            &["/work/app-login".to_string()],
+            &pull_requests,
+            &OnePullRequest
+        ));
         let main = in_repository("/work/app", "main", "/work/app/.git");
         assert_eq!(
             CoreOverview::worktree(main, &mut SessionsByPath::new(), &pull_requests).pull_request,

@@ -382,6 +382,20 @@ impl<C: Context> Client<C> {
         remove::remove_session(&self.context, query, opts)
     }
 
+    /// Bring the local `branch` of this repository up to its remote: pulled
+    /// in the worktree that has it checked out, fetched otherwise. Never
+    /// rewrites the branch.
+    pub fn fast_forward_branch(
+        &self,
+        branch: &str,
+    ) -> std::result::Result<(), komrade_git::GitError> {
+        let git = self
+            .git()
+            .map_err(|_| komrade_git::GitError::NotARepository)?;
+        let worktrees = git.list_worktrees()?;
+        komrade_git::command::fast_forward_branch(&worktrees, branch)
+    }
+
     /// Remove the worktree at `path`, one without a session, and the shell
     /// opened for it. Its branch stays.
     ///

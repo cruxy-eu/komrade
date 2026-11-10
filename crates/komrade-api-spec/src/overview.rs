@@ -16,6 +16,9 @@ pub struct Overview {
 pub struct RefreshOverviewRequest {
     /// The worktrees whose build directories changed.
     pub worktrees: Vec<String>,
+    /// The worktrees whose pull requests changed.
+    #[serde(default)]
+    pub pull_requests: Vec<String>,
 }
 
 /// A directory grouping worktrees.

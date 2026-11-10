@@ -63,6 +63,31 @@ pub fn ignored(worktree_path: &Path, paths: &[PathBuf]) -> Result<Vec<PathBuf>, 
         .collect())
 }
 
+/// Bring the local `branch` up to its remote, without ever rewriting it.
+/// `worktrees` are the repository's worktrees: the one that has `branch`
+/// checked out is pulled; when none has, the branch is fetched from
+/// `worktrees`' first.
+pub fn fast_forward_branch(worktrees: &[crate::Worktree], branch: &str) -> Result<(), GitError> {
+    let first = worktrees.first().ok_or(GitError::NotARepository)?;
+    let remote = run_git_at(
+        &first.path,
+        &["config", "--get", &format!("branch.{branch}.remote")],
+    )
+    .unwrap_or_else(|_| "origin".to_string());
+
+    let checked_out = worktrees
+        .iter()
+        .find(|worktree| worktree.branch.as_deref() == Some(branch));
+    match checked_out {
+        Some(worktree) => run_git_at(&worktree.path, &["pull", "--ff-only", &remote, branch])?,
+        None => run_git_at(
+            &first.path,
+            &["fetch", &remote, &format!("{branch}:{branch}")],
+        )?,
+    };
+    Ok(())
+}
+
 /// Check if a worktree has uncommitted changes.
 pub fn has_uncommitted_changes(worktree_path: &Path) -> Result<bool, GitError> {
     let output = run_git_at(worktree_path, &["status", "--porcelain"])?;
@@ -219,6 +244,54 @@ pub async fn status_async(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn git(dir: &Path, args: &[&str]) -> String {
+        let identity = ["-c", "user.name=test", "-c", "user.email=test@example.com"];
+        run_git_at(dir, &[&identity[..], args].concat()).unwrap()
+    }
+
+    /// An origin with one commit on `main`, a clone of it, and a second
+    /// commit on the origin's `main` the clone has not seen.
+    fn origin_ahead_of_clone(tmp: &Path) -> (PathBuf, String) {
+        let origin = tmp.join("origin");
+        std::fs::create_dir_all(&origin).unwrap();
+        git(&origin, &["init", "--quiet", "--initial-branch", "main"]);
+        git(&origin, &["commit", "--quiet", "--allow-empty", "-m", "first"]);
+        let clone = tmp.join("clone");
+        git(tmp, &["clone", "--quiet", "origin", "clone"]);
+        git(&origin, &["commit", "--quiet", "--allow-empty", "-m", "second"]);
+        (clone, git(&origin, &["rev-parse", "main"]))
+    }
+
+    #[test]
+    fn fast_forward_pulls_the_worktree_that_has_the_branch() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (clone, ahead) = origin_ahead_of_clone(tmp.path());
+        let worktrees = [crate::Worktree {
+            path: clone.clone(),
+            branch: Some("main".to_string()),
+        }];
+
+        fast_forward_branch(&worktrees, "main").unwrap();
+
+        assert_eq!(git(&clone, &["rev-parse", "HEAD"]), ahead);
+    }
+
+    #[test]
+    fn fast_forward_fetches_a_branch_no_worktree_has() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (clone, ahead) = origin_ahead_of_clone(tmp.path());
+        git(&clone, &["switch", "--quiet", "-c", "feature"]);
+        let worktrees = [crate::Worktree {
+            path: clone.clone(),
+            branch: Some("feature".to_string()),
+        }];
+
+        fast_forward_branch(&worktrees, "main").unwrap();
+
+        assert_eq!(git(&clone, &["rev-parse", "main"]), ahead);
+        assert_ne!(git(&clone, &["rev-parse", "HEAD"]), ahead);
+    }
 
     #[test]
     fn ignored_keeps_only_the_paths_git_ignores() {

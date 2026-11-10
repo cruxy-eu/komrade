@@ -3936,6 +3936,7 @@ dependencies = [
  "komrade-api-client",
  "komrade-daemon",
  "komrade-dirs",
+ "komrade-github",
  "komrade-logging",
  "komrade-machine",
  "komrade-pty",
