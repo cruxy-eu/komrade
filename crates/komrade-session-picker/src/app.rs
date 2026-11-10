@@ -39,9 +39,10 @@ impl App {
     pub(crate) fn new(
         sessions: Vec<PickerSession>,
         worktrees: Vec<PickerWorktree>,
+        groups: &[PathBuf],
         current_worktree: Option<PathBuf>,
     ) -> Self {
-        let rows = Rows::build(&sessions, &worktrees, current_worktree.as_deref());
+        let rows = Rows::build(&sessions, &worktrees, groups, current_worktree.as_deref());
         let visible: Vec<usize> = (0..rows.rows.len()).collect();
         let cursor = rows
             .rows
@@ -254,6 +255,7 @@ mod tests {
         App::new(
             sessions,
             worktrees,
+            &[],
             Some(PathBuf::from("/repos/alpha/main")),
         )
     }

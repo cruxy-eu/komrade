@@ -17,6 +17,10 @@ use thiserror::Error;
 /// Where the picker gets worktrees that have no komrade session.
 pub trait WorktreeSource {
     fn worktrees(&self) -> Vec<PickerWorktree>;
+
+    /// The directories that group worktrees and sessions. One outside every
+    /// group is grouped by its parent directory.
+    fn groups(&self) -> Vec<PathBuf>;
 }
 
 #[derive(Debug, Error)]
@@ -28,6 +32,7 @@ pub enum PickerError {
 pub struct Picker {
     sessions: Vec<PickerSession>,
     worktrees: Vec<PickerWorktree>,
+    groups: Vec<PathBuf>,
     current_worktree: Option<PathBuf>,
 }
 
@@ -38,19 +43,26 @@ impl Picker {
         Self {
             sessions,
             worktrees: Vec::new(),
+            groups: Vec::new(),
             current_worktree,
         }
     }
 
-    /// Also list the worktrees `source` knows about.
+    /// Also list the worktrees `source` knows about, in its groups.
     pub fn with_worktrees(mut self, source: &dyn WorktreeSource) -> Self {
         self.worktrees = source.worktrees();
+        self.groups = source.groups();
         self
     }
 
     /// Take over the terminal until the user picks something or quits.
     pub fn run(self) -> Result<Choice, PickerError> {
-        let mut app = App::new(self.sessions, self.worktrees, self.current_worktree);
+        let mut app = App::new(
+            self.sessions,
+            self.worktrees,
+            &self.groups,
+            self.current_worktree,
+        );
         let mut terminal = ratatui::init();
         let result = Self::event_loop(&mut terminal, &mut app);
         ratatui::restore();
