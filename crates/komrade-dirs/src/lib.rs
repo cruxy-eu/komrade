@@ -75,6 +75,12 @@ impl KomradeDirs {
         self.data.join("komrade.db")
     }
 
+    /// The log file of the daemon called `name` (e.g. `daemon`), for when it
+    /// runs as a service.
+    pub fn log(&self, name: &str) -> PathBuf {
+        self.data.join(format!("{name}.log"))
+    }
+
     /// The Unix socket of the daemon called `name` (e.g. `daemon`).
     pub fn socket(&self, name: &str) -> PathBuf {
         self.runtime.join(format!("{name}.sock"))
@@ -115,6 +121,7 @@ mod tests {
         assert_eq!(dirs.sessions(), Path::new("/k/data/sessions"));
         assert_eq!(dirs.database(), Path::new("/k/data/komrade.db"));
         assert_eq!(dirs.socket("daemon"), Path::new("/k/run/daemon.sock"));
+        assert_eq!(dirs.log("daemon"), Path::new("/k/data/daemon.log"));
     }
 
     #[test]

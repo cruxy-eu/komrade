@@ -15,6 +15,7 @@ mod machines;
 mod ops;
 mod overview;
 mod serve;
+mod service;
 
 pub use agents::AgentDirs;
 pub use events::EventBus;
@@ -22,3 +23,4 @@ pub use kibernetika_controller_runtime::Nudge;
 pub use ops::{CoreIssues, CoreServer, CoreWorkflow, Reconciler};
 pub use overview::{CoreOverview, OverviewRefresher};
 pub use serve::{ServeOpts, serve};
+pub use service::{DaemonService, ServiceError, ServiceManager};

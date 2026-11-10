@@ -11,7 +11,7 @@ mod session_start;
 mod start;
 
 pub use config::{ConfigViewArgs, view};
-pub use daemon::{DaemonArgs, daemon};
+pub use daemon::{DaemonArgs, daemon, daemon_install, daemon_uninstall};
 pub use init::{InitArgs, init};
 pub use list::{ListArgs, list};
 pub use open::{OpenArgs, open};
