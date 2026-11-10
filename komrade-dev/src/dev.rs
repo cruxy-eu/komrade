@@ -1,8 +1,10 @@
 use std::future::Future;
 use std::sync::Mutex;
 
-use komrade_api_server::{IssuesOps, ServerError, ServerOps, SessionsOps};
-use komrade_api_spec::{CreateIssueRequest, Event, PhaseId, SessionId, SessionSummary};
+use komrade_api_server::{IssuesOps, OverviewOps, ServerError, ServerOps, SessionsOps};
+use komrade_api_spec::{
+    CreateIssueRequest, Event, Overview, OverviewSession, PhaseId, SessionId, SessionSummary,
+};
 use tokio::sync::broadcast;
 
 use komrade_daemon::{CoreIssues, CoreWorkflow, EventBus};
@@ -15,6 +17,7 @@ pub struct DevServer {
     sessions: DevSessions,
     issues: CoreIssues,
     workflow: CoreWorkflow,
+    overview: DevOverview,
     events: EventBus,
 }
 
@@ -28,6 +31,7 @@ impl DevServer {
             },
             issues,
             workflow: CoreWorkflow,
+            overview: DevOverview,
             events,
         }
     }
@@ -37,9 +41,14 @@ impl ServerOps for DevServer {
     type Sessions = DevSessions;
     type Issues = CoreIssues;
     type Workflow = CoreWorkflow;
+    type Overview = DevOverview;
 
     fn sessions(&self) -> &DevSessions {
         &self.sessions
+    }
+
+    fn overview(&self) -> &DevOverview {
+        &self.overview
     }
 
     fn issues(&self) -> &CoreIssues {
@@ -52,6 +61,29 @@ impl ServerOps for DevServer {
 
     fn subscribe(&self) -> broadcast::Receiver<Event> {
         self.events.subscribe()
+    }
+}
+
+/// The seeded sessions as an overview. Dev has no real worktrees.
+pub struct DevOverview;
+
+impl OverviewOps for DevOverview {
+    #[allow(clippy::manual_async_fn)]
+    fn get(&self) -> impl Future<Output = Result<Overview, ServerError>> + Send {
+        async move {
+            let sessions = seed()
+                .into_iter()
+                .map(|summary| OverviewSession {
+                    path: format!("/dev/{}", summary.id),
+                    live: !summary.is_stale,
+                    summary,
+                })
+                .collect();
+            Ok(Overview {
+                sessions,
+                worktrees: Vec::new(),
+            })
+        }
     }
 }
 

@@ -7,6 +7,8 @@ use serde::{Deserialize, Serialize};
 pub enum Event {
     /// A session was removed.
     SessionRemoved { id: SessionId },
+    /// The overview changed; read it again.
+    OverviewChanged,
     /// An issue was created.
     IssueCreated {
         number: IssueNumber,
@@ -44,6 +46,14 @@ mod tests {
         assert_eq!(json, r#"{"type":"session_removed","id":"a1b2c3d4"}"#);
         let back: Event = serde_json::from_str(&json).unwrap();
         assert_eq!(back, event);
+    }
+
+    #[test]
+    fn overview_changed_roundtrip() {
+        let json = serde_json::to_string(&Event::OverviewChanged).unwrap();
+        assert_eq!(json, r#"{"type":"overview_changed"}"#);
+        let back: Event = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, Event::OverviewChanged);
     }
 
     #[test]

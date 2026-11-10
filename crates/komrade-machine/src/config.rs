@@ -86,6 +86,15 @@ pub const DEFAULT_CONFIG: &str = r#"# Komrade configuration
 # Useful for disabling hooks that slow down worktree creation
 # "core.hooksPath" = "/dev/null"
 # "core.autocrlf" = "false"
+
+[workspace]
+# Directories searched for worktrees, each down to its own depth.
+# A depth of 1 is the root itself, 2 its children, and so on.
+# Read from the user config only.
+# roots = [
+#     { path = "~/git", depth = 2 },
+#     { path = "~/git/work", depth = 3 },
+# ]
 "#;
 
 /// Initialize a config file at the specified path.
@@ -160,9 +169,29 @@ pub struct Config {
     /// Terminal configuration
     #[serde(default)]
     pub terminal: TerminalConfig,
+    /// Where the machine's worktrees live. User config only.
+    #[serde(default)]
+    pub workspace: WorkspaceConfig,
     /// Directory where the config file was loaded from (not serialized)
     #[serde(skip)]
     pub config_dir: Option<PathBuf>,
+}
+
+/// The directories searched for worktrees across repositories.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct WorkspaceConfig {
+    #[serde(default)]
+    pub roots: Vec<WorkspaceRoot>,
+}
+
+/// One directory to search, and how deep.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkspaceRoot {
+    /// `~/...` or an absolute path.
+    pub path: String,
+    /// How deep a `.git` entry may sit below `path`: 1 finds only `path`
+    /// itself, 2 also its children, and so on.
+    pub depth: usize,
 }
 
 /// Terminal integration configuration.
@@ -319,7 +348,10 @@ impl Config {
         match (user, repo) {
             (None, None) => Config::default(),
             (Some(user), None) => user,
-            (None, Some(repo)) => repo,
+            (None, Some(repo)) => Config {
+                workspace: WorkspaceConfig::default(),
+                ..repo
+            },
             (Some(user), Some(repo)) => Config {
                 branch: BranchConfig {
                     components: if repo.branch.components.is_empty() {
@@ -379,6 +411,7 @@ impl Config {
                 terminal: TerminalConfig {
                     focus: repo.terminal.focus.or(user.terminal.focus),
                 },
+                workspace: user.workspace,
                 // Use repo's config_dir if available, otherwise user's
                 config_dir: repo.config_dir.or(user.config_dir),
             },
@@ -455,6 +488,7 @@ default_type = "fix"
             worktree: WorktreeConfig::default(),
             git: GitConfig::default(),
             terminal: TerminalConfig::default(),
+            workspace: WorkspaceConfig::default(),
             config_dir: None,
         };
 
@@ -468,11 +502,61 @@ default_type = "fix"
             worktree: WorktreeConfig::default(),
             git: GitConfig::default(),
             terminal: TerminalConfig::default(),
+            workspace: WorkspaceConfig::default(),
             config_dir: None,
         };
 
         let merged = Config::merge(Some(user), Some(repo));
         assert_eq!(merged.branch.components, vec!["backend"]);
+    }
+
+    #[test]
+    fn workspace_roots_parse_with_path_and_depth() {
+        let toml_str = r#"
+[workspace]
+roots = [
+    { path = "~/git/cymo", depth = 2 },
+    { path = "/srv/code", depth = 3 },
+]
+"#;
+        let config: Config = toml::from_str(toml_str).unwrap();
+        assert_eq!(
+            config.workspace.roots,
+            vec![
+                WorkspaceRoot {
+                    path: "~/git/cymo".to_string(),
+                    depth: 2
+                },
+                WorkspaceRoot {
+                    path: "/srv/code".to_string(),
+                    depth: 3
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn workspace_roots_come_from_the_user_config_only() {
+        let roots = |path: &str| WorkspaceConfig {
+            roots: vec![WorkspaceRoot {
+                path: path.to_string(),
+                depth: 2,
+            }],
+        };
+        let user = Config {
+            workspace: roots("~/git"),
+            ..Default::default()
+        };
+        let repo = Config {
+            workspace: roots("/elsewhere"),
+            ..Default::default()
+        };
+
+        let merged = Config::merge(Some(user), Some(repo.clone()));
+        assert_eq!(merged.workspace, roots("~/git"));
+
+        let repo_only = Config::merge(None, Some(repo));
+        assert_eq!(repo_only.workspace, WorkspaceConfig::default());
     }
 
     #[test]

@@ -47,6 +47,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let opts = ServeOpts {
         listen: args.listen,
         socket,
+        console: true,
         assets: args.assets,
     };
     komrade_daemon::serve(ops, opts).await?;

@@ -1,6 +1,7 @@
 pub mod error;
 pub mod health;
 pub mod issues;
+pub mod overview;
 pub mod sessions;
 pub mod workflow;
 
@@ -9,6 +10,7 @@ use serde::de::DeserializeOwned;
 pub use error::{ApiError, RequestError};
 pub use health::{HealthApi, HealthError};
 pub use issues::{IssuesApi, IssuesError};
+pub use overview::{OverviewApi, OverviewError};
 pub use sessions::{SessionsApi, SessionsError};
 pub use workflow::{WorkflowApi, WorkflowError};
 
@@ -16,8 +18,9 @@ pub use workflow::{WorkflowApi, WorkflowError};
 // consumers depend on the client alone, not on komrade-api-spec directly.
 pub use komrade_api_spec::{
     CreateIssueRequest, DeleteIssueOptions, Event, HealthResponse, IssueNumber, IssueSummary,
-    IssueTitle, IssueTitleError, ListIssuesResponse, MoveIssueRequest, Phase, PhaseAction, PhaseId,
-    SessionId, SessionSummary, StartIssueRequest, Workflow,
+    IssueTitle, IssueTitleError, ListIssuesResponse, MoveIssueRequest, Overview, OverviewSession,
+    OverviewSizes, OverviewWorktree, Phase, PhaseAction, PhaseId, SessionId, SessionSummary,
+    StartIssueRequest, Workflow,
 };
 
 #[derive(Clone)]
@@ -53,6 +56,10 @@ impl ApiClient {
 
     pub fn sessions(&self) -> SessionsApi<'_> {
         SessionsApi(self)
+    }
+
+    pub fn overview(&self) -> OverviewApi<'_> {
+        OverviewApi(self)
     }
 
     pub fn issues(&self) -> IssuesApi<'_> {

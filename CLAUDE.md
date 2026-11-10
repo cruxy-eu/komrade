@@ -25,13 +25,13 @@ Libraries live under `crates/`; the deliverables stay at the top level.
 
 **Deliverables (top level)**
 
-- **komrade** — The `komrade` binary: the CLI (clap derive, calls the application crates, formats output) and `komrade daemon`, which builds the real parts (machine client, on-disk store) and runs `komrade-daemon`. The `embed-console` feature bakes the release console into the binary.
+- **komrade** — The `komrade` binary: the CLI (clap derive, calls the application crates, formats output) and `komrade daemon`, which builds the real parts (machine client, on-disk store) and runs `komrade-daemon`. The daemon is API-only by default; `--console` serves the console and `--orchestrator` runs the reconciler. The `embed-console` feature bakes the release console into the binary.
 - **komrade-dev** — The `komrade-dev` binary: builds seeded sessions and an in-memory store and runs `komrade-daemon`, for development (`just dev`).
 - **komrade-console** — Dioxus/WASM web console; talks to the daemon via `komrade-api-client`.
 
 **Machine layer** (sessions on one machine)
 
-- **komrade-machine** — The machine layer's application layer: client API, config, worktrees, git, branch naming; runs sessions.
+- **komrade-machine** — The machine layer's application layer: client API, config, worktrees, git, branch naming; runs sessions. Its `workspace` module finds worktrees across repositories under the configured `[workspace] roots` and caches them (`WorkspaceCache`).
 - **komrade-session** — Session domain: `Session`, matching (`SessionMatch`), the `SessionStore` port and the on-disk `Registry`.
 - **komrade-git** — Git backend abstraction: `GitBackend` trait, `GitoxideBackend` (production), `MockGitBackend` (testing).
 - **komrade-pty** — PTY backend abstraction: `PtyBackend` trait (factory), `Pty` trait (session handle), `PtyName` newtype, mocks for testing.
@@ -51,13 +51,13 @@ Libraries live under `crates/`; the deliverables stay at the top level.
 
 **API**
 
-- **komrade-api-spec** — Serde wire types (`SessionSummary`, `IssueSummary`, `Event`, `ErrorResponse`). Has its own copies of `IssueNumber`/`IssueTitle`/`PhaseId`; never shares domain types. Depends only on serde and kernel.
+- **komrade-api-spec** — Serde wire types (`SessionSummary`, `IssueSummary`, `Overview`, `Event`, `ErrorResponse`). Has its own copies of `IssueNumber`/`IssueTitle`/`PhaseId`; never shares domain types. Depends only on serde and kernel.
 - **komrade-api-server** — HTTP layer over a `ServerOps` port trait it owns; depends on api-spec only. Routes under `/api`, plus an SSE event stream.
 - **komrade-api-client** — Typed HTTP client (WASM-compatible) mirroring the server; re-exports the spec types so consumers depend on the client alone.
 
 **Daemon**
 
-- **komrade-daemon** — Everything a daemon embeds, assembled from injected parts: the adapters binding `ServerOps` to the machine and factory layers (`CoreServer`), the orchestrator's in-process `Machines` port and its `Reconciler`, the domain ⇄ wire mapping, the event bus, and serving the API plus the console (a directory, or the embedded bundle behind `embed-console`). Never builds its own parts.
+- **komrade-daemon** — Everything a daemon embeds, assembled from injected parts: the adapters binding `ServerOps` to the machine and factory layers (`CoreServer`), the orchestrator's in-process `Machines` port and its `Reconciler`, the machine overview (`CoreOverview`) and the `OverviewRefresher` keeping its cache fresh, the domain ⇄ wire mapping, the event bus, and serving the API plus the console (a directory, or the embedded bundle behind `embed-console`). Never builds its own parts.
 
 **Shared**
 

@@ -8,6 +8,7 @@ use komrade_api_server::{IssuesOps, ServerError, ServerOps, SessionsOps, Workflo
 use komrade_api_spec::{self as wire, CreateIssueRequest, Event, IssueSummary, SessionSummary};
 use komrade_factory::{Command, Dispatcher};
 use komrade_issue::{DeleteOptions, IssueRepository};
+use komrade_machine::workspace::WorkspaceCache;
 use komrade_machine::{
     Client, DefaultContext, ListSessionsOpts, OpenMode, OpenSessionOpts, RemoveSessionOpts,
     SessionEntry,
@@ -22,6 +23,7 @@ use crate::convert::{self, issue_summary};
 use crate::error::IntoServerError;
 use crate::events::{EventBus, EventBusSink};
 use crate::machines::LocalMachine;
+use crate::overview::{CoreOverview, OverviewRefresher};
 
 /// The production facade: binds [`ServerOps`]' associated types
 /// to the adapters over a live core client and the on-disk store. The binary
@@ -31,20 +33,25 @@ pub struct CoreServer {
     sessions: CoreSessions,
     issues: CoreIssues,
     workflow: CoreWorkflow,
+    overview: CoreOverview,
     events: EventBus,
 }
 
 impl CoreServer {
     /// The server, plus the [`Reconciler`] that runs the board's issues on
-    /// this machine; the caller runs both.
+    /// this machine and the [`OverviewRefresher`] that keeps the overview
+    /// fresh; the caller decides which of them to run.
     pub fn new(
         client: Client<DefaultContext>,
         store: SqliteStore,
         agents: AgentDirs,
-    ) -> (Self, Reconciler) {
+    ) -> (Self, Reconciler, OverviewRefresher) {
         let events = EventBus::new();
         let nudge = Nudge::new();
         let client = Arc::new(client);
+        let workspace = Arc::new(WorkspaceCache::new(client.config()));
+        let refresher =
+            OverviewRefresher::new(Arc::clone(&client), Arc::clone(&workspace), events.clone());
         let reconciler = Reconciler {
             orchestrator: Orchestrator::new(
                 OrchestratorContext {
@@ -59,6 +66,7 @@ impl CoreServer {
             nudge: nudge.clone(),
         };
         let server = Self {
+            overview: CoreOverview::new(Arc::clone(&client), workspace),
             sessions: CoreSessions {
                 client,
                 events: events.clone(),
@@ -67,7 +75,7 @@ impl CoreServer {
             workflow: CoreWorkflow,
             events,
         };
-        (server, reconciler)
+        (server, reconciler, refresher)
     }
 }
 
@@ -92,9 +100,14 @@ impl ServerOps for CoreServer {
     type Sessions = CoreSessions;
     type Issues = CoreIssues;
     type Workflow = CoreWorkflow;
+    type Overview = CoreOverview;
 
     fn sessions(&self) -> &CoreSessions {
         &self.sessions
+    }
+
+    fn overview(&self) -> &CoreOverview {
+        &self.overview
     }
 
     fn issues(&self) -> &CoreIssues {
@@ -126,7 +139,7 @@ impl SessionsOps for CoreSessions {
                 .list_sessions(ListSessionsOpts::default())
                 .await
                 .map_err(IntoServerError::into_server_error)?;
-            Ok(entries.into_iter().map(summary).collect())
+            Ok(entries.into_iter().map(session_summary).collect())
         }
     }
 
@@ -184,7 +197,7 @@ impl SessionsOps for CoreSessions {
 }
 
 /// Project a core [`SessionEntry`] onto the wire [`SessionSummary`].
-fn summary(entry: SessionEntry) -> SessionSummary {
+pub(crate) fn session_summary(entry: SessionEntry) -> SessionSummary {
     let session = entry.session;
     SessionSummary {
         id: session.id.clone(),

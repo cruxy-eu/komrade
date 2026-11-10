@@ -9,7 +9,7 @@ use axum::Router;
 use axum::routing::{delete, get, post};
 
 pub use error::ServerError;
-pub use ops::{IssuesOps, ServerOps, SessionsOps, WorkflowOps};
+pub use ops::{IssuesOps, OverviewOps, ServerOps, SessionsOps, WorkflowOps};
 
 /// Build the API router over a `ServerOps` implementation.
 ///
@@ -19,6 +19,7 @@ pub fn router<S: ServerOps>(ops: Arc<S>) -> Router {
     let api = Router::new()
         .route("/health", get(routes::health::health))
         .route("/events", get(routes::events::events::<S>))
+        .route("/overview", get(routes::overview::get::<S>))
         .route("/sessions", get(routes::sessions::list::<S>))
         .route("/sessions/{id}", delete(routes::sessions::remove::<S>))
         .route("/sessions/{id}/open", post(routes::sessions::open::<S>))
@@ -57,8 +58,8 @@ pub(crate) use test_support::TestOps;
 mod test_support {
     use super::*;
     use komrade_api_spec::{
-        CreateIssueRequest, DeleteIssueOptions, IssueNumber, IssueSummary, IssueTitle, PhaseId,
-        SessionSummary, StartIssueRequest, Workflow,
+        CreateIssueRequest, DeleteIssueOptions, IssueNumber, IssueSummary, IssueTitle, Overview,
+        PhaseId, SessionSummary, StartIssueRequest, Workflow,
     };
 
     #[derive(Default)]
@@ -66,6 +67,22 @@ mod test_support {
         sessions: TestSessions,
         issues: TestIssues,
         workflow: TestWorkflow,
+        overview: TestOverview,
+    }
+
+    #[derive(Default)]
+    pub(crate) struct TestOverview;
+
+    impl OverviewOps for TestOverview {
+        #[allow(clippy::manual_async_fn)]
+        fn get(&self) -> impl std::future::Future<Output = Result<Overview, ServerError>> + Send {
+            async {
+                Ok(Overview {
+                    sessions: Vec::new(),
+                    worktrees: Vec::new(),
+                })
+            }
+        }
     }
 
     #[derive(Default)]
@@ -159,9 +176,14 @@ mod test_support {
         type Sessions = TestSessions;
         type Issues = TestIssues;
         type Workflow = TestWorkflow;
+        type Overview = TestOverview;
 
         fn sessions(&self) -> &TestSessions {
             &self.sessions
+        }
+
+        fn overview(&self) -> &TestOverview {
+            &self.overview
         }
 
         fn issues(&self) -> &TestIssues {
