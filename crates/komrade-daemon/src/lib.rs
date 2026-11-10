@@ -24,4 +24,4 @@ pub use kibernetika_controller_runtime::Nudge;
 pub use ops::{CoreIssues, CoreServer, CoreWorkflow, Reconciler};
 pub use overview::{CoreOverview, OverviewRefresher};
 pub use serve::{ServeOpts, serve};
-pub use service::{DaemonService, ServiceError, ServiceManager};
+pub use service::{Service, ServiceError, ServiceKind, ServiceManager};

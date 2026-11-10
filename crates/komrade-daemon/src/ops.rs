@@ -18,6 +18,7 @@ use komrade_store_sqlite::{SqliteCounters, SqliteIssueRepository, SqliteStore};
 use komrade_workflow::Workflow;
 use tokio::sync::broadcast;
 
+use crate::activity::Activity;
 use crate::agents::AgentDirs;
 use crate::convert::{self, issue_summary};
 use crate::error::IntoServerError;
@@ -34,6 +35,7 @@ pub struct CoreServer {
     issues: CoreIssues,
     workflow: CoreWorkflow,
     overview: CoreOverview,
+    activity: Arc<Activity>,
     events: EventBus,
 }
 
@@ -51,7 +53,7 @@ impl CoreServer {
         let client = Arc::new(client);
         let workspace = Arc::new(WorkspaceCache::new(client.config()));
         let pull_requests = Arc::new(komrade_github::PullRequests::default());
-        let activity = Arc::new(crate::activity::Activity::new());
+        let activity = Arc::new(Activity::new());
         let refresher = OverviewRefresher::new(
             Arc::clone(&client),
             Arc::clone(&workspace),
@@ -77,7 +79,7 @@ impl CoreServer {
                 Arc::clone(&client),
                 workspace,
                 pull_requests,
-                activity,
+                Arc::clone(&activity),
                 events.clone(),
             ),
             sessions: CoreSessions {
@@ -86,6 +88,7 @@ impl CoreServer {
             },
             issues: CoreIssues::new(store, events.clone(), nudge),
             workflow: CoreWorkflow,
+            activity,
             events,
         };
         (server, reconciler, refresher)
@@ -129,6 +132,14 @@ impl ServerOps for CoreServer {
 
     fn workflow(&self) -> &CoreWorkflow {
         &self.workflow
+    }
+
+    fn activity(&self) -> wire::DaemonActivity {
+        if self.activity.is_idle() {
+            wire::DaemonActivity::Idle
+        } else {
+            wire::DaemonActivity::Active
+        }
     }
 
     fn subscribe(&self) -> broadcast::Receiver<Event> {

@@ -17,7 +17,7 @@ pub use workflow::{WorkflowApi, WorkflowError};
 // Re-export the spec types that appear in this client's API surface, so
 // consumers depend on the client alone, not on komrade-api-spec directly.
 pub use komrade_api_spec::{
-    CreateIssueRequest, DeleteIssueOptions, Event, HealthResponse, IssueNumber, IssueSummary,
+    CreateIssueRequest, DaemonActivity, DeleteIssueOptions, Event, HealthResponse, IssueNumber, IssueSummary,
     IssueTitle, IssueTitleError, ListIssuesResponse, MoveIssueRequest, Overview, OverviewBuildDir,
     OverviewGroup, OverviewPullRequest, OverviewPullRequestState, OverviewSession,
     OverviewTmuxSession, OverviewTmuxWindow, OverviewWorktree, Phase, PhaseAction, PhaseId,
@@ -165,6 +165,7 @@ mod tests {
             get(|| async {
                 Json(HealthResponse {
                     status: "ok".into(),
+                    activity: DaemonActivity::Active,
                 })
             }),
         );

@@ -25,8 +25,9 @@ Libraries live under `crates/`; the deliverables stay at the top level.
 
 **Deliverables (top level)**
 
-- **komrade** — The `komrade` binary: the CLI (clap derive, calls the application crates, formats output) and `komrade daemon`, which builds the real parts (machine client, on-disk store) and runs `komrade-daemon`. The daemon is API-only by default; `--console` serves the console and `--orchestrator` runs the reconciler. `komrade daemon install` runs it as a per-user service (launchd agent or systemd user unit) and `komrade daemon uninstall` removes it. The `embed-console` feature bakes the release console into the binary.
+- **komrade** — The `komrade` binary: the CLI (clap derive, calls the application crates, formats output) and `komrade daemon`, which builds the real parts (machine client, on-disk store) and runs `komrade-daemon`. The daemon is API-only by default; `--console` serves the console and `--orchestrator` runs the reconciler. `komrade daemon install` runs it as a per-user service (launchd agent or systemd user unit) and `komrade daemon uninstall` removes it. `komrade menubar install` does the same for the menu bar item. The `embed-console` feature bakes the release console into the binary.
 - **komrade-dev** — The `komrade-dev` binary: builds seeded sessions and an in-memory store and runs `komrade-daemon`, for development (`just dev`).
+- **komrade-menubar** — The `komrade-menubar` binary, macOS only: an item in the menu bar showing whether the daemon is active, idle or not running. It asks the daemon's health endpoint every two seconds, which does not count as activity. AppKit through `objc2`, on the main thread, with no other thread.
 - **komrade-console** — Dioxus/WASM web console; talks to the daemon via `komrade-api-client`.
 
 **Machine layer** (sessions on one machine)
@@ -58,7 +59,7 @@ Libraries live under `crates/`; the deliverables stay at the top level.
 
 **Daemon**
 
-- **komrade-daemon** — Everything a daemon embeds, assembled from injected parts: the adapters binding `ServerOps` to the machine and factory layers (`CoreServer`), the orchestrator's in-process `Machines` port and its `Reconciler`, the machine overview (`CoreOverview`) and the `OverviewRefresher` keeping its cache fresh while someone reads it (a minute after the last read the daemon goes idle), the service definitions and their installation (`DaemonService`, `ServiceManager`), the domain ⇄ wire mapping, the event bus, and serving the API plus the console (a directory, or the embedded bundle behind `embed-console`). Never builds its own parts.
+- **komrade-daemon** — Everything a daemon embeds, assembled from injected parts: the adapters binding `ServerOps` to the machine and factory layers (`CoreServer`), the orchestrator's in-process `Machines` port and its `Reconciler`, the machine overview (`CoreOverview`) and the `OverviewRefresher` keeping its cache fresh while someone reads it (a minute after the last read the daemon goes idle), the service definitions and their installation (`Service`, `ServiceKind`, `ServiceManager`), `GET /api/health` reporting whether it is active or idle, the domain ⇄ wire mapping, the event bus, and serving the API plus the console (a directory, or the embedded bundle behind `embed-console`). Never builds its own parts.
 
 **Shared**
 
