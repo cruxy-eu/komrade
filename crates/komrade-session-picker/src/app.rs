@@ -1,5 +1,6 @@
 use crate::rows::{
-    PickerBuildDir, PickerData, PickerPullRequest, PickerSession, PickerWorktree, Row, Rows,
+    PickerBuildDir, PickerData, PickerPullRequest, PickerPullRequestState, PickerSession,
+    PickerWorktree, Row, Rows,
 };
 use komrade_session::{Session, SessionId};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -34,6 +35,14 @@ pub(crate) enum Action {
     DeleteSession(Session),
     /// Remove a worktree that has no session, and its tmux session.
     DeleteWorktree(PickerWorktree),
+    /// Merge the pull request of the worktree at `worktree` on GitHub, then
+    /// bring the local branch it merges into up to date.
+    Merge {
+        worktree: PathBuf,
+        /// The worktree's directory name, for messages.
+        name: String,
+        pull_request: PickerPullRequest,
+    },
 }
 
 impl Action {
@@ -43,6 +52,7 @@ impl Action {
             Action::Clean { name, .. } => name,
             Action::DeleteSession(session) => session.dir_name().unwrap_or("-"),
             Action::DeleteWorktree(worktree) => worktree.dir_name(),
+            Action::Merge { name, .. } => name,
         }
     }
 
@@ -50,16 +60,30 @@ impl Action {
         match self {
             Action::Clean { .. } => "cleaning",
             Action::DeleteSession(_) | Action::DeleteWorktree(_) => "deleting",
+            Action::Merge { .. } => "merging",
+        }
+    }
+
+    /// What saying yes does, in a word.
+    pub(crate) fn verb(&self) -> &'static str {
+        match self {
+            Action::Clean { .. } | Action::DeleteSession(_) | Action::DeleteWorktree(_) => {
+                "delete"
+            }
+            Action::Merge { .. } => "merge",
         }
     }
 }
 
 /// How an action ended well.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Done {
     /// Build directories were deleted, freeing this many bytes.
     Freed(u64),
     Deleted,
+    /// The pull request was merged; `local_problem` is why the local
+    /// branch it merged into could not be brought up to date, if so.
+    Merged { local_problem: Option<String> },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -189,6 +213,21 @@ impl App {
                 self.notice = Some(format!("freed {} in {name}", Self::size(freed)));
             }
             Ok(Done::Deleted) => self.notice = Some(format!("deleted {name}")),
+            Ok(Done::Merged { local_problem }) => {
+                let Action::Merge { pull_request, .. } = action else {
+                    return;
+                };
+                let (number, base) = (pull_request.number, &pull_request.base);
+                match local_problem {
+                    None => self.notice = Some(format!("merged #{number} into {base}")),
+                    Some(problem) => {
+                        self.notice = None;
+                        self.status = Some(format!(
+                            "merged #{number}, but updating local {base} failed: {problem}"
+                        ));
+                    }
+                }
+            }
             Err(message) => {
                 self.notice = None;
                 self.status = Some(format!("{} {name} failed: {message}", action.doing()));
@@ -253,6 +292,7 @@ impl App {
             KeyCode::Char('n') | KeyCode::Char('i') => self.open_create(),
             KeyCode::Char('x') => self.open_clean(),
             KeyCode::Char('d') => self.open_delete(),
+            KeyCode::Char('m') => self.open_merge(),
             KeyCode::Enter => return self.activate(),
             KeyCode::Char('q') | KeyCode::Esc => return Some(Choice::Quit),
             _ => {}
@@ -314,6 +354,37 @@ impl App {
             Some(Row::Group(_)) | None => return,
         };
         self.mode = Mode::Confirm(action);
+    }
+
+    fn open_merge(&mut self) {
+        let (worktree, name) = match self.selected_row() {
+            Some(Row::Session { session, .. }) => {
+                let entry = &self.sessions[session];
+                (entry.session.path.clone(), entry.dir_name().to_string())
+            }
+            Some(Row::Worktree { worktree, .. }) => {
+                let entry = &self.worktrees[worktree];
+                (entry.path.clone(), entry.dir_name().to_string())
+            }
+            Some(Row::Group(_)) | None => return,
+        };
+        let Some(pull_request) = self.pull_request_at(&worktree).cloned() else {
+            self.status = Some(format!("no pull request known for {name}"));
+            return;
+        };
+        if pull_request.state != PickerPullRequestState::Open || pull_request.is_draft {
+            self.status = Some(format!(
+                "#{} is {}",
+                pull_request.number,
+                pull_request.state_label()
+            ));
+            return;
+        }
+        self.mode = Mode::Confirm(Action::Merge {
+            worktree,
+            name,
+            pull_request,
+        });
     }
 
     fn handle_confirm(&mut self, key: KeyEvent) {
@@ -771,6 +842,90 @@ mod tests {
         app.handle_key(key(KeyCode::Char('g')));
         app.handle_key(key(KeyCode::Char('d')));
         assert_eq!(app.mode, Mode::Normal);
+    }
+
+    fn with_pull_request(
+        path: &str,
+        state: PickerPullRequestState,
+        is_draft: bool,
+    ) -> PickerWorktree {
+        PickerWorktree {
+            pull_request: Some(PickerPullRequest {
+                number: 83,
+                title: "add login".to_string(),
+                state,
+                is_draft,
+                base: "main".to_string(),
+                url: "https://github.com/acme/app/pull/83".to_string(),
+            }),
+            ..worktree(path)
+        }
+    }
+
+    fn app_with(worktree: PickerWorktree) -> App {
+        let mut app = app();
+        let mut fresh = data();
+        fresh.worktrees = vec![worktree];
+        app.set_data(fresh);
+        app
+    }
+
+    #[test]
+    fn m_asks_first_and_y_merges_the_open_pull_request() {
+        let mut app = app_with(with_pull_request(
+            "/repos/alpha/feat-login",
+            PickerPullRequestState::Open,
+            false,
+        ));
+
+        app.handle_key(key(KeyCode::Char('m')));
+        assert!(matches!(&app.mode, Mode::Confirm(Action::Merge { .. })));
+        app.handle_key(key(KeyCode::Char('y')));
+        let actions = app.take_actions();
+        assert!(matches!(
+            &actions[..],
+            [Action::Merge { worktree, pull_request, .. }]
+                if worktree == Path::new("/repos/alpha/feat-login") && pull_request.number == 83
+        ));
+
+        app.finish(&actions[0], Ok(Done::Merged { local_problem: None }));
+        assert_eq!(app.notice.as_deref(), Some("merged #83 into main"));
+
+        app.finish(
+            &actions[0],
+            Ok(Done::Merged {
+                local_problem: Some("not possible to fast-forward".to_string()),
+            }),
+        );
+        assert_eq!(
+            app.status.as_deref(),
+            Some("merged #83, but updating local main failed: not possible to fast-forward")
+        );
+    }
+
+    #[test]
+    fn m_refuses_what_is_not_an_open_pull_request() {
+        let mut app = app();
+        app.handle_key(key(KeyCode::Char('m')));
+        assert_eq!(
+            app.status.as_deref(),
+            Some("no pull request known for feat-login")
+        );
+
+        for (state, is_draft, message) in [
+            (PickerPullRequestState::Open, true, "#83 is draft"),
+            (PickerPullRequestState::Merged, false, "#83 is merged"),
+            (PickerPullRequestState::Closed, false, "#83 is closed"),
+        ] {
+            let mut app = app_with(with_pull_request(
+                "/repos/alpha/feat-login",
+                state,
+                is_draft,
+            ));
+            app.handle_key(key(KeyCode::Char('m')));
+            assert_eq!(app.mode, Mode::Normal);
+            assert_eq!(app.status.as_deref(), Some(message));
+        }
     }
 
     #[test]

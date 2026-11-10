@@ -342,6 +342,7 @@ impl App {
                     ("n", "new session"),
                     ("x", "clean"),
                     ("d", "delete"),
+                    ("m", "merge"),
                     ("/", "search"),
                     ("q", "quit"),
                 ],
@@ -442,13 +443,34 @@ impl App {
                     Line::from(Span::styled(" the branch stays", Self::dim())),
                 ],
             ),
+            Action::Merge { pull_request, .. } => (
+                format!(
+                    " merge #{} into {}? ",
+                    pull_request.number, pull_request.base
+                ),
+                vec![
+                    Line::from(format!(" {}", pull_request.title)),
+                    Line::from(format!(" {}", pull_request.url)),
+                    Line::from(Span::styled(
+                        " merged on GitHub the way the repository prefers",
+                        Self::dim(),
+                    )),
+                    Line::from(Span::styled(
+                        format!(
+                            " then local {} is fast-forwarded; the branches stay",
+                            pull_request.base
+                        ),
+                        Self::dim(),
+                    )),
+                ],
+            ),
         };
         lines.push(Line::default());
         lines.push(Line::from(vec![
             Span::styled(" y ", Style::default().add_modifier(Modifier::BOLD)),
-            Span::styled("delete  ", Self::dim()),
+            Span::styled(format!("{}  ", action.verb()), Self::dim()),
             Span::styled(" n ", Style::default().add_modifier(Modifier::BOLD)),
-            Span::styled("keep", Self::dim()),
+            Span::styled("cancel", Self::dim()),
         ]));
 
         let width = 64.min(frame.area().width.saturating_sub(4));
@@ -465,7 +487,10 @@ impl App {
             .borders(Borders::ALL)
             .title(title)
             .border_style(Style::default().fg(Color::Red));
-        frame.render_widget(Paragraph::new(lines).block(block), area);
+        frame.render_widget(
+            Paragraph::new(lines).block(block).wrap(Wrap { trim: false }),
+            area,
+        );
     }
 
     fn clean_lines(build_dirs: Option<&[crate::rows::PickerBuildDir]>) -> Vec<Line<'static>> {
