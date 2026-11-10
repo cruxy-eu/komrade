@@ -74,10 +74,13 @@ pub(crate) struct CommandBuilder {
 }
 
 impl CommandBuilder {
+    /// A tmux command that answers in UTF-8 whatever the locale (`-u`).
+    /// Without a UTF-8 locale, as under launchd or systemd, tmux replaces
+    /// the tabs separating the fields of its output with underscores.
     pub(crate) fn new(bin: &str) -> Self {
-        Self {
-            command: Command::new(bin),
-        }
+        let mut command = Command::new(bin);
+        command.arg("-u");
+        Self { command }
     }
 
     pub(crate) fn build(self) -> Command {
@@ -103,5 +106,20 @@ impl<C: Cmd> Execute for C {
     fn execute(&self) -> Result<Self::Output, TmuxError> {
         let output = self.backend().call(self)?;
         C::handle(output)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_tmux_command_asks_for_utf8_before_its_own_arguments() {
+        let mut builder = CommandBuilder::new("tmux");
+        builder.arg("list-windows").arg("-a");
+
+        let command = builder.build();
+        let args: Vec<_> = command.get_args().collect();
+        assert_eq!(args, ["-u", "list-windows", "-a"]);
     }
 }
