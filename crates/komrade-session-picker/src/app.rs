@@ -1,5 +1,5 @@
-use crate::rows::{PickerSession, PickerWorktree, Row, Rows};
-use komrade_session::Session;
+use crate::rows::{PickerData, PickerSession, PickerWorktree, Row, Rows};
+use komrade_session::{Session, SessionId};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use std::path::{Path, PathBuf};
 
@@ -24,6 +24,14 @@ pub(crate) enum Mode {
     Create { group: usize, input: String },
 }
 
+/// What a row stands for, to find it again after the data changed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum RowKey {
+    Group(PathBuf),
+    Session(SessionId),
+    Worktree(PathBuf),
+}
+
 pub(crate) struct App {
     pub(crate) sessions: Vec<PickerSession>,
     pub(crate) worktrees: Vec<PickerWorktree>,
@@ -33,31 +41,85 @@ pub(crate) struct App {
     pub(crate) mode: Mode,
     pub(crate) query: String,
     pub(crate) status: Option<String>,
+    /// Whether the first read has arrived.
+    pub(crate) loaded: bool,
+    current_worktree: Option<PathBuf>,
 }
 
 impl App {
-    pub(crate) fn new(
-        sessions: Vec<PickerSession>,
-        worktrees: Vec<PickerWorktree>,
-        groups: &[PathBuf],
-        current_worktree: Option<PathBuf>,
-    ) -> Self {
-        let rows = Rows::build(&sessions, &worktrees, groups, current_worktree.as_deref());
-        let visible: Vec<usize> = (0..rows.rows.len()).collect();
-        let cursor = rows
-            .rows
-            .iter()
-            .position(|row| !matches!(row, Row::Group(_)))
-            .unwrap_or(0);
+    /// An empty picker, waiting for its first read.
+    pub(crate) fn new(current_worktree: Option<PathBuf>) -> Self {
         Self {
-            sessions,
-            worktrees,
-            rows,
-            visible,
-            cursor,
+            sessions: Vec::new(),
+            worktrees: Vec::new(),
+            rows: Rows::build(&[], &[], &[], current_worktree.as_deref()),
+            visible: Vec::new(),
+            cursor: 0,
             mode: Mode::Normal,
             query: String::new(),
             status: None,
+            loaded: false,
+            current_worktree,
+        }
+    }
+
+    /// Show `data`, keeping the selection, the search and an open dialog
+    /// where what they point at is still there.
+    pub(crate) fn set_data(&mut self, data: PickerData) {
+        let selected = self.selected_row().map(|row| self.key_of(row));
+        let create_in = match &self.mode {
+            Mode::Create { group, .. } => Some(self.rows.groups[*group].path.clone()),
+            _ => None,
+        };
+
+        self.sessions = data.sessions;
+        self.worktrees = data.worktrees;
+        self.rows = Rows::build(
+            &self.sessions,
+            &self.worktrees,
+            &data.groups,
+            self.current_worktree.as_deref(),
+        );
+        self.refilter();
+
+        let found = selected.and_then(|key| {
+            self.visible
+                .iter()
+                .position(|&index| self.key_of(self.rows.rows[index]) == key)
+        });
+        if let Some(cursor) = found {
+            self.cursor = cursor;
+        } else if !self.loaded {
+            self.cursor = self
+                .visible
+                .iter()
+                .position(|&index| !matches!(self.rows.rows[index], Row::Group(_)))
+                .unwrap_or(0);
+        }
+
+        if let Some(path) = create_in {
+            let still_there = self
+                .rows
+                .groups
+                .iter()
+                .position(|group| group.path == path && group.create_from.is_some());
+            match (still_there, &mut self.mode) {
+                (Some(index), Mode::Create { group, .. }) => *group = index,
+                _ => self.mode = Mode::Normal,
+            }
+        }
+        self.loaded = true;
+    }
+
+    fn key_of(&self, row: Row) -> RowKey {
+        match row {
+            Row::Group(group) => RowKey::Group(self.rows.groups[group].path.clone()),
+            Row::Session { session, .. } => {
+                RowKey::Session(self.sessions[session].session.id.clone())
+            }
+            Row::Worktree { worktree, .. } => {
+                RowKey::Worktree(self.worktrees[worktree].path.clone())
+            }
         }
     }
 
@@ -83,7 +145,7 @@ impl App {
             KeyCode::Char('g') => self.cursor = 0,
             KeyCode::Char('G') => self.cursor = self.visible.len().saturating_sub(1),
             KeyCode::Char('/') => self.mode = Mode::Search,
-            KeyCode::Char('i') => self.open_create(),
+            KeyCode::Char('n') | KeyCode::Char('i') => self.open_create(),
             KeyCode::Enter => return self.activate(),
             KeyCode::Char('q') | KeyCode::Esc => return Some(Choice::Quit),
             _ => {}
@@ -228,36 +290,41 @@ mod tests {
         KeyEvent::new(code, KeyModifiers::NONE)
     }
 
-    fn app() -> App {
-        let sessions = vec![
-            PickerSession {
-                session: Session::builder()
-                    .path("/repos/alpha/feat-login")
-                    .branch("feat/login")
-                    .prompt("login form")
-                    .build(),
-                live: true,
-            },
-            PickerSession {
-                session: Session::builder()
-                    .path("/repos/alpha/fix-crash")
-                    .branch("fix/crash")
-                    .prompt("crash on start")
-                    .build(),
-                live: false,
-            },
-        ];
-        let worktrees = vec![PickerWorktree {
-            path: PathBuf::from("/repos/alpha/main"),
+    fn session(path: &str, branch: &str, prompt: &str, live: bool) -> PickerSession {
+        PickerSession {
+            session: Session::builder()
+                .id(branch)
+                .path(path)
+                .branch(branch)
+                .prompt(prompt)
+                .build(),
+            live,
+        }
+    }
+
+    fn worktree(path: &str) -> PickerWorktree {
+        PickerWorktree {
+            path: PathBuf::from(path),
             branch: Some("main".to_string()),
             live: false,
-        }];
-        App::new(
-            sessions,
-            worktrees,
-            &[],
-            Some(PathBuf::from("/repos/alpha/main")),
-        )
+        }
+    }
+
+    fn data() -> PickerData {
+        PickerData {
+            sessions: vec![
+                session("/repos/alpha/feat-login", "feat/login", "login form", true),
+                session("/repos/alpha/fix-crash", "fix/crash", "crash on start", false),
+            ],
+            worktrees: vec![worktree("/repos/alpha/main")],
+            groups: Vec::new(),
+        }
+    }
+
+    fn app() -> App {
+        let mut app = App::new(Some(PathBuf::from("/repos/alpha/main")));
+        app.set_data(data());
+        app
     }
 
     fn selected_dir(app: &App) -> Option<&str> {
@@ -333,6 +400,87 @@ mod tests {
         app.handle_key(key(KeyCode::Char('/')));
         app.handle_key(key(KeyCode::Esc));
         assert_eq!(app.visible.len(), 4);
+    }
+
+    #[test]
+    fn n_opens_the_dialog_like_i() {
+        let mut app = app();
+        app.handle_key(key(KeyCode::Char('n')));
+        assert!(matches!(app.mode, Mode::Create { .. }));
+    }
+
+    #[test]
+    fn before_the_first_read_there_is_nothing_to_pick() {
+        let mut app = App::new(Some(PathBuf::from("/repos/alpha/main")));
+        assert!(!app.loaded);
+        assert_eq!(app.handle_key(key(KeyCode::Enter)), None);
+    }
+
+    #[test]
+    fn fresh_data_keeps_the_selection_on_the_same_entry() {
+        let mut app = app();
+        app.handle_key(key(KeyCode::Char('j')));
+        assert_eq!(selected_dir(&app), Some("fix-crash"));
+
+        let mut fresh = data();
+        fresh.sessions.insert(
+            0,
+            session("/repos/alpha/add-search", "feat/search", "search box", false),
+        );
+        fresh.sessions.swap(1, 2);
+        app.set_data(fresh);
+
+        assert_eq!(selected_dir(&app), Some("fix-crash"));
+    }
+
+    #[test]
+    fn fresh_data_without_the_selected_entry_stays_in_place() {
+        let mut app = app();
+        app.handle_key(key(KeyCode::Char('j')));
+        let cursor = app.cursor;
+
+        let mut fresh = data();
+        fresh.sessions.remove(1);
+        app.set_data(fresh);
+
+        assert_eq!(app.cursor, cursor);
+        assert_eq!(selected_dir(&app), Some("main"));
+    }
+
+    #[test]
+    fn fresh_data_keeps_the_search_and_the_open_dialog() {
+        let mut app = app();
+        app.handle_key(key(KeyCode::Char('/')));
+        app.handle_key(key(KeyCode::Char('c')));
+        app.handle_key(key(KeyCode::Char('r')));
+        app.handle_key(key(KeyCode::Enter));
+        app.handle_key(key(KeyCode::Char('n')));
+        app.handle_key(key(KeyCode::Char('x')));
+
+        let mut fresh = data();
+        fresh.worktrees.insert(0, worktree("/repos/beta/main"));
+        app.set_data(fresh);
+
+        assert_eq!(app.query, "cr");
+        assert_eq!(app.visible.len(), 2);
+        assert_eq!(app.create_target().map(|(label, _)| label), Some("/repos/alpha"));
+        assert!(matches!(&app.mode, Mode::Create { input, .. } if input == "x"));
+    }
+
+    #[test]
+    fn the_dialog_closes_when_its_group_is_gone() {
+        let mut app = App::new(None);
+        app.set_data(data());
+        app.handle_key(key(KeyCode::Char('n')));
+        assert!(matches!(app.mode, Mode::Create { .. }));
+
+        app.set_data(PickerData {
+            sessions: Vec::new(),
+            worktrees: vec![worktree("/repos/beta/main")],
+            groups: Vec::new(),
+        });
+
+        assert_eq!(app.mode, Mode::Normal);
     }
 
     #[test]

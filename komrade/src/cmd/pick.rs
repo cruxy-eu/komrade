@@ -12,9 +12,12 @@ use komrade_machine::client::{
 use komrade_machine::prelude::*;
 use komrade_machine::workspace::{Workspace, WorkspaceCache, WorkspaceWorktree};
 use komrade_pty::PtyName;
-use komrade_session_picker::{Choice, Picker, PickerSession, PickerWorktree, WorktreeSource};
+use komrade_session_picker::{
+    Choice, Picker, PickerData, PickerSession, PickerSource, PickerWorktree,
+};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 #[derive(Args)]
@@ -34,34 +37,19 @@ impl HasGlobalArgs for PickArgs {
 }
 
 pub async fn pick(args: PickArgs) -> Result<(), CmdError> {
-    let client = args
-        .client()
-        .or_raise(|| CmdError::failed("Failed to create client"))?;
-
-    let opts = ListSessionsOpts {
-        skip_checks: true,
-        ..ListSessionsOpts::default()
-    };
-    let entries = client
-        .list_sessions(opts)
-        .await
-        .or_raise(|| CmdError::failed("Failed to list sessions"))?;
+    let client = Arc::new(
+        args.client()
+            .or_raise(|| CmdError::failed("Failed to create client"))?,
+    );
     let current_worktree = client.git().ok().and_then(|git| git.repo_root().ok());
 
-    let machine = match MachineOverview::from_daemon(args.socket.clone()).await {
-        Some(machine) => machine,
-        None => MachineOverview::scan(&client, &entries, current_worktree.as_deref()),
+    let source = MachineSource {
+        client: Arc::clone(&client),
+        socket: args.socket.clone(),
+        current_worktree: current_worktree.clone(),
+        runtime: tokio::runtime::Handle::current(),
     };
-    let sessions = entries
-        .into_iter()
-        .map(|entry| PickerSession {
-            live: machine.live_sessions.contains(&entry.session.id),
-            session: entry.session,
-        })
-        .collect();
-
-    let choice = Picker::new(sessions, current_worktree)
-        .with_worktrees(&machine)
+    let choice = Picker::new(source, current_worktree)
         .run()
         .or_raise(|| CmdError::failed("Failed to run the picker"))?;
 
@@ -235,13 +223,50 @@ impl From<Workspace> for MachineOverview {
     }
 }
 
-impl WorktreeSource for MachineOverview {
-    fn worktrees(&self) -> Vec<PickerWorktree> {
-        self.worktrees.clone()
-    }
+/// Reads the sessions from the registry and the rest from the daemon, or
+/// from a scan when no daemon answers.
+struct MachineSource {
+    client: Arc<Client<DefaultContext>>,
+    socket: Option<PathBuf>,
+    current_worktree: Option<PathBuf>,
+    /// The picker reads on its own thread, outside the runtime.
+    runtime: tokio::runtime::Handle,
+}
 
-    fn groups(&self) -> Vec<PathBuf> {
-        self.groups.clone()
+impl PickerSource for MachineSource {
+    fn load(&self) -> PickerData {
+        self.runtime.block_on(async {
+            let opts = ListSessionsOpts {
+                skip_checks: true,
+                ..ListSessionsOpts::default()
+            };
+            let entries = match self.client.list_sessions(opts).await {
+                Ok(entries) => entries,
+                Err(err) => {
+                    tracing::warn!("failed to list sessions: {err:?}");
+                    Vec::new()
+                }
+            };
+            let machine = match MachineOverview::from_daemon(self.socket.clone()).await {
+                Some(machine) => machine,
+                None => MachineOverview::scan(
+                    &self.client,
+                    &entries,
+                    self.current_worktree.as_deref(),
+                ),
+            };
+            PickerData {
+                sessions: entries
+                    .into_iter()
+                    .map(|entry| PickerSession {
+                        live: machine.live_sessions.contains(&entry.session.id),
+                        session: entry.session,
+                    })
+                    .collect(),
+                worktrees: machine.worktrees,
+                groups: machine.groups,
+            }
+        })
     }
 }
 
