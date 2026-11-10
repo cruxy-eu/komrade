@@ -47,6 +47,14 @@ enum RowKey {
     Worktree(PathBuf),
 }
 
+/// What a row stands for, to find it again after the data changed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum RowKey {
+    Group(PathBuf),
+    Session(SessionId),
+    Worktree(PathBuf),
+}
+
 pub(crate) struct App {
     pub(crate) sessions: Vec<PickerSession>,
     pub(crate) worktrees: Vec<PickerWorktree>,
