@@ -18,6 +18,7 @@ use komrade_github::{GhCli, PullRequest, PullRequestSource, PullRequestState, Pu
 use komrade_machine::workspace::{Workspace, WorkspaceCache, WorkspaceWorktree};
 use komrade_machine::{Client, DefaultContext, ListSessionsOpts, Pty, PtyBackend, SessionEntry};
 
+use crate::activity::Activity;
 use crate::error::IntoServerError;
 use crate::events::EventBus;
 use crate::ops::session_summary;
@@ -27,6 +28,7 @@ pub struct CoreOverview {
     client: Arc<Client<DefaultContext>>,
     cache: Arc<WorkspaceCache>,
     pull_requests: Arc<PullRequests>,
+    activity: Arc<Activity>,
     events: EventBus,
 }
 
@@ -38,14 +40,29 @@ impl CoreOverview {
         client: Arc<Client<DefaultContext>>,
         cache: Arc<WorkspaceCache>,
         pull_requests: Arc<PullRequests>,
+        activity: Arc<Activity>,
         events: EventBus,
     ) -> Self {
         Self {
             client,
             cache,
             pull_requests,
+            activity,
             events,
         }
+    }
+
+    /// Search the workspace groups and the sessions' repositories again.
+    /// Returns whether anything changed.
+    async fn refresh_worktrees(
+        client: &Arc<Client<DefaultContext>>,
+        cache: &Arc<WorkspaceCache>,
+    ) -> Result<bool, tokio::task::JoinError> {
+        let session_paths = Self::session_paths(client).await;
+        let client = Arc::clone(client);
+        let cache = Arc::clone(cache);
+        tokio::task::spawn_blocking(move || cache.refresh_worktrees(client.pty(), &session_paths))
+            .await
     }
 
     /// Where the sessions live, so their repositories are searched even
@@ -222,7 +239,18 @@ impl OverviewOps for CoreOverview {
         let client = Arc::clone(&self.client);
         let cache = Arc::clone(&self.cache);
         let pull_requests = Arc::clone(&self.pull_requests);
+        let events = self.events.clone();
+        let was_idle = self.activity.touch();
         async move {
+            // Nothing refreshed while the daemon was idle: look before
+            // answering, so the first read is not an old one.
+            if was_idle
+                && Self::refresh_worktrees(&client, &cache)
+                    .await
+                    .map_err(IntoServerError::into_server_error)?
+            {
+                events.emit(Event::OverviewChanged);
+            }
             let opts = ListSessionsOpts {
                 skip_checks: true,
                 ..ListSessionsOpts::default()
@@ -273,6 +301,7 @@ impl OverviewOps for CoreOverview {
         let cache = Arc::clone(&self.cache);
         let pull_requests = Arc::clone(&self.pull_requests);
         let events = self.events.clone();
+        self.activity.touch();
         async move {
             let session_paths = Self::session_paths(&client).await;
             let changed = tokio::task::spawn_blocking(move || {
@@ -307,11 +336,15 @@ const BUILD_DIRS_INTERVAL: Duration = Duration::from_secs(300);
 /// How often GitHub is asked for pull requests.
 const PULL_REQUESTS_INTERVAL: Duration = Duration::from_secs(120);
 
-/// Keeps the workspace cache fresh and announces changes on the event stream.
+/// Keeps the workspace cache fresh and announces changes on the event
+/// stream, for as long as someone reads the overview. A minute after the
+/// last read it goes idle and touches neither the disk, tmux nor GitHub
+/// until the next one.
 pub struct OverviewRefresher {
     client: Arc<Client<DefaultContext>>,
     cache: Arc<WorkspaceCache>,
     pull_requests: Arc<PullRequests>,
+    activity: Arc<Activity>,
     events: EventBus,
 }
 
@@ -320,12 +353,14 @@ impl OverviewRefresher {
         client: Arc<Client<DefaultContext>>,
         cache: Arc<WorkspaceCache>,
         pull_requests: Arc<PullRequests>,
+        activity: Arc<Activity>,
         events: EventBus,
     ) -> Self {
         Self {
             client,
             cache,
             pull_requests,
+            activity,
             events,
         }
     }
@@ -367,6 +402,7 @@ impl OverviewRefresher {
 
     async fn pull_requests_loop(&self) {
         loop {
+            self.activity.wait_until_active().await;
             let cache = Arc::clone(&self.cache);
             let pull_requests = Arc::clone(&self.pull_requests);
             self.announce(
@@ -383,9 +419,10 @@ impl OverviewRefresher {
         }
     }
 
-    /// Refresh until the process ends. Worktrees, build directories and
-    /// pull requests refresh on their own schedules, so a slow walk or a
-    /// slow network never delays the worktree list.
+    /// Refresh until the process ends, pausing while the daemon is idle.
+    /// Worktrees, build directories and pull requests refresh on their own
+    /// schedules, so a slow walk or a slow network never delays the
+    /// worktree list.
     pub async fn run(self) {
         self.refresh_worktrees().await;
         tokio::join!(
@@ -395,15 +432,21 @@ impl OverviewRefresher {
         );
     }
 
+    /// The read that ends an idle spell refreshes the worktrees itself, so
+    /// this loop only has to follow up an interval later.
     async fn worktrees_loop(&self) {
         loop {
+            self.activity.wait_until_active().await;
             tokio::time::sleep(WORKTREES_INTERVAL).await;
-            self.refresh_worktrees().await;
+            if !self.activity.is_idle() {
+                self.refresh_worktrees().await;
+            }
         }
     }
 
     async fn build_dirs_loop(&self) {
         loop {
+            self.activity.wait_until_active().await;
             let cache = Arc::clone(&self.cache);
             self.announce(tokio::task::spawn_blocking(move || cache.refresh_build_dirs()).await);
             tokio::time::sleep(BUILD_DIRS_INTERVAL).await;
@@ -411,15 +454,7 @@ impl OverviewRefresher {
     }
 
     async fn refresh_worktrees(&self) {
-        let cache = Arc::clone(&self.cache);
-        let client = Arc::clone(&self.client);
-        let session_paths = CoreOverview::session_paths(&self.client).await;
-        self.announce(
-            tokio::task::spawn_blocking(move || {
-                cache.refresh_worktrees(client.pty(), &session_paths)
-            })
-            .await,
-        );
+        self.announce(CoreOverview::refresh_worktrees(&self.client, &self.cache).await);
     }
 
     fn announce(&self, changed: Result<bool, tokio::task::JoinError>) {

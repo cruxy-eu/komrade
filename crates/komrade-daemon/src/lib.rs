@@ -6,6 +6,7 @@
 //! including the console bundle. It never opens stores or builds clients: the
 //! `komrade` and `komrade-dev` binaries do, and hand the finished parts in.
 
+mod activity;
 mod agents;
 mod console;
 mod convert;
