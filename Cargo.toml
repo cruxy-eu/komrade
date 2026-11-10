@@ -19,7 +19,7 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 futures = "0.3"
 tokio-stream = { version = "0.1", features = ["sync"] }
 clap = { version = "4", features = ["derive", "env"] }
-gix = { version = "0.77", default-features = false, features = ["worktree-mutation", "blocking-network-client", "parallel"] }
+gix = { version = "0.90", default-features = false, features = ["worktree-mutation", "blocking-network-client", "parallel", "sha1"] }
 serde = { version = "1", features = ["derive"] }
 toml = "0.8"
 thiserror = "2"

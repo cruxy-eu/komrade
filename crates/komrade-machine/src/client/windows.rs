@@ -44,12 +44,9 @@ pub(in crate::client) fn run<C: Context>(
         .ok_or_raise(|| SessionWindowError::PtyUnavailable)?;
     let pty = match backend.connect(&session.pty_name()) {
         Ok(pty) => pty,
-        Err(_) => {
-            let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".to_string());
-            backend
-                .spawn(&shell, &session.pty_name(), &session.path)
-                .or_raise(|| SessionWindowError::RestartFailed)?
-        }
+        Err(_) => backend
+            .spawn_shell(&session.pty_name(), &session.path)
+            .or_raise(|| SessionWindowError::RestartFailed)?,
     };
     pty.run_window(window, cmd, &session.path)
         .or_raise(|| SessionWindowError::Failed)

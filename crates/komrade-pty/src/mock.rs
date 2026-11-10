@@ -15,6 +15,10 @@ pub enum MockPtyCall {
         name: PtyName,
         cwd: PathBuf,
     },
+    SpawnShell {
+        name: PtyName,
+        cwd: PathBuf,
+    },
     Connect {
         name: PtyName,
     },
@@ -85,12 +89,14 @@ impl MockPtyBackend {
         self.inner.lock().unwrap().calls.clone()
     }
 
-    /// Get names from all `Spawn` calls.
+    /// Get names from all `Spawn` and `SpawnShell` calls.
     pub fn spawns(&self) -> Vec<PtyName> {
         self.calls()
             .into_iter()
             .filter_map(|c| match c {
-                MockPtyCall::Spawn { name, .. } => Some(name),
+                MockPtyCall::Spawn { name, .. } | MockPtyCall::SpawnShell { name, .. } => {
+                    Some(name)
+                }
                 _ => None,
             })
             .collect()
@@ -198,6 +204,20 @@ impl PtyBackend for MockPtyBackend {
         });
         if inner.spawn_errors.contains(name) {
             bail!(SpawnError::Failed(cmd.to_string()));
+        }
+        inner.alive.insert(name.clone());
+        drop(inner);
+        Ok(self.handle(name))
+    }
+
+    fn spawn_shell(&self, name: &PtyName, cwd: &Path) -> Result<MockPty, SpawnError> {
+        let mut inner = self.inner.lock().unwrap();
+        inner.calls.push(MockPtyCall::SpawnShell {
+            name: name.clone(),
+            cwd: cwd.to_path_buf(),
+        });
+        if inner.spawn_errors.contains(name) {
+            bail!(SpawnError::ShellFailed(name.clone()));
         }
         inner.alive.insert(name.clone());
         drop(inner);
