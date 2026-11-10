@@ -48,6 +48,7 @@ pub async fn pick(args: PickArgs) -> Result<(), CmdError> {
 
     let source = MachineSource {
         client: Arc::clone(&client),
+        global: args.global.clone(),
         socket: args.socket.clone(),
         current_worktree: current_worktree.clone(),
         runtime: tokio::runtime::Handle::current(),
@@ -253,6 +254,8 @@ impl From<Workspace> for MachineOverview {
 /// from a scan when no daemon answers.
 struct MachineSource {
     client: Arc<Client<DefaultContext>>,
+    /// To build a client for another repository.
+    global: GlobalArgs,
     socket: Option<PathBuf>,
     current_worktree: Option<PathBuf>,
     /// The picker reads on its own thread, outside the runtime.
@@ -296,25 +299,81 @@ impl PickerSource for MachineSource {
     }
 }
 
-impl PickerActions for MachineSource {
-    fn clean(&self, worktree: &Path) -> std::result::Result<u64, String> {
-        let git_options = self.client.config().git.options.clone();
-        let freed = BuildDirs::clean(worktree, git_options).map_err(|err| err.to_string())?;
+impl MachineSource {
+    /// Have the daemon look at the machine now, and measure the build
+    /// directories of `worktrees` again. Without a daemon the picker's next
+    /// read scans the disk anyway.
+    fn refresh_daemon(&self, worktrees: Vec<String>) {
         self.runtime.block_on(async {
             let Some(daemon) = MachineOverview::daemon(self.socket.clone()) else {
                 return;
             };
-            let request = RefreshOverviewRequest {
-                worktrees: vec![worktree.to_string_lossy().into_owned()],
-            };
-            // Without a daemon the next read scans the disk anyway.
+            let request = RefreshOverviewRequest { worktrees };
             let _ = tokio::time::timeout(
                 MachineOverview::DAEMON_TIMEOUT,
                 daemon.overview().refresh(&request),
             )
             .await;
         });
+    }
+
+    /// Remove `session` with `client`, unless work would be lost.
+    fn remove_session(
+        client: &Client<DefaultContext>,
+        session: &Session,
+    ) -> std::result::Result<(), String> {
+        if !session.is_stale() {
+            let git = client.git().map_err(|err| err.to_string())?;
+            if git
+                .has_uncommitted_changes(&session.path)
+                .map_err(|err| err.to_string())?
+            {
+                return Err("it has uncommitted changes".to_string());
+            }
+            if git
+                .has_unpushed_commits(&session.path)
+                .map_err(|err| err.to_string())?
+            {
+                return Err("it has unpushed commits".to_string());
+            }
+        }
+        client
+            .remove_session(session.id.as_str(), RemoveSessionOpts::default())
+            .map_err(|err| (*err).to_string())?;
+        Ok(())
+    }
+}
+
+impl PickerActions for MachineSource {
+    fn clean(&self, worktree: &Path) -> std::result::Result<u64, String> {
+        let git_options = self.client.config().git.options.clone();
+        let freed = BuildDirs::clean(worktree, git_options).map_err(|err| err.to_string())?;
+        self.refresh_daemon(vec![worktree.to_string_lossy().into_owned()]);
         Ok(freed)
+    }
+
+    fn delete_session(&self, session: &Session) -> std::result::Result<(), String> {
+        if session.is_stale() {
+            Self::remove_session(&self.client, session)?;
+        } else {
+            let client = self
+                .global
+                .client_in(&session.path)
+                .map_err(|err| (*err).to_string())?;
+            Self::remove_session(&client, session)?;
+        }
+        self.refresh_daemon(Vec::new());
+        Ok(())
+    }
+
+    fn delete_worktree(&self, worktree: &Path) -> std::result::Result<(), String> {
+        self.global
+            .client_in(worktree)
+            .map_err(|err| (*err).to_string())?
+            .remove_worktree(worktree)
+            .map_err(|err| (*err).to_string())?;
+        self.refresh_daemon(Vec::new());
+        Ok(())
     }
 }
 

@@ -285,6 +285,7 @@ impl App {
                     ("enter", "open"),
                     ("n", "new session"),
                     ("x", "clean"),
+                    ("d", "delete"),
                     ("/", "search"),
                     ("q", "quit"),
                 ],
@@ -348,30 +349,44 @@ impl App {
     }
 
     fn render_confirm(&self, frame: &mut Frame, action: &Action) {
-        let Action::Clean {
-            name, build_dirs, ..
-        } = action;
-        let mut lines = Vec::new();
-        match build_dirs {
-            Some(build_dirs) => {
-                lines.extend(build_dirs.iter().map(|dir| {
-                    Line::from(format!(
-                        " {:>9}  {}",
-                        Self::size(dir.bytes),
-                        dir.path.display()
-                    ))
-                }));
-                let total = build_dirs.iter().map(|dir| dir.bytes).sum();
-                lines.push(Line::from(Span::styled(
-                    format!(" {:>9}  in total", Self::size(total)),
-                    Self::dim(),
-                )));
+        let name = action.name();
+        let (title, mut lines) = match action {
+            Action::Clean { build_dirs, .. } => (
+                format!(" delete the build directories of {name}? "),
+                Self::clean_lines(build_dirs.as_deref()),
+            ),
+            Action::DeleteSession(session) => {
+                let goes = if session.is_stale() {
+                    " the session entry goes; the worktree is already gone"
+                } else {
+                    " the worktree, its tmux session and the session entry go"
+                };
+                (
+                    format!(" delete the session {name}? "),
+                    vec![
+                        Line::from(format!(" {}", session.path.display())),
+                        Line::from(format!(" {}", session.branch)),
+                        Line::from(Span::styled(goes, Self::dim())),
+                        Line::from(Span::styled(" the branch stays", Self::dim())),
+                    ],
+                )
             }
-            None => lines.push(Line::from(Span::styled(
-                " every target/ and node_modules/ that git ignores",
-                Self::dim(),
-            ))),
-        }
+            Action::DeleteWorktree(worktree) => (
+                format!(" delete the worktree {name}? "),
+                vec![
+                    Line::from(format!(" {}", worktree.path.display())),
+                    Line::from(format!(
+                        " {}",
+                        worktree.branch.as_deref().unwrap_or("detached")
+                    )),
+                    Line::from(Span::styled(
+                        " the worktree and its tmux session go",
+                        Self::dim(),
+                    )),
+                    Line::from(Span::styled(" the branch stays", Self::dim())),
+                ],
+            ),
+        };
         lines.push(Line::default());
         lines.push(Line::from(vec![
             Span::styled(" y ", Style::default().add_modifier(Modifier::BOLD)),
@@ -392,8 +407,33 @@ impl App {
         frame.render_widget(Clear, area);
         let block = Block::default()
             .borders(Borders::ALL)
-            .title(format!(" delete the build directories of {name}? "))
+            .title(title)
             .border_style(Style::default().fg(Color::Red));
         frame.render_widget(Paragraph::new(lines).block(block), area);
+    }
+
+    fn clean_lines(build_dirs: Option<&[crate::rows::PickerBuildDir]>) -> Vec<Line<'static>> {
+        let Some(build_dirs) = build_dirs else {
+            return vec![Line::from(Span::styled(
+                " every target/ and node_modules/ that git ignores",
+                Self::dim(),
+            ))];
+        };
+        let mut lines: Vec<Line> = build_dirs
+            .iter()
+            .map(|dir| {
+                Line::from(format!(
+                    " {:>9}  {}",
+                    Self::size(dir.bytes),
+                    dir.path.display()
+                ))
+            })
+            .collect();
+        let total = build_dirs.iter().map(|dir| dir.bytes).sum();
+        lines.push(Line::from(Span::styled(
+            format!(" {:>9}  in total", Self::size(total)),
+            Self::dim(),
+        )));
+        lines
     }
 }

@@ -28,6 +28,36 @@ pub(crate) enum Action {
         /// What will be deleted, when it has been measured.
         build_dirs: Option<Vec<PickerBuildDir>>,
     },
+    /// Remove a session: its worktree, its tmux session and its entry.
+    DeleteSession(Session),
+    /// Remove a worktree that has no session, and its tmux session.
+    DeleteWorktree(PickerWorktree),
+}
+
+impl Action {
+    /// The directory name of what the action works on, for messages.
+    pub(crate) fn name(&self) -> &str {
+        match self {
+            Action::Clean { name, .. } => name,
+            Action::DeleteSession(session) => session.dir_name().unwrap_or("-"),
+            Action::DeleteWorktree(worktree) => worktree.dir_name(),
+        }
+    }
+
+    fn doing(&self) -> &'static str {
+        match self {
+            Action::Clean { .. } => "cleaning",
+            Action::DeleteSession(_) | Action::DeleteWorktree(_) => "deleting",
+        }
+    }
+}
+
+/// How an action ended well.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Done {
+    /// Build directories were deleted, freeing this many bytes.
+    Freed(u64),
+    Deleted,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -150,15 +180,16 @@ impl App {
     }
 
     /// Show how `action` ended.
-    pub(crate) fn finish(&mut self, action: &Action, result: Result<u64, String>) {
-        let Action::Clean { name, .. } = action;
+    pub(crate) fn finish(&mut self, action: &Action, result: Result<Done, String>) {
+        let name = action.name();
         match result {
-            Ok(freed) => {
+            Ok(Done::Freed(freed)) => {
                 self.notice = Some(format!("freed {} in {name}", Self::size(freed)));
             }
+            Ok(Done::Deleted) => self.notice = Some(format!("deleted {name}")),
             Err(message) => {
                 self.notice = None;
-                self.status = Some(format!("cleaning {name} failed: {message}"));
+                self.status = Some(format!("{} {name} failed: {message}", action.doing()));
             }
         }
     }
@@ -211,6 +242,7 @@ impl App {
             KeyCode::Char('/') => self.mode = Mode::Search,
             KeyCode::Char('n') | KeyCode::Char('i') => self.open_create(),
             KeyCode::Char('x') => self.open_clean(),
+            KeyCode::Char('d') => self.open_delete(),
             KeyCode::Enter => return self.activate(),
             KeyCode::Char('q') | KeyCode::Esc => return Some(Choice::Quit),
             _ => {}
@@ -261,14 +293,26 @@ impl App {
         });
     }
 
+    fn open_delete(&mut self) {
+        let action = match self.selected_row() {
+            Some(Row::Session { session, .. }) => {
+                Action::DeleteSession(self.sessions[session].session.clone())
+            }
+            Some(Row::Worktree { worktree, .. }) => {
+                Action::DeleteWorktree(self.worktrees[worktree].clone())
+            }
+            Some(Row::Group(_)) | None => return,
+        };
+        self.mode = Mode::Confirm(action);
+    }
+
     fn handle_confirm(&mut self, key: KeyEvent) {
         let Mode::Confirm(action) = &self.mode else {
             return;
         };
         match key.code {
             KeyCode::Char('y') | KeyCode::Enter => {
-                let Action::Clean { name, .. } = action;
-                self.notice = Some(format!("cleaning {name}…"));
+                self.notice = Some(format!("{} {}…", action.doing(), action.name()));
                 self.actions.push(action.clone());
                 self.mode = Mode::Normal;
             }
@@ -630,7 +674,7 @@ mod tests {
         ));
         assert!(app.take_actions().is_empty());
 
-        app.finish(&actions[0], Ok(2048));
+        app.finish(&actions[0], Ok(Done::Freed(2048)));
         assert_eq!(app.notice.as_deref(), Some("freed 2.0 KB in main"));
     }
 
@@ -674,6 +718,48 @@ mod tests {
             app.status.as_deref(),
             Some("cleaning main failed: permission denied")
         );
+    }
+
+    #[test]
+    fn d_asks_first_and_y_deletes_the_selected_session_or_worktree() {
+        let mut app = app();
+        app.handle_key(key(KeyCode::Char('d')));
+        assert!(matches!(&app.mode, Mode::Confirm(Action::DeleteSession(_))));
+        app.handle_key(key(KeyCode::Char('n')));
+        assert!(app.take_actions().is_empty());
+
+        app.handle_key(key(KeyCode::Char('d')));
+        app.handle_key(key(KeyCode::Enter));
+        let actions = app.take_actions();
+        assert!(matches!(
+            &actions[..],
+            [Action::DeleteSession(session)] if session.branch == "feat/login"
+        ));
+        assert_eq!(app.notice.as_deref(), Some("deleting feat-login…"));
+        app.finish(&actions[0], Ok(Done::Deleted));
+        assert_eq!(app.notice.as_deref(), Some("deleted feat-login"));
+
+        app.handle_key(key(KeyCode::Char('G')));
+        app.handle_key(key(KeyCode::Char('d')));
+        app.handle_key(key(KeyCode::Char('y')));
+        let actions = app.take_actions();
+        assert!(matches!(
+            &actions[..],
+            [Action::DeleteWorktree(worktree)] if worktree.dir_name() == "main"
+        ));
+        app.finish(&actions[0], Err("it has uncommitted changes".to_string()));
+        assert_eq!(
+            app.status.as_deref(),
+            Some("deleting main failed: it has uncommitted changes")
+        );
+    }
+
+    #[test]
+    fn d_on_a_group_does_nothing() {
+        let mut app = app();
+        app.handle_key(key(KeyCode::Char('g')));
+        app.handle_key(key(KeyCode::Char('d')));
+        assert_eq!(app.mode, Mode::Normal);
     }
 
     #[test]

@@ -11,6 +11,9 @@ pub use remove::{
     RemoveSessionError, RemoveSessionInfo, RemoveSessionOpts, RemoveSessionOutput, SessionInfo,
 };
 
+mod remove_worktree;
+pub use remove_worktree::RemoveWorktreeError;
+
 mod prune;
 pub use prune::{PruneSessionsError, PruneSessionsOpts, PruneSessionsOutput};
 
@@ -377,6 +380,19 @@ impl<C: Context> Client<C> {
         opts: RemoveSessionOpts,
     ) -> Result<RemoveSessionOutput, RemoveSessionError> {
         remove::remove_session(&self.context, query, opts)
+    }
+
+    /// Remove the worktree at `path`, one without a session, and the shell
+    /// opened for it. Its branch stays.
+    ///
+    /// # Errors
+    ///
+    /// - [`RemoveWorktreeError::UncommittedChanges`] — Worktree has uncommitted changes.
+    /// - [`RemoveWorktreeError::UnpushedCommits`] — Worktree has unpushed commits.
+    /// - [`RemoveWorktreeError::GitRequired`] — No git repository available.
+    /// - [`RemoveWorktreeError::WorktreeFailed`] — Git refused, e.g. for the main worktree.
+    pub fn remove_worktree(&self, path: &std::path::Path) -> Result<(), RemoveWorktreeError> {
+        remove_worktree::remove_worktree(&self.context, path)
     }
 }
 

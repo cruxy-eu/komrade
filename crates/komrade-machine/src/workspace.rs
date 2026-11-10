@@ -95,8 +95,12 @@ pub struct WorkspaceWorktree {
 impl WorkspaceWorktree {
     /// The tmux session a plain worktree gets: named after its directory.
     pub fn pty_name(&self) -> PtyName {
-        let dir_name = self
-            .path
+        Self::pty_name_at(&self.path)
+    }
+
+    /// The tmux session the plain worktree at `path` gets.
+    pub fn pty_name_at(path: &Path) -> PtyName {
+        let dir_name = path
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_default();
