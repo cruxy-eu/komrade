@@ -90,6 +90,9 @@ pub struct WorkspaceWorktree {
     pub shell_live: bool,
     /// `None` until the build directories have been measured.
     pub build_dirs: Option<BuildDirs>,
+    /// The git directory of its repository, shared by all the repository's
+    /// worktrees. `None` when no refresh has found the worktree.
+    pub repository: Option<PathBuf>,
 }
 
 impl WorkspaceWorktree {
@@ -289,6 +292,12 @@ impl Workspace {
     }
 }
 
+/// What searching a repository tells about one of its worktrees.
+struct FoundWorktree {
+    branch: Option<String>,
+    repository: PathBuf,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 struct WorkspaceScan {
     group_dirs: Vec<PathBuf>,
@@ -359,10 +368,11 @@ impl WorkspaceCache {
 
         let worktrees = found
             .into_iter()
-            .map(|(path, branch)| {
+            .map(|(path, found)| {
                 let mut worktree = WorkspaceWorktree {
-                    branch,
+                    branch: found.branch,
                     build_dirs: known.get(&path).cloned().flatten(),
+                    repository: Some(found.repository),
                     shell_live: false,
                     path,
                 };
@@ -417,19 +427,27 @@ impl WorkspaceCache {
 
     /// Add every worktree of the repository at `dir` to `found`, with its
     /// branch. Does nothing when `dir` is already found or holds no `.git`.
-    fn find_worktrees(&self, dir: &Path, found: &mut BTreeMap<PathBuf, Option<String>>) {
+    fn find_worktrees(&self, dir: &Path, found: &mut BTreeMap<PathBuf, FoundWorktree>) {
         if found.contains_key(dir) || !dir.join(".git").exists() {
             return;
         }
-        let Ok(worktrees) =
-            GitoxideBackend::open(Some(&dir.to_path_buf()), self.git_options.clone())
-                .and_then(|git| git.list_worktrees())
+        let Ok(git) = GitoxideBackend::open(Some(&dir.to_path_buf()), self.git_options.clone())
         else {
             return;
         };
+        let Ok(worktrees) = git.list_worktrees() else {
+            return;
+        };
+        let repository = git.common_dir();
         for worktree in worktrees {
             if worktree.path.is_dir() {
-                found.insert(worktree.path, worktree.branch);
+                found.insert(
+                    worktree.path,
+                    FoundWorktree {
+                        branch: worktree.branch,
+                        repository: repository.clone(),
+                    },
+                );
             }
         }
     }
@@ -504,12 +522,23 @@ mod tests {
             branch: Some(branch.to_string()),
             shell_live: false,
             build_dirs: None,
+            repository: None,
         }
+    }
+
+    /// `workspace` without the repositories, which sit in temporary
+    /// directories.
+    fn plain(mut workspace: Workspace) -> Workspace {
+        let groups = workspace.groups.iter_mut().flat_map(|g| &mut g.worktrees);
+        for worktree in groups.chain(&mut workspace.ungrouped) {
+            worktree.repository = None;
+        }
+        workspace
     }
 
     fn refreshed(cache: &WorkspaceCache) -> Workspace {
         cache.refresh_worktrees(None::<&MockPtyBackend>, &[]);
-        cache.workspace(Vec::new())
+        plain(cache.workspace(Vec::new()))
     }
 
     #[test]
@@ -646,7 +675,7 @@ mod tests {
         cache.refresh_worktrees(None::<&MockPtyBackend>, &[root.join("elsewhere/gamma")]);
 
         assert_eq!(
-            cache.workspace(Vec::new()).ungrouped,
+            plain(cache.workspace(Vec::new())).ungrouped,
             vec![worktree(root.join("elsewhere/gamma"), "main")]
         );
     }
@@ -663,6 +692,7 @@ mod tests {
             branch: None,
             shell_live: false,
             build_dirs: None,
+            repository: None,
         };
         let stray = WorkspaceWorktree {
             path: PathBuf::from("/nowhere/stray"),
@@ -673,13 +703,33 @@ mod tests {
             ..gone.clone()
         };
 
-        let workspace = cache.workspace(vec![gone.clone(), stray.clone(), duplicate]);
+        let workspace = plain(cache.workspace(vec![gone.clone(), stray.clone(), duplicate]));
 
         assert_eq!(
             workspace.groups[0].worktrees,
             vec![worktree(root.join("clones/alpha"), "main"), gone]
         );
         assert_eq!(workspace.ungrouped, vec![stray]);
+    }
+
+    #[test]
+    fn worktrees_of_one_repository_share_its_git_directory() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        repo(&root.join("clones/alpha"));
+        linked_worktree(&root.join("clones/alpha"), &root.join("clones/fix"), "fix");
+        repo(&root.join("clones/beta"));
+        let cache = cache(vec![pattern(&root.join("clones"))]);
+        cache.refresh_worktrees(None::<&MockPtyBackend>, &[]);
+
+        let worktrees = &cache.workspace(Vec::new()).groups[0].worktrees;
+
+        assert_eq!(
+            worktrees[0].repository,
+            Some(root.join("clones/alpha/.git"))
+        );
+        assert_eq!(worktrees[2].repository, worktrees[0].repository);
+        assert_eq!(worktrees[1].repository, Some(root.join("clones/beta/.git")));
     }
 
     #[test]

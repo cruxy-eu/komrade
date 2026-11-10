@@ -43,6 +43,11 @@ impl GitoxideBackend {
         Ok(Self { repo, git_options })
     }
 
+    /// The repository's git directory, shared by all its worktrees.
+    pub fn common_dir(&self) -> PathBuf {
+        Self::canonical(self.repo.to_thread_local().common_dir().to_path_buf())
+    }
+
     fn canonical(path: PathBuf) -> PathBuf {
         path.canonicalize().unwrap_or(path)
     }

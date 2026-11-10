@@ -6,7 +6,10 @@ mod rows;
 mod ui;
 
 pub use app::Choice;
-pub use rows::{PickerBuildDir, PickerData, PickerSession, PickerWorktree};
+pub use rows::{
+    PickerBuildDir, PickerData, PickerPullRequest, PickerPullRequestState, PickerSession,
+    PickerWorktree,
+};
 
 use app::{Action, App, Done};
 use komrade_session::Session;

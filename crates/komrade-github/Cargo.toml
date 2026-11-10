@@ -1,0 +1,13 @@
+[package]
+name = "komrade-github"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "GitHub pull requests for komrade, through the gh CLI"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true

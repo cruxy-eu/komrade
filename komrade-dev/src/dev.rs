@@ -80,6 +80,7 @@ impl OverviewOps for DevOverview {
                     branch: Some(summary.branch.clone()),
                     shell_live: false,
                     build_dirs: None,
+                    pull_request: None,
                     sessions: vec![OverviewSession {
                         live: !summary.is_stale,
                         id: summary.id,

@@ -1,4 +1,6 @@
-use crate::rows::{PickerBuildDir, PickerData, PickerSession, PickerWorktree, Row, Rows};
+use crate::rows::{
+    PickerBuildDir, PickerData, PickerPullRequest, PickerSession, PickerWorktree, Row, Rows,
+};
 use komrade_session::{Session, SessionId};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use std::path::{Path, PathBuf};
@@ -203,6 +205,14 @@ impl App {
             }
         }
         format!("{bytes} B")
+    }
+
+    /// The pull request of the worktree at `path`, when known.
+    pub(crate) fn pull_request_at(&self, path: &Path) -> Option<&PickerPullRequest> {
+        self.worktrees
+            .iter()
+            .find(|worktree| worktree.path == path)
+            .and_then(|worktree| worktree.pull_request.as_ref())
     }
 
     /// The build directories of the worktree at `path`, when measured.
@@ -461,6 +471,7 @@ mod tests {
             branch: Some("main".to_string()),
             live: false,
             build_dirs: None,
+            pull_request: None,
         }
     }
 

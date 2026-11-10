@@ -50,8 +50,13 @@ impl CoreServer {
         let nudge = Nudge::new();
         let client = Arc::new(client);
         let workspace = Arc::new(WorkspaceCache::new(client.config()));
-        let refresher =
-            OverviewRefresher::new(Arc::clone(&client), Arc::clone(&workspace), events.clone());
+        let pull_requests = Arc::new(komrade_github::PullRequests::default());
+        let refresher = OverviewRefresher::new(
+            Arc::clone(&client),
+            Arc::clone(&workspace),
+            Arc::clone(&pull_requests),
+            events.clone(),
+        );
         let reconciler = Reconciler {
             orchestrator: Orchestrator::new(
                 OrchestratorContext {
@@ -66,7 +71,7 @@ impl CoreServer {
             nudge: nudge.clone(),
         };
         let server = Self {
-            overview: CoreOverview::new(Arc::clone(&client), workspace, events.clone()),
+            overview: CoreOverview::new(Arc::clone(&client), workspace, pull_requests, events.clone()),
             sessions: CoreSessions {
                 client,
                 events: events.clone(),
