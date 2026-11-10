@@ -94,6 +94,7 @@ impl OverviewOps for DevOverview {
             Ok(Overview {
                 groups: Vec::new(),
                 ungrouped,
+                tmux_sessions: Vec::new(),
             })
         }
     }

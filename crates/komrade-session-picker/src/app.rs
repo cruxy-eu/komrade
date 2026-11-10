@@ -1,6 +1,6 @@
 use crate::rows::{
     PickerBuildDir, PickerData, PickerPullRequest, PickerPullRequestState, PickerSession,
-    PickerWorktree, Row, Rows,
+    PickerTmuxSession, PickerWorktree, Row, Rows,
 };
 use komrade_session::{Session, SessionId};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -12,6 +12,8 @@ pub enum Choice {
     Open(Session),
     /// Open a worktree that has no komrade session.
     OpenWorktree(PickerWorktree),
+    /// Open the tmux session of this name, one komrade did not start.
+    OpenTmux(String),
     /// Start a session described by `prompt`, as a sibling of the worktree at `cwd`.
     Create {
         cwd: PathBuf,
@@ -101,11 +103,15 @@ enum RowKey {
     Group(PathBuf),
     Session(SessionId),
     Worktree(PathBuf),
+    Tmux(String),
 }
 
 pub(crate) struct App {
     pub(crate) sessions: Vec<PickerSession>,
     pub(crate) worktrees: Vec<PickerWorktree>,
+    pub(crate) tmux_sessions: Vec<PickerTmuxSession>,
+    /// What the pane of a tmux session shows, by the session's name.
+    pub(crate) preview: Option<(String, String)>,
     pub(crate) rows: Rows,
     pub(crate) visible: Vec<usize>,
     pub(crate) cursor: usize,
@@ -127,7 +133,9 @@ impl App {
         Self {
             sessions: Vec::new(),
             worktrees: Vec::new(),
-            rows: Rows::build(&[], &[], &[], current_worktree.as_deref()),
+            tmux_sessions: Vec::new(),
+            preview: None,
+            rows: Rows::build(&[], &[], &[], &[], current_worktree.as_deref()),
             visible: Vec::new(),
             cursor: 0,
             mode: Mode::Normal,
@@ -151,10 +159,12 @@ impl App {
 
         self.sessions = data.sessions;
         self.worktrees = data.worktrees;
+        self.tmux_sessions = data.tmux_sessions;
         self.rows = Rows::build(
             &self.sessions,
             &self.worktrees,
             &data.groups,
+            &self.tmux_sessions,
             self.current_worktree.as_deref(),
         );
         self.refilter();
@@ -197,7 +207,21 @@ impl App {
             Row::Worktree { worktree, .. } => {
                 RowKey::Worktree(self.worktrees[worktree].path.clone())
             }
+            Row::Tmux { session, .. } => RowKey::Tmux(self.tmux_sessions[session].name.clone()),
         }
+    }
+
+    /// The name of the selected tmux session, the one to preview.
+    pub(crate) fn selected_tmux(&self) -> Option<&str> {
+        match self.selected_row()? {
+            Row::Tmux { session, .. } => Some(&self.tmux_sessions[session].name),
+            _ => None,
+        }
+    }
+
+    /// Show `text` as what the tmux session called `name` shows.
+    pub(crate) fn set_preview(&mut self, name: String, text: String) {
+        self.preview = Some((name, text));
     }
 
     /// The confirmed actions, each handed out once.
@@ -308,6 +332,9 @@ impl App {
             Row::Worktree { worktree, .. } => {
                 Some(Choice::OpenWorktree(self.worktrees[worktree].clone()))
             }
+            Row::Tmux { session, .. } => {
+                Some(Choice::OpenTmux(self.tmux_sessions[session].name.clone()))
+            }
             Row::Group(_) => {
                 self.open_create();
                 None
@@ -329,7 +356,7 @@ impl App {
                 let entry = &self.worktrees[worktree];
                 (entry.path.clone(), entry.dir_name().to_string())
             }
-            Some(Row::Group(_)) | None => return,
+            Some(Row::Group(_) | Row::Tmux { .. }) | None => return,
         };
         let build_dirs = self.build_dirs_at(&worktree).map(<[_]>::to_vec);
         if build_dirs.as_ref().is_some_and(Vec::is_empty) {
@@ -351,7 +378,7 @@ impl App {
             Some(Row::Worktree { worktree, .. }) => {
                 Action::DeleteWorktree(self.worktrees[worktree].clone())
             }
-            Some(Row::Group(_)) | None => return,
+            Some(Row::Group(_) | Row::Tmux { .. }) | None => return,
         };
         self.mode = Mode::Confirm(action);
     }
@@ -366,7 +393,7 @@ impl App {
                 let entry = &self.worktrees[worktree];
                 (entry.path.clone(), entry.dir_name().to_string())
             }
-            Some(Row::Group(_)) | None => return,
+            Some(Row::Group(_) | Row::Tmux { .. }) | None => return,
         };
         let Some(pull_request) = self.pull_request_at(&worktree).cloned() else {
             self.status = Some(format!("no pull request known for {name}"));
@@ -477,6 +504,7 @@ impl App {
             }
             Row::Session { session, .. } => self.sessions[session].matches(query),
             Row::Worktree { worktree, .. } => self.worktrees[worktree].matches(query),
+            Row::Tmux { session, .. } => self.tmux_sessions[session].matches(query),
         }
     }
 
@@ -554,6 +582,7 @@ mod tests {
             ],
             worktrees: vec![worktree("/repos/alpha/main")],
             groups: Vec::new(),
+            tmux_sessions: Vec::new(),
         }
     }
 
@@ -567,6 +596,7 @@ mod tests {
         match app.selected_row()? {
             Row::Session { session, .. } => Some(app.sessions[session].dir_name()),
             Row::Worktree { worktree, .. } => Some(app.worktrees[worktree].dir_name()),
+            Row::Tmux { session, .. } => Some(&app.tmux_sessions[session].name),
             Row::Group(_) => None,
         }
     }
@@ -714,6 +744,7 @@ mod tests {
             sessions: Vec::new(),
             worktrees: vec![worktree("/repos/beta/main")],
             groups: Vec::new(),
+            tmux_sessions: Vec::new(),
         });
 
         assert_eq!(app.mode, Mode::Normal);
@@ -926,6 +957,29 @@ mod tests {
             assert_eq!(app.mode, Mode::Normal);
             assert_eq!(app.status.as_deref(), Some(message));
         }
+    }
+
+    #[test]
+    fn enter_opens_a_tmux_session_and_actions_leave_it_alone() {
+        let mut app = app();
+        let mut fresh = data();
+        fresh.tmux_sessions = vec![PickerTmuxSession {
+            name: "notes".to_string(),
+            attached: false,
+            windows: Vec::new(),
+        }];
+        app.set_data(fresh);
+        app.handle_key(key(KeyCode::Char('G')));
+        assert_eq!(app.selected_tmux(), Some("notes"));
+
+        for action in ['x', 'd', 'm'] {
+            app.handle_key(key(KeyCode::Char(action)));
+            assert_eq!(app.mode, Mode::Normal);
+        }
+        assert_eq!(
+            app.handle_key(key(KeyCode::Enter)),
+            Some(Choice::OpenTmux("notes".to_string()))
+        );
     }
 
     #[test]

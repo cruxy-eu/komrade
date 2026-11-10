@@ -93,6 +93,7 @@ impl App {
             Row::Group(_) => None,
             Row::Session { session, .. } => Some(self.sessions[session].dir_name()),
             Row::Worktree { worktree, .. } => Some(self.worktrees[worktree].dir_name()),
+            Row::Tmux { session, .. } => Some(&self.tmux_sessions[session].name),
         }
     }
 
@@ -108,7 +109,10 @@ impl App {
                             .add_modifier(Modifier::BOLD),
                     ),
                     Span::raw("  "),
-                    Span::styled("+ new session", Self::dim()),
+                    Span::styled(
+                        if group.is_tmux { "" } else { "+ new session" },
+                        Self::dim(),
+                    ),
                 ]))
             }
             Row::Session { session, .. } => {
@@ -124,6 +128,25 @@ impl App {
                     entry.dir_name(),
                     &entry.session.branch,
                     self.pull_request_at(&entry.session.path),
+                    status,
+                    columns,
+                ))
+            }
+            Row::Tmux { session, .. } => {
+                let entry = &self.tmux_sessions[session];
+                let status = if entry.attached {
+                    Span::styled("attached", Style::default().fg(Color::Green))
+                } else {
+                    Span::styled("tmux", Self::dim())
+                };
+                let windows = match entry.windows.len() {
+                    1 => "1 window".to_string(),
+                    count => format!("{count} windows"),
+                };
+                ListItem::new(Self::entry_line(
+                    &entry.name,
+                    &windows,
+                    None,
                     status,
                     columns,
                 ))
@@ -243,6 +266,39 @@ impl App {
                 ];
                 lines.extend(self.pull_request_lines(&entry.path));
                 lines.extend(self.build_lines(&entry.path));
+                lines
+            }
+            Some(Row::Tmux { session, .. }) => {
+                let entry = &self.tmux_sessions[session];
+                let mut lines = vec![Self::field(
+                    "state",
+                    if entry.attached { "attached" } else { "detached" }.to_string(),
+                )];
+                lines.extend(entry.windows.iter().enumerate().map(|(position, window)| {
+                    Self::field(
+                        if position == 0 { "windows" } else { "" },
+                        format!(
+                            "{}: {}{}",
+                            window.index,
+                            window.name,
+                            if window.active { " *" } else { "" }
+                        ),
+                    )
+                }));
+                let preview = self
+                    .preview
+                    .as_ref()
+                    .filter(|(name, _)| *name == entry.name)
+                    .map(|(_, text)| text.as_str())
+                    .unwrap_or_default();
+                let height = area.height.saturating_sub(lines.len() as u16 + 3) as usize;
+                let shown: Vec<&str> = preview.trim_end().lines().collect();
+                lines.push(Line::default());
+                lines.extend(
+                    shown[shown.len().saturating_sub(height)..]
+                        .iter()
+                        .map(|line| Line::from(Span::styled(line.to_string(), Self::dim()))),
+                );
                 lines
             }
             Some(Row::Group(group)) => {

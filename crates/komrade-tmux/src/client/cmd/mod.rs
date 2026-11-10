@@ -3,6 +3,8 @@ use crate::prelude::*;
 
 use std::{io::Read, process::Command};
 
+mod capture_pane;
+pub use capture_pane::CapturePane;
 mod attach_session;
 pub use attach_session::AttachSession;
 mod find_window;

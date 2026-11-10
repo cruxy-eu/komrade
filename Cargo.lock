@@ -4056,6 +4056,7 @@ dependencies = [
  "komrade-machine",
  "komrade-orchestrator",
  "komrade-store-sqlite",
+ "komrade-tmux",
  "komrade-workflow",
  "rust-embed",
  "tempfile",
