@@ -18,7 +18,7 @@ pub enum GitError {
     NotARepository,
     #[error("Failed to open repository: {0}")]
     OpenError(String),
-    #[error("Failed to create worktree: {0}")]
+    #[error("Worktree operation failed: {0}")]
     WorktreeError(String),
     #[error("Failed to create branch: {0}")]
     BranchError(String),

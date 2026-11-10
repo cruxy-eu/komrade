@@ -160,11 +160,17 @@ fn parse_numstat(output: &str) -> (u32, u32) {
 }
 
 /// Remove a worktree using a git command run from a specific repo path.
+///
+/// Git refuses to remove a worktree containing submodules unless forced,
+/// even a clean one. Such a worktree is forced once nothing in it would be
+/// lost: no changes anywhere, and no commits in a submodule that no remote
+/// has.
 pub fn remove_worktree(
     repo_path: &Path,
     worktree_path: &Path,
     force: bool,
 ) -> Result<(), GitError> {
+    let force = force || removable_despite_submodules(worktree_path)?;
     let path_str = worktree_path.display().to_string();
     let mut args = vec!["worktree", "remove", &path_str];
 
@@ -174,6 +180,43 @@ pub fn remove_worktree(
 
     run_git_at(repo_path, &args).map_err(|e| GitError::WorktreeError(e.to_string()))?;
     Ok(())
+}
+
+/// Whether the worktree has submodules and holds no work, so forcing its
+/// removal loses nothing. An error when it has submodules and holds work.
+fn removable_despite_submodules(worktree_path: &Path) -> Result<bool, GitError> {
+    if !has_submodules(worktree_path) {
+        return Ok(false);
+    }
+    if has_uncommitted_changes(worktree_path)? {
+        return Err(GitError::WorktreeError(
+            "the worktree or one of its submodules has uncommitted changes".to_string(),
+        ));
+    }
+    // The commits a submodule has that none of its remotes has.
+    let unpushed = run_git_at(
+        worktree_path,
+        &[
+            "submodule",
+            "foreach",
+            "--recursive",
+            "--quiet",
+            "git log HEAD --branches --not --remotes --oneline",
+        ],
+    )?;
+    if !unpushed.is_empty() {
+        return Err(GitError::WorktreeError(
+            "a submodule has commits that are not pushed".to_string(),
+        ));
+    }
+    Ok(true)
+}
+
+/// Whether the worktree's index names submodules, initialised or not.
+/// A path that is no worktree has none.
+fn has_submodules(worktree_path: &Path) -> bool {
+    run_git_at(worktree_path, &["submodule", "status", "--recursive"])
+        .is_ok_and(|status| !status.is_empty())
 }
 
 /// Run a git command asynchronously at a specific path and return the output.
