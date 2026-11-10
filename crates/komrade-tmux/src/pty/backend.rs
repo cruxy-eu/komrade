@@ -48,6 +48,20 @@ impl<C: Context + 'static> PtyBackend for TmuxPtyBackend<C> {
         Ok(TmuxPty::new(name.clone(), Arc::clone(&self.ctx)))
     }
 
+    /// No command is passed, so tmux starts its own `default-command` (or
+    /// `default-shell`), like a session the user creates by hand.
+    fn spawn_shell(&self, name: &PtyName, cwd: &Path) -> exn::Result<TmuxPty<C>, SpawnError> {
+        self.client()
+            .new_session()
+            .detached()
+            .session_name(name.as_str())
+            .start_directory(&cwd.to_string_lossy())
+            .execute()
+            .or_raise(|| SpawnError::ShellFailed(name.clone()))?;
+
+        Ok(TmuxPty::new(name.clone(), Arc::clone(&self.ctx)))
+    }
+
     fn connect(&self, name: &PtyName) -> exn::Result<TmuxPty<C>, ConnectError> {
         let exists = self
             .client()
@@ -101,6 +115,27 @@ mod tests {
         assert!(args.windows(2).any(|w| w == ["-s", "fix-login"]));
         assert!(args.windows(2).any(|w| w == ["-c", "/work/fix-login"]));
         assert!(args.contains(&"bash".to_string()));
+    }
+
+    #[test]
+    fn spawn_shell_passes_no_command_so_tmux_uses_its_default() {
+        let pty_backend = mock_backend(MockBackend::new().with_stdout(""));
+        let pty = pty_backend
+            .spawn_shell(&PtyName::new("fix-login"), Path::new("/work/fix-login"))
+            .unwrap();
+        assert_eq!(pty.name(), &PtyName::new("fix-login"));
+
+        assert_eq!(
+            pty_backend.ctx.backend().last_args(),
+            vec![
+                "new-session",
+                "-d",
+                "-s",
+                "fix-login",
+                "-c",
+                "/work/fix-login"
+            ]
+        );
     }
 
     #[test]

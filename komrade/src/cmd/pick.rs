@@ -77,12 +77,9 @@ pub async fn pick(args: PickArgs) -> Result<(), CmdError> {
             let name = worktree.pty_name();
             let pty = match backend.connect(&name) {
                 Ok(pty) => pty,
-                Err(_) => {
-                    let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".to_string());
-                    backend
-                        .spawn(&shell, &name, &worktree.path)
-                        .or_raise(|| CmdError::failed("Failed to start a tmux session"))?
-                }
+                Err(_) => backend
+                    .spawn_shell(&name, &worktree.path)
+                    .or_raise(|| CmdError::failed("Failed to start a tmux session"))?,
             };
             match mode {
                 OpenMode::Switch => pty.switch_to(),

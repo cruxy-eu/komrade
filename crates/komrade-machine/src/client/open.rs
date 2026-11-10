@@ -93,9 +93,8 @@ fn respawn_pty<C: Context>(
     backend: &C::Pty,
     session: &mut Session,
 ) -> Result<<C::Pty as PtyBackend>::Pty, OpenSessionError> {
-    let cmd = std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".to_string());
     let pty = backend
-        .spawn(&cmd, &session.pty_name(), &session.path)
+        .spawn_shell(&session.pty_name(), &session.path)
         .or_raise(|| OpenSessionError::RespawnPtyFailed)?;
     session.pty_name = Some(pty.name().clone());
     ctx.sessions()

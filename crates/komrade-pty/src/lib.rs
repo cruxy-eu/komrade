@@ -16,6 +16,8 @@ use thiserror::Error;
 pub enum SpawnError {
     #[error("failed to spawn process '{0}'")]
     Failed(String),
+    #[error("failed to spawn a shell in session '{0}'")]
+    ShellFailed(PtyName),
 }
 
 #[derive(Error, Debug)]
@@ -82,6 +84,10 @@ pub trait PtyBackend: Debug + Send + Sync {
 
     /// Spawn a command in a detached PTY session called `name`, returning a handle.
     fn spawn(&self, cmd: &str, name: &PtyName, cwd: &Path) -> Result<Self::Pty, SpawnError>;
+
+    /// Spawn the user's shell in a detached PTY session called `name`,
+    /// returning a handle. The backend decides which shell that is.
+    fn spawn_shell(&self, name: &PtyName, cwd: &Path) -> Result<Self::Pty, SpawnError>;
 
     /// Reconnect to an existing PTY session by name.
     fn connect(&self, name: &PtyName) -> Result<Self::Pty, ConnectError>;

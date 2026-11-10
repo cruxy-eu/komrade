@@ -157,9 +157,8 @@ fn try_spawn_pty<C: Context>(
 ) -> Result<<C::Pty as PtyBackend>::Pty, SpawnPtyError> {
     let pty_backend = ctx.pty().ok_or_raise(|| SpawnPtyError::Unavailable)?;
     let name = free_pty_name(pty_backend, &session.default_pty_name());
-    let cmd = std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".to_string());
     pty_backend
-        .spawn(&cmd, &name, &session.path)
+        .spawn_shell(&name, &session.path)
         .or_raise(|| SpawnPtyError::SpawnFailed)
 }
 
