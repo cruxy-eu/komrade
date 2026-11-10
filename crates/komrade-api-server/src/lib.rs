@@ -78,8 +78,8 @@ mod test_support {
         fn get(&self) -> impl std::future::Future<Output = Result<Overview, ServerError>> + Send {
             async {
                 Ok(Overview {
-                    sessions: Vec::new(),
-                    worktrees: Vec::new(),
+                    groups: Vec::new(),
+                    ungrouped: Vec::new(),
                 })
             }
         }

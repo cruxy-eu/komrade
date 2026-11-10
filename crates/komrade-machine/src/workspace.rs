@@ -1,71 +1,95 @@
-//! The machine's worktrees across repositories: found under the configured
-//! workspace roots and kept in a cache, so readers never wait on the scan.
+//! The machine's worktrees across repositories: found in the configured
+//! workspace groups and kept in a cache, so readers never wait on the scan.
 
-use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::collections::{BTreeMap, HashMap};
+use std::path::{Component, Path, PathBuf};
 use std::sync::RwLock;
 
+use globset::Glob;
 use komrade_git::{GitBackend, GitoxideBackend};
 use komrade_pty::{Pty, PtyBackend, PtyName};
 
-use crate::config::{Config, WorkspaceConfig, WorkspaceRoot};
+use crate::config::{Config, WorkspaceConfig};
 use crate::worktree::expand_path;
 
-impl WorkspaceRoot {
-    /// Every directory holding a `.git` entry no deeper than `depth` below
-    /// this root. Symlinked directories are not followed.
-    pub fn worktree_dirs(&self) -> Vec<PathBuf> {
-        let root = expand_path(&self.path, Path::new("/"));
-        let mut found = Vec::new();
-        let mut pending = vec![(root, 1)];
-        while let Some((dir, level)) = pending.pop() {
-            if level > self.depth {
-                continue;
-            }
-            if dir.join(".git").exists() {
-                found.push(dir.clone());
-            }
-            if level == self.depth {
-                continue;
-            }
-            let Ok(entries) = std::fs::read_dir(&dir) else {
-                continue;
-            };
-            for entry in entries.flatten() {
-                let is_dir = entry.file_type().is_ok_and(|kind| kind.is_dir());
-                if is_dir && entry.file_name() != ".git" {
-                    pending.push((entry.path(), level + 1));
-                }
-            }
-        }
-        found
-    }
-}
-
 impl WorkspaceConfig {
-    /// The worktree directories under all roots, sorted, each listed once.
-    pub fn worktree_dirs(&self) -> Vec<PathBuf> {
+    /// Every directory matching a group pattern, sorted, each listed once.
+    pub fn group_dirs(&self) -> Vec<PathBuf> {
         let mut dirs: Vec<PathBuf> = self
-            .roots
+            .groups
             .iter()
-            .flat_map(WorkspaceRoot::worktree_dirs)
+            .flat_map(|pattern| Self::matching_dirs(pattern))
             .collect();
         dirs.sort();
         dirs.dedup();
         dirs
     }
+
+    /// The directories `pattern` matches. `*` matches within one directory
+    /// level and never a hidden directory. Symlinked directories are not
+    /// followed.
+    fn matching_dirs(pattern: &str) -> Vec<PathBuf> {
+        let mut dirs = vec![PathBuf::new()];
+        for component in expand_path(pattern, Path::new("/")).components() {
+            let name = match component {
+                Component::Normal(name) => name.to_string_lossy().into_owned(),
+                other => {
+                    for dir in &mut dirs {
+                        dir.push(other);
+                    }
+                    continue;
+                }
+            };
+            if !name.contains('*') {
+                for dir in &mut dirs {
+                    dir.push(&name);
+                }
+                continue;
+            }
+            let Ok(glob) = Glob::new(&name) else {
+                return Vec::new();
+            };
+            let matcher = glob.compile_matcher();
+            dirs = dirs
+                .iter()
+                .flat_map(|dir| Self::child_dirs(dir))
+                .filter(|child| {
+                    child.file_name().is_some_and(|child_name| {
+                        !child_name.to_string_lossy().starts_with('.')
+                            && matcher.is_match(child_name)
+                    })
+                })
+                .collect();
+        }
+        dirs.into_iter()
+            .filter(|dir| dir.is_dir())
+            .filter_map(|dir| dir.canonicalize().ok())
+            .collect()
+    }
+
+    fn child_dirs(dir: &Path) -> Vec<PathBuf> {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return Vec::new();
+        };
+        entries
+            .flatten()
+            .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+            .map(|entry| entry.path())
+            .collect()
+    }
 }
 
-/// A worktree found under the workspace roots.
+/// A worktree of the workspace.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorkspaceWorktree {
     pub path: PathBuf,
-    /// `None` when HEAD is detached or unborn, or the repository cannot be read.
+    /// `None` when HEAD is detached or unborn, or the worktree is gone.
     pub branch: Option<String>,
-    /// Whether a tmux session named after the worktree runs.
-    pub live: bool,
-    /// `None` until the sizes have been measured.
-    pub sizes: Option<WorktreeSizes>,
+    /// Whether the shell opened for this worktree runs: a tmux session
+    /// named after its directory.
+    pub shell_live: bool,
+    /// `None` until the build directories have been measured.
+    pub build_dirs: Option<BuildDirs>,
 }
 
 impl WorkspaceWorktree {
@@ -80,28 +104,75 @@ impl WorkspaceWorktree {
     }
 }
 
-/// How much disk a worktree's build output takes, in bytes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct WorktreeSizes {
-    /// `None` when the worktree has no `target/`.
-    pub target: Option<u64>,
-    /// `None` when the worktree has no `node_modules/`.
-    pub node_modules: Option<u64>,
+/// One build directory of a worktree.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BuildDir {
+    /// Relative to the worktree, e.g. `api/target`.
+    pub path: PathBuf,
+    pub bytes: u64,
 }
 
-impl WorktreeSizes {
-    /// Walk `worktree`'s `target/` and `node_modules/`. Slow on large trees.
-    pub fn measure(worktree: &Path) -> Self {
-        Self {
-            target: Self::dir_bytes(&worktree.join("target")),
-            node_modules: Self::dir_bytes(&worktree.join("node_modules")),
-        }
+/// The build directories of a worktree, sorted by path.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct BuildDirs(Vec<BuildDir>);
+
+impl BuildDirs {
+    const NAMES: [&str; 2] = ["target", "node_modules"];
+
+    pub fn new(mut dirs: Vec<BuildDir>) -> Self {
+        dirs.sort_by(|a, b| a.path.cmp(&b.path));
+        Self(dirs)
     }
 
-    fn dir_bytes(dir: &Path) -> Option<u64> {
-        if !dir.is_dir() {
-            return None;
+    pub fn iter(&self) -> impl Iterator<Item = &BuildDir> {
+        self.0.iter()
+    }
+
+    /// Find and measure the build directories of `worktree`: every
+    /// `target/` and `node_modules/` that git ignores, at any depth outside
+    /// nested repositories. Slow on large trees.
+    pub fn measure<G: GitBackend>(worktree: &Path, git: &G) -> Self {
+        let candidates = Self::candidates(worktree);
+        let ignored = git.ignored(worktree, &candidates).unwrap_or_default();
+        Self::new(
+            ignored
+                .into_iter()
+                .map(|path| BuildDir {
+                    bytes: Self::dir_bytes(&worktree.join(&path)),
+                    path,
+                })
+                .collect(),
+        )
+    }
+
+    /// Every directory named like a build directory, relative to
+    /// `worktree`. A match is not searched further, and neither is `.git`
+    /// or a directory holding its own `.git`.
+    fn candidates(worktree: &Path) -> Vec<PathBuf> {
+        let mut found = Vec::new();
+        let mut pending = vec![PathBuf::new()];
+        while let Some(relative) = pending.pop() {
+            let Ok(entries) = std::fs::read_dir(worktree.join(&relative)) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                    continue;
+                }
+                let name = entry.file_name();
+                let path = relative.join(&name);
+                if Self::NAMES.iter().any(|build_name| name == *build_name) {
+                    found.push(path);
+                } else if name != ".git" && !entry.path().join(".git").exists() {
+                    pending.push(path);
+                }
+            }
         }
+        found.sort();
+        found
+    }
+
+    fn dir_bytes(dir: &Path) -> u64 {
         let mut total = 0;
         let mut pending = vec![dir.to_path_buf()];
         while let Some(dir) = pending.pop() {
@@ -119,8 +190,61 @@ impl WorktreeSizes {
                 }
             }
         }
-        Some(total)
+        total
     }
+}
+
+/// A directory grouping worktrees.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkspaceGroup {
+    pub path: PathBuf,
+    /// Sorted by path, never empty.
+    pub worktrees: Vec<WorkspaceWorktree>,
+}
+
+/// The machine's worktrees, each listed once.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Workspace {
+    /// Sorted by path.
+    pub groups: Vec<WorkspaceGroup>,
+    /// The worktrees in no group, sorted by path.
+    pub ungrouped: Vec<WorkspaceWorktree>,
+}
+
+impl Workspace {
+    /// Put every worktree in the deepest group directory containing it.
+    /// Group directories without worktrees are left out.
+    fn arrange(group_dirs: &[PathBuf], mut worktrees: Vec<WorkspaceWorktree>) -> Self {
+        worktrees.sort_by(|a, b| a.path.cmp(&b.path));
+        let mut grouped: BTreeMap<&PathBuf, Vec<WorkspaceWorktree>> = BTreeMap::new();
+        let mut ungrouped = Vec::new();
+        for worktree in worktrees {
+            let group = group_dirs
+                .iter()
+                .filter(|dir| worktree.path != **dir && worktree.path.starts_with(dir))
+                .max_by_key(|dir| dir.components().count());
+            match group {
+                Some(dir) => grouped.entry(dir).or_default().push(worktree),
+                None => ungrouped.push(worktree),
+            }
+        }
+        Self {
+            groups: grouped
+                .into_iter()
+                .map(|(path, worktrees)| WorkspaceGroup {
+                    path: path.clone(),
+                    worktrees,
+                })
+                .collect(),
+            ungrouped,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+struct WorkspaceScan {
+    group_dirs: Vec<PathBuf>,
+    worktrees: Vec<WorkspaceWorktree>,
 }
 
 /// The last known worktrees of the workspace. Reading never touches the
@@ -128,216 +252,464 @@ impl WorktreeSizes {
 pub struct WorkspaceCache {
     config: WorkspaceConfig,
     git_options: HashMap<String, String>,
-    worktrees: RwLock<Vec<WorkspaceWorktree>>,
+    scan: RwLock<WorkspaceScan>,
 }
 
 impl WorkspaceCache {
-    /// An empty cache over `config`'s workspace roots.
+    /// An empty cache over `config`'s workspace groups.
     pub fn new(config: &Config) -> Self {
         Self {
             config: config.workspace.clone(),
             git_options: config.git.options.clone(),
-            worktrees: RwLock::new(Vec::new()),
+            scan: RwLock::new(WorkspaceScan::default()),
         }
     }
 
-    /// The worktrees as of the last refresh, sorted by path.
-    pub fn worktrees(&self) -> Vec<WorkspaceWorktree> {
-        self.worktrees.read().unwrap().clone()
+    /// The workspace as of the last refresh, with each of `unscanned`
+    /// added unless the refresh found a worktree at its path.
+    pub fn workspace(&self, unscanned: Vec<WorkspaceWorktree>) -> Workspace {
+        let scan = self.scan.read().unwrap().clone();
+        let mut worktrees = scan.worktrees;
+        for worktree in unscanned {
+            if !worktrees.iter().any(|known| known.path == worktree.path) {
+                worktrees.push(worktree);
+            }
+        }
+        Workspace::arrange(&scan.group_dirs, worktrees)
     }
 
-    /// Search the roots again and re-read each worktree's branch and tmux
-    /// liveness, keeping the sizes already measured. Returns whether
-    /// anything changed.
-    pub fn refresh_worktrees<P: PtyBackend>(&self, pty: Option<&P>) -> bool {
-        let known: HashMap<PathBuf, Option<WorktreeSizes>> = self
-            .worktrees()
-            .into_iter()
-            .map(|worktree| (worktree.path, worktree.sizes))
+    /// Search the groups again, and the repositories at `also`, and re-read
+    /// each worktree's branch and shell liveness, keeping the build
+    /// directories already measured. Returns whether anything changed.
+    pub fn refresh_worktrees<P: PtyBackend>(&self, pty: Option<&P>, also: &[PathBuf]) -> bool {
+        let known: HashMap<PathBuf, Option<BuildDirs>> = self
+            .scan
+            .read()
+            .unwrap()
+            .worktrees
+            .iter()
+            .map(|worktree| (worktree.path.clone(), worktree.build_dirs.clone()))
             .collect();
-        let fresh: Vec<WorkspaceWorktree> = self
-            .config
-            .worktree_dirs()
+
+        let mut found = BTreeMap::new();
+        let mut group_dirs = Vec::new();
+        for dir in self.config.group_dirs() {
+            self.find_worktrees(&dir, &mut found);
+            if found.contains_key(&dir) {
+                continue;
+            }
+            for child in WorkspaceConfig::child_dirs(&dir) {
+                self.find_worktrees(&child, &mut found);
+            }
+            group_dirs.push(dir);
+        }
+        for path in also {
+            if let Ok(path) = path.canonicalize() {
+                self.find_worktrees(&path, &mut found);
+            }
+        }
+
+        let worktrees = found
             .into_iter()
-            .map(|path| {
+            .map(|(path, branch)| {
                 let mut worktree = WorkspaceWorktree {
-                    branch: self.branch_at(&path),
-                    sizes: known.get(&path).copied().flatten(),
-                    live: false,
+                    branch,
+                    build_dirs: known.get(&path).cloned().flatten(),
+                    shell_live: false,
                     path,
                 };
-                worktree.live = pty
+                worktree.shell_live = pty
                     .and_then(|backend| backend.connect(&worktree.pty_name()).ok())
                     .is_some_and(|pty| pty.is_alive().unwrap_or(false));
                 worktree
             })
             .collect();
-        self.replace(|worktrees| *worktrees = fresh)
+        self.replace(|scan| {
+            *scan = WorkspaceScan {
+                group_dirs,
+                worktrees,
+            }
+        })
     }
 
-    /// Measure the build output of every cached worktree. Returns whether
-    /// anything changed.
-    pub fn refresh_sizes(&self) -> bool {
-        let measured: HashMap<PathBuf, WorktreeSizes> = self
-            .worktrees()
+    /// Measure the build directories of every cached worktree. Returns
+    /// whether anything changed.
+    pub fn refresh_build_dirs(&self) -> bool {
+        let paths: Vec<PathBuf> = self
+            .scan
+            .read()
+            .unwrap()
+            .worktrees
+            .iter()
+            .map(|worktree| worktree.path.clone())
+            .collect();
+        let measured: HashMap<PathBuf, BuildDirs> = paths
             .into_iter()
-            .map(|worktree| {
-                let sizes = WorktreeSizes::measure(&worktree.path);
-                (worktree.path, sizes)
+            .filter_map(|path| {
+                let git = GitoxideBackend::open(Some(&path), self.git_options.clone()).ok()?;
+                let build_dirs = BuildDirs::measure(&path, &git);
+                Some((path, build_dirs))
             })
             .collect();
-        self.replace(|worktrees| {
-            for worktree in worktrees.iter_mut() {
-                if let Some(sizes) = measured.get(&worktree.path) {
-                    worktree.sizes = Some(*sizes);
+        self.replace(|scan| {
+            for worktree in scan.worktrees.iter_mut() {
+                if let Some(build_dirs) = measured.get(&worktree.path) {
+                    worktree.build_dirs = Some(build_dirs.clone());
                 }
             }
         })
     }
 
-    fn replace(&self, update: impl FnOnce(&mut Vec<WorkspaceWorktree>)) -> bool {
-        let mut worktrees = self.worktrees.write().unwrap();
-        let before = worktrees.clone();
-        update(&mut worktrees);
-        *worktrees != before
+    /// Add every worktree of the repository at `dir` to `found`, with its
+    /// branch. Does nothing when `dir` is already found or holds no `.git`.
+    fn find_worktrees(&self, dir: &Path, found: &mut BTreeMap<PathBuf, Option<String>>) {
+        if found.contains_key(dir) || !dir.join(".git").exists() {
+            return;
+        }
+        let Ok(worktrees) =
+            GitoxideBackend::open(Some(&dir.to_path_buf()), self.git_options.clone())
+                .and_then(|git| git.list_worktrees())
+        else {
+            return;
+        };
+        for worktree in worktrees {
+            if worktree.path.is_dir() {
+                found.insert(worktree.path, worktree.branch);
+            }
+        }
     }
 
-    fn branch_at(&self, worktree: &Path) -> Option<String> {
-        GitoxideBackend::open(Some(&worktree.to_path_buf()), self.git_options.clone())
-            .ok()
-            .and_then(|git| git.current_branch().ok())
+    fn replace(&self, update: impl FnOnce(&mut WorkspaceScan)) -> bool {
+        let mut scan = self.scan.write().unwrap();
+        let before = scan.clone();
+        update(&mut scan);
+        *scan != before
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use komrade_git::MockGitBackend;
     use komrade_pty::MockPtyBackend;
     use std::fs;
+    use std::process::Command;
 
-    fn root(path: &Path, depth: usize) -> WorkspaceRoot {
-        WorkspaceRoot {
-            path: path.to_string_lossy().into_owned(),
-            depth,
-        }
-    }
-
-    fn cache(roots: Vec<WorkspaceRoot>) -> WorkspaceCache {
+    fn cache(groups: Vec<String>) -> WorkspaceCache {
         WorkspaceCache::new(&Config {
-            workspace: WorkspaceConfig { roots },
+            workspace: WorkspaceConfig { groups },
             ..Config::default()
         })
     }
 
-    fn worktree(dir: &Path) {
-        fs::create_dir_all(dir.join(".git")).unwrap();
+    fn pattern(path: &Path) -> String {
+        path.to_string_lossy().into_owned()
+    }
+
+    fn git(dir: &Path, args: &[&str]) {
+        let status = Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(args)
+            .args(["--quiet"])
+            .status()
+            .unwrap();
+        assert!(status.success(), "git {args:?} failed");
+    }
+
+    fn repo(dir: &Path) {
+        fs::create_dir_all(dir).unwrap();
+        git(dir, &["init", "--initial-branch", "main"]);
+        git(
+            dir,
+            &[
+                "-c",
+                "user.name=test",
+                "-c",
+                "user.email=test@example.com",
+                "commit",
+                "--allow-empty",
+                "--message",
+                "initial",
+            ],
+        );
+    }
+
+    fn linked_worktree(repo: &Path, dir: &Path, branch: &str) {
+        fs::create_dir_all(dir.parent().unwrap()).unwrap();
+        git(
+            repo,
+            &["worktree", "add", "-b", branch, &dir.to_string_lossy()],
+        );
+    }
+
+    fn worktree(path: PathBuf, branch: &str) -> WorkspaceWorktree {
+        WorkspaceWorktree {
+            path,
+            branch: Some(branch.to_string()),
+            shell_live: false,
+            build_dirs: None,
+        }
+    }
+
+    fn refreshed(cache: &WorkspaceCache) -> Workspace {
+        cache.refresh_worktrees(None::<&MockPtyBackend>, &[]);
+        cache.workspace(Vec::new())
     }
 
     #[test]
-    fn a_root_finds_git_entries_down_to_its_depth() {
+    fn a_star_matches_one_directory_level_and_no_hidden_directory() {
         let tmp = tempfile::tempdir().unwrap();
-        worktree(&tmp.path().join("alpha"));
-        worktree(&tmp.path().join("group/beta"));
-        fs::create_dir_all(tmp.path().join("plain")).unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        fs::create_dir_all(root.join("kp/0.19/main")).unwrap();
+        fs::create_dir_all(root.join("kp/0.20")).unwrap();
+        fs::create_dir_all(root.join("kp/.bare")).unwrap();
+        fs::write(root.join("kp/notes.md"), "").unwrap();
 
-        let shallow = root(tmp.path(), 2).worktree_dirs();
-        assert_eq!(shallow, vec![tmp.path().join("alpha")]);
+        let config = WorkspaceConfig {
+            groups: vec![pattern(&root.join("kp/*")), pattern(&root.join("kp/0.*"))],
+        };
 
-        let mut deep = root(tmp.path(), 3).worktree_dirs();
-        deep.sort();
         assert_eq!(
-            deep,
-            vec![tmp.path().join("alpha"), tmp.path().join("group/beta")]
+            config.group_dirs(),
+            vec![root.join("kp/0.19"), root.join("kp/0.20")]
         );
     }
 
     #[test]
-    fn a_git_file_marks_a_linked_worktree() {
+    fn a_pattern_without_a_match_finds_nothing() {
         let tmp = tempfile::tempdir().unwrap();
-        let linked = tmp.path().join("repo/feature");
-        fs::create_dir_all(&linked).unwrap();
-        fs::write(linked.join(".git"), "gitdir: ../.bare/worktrees/feature").unwrap();
-
-        assert_eq!(root(tmp.path(), 3).worktree_dirs(), vec![linked]);
-    }
-
-    #[test]
-    fn overlapping_roots_list_a_worktree_once() {
-        let tmp = tempfile::tempdir().unwrap();
-        worktree(&tmp.path().join("group/beta"));
         let config = WorkspaceConfig {
-            roots: vec![root(tmp.path(), 3), root(&tmp.path().join("group"), 2)],
+            groups: vec![pattern(&tmp.path().join("gone/*"))],
         };
 
-        assert_eq!(config.worktree_dirs(), vec![tmp.path().join("group/beta")]);
+        assert!(config.group_dirs().is_empty());
     }
 
     #[test]
-    fn a_missing_root_finds_nothing() {
+    fn a_group_holds_the_worktrees_directly_inside_it() {
         let tmp = tempfile::tempdir().unwrap();
-        assert!(root(&tmp.path().join("gone"), 2).worktree_dirs().is_empty());
-    }
+        let root = tmp.path().canonicalize().unwrap();
+        repo(&root.join("clones/alpha"));
+        repo(&root.join("clones/beta"));
+        fs::create_dir_all(root.join("clones/plain")).unwrap();
 
-    #[test]
-    fn sizes_sum_nested_files_and_tell_absent_from_empty() {
-        let tmp = tempfile::tempdir().unwrap();
-        fs::create_dir_all(tmp.path().join("target/debug")).unwrap();
-        fs::write(tmp.path().join("target/a"), [0u8; 10]).unwrap();
-        fs::write(tmp.path().join("target/debug/b"), [0u8; 5]).unwrap();
+        let workspace = refreshed(&cache(vec![pattern(&root.join("clones"))]));
 
         assert_eq!(
-            WorktreeSizes::measure(tmp.path()),
-            WorktreeSizes {
-                target: Some(15),
-                node_modules: None,
+            workspace,
+            Workspace {
+                groups: vec![WorkspaceGroup {
+                    path: root.join("clones"),
+                    worktrees: vec![
+                        worktree(root.join("clones/alpha"), "main"),
+                        worktree(root.join("clones/beta"), "main"),
+                    ],
+                }],
+                ungrouped: Vec::new(),
             }
         );
     }
 
     #[test]
-    fn refresh_reports_changes_and_tmux_liveness() {
+    fn a_new_directory_matching_the_pattern_becomes_a_group() {
         let tmp = tempfile::tempdir().unwrap();
-        worktree(&tmp.path().join("my.app"));
-        let cache = cache(vec![root(tmp.path(), 2)]);
-        let pty = MockPtyBackend::new().with_alive("my_app");
+        let root = tmp.path().canonicalize().unwrap();
+        repo(&root.join("kp/main"));
+        linked_worktree(&root.join("kp/main"), &root.join("kp/0.19/fix"), "fix");
+        let cache = cache(vec![pattern(&root.join("kp")), pattern(&root.join("kp/*"))]);
 
-        assert!(cache.refresh_worktrees(Some(&pty)));
+        let before = refreshed(&cache);
         assert_eq!(
-            cache.worktrees(),
-            vec![WorkspaceWorktree {
-                path: tmp.path().join("my.app"),
-                branch: None,
-                live: true,
-                sizes: None,
-            }]
+            before.groups,
+            vec![
+                WorkspaceGroup {
+                    path: root.join("kp"),
+                    worktrees: vec![worktree(root.join("kp/main"), "main")],
+                },
+                WorkspaceGroup {
+                    path: root.join("kp/0.19"),
+                    worktrees: vec![worktree(root.join("kp/0.19/fix"), "fix")],
+                },
+            ]
         );
-        assert!(!cache.refresh_worktrees(Some(&pty)));
 
-        pty.mark_dead(&PtyName::new("my_app"));
-        assert!(cache.refresh_worktrees(Some(&pty)));
-        assert!(!cache.worktrees()[0].live);
+        linked_worktree(&root.join("kp/main"), &root.join("kp/0.20/feat"), "feat");
+        let after = refreshed(&cache);
+        assert_eq!(
+            after.groups[2],
+            WorkspaceGroup {
+                path: root.join("kp/0.20"),
+                worktrees: vec![worktree(root.join("kp/0.20/feat"), "feat")],
+            }
+        );
     }
 
     #[test]
-    fn measured_sizes_survive_a_worktree_refresh() {
+    fn a_match_that_is_a_worktree_is_not_a_group() {
         let tmp = tempfile::tempdir().unwrap();
-        let dir = tmp.path().join("app");
-        worktree(&dir);
-        fs::create_dir_all(dir.join("node_modules")).unwrap();
-        fs::write(dir.join("node_modules/pkg"), [0u8; 7]).unwrap();
-        let cache = cache(vec![root(tmp.path(), 2)]);
-        cache.refresh_worktrees(None::<&MockPtyBackend>);
+        let root = tmp.path().canonicalize().unwrap();
+        repo(&root.join("clones/alpha"));
+        fs::create_dir_all(root.join("clones/alpha/src")).unwrap();
 
-        assert!(cache.refresh_sizes());
-        assert!(!cache.refresh_sizes());
-        cache.refresh_worktrees(None::<&MockPtyBackend>);
+        let workspace = refreshed(&cache(vec![
+            pattern(&root.join("clones")),
+            pattern(&root.join("clones/*")),
+        ]));
 
         assert_eq!(
-            cache.worktrees()[0].sizes,
-            Some(WorktreeSizes {
-                target: None,
-                node_modules: Some(7),
-            })
+            workspace.groups,
+            vec![WorkspaceGroup {
+                path: root.join("clones"),
+                worktrees: vec![worktree(root.join("clones/alpha"), "main")],
+            }]
+        );
+    }
+
+    #[test]
+    fn a_linked_worktree_outside_every_group_is_ungrouped() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        repo(&root.join("clones/alpha"));
+        linked_worktree(&root.join("clones/alpha"), &root.join("elsewhere/fix"), "fix");
+
+        let workspace = refreshed(&cache(vec![pattern(&root.join("clones"))]));
+
+        assert_eq!(
+            workspace.ungrouped,
+            vec![worktree(root.join("elsewhere/fix"), "fix")]
+        );
+    }
+
+    #[test]
+    fn a_repository_outside_the_groups_is_searched_when_asked() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        repo(&root.join("elsewhere/gamma"));
+        let cache = cache(vec![pattern(&root.join("clones"))]);
+
+        cache.refresh_worktrees(None::<&MockPtyBackend>, &[root.join("elsewhere/gamma")]);
+
+        assert_eq!(
+            cache.workspace(Vec::new()).ungrouped,
+            vec![worktree(root.join("elsewhere/gamma"), "main")]
+        );
+    }
+
+    #[test]
+    fn an_unscanned_worktree_is_added_unless_already_found() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        repo(&root.join("clones/alpha"));
+        let cache = cache(vec![pattern(&root.join("clones"))]);
+        cache.refresh_worktrees(None::<&MockPtyBackend>, &[]);
+        let gone = WorkspaceWorktree {
+            path: root.join("clones/gone"),
+            branch: None,
+            shell_live: false,
+            build_dirs: None,
+        };
+        let stray = WorkspaceWorktree {
+            path: PathBuf::from("/nowhere/stray"),
+            ..gone.clone()
+        };
+        let duplicate = WorkspaceWorktree {
+            path: root.join("clones/alpha"),
+            ..gone.clone()
+        };
+
+        let workspace = cache.workspace(vec![gone.clone(), stray.clone(), duplicate]);
+
+        assert_eq!(
+            workspace.groups[0].worktrees,
+            vec![worktree(root.join("clones/alpha"), "main"), gone]
+        );
+        assert_eq!(workspace.ungrouped, vec![stray]);
+    }
+
+    #[test]
+    fn refresh_reports_changes_and_shell_liveness() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        repo(&root.join("my.app"));
+        let cache = cache(vec![pattern(&root)]);
+        let pty = MockPtyBackend::new().with_alive("my_app");
+
+        assert!(cache.refresh_worktrees(Some(&pty), &[]));
+        assert!(cache.workspace(Vec::new()).groups[0].worktrees[0].shell_live);
+        assert!(!cache.refresh_worktrees(Some(&pty), &[]));
+
+        pty.mark_dead(&PtyName::new("my_app"));
+        assert!(cache.refresh_worktrees(Some(&pty), &[]));
+        assert!(!cache.workspace(Vec::new()).groups[0].worktrees[0].shell_live);
+    }
+
+    #[test]
+    fn build_dirs_are_the_ignored_ones_at_any_depth() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        fs::create_dir_all(dir.join("target/debug")).unwrap();
+        fs::write(dir.join("target/a"), [0u8; 10]).unwrap();
+        fs::write(dir.join("target/debug/b"), [0u8; 5]).unwrap();
+        fs::create_dir_all(dir.join("console/node_modules")).unwrap();
+        fs::write(dir.join("console/node_modules/pkg"), [0u8; 7]).unwrap();
+        fs::create_dir_all(dir.join("src/target")).unwrap();
+        fs::write(dir.join("src/target/tracked.rs"), [0u8; 3]).unwrap();
+        let git = MockGitBackend::new(dir.to_path_buf())
+            .with_ignored("target")
+            .with_ignored("console/node_modules");
+
+        assert_eq!(
+            BuildDirs::measure(dir, &git),
+            BuildDirs::new(vec![
+                BuildDir {
+                    path: PathBuf::from("console/node_modules"),
+                    bytes: 7,
+                },
+                BuildDir {
+                    path: PathBuf::from("target"),
+                    bytes: 15,
+                },
+            ])
+        );
+    }
+
+    #[test]
+    fn build_dirs_inside_a_match_or_a_nested_repository_are_not_searched() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        fs::create_dir_all(dir.join("node_modules/pkg/node_modules")).unwrap();
+        fs::create_dir_all(dir.join("vendor/.git")).unwrap();
+        fs::create_dir_all(dir.join("vendor/target")).unwrap();
+
+        assert_eq!(
+            BuildDirs::candidates(dir),
+            vec![PathBuf::from("node_modules")]
+        );
+    }
+
+    #[test]
+    fn measured_build_dirs_survive_a_worktree_refresh() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        let dir = root.join("app");
+        repo(&dir);
+        fs::write(dir.join(".gitignore"), "node_modules/\n").unwrap();
+        fs::create_dir_all(dir.join("node_modules")).unwrap();
+        fs::write(dir.join("node_modules/pkg"), [0u8; 7]).unwrap();
+        let cache = cache(vec![pattern(&root)]);
+        cache.refresh_worktrees(None::<&MockPtyBackend>, &[]);
+
+        assert!(cache.refresh_build_dirs());
+        assert!(!cache.refresh_build_dirs());
+        cache.refresh_worktrees(None::<&MockPtyBackend>, &[]);
+
+        assert_eq!(
+            cache.workspace(Vec::new()).groups[0].worktrees[0].build_dirs,
+            Some(BuildDirs::new(vec![BuildDir {
+                path: PathBuf::from("node_modules"),
+                bytes: 7,
+            }]))
         );
     }
 }

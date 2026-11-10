@@ -31,7 +31,7 @@ Libraries live under `crates/`; the deliverables stay at the top level.
 
 **Machine layer** (sessions on one machine)
 
-- **komrade-machine** — The machine layer's application layer: client API, config, worktrees, git, branch naming; runs sessions. Its `workspace` module finds worktrees across repositories under the configured `[workspace] roots` and caches them (`WorkspaceCache`).
+- **komrade-machine** — The machine layer's application layer: client API, config, worktrees, git, branch naming; runs sessions. Its `workspace` module finds worktrees across repositories in the configured `[workspace] groups` and caches them (`WorkspaceCache`).
 - **komrade-session** — Session domain: `Session`, matching (`SessionMatch`), the `SessionStore` port and the on-disk `Registry`.
 - **komrade-git** — Git backend abstraction: `GitBackend` trait, `GitoxideBackend` (production), `MockGitBackend` (testing).
 - **komrade-pty** — PTY backend abstraction: `PtyBackend` trait (factory), `Pty` trait (session handle), `PtyName` newtype, mocks for testing.

@@ -34,7 +34,7 @@ mod tests {
             .await
             .unwrap();
         let overview: Overview = serde_json::from_slice(&body).unwrap();
-        assert!(overview.sessions.is_empty());
-        assert!(overview.worktrees.is_empty());
+        assert!(overview.groups.is_empty());
+        assert!(overview.ungrouped.is_empty());
     }
 }

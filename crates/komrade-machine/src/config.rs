@@ -88,12 +88,13 @@ pub const DEFAULT_CONFIG: &str = r#"# Komrade configuration
 # "core.autocrlf" = "false"
 
 [workspace]
-# Directories searched for worktrees, each down to its own depth.
-# A depth of 1 is the root itself, 2 its children, and so on.
+# Directories that group the machine's worktrees.
+# `*` matches one directory level, so "~/git/work/*" keeps picking up new
+# directories. A match that is itself a worktree is not a group.
 # Read from the user config only.
-# roots = [
-#     { path = "~/git", depth = 2 },
-#     { path = "~/git/work", depth = 3 },
+# groups = [
+#     "~/git",
+#     "~/git/work/*",
 # ]
 "#;
 
@@ -177,21 +178,14 @@ pub struct Config {
     pub config_dir: Option<PathBuf>,
 }
 
-/// The directories searched for worktrees across repositories.
+/// The directories that group the machine's worktrees across repositories.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct WorkspaceConfig {
+    /// Directory patterns, `~/...` or absolute. `*` matches within one
+    /// directory level. Every matching directory is a group, unless it is
+    /// itself a worktree.
     #[serde(default)]
-    pub roots: Vec<WorkspaceRoot>,
-}
-
-/// One directory to search, and how deep.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct WorkspaceRoot {
-    /// `~/...` or an absolute path.
-    pub path: String,
-    /// How deep a `.git` entry may sit below `path`: 1 finds only `path`
-    /// itself, 2 also its children, and so on.
-    pub depth: usize,
+    pub groups: Vec<String>,
 }
 
 /// Terminal integration configuration.
@@ -511,49 +505,37 @@ default_type = "fix"
     }
 
     #[test]
-    fn workspace_roots_parse_with_path_and_depth() {
+    fn workspace_groups_parse_as_patterns() {
         let toml_str = r#"
 [workspace]
-roots = [
-    { path = "~/git/cymo", depth = 2 },
-    { path = "/srv/code", depth = 3 },
+groups = [
+    "~/git/cymo",
+    "/srv/code/*",
 ]
 "#;
         let config: Config = toml::from_str(toml_str).unwrap();
         assert_eq!(
-            config.workspace.roots,
-            vec![
-                WorkspaceRoot {
-                    path: "~/git/cymo".to_string(),
-                    depth: 2
-                },
-                WorkspaceRoot {
-                    path: "/srv/code".to_string(),
-                    depth: 3
-                },
-            ]
+            config.workspace.groups,
+            vec!["~/git/cymo".to_string(), "/srv/code/*".to_string()]
         );
     }
 
     #[test]
-    fn workspace_roots_come_from_the_user_config_only() {
-        let roots = |path: &str| WorkspaceConfig {
-            roots: vec![WorkspaceRoot {
-                path: path.to_string(),
-                depth: 2,
-            }],
+    fn workspace_groups_come_from_the_user_config_only() {
+        let groups = |pattern: &str| WorkspaceConfig {
+            groups: vec![pattern.to_string()],
         };
         let user = Config {
-            workspace: roots("~/git"),
+            workspace: groups("~/git"),
             ..Default::default()
         };
         let repo = Config {
-            workspace: roots("/elsewhere"),
+            workspace: groups("/elsewhere"),
             ..Default::default()
         };
 
         let merged = Config::merge(Some(user), Some(repo.clone()));
-        assert_eq!(merged.workspace, roots("~/git"));
+        assert_eq!(merged.workspace, groups("~/git"));
 
         let repo_only = Config::merge(None, Some(repo));
         assert_eq!(repo_only.workspace, WorkspaceConfig::default());

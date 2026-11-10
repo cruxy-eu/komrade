@@ -76,6 +76,9 @@ pub trait GitBackend: Debug {
 
     /// Remove stale worktree entries whose working directories no longer exist.
     fn prune_worktrees(&self) -> Result<(), GitError>;
+
+    /// The subset of `paths` that git ignores in the worktree at `worktree_path`.
+    fn ignored(&self, worktree_path: &Path, paths: &[PathBuf]) -> Result<Vec<PathBuf>, GitError>;
 }
 
 impl GitBackend for Box<dyn GitBackend> {
@@ -126,6 +129,10 @@ impl GitBackend for Box<dyn GitBackend> {
     fn prune_worktrees(&self) -> Result<(), GitError> {
         (**self).prune_worktrees()
     }
+
+    fn ignored(&self, worktree_path: &Path, paths: &[PathBuf]) -> Result<Vec<PathBuf>, GitError> {
+        (**self).ignored(worktree_path, paths)
+    }
 }
 
 impl<T: GitBackend + ?Sized> GitBackend for &T {
@@ -175,5 +182,9 @@ impl<T: GitBackend + ?Sized> GitBackend for &T {
 
     fn prune_worktrees(&self) -> Result<(), GitError> {
         (**self).prune_worktrees()
+    }
+
+    fn ignored(&self, worktree_path: &Path, paths: &[PathBuf]) -> Result<Vec<PathBuf>, GitError> {
+        (**self).ignored(worktree_path, paths)
     }
 }

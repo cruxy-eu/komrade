@@ -3,7 +3,8 @@ use std::sync::Mutex;
 
 use komrade_api_server::{IssuesOps, OverviewOps, ServerError, ServerOps, SessionsOps};
 use komrade_api_spec::{
-    CreateIssueRequest, Event, Overview, OverviewSession, PhaseId, SessionId, SessionSummary,
+    CreateIssueRequest, Event, Overview, OverviewSession, OverviewWorktree, PhaseId, SessionId,
+    SessionSummary,
 };
 use tokio::sync::broadcast;
 
@@ -64,24 +65,34 @@ impl ServerOps for DevServer {
     }
 }
 
-/// The seeded sessions as an overview. Dev has no real worktrees.
+/// The seeded sessions as an overview, each in its own ungrouped worktree.
+/// Dev has no real worktrees.
 pub struct DevOverview;
 
 impl OverviewOps for DevOverview {
     #[allow(clippy::manual_async_fn)]
     fn get(&self) -> impl Future<Output = Result<Overview, ServerError>> + Send {
         async move {
-            let sessions = seed()
+            let ungrouped = seed()
                 .into_iter()
-                .map(|summary| OverviewSession {
+                .map(|summary| OverviewWorktree {
                     path: format!("/dev/{}", summary.id),
-                    live: !summary.is_stale,
-                    summary,
+                    branch: Some(summary.branch.clone()),
+                    shell_live: false,
+                    build_dirs: None,
+                    sessions: vec![OverviewSession {
+                        live: !summary.is_stale,
+                        id: summary.id,
+                        branch: summary.branch,
+                        prompt: summary.prompt,
+                        created_at: summary.created_at,
+                        is_stale: summary.is_stale,
+                    }],
                 })
                 .collect();
             Ok(Overview {
-                sessions,
-                worktrees: Vec::new(),
+                groups: Vec::new(),
+                ungrouped,
             })
         }
     }

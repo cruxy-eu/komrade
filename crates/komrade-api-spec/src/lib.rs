@@ -19,7 +19,9 @@ pub use issue::{
 pub use issue_number::IssueNumber;
 pub use issue_title::{IssueTitle, IssueTitleError};
 pub use komrade_kernel::SessionId;
-pub use overview::{Overview, OverviewSession, OverviewSizes, OverviewWorktree};
+pub use overview::{
+    Overview, OverviewBuildDir, OverviewGroup, OverviewSession, OverviewWorktree,
+};
 pub use phase_id::PhaseId;
 pub use session::SessionSummary;
 pub use workflow::{Phase, PhaseAction, Workflow};

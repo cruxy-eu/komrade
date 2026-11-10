@@ -18,9 +18,9 @@ pub use workflow::{WorkflowApi, WorkflowError};
 // consumers depend on the client alone, not on komrade-api-spec directly.
 pub use komrade_api_spec::{
     CreateIssueRequest, DeleteIssueOptions, Event, HealthResponse, IssueNumber, IssueSummary,
-    IssueTitle, IssueTitleError, ListIssuesResponse, MoveIssueRequest, Overview, OverviewSession,
-    OverviewSizes, OverviewWorktree, Phase, PhaseAction, PhaseId, SessionId, SessionSummary,
-    StartIssueRequest, Workflow,
+    IssueTitle, IssueTitleError, ListIssuesResponse, MoveIssueRequest, Overview, OverviewBuildDir,
+    OverviewGroup, OverviewSession, OverviewWorktree, Phase, PhaseAction, PhaseId, SessionId,
+    SessionSummary, StartIssueRequest, Workflow,
 };
 
 #[derive(Clone)]
