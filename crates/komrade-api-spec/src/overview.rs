@@ -10,6 +10,14 @@ pub struct Overview {
     pub ungrouped: Vec<OverviewWorktree>,
 }
 
+/// What changed on the machine, for the daemon to look at now instead of at
+/// its next refresh.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct RefreshOverviewRequest {
+    /// The worktrees whose build directories changed.
+    pub worktrees: Vec<String>,
+}
+
 /// A directory grouping worktrees.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct OverviewGroup {

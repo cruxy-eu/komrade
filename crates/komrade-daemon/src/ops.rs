@@ -66,7 +66,7 @@ impl CoreServer {
             nudge: nudge.clone(),
         };
         let server = Self {
-            overview: CoreOverview::new(Arc::clone(&client), workspace),
+            overview: CoreOverview::new(Arc::clone(&client), workspace, events.clone()),
             sessions: CoreSessions {
                 client,
                 events: events.clone(),

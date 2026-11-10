@@ -38,7 +38,7 @@ Libraries live under `crates/`; the deliverables stay at the top level.
 - **komrade-tmux** — Tmux integration: tmux command wrappers, `TmuxPtyBackend` (each komrade session is a tmux session on the default server), window traits.
 - **komrade-tmux-layout** — KDL-based tmux layout parsing with template variable substitution.
 - **komrade-check-git** — Git status checks used to report session state.
-- **komrade-session-picker** — The `komrade session pick` terminal UI (ratatui): sessions and worktrees listed per workspace group (per parent directory outside every group), vim keys, a dialog to start a session. Returns a `Choice`; the binary executes it. It opens at once and stays current: everything it lists comes in through its `PickerSource` port, read on a background thread again and again; the binary fills it from the registry and the daemon's overview, or scans the workspace itself when no daemon answers.
+- **komrade-session-picker** — The `komrade session pick` terminal UI (ratatui): sessions and worktrees listed per workspace group (per parent directory outside every group), vim keys, a dialog to start a session. Returns a `Choice`; the binary executes it. It opens at once and stays current: everything it lists comes in through its `PickerSource` port, read on a background thread again and again; what it does without closing (`x` cleans build directories) goes out through its `PickerActions` port; the binary fills it from the registry and the daemon's overview, or scans the workspace itself when no daemon answers.
 - **komrade-agent** — Agent definitions and discovery, and the `Harness` (Claude Code) that turns an agent into a `ShellCommand`.
 
 **Factory layer** (issues and workflows)

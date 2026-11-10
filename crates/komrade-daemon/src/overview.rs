@@ -10,6 +10,7 @@ use std::time::Duration;
 use komrade_api_server::{OverviewOps, ServerError};
 use komrade_api_spec::{
     Event, Overview, OverviewBuildDir, OverviewGroup, OverviewSession, OverviewWorktree,
+    RefreshOverviewRequest,
 };
 use komrade_machine::workspace::{Workspace, WorkspaceCache, WorkspaceWorktree};
 use komrade_machine::{Client, DefaultContext, ListSessionsOpts, Pty, PtyBackend, SessionEntry};
@@ -22,14 +23,42 @@ use crate::ops::session_summary;
 pub struct CoreOverview {
     client: Arc<Client<DefaultContext>>,
     cache: Arc<WorkspaceCache>,
+    events: EventBus,
 }
 
 /// The sessions of each worktree, by the worktree's path.
 type SessionsByPath = HashMap<PathBuf, Vec<OverviewSession>>;
 
 impl CoreOverview {
-    pub(crate) fn new(client: Arc<Client<DefaultContext>>, cache: Arc<WorkspaceCache>) -> Self {
-        Self { client, cache }
+    pub(crate) fn new(
+        client: Arc<Client<DefaultContext>>,
+        cache: Arc<WorkspaceCache>,
+        events: EventBus,
+    ) -> Self {
+        Self {
+            client,
+            cache,
+            events,
+        }
+    }
+
+    /// Where the sessions live, so their repositories are searched even
+    /// outside the workspace groups.
+    async fn session_paths(client: &Client<DefaultContext>) -> Vec<PathBuf> {
+        let opts = ListSessionsOpts {
+            skip_checks: true,
+            ..ListSessionsOpts::default()
+        };
+        match client.list_sessions(opts).await {
+            Ok(entries) => entries
+                .into_iter()
+                .map(|entry| entry.session.path)
+                .collect(),
+            Err(err) => {
+                tracing::warn!("listing sessions for the overview failed: {err}");
+                Vec::new()
+            }
+        }
     }
 
     /// The session's worktree as the workspace cache names it.
@@ -141,6 +170,33 @@ impl OverviewOps for CoreOverview {
             .map_err(IntoServerError::into_server_error)
         }
     }
+
+    // `async fn` can't express the `+ Send` bound the generic handler needs.
+    #[allow(clippy::manual_async_fn)]
+    fn refresh(
+        &self,
+        request: RefreshOverviewRequest,
+    ) -> impl Future<Output = Result<Overview, ServerError>> + Send {
+        let client = Arc::clone(&self.client);
+        let cache = Arc::clone(&self.cache);
+        let events = self.events.clone();
+        async move {
+            let session_paths = Self::session_paths(&client).await;
+            let changed = tokio::task::spawn_blocking(move || {
+                let worktrees: Vec<PathBuf> =
+                    request.worktrees.iter().map(PathBuf::from).collect();
+                let listed = cache.refresh_worktrees(client.pty(), &session_paths);
+                let measured = cache.refresh_build_dirs_of(&worktrees);
+                listed || measured
+            })
+            .await
+            .map_err(IntoServerError::into_server_error)?;
+            if changed {
+                events.emit(Event::OverviewChanged);
+            }
+            self.get().await
+        }
+    }
 }
 
 /// How often the workspace groups are searched and tmux liveness is read.
@@ -195,32 +251,13 @@ impl OverviewRefresher {
     async fn refresh_worktrees(&self) {
         let cache = Arc::clone(&self.cache);
         let client = Arc::clone(&self.client);
-        let session_paths = self.session_paths().await;
+        let session_paths = CoreOverview::session_paths(&self.client).await;
         self.announce(
             tokio::task::spawn_blocking(move || {
                 cache.refresh_worktrees(client.pty(), &session_paths)
             })
             .await,
         );
-    }
-
-    /// Where the sessions live, so their repositories are searched even
-    /// outside the workspace groups.
-    async fn session_paths(&self) -> Vec<PathBuf> {
-        let opts = ListSessionsOpts {
-            skip_checks: true,
-            ..ListSessionsOpts::default()
-        };
-        match self.client.list_sessions(opts).await {
-            Ok(entries) => entries
-                .into_iter()
-                .map(|entry| entry.session.path)
-                .collect(),
-            Err(err) => {
-                tracing::warn!("listing sessions for the overview failed: {err}");
-                Vec::new()
-            }
-        }
     }
 
     fn announce(&self, changed: Result<bool, tokio::task::JoinError>) {

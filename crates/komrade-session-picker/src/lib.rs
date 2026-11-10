@@ -6,12 +6,13 @@ mod rows;
 mod ui;
 
 pub use app::Choice;
-pub use rows::{PickerData, PickerSession, PickerWorktree};
+pub use rows::{PickerBuildDir, PickerData, PickerSession, PickerWorktree};
 
-use app::App;
+use app::{Action, App};
 use ratatui::DefaultTerminal;
 use ratatui::crossterm::event::{self, Event, KeyEventKind};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::time::Duration;
 use thiserror::Error;
@@ -19,8 +20,15 @@ use thiserror::Error;
 /// Where the picker reads what it lists. It is read on a background thread,
 /// again and again while the picker is open, so a slow read never blocks
 /// the keys.
-pub trait PickerSource: Send + 'static {
+pub trait PickerSource: Send + Sync + 'static {
     fn load(&self) -> PickerData;
+}
+
+/// What the picker does without closing. Each runs on a background thread;
+/// an error is the message to show.
+pub trait PickerActions: Send + Sync + 'static {
+    /// Delete the build directories of `worktree`. Returns the bytes freed.
+    fn clean(&self, worktree: &Path) -> Result<u64, String>;
 }
 
 #[derive(Debug, Error)]
@@ -30,11 +38,11 @@ pub enum PickerError {
 }
 
 pub struct Picker<S> {
-    source: S,
+    source: Arc<S>,
     current_worktree: Option<PathBuf>,
 }
 
-impl<S: PickerSource> Picker<S> {
+impl<S: PickerSource + PickerActions> Picker<S> {
     /// How long the picker waits for a key before it looks for fresh data.
     const KEY_WAIT: Duration = Duration::from_millis(100);
 
@@ -45,7 +53,7 @@ impl<S: PickerSource> Picker<S> {
     /// group is listed first and is where a new session goes by default.
     pub fn new(source: S, current_worktree: Option<PathBuf>) -> Self {
         Self {
-            source,
+            source: Arc::new(source),
             current_worktree,
         }
     }
@@ -55,12 +63,12 @@ impl<S: PickerSource> Picker<S> {
         let mut app = App::new(self.current_worktree);
         let (data_tx, data_rx) = mpsc::channel();
         // Dropped when the picker returns, which ends the loader.
-        let (_refresh_tx, refresh_rx) = mpsc::channel::<()>();
-        let source = self.source;
+        let (refresh_tx, refresh_rx) = mpsc::channel::<()>();
+        let source = Arc::clone(&self.source);
         std::thread::spawn(move || Self::load_loop(&source, &data_tx, &refresh_rx));
 
         let mut terminal = ratatui::init();
-        let result = Self::event_loop(&mut terminal, &mut app, &data_rx);
+        let result = Self::event_loop(&mut terminal, &mut app, &self.source, &data_rx, &refresh_tx);
         ratatui::restore();
         result
     }
@@ -82,11 +90,19 @@ impl<S: PickerSource> Picker<S> {
     fn event_loop(
         terminal: &mut DefaultTerminal,
         app: &mut App,
+        actions: &Arc<S>,
         data: &Receiver<PickerData>,
+        refresh: &Sender<()>,
     ) -> Result<Choice, PickerError> {
+        let (done_tx, done_rx) = mpsc::channel();
         loop {
             while let Ok(fresh) = data.try_recv() {
                 app.set_data(fresh);
+            }
+            while let Ok((action, result)) = done_rx.try_recv() {
+                app.finish(&action, result);
+                // The loader has gone when the picker is closing.
+                let _ = refresh.send(());
             }
             terminal.draw(|frame| app.render(frame))?;
             if !event::poll(Self::KEY_WAIT)? {
@@ -99,7 +115,21 @@ impl<S: PickerSource> Picker<S> {
                 if let Some(choice) = app.handle_key(key) {
                     return Ok(choice);
                 }
+                for action in app.take_actions() {
+                    let actions = Arc::clone(actions);
+                    let done = done_tx.clone();
+                    std::thread::spawn(move || {
+                        let result = Self::perform(&actions, &action);
+                        let _ = done.send((action, result));
+                    });
+                }
             }
+        }
+    }
+
+    fn perform(actions: &S, action: &Action) -> Result<u64, String> {
+        match action {
+            Action::Clean { worktree, .. } => actions.clean(worktree),
         }
     }
 }

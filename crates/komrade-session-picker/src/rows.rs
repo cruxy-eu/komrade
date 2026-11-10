@@ -21,7 +21,15 @@ impl PickerSession {
     }
 }
 
-/// A worktree without a komrade session.
+/// One build directory of a worktree and the disk it takes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PickerBuildDir {
+    /// Relative to the worktree, e.g. `api/target`.
+    pub path: PathBuf,
+    pub bytes: u64,
+}
+
+/// A worktree. Listed as its session when it has one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PickerWorktree {
     pub path: PathBuf,
@@ -29,6 +37,8 @@ pub struct PickerWorktree {
     pub branch: Option<String>,
     /// A tmux session for it is running.
     pub live: bool,
+    /// `None` when they have not been measured.
+    pub build_dirs: Option<Vec<PickerBuildDir>>,
 }
 
 impl PickerWorktree {
@@ -268,6 +278,7 @@ mod tests {
             path: PathBuf::from(path),
             branch: Some(branch.to_string()),
             live: false,
+            build_dirs: None,
         }
     }
 

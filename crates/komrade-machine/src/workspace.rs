@@ -104,6 +104,15 @@ impl WorkspaceWorktree {
     }
 }
 
+/// Cleaning a worktree's build directories failed.
+#[derive(Debug, thiserror::Error)]
+pub enum CleanBuildDirsError {
+    #[error("{path} is not a git worktree: {reason}")]
+    NotAWorktree { path: PathBuf, reason: String },
+    #[error("failed to delete a build directory: {0}")]
+    Delete(std::io::Error),
+}
+
 /// One build directory of a worktree.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BuildDir {
@@ -128,6 +137,24 @@ impl BuildDirs {
         self.0.iter()
     }
 
+    /// The disk all of them take together.
+    pub fn bytes(&self) -> u64 {
+        self.0.iter().map(|dir| dir.bytes).sum()
+    }
+
+    /// Delete these build directories of `worktree`. Returns the bytes
+    /// freed; one already gone counts as freed.
+    pub fn remove(&self, worktree: &Path) -> std::io::Result<u64> {
+        for dir in &self.0 {
+            match std::fs::remove_dir_all(worktree.join(&dir.path)) {
+                Ok(()) => {}
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+                Err(err) => return Err(err),
+            }
+        }
+        Ok(self.bytes())
+    }
+
     /// Find and measure the build directories of `worktree`: every
     /// `target/` and `node_modules/` that git ignores, at any depth outside
     /// nested repositories. Slow on large trees.
@@ -143,6 +170,23 @@ impl BuildDirs {
                 })
                 .collect(),
         )
+    }
+
+    /// Find the build directories of `worktree` and delete them. Returns
+    /// the bytes freed.
+    pub fn clean(
+        worktree: &Path,
+        git_options: HashMap<String, String>,
+    ) -> Result<u64, CleanBuildDirsError> {
+        let git = GitoxideBackend::open(Some(&worktree.to_path_buf()), git_options).map_err(
+            |err| CleanBuildDirsError::NotAWorktree {
+                path: worktree.to_path_buf(),
+                reason: err.to_string(),
+            },
+        )?;
+        Self::measure(worktree, &git)
+            .remove(worktree)
+            .map_err(CleanBuildDirsError::Delete)
     }
 
     /// Every directory named like a build directory, relative to
@@ -343,8 +387,15 @@ impl WorkspaceCache {
             .iter()
             .map(|worktree| worktree.path.clone())
             .collect();
+        self.refresh_build_dirs_of(&paths)
+    }
+
+    /// Measure the build directories of the cached worktrees among
+    /// `paths`. Returns whether anything changed.
+    pub fn refresh_build_dirs_of(&self, paths: &[PathBuf]) -> bool {
         let measured: HashMap<PathBuf, BuildDirs> = paths
-            .into_iter()
+            .iter()
+            .filter_map(|path| path.canonicalize().ok())
             .filter_map(|path| {
                 let git = GitoxideBackend::open(Some(&path), self.git_options.clone()).ok()?;
                 let build_dirs = BuildDirs::measure(&path, &git);
@@ -685,6 +736,65 @@ mod tests {
         assert_eq!(
             BuildDirs::candidates(dir),
             vec![PathBuf::from("node_modules")]
+        );
+    }
+
+    #[test]
+    fn removing_build_dirs_frees_their_bytes_and_leaves_the_rest() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        fs::create_dir_all(dir.join("target")).unwrap();
+        fs::write(dir.join("target/a"), [0u8; 10]).unwrap();
+        fs::create_dir_all(dir.join("src/target")).unwrap();
+        let git = MockGitBackend::new(dir.to_path_buf()).with_ignored("target");
+        let build_dirs = BuildDirs::measure(dir, &git);
+
+        assert_eq!(build_dirs.remove(dir).unwrap(), 10);
+        assert!(!dir.join("target").exists());
+        assert!(dir.join("src/target").exists());
+        assert_eq!(build_dirs.remove(dir).unwrap(), 10);
+    }
+
+    #[test]
+    fn cleaning_deletes_only_the_ignored_build_dirs() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("app");
+        repo(&dir);
+        fs::write(dir.join(".gitignore"), "/target/\n").unwrap();
+        fs::create_dir_all(dir.join("target")).unwrap();
+        fs::write(dir.join("target/a"), [0u8; 10]).unwrap();
+        fs::create_dir_all(dir.join("src/target")).unwrap();
+        fs::write(dir.join("src/target/kept.rs"), [0u8; 3]).unwrap();
+
+        assert_eq!(BuildDirs::clean(&dir, HashMap::new()).unwrap(), 10);
+        assert!(!dir.join("target").exists());
+        assert!(dir.join("src/target/kept.rs").exists());
+        assert!(matches!(
+            BuildDirs::clean(tmp.path(), HashMap::new()),
+            Err(CleanBuildDirsError::NotAWorktree { .. })
+        ));
+    }
+
+    #[test]
+    fn build_dirs_of_one_worktree_are_measured_again_on_request() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        let dir = root.join("app");
+        repo(&dir);
+        fs::write(dir.join(".gitignore"), "target/\n").unwrap();
+        fs::create_dir_all(dir.join("target")).unwrap();
+        fs::write(dir.join("target/a"), [0u8; 10]).unwrap();
+        let cache = cache(vec![pattern(&root)]);
+        cache.refresh_worktrees(None::<&MockPtyBackend>, &[]);
+        cache.refresh_build_dirs();
+
+        fs::remove_dir_all(dir.join("target")).unwrap();
+        assert!(!cache.refresh_build_dirs_of(&[root.join("other")]));
+        assert!(cache.refresh_build_dirs_of(&[dir.clone()]));
+
+        assert_eq!(
+            cache.workspace(Vec::new()).groups[0].worktrees[0].build_dirs,
+            Some(BuildDirs::default())
         );
     }
 
