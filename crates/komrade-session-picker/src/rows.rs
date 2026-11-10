@@ -172,6 +172,17 @@ impl Group {
         }
     }
 
+    /// What the worktree at `path` is called in this group: its path below
+    /// the group's directory, so that the `main` worktrees of several
+    /// repositories in one group can be told apart.
+    pub(crate) fn member_label(&self, path: &Path) -> String {
+        let below = path.strip_prefix(&self.path).unwrap_or(path);
+        match below.file_name() {
+            Some(_) => below.display().to_string(),
+            None => "-".to_string(),
+        }
+    }
+
     fn label(path: &Path) -> String {
         if let Some(home) = dirs::home_dir()
             && let Ok(rest) = path.strip_prefix(&home)
@@ -202,7 +213,7 @@ impl Row {
 }
 
 /// Groups and the flat list of rows the picker scrolls through: each group's
-/// header followed by its worktrees and sessions by directory name.
+/// header followed by its worktrees and sessions by their path below it.
 #[derive(Debug, Clone)]
 pub struct Rows {
     pub groups: Vec<Group>,
@@ -274,7 +285,7 @@ impl Rows {
             }
             let group = builder.group(Self::group_path(&worktree.path, group_dirs));
             builder.members[group].push((
-                worktree.dir_name().to_string(),
+                builder.groups[group].member_label(&worktree.path),
                 Row::Worktree {
                     group,
                     worktree: index,
@@ -291,7 +302,7 @@ impl Rows {
         for (index, entry) in sessions.iter().enumerate() {
             let group = builder.group(Self::group_path(&entry.session.path, group_dirs));
             builder.members[group].push((
-                entry.dir_name().to_string(),
+                builder.groups[group].member_label(&entry.session.path),
                 Row::Session {
                     group,
                     session: index,
@@ -468,13 +479,13 @@ mod tests {
         assert_eq!(
             rows.members(0).collect::<Vec<_>>(),
             vec![
-                Row::Session {
-                    group: 0,
-                    session: 0
-                },
                 Row::Worktree {
                     group: 0,
                     worktree: 1
+                },
+                Row::Session {
+                    group: 0,
+                    session: 0
                 },
             ]
         );

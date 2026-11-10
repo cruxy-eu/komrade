@@ -96,6 +96,18 @@ pub(crate) enum Mode {
     Create { group: usize, input: String },
     /// Asking before `Action` runs.
     Confirm(Action),
+    /// Asking before the actions on every marked row run.
+    ConfirmAll(Vec<Action>),
+}
+
+/// Why a row gets no action.
+enum Refusal {
+    /// The action means nothing for this kind of row.
+    NotApplicable,
+    /// Something is in the way, said as an error.
+    Status(String),
+    /// There is nothing to do, said as a remark.
+    Notice(String),
 }
 
 /// What a row stands for, to find it again after the data changed.
@@ -119,6 +131,8 @@ pub(crate) struct App {
     /// The first row the list showed when it was last drawn, so the list
     /// only scrolls when the cursor leaves what is on screen.
     pub(crate) list_offset: Cell<usize>,
+    /// The rows marked with space; `x`, `d` and `m` work on all of them.
+    marked: Vec<RowKey>,
     pub(crate) mode: Mode,
     pub(crate) query: String,
     pub(crate) status: Option<String>,
@@ -143,6 +157,7 @@ impl App {
             visible: Vec::new(),
             cursor: 0,
             list_offset: Cell::new(0),
+            marked: Vec::new(),
             mode: Mode::Normal,
             query: String::new(),
             status: None,
@@ -173,6 +188,8 @@ impl App {
             self.current_worktree.as_deref(),
         );
         self.refilter();
+        let keys: Vec<RowKey> = self.rows.rows.iter().map(|row| self.key_of(*row)).collect();
+        self.marked.retain(|key| keys.contains(key));
 
         let found = selected.and_then(|key| {
             self.visible
@@ -213,6 +230,19 @@ impl App {
                 RowKey::Worktree(self.worktrees[worktree].path.clone())
             }
             Row::Tmux { session, .. } => RowKey::Tmux(self.tmux_sessions[session].name.clone()),
+        }
+    }
+
+    /// What `row` is called in the list.
+    pub(crate) fn label_of(&self, row: Row) -> String {
+        let group = &self.rows.groups[row.group()];
+        match row {
+            Row::Group(_) => group.label.clone(),
+            Row::Session { session, .. } => {
+                group.member_label(&self.sessions[session].session.path)
+            }
+            Row::Worktree { worktree, .. } => group.member_label(&self.worktrees[worktree].path),
+            Row::Tmux { session, .. } => self.tmux_sessions[session].name.clone(),
         }
     }
 
@@ -304,7 +334,7 @@ impl App {
                 None
             }
             Mode::Create { .. } => self.handle_create(key),
-            Mode::Confirm(_) => {
+            Mode::Confirm(_) | Mode::ConfirmAll(_) => {
                 self.handle_confirm(key);
                 None
             }
@@ -319,10 +349,12 @@ impl App {
             KeyCode::Char('G') => self.cursor = self.visible.len().saturating_sub(1),
             KeyCode::Char('/') => self.mode = Mode::Search,
             KeyCode::Char('n') | KeyCode::Char('i') => self.open_create(),
-            KeyCode::Char('x') => self.open_clean(),
-            KeyCode::Char('d') => self.open_delete(),
-            KeyCode::Char('m') => self.open_merge(),
+            KeyCode::Char(' ') => self.toggle_mark(),
+            KeyCode::Char('x') => self.open_action(Self::clean_action),
+            KeyCode::Char('d') => self.open_action(Self::delete_action),
+            KeyCode::Char('m') => self.open_action(Self::merge_action),
             KeyCode::Enter => return self.activate(),
+            KeyCode::Esc if !self.marked.is_empty() => self.marked.clear(),
             KeyCode::Char('q') | KeyCode::Esc => return Some(Choice::Quit),
             _ => {}
         }
@@ -347,86 +379,152 @@ impl App {
         }
     }
 
-    fn open_clean(&mut self) {
-        let (worktree, name) = match self.selected_row() {
-            Some(Row::Session { session, .. }) => {
-                let entry = &self.sessions[session];
-                if entry.session.is_stale() {
-                    self.status = Some("the worktree is gone".to_string());
-                    return;
-                }
-                (entry.session.path.clone(), entry.dir_name().to_string())
-            }
-            Some(Row::Worktree { worktree, .. }) => {
-                let entry = &self.worktrees[worktree];
-                (entry.path.clone(), entry.dir_name().to_string())
-            }
-            Some(Row::Group(_) | Row::Tmux { .. }) | None => return,
+    /// Mark the row under the cursor, or unmark it, and move on to the
+    /// next. On a group's header, all of the group's rows that are shown:
+    /// marked unless every one of them already is.
+    fn toggle_mark(&mut self) {
+        let Some(row) = self.selected_row() else {
+            return;
         };
-        let build_dirs = self.build_dirs_at(&worktree).map(<[_]>::to_vec);
-        if build_dirs.as_ref().is_some_and(Vec::is_empty) {
-            self.notice = Some(format!("no build directories in {name}"));
+        let rows: Vec<Row> = match row {
+            Row::Group(group) => self
+                .visible
+                .iter()
+                .map(|&index| self.rows.rows[index])
+                .filter(|member| !matches!(member, Row::Group(_)) && member.group() == group)
+                .collect(),
+            row => vec![row],
+        };
+        let keys: Vec<RowKey> = rows.into_iter().map(|row| self.key_of(row)).collect();
+        if keys.iter().all(|key| self.marked.contains(key)) {
+            self.marked.retain(|marked| !keys.contains(marked));
+        } else {
+            for key in keys {
+                if !self.marked.contains(&key) {
+                    self.marked.push(key);
+                }
+            }
+        }
+        self.move_cursor(1);
+    }
+
+    pub(crate) fn is_marked(&self, row: Row) -> bool {
+        !self.marked.is_empty() && self.marked.contains(&self.key_of(row))
+    }
+
+    /// How many rows are marked.
+    pub(crate) fn marked_count(&self) -> usize {
+        self.marked.len()
+    }
+
+    /// Ask before running what `action` makes of the marked rows, or of
+    /// the row under the cursor when none is marked. Marked rows the action
+    /// does not apply to are left out.
+    fn open_action(&mut self, action: fn(&Self, Row) -> Result<Action, Refusal>) {
+        if self.marked.is_empty() {
+            let Some(row) = self.selected_row() else {
+                return;
+            };
+            match action(self, row) {
+                Ok(action) => self.mode = Mode::Confirm(action),
+                Err(Refusal::Status(status)) => self.status = Some(status),
+                Err(Refusal::Notice(notice)) => self.notice = Some(notice),
+                Err(Refusal::NotApplicable) => {}
+            }
             return;
         }
-        self.mode = Mode::Confirm(Action::Clean {
+        let actions: Vec<Action> = self
+            .rows
+            .rows
+            .iter()
+            .filter(|row| self.is_marked(**row))
+            .filter_map(|row| action(self, *row).ok())
+            .collect();
+        if actions.is_empty() {
+            self.status = Some("nothing to do for the marked rows".to_string());
+        } else {
+            self.mode = Mode::ConfirmAll(actions);
+        }
+    }
+
+    /// The path and the directory name of the worktree `row` stands for.
+    fn worktree_of(&self, row: Row) -> Result<(PathBuf, String), Refusal> {
+        match row {
+            Row::Session { session, .. } => {
+                let entry = &self.sessions[session];
+                Ok((entry.session.path.clone(), entry.dir_name().to_string()))
+            }
+            Row::Worktree { worktree, .. } => {
+                let entry = &self.worktrees[worktree];
+                Ok((entry.path.clone(), entry.dir_name().to_string()))
+            }
+            Row::Group(_) | Row::Tmux { .. } => Err(Refusal::NotApplicable),
+        }
+    }
+
+    fn clean_action(&self, row: Row) -> Result<Action, Refusal> {
+        if let Row::Session { session, .. } = row
+            && self.sessions[session].session.is_stale()
+        {
+            return Err(Refusal::Status("the worktree is gone".to_string()));
+        }
+        let (worktree, name) = self.worktree_of(row)?;
+        let build_dirs = self.build_dirs_at(&worktree).map(<[_]>::to_vec);
+        if build_dirs.as_ref().is_some_and(Vec::is_empty) {
+            return Err(Refusal::Notice(format!("no build directories in {name}")));
+        }
+        Ok(Action::Clean {
             worktree,
             name,
             build_dirs,
-        });
+        })
     }
 
-    fn open_delete(&mut self) {
-        let action = match self.selected_row() {
-            Some(Row::Session { session, .. }) => {
-                Action::DeleteSession(self.sessions[session].session.clone())
+    fn delete_action(&self, row: Row) -> Result<Action, Refusal> {
+        match row {
+            Row::Session { session, .. } => {
+                Ok(Action::DeleteSession(self.sessions[session].session.clone()))
             }
-            Some(Row::Worktree { worktree, .. }) => {
-                Action::DeleteWorktree(self.worktrees[worktree].clone())
+            Row::Worktree { worktree, .. } => {
+                Ok(Action::DeleteWorktree(self.worktrees[worktree].clone()))
             }
-            Some(Row::Group(_) | Row::Tmux { .. }) | None => return,
-        };
-        self.mode = Mode::Confirm(action);
+            Row::Group(_) | Row::Tmux { .. } => Err(Refusal::NotApplicable),
+        }
     }
 
-    fn open_merge(&mut self) {
-        let (worktree, name) = match self.selected_row() {
-            Some(Row::Session { session, .. }) => {
-                let entry = &self.sessions[session];
-                (entry.session.path.clone(), entry.dir_name().to_string())
-            }
-            Some(Row::Worktree { worktree, .. }) => {
-                let entry = &self.worktrees[worktree];
-                (entry.path.clone(), entry.dir_name().to_string())
-            }
-            Some(Row::Group(_) | Row::Tmux { .. }) | None => return,
-        };
+    fn merge_action(&self, row: Row) -> Result<Action, Refusal> {
+        let (worktree, name) = self.worktree_of(row)?;
         let Some(pull_request) = self.pull_request_at(&worktree).cloned() else {
-            self.status = Some(format!("no pull request known for {name}"));
-            return;
+            return Err(Refusal::Status(format!("no pull request known for {name}")));
         };
         if pull_request.state != PickerPullRequestState::Open || pull_request.is_draft {
-            self.status = Some(format!(
+            return Err(Refusal::Status(format!(
                 "#{} is {}",
                 pull_request.number,
                 pull_request.state_label()
-            ));
-            return;
+            )));
         }
-        self.mode = Mode::Confirm(Action::Merge {
+        Ok(Action::Merge {
             worktree,
             name,
             pull_request,
-        });
+        })
     }
 
     fn handle_confirm(&mut self, key: KeyEvent) {
-        let Mode::Confirm(action) = &self.mode else {
-            return;
+        let actions = match &self.mode {
+            Mode::Confirm(action) => vec![action.clone()],
+            Mode::ConfirmAll(actions) => actions.clone(),
+            _ => return,
         };
         match key.code {
             KeyCode::Char('y') | KeyCode::Enter => {
-                self.notice = Some(format!("{} {}…", action.doing(), action.name()));
-                self.actions.push(action.clone());
+                self.notice = Some(match actions.as_slice() {
+                    [action] => format!("{} {}…", action.doing(), action.name()),
+                    actions => format!("{} {} rows…", actions[0].doing(), actions.len()),
+                });
+                self.actions.extend(actions);
+                self.marked.clear();
                 self.mode = Mode::Normal;
             }
             KeyCode::Char('n') | KeyCode::Esc => self.mode = Mode::Normal,
@@ -507,8 +605,14 @@ impl App {
                         .members(group)
                         .any(|member| self.row_matches(member, query))
             }
-            Row::Session { session, .. } => self.sessions[session].matches(query),
-            Row::Worktree { worktree, .. } => self.worktrees[worktree].matches(query),
+            Row::Session { session, .. } => {
+                self.sessions[session].matches(query)
+                    || self.label_of(row).to_lowercase().contains(query)
+            }
+            Row::Worktree { worktree, .. } => {
+                self.worktrees[worktree].matches(query)
+                    || self.label_of(row).to_lowercase().contains(query)
+            }
             Row::Tmux { session, .. } => self.tmux_sessions[session].matches(query),
         }
     }
@@ -835,6 +939,96 @@ mod tests {
         assert_eq!(
             app.status.as_deref(),
             Some("cleaning main failed: permission denied")
+        );
+    }
+
+    #[test]
+    fn worktrees_are_called_by_their_path_below_the_group() {
+        let mut app = App::new(None);
+        app.set_data(PickerData {
+            sessions: Vec::new(),
+            worktrees: vec![
+                worktree("/git/kannika/siege/main"),
+                worktree("/git/kannika/dave/main"),
+                worktree("/git/kannika/dave/octocrab"),
+            ],
+            groups: vec![PathBuf::from("/git/kannika")],
+            tmux_sessions: Vec::new(),
+        });
+
+        let labels: Vec<String> = app
+            .visible
+            .iter()
+            .map(|&index| app.label_of(app.rows.rows[index]))
+            .collect();
+        assert_eq!(
+            labels,
+            vec!["/git/kannika", "dave/main", "dave/octocrab", "siege/main"]
+        );
+
+        for c in "/siege".chars() {
+            app.handle_key(key(KeyCode::Char(c)));
+        }
+        assert_eq!(app.visible.len(), 2);
+    }
+
+    #[test]
+    fn space_marks_rows_and_d_deletes_all_of_them_after_one_question() {
+        let mut app = app();
+        app.handle_key(key(KeyCode::Char(' ')));
+        app.handle_key(key(KeyCode::Char(' ')));
+        assert_eq!(app.marked_count(), 2);
+        assert_eq!(selected_dir(&app), Some("main"));
+
+        app.handle_key(key(KeyCode::Char('d')));
+        let Mode::ConfirmAll(asked) = &app.mode else {
+            panic!("expected one question for both rows");
+        };
+        assert_eq!(asked.len(), 2);
+        app.handle_key(key(KeyCode::Char('n')));
+        assert!(app.take_actions().is_empty());
+        assert_eq!(app.marked_count(), 2);
+
+        app.handle_key(key(KeyCode::Char('d')));
+        app.handle_key(key(KeyCode::Char('y')));
+        let actions = app.take_actions();
+        assert!(matches!(
+            &actions[..],
+            [Action::DeleteSession(first), Action::DeleteSession(second)]
+                if first.branch == "feat/login" && second.branch == "fix/crash"
+        ));
+        assert_eq!(app.notice.as_deref(), Some("deleting 2 rows…"));
+        assert_eq!(app.marked_count(), 0);
+    }
+
+    #[test]
+    fn space_on_a_group_marks_its_rows_and_esc_unmarks_before_it_quits() {
+        let mut app = app();
+        app.handle_key(key(KeyCode::Char('g')));
+        app.handle_key(key(KeyCode::Char(' ')));
+        assert_eq!(app.marked_count(), 3);
+
+        app.handle_key(key(KeyCode::Char('g')));
+        app.handle_key(key(KeyCode::Char(' ')));
+        assert_eq!(app.marked_count(), 0);
+
+        app.handle_key(key(KeyCode::Char(' ')));
+        assert_eq!(app.marked_count(), 1);
+        assert_eq!(app.handle_key(key(KeyCode::Esc)), None);
+        assert_eq!(app.marked_count(), 0);
+        assert_eq!(app.handle_key(key(KeyCode::Esc)), Some(Choice::Quit));
+    }
+
+    #[test]
+    fn marked_rows_an_action_does_not_apply_to_are_left_out() {
+        let mut app = app();
+        app.handle_key(key(KeyCode::Char(' ')));
+        app.handle_key(key(KeyCode::Char('m')));
+
+        assert_eq!(app.mode, Mode::Normal);
+        assert_eq!(
+            app.status.as_deref(),
+            Some("nothing to do for the marked rows")
         );
     }
 

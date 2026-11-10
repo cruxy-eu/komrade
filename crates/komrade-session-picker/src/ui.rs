@@ -29,8 +29,10 @@ impl App {
         if let Some((label, _)) = self.create_target() {
             self.render_dialog(frame, label);
         }
-        if let Mode::Confirm(action) = &self.mode {
-            self.render_confirm(frame, action);
+        match &self.mode {
+            Mode::Confirm(action) => self.render_confirm(frame, action),
+            Mode::ConfirmAll(actions) => self.render_confirm_all(frame, actions),
+            _ => {}
         }
     }
 
@@ -67,8 +69,8 @@ impl App {
             .rows
             .rows
             .iter()
-            .filter_map(|row| self.dir_name_of(*row))
-            .map(|name| name.chars().count())
+            .filter(|row| !matches!(row, Row::Group(_)))
+            .map(|row| self.label_of(*row).chars().count())
             .max()
             .unwrap_or(8)
             .clamp(8, 36);
@@ -91,16 +93,9 @@ impl App {
         }
     }
 
-    fn dir_name_of(&self, row: Row) -> Option<&str> {
-        match row {
-            Row::Group(_) => None,
-            Row::Session { session, .. } => Some(self.sessions[session].dir_name()),
-            Row::Worktree { worktree, .. } => Some(self.worktrees[worktree].dir_name()),
-            Row::Tmux { session, .. } => Some(&self.tmux_sessions[session].name),
-        }
-    }
-
     fn list_item(&self, row: Row, columns: &Columns) -> ListItem<'_> {
+        let label = self.label_of(row);
+        let marked = self.is_marked(row);
         match row {
             Row::Group(group) => {
                 let group = &self.rows.groups[group];
@@ -128,7 +123,8 @@ impl App {
                     Span::styled("○ down", Style::default().fg(Color::Yellow))
                 };
                 ListItem::new(Self::entry_line(
-                    entry.dir_name(),
+                    &label,
+                    marked,
                     &entry.session.branch,
                     self.pull_request_at(&entry.session.path),
                     status,
@@ -147,7 +143,8 @@ impl App {
                     count => format!("{count} windows"),
                 };
                 ListItem::new(Self::entry_line(
-                    &entry.name,
+                    &label,
+                    marked,
                     &windows,
                     None,
                     status,
@@ -162,7 +159,8 @@ impl App {
                     Span::styled("worktree", Self::dim())
                 };
                 ListItem::new(Self::entry_line(
-                    entry.dir_name(),
+                    &label,
+                    marked,
                     entry.branch.as_deref().unwrap_or("detached"),
                     entry.pull_request.as_ref(),
                     status,
@@ -183,6 +181,7 @@ impl App {
 
     fn entry_line<'a>(
         dir_name: &str,
+        marked: bool,
         branch: &str,
         pull_request: Option<&PickerPullRequest>,
         status: Span<'a>,
@@ -197,7 +196,11 @@ impl App {
             .map(Self::pull_request_style)
             .unwrap_or_default();
         Line::from(vec![
-            Span::raw(format!("  {dir_name:<dw$}  ", dw = columns.dir)),
+            Span::styled(
+                if marked { "✓ " } else { "  " },
+                Style::default().fg(Color::Yellow),
+            ),
+            Span::raw(format!("{dir_name:<dw$}  ", dw = columns.dir)),
             Span::styled(format!("{branch:<bw$} ", bw = columns.branch), Self::dim()),
             Span::styled(
                 format!("{marker:<pw$}", pw = columns.pull_request),
@@ -395,10 +398,18 @@ impl App {
             ))
         } else {
             let hints: &[(&str, &str)] = match self.mode {
+                Mode::Normal if self.marked_count() > 0 => &[
+                    ("space", "mark"),
+                    ("x", "clean marked"),
+                    ("d", "delete marked"),
+                    ("m", "merge marked"),
+                    ("esc", "unmark all"),
+                ],
                 Mode::Normal => &[
                     ("j/k", "move"),
                     ("enter", "open"),
                     ("n", "new session"),
+                    ("space", "mark"),
                     ("x", "clean"),
                     ("d", "delete"),
                     ("m", "merge"),
@@ -407,9 +418,15 @@ impl App {
                 ],
                 Mode::Search => &[("type", "filter"), ("enter", "done"), ("esc", "clear")],
                 Mode::Create { .. } => &[("enter", "create"), ("esc", "cancel")],
-                Mode::Confirm(_) => &[("y", "yes"), ("n", "no")],
+                Mode::Confirm(_) | Mode::ConfirmAll(_) => &[("y", "yes"), ("n", "no")],
             };
             let mut spans = Vec::new();
+            if self.marked_count() > 0 {
+                spans.push(Span::styled(
+                    format!(" {} marked ", self.marked_count()),
+                    Style::default().fg(Color::Yellow),
+                ));
+            }
             for (key, action) in hints {
                 spans.push(Span::styled(
                     format!(" {key} "),
@@ -466,7 +483,7 @@ impl App {
 
     fn render_confirm(&self, frame: &mut Frame, action: &Action) {
         let name = action.name();
-        let (title, mut lines) = match action {
+        let (title, lines) = match action {
             Action::Clean { build_dirs, .. } => (
                 format!(" delete the build directories of {name}? "),
                 Self::clean_lines(build_dirs.as_deref()),
@@ -524,10 +541,72 @@ impl App {
                 ],
             ),
         };
+        self.render_confirm_box(frame, title, lines, action.verb());
+    }
+
+    /// Ask about every action on the marked rows at once: what happens to
+    /// how many, and to which.
+    fn render_confirm_all(&self, frame: &mut Frame, actions: &[Action]) {
+        /// More rows than this are counted instead of named.
+        const NAMED: usize = 12;
+        let Some(first) = actions.first() else {
+            return;
+        };
+        let count = actions.len();
+        let title = match first {
+            Action::Clean { .. } => {
+                format!(" delete the build directories of {count} worktrees? ")
+            }
+            Action::DeleteSession(_) | Action::DeleteWorktree(_) => {
+                format!(" delete {count} sessions and worktrees? ")
+            }
+            Action::Merge { .. } => format!(" merge {count} pull requests? "),
+        };
+        let mut lines: Vec<Line> = actions
+            .iter()
+            .take(NAMED)
+            .map(|action| {
+                let what = match action {
+                    Action::Clean { build_dirs, .. } => match build_dirs {
+                        Some(build_dirs) => {
+                            Self::size(build_dirs.iter().map(|build_dir| build_dir.bytes).sum())
+                        }
+                        None => "not measured".to_string(),
+                    },
+                    Action::DeleteSession(session) => session.path.display().to_string(),
+                    Action::DeleteWorktree(worktree) => worktree.path.display().to_string(),
+                    Action::Merge { pull_request, .. } => {
+                        format!("#{} into {}", pull_request.number, pull_request.base)
+                    }
+                };
+                Line::from(vec![
+                    Span::raw(format!(" {}  ", action.name())),
+                    Span::styled(what, Self::dim()),
+                ])
+            })
+            .collect();
+        if count > NAMED {
+            lines.push(Line::from(Span::styled(
+                format!(" and {} more", count - NAMED),
+                Self::dim(),
+            )));
+        }
+        self.render_confirm_box(frame, title, lines, first.verb());
+    }
+
+    /// The dialog asking yes or no: `lines` under `title`, with `verb`
+    /// naming what yes does.
+    fn render_confirm_box(
+        &self,
+        frame: &mut Frame,
+        title: String,
+        mut lines: Vec<Line>,
+        verb: &str,
+    ) {
         lines.push(Line::default());
         lines.push(Line::from(vec![
             Span::styled(" y ", Style::default().add_modifier(Modifier::BOLD)),
-            Span::styled(format!("{}  ", action.verb()), Self::dim()),
+            Span::styled(format!("{verb}  "), Self::dim()),
             Span::styled(" n ", Style::default().add_modifier(Modifier::BOLD)),
             Span::styled("cancel", Self::dim()),
         ]));
