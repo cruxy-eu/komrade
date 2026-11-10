@@ -51,10 +51,12 @@ impl CoreServer {
         let client = Arc::new(client);
         let workspace = Arc::new(WorkspaceCache::new(client.config()));
         let pull_requests = Arc::new(komrade_github::PullRequests::default());
+        let activity = Arc::new(crate::activity::Activity::new(client.config().daemon.idle_after));
         let refresher = OverviewRefresher::new(
             Arc::clone(&client),
             Arc::clone(&workspace),
             Arc::clone(&pull_requests),
+            Arc::clone(&activity),
             events.clone(),
         );
         let reconciler = Reconciler {
@@ -71,7 +73,13 @@ impl CoreServer {
             nudge: nudge.clone(),
         };
         let server = Self {
-            overview: CoreOverview::new(Arc::clone(&client), workspace, pull_requests, events.clone()),
+            overview: CoreOverview::new(
+                Arc::clone(&client),
+                workspace,
+                pull_requests,
+                activity,
+                events.clone(),
+            ),
             sessions: CoreSessions {
                 client,
                 events: events.clone(),

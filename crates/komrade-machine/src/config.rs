@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use komrade_dirs::{KomradeDirs, RepoDir};
 use thiserror::Error;
@@ -173,6 +174,9 @@ pub struct Config {
     /// Where the machine's worktrees live. User config only.
     #[serde(default)]
     pub workspace: WorkspaceConfig,
+    /// How the daemon behaves. User config only.
+    #[serde(default)]
+    pub daemon: DaemonConfig,
     /// Directory where the config file was loaded from (not serialized)
     #[serde(skip)]
     pub config_dir: Option<PathBuf>,
@@ -186,6 +190,29 @@ pub struct WorkspaceConfig {
     /// itself a worktree.
     #[serde(default)]
     pub groups: Vec<String>,
+}
+
+/// How the daemon behaves.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DaemonConfig {
+    /// How long after the last read of the overview the daemon goes idle
+    /// and stops refreshing it, such as `15m`, `90s` or `1h 30m`.
+    #[serde(default = "DaemonConfig::default_idle_after", with = "humantime_serde")]
+    pub idle_after: Duration,
+}
+
+impl DaemonConfig {
+    fn default_idle_after() -> Duration {
+        Duration::from_secs(15 * 60)
+    }
+}
+
+impl Default for DaemonConfig {
+    fn default() -> Self {
+        Self {
+            idle_after: Self::default_idle_after(),
+        }
+    }
 }
 
 /// Terminal integration configuration.
@@ -344,6 +371,7 @@ impl Config {
             (Some(user), None) => user,
             (None, Some(repo)) => Config {
                 workspace: WorkspaceConfig::default(),
+                daemon: DaemonConfig::default(),
                 ..repo
             },
             (Some(user), Some(repo)) => Config {
@@ -406,6 +434,7 @@ impl Config {
                     focus: repo.terminal.focus.or(user.terminal.focus),
                 },
                 workspace: user.workspace,
+                daemon: user.daemon,
                 // Use repo's config_dir if available, otherwise user's
                 config_dir: repo.config_dir.or(user.config_dir),
             },
@@ -483,6 +512,7 @@ default_type = "fix"
             git: GitConfig::default(),
             terminal: TerminalConfig::default(),
             workspace: WorkspaceConfig::default(),
+            daemon: DaemonConfig::default(),
             config_dir: None,
         };
 
@@ -497,6 +527,7 @@ default_type = "fix"
             git: GitConfig::default(),
             terminal: TerminalConfig::default(),
             workspace: WorkspaceConfig::default(),
+            daemon: DaemonConfig::default(),
             config_dir: None,
         };
 
@@ -539,6 +570,39 @@ groups = [
 
         let repo_only = Config::merge(None, Some(repo));
         assert_eq!(repo_only.workspace, WorkspaceConfig::default());
+    }
+
+    #[test]
+    fn the_daemon_goes_idle_after_fifteen_minutes_unless_configured() {
+        let default: Config = toml::from_str("").unwrap();
+        let empty: Config = toml::from_str("[daemon]\n").unwrap();
+        let configured: Config = toml::from_str("[daemon]\nidle_after = \"1h 30m\"\n").unwrap();
+
+        assert_eq!(default.daemon.idle_after, Duration::from_secs(900));
+        assert_eq!(empty.daemon.idle_after, Duration::from_secs(900));
+        assert_eq!(configured.daemon.idle_after, Duration::from_secs(5400));
+        assert!(toml::from_str::<Config>("[daemon]\nidle_after = \"soon\"\n").is_err());
+    }
+
+    #[test]
+    fn the_daemon_config_comes_from_the_user_config_only() {
+        let idle_after = |secs| DaemonConfig {
+            idle_after: Duration::from_secs(secs),
+        };
+        let user = Config {
+            daemon: idle_after(60),
+            ..Default::default()
+        };
+        let repo = Config {
+            daemon: idle_after(5),
+            ..Default::default()
+        };
+
+        let merged = Config::merge(Some(user), Some(repo.clone()));
+        assert_eq!(merged.daemon, idle_after(60));
+
+        let repo_only = Config::merge(None, Some(repo));
+        assert_eq!(repo_only.daemon, DaemonConfig::default());
     }
 
     #[test]

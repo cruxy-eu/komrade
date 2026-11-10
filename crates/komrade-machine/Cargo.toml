@@ -20,6 +20,7 @@ exn.workspace = true
 tracing.workspace = true
 dirs.workspace = true
 globset.workspace = true
+humantime-serde.workspace = true
 tokio = { workspace = true, features = ["sync", "rt"] }
 komrade-tmux.workspace = true
 
