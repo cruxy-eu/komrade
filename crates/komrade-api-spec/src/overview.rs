@@ -8,6 +8,28 @@ pub struct Overview {
     pub groups: Vec<OverviewGroup>,
     /// The worktrees in no group.
     pub ungrouped: Vec<OverviewWorktree>,
+    /// The tmux sessions komrade did not start: neither a session nor the
+    /// shell of a worktree.
+    #[serde(default)]
+    pub tmux_sessions: Vec<OverviewTmuxSession>,
+}
+
+/// A tmux session komrade did not start.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OverviewTmuxSession {
+    pub name: String,
+    /// Whether a tmux client shows it.
+    pub attached: bool,
+    /// In window order.
+    pub windows: Vec<OverviewTmuxWindow>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OverviewTmuxWindow {
+    pub index: u32,
+    pub name: String,
+    /// Whether it is the session's current window.
+    pub active: bool,
 }
 
 /// What changed on the machine, for the daemon to look at now instead of at
@@ -128,11 +150,20 @@ mod tests {
                 pull_request: None,
                 sessions: Vec::new(),
             }],
+            tmux_sessions: vec![OverviewTmuxSession {
+                name: "notes".to_string(),
+                attached: true,
+                windows: vec![OverviewTmuxWindow {
+                    index: 0,
+                    name: "zsh".to_string(),
+                    active: true,
+                }],
+            }],
         };
         let json = serde_json::to_string(&overview).unwrap();
         assert_eq!(
             json,
-            r#"{"groups":[{"path":"/work/app","worktrees":[{"path":"/work/app/login","branch":"feat/login","shell_live":false,"build_dirs":[{"path":"api/target","bytes":1024}],"pull_request":{"number":83,"title":"add login","state":"open","is_draft":false,"base":"main","url":"https://github.com/acme/app/pull/83"},"sessions":[{"id":"a1b2c3d4","branch":"feat/login","prompt":"add login form","created_at":"2026-06-25T14:32:00Z","is_stale":false,"live":true}]}]}],"ungrouped":[{"path":"/elsewhere/tool","branch":null,"shell_live":true,"build_dirs":null,"pull_request":null,"sessions":[]}]}"#
+            r#"{"groups":[{"path":"/work/app","worktrees":[{"path":"/work/app/login","branch":"feat/login","shell_live":false,"build_dirs":[{"path":"api/target","bytes":1024}],"pull_request":{"number":83,"title":"add login","state":"open","is_draft":false,"base":"main","url":"https://github.com/acme/app/pull/83"},"sessions":[{"id":"a1b2c3d4","branch":"feat/login","prompt":"add login form","created_at":"2026-06-25T14:32:00Z","is_stale":false,"live":true}]}]}],"ungrouped":[{"path":"/elsewhere/tool","branch":null,"shell_live":true,"build_dirs":null,"pull_request":null,"sessions":[]}],"tmux_sessions":[{"name":"notes","attached":true,"windows":[{"index":0,"name":"zsh","active":true}]}]}"#
         );
         let back: Overview = serde_json::from_str(&json).unwrap();
         assert_eq!(back, overview);

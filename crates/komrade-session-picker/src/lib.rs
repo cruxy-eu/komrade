@@ -8,7 +8,7 @@ mod ui;
 pub use app::Choice;
 pub use rows::{
     PickerBuildDir, PickerData, PickerPullRequest, PickerPullRequestState, PickerSession,
-    PickerWorktree,
+    PickerTmuxSession, PickerTmuxWindow, PickerWorktree,
 };
 
 use app::{Action, App, Done};
@@ -18,7 +18,7 @@ use ratatui::crossterm::event::{self, Event, KeyEventKind};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use thiserror::Error;
 
 /// Where the picker reads what it lists. It is read on a background thread,
@@ -26,6 +26,10 @@ use thiserror::Error;
 /// the keys.
 pub trait PickerSource: Send + Sync + 'static {
     fn load(&self) -> PickerData;
+
+    /// What the tmux session called `tmux_session` shows right now, or
+    /// `None` when it cannot be read.
+    fn preview(&self, tmux_session: &str) -> Option<String>;
 }
 
 /// What the picker does without closing. Each runs on a background thread;
@@ -66,6 +70,9 @@ pub struct Picker<S> {
 impl<S: PickerSource + PickerActions> Picker<S> {
     /// How long the picker waits for a key before it looks for fresh data.
     const KEY_WAIT: Duration = Duration::from_millis(100);
+
+    /// How long a tmux session's preview is shown before it is read again.
+    const PREVIEW_INTERVAL: Duration = Duration::from_secs(1);
 
     /// How long after a read the source is read again.
     const REFRESH_INTERVAL: Duration = Duration::from_secs(5);
@@ -116,9 +123,30 @@ impl<S: PickerSource + PickerActions> Picker<S> {
         refresh: &Sender<()>,
     ) -> Result<Choice, PickerError> {
         let (done_tx, done_rx) = mpsc::channel();
+        let (preview_tx, preview_rx) = mpsc::channel();
+        let mut previewed: Option<(String, Instant)> = None;
         loop {
             while let Ok(fresh) = data.try_recv() {
                 app.set_data(fresh);
+            }
+            while let Ok((name, text)) = preview_rx.try_recv() {
+                app.set_preview(name, text);
+            }
+            if let Some(name) = app.selected_tmux() {
+                let fresh = previewed.as_ref().is_some_and(|(shown, at)| {
+                    shown == name && at.elapsed() < Self::PREVIEW_INTERVAL
+                });
+                if !fresh {
+                    previewed = Some((name.to_string(), Instant::now()));
+                    let source = Arc::clone(actions);
+                    let preview = preview_tx.clone();
+                    let name = name.to_string();
+                    std::thread::spawn(move || {
+                        if let Some(text) = source.preview(&name) {
+                            let _ = preview.send((name, text));
+                        }
+                    });
+                }
             }
             while let Ok((action, result)) = done_rx.try_recv() {
                 app.finish(&action, result);

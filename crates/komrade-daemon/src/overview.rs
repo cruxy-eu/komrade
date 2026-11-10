@@ -10,8 +10,10 @@ use std::time::Duration;
 use komrade_api_server::{OverviewOps, ServerError};
 use komrade_api_spec::{
     Event, Overview, OverviewBuildDir, OverviewGroup, OverviewPullRequest,
-    OverviewPullRequestState, OverviewSession, OverviewWorktree, RefreshOverviewRequest,
+    OverviewPullRequestState, OverviewSession, OverviewTmuxSession, OverviewTmuxWindow,
+    OverviewWorktree, RefreshOverviewRequest,
 };
+use komrade_tmux::TmuxSession;
 use komrade_github::{GhCli, PullRequest, PullRequestSource, PullRequestState, PullRequests};
 use komrade_machine::workspace::{Workspace, WorkspaceCache, WorkspaceWorktree};
 use komrade_machine::{Client, DefaultContext, ListSessionsOpts, Pty, PtyBackend, SessionEntry};
@@ -165,12 +167,33 @@ impl CoreOverview {
         }
     }
 
+    fn tmux_session(session: TmuxSession) -> OverviewTmuxSession {
+        OverviewTmuxSession {
+            name: session.name,
+            attached: session.attached,
+            windows: session
+                .windows
+                .into_iter()
+                .map(|window| OverviewTmuxWindow {
+                    index: window.index,
+                    name: window.name,
+                    active: window.active,
+                })
+                .collect(),
+        }
+    }
+
     fn overview(
         workspace: Workspace,
         mut sessions: SessionsByPath,
         pull_requests: &PullRequests,
+        tmux_sessions: Vec<TmuxSession>,
     ) -> Overview {
         Overview {
+            tmux_sessions: tmux_sessions
+                .into_iter()
+                .map(Self::tmux_session)
+                .collect(),
             groups: workspace
                 .groups
                 .into_iter()
@@ -212,8 +235,10 @@ impl OverviewOps for CoreOverview {
             tokio::task::spawn_blocking(move || {
                 let mut unscanned = Vec::new();
                 let mut sessions = SessionsByPath::new();
+                let mut session_names = Vec::new();
                 for entry in entries {
                     let session = &entry.session;
+                    session_names.push(session.pty_name());
                     let live = !session.is_stale()
                         && client
                             .pty()
@@ -225,7 +250,13 @@ impl OverviewOps for CoreOverview {
                         .or_default()
                         .push(Self::session(entry, live));
                 }
-                Self::overview(cache.workspace(unscanned), sessions, &pull_requests)
+                let workspace = cache.workspace(unscanned);
+                let all = client
+                    .pty()
+                    .and_then(|backend| backend.sessions().ok())
+                    .unwrap_or_default();
+                let tmux_sessions = workspace.other_tmux_sessions(all, &session_names);
+                Self::overview(workspace, sessions, &pull_requests, tmux_sessions)
             })
             .await
             .map_err(IntoServerError::into_server_error)
@@ -479,7 +510,20 @@ mod tests {
             (PathBuf::from("/elsewhere/tool"), vec![session("c3")]),
         ]);
 
-        let overview = CoreOverview::overview(workspace, sessions, &PullRequests::default());
+        let tmux_sessions = vec![TmuxSession {
+            name: "notes".to_string(),
+            attached: true,
+            windows: Vec::new(),
+        }];
+
+        let overview = CoreOverview::overview(
+            workspace,
+            sessions,
+            &PullRequests::default(),
+            tmux_sessions,
+        );
+        assert_eq!(overview.tmux_sessions[0].name, "notes");
+        assert!(overview.tmux_sessions[0].attached);
 
         assert_eq!(overview.groups[0].path, "/work");
         assert_eq!(

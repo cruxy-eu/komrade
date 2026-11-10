@@ -8,6 +8,7 @@ use std::sync::RwLock;
 use globset::Glob;
 use komrade_git::{GitBackend, GitoxideBackend};
 use komrade_pty::{Pty, PtyBackend, PtyName};
+use komrade_tmux::TmuxSession;
 
 use crate::config::{Config, WorkspaceConfig};
 use crate::worktree::expand_path;
@@ -263,6 +264,31 @@ pub struct Workspace {
 }
 
 impl Workspace {
+    /// The tmux sessions among `all` that komrade did not start: neither a
+    /// komrade session, named in `session_names`, nor the shell of one of
+    /// this workspace's worktrees.
+    pub fn other_tmux_sessions(
+        &self,
+        all: Vec<TmuxSession>,
+        session_names: &[PtyName],
+    ) -> Vec<TmuxSession> {
+        let shell_names: Vec<PtyName> = self
+            .groups
+            .iter()
+            .flat_map(|group| &group.worktrees)
+            .chain(&self.ungrouped)
+            .map(WorkspaceWorktree::pty_name)
+            .collect();
+        all.into_iter()
+            .filter(|session| {
+                !session_names
+                    .iter()
+                    .chain(&shell_names)
+                    .any(|name| name.as_str() == session.name)
+            })
+            .collect()
+    }
+
     /// Put every worktree in the deepest group directory containing it.
     /// Group directories without worktrees are left out.
     fn arrange(group_dirs: &[PathBuf], mut worktrees: Vec<WorkspaceWorktree>) -> Self {
@@ -730,6 +756,29 @@ mod tests {
         );
         assert_eq!(worktrees[2].repository, worktrees[0].repository);
         assert_eq!(worktrees[1].repository, Some(root.join("clones/beta/.git")));
+    }
+
+    #[test]
+    fn tmux_sessions_komrade_started_are_not_other_sessions() {
+        let workspace = Workspace {
+            groups: vec![WorkspaceGroup {
+                path: PathBuf::from("/work"),
+                worktrees: vec![worktree(PathBuf::from("/work/my.app"), "main")],
+            }],
+            ungrouped: Vec::new(),
+        };
+        let tmux = |name: &str| TmuxSession {
+            name: name.to_string(),
+            attached: false,
+            windows: Vec::new(),
+        };
+
+        let others = workspace.other_tmux_sessions(
+            vec![tmux("my_app"), tmux("fix-login"), tmux("notes")],
+            &[PtyName::new("fix-login")],
+        );
+
+        assert_eq!(others, vec![tmux("notes")]);
     }
 
     #[test]

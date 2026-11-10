@@ -81,6 +81,7 @@ mod test_support {
                 Ok(Overview {
                     groups: Vec::new(),
                     ungrouped: Vec::new(),
+                    tmux_sessions: Vec::new(),
                 })
             }
         }

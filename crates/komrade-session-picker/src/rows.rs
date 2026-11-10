@@ -95,6 +95,34 @@ impl PickerWorktree {
     }
 }
 
+/// A tmux session komrade did not start.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PickerTmuxSession {
+    pub name: String,
+    /// Whether a tmux client shows it.
+    pub attached: bool,
+    /// In window order.
+    pub windows: Vec<PickerTmuxWindow>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PickerTmuxWindow {
+    pub index: u32,
+    pub name: String,
+    /// Whether it is the session's current window.
+    pub active: bool,
+}
+
+impl PickerTmuxSession {
+    pub(crate) fn matches(&self, query: &str) -> bool {
+        self.name.to_lowercase().contains(query)
+            || self
+                .windows
+                .iter()
+                .any(|window| window.name.to_lowercase().contains(query))
+    }
+}
+
 /// Everything the picker lists, as one consistent read.
 #[derive(Debug, Clone, Default)]
 pub struct PickerData {
@@ -104,6 +132,8 @@ pub struct PickerData {
     /// The directories that group worktrees and sessions. One outside every
     /// group is grouped by its parent directory.
     pub groups: Vec<PathBuf>,
+    /// The tmux sessions komrade did not start, listed last.
+    pub tmux_sessions: Vec<PickerTmuxSession>,
 }
 
 /// Worktrees listed together: those in one configured group directory, or,
@@ -116,6 +146,9 @@ pub struct Group {
     pub label: String,
     /// The worktree to run `session start` from, if the group has a usable one.
     pub create_from: Option<PathBuf>,
+    /// Whether it holds the tmux sessions komrade did not start, instead
+    /// of the worktrees of a directory.
+    pub is_tmux: bool,
 }
 
 impl Group {
@@ -125,6 +158,17 @@ impl Group {
             path,
             label,
             create_from: None,
+            is_tmux: false,
+        }
+    }
+
+    /// The group of the tmux sessions komrade did not start.
+    fn tmux() -> Self {
+        Self {
+            path: PathBuf::from("tmux"),
+            label: "tmux sessions".to_string(),
+            create_from: None,
+            is_tmux: true,
         }
     }
 
@@ -142,13 +186,17 @@ impl Group {
 pub enum Row {
     Group(usize),
     Session { group: usize, session: usize },
+    Tmux { group: usize, session: usize },
     Worktree { group: usize, worktree: usize },
 }
 
 impl Row {
     pub(crate) fn group(self) -> usize {
         match self {
-            Row::Group(group) | Row::Session { group, .. } | Row::Worktree { group, .. } => group,
+            Row::Group(group)
+            | Row::Session { group, .. }
+            | Row::Tmux { group, .. }
+            | Row::Worktree { group, .. } => group,
         }
     }
 }
@@ -209,6 +257,7 @@ impl Rows {
         sessions: &[PickerSession],
         worktrees: &[PickerWorktree],
         group_dirs: &[PathBuf],
+        tmux_sessions: &[PickerTmuxSession],
         current_worktree: Option<&Path>,
     ) -> Self {
         let mut builder = GroupBuilder::new();
@@ -254,15 +303,31 @@ impl Rows {
         }
 
         let GroupBuilder {
-            groups,
+            mut groups,
             mut members,
             ..
         } = builder;
 
+        if !tmux_sessions.is_empty() {
+            let group = groups.len();
+            groups.push(Group::tmux());
+            members.push(
+                tmux_sessions
+                    .iter()
+                    .enumerate()
+                    .map(|(session, entry)| (entry.name.clone(), Row::Tmux { group, session }))
+                    .collect(),
+            );
+        }
+
         let mut order: Vec<usize> = (0..groups.len()).collect();
         order.sort_by_key(|&group| {
             let is_current = current_group.as_ref() == Some(&groups[group].path);
-            (!is_current, groups[group].label.clone())
+            (
+                !is_current,
+                groups[group].is_tmux,
+                groups[group].label.clone(),
+            )
         });
 
         let mut rows = Vec::new();
@@ -323,7 +388,7 @@ mod tests {
             session("/repos/beta/fix-b", "fix/b"),
             session("/repos/alpha/0.1/feat-c", "feat/c"),
         ];
-        let rows = Rows::build(&sessions, &[], &[], Some(Path::new("/repos/beta/main")));
+        let rows = Rows::build(&sessions, &[], &[], &[], Some(Path::new("/repos/beta/main")));
 
         let labels: Vec<&str> = rows.groups.iter().map(|g| g.label.as_str()).collect();
         assert_eq!(labels, vec!["/repos/beta", "/repos/alpha/0.1"]);
@@ -359,7 +424,7 @@ mod tests {
             worktree("/repos/alpha/main", "main"),
             worktree("/repos/alpha/feat-a", "feat/a"),
         ];
-        let rows = Rows::build(&sessions, &worktrees, &[], None);
+        let rows = Rows::build(&sessions, &worktrees, &[], &[], None);
 
         assert_eq!(
             rows.rows,
@@ -394,6 +459,7 @@ mod tests {
             &sessions,
             &worktrees,
             &group_dirs,
+            &[],
             Some(Path::new("/repos/kp/0.19/main")),
         );
 
@@ -415,9 +481,42 @@ mod tests {
     }
 
     #[test]
+    fn tmux_sessions_are_listed_last_in_their_own_group() {
+        let sessions = vec![session("/repos/zeta/feat-a", "feat/a")];
+        let tmux = |name: &str| PickerTmuxSession {
+            name: name.to_string(),
+            attached: false,
+            windows: Vec::new(),
+        };
+        let rows = Rows::build(&sessions, &[], &[], &[tmux("work"), tmux("notes")], None);
+
+        assert_eq!(
+            rows.rows,
+            vec![
+                Row::Group(0),
+                Row::Session {
+                    group: 0,
+                    session: 0
+                },
+                Row::Group(1),
+                Row::Tmux {
+                    group: 1,
+                    session: 1
+                },
+                Row::Tmux {
+                    group: 1,
+                    session: 0
+                },
+            ]
+        );
+        assert_eq!(rows.groups[1].label, "tmux sessions");
+        assert_eq!(rows.groups[1].create_from, None);
+    }
+
+    #[test]
     fn group_without_usable_worktree_cannot_create() {
         let sessions = vec![session("/repos/gone/feat-a", "feat/a")];
-        let rows = Rows::build(&sessions, &[], &[], None);
+        let rows = Rows::build(&sessions, &[], &[], &[], None);
         assert_eq!(rows.groups[0].create_from, None);
     }
 }

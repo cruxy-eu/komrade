@@ -17,7 +17,8 @@ use komrade_machine::workspace::{BuildDirs, Workspace, WorkspaceCache, Workspace
 use komrade_pty::PtyName;
 use komrade_session_picker::{
     Choice, Picker, PickerActions, PickerBuildDir, PickerData, PickerPullRequest,
-    PickerPullRequestState, PickerSession, PickerSource, PickerWorktree,
+    PickerPullRequestState, PickerSession, PickerSource, PickerTmuxSession, PickerTmuxWindow,
+    PickerWorktree,
 };
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -93,6 +94,20 @@ pub async fn pick(args: PickArgs) -> Result<(), CmdError> {
             .or_raise(|| CmdError::failed("Failed to open the worktree"))?;
             Ok(())
         }
+        Choice::OpenTmux(name) => {
+            let backend = client
+                .pty()
+                .ok_or_raise(|| CmdError::failed("No PTY backend available"))?;
+            let pty = backend
+                .connect(&PtyName::new(name))
+                .or_raise(|| CmdError::failed("The tmux session is gone"))?;
+            match mode {
+                OpenMode::Switch => pty.switch_to(),
+                OpenMode::Attach => pty.attach(),
+            }
+            .or_raise(|| CmdError::failed("Failed to open the tmux session"))?;
+            Ok(())
+        }
         Choice::Create { cwd, prompt } => {
             let target = args
                 .global
@@ -124,6 +139,8 @@ struct MachineOverview {
     groups: Vec<PathBuf>,
     worktrees: Vec<PickerWorktree>,
     live_sessions: HashSet<SessionId>,
+    /// The tmux sessions komrade did not start.
+    tmux_sessions: Vec<PickerTmuxSession>,
 }
 
 impl MachineOverview {
@@ -166,9 +183,36 @@ impl MachineOverview {
             .filter(|session| !session.is_stale() && client.pty_alive(&session.pty_name()))
             .map(|session| session.id.clone())
             .collect();
+        let workspace = cache.workspace(Vec::new());
+        let session_names: Vec<PtyName> = entries
+            .iter()
+            .map(|entry| entry.session.pty_name())
+            .collect();
+        let all = client
+            .pty()
+            .and_then(|backend| backend.sessions().ok())
+            .unwrap_or_default();
+        let tmux_sessions = workspace
+            .other_tmux_sessions(all, &session_names)
+            .into_iter()
+            .map(|session| PickerTmuxSession {
+                name: session.name,
+                attached: session.attached,
+                windows: session
+                    .windows
+                    .into_iter()
+                    .map(|window| PickerTmuxWindow {
+                        index: window.index,
+                        name: window.name,
+                        active: window.active,
+                    })
+                    .collect(),
+            })
+            .collect();
         Self {
             live_sessions,
-            ..Self::from(cache.workspace(Vec::new()))
+            tmux_sessions,
+            ..Self::from(workspace)
         }
     }
 }
@@ -192,7 +236,25 @@ impl From<Overview> for MachineOverview {
             .filter(|session| session.live)
             .map(|session| session.id.clone())
             .collect();
+        let tmux_sessions = overview
+            .tmux_sessions
+            .into_iter()
+            .map(|session| PickerTmuxSession {
+                name: session.name,
+                attached: session.attached,
+                windows: session
+                    .windows
+                    .into_iter()
+                    .map(|window| PickerTmuxWindow {
+                        index: window.index,
+                        name: window.name,
+                        active: window.active,
+                    })
+                    .collect(),
+            })
+            .collect();
         Self {
+            tmux_sessions,
             groups,
             worktrees: worktrees
                 .into_iter()
@@ -260,6 +322,7 @@ impl From<Workspace> for MachineOverview {
             groups,
             worktrees,
             live_sessions: HashSet::new(),
+            tmux_sessions: Vec::new(),
         }
     }
 }
@@ -308,8 +371,16 @@ impl PickerSource for MachineSource {
                     .collect(),
                 worktrees: machine.worktrees,
                 groups: machine.groups,
+                tmux_sessions: machine.tmux_sessions,
             }
         })
+    }
+
+    fn preview(&self, tmux_session: &str) -> Option<String> {
+        self.client
+            .pty()?
+            .preview(&PtyName::new(tmux_session))
+            .ok()
     }
 }
 
@@ -440,7 +511,9 @@ impl WorktreePtyName for PickerWorktree {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use komrade_api_client::{OverviewGroup, OverviewSession};
+    use komrade_api_client::{
+        OverviewGroup, OverviewSession, OverviewTmuxSession, OverviewTmuxWindow,
+    };
 
     fn session(id: &str, live: bool) -> OverviewSession {
         OverviewSession {
@@ -475,6 +548,15 @@ mod tests {
                 ],
             }],
             ungrouped: vec![worktree("/elsewhere/tool", false, vec![session("c3", true)])],
+            tmux_sessions: vec![OverviewTmuxSession {
+                name: "notes".to_string(),
+                attached: true,
+                windows: vec![OverviewTmuxWindow {
+                    index: 0,
+                    name: "zsh".to_string(),
+                    active: true,
+                }],
+            }],
         };
 
         let machine = MachineOverview::from(overview);
@@ -509,6 +591,18 @@ mod tests {
         assert_eq!(
             machine.live_sessions,
             HashSet::from([SessionId::from("a1"), SessionId::from("c3")])
+        );
+        assert_eq!(
+            machine.tmux_sessions,
+            vec![PickerTmuxSession {
+                name: "notes".to_string(),
+                attached: true,
+                windows: vec![PickerTmuxWindow {
+                    index: 0,
+                    name: "zsh".to_string(),
+                    active: true,
+                }],
+            }]
         );
     }
 }

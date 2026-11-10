@@ -21,7 +21,7 @@ impl<C: Context> TmuxPtyBackend<C> {
         Self { ctx }
     }
 
-    fn client(&self) -> Client<&C::Backend> {
+    pub(super) fn client(&self) -> Client<&C::Backend> {
         Client::with_backend(self.ctx.backend())
     }
 }

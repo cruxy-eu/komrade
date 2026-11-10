@@ -21,7 +21,8 @@ pub use issue_title::{IssueTitle, IssueTitleError};
 pub use komrade_kernel::SessionId;
 pub use overview::{
     Overview, OverviewBuildDir, OverviewGroup, OverviewPullRequest, OverviewPullRequestState,
-    OverviewSession, OverviewWorktree, RefreshOverviewRequest,
+    OverviewSession, OverviewTmuxSession, OverviewTmuxWindow, OverviewWorktree,
+    RefreshOverviewRequest,
 };
 pub use phase_id::PhaseId;
 pub use session::SessionSummary;

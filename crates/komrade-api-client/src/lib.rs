@@ -20,7 +20,7 @@ pub use komrade_api_spec::{
     CreateIssueRequest, DeleteIssueOptions, Event, HealthResponse, IssueNumber, IssueSummary,
     IssueTitle, IssueTitleError, ListIssuesResponse, MoveIssueRequest, Overview, OverviewBuildDir,
     OverviewGroup, OverviewPullRequest, OverviewPullRequestState, OverviewSession,
-    OverviewWorktree, Phase, PhaseAction, PhaseId,
+    OverviewTmuxSession, OverviewTmuxWindow, OverviewWorktree, Phase, PhaseAction, PhaseId,
     RefreshOverviewRequest, SessionId, SessionSummary, StartIssueRequest, Workflow,
 };
 

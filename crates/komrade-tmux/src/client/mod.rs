@@ -12,6 +12,7 @@ pub trait Backend: Send + Sync {
 pub trait Operations<B: Backend> {
     fn is_available(&self) -> bool;
     fn attach_session(&self, target: &str) -> AttachSession<'_, B>;
+    fn capture_pane(&self, target: &str) -> CapturePane<'_, B>;
     fn find_window(&self, match_string: &str) -> FindWindow<'_, B>;
     fn has_session(&self, target: &str) -> HasSession<'_, B>;
     fn kill_session(&self, target: &str) -> KillSession<'_, B>;
@@ -51,6 +52,10 @@ impl<B: Backend> Operations<B> for Client<B> {
 
     fn has_session(&self, target: &str) -> HasSession<'_, B> {
         HasSession::new(&self.backend, target)
+    }
+
+    fn capture_pane(&self, target: &str) -> CapturePane<'_, B> {
+        CapturePane::new(&self.backend, target)
     }
 
     fn kill_session(&self, target: &str) -> KillSession<'_, B> {
