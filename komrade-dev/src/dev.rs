@@ -96,6 +96,13 @@ impl OverviewOps for DevOverview {
             })
         }
     }
+
+    fn refresh(
+        &self,
+        _request: komrade_api_spec::RefreshOverviewRequest,
+    ) -> impl Future<Output = Result<Overview, ServerError>> + Send {
+        self.get()
+    }
 }
 
 /// Seeded session operations for local UI development, backed by mutable

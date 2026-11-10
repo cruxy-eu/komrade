@@ -1,4 +1,4 @@
-use crate::rows::{PickerData, PickerSession, PickerWorktree, Row, Rows};
+use crate::rows::{PickerBuildDir, PickerData, PickerSession, PickerWorktree, Row, Rows};
 use komrade_session::{Session, SessionId};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use std::path::{Path, PathBuf};
@@ -17,11 +17,26 @@ pub enum Choice {
     Quit,
 }
 
+/// Something the picker does without closing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Action {
+    /// Delete the build directories of the worktree at `worktree`.
+    Clean {
+        worktree: PathBuf,
+        /// The worktree's directory name, for messages.
+        name: String,
+        /// What will be deleted, when it has been measured.
+        build_dirs: Option<Vec<PickerBuildDir>>,
+    },
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Mode {
     Normal,
     Search,
     Create { group: usize, input: String },
+    /// Asking before `Action` runs.
+    Confirm(Action),
 }
 
 /// What a row stands for, to find it again after the data changed.
@@ -41,6 +56,10 @@ pub(crate) struct App {
     pub(crate) mode: Mode,
     pub(crate) query: String,
     pub(crate) status: Option<String>,
+    /// What an action is doing or did.
+    pub(crate) notice: Option<String>,
+    /// Confirmed actions the picker has yet to start.
+    actions: Vec<Action>,
     /// Whether the first read has arrived.
     pub(crate) loaded: bool,
     current_worktree: Option<PathBuf>,
@@ -58,6 +77,8 @@ impl App {
             mode: Mode::Normal,
             query: String::new(),
             status: None,
+            notice: None,
+            actions: Vec::new(),
             loaded: false,
             current_worktree,
         }
@@ -123,8 +144,47 @@ impl App {
         }
     }
 
+    /// The confirmed actions, each handed out once.
+    pub(crate) fn take_actions(&mut self) -> Vec<Action> {
+        std::mem::take(&mut self.actions)
+    }
+
+    /// Show how `action` ended.
+    pub(crate) fn finish(&mut self, action: &Action, result: Result<u64, String>) {
+        let Action::Clean { name, .. } = action;
+        match result {
+            Ok(freed) => {
+                self.notice = Some(format!("freed {} in {name}", Self::size(freed)));
+            }
+            Err(message) => {
+                self.notice = None;
+                self.status = Some(format!("cleaning {name} failed: {message}"));
+            }
+        }
+    }
+
+    /// `bytes` as a short size, e.g. `1.7 GB`.
+    pub(crate) fn size(bytes: u64) -> String {
+        const UNITS: [(&str, u64); 3] = [("GB", 1 << 30), ("MB", 1 << 20), ("KB", 1 << 10)];
+        for (unit, factor) in UNITS {
+            if bytes >= factor {
+                return format!("{:.1} {unit}", bytes as f64 / factor as f64);
+            }
+        }
+        format!("{bytes} B")
+    }
+
+    /// The build directories of the worktree at `path`, when measured.
+    pub(crate) fn build_dirs_at(&self, path: &Path) -> Option<&[PickerBuildDir]> {
+        self.worktrees
+            .iter()
+            .find(|worktree| worktree.path == path)
+            .and_then(|worktree| worktree.build_dirs.as_deref())
+    }
+
     pub(crate) fn handle_key(&mut self, key: KeyEvent) -> Option<Choice> {
         self.status = None;
+        self.notice = None;
         if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('c') {
             return Some(Choice::Quit);
         }
@@ -135,6 +195,10 @@ impl App {
                 None
             }
             Mode::Create { .. } => self.handle_create(key),
+            Mode::Confirm(_) => {
+                self.handle_confirm(key);
+                None
+            }
         }
     }
 
@@ -146,6 +210,7 @@ impl App {
             KeyCode::Char('G') => self.cursor = self.visible.len().saturating_sub(1),
             KeyCode::Char('/') => self.mode = Mode::Search,
             KeyCode::Char('n') | KeyCode::Char('i') => self.open_create(),
+            KeyCode::Char('x') => self.open_clean(),
             KeyCode::Enter => return self.activate(),
             KeyCode::Char('q') | KeyCode::Esc => return Some(Choice::Quit),
             _ => {}
@@ -165,6 +230,50 @@ impl App {
                 self.open_create();
                 None
             }
+        }
+    }
+
+    fn open_clean(&mut self) {
+        let (worktree, name) = match self.selected_row() {
+            Some(Row::Session { session, .. }) => {
+                let entry = &self.sessions[session];
+                if entry.session.is_stale() {
+                    self.status = Some("the worktree is gone".to_string());
+                    return;
+                }
+                (entry.session.path.clone(), entry.dir_name().to_string())
+            }
+            Some(Row::Worktree { worktree, .. }) => {
+                let entry = &self.worktrees[worktree];
+                (entry.path.clone(), entry.dir_name().to_string())
+            }
+            Some(Row::Group(_)) | None => return,
+        };
+        let build_dirs = self.build_dirs_at(&worktree).map(<[_]>::to_vec);
+        if build_dirs.as_ref().is_some_and(Vec::is_empty) {
+            self.notice = Some(format!("no build directories in {name}"));
+            return;
+        }
+        self.mode = Mode::Confirm(Action::Clean {
+            worktree,
+            name,
+            build_dirs,
+        });
+    }
+
+    fn handle_confirm(&mut self, key: KeyEvent) {
+        let Mode::Confirm(action) = &self.mode else {
+            return;
+        };
+        match key.code {
+            KeyCode::Char('y') | KeyCode::Enter => {
+                let Action::Clean { name, .. } = action;
+                self.notice = Some(format!("cleaning {name}…"));
+                self.actions.push(action.clone());
+                self.mode = Mode::Normal;
+            }
+            KeyCode::Char('n') | KeyCode::Esc => self.mode = Mode::Normal,
+            _ => {}
         }
     }
 
@@ -307,6 +416,7 @@ mod tests {
             path: PathBuf::from(path),
             branch: Some("main".to_string()),
             live: false,
+            build_dirs: None,
         }
     }
 
@@ -481,6 +591,97 @@ mod tests {
         });
 
         assert_eq!(app.mode, Mode::Normal);
+    }
+
+    fn measured(path: &str, build_dirs: Vec<(&str, u64)>) -> PickerWorktree {
+        PickerWorktree {
+            build_dirs: Some(
+                build_dirs
+                    .into_iter()
+                    .map(|(path, bytes)| PickerBuildDir {
+                        path: PathBuf::from(path),
+                        bytes,
+                    })
+                    .collect(),
+            ),
+            ..worktree(path)
+        }
+    }
+
+    #[test]
+    fn x_asks_first_and_y_cleans_the_selected_worktree() {
+        let mut app = app();
+        let mut fresh = data();
+        fresh.worktrees = vec![measured("/repos/alpha/main", vec![("target", 2048)])];
+        app.set_data(fresh);
+        app.handle_key(key(KeyCode::Char('G')));
+
+        app.handle_key(key(KeyCode::Char('x')));
+        assert!(matches!(app.mode, Mode::Confirm(_)));
+        assert!(app.take_actions().is_empty());
+
+        app.handle_key(key(KeyCode::Char('y')));
+        assert_eq!(app.mode, Mode::Normal);
+        let actions = app.take_actions();
+        assert!(matches!(
+            &actions[..],
+            [Action::Clean { worktree, name, .. }]
+                if worktree == Path::new("/repos/alpha/main") && name == "main"
+        ));
+        assert!(app.take_actions().is_empty());
+
+        app.finish(&actions[0], Ok(2048));
+        assert_eq!(app.notice.as_deref(), Some("freed 2.0 KB in main"));
+    }
+
+    #[test]
+    fn esc_cancels_cleaning() {
+        let mut app = app();
+        app.handle_key(key(KeyCode::Char('G')));
+        app.handle_key(key(KeyCode::Char('x')));
+        app.handle_key(key(KeyCode::Esc));
+
+        assert_eq!(app.mode, Mode::Normal);
+        assert!(app.take_actions().is_empty());
+    }
+
+    #[test]
+    fn x_on_a_worktree_without_build_dirs_only_says_so() {
+        let mut app = app();
+        let mut fresh = data();
+        fresh.worktrees = vec![measured("/repos/alpha/main", Vec::new())];
+        app.set_data(fresh);
+        app.handle_key(key(KeyCode::Char('G')));
+
+        app.handle_key(key(KeyCode::Char('x')));
+
+        assert_eq!(app.mode, Mode::Normal);
+        assert_eq!(app.notice.as_deref(), Some("no build directories in main"));
+    }
+
+    #[test]
+    fn a_failed_clean_shows_the_error() {
+        let mut app = app();
+        let action = Action::Clean {
+            worktree: PathBuf::from("/repos/alpha/main"),
+            name: "main".to_string(),
+            build_dirs: None,
+        };
+
+        app.finish(&action, Err("permission denied".to_string()));
+
+        assert_eq!(
+            app.status.as_deref(),
+            Some("cleaning main failed: permission denied")
+        );
+    }
+
+    #[test]
+    fn sizes_use_the_largest_fitting_unit() {
+        assert_eq!(App::size(512), "512 B");
+        assert_eq!(App::size(1536), "1.5 KB");
+        assert_eq!(App::size(5 << 20), "5.0 MB");
+        assert_eq!(App::size(3 << 30), "3.0 GB");
     }
 
     #[test]

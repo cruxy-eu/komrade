@@ -19,8 +19,8 @@ pub use workflow::{WorkflowApi, WorkflowError};
 pub use komrade_api_spec::{
     CreateIssueRequest, DeleteIssueOptions, Event, HealthResponse, IssueNumber, IssueSummary,
     IssueTitle, IssueTitleError, ListIssuesResponse, MoveIssueRequest, Overview, OverviewBuildDir,
-    OverviewGroup, OverviewSession, OverviewWorktree, Phase, PhaseAction, PhaseId, SessionId,
-    SessionSummary, StartIssueRequest, Workflow,
+    OverviewGroup, OverviewSession, OverviewWorktree, Phase, PhaseAction, PhaseId,
+    RefreshOverviewRequest, SessionId, SessionSummary, StartIssueRequest, Workflow,
 };
 
 #[derive(Clone)]

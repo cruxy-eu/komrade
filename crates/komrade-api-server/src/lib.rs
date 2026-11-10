@@ -20,6 +20,7 @@ pub fn router<S: ServerOps>(ops: Arc<S>) -> Router {
         .route("/health", get(routes::health::health))
         .route("/events", get(routes::events::events::<S>))
         .route("/overview", get(routes::overview::get::<S>))
+        .route("/overview/refresh", post(routes::overview::refresh::<S>))
         .route("/sessions", get(routes::sessions::list::<S>))
         .route("/sessions/{id}", delete(routes::sessions::remove::<S>))
         .route("/sessions/{id}/open", post(routes::sessions::open::<S>))
@@ -82,6 +83,13 @@ mod test_support {
                     ungrouped: Vec::new(),
                 })
             }
+        }
+
+        fn refresh(
+            &self,
+            _request: komrade_api_spec::RefreshOverviewRequest,
+        ) -> impl std::future::Future<Output = Result<Overview, ServerError>> + Send {
+            self.get()
         }
     }
 

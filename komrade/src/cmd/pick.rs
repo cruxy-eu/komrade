@@ -4,16 +4,19 @@
 use crate::cmd::CmdError;
 use crate::cmd::global::{GlobalArgs, HasGlobalArgs, ToClient};
 use clap::Args;
-use komrade_api_client::{ApiClient, Overview, OverviewWorktree, SessionId};
+use komrade_api_client::{
+    ApiClient, Overview, OverviewWorktree, RefreshOverviewRequest, SessionId,
+};
 use komrade_dirs::KomradeDirs;
 use komrade_machine::client::{
     DefaultContext, ListSessionsOpts, OpenMode, OpenSessionOpts, SessionEntry, StartSessionOpts,
 };
 use komrade_machine::prelude::*;
-use komrade_machine::workspace::{Workspace, WorkspaceCache, WorkspaceWorktree};
+use komrade_machine::workspace::{BuildDirs, Workspace, WorkspaceCache, WorkspaceWorktree};
 use komrade_pty::PtyName;
 use komrade_session_picker::{
-    Choice, Picker, PickerData, PickerSession, PickerSource, PickerWorktree,
+    Choice, Picker, PickerActions, PickerBuildDir, PickerData, PickerSession, PickerSource,
+    PickerWorktree,
 };
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -125,14 +128,19 @@ impl MachineOverview {
     /// How long the daemon gets to answer before the picker scans itself.
     const DAEMON_TIMEOUT: Duration = Duration::from_secs(2);
 
-    /// The daemon's overview, or `None` when no daemon answers on `socket`.
-    async fn from_daemon(socket: Option<PathBuf>) -> Option<Self> {
+    /// A client for the daemon on `socket`, or on the default socket.
+    fn daemon(socket: Option<PathBuf>) -> Option<ApiClient> {
         let socket = socket.or_else(|| {
             KomradeDirs::from_env()
                 .ok()
                 .map(|dirs| dirs.socket("daemon"))
         })?;
-        let client = ApiClient::unix(socket).ok()?;
+        ApiClient::unix(socket).ok()
+    }
+
+    /// The daemon's overview, or `None` when no daemon answers on `socket`.
+    async fn from_daemon(socket: Option<PathBuf>) -> Option<Self> {
+        let client = Self::daemon(socket)?;
         let overview = tokio::time::timeout(Self::DAEMON_TIMEOUT, client.overview().get())
             .await
             .ok()?
@@ -190,6 +198,15 @@ impl From<Overview> for MachineOverview {
                     path: PathBuf::from(worktree.path),
                     branch: worktree.branch,
                     live: worktree.shell_live,
+                    build_dirs: worktree.build_dirs.map(|build_dirs| {
+                        build_dirs
+                            .into_iter()
+                            .map(|dir| PickerBuildDir {
+                                path: PathBuf::from(dir.path),
+                                bytes: dir.bytes,
+                            })
+                            .collect()
+                    }),
                 })
                 .collect(),
             live_sessions,
@@ -213,6 +230,15 @@ impl From<Workspace> for MachineOverview {
                 path: worktree.path,
                 branch: worktree.branch,
                 live: worktree.shell_live,
+                build_dirs: worktree.build_dirs.map(|build_dirs| {
+                    build_dirs
+                        .iter()
+                        .map(|dir| PickerBuildDir {
+                            path: dir.path.clone(),
+                            bytes: dir.bytes,
+                        })
+                        .collect()
+                }),
             })
             .collect();
         Self {
@@ -267,6 +293,28 @@ impl PickerSource for MachineSource {
                 groups: machine.groups,
             }
         })
+    }
+}
+
+impl PickerActions for MachineSource {
+    fn clean(&self, worktree: &Path) -> std::result::Result<u64, String> {
+        let git_options = self.client.config().git.options.clone();
+        let freed = BuildDirs::clean(worktree, git_options).map_err(|err| err.to_string())?;
+        self.runtime.block_on(async {
+            let Some(daemon) = MachineOverview::daemon(self.socket.clone()) else {
+                return;
+            };
+            let request = RefreshOverviewRequest {
+                worktrees: vec![worktree.to_string_lossy().into_owned()],
+            };
+            // Without a daemon the next read scans the disk anyway.
+            let _ = tokio::time::timeout(
+                MachineOverview::DAEMON_TIMEOUT,
+                daemon.overview().refresh(&request),
+            )
+            .await;
+        });
+        Ok(freed)
     }
 }
 
@@ -343,16 +391,19 @@ mod tests {
                     path: PathBuf::from("/work/app"),
                     branch: Some("main".to_string()),
                     live: true,
+                    build_dirs: None,
                 },
                 PickerWorktree {
                     path: PathBuf::from("/work/lib"),
                     branch: Some("main".to_string()),
                     live: false,
+                    build_dirs: None,
                 },
                 PickerWorktree {
                     path: PathBuf::from("/elsewhere/tool"),
                     branch: Some("main".to_string()),
                     live: false,
+                    build_dirs: None,
                 },
             ]
         );

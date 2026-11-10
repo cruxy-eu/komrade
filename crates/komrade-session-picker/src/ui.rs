@@ -1,4 +1,5 @@
-use crate::app::{App, Mode};
+use crate::app::{Action, App, Mode};
+use std::path::Path;
 use crate::rows::Row;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Flex, Layout, Rect};
@@ -25,6 +26,9 @@ impl App {
         self.render_footer(frame, footer);
         if let Some((label, _)) = self.create_target() {
             self.render_dialog(frame, label);
+        }
+        if let Mode::Confirm(action) = &self.mode {
+            self.render_confirm(frame, action);
         }
     }
 
@@ -166,7 +170,7 @@ impl App {
                 } else {
                     "down (restarts on open)"
                 };
-                vec![
+                let mut lines = vec![
                     Self::field("path", entry.session.path.display().to_string()),
                     Self::field("branch", entry.session.branch.clone()),
                     Self::field("prompt", entry.session.prompt.clone()),
@@ -180,7 +184,9 @@ impl App {
                             .to_string(),
                     ),
                     Self::field("state", state.to_string()),
-                ]
+                ];
+                lines.extend(self.build_lines(&entry.session.path));
+                lines
             }
             Some(Row::Worktree { worktree, .. }) => {
                 let entry = &self.worktrees[worktree];
@@ -189,7 +195,7 @@ impl App {
                 } else {
                     "no tmux session (enter starts one)"
                 };
-                vec![
+                let mut lines = vec![
                     Self::field("path", entry.path.display().to_string()),
                     Self::field(
                         "branch",
@@ -199,7 +205,9 @@ impl App {
                             .unwrap_or_else(|| "detached".to_string()),
                     ),
                     Self::field("state", state.to_string()),
-                ]
+                ];
+                lines.extend(self.build_lines(&entry.path));
+                lines
             }
             Some(Row::Group(group)) => {
                 let count = self.rows.members(group).count();
@@ -225,6 +233,29 @@ impl App {
         frame.render_widget(details, area);
     }
 
+    /// The build directories of the worktree at `path` and their sizes;
+    /// nothing when they have not been measured.
+    fn build_lines(&self, path: &Path) -> Vec<Line<'static>> {
+        let Some(build_dirs) = self.build_dirs_at(path) else {
+            return Vec::new();
+        };
+        if build_dirs.is_empty() {
+            return vec![Self::field("build", "no build directories".to_string())];
+        }
+        let total = build_dirs.iter().map(|dir| dir.bytes).sum();
+        let mut lines = vec![Self::field(
+            "build",
+            format!("{} (x cleans)", Self::size(total)),
+        )];
+        lines.extend(build_dirs.iter().map(|dir| {
+            Self::field(
+                "",
+                format!("{:>9}  {}", Self::size(dir.bytes), dir.path.display()),
+            )
+        }));
+        lines
+    }
+
     fn field(name: &str, value: String) -> Line<'static> {
         Line::from(vec![
             Span::styled(format!("{name:<9}"), Self::dim()),
@@ -242,17 +273,24 @@ impl App {
                 format!(" {status}"),
                 Style::default().fg(Color::Red),
             ))
+        } else if let Some(notice) = &self.notice {
+            Line::from(Span::styled(
+                format!(" {notice}"),
+                Style::default().fg(Color::Green),
+            ))
         } else {
             let hints: &[(&str, &str)] = match self.mode {
                 Mode::Normal => &[
                     ("j/k", "move"),
                     ("enter", "open"),
                     ("n", "new session"),
+                    ("x", "clean"),
                     ("/", "search"),
                     ("q", "quit"),
                 ],
                 Mode::Search => &[("type", "filter"), ("enter", "done"), ("esc", "clear")],
                 Mode::Create { .. } => &[("enter", "create"), ("esc", "cancel")],
+                Mode::Confirm(_) => &[("y", "yes"), ("n", "no")],
             };
             let mut spans = Vec::new();
             for (key, action) in hints {
@@ -307,5 +345,55 @@ impl App {
             prompt_area.x + 11 + input.chars().count() as u16,
             prompt_area.y,
         ));
+    }
+
+    fn render_confirm(&self, frame: &mut Frame, action: &Action) {
+        let Action::Clean {
+            name, build_dirs, ..
+        } = action;
+        let mut lines = Vec::new();
+        match build_dirs {
+            Some(build_dirs) => {
+                lines.extend(build_dirs.iter().map(|dir| {
+                    Line::from(format!(
+                        " {:>9}  {}",
+                        Self::size(dir.bytes),
+                        dir.path.display()
+                    ))
+                }));
+                let total = build_dirs.iter().map(|dir| dir.bytes).sum();
+                lines.push(Line::from(Span::styled(
+                    format!(" {:>9}  in total", Self::size(total)),
+                    Self::dim(),
+                )));
+            }
+            None => lines.push(Line::from(Span::styled(
+                " every target/ and node_modules/ that git ignores",
+                Self::dim(),
+            ))),
+        }
+        lines.push(Line::default());
+        lines.push(Line::from(vec![
+            Span::styled(" y ", Style::default().add_modifier(Modifier::BOLD)),
+            Span::styled("delete  ", Self::dim()),
+            Span::styled(" n ", Style::default().add_modifier(Modifier::BOLD)),
+            Span::styled("keep", Self::dim()),
+        ]));
+
+        let width = 64.min(frame.area().width.saturating_sub(4));
+        let height = (lines.len() as u16 + 2).min(frame.area().height);
+        let [area] = Layout::horizontal([Constraint::Length(width)])
+            .flex(Flex::Center)
+            .areas(frame.area());
+        let [area] = Layout::vertical([Constraint::Length(height)])
+            .flex(Flex::Center)
+            .areas(area);
+
+        frame.render_widget(Clear, area);
+        let block = Block::default()
+            .borders(Borders::ALL)
+            .title(format!(" delete the build directories of {name}? "))
+            .border_style(Style::default().fg(Color::Red));
+        frame.render_widget(Paragraph::new(lines).block(block), area);
     }
 }
