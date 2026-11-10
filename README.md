@@ -100,6 +100,12 @@ exclude = ["**/secrets.json", "**/*.key"]
 # Command to bring your terminal emulator to the foreground
 # (e.g. when opening a session from the console). macOS example:
 focus = "open -a Alacritty"
+
+[daemon]
+# How long after the picker last asked the daemon for its overview the
+# daemon goes idle and stops looking at the disk, tmux and GitHub.
+# User config only. Default: 15m
+idle_after = "15m"
 ```
 
 ### Glob Pattern Syntax

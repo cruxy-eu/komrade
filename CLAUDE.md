@@ -59,7 +59,7 @@ Libraries live under `crates/`; the deliverables stay at the top level.
 
 **Daemon**
 
-- **komrade-daemon** — Everything a daemon embeds, assembled from injected parts: the adapters binding `ServerOps` to the machine and factory layers (`CoreServer`), the orchestrator's in-process `Machines` port and its `Reconciler`, the machine overview (`CoreOverview`) and the `OverviewRefresher` keeping its cache fresh while someone reads it (a minute after the last read the daemon goes idle), the service definitions and their installation (`Service`, `ServiceKind`, `ServiceManager`), `GET /api/health` reporting whether it is active or idle, the domain ⇄ wire mapping, the event bus, and serving the API plus the console (a directory, or the embedded bundle behind `embed-console`). Never builds its own parts.
+- **komrade-daemon** — Everything a daemon embeds, assembled from injected parts: the adapters binding `ServerOps` to the machine and factory layers (`CoreServer`), the orchestrator's in-process `Machines` port and its `Reconciler`, the machine overview (`CoreOverview`) and the `OverviewRefresher` keeping its cache fresh while someone reads it (the daemon goes idle once nobody has read it for `[daemon] idle_after`, 15 minutes by default), the service definitions and their installation (`Service`, `ServiceKind`, `ServiceManager`), `GET /api/health` reporting whether it is active or idle, the domain ⇄ wire mapping, the event bus, and serving the API plus the console (a directory, or the embedded bundle behind `embed-console`). Never builds its own parts.
 
 **Shared**
 

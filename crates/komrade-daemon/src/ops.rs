@@ -53,7 +53,7 @@ impl CoreServer {
         let client = Arc::new(client);
         let workspace = Arc::new(WorkspaceCache::new(client.config()));
         let pull_requests = Arc::new(komrade_github::PullRequests::default());
-        let activity = Arc::new(Activity::new());
+        let activity = Arc::new(Activity::new(client.config().daemon.idle_after));
         let refresher = OverviewRefresher::new(
             Arc::clone(&client),
             Arc::clone(&workspace),

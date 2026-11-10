@@ -337,9 +337,9 @@ const BUILD_DIRS_INTERVAL: Duration = Duration::from_secs(300);
 const PULL_REQUESTS_INTERVAL: Duration = Duration::from_secs(120);
 
 /// Keeps the workspace cache fresh and announces changes on the event
-/// stream, for as long as someone reads the overview. A minute after the
-/// last read it goes idle and touches neither the disk, tmux nor GitHub
-/// until the next one.
+/// stream, for as long as someone reads the overview. Once nobody has read
+/// it for the configured `[daemon] idle_after` it goes idle and touches
+/// neither the disk, tmux nor GitHub until the next read.
 pub struct OverviewRefresher {
     client: Arc<Client<DefaultContext>>,
     cache: Arc<WorkspaceCache>,
