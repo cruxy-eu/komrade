@@ -20,8 +20,8 @@ pub use issue_number::IssueNumber;
 pub use issue_title::{IssueTitle, IssueTitleError};
 pub use komrade_kernel::SessionId;
 pub use overview::{
-    Overview, OverviewBuildDir, OverviewGroup, OverviewSession, OverviewWorktree,
-    RefreshOverviewRequest,
+    Overview, OverviewBuildDir, OverviewGroup, OverviewPullRequest, OverviewPullRequestState,
+    OverviewSession, OverviewWorktree, RefreshOverviewRequest,
 };
 pub use phase_id::PhaseId;
 pub use session::SessionSummary;

@@ -1,6 +1,6 @@
 use crate::app::{Action, App, Mode};
 use std::path::Path;
-use crate::rows::Row;
+use crate::rows::{PickerPullRequest, PickerPullRequestState, Row};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Flex, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
@@ -10,6 +10,8 @@ use ratatui::widgets::{Block, Borders, Clear, List, ListItem, ListState, Paragra
 struct Columns {
     dir: usize,
     branch: usize,
+    /// Zero when no row has a pull request.
+    pull_request: usize,
     status: usize,
 }
 
@@ -68,10 +70,20 @@ impl App {
             .unwrap_or(8)
             .clamp(8, 36);
         let status = 8;
-        let branch = width.saturating_sub(2 + dir + 2 + status + 1).max(8);
+        let pull_request = self
+            .worktrees
+            .iter()
+            .filter_map(|worktree| worktree.pull_request.as_ref())
+            .map(|pull_request| pull_request.number.to_string().len() + 2)
+            .max()
+            .unwrap_or(0);
+        let branch = width
+            .saturating_sub(2 + dir + 2 + pull_request + status + 1)
+            .max(8);
         Columns {
             dir,
             branch,
+            pull_request,
             status,
         }
     }
@@ -111,6 +123,7 @@ impl App {
                 ListItem::new(Self::entry_line(
                     entry.dir_name(),
                     &entry.session.branch,
+                    self.pull_request_at(&entry.session.path),
                     status,
                     columns,
                 ))
@@ -125,6 +138,7 @@ impl App {
                 ListItem::new(Self::entry_line(
                     entry.dir_name(),
                     entry.branch.as_deref().unwrap_or("detached"),
+                    entry.pull_request.as_ref(),
                     status,
                     columns,
                 ))
@@ -132,17 +146,37 @@ impl App {
         }
     }
 
+    fn pull_request_style(pull_request: &PickerPullRequest) -> Style {
+        match pull_request.state {
+            PickerPullRequestState::Open if pull_request.is_draft => Self::dim(),
+            PickerPullRequestState::Open => Style::default().fg(Color::Green),
+            PickerPullRequestState::Merged => Style::default().fg(Color::Magenta),
+            PickerPullRequestState::Closed => Style::default().fg(Color::Red),
+        }
+    }
+
     fn entry_line<'a>(
         dir_name: &str,
         branch: &str,
+        pull_request: Option<&PickerPullRequest>,
         status: Span<'a>,
         columns: &Columns,
     ) -> Line<'a> {
         let dir_name = Self::fit(dir_name, columns.dir);
         let branch = Self::fit(branch, columns.branch);
+        let marker = pull_request
+            .map(|pull_request| format!("#{}", pull_request.number))
+            .unwrap_or_default();
+        let marker_style = pull_request
+            .map(Self::pull_request_style)
+            .unwrap_or_default();
         Line::from(vec![
             Span::raw(format!("  {dir_name:<dw$}  ", dw = columns.dir)),
             Span::styled(format!("{branch:<bw$} ", bw = columns.branch), Self::dim()),
+            Span::styled(
+                format!("{marker:<pw$}", pw = columns.pull_request),
+                marker_style,
+            ),
             Span::styled(
                 format!("{:>sw$}", status.content, sw = columns.status),
                 status.style,
@@ -185,6 +219,7 @@ impl App {
                     ),
                     Self::field("state", state.to_string()),
                 ];
+                lines.extend(self.pull_request_lines(&entry.session.path));
                 lines.extend(self.build_lines(&entry.session.path));
                 lines
             }
@@ -206,6 +241,7 @@ impl App {
                     ),
                     Self::field("state", state.to_string()),
                 ];
+                lines.extend(self.pull_request_lines(&entry.path));
                 lines.extend(self.build_lines(&entry.path));
                 lines
             }
@@ -231,6 +267,26 @@ impl App {
             .block(Block::default().borders(Borders::ALL).title(" details "))
             .wrap(Wrap { trim: false });
         frame.render_widget(details, area);
+    }
+
+    /// The pull request of the worktree at `path`; nothing when it has
+    /// none or it is not known.
+    fn pull_request_lines(&self, path: &Path) -> Vec<Line<'static>> {
+        let Some(pull_request) = self.pull_request_at(path) else {
+            return Vec::new();
+        };
+        vec![
+            Line::from(vec![
+                Span::styled(format!("{:<9}", "pr"), Self::dim()),
+                Span::styled(
+                    format!("#{} {}", pull_request.number, pull_request.state_label()),
+                    Self::pull_request_style(pull_request),
+                ),
+                Span::styled(format!(" into {}", pull_request.base), Self::dim()),
+            ]),
+            Self::field("", pull_request.title.clone()),
+            Self::field("", pull_request.url.clone()),
+        ]
     }
 
     /// The build directories of the worktree at `path` and their sizes;

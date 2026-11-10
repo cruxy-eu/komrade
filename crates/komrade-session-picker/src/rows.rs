@@ -29,6 +29,37 @@ pub struct PickerBuildDir {
     pub bytes: u64,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PickerPullRequestState {
+    Open,
+    Merged,
+    Closed,
+}
+
+/// The pull request of a worktree's branch.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PickerPullRequest {
+    pub number: u64,
+    pub title: String,
+    pub state: PickerPullRequestState,
+    pub is_draft: bool,
+    /// The branch it merges into.
+    pub base: String,
+    pub url: String,
+}
+
+impl PickerPullRequest {
+    /// Its state in a word, a draft being its own state while open.
+    pub(crate) fn state_label(&self) -> &'static str {
+        match self.state {
+            PickerPullRequestState::Open if self.is_draft => "draft",
+            PickerPullRequestState::Open => "open",
+            PickerPullRequestState::Merged => "merged",
+            PickerPullRequestState::Closed => "closed",
+        }
+    }
+}
+
 /// A worktree. Listed as its session when it has one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PickerWorktree {
@@ -39,6 +70,8 @@ pub struct PickerWorktree {
     pub live: bool,
     /// `None` when they have not been measured.
     pub build_dirs: Option<Vec<PickerBuildDir>>,
+    /// `None` when its branch has none, or it is not known.
+    pub pull_request: Option<PickerPullRequest>,
 }
 
 impl PickerWorktree {
@@ -279,6 +312,7 @@ mod tests {
             branch: Some(branch.to_string()),
             live: false,
             build_dirs: None,
+            pull_request: None,
         }
     }
 

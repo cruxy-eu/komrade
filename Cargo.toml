@@ -48,6 +48,7 @@ komrade-machine = { path = "crates/komrade-machine" }
 kibernetika-apimachinery = { path = "crates/kibernetika-apimachinery" }
 kibernetika-controller-runtime = { path = "crates/kibernetika-controller-runtime" }
 komrade-git = { path = "crates/komrade-git" }
+komrade-github = { path = "crates/komrade-github" }
 komrade-kernel = { path = "crates/komrade-kernel" }
 komrade-logging = { path = "crates/komrade-logging" }
 komrade-pty = { path = "crates/komrade-pty" }

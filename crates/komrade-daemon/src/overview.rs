@@ -1,7 +1,7 @@
 //! The machine overview: the adapter behind `GET /api/overview` and the
 //! background task that keeps its workspace cache fresh.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::future::Future;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -9,9 +9,10 @@ use std::time::Duration;
 
 use komrade_api_server::{OverviewOps, ServerError};
 use komrade_api_spec::{
-    Event, Overview, OverviewBuildDir, OverviewGroup, OverviewSession, OverviewWorktree,
-    RefreshOverviewRequest,
+    Event, Overview, OverviewBuildDir, OverviewGroup, OverviewPullRequest,
+    OverviewPullRequestState, OverviewSession, OverviewWorktree, RefreshOverviewRequest,
 };
+use komrade_github::{GhCli, PullRequest, PullRequestSource, PullRequestState, PullRequests};
 use komrade_machine::workspace::{Workspace, WorkspaceCache, WorkspaceWorktree};
 use komrade_machine::{Client, DefaultContext, ListSessionsOpts, Pty, PtyBackend, SessionEntry};
 
@@ -23,6 +24,7 @@ use crate::ops::session_summary;
 pub struct CoreOverview {
     client: Arc<Client<DefaultContext>>,
     cache: Arc<WorkspaceCache>,
+    pull_requests: Arc<PullRequests>,
     events: EventBus,
 }
 
@@ -33,11 +35,13 @@ impl CoreOverview {
     pub(crate) fn new(
         client: Arc<Client<DefaultContext>>,
         cache: Arc<WorkspaceCache>,
+        pull_requests: Arc<PullRequests>,
         events: EventBus,
     ) -> Self {
         Self {
             client,
             cache,
+            pull_requests,
             events,
         }
     }
@@ -76,6 +80,7 @@ impl CoreOverview {
             branch: (!session.is_stale()).then(|| session.branch.clone()),
             shell_live: false,
             build_dirs: None,
+            repository: None,
         }
     }
 
@@ -91,8 +96,34 @@ impl CoreOverview {
         }
     }
 
-    fn worktree(worktree: WorkspaceWorktree, sessions: &mut SessionsByPath) -> OverviewWorktree {
+    fn pull_request(pull_request: PullRequest) -> OverviewPullRequest {
+        OverviewPullRequest {
+            number: pull_request.number,
+            title: pull_request.title,
+            state: match pull_request.state {
+                PullRequestState::Open => OverviewPullRequestState::Open,
+                PullRequestState::Merged => OverviewPullRequestState::Merged,
+                PullRequestState::Closed => OverviewPullRequestState::Closed,
+            },
+            is_draft: pull_request.is_draft,
+            base: pull_request.base,
+            url: pull_request.url,
+        }
+    }
+
+    fn worktree(
+        worktree: WorkspaceWorktree,
+        sessions: &mut SessionsByPath,
+        pull_requests: &PullRequests,
+    ) -> OverviewWorktree {
+        let pull_request = worktree
+            .repository
+            .as_deref()
+            .zip(worktree.branch.as_deref())
+            .and_then(|(repository, branch)| pull_requests.find(repository, branch))
+            .map(Self::pull_request);
         OverviewWorktree {
+            pull_request,
             sessions: sessions.remove(&worktree.path).unwrap_or_default(),
             path: worktree.path.to_string_lossy().into_owned(),
             branch: worktree.branch,
@@ -109,7 +140,11 @@ impl CoreOverview {
         }
     }
 
-    fn overview(workspace: Workspace, mut sessions: SessionsByPath) -> Overview {
+    fn overview(
+        workspace: Workspace,
+        mut sessions: SessionsByPath,
+        pull_requests: &PullRequests,
+    ) -> Overview {
         Overview {
             groups: workspace
                 .groups
@@ -119,14 +154,14 @@ impl CoreOverview {
                     worktrees: group
                         .worktrees
                         .into_iter()
-                        .map(|worktree| Self::worktree(worktree, &mut sessions))
+                        .map(|worktree| Self::worktree(worktree, &mut sessions, pull_requests))
                         .collect(),
                 })
                 .collect(),
             ungrouped: workspace
                 .ungrouped
                 .into_iter()
-                .map(|worktree| Self::worktree(worktree, &mut sessions))
+                .map(|worktree| Self::worktree(worktree, &mut sessions, pull_requests))
                 .collect(),
         }
     }
@@ -138,6 +173,7 @@ impl OverviewOps for CoreOverview {
     fn get(&self) -> impl Future<Output = Result<Overview, ServerError>> + Send {
         let client = Arc::clone(&self.client);
         let cache = Arc::clone(&self.cache);
+        let pull_requests = Arc::clone(&self.pull_requests);
         async move {
             let opts = ListSessionsOpts {
                 skip_checks: true,
@@ -164,7 +200,7 @@ impl OverviewOps for CoreOverview {
                         .or_default()
                         .push(Self::session(entry, live));
                 }
-                Self::overview(cache.workspace(unscanned), sessions)
+                Self::overview(cache.workspace(unscanned), sessions, &pull_requests)
             })
             .await
             .map_err(IntoServerError::into_server_error)
@@ -205,10 +241,14 @@ const WORKTREES_INTERVAL: Duration = Duration::from_secs(10);
 /// How often the build directories are measured; walking them is slow.
 const BUILD_DIRS_INTERVAL: Duration = Duration::from_secs(300);
 
+/// How often GitHub is asked for pull requests.
+const PULL_REQUESTS_INTERVAL: Duration = Duration::from_secs(120);
+
 /// Keeps the workspace cache fresh and announces changes on the event stream.
 pub struct OverviewRefresher {
     client: Arc<Client<DefaultContext>>,
     cache: Arc<WorkspaceCache>,
+    pull_requests: Arc<PullRequests>,
     events: EventBus,
 }
 
@@ -216,21 +256,80 @@ impl OverviewRefresher {
     pub(crate) fn new(
         client: Arc<Client<DefaultContext>>,
         cache: Arc<WorkspaceCache>,
+        pull_requests: Arc<PullRequests>,
         events: EventBus,
     ) -> Self {
         Self {
             client,
             cache,
+            pull_requests,
             events,
         }
     }
 
-    /// Refresh until the process ends. Worktrees and build directories
-    /// refresh on their own schedules, so a slow walk never delays the
-    /// worktree list.
+    /// The repositories worth asking GitHub about, each with one of its
+    /// worktrees to ask from: those with a worktree on a branch other than
+    /// `main` or `master`.
+    fn repositories(workspace: &Workspace) -> BTreeMap<PathBuf, PathBuf> {
+        workspace
+            .groups
+            .iter()
+            .flat_map(|group| &group.worktrees)
+            .chain(&workspace.ungrouped)
+            .filter(|worktree| {
+                worktree
+                    .branch
+                    .as_deref()
+                    .is_some_and(|branch| !matches!(branch, "main" | "master"))
+            })
+            .filter_map(|worktree| Some((worktree.repository.clone()?, worktree.path.clone())))
+            .collect()
+    }
+
+    /// Read the pull requests of the workspace's repositories again.
+    /// Returns whether anything changed.
+    fn refresh_pull_requests<S: PullRequestSource>(
+        workspace: &Workspace,
+        pull_requests: &PullRequests,
+        source: &S,
+    ) -> bool {
+        let repositories = Self::repositories(workspace);
+        pull_requests.retain(&repositories.keys().cloned().collect::<Vec<_>>());
+        let mut changed = false;
+        for (repository, worktree) in &repositories {
+            changed |= pull_requests.refresh(source, repository, worktree);
+        }
+        changed
+    }
+
+    async fn pull_requests_loop(&self) {
+        loop {
+            let cache = Arc::clone(&self.cache);
+            let pull_requests = Arc::clone(&self.pull_requests);
+            self.announce(
+                tokio::task::spawn_blocking(move || {
+                    Self::refresh_pull_requests(
+                        &cache.workspace(Vec::new()),
+                        &pull_requests,
+                        &GhCli,
+                    )
+                })
+                .await,
+            );
+            tokio::time::sleep(PULL_REQUESTS_INTERVAL).await;
+        }
+    }
+
+    /// Refresh until the process ends. Worktrees, build directories and
+    /// pull requests refresh on their own schedules, so a slow walk or a
+    /// slow network never delays the worktree list.
     pub async fn run(self) {
         self.refresh_worktrees().await;
-        tokio::join!(self.worktrees_loop(), self.build_dirs_loop());
+        tokio::join!(
+            self.worktrees_loop(),
+            self.build_dirs_loop(),
+            self.pull_requests_loop()
+        );
     }
 
     async fn worktrees_loop(&self) {
@@ -281,6 +380,7 @@ mod tests {
             branch: Some("main".to_string()),
             shell_live: false,
             build_dirs: None,
+            repository: None,
         }
     }
 
@@ -307,7 +407,7 @@ mod tests {
         };
 
         assert_eq!(
-            CoreOverview::worktree(worktree, &mut SessionsByPath::new()),
+            CoreOverview::worktree(worktree, &mut SessionsByPath::new(), &PullRequests::default()),
             OverviewWorktree {
                 path: "/work/app".to_string(),
                 branch: Some("main".to_string()),
@@ -316,6 +416,7 @@ mod tests {
                     path: "api/target".to_string(),
                     bytes: 2048,
                 }]),
+                pull_request: None,
                 sessions: Vec::new(),
             }
         );
@@ -323,7 +424,11 @@ mod tests {
 
     #[test]
     fn unmeasured_build_dirs_stay_absent_on_the_wire() {
-        let mapped = CoreOverview::worktree(worktree("/work/app"), &mut SessionsByPath::new());
+        let mapped = CoreOverview::worktree(
+            worktree("/work/app"),
+            &mut SessionsByPath::new(),
+            &PullRequests::default(),
+        );
 
         assert_eq!(mapped.build_dirs, None);
     }
@@ -342,7 +447,7 @@ mod tests {
             (PathBuf::from("/elsewhere/tool"), vec![session("c3")]),
         ]);
 
-        let overview = CoreOverview::overview(workspace, sessions);
+        let overview = CoreOverview::overview(workspace, sessions, &PullRequests::default());
 
         assert_eq!(overview.groups[0].path, "/work");
         assert_eq!(
@@ -351,5 +456,89 @@ mod tests {
         );
         assert!(overview.groups[0].worktrees[1].sessions.is_empty());
         assert_eq!(overview.ungrouped[0].sessions, vec![session("c3")]);
+    }
+
+    struct OnePullRequest;
+
+    impl PullRequestSource for OnePullRequest {
+        fn pull_requests(
+            &self,
+            _worktree: &std::path::Path,
+        ) -> Result<Vec<PullRequest>, komrade_github::GitHubError> {
+            Ok(vec![PullRequest {
+                number: 83,
+                title: "add login".to_string(),
+                state: PullRequestState::Merged,
+                is_draft: false,
+                base: "main".to_string(),
+                head: "feat/login".to_string(),
+                url: "https://github.com/acme/app/pull/83".to_string(),
+            }])
+        }
+    }
+
+    fn in_repository(path: &str, branch: &str, repository: &str) -> WorkspaceWorktree {
+        WorkspaceWorktree {
+            branch: Some(branch.to_string()),
+            repository: Some(PathBuf::from(repository)),
+            ..worktree(path)
+        }
+    }
+
+    #[test]
+    fn only_repositories_with_a_branch_besides_the_default_are_asked() {
+        let workspace = Workspace {
+            groups: vec![WorkspaceGroup {
+                path: PathBuf::from("/work"),
+                worktrees: vec![
+                    in_repository("/work/app", "main", "/work/app/.git"),
+                    in_repository("/work/app-login", "feat/login", "/work/app/.git"),
+                    in_repository("/work/lib", "master", "/work/lib/.git"),
+                ],
+            }],
+            ungrouped: vec![worktree("/elsewhere/tool")],
+        };
+
+        assert_eq!(
+            OverviewRefresher::repositories(&workspace),
+            BTreeMap::from([(
+                PathBuf::from("/work/app/.git"),
+                PathBuf::from("/work/app-login")
+            )])
+        );
+    }
+
+    #[test]
+    fn a_worktree_carries_the_pull_request_of_its_branch() {
+        let login = in_repository("/work/app-login", "feat/login", "/work/app/.git");
+        let workspace = Workspace {
+            groups: Vec::new(),
+            ungrouped: vec![login.clone()],
+        };
+        let pull_requests = PullRequests::default();
+
+        assert!(OverviewRefresher::refresh_pull_requests(
+            &workspace,
+            &pull_requests,
+            &OnePullRequest
+        ));
+
+        let mapped = CoreOverview::worktree(login, &mut SessionsByPath::new(), &pull_requests);
+        assert_eq!(
+            mapped.pull_request,
+            Some(OverviewPullRequest {
+                number: 83,
+                title: "add login".to_string(),
+                state: OverviewPullRequestState::Merged,
+                is_draft: false,
+                base: "main".to_string(),
+                url: "https://github.com/acme/app/pull/83".to_string(),
+            })
+        );
+        let main = in_repository("/work/app", "main", "/work/app/.git");
+        assert_eq!(
+            CoreOverview::worktree(main, &mut SessionsByPath::new(), &pull_requests).pull_request,
+            None
+        );
     }
 }

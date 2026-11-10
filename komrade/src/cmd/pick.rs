@@ -5,7 +5,8 @@ use crate::cmd::CmdError;
 use crate::cmd::global::{GlobalArgs, HasGlobalArgs, ToClient};
 use clap::Args;
 use komrade_api_client::{
-    ApiClient, Overview, OverviewWorktree, RefreshOverviewRequest, SessionId,
+    ApiClient, Overview, OverviewPullRequestState, OverviewWorktree, RefreshOverviewRequest,
+    SessionId,
 };
 use komrade_dirs::KomradeDirs;
 use komrade_machine::client::{
@@ -15,8 +16,8 @@ use komrade_machine::prelude::*;
 use komrade_machine::workspace::{BuildDirs, Workspace, WorkspaceCache, WorkspaceWorktree};
 use komrade_pty::PtyName;
 use komrade_session_picker::{
-    Choice, Picker, PickerActions, PickerBuildDir, PickerData, PickerSession, PickerSource,
-    PickerWorktree,
+    Choice, Picker, PickerActions, PickerBuildDir, PickerData, PickerPullRequest,
+    PickerPullRequestState, PickerSession, PickerSource, PickerWorktree,
 };
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -208,6 +209,18 @@ impl From<Overview> for MachineOverview {
                             })
                             .collect()
                     }),
+                    pull_request: worktree.pull_request.map(|pull_request| PickerPullRequest {
+                        number: pull_request.number,
+                        title: pull_request.title,
+                        state: match pull_request.state {
+                            OverviewPullRequestState::Open => PickerPullRequestState::Open,
+                            OverviewPullRequestState::Merged => PickerPullRequestState::Merged,
+                            OverviewPullRequestState::Closed => PickerPullRequestState::Closed,
+                        },
+                        is_draft: pull_request.is_draft,
+                        base: pull_request.base,
+                        url: pull_request.url,
+                    }),
                 })
                 .collect(),
             live_sessions,
@@ -240,6 +253,7 @@ impl From<Workspace> for MachineOverview {
                         })
                         .collect()
                 }),
+                pull_request: None,
             })
             .collect();
         Self {
@@ -423,6 +437,7 @@ mod tests {
             branch: Some("main".to_string()),
             shell_live,
             build_dirs: None,
+            pull_request: None,
             sessions,
         }
     }
@@ -451,18 +466,21 @@ mod tests {
                     branch: Some("main".to_string()),
                     live: true,
                     build_dirs: None,
+                    pull_request: None,
                 },
                 PickerWorktree {
                     path: PathBuf::from("/work/lib"),
                     branch: Some("main".to_string()),
                     live: false,
                     build_dirs: None,
+                    pull_request: None,
                 },
                 PickerWorktree {
                     path: PathBuf::from("/elsewhere/tool"),
                     branch: Some("main".to_string()),
                     live: false,
                     build_dirs: None,
+                    pull_request: None,
                 },
             ]
         );

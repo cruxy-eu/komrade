@@ -1,0 +1,238 @@
+//! GitHub pull requests, read through the `gh` CLI.
+//!
+//! [`PullRequestSource`] is the port; [`GhCli`] is the real thing.
+//! [`PullRequests`] keeps the last answer per repository, so readers never
+//! wait on the network.
+
+use serde::Deserialize;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::RwLock;
+
+#[derive(Debug, thiserror::Error)]
+pub enum GitHubError {
+    #[error("failed to run gh: {0}")]
+    Spawn(std::io::Error),
+    #[error("gh failed: {0}")]
+    Command(String),
+    #[error("unexpected output from gh: {0}")]
+    Parse(serde_json::Error),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "UPPERCASE")]
+pub enum PullRequestState {
+    Open,
+    Merged,
+    Closed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PullRequest {
+    pub number: u64,
+    pub title: String,
+    pub state: PullRequestState,
+    pub is_draft: bool,
+    /// The branch it merges into.
+    #[serde(rename = "baseRefName")]
+    pub base: String,
+    /// The branch it comes from.
+    #[serde(rename = "headRefName")]
+    pub head: String,
+    pub url: String,
+}
+
+/// Where pull requests come from.
+pub trait PullRequestSource {
+    /// The pull requests of the repository that has a worktree at
+    /// `worktree`, newest first.
+    fn pull_requests(&self, worktree: &Path) -> Result<Vec<PullRequest>, GitHubError>;
+}
+
+/// GitHub through the `gh` CLI, with the user's own login.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct GhCli;
+
+impl GhCli {
+    /// How many pull requests are read per repository.
+    const LIMIT: &str = "200";
+
+    fn parse(json: &[u8]) -> Result<Vec<PullRequest>, GitHubError> {
+        serde_json::from_slice(json).map_err(GitHubError::Parse)
+    }
+}
+
+impl PullRequestSource for GhCli {
+    fn pull_requests(&self, worktree: &Path) -> Result<Vec<PullRequest>, GitHubError> {
+        let output = Command::new("gh")
+            .args(["pr", "list", "--state", "all", "--limit", Self::LIMIT])
+            .args([
+                "--json",
+                "number,title,state,isDraft,baseRefName,headRefName,url",
+            ])
+            .current_dir(worktree)
+            .output()
+            .map_err(GitHubError::Spawn)?;
+        if !output.status.success() {
+            return Err(GitHubError::Command(
+                String::from_utf8_lossy(&output.stderr).trim().to_string(),
+            ));
+        }
+        Self::parse(&output.stdout)
+    }
+}
+
+/// The last known pull requests of each repository. Reading never touches
+/// the network; [`PullRequests::refresh`] does, and is meant for a
+/// background task.
+#[derive(Debug, Default)]
+pub struct PullRequests {
+    by_repository: RwLock<HashMap<PathBuf, Vec<PullRequest>>>,
+}
+
+impl PullRequests {
+    /// The pull request for `branch` in `repository`: the open one, or else
+    /// the newest.
+    pub fn find(&self, repository: &Path, branch: &str) -> Option<PullRequest> {
+        let by_repository = self.by_repository.read().unwrap();
+        let of_branch: Vec<&PullRequest> = by_repository
+            .get(repository)?
+            .iter()
+            .filter(|pull_request| pull_request.head == branch)
+            .collect();
+        of_branch
+            .iter()
+            .find(|pull_request| pull_request.state == PullRequestState::Open)
+            .or_else(|| {
+                of_branch
+                    .iter()
+                    .max_by_key(|pull_request| pull_request.number)
+            })
+            .map(|pull_request| (*pull_request).clone())
+    }
+
+    /// Read the pull requests of `repository` again, through its worktree
+    /// at `worktree`. A repository that cannot be read keeps what it had.
+    /// Returns whether anything changed.
+    pub fn refresh<S: PullRequestSource>(
+        &self,
+        source: &S,
+        repository: &Path,
+        worktree: &Path,
+    ) -> bool {
+        let Ok(pull_requests) = source.pull_requests(worktree) else {
+            return false;
+        };
+        let mut by_repository = self.by_repository.write().unwrap();
+        if by_repository.get(repository) == Some(&pull_requests) {
+            return false;
+        }
+        by_repository.insert(repository.to_path_buf(), pull_requests);
+        true
+    }
+
+    /// Forget every repository not among `repositories`.
+    pub fn retain(&self, repositories: &[PathBuf]) {
+        self.by_repository
+            .write()
+            .unwrap()
+            .retain(|repository, _| repositories.contains(repository));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Fixed(Result<Vec<PullRequest>, ()>);
+
+    impl PullRequestSource for Fixed {
+        fn pull_requests(&self, _worktree: &Path) -> Result<Vec<PullRequest>, GitHubError> {
+            self.0
+                .clone()
+                .map_err(|()| GitHubError::Command("not a GitHub repository".to_string()))
+        }
+    }
+
+    fn pull_request(number: u64, head: &str, state: PullRequestState) -> PullRequest {
+        PullRequest {
+            number,
+            title: format!("change {number}"),
+            state,
+            is_draft: false,
+            base: "main".to_string(),
+            head: head.to_string(),
+            url: format!("https://github.com/acme/app/pull/{number}"),
+        }
+    }
+
+    #[test]
+    fn gh_output_parses_into_pull_requests() {
+        let json = br#"[{"baseRefName":"main","headRefName":"feat/login","isDraft":true,"number":83,"state":"OPEN","title":"add login","url":"https://github.com/acme/app/pull/83"},{"baseRefName":"release/1","headRefName":"fix/crash","isDraft":false,"number":80,"state":"MERGED","title":"fix crash","url":"https://github.com/acme/app/pull/80"}]"#;
+
+        let pull_requests = GhCli::parse(json).unwrap();
+
+        assert_eq!(
+            pull_requests[0],
+            PullRequest {
+                number: 83,
+                title: "add login".to_string(),
+                state: PullRequestState::Open,
+                is_draft: true,
+                base: "main".to_string(),
+                head: "feat/login".to_string(),
+                url: "https://github.com/acme/app/pull/83".to_string(),
+            }
+        );
+        assert_eq!(pull_requests[1].state, PullRequestState::Merged);
+        assert_eq!(pull_requests[1].base, "release/1");
+    }
+
+    #[test]
+    fn the_open_pull_request_of_a_branch_wins_over_newer_closed_ones() {
+        let cache = PullRequests::default();
+        let repository = Path::new("/repos/app/.git");
+        let source = Fixed(Ok(vec![
+            pull_request(9, "feat/login", PullRequestState::Closed),
+            pull_request(7, "feat/login", PullRequestState::Open),
+            pull_request(5, "feat/login", PullRequestState::Merged),
+            pull_request(8, "fix/crash", PullRequestState::Merged),
+            pull_request(3, "fix/crash", PullRequestState::Closed),
+        ]));
+
+        assert!(cache.refresh(&source, repository, Path::new("/repos/app")));
+
+        assert_eq!(cache.find(repository, "feat/login").unwrap().number, 7);
+        assert_eq!(cache.find(repository, "fix/crash").unwrap().number, 8);
+        assert_eq!(cache.find(repository, "main"), None);
+        assert_eq!(cache.find(Path::new("/repos/other/.git"), "feat/login"), None);
+    }
+
+    #[test]
+    fn a_failed_read_keeps_what_was_known() {
+        let cache = PullRequests::default();
+        let repository = Path::new("/repos/app/.git");
+        let worktree = Path::new("/repos/app");
+        let known = Fixed(Ok(vec![pull_request(7, "feat/login", PullRequestState::Open)]));
+        cache.refresh(&known, repository, worktree);
+
+        assert!(!cache.refresh(&known, repository, worktree));
+        assert!(!cache.refresh(&Fixed(Err(())), repository, worktree));
+
+        assert_eq!(cache.find(repository, "feat/login").unwrap().number, 7);
+    }
+
+    #[test]
+    fn repositories_that_are_gone_are_forgotten() {
+        let cache = PullRequests::default();
+        let repository = Path::new("/repos/app/.git");
+        let source = Fixed(Ok(vec![pull_request(7, "feat/login", PullRequestState::Open)]));
+        cache.refresh(&source, repository, Path::new("/repos/app"));
+
+        cache.retain(&[PathBuf::from("/repos/other/.git")]);
+
+        assert_eq!(cache.find(repository, "feat/login"), None);
+    }
+}

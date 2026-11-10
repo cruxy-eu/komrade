@@ -4050,6 +4050,7 @@ dependencies = [
  "komrade-api-server",
  "komrade-api-spec",
  "komrade-factory",
+ "komrade-github",
  "komrade-issue",
  "komrade-machine",
  "komrade-orchestrator",
@@ -4109,6 +4110,15 @@ dependencies = [
  "thiserror 2.0.17",
  "tokio",
  "tracing",
+]
+
+[[package]]
+name = "komrade-github"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror 2.0.17",
 ]
 
 [[package]]

@@ -35,7 +35,30 @@ pub struct OverviewWorktree {
     pub shell_live: bool,
     /// Absent until the build directories have been measured.
     pub build_dirs: Option<Vec<OverviewBuildDir>>,
+    /// The pull request of the worktree's branch: the open one, or else the
+    /// newest. Absent when there is none or it is not known yet.
+    pub pull_request: Option<OverviewPullRequest>,
     pub sessions: Vec<OverviewSession>,
+}
+
+/// A pull request on GitHub.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OverviewPullRequest {
+    pub number: u64,
+    pub title: String,
+    pub state: OverviewPullRequestState,
+    pub is_draft: bool,
+    /// The branch it merges into.
+    pub base: String,
+    pub url: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum OverviewPullRequestState {
+    Open,
+    Merged,
+    Closed,
 }
 
 /// One build directory of a worktree and the disk it takes.
@@ -76,6 +99,14 @@ mod tests {
                         path: "api/target".to_string(),
                         bytes: 1024,
                     }]),
+                    pull_request: Some(OverviewPullRequest {
+                        number: 83,
+                        title: "add login".to_string(),
+                        state: OverviewPullRequestState::Open,
+                        is_draft: false,
+                        base: "main".to_string(),
+                        url: "https://github.com/acme/app/pull/83".to_string(),
+                    }),
                     sessions: vec![OverviewSession {
                         id: SessionId::from("a1b2c3d4"),
                         branch: "feat/login".to_string(),
@@ -91,13 +122,14 @@ mod tests {
                 branch: None,
                 shell_live: true,
                 build_dirs: None,
+                pull_request: None,
                 sessions: Vec::new(),
             }],
         };
         let json = serde_json::to_string(&overview).unwrap();
         assert_eq!(
             json,
-            r#"{"groups":[{"path":"/work/app","worktrees":[{"path":"/work/app/login","branch":"feat/login","shell_live":false,"build_dirs":[{"path":"api/target","bytes":1024}],"sessions":[{"id":"a1b2c3d4","branch":"feat/login","prompt":"add login form","created_at":"2026-06-25T14:32:00Z","is_stale":false,"live":true}]}]}],"ungrouped":[{"path":"/elsewhere/tool","branch":null,"shell_live":true,"build_dirs":null,"sessions":[]}]}"#
+            r#"{"groups":[{"path":"/work/app","worktrees":[{"path":"/work/app/login","branch":"feat/login","shell_live":false,"build_dirs":[{"path":"api/target","bytes":1024}],"pull_request":{"number":83,"title":"add login","state":"open","is_draft":false,"base":"main","url":"https://github.com/acme/app/pull/83"},"sessions":[{"id":"a1b2c3d4","branch":"feat/login","prompt":"add login form","created_at":"2026-06-25T14:32:00Z","is_stale":false,"live":true}]}]}],"ungrouped":[{"path":"/elsewhere/tool","branch":null,"shell_live":true,"build_dirs":null,"pull_request":null,"sessions":[]}]}"#
         );
         let back: Overview = serde_json::from_str(&json).unwrap();
         assert_eq!(back, overview);
