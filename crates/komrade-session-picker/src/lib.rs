@@ -8,7 +8,8 @@ mod ui;
 pub use app::Choice;
 pub use rows::{PickerBuildDir, PickerData, PickerSession, PickerWorktree};
 
-use app::{Action, App};
+use app::{Action, App, Done};
+use komrade_session::Session;
 use ratatui::DefaultTerminal;
 use ratatui::crossterm::event::{self, Event, KeyEventKind};
 use std::path::{Path, PathBuf};
@@ -29,6 +30,14 @@ pub trait PickerSource: Send + Sync + 'static {
 pub trait PickerActions: Send + Sync + 'static {
     /// Delete the build directories of `worktree`. Returns the bytes freed.
     fn clean(&self, worktree: &Path) -> Result<u64, String>;
+
+    /// Remove `session`: its worktree, its tmux session and its entry.
+    /// Refuses when work would be lost.
+    fn delete_session(&self, session: &Session) -> Result<(), String>;
+
+    /// Remove the worktree at `worktree`, one without a session, and its
+    /// tmux session. Refuses when work would be lost.
+    fn delete_worktree(&self, worktree: &Path) -> Result<(), String>;
 }
 
 #[derive(Debug, Error)]
@@ -127,9 +136,15 @@ impl<S: PickerSource + PickerActions> Picker<S> {
         }
     }
 
-    fn perform(actions: &S, action: &Action) -> Result<u64, String> {
+    fn perform(actions: &S, action: &Action) -> Result<Done, String> {
         match action {
-            Action::Clean { worktree, .. } => actions.clean(worktree),
+            Action::Clean { worktree, .. } => actions.clean(worktree).map(Done::Freed),
+            Action::DeleteSession(session) => {
+                actions.delete_session(session).map(|()| Done::Deleted)
+            }
+            Action::DeleteWorktree(worktree) => actions
+                .delete_worktree(&worktree.path)
+                .map(|()| Done::Deleted),
         }
     }
 }
