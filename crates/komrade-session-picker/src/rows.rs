@@ -21,7 +21,7 @@ impl PickerSession {
     }
 }
 
-/// A worktree without a komrade session, from a [`WorktreeSource`](crate::WorktreeSource).
+/// A worktree without a komrade session.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PickerWorktree {
     pub path: PathBuf,
@@ -50,6 +50,17 @@ impl PickerWorktree {
     fn is_default_branch_dir(&self) -> bool {
         matches!(self.dir_name(), "main" | "master")
     }
+}
+
+/// Everything the picker lists, as one consistent read.
+#[derive(Debug, Clone, Default)]
+pub struct PickerData {
+    pub sessions: Vec<PickerSession>,
+    /// The worktrees; one that has a session is listed as that session.
+    pub worktrees: Vec<PickerWorktree>,
+    /// The directories that group worktrees and sessions. One outside every
+    /// group is grouped by its parent directory.
+    pub groups: Vec<PathBuf>,
 }
 
 /// Worktrees listed together: those in one configured group directory, or,

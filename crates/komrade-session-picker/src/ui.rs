@@ -31,6 +31,7 @@ impl App {
     fn render_list(&self, frame: &mut Frame, area: Rect) {
         let title = match self.mode {
             Mode::Search => format!(" /{}▏", self.query),
+            _ if !self.loaded => " sessions  loading… ".to_string(),
             _ if !self.query.is_empty() => format!(" sessions  /{} ", self.query),
             _ => " sessions ".to_string(),
         };
@@ -246,7 +247,7 @@ impl App {
                 Mode::Normal => &[
                     ("j/k", "move"),
                     ("enter", "open"),
-                    ("i", "new session"),
+                    ("n", "new session"),
                     ("/", "search"),
                     ("q", "quit"),
                 ],
