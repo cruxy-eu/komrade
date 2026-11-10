@@ -14,8 +14,8 @@ use crate::cmd::global::current_repo;
 /// Arguments for the daemon command.
 #[derive(Args)]
 pub struct DaemonArgs {
-    /// Address for the console and the HTTP API. The API has no authentication,
-    /// so keep it on loopback unless other hosts must reach it.
+    /// Address for the HTTP API (and the console, with --console). The API has
+    /// no authentication, so keep it on loopback unless other hosts must reach it.
     #[arg(long, env = "KOMRADE_LISTEN", default_value = "127.0.0.1:8080")]
     pub listen: SocketAddr,
 
@@ -23,8 +23,17 @@ pub struct DaemonArgs {
     #[arg(long, env = "KOMRADE_SOCKET")]
     pub socket: Option<PathBuf>,
 
-    /// Directory holding a built console bundle to serve, overriding the
-    /// embedded one. API-only if unset and the console is not embedded.
+    /// Also serve the web console. Off by default: the daemon is API-only.
+    #[arg(long, env = "KOMRADE_CONSOLE")]
+    pub console: bool,
+
+    /// Also run the orchestrator, which works the board's issues in sessions
+    /// on this machine. Off by default.
+    #[arg(long, env = "KOMRADE_ORCHESTRATOR")]
+    pub orchestrator: bool,
+
+    /// Directory holding a built console bundle to serve with --console,
+    /// overriding the embedded one.
     #[arg(long, env = "KOMRADE_ASSETS")]
     pub assets: Option<PathBuf>,
 }
@@ -46,14 +55,18 @@ pub async fn daemon(args: DaemonArgs) -> Result<(), CmdError> {
     {
         agent_dirs.push(RepoDir::new(root).agents());
     }
-    let (server, reconciler) = CoreServer::new(client, store, AgentDirs::new(agent_dirs));
+    let (server, reconciler, overview) = CoreServer::new(client, store, AgentDirs::new(agent_dirs));
     let ops = Arc::new(server);
-    tokio::spawn(reconciler.run());
+    tokio::spawn(overview.run());
+    if args.orchestrator {
+        tokio::spawn(reconciler.run());
+    }
 
     let socket = args.socket.unwrap_or_else(|| dirs.socket("daemon"));
     let opts = ServeOpts {
         listen: args.listen,
         socket,
+        console: args.console,
         assets: args.assets,
     };
     komrade_daemon::serve(ops, opts)

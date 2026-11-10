@@ -165,7 +165,7 @@ pub fn use_tickets_store_provider() {
                 ticket.issue.deleted = true;
             }
         }
-        Event::SessionRemoved { .. } => {}
+        Event::SessionRemoved { .. } | Event::OverviewChanged => {}
     });
 }
 

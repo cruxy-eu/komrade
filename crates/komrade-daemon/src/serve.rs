@@ -18,9 +18,11 @@ pub struct ServeOpts {
     pub listen: SocketAddr,
     /// Unix socket the CLI talks to. Only the owning user can connect (0600).
     pub socket: PathBuf,
+    /// Whether to serve the console next to the API. When false the daemon is
+    /// API-only, whatever `assets` says and whether or not a bundle is embedded.
+    pub console: bool,
     /// A console bundle directory to serve. When unset, the embedded bundle is
-    /// served if the binary was built with `embed-console`, otherwise the
-    /// daemon is API-only.
+    /// served if the binary was built with `embed-console`.
     pub assets: Option<PathBuf>,
 }
 
@@ -63,6 +65,9 @@ fn bind_socket(path: &Path) -> io::Result<UnixListener> {
 }
 
 fn console(opts: &ServeOpts) -> Option<Console<'_>> {
+    if !opts.console {
+        return None;
+    }
     if let Some(dir) = &opts.assets {
         tracing::info!("serving console bundle from {}", dir.display());
         return Some(Console::Dir(dir));
@@ -73,12 +78,33 @@ fn console(opts: &ServeOpts) -> Option<Console<'_>> {
         Some(Console::Embedded)
     }
     #[cfg(not(feature = "embed-console"))]
-    None
+    {
+        tracing::warn!("the console was asked for, but no bundle is embedded and no assets given");
+        None
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn opts(console: bool, assets: Option<PathBuf>) -> ServeOpts {
+        ServeOpts {
+            listen: "127.0.0.1:0".parse().unwrap(),
+            socket: PathBuf::from("/unused.sock"),
+            console,
+            assets,
+        }
+    }
+
+    #[test]
+    fn the_console_is_off_unless_asked_for() {
+        let off = opts(false, Some(PathBuf::from("/bundle")));
+        assert!(console(&off).is_none());
+
+        let on = opts(true, Some(PathBuf::from("/bundle")));
+        assert!(matches!(console(&on), Some(Console::Dir(_))));
+    }
 
     #[tokio::test]
     async fn bind_socket_replaces_a_stale_socket_file() {

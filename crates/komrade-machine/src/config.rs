@@ -86,6 +86,16 @@ pub const DEFAULT_CONFIG: &str = r#"# Komrade configuration
 # Useful for disabling hooks that slow down worktree creation
 # "core.hooksPath" = "/dev/null"
 # "core.autocrlf" = "false"
+
+[workspace]
+# Directories that group the machine's worktrees.
+# `*` matches one directory level, so "~/git/work/*" keeps picking up new
+# directories. A match that is itself a worktree is not a group.
+# Read from the user config only.
+# groups = [
+#     "~/git",
+#     "~/git/work/*",
+# ]
 "#;
 
 /// Initialize a config file at the specified path.
@@ -160,9 +170,22 @@ pub struct Config {
     /// Terminal configuration
     #[serde(default)]
     pub terminal: TerminalConfig,
+    /// Where the machine's worktrees live. User config only.
+    #[serde(default)]
+    pub workspace: WorkspaceConfig,
     /// Directory where the config file was loaded from (not serialized)
     #[serde(skip)]
     pub config_dir: Option<PathBuf>,
+}
+
+/// The directories that group the machine's worktrees across repositories.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct WorkspaceConfig {
+    /// Directory patterns, `~/...` or absolute. `*` matches within one
+    /// directory level. Every matching directory is a group, unless it is
+    /// itself a worktree.
+    #[serde(default)]
+    pub groups: Vec<String>,
 }
 
 /// Terminal integration configuration.
@@ -319,7 +342,10 @@ impl Config {
         match (user, repo) {
             (None, None) => Config::default(),
             (Some(user), None) => user,
-            (None, Some(repo)) => repo,
+            (None, Some(repo)) => Config {
+                workspace: WorkspaceConfig::default(),
+                ..repo
+            },
             (Some(user), Some(repo)) => Config {
                 branch: BranchConfig {
                     components: if repo.branch.components.is_empty() {
@@ -379,6 +405,7 @@ impl Config {
                 terminal: TerminalConfig {
                     focus: repo.terminal.focus.or(user.terminal.focus),
                 },
+                workspace: user.workspace,
                 // Use repo's config_dir if available, otherwise user's
                 config_dir: repo.config_dir.or(user.config_dir),
             },
@@ -455,6 +482,7 @@ default_type = "fix"
             worktree: WorktreeConfig::default(),
             git: GitConfig::default(),
             terminal: TerminalConfig::default(),
+            workspace: WorkspaceConfig::default(),
             config_dir: None,
         };
 
@@ -468,11 +496,49 @@ default_type = "fix"
             worktree: WorktreeConfig::default(),
             git: GitConfig::default(),
             terminal: TerminalConfig::default(),
+            workspace: WorkspaceConfig::default(),
             config_dir: None,
         };
 
         let merged = Config::merge(Some(user), Some(repo));
         assert_eq!(merged.branch.components, vec!["backend"]);
+    }
+
+    #[test]
+    fn workspace_groups_parse_as_patterns() {
+        let toml_str = r#"
+[workspace]
+groups = [
+    "~/git/cymo",
+    "/srv/code/*",
+]
+"#;
+        let config: Config = toml::from_str(toml_str).unwrap();
+        assert_eq!(
+            config.workspace.groups,
+            vec!["~/git/cymo".to_string(), "/srv/code/*".to_string()]
+        );
+    }
+
+    #[test]
+    fn workspace_groups_come_from_the_user_config_only() {
+        let groups = |pattern: &str| WorkspaceConfig {
+            groups: vec![pattern.to_string()],
+        };
+        let user = Config {
+            workspace: groups("~/git"),
+            ..Default::default()
+        };
+        let repo = Config {
+            workspace: groups("/elsewhere"),
+            ..Default::default()
+        };
+
+        let merged = Config::merge(Some(user), Some(repo.clone()));
+        assert_eq!(merged.workspace, groups("~/git"));
+
+        let repo_only = Config::merge(None, Some(repo));
+        assert_eq!(repo_only.workspace, WorkspaceConfig::default());
     }
 
     #[test]

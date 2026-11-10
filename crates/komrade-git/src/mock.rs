@@ -16,6 +16,7 @@ pub struct MockGitBackend {
     removed_worktrees: RefCell<Vec<PathBuf>>,
     remove_error_paths: RefCell<HashSet<PathBuf>>,
     status_map: RefCell<HashMap<PathBuf, GitStatus>>,
+    ignored: RefCell<HashSet<PathBuf>>,
 }
 
 impl MockGitBackend {
@@ -31,6 +32,7 @@ impl MockGitBackend {
             removed_worktrees: RefCell::new(Vec::new()),
             remove_error_paths: RefCell::new(HashSet::new()),
             status_map: RefCell::new(HashMap::new()),
+            ignored: RefCell::new(HashSet::new()),
         }
     }
 
@@ -56,6 +58,11 @@ impl MockGitBackend {
 
     pub fn with_unpushed_commits(self, path: impl Into<PathBuf>) -> Self {
         self.unpushed_commits.borrow_mut().insert(path.into());
+        self
+    }
+
+    pub fn with_ignored(self, path: impl Into<PathBuf>) -> Self {
+        self.ignored.borrow_mut().insert(path.into());
         self
     }
 
@@ -169,6 +176,15 @@ impl GitBackend for MockGitBackend {
 
     fn prune_worktrees(&self) -> Result<(), GitError> {
         Ok(())
+    }
+
+    fn ignored(&self, _worktree_path: &Path, paths: &[PathBuf]) -> Result<Vec<PathBuf>, GitError> {
+        let ignored = self.ignored.borrow();
+        Ok(paths
+            .iter()
+            .filter(|path| ignored.contains(*path))
+            .cloned()
+            .collect())
     }
 }
 

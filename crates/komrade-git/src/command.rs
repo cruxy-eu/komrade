@@ -3,7 +3,8 @@
 use crate::GitError;
 use std::path::Path;
 use std::path::PathBuf;
-use std::process::Command;
+use std::io::Write;
+use std::process::{Command, Stdio};
 
 /// Run a git command at a specific path and return the output.
 pub fn run_git_at(path: &Path, args: &[&str]) -> Result<String, GitError> {
@@ -19,6 +20,47 @@ pub fn run_git_at(path: &Path, args: &[&str]) -> Result<String, GitError> {
     }
 
     Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
+}
+
+/// The subset of `paths` that git ignores in the worktree at `worktree_path`.
+pub fn ignored(worktree_path: &Path, paths: &[PathBuf]) -> Result<Vec<PathBuf>, GitError> {
+    if paths.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut child = Command::new("git")
+        .args(["-C", &worktree_path.display().to_string()])
+        .args(["check-ignore", "-z", "--stdin"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| GitError::CommandError(e.to_string()))?;
+    let mut input = Vec::new();
+    for path in paths {
+        input.extend_from_slice(path.as_os_str().as_encoded_bytes());
+        input.push(0);
+    }
+    child
+        .stdin
+        .take()
+        .ok_or_else(|| GitError::CommandError("git check-ignore has no stdin".to_string()))?
+        .write_all(&input)
+        .map_err(|e| GitError::CommandError(e.to_string()))?;
+    let output = child
+        .wait_with_output()
+        .map_err(|e| GitError::CommandError(e.to_string()))?;
+
+    // `git check-ignore` exits with 1 when none of the paths is ignored.
+    if !matches!(output.status.code(), Some(0 | 1)) {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(GitError::CommandError(stderr.to_string()));
+    }
+
+    Ok(String::from_utf8_lossy(&output.stdout)
+        .split('\0')
+        .filter(|path| !path.is_empty())
+        .map(PathBuf::from)
+        .collect())
 }
 
 /// Check if a worktree has uncommitted changes.
@@ -177,6 +219,28 @@ pub async fn status_async(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ignored_keeps_only_the_paths_git_ignores() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        run_git_at(dir, &["init", "--quiet"]).unwrap();
+        std::fs::write(dir.join(".gitignore"), "target/\n").unwrap();
+        std::fs::create_dir_all(dir.join("target")).unwrap();
+        std::fs::create_dir_all(dir.join("api/target")).unwrap();
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        let paths = [
+            PathBuf::from("api/target"),
+            PathBuf::from("src"),
+            PathBuf::from("target"),
+        ];
+
+        assert_eq!(
+            ignored(dir, &paths).unwrap(),
+            vec![PathBuf::from("api/target"), PathBuf::from("target")]
+        );
+        assert_eq!(ignored(dir, &paths[1..2]).unwrap(), Vec::<PathBuf>::new());
+    }
 
     #[test]
     fn parse_numstat_counts_lines() {

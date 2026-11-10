@@ -8,6 +8,7 @@
 //! generic over these ports and never depends on `komrade-machine`.
 
 pub mod issues;
+pub mod overview;
 pub mod sessions;
 pub mod workflow;
 
@@ -15,6 +16,7 @@ use komrade_api_spec::Event;
 use tokio::sync::broadcast;
 
 pub use issues::IssuesOps;
+pub use overview::OverviewOps;
 pub use sessions::SessionsOps;
 pub use workflow::WorkflowOps;
 
@@ -23,9 +25,13 @@ pub trait ServerOps: Send + Sync + 'static {
     type Sessions: SessionsOps;
     type Issues: IssuesOps;
     type Workflow: WorkflowOps;
+    type Overview: OverviewOps;
 
     /// Session-related operations.
     fn sessions(&self) -> &Self::Sessions;
+
+    /// The machine overview.
+    fn overview(&self) -> &Self::Overview;
 
     /// Issue-related operations.
     fn issues(&self) -> &Self::Issues;

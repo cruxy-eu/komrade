@@ -42,9 +42,9 @@ dev-api *args:
 dev *args: console
     KOMRADE_ASSETS="{{console_bundle}}" cargo run -p komrade-dev -- {{args}}
 
-# Build the console, then run `komrade daemon` over your real sessions (default http://127.0.0.1:8080)
+# Build the console, then run `komrade daemon` with the console and the orchestrator over your real sessions (default http://127.0.0.1:8080)
 run *args: console
-    KOMRADE_ASSETS="{{console_bundle}}" cargo run --bin komrade -- daemon {{args}}
+    KOMRADE_ASSETS="{{console_bundle}}" cargo run --bin komrade -- daemon --console --orchestrator {{args}}
 
 # Hot-reloading console dev server (UI only — no API; proxies /api to the daemon on :8080)
 serve-console:
