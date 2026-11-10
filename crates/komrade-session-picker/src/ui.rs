@@ -55,8 +55,11 @@ impl App {
                     .add_modifier(Modifier::BOLD),
             )
             .highlight_symbol("▌ ");
-        let mut state = ListState::default().with_selected(Some(self.cursor));
+        let mut state = ListState::default()
+            .with_offset(self.list_offset.get())
+            .with_selected(Some(self.cursor));
         frame.render_stateful_widget(list, area, &mut state);
+        self.list_offset.set(state.offset());
     }
 
     fn columns(&self, width: usize) -> Columns {
@@ -572,5 +575,63 @@ impl App {
             Self::dim(),
         )));
         lines
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+
+    use crate::app::App;
+    use crate::rows::{PickerData, PickerWorktree};
+
+    fn app_with_worktrees(count: usize) -> App {
+        let mut app = App::new(None);
+        app.set_data(PickerData {
+            sessions: Vec::new(),
+            worktrees: (0..count)
+                .map(|number| PickerWorktree {
+                    path: PathBuf::from(format!("/repos/alpha/wt-{number:02}")),
+                    branch: Some("main".to_string()),
+                    live: false,
+                    build_dirs: None,
+                    pull_request: None,
+                })
+                .collect(),
+            groups: Vec::new(),
+            tmux_sessions: Vec::new(),
+        });
+        app
+    }
+
+    fn press(app: &mut App, code: KeyCode) {
+        app.handle_key(KeyEvent::new(code, KeyModifiers::NONE));
+    }
+
+    #[test]
+    fn moving_up_from_the_bottom_moves_the_cursor_and_leaves_the_list_in_place() {
+        let mut terminal = Terminal::new(TestBackend::new(100, 12)).unwrap();
+        let mut app = app_with_worktrees(40);
+
+        press(&mut app, KeyCode::Char('G'));
+        terminal.draw(|frame| app.render(frame)).unwrap();
+        let at_the_bottom = app.list_offset.get();
+        assert!(at_the_bottom > 0);
+
+        for _ in 0..3 {
+            press(&mut app, KeyCode::Char('k'));
+            terminal.draw(|frame| app.render(frame)).unwrap();
+        }
+        assert_eq!(app.list_offset.get(), at_the_bottom);
+
+        for _ in 0..20 {
+            press(&mut app, KeyCode::Char('k'));
+            terminal.draw(|frame| app.render(frame)).unwrap();
+        }
+        assert_eq!(app.list_offset.get(), app.cursor);
     }
 }
