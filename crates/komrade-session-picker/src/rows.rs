@@ -52,9 +52,10 @@ impl PickerWorktree {
     }
 }
 
-/// Worktrees that share a parent directory: a repo, or one release line of a
-/// repo laid out as `repo/<version>/<worktree>`. New sessions go next to an
-/// existing worktree, so this is also the unit a session is created in.
+/// Worktrees listed together: those in one configured group directory, or,
+/// outside every group, those sharing a parent directory. New sessions go
+/// next to an existing worktree, so this is also the unit a session is
+/// created in.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Group {
     pub path: PathBuf,
@@ -153,13 +154,12 @@ impl Rows {
     pub fn build(
         sessions: &[PickerSession],
         worktrees: &[PickerWorktree],
+        group_dirs: &[PathBuf],
         current_worktree: Option<&Path>,
     ) -> Self {
         let mut builder = GroupBuilder::new();
 
-        let current_group = current_worktree
-            .and_then(Path::parent)
-            .map(Path::to_path_buf);
+        let current_group = current_worktree.map(|current| Self::group_path(current, group_dirs));
         if let (Some(parent), Some(current)) = (&current_group, current_worktree) {
             let group = builder.group(parent.clone());
             builder.offer_create_from(group, current, CreateFromRank::Current);
@@ -169,7 +169,7 @@ impl Rows {
             if sessions.iter().any(|s| s.session.path == worktree.path) {
                 continue;
             }
-            let group = builder.group(Self::parent(&worktree.path));
+            let group = builder.group(Self::group_path(&worktree.path, group_dirs));
             builder.members[group].push((
                 worktree.dir_name().to_string(),
                 Row::Worktree {
@@ -186,7 +186,7 @@ impl Rows {
         }
 
         for (index, entry) in sessions.iter().enumerate() {
-            let group = builder.group(Self::parent(&entry.session.path));
+            let group = builder.group(Self::group_path(&entry.session.path, group_dirs));
             builder.members[group].push((
                 entry.dir_name().to_string(),
                 Row::Session {
@@ -222,8 +222,15 @@ impl Rows {
         Self { groups, rows }
     }
 
-    fn parent(path: &Path) -> PathBuf {
-        path.parent().map(Path::to_path_buf).unwrap_or_default()
+    /// The deepest group directory containing `path`, or its parent
+    /// directory when no group contains it.
+    fn group_path(path: &Path, group_dirs: &[PathBuf]) -> PathBuf {
+        group_dirs
+            .iter()
+            .filter(|dir| path != dir.as_path() && path.starts_with(dir))
+            .max_by_key(|dir| dir.components().count())
+            .cloned()
+            .unwrap_or_else(|| path.parent().map(Path::to_path_buf).unwrap_or_default())
     }
 
     pub(crate) fn members(&self, group: usize) -> impl Iterator<Item = Row> + '_ {
@@ -260,7 +267,7 @@ mod tests {
             session("/repos/beta/fix-b", "fix/b"),
             session("/repos/alpha/0.1/feat-c", "feat/c"),
         ];
-        let rows = Rows::build(&sessions, &[], Some(Path::new("/repos/beta/main")));
+        let rows = Rows::build(&sessions, &[], &[], Some(Path::new("/repos/beta/main")));
 
         let labels: Vec<&str> = rows.groups.iter().map(|g| g.label.as_str()).collect();
         assert_eq!(labels, vec!["/repos/beta", "/repos/alpha/0.1"]);
@@ -296,7 +303,7 @@ mod tests {
             worktree("/repos/alpha/main", "main"),
             worktree("/repos/alpha/feat-a", "feat/a"),
         ];
-        let rows = Rows::build(&sessions, &worktrees, None);
+        let rows = Rows::build(&sessions, &worktrees, &[], None);
 
         assert_eq!(
             rows.rows,
@@ -319,9 +326,42 @@ mod tests {
     }
 
     #[test]
+    fn a_group_directory_wins_over_the_parent_directory() {
+        let sessions = vec![session("/repos/kp/0.19/nested/feat-a", "feat/a")];
+        let worktrees = vec![
+            worktree("/repos/kp/main", "main"),
+            worktree("/repos/kp/0.19/main", "main"),
+            worktree("/elsewhere/tool", "main"),
+        ];
+        let group_dirs = vec![PathBuf::from("/repos/kp"), PathBuf::from("/repos/kp/0.19")];
+        let rows = Rows::build(
+            &sessions,
+            &worktrees,
+            &group_dirs,
+            Some(Path::new("/repos/kp/0.19/main")),
+        );
+
+        let labels: Vec<&str> = rows.groups.iter().map(|g| g.label.as_str()).collect();
+        assert_eq!(labels, vec!["/repos/kp/0.19", "/repos/kp", "/elsewhere"]);
+        assert_eq!(
+            rows.members(0).collect::<Vec<_>>(),
+            vec![
+                Row::Session {
+                    group: 0,
+                    session: 0
+                },
+                Row::Worktree {
+                    group: 0,
+                    worktree: 1
+                },
+            ]
+        );
+    }
+
+    #[test]
     fn group_without_usable_worktree_cannot_create() {
         let sessions = vec![session("/repos/gone/feat-a", "feat/a")];
-        let rows = Rows::build(&sessions, &[], None);
+        let rows = Rows::build(&sessions, &[], &[], None);
         assert_eq!(rows.groups[0].create_from, None);
     }
 }

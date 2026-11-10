@@ -4,17 +4,27 @@
 use crate::cmd::CmdError;
 use crate::cmd::global::{GlobalArgs, HasGlobalArgs, ToClient};
 use clap::Args;
+use komrade_api_client::{ApiClient, Overview, OverviewWorktree, SessionId};
+use komrade_dirs::KomradeDirs;
 use komrade_machine::client::{
-    DefaultContext, ListSessionsOpts, OpenMode, OpenSessionOpts, StartSessionOpts,
+    DefaultContext, ListSessionsOpts, OpenMode, OpenSessionOpts, SessionEntry, StartSessionOpts,
 };
 use komrade_machine::prelude::*;
+use komrade_machine::workspace::{Workspace, WorkspaceCache, WorkspaceWorktree};
 use komrade_pty::PtyName;
 use komrade_session_picker::{Choice, Picker, PickerSession, PickerWorktree, WorktreeSource};
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 #[derive(Args)]
 pub struct PickArgs {
     #[command(flatten)]
     pub global: GlobalArgs,
+
+    /// The daemon's Unix socket [default: $XDG_RUNTIME_DIR/komrade/daemon.sock]
+    #[arg(long, env = "KOMRADE_SOCKET")]
+    pub socket: Option<PathBuf>,
 }
 
 impl HasGlobalArgs for PickArgs {
@@ -36,20 +46,22 @@ pub async fn pick(args: PickArgs) -> Result<(), CmdError> {
         .list_sessions(opts)
         .await
         .or_raise(|| CmdError::failed("Failed to list sessions"))?;
-    let sessions = entries
-        .into_iter()
-        .map(|entry| {
-            let live = !entry.session.is_stale() && client.pty_alive(&entry.session.pty_name());
-            PickerSession {
-                session: entry.session,
-                live,
-            }
-        })
-        .collect();
     let current_worktree = client.git().ok().and_then(|git| git.repo_root().ok());
 
+    let machine = match MachineOverview::from_daemon(args.socket.clone()).await {
+        Some(machine) => machine,
+        None => MachineOverview::scan(&client, &entries, current_worktree.as_deref()),
+    };
+    let sessions = entries
+        .into_iter()
+        .map(|entry| PickerSession {
+            live: machine.live_sessions.contains(&entry.session.id),
+            session: entry.session,
+        })
+        .collect();
+
     let choice = Picker::new(sessions, current_worktree)
-        .with_worktrees(&GitWorktrees { client: &client })
+        .with_worktrees(&machine)
         .run()
         .or_raise(|| CmdError::failed("Failed to run the picker"))?;
 
@@ -113,29 +125,123 @@ pub async fn pick(args: PickArgs) -> Result<(), CmdError> {
     }
 }
 
-/// The worktrees of the repository the picker runs in.
-struct GitWorktrees<'a> {
-    client: &'a Client<DefaultContext>,
+/// What is on this machine besides the registry's sessions: the worktrees,
+/// the directories grouping them, and which sessions run.
+struct MachineOverview {
+    groups: Vec<PathBuf>,
+    worktrees: Vec<PickerWorktree>,
+    live_sessions: HashSet<SessionId>,
 }
 
-impl WorktreeSource for GitWorktrees<'_> {
-    fn worktrees(&self) -> Vec<PickerWorktree> {
-        let Ok(git) = self.client.git() else {
-            return Vec::new();
-        };
-        git.list_worktrees()
-            .unwrap_or_default()
+impl MachineOverview {
+    /// How long the daemon gets to answer before the picker scans itself.
+    const DAEMON_TIMEOUT: Duration = Duration::from_secs(2);
+
+    /// The daemon's overview, or `None` when no daemon answers on `socket`.
+    async fn from_daemon(socket: Option<PathBuf>) -> Option<Self> {
+        let socket = socket.or_else(|| {
+            KomradeDirs::from_env()
+                .ok()
+                .map(|dirs| dirs.socket("daemon"))
+        })?;
+        let client = ApiClient::unix(socket).ok()?;
+        let overview = tokio::time::timeout(Self::DAEMON_TIMEOUT, client.overview().get())
+            .await
+            .ok()?
+            .ok()?;
+        Some(Self::from(overview))
+    }
+
+    /// Search the workspace groups and the repository the picker runs in,
+    /// and ask tmux which sessions run.
+    fn scan(
+        client: &Client<DefaultContext>,
+        entries: &[SessionEntry],
+        current_worktree: Option<&Path>,
+    ) -> Self {
+        let cache = WorkspaceCache::new(client.config());
+        let also: Vec<PathBuf> = current_worktree.map(Path::to_path_buf).into_iter().collect();
+        cache.refresh_worktrees(client.pty(), &also);
+        let live_sessions = entries
+            .iter()
+            .map(|entry| &entry.session)
+            .filter(|session| !session.is_stale() && client.pty_alive(&session.pty_name()))
+            .map(|session| session.id.clone())
+            .collect();
+        Self {
+            live_sessions,
+            ..Self::from(cache.workspace(Vec::new()))
+        }
+    }
+}
+
+impl From<Overview> for MachineOverview {
+    fn from(overview: Overview) -> Self {
+        let groups = overview
+            .groups
+            .iter()
+            .map(|group| PathBuf::from(&group.path))
+            .collect();
+        let worktrees: Vec<OverviewWorktree> = overview
+            .groups
             .into_iter()
-            .map(|worktree| {
-                let mut entry = PickerWorktree {
-                    path: worktree.path,
+            .flat_map(|group| group.worktrees)
+            .chain(overview.ungrouped)
+            .collect();
+        let live_sessions = worktrees
+            .iter()
+            .flat_map(|worktree| &worktree.sessions)
+            .filter(|session| session.live)
+            .map(|session| session.id.clone())
+            .collect();
+        Self {
+            groups,
+            worktrees: worktrees
+                .into_iter()
+                .map(|worktree| PickerWorktree {
+                    path: PathBuf::from(worktree.path),
                     branch: worktree.branch,
-                    live: false,
-                };
-                entry.live = self.client.pty_alive(&entry.pty_name());
-                entry
+                    live: worktree.shell_live,
+                })
+                .collect(),
+            live_sessions,
+        }
+    }
+}
+
+impl From<Workspace> for MachineOverview {
+    fn from(workspace: Workspace) -> Self {
+        let groups = workspace
+            .groups
+            .iter()
+            .map(|group| group.path.clone())
+            .collect();
+        let worktrees = workspace
+            .groups
+            .into_iter()
+            .flat_map(|group| group.worktrees)
+            .chain(workspace.ungrouped)
+            .map(|worktree: WorkspaceWorktree| PickerWorktree {
+                path: worktree.path,
+                branch: worktree.branch,
+                live: worktree.shell_live,
             })
-            .collect()
+            .collect();
+        Self {
+            groups,
+            worktrees,
+            live_sessions: HashSet::new(),
+        }
+    }
+}
+
+impl WorktreeSource for MachineOverview {
+    fn worktrees(&self) -> Vec<PickerWorktree> {
+        self.worktrees.clone()
+    }
+
+    fn groups(&self) -> Vec<PathBuf> {
+        self.groups.clone()
     }
 }
 
@@ -160,5 +266,74 @@ trait WorktreePtyName {
 impl WorktreePtyName for PickerWorktree {
     fn pty_name(&self) -> PtyName {
         PtyName::new(self.dir_name().replace(['.', ':'], "_"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use komrade_api_client::{OverviewGroup, OverviewSession};
+
+    fn session(id: &str, live: bool) -> OverviewSession {
+        OverviewSession {
+            id: SessionId::from(id),
+            branch: "feat/login".to_string(),
+            prompt: "add login form".to_string(),
+            created_at: "2026-06-25T14:32:00Z".to_string(),
+            is_stale: false,
+            live,
+        }
+    }
+
+    fn worktree(path: &str, shell_live: bool, sessions: Vec<OverviewSession>) -> OverviewWorktree {
+        OverviewWorktree {
+            path: path.to_string(),
+            branch: Some("main".to_string()),
+            shell_live,
+            build_dirs: None,
+            sessions,
+        }
+    }
+
+    #[test]
+    fn a_daemon_overview_gives_groups_worktrees_and_live_sessions() {
+        let overview = Overview {
+            groups: vec![OverviewGroup {
+                path: "/work".to_string(),
+                worktrees: vec![
+                    worktree("/work/app", true, vec![session("a1", true)]),
+                    worktree("/work/lib", false, vec![session("b2", false)]),
+                ],
+            }],
+            ungrouped: vec![worktree("/elsewhere/tool", false, vec![session("c3", true)])],
+        };
+
+        let machine = MachineOverview::from(overview);
+
+        assert_eq!(machine.groups, vec![PathBuf::from("/work")]);
+        assert_eq!(
+            machine.worktrees,
+            vec![
+                PickerWorktree {
+                    path: PathBuf::from("/work/app"),
+                    branch: Some("main".to_string()),
+                    live: true,
+                },
+                PickerWorktree {
+                    path: PathBuf::from("/work/lib"),
+                    branch: Some("main".to_string()),
+                    live: false,
+                },
+                PickerWorktree {
+                    path: PathBuf::from("/elsewhere/tool"),
+                    branch: Some("main".to_string()),
+                    live: false,
+                },
+            ]
+        );
+        assert_eq!(
+            machine.live_sessions,
+            HashSet::from([SessionId::from("a1"), SessionId::from("c3")])
+        );
     }
 }
