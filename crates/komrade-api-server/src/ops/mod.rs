@@ -12,7 +12,7 @@ pub mod overview;
 pub mod sessions;
 pub mod workflow;
 
-use komrade_api_spec::Event;
+use komrade_api_spec::{DaemonActivity, Event};
 use tokio::sync::broadcast;
 
 pub use issues::IssuesOps;
@@ -38,6 +38,9 @@ pub trait ServerOps: Send + Sync + 'static {
 
     /// Workflow-related operations.
     fn workflow(&self) -> &Self::Workflow;
+
+    /// Whether the daemon keeps the overview fresh right now.
+    fn activity(&self) -> DaemonActivity;
 
     /// Subscribe to the real-time event stream (for SSE).
     fn subscribe(&self) -> broadcast::Receiver<Event>;

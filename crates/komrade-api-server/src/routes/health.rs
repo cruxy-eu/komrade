@@ -1,10 +1,17 @@
+use std::sync::Arc;
+
 use axum::Json;
+use axum::extract::State;
 use komrade_api_spec::HealthResponse;
 
-/// Health endpoint: returns the structured health payload.
-pub async fn health() -> Json<HealthResponse> {
+use crate::ServerOps;
+
+/// `GET /api/health`: that the daemon answers, and whether it is active.
+/// Asking does not count as activity.
+pub async fn health<S: ServerOps>(State(ops): State<Arc<S>>) -> Json<HealthResponse> {
     Json(HealthResponse {
         status: "ok".to_string(),
+        activity: ops.activity(),
     })
 }
 
@@ -13,7 +20,7 @@ mod tests {
     use crate::{TestOps, router};
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
-    use komrade_api_spec::HealthResponse;
+    use komrade_api_spec::{DaemonActivity, HealthResponse};
     use std::sync::Arc;
     use tower::ServiceExt;
 
@@ -30,5 +37,6 @@ mod tests {
             .unwrap();
         let health: HealthResponse = serde_json::from_slice(&body).unwrap();
         assert_eq!(health.status, "ok");
+        assert_eq!(health.activity, DaemonActivity::Active);
     }
 }

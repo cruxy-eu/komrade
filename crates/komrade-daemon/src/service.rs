@@ -1,5 +1,5 @@
-//! The daemon as a per-user service that starts at login and is restarted
-//! when it stops: a launchd agent on macOS, a systemd user unit on Linux.
+//! komrade's processes as per-user services that start at login: a launchd
+//! agent on macOS, a systemd user unit on Linux.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -25,22 +25,73 @@ pub enum ServiceError {
     Command { command: String, stderr: String },
 }
 
-/// What the service runs.
+/// Which of komrade's processes a service runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ServiceKind {
+    /// The daemon, restarted whenever it stops.
+    Daemon,
+    /// The menu bar item, restarted when it crashes but not when it is quit.
+    MenuBar,
+}
+
+impl ServiceKind {
+    pub fn launchd_label(self) -> &'static str {
+        match self {
+            Self::Daemon => "eu.cruxy.komrade.daemon",
+            Self::MenuBar => "eu.cruxy.komrade.menubar",
+        }
+    }
+
+    pub fn systemd_unit(self) -> &'static str {
+        match self {
+            Self::Daemon => "komrade.service",
+            Self::MenuBar => "komrade-menubar.service",
+        }
+    }
+
+    fn description(self) -> &'static str {
+        match self {
+            Self::Daemon => "komrade daemon",
+            Self::MenuBar => "komrade menu bar item",
+        }
+    }
+
+    /// The value of launchd's `KeepAlive`.
+    fn launchd_keep_alive(self) -> &'static str {
+        match self {
+            Self::Daemon => "    <true/>\n",
+            Self::MenuBar => {
+                "    <dict>\n        <key>SuccessfulExit</key>\n        <false/>\n    </dict>\n"
+            }
+        }
+    }
+
+    /// The value of systemd's `Restart`.
+    fn systemd_restart(self) -> &'static str {
+        match self {
+            Self::Daemon => "always",
+            Self::MenuBar => "on-failure",
+        }
+    }
+}
+
+/// What a service runs.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DaemonService {
-    /// The `komrade` binary.
+pub struct Service {
+    pub kind: ServiceKind,
+    /// The binary.
     pub program: PathBuf,
-    /// Its arguments, starting with `daemon`.
+    /// Its arguments, such as `daemon` and what follows it.
     pub args: Vec<String>,
-    /// The environment the daemon needs, such as the `PATH` holding `tmux`
+    /// The environment the process needs, such as the `PATH` holding `tmux`
     /// and `git`. A service does not inherit the shell's.
     pub env: Vec<(String, String)>,
-    /// Where launchd writes the daemon's output. systemd keeps it in the
+    /// Where launchd writes the process's output. systemd keeps it in the
     /// journal.
     pub log: PathBuf,
 }
 
-impl DaemonService {
+impl Service {
     /// The launchd agent definition.
     pub fn launchd_plist(&self) -> String {
         let arguments: String = std::iter::once(self.program.to_string_lossy().into_owned())
@@ -75,15 +126,15 @@ impl DaemonService {
     <key>RunAtLoad</key>
     <true/>
     <key>KeepAlive</key>
-    <true/>
-    <key>StandardOutPath</key>
+{keep_alive}    <key>StandardOutPath</key>
     <string>{log}</string>
     <key>StandardErrorPath</key>
     <string>{log}</string>
 </dict>
 </plist>
 "#,
-            label = ServiceManager::LAUNCHD_LABEL,
+            label = self.kind.launchd_label(),
+            keep_alive = self.kind.launchd_keep_alive(),
         )
     }
 
@@ -105,16 +156,18 @@ impl DaemonService {
             .collect();
         format!(
             "[Unit]\n\
-             Description=komrade daemon\n\
+             Description={description}\n\
              \n\
              [Service]\n\
              ExecStart={command}\n\
              {environment}\
-             Restart=always\n\
+             Restart={restart}\n\
              \n\
              [Install]\n\
              WantedBy=default.target\n",
             command = command.join(" "),
+            description = self.kind.description(),
+            restart = self.kind.systemd_restart(),
         )
     }
 
@@ -133,7 +186,7 @@ impl DaemonService {
     }
 }
 
-/// The service manager of this machine, and where it keeps the definition.
+/// The service manager of this machine, and where it keeps the definitions.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ServiceManager {
     Launchd {
@@ -149,27 +202,28 @@ pub enum ServiceManager {
 }
 
 impl ServiceManager {
-    pub const LAUNCHD_LABEL: &str = "eu.cruxy.komrade.daemon";
-    pub const SYSTEMD_UNIT: &str = "komrade.service";
-
-    /// The file defining the service.
-    pub fn definition(&self) -> PathBuf {
+    /// The file defining the service of `kind`.
+    pub fn definition(&self, kind: ServiceKind) -> PathBuf {
         match self {
             Self::Launchd { agents_dir, .. } => {
-                agents_dir.join(format!("{}.plist", Self::LAUNCHD_LABEL))
+                agents_dir.join(format!("{}.plist", kind.launchd_label()))
             }
-            Self::Systemd { units_dir } => units_dir.join(Self::SYSTEMD_UNIT),
+            Self::Systemd { units_dir } => units_dir.join(kind.systemd_unit()),
         }
     }
 
     /// Write the definition of `service` and start it, replacing a service
     /// installed before. Returns the definition's path.
-    pub fn install(&self, service: &DaemonService) -> Result<PathBuf, ServiceError> {
+    pub fn install(&self, service: &Service) -> Result<PathBuf, ServiceError> {
         let definition = self.write_definition(service)?;
+        let unit = service.kind.systemd_unit();
         match self {
             Self::Launchd { uid, .. } => {
                 // Fails when no earlier service is loaded.
-                let _ = Self::run("launchctl", &["bootout", &self.launchd_target(uid)]);
+                let _ = Self::run(
+                    "launchctl",
+                    &["bootout", &Self::launchd_target(uid, service.kind)],
+                );
                 Self::run(
                     "launchctl",
                     &[
@@ -181,29 +235,29 @@ impl ServiceManager {
             }
             Self::Systemd { .. } => {
                 Self::run("systemctl", &["--user", "daemon-reload"])?;
-                Self::run("systemctl", &["--user", "enable", Self::SYSTEMD_UNIT])?;
-                Self::run("systemctl", &["--user", "restart", Self::SYSTEMD_UNIT])?;
+                Self::run("systemctl", &["--user", "enable", unit])?;
+                Self::run("systemctl", &["--user", "restart", unit])?;
             }
         }
         Ok(definition)
     }
 
-    /// Stop the service and remove its definition. Returns the definition's
-    /// path, or `None` when no service was installed.
-    pub fn uninstall(&self) -> Result<Option<PathBuf>, ServiceError> {
-        let definition = self.definition();
+    /// Stop the service of `kind` and remove its definition. Returns the
+    /// definition's path, or `None` when no service was installed.
+    pub fn uninstall(&self, kind: ServiceKind) -> Result<Option<PathBuf>, ServiceError> {
+        let definition = self.definition(kind);
         if !definition.exists() {
             return Ok(None);
         }
         match self {
             Self::Launchd { uid, .. } => {
                 // Fails when the service is not loaded.
-                let _ = Self::run("launchctl", &["bootout", &self.launchd_target(uid)]);
+                let _ = Self::run("launchctl", &["bootout", &Self::launchd_target(uid, kind)]);
             }
             Self::Systemd { .. } => {
                 Self::run(
                     "systemctl",
-                    &["--user", "disable", "--now", Self::SYSTEMD_UNIT],
+                    &["--user", "disable", "--now", kind.systemd_unit()],
                 )?;
             }
         }
@@ -217,8 +271,8 @@ impl ServiceManager {
         Ok(Some(definition))
     }
 
-    fn write_definition(&self, service: &DaemonService) -> Result<PathBuf, ServiceError> {
-        let definition = self.definition();
+    fn write_definition(&self, service: &Service) -> Result<PathBuf, ServiceError> {
+        let definition = self.definition(service.kind);
         let content = match self {
             Self::Launchd { .. } => service.launchd_plist(),
             Self::Systemd { .. } => service.systemd_unit(),
@@ -248,8 +302,8 @@ impl ServiceManager {
         })
     }
 
-    fn launchd_target(&self, uid: &str) -> String {
-        format!("gui/{uid}/{}", Self::LAUNCHD_LABEL)
+    fn launchd_target(uid: &str, kind: ServiceKind) -> String {
+        format!("gui/{uid}/{}", kind.launchd_label())
     }
 
     fn run(program: &str, args: &[&str]) -> Result<(), ServiceError> {
@@ -274,8 +328,9 @@ impl ServiceManager {
 mod tests {
     use super::*;
 
-    fn service() -> DaemonService {
-        DaemonService {
+    fn service() -> Service {
+        Service {
+            kind: ServiceKind::Daemon,
             program: PathBuf::from("/home/me/.cargo/bin/komrade"),
             args: vec![
                 "daemon".to_string(),
@@ -342,8 +397,51 @@ WantedBy=default.target
     }
 
     #[test]
+    fn the_menu_bar_item_is_restarted_after_a_crash_but_not_after_quitting() {
+        let service = Service {
+            kind: ServiceKind::MenuBar,
+            program: PathBuf::from("/home/me/.cargo/bin/komrade-menubar"),
+            args: Vec::new(),
+            env: Vec::new(),
+            log: PathBuf::from("/home/me/data/komrade/menubar.log"),
+        };
+
+        assert_eq!(
+            service.launchd_plist(),
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>eu.cruxy.komrade.menubar</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/home/me/.cargo/bin/komrade-menubar</string>
+    </array>
+    <key>EnvironmentVariables</key>
+    <dict>
+    </dict>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <dict>
+        <key>SuccessfulExit</key>
+        <false/>
+    </dict>
+    <key>StandardOutPath</key>
+    <string>/home/me/data/komrade/menubar.log</string>
+    <key>StandardErrorPath</key>
+    <string>/home/me/data/komrade/menubar.log</string>
+</dict>
+</plist>
+"#
+        );
+        assert!(service.systemd_unit().contains("Restart=on-failure\n"));
+    }
+
+    #[test]
     fn special_characters_are_escaped_in_both_definitions() {
-        let service = DaemonService {
+        let service = Service {
             args: vec!["daemon".to_string(), "--assets".to_string(), "/a&b/100% \"x\"".to_string()],
             ..service()
         };
@@ -370,7 +468,7 @@ WantedBy=default.target
         let systemd = ServiceManager::Systemd {
             units_dir: tmp.path().join("systemd/user"),
         };
-        let service = DaemonService {
+        let service = Service {
             log: tmp.path().join("data/daemon.log"),
             ..service()
         };
@@ -398,6 +496,6 @@ WantedBy=default.target
             units_dir: tmp.path().join("systemd/user"),
         };
 
-        assert_eq!(systemd.uninstall().unwrap(), None);
+        assert_eq!(systemd.uninstall(ServiceKind::Daemon).unwrap(), None);
     }
 }

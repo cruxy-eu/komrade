@@ -42,6 +42,11 @@ enum Commands {
         #[command(subcommand)]
         command: Option<DaemonCommands>,
     },
+    /// The macOS menu bar item showing whether the daemon is active
+    Menubar {
+        #[command(subcommand)]
+        command: MenubarCommands,
+    },
     /// Manage configuration
     Config {
         #[command(subcommand)]
@@ -97,6 +102,17 @@ enum DaemonCommands {
 }
 
 #[derive(Subcommand)]
+enum MenubarCommands {
+    /// Install the menu bar item as a launchd agent that starts at login
+    Install {
+        #[command(flatten)]
+        args: cmd::MenubarArgs,
+    },
+    /// Stop the menu bar item and remove its launchd agent
+    Uninstall,
+}
+
+#[derive(Subcommand)]
 enum ConfigCommands {
     /// View the current merged configuration
     View {
@@ -139,6 +155,10 @@ async fn main() -> ExitCode {
             None => run(cmd::daemon(args).await),
             Some(DaemonCommands::Install { args }) => run(cmd::daemon_install(args)),
             Some(DaemonCommands::Uninstall) => run(cmd::daemon_uninstall()),
+        },
+        Commands::Menubar { command } => match command {
+            MenubarCommands::Install { args } => run(cmd::menubar_install(args)),
+            MenubarCommands::Uninstall => run(cmd::menubar_uninstall()),
         },
         Commands::Config { command } => match command {
             ConfigCommands::View { args } => run(cmd::view(args)),

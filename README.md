@@ -40,6 +40,13 @@ komrade daemon install
 # Stop the service and remove it
 komrade daemon uninstall
 
+# macOS: show in the menu bar whether the daemon is active, idle or not
+# running, from login on (needs `cargo install --path komrade-menubar`)
+komrade menubar install
+
+# Remove the menu bar item
+komrade menubar uninstall
+
 # Remove stale session entries (worktrees that no longer exist)
 komrade session prune
 

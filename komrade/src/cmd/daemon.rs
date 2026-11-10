@@ -1,16 +1,16 @@
 use std::net::SocketAddr;
 use std::path::PathBuf;
-use std::process::Command;
 use std::sync::Arc;
 
 use clap::Args;
-use komrade_daemon::{AgentDirs, CoreServer, DaemonService, ServeOpts, ServiceManager};
+use komrade_daemon::{AgentDirs, CoreServer, ServeOpts, Service, ServiceKind};
 use komrade_dirs::{KomradeDirs, RepoDir};
 use komrade_machine::prelude::*;
 use komrade_machine::{Client, ConfigResolver};
 
 use crate::cmd::CmdError;
 use crate::cmd::global::current_repo;
+use crate::cmd::service::UserServices;
 
 /// Arguments for the daemon command.
 #[derive(Args)]
@@ -40,17 +40,6 @@ pub struct DaemonArgs {
 }
 
 impl DaemonArgs {
-    /// The variables a service takes over from the shell that installs it.
-    /// A service does not inherit the shell's environment, so without `PATH`
-    /// the daemon would not find `tmux` and `git`.
-    const SERVICE_ENV: [&str; 5] = [
-        "PATH",
-        "XDG_CONFIG_HOME",
-        "XDG_DATA_HOME",
-        "XDG_RUNTIME_DIR",
-        "TMUX_TMPDIR",
-    ];
-
     /// The command line that runs the daemon with these arguments.
     fn to_args(&self) -> Vec<String> {
         let mut args = vec![
@@ -76,46 +65,16 @@ impl DaemonArgs {
     }
 
     /// The service running this binary as the daemon with these arguments.
-    fn service(&self, dirs: &KomradeDirs) -> Result<DaemonService, CmdError> {
+    fn service(&self, dirs: &KomradeDirs) -> Result<Service, CmdError> {
         let program = std::env::current_exe()
             .or_raise(|| CmdError::failed("Failed to locate the komrade binary"))?;
-        let env = Self::SERVICE_ENV
-            .iter()
-            .filter_map(|name| Some((name.to_string(), std::env::var(name).ok()?)))
-            .collect();
-        Ok(DaemonService {
+        Ok(Service {
+            kind: ServiceKind::Daemon,
             program,
             args: self.to_args(),
-            env,
+            env: UserServices::env(),
             log: dirs.log("daemon"),
         })
-    }
-
-    /// The service manager of this machine, for the current user.
-    fn service_manager() -> Result<ServiceManager, CmdError> {
-        let home =
-            std::env::home_dir().ok_or_raise(|| CmdError::failed("No home directory"))?;
-        if cfg!(target_os = "macos") {
-            let output = Command::new("id")
-                .arg("-u")
-                .output()
-                .or_raise(|| CmdError::failed("Failed to read the user id"))?;
-            Ok(ServiceManager::Launchd {
-                agents_dir: home.join("Library/LaunchAgents"),
-                uid: String::from_utf8_lossy(&output.stdout).trim().to_string(),
-            })
-        } else if cfg!(target_os = "linux") {
-            let config = std::env::var_os("XDG_CONFIG_HOME")
-                .map(PathBuf::from)
-                .unwrap_or_else(|| home.join(".config"));
-            Ok(ServiceManager::Systemd {
-                units_dir: config.join("systemd/user"),
-            })
-        } else {
-            bail!(CmdError::failed(
-                "Installing the daemon as a service needs launchd or systemd"
-            ))
-        }
     }
 }
 
@@ -123,7 +82,7 @@ impl DaemonArgs {
 pub fn daemon_install(args: DaemonArgs) -> Result<(), CmdError> {
     let dirs = KomradeDirs::from_env().or_raise(|| CmdError::failed("No home directory"))?;
     let service = args.service(&dirs)?;
-    let definition = DaemonArgs::service_manager()?
+    let definition = UserServices::manager()?
         .install(&service)
         .or_raise(|| CmdError::failed("Failed to install the daemon service"))?;
     println!("Installed and started the komrade daemon service.");
@@ -141,8 +100,8 @@ pub fn daemon_install(args: DaemonArgs) -> Result<(), CmdError> {
 
 /// Stop the daemon service and remove it.
 pub fn daemon_uninstall() -> Result<(), CmdError> {
-    let removed = DaemonArgs::service_manager()?
-        .uninstall()
+    let removed = UserServices::manager()?
+        .uninstall(ServiceKind::Daemon)
         .or_raise(|| CmdError::failed("Failed to uninstall the daemon service"))?;
     match removed {
         Some(definition) => println!(

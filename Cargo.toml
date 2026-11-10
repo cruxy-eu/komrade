@@ -3,6 +3,7 @@ members = [
     "komrade",
     "komrade-dev",
     "komrade-console",
+    "komrade-menubar",
     "crates/*",
 ]
 resolver = "2"
