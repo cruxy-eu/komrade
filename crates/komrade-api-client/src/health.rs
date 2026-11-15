@@ -1,5 +1,5 @@
 use crate::{ApiClient, ApiError, RequestError};
-use komrade_api_spec::HealthResponse;
+use komrade_api_spec::{HealthResponse, PollingRequest};
 
 /// The health endpoint has no endpoint-specific errors.
 ///
@@ -19,5 +19,14 @@ pub struct HealthApi<'a>(pub(crate) &'a ApiClient);
 impl HealthApi<'_> {
     pub async fn check(&self) -> Result<HealthResponse, RequestError<HealthError>> {
         self.0.get("/health").await
+    }
+
+    /// Start or stop the daemon's polling, or change whether it polls
+    /// GitHub. Returns its health after that.
+    pub async fn set_polling(
+        &self,
+        request: &PollingRequest,
+    ) -> Result<HealthResponse, RequestError<HealthError>> {
+        self.0.post_json("/polling", request).await
     }
 }

@@ -130,7 +130,8 @@ pub async fn daemon(args: DaemonArgs) -> Result<(), CmdError> {
     {
         agent_dirs.push(RepoDir::new(root).agents());
     }
-    let (server, reconciler, overview) = CoreServer::new(client, store, AgentDirs::new(agent_dirs));
+    let (server, reconciler, overview) =
+        CoreServer::new(client, store, AgentDirs::new(agent_dirs), dirs.polling());
     let ops = Arc::new(server);
     tokio::spawn(overview.run());
     if args.orchestrator {

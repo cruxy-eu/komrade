@@ -15,6 +15,7 @@ mod events;
 mod machines;
 mod ops;
 mod overview;
+mod polling;
 mod serve;
 mod service;
 

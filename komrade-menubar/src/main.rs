@@ -1,5 +1,6 @@
 //! `komrade-menubar`: an item in the macOS menu bar showing whether the
-//! komrade daemon is active, idle or not running.
+//! komrade daemon is active, idle or not running, with a menu to start and
+//! stop its polling.
 
 mod daemon;
 #[cfg(target_os = "macos")]
@@ -42,8 +43,8 @@ impl Args {
     #[cfg(not(target_os = "macos"))]
     fn run(self) -> Result<(), Box<dyn std::error::Error>> {
         // Still asked once, so the daemon side is exercised on every platform.
-        let state = self.probe()?.state();
-        Err(format!("the menu bar item needs macOS ({})", state.description()).into())
+        let status = self.probe()?.status();
+        Err(format!("the menu bar item needs macOS ({})", status.description()).into())
     }
 }
 

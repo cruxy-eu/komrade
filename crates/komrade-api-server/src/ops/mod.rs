@@ -12,7 +12,7 @@ pub mod overview;
 pub mod sessions;
 pub mod workflow;
 
-use komrade_api_spec::{DaemonActivity, Event};
+use komrade_api_spec::{DaemonActivity, Event, PollingRequest};
 use tokio::sync::broadcast;
 
 pub use issues::IssuesOps;
@@ -41,6 +41,12 @@ pub trait ServerOps: Send + Sync + 'static {
 
     /// Whether the daemon keeps the overview fresh right now.
     fn activity(&self) -> DaemonActivity;
+
+    /// Whether the daemon asks GitHub for pull requests on its own.
+    fn github_polling(&self) -> bool;
+
+    /// Start or stop polling, or change whether GitHub is polled.
+    fn set_polling(&self, request: PollingRequest);
 
     /// Subscribe to the real-time event stream (for SSE).
     fn subscribe(&self) -> broadcast::Receiver<Event>;

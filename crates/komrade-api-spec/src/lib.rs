@@ -11,7 +11,7 @@ pub mod workflow;
 
 pub use error::ErrorResponse;
 pub use event::Event;
-pub use health::{DaemonActivity, HealthResponse};
+pub use health::{DaemonActivity, HealthResponse, PollingRequest};
 pub use issue::{
     CreateIssueRequest, DeleteIssueOptions, IssueSummary, ListIssuesResponse, MoveIssueRequest,
     StartIssueRequest,

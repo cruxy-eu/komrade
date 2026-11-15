@@ -1,4 +1,5 @@
 use std::future::Future;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -18,13 +19,13 @@ use komrade_store_sqlite::{SqliteCounters, SqliteIssueRepository, SqliteStore};
 use komrade_workflow::Workflow;
 use tokio::sync::broadcast;
 
-use crate::activity::Activity;
 use crate::agents::AgentDirs;
 use crate::convert::{self, issue_summary};
 use crate::error::IntoServerError;
 use crate::events::{EventBus, EventBusSink};
 use crate::machines::LocalMachine;
 use crate::overview::{CoreOverview, OverviewRefresher};
+use crate::polling::Polling;
 
 /// The production facade: binds [`ServerOps`]' associated types
 /// to the adapters over a live core client and the on-disk store. The binary
@@ -35,30 +36,32 @@ pub struct CoreServer {
     issues: CoreIssues,
     workflow: CoreWorkflow,
     overview: CoreOverview,
-    activity: Arc<Activity>,
+    polling: Arc<Polling>,
     events: EventBus,
 }
 
 impl CoreServer {
     /// The server, plus the [`Reconciler`] that runs the board's issues on
     /// this machine and the [`OverviewRefresher`] that keeps the overview
-    /// fresh; the caller decides which of them to run.
+    /// fresh; the caller decides which of them to run. What it polls is
+    /// kept in the file at `polling`.
     pub fn new(
         client: Client<DefaultContext>,
         store: SqliteStore,
         agents: AgentDirs,
+        polling: PathBuf,
     ) -> (Self, Reconciler, OverviewRefresher) {
         let events = EventBus::new();
         let nudge = Nudge::new();
         let client = Arc::new(client);
         let workspace = Arc::new(WorkspaceCache::new(client.config()));
         let pull_requests = Arc::new(komrade_github::PullRequests::default());
-        let activity = Arc::new(Activity::new(client.config().daemon.idle_after));
+        let polling = Arc::new(Polling::restore(client.config().daemon.idle_after, polling));
         let refresher = OverviewRefresher::new(
             Arc::clone(&client),
             Arc::clone(&workspace),
             Arc::clone(&pull_requests),
-            Arc::clone(&activity),
+            Arc::clone(&polling),
             events.clone(),
         );
         let reconciler = Reconciler {
@@ -79,7 +82,7 @@ impl CoreServer {
                 Arc::clone(&client),
                 workspace,
                 pull_requests,
-                Arc::clone(&activity),
+                Arc::clone(&polling),
                 events.clone(),
             ),
             sessions: CoreSessions {
@@ -88,7 +91,7 @@ impl CoreServer {
             },
             issues: CoreIssues::new(store, events.clone(), nudge),
             workflow: CoreWorkflow,
-            activity,
+            polling,
             events,
         };
         (server, reconciler, refresher)
@@ -135,10 +138,27 @@ impl ServerOps for CoreServer {
     }
 
     fn activity(&self) -> wire::DaemonActivity {
-        if self.activity.is_idle() {
+        if self.polling.is_idle() {
             wire::DaemonActivity::Idle
         } else {
             wire::DaemonActivity::Active
+        }
+    }
+
+    fn github_polling(&self) -> bool {
+        self.polling.github()
+    }
+
+    fn set_polling(&self, request: wire::PollingRequest) {
+        match request.running {
+            Some(true) => {
+                self.polling.read();
+            }
+            Some(false) => self.polling.stop(),
+            None => {}
+        }
+        if let Some(github) = request.github {
+            self.polling.set_github(github);
         }
     }
 

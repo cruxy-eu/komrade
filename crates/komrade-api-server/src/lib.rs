@@ -18,6 +18,7 @@ pub use ops::{IssuesOps, OverviewOps, ServerOps, SessionsOps, WorkflowOps};
 pub fn router<S: ServerOps>(ops: Arc<S>) -> Router {
     let api = Router::new()
         .route("/health", get(routes::health::health::<S>))
+        .route("/polling", post(routes::health::set_polling::<S>))
         .route("/events", get(routes::events::events::<S>))
         .route("/overview", get(routes::overview::get::<S>))
         .route("/overview/refresh", post(routes::overview::refresh::<S>))
@@ -69,6 +70,7 @@ mod test_support {
         issues: TestIssues,
         workflow: TestWorkflow,
         overview: TestOverview,
+        github_polling_off: std::sync::atomic::AtomicBool,
     }
 
     #[derive(Default)]
@@ -205,6 +207,19 @@ mod test_support {
 
         fn activity(&self) -> komrade_api_spec::DaemonActivity {
             komrade_api_spec::DaemonActivity::Active
+        }
+
+        fn github_polling(&self) -> bool {
+            !self
+                .github_polling_off
+                .load(std::sync::atomic::Ordering::Relaxed)
+        }
+
+        fn set_polling(&self, request: komrade_api_spec::PollingRequest) {
+            if let Some(github) = request.github {
+                self.github_polling_off
+                    .store(!github, std::sync::atomic::Ordering::Relaxed);
+            }
         }
 
         fn subscribe(&self) -> tokio::sync::broadcast::Receiver<komrade_api_spec::Event> {

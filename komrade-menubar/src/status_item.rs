@@ -1,24 +1,87 @@
 //! The item in the macOS menu bar.
 
+use std::cell::Cell;
+use std::rc::Rc;
 use std::time::Duration;
 
 use objc2::rc::{Retained, autoreleasepool};
-use objc2::{MainThreadMarker, sel};
+use objc2::runtime::{AnyObject, NSObject, Sel};
+use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
     NSApplication, NSApplicationActivationPolicy, NSEventMask, NSImage, NSMenu, NSMenuItem,
     NSStatusBar, NSStatusItem, NSVariableStatusItemLength,
 };
 use objc2_foundation::{NSDate, NSDefaultRunLoopMode, NSString};
 
-use crate::daemon::{DaemonProbe, DaemonState};
+use crate::daemon::{Command, DaemonProbe, DaemonStatus};
+
+/// The command picked from the menu and not yet sent to the daemon.
+type Picked = Rc<Cell<Option<Command>>>;
+
+define_class!(
+    /// What the menu's command items send their action to: it notes the
+    /// command, for the item's loop to send to the daemon.
+    // SAFETY: `NSObject` has no subclassing requirements, and the class
+    // does not implement `Drop`.
+    #[unsafe(super(NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "KomradeMenuTarget"]
+    #[ivars = Picked]
+    struct MenuTarget;
+
+    impl MenuTarget {
+        #[unsafe(method(startPolling:))]
+        fn start_polling(&self, _sender: Option<&AnyObject>) {
+            self.ivars().set(Some(Command::Start));
+        }
+
+        #[unsafe(method(stopPolling:))]
+        fn stop_polling(&self, _sender: Option<&AnyObject>) {
+            self.ivars().set(Some(Command::Stop));
+        }
+
+        #[unsafe(method(enableGithubPolling:))]
+        fn enable_github_polling(&self, _sender: Option<&AnyObject>) {
+            self.ivars().set(Some(Command::EnableGithub));
+        }
+
+        #[unsafe(method(disableGithubPolling:))]
+        fn disable_github_polling(&self, _sender: Option<&AnyObject>) {
+            self.ivars().set(Some(Command::DisableGithub));
+        }
+    }
+);
+
+impl MenuTarget {
+    fn new(mtm: MainThreadMarker, picked: Picked) -> Retained<Self> {
+        let this = Self::alloc(mtm).set_ivars(picked);
+        // SAFETY: `init` of `NSObject` takes no arguments and never fails.
+        unsafe { msg_send![super(this), init] }
+    }
+
+    /// The action that notes `command`.
+    fn action(command: Command) -> Sel {
+        match command {
+            Command::Start => sel!(startPolling:),
+            Command::Stop => sel!(stopPolling:),
+            Command::EnableGithub => sel!(enableGithubPolling:),
+            Command::DisableGithub => sel!(disableGithubPolling:),
+        }
+    }
+}
 
 /// The menu bar item: an icon for the daemon's state, and a menu naming the
-/// state and offering to quit.
+/// state, offering to start or stop the daemon's polling, and to quit.
 pub struct StatusItem {
     app: Retained<NSApplication>,
     item: Retained<NSStatusItem>,
     /// The menu's first line, naming the state.
     state_line: Retained<NSMenuItem>,
+    /// The menu's items for the commands; shown when the daemon offers them.
+    commands: Vec<(Command, Retained<NSMenuItem>)>,
+    picked: Picked,
+    /// A menu item does not keep its target alive.
+    _target: Retained<MenuTarget>,
     mtm: MainThreadMarker,
 }
 
@@ -43,8 +106,33 @@ impl StatusItem {
                 &NSString::from_str("q"),
             )
         };
+        let picked = Picked::default();
+        let target = MenuTarget::new(mtm, Rc::clone(&picked));
+        let commands: Vec<(Command, Retained<NSMenuItem>)> = Command::ALL
+            .into_iter()
+            .map(|command| {
+                // SAFETY: the target implements the action, taking the
+                // sender as its one argument, and outlives the item.
+                let item = unsafe {
+                    let item = NSMenuItem::initWithTitle_action_keyEquivalent(
+                        mtm.alloc(),
+                        &NSString::from_str(command.title()),
+                        Some(MenuTarget::action(command)),
+                        &NSString::new(),
+                    );
+                    item.setTarget(Some(&target));
+                    item
+                };
+                (command, item)
+            })
+            .collect();
+
         let menu = NSMenu::new(mtm);
         menu.addItem(&state_line);
+        menu.addItem(&NSMenuItem::separatorItem(mtm));
+        for (_, item) in &commands {
+            menu.addItem(item);
+        }
         menu.addItem(&NSMenuItem::separatorItem(mtm));
         menu.addItem(&quit);
 
@@ -54,14 +142,22 @@ impl StatusItem {
             app,
             item,
             state_line,
+            commands,
+            picked,
+            _target: target,
             mtm,
         }
     }
 
-    /// Show `state` as the icon, its tooltip and the menu's first line.
-    fn show(&self, state: DaemonState) {
-        let description = NSString::from_str(state.description());
+    /// Show `status` as the icon, its tooltip and the menu's first line,
+    /// and offer the commands that would change it.
+    fn show(&self, status: DaemonStatus) {
+        let state = status.state;
+        let description = NSString::from_str(&status.description());
         self.state_line.setTitle(&description);
+        for (command, item) in &self.commands {
+            item.setHidden(!status.offers(*command));
+        }
         let Some(button) = self.item.button(self.mtm) else {
             return;
         };
@@ -86,16 +182,20 @@ impl StatusItem {
     }
 
     /// Show the daemon's state until the item is quit, asking `probe` again
-    /// every [`Self::POLL_INTERVAL`].
+    /// every [`Self::POLL_INTERVAL`], and at once after sending it a
+    /// command picked from the menu.
     pub fn run(self, probe: DaemonProbe) -> ! {
         let mut shown = None;
         loop {
             autoreleasepool(|_| {
-                let state = probe.state();
-                if shown != Some(state) {
-                    println!("{}", state.description());
-                    self.show(state);
-                    shown = Some(state);
+                let status = match self.picked.take() {
+                    Some(command) => probe.send(command),
+                    None => probe.status(),
+                };
+                if shown != Some(status) {
+                    println!("{}", status.description());
+                    self.show(status);
+                    shown = Some(status);
                 }
                 self.handle_events(Self::POLL_INTERVAL);
             });
@@ -103,7 +203,7 @@ impl StatusItem {
     }
 
     /// Hand the application its events, such as clicks on the item, for
-    /// `duration`.
+    /// `duration`, or until a command is picked from the menu.
     fn handle_events(&self, duration: Duration) {
         let until = NSDate::dateWithTimeIntervalSinceNow(duration.as_secs_f64());
         // SAFETY: the mode is a constant of Foundation.
@@ -115,6 +215,9 @@ impl StatusItem {
             true,
         ) {
             self.app.sendEvent(&event);
+            if self.picked.get().is_some() {
+                return;
+            }
         }
     }
 }

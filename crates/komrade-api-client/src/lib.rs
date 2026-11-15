@@ -21,6 +21,7 @@ pub use komrade_api_spec::{
     IssueTitle, IssueTitleError, ListIssuesResponse, MoveIssueRequest, Overview, OverviewBuildDir,
     OverviewGroup, OverviewPullRequest, OverviewPullRequestState, OverviewSession,
     OverviewTmuxSession, OverviewTmuxWindow, OverviewWorktree, Phase, PhaseAction, PhaseId,
+    PollingRequest,
     RefreshOverviewRequest, SessionId, SessionSummary, StartIssueRequest, Workflow,
 };
 
@@ -166,6 +167,7 @@ mod tests {
                 Json(HealthResponse {
                     status: "ok".into(),
                     activity: DaemonActivity::Active,
+                    github_polling: true,
                 })
             }),
         );

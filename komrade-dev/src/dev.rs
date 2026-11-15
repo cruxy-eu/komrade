@@ -3,7 +3,7 @@ use std::sync::Mutex;
 
 use komrade_api_server::{IssuesOps, OverviewOps, ServerError, ServerOps, SessionsOps};
 use komrade_api_spec::{
-    CreateIssueRequest, DaemonActivity, Event, Overview, OverviewSession, OverviewWorktree, PhaseId, SessionId,
+    CreateIssueRequest, DaemonActivity, Event, Overview, PollingRequest, OverviewSession, OverviewWorktree, PhaseId, SessionId,
     SessionSummary,
 };
 use tokio::sync::broadcast;
@@ -64,6 +64,13 @@ impl ServerOps for DevServer {
     fn activity(&self) -> DaemonActivity {
         DaemonActivity::Active
     }
+
+    fn github_polling(&self) -> bool {
+        true
+    }
+
+    /// Dev polls nothing.
+    fn set_polling(&self, _request: PollingRequest) {}
 
     fn subscribe(&self) -> broadcast::Receiver<Event> {
         self.events.subscribe()

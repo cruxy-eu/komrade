@@ -41,7 +41,11 @@ komrade daemon install
 komrade daemon uninstall
 
 # macOS: show in the menu bar whether the daemon is active, idle or not
-# running, from login on (needs `cargo install --path komrade-menubar`)
+# running, from login on (needs `cargo install --path komrade-menubar`).
+# Its menu starts and stops the daemon's polling (stopped lasts until the
+# picker next reads), and disables or enables polling GitHub: disabled,
+# GitHub is asked once each time the picker is opened instead of every
+# two minutes. The daemon remembers both when it restarts.
 komrade menubar install
 
 # Remove the menu bar item
@@ -106,6 +110,12 @@ focus = "open -a Alacritty"
 # daemon goes idle and stops looking at the disk, tmux and GitHub.
 # User config only. Default: 15m
 idle_after = "15m"
+
+[picker]
+# How many of the sessions, worktrees and tmux sessions opened last
+# `komrade session pick` lists on top. 0 lists none.
+# User config only. Default: 5
+recent = 5
 ```
 
 ### Glob Pattern Syntax

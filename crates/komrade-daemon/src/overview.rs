@@ -13,22 +13,22 @@ use komrade_api_spec::{
     OverviewPullRequestState, OverviewSession, OverviewTmuxSession, OverviewTmuxWindow,
     OverviewWorktree, RefreshOverviewRequest,
 };
-use komrade_tmux::TmuxSession;
 use komrade_github::{GhCli, PullRequest, PullRequestSource, PullRequestState, PullRequests};
 use komrade_machine::workspace::{Workspace, WorkspaceCache, WorkspaceWorktree};
 use komrade_machine::{Client, DefaultContext, ListSessionsOpts, Pty, PtyBackend, SessionEntry};
+use komrade_tmux::TmuxSession;
 
-use crate::activity::Activity;
 use crate::error::IntoServerError;
 use crate::events::EventBus;
 use crate::ops::session_summary;
+use crate::polling::Polling;
 
 /// The overview, read from the session registry and the workspace cache.
 pub struct CoreOverview {
     client: Arc<Client<DefaultContext>>,
     cache: Arc<WorkspaceCache>,
     pull_requests: Arc<PullRequests>,
-    activity: Arc<Activity>,
+    polling: Arc<Polling>,
     events: EventBus,
 }
 
@@ -40,14 +40,14 @@ impl CoreOverview {
         client: Arc<Client<DefaultContext>>,
         cache: Arc<WorkspaceCache>,
         pull_requests: Arc<PullRequests>,
-        activity: Arc<Activity>,
+        polling: Arc<Polling>,
         events: EventBus,
     ) -> Self {
         Self {
             client,
             cache,
             pull_requests,
-            activity,
+            polling,
             events,
         }
     }
@@ -207,10 +207,7 @@ impl CoreOverview {
         tmux_sessions: Vec<TmuxSession>,
     ) -> Overview {
         Overview {
-            tmux_sessions: tmux_sessions
-                .into_iter()
-                .map(Self::tmux_session)
-                .collect(),
+            tmux_sessions: tmux_sessions.into_iter().map(Self::tmux_session).collect(),
             groups: workspace
                 .groups
                 .into_iter()
@@ -240,16 +237,32 @@ impl OverviewOps for CoreOverview {
         let cache = Arc::clone(&self.cache);
         let pull_requests = Arc::clone(&self.pull_requests);
         let events = self.events.clone();
-        let was_idle = self.activity.touch();
+        let read = self.polling.read();
+        // Not polled, so asked when someone starts looking.
+        let ask_github = !self.polling.github() && (read.was_idle || read.after_a_pause);
         async move {
             // Nothing refreshed while the daemon was idle: look before
             // answering, so the first read is not an old one.
-            if was_idle
+            if read.was_idle
                 && Self::refresh_worktrees(&client, &cache)
                     .await
                     .map_err(IntoServerError::into_server_error)?
             {
                 events.emit(Event::OverviewChanged);
+            }
+            if ask_github {
+                // GitHub is slow: this read answers with what is known,
+                // and a later one has the news.
+                let cache = Arc::clone(&cache);
+                let pull_requests = Arc::clone(&pull_requests);
+                let events = events.clone();
+                tokio::task::spawn_blocking(move || {
+                    let workspace = cache.workspace(Vec::new());
+                    if OverviewRefresher::refresh_pull_requests(&workspace, &pull_requests, &GhCli)
+                    {
+                        events.emit(Event::OverviewChanged);
+                    }
+                });
             }
             let opts = ListSessionsOpts {
                 skip_checks: true,
@@ -301,12 +314,11 @@ impl OverviewOps for CoreOverview {
         let cache = Arc::clone(&self.cache);
         let pull_requests = Arc::clone(&self.pull_requests);
         let events = self.events.clone();
-        self.activity.touch();
+        self.polling.read();
         async move {
             let session_paths = Self::session_paths(&client).await;
             let changed = tokio::task::spawn_blocking(move || {
-                let worktrees: Vec<PathBuf> =
-                    request.worktrees.iter().map(PathBuf::from).collect();
+                let worktrees: Vec<PathBuf> = request.worktrees.iter().map(PathBuf::from).collect();
                 let listed = cache.refresh_worktrees(client.pty(), &session_paths);
                 let measured = cache.refresh_build_dirs_of(&worktrees);
                 let asked = Self::refresh_pull_requests_of(
@@ -333,18 +345,19 @@ const WORKTREES_INTERVAL: Duration = Duration::from_secs(10);
 /// How often the build directories are measured; walking them is slow.
 const BUILD_DIRS_INTERVAL: Duration = Duration::from_secs(300);
 
-/// How often GitHub is asked for pull requests.
+/// How often GitHub is asked for pull requests, while it is polled.
 const PULL_REQUESTS_INTERVAL: Duration = Duration::from_secs(120);
 
 /// Keeps the workspace cache fresh and announces changes on the event
 /// stream, for as long as someone reads the overview. Once nobody has read
-/// it for the configured `[daemon] idle_after` it goes idle and touches
-/// neither the disk, tmux nor GitHub until the next read.
+/// it for the configured `[daemon] idle_after`, or it is told to stop, it
+/// goes idle and touches neither the disk, tmux nor GitHub until the next
+/// read. GitHub is left alone as well while it is not to be polled.
 pub struct OverviewRefresher {
     client: Arc<Client<DefaultContext>>,
     cache: Arc<WorkspaceCache>,
     pull_requests: Arc<PullRequests>,
-    activity: Arc<Activity>,
+    polling: Arc<Polling>,
     events: EventBus,
 }
 
@@ -353,14 +366,14 @@ impl OverviewRefresher {
         client: Arc<Client<DefaultContext>>,
         cache: Arc<WorkspaceCache>,
         pull_requests: Arc<PullRequests>,
-        activity: Arc<Activity>,
+        polling: Arc<Polling>,
         events: EventBus,
     ) -> Self {
         Self {
             client,
             cache,
             pull_requests,
-            activity,
+            polling,
             events,
         }
     }
@@ -402,7 +415,7 @@ impl OverviewRefresher {
 
     async fn pull_requests_loop(&self) {
         loop {
-            self.activity.wait_until_active().await;
+            self.polling.wait_until_github().await;
             let cache = Arc::clone(&self.cache);
             let pull_requests = Arc::clone(&self.pull_requests);
             self.announce(
@@ -436,9 +449,9 @@ impl OverviewRefresher {
     /// this loop only has to follow up an interval later.
     async fn worktrees_loop(&self) {
         loop {
-            self.activity.wait_until_active().await;
+            self.polling.wait_until_active().await;
             tokio::time::sleep(WORKTREES_INTERVAL).await;
-            if !self.activity.is_idle() {
+            if !self.polling.is_idle() {
                 self.refresh_worktrees().await;
             }
         }
@@ -446,7 +459,7 @@ impl OverviewRefresher {
 
     async fn build_dirs_loop(&self) {
         loop {
-            self.activity.wait_until_active().await;
+            self.polling.wait_until_active().await;
             let cache = Arc::clone(&self.cache);
             self.announce(tokio::task::spawn_blocking(move || cache.refresh_build_dirs()).await);
             tokio::time::sleep(BUILD_DIRS_INTERVAL).await;
@@ -505,7 +518,11 @@ mod tests {
         };
 
         assert_eq!(
-            CoreOverview::worktree(worktree, &mut SessionsByPath::new(), &PullRequests::default()),
+            CoreOverview::worktree(
+                worktree,
+                &mut SessionsByPath::new(),
+                &PullRequests::default()
+            ),
             OverviewWorktree {
                 path: "/work/app".to_string(),
                 branch: Some("main".to_string()),
@@ -541,7 +558,10 @@ mod tests {
             ungrouped: vec![worktree("/elsewhere/tool")],
         };
         let sessions = SessionsByPath::from([
-            (PathBuf::from("/work/app"), vec![session("a1"), session("b2")]),
+            (
+                PathBuf::from("/work/app"),
+                vec![session("a1"), session("b2")],
+            ),
             (PathBuf::from("/elsewhere/tool"), vec![session("c3")]),
         ]);
 
@@ -551,12 +571,8 @@ mod tests {
             windows: Vec::new(),
         }];
 
-        let overview = CoreOverview::overview(
-            workspace,
-            sessions,
-            &PullRequests::default(),
-            tmux_sessions,
-        );
+        let overview =
+            CoreOverview::overview(workspace, sessions, &PullRequests::default(), tmux_sessions);
         assert_eq!(overview.tmux_sessions[0].name, "notes");
         assert!(overview.tmux_sessions[0].attached);
 
