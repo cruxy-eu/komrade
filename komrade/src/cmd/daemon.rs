@@ -7,6 +7,7 @@ use komrade_daemon::{AgentDirs, CoreServer, ServeOpts, Service, ServiceKind};
 use komrade_dirs::{KomradeDirs, RepoDir};
 use komrade_machine::prelude::*;
 use komrade_machine::{Client, ConfigResolver};
+use komrade_net::{Identity, Machines, Mesh, MeshOpts};
 
 use crate::cmd::CmdError;
 use crate::cmd::global::current_repo;
@@ -113,6 +114,40 @@ pub fn daemon_uninstall() -> Result<(), CmdError> {
     Ok(())
 }
 
+/// This daemon's place among the other machines: its own key and the
+/// machines it trusts, reachable through the relay at `relay_url`.
+///
+/// A relay that does not answer does not keep the daemon from starting;
+/// the mesh keeps trying it.
+async fn mesh(dirs: &KomradeDirs, relay_url: &str) -> Result<Mesh, CmdError> {
+    let identity = Identity::load_or_create(&dirs.secret_key())
+        .or_raise(|| CmdError::failed("Failed to load the daemon's secret key"))?;
+    let mesh = Mesh::bind(MeshOpts {
+        identity,
+        machines: Machines::new(dirs.machines()),
+        name: hostname(),
+        relay_url: Some(relay_url.to_string()),
+    })
+    .await
+    .or_raise(|| CmdError::failed("Failed to join the mesh"))?;
+    tracing::info!(id = %mesh.id(), relay = relay_url, "joined the mesh");
+    Ok(mesh)
+}
+
+/// What this machine calls itself to the ones it pairs with: its host name
+/// without the domain.
+fn hostname() -> String {
+    std::process::Command::new("hostname")
+        .output()
+        .ok()
+        .and_then(|output| {
+            let name = String::from_utf8_lossy(&output.stdout);
+            let short = name.trim().split('.').next()?.to_string();
+            (!short.is_empty()).then_some(short)
+        })
+        .unwrap_or_else(|| "machine".to_string())
+}
+
 pub async fn daemon(args: DaemonArgs) -> Result<(), CmdError> {
     let dirs = KomradeDirs::from_env().or_raise(|| CmdError::failed("No home directory"))?;
     let config = ConfigResolver::load(None, &dirs, &current_repo())
@@ -130,8 +165,14 @@ pub async fn daemon(args: DaemonArgs) -> Result<(), CmdError> {
     {
         agent_dirs.push(RepoDir::new(root).agents());
     }
-    let (server, reconciler, overview) =
-        CoreServer::new(client, store, AgentDirs::new(agent_dirs), dirs.polling());
+    let mesh = mesh(&dirs, &client.config().daemon.relay_url).await?;
+    let (server, reconciler, overview) = CoreServer::new(
+        client,
+        store,
+        AgentDirs::new(agent_dirs),
+        dirs.polling(),
+        mesh,
+    );
     let ops = Arc::new(server);
     tokio::spawn(overview.run());
     if args.orchestrator {

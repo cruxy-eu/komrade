@@ -16,6 +16,7 @@ embed-console = ["dep:rust-embed"]
 komrade-api-server.workspace = true
 komrade-api-spec.workspace = true
 komrade-machine.workspace = true
+komrade-net.workspace = true
 komrade-github.workspace = true
 komrade-tmux.workspace = true
 komrade-issue.workspace = true

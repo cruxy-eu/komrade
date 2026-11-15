@@ -24,6 +24,7 @@ use crate::convert::{self, issue_summary};
 use crate::error::IntoServerError;
 use crate::events::{EventBus, EventBusSink};
 use crate::machines::LocalMachine;
+use crate::mesh::CoreMachines;
 use crate::overview::{CoreOverview, OverviewRefresher};
 use crate::polling::Polling;
 
@@ -36,6 +37,7 @@ pub struct CoreServer {
     issues: CoreIssues,
     workflow: CoreWorkflow,
     overview: CoreOverview,
+    machines: CoreMachines,
     polling: Arc<Polling>,
     events: EventBus,
 }
@@ -44,12 +46,14 @@ impl CoreServer {
     /// The server, plus the [`Reconciler`] that runs the board's issues on
     /// this machine and the [`OverviewRefresher`] that keeps the overview
     /// fresh; the caller decides which of them to run. What it polls is
-    /// kept in the file at `polling`.
+    /// kept in the file at `polling`. `mesh` is its place among the other
+    /// machines.
     pub fn new(
         client: Client<DefaultContext>,
         store: SqliteStore,
         agents: AgentDirs,
         polling: PathBuf,
+        mesh: komrade_net::Mesh,
     ) -> (Self, Reconciler, OverviewRefresher) {
         let events = EventBus::new();
         let nudge = Nudge::new();
@@ -91,6 +95,7 @@ impl CoreServer {
             },
             issues: CoreIssues::new(store, events.clone(), nudge),
             workflow: CoreWorkflow,
+            machines: CoreMachines::new(mesh),
             polling,
             events,
         };
@@ -120,6 +125,11 @@ impl ServerOps for CoreServer {
     type Issues = CoreIssues;
     type Workflow = CoreWorkflow;
     type Overview = CoreOverview;
+    type Machines = CoreMachines;
+
+    fn machines(&self) -> &CoreMachines {
+        &self.machines
+    }
 
     fn sessions(&self) -> &CoreSessions {
         &self.sessions

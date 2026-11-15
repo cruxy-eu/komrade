@@ -42,6 +42,11 @@ enum Commands {
         #[command(subcommand)]
         command: Option<DaemonCommands>,
     },
+    /// The other machines this one trusts and reaches
+    Machine {
+        #[command(subcommand)]
+        command: MachineCommands,
+    },
     /// The macOS menu bar item showing whether the daemon is active
     Menubar {
         #[command(subcommand)]
@@ -102,6 +107,32 @@ enum DaemonCommands {
 }
 
 #[derive(Subcommand)]
+enum MachineCommands {
+    /// Print a ticket another machine can add this one with
+    Pair {
+        #[command(flatten)]
+        args: cmd::MachineArgs,
+    },
+    /// Pair with the machine that printed a ticket and give it a name
+    Add {
+        #[command(flatten)]
+        args: cmd::MachineAddArgs,
+    },
+    /// List the machines this one trusts
+    #[command(alias = "ls")]
+    List {
+        #[command(flatten)]
+        args: cmd::MachineArgs,
+    },
+    /// Stop trusting a machine
+    #[command(alias = "remove")]
+    Rm {
+        #[command(flatten)]
+        args: cmd::MachineRmArgs,
+    },
+}
+
+#[derive(Subcommand)]
 enum MenubarCommands {
     /// Install the menu bar item as a launchd agent that starts at login
     Install {
@@ -155,6 +186,12 @@ async fn main() -> ExitCode {
             None => run(cmd::daemon(args).await),
             Some(DaemonCommands::Install { args }) => run(cmd::daemon_install(args)),
             Some(DaemonCommands::Uninstall) => run(cmd::daemon_uninstall()),
+        },
+        Commands::Machine { command } => match command {
+            MachineCommands::Pair { args } => run(cmd::machine_pair(args).await),
+            MachineCommands::Add { args } => run(cmd::machine_add(args).await),
+            MachineCommands::List { args } => run(cmd::machine_list(args).await),
+            MachineCommands::Rm { args } => run(cmd::machine_rm(args).await),
         },
         Commands::Menubar { command } => match command {
             MenubarCommands::Install { args } => run(cmd::menubar_install(args)),

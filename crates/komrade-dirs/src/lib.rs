@@ -75,6 +75,16 @@ impl KomradeDirs {
         self.data.join("recent.toml")
     }
 
+    /// The daemon's secret key: which machine it is to the others.
+    pub fn secret_key(&self) -> PathBuf {
+        self.data.join("secret.key")
+    }
+
+    /// The machines the daemon trusts.
+    pub fn machines(&self) -> PathBuf {
+        self.config.join("machines.toml")
+    }
+
     /// Whether the daemon polls, as it was last told.
     pub fn polling(&self) -> PathBuf {
         self.data.join("polling.toml")
@@ -132,6 +142,8 @@ mod tests {
         assert_eq!(dirs.database(), Path::new("/k/data/komrade.db"));
         assert_eq!(dirs.socket("daemon"), Path::new("/k/run/daemon.sock"));
         assert_eq!(dirs.log("daemon"), Path::new("/k/data/daemon.log"));
+        assert_eq!(dirs.secret_key(), Path::new("/k/data/secret.key"));
+        assert_eq!(dirs.machines(), Path::new("/k/config/machines.toml"));
     }
 
     #[test]

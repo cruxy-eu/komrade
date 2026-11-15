@@ -51,6 +51,19 @@ komrade menubar install
 # Remove the menu bar item
 komrade menubar uninstall
 
+# Let two machines trust each other. On the one to add, print a ticket
+# (it pairs once, within 10 minutes):
+komrade machine pair
+
+# On this machine, pair with it and give it a name:
+komrade machine add devbox <ticket>
+
+# The machines this one trusts, and whether each answers
+komrade machine list
+
+# Stop trusting a machine (it has to remove this one too)
+komrade machine rm devbox
+
 # Remove stale session entries (worktrees that no longer exist)
 komrade session prune
 
@@ -110,6 +123,11 @@ focus = "open -a Alacritty"
 # daemon goes idle and stops looking at the disk, tmux and GitHub.
 # User config only. Default: 15m
 idle_after = "15m"
+
+# The relay other machines find this one through.
+# Machines that pair should use the same one.
+# User config only. Default: https://relay.home.cruxy.eu
+relay_url = "https://relay.home.cruxy.eu"
 
 [picker]
 # How many of the sessions, worktrees and tmux sessions opened last

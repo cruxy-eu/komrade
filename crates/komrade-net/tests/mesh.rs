@@ -1,0 +1,212 @@
+//! Machines pairing and reaching each other for real, through a relay that
+//! runs inside the test.
+
+use komrade_net::{Identity, MachineEntry, Machines, Mesh, MeshOpts, NetError, Testnet};
+use komrade_protocol::PairRefused;
+use tempfile::TempDir;
+
+struct Fleet {
+    testnet: Testnet,
+    dir: TempDir,
+}
+
+impl Fleet {
+    async fn run() -> Self {
+        Self {
+            testnet: Testnet::run().await,
+            dir: tempfile::tempdir().unwrap(),
+        }
+    }
+
+    async fn machine(&self, name: &str) -> Mesh {
+        let dir = self.dir.path().join(name);
+        self.testnet
+            .bind(MeshOpts {
+                identity: Identity::load_or_create(&dir.join("secret.key")).unwrap(),
+                machines: Machines::new(dir.join("machines.toml")),
+                name: name.to_string(),
+                relay_url: Some(self.testnet.relay_url()),
+            })
+            .await
+            .unwrap()
+    }
+}
+
+fn named(mesh: &Mesh, name: &str) -> MachineEntry {
+    mesh.machines()
+        .list()
+        .unwrap()
+        .into_iter()
+        .find(|m| m.name == name)
+        .unwrap_or_else(|| panic!("no machine named {name}"))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn pairing_makes_two_machines_trust_and_reach_each_other() {
+    let fleet = Fleet::run().await;
+    let laptop = fleet.machine("laptop").await;
+    let devbox = fleet.machine("devbox").await;
+
+    let ticket = devbox.invite().await.unwrap();
+    let added = laptop.pair("dev1", &ticket).await.unwrap();
+
+    assert_eq!(added.name, "dev1");
+    assert_eq!(added.id, devbox.id());
+    assert_eq!(added.relay_url, Some(fleet.testnet.relay_url()));
+    assert_eq!(named(&devbox, "laptop").id, laptop.id());
+    assert!(laptop.reaches(&named(&laptop, "dev1")).await);
+    assert!(devbox.reaches(&named(&devbox, "laptop")).await);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_ticket_survives_being_printed_and_typed() {
+    let fleet = Fleet::run().await;
+    let laptop = fleet.machine("laptop").await;
+    let devbox = fleet.machine("devbox").await;
+
+    let printed = devbox.invite().await.unwrap().to_string();
+    laptop
+        .pair("devbox", &printed.parse().unwrap())
+        .await
+        .unwrap();
+
+    assert!(devbox.machines().allows(laptop.id()));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_ticket_pairs_one_machine_only() {
+    let fleet = Fleet::run().await;
+    let laptop = fleet.machine("laptop").await;
+    let desktop = fleet.machine("desktop").await;
+    let devbox = fleet.machine("devbox").await;
+    let ticket = devbox.invite().await.unwrap();
+    laptop.pair("devbox", &ticket).await.unwrap();
+
+    let error = desktop.pair("devbox", &ticket).await.unwrap_err();
+
+    assert!(matches!(
+        &*error,
+        NetError::Refused(PairRefused::NotPairing)
+    ));
+    assert!(!devbox.machines().allows(desktop.id()));
+    assert_eq!(desktop.machines().list().unwrap(), Vec::new());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_the_last_ticket_pairs() {
+    let fleet = Fleet::run().await;
+    let laptop = fleet.machine("laptop").await;
+    let devbox = fleet.machine("devbox").await;
+    let first = devbox.invite().await.unwrap();
+    let _second = devbox.invite().await.unwrap();
+
+    let error = laptop.pair("devbox", &first).await.unwrap_err();
+
+    assert!(matches!(
+        &*error,
+        NetError::Refused(PairRefused::WrongSecret)
+    ));
+    assert!(!devbox.machines().allows(laptop.id()));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_machine_that_was_never_paired_is_turned_away() {
+    let fleet = Fleet::run().await;
+    let stranger = fleet.machine("stranger").await;
+    let devbox = fleet.machine("devbox").await;
+    let devbox_as_seen = MachineEntry {
+        name: "devbox".to_string(),
+        id: devbox.id(),
+        relay_url: Some(fleet.testnet.relay_url()),
+    };
+
+    assert!(!stranger.reaches(&devbox_as_seen).await);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_removed_machine_is_turned_away_again() {
+    let fleet = Fleet::run().await;
+    let laptop = fleet.machine("laptop").await;
+    let devbox = fleet.machine("devbox").await;
+    let ticket = devbox.invite().await.unwrap();
+    let devbox_as_seen = laptop.pair("devbox", &ticket).await.unwrap();
+    assert!(laptop.reaches(&devbox_as_seen).await);
+
+    devbox.machines().remove("laptop").unwrap();
+
+    assert!(!laptop.reaches(&devbox_as_seen).await);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_name_in_use_is_refused_before_anything_is_asked() {
+    let fleet = Fleet::run().await;
+    let laptop = fleet.machine("laptop").await;
+    let dev1 = fleet.machine("dev1").await;
+    let dev2 = fleet.machine("dev2").await;
+    laptop
+        .pair("devbox", &dev1.invite().await.unwrap())
+        .await
+        .unwrap();
+    let ticket = dev2.invite().await.unwrap();
+
+    let error = laptop.pair("devbox", &ticket).await.unwrap_err();
+
+    assert!(matches!(&*error, NetError::NameTaken(name) if name == "devbox"));
+    laptop.pair("dev2", &ticket).await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_machine_does_not_pair_with_itself() {
+    let fleet = Fleet::run().await;
+    let laptop = fleet.machine("laptop").await;
+    let ticket = laptop.invite().await.unwrap();
+
+    let error = laptop.pair("me", &ticket).await.unwrap_err();
+
+    assert!(matches!(&*error, NetError::OwnTicket));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_machine_that_is_gone_is_not_reached() {
+    let fleet = Fleet::run().await;
+    let laptop = fleet.machine("laptop").await;
+    let devbox = fleet.machine("devbox").await;
+    let devbox_as_seen = laptop
+        .pair("devbox", &devbox.invite().await.unwrap())
+        .await
+        .unwrap();
+
+    devbox.shutdown().await;
+
+    assert!(!laptop.reaches(&devbox_as_seen).await);
+}
+
+fn alone(dir: &TempDir, relay_url: &str) -> MeshOpts {
+    MeshOpts {
+        identity: Identity::load_or_create(&dir.path().join("secret.key")).unwrap(),
+        machines: Machines::new(dir.path().join("machines.toml")),
+        name: "alone".to_string(),
+        relay_url: Some(relay_url.to_string()),
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_machine_joins_while_its_relay_does_not_answer() {
+    let dir = tempfile::tempdir().unwrap();
+
+    let mesh = Mesh::bind(alone(&dir, "https://127.0.0.1:1"))
+        .await
+        .unwrap();
+
+    assert!(mesh.machines().list().unwrap().is_empty());
+    mesh.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_relay_url_that_is_no_url_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+
+    let error = Mesh::bind(alone(&dir, "not a url")).await.err().unwrap();
+
+    assert!(matches!(&*error, NetError::RelayUrl(url) if url == "not a url"));
+}
