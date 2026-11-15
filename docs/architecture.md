@@ -21,7 +21,8 @@ Done:
 - **Agents and harnesses**: `StartAgent` names an agent defined in `~/.config/komrade/agents/<id>.md` or the repo's `.komrade/agents/`; its harness (Claude Code today) turns it into a command; a phase whose agent is not defined waits.
 - **`komrade-dirs`**: komrade's config, data and runtime directories are resolved once, by the binaries.
 
-Next: multiple factories and `-n`; in parallel, exploring [seats](#seats-exploring).
+Next: the fleet, machines reaching each other over iroh (steps 5 and 6 of the build order); multiple factories and `-n` are built on top of it afterwards.
+In parallel, exploring [seats](#seats-exploring).
 The full sequence is in [Build order](#build-order).
 
 ## Goals
@@ -579,9 +580,10 @@ Naming rules:
 1. Restructure: move libraries under `crates/`, rename (`core` → `machine`, `usecase` → `factory`), move issue and phase types out of the kernel, merge `komrade-cli` and the server binary into `komrade/`; no behavior change. (Done.)
 2. Extract `komrade-daemon` from the `komrade` library (adapters, `CoreServer`, serving) and embed the console bundle; `komrade` and `komrade-dev` only build parts. (Done.)
 3. tmux sessions instead of dtach: name-based PTY handle, `TmuxPtyBackend` on the default server, `DefaultContext` switched over, `open` and `sessionize` merged, `komrade-dtach` dropped from `komrade-machine`; session commands move under `komrade session`. (Done.)
-4. Local factory loop, all on one machine: `komrade start` creates an enabled issue through the local daemon's Unix socket, `komrade-orchestrator` in the daemon with an in-process `Machines` port, the reconcile loop, entry phase (done); multiple factories (sqlite per factory, `-n` resolution) remain.
+4. Local factory loop, all on one machine: `komrade start` creates an enabled issue through the local daemon's Unix socket, `komrade-orchestrator` in the daemon with an in-process `Machines` port, the reconcile loop, entry phase. (Done; multiple factories come after the mesh, in step 7.)
 5. `komrade-net`, `komrade-machine-spec`, `-server` and `-client`, served by `komrade-daemon`; the orchestrator's `Machines` port and remote machines over iroh; add the `cargo-deny` bans.
 6. Mesh: allowlist, `komrade machine invite|add|ls|rm`, `--on`, the orchestrator's `Machines` port over iroh for remote `sessions.start`, `komrade attach` across machines, remote sessions mirrored as local tmux sessions.
-7. Agent reporting: session event log with cursors, `komrade mcp`, hook injection, phase policies for silent agents.
-8. Console over iroh: api-spec on `komrade/api/1`, iroh backend in `komrade-api-client`, browser pairing, `factories.list` with gateway forwarding, browser terminal.
-9. Optional: Linear and GitHub sync adapters.
+7. Multiple factories: sqlite per factory, `-n` resolution.
+8. Agent reporting: session event log with cursors, `komrade mcp`, hook injection, phase policies for silent agents.
+9. Console over iroh: api-spec on `komrade/api/1`, iroh backend in `komrade-api-client`, browser pairing, `factories.list` with gateway forwarding, browser terminal.
+10. Optional: Linear and GitHub sync adapters.

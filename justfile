@@ -26,6 +26,12 @@ check: lint test
 install: console-release
     cargo install --path komrade --features embed-console
 
+# Install komrade and the menu bar item, then restart both services on the new binaries
+deploy: install
+    cargo install --path komrade-menubar
+    komrade daemon install
+    komrade menubar install
+
 # Build the console WASM bundle (debug)
 console:
     dx build --package komrade-console --web
