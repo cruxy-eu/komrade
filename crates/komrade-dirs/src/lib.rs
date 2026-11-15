@@ -70,6 +70,16 @@ impl KomradeDirs {
         self.data.join("sessions")
     }
 
+    /// What was opened last, for the session picker.
+    pub fn recent(&self) -> PathBuf {
+        self.data.join("recent.toml")
+    }
+
+    /// Whether the daemon polls, as it was last told.
+    pub fn polling(&self) -> PathBuf {
+        self.data.join("polling.toml")
+    }
+
     /// The factory database.
     pub fn database(&self) -> PathBuf {
         self.data.join("komrade.db")

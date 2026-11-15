@@ -1,11 +1,11 @@
 use crate::app::{Action, App, Mode};
-use std::path::Path;
 use crate::rows::{PickerPullRequest, PickerPullRequestState, Row};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Flex, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Clear, List, ListItem, ListState, Paragraph, Wrap};
+use std::path::Path;
 
 struct Columns {
     dir: usize,
@@ -108,7 +108,11 @@ impl App {
                     ),
                     Span::raw("  "),
                     Span::styled(
-                        if group.is_tmux { "" } else { "+ new session" },
+                        if group.is_tmux || group.is_recent {
+                            ""
+                        } else {
+                            "+ new session"
+                        },
                         Self::dim(),
                     ),
                 ]))
@@ -143,12 +147,7 @@ impl App {
                     count => format!("{count} windows"),
                 };
                 ListItem::new(Self::entry_line(
-                    &label,
-                    marked,
-                    &windows,
-                    None,
-                    status,
-                    columns,
+                    &label, marked, &windows, None, status, columns,
                 ))
             }
             Row::Worktree { worktree, .. } => {
@@ -278,7 +277,12 @@ impl App {
                 let entry = &self.tmux_sessions[session];
                 let mut lines = vec![Self::field(
                     "state",
-                    if entry.attached { "attached" } else { "detached" }.to_string(),
+                    if entry.attached {
+                        "attached"
+                    } else {
+                        "detached"
+                    }
+                    .to_string(),
                 )];
                 lines.extend(entry.windows.iter().enumerate().map(|(position, window)| {
                     Self::field(
@@ -310,18 +314,22 @@ impl App {
             Some(Row::Group(group)) => {
                 let count = self.rows.members(group).count();
                 let group = &self.rows.groups[group];
-                vec![
-                    Self::field("path", group.path.display().to_string()),
-                    Self::field("entries", count.to_string()),
-                    Self::field(
-                        "new from",
-                        group
-                            .create_from
-                            .as_ref()
-                            .map(|p| p.display().to_string())
-                            .unwrap_or_else(|| "no usable worktree".to_string()),
-                    ),
-                ]
+                if group.is_recent {
+                    vec![Self::field("entries", count.to_string())]
+                } else {
+                    vec![
+                        Self::field("path", group.path.display().to_string()),
+                        Self::field("entries", count.to_string()),
+                        Self::field(
+                            "new from",
+                            group
+                                .create_from
+                                .as_ref()
+                                .map(|p| p.display().to_string())
+                                .unwrap_or_else(|| "no usable worktree".to_string()),
+                        ),
+                    ]
+                }
             }
             None => vec![Line::from("nothing to show")],
         };
@@ -626,7 +634,9 @@ impl App {
             .title(title)
             .border_style(Style::default().fg(Color::Red));
         frame.render_widget(
-            Paragraph::new(lines).block(block).wrap(Wrap { trim: false }),
+            Paragraph::new(lines)
+                .block(block)
+                .wrap(Wrap { trim: false }),
             area,
         );
     }
@@ -661,15 +671,15 @@ impl App {
 mod tests {
     use std::path::PathBuf;
 
-    use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
+    use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
     use crate::app::App;
     use crate::rows::{PickerData, PickerWorktree};
 
     fn app_with_worktrees(count: usize) -> App {
-        let mut app = App::new(None);
+        let mut app = App::new(None, 0);
         app.set_data(PickerData {
             sessions: Vec::new(),
             worktrees: (0..count)
@@ -683,6 +693,7 @@ mod tests {
                 .collect(),
             groups: Vec::new(),
             tmux_sessions: Vec::new(),
+            recent: Vec::new(),
         });
         app
     }

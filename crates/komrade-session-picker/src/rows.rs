@@ -1,3 +1,4 @@
+use crate::recent::PickerRecent;
 use komrade_session::Session;
 use std::path::{Path, PathBuf};
 
@@ -12,12 +13,6 @@ pub struct PickerSession {
 impl PickerSession {
     pub(crate) fn dir_name(&self) -> &str {
         self.session.dir_name().unwrap_or("-")
-    }
-
-    pub(crate) fn matches(&self, query: &str) -> bool {
-        self.dir_name().to_lowercase().contains(query)
-            || self.session.branch.to_lowercase().contains(query)
-            || self.session.prompt.to_lowercase().contains(query)
     }
 }
 
@@ -82,14 +77,6 @@ impl PickerWorktree {
             .unwrap_or("-")
     }
 
-    pub(crate) fn matches(&self, query: &str) -> bool {
-        self.dir_name().to_lowercase().contains(query)
-            || self
-                .branch
-                .as_deref()
-                .is_some_and(|b| b.to_lowercase().contains(query))
-    }
-
     fn is_default_branch_dir(&self) -> bool {
         matches!(self.dir_name(), "main" | "master")
     }
@@ -113,16 +100,6 @@ pub struct PickerTmuxWindow {
     pub active: bool,
 }
 
-impl PickerTmuxSession {
-    pub(crate) fn matches(&self, query: &str) -> bool {
-        self.name.to_lowercase().contains(query)
-            || self
-                .windows
-                .iter()
-                .any(|window| window.name.to_lowercase().contains(query))
-    }
-}
-
 /// Everything the picker lists, as one consistent read.
 #[derive(Debug, Clone, Default)]
 pub struct PickerData {
@@ -134,6 +111,9 @@ pub struct PickerData {
     pub groups: Vec<PathBuf>,
     /// The tmux sessions komrade did not start, listed last.
     pub tmux_sessions: Vec<PickerTmuxSession>,
+    /// What was opened before, most recent first. Those still there are
+    /// listed once more on top, as many as the picker was told to.
+    pub recent: Vec<PickerRecent>,
 }
 
 /// Worktrees listed together: those in one configured group directory, or,
@@ -149,16 +129,20 @@ pub struct Group {
     /// Whether it holds the tmux sessions komrade did not start, instead
     /// of the worktrees of a directory.
     pub is_tmux: bool,
+    /// Whether it holds what was opened last, each listed in its own group
+    /// as well.
+    pub is_recent: bool,
 }
 
 impl Group {
     fn new(path: PathBuf) -> Self {
-        let label = Self::label(&path);
+        let label = tilde_path(&path);
         Self {
             path,
             label,
             create_from: None,
             is_tmux: false,
+            is_recent: false,
         }
     }
 
@@ -169,6 +153,18 @@ impl Group {
             label: "tmux sessions".to_string(),
             create_from: None,
             is_tmux: true,
+            is_recent: false,
+        }
+    }
+
+    /// The group of what was opened last.
+    fn recent() -> Self {
+        Self {
+            path: PathBuf::from("recent"),
+            label: "recent".to_string(),
+            create_from: None,
+            is_tmux: false,
+            is_recent: true,
         }
     }
 
@@ -176,21 +172,25 @@ impl Group {
     /// the group's directory, so that the `main` worktrees of several
     /// repositories in one group can be told apart.
     pub(crate) fn member_label(&self, path: &Path) -> String {
+        if self.is_recent {
+            return tilde_path(path);
+        }
         let below = path.strip_prefix(&self.path).unwrap_or(path);
         match below.file_name() {
             Some(_) => below.display().to_string(),
             None => "-".to_string(),
         }
     }
+}
 
-    fn label(path: &Path) -> String {
-        if let Some(home) = dirs::home_dir()
-            && let Ok(rest) = path.strip_prefix(&home)
-        {
-            return format!("~/{}", rest.display());
-        }
-        path.display().to_string()
+/// `path` with the home directory written as `~`.
+pub(crate) fn tilde_path(path: &Path) -> String {
+    if let Some(home) = dirs::home_dir()
+        && let Ok(rest) = path.strip_prefix(&home)
+    {
+        return format!("~/{}", rest.display());
     }
+    path.display().to_string()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -214,6 +214,7 @@ impl Row {
 
 /// Groups and the flat list of rows the picker scrolls through: each group's
 /// header followed by its worktrees and sessions by their path below it.
+/// What was opened last comes first, in a group of its own.
 #[derive(Debug, Clone)]
 pub struct Rows {
     pub groups: Vec<Group>,
@@ -269,6 +270,8 @@ impl Rows {
         worktrees: &[PickerWorktree],
         group_dirs: &[PathBuf],
         tmux_sessions: &[PickerTmuxSession],
+        recent: &[PickerRecent],
+        recent_count: usize,
         current_worktree: Option<&Path>,
     ) -> Self {
         let mut builder = GroupBuilder::new();
@@ -331,10 +334,38 @@ impl Rows {
             );
         }
 
+        let group = groups.len();
+        let recent_rows: Vec<(String, Row)> = recent
+            .iter()
+            .filter_map(|entry| match entry {
+                PickerRecent::Worktree(path) => sessions
+                    .iter()
+                    .position(|s| s.session.path == *path)
+                    .map(|session| Row::Session { group, session })
+                    .or_else(|| {
+                        worktrees
+                            .iter()
+                            .position(|w| w.path == *path)
+                            .map(|worktree| Row::Worktree { group, worktree })
+                    }),
+                PickerRecent::Tmux(name) => tmux_sessions
+                    .iter()
+                    .position(|s| s.name == *name)
+                    .map(|session| Row::Tmux { group, session }),
+            })
+            .take(recent_count)
+            .map(|row| (String::new(), row))
+            .collect();
+        if !recent_rows.is_empty() {
+            groups.push(Group::recent());
+            members.push(recent_rows);
+        }
+
         let mut order: Vec<usize> = (0..groups.len()).collect();
         order.sort_by_key(|&group| {
             let is_current = current_group.as_ref() == Some(&groups[group].path);
             (
+                !groups[group].is_recent,
                 !is_current,
                 groups[group].is_tmux,
                 groups[group].label.clone(),
@@ -345,7 +376,10 @@ impl Rows {
         for group in order {
             rows.push(Row::Group(group));
             let group_members = &mut members[group];
-            group_members.sort_by(|a, b| a.0.cmp(&b.0));
+            // What was opened last stays in that order.
+            if !groups[group].is_recent {
+                group_members.sort_by(|a, b| a.0.cmp(&b.0));
+            }
             rows.extend(group_members.iter().map(|(_, row)| *row));
         }
 
@@ -399,7 +433,15 @@ mod tests {
             session("/repos/beta/fix-b", "fix/b"),
             session("/repos/alpha/0.1/feat-c", "feat/c"),
         ];
-        let rows = Rows::build(&sessions, &[], &[], &[], Some(Path::new("/repos/beta/main")));
+        let rows = Rows::build(
+            &sessions,
+            &[],
+            &[],
+            &[],
+            &[],
+            0,
+            Some(Path::new("/repos/beta/main")),
+        );
 
         let labels: Vec<&str> = rows.groups.iter().map(|g| g.label.as_str()).collect();
         assert_eq!(labels, vec!["/repos/beta", "/repos/alpha/0.1"]);
@@ -435,7 +477,7 @@ mod tests {
             worktree("/repos/alpha/main", "main"),
             worktree("/repos/alpha/feat-a", "feat/a"),
         ];
-        let rows = Rows::build(&sessions, &worktrees, &[], &[], None);
+        let rows = Rows::build(&sessions, &worktrees, &[], &[], &[], 0, None);
 
         assert_eq!(
             rows.rows,
@@ -471,6 +513,8 @@ mod tests {
             &worktrees,
             &group_dirs,
             &[],
+            &[],
+            0,
             Some(Path::new("/repos/kp/0.19/main")),
         );
 
@@ -499,7 +543,15 @@ mod tests {
             attached: false,
             windows: Vec::new(),
         };
-        let rows = Rows::build(&sessions, &[], &[], &[tmux("work"), tmux("notes")], None);
+        let rows = Rows::build(
+            &sessions,
+            &[],
+            &[],
+            &[tmux("work"), tmux("notes")],
+            &[],
+            0,
+            None,
+        );
 
         assert_eq!(
             rows.rows,
@@ -527,7 +579,54 @@ mod tests {
     #[test]
     fn group_without_usable_worktree_cannot_create() {
         let sessions = vec![session("/repos/gone/feat-a", "feat/a")];
-        let rows = Rows::build(&sessions, &[], &[], &[], None);
+        let rows = Rows::build(&sessions, &[], &[], &[], &[], 0, None);
         assert_eq!(rows.groups[0].create_from, None);
+    }
+
+    #[test]
+    fn what_was_opened_last_is_listed_first_and_in_its_group() {
+        let sessions = vec![session("/repos/alpha/feat-a", "feat/a")];
+        let worktrees = vec![
+            worktree("/repos/alpha/main", "main"),
+            worktree("/repos/beta/main", "main"),
+        ];
+        let tmux = vec![PickerTmuxSession {
+            name: "notes".to_string(),
+            attached: false,
+            windows: Vec::new(),
+        }];
+        let recent = vec![
+            PickerRecent::Worktree(PathBuf::from("/repos/beta/main")),
+            PickerRecent::Worktree(PathBuf::from("/repos/gone/main")),
+            PickerRecent::Tmux("notes".to_string()),
+            PickerRecent::Worktree(PathBuf::from("/repos/alpha/feat-a")),
+            PickerRecent::Worktree(PathBuf::from("/repos/alpha/main")),
+        ];
+        let rows = Rows::build(&sessions, &worktrees, &[], &tmux, &recent, 3, None);
+
+        let group = rows.groups.len() - 1;
+        assert!(rows.groups[group].is_recent);
+        assert_eq!(
+            rows.rows[..4],
+            [
+                Row::Group(group),
+                Row::Worktree { group, worktree: 1 },
+                Row::Tmux { group, session: 0 },
+                Row::Session { group, session: 0 },
+            ]
+        );
+        assert_eq!(rows.rows.len(), 4 + 7);
+        assert_eq!(
+            rows.groups[group].member_label(Path::new("/repos/beta/main")),
+            "/repos/beta/main"
+        );
+    }
+
+    #[test]
+    fn nothing_opened_before_means_no_group_for_it() {
+        let worktrees = vec![worktree("/repos/alpha/main", "main")];
+        let recent = vec![PickerRecent::Worktree(PathBuf::from("/repos/gone/main"))];
+        let rows = Rows::build(&[], &worktrees, &[], &[], &recent, 5, None);
+        assert!(rows.groups.iter().all(|group| !group.is_recent));
     }
 }

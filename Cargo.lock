@@ -4085,9 +4085,11 @@ dependencies = [
  "komrade-tmux",
  "komrade-workflow",
  "rust-embed",
+ "serde",
  "tempfile",
  "thiserror 2.0.17",
  "tokio",
+ "toml",
  "tower-http 0.7.0",
  "tracing",
 ]
@@ -4271,7 +4273,10 @@ dependencies = [
  "dirs",
  "komrade-session",
  "ratatui",
+ "serde",
+ "tempfile",
  "thiserror 2.0.17",
+ "toml",
 ]
 
 [[package]]

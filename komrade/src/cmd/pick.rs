@@ -17,8 +17,8 @@ use komrade_machine::workspace::{BuildDirs, Workspace, WorkspaceCache, Workspace
 use komrade_pty::PtyName;
 use komrade_session_picker::{
     Choice, Picker, PickerActions, PickerBuildDir, PickerData, PickerPullRequest,
-    PickerPullRequestState, PickerSession, PickerSource, PickerTmuxSession, PickerTmuxWindow,
-    PickerWorktree,
+    PickerPullRequestState, PickerRecent, PickerSession, PickerSource, PickerTmuxSession,
+    PickerTmuxWindow, PickerWorktree, RecentlyOpened,
 };
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -47,15 +47,20 @@ pub async fn pick(args: PickArgs) -> Result<(), CmdError> {
             .or_raise(|| CmdError::failed("Failed to create client"))?,
     );
     let current_worktree = client.git().ok().and_then(|git| git.repo_root().ok());
+    let dirs = KomradeDirs::from_env()
+        .or_raise(|| CmdError::failed("Failed to locate komrade's directories"))?;
+    let recent = RecentlyOpened::new(dirs.recent());
 
     let source = MachineSource {
         client: Arc::clone(&client),
+        recent: recent.clone(),
         global: args.global.clone(),
         socket: args.socket.clone(),
         current_worktree: current_worktree.clone(),
         runtime: tokio::runtime::Handle::current(),
     };
     let choice = Picker::new(source, current_worktree)
+        .recent(client.config().picker.recent)
         .run()
         .or_raise(|| CmdError::failed("Failed to run the picker"))?;
 
@@ -67,6 +72,7 @@ pub async fn pick(args: PickArgs) -> Result<(), CmdError> {
     match choice {
         Choice::Quit => Ok(()),
         Choice::Open(session) => {
+            recent.remember(PickerRecent::Worktree(session.path.clone()));
             let opts = OpenSessionOpts {
                 mode,
                 ..OpenSessionOpts::default()
@@ -80,6 +86,7 @@ pub async fn pick(args: PickArgs) -> Result<(), CmdError> {
             let backend = client
                 .pty()
                 .ok_or_raise(|| CmdError::failed("No PTY backend available"))?;
+            recent.remember(PickerRecent::Worktree(worktree.path.clone()));
             let name = worktree.pty_name();
             let pty = match backend.connect(&name) {
                 Ok(pty) => pty,
@@ -99,8 +106,9 @@ pub async fn pick(args: PickArgs) -> Result<(), CmdError> {
                 .pty()
                 .ok_or_raise(|| CmdError::failed("No PTY backend available"))?;
             let pty = backend
-                .connect(&PtyName::new(name))
+                .connect(&PtyName::new(&name))
                 .or_raise(|| CmdError::failed("The tmux session is gone"))?;
+            recent.remember(PickerRecent::Tmux(name));
             match mode {
                 OpenMode::Switch => pty.switch_to(),
                 OpenMode::Attach => pty.attach(),
@@ -119,6 +127,7 @@ pub async fn pick(args: PickArgs) -> Result<(), CmdError> {
             let output = target
                 .start_session(&prompt, opts)
                 .or_raise(|| CmdError::failed("Failed to start session"))?;
+            recent.remember(PickerRecent::Worktree(output.session.path.clone()));
             if mode == OpenMode::Attach {
                 let opts = OpenSessionOpts {
                     mode,
@@ -175,7 +184,10 @@ impl MachineOverview {
         current_worktree: Option<&Path>,
     ) -> Self {
         let cache = WorkspaceCache::new(client.config());
-        let also: Vec<PathBuf> = current_worktree.map(Path::to_path_buf).into_iter().collect();
+        let also: Vec<PathBuf> = current_worktree
+            .map(Path::to_path_buf)
+            .into_iter()
+            .collect();
         cache.refresh_worktrees(client.pty(), &also);
         let live_sessions = entries
             .iter()
@@ -331,6 +343,7 @@ impl From<Workspace> for MachineOverview {
 /// from a scan when no daemon answers.
 struct MachineSource {
     client: Arc<Client<DefaultContext>>,
+    recent: RecentlyOpened,
     /// To build a client for another repository.
     global: GlobalArgs,
     socket: Option<PathBuf>,
@@ -355,11 +368,9 @@ impl PickerSource for MachineSource {
             };
             let machine = match MachineOverview::from_daemon(self.socket.clone()).await {
                 Some(machine) => machine,
-                None => MachineOverview::scan(
-                    &self.client,
-                    &entries,
-                    self.current_worktree.as_deref(),
-                ),
+                None => {
+                    MachineOverview::scan(&self.client, &entries, self.current_worktree.as_deref())
+                }
             };
             PickerData {
                 sessions: entries
@@ -372,15 +383,13 @@ impl PickerSource for MachineSource {
                 worktrees: machine.worktrees,
                 groups: machine.groups,
                 tmux_sessions: machine.tmux_sessions,
+                recent: self.recent.list(),
             }
         })
     }
 
     fn preview(&self, tmux_session: &str) -> Option<String> {
-        self.client
-            .pty()?
-            .preview(&PtyName::new(tmux_session))
-            .ok()
+        self.client.pty()?.preview(&PtyName::new(tmux_session)).ok()
     }
 }
 
@@ -484,6 +493,19 @@ impl PickerActions for MachineSource {
     }
 }
 
+/// Remembering what was opened must never keep it from opening.
+trait Remember {
+    fn remember(&self, opened: PickerRecent);
+}
+
+impl Remember for RecentlyOpened {
+    fn remember(&self, opened: PickerRecent) {
+        if let Err(err) = self.record(opened) {
+            tracing::warn!("failed to remember what was opened: {err:?}");
+        }
+    }
+}
+
 trait PtyAlive {
     fn pty_alive(&self, name: &PtyName) -> bool;
 }
@@ -547,7 +569,11 @@ mod tests {
                     worktree("/work/lib", false, vec![session("b2", false)]),
                 ],
             }],
-            ungrouped: vec![worktree("/elsewhere/tool", false, vec![session("c3", true)])],
+            ungrouped: vec![worktree(
+                "/elsewhere/tool",
+                false,
+                vec![session("c3", true)],
+            )],
             tmux_sessions: vec![OverviewTmuxSession {
                 name: "notes".to_string(),
                 attached: true,

@@ -1,7 +1,8 @@
 use crate::rows::{
     PickerBuildDir, PickerData, PickerPullRequest, PickerPullRequestState, PickerSession,
-    PickerTmuxSession, PickerWorktree, Row, Rows,
+    PickerTmuxSession, PickerWorktree, Row, Rows, tilde_path,
 };
+use crate::search::Query;
 use komrade_session::{Session, SessionId};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use std::cell::Cell;
@@ -70,9 +71,7 @@ impl Action {
     /// What saying yes does, in a word.
     pub(crate) fn verb(&self) -> &'static str {
         match self {
-            Action::Clean { .. } | Action::DeleteSession(_) | Action::DeleteWorktree(_) => {
-                "delete"
-            }
+            Action::Clean { .. } | Action::DeleteSession(_) | Action::DeleteWorktree(_) => "delete",
             Action::Merge { .. } => "merge",
         }
     }
@@ -86,14 +85,19 @@ pub(crate) enum Done {
     Deleted,
     /// The pull request was merged; `local_problem` is why the local
     /// branch it merged into could not be brought up to date, if so.
-    Merged { local_problem: Option<String> },
+    Merged {
+        local_problem: Option<String>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Mode {
     Normal,
     Search,
-    Create { group: usize, input: String },
+    Create {
+        group: usize,
+        input: String,
+    },
     /// Asking before `Action` runs.
     Confirm(Action),
     /// Asking before the actions on every marked row run.
@@ -123,6 +127,8 @@ pub(crate) struct App {
     pub(crate) sessions: Vec<PickerSession>,
     pub(crate) worktrees: Vec<PickerWorktree>,
     pub(crate) tmux_sessions: Vec<PickerTmuxSession>,
+    /// How many of what was opened last are listed on top.
+    recent_count: usize,
     /// What the pane of a tmux session shows, by the session's name.
     pub(crate) preview: Option<(String, String)>,
     pub(crate) rows: Rows,
@@ -146,14 +152,16 @@ pub(crate) struct App {
 }
 
 impl App {
-    /// An empty picker, waiting for its first read.
-    pub(crate) fn new(current_worktree: Option<PathBuf>) -> Self {
+    /// An empty picker, waiting for its first read. It lists up to
+    /// `recent_count` of what was opened last on top.
+    pub(crate) fn new(current_worktree: Option<PathBuf>, recent_count: usize) -> Self {
         Self {
             sessions: Vec::new(),
             worktrees: Vec::new(),
             tmux_sessions: Vec::new(),
+            recent_count,
             preview: None,
-            rows: Rows::build(&[], &[], &[], &[], current_worktree.as_deref()),
+            rows: Rows::build(&[], &[], &[], &[], &[], 0, current_worktree.as_deref()),
             visible: Vec::new(),
             cursor: 0,
             list_offset: Cell::new(0),
@@ -171,7 +179,9 @@ impl App {
     /// Show `data`, keeping the selection, the search and an open dialog
     /// where what they point at is still there.
     pub(crate) fn set_data(&mut self, data: PickerData) {
-        let selected = self.selected_row().map(|row| self.key_of(row));
+        let selected = self
+            .selected_row()
+            .map(|row| (self.key_of(row), self.is_recent(row)));
         let create_in = match &self.mode {
             Mode::Create { group, .. } => Some(self.rows.groups[*group].path.clone()),
             _ => None,
@@ -185,16 +195,19 @@ impl App {
             &self.worktrees,
             &data.groups,
             &self.tmux_sessions,
+            &data.recent,
+            self.recent_count,
             self.current_worktree.as_deref(),
         );
         self.refilter();
         let keys: Vec<RowKey> = self.rows.rows.iter().map(|row| self.key_of(*row)).collect();
         self.marked.retain(|key| keys.contains(key));
 
-        let found = selected.and_then(|key| {
-            self.visible
-                .iter()
-                .position(|&index| self.key_of(self.rows.rows[index]) == key)
+        let found = selected.and_then(|(key, recent)| {
+            self.visible.iter().position(|&index| {
+                let row = self.rows.rows[index];
+                self.is_recent(row) == recent && self.key_of(row) == key
+            })
         });
         if let Some(cursor) = found {
             self.cursor = cursor;
@@ -230,6 +243,61 @@ impl App {
                 RowKey::Worktree(self.worktrees[worktree].path.clone())
             }
             Row::Tmux { session, .. } => RowKey::Tmux(self.tmux_sessions[session].name.clone()),
+        }
+    }
+
+    /// Whether `row` is in the group of what was opened last, where it is
+    /// listed besides in its own group.
+    fn is_recent(&self, row: Row) -> bool {
+        self.rows.groups[row.group()].is_recent
+    }
+
+    /// The group `row` is in by where it is, also when it is listed with
+    /// what was opened last.
+    fn home_group(&self, row: Row) -> usize {
+        if !self.is_recent(row) {
+            return row.group();
+        }
+        let key = self.key_of(row);
+        self.rows
+            .rows
+            .iter()
+            .find(|other| !self.is_recent(**other) && self.key_of(**other) == key)
+            .map_or(row.group(), |other| other.group())
+    }
+
+    /// What a search looks through for `row`.
+    fn search_fields(&self, row: Row) -> Vec<String> {
+        let at = |path: &Path| {
+            let mut fields = vec![tilde_path(path)];
+            if let Some(pull_request) = self.pull_request_at(path) {
+                fields.push(format!("#{}", pull_request.number));
+                fields.push(pull_request.title.clone());
+            }
+            fields
+        };
+        match row {
+            Row::Group(_) => Vec::new(),
+            Row::Session { session, .. } => {
+                let session = &self.sessions[session].session;
+                let mut fields = at(&session.path);
+                fields.push(session.branch.clone());
+                fields.push(session.prompt.clone());
+                fields.push(session.id.to_string());
+                fields
+            }
+            Row::Worktree { worktree, .. } => {
+                let worktree = &self.worktrees[worktree];
+                let mut fields = at(&worktree.path);
+                fields.extend(worktree.branch.clone());
+                fields
+            }
+            Row::Tmux { session, .. } => {
+                let session = &self.tmux_sessions[session];
+                let mut fields = vec![session.name.clone()];
+                fields.extend(session.windows.iter().map(|window| window.name.clone()));
+                fields
+            }
         }
     }
 
@@ -437,7 +505,7 @@ impl App {
             .rows
             .rows
             .iter()
-            .filter(|row| self.is_marked(**row))
+            .filter(|row| !self.is_recent(**row) && self.is_marked(**row))
             .filter_map(|row| action(self, *row).ok())
             .collect();
         if actions.is_empty() {
@@ -482,9 +550,9 @@ impl App {
 
     fn delete_action(&self, row: Row) -> Result<Action, Refusal> {
         match row {
-            Row::Session { session, .. } => {
-                Ok(Action::DeleteSession(self.sessions[session].session.clone()))
-            }
+            Row::Session { session, .. } => Ok(Action::DeleteSession(
+                self.sessions[session].session.clone(),
+            )),
             Row::Worktree { worktree, .. } => {
                 Ok(Action::DeleteWorktree(self.worktrees[worktree].clone()))
             }
@@ -536,7 +604,7 @@ impl App {
         let Some(row) = self.selected_row() else {
             return;
         };
-        let group = row.group();
+        let group = self.home_group(row);
         if self.rows.groups[group].create_from.is_some() {
             self.mode = Mode::Create {
                 group,
@@ -596,36 +664,26 @@ impl App {
         }
     }
 
-    fn row_matches(&self, row: Row, query: &str) -> bool {
-        match row {
-            Row::Group(group) => {
-                query.is_empty()
-                    || self
-                        .rows
-                        .members(group)
-                        .any(|member| self.row_matches(member, query))
-            }
-            Row::Session { session, .. } => {
-                self.sessions[session].matches(query)
-                    || self.label_of(row).to_lowercase().contains(query)
-            }
-            Row::Worktree { worktree, .. } => {
-                self.worktrees[worktree].matches(query)
-                    || self.label_of(row).to_lowercase().contains(query)
-            }
-            Row::Tmux { session, .. } => self.tmux_sessions[session].matches(query),
-        }
-    }
-
+    /// Show the rows every word of the search is found in, and the groups
+    /// that have one.
     fn refilter(&mut self) {
-        let query = self.query.to_lowercase();
-        self.visible = self
-            .rows
-            .rows
+        let query = Query::new(&self.query);
+        let rows = &self.rows.rows;
+        let matched: Vec<bool> = rows
             .iter()
-            .enumerate()
-            .filter(|(_, row)| self.row_matches(**row, &query))
-            .map(|(index, _)| index)
+            .map(|row| !matches!(row, Row::Group(_)) && query.matches(&self.search_fields(*row)))
+            .collect();
+        self.visible = (0..rows.len())
+            .filter(|&index| match rows[index] {
+                Row::Group(group) => {
+                    query.is_empty()
+                        || rows
+                            .iter()
+                            .zip(&matched)
+                            .any(|(member, matched)| *matched && member.group() == group)
+                }
+                _ => matched[index],
+            })
             .collect();
         self.cursor = self.cursor.min(self.visible.len().saturating_sub(1));
     }
@@ -656,6 +714,7 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::recent::PickerRecent;
 
     fn key(code: KeyCode) -> KeyEvent {
         KeyEvent::new(code, KeyModifiers::NONE)
@@ -687,16 +746,22 @@ mod tests {
         PickerData {
             sessions: vec![
                 session("/repos/alpha/feat-login", "feat/login", "login form", true),
-                session("/repos/alpha/fix-crash", "fix/crash", "crash on start", false),
+                session(
+                    "/repos/alpha/fix-crash",
+                    "fix/crash",
+                    "crash on start",
+                    false,
+                ),
             ],
             worktrees: vec![worktree("/repos/alpha/main")],
             groups: Vec::new(),
             tmux_sessions: Vec::new(),
+            recent: Vec::new(),
         }
     }
 
     fn app() -> App {
-        let mut app = App::new(Some(PathBuf::from("/repos/alpha/main")));
+        let mut app = App::new(Some(PathBuf::from("/repos/alpha/main")), 5);
         app.set_data(data());
         app
     }
@@ -777,6 +842,127 @@ mod tests {
         assert_eq!(app.visible.len(), 4);
     }
 
+    fn search(app: &mut App, typed: &str) {
+        app.handle_key(key(KeyCode::Char('/')));
+        for c in typed.chars() {
+            app.handle_key(key(KeyCode::Char(c)));
+        }
+        app.handle_key(key(KeyCode::Enter));
+    }
+
+    fn shown(app: &App) -> Vec<String> {
+        app.visible
+            .iter()
+            .map(|&index| app.label_of(app.rows.rows[index]))
+            .collect()
+    }
+
+    #[test]
+    fn search_words_match_in_any_order_and_in_the_path_above_the_row() {
+        let mut app = App::new(None, 0);
+        app.set_data(PickerData {
+            worktrees: vec![
+                worktree("/git/cruxy/komrade/main"),
+                PickerWorktree {
+                    branch: Some("feat/search".to_string()),
+                    ..worktree("/git/cruxy/komrade/feat-search")
+                },
+                worktree("/git/cruxy/other/main"),
+            ],
+            groups: vec![PathBuf::from("/git/cruxy")],
+            ..PickerData::default()
+        });
+
+        search(&mut app, "komrade main");
+        assert_eq!(shown(&app), vec!["/git/cruxy", "komrade/main"]);
+
+        app.handle_key(key(KeyCode::Char('/')));
+        app.handle_key(key(KeyCode::Esc));
+        search(&mut app, "MAIN cruxy/kom");
+        assert_eq!(shown(&app), vec!["/git/cruxy", "komrade/main"]);
+    }
+
+    #[test]
+    fn search_finds_a_row_by_its_prompt_branch_and_pull_request() {
+        let mut app = app();
+        search(&mut app, "start fix/");
+        assert_eq!(shown(&app), vec!["/repos/alpha", "fix-crash"]);
+
+        let mut app = app_with(with_pull_request(
+            "/repos/alpha/main",
+            PickerPullRequestState::Open,
+            false,
+        ));
+        search(&mut app, "LOGIN #83");
+        assert_eq!(shown(&app).len(), 2);
+        app.handle_key(key(KeyCode::Char('/')));
+        app.handle_key(key(KeyCode::Esc));
+        search(&mut app, "#91");
+        assert_eq!(shown(&app), Vec::<String>::new());
+    }
+
+    fn app_with_recent() -> App {
+        let mut app = App::new(Some(PathBuf::from("/repos/alpha/main")), 5);
+        app.set_data(PickerData {
+            recent: vec![
+                PickerRecent::Worktree(PathBuf::from("/repos/alpha/main")),
+                PickerRecent::Worktree(PathBuf::from("/repos/alpha/fix-crash")),
+            ],
+            ..data()
+        });
+        app
+    }
+
+    #[test]
+    fn what_was_opened_last_is_on_top_and_opens_like_its_row_below() {
+        let mut app = app_with_recent();
+        assert_eq!(
+            shown(&app),
+            vec![
+                "recent",
+                "/repos/alpha/main",
+                "/repos/alpha/fix-crash",
+                "/repos/alpha",
+                "feat-login",
+                "fix-crash",
+                "main"
+            ]
+        );
+
+        let choice = app.handle_key(key(KeyCode::Enter));
+        assert!(matches!(choice, Some(Choice::OpenWorktree(w)) if w.dir_name() == "main"));
+    }
+
+    #[test]
+    fn a_row_marked_on_top_is_acted_on_once_and_n_creates_next_to_it() {
+        let mut app = app_with_recent();
+        app.handle_key(key(KeyCode::Char(' ')));
+        app.handle_key(key(KeyCode::Char('d')));
+        assert!(matches!(&app.mode, Mode::ConfirmAll(actions) if actions.len() == 1));
+        app.handle_key(key(KeyCode::Esc));
+
+        app.handle_key(key(KeyCode::Char('n')));
+        assert_eq!(
+            app.create_target().map(|(label, _)| label),
+            Some("/repos/alpha")
+        );
+    }
+
+    #[test]
+    fn fresh_data_keeps_the_selection_on_the_row_below_not_the_one_on_top() {
+        let mut app = app_with_recent();
+        app.handle_key(key(KeyCode::Char('G')));
+        let cursor = app.cursor;
+
+        app.set_data(PickerData {
+            recent: vec![PickerRecent::Worktree(PathBuf::from("/repos/alpha/main"))],
+            ..data()
+        });
+
+        assert_eq!(app.cursor, cursor - 1);
+        assert_eq!(selected_dir(&app), Some("main"));
+    }
+
     #[test]
     fn n_opens_the_dialog_like_i() {
         let mut app = app();
@@ -786,7 +972,7 @@ mod tests {
 
     #[test]
     fn before_the_first_read_there_is_nothing_to_pick() {
-        let mut app = App::new(Some(PathBuf::from("/repos/alpha/main")));
+        let mut app = App::new(Some(PathBuf::from("/repos/alpha/main")), 5);
         assert!(!app.loaded);
         assert_eq!(app.handle_key(key(KeyCode::Enter)), None);
     }
@@ -800,7 +986,12 @@ mod tests {
         let mut fresh = data();
         fresh.sessions.insert(
             0,
-            session("/repos/alpha/add-search", "feat/search", "search box", false),
+            session(
+                "/repos/alpha/add-search",
+                "feat/search",
+                "search box",
+                false,
+            ),
         );
         fresh.sessions.swap(1, 2);
         app.set_data(fresh);
@@ -838,13 +1029,16 @@ mod tests {
 
         assert_eq!(app.query, "cr");
         assert_eq!(app.visible.len(), 2);
-        assert_eq!(app.create_target().map(|(label, _)| label), Some("/repos/alpha"));
+        assert_eq!(
+            app.create_target().map(|(label, _)| label),
+            Some("/repos/alpha")
+        );
         assert!(matches!(&app.mode, Mode::Create { input, .. } if input == "x"));
     }
 
     #[test]
     fn the_dialog_closes_when_its_group_is_gone() {
-        let mut app = App::new(None);
+        let mut app = App::new(None, 5);
         app.set_data(data());
         app.handle_key(key(KeyCode::Char('n')));
         assert!(matches!(app.mode, Mode::Create { .. }));
@@ -854,6 +1048,7 @@ mod tests {
             worktrees: vec![worktree("/repos/beta/main")],
             groups: Vec::new(),
             tmux_sessions: Vec::new(),
+            recent: Vec::new(),
         });
 
         assert_eq!(app.mode, Mode::Normal);
@@ -944,7 +1139,7 @@ mod tests {
 
     #[test]
     fn worktrees_are_called_by_their_path_below_the_group() {
-        let mut app = App::new(None);
+        let mut app = App::new(None, 5);
         app.set_data(PickerData {
             sessions: Vec::new(),
             worktrees: vec![
@@ -954,6 +1149,7 @@ mod tests {
             ],
             groups: vec![PathBuf::from("/git/kannika")],
             tmux_sessions: Vec::new(),
+            recent: Vec::new(),
         });
 
         let labels: Vec<String> = app
@@ -1118,7 +1314,12 @@ mod tests {
                 if worktree == Path::new("/repos/alpha/feat-login") && pull_request.number == 83
         ));
 
-        app.finish(&actions[0], Ok(Done::Merged { local_problem: None }));
+        app.finish(
+            &actions[0],
+            Ok(Done::Merged {
+                local_problem: None,
+            }),
+        );
         assert_eq!(app.notice.as_deref(), Some("merged #83 into main"));
 
         app.finish(

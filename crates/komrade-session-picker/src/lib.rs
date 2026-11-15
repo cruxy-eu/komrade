@@ -2,10 +2,13 @@
 //! new session next to an existing worktree.
 
 mod app;
+mod recent;
 mod rows;
+mod search;
 mod ui;
 
 pub use app::Choice;
+pub use recent::{PickerRecent, RecentError, RecentlyOpened};
 pub use rows::{
     PickerBuildDir, PickerData, PickerPullRequest, PickerPullRequestState, PickerSession,
     PickerTmuxSession, PickerTmuxWindow, PickerWorktree,
@@ -65,6 +68,7 @@ pub enum PickerError {
 pub struct Picker<S> {
     source: Arc<S>,
     current_worktree: Option<PathBuf>,
+    recent_count: usize,
 }
 
 impl<S: PickerSource + PickerActions> Picker<S> {
@@ -83,12 +87,19 @@ impl<S: PickerSource + PickerActions> Picker<S> {
         Self {
             source: Arc::new(source),
             current_worktree,
+            recent_count: 0,
         }
+    }
+
+    /// List up to `count` of what was opened last on top.
+    pub fn recent(mut self, count: usize) -> Self {
+        self.recent_count = count;
+        self
     }
 
     /// Take over the terminal until the user picks something or quits.
     pub fn run(self) -> Result<Choice, PickerError> {
-        let mut app = App::new(self.current_worktree);
+        let mut app = App::new(self.current_worktree, self.recent_count);
         let (data_tx, data_rx) = mpsc::channel();
         // Dropped when the picker returns, which ends the loader.
         let (refresh_tx, refresh_rx) = mpsc::channel::<()>();
@@ -108,8 +119,7 @@ impl<S: PickerSource + PickerActions> Picker<S> {
             if data.send(source.load()).is_err() {
                 return;
             }
-            if refresh.recv_timeout(Self::REFRESH_INTERVAL) == Err(RecvTimeoutError::Disconnected)
-            {
+            if refresh.recv_timeout(Self::REFRESH_INTERVAL) == Err(RecvTimeoutError::Disconnected) {
                 return;
             }
         }

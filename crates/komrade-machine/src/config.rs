@@ -97,6 +97,12 @@ pub const DEFAULT_CONFIG: &str = r#"# Komrade configuration
 #     "~/git",
 #     "~/git/work/*",
 # ]
+
+[picker]
+# How many of the sessions and worktrees opened last `komrade session pick`
+# lists on top. 0 lists none.
+# Read from the user config only.
+# recent = 5
 "#;
 
 /// Initialize a config file at the specified path.
@@ -177,6 +183,9 @@ pub struct Config {
     /// How the daemon behaves. User config only.
     #[serde(default)]
     pub daemon: DaemonConfig,
+    /// How `komrade session pick` lists things. User config only.
+    #[serde(default)]
+    pub picker: PickerConfig,
     /// Directory where the config file was loaded from (not serialized)
     #[serde(skip)]
     pub config_dir: Option<PathBuf>,
@@ -211,6 +220,29 @@ impl Default for DaemonConfig {
     fn default() -> Self {
         Self {
             idle_after: Self::default_idle_after(),
+        }
+    }
+}
+
+/// How `komrade session pick` lists things.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PickerConfig {
+    /// How many of the sessions, worktrees and tmux sessions opened last
+    /// are listed on top. `0` lists none.
+    #[serde(default = "PickerConfig::default_recent")]
+    pub recent: usize,
+}
+
+impl PickerConfig {
+    fn default_recent() -> usize {
+        5
+    }
+}
+
+impl Default for PickerConfig {
+    fn default() -> Self {
+        Self {
+            recent: Self::default_recent(),
         }
     }
 }
@@ -372,6 +404,7 @@ impl Config {
             (None, Some(repo)) => Config {
                 workspace: WorkspaceConfig::default(),
                 daemon: DaemonConfig::default(),
+                picker: PickerConfig::default(),
                 ..repo
             },
             (Some(user), Some(repo)) => Config {
@@ -435,6 +468,7 @@ impl Config {
                 },
                 workspace: user.workspace,
                 daemon: user.daemon,
+                picker: user.picker,
                 // Use repo's config_dir if available, otherwise user's
                 config_dir: repo.config_dir.or(user.config_dir),
             },
@@ -513,6 +547,7 @@ default_type = "fix"
             terminal: TerminalConfig::default(),
             workspace: WorkspaceConfig::default(),
             daemon: DaemonConfig::default(),
+            picker: PickerConfig::default(),
             config_dir: None,
         };
 
@@ -528,6 +563,7 @@ default_type = "fix"
             terminal: TerminalConfig::default(),
             workspace: WorkspaceConfig::default(),
             daemon: DaemonConfig::default(),
+            picker: PickerConfig::default(),
             config_dir: None,
         };
 
@@ -603,6 +639,15 @@ groups = [
 
         let repo_only = Config::merge(None, Some(repo));
         assert_eq!(repo_only.daemon, DaemonConfig::default());
+    }
+
+    #[test]
+    fn the_picker_lists_five_recently_opened_unless_configured() {
+        let default: Config = toml::from_str("").unwrap();
+        let configured: Config = toml::from_str("[picker]\nrecent = 0\n").unwrap();
+
+        assert_eq!(default.picker.recent, 5);
+        assert_eq!(configured.picker.recent, 0);
     }
 
     #[test]

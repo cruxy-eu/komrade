@@ -11,4 +11,9 @@ description = "Pick or start a komrade session from a terminal UI"
 komrade-session.workspace = true
 ratatui.workspace = true
 thiserror.workspace = true
+serde.workspace = true
+toml.workspace = true
 dirs.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
