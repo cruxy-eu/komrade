@@ -56,3 +56,65 @@ fn refuses_the_main_worktree() {
     assert!(matches!(&*err, RemoveWorktreeError::WorktreeFailed(_)));
     assert!(repo.path.exists());
 }
+
+/// Add a worktree called `name` whose submodule `lib` is checked out.
+/// Returns the worktree's path.
+fn add_worktree_with_submodule(repo: &TempRepo, name: &str) -> PathBuf {
+    let library = TempRepo::new();
+    let git = |dir: &std::path::Path, args: &[&str]| {
+        let status = Command::new("git")
+            .args(["-c", "protocol.file.allow=always"])
+            .args(args)
+            .current_dir(dir)
+            .status()
+            .expect("Failed to run git");
+        assert!(status.success(), "git {args:?} failed");
+    };
+    let library_path = library.path.to_string_lossy().into_owned();
+    git(&repo.path, &["submodule", "--quiet", "add", &library_path, "lib"]);
+    git(&repo.path, &["commit", "--quiet", "-m", "Add lib"]);
+    let path = add_worktree(repo, name);
+    git(&path, &["submodule", "--quiet", "update", "--init"]);
+    // The submodule was cloned from `library`, which may go now.
+    path
+}
+
+#[test]
+fn removes_a_clean_worktree_with_submodules() {
+    let repo = TempRepo::new();
+    let client = repo.client().build();
+    let path = add_worktree_with_submodule(&repo, "with-lib");
+
+    client
+        .remove_worktree(&path)
+        .expect("Failed to remove worktree");
+
+    assert!(!path.exists());
+}
+
+#[test]
+fn refuses_a_worktree_whose_submodule_has_unpushed_commits() {
+    let repo = TempRepo::new();
+    let client = repo.client().build();
+    let path = add_worktree_with_submodule(&repo, "lib-work");
+    let commit = |dir: &std::path::Path, message: &str| {
+        let status = Command::new("git")
+            .args(["-c", "user.name=Test", "-c", "user.email=test@example.com"])
+            .args(["commit", "--quiet", "--all", "-m", message])
+            .current_dir(dir)
+            .status()
+            .unwrap();
+        assert!(status.success());
+    };
+    std::fs::write(path.join("lib/README.md"), "local work\n").unwrap();
+    commit(&path.join("lib"), "Work in lib");
+    commit(&path, "Use the work in lib");
+
+    let err = client.remove_worktree(&path).unwrap_err();
+
+    assert!(
+        matches!(&*err, RemoveWorktreeError::WorktreeFailed(reason) if reason.contains("not pushed")),
+        "{err:?}"
+    );
+    assert!(path.join("lib/README.md").exists());
+}
