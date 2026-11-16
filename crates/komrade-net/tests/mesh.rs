@@ -115,7 +115,7 @@ async fn a_machine_that_was_never_paired_is_turned_away() {
     let stranger = fleet.machine("stranger").await;
     let devbox = fleet.machine("devbox").await;
     let devbox_as_seen = MachineEntry {
-        name: "devbox".to_string(),
+        name: "devbox".parse().unwrap(),
         id: devbox.id(),
         relay_url: Some(fleet.testnet.relay_url()),
     };

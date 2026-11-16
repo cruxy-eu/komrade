@@ -146,7 +146,7 @@ impl Mesh {
         let machines = &self.inner.machines;
         let before = machines.find(id);
         let entry = MachineEntry {
-            name: name.to_string(),
+            name: name.parse()?,
             id,
             relay_url: ticket.addr.relay_urls().next().map(ToString::to_string),
         };

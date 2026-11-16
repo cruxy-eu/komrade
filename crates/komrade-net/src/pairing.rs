@@ -1,4 +1,4 @@
-use crate::{MachineEntry, MachineId, Machines};
+use crate::{MachineId, Machines};
 use iroh::endpoint::Connection;
 use iroh::protocol::{AcceptError, ProtocolHandler};
 use komrade_protocol::{PairAnswer, PairRefused, PairRequest, ProtocolError};
@@ -101,12 +101,10 @@ impl PairHandler {
             Err(_) if self.machines.allows(asking) => return Ok(()),
             Err(refused) => return Err(refused),
         };
-        let entry = MachineEntry {
-            name: request.name,
-            id: asking,
-            relay_url: request.relay_url,
-        };
-        match self.machines.add_renaming(entry) {
+        let added = self
+            .machines
+            .add_reported(&request.name, asking, request.relay_url);
+        match added {
             Ok(added) => {
                 tracing::info!(name = %added.name, id = %added.id, "paired with a machine");
                 Ok(())

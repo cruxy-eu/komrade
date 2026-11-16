@@ -1,4 +1,4 @@
-use crate::{MachineId, NetError};
+use crate::{MachineId, MachineName, NetError};
 use exn::{Result, ResultExt, bail};
 use serde::{Deserialize, Serialize};
 use std::io::ErrorKind;
@@ -9,7 +9,7 @@ use std::time::SystemTime;
 /// A machine this daemon trusts: it may connect, and it can be reached.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MachineEntry {
-    pub name: String,
+    pub name: MachineName,
     pub id: MachineId,
     /// The relay the machine listens on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -126,33 +126,42 @@ impl Machines {
     /// Trust `entry`. It takes the place of what was known about the same
     /// machine; its name must not be another machine's.
     pub fn add(&self, entry: MachineEntry) -> Result<(), NetError> {
-        if !Self::is_name(&entry.name) {
-            bail!(NetError::InvalidName(entry.name));
-        }
         let _writing = self.writing.lock().unwrap_or_else(|e| e.into_inner());
         let mut machines = self.list()?;
         machines.retain(|m| m.id != entry.id);
         if machines.iter().any(|m| m.name == entry.name) {
-            bail!(NetError::NameTaken(entry.name));
+            bail!(NetError::NameTaken(entry.name.into()));
         }
         machines.push(entry);
         self.write(machines)
     }
 
-    /// Trust `entry` under the name it gives itself, or under that name and
-    /// the start of its id when another machine has it. A machine that is
-    /// known already keeps the name it has here.
-    pub fn add_renaming(&self, mut entry: MachineEntry) -> Result<MachineEntry, NetError> {
+    /// Trust the machine `id`, which calls itself `reported`: under the
+    /// name closest to that, or under that name and the start of its id
+    /// when another machine has it. A machine that is known already keeps
+    /// the name it has here.
+    pub fn add_reported(
+        &self,
+        reported: &str,
+        id: MachineId,
+        relay_url: Option<String>,
+    ) -> Result<MachineEntry, NetError> {
         let machines = self.list()?;
-        if let Some(known) = machines.iter().find(|m| m.id == entry.id) {
-            entry.name = known.name.clone();
-        } else {
-            entry.name = Self::as_name(&entry.name);
-            if machines.iter().any(|m| m.name == entry.name) {
-                let id = entry.id.to_string();
-                entry.name = format!("{}-{}", entry.name, &id[..8]);
+        let name = match machines.iter().find(|m| m.id == id) {
+            Some(known) => known.name.clone(),
+            None => {
+                let name = MachineName::closest_to(reported);
+                match machines.iter().any(|m| m.name == name) {
+                    true => name.of(id),
+                    false => name,
+                }
             }
-        }
+        };
+        let entry = MachineEntry {
+            name,
+            id,
+            relay_url,
+        };
         self.add(entry.clone())?;
         Ok(entry)
     }
@@ -167,32 +176,6 @@ impl Machines {
         let removed = machines.remove(at);
         self.write(machines)?;
         Ok(removed)
-    }
-
-    /// Whether `name` can name a machine: it is typed in commands and is
-    /// one segment of a URL, so it starts with a letter or a digit (`.` and
-    /// `..` mean something else there).
-    pub fn is_name(name: &str) -> bool {
-        name.starts_with(|c: char| c.is_ascii_alphanumeric())
-            && name.chars().all(Self::is_name_char)
-    }
-
-    /// `text` as a machine's name, for a name this machine did not choose.
-    fn as_name(text: &str) -> String {
-        let name: String = text
-            .chars()
-            .map(|c| if Self::is_name_char(c) { c } else { '-' })
-            .collect();
-        let name = name.trim_start_matches(|c: char| !c.is_ascii_alphanumeric());
-        if name.is_empty() {
-            "machine".to_string()
-        } else {
-            name.to_string()
-        }
-    }
-
-    fn is_name_char(c: char) -> bool {
-        c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.')
     }
 
     fn write(&self, machines: Vec<MachineEntry>) -> Result<(), NetError> {
@@ -233,7 +216,7 @@ mod tests {
 
     fn entry(name: &str) -> MachineEntry {
         MachineEntry {
-            name: name.to_string(),
+            name: name.parse().unwrap(),
             id: Identity::generate().id(),
             relay_url: Some("https://relay.example/".to_string()),
         }
@@ -276,7 +259,7 @@ mod tests {
 
         machines
             .add(MachineEntry {
-                name: "dev1".to_string(),
+                name: "dev1".parse().unwrap(),
                 ..devbox.clone()
             })
             .unwrap();
@@ -292,41 +275,15 @@ mod tests {
         machines.add(entry("laptop")).unwrap();
         let other = entry("laptop");
 
-        let added = machines.add_renaming(other.clone()).unwrap();
+        let added = machines
+            .add_reported("laptop", other.id, other.relay_url.clone())
+            .unwrap();
 
-        assert_eq!(added.name, format!("laptop-{}", &other.id.to_string()[..8]));
+        assert_eq!(
+            added.name.as_str(),
+            format!("laptop-{}", &other.id.to_string()[..8])
+        );
         assert!(machines.allows(other.id));
-    }
-
-    #[test]
-    fn a_name_is_something_to_type() {
-        let (_dir, machines) = machines();
-
-        for name in ["", "dev box", "dev/box", ".", "..", "-dev", ".dev"] {
-            let error = machines.add(entry(name)).unwrap_err();
-            assert!(matches!(&*error, NetError::InvalidName(_)), "{name:?}");
-        }
-        machines.add(entry("dev-box_1.local")).unwrap();
-    }
-
-    #[test]
-    fn a_name_another_machine_chose_is_made_typable() {
-        let (_dir, machines) = machines();
-
-        let added = machines.add_renaming(entry("Tom's MacBook")).unwrap();
-
-        assert_eq!(added.name, "Tom-s-MacBook");
-    }
-
-    #[test]
-    fn a_name_of_dots_becomes_one_that_can_be_typed() {
-        let (_dir, machines) = machines();
-
-        let dots = machines.add_renaming(entry("..")).unwrap();
-        let hidden = machines.add_renaming(entry(".local")).unwrap();
-
-        assert_eq!(dots.name, "machine");
-        assert_eq!(hidden.name, "local");
     }
 
     #[test]
@@ -336,11 +293,11 @@ mod tests {
         machines.add(devbox.clone()).unwrap();
 
         let added = machines
-            .add_renaming(MachineEntry {
-                name: "devbox".to_string(),
-                relay_url: Some("https://other.example/".to_string()),
-                ..devbox.clone()
-            })
+            .add_reported(
+                "devbox",
+                devbox.id,
+                Some("https://other.example/".to_string()),
+            )
             .unwrap();
 
         assert_eq!(added.name, "dev1");
@@ -454,6 +411,20 @@ mod tests {
         assert!(!machines.allows(devbox.id));
         let error = machines.remove("devbox").unwrap_err();
         assert!(matches!(&*error, NetError::UnknownMachine(_)));
+    }
+
+    #[test]
+    fn a_name_that_is_none_makes_the_whole_file_damaged() {
+        let (_dir, machines) = machines();
+        let devbox = entry("devbox");
+        machines.add(devbox.clone()).unwrap();
+        let edited = std::fs::read_to_string(&machines.path)
+            .unwrap()
+            .replace("\"devbox\"", "\"dev box\"");
+        std::fs::write(&machines.path, edited).unwrap();
+
+        assert!(!machines.allows(devbox.id));
+        assert!(machines.list().is_err());
     }
 
     #[test]

@@ -174,6 +174,9 @@ pub async fn daemon(args: DaemonArgs) -> Result<(), CmdError> {
             "`relay_url` in [daemon] is not a URL: {relay_url}"
         )));
     }
+    Machines::new(dirs.machines())
+        .list()
+        .or_raise(|| CmdError::failed("The machines this daemon trusts cannot be read"))?;
     let mesh = Arc::new(OnceLock::new());
     let (server, reconciler, overview) = CoreServer::new(
         client,

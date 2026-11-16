@@ -33,7 +33,7 @@ impl CoreMachines {
 
     fn summary(machine: MachineEntry, reachable: bool) -> MachineSummary {
         MachineSummary {
-            name: machine.name,
+            name: machine.name.into(),
             id: machine.id.to_string(),
             reachable,
         }

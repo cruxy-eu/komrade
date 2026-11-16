@@ -8,6 +8,7 @@ mod id;
 mod identity;
 mod machines;
 mod mesh;
+mod name;
 mod pairing;
 #[cfg(feature = "testnet")]
 mod testnet;
@@ -18,6 +19,7 @@ pub use id::MachineId;
 pub use identity::Identity;
 pub use machines::{MachineEntry, Machines};
 pub use mesh::{Mesh, MeshOpts};
+pub use name::MachineName;
 #[cfg(feature = "testnet")]
 pub use testnet::Testnet;
 pub use ticket::PairTicket;
