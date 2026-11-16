@@ -1,8 +1,10 @@
 //! komrade's processes as per-user services that start at login: a launchd
 //! agent on macOS, a systemd user unit on Linux.
 
+use backon::{BlockingRetryable, ConstantBuilder};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::Duration;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ServiceError {
@@ -219,19 +221,11 @@ impl ServiceManager {
         let unit = service.kind.systemd_unit();
         match self {
             Self::Launchd { uid, .. } => {
+                let earlier = Self::launchd_target(uid, service.kind);
                 // Fails when no earlier service is loaded.
-                let _ = Self::run(
-                    "launchctl",
-                    &["bootout", &Self::launchd_target(uid, service.kind)],
-                );
-                Self::run(
-                    "launchctl",
-                    &[
-                        "bootstrap",
-                        &format!("gui/{uid}"),
-                        &definition.to_string_lossy(),
-                    ],
-                )?;
+                let _ = Self::run("launchctl", &["bootout", &earlier]);
+                Self::gone(&earlier)?;
+                Self::bootstrap(uid, &definition)?;
             }
             Self::Systemd { .. } => {
                 Self::run("systemctl", &["--user", "daemon-reload"])?;
@@ -300,6 +294,50 @@ impl ServiceManager {
             path: path.to_path_buf(),
             source,
         })
+    }
+
+    /// Wait until launchd no longer knows the service `target`: `bootout`
+    /// returns before the service has stopped.
+    fn gone(target: &str) -> Result<(), ServiceError> {
+        let still_there = || match Self::run("launchctl", &["print", target]) {
+            Ok(()) => Err(ServiceError::Command {
+                command: format!("launchctl bootout {target}"),
+                stderr: "the earlier service did not stop".to_string(),
+            }),
+            Err(_) => Ok(()),
+        };
+        still_there
+            .retry(
+                ConstantBuilder::new()
+                    .with_delay(Duration::from_millis(250))
+                    .with_max_times(120),
+            )
+            .call()
+    }
+
+    /// Load the service defined at `definition`.
+    ///
+    /// Right after an earlier service has gone, launchd may still refuse
+    /// this with an input/output error; so it is asked again a few times,
+    /// after that error only. It gives the same error for much that never
+    /// passes, which is why this is short.
+    fn bootstrap(uid: &str, definition: &Path) -> Result<(), ServiceError> {
+        let domain = format!("gui/{uid}");
+        let definition = definition.to_string_lossy();
+        (|| Self::run("launchctl", &["bootstrap", &domain, &definition]))
+            .retry(
+                ConstantBuilder::new()
+                    .with_delay(Duration::from_millis(250))
+                    .with_max_times(8),
+            )
+            .when(Self::is_going_away)
+            .call()
+    }
+
+    /// Whether `error` is what launchd says while an earlier service of the
+    /// same name is not gone yet.
+    fn is_going_away(error: &ServiceError) -> bool {
+        matches!(error, ServiceError::Command { stderr, .. } if stderr.contains("Input/output error"))
     }
 
     fn launchd_target(uid: &str, kind: ServiceKind) -> String {
@@ -487,6 +525,21 @@ WantedBy=default.target
         assert!(tmp.path().join("data").is_dir());
         assert_eq!(unit, tmp.path().join("systemd/user/komrade.service"));
         assert_eq!(std::fs::read_to_string(unit).unwrap(), service.systemd_unit());
+    }
+
+    #[test]
+    fn only_the_error_of_a_service_going_away_is_worth_asking_again() {
+        let command = |stderr: &str| ServiceError::Command {
+            command: "launchctl bootstrap".to_string(),
+            stderr: stderr.to_string(),
+        };
+
+        assert!(ServiceManager::is_going_away(&command(
+            "Bootstrap failed: 5: Input/output error"
+        )));
+        assert!(!ServiceManager::is_going_away(&command(
+            "Bootstrap failed: 22: Invalid argument"
+        )));
     }
 
     #[test]

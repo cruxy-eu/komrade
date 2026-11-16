@@ -9,7 +9,7 @@ use axum::Router;
 use axum::routing::{delete, get, post};
 
 pub use error::ServerError;
-pub use ops::{IssuesOps, OverviewOps, ServerOps, SessionsOps, WorkflowOps};
+pub use ops::{IssuesOps, MachinesOps, OverviewOps, ServerOps, SessionsOps, WorkflowOps};
 
 /// Build the API router over a `ServerOps` implementation.
 ///
@@ -37,6 +37,12 @@ pub fn router<S: ServerOps>(ops: Arc<S>) -> Router {
             "/issues/{number}/disable",
             post(routes::issues::disable::<S>),
         )
+        .route(
+            "/machines",
+            get(routes::machines::list::<S>).post(routes::machines::add::<S>),
+        )
+        .route("/pair", post(routes::machines::pair::<S>))
+        .route("/machines/{name}", delete(routes::machines::remove::<S>))
         .route("/workflow", get(routes::workflow::get::<S>))
         .with_state(ops);
     Router::new().nest("/api", api)
@@ -70,7 +76,75 @@ mod test_support {
         issues: TestIssues,
         workflow: TestWorkflow,
         overview: TestOverview,
+        machines: TestMachines,
         github_polling_off: std::sync::atomic::AtomicBool,
+    }
+
+    #[derive(Default)]
+    pub(crate) struct TestMachines;
+
+    impl MachinesOps for TestMachines {
+        #[allow(clippy::manual_async_fn)]
+        fn list(
+            &self,
+        ) -> impl std::future::Future<
+            Output = Result<Vec<komrade_api_spec::MachineSummary>, ServerError>,
+        > + Send {
+            async {
+                Ok(vec![komrade_api_spec::MachineSummary {
+                    name: "devbox".to_string(),
+                    id: "ab12".to_string(),
+                    reachable: true,
+                    outbound: true,
+                    inbound: false,
+                }])
+            }
+        }
+
+        #[allow(clippy::manual_async_fn)]
+        fn pair(
+            &self,
+        ) -> impl std::future::Future<Output = Result<komrade_api_spec::PairResponse, ServerError>> + Send
+        {
+            async {
+                Ok(komrade_api_spec::PairResponse {
+                    ticket: "komradeticket".to_string(),
+                    expires_in_secs: 600,
+                })
+            }
+        }
+
+        #[allow(clippy::manual_async_fn)]
+        fn add(
+            &self,
+            request: komrade_api_spec::AddMachineRequest,
+        ) -> impl std::future::Future<
+            Output = Result<komrade_api_spec::MachineSummary, ServerError>,
+        > + Send {
+            async move {
+                Ok(komrade_api_spec::MachineSummary {
+                    name: request.name,
+                    id: "ab12".to_string(),
+                    reachable: true,
+                    outbound: true,
+                    inbound: false,
+                })
+            }
+        }
+
+        #[allow(clippy::manual_async_fn)]
+        fn remove(
+            &self,
+            name: String,
+        ) -> impl std::future::Future<Output = Result<(), ServerError>> + Send {
+            async move {
+                if name == "devbox" {
+                    Ok(())
+                } else {
+                    Err(ServerError::not_found(format!("no machine named `{name}`")))
+                }
+            }
+        }
     }
 
     #[derive(Default)]
@@ -188,6 +262,11 @@ mod test_support {
         type Issues = TestIssues;
         type Workflow = TestWorkflow;
         type Overview = TestOverview;
+        type Machines = TestMachines;
+
+        fn machines(&self) -> &TestMachines {
+            &self.machines
+        }
 
         fn sessions(&self) -> &TestSessions {
             &self.sessions

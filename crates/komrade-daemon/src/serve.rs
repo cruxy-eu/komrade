@@ -28,7 +28,14 @@ pub struct ServeOpts {
 
 /// Serve the API over `ops`, plus the console, until the server stops: on
 /// `opts.listen` over TCP, and on `opts.socket` for the CLI.
-pub async fn serve<S: ServerOps>(ops: Arc<S>, opts: ServeOpts) -> io::Result<()> {
+///
+/// `listening` is called once both are this daemon's: what must not start
+/// while another daemon may be running starts there.
+pub async fn serve<S: ServerOps>(
+    ops: Arc<S>,
+    opts: ServeOpts,
+    listening: impl FnOnce(),
+) -> io::Result<()> {
     let mut app = komrade_api_server::router(ops);
     if let Some(console) = console(&opts) {
         app = console.mount(app);
@@ -39,6 +46,7 @@ pub async fn serve<S: ServerOps>(ops: Arc<S>, opts: ServeOpts) -> io::Result<()>
     tracing::info!("listening on {}", opts.listen);
     let unix = bind_socket(&opts.socket)?;
     tracing::info!("listening on {}", opts.socket.display());
+    listening();
 
     tokio::try_join!(axum::serve(tcp, app.clone()), axum::serve(unix, app))?;
     Ok(())

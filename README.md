@@ -51,6 +51,22 @@ komrade menubar install
 # Remove the menu bar item
 komrade menubar uninstall
 
+# Let this machine reach another one. On the one to reach, print a ticket
+# (it pairs once, within 10 minutes):
+komrade machine pair
+
+# On this machine, add it and give it a name. This machine then reaches
+# it; it does not reach this machine, unless it adds this machine too:
+komrade machine add devbox <ticket>
+
+# The machines this one reaches and whether each answers, and the ones
+# that may connect here
+komrade machine list
+
+# Forget a machine (one this machine added keeps letting it in until this
+# machine is removed there too)
+komrade machine rm devbox
+
 # Remove stale session entries (worktrees that no longer exist)
 komrade session prune
 
@@ -110,6 +126,12 @@ focus = "open -a Alacritty"
 # daemon goes idle and stops looking at the disk, tmux and GitHub.
 # User config only. Default: 15m
 idle_after = "15m"
+
+# The relay other machines find this one through.
+# Machines that pair should use the same one.
+# Without one the daemon stays local: it connects to no machine and none connects to it.
+# User config only. Default: none
+relay_url = "https://relay.example.com"
 
 [picker]
 # How many of the sessions, worktrees and tmux sessions opened last

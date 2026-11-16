@@ -3,6 +3,8 @@ mod daemon;
 mod global;
 mod init;
 mod list;
+mod local_daemon;
+mod machine;
 mod menubar;
 mod open;
 mod pick;
@@ -16,6 +18,9 @@ pub use config::{ConfigViewArgs, view};
 pub use daemon::{DaemonArgs, daemon, daemon_install, daemon_uninstall};
 pub use init::{InitArgs, init};
 pub use list::{ListArgs, list};
+pub use machine::{
+    MachineAddArgs, MachineArgs, MachineRmArgs, machine_add, machine_list, machine_pair, machine_rm,
+};
 pub use menubar::{MenubarArgs, menubar_install, menubar_uninstall};
 pub use open::{OpenArgs, open};
 pub use pick::{PickArgs, pick};

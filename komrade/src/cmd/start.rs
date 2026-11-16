@@ -6,11 +6,11 @@
 use std::path::PathBuf;
 
 use clap::Args;
-use komrade_api_client::{ApiClient, RequestError, StartIssueRequest};
-use komrade_dirs::KomradeDirs;
+use komrade_api_client::StartIssueRequest;
 use komrade_machine::prelude::*;
 
 use crate::cmd::CmdError;
+use crate::cmd::local_daemon::LocalDaemon;
 
 /// Arguments for `komrade start`.
 #[derive(Args)]
@@ -29,31 +29,15 @@ pub struct StartArgs {
 }
 
 pub async fn start(args: StartArgs) -> Result<(), CmdError> {
-    let socket = args
-        .socket
-        .or_else(|| {
-            KomradeDirs::from_env()
-                .ok()
-                .map(|dirs| dirs.socket("daemon"))
-        })
-        .ok_or_raise(|| CmdError::failed("No location for the daemon socket; pass --socket"))?;
-    let client =
-        ApiClient::unix(&socket).or_raise(|| CmdError::failed("Failed to create API client"))?;
+    let daemon = LocalDaemon::at(args.socket)?;
     let request = StartIssueRequest {
         title: args.title.join(" "),
         description: args.description,
     };
-
-    let issue = match client.issues().start(&request).await {
-        Ok(issue) => issue,
-        Err(RequestError::Transport(e)) if e.is_connect() => {
-            bail!(CmdError::failed(format!(
-                "No komrade daemon running (nothing listening on {}). Start one with `komrade daemon`.",
-                socket.display()
-            )));
-        }
-        Err(e) => return Err(e).or_raise(|| CmdError::failed("Failed to start work")),
-    };
+    let issue = daemon.answer(
+        daemon.client.issues().start(&request).await,
+        "Failed to start work",
+    )?;
 
     println!(
         "Started #{} \"{}\" in {}",

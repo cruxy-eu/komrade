@@ -1,0 +1,30 @@
+[package]
+name = "komrade-net"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "komrade's mesh: a daemon's identity, the machines it trusts and pairing, over iroh"
+
+[dependencies]
+exn.workspace = true
+iroh = { version = "1.4", default-features = false, features = ["tls-ring"] }
+iroh-tickets = "1"
+komrade-protocol.workspace = true
+postcard = { version = "1", features = ["use-std"] }
+rand = "0.10"
+serde.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["rt", "sync", "time", "fs"] }
+toml.workspace = true
+tracing.workspace = true
+
+[features]
+# A relay inside the process, for tests that pair machines for real.
+testnet = ["iroh/test-utils"]
+
+[dev-dependencies]
+komrade-net = { path = ".", features = ["testnet"] }
+tempfile.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

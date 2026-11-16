@@ -16,6 +16,7 @@ license = "Apache-2.0"
 rust-version = "1.92"
 
 [workspace.dependencies]
+backon = { version = "1", default-features = false, features = ["std", "std-blocking-sleep"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 futures = "0.3"
 tokio-stream = { version = "0.1", features = ["sync"] }
@@ -47,6 +48,8 @@ komrade-api-spec = { path = "crates/komrade-api-spec" }
 komrade-check-git = { path = "crates/komrade-check-git" }
 komrade-console = { path = "komrade-console" }
 komrade-machine = { path = "crates/komrade-machine" }
+komrade-net = { path = "crates/komrade-net" }
+komrade-protocol = { path = "crates/komrade-protocol" }
 kibernetika-apimachinery = { path = "crates/kibernetika-apimachinery" }
 kibernetika-controller-runtime = { path = "crates/kibernetika-controller-runtime" }
 komrade-git = { path = "crates/komrade-git" }

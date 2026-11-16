@@ -21,7 +21,9 @@ Done:
 - **Agents and harnesses**: `StartAgent` names an agent defined in `~/.config/komrade/agents/<id>.md` or the repo's `.komrade/agents/`; its harness (Claude Code today) turns it into a command; a phase whose agent is not defined waits.
 - **`komrade-dirs`**: komrade's config, data and runtime directories are resolved once, by the binaries.
 
-Next: the fleet, machines reaching each other over iroh (steps 5 and 6 of the build order); multiple factories and `-n` are built on top of it afterwards.
+- **Machines pair**: every daemon has a key (`komrade-net`), `komrade machine pair|add|list|rm` let one daemon reach another, and a machine that is reached can be asked whether it is there; see [Trust and pairing](#trust-and-pairing).
+
+Next: the rest of the fleet, sessions on other machines over iroh (steps 5 and 6 of the build order); multiple factories and `-n` are built on top of it afterwards.
 In parallel, exploring [seats](#seats-exploring).
 The full sequence is in [Build order](#build-order).
 
@@ -58,9 +60,9 @@ They are separated by crate boundaries, which keeps the option to run factories 
 ## Vocabulary
 
 - **daemon** — the process, `komrade daemon`; one per machine, managed by launchd or systemd and auto-started by the CLI.
-- **machine** — a host in the mesh, and the daemon's always-on session role; managed with `komrade machine add|invite|ls|rm`.
+- **machine** — a host in the mesh, and the daemon's always-on session role; managed with `komrade machine pair|add|list|rm`.
 - **factory** — the ticket and workflow role for one project; a daemon can host several.
-- **mesh** — the set of machines that trust each other.
+- **mesh** — the machines that reach each other. Reaching goes one way: the machine that adds another reaches it.
 
 A box that only hosts boards is a daemon whose machine role has `capacity = 0`.
 
@@ -128,7 +130,8 @@ All daemon-to-daemon, CLI-to-daemon and console-to-daemon traffic runs over [iro
 - QUIC streams are independent: one stream per RPC call, event subscription or PTY attach, so a busy terminal never stalls control traffic.
 - Protocols are separated by ALPN: `komrade/machine/1` and `komrade/api/1`.
 - Traffic is end-to-end encrypted; relays only see ciphertext.
-- n0's public relays are the default; a self-hosted `iroh-relay` can be configured.
+- The relay is the `iroh-relay` that `[daemon] relay_url` names; machines that pair use the same one.
+- A daemon without `relay_url` is local: it has no key, joins no mesh, connects to no machine and none connects to it.
 
 There is no SSH in the architecture.
 iroh already provides identity, encryption and reachability, and a second trust system would have to be kept in sync.
@@ -164,14 +167,25 @@ Every key in the allowlist has a role, and roles gate ALPNs:
 
 A leaked browser key can do only what the UI API allows.
 
-Pairing uses invite tickets:
+Pairing uses tickets:
 
-1. `komrade machine invite` on the new machine prints a short-lived, single-use ticket containing its `MachineId`, relay URL and a pairing secret.
-2. `komrade machine add <ticket>` on a machine already in the mesh connects, proves the secret, and adds each side to the other's allowlist.
+1. `komrade machine pair` on the new machine prints a short-lived, single-use ticket containing its `MachineId`, relay URL and a pairing secret.
+2. `komrade machine add <name> <ticket>` on a machine already in the mesh connects and proves the secret.
+   The new machine then lets the adding machine in, and knows it under its host name (`inbound` in its `machines.toml`).
+   The adding machine knows the new machine under `<name>` as one it reaches (`outbound`), and does not let it in.
 
-`komrade machine invite --client` does the same for a browser, which stores its keypair in IndexedDB.
+Trust goes one way, as with ssh: adding a devbox on a laptop lets the laptop reach the devbox, not the devbox the laptop.
+For both ways, each machine adds the other.
+What the devbox has to tell the laptop goes over the connection the laptop opened.
 
-`komrade machine add --ssh <host>` may later be added as sugar for `ssh <host> komrade machine invite | komrade machine add -`.
+What machines say to each other, and how it is written as bytes, is `komrade-protocol`; `komrade-net` only moves those bytes over iroh, so speaking another protocol is replacing that crate.
+A daemon without `relay_url` stays local and refuses what concerns machines.
+A daemon starts when its relay does not answer, and exits with an error when `relay_url` is set and is not a URL.
+When it cannot join the mesh for another reason (its key cannot be read, the endpoint cannot bind) it runs without it and refuses what concerns machines.
+
+`komrade machine pair --client` does the same for a browser, which stores its keypair in IndexedDB.
+
+`komrade machine add --ssh <host>` may later be added as sugar for `ssh <host> komrade machine pair | komrade machine add <name> -`.
 Installing and starting the daemon on a machine is the user's job.
 
 The CLI never goes over the network to its own daemon: it talks to it over a Unix socket (`$XDG_RUNTIME_DIR/komrade/daemon.sock`, falling back to komrade's data dir), created with mode 0600 so only the owning user can connect.
@@ -551,6 +565,7 @@ crates/
   kibernetika-apimachinery/        Kubernetes-like resources: ObjectMeta, finalizers, the Resource trait
   kibernetika-controller-runtime/  Kubernetes-like controllers: the reconcile loop, nudges
   komrade-net/          iroh endpoint, ALPN routing, allowlist, roles, pairing
+  komrade-protocol/     what machines say to each other, as bytes
   komrade-daemon/       the daemon: roles, servers, adapters, embedded console
   # machine layer
   komrade-machine/      application layer: runs sessions, worktrees, config (was komrade-core)
@@ -581,8 +596,8 @@ Naming rules:
 2. Extract `komrade-daemon` from the `komrade` library (adapters, `CoreServer`, serving) and embed the console bundle; `komrade` and `komrade-dev` only build parts. (Done.)
 3. tmux sessions instead of dtach: name-based PTY handle, `TmuxPtyBackend` on the default server, `DefaultContext` switched over, `open` and `sessionize` merged, `komrade-dtach` dropped from `komrade-machine`; session commands move under `komrade session`. (Done.)
 4. Local factory loop, all on one machine: `komrade start` creates an enabled issue through the local daemon's Unix socket, `komrade-orchestrator` in the daemon with an in-process `Machines` port, the reconcile loop, entry phase. (Done; multiple factories come after the mesh, in step 7.)
-5. `komrade-net`, `komrade-machine-spec`, `-server` and `-client`, served by `komrade-daemon`; the orchestrator's `Machines` port and remote machines over iroh; add the `cargo-deny` bans.
-6. Mesh: allowlist, `komrade machine invite|add|ls|rm`, `--on`, the orchestrator's `Machines` port over iroh for remote `sessions.start`, `komrade attach` across machines, remote sessions mirrored as local tmux sessions.
+5. `komrade-net` (done), `komrade-machine-spec`, `-server` and `-client`, served by `komrade-daemon`; the orchestrator's `Machines` port and remote machines over iroh; add the `cargo-deny` bans.
+6. Mesh: allowlist and `komrade machine pair|add|list|rm` (done), `--on`, the orchestrator's `Machines` port over iroh for remote `sessions.start`, `komrade attach` across machines, remote sessions mirrored as local tmux sessions.
 7. Multiple factories: sqlite per factory, `-n` resolution.
 8. Agent reporting: session event log with cursors, `komrade mcp`, hook injection, phase policies for silent agents.
 9. Console over iroh: api-spec on `komrade/api/1`, iroh backend in `komrade-api-client`, browser pairing, `factories.list` with gateway forwarding, browser terminal.

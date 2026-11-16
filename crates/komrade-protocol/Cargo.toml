@@ -1,0 +1,13 @@
+[package]
+name = "komrade-protocol"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "What komrade's machines say to each other, and how it is written as bytes"
+
+[dependencies]
+postcard = { version = "1", features = ["use-std"] }
+serde.workspace = true
+thiserror.workspace = true

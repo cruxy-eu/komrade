@@ -53,6 +53,19 @@ impl HttpError for OpenSessionError {
     }
 }
 
+impl HttpError for komrade_net::NetError {
+    fn status(&self) -> StatusCode {
+        use komrade_net::NetError::*;
+        match self {
+            UnknownMachine(_) => StatusCode::NOT_FOUND,
+            NameTaken(_) | Refused(_) => StatusCode::CONFLICT,
+            InvalidName(_) | Ticket | OwnTicket => StatusCode::UNPROCESSABLE_ENTITY,
+            Unreachable | Offline => StatusCode::BAD_GATEWAY,
+            Key(_) | Machines(_) | RelayUrl(_) | Bind => StatusCode::INTERNAL_SERVER_ERROR,
+        }
+    }
+}
+
 impl HttpError for ListSessionsError {
     fn status(&self) -> StatusCode {
         StatusCode::INTERNAL_SERVER_ERROR
