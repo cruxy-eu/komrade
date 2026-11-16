@@ -50,6 +50,12 @@ impl Mesh {
     /// How long a machine gets to answer when asked whether it is there.
     const REACH_WAIT: Duration = Duration::from_secs(3);
 
+    /// Whether `url` can be a daemon's relay. One that cannot keeps the
+    /// daemon from joining, however long it tries.
+    pub fn is_relay_url(url: &str) -> bool {
+        url.parse::<RelayUrl>().is_ok()
+    }
+
     pub async fn bind(opts: MeshOpts) -> Result<Self, NetError> {
         Self::bind_with(opts, |builder| builder).await
     }

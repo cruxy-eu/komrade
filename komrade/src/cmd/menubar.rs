@@ -57,8 +57,9 @@ pub fn menubar_install(args: MenubarArgs) -> Result<(), CmdError> {
     }
     let dirs = KomradeDirs::from_env().or_raise(|| CmdError::failed("No home directory"))?;
     let service = args.service(&dirs)?;
-    let definition = UserServices::manager()?
-        .install(&service)
+    let manager = UserServices::manager()?;
+    // Installing waits for an earlier service to go away.
+    let definition = tokio::task::block_in_place(|| manager.install(&service))
         .or_raise(|| CmdError::failed("Failed to install the menu bar item"))?;
     println!("Installed and started the komrade menu bar item.");
     println!("  definition: {}", definition.display());

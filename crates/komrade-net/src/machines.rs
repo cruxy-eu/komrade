@@ -203,11 +203,14 @@ impl Machines {
         }
         // Renamed into place, so nobody ever reads half a list and a crash
         // leaves the list that was there. Where the file is a link, the
-        // file it points at is the one replaced.
+        // file it points at is the one replaced. Where nothing can be
+        // written beside it, the file itself is written.
         let file = std::fs::canonicalize(&self.path).unwrap_or_else(|_| self.path.clone());
         let unfinished = file.with_extension("toml.tmp");
-        std::fs::write(&unfinished, text).or_raise(failed)?;
-        std::fs::rename(&unfinished, &file).or_raise(failed)?;
+        match std::fs::write(&unfinished, &text) {
+            Ok(()) => std::fs::rename(&unfinished, &file).or_raise(failed)?,
+            Err(_) => std::fs::write(&file, &text).or_raise(failed)?,
+        }
         *self.read() = None;
         Ok(())
     }
@@ -407,6 +410,23 @@ mod tests {
 
         assert!(machines.path.symlink_metadata().unwrap().is_symlink());
         assert!(std::fs::read_to_string(&kept).unwrap().contains("devbox"));
+        assert!(machines.allows(devbox.id));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_list_in_a_directory_that_cannot_be_written_is_written_itself() {
+        use std::os::unix::fs::PermissionsExt;
+        let (_dir, machines) = machines();
+        machines.add(entry("laptop")).unwrap();
+        let config = machines.path.parent().unwrap().to_path_buf();
+        std::fs::set_permissions(&config, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let devbox = entry("devbox");
+
+        let added = machines.add(devbox.clone());
+
+        std::fs::set_permissions(&config, std::fs::Permissions::from_mode(0o755)).unwrap();
+        added.unwrap();
         assert!(machines.allows(devbox.id));
     }
 

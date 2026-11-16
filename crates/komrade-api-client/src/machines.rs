@@ -39,3 +39,37 @@ impl MachinesApi<'_> {
         self.0.delete(&format!("/machines/{name}")).await
     }
 }
+
+#[cfg(all(test, unix))]
+mod tests {
+    use crate::ApiClient;
+    use axum::extract::Path;
+    use axum::{Router, routing::delete};
+    use std::sync::{Arc, Mutex};
+
+    #[tokio::test]
+    async fn a_name_is_sent_whole_whatever_is_in_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("daemon.sock");
+        let listener = tokio::net::UnixListener::bind(&socket).unwrap();
+        let removed = Arc::new(Mutex::new(Vec::new()));
+        let seen = Arc::clone(&removed);
+        let app = Router::new().route(
+            "/api/machines/{name}",
+            delete(move |Path(name): Path<String>| async move {
+                seen.lock().unwrap().push(name);
+            }),
+        );
+        tokio::spawn(async move { axum::serve(listener, app).await });
+        let client = ApiClient::unix(&socket).unwrap();
+
+        for name in ["dev#1", "dev?x", "dev/box", "dev box"] {
+            client.machines().remove(name).await.unwrap();
+        }
+
+        assert_eq!(
+            *removed.lock().unwrap(),
+            ["dev#1", "dev?x", "dev/box", "dev box"]
+        );
+    }
+}

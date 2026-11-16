@@ -1,13 +1,13 @@
 use std::net::SocketAddr;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use clap::Args;
 use komrade_daemon::{AgentDirs, CoreServer, ServeOpts, Service, ServiceKind};
 use komrade_dirs::{KomradeDirs, RepoDir};
 use komrade_machine::prelude::*;
 use komrade_machine::{Client, ConfigResolver};
-use komrade_net::{Identity, Machines, Mesh, MeshOpts, NetError};
+use komrade_net::{Identity, Machines, Mesh, MeshOpts};
 
 use crate::cmd::CmdError;
 use crate::cmd::global::current_repo;
@@ -83,8 +83,9 @@ impl DaemonArgs {
 pub fn daemon_install(args: DaemonArgs) -> Result<(), CmdError> {
     let dirs = KomradeDirs::from_env().or_raise(|| CmdError::failed("No home directory"))?;
     let service = args.service(&dirs)?;
-    let definition = UserServices::manager()?
-        .install(&service)
+    let manager = UserServices::manager()?;
+    // Installing waits for an earlier service to go away.
+    let definition = tokio::task::block_in_place(|| manager.install(&service))
         .or_raise(|| CmdError::failed("Failed to install the daemon service"))?;
     println!("Installed and started the komrade daemon service.");
     println!("  definition: {}", definition.display());
@@ -114,37 +115,29 @@ pub fn daemon_uninstall() -> Result<(), CmdError> {
     Ok(())
 }
 
-/// This daemon's place among the other machines: its own key and the
-/// machines it trusts, reachable through the relay at `relay_url`.
+/// Join the mesh and put this daemon's place in it in `joined`: its own key
+/// and the machines it trusts, reachable through the relay at `relay_url`.
 ///
-/// A relay that does not answer does not keep the daemon from starting;
-/// the mesh keeps trying it. Nor does anything else that keeps it out of
-/// the mesh, which gives `None`: the daemon then serves everything but its
-/// machines. Only a `relay_url` that is no URL is an error, as it is the
-/// configuration that is wrong.
-async fn mesh(dirs: &KomradeDirs, relay_url: &str) -> Result<Option<Mesh>, CmdError> {
-    let joined = async {
+/// A relay that does not answer does not keep it from joining; the mesh
+/// keeps trying it. When it cannot join, `joined` stays empty and the
+/// daemon serves everything but its machines.
+async fn join_mesh(dirs: KomradeDirs, relay_url: String, joined: Arc<OnceLock<Mesh>>) {
+    let joining = async {
         let identity = Identity::load_or_create(&dirs.secret_key())?;
         Mesh::bind(MeshOpts {
             identity,
             machines: Machines::new(dirs.machines()),
             name: hostname(),
-            relay_url: Some(relay_url.to_string()),
+            relay_url: Some(relay_url.clone()),
         })
         .await
     };
-    match joined.await {
+    match joining.await {
         Ok(mesh) => {
             tracing::info!(id = %mesh.id(), relay = relay_url, "joined the mesh");
-            Ok(Some(mesh))
+            let _ = joined.set(mesh);
         }
-        Err(error) if matches!(&*error, NetError::RelayUrl(_)) => {
-            Err(error).or_raise(|| CmdError::failed("`relay_url` in [daemon] is not a URL"))
-        }
-        Err(error) => {
-            tracing::warn!(?error, "running without the mesh: could not join it");
-            Ok(None)
-        }
+        Err(error) => tracing::warn!(?error, "running without the mesh: could not join it"),
     }
 }
 
@@ -175,7 +168,13 @@ pub async fn daemon(args: DaemonArgs) -> Result<(), CmdError> {
     {
         agent_dirs.push(RepoDir::new(root).agents());
     }
-    let mesh = mesh(&dirs, &client.config().daemon.relay_url).await?;
+    let relay_url = client.config().daemon.relay_url.clone();
+    if !Mesh::is_relay_url(&relay_url) {
+        bail!(CmdError::failed(format!(
+            "`relay_url` in [daemon] is not a URL: {relay_url}"
+        )));
+    }
+    let mesh = Arc::new(OnceLock::new());
     let (server, reconciler, overview) = CoreServer::new(
         client,
         store,
@@ -190,6 +189,8 @@ pub async fn daemon(args: DaemonArgs) -> Result<(), CmdError> {
     }
 
     let socket = args.socket.unwrap_or_else(|| dirs.socket("daemon"));
+    // Joined while the daemon already serves, so nothing waits for it.
+    tokio::spawn(join_mesh(dirs, relay_url, Arc::clone(&mesh)));
     let opts = ServeOpts {
         listen: args.listen,
         socket,
@@ -200,7 +201,7 @@ pub async fn daemon(args: DaemonArgs) -> Result<(), CmdError> {
         served = komrade_daemon::serve(ops, opts) => served,
         () = stopped() => Ok(()),
     };
-    if let Some(mesh) = mesh {
+    if let Some(mesh) = mesh.get() {
         mesh.shutdown().await;
     }
     served.or_raise(|| CmdError::failed("Server failed"))

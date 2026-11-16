@@ -1,6 +1,7 @@
 //! The API's machines, bound to the daemon's place in the mesh.
 
 use std::future::Future;
+use std::sync::{Arc, OnceLock};
 
 use axum::http::StatusCode;
 use komrade_api_server::{MachinesOps, ServerError};
@@ -9,22 +10,23 @@ use komrade_net::{MachineEntry, Mesh, PairTicket};
 
 use crate::error::IntoServerError;
 
-/// Without a mesh, which is when the daemon could not join it, every
-/// question about machines is refused.
+/// The daemon serves before it has joined the mesh, and goes on serving
+/// when it cannot join: until `mesh` holds one, every question about
+/// machines is refused.
 pub struct CoreMachines {
-    mesh: Option<Mesh>,
+    mesh: Arc<OnceLock<Mesh>>,
 }
 
 impl CoreMachines {
-    pub(crate) fn new(mesh: Option<Mesh>) -> Self {
+    pub(crate) fn new(mesh: Arc<OnceLock<Mesh>>) -> Self {
         Self { mesh }
     }
 
     fn mesh(&self) -> Result<&Mesh, ServerError> {
-        self.mesh.as_ref().ok_or_else(|| {
+        self.mesh.get().ok_or_else(|| {
             ServerError::new(
                 StatusCode::SERVICE_UNAVAILABLE,
-                "this daemon could not join the mesh when it started; its log says why",
+                "this daemon is not on the mesh: it is still joining, or its log says why it could not",
             )
         })
     }

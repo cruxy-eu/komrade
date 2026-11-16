@@ -301,7 +301,7 @@ impl ServiceManager {
     ///
     /// `bootout` returns before the earlier service is gone, and until it
     /// is, launchd refuses this with an input/output error; so it is asked
-    /// again for a while, after that error only.
+    /// again for half a minute, after that error only.
     fn bootstrap(uid: &str, definition: &Path) -> Result<(), ServiceError> {
         let domain = format!("gui/{uid}");
         let definition = definition.to_string_lossy();
@@ -309,7 +309,7 @@ impl ServiceManager {
             .retry(
                 ConstantBuilder::new()
                     .with_delay(Duration::from_millis(250))
-                    .with_max_times(20),
+                    .with_max_times(120),
             )
             .when(Self::is_going_away)
             .call()
