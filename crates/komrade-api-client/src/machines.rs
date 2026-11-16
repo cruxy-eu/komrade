@@ -1,5 +1,6 @@
 use crate::{ApiClient, ApiError, RequestError};
 use komrade_api_spec::{AddMachineRequest, MachineSummary, PairResponse};
+use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 
 /// Machine calls have no endpoint-specific errors.
 #[derive(Debug, thiserror::Error)]
@@ -34,6 +35,7 @@ impl MachinesApi<'_> {
 
     /// Stop trusting the machine called `name`.
     pub async fn remove(&self, name: &str) -> Result<(), RequestError<MachinesError>> {
+        let name = utf8_percent_encode(name, NON_ALPHANUMERIC);
         self.0.delete(&format!("/machines/{name}")).await
     }
 }

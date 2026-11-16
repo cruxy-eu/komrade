@@ -115,8 +115,7 @@ pub fn daemon_uninstall() -> Result<(), CmdError> {
 }
 
 /// This daemon's place among the other machines: its own key and the
-/// machines it trusts, reachable through the relay at `relay_url`, or
-/// through none when that is empty.
+/// machines it trusts, reachable through the relay at `relay_url`.
 ///
 /// A relay that does not answer does not keep the daemon from starting;
 /// the mesh keeps trying it. Nor does anything else that keeps it out of
@@ -130,7 +129,7 @@ async fn mesh(dirs: &KomradeDirs, relay_url: &str) -> Result<Option<Mesh>, CmdEr
             identity,
             machines: Machines::new(dirs.machines()),
             name: hostname(),
-            relay_url: (!relay_url.is_empty()).then(|| relay_url.to_string()),
+            relay_url: Some(relay_url.to_string()),
         })
         .await
     };
@@ -182,7 +181,7 @@ pub async fn daemon(args: DaemonArgs) -> Result<(), CmdError> {
         store,
         AgentDirs::new(agent_dirs),
         dirs.polling(),
-        mesh,
+        mesh.clone(),
     );
     let ops = Arc::new(server);
     tokio::spawn(overview.run());
@@ -197,10 +196,28 @@ pub async fn daemon(args: DaemonArgs) -> Result<(), CmdError> {
         console: args.console,
         assets: args.assets,
     };
-    komrade_daemon::serve(ops, opts)
-        .await
-        .or_raise(|| CmdError::failed("Server failed"))?;
-    Ok(())
+    let served = tokio::select! {
+        served = komrade_daemon::serve(ops, opts) => served,
+        () = stopped() => Ok(()),
+    };
+    if let Some(mesh) = mesh {
+        mesh.shutdown().await;
+    }
+    served.or_raise(|| CmdError::failed("Server failed"))
+}
+
+/// Resolves when the daemon is told to stop, so it can leave the mesh
+/// before it goes.
+async fn stopped() {
+    use tokio::signal::unix::{SignalKind, signal};
+
+    let Ok(mut terminated) = signal(SignalKind::terminate()) else {
+        return std::future::pending().await;
+    };
+    tokio::select! {
+        _ = terminated.recv() => {}
+        _ = tokio::signal::ctrl_c() => {}
+    }
 }
 
 #[cfg(test)]

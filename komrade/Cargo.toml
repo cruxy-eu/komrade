@@ -25,7 +25,7 @@ komrade-session-picker.workspace = true
 komrade-pty.workspace = true
 komrade-logging.workspace = true
 komrade-store-sqlite.workspace = true
-tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "signal"] }
 clap.workspace = true
 serde.workspace = true
 serde_json.workspace = true

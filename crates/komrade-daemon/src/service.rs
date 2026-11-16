@@ -301,7 +301,7 @@ impl ServiceManager {
     ///
     /// `bootout` returns before the earlier service is gone, and until it
     /// is, launchd refuses this with an input/output error; so it is asked
-    /// again for a while.
+    /// again for a while, after that error only.
     fn bootstrap(uid: &str, definition: &Path) -> Result<(), ServiceError> {
         let domain = format!("gui/{uid}");
         let definition = definition.to_string_lossy();
@@ -311,7 +311,14 @@ impl ServiceManager {
                     .with_delay(Duration::from_millis(250))
                     .with_max_times(20),
             )
+            .when(Self::is_going_away)
             .call()
+    }
+
+    /// Whether `error` is what launchd says while an earlier service of the
+    /// same name is not gone yet.
+    fn is_going_away(error: &ServiceError) -> bool {
+        matches!(error, ServiceError::Command { stderr, .. } if stderr.contains("Input/output error"))
     }
 
     fn launchd_target(uid: &str, kind: ServiceKind) -> String {
@@ -499,6 +506,21 @@ WantedBy=default.target
         assert!(tmp.path().join("data").is_dir());
         assert_eq!(unit, tmp.path().join("systemd/user/komrade.service"));
         assert_eq!(std::fs::read_to_string(unit).unwrap(), service.systemd_unit());
+    }
+
+    #[test]
+    fn only_the_error_of_a_service_going_away_is_worth_asking_again() {
+        let command = |stderr: &str| ServiceError::Command {
+            command: "launchctl bootstrap".to_string(),
+            stderr: stderr.to_string(),
+        };
+
+        assert!(ServiceManager::is_going_away(&command(
+            "Bootstrap failed: 5: Input/output error"
+        )));
+        assert!(!ServiceManager::is_going_away(&command(
+            "Bootstrap failed: 22: Invalid argument"
+        )));
     }
 
     #[test]

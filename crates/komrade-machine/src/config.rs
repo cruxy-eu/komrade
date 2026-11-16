@@ -104,8 +104,7 @@ pub const DEFAULT_CONFIG: &str = r#"# Komrade configuration
 # idle_after = "15m"
 
 # The relay other machines find this one through.
-# Machines that pair should use the same one. Empty for no relay: only
-# machines on the same network then reach this one.
+# Machines that pair should use the same one.
 # relay_url = "https://relay.home.cruxy.eu"
 
 [picker]
@@ -220,7 +219,7 @@ pub struct DaemonConfig {
     pub idle_after: Duration,
 
     /// The relay other machines find this one through. Machines that pair
-    /// should use the same one. Empty for no relay.
+    /// should use the same one.
     #[serde(default = "DaemonConfig::default_relay_url")]
     pub relay_url: String,
 }

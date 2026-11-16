@@ -1,6 +1,6 @@
 use crate::pairing::{Invites, PairHandler};
 use crate::{Identity, MachineEntry, MachineId, Machines, NetError, PairTicket};
-use exn::{OptionExt, Result, ResultExt, bail};
+use exn::{Result, ResultExt, bail};
 use iroh::endpoint::{Builder, Connection, presets};
 use iroh::protocol::{AcceptError, ProtocolHandler, Router};
 use iroh::{Endpoint, EndpointAddr, RelayMode, RelayUrl};
@@ -128,23 +128,23 @@ impl Mesh {
 
     /// Pair with the machine that handed out `ticket` and trust it as
     /// `name`. It trusts this machine from then on too.
+    ///
+    /// The machine is trusted here before it is asked, so that it is never
+    /// asked for what cannot be kept here; that is undone when it refuses
+    /// or does not answer.
     pub async fn pair(&self, name: &str, ticket: &PairTicket) -> Result<MachineEntry, NetError> {
         let id = ticket.machine();
         if id == self.id() {
             bail!(NetError::OwnTicket);
         }
-        if !Machines::is_name(name) {
-            bail!(NetError::InvalidName(name.to_string()));
-        }
-        let taken = self
-            .inner
-            .machines
-            .list()?
-            .iter()
-            .any(|m| m.name == name && m.id != id);
-        if taken {
-            bail!(NetError::NameTaken(name.to_string()));
-        }
+        let machines = &self.inner.machines;
+        let before = machines.find(id);
+        let entry = MachineEntry {
+            name: name.to_string(),
+            id,
+            relay_url: ticket.addr.relay_urls().next().map(ToString::to_string),
+        };
+        machines.add(entry.clone())?;
 
         let request = PairRequest {
             secret: ticket.secret,
@@ -154,19 +154,20 @@ impl Mesh {
         let answer = tokio::time::timeout(Self::PAIR_WAIT, self.ask(ticket.addr.clone(), &request))
             .await
             .ok()
-            .flatten()
-            .ok_or_raise(|| NetError::Unreachable)?;
-        if let Err(refused) = answer {
-            bail!(NetError::Refused(refused));
-        }
-
-        let entry = MachineEntry {
-            name: name.to_string(),
-            id,
-            relay_url: ticket.addr.relay_urls().next().map(ToString::to_string),
+            .flatten();
+        let failed = match answer {
+            Some(Ok(())) => return Ok(entry),
+            Some(Err(refused)) => NetError::Refused(refused),
+            None => NetError::Unreachable,
         };
-        self.inner.machines.add(entry.clone())?;
-        Ok(entry)
+        let undone = match before {
+            Some(before) => machines.add(before),
+            None => machines.remove(name).map(drop),
+        };
+        if let Err(e) = undone {
+            tracing::warn!("could not stop trusting a machine that did not pair: {e:?}");
+        }
+        bail!(failed)
     }
 
     /// Whether `machine` answers right now and trusts this machine.
@@ -236,11 +237,15 @@ struct Trusted {
 impl ProtocolHandler for Trusted {
     async fn accept(&self, connection: Connection) -> std::result::Result<(), AcceptError> {
         let asking = MachineId(connection.remote_id());
-        while self.machines.allows(asking) {
+        let mut trusted = self.machines.allows(asking);
+        while trusted {
             let Ok((mut send, _recv)) = connection.accept_bi().await else {
                 return Ok(());
             };
-            if self.machines.allows(asking) {
+            // Asked again for every stream: a machine may have been removed
+            // since it connected.
+            trusted = self.machines.allows(asking);
+            if trusted {
                 send.finish().ok();
             }
         }

@@ -3,6 +3,7 @@
 
 use crate::cmd::CmdError;
 use crate::cmd::global::{GlobalArgs, HasGlobalArgs, ToClient};
+use crate::cmd::local_daemon::LocalDaemon;
 use clap::Args;
 use komrade_api_client::{
     ApiClient, Overview, OverviewPullRequestState, OverviewWorktree, RefreshOverviewRequest,
@@ -158,12 +159,7 @@ impl MachineOverview {
 
     /// A client for the daemon on `socket`, or on the default socket.
     fn daemon(socket: Option<PathBuf>) -> Option<ApiClient> {
-        let socket = socket.or_else(|| {
-            KomradeDirs::from_env()
-                .ok()
-                .map(|dirs| dirs.socket("daemon"))
-        })?;
-        ApiClient::unix(socket).ok()
+        LocalDaemon::at(socket).ok().map(|daemon| daemon.client)
     }
 
     /// The daemon's overview, or `None` when no daemon answers on `socket`.

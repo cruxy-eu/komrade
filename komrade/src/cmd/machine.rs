@@ -6,11 +6,11 @@
 use std::path::PathBuf;
 
 use clap::Args;
-use komrade_api_client::{AddMachineRequest, ApiClient, MachinesError, RequestError};
-use komrade_dirs::KomradeDirs;
+use komrade_api_client::{AddMachineRequest, MachinesError, RequestError};
 use komrade_machine::prelude::*;
 
 use crate::cmd::CmdError;
+use crate::cmd::local_daemon::LocalDaemon;
 
 /// Arguments every `komrade machine` command takes.
 #[derive(Args)]
@@ -43,51 +43,22 @@ pub struct MachineRmArgs {
     pub machine: MachineArgs,
 }
 
-/// The local daemon, as the machine commands reach it.
-struct LocalDaemon {
-    client: ApiClient,
-    socket: PathBuf,
-}
-
-impl LocalDaemon {
-    fn at(args: MachineArgs) -> Result<Self, CmdError> {
-        let socket = args
-            .socket
-            .or_else(|| {
-                KomradeDirs::from_env()
-                    .ok()
-                    .map(|dirs| dirs.socket("daemon"))
-            })
-            .ok_or_raise(|| CmdError::failed("No location for the daemon socket; pass --socket"))?;
-        let client = ApiClient::unix(&socket)
-            .or_raise(|| CmdError::failed("Failed to create API client"))?;
-        Ok(Self { client, socket })
-    }
-
-    /// What the daemon answered, or why the command failed, in the
-    /// daemon's own words when it gave any.
-    fn answer<T>(
-        &self,
-        answer: std::result::Result<T, RequestError<MachinesError>>,
-    ) -> Result<T, CmdError> {
-        match answer {
-            Ok(answer) => Ok(answer),
-            Err(RequestError::Transport(e)) if e.is_connect() => {
-                bail!(CmdError::failed(format!(
-                    "No komrade daemon running (nothing listening on {}). Start one with `komrade daemon`.",
-                    self.socket.display()
-                )))
-            }
-            Err(RequestError::Http { message, .. }) => bail!(CmdError::failed(message)),
-            Err(e) => Err(e).or_raise(|| CmdError::failed("The daemon did not answer")),
-        }
+/// What the daemon answered, or why the command failed, in the daemon's
+/// own words when it gave any.
+fn answer<T>(
+    daemon: &LocalDaemon,
+    answer: std::result::Result<T, RequestError<MachinesError>>,
+) -> Result<T, CmdError> {
+    match answer {
+        Err(RequestError::Http { message, .. }) => bail!(CmdError::failed(message)),
+        answer => daemon.answer(answer, "The daemon did not answer"),
     }
 }
 
 /// Have the daemon hand out a ticket, and print it.
 pub async fn machine_pair(args: MachineArgs) -> Result<(), CmdError> {
-    let daemon = LocalDaemon::at(args)?;
-    let pair = daemon.answer(daemon.client.machines().pair().await)?;
+    let daemon = LocalDaemon::at(args.socket)?;
+    let pair = answer(&daemon, daemon.client.machines().pair().await)?;
 
     eprintln!(
         "On the other machine, within {} minutes, run:",
@@ -102,12 +73,12 @@ pub async fn machine_pair(args: MachineArgs) -> Result<(), CmdError> {
 
 /// Pair with the machine that printed the ticket.
 pub async fn machine_add(args: MachineAddArgs) -> Result<(), CmdError> {
-    let daemon = LocalDaemon::at(args.machine)?;
+    let daemon = LocalDaemon::at(args.machine.socket)?;
     let request = AddMachineRequest {
         name: args.name,
         ticket: args.ticket,
     };
-    let machine = daemon.answer(daemon.client.machines().add(&request).await)?;
+    let machine = answer(&daemon, daemon.client.machines().add(&request).await)?;
 
     println!("Added {} ({})", machine.name, machine.id);
     Ok(())
@@ -115,8 +86,8 @@ pub async fn machine_add(args: MachineAddArgs) -> Result<(), CmdError> {
 
 /// Print the machines the daemon trusts and whether each answers.
 pub async fn machine_list(args: MachineArgs) -> Result<(), CmdError> {
-    let daemon = LocalDaemon::at(args)?;
-    let machines = daemon.answer(daemon.client.machines().list().await)?;
+    let daemon = LocalDaemon::at(args.socket)?;
+    let machines = answer(&daemon, daemon.client.machines().list().await)?;
 
     if machines.is_empty() {
         println!(
@@ -138,8 +109,8 @@ pub async fn machine_list(args: MachineArgs) -> Result<(), CmdError> {
 
 /// Stop trusting a machine.
 pub async fn machine_rm(args: MachineRmArgs) -> Result<(), CmdError> {
-    let daemon = LocalDaemon::at(args.machine)?;
-    daemon.answer(daemon.client.machines().remove(&args.name).await)?;
+    let daemon = LocalDaemon::at(args.machine.socket)?;
+    answer(&daemon, daemon.client.machines().remove(&args.name).await)?;
 
     println!(
         "Removed {}. It still trusts this machine until it is removed there too.",

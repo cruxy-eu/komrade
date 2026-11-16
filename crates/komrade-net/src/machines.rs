@@ -23,10 +23,34 @@ struct MachinesFile {
 }
 
 /// What tells one content of the file from the next without reading it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+///
+/// Where the system keeps them, this includes which file it is and when it
+/// was last changed in any way, so a copy that keeps the time it was
+/// modified still counts as another file.
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct Stamp {
     modified: SystemTime,
     len: u64,
+    #[cfg(unix)]
+    inode: u64,
+    #[cfg(unix)]
+    changed: (i64, i64),
+}
+
+impl Stamp {
+    fn of(file: &std::fs::Metadata) -> std::io::Result<Self> {
+        #[cfg(unix)]
+        use std::os::unix::fs::MetadataExt;
+
+        Ok(Self {
+            modified: file.modified()?,
+            len: file.len(),
+            #[cfg(unix)]
+            inode: file.ino(),
+            #[cfg(unix)]
+            changed: (file.ctime(), file.ctime_nsec()),
+        })
+    }
 }
 
 /// The file as it was read last.
@@ -56,18 +80,33 @@ impl Machines {
     }
 
     pub fn list(&self) -> Result<Vec<MachineEntry>, NetError> {
+        self.ask(<[MachineEntry]>::to_vec)
+    }
+
+    /// Whether the machine `id` is trusted. A list that cannot be read
+    /// trusts nobody.
+    pub fn allows(&self, id: MachineId) -> bool {
+        self.ask(|machines| machines.iter().any(|m| m.id == id))
+            .unwrap_or(false)
+    }
+
+    pub fn find(&self, id: MachineId) -> Option<MachineEntry> {
+        self.ask(|machines| machines.iter().find(|m| m.id == id).cloned())
+            .ok()
+            .flatten()
+    }
+
+    /// Ask `question` of the machines in the file as it is now.
+    fn ask<T>(&self, question: impl FnOnce(&[MachineEntry]) -> T) -> Result<T, NetError> {
         let failed = || NetError::Machines(self.path.clone());
         let stamp = match std::fs::metadata(&self.path) {
-            Ok(file) => Stamp {
-                modified: file.modified().or_raise(failed)?,
-                len: file.len(),
-            },
-            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+            Ok(file) => Stamp::of(&file).or_raise(failed)?,
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(question(&[])),
             Err(e) => return Err(e).or_raise(failed),
         };
         let mut read = self.read();
         if let Some(read) = read.as_ref().filter(|read| read.stamp == stamp) {
-            return Ok(read.machines.clone());
+            return Ok(question(&read.machines));
         }
         *read = None;
         let machines = match std::fs::read_to_string(&self.path) {
@@ -76,24 +115,12 @@ impl Machines {
                     .or_raise(failed)?
                     .machines
             }
-            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(question(&[])),
             Err(e) => return Err(e).or_raise(failed),
         };
-        *read = Some(Read {
-            stamp,
-            machines: machines.clone(),
-        });
-        Ok(machines)
-    }
-
-    /// Whether the machine `id` is trusted. A list that cannot be read
-    /// trusts nobody.
-    pub fn allows(&self, id: MachineId) -> bool {
-        self.find(id).is_some()
-    }
-
-    pub fn find(&self, id: MachineId) -> Option<MachineEntry> {
-        self.list().ok()?.into_iter().find(|m| m.id == id)
+        let answer = question(&machines);
+        *read = Some(Read { stamp, machines });
+        Ok(answer)
     }
 
     /// Trust `entry`. It takes the place of what was known about the same
@@ -175,10 +202,12 @@ impl Machines {
             std::fs::create_dir_all(dir).or_raise(failed)?;
         }
         // Renamed into place, so nobody ever reads half a list and a crash
-        // leaves the list that was there.
-        let unfinished = self.path.with_extension("toml.tmp");
+        // leaves the list that was there. Where the file is a link, the
+        // file it points at is the one replaced.
+        let file = std::fs::canonicalize(&self.path).unwrap_or_else(|_| self.path.clone());
+        let unfinished = file.with_extension("toml.tmp");
         std::fs::write(&unfinished, text).or_raise(failed)?;
-        std::fs::rename(&unfinished, &self.path).or_raise(failed)?;
+        std::fs::rename(&unfinished, &file).or_raise(failed)?;
         *self.read() = None;
         Ok(())
     }
@@ -331,6 +360,54 @@ mod tests {
         std::fs::write(&machines.path, "").unwrap();
 
         assert!(!machines.allows(devbox.id));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_edit_that_keeps_length_and_time_still_counts() {
+        let (_dir, machines) = machines();
+        let devbox = entry("devbox");
+        machines.add(devbox.clone()).unwrap();
+        assert!(machines.allows(devbox.id));
+        let modified = std::fs::metadata(&machines.path)
+            .unwrap()
+            .modified()
+            .unwrap();
+        let other = Identity::generate().id();
+        let edited = std::fs::read_to_string(&machines.path)
+            .unwrap()
+            .replace(&devbox.id.to_string(), &other.to_string());
+        // Some systems tell changes apart only a few milliseconds apart.
+        std::thread::sleep(std::time::Duration::from_millis(50));
+
+        std::fs::write(&machines.path, edited).unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&machines.path)
+            .unwrap()
+            .set_modified(modified)
+            .unwrap();
+
+        assert!(!machines.allows(devbox.id));
+        assert!(machines.allows(other));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_list_stays_a_link() {
+        let (dir, machines) = machines();
+        let kept = dir.path().join("dotfiles/machines.toml");
+        std::fs::create_dir_all(kept.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(machines.path.parent().unwrap()).unwrap();
+        std::fs::write(&kept, "").unwrap();
+        std::os::unix::fs::symlink(&kept, &machines.path).unwrap();
+        let devbox = entry("devbox");
+
+        machines.add(devbox.clone()).unwrap();
+
+        assert!(machines.path.symlink_metadata().unwrap().is_symlink());
+        assert!(std::fs::read_to_string(&kept).unwrap().contains("devbox"));
+        assert!(machines.allows(devbox.id));
     }
 
     #[test]

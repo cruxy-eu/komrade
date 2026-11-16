@@ -10,6 +10,9 @@ struct Invite {
     expires: Instant,
 }
 
+/// A ticket that was used up.
+pub(crate) struct Redeemed(Option<Invite>);
+
 /// The one ticket a machine has out, if any. It pairs once.
 pub(crate) struct Invites {
     lasting: Duration,
@@ -34,8 +37,9 @@ impl Invites {
         secret
     }
 
-    /// Use up the open ticket, if `secret` is its secret.
-    pub fn redeem(&self, secret: &[u8; 32]) -> Result<(), PairRefused> {
+    /// Use up the open ticket, if `secret` is its secret. What comes back
+    /// can be [`reopen`](Self::reopen)ed.
+    pub fn redeem(&self, secret: &[u8; 32]) -> Result<Redeemed, PairRefused> {
         let mut open = self.lock();
         let Some(invite) = open.as_ref() else {
             return Err(PairRefused::NotPairing);
@@ -47,8 +51,16 @@ impl Invites {
         if !Self::same(&invite.secret, secret) {
             return Err(PairRefused::WrongSecret);
         }
-        *open = None;
-        Ok(())
+        Ok(Redeemed(open.take()))
+    }
+
+    /// Let a redeemed ticket pair after all, for as long as it had left,
+    /// unless another ticket was handed out since.
+    pub fn reopen(&self, redeemed: Redeemed) {
+        let mut open = self.lock();
+        if open.is_none() {
+            *open = redeemed.0;
+        }
     }
 
     /// Compares all of both, so the time taken says nothing about where
@@ -84,12 +96,11 @@ impl PairHandler {
     /// it holds: it gains nothing, and a machine that never got the first
     /// answer can ask once more.
     fn pair(&self, asking: MachineId, request: PairRequest) -> Result<(), PairRefused> {
-        if let Err(refused) = self.invites.redeem(&request.secret) {
-            return match self.machines.allows(asking) {
-                true => Ok(()),
-                false => Err(refused),
-            };
-        }
+        let redeemed = match self.invites.redeem(&request.secret) {
+            Ok(redeemed) => redeemed,
+            Err(_) if self.machines.allows(asking) => return Ok(()),
+            Err(refused) => return Err(refused),
+        };
         let entry = MachineEntry {
             name: request.name,
             id: asking,
@@ -102,6 +113,7 @@ impl PairHandler {
             }
             Err(e) => {
                 tracing::warn!("could not keep a paired machine: {e:?}");
+                self.invites.reopen(redeemed);
                 Err(PairRefused::NotKept)
             }
         }
@@ -151,15 +163,21 @@ mod tests {
         let invites = Invites::new(Duration::from_secs(60));
         let secret = invites.open();
 
-        assert_eq!(invites.redeem(&secret), Ok(()));
-        assert_eq!(invites.redeem(&secret), Err(PairRefused::NotPairing));
+        assert_eq!(invites.redeem(&secret).map(drop), Ok(()));
+        assert_eq!(
+            invites.redeem(&secret).map(drop),
+            Err(PairRefused::NotPairing)
+        );
     }
 
     #[test]
     fn nothing_pairs_before_a_ticket_is_out() {
         let invites = Invites::new(Duration::from_secs(60));
 
-        assert_eq!(invites.redeem(&[0; 32]), Err(PairRefused::NotPairing));
+        assert_eq!(
+            invites.redeem(&[0; 32]).map(drop),
+            Err(PairRefused::NotPairing)
+        );
     }
 
     #[test]
@@ -167,8 +185,11 @@ mod tests {
         let invites = Invites::new(Duration::from_secs(60));
         let secret = invites.open();
 
-        assert_eq!(invites.redeem(&[0; 32]), Err(PairRefused::WrongSecret));
-        assert_eq!(invites.redeem(&secret), Ok(()));
+        assert_eq!(
+            invites.redeem(&[0; 32]).map(drop),
+            Err(PairRefused::WrongSecret)
+        );
+        assert_eq!(invites.redeem(&secret).map(drop), Ok(()));
     }
 
     #[test]
@@ -176,7 +197,34 @@ mod tests {
         let invites = Invites::new(Duration::ZERO);
         let secret = invites.open();
 
-        assert_eq!(invites.redeem(&secret), Err(PairRefused::Expired));
+        assert_eq!(invites.redeem(&secret).map(drop), Err(PairRefused::Expired));
+    }
+
+    #[test]
+    fn a_reopened_ticket_pairs_after_all() {
+        let invites = Invites::new(Duration::from_secs(60));
+        let secret = invites.open();
+        let redeemed = invites.redeem(&secret).unwrap();
+
+        invites.reopen(redeemed);
+
+        assert_eq!(invites.redeem(&secret).map(drop), Ok(()));
+    }
+
+    #[test]
+    fn a_reopened_ticket_does_not_replace_a_newer_one() {
+        let invites = Invites::new(Duration::from_secs(60));
+        let first = invites.open();
+        let redeemed = invites.redeem(&first).unwrap();
+        let second = invites.open();
+
+        invites.reopen(redeemed);
+
+        assert_eq!(
+            invites.redeem(&first).map(drop),
+            Err(PairRefused::WrongSecret)
+        );
+        assert_eq!(invites.redeem(&second).map(drop), Ok(()));
     }
 
     #[test]
@@ -185,7 +233,10 @@ mod tests {
         let first = invites.open();
         let second = invites.open();
 
-        assert_eq!(invites.redeem(&first), Err(PairRefused::WrongSecret));
-        assert_eq!(invites.redeem(&second), Ok(()));
+        assert_eq!(
+            invites.redeem(&first).map(drop),
+            Err(PairRefused::WrongSecret)
+        );
+        assert_eq!(invites.redeem(&second).map(drop), Ok(()));
     }
 }

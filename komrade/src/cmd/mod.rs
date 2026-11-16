@@ -3,6 +3,7 @@ mod daemon;
 mod global;
 mod init;
 mod list;
+mod local_daemon;
 mod machine;
 mod menubar;
 mod open;
