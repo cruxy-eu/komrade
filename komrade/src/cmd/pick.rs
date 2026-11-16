@@ -514,15 +514,14 @@ impl PtyAlive for Client<DefaultContext> {
     }
 }
 
-/// The tmux session a plain worktree gets: named like a komrade session's
-/// default, after the directory.
+/// The tmux session a plain worktree gets.
 trait WorktreePtyName {
     fn pty_name(&self) -> PtyName;
 }
 
 impl WorktreePtyName for PickerWorktree {
     fn pty_name(&self) -> PtyName {
-        PtyName::new(self.dir_name().replace(['.', ':'], "_"))
+        WorkspaceWorktree::pty_name_at(&self.path)
     }
 }
 

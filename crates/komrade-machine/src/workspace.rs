@@ -97,18 +97,28 @@ pub struct WorkspaceWorktree {
 }
 
 impl WorkspaceWorktree {
-    /// The tmux session a plain worktree gets: named after its directory.
+    /// The tmux session a plain worktree gets: named after its directory
+    /// and the one that directory is in.
     pub fn pty_name(&self) -> PtyName {
         Self::pty_name_at(&self.path)
     }
 
     /// The tmux session the plain worktree at `path` gets.
+    ///
+    /// The directory alone does not tell worktrees apart: every repository
+    /// has a `main`. With the directory above it, `komrade/main` is not
+    /// `herdr/main`. `.` and `:` are special in a tmux target, so they
+    /// become `_`.
     pub fn pty_name_at(path: &Path) -> PtyName {
-        let dir_name = path
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        PtyName::new(dir_name.replace(['.', ':'], "_"))
+        fn name(dir: &Path) -> Option<std::borrow::Cow<'_, str>> {
+            dir.file_name().map(|name| name.to_string_lossy())
+        }
+        let dir_name = name(path).unwrap_or_default();
+        let named = match path.parent().and_then(name) {
+            Some(above) => format!("{above}/{dir_name}"),
+            None => dir_name.into_owned(),
+        };
+        PtyName::new(named.replace(['.', ':'], "_"))
     }
 }
 
@@ -186,12 +196,13 @@ impl BuildDirs {
         worktree: &Path,
         git_options: HashMap<String, String>,
     ) -> Result<u64, CleanBuildDirsError> {
-        let git = GitoxideBackend::open(Some(&worktree.to_path_buf()), git_options).map_err(
-            |err| CleanBuildDirsError::NotAWorktree {
-                path: worktree.to_path_buf(),
-                reason: err.to_string(),
-            },
-        )?;
+        let git =
+            GitoxideBackend::open(Some(&worktree.to_path_buf()), git_options).map_err(|err| {
+                CleanBuildDirsError::NotAWorktree {
+                    path: worktree.to_path_buf(),
+                    reason: err.to_string(),
+                }
+            })?;
         Self::measure(worktree, &git)
             .remove(worktree)
             .map_err(CleanBuildDirsError::Delete)
@@ -681,7 +692,11 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path().canonicalize().unwrap();
         repo(&root.join("clones/alpha"));
-        linked_worktree(&root.join("clones/alpha"), &root.join("elsewhere/fix"), "fix");
+        linked_worktree(
+            &root.join("clones/alpha"),
+            &root.join("elsewhere/fix"),
+            "fix",
+        );
 
         let workspace = refreshed(&cache(vec![pattern(&root.join("clones"))]));
 
@@ -759,6 +774,26 @@ mod tests {
     }
 
     #[test]
+    fn worktrees_called_the_same_in_two_repositories_get_their_own_tmux_session() {
+        let komrade = WorkspaceWorktree::pty_name_at(Path::new("/git/komrade/main"));
+        let herdr = WorkspaceWorktree::pty_name_at(Path::new("/git/herdr/main"));
+
+        assert_eq!(komrade, PtyName::new("komrade/main"));
+        assert_eq!(herdr, PtyName::new("herdr/main"));
+    }
+
+    #[test]
+    fn a_tmux_session_name_has_nothing_tmux_reads_as_a_target() {
+        let named = WorkspaceWorktree::pty_name_at(Path::new("/git/my.app/v0.13:fix"));
+
+        assert_eq!(named, PtyName::new("my_app/v0_13_fix"));
+        assert_eq!(
+            WorkspaceWorktree::pty_name_at(Path::new("/main")),
+            PtyName::new("main")
+        );
+    }
+
+    #[test]
     fn tmux_sessions_komrade_started_are_not_other_sessions() {
         let workspace = Workspace {
             groups: vec![WorkspaceGroup {
@@ -774,7 +809,7 @@ mod tests {
         };
 
         let others = workspace.other_tmux_sessions(
-            vec![tmux("my_app"), tmux("fix-login"), tmux("notes")],
+            vec![tmux("work/my_app"), tmux("fix-login"), tmux("notes")],
             &[PtyName::new("fix-login")],
         );
 
@@ -787,13 +822,14 @@ mod tests {
         let root = tmp.path().canonicalize().unwrap();
         repo(&root.join("my.app"));
         let cache = cache(vec![pattern(&root)]);
-        let pty = MockPtyBackend::new().with_alive("my_app");
+        let name = WorkspaceWorktree::pty_name_at(&root.join("my.app"));
+        let pty = MockPtyBackend::new().with_alive(name.clone());
 
         assert!(cache.refresh_worktrees(Some(&pty), &[]));
         assert!(cache.workspace(Vec::new()).groups[0].worktrees[0].shell_live);
         assert!(!cache.refresh_worktrees(Some(&pty), &[]));
 
-        pty.mark_dead(&PtyName::new("my_app"));
+        pty.mark_dead(&name);
         assert!(cache.refresh_worktrees(Some(&pty), &[]));
         assert!(!cache.workspace(Vec::new()).groups[0].worktrees[0].shell_live);
     }
