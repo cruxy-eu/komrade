@@ -35,7 +35,7 @@ Libraries live under `crates/`; the deliverables stay at the top level.
 - **komrade-machine** — The machine layer's application layer: client API, config, worktrees, git, branch naming; runs sessions. Its `workspace` module finds worktrees across repositories in the configured `[workspace] groups` and caches them (`WorkspaceCache`).
 - **komrade-session** — Session domain: `Session`, matching (`SessionMatch`), the `SessionStore` port and the on-disk `Registry`.
 - **komrade-git** — Git backend abstraction: `GitBackend` trait, `GitoxideBackend` (production), `MockGitBackend` (testing).
-- **komrade-pty** — PTY backend abstraction: `PtyBackend` trait (factory), `Pty` trait (session handle), `PtyName` newtype, mocks for testing.
+- **komrade-pty** — PTY backend abstraction: `PtyBackend` trait (factory), `Pty` trait (session handle), `PtyName` newtype, mocks for testing. A session is found by name (`connect`) or by the directory it belongs to (`connect_at`).
 - **komrade-tmux** — Tmux integration: tmux command wrappers, `TmuxPtyBackend` (each komrade session is a tmux session on the default server), window traits.
 - **komrade-tmux-layout** — KDL-based tmux layout parsing with template variable substitution.
 - **komrade-github** — GitHub pull requests through the `gh` CLI: the `PullRequestSource` port, `GhCli`, and the `PullRequests` cache the daemon keeps fresh.

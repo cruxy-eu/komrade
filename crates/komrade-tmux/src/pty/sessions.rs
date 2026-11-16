@@ -1,3 +1,5 @@
+use std::path::{Path, PathBuf};
+
 use komrade_pty::PtyName;
 
 use crate::client::{Execute, Operations};
@@ -6,11 +8,18 @@ use crate::{Context, TmuxError};
 use super::{TmuxPtyBackend, exact};
 
 /// A tmux session on the default server, whoever started it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct TmuxSession {
     pub name: String,
     /// Whether a client shows it.
     pub attached: bool,
+    /// The directory it was started in.
+    pub path: PathBuf,
+    /// The directory it was started for, when komrade started it or took
+    /// it for that directory's before.
+    pub belongs_to: Option<PathBuf>,
+    /// When something last happened in it, in seconds.
+    pub activity: u64,
     /// In window order.
     pub windows: Vec<TmuxSessionWindow>,
 }
@@ -24,8 +33,30 @@ pub struct TmuxSessionWindow {
 }
 
 impl TmuxSession {
-    const FORMAT: &str =
-        "#{session_name}\t#{session_attached}\t#{window_index}\t#{window_name}\t#{window_active}";
+    /// The session option that says which directory a session belongs to.
+    pub(super) const BELONGS_TO: &str = "@komrade_worktree";
+
+    const FORMAT: &str = "#{session_name}\t#{session_attached}\t#{session_path}\t#{@komrade_worktree}\t#{session_activity}\t#{window_index}\t#{window_name}\t#{window_active}";
+
+    /// The session among `sessions` that belongs to the directory `dir`:
+    /// the one that says so, or else one that says nothing and was started
+    /// in it. Of several, the one last used.
+    pub fn of<'a>(sessions: &'a [Self], dir: &Path) -> Option<&'a Self> {
+        let dir = Self::resolved(dir);
+        let last_used = |belongs: &dyn Fn(&Self) -> bool| {
+            sessions
+                .iter()
+                .filter(|session| belongs(session))
+                .max_by_key(|session| session.activity)
+        };
+        last_used(&|session| session.belongs_to.as_deref() == Some(&dir))
+            .or_else(|| last_used(&|session| session.belongs_to.is_none() && session.path == dir))
+    }
+
+    /// `dir` without links in it, so one directory is not taken for two.
+    fn resolved(dir: &Path) -> PathBuf {
+        dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf())
+    }
 
     /// Group `list-windows -a` lines in [`Self::FORMAT`] by session. Lines
     /// that do not parse are left out.
@@ -33,13 +64,26 @@ impl TmuxSession {
         let mut sessions: Vec<Self> = Vec::new();
         for line in lines {
             let mut fields = line.split('\t');
-            let (Some(name), Some(attached), Some(index), Some(window), Some(active)) = (
+            let (
+                Some(name),
+                Some(attached),
+                Some(path),
+                Some(belongs_to),
+                Some(activity),
+                Some(index),
+                Some(window),
+                Some(active),
+            ) = (
                 fields.next(),
                 fields.next(),
                 fields.next(),
                 fields.next(),
                 fields.next(),
-            ) else {
+                fields.next(),
+                fields.next(),
+                fields.next(),
+            )
+            else {
                 continue;
             };
             let Ok(index) = index.parse() else {
@@ -55,6 +99,10 @@ impl TmuxSession {
                 None => sessions.push(Self {
                     name: name.to_string(),
                     attached: attached != "0",
+                    path: Self::resolved(Path::new(path)),
+                    belongs_to: (!belongs_to.is_empty())
+                        .then(|| Self::resolved(Path::new(belongs_to))),
+                    activity: activity.parse().unwrap_or(0),
                     windows: vec![window],
                 }),
             }
@@ -92,9 +140,9 @@ mod tests {
     #[test]
     fn windows_are_grouped_by_session() {
         let lines = [
-            "work\t1\t0\teditor\t0",
-            "notes\t0\t0\tzsh\t1",
-            "work\t1\t1\tserver\t1",
+            "work\t1\t/git/work\t/git/work\t20\t0\teditor\t0",
+            "notes\t0\t/git/notes\t\t10\t0\tzsh\t1",
+            "work\t1\t/git/work\t/git/work\t20\t1\tserver\t1",
             "garbage",
         ]
         .map(String::from);
@@ -105,6 +153,9 @@ mod tests {
                 TmuxSession {
                     name: "notes".to_string(),
                     attached: false,
+                    path: PathBuf::from("/git/notes"),
+                    belongs_to: None,
+                    activity: 10,
                     windows: vec![TmuxSessionWindow {
                         index: 0,
                         name: "zsh".to_string(),
@@ -114,6 +165,9 @@ mod tests {
                 TmuxSession {
                     name: "work".to_string(),
                     attached: true,
+                    path: PathBuf::from("/git/work"),
+                    belongs_to: Some(PathBuf::from("/git/work")),
+                    activity: 20,
                     windows: vec![
                         TmuxSessionWindow {
                             index: 0,
@@ -128,6 +182,80 @@ mod tests {
                     ],
                 },
             ]
+        );
+    }
+
+    fn session(name: &str, path: &str, belongs_to: Option<&str>, activity: u64) -> TmuxSession {
+        TmuxSession {
+            name: name.to_string(),
+            path: PathBuf::from(path),
+            belongs_to: belongs_to.map(PathBuf::from),
+            activity,
+            ..TmuxSession::default()
+        }
+    }
+
+    fn name_of(sessions: &[TmuxSession], dir: &str) -> Option<String> {
+        TmuxSession::of(sessions, Path::new(dir)).map(|session| session.name.clone())
+    }
+
+    #[test]
+    fn a_session_belongs_to_the_directory_it_says_whatever_it_is_called() {
+        let sessions = [
+            session("main", "/git/komrade/main", Some("/git/komrade/main"), 1),
+            session("main-2", "/git/herdr/main", Some("/git/herdr/main"), 2),
+        ];
+
+        assert_eq!(
+            name_of(&sessions, "/git/komrade/main").as_deref(),
+            Some("main")
+        );
+        assert_eq!(
+            name_of(&sessions, "/git/herdr/main").as_deref(),
+            Some("main-2")
+        );
+        assert_eq!(name_of(&sessions, "/git/kp/main"), None);
+    }
+
+    #[test]
+    fn a_session_that_says_nothing_belongs_to_where_it_was_started() {
+        let sessions = [
+            session("old", "/git/komrade/main", None, 1),
+            session("newer", "/git/komrade/main", None, 2),
+        ];
+
+        assert_eq!(
+            name_of(&sessions, "/git/komrade/main").as_deref(),
+            Some("newer")
+        );
+    }
+
+    #[test]
+    fn a_session_that_says_where_it_belongs_goes_before_one_started_there() {
+        let sessions = [
+            session("by-hand", "/git/komrade/main", None, 9),
+            session("komrade", "/elsewhere", Some("/git/komrade/main"), 1),
+        ];
+
+        assert_eq!(
+            name_of(&sessions, "/git/komrade/main").as_deref(),
+            Some("komrade")
+        );
+    }
+
+    #[test]
+    fn a_session_started_in_a_directory_for_another_is_not_that_directory_s() {
+        let sessions = [session(
+            "moved",
+            "/git/komrade/main",
+            Some("/git/herdr/main"),
+            1,
+        )];
+
+        assert_eq!(name_of(&sessions, "/git/komrade/main"), None);
+        assert_eq!(
+            name_of(&sessions, "/git/herdr/main").as_deref(),
+            Some("moved")
         );
     }
 }

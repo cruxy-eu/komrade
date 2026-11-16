@@ -88,13 +88,8 @@ pub async fn pick(args: PickArgs) -> Result<(), CmdError> {
                 .pty()
                 .ok_or_raise(|| CmdError::failed("No PTY backend available"))?;
             recent.remember(PickerRecent::Worktree(worktree.path.clone()));
-            let name = worktree.pty_name();
-            let pty = match backend.connect(&name) {
-                Ok(pty) => pty,
-                Err(_) => backend
-                    .spawn_shell(&name, &worktree.path)
-                    .or_raise(|| CmdError::failed("Failed to start a tmux session"))?,
-            };
+            let pty = WorkspaceWorktree::open_shell(backend, &worktree.path)
+                .or_raise(|| CmdError::failed("Failed to start a tmux session"))?;
             match mode {
                 OpenMode::Switch => pty.switch_to(),
                 OpenMode::Attach => pty.attach(),
@@ -511,17 +506,6 @@ impl PtyAlive for Client<DefaultContext> {
         self.pty()
             .and_then(|backend| backend.connect(name).ok())
             .is_some_and(|pty| pty.is_alive().unwrap_or(false))
-    }
-}
-
-/// The tmux session a plain worktree gets.
-trait WorktreePtyName {
-    fn pty_name(&self) -> PtyName;
-}
-
-impl WorktreePtyName for PickerWorktree {
-    fn pty_name(&self) -> PtyName {
-        WorkspaceWorktree::pty_name_at(&self.path)
     }
 }
 
