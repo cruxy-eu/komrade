@@ -26,12 +26,11 @@ check: lint test
 install: console-release
     cargo install --path komrade --features embed-console
 
-# Install komrade and restart its services on the new binaries: here, or on `host` over ssh (`just deploy devbox`)
-deploy host="": console-release
+# Install komrade and restart its services on the new binaries: here with the console embedded, or on `host` over ssh without it (`just deploy devbox`)
+deploy host="":
     #!/usr/bin/env bash
     set -euo pipefail
-    install='
-        cargo install --path komrade --features embed-console
+    services='
         komrade daemon install
         if [ "$(uname)" = Darwin ]; then
             cargo install --path komrade-menubar
@@ -39,22 +38,22 @@ deploy host="": console-release
         fi
     '
     if [ -z "{{host}}" ]; then
-        bash -euc "$install"
+        just install
+        bash -euc "$services"
         exit
     fi
-    # The host builds what is committed here: HEAD is pushed to a checkout it
-    # keeps, the console bundle is copied along, as it is built here only.
+    # The host builds what is committed here: HEAD is pushed to a checkout
+    # it keeps.
     src=.cache/komrade/src
-    bundle=target/dx/komrade-console/release/web
     ssh "{{host}}" "git init -q $src"
     git push -q --force "{{host}}:$src" HEAD:refs/deploy/head
-    tar -C "$bundle" -cf - public | ssh "{{host}}" "mkdir -p $src/$bundle && rm -rf $src/$bundle/public && tar -C $src/$bundle -xf -"
     # Through bash, whatever shell the host logs in with.
     ssh "{{host}}" bash -seu <<EOF
         export PATH="\$HOME/.cargo/bin:\$PATH"
         cd $src
         git checkout -q -f --detach refs/deploy/head
-        $install
+        cargo install --path komrade
+        $services
     EOF
 
 # Build the console WASM bundle (debug)
