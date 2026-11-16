@@ -97,27 +97,34 @@ pub struct WorkspaceWorktree {
 }
 
 impl WorkspaceWorktree {
-    /// The tmux session a plain worktree gets: named after its directory
-    /// and the one that directory is in.
+    /// The tmux session a plain worktree gets: named after where it is.
     pub fn pty_name(&self) -> PtyName {
         Self::pty_name_at(&self.path)
     }
 
-    /// The tmux session the plain worktree at `path` gets.
+    /// The tmux session the plain worktree at `path` gets: its path below
+    /// the home directory, or all of it elsewhere.
     ///
-    /// The directory alone does not tell worktrees apart: every repository
-    /// has a `main`. With the directory above it, `komrade/main` is not
-    /// `herdr/main`. `.` and `:` are special in a tmux target, so they
-    /// become `_`.
+    /// Nothing shorter tells every worktree from every other: every
+    /// repository has a `main`, and two of them may both keep it in a
+    /// `0.19`.
     pub fn pty_name_at(path: &Path) -> PtyName {
-        fn name(dir: &Path) -> Option<std::borrow::Cow<'_, str>> {
-            dir.file_name().map(|name| name.to_string_lossy())
-        }
-        let dir_name = name(path).unwrap_or_default();
-        let named = match path.parent().and_then(name) {
-            Some(above) => format!("{above}/{dir_name}"),
-            None => dir_name.into_owned(),
-        };
+        Self::pty_name_below(dirs::home_dir().as_deref(), path)
+    }
+
+    /// `.` and `:` are special in a tmux target, so they become `_`.
+    fn pty_name_below(home: Option<&Path>, path: &Path) -> PtyName {
+        let below = home
+            .and_then(|home| path.strip_prefix(home).ok())
+            .unwrap_or(path);
+        let named = below
+            .components()
+            .filter_map(|part| match part {
+                std::path::Component::Normal(name) => Some(name.to_string_lossy()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join("/");
         PtyName::new(named.replace(['.', ':'], "_"))
     }
 }
@@ -774,23 +781,32 @@ mod tests {
     }
 
     #[test]
-    fn worktrees_called_the_same_in_two_repositories_get_their_own_tmux_session() {
-        let komrade = WorkspaceWorktree::pty_name_at(Path::new("/git/komrade/main"));
-        let herdr = WorkspaceWorktree::pty_name_at(Path::new("/git/herdr/main"));
+    fn worktrees_called_the_same_get_their_own_tmux_session() {
+        let home = Path::new("/home/tom");
+        let name =
+            |path: &str| WorkspaceWorktree::pty_name_below(Some(home), Path::new(path)).to_string();
 
-        assert_eq!(komrade, PtyName::new("komrade/main"));
-        assert_eq!(herdr, PtyName::new("herdr/main"));
+        assert_eq!(name("/home/tom/git/komrade/main"), "git/komrade/main");
+        assert_eq!(name("/home/tom/git/herdr/main"), "git/herdr/main");
+        assert_eq!(
+            name("/home/tom/git/kannika/0.19/main"),
+            "git/kannika/0_19/main"
+        );
+        assert_eq!(name("/home/tom/git/kp/0.19/main"), "git/kp/0_19/main");
     }
 
     #[test]
-    fn a_tmux_session_name_has_nothing_tmux_reads_as_a_target() {
-        let named = WorkspaceWorktree::pty_name_at(Path::new("/git/my.app/v0.13:fix"));
+    fn a_worktree_outside_the_home_directory_is_named_after_all_of_its_path() {
+        let home = Path::new("/home/tom");
+        let name =
+            |home, path: &str| WorkspaceWorktree::pty_name_below(home, Path::new(path)).to_string();
 
-        assert_eq!(named, PtyName::new("my_app/v0_13_fix"));
         assert_eq!(
-            WorkspaceWorktree::pty_name_at(Path::new("/main")),
-            PtyName::new("main")
+            name(Some(home), "/srv/my.app/v0.13:fix"),
+            "srv/my_app/v0_13_fix"
         );
+        assert_eq!(name(Some(home), "/home/tomas/main"), "home/tomas/main");
+        assert_eq!(name(None, "/home/tom/main"), "home/tom/main");
     }
 
     #[test]
