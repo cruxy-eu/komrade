@@ -3,7 +3,8 @@ use exn::{Result, ResultExt, bail};
 use serde::{Deserialize, Serialize};
 use std::io::ErrorKind;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::SystemTime;
 
 /// A machine this daemon trusts: it may connect, and it can be reached.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -21,12 +22,28 @@ struct MachinesFile {
     machines: Vec<MachineEntry>,
 }
 
-/// The machines a daemon trusts, kept in one file that is read on every
-/// question, so an edit by hand counts at once.
+/// What tells one content of the file from the next without reading it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Stamp {
+    modified: SystemTime,
+    len: u64,
+}
+
+/// The file as it was read last.
+#[derive(Debug)]
+struct Read {
+    stamp: Stamp,
+    machines: Vec<MachineEntry>,
+}
+
+/// The machines a daemon trusts, kept in one file. Every question looks at
+/// the file and reads it again when it changed, so an edit by hand counts
+/// at once.
 #[derive(Debug, Clone)]
 pub struct Machines {
     path: PathBuf,
     writing: Arc<Mutex<()>>,
+    read: Arc<Mutex<Option<Read>>>,
 }
 
 impl Machines {
@@ -34,18 +51,39 @@ impl Machines {
         Self {
             path,
             writing: Arc::default(),
+            read: Arc::default(),
         }
     }
 
     pub fn list(&self) -> Result<Vec<MachineEntry>, NetError> {
         let failed = || NetError::Machines(self.path.clone());
-        match std::fs::read_to_string(&self.path) {
-            Ok(text) => Ok(toml::from_str::<MachinesFile>(&text)
-                .or_raise(failed)?
-                .machines),
-            Err(e) if e.kind() == ErrorKind::NotFound => Ok(Vec::new()),
-            Err(e) => Err(e).or_raise(failed),
+        let stamp = match std::fs::metadata(&self.path) {
+            Ok(file) => Stamp {
+                modified: file.modified().or_raise(failed)?,
+                len: file.len(),
+            },
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(e) => return Err(e).or_raise(failed),
+        };
+        let mut read = self.read();
+        if let Some(read) = read.as_ref().filter(|read| read.stamp == stamp) {
+            return Ok(read.machines.clone());
         }
+        *read = None;
+        let machines = match std::fs::read_to_string(&self.path) {
+            Ok(text) => {
+                toml::from_str::<MachinesFile>(&text)
+                    .or_raise(failed)?
+                    .machines
+            }
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(e) => return Err(e).or_raise(failed),
+        };
+        *read = Some(Read {
+            stamp,
+            machines: machines.clone(),
+        });
+        Ok(machines)
     }
 
     /// Whether the machine `id` is trusted. A list that cannot be read
@@ -74,17 +112,19 @@ impl Machines {
         self.write(machines)
     }
 
-    /// Trust `entry` under its name, or under its name and the start of its
-    /// id when another machine has that name.
+    /// Trust `entry` under the name it gives itself, or under that name and
+    /// the start of its id when another machine has it. A machine that is
+    /// known already keeps the name it has here.
     pub fn add_renaming(&self, mut entry: MachineEntry) -> Result<MachineEntry, NetError> {
-        entry.name = Self::as_name(&entry.name);
-        let taken = self
-            .list()?
-            .iter()
-            .any(|m| m.name == entry.name && m.id != entry.id);
-        if taken {
-            let id = entry.id.to_string();
-            entry.name = format!("{}-{}", entry.name, &id[..8]);
+        let machines = self.list()?;
+        if let Some(known) = machines.iter().find(|m| m.id == entry.id) {
+            entry.name = known.name.clone();
+        } else {
+            entry.name = Self::as_name(&entry.name);
+            if machines.iter().any(|m| m.name == entry.name) {
+                let id = entry.id.to_string();
+                entry.name = format!("{}-{}", entry.name, &id[..8]);
+            }
         }
         self.add(entry.clone())?;
         Ok(entry)
@@ -103,9 +143,11 @@ impl Machines {
     }
 
     /// Whether `name` can name a machine: it is typed in commands and is
-    /// part of a URL.
+    /// one segment of a URL, so it starts with a letter or a digit (`.` and
+    /// `..` mean something else there).
     pub fn is_name(name: &str) -> bool {
-        !name.is_empty() && name.chars().all(Self::is_name_char)
+        name.starts_with(|c: char| c.is_ascii_alphanumeric())
+            && name.chars().all(Self::is_name_char)
     }
 
     /// `text` as a machine's name, for a name this machine did not choose.
@@ -114,10 +156,11 @@ impl Machines {
             .chars()
             .map(|c| if Self::is_name_char(c) { c } else { '-' })
             .collect();
+        let name = name.trim_start_matches(|c: char| !c.is_ascii_alphanumeric());
         if name.is_empty() {
             "machine".to_string()
         } else {
-            name
+            name.to_string()
         }
     }
 
@@ -131,7 +174,17 @@ impl Machines {
         if let Some(dir) = self.path.parent() {
             std::fs::create_dir_all(dir).or_raise(failed)?;
         }
-        std::fs::write(&self.path, text).or_raise(failed)
+        // Renamed into place, so nobody ever reads half a list and a crash
+        // leaves the list that was there.
+        let unfinished = self.path.with_extension("toml.tmp");
+        std::fs::write(&unfinished, text).or_raise(failed)?;
+        std::fs::rename(&unfinished, &self.path).or_raise(failed)?;
+        *self.read() = None;
+        Ok(())
+    }
+
+    fn read(&self) -> MutexGuard<'_, Option<Read>> {
+        self.read.lock().unwrap_or_else(|e| e.into_inner())
     }
 }
 
@@ -217,7 +270,7 @@ mod tests {
     fn a_name_is_something_to_type() {
         let (_dir, machines) = machines();
 
-        for name in ["", "dev box", "dev/box"] {
+        for name in ["", "dev box", "dev/box", ".", "..", "-dev", ".dev"] {
             let error = machines.add(entry(name)).unwrap_err();
             assert!(matches!(&*error, NetError::InvalidName(_)), "{name:?}");
         }
@@ -231,6 +284,66 @@ mod tests {
         let added = machines.add_renaming(entry("Tom's MacBook")).unwrap();
 
         assert_eq!(added.name, "Tom-s-MacBook");
+    }
+
+    #[test]
+    fn a_name_of_dots_becomes_one_that_can_be_typed() {
+        let (_dir, machines) = machines();
+
+        let dots = machines.add_renaming(entry("..")).unwrap();
+        let hidden = machines.add_renaming(entry(".local")).unwrap();
+
+        assert_eq!(dots.name, "machine");
+        assert_eq!(hidden.name, "local");
+    }
+
+    #[test]
+    fn a_known_machine_keeps_the_name_it_was_given() {
+        let (_dir, machines) = machines();
+        let devbox = entry("dev1");
+        machines.add(devbox.clone()).unwrap();
+
+        let added = machines
+            .add_renaming(MachineEntry {
+                name: "devbox".to_string(),
+                relay_url: Some("https://other.example/".to_string()),
+                ..devbox.clone()
+            })
+            .unwrap();
+
+        assert_eq!(added.name, "dev1");
+        let listed = machines.list().unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].name, "dev1");
+        assert_eq!(
+            listed[0].relay_url.as_deref(),
+            Some("https://other.example/")
+        );
+    }
+
+    #[test]
+    fn an_edit_by_hand_counts_at_once() {
+        let (_dir, machines) = machines();
+        let devbox = entry("devbox");
+        machines.add(devbox.clone()).unwrap();
+        assert!(machines.allows(devbox.id));
+
+        std::fs::write(&machines.path, "").unwrap();
+
+        assert!(!machines.allows(devbox.id));
+    }
+
+    #[test]
+    fn nothing_is_left_beside_the_list_after_writing_it() {
+        let (dir, machines) = machines();
+        machines.add(entry("devbox")).unwrap();
+
+        let files: Vec<_> = std::fs::read_dir(dir.path().join("config"))
+            .unwrap()
+            .map(|file| file.unwrap().file_name())
+            .collect();
+
+        assert_eq!(files, ["machines.toml"]);
     }
 
     #[test]

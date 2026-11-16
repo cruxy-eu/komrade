@@ -126,6 +126,7 @@ idle_after = "15m"
 
 # The relay other machines find this one through.
 # Machines that pair should use the same one.
+# Empty for no relay: only machines on the same network then reach this one.
 # User config only. Default: https://relay.home.cruxy.eu
 relay_url = "https://relay.home.cruxy.eu"
 

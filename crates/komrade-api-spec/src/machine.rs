@@ -14,6 +14,8 @@ pub struct MachineSummary {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PairResponse {
     pub ticket: String,
+    /// How many seconds from now the ticket still pairs.
+    pub expires_in_secs: u64,
 }
 
 /// Pair with the machine that handed out `ticket` and call it `name`.
@@ -60,9 +62,10 @@ mod tests {
     fn pair_response_roundtrip() {
         let response = PairResponse {
             ticket: "komradeabc".to_string(),
+            expires_in_secs: 600,
         };
         let json = serde_json::to_string(&response).unwrap();
-        assert_eq!(json, r#"{"ticket":"komradeabc"}"#);
+        assert_eq!(json, r#"{"ticket":"komradeabc","expires_in_secs":600}"#);
         assert_eq!(
             serde_json::from_str::<PairResponse>(&json).unwrap(),
             response

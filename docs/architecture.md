@@ -173,6 +173,7 @@ Pairing uses tickets:
 
 What machines say to each other, and how it is written as bytes, is `komrade-protocol`; `komrade-net` only moves those bytes over iroh, so speaking another protocol is replacing that crate.
 A daemon starts when its relay does not answer, and exits with an error when `relay_url` is not a URL.
+When it cannot join the mesh for another reason (its key cannot be read, the endpoint cannot bind) it runs without it and refuses what concerns machines.
 
 `komrade machine pair --client` does the same for a browser, which stores its keypair in IndexedDB.
 

@@ -10,7 +10,9 @@ pub enum NetError {
     Machines(PathBuf),
     #[error("a machine named `{0}` already exists")]
     NameTaken(String),
-    #[error("`{0}` cannot be a machine's name; use letters, digits, `-`, `_` and `.`")]
+    #[error(
+        "`{0}` cannot be a machine's name; start with a letter or digit, then letters, digits, `-`, `_` and `.`"
+    )]
     InvalidName(String),
     #[error("no machine named `{0}`")]
     UnknownMachine(String),
@@ -24,7 +26,7 @@ pub enum NetError {
     Bind,
     #[error("the relay did not answer, so no other machine can reach this one")]
     Offline,
-    #[error("could not reach the machine")]
+    #[error("the machine did not answer in time; asking again with the same ticket is safe")]
     Unreachable,
     #[error("the machine refused to pair: {0}")]
     Refused(PairRefused),

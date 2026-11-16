@@ -39,7 +39,7 @@ impl Mesh {
     const MACHINE_ALPN: &[u8] = b"komrade/machine/1";
 
     /// How long a ticket pairs.
-    const INVITE_LASTS: Duration = Duration::from_secs(10 * 60);
+    pub const INVITE_LASTS: Duration = Duration::from_secs(10 * 60);
 
     /// How long the relay gets to answer before a ticket is handed out.
     const ONLINE_WAIT: Duration = Duration::from_secs(10);

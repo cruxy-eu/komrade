@@ -7,7 +7,7 @@ use komrade_daemon::{AgentDirs, CoreServer, ServeOpts, Service, ServiceKind};
 use komrade_dirs::{KomradeDirs, RepoDir};
 use komrade_machine::prelude::*;
 use komrade_machine::{Client, ConfigResolver};
-use komrade_net::{Identity, Machines, Mesh, MeshOpts};
+use komrade_net::{Identity, Machines, Mesh, MeshOpts, NetError};
 
 use crate::cmd::CmdError;
 use crate::cmd::global::current_repo;
@@ -115,37 +115,48 @@ pub fn daemon_uninstall() -> Result<(), CmdError> {
 }
 
 /// This daemon's place among the other machines: its own key and the
-/// machines it trusts, reachable through the relay at `relay_url`.
+/// machines it trusts, reachable through the relay at `relay_url`, or
+/// through none when that is empty.
 ///
 /// A relay that does not answer does not keep the daemon from starting;
-/// the mesh keeps trying it.
-async fn mesh(dirs: &KomradeDirs, relay_url: &str) -> Result<Mesh, CmdError> {
-    let identity = Identity::load_or_create(&dirs.secret_key())
-        .or_raise(|| CmdError::failed("Failed to load the daemon's secret key"))?;
-    let mesh = Mesh::bind(MeshOpts {
-        identity,
-        machines: Machines::new(dirs.machines()),
-        name: hostname(),
-        relay_url: Some(relay_url.to_string()),
-    })
-    .await
-    .or_raise(|| CmdError::failed("Failed to join the mesh"))?;
-    tracing::info!(id = %mesh.id(), relay = relay_url, "joined the mesh");
-    Ok(mesh)
+/// the mesh keeps trying it. Nor does anything else that keeps it out of
+/// the mesh, which gives `None`: the daemon then serves everything but its
+/// machines. Only a `relay_url` that is no URL is an error, as it is the
+/// configuration that is wrong.
+async fn mesh(dirs: &KomradeDirs, relay_url: &str) -> Result<Option<Mesh>, CmdError> {
+    let joined = async {
+        let identity = Identity::load_or_create(&dirs.secret_key())?;
+        Mesh::bind(MeshOpts {
+            identity,
+            machines: Machines::new(dirs.machines()),
+            name: hostname(),
+            relay_url: (!relay_url.is_empty()).then(|| relay_url.to_string()),
+        })
+        .await
+    };
+    match joined.await {
+        Ok(mesh) => {
+            tracing::info!(id = %mesh.id(), relay = relay_url, "joined the mesh");
+            Ok(Some(mesh))
+        }
+        Err(error) if matches!(&*error, NetError::RelayUrl(_)) => {
+            Err(error).or_raise(|| CmdError::failed("`relay_url` in [daemon] is not a URL"))
+        }
+        Err(error) => {
+            tracing::warn!(?error, "running without the mesh: could not join it");
+            Ok(None)
+        }
+    }
 }
 
 /// What this machine calls itself to the ones it pairs with: its host name
 /// without the domain.
 fn hostname() -> String {
-    std::process::Command::new("hostname")
-        .output()
-        .ok()
-        .and_then(|output| {
-            let name = String::from_utf8_lossy(&output.stdout);
-            let short = name.trim().split('.').next()?.to_string();
-            (!short.is_empty()).then_some(short)
-        })
-        .unwrap_or_else(|| "machine".to_string())
+    let name = gethostname::gethostname();
+    match name.to_string_lossy().split('.').next() {
+        Some(short) if !short.is_empty() => short.to_string(),
+        _ => "machine".to_string(),
+    }
 }
 
 pub async fn daemon(args: DaemonArgs) -> Result<(), CmdError> {

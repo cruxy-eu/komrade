@@ -14,7 +14,10 @@ pub async fn list<S: ServerOps>(
     Ok(Json(ops.machines().list().await?))
 }
 
-/// `POST /api/machines/pair` — hand out a pairing ticket.
+/// `POST /api/pair` — hand out a pairing ticket.
+///
+/// Not below `/api/machines`, where it would take the place of a machine
+/// called `pair`.
 pub async fn pair<S: ServerOps>(
     State(ops): State<Arc<S>>,
 ) -> Result<Json<PairResponse>, ServerError> {
@@ -72,11 +75,7 @@ mod tests {
         let app = router(Arc::new(TestOps::default()));
 
         let response = app
-            .oneshot(
-                Request::post("/api/machines/pair")
-                    .body(Body::empty())
-                    .unwrap(),
-            )
+            .oneshot(Request::post("/api/pair").body(Body::empty()).unwrap())
             .await
             .unwrap();
 
@@ -128,5 +127,21 @@ mod tests {
 
         assert_eq!(known.status(), StatusCode::OK);
         assert_eq!(unknown.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn a_machine_called_pair_can_be_removed() {
+        let app = router(Arc::new(TestOps::default()));
+
+        let response = app
+            .oneshot(
+                Request::delete("/api/machines/pair")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
     }
 }

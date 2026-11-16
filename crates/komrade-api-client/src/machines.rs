@@ -21,7 +21,7 @@ impl MachinesApi<'_> {
 
     /// Have the daemon hand out a ticket another machine can pair with.
     pub async fn pair(&self) -> Result<PairResponse, RequestError<MachinesError>> {
-        self.0.post_json("/machines/pair", &()).await
+        self.0.post_json("/pair", &()).await
     }
 
     /// Pair with the machine that handed out the request's ticket.

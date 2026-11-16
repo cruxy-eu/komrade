@@ -77,8 +77,19 @@ impl std::fmt::Debug for PairHandler {
 }
 
 impl PairHandler {
+    /// How long a machine gets to ask and to take its answer.
+    const ANSWER_WAIT: Duration = Duration::from_secs(20);
+
+    /// A machine that is trusted already is told so again, whatever ticket
+    /// it holds: it gains nothing, and a machine that never got the first
+    /// answer can ask once more.
     fn pair(&self, asking: MachineId, request: PairRequest) -> Result<(), PairRefused> {
-        self.invites.redeem(&request.secret)?;
+        if let Err(refused) = self.invites.redeem(&request.secret) {
+            return match self.machines.allows(asking) {
+                true => Ok(()),
+                false => Err(refused),
+            };
+        }
         let entry = MachineEntry {
             name: request.name,
             id: asking,
@@ -99,6 +110,18 @@ impl PairHandler {
 
 impl ProtocolHandler for PairHandler {
     async fn accept(&self, connection: Connection) -> Result<(), AcceptError> {
+        match tokio::time::timeout(Self::ANSWER_WAIT, self.answer(&connection)).await {
+            Ok(answered) => answered,
+            Err(_) => {
+                connection.close(408u32.into(), b"too slow");
+                Ok(())
+            }
+        }
+    }
+}
+
+impl PairHandler {
+    async fn answer(&self, connection: &Connection) -> Result<(), AcceptError> {
         let asking = MachineId(connection.remote_id());
         let (mut send, mut recv) = connection.accept_bi().await?;
         let bytes = recv

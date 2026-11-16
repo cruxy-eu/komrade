@@ -9,13 +9,24 @@ use komrade_net::{MachineEntry, Mesh, PairTicket};
 
 use crate::error::IntoServerError;
 
+/// Without a mesh, which is when the daemon could not join it, every
+/// question about machines is refused.
 pub struct CoreMachines {
-    mesh: Mesh,
+    mesh: Option<Mesh>,
 }
 
 impl CoreMachines {
-    pub(crate) fn new(mesh: Mesh) -> Self {
+    pub(crate) fn new(mesh: Option<Mesh>) -> Self {
         Self { mesh }
+    }
+
+    fn mesh(&self) -> Result<&Mesh, ServerError> {
+        self.mesh.as_ref().ok_or_else(|| {
+            ServerError::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "this daemon could not join the mesh when it started; its log says why",
+            )
+        })
     }
 
     fn summary(machine: MachineEntry, reachable: bool) -> MachineSummary {
@@ -31,13 +42,13 @@ impl MachinesOps for CoreMachines {
     #[allow(clippy::manual_async_fn)]
     fn list(&self) -> impl Future<Output = Result<Vec<MachineSummary>, ServerError>> + Send {
         async move {
-            let machines = self
-                .mesh
+            let mesh = self.mesh()?;
+            let machines = mesh
                 .machines()
                 .list()
                 .map_err(IntoServerError::into_server_error)?;
             let reachable =
-                futures::future::join_all(machines.iter().map(|m| self.mesh.reaches(m))).await;
+                futures::future::join_all(machines.iter().map(|m| mesh.reaches(m))).await;
             Ok(machines
                 .into_iter()
                 .zip(reachable)
@@ -50,12 +61,13 @@ impl MachinesOps for CoreMachines {
     fn pair(&self) -> impl Future<Output = Result<PairResponse, ServerError>> + Send {
         async move {
             let ticket = self
-                .mesh
+                .mesh()?
                 .invite()
                 .await
                 .map_err(IntoServerError::into_server_error)?;
             Ok(PairResponse {
                 ticket: ticket.to_string(),
+                expires_in_secs: Mesh::INVITE_LASTS.as_secs(),
             })
         }
     }
@@ -71,7 +83,7 @@ impl MachinesOps for CoreMachines {
                     ServerError::new(StatusCode::UNPROCESSABLE_ENTITY, e.to_string())
                 })?;
             let machine = self
-                .mesh
+                .mesh()?
                 .pair(&request.name, &ticket)
                 .await
                 .map_err(IntoServerError::into_server_error)?;
@@ -82,7 +94,7 @@ impl MachinesOps for CoreMachines {
     #[allow(clippy::manual_async_fn)]
     fn remove(&self, name: String) -> impl Future<Output = Result<(), ServerError>> + Send {
         async move {
-            self.mesh
+            self.mesh()?
                 .machines()
                 .remove(&name)
                 .map(|_| ())

@@ -89,7 +89,10 @@ pub async fn machine_pair(args: MachineArgs) -> Result<(), CmdError> {
     let daemon = LocalDaemon::at(args)?;
     let pair = daemon.answer(daemon.client.machines().pair().await)?;
 
-    eprintln!("On the other machine, within 10 minutes, run:");
+    eprintln!(
+        "On the other machine, within {} minutes, run:",
+        pair.expires_in_secs / 60
+    );
     eprintln!();
     eprintln!("  komrade machine add <name> <ticket>");
     eprintln!();

@@ -47,13 +47,13 @@ impl CoreServer {
     /// this machine and the [`OverviewRefresher`] that keeps the overview
     /// fresh; the caller decides which of them to run. What it polls is
     /// kept in the file at `polling`. `mesh` is its place among the other
-    /// machines.
+    /// machines; without one it serves everything but them.
     pub fn new(
         client: Client<DefaultContext>,
         store: SqliteStore,
         agents: AgentDirs,
         polling: PathBuf,
-        mesh: komrade_net::Mesh,
+        mesh: Option<komrade_net::Mesh>,
     ) -> (Self, Reconciler, OverviewRefresher) {
         let events = EventBus::new();
         let nudge = Nudge::new();

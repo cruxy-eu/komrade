@@ -17,27 +17,34 @@ impl Identity {
     /// by its owner only, when there is none yet.
     pub fn load_or_create(file: &Path) -> Result<Self, NetError> {
         let failed = || NetError::Key(file.to_path_buf());
-        match std::fs::read_to_string(file) {
-            Ok(text) => text.trim().parse().map(Self).or_raise(failed),
-            Err(e) if e.kind() == ErrorKind::NotFound => {
-                let identity = Self::generate();
-                identity.keep(file).or_raise(failed)?;
-                Ok(identity)
-            }
-            Err(e) => Err(e).or_raise(failed),
+        if !file.exists() {
+            Self::generate().keep(file).or_raise(failed)?;
         }
+        std::fs::read_to_string(file)
+            .or_raise(failed)?
+            .trim()
+            .parse()
+            .map(Self)
+            .or_raise(failed)
     }
 
     pub fn id(&self) -> MachineId {
         MachineId(self.0.public())
     }
 
+    /// Keep this identity in `file`, unless one is kept there already.
+    ///
+    /// The key is written beside `file` and linked into place, so `file`
+    /// is never there without a whole key in it, and of two daemons that
+    /// start at once one keeps its key and the other finds it.
     fn keep(&self, file: &Path) -> std::io::Result<()> {
         use std::io::Write;
 
         if let Some(dir) = file.parent() {
             std::fs::create_dir_all(dir)?;
         }
+        let unfinished = file.with_extension(format!("key.{}.tmp", std::process::id()));
+        let _ = std::fs::remove_file(&unfinished);
         let mut options = std::fs::OpenOptions::new();
         options.write(true).create_new(true);
         #[cfg(unix)]
@@ -48,7 +55,17 @@ impl Identity {
             .iter()
             .map(|b| format!("{b:02x}"))
             .collect();
-        writeln!(options.open(file)?, "{hex}")
+        let kept = (|| {
+            let mut key = options.open(&unfinished)?;
+            writeln!(key, "{hex}")?;
+            key.sync_all()?;
+            match std::fs::hard_link(&unfinished, file) {
+                Err(e) if e.kind() != ErrorKind::AlreadyExists => Err(e),
+                _ => Ok(()),
+            }
+        })();
+        let _ = std::fs::remove_file(&unfinished);
+        kept
     }
 }
 
@@ -78,6 +95,40 @@ mod tests {
 
         let mode = std::fs::metadata(&file).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o600);
+    }
+
+    #[test]
+    fn an_empty_key_file_is_an_error_not_a_new_identity() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("secret.key");
+        std::fs::write(&file, "").unwrap();
+
+        assert!(Identity::load_or_create(&file).is_err());
+    }
+
+    #[test]
+    fn a_key_that_is_kept_already_is_not_replaced() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("secret.key");
+        let first = Identity::load_or_create(&file).unwrap();
+
+        Identity::generate().keep(&file).unwrap();
+
+        assert_eq!(Identity::load_or_create(&file).unwrap().id(), first.id());
+    }
+
+    #[test]
+    fn nothing_is_left_beside_the_key_after_keeping_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("secret.key");
+
+        Identity::load_or_create(&file).unwrap();
+
+        let files: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|file| file.unwrap().file_name())
+            .collect();
+        assert_eq!(files, ["secret.key"]);
     }
 
     #[test]

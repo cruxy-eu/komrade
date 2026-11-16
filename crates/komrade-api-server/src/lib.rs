@@ -41,7 +41,7 @@ pub fn router<S: ServerOps>(ops: Arc<S>) -> Router {
             "/machines",
             get(routes::machines::list::<S>).post(routes::machines::add::<S>),
         )
-        .route("/machines/pair", post(routes::machines::pair::<S>))
+        .route("/pair", post(routes::machines::pair::<S>))
         .route("/machines/{name}", delete(routes::machines::remove::<S>))
         .route("/workflow", get(routes::workflow::get::<S>))
         .with_state(ops);
@@ -107,6 +107,7 @@ mod test_support {
             async {
                 Ok(komrade_api_spec::PairResponse {
                     ticket: "komradeticket".to_string(),
+                    expires_in_secs: 600,
                 })
             }
         }

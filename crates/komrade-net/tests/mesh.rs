@@ -181,6 +181,36 @@ async fn a_machine_that_is_gone_is_not_reached() {
     assert!(!laptop.reaches(&devbox_as_seen).await);
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_machine_that_never_got_its_answer_can_ask_again() {
+    let fleet = Fleet::run().await;
+    let laptop = fleet.machine("laptop").await;
+    let devbox = fleet.machine("devbox").await;
+    let ticket = devbox.invite().await.unwrap();
+    laptop.pair("devbox", &ticket).await.unwrap();
+    laptop.machines().remove("devbox").unwrap();
+
+    laptop.pair("devbox", &ticket).await.unwrap();
+
+    assert!(laptop.machines().allows(devbox.id()));
+    assert_eq!(devbox.machines().list().unwrap().len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn being_paired_again_keeps_the_name_that_was_chosen() {
+    let fleet = Fleet::run().await;
+    let laptop = fleet.machine("laptop").await;
+    let devbox = fleet.machine("devbox").await;
+    let from_devbox = devbox.invite().await.unwrap();
+    laptop.pair("dev1", &from_devbox).await.unwrap();
+
+    let from_laptop = laptop.invite().await.unwrap();
+    devbox.pair("laptop", &from_laptop).await.unwrap();
+
+    assert_eq!(named(&laptop, "dev1").id, devbox.id());
+    assert_eq!(laptop.machines().list().unwrap().len(), 1);
+}
+
 fn alone(dir: &TempDir, relay_url: &str) -> MeshOpts {
     MeshOpts {
         identity: Identity::load_or_create(&dir.path().join("secret.key")).unwrap(),
