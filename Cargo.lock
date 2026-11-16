@@ -4703,6 +4703,7 @@ name = "komrade-daemon"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "backon",
  "chrono",
  "dirs",
  "exn",

@@ -27,6 +27,7 @@ komrade-orchestrator.workspace = true
 kibernetika-controller-runtime.workspace = true
 komrade-agent.workspace = true
 futures.workspace = true
+backon.workspace = true
 exn.workspace = true
 thiserror.workspace = true
 serde.workspace = true

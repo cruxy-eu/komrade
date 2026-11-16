@@ -1,8 +1,10 @@
 //! komrade's processes as per-user services that start at login: a launchd
 //! agent on macOS, a systemd user unit on Linux.
 
+use backon::{BlockingRetryable, ConstantBuilder};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::Duration;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ServiceError {
@@ -224,14 +226,7 @@ impl ServiceManager {
                     "launchctl",
                     &["bootout", &Self::launchd_target(uid, service.kind)],
                 );
-                Self::run(
-                    "launchctl",
-                    &[
-                        "bootstrap",
-                        &format!("gui/{uid}"),
-                        &definition.to_string_lossy(),
-                    ],
-                )?;
+                Self::bootstrap(uid, &definition)?;
             }
             Self::Systemd { .. } => {
                 Self::run("systemctl", &["--user", "daemon-reload"])?;
@@ -300,6 +295,23 @@ impl ServiceManager {
             path: path.to_path_buf(),
             source,
         })
+    }
+
+    /// Load the service defined at `definition`.
+    ///
+    /// `bootout` returns before the earlier service is gone, and until it
+    /// is, launchd refuses this with an input/output error; so it is asked
+    /// again for a while.
+    fn bootstrap(uid: &str, definition: &Path) -> Result<(), ServiceError> {
+        let domain = format!("gui/{uid}");
+        let definition = definition.to_string_lossy();
+        (|| Self::run("launchctl", &["bootstrap", &domain, &definition]))
+            .retry(
+                ConstantBuilder::new()
+                    .with_delay(Duration::from_millis(250))
+                    .with_max_times(20),
+            )
+            .call()
     }
 
     fn launchd_target(uid: &str, kind: ServiceKind) -> String {
