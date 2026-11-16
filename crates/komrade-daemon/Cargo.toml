@@ -42,4 +42,5 @@ rust-embed = { workspace = true, optional = true }
 
 [dev-dependencies]
 tempfile.workspace = true
+tower = { version = "0.5", features = ["util"] }
 tokio = { workspace = true, features = ["test-util"] }

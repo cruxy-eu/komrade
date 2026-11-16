@@ -11,12 +11,34 @@ use axum::routing::{delete, get, post};
 pub use error::ServerError;
 pub use ops::{IssuesOps, MachinesOps, OverviewOps, ServerOps, SessionsOps, WorkflowOps};
 
-/// Build the API router over a `ServerOps` implementation.
+/// Build the API router over a `ServerOps` implementation: everything,
+/// also what only the user the daemon runs as may ask.
 ///
 /// All API routes are nested under `/api`, leaving the root free for the
 /// composition root to serve the console bundle as a fallback.
 pub fn router<S: ServerOps>(ops: Arc<S>) -> Router {
-    let api = Router::new()
+    let machines = Router::new()
+        .route(
+            "/machines",
+            get(routes::machines::list::<S>).post(routes::machines::add::<S>),
+        )
+        .route("/pair", post(routes::machines::pair::<S>))
+        .route("/machines/{name}", delete(routes::machines::remove::<S>));
+    nested(public::<S>().merge(machines), ops)
+}
+
+/// The API router without what decides who may connect to this machine:
+/// for where the one asking is not known to be the user the daemon runs as.
+pub fn public_router<S: ServerOps>(ops: Arc<S>) -> Router {
+    nested(public::<S>(), ops)
+}
+
+fn nested<S: ServerOps>(api: Router<Arc<S>>, ops: Arc<S>) -> Router {
+    Router::new().nest("/api", api.with_state(ops))
+}
+
+fn public<S: ServerOps>() -> Router<Arc<S>> {
+    Router::new()
         .route("/health", get(routes::health::health::<S>))
         .route("/polling", post(routes::health::set_polling::<S>))
         .route("/events", get(routes::events::events::<S>))
@@ -37,15 +59,7 @@ pub fn router<S: ServerOps>(ops: Arc<S>) -> Router {
             "/issues/{number}/disable",
             post(routes::issues::disable::<S>),
         )
-        .route(
-            "/machines",
-            get(routes::machines::list::<S>).post(routes::machines::add::<S>),
-        )
-        .route("/pair", post(routes::machines::pair::<S>))
-        .route("/machines/{name}", delete(routes::machines::remove::<S>))
         .route("/workflow", get(routes::workflow::get::<S>))
-        .with_state(ops);
-    Router::new().nest("/api", api)
 }
 
 /// Bind `addr` and serve a composed [`Router`] until shutdown.

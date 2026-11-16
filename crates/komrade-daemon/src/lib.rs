@@ -12,6 +12,7 @@ mod console;
 mod convert;
 mod error;
 mod events;
+mod local;
 mod machines;
 mod mesh;
 mod ops;

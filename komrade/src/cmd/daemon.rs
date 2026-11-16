@@ -17,7 +17,9 @@ use crate::cmd::service::UserServices;
 #[derive(Args)]
 pub struct DaemonArgs {
     /// Address for the HTTP API (and the console, with --console). The API has
-    /// no authentication, so keep it on loopback unless other hosts must reach it.
+    /// no authentication, so keep it on loopback unless other hosts must reach
+    /// it: there it answers only requests made on this machine. Machines are
+    /// managed over the socket only.
     #[arg(long, env = "KOMRADE_LISTEN", default_value = "127.0.0.1:8080")]
     pub listen: SocketAddr,
 

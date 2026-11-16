@@ -12,11 +12,14 @@ use crate::console::Console;
 
 /// How the daemon serves.
 pub struct ServeOpts {
-    /// TCP address for the console and the HTTP API. Keep it on loopback
-    /// (`127.0.0.1`) unless the API should be reachable from other hosts: it
-    /// has no authentication.
+    /// TCP address for the console and the HTTP API, without what decides
+    /// who may connect to this machine. On loopback (`127.0.0.1`) it answers
+    /// only requests made on this machine, and no page from elsewhere. Keep
+    /// it there unless the API should be reachable from other hosts: it has
+    /// no authentication.
     pub listen: SocketAddr,
-    /// Unix socket the CLI talks to. Only the owning user can connect (0600).
+    /// Unix socket the CLI talks to, for the whole API. Only the owning user
+    /// can connect (0600).
     pub socket: PathBuf,
     /// Whether to serve the console next to the API. When false the daemon is
     /// API-only, whatever `assets` says and whether or not a bundle is embedded.
@@ -29,6 +32,9 @@ pub struct ServeOpts {
 /// Serve the API over `ops`, plus the console, until the server stops: on
 /// `opts.listen` over TCP, and on `opts.socket` for the CLI.
 ///
+/// Only the socket proves who asks, so only there machines are paired,
+/// added and removed.
+///
 /// `listening` is called once both are this daemon's: what must not start
 /// while another daemon may be running starts there.
 pub async fn serve<S: ServerOps>(
@@ -36,11 +42,17 @@ pub async fn serve<S: ServerOps>(
     opts: ServeOpts,
     listening: impl FnOnce(),
 ) -> io::Result<()> {
-    let mut app = komrade_api_server::router(ops);
-    if let Some(console) = console(&opts) {
-        app = console.mount(app);
+    let mut owner = komrade_api_server::router(Arc::clone(&ops));
+    let mut anyone = komrade_api_server::public_router(ops);
+    if let (Some(for_owner), Some(for_anyone)) = (console(&opts), console(&opts)) {
+        owner = for_owner.mount(owner);
+        anyone = for_anyone.mount(anyone);
     }
-    let app = app.layer(TraceLayer::new_for_http());
+    if opts.listen.ip().is_loopback() {
+        anyone = anyone.layer(axum::middleware::from_fn(crate::local::only));
+    }
+    let owner = owner.layer(TraceLayer::new_for_http());
+    let anyone = anyone.layer(TraceLayer::new_for_http());
 
     let tcp = TcpListener::bind(opts.listen).await?;
     tracing::info!("listening on {}", opts.listen);
@@ -48,7 +60,7 @@ pub async fn serve<S: ServerOps>(
     tracing::info!("listening on {}", opts.socket.display());
     listening();
 
-    tokio::try_join!(axum::serve(tcp, app.clone()), axum::serve(unix, app))?;
+    tokio::try_join!(axum::serve(tcp, anyone), axum::serve(unix, owner))?;
     Ok(())
 }
 
