@@ -42,7 +42,7 @@ pub async fn remove<S: ServerOps>(
 
 #[cfg(test)]
 mod tests {
-    use crate::{TestOps, router};
+    use crate::{TestOps, public_router, router};
     use axum::body::Body;
     use axum::http::{Request, StatusCode, header};
     use komrade_api_spec::{MachineSummary, PairResponse};
@@ -54,6 +54,31 @@ mod tests {
             .await
             .unwrap();
         serde_json::from_slice(&bytes).unwrap()
+    }
+
+    #[tokio::test]
+    async fn the_public_api_knows_no_machines() {
+        let app = public_router(Arc::new(TestOps::default()));
+        let asked = [
+            Request::get("/api/machines"),
+            Request::post("/api/machines"),
+            Request::post("/api/pair"),
+            Request::delete("/api/machines/devbox"),
+        ];
+
+        for request in asked {
+            let response = app
+                .clone()
+                .oneshot(request.body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::NOT_FOUND);
+        }
+        let health = app
+            .oneshot(Request::get("/api/health").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(health.status(), StatusCode::OK);
     }
 
     #[tokio::test]

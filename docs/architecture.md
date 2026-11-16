@@ -194,6 +194,7 @@ iroh is only for traffic between machines and from the console.
 
 The daemon's HTTP port (console, and the HTTP API for local tools) binds to `127.0.0.1` by default.
 The HTTP API has no authentication, so exposing it on other interfaces takes an explicit `--listen`.
+It therefore leaves out what decides who may connect to this machine: `/api/machines` and `/api/pair` are served on the Unix socket only.
 
 ## Transport abstraction
 
