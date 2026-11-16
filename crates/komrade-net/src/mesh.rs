@@ -19,8 +19,8 @@ pub struct MeshOpts {
     pub relay_url: Option<String>,
 }
 
-/// A daemon's place in the mesh: it answers the machines it trusts, pairs
-/// with new ones and reaches the ones it knows.
+/// A daemon's place in the mesh: it answers the machines that added it,
+/// pairs with new ones and reaches the ones it added.
 #[derive(Clone)]
 pub struct Mesh {
     inner: Arc<Inner>,
@@ -132,10 +132,11 @@ impl Mesh {
         })
     }
 
-    /// Pair with the machine that handed out `ticket` and trust it as
-    /// `name`. It trusts this machine from then on too.
+    /// Pair with the machine that handed out `ticket` and know it as
+    /// `name`. It lets this machine in from then on; this machine does not
+    /// let it in, unless it adds this machine in turn.
     ///
-    /// The machine is trusted here before it is asked, so that it is never
+    /// The machine is known here before it is asked, so that it is never
     /// asked for what cannot be kept here; that is undone when it refuses,
     /// does not answer, or nobody waits for the answer any longer.
     pub async fn pair(&self, name: &str, ticket: &PairTicket) -> Result<MachineEntry, NetError> {
@@ -149,6 +150,8 @@ impl Mesh {
             name: name.parse()?,
             id,
             relay_url: ticket.addr.relay_urls().next().map(ToString::to_string),
+            outbound: true,
+            inbound: before.as_ref().is_some_and(|before| before.inbound),
         };
         machines.add(entry.clone())?;
         let tentative = Tentative {
@@ -177,7 +180,7 @@ impl Mesh {
         }
     }
 
-    /// Whether `machine` answers right now and trusts this machine.
+    /// Whether `machine` answers right now and lets this machine in.
     pub async fn reaches(&self, machine: &MachineEntry) -> bool {
         let mut addr = EndpointAddr::new(machine.id.0);
         if let Some(url) = machine.relay_url.as_ref().and_then(|url| url.parse().ok()) {
@@ -232,7 +235,7 @@ impl Mesh {
     }
 }
 
-/// A machine trusted for as long as it takes to ask it to pair. Unless it
+/// A machine known for as long as it takes to ask it to pair. Unless it
 /// is kept, what was known about it before is put back, also when the one
 /// asking gives up half way.
 struct Tentative<'a> {

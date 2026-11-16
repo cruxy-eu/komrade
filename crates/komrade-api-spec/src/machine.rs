@@ -1,13 +1,20 @@
 use serde::{Deserialize, Serialize};
 
-/// A machine the daemon trusts, as shown in listings.
+/// A machine the daemon knows, as shown in listings.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MachineSummary {
     pub name: String,
     /// The machine's public key.
     pub id: String,
-    /// Whether it answered when the list was made.
+    /// Whether it answered when the list was made. Only a machine the
+    /// daemon added is asked.
     pub reachable: bool,
+    /// The daemon added it: it lets the daemon in.
+    #[serde(default)]
+    pub outbound: bool,
+    /// It added the daemon: it may connect to the daemon.
+    #[serde(default)]
+    pub inbound: bool,
 }
 
 /// A ticket another machine can pair with, once and for a while.
@@ -35,9 +42,14 @@ mod tests {
             name: "devbox".to_string(),
             id: "ab12".to_string(),
             reachable: true,
+            outbound: true,
+            inbound: false,
         };
         let json = serde_json::to_string(&summary).unwrap();
-        assert_eq!(json, r#"{"name":"devbox","id":"ab12","reachable":true}"#);
+        assert_eq!(
+            json,
+            r#"{"name":"devbox","id":"ab12","reachable":true,"outbound":true,"inbound":false}"#
+        );
         assert_eq!(
             serde_json::from_str::<MachineSummary>(&json).unwrap(),
             summary

@@ -36,6 +36,8 @@ impl CoreMachines {
             name: machine.name.into(),
             id: machine.id.to_string(),
             reachable,
+            outbound: machine.outbound,
+            inbound: machine.inbound,
         }
     }
 }
@@ -49,8 +51,13 @@ impl MachinesOps for CoreMachines {
                 .machines()
                 .list()
                 .map_err(IntoServerError::into_server_error)?;
-            let reachable =
-                futures::future::join_all(machines.iter().map(|m| mesh.reaches(m))).await;
+            // Only a machine this one added lets it in to be asked.
+            let reachable = futures::future::join_all(
+                machines
+                    .iter()
+                    .map(|m| async move { m.outbound && mesh.reaches(m).await }),
+            )
+            .await;
             Ok(machines
                 .into_iter()
                 .zip(reachable)

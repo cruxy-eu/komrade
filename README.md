@@ -51,17 +51,20 @@ komrade menubar install
 # Remove the menu bar item
 komrade menubar uninstall
 
-# Let two machines trust each other. On the one to add, print a ticket
+# Let this machine reach another one. On the one to reach, print a ticket
 # (it pairs once, within 10 minutes):
 komrade machine pair
 
-# On this machine, pair with it and give it a name:
+# On this machine, add it and give it a name. This machine then reaches
+# it; it does not reach this machine, unless it adds this machine too:
 komrade machine add devbox <ticket>
 
-# The machines this one trusts, and whether each answers
+# The machines this one reaches and whether each answers, and the ones
+# that may connect here
 komrade machine list
 
-# Stop trusting a machine (it has to remove this one too)
+# Forget a machine (one this machine added keeps letting it in until this
+# machine is removed there too)
 komrade machine rm devbox
 
 # Remove stale session entries (worktrees that no longer exist)

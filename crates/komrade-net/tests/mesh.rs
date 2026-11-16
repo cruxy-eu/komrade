@@ -42,7 +42,7 @@ fn named(mesh: &Mesh, name: &str) -> MachineEntry {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn pairing_makes_two_machines_trust_and_reach_each_other() {
+async fn adding_a_machine_lets_the_one_that_adds_reach_it() {
     let fleet = Fleet::run().await;
     let laptop = fleet.machine("laptop").await;
     let devbox = fleet.machine("devbox").await;
@@ -55,7 +55,42 @@ async fn pairing_makes_two_machines_trust_and_reach_each_other() {
     assert_eq!(added.relay_url, Some(fleet.testnet.relay_url()));
     assert_eq!(named(&devbox, "laptop").id, laptop.id());
     assert!(laptop.reaches(&named(&laptop, "dev1")).await);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_machine_that_was_added_does_not_reach_the_one_that_added_it() {
+    let fleet = Fleet::run().await;
+    let laptop = fleet.machine("laptop").await;
+    let devbox = fleet.machine("devbox").await;
+    let ticket = devbox.invite().await.unwrap();
+
+    laptop.pair("devbox", &ticket).await.unwrap();
+
+    assert!(devbox.machines().allows(laptop.id()));
+    assert!(!laptop.machines().allows(devbox.id()));
+    assert!(!devbox.reaches(&named(&devbox, "laptop")).await);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn two_machines_that_add_each_other_reach_each_other() {
+    let fleet = Fleet::run().await;
+    let laptop = fleet.machine("laptop").await;
+    let devbox = fleet.machine("devbox").await;
+    laptop
+        .pair("devbox", &devbox.invite().await.unwrap())
+        .await
+        .unwrap();
+
+    devbox
+        .pair("laptop", &laptop.invite().await.unwrap())
+        .await
+        .unwrap();
+
+    assert!(laptop.reaches(&named(&laptop, "devbox")).await);
     assert!(devbox.reaches(&named(&devbox, "laptop")).await);
+    for machine in [named(&laptop, "devbox"), named(&devbox, "laptop")] {
+        assert!(machine.outbound && machine.inbound);
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -118,6 +153,8 @@ async fn a_machine_that_was_never_paired_is_turned_away() {
         name: "devbox".parse().unwrap(),
         id: devbox.id(),
         relay_url: Some(fleet.testnet.relay_url()),
+        outbound: true,
+        inbound: false,
     };
 
     assert!(!stranger.reaches(&devbox_as_seen).await);
@@ -192,7 +229,7 @@ async fn a_machine_that_never_got_its_answer_can_ask_again() {
 
     laptop.pair("devbox", &ticket).await.unwrap();
 
-    assert!(laptop.machines().allows(devbox.id()));
+    assert!(named(&laptop, "devbox").outbound);
     assert_eq!(devbox.machines().list().unwrap().len(), 1);
 }
 

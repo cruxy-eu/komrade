@@ -95,6 +95,8 @@ mod test_support {
                     name: "devbox".to_string(),
                     id: "ab12".to_string(),
                     reachable: true,
+                    outbound: true,
+                    inbound: false,
                 }])
             }
         }
@@ -124,6 +126,8 @@ mod test_support {
                     name: request.name,
                     id: "ab12".to_string(),
                     reachable: true,
+                    outbound: true,
+                    inbound: false,
                 })
             }
         }

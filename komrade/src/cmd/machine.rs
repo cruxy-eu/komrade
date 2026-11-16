@@ -61,7 +61,7 @@ pub async fn machine_pair(args: MachineArgs) -> Result<(), CmdError> {
     let pair = answer(&daemon, daemon.client.machines().pair().await)?;
 
     eprintln!(
-        "On the other machine, within {} minutes, run:",
+        "On the machine that is to reach this one, within {} minutes, run:",
         pair.expires_in_secs / 60
     );
     eprintln!();
@@ -81,6 +81,11 @@ pub async fn machine_add(args: MachineAddArgs) -> Result<(), CmdError> {
     let machine = answer(&daemon, daemon.client.machines().add(&request).await)?;
 
     println!("Added {} ({})", machine.name, machine.id);
+    if !machine.inbound {
+        println!(
+            "This machine reaches it. It does not reach this machine, unless it adds this machine too."
+        );
+    }
     Ok(())
 }
 
@@ -91,18 +96,20 @@ pub async fn machine_list(args: MachineArgs) -> Result<(), CmdError> {
 
     if machines.is_empty() {
         println!(
-            "No machines. Run `komrade machine pair` on another machine, then `komrade machine add <name> <ticket>` here."
+            "No machines. Run `komrade machine pair` on the machine to reach, then `komrade machine add <name> <ticket>` here."
         );
         return Ok(());
     }
     let width = machines.iter().map(|m| m.name.len()).max().unwrap_or(0);
     for machine in machines {
-        let status = if machine.reachable {
-            "reachable"
-        } else {
-            "unreachable"
+        let status = match (machine.outbound, machine.reachable, machine.inbound) {
+            (true, true, true) => "reachable, may connect",
+            (true, true, false) => "reachable",
+            (true, false, true) => "unreachable, may connect",
+            (true, false, false) => "unreachable",
+            (false, _, _) => "may connect",
         };
-        println!("{:width$}  {:11}  {}", machine.name, status, machine.id);
+        println!("{:width$}  {:24}  {}", machine.name, status, machine.id);
     }
     Ok(())
 }
@@ -113,7 +120,7 @@ pub async fn machine_rm(args: MachineRmArgs) -> Result<(), CmdError> {
     answer(&daemon, daemon.client.machines().remove(&args.name).await)?;
 
     println!(
-        "Removed {}. It still trusts this machine until it is removed there too.",
+        "Removed {}. It may not connect here any longer; if this machine added it, it lets this machine in until this machine is removed there too.",
         args.name
     );
     Ok(())

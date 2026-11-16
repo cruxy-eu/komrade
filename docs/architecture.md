@@ -21,7 +21,7 @@ Done:
 - **Agents and harnesses**: `StartAgent` names an agent defined in `~/.config/komrade/agents/<id>.md` or the repo's `.komrade/agents/`; its harness (Claude Code today) turns it into a command; a phase whose agent is not defined waits.
 - **`komrade-dirs`**: komrade's config, data and runtime directories are resolved once, by the binaries.
 
-- **Machines pair**: every daemon has a key (`komrade-net`), `komrade machine pair|add|list|rm` make two daemons trust each other, and a trusted machine can be asked whether it is there; see [Trust and pairing](#trust-and-pairing).
+- **Machines pair**: every daemon has a key (`komrade-net`), `komrade machine pair|add|list|rm` let one daemon reach another, and a machine that is reached can be asked whether it is there; see [Trust and pairing](#trust-and-pairing).
 
 Next: the rest of the fleet, sessions on other machines over iroh (steps 5 and 6 of the build order); multiple factories and `-n` are built on top of it afterwards.
 In parallel, exploring [seats](#seats-exploring).
@@ -62,7 +62,7 @@ They are separated by crate boundaries, which keeps the option to run factories 
 - **daemon** — the process, `komrade daemon`; one per machine, managed by launchd or systemd and auto-started by the CLI.
 - **machine** — a host in the mesh, and the daemon's always-on session role; managed with `komrade machine pair|add|list|rm`.
 - **factory** — the ticket and workflow role for one project; a daemon can host several.
-- **mesh** — the set of machines that trust each other.
+- **mesh** — the machines that reach each other. Reaching goes one way: the machine that adds another reaches it.
 
 A box that only hosts boards is a daemon whose machine role has `capacity = 0`.
 
@@ -169,7 +169,13 @@ A leaked browser key can do only what the UI API allows.
 Pairing uses tickets:
 
 1. `komrade machine pair` on the new machine prints a short-lived, single-use ticket containing its `MachineId`, relay URL and a pairing secret.
-2. `komrade machine add <name> <ticket>` on a machine already in the mesh connects, proves the secret, and adds each side to the other's allowlist: the new machine under `<name>`, the adding machine under its host name.
+2. `komrade machine add <name> <ticket>` on a machine already in the mesh connects and proves the secret.
+   The new machine then lets the adding machine in, and knows it under its host name (`inbound` in its `machines.toml`).
+   The adding machine knows the new machine under `<name>` as one it reaches (`outbound`), and does not let it in.
+
+Trust goes one way, as with ssh: adding a devbox on a laptop lets the laptop reach the devbox, not the devbox the laptop.
+For both ways, each machine adds the other.
+What the devbox has to tell the laptop goes over the connection the laptop opened.
 
 What machines say to each other, and how it is written as bytes, is `komrade-protocol`; `komrade-net` only moves those bytes over iroh, so speaking another protocol is replacing that crate.
 A daemon starts when its relay does not answer, and exits with an error when `relay_url` is not a URL.

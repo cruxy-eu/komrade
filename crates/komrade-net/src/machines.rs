@@ -6,7 +6,9 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::SystemTime;
 
-/// A machine this daemon trusts: it may connect, and it can be reached.
+/// A machine this daemon knows: one it reaches, one that may connect here,
+/// or both. Which, depends on who added whom: adding a machine lets the
+/// one that adds reach the one that is added, and not the other way.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MachineEntry {
     pub name: MachineName,
@@ -14,6 +16,12 @@ pub struct MachineEntry {
     /// The relay the machine listens on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub relay_url: Option<String>,
+    /// This machine added it: it lets this machine in.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub outbound: bool,
+    /// It added this machine: it may connect here.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub inbound: bool,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -83,10 +91,10 @@ impl Machines {
         self.ask(<[MachineEntry]>::to_vec)
     }
 
-    /// Whether the machine `id` is trusted. A list that cannot be read
-    /// trusts nobody.
+    /// Whether the machine `id` may connect here. A list that cannot be
+    /// read lets nobody in.
     pub fn allows(&self, id: MachineId) -> bool {
-        self.ask(|machines| machines.iter().any(|m| m.id == id))
+        self.ask(|machines| machines.iter().any(|m| m.id == id && m.inbound))
             .unwrap_or(false)
     }
 
@@ -122,16 +130,16 @@ impl Machines {
         Ok(answer)
     }
 
-    /// Trust `entry`. It takes the place of what was known about the same
+    /// Know `entry`. It takes the place of what was known about the same
     /// machine; its name must not be another machine's.
     pub fn add(&self, entry: MachineEntry) -> Result<(), NetError> {
         self.change(|machines| Self::put(machines, entry))
     }
 
-    /// Trust the machine `id`, which calls itself `reported`: under the
+    /// Let in the machine `id`, which calls itself `reported`: under the
     /// name closest to that, or under that name and the start of its id
     /// when another machine has it. A machine that is known already keeps
-    /// the name it has here.
+    /// the name it has here, and whether this machine reaches it.
     pub fn add_reported(
         &self,
         reported: &str,
@@ -139,7 +147,9 @@ impl Machines {
         relay_url: Option<String>,
     ) -> Result<MachineEntry, NetError> {
         self.change(|machines| {
-            let name = match machines.iter().find(|m| m.id == id) {
+            let known = machines.iter().find(|m| m.id == id);
+            let outbound = known.is_some_and(|known| known.outbound);
+            let name = match known {
                 Some(known) => known.name.clone(),
                 None => {
                     let name = MachineName::closest_to(reported);
@@ -153,6 +163,8 @@ impl Machines {
                 name,
                 id,
                 relay_url,
+                outbound,
+                inbound: true,
             };
             Self::put(machines, entry.clone())?;
             Ok(entry)
@@ -232,7 +244,56 @@ mod tests {
             name: name.parse().unwrap(),
             id: Identity::generate().id(),
             relay_url: Some("https://relay.example/".to_string()),
+            outbound: false,
+            inbound: true,
         }
+    }
+
+    #[test]
+    fn a_machine_this_one_only_reaches_may_not_connect_here() {
+        let (_dir, machines) = machines();
+        let devbox = MachineEntry {
+            outbound: true,
+            inbound: false,
+            ..entry("devbox")
+        };
+
+        machines.add(devbox.clone()).unwrap();
+
+        assert!(!machines.allows(devbox.id));
+        assert_eq!(machines.list().unwrap(), vec![devbox]);
+    }
+
+    #[test]
+    fn a_machine_that_is_reached_keeps_being_reached_when_it_is_let_in() {
+        let (_dir, machines) = machines();
+        let devbox = MachineEntry {
+            outbound: true,
+            inbound: false,
+            ..entry("dev1")
+        };
+        machines.add(devbox.clone()).unwrap();
+
+        let added = machines.add_reported("devbox", devbox.id, None).unwrap();
+
+        assert!(added.outbound && added.inbound);
+        assert_eq!(added.name, "dev1");
+        assert!(machines.allows(devbox.id));
+    }
+
+    #[test]
+    fn a_machine_in_a_file_may_not_connect_unless_the_file_says_so() {
+        let (_dir, machines) = machines();
+        let id = Identity::generate().id();
+        std::fs::create_dir_all(machines.path.parent().unwrap()).unwrap();
+        std::fs::write(
+            &machines.path,
+            format!("[[machine]]\nname = \"devbox\"\nid = \"{id}\"\n"),
+        )
+        .unwrap();
+
+        assert!(!machines.allows(id));
+        assert_eq!(machines.list().unwrap().len(), 1);
     }
 
     #[test]
