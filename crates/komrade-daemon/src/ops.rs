@@ -53,7 +53,7 @@ impl CoreServer {
         store: SqliteStore,
         agents: AgentDirs,
         polling: PathBuf,
-        mesh: Arc<OnceLock<komrade_net::Mesh>>,
+        mesh: Option<Arc<OnceLock<komrade_net::Mesh>>>,
     ) -> (Self, Reconciler, OverviewRefresher) {
         let events = EventBus::new();
         let nudge = Nudge::new();

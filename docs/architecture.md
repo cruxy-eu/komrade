@@ -130,7 +130,8 @@ All daemon-to-daemon, CLI-to-daemon and console-to-daemon traffic runs over [iro
 - QUIC streams are independent: one stream per RPC call, event subscription or PTY attach, so a busy terminal never stalls control traffic.
 - Protocols are separated by ALPN: `komrade/machine/1` and `komrade/api/1`.
 - Traffic is end-to-end encrypted; relays only see ciphertext.
-- The relay is `https://relay.home.cruxy.eu`, a self-hosted `iroh-relay`, unless `[daemon] relay_url` names another; machines that pair use the same one.
+- The relay is the `iroh-relay` that `[daemon] relay_url` names; machines that pair use the same one.
+- A daemon without `relay_url` is local: it has no key, joins no mesh, connects to no machine and none connects to it.
 
 There is no SSH in the architecture.
 iroh already provides identity, encryption and reachability, and a second trust system would have to be kept in sync.
@@ -178,7 +179,8 @@ For both ways, each machine adds the other.
 What the devbox has to tell the laptop goes over the connection the laptop opened.
 
 What machines say to each other, and how it is written as bytes, is `komrade-protocol`; `komrade-net` only moves those bytes over iroh, so speaking another protocol is replacing that crate.
-A daemon starts when its relay does not answer, and exits with an error when `relay_url` is not a URL.
+A daemon without `relay_url` stays local and refuses what concerns machines.
+A daemon starts when its relay does not answer, and exits with an error when `relay_url` is set and is not a URL.
 When it cannot join the mesh for another reason (its key cannot be read, the endpoint cannot bind) it runs without it and refuses what concerns machines.
 
 `komrade machine pair --client` does the same for a browser, which stores its keypair in IndexedDB.

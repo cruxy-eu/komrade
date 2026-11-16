@@ -129,8 +129,9 @@ idle_after = "15m"
 
 # The relay other machines find this one through.
 # Machines that pair should use the same one.
-# User config only. Default: https://relay.home.cruxy.eu
-relay_url = "https://relay.home.cruxy.eu"
+# Without one the daemon stays local: it connects to no machine and none connects to it.
+# User config only. Default: none
+relay_url = "https://relay.example.com"
 
 [picker]
 # How many of the sessions, worktrees and tmux sessions opened last

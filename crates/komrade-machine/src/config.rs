@@ -105,7 +105,9 @@ pub const DEFAULT_CONFIG: &str = r#"# Komrade configuration
 
 # The relay other machines find this one through.
 # Machines that pair should use the same one.
-# relay_url = "https://relay.home.cruxy.eu"
+# Without one the daemon stays local: it connects to no machine and none
+# connects to it.
+# relay_url = "https://relay.example.com"
 
 [picker]
 # How many of the sessions and worktrees opened last `komrade session pick`
@@ -219,18 +221,15 @@ pub struct DaemonConfig {
     pub idle_after: Duration,
 
     /// The relay other machines find this one through. Machines that pair
-    /// should use the same one.
-    #[serde(default = "DaemonConfig::default_relay_url")]
-    pub relay_url: String,
+    /// should use the same one. Without one the daemon stays local: it
+    /// connects to no machine and none connects to it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relay_url: Option<String>,
 }
 
 impl DaemonConfig {
     fn default_idle_after() -> Duration {
         Duration::from_secs(15 * 60)
-    }
-
-    fn default_relay_url() -> String {
-        "https://relay.home.cruxy.eu".to_string()
     }
 }
 
@@ -238,7 +237,7 @@ impl Default for DaemonConfig {
     fn default() -> Self {
         Self {
             idle_after: Self::default_idle_after(),
-            relay_url: Self::default_relay_url(),
+            relay_url: None,
         }
     }
 }
@@ -662,13 +661,16 @@ groups = [
     }
 
     #[test]
-    fn the_daemon_uses_the_home_relay_unless_configured() {
+    fn the_daemon_has_no_relay_unless_configured() {
         let default: Config = toml::from_str("").unwrap();
         let configured: Config =
             toml::from_str("[daemon]\nrelay_url = \"https://relay.example\"\n").unwrap();
 
-        assert_eq!(default.daemon.relay_url, "https://relay.home.cruxy.eu");
-        assert_eq!(configured.daemon.relay_url, "https://relay.example");
+        assert_eq!(default.daemon.relay_url, None);
+        assert_eq!(
+            configured.daemon.relay_url.as_deref(),
+            Some("https://relay.example")
+        );
         assert_eq!(configured.daemon.idle_after, Duration::from_secs(900));
     }
 

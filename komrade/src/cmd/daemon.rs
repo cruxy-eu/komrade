@@ -168,16 +168,20 @@ pub async fn daemon(args: DaemonArgs) -> Result<(), CmdError> {
     {
         agent_dirs.push(RepoDir::new(root).agents());
     }
+    // Without a relay the daemon is local: it has no key, joins no mesh
+    // and does not look at the machines it would trust.
     let relay_url = client.config().daemon.relay_url.clone();
-    if !Mesh::is_relay_url(&relay_url) {
-        bail!(CmdError::failed(format!(
-            "`relay_url` in [daemon] is not a URL: {relay_url}"
-        )));
+    if let Some(relay_url) = &relay_url {
+        if !Mesh::is_relay_url(relay_url) {
+            bail!(CmdError::failed(format!(
+                "`relay_url` in [daemon] is not a URL: {relay_url}"
+            )));
+        }
+        Machines::new(dirs.machines())
+            .list()
+            .or_raise(|| CmdError::failed("The machines this daemon trusts cannot be read"))?;
     }
-    Machines::new(dirs.machines())
-        .list()
-        .or_raise(|| CmdError::failed("The machines this daemon trusts cannot be read"))?;
-    let mesh = Arc::new(OnceLock::new());
+    let mesh = relay_url.as_ref().map(|_| Arc::new(OnceLock::new()));
     let (server, reconciler, overview) = CoreServer::new(
         client,
         store,
@@ -201,15 +205,17 @@ pub async fn daemon(args: DaemonArgs) -> Result<(), CmdError> {
     // Joined once this daemon is the one listening, so a second daemon
     // never takes the first one's place on the relay, and while it already
     // serves, so nothing waits for it.
-    let joined = Arc::clone(&mesh);
+    let joined = mesh.clone();
     let listening = move || {
-        tokio::spawn(join_mesh(dirs, relay_url, joined));
+        if let (Some(relay_url), Some(joined)) = (relay_url, joined) {
+            tokio::spawn(join_mesh(dirs, relay_url, joined));
+        }
     };
     let served = tokio::select! {
         served = komrade_daemon::serve(ops, opts, listening) => served,
         () = stopped() => Ok(()),
     };
-    if let Some(mesh) = mesh.get() {
+    if let Some(mesh) = mesh.as_deref().and_then(OnceLock::get) {
         // Telling the others is a courtesy; a relay that does not answer
         // must not keep the daemon from stopping.
         let _ = tokio::time::timeout(LEAVE_WAIT, mesh.shutdown()).await;
