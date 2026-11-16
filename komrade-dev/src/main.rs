@@ -50,6 +50,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         console: true,
         assets: args.assets,
     };
-    komrade_daemon::serve(ops, opts).await?;
+    komrade_daemon::serve(ops, opts, || {}).await?;
     Ok(())
 }

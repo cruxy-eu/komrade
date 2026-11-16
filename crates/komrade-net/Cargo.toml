@@ -16,7 +16,7 @@ postcard = { version = "1", features = ["use-std"] }
 rand = "0.10"
 serde.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["sync", "time", "fs"] }
+tokio = { workspace = true, features = ["rt", "sync", "time", "fs"] }
 toml.workspace = true
 tracing.workspace = true
 

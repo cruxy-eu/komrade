@@ -211,6 +211,46 @@ async fn being_paired_again_keeps_the_name_that_was_chosen() {
     assert_eq!(laptop.machines().list().unwrap().len(), 1);
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn giving_up_while_pairing_trusts_nobody() {
+    let fleet = Fleet::run().await;
+    let laptop = fleet.machine("laptop").await;
+    let devbox = fleet.machine("devbox").await;
+    let ticket = devbox.invite().await.unwrap();
+
+    let gave_up = tokio::time::timeout(
+        std::time::Duration::from_millis(1),
+        laptop.pair("devbox", &ticket),
+    )
+    .await;
+
+    assert!(gave_up.is_err());
+    assert_eq!(laptop.machines().list().unwrap(), Vec::new());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_trusted_machine_that_asks_again_says_where_it_is_now() {
+    let fleet = Fleet::run().await;
+    let laptop = fleet.machine("laptop").await;
+    let devbox = fleet.machine("devbox").await;
+    let ticket = devbox.invite().await.unwrap();
+    laptop.pair("devbox", &ticket).await.unwrap();
+    devbox
+        .machines()
+        .add(MachineEntry {
+            relay_url: Some("https://old.example/".to_string()),
+            ..named(&devbox, "laptop")
+        })
+        .unwrap();
+
+    laptop.pair("devbox", &ticket).await.unwrap();
+
+    assert_eq!(
+        named(&devbox, "laptop").relay_url,
+        Some(fleet.testnet.relay_url())
+    );
+}
+
 fn alone(dir: &TempDir, relay_url: &str) -> MeshOpts {
     MeshOpts {
         identity: Identity::load_or_create(&dir.path().join("secret.key")).unwrap(),

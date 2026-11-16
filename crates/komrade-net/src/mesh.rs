@@ -136,8 +136,8 @@ impl Mesh {
     /// `name`. It trusts this machine from then on too.
     ///
     /// The machine is trusted here before it is asked, so that it is never
-    /// asked for what cannot be kept here; that is undone when it refuses
-    /// or does not answer.
+    /// asked for what cannot be kept here; that is undone when it refuses,
+    /// does not answer, or nobody waits for the answer any longer.
     pub async fn pair(&self, name: &str, ticket: &PairTicket) -> Result<MachineEntry, NetError> {
         let id = ticket.machine();
         if id == self.id() {
@@ -151,6 +151,12 @@ impl Mesh {
             relay_url: ticket.addr.relay_urls().next().map(ToString::to_string),
         };
         machines.add(entry.clone())?;
+        let tentative = Tentative {
+            machines,
+            name,
+            before,
+            kept: false,
+        };
 
         let request = PairRequest {
             secret: ticket.secret,
@@ -161,19 +167,14 @@ impl Mesh {
             .await
             .ok()
             .flatten();
-        let failed = match answer {
-            Some(Ok(())) => return Ok(entry),
-            Some(Err(refused)) => NetError::Refused(refused),
-            None => NetError::Unreachable,
-        };
-        let undone = match before {
-            Some(before) => machines.add(before),
-            None => machines.remove(name).map(drop),
-        };
-        if let Err(e) = undone {
-            tracing::warn!("could not stop trusting a machine that did not pair: {e:?}");
+        match answer {
+            Some(Ok(())) => {
+                tentative.keep();
+                Ok(entry)
+            }
+            Some(Err(refused)) => bail!(NetError::Refused(refused)),
+            None => bail!(NetError::Unreachable),
         }
-        bail!(failed)
     }
 
     /// Whether `machine` answers right now and trusts this machine.
@@ -231,6 +232,37 @@ impl Mesh {
     }
 }
 
+/// A machine trusted for as long as it takes to ask it to pair. Unless it
+/// is kept, what was known about it before is put back, also when the one
+/// asking gives up half way.
+struct Tentative<'a> {
+    machines: &'a Machines,
+    name: &'a str,
+    before: Option<MachineEntry>,
+    kept: bool,
+}
+
+impl Tentative<'_> {
+    fn keep(mut self) {
+        self.kept = true;
+    }
+}
+
+impl Drop for Tentative<'_> {
+    fn drop(&mut self) {
+        if self.kept {
+            return;
+        }
+        let undone = match self.before.take() {
+            Some(before) => self.machines.add(before),
+            None => self.machines.remove(self.name).map(drop),
+        };
+        if let Err(e) = undone {
+            tracing::warn!("could not stop trusting a machine that did not pair: {e:?}");
+        }
+    }
+}
+
 /// Lets in the machines that are trusted, and nobody else.
 ///
 /// For now a trusted machine can only ask whether this one is there: every
@@ -240,17 +272,27 @@ struct Trusted {
     machines: Machines,
 }
 
+impl Trusted {
+    /// The machines are kept in a file; looking at it waits.
+    async fn trusts(&self, id: MachineId) -> bool {
+        let machines = self.machines.clone();
+        tokio::task::spawn_blocking(move || machines.allows(id))
+            .await
+            .unwrap_or(false)
+    }
+}
+
 impl ProtocolHandler for Trusted {
     async fn accept(&self, connection: Connection) -> std::result::Result<(), AcceptError> {
         let asking = MachineId(connection.remote_id());
-        let mut trusted = self.machines.allows(asking);
+        let mut trusted = self.trusts(asking).await;
         while trusted {
             let Ok((mut send, _recv)) = connection.accept_bi().await else {
                 return Ok(());
             };
             // Asked again for every stream: a machine may have been removed
             // since it connected.
-            trusted = self.machines.allows(asking);
+            trusted = self.trusts(asking).await;
             if trusted {
                 send.finish().ok();
             }

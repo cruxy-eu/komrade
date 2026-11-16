@@ -192,23 +192,33 @@ pub async fn daemon(args: DaemonArgs) -> Result<(), CmdError> {
     }
 
     let socket = args.socket.unwrap_or_else(|| dirs.socket("daemon"));
-    // Joined while the daemon already serves, so nothing waits for it.
-    tokio::spawn(join_mesh(dirs, relay_url, Arc::clone(&mesh)));
     let opts = ServeOpts {
         listen: args.listen,
         socket,
         console: args.console,
         assets: args.assets,
     };
+    // Joined once this daemon is the one listening, so a second daemon
+    // never takes the first one's place on the relay, and while it already
+    // serves, so nothing waits for it.
+    let joined = Arc::clone(&mesh);
+    let listening = move || {
+        tokio::spawn(join_mesh(dirs, relay_url, joined));
+    };
     let served = tokio::select! {
-        served = komrade_daemon::serve(ops, opts) => served,
+        served = komrade_daemon::serve(ops, opts, listening) => served,
         () = stopped() => Ok(()),
     };
     if let Some(mesh) = mesh.get() {
-        mesh.shutdown().await;
+        // Telling the others is a courtesy; a relay that does not answer
+        // must not keep the daemon from stopping.
+        let _ = tokio::time::timeout(LEAVE_WAIT, mesh.shutdown()).await;
     }
     served.or_raise(|| CmdError::failed("Server failed"))
 }
+
+/// How long the daemon takes to tell the other machines that it goes.
+const LEAVE_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
 
 /// Resolves when the daemon is told to stop, so it can leave the mesh
 /// before it goes.

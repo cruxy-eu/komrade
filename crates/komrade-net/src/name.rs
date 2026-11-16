@@ -6,13 +6,20 @@ use std::str::FromStr;
 /// What a machine is called here.
 ///
 /// It is typed in commands and is one segment of a URL: it starts with a
-/// letter or a digit (`.` and `..` mean something else in a URL), and goes
-/// on with letters, digits, `-`, `_` and `.`.
+/// letter or a digit (`.` and `..` mean something else in a URL), goes on
+/// with letters, digits, `-`, `_` and `.`, and is no longer than a host's
+/// name.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub struct MachineName(String);
 
 impl MachineName {
+    /// As long as one label of a host name may be.
+    const LONGEST: usize = 63;
+
+    /// The start of an id, and what parts it from the name.
+    const ID_PART: usize = 9;
+
     pub fn as_str(&self) -> &str {
         &self.0
     }
@@ -25,17 +32,17 @@ impl MachineName {
             .map(|c| if Self::is_char(c) { c } else { '-' })
             .collect();
         let name = name.trim_start_matches(|c: char| !c.is_ascii_alphanumeric());
-        if name.is_empty() {
-            Self("machine".to_string())
-        } else {
-            Self(name.to_string())
+        match name.get(..name.len().min(Self::LONGEST)) {
+            Some(name) if !name.is_empty() => Self(name.to_string()),
+            _ => Self("machine".to_string()),
         }
     }
 
     /// This name with the start of `id`, for when another machine has it.
     pub fn of(&self, id: MachineId) -> Self {
         let id = id.to_string();
-        Self(format!("{}-{}", self.0, &id[..8]))
+        let name = &self.0[..self.0.len().min(Self::LONGEST - Self::ID_PART)];
+        Self(format!("{name}-{}", &id[..Self::ID_PART - 1]))
     }
 
     fn is_char(c: char) -> bool {
@@ -48,6 +55,7 @@ impl TryFrom<String> for MachineName {
 
     fn try_from(name: String) -> Result<Self, NetError> {
         let named = name.starts_with(|c: char| c.is_ascii_alphanumeric())
+            && name.len() <= Self::LONGEST
             && name.chars().all(Self::is_char);
         if named {
             Ok(Self(name))
@@ -121,6 +129,18 @@ mod tests {
 
         assert_eq!(name, format!("laptop-{}", &id.to_string()[..8]).as_str());
         assert_eq!(name.as_str().parse::<MachineName>().unwrap(), name);
+    }
+
+    #[test]
+    fn a_name_is_never_longer_than_a_host_name() {
+        let long = "a".repeat(16 * 1024);
+        let id = Identity::generate().id();
+
+        assert!(long.parse::<MachineName>().is_err());
+        let closest = MachineName::closest_to(&long);
+        assert_eq!(closest.as_str().len(), 63);
+        assert_eq!(closest.of(id).as_str().len(), 63);
+        assert!(closest.of(id).as_str().parse::<MachineName>().is_ok());
     }
 
     #[test]

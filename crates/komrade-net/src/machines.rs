@@ -104,11 +104,10 @@ impl Machines {
             Err(e) if e.kind() == ErrorKind::NotFound => return Ok(question(&[])),
             Err(e) => return Err(e).or_raise(failed),
         };
-        let mut read = self.read();
-        if let Some(read) = read.as_ref().filter(|read| read.stamp == stamp) {
+        if let Some(read) = self.read().as_ref().filter(|read| read.stamp == stamp) {
             return Ok(question(&read.machines));
         }
-        *read = None;
+        // Read without holding up the others who ask.
         let machines = match std::fs::read_to_string(&self.path) {
             Ok(text) => {
                 toml::from_str::<MachinesFile>(&text)
@@ -119,21 +118,14 @@ impl Machines {
             Err(e) => return Err(e).or_raise(failed),
         };
         let answer = question(&machines);
-        *read = Some(Read { stamp, machines });
+        *self.read() = Some(Read { stamp, machines });
         Ok(answer)
     }
 
     /// Trust `entry`. It takes the place of what was known about the same
     /// machine; its name must not be another machine's.
     pub fn add(&self, entry: MachineEntry) -> Result<(), NetError> {
-        let _writing = self.writing.lock().unwrap_or_else(|e| e.into_inner());
-        let mut machines = self.list()?;
-        machines.retain(|m| m.id != entry.id);
-        if machines.iter().any(|m| m.name == entry.name) {
-            bail!(NetError::NameTaken(entry.name.into()));
-        }
-        machines.push(entry);
-        self.write(machines)
+        self.change(|machines| Self::put(machines, entry))
     }
 
     /// Trust the machine `id`, which calls itself `reported`: under the
@@ -146,36 +138,57 @@ impl Machines {
         id: MachineId,
         relay_url: Option<String>,
     ) -> Result<MachineEntry, NetError> {
-        let machines = self.list()?;
-        let name = match machines.iter().find(|m| m.id == id) {
-            Some(known) => known.name.clone(),
-            None => {
-                let name = MachineName::closest_to(reported);
-                match machines.iter().any(|m| m.name == name) {
-                    true => name.of(id),
-                    false => name,
+        self.change(|machines| {
+            let name = match machines.iter().find(|m| m.id == id) {
+                Some(known) => known.name.clone(),
+                None => {
+                    let name = MachineName::closest_to(reported);
+                    match machines.iter().any(|m| m.name == name) {
+                        true => name.of(id),
+                        false => name,
+                    }
                 }
-            }
-        };
-        let entry = MachineEntry {
-            name,
-            id,
-            relay_url,
-        };
-        self.add(entry.clone())?;
-        Ok(entry)
+            };
+            let entry = MachineEntry {
+                name,
+                id,
+                relay_url,
+            };
+            Self::put(machines, entry.clone())?;
+            Ok(entry)
+        })
     }
 
     /// Stop trusting the machine called `name`.
     pub fn remove(&self, name: &str) -> Result<MachineEntry, NetError> {
+        self.change(|machines| {
+            let Some(at) = machines.iter().position(|m| m.name == name) else {
+                bail!(NetError::UnknownMachine(name.to_string()));
+            };
+            Ok(machines.remove(at))
+        })
+    }
+
+    /// Change the machines in the file, one change at a time, so nothing
+    /// that a change decides on is changed under it.
+    fn change<T>(
+        &self,
+        change: impl FnOnce(&mut Vec<MachineEntry>) -> Result<T, NetError>,
+    ) -> Result<T, NetError> {
         let _writing = self.writing.lock().unwrap_or_else(|e| e.into_inner());
         let mut machines = self.list()?;
-        let Some(at) = machines.iter().position(|m| m.name == name) else {
-            bail!(NetError::UnknownMachine(name.to_string()));
-        };
-        let removed = machines.remove(at);
+        let changed = change(&mut machines)?;
         self.write(machines)?;
-        Ok(removed)
+        Ok(changed)
+    }
+
+    fn put(machines: &mut Vec<MachineEntry>, entry: MachineEntry) -> Result<(), NetError> {
+        machines.retain(|m| m.id != entry.id);
+        if machines.iter().any(|m| m.name == entry.name) {
+            bail!(NetError::NameTaken(entry.name.into()));
+        }
+        machines.push(entry);
+        Ok(())
     }
 
     fn write(&self, machines: Vec<MachineEntry>) -> Result<(), NetError> {

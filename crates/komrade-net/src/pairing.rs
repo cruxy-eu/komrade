@@ -93,25 +93,30 @@ impl PairHandler {
     const ANSWER_WAIT: Duration = Duration::from_secs(20);
 
     /// A machine that is trusted already is told so again, whatever ticket
-    /// it holds: it gains nothing, and a machine that never got the first
-    /// answer can ask once more.
-    fn pair(&self, asking: MachineId, request: PairRequest) -> Result<(), PairRefused> {
-        let redeemed = match self.invites.redeem(&request.secret) {
-            Ok(redeemed) => redeemed,
-            Err(_) if self.machines.allows(asking) => return Ok(()),
+    /// it holds: it gains nothing but where it can be reached now, and a
+    /// machine that never got the first answer can ask once more.
+    fn pair(
+        invites: &Invites,
+        machines: &Machines,
+        asking: MachineId,
+        request: PairRequest,
+    ) -> Result<(), PairRefused> {
+        let redeemed = match invites.redeem(&request.secret) {
+            Ok(redeemed) => Some(redeemed),
+            Err(_) if machines.allows(asking) => None,
             Err(refused) => return Err(refused),
         };
-        let added = self
-            .machines
-            .add_reported(&request.name, asking, request.relay_url);
-        match added {
+        match machines.add_reported(&request.name, asking, request.relay_url) {
             Ok(added) => {
                 tracing::info!(name = %added.name, id = %added.id, "paired with a machine");
                 Ok(())
             }
             Err(e) => {
                 tracing::warn!("could not keep a paired machine: {e:?}");
-                self.invites.reopen(redeemed);
+                let Some(redeemed) = redeemed else {
+                    return Ok(());
+                };
+                invites.reopen(redeemed);
                 Err(PairRefused::NotKept)
             }
         }
@@ -142,7 +147,13 @@ impl PairHandler {
             connection.close(400u32.into(), b"not a pairing request");
             return Err(AcceptError::from_err(ProtocolError));
         };
-        let answer = PairAnswer(self.pair(asking, request)).encode();
+        let (invites, machines) = (Arc::clone(&self.invites), self.machines.clone());
+        // The machines are kept in a file; reading and writing it waits.
+        let paired =
+            tokio::task::spawn_blocking(move || Self::pair(&invites, &machines, asking, request))
+                .await
+                .unwrap_or(Err(PairRefused::NotKept));
+        let answer = PairAnswer(paired).encode();
         send.write_all(&answer)
             .await
             .map_err(AcceptError::from_err)?;

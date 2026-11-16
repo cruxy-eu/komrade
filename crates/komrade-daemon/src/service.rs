@@ -221,11 +221,10 @@ impl ServiceManager {
         let unit = service.kind.systemd_unit();
         match self {
             Self::Launchd { uid, .. } => {
+                let earlier = Self::launchd_target(uid, service.kind);
                 // Fails when no earlier service is loaded.
-                let _ = Self::run(
-                    "launchctl",
-                    &["bootout", &Self::launchd_target(uid, service.kind)],
-                );
+                let _ = Self::run("launchctl", &["bootout", &earlier]);
+                Self::gone(&earlier)?;
                 Self::bootstrap(uid, &definition)?;
             }
             Self::Systemd { .. } => {
@@ -297,11 +296,31 @@ impl ServiceManager {
         })
     }
 
+    /// Wait until launchd no longer knows the service `target`: `bootout`
+    /// returns before the service has stopped.
+    fn gone(target: &str) -> Result<(), ServiceError> {
+        let still_there = || match Self::run("launchctl", &["print", target]) {
+            Ok(()) => Err(ServiceError::Command {
+                command: format!("launchctl bootout {target}"),
+                stderr: "the earlier service did not stop".to_string(),
+            }),
+            Err(_) => Ok(()),
+        };
+        still_there
+            .retry(
+                ConstantBuilder::new()
+                    .with_delay(Duration::from_millis(250))
+                    .with_max_times(120),
+            )
+            .call()
+    }
+
     /// Load the service defined at `definition`.
     ///
-    /// `bootout` returns before the earlier service is gone, and until it
-    /// is, launchd refuses this with an input/output error; so it is asked
-    /// again for half a minute, after that error only.
+    /// Right after an earlier service has gone, launchd may still refuse
+    /// this with an input/output error; so it is asked again a few times,
+    /// after that error only. It gives the same error for much that never
+    /// passes, which is why this is short.
     fn bootstrap(uid: &str, definition: &Path) -> Result<(), ServiceError> {
         let domain = format!("gui/{uid}");
         let definition = definition.to_string_lossy();
@@ -309,7 +328,7 @@ impl ServiceManager {
             .retry(
                 ConstantBuilder::new()
                     .with_delay(Duration::from_millis(250))
-                    .with_max_times(120),
+                    .with_max_times(8),
             )
             .when(Self::is_going_away)
             .call()
