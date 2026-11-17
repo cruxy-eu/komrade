@@ -18,6 +18,7 @@ mod prune;
 pub use prune::{PruneSessionsError, PruneSessionsOpts, PruneSessionsOutput};
 
 mod start;
+pub(crate) use start::free_pty_name;
 pub use start::{StartSessionError, StartSessionOpts, StartSessionOutput};
 
 mod open;

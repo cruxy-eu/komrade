@@ -568,7 +568,7 @@ mod tests {
         let tmux_sessions = vec![TmuxSession {
             name: "notes".to_string(),
             attached: true,
-            windows: Vec::new(),
+            ..TmuxSession::default()
         }];
 
         let overview =

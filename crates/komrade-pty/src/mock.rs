@@ -22,6 +22,9 @@ pub enum MockPtyCall {
     Connect {
         name: PtyName,
     },
+    ConnectAt {
+        dir: PathBuf,
+    },
     Attach {
         name: PtyName,
     },
@@ -54,6 +57,8 @@ pub enum MockPtyCall {
 struct Inner {
     calls: Vec<MockPtyCall>,
     alive: HashSet<PtyName>,
+    /// The session of each directory one was started in.
+    dirs: HashMap<PathBuf, PtyName>,
     spawn_errors: HashSet<PtyName>,
     windows: HashMap<PtyName, Vec<PtyWindow>>,
 }
@@ -75,6 +80,17 @@ impl MockPtyBackend {
     /// Mark a session as alive (connect will succeed).
     pub fn with_alive(self, name: impl Into<PtyName>) -> Self {
         self.inner.lock().unwrap().alive.insert(name.into());
+        self
+    }
+
+    /// Mark the session called `name` as alive and as the one that belongs
+    /// to the directory `dir` (`connect_at` will succeed).
+    pub fn with_alive_at(self, dir: impl Into<PathBuf>, name: impl Into<PtyName>) -> Self {
+        let name = name.into();
+        let mut inner = self.inner.lock().unwrap();
+        inner.alive.insert(name.clone());
+        inner.dirs.insert(dir.into(), name);
+        drop(inner);
         self
     }
 
@@ -206,6 +222,7 @@ impl PtyBackend for MockPtyBackend {
             bail!(SpawnError::Failed(cmd.to_string()));
         }
         inner.alive.insert(name.clone());
+        inner.dirs.insert(cwd.to_path_buf(), name.clone());
         drop(inner);
         Ok(self.handle(name))
     }
@@ -220,6 +237,7 @@ impl PtyBackend for MockPtyBackend {
             bail!(SpawnError::ShellFailed(name.clone()));
         }
         inner.alive.insert(name.clone());
+        inner.dirs.insert(cwd.to_path_buf(), name.clone());
         drop(inner);
         Ok(self.handle(name))
     }
@@ -234,6 +252,19 @@ impl PtyBackend for MockPtyBackend {
         }
         drop(inner);
         Ok(self.handle(name))
+    }
+
+    fn connect_at(&self, dir: &Path) -> Result<MockPty, ConnectError> {
+        let mut inner = self.inner.lock().unwrap();
+        inner.calls.push(MockPtyCall::ConnectAt {
+            dir: dir.to_path_buf(),
+        });
+        let name = match inner.dirs.get(dir) {
+            Some(name) if inner.alive.contains(name) => name.clone(),
+            _ => bail!(ConnectError::NotFound),
+        };
+        drop(inner);
+        Ok(self.handle(&name))
     }
 }
 
@@ -374,6 +405,20 @@ mod tests {
         pty.kill().unwrap();
         assert!(!pty.is_alive().unwrap());
         assert!(mock.connect(&PtyName::new("test")).is_err());
+    }
+
+    #[test]
+    fn a_session_is_found_by_the_directory_it_was_started_in() {
+        let mock = MockPtyBackend::new();
+        mock.spawn_shell(&PtyName::new("main"), Path::new("/git/komrade/main"))
+            .unwrap();
+
+        let found = mock.connect_at(Path::new("/git/komrade/main")).unwrap();
+
+        assert_eq!(found.name(), &PtyName::new("main"));
+        assert!(mock.connect_at(Path::new("/git/herdr/main")).is_err());
+        found.kill().unwrap();
+        assert!(mock.connect_at(Path::new("/git/komrade/main")).is_err());
     }
 
     #[test]

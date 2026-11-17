@@ -164,7 +164,7 @@ fn try_spawn_pty<C: Context>(
 
 /// `base`, or `base-2`, `base-3`, … if a PTY with that name already runs (for
 /// example another repo's worktree with the same directory name).
-fn free_pty_name<B: PtyBackend>(backend: &B, base: &PtyName) -> PtyName {
+pub(crate) fn free_pty_name<B: PtyBackend>(backend: &B, base: &PtyName) -> PtyName {
     let mut name = base.clone();
     let mut suffix = 2;
     while backend.connect(&name).is_ok() {

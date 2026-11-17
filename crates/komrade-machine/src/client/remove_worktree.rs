@@ -1,6 +1,5 @@
 use crate::client::Context;
 use crate::prelude::*;
-use crate::workspace::WorkspaceWorktree;
 use komrade_pty::{Pty, PtyBackend};
 use std::path::Path;
 
@@ -32,7 +31,7 @@ pub fn remove_worktree<C: Context>(ctx: &C, path: &Path) -> Result<(), RemoveWor
     git.remove_worktree(path, false).map_err(failed)?;
 
     if let Some(pty_backend) = ctx.pty()
-        && let Ok(pty) = pty_backend.connect(&WorkspaceWorktree::pty_name_at(path))
+        && let Ok(pty) = pty_backend.connect_at(path)
         && let Err(e) = pty.kill()
     {
         tracing::debug!(error = %e, "Failed to kill the worktree's shell");

@@ -8,7 +8,7 @@ use crate::Context;
 use crate::client::{Client, Execute, Operations};
 use crate::prelude::*;
 
-use super::{TmuxPty, exact};
+use super::{TmuxPty, TmuxSession, exact};
 
 /// PTY backend where each session is a tmux session on the default tmux
 /// server, so it shows up next to the user's own sessions.
@@ -23,6 +23,22 @@ impl<C: Context> TmuxPtyBackend<C> {
 
     pub(super) fn client(&self) -> Client<&C::Backend> {
         Client::with_backend(self.ctx.backend())
+    }
+
+    /// Have the session called `name` say that it belongs to `dir`.
+    ///
+    /// A session that could not be made to say so is still found by where
+    /// it was started, so failing here is not failing to start it.
+    fn belongs_to(&self, name: &PtyName, dir: &Path) {
+        let said = self
+            .client()
+            .set_option(TmuxSession::BELONGS_TO)
+            .target(&format!("{}:", exact(name)))
+            .value(&dir.to_string_lossy())
+            .execute();
+        if let Err(error) = said {
+            tracing::debug!(%name, %error, "could not mark a tmux session with its directory");
+        }
     }
 }
 
@@ -44,6 +60,7 @@ impl<C: Context + 'static> PtyBackend for TmuxPtyBackend<C> {
             .shell_command(cmd)
             .execute()
             .or_raise(|| SpawnError::Failed(cmd.to_string()))?;
+        self.belongs_to(name, cwd);
 
         Ok(TmuxPty::new(name.clone(), Arc::clone(&self.ctx)))
     }
@@ -58,6 +75,7 @@ impl<C: Context + 'static> PtyBackend for TmuxPtyBackend<C> {
             .start_directory(&cwd.to_string_lossy())
             .execute()
             .or_raise(|| SpawnError::ShellFailed(name.clone()))?;
+        self.belongs_to(name, cwd);
 
         Ok(TmuxPty::new(name.clone(), Arc::clone(&self.ctx)))
     }
@@ -72,6 +90,21 @@ impl<C: Context + 'static> PtyBackend for TmuxPtyBackend<C> {
             bail!(ConnectError::NotFound);
         }
         Ok(TmuxPty::new(name.clone(), Arc::clone(&self.ctx)))
+    }
+
+    /// A session that was started in `dir` by hand says nothing about where
+    /// it belongs; it is made to, so it stays that directory's.
+    fn connect_at(&self, dir: &Path) -> exn::Result<TmuxPty<C>, ConnectError> {
+        // Without a server there are no sessions.
+        let sessions = self.sessions().unwrap_or_default();
+        let Some(found) = TmuxSession::of(&sessions, dir) else {
+            bail!(ConnectError::NotFound);
+        };
+        let name = PtyName::new(&found.name);
+        if found.belongs_to.is_none() {
+            self.belongs_to(&name, dir);
+        }
+        Ok(TmuxPty::new(name, Arc::clone(&self.ctx)))
     }
 }
 
@@ -108,7 +141,8 @@ mod tests {
             .unwrap();
         assert_eq!(pty.name(), &PtyName::new("fix-login"));
 
-        let args = pty_backend.ctx.backend().last_args();
+        let calls = pty_backend.ctx.backend().all_args();
+        let args = &calls[0];
         assert!(!args.contains(&"-S".to_string()));
         assert!(args.contains(&"new-session".to_string()));
         assert!(args.contains(&"-d".to_string()));
@@ -125,8 +159,9 @@ mod tests {
             .unwrap();
         assert_eq!(pty.name(), &PtyName::new("fix-login"));
 
+        let calls = pty_backend.ctx.backend().all_args();
         assert_eq!(
-            pty_backend.ctx.backend().last_args(),
+            calls[0],
             vec![
                 "new-session",
                 "-d",
@@ -134,6 +169,61 @@ mod tests {
                 "fix-login",
                 "-c",
                 "/work/fix-login"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_started_session_says_which_directory_it_belongs_to() {
+        let pty_backend = mock_backend(MockBackend::new().with_stdout(""));
+        pty_backend
+            .spawn_shell(&PtyName::new("main"), Path::new("/git/komrade/main"))
+            .unwrap();
+
+        assert_eq!(
+            pty_backend.ctx.backend().last_args(),
+            vec![
+                "set-option",
+                "-t",
+                "=main:",
+                "@komrade_worktree",
+                "/git/komrade/main"
+            ]
+        );
+    }
+
+    #[test]
+    fn the_session_of_a_directory_is_found_whatever_it_is_called() {
+        let listed = "main\t0\t/git/herdr/main\t/git/herdr/main\t5\t0\tzsh\t1\n\
+                      main-2\t0\t/git/komrade/main\t/git/komrade/main\t5\t0\tzsh\t1\n";
+        let pty_backend = mock_backend(MockBackend::new().with_stdout(listed));
+
+        let found = pty_backend
+            .connect_at(Path::new("/git/komrade/main"))
+            .unwrap();
+
+        assert_eq!(found.name(), &PtyName::new("main-2"));
+        assert!(pty_backend.connect_at(Path::new("/git/kp/main")).is_err());
+    }
+
+    #[test]
+    fn a_session_started_by_hand_in_a_directory_is_made_that_directory_s() {
+        let listed = "notes\t0\t/git/komrade/main\t\t5\t0\tzsh\t1\n";
+        let pty_backend = mock_backend(MockBackend::new().with_stdout(listed));
+
+        let found = pty_backend
+            .connect_at(Path::new("/git/komrade/main"))
+            .unwrap();
+
+        assert_eq!(found.name(), &PtyName::new("notes"));
+        assert_eq!(
+            pty_backend.ctx.backend().last_args(),
+            vec![
+                "set-option",
+                "-t",
+                "=notes:",
+                "@komrade_worktree",
+                "/git/komrade/main"
             ]
         );
     }

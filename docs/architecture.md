@@ -280,6 +280,8 @@ The machine layer is `komrade-machine`'s `Client`, served by the daemon.
 A komrade session *is* a tmux session in the machine's default tmux server, not a process behind a separate holder like dtach.
 
 - Starting a session (`sessions.start` from the orchestrator, or `komrade session start` by hand) creates the worktree and a detached tmux session named after the worktree (the `sessionize` naming), rooted in it, running the agent or shell.
+- A tmux session komrade starts says which directory it belongs to, in its `@komrade_worktree` option.
+  The shell of a worktree is the session that says so, or else one that says nothing and was started in that directory; its name is only what it is listed as, since every repository has a `main`.
 - The session keeps running in the background while you are elsewhere, detached, or disconnected; killing that tmux session (or the tmux server) ends it.
 - Because it is an ordinary tmux session, it shows up in your normal session tooling: `C-b s` (`session-switcher.sh`, which lists `tmux list-windows -a`) lists it next to your own sessions, with a live `capture-pane` preview.
 - The screen lives in tmux, so the machine can read it without attaching: previews, and working / blocked / idle detection for [agent reporting](#how-agents-report-back).
