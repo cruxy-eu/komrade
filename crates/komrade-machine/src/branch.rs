@@ -8,6 +8,13 @@ const MAX_DESCRIPTION_WORDS: usize = 5;
 /// Words of an issue's title, taken from its link, that make it into a branch name.
 const MAX_LINK_TITLE_WORDS: usize = 3;
 
+/// Words that say nothing in a branch name.
+const FILLER_WORDS: &[&str] = &[
+    "a", "an", "and", "are", "as", "at", "be", "by", "can", "for", "from", "i", "in", "into", "is",
+    "it", "its", "me", "my", "of", "on", "or", "our", "please", "should", "so", "some", "that",
+    "the", "this", "to", "we", "when", "where", "which", "with",
+];
+
 pub struct BranchNameBuilder<'a> {
     config: &'a BranchConfig,
     branch_type: Option<String>,
@@ -55,7 +62,7 @@ impl<'a> BranchNameBuilder<'a> {
         let description = remaining_words
             .iter()
             .map(|word| Self::shorten_link(word).unwrap_or_else(|| Self::slugify(word)))
-            .filter(|word| !word.is_empty())
+            .filter(|word| !word.is_empty() && !FILLER_WORDS.contains(&word.as_str()))
             .take(MAX_DESCRIPTION_WORDS)
             .collect::<Vec<_>>()
             .join("-");
@@ -79,7 +86,10 @@ impl<'a> BranchNameBuilder<'a> {
         let short = match (host, path.as_slice()) {
             ("linear.app", [_, "issue", key, title @ ..]) => {
                 let title = title.first().map(|t| Self::slugify(t)).unwrap_or_default();
-                let title = title.split('-').take(MAX_LINK_TITLE_WORDS);
+                let title = title
+                    .split('-')
+                    .filter(|word| !FILLER_WORDS.contains(word))
+                    .take(MAX_LINK_TITLE_WORDS);
                 std::iter::once(Self::slugify(key))
                     .chain(title.map(str::to_string))
                     .filter(|s| !s.is_empty())
@@ -234,7 +244,7 @@ mod tests {
         let config = test_config();
         let mut builder = BranchNameBuilder::new(&config);
         builder.parse_input(
-            "https://linear.app/orgname/issue/XXX-1234/support-something-very-long-and-detailed",
+            "https://linear.app/orgname/issue/XXX-1234/support-for-something-very-long-and-detailed",
         );
 
         assert_eq!(builder.build(), "feat/xxx-1234-support-something-very");
@@ -286,7 +296,7 @@ mod tests {
         let mut builder = BranchNameBuilder::new(&config);
         builder.parse_input("fix the flaky test in the picker that fails on every other run");
 
-        assert_eq!(builder.build(), "fix/the-flaky-test-in-the");
+        assert_eq!(builder.build(), "fix/flaky-test-picker-fails-every");
     }
 
     #[test]
