@@ -373,7 +373,7 @@ mod tests {
             args: vec![
                 "daemon".to_string(),
                 "--listen".to_string(),
-                "127.0.0.1:8080".to_string(),
+                "127.0.0.1:5667".to_string(),
             ],
             env: vec![("PATH".to_string(), "/opt/bin:/usr/bin".to_string())],
             log: PathBuf::from("/home/me/data/komrade/daemon.log"),
@@ -395,7 +395,7 @@ mod tests {
         <string>/home/me/.cargo/bin/komrade</string>
         <string>daemon</string>
         <string>--listen</string>
-        <string>127.0.0.1:8080</string>
+        <string>127.0.0.1:5667</string>
     </array>
     <key>EnvironmentVariables</key>
     <dict>
@@ -424,7 +424,7 @@ mod tests {
 Description=komrade daemon
 
 [Service]
-ExecStart="/home/me/.cargo/bin/komrade" "daemon" "--listen" "127.0.0.1:8080"
+ExecStart="/home/me/.cargo/bin/komrade" "daemon" "--listen" "127.0.0.1:5667"
 Environment="PATH=/opt/bin:/usr/bin"
 Restart=always
 

@@ -19,7 +19,7 @@ pub struct DaemonArgs {
     /// Address for the HTTP API (and the console, with --console). The API has
     /// no authentication, so keep it on loopback unless other hosts must reach
     /// it. Machines are managed over the socket only.
-    #[arg(long, env = "KOMRADE_LISTEN", default_value = "127.0.0.1:8080")]
+    #[arg(long, env = "KOMRADE_LISTEN", default_value = "127.0.0.1:5667")]
     pub listen: SocketAddr,
 
     /// Unix socket the CLI talks to [default: $XDG_RUNTIME_DIR/komrade/daemon.sock]
@@ -247,7 +247,7 @@ mod tests {
 
     fn args() -> DaemonArgs {
         DaemonArgs {
-            listen: "127.0.0.1:8080".parse().unwrap(),
+            listen: "127.0.0.1:5667".parse().unwrap(),
             socket: None,
             console: false,
             orchestrator: false,
@@ -259,7 +259,7 @@ mod tests {
     fn a_plain_daemon_only_passes_its_listen_address() {
         assert_eq!(
             args().to_args(),
-            vec!["daemon", "--listen", "127.0.0.1:8080"]
+            vec!["daemon", "--listen", "127.0.0.1:5667"]
         );
     }
 

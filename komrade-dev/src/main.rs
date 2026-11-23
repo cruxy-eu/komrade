@@ -13,7 +13,7 @@ use dev::{DevServer, seed_issues};
 #[derive(Debug, Parser)]
 struct Args {
     /// Address for the console and the HTTP API.
-    #[clap(long, env = "KOMRADE_LISTEN", default_value = "127.0.0.1:8080")]
+    #[clap(long, env = "KOMRADE_LISTEN", default_value = "127.0.0.1:5667")]
     listen: SocketAddr,
 
     /// Unix socket the CLI talks to [default: $XDG_RUNTIME_DIR/komrade/komrade-dev.sock]

@@ -68,14 +68,14 @@ console-release:
 dev-api *args:
     cargo run -p komrade-dev -- {{args}}
 
-# Build the console, then serve it + the dev daemon (default http://127.0.0.1:8080)
+# Build the console, then serve it + the dev daemon (default http://127.0.0.1:5667)
 dev *args: console
     KOMRADE_ASSETS="{{console_bundle}}" cargo run -p komrade-dev -- {{args}}
 
-# Build the console, then run `komrade daemon` with the console and the orchestrator over your real sessions (default http://127.0.0.1:8080)
+# Build the console, then run `komrade daemon` with the console and the orchestrator over your real sessions (default http://127.0.0.1:5667)
 run *args: console
     KOMRADE_ASSETS="{{console_bundle}}" cargo run --bin komrade -- daemon --console --orchestrator {{args}}
 
-# Hot-reloading console dev server (UI only — no API; proxies /api to the daemon on :8080)
+# Hot-reloading console dev server (UI only — no API; proxies /api to the daemon on :5667)
 serve-console:
     dx serve --package komrade-console --web
