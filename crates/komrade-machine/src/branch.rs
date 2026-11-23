@@ -10,9 +10,9 @@ const MAX_LINK_TITLE_WORDS: usize = 3;
 
 /// Words that say nothing in a branch name.
 const FILLER_WORDS: &[&str] = &[
-    "a", "an", "and", "are", "as", "at", "be", "by", "can", "for", "from", "i", "in", "into", "is",
-    "it", "its", "me", "my", "of", "on", "or", "our", "please", "should", "so", "some", "that",
-    "the", "this", "we", "when", "where", "which", "with",
+    "a", "an", "and", "are", "as", "at", "be", "by", "can", "for", "from", "i", "is", "it", "its",
+    "me", "my", "of", "on", "or", "our", "please", "should", "so", "some", "that", "the", "this",
+    "we", "when", "where", "which", "with",
 ];
 
 pub struct BranchNameBuilder<'a> {
@@ -296,7 +296,7 @@ mod tests {
         let mut builder = BranchNameBuilder::new(&config);
         builder.parse_input("fix the flaky test in the picker that fails on every other run");
 
-        assert_eq!(builder.build(), "fix/flaky-test-picker-fails-every");
+        assert_eq!(builder.build(), "fix/flaky-test-in-picker-fails");
     }
 
     #[test]
