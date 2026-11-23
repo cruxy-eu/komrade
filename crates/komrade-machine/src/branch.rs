@@ -2,6 +2,19 @@
 
 use crate::config::BranchConfig;
 
+/// Words of the prompt that make it into a branch name.
+const MAX_DESCRIPTION_WORDS: usize = 5;
+
+/// Words of an issue's title, taken from its link, that make it into a branch name.
+const MAX_LINK_TITLE_WORDS: usize = 3;
+
+/// Words that say nothing in a branch name.
+const FILLER_WORDS: &[&str] = &[
+    "a", "an", "and", "are", "as", "at", "be", "by", "can", "for", "from", "i", "is", "it", "its",
+    "me", "my", "of", "on", "or", "our", "please", "should", "so", "some", "that", "the", "this",
+    "we", "when", "where", "which", "with",
+];
+
 pub struct BranchNameBuilder<'a> {
     config: &'a BranchConfig,
     branch_type: Option<String>,
@@ -46,9 +59,49 @@ impl<'a> BranchNameBuilder<'a> {
             i += 1;
         }
 
-        if !remaining_words.is_empty() {
-            self.description = Some(Self::slugify(&remaining_words.join(" ")));
+        let description = remaining_words
+            .iter()
+            .map(|word| Self::shorten_link(word).unwrap_or_else(|| Self::slugify(word)))
+            .filter(|word| !word.is_empty() && !FILLER_WORDS.contains(&word.as_str()))
+            .take(MAX_DESCRIPTION_WORDS)
+            .collect::<Vec<_>>()
+            .join("-");
+        if !description.is_empty() {
+            self.description = Some(description);
         }
+    }
+
+    /// The short name of a link to an issue or pull request: the Linear key
+    /// with the first words of its title, `issue-69` or `pr-69` on GitHub,
+    /// and the last segment of its path for any other link.
+    fn shorten_link(word: &str) -> Option<String> {
+        let rest = word
+            .strip_prefix("https://")
+            .or_else(|| word.strip_prefix("http://"))?;
+        let rest = rest.split(['?', '#']).next().unwrap_or_default();
+        let mut segments = rest.split('/').filter(|s| !s.is_empty());
+        let host = segments.next()?.trim_start_matches("www.");
+        let path: Vec<&str> = segments.collect();
+
+        let short = match (host, path.as_slice()) {
+            ("linear.app", [_, "issue", key, title @ ..]) => {
+                let title = title.first().map(|t| Self::slugify(t)).unwrap_or_default();
+                let title = title
+                    .split('-')
+                    .filter(|word| !FILLER_WORDS.contains(word))
+                    .take(MAX_LINK_TITLE_WORDS);
+                std::iter::once(Self::slugify(key))
+                    .chain(title.map(str::to_string))
+                    .filter(|s| !s.is_empty())
+                    .collect::<Vec<_>>()
+                    .join("-")
+            }
+            ("github.com", [_, _, "issues", number, ..]) => format!("issue-{number}"),
+            ("github.com", [_, _, "pull", number, ..]) => format!("pr-{number}"),
+            (_, [.., last]) => last.to_string(),
+            (host, []) => Self::slugify(host.split('.').next().unwrap_or(host)),
+        };
+        Some(Self::slugify(&short))
     }
 
     fn parse_type_keyword(word: &str) -> Option<String> {
@@ -184,6 +237,66 @@ mod tests {
         builder.parse_input("fix api user authentication broken");
 
         assert_eq!(builder.build(), "fix/api/user-authentication-broken");
+    }
+
+    #[test]
+    fn test_linear_link_becomes_key_and_short_title() {
+        let config = test_config();
+        let mut builder = BranchNameBuilder::new(&config);
+        builder.parse_input(
+            "https://linear.app/orgname/issue/XXX-1234/support-for-something-very-long-and-detailed",
+        );
+
+        assert_eq!(builder.build(), "feat/xxx-1234-support-something-very");
+        assert_eq!(
+            builder.worktree_dir_name(),
+            "feat-xxx-1234-support-something-very"
+        );
+    }
+
+    #[test]
+    fn test_linear_link_without_title() {
+        let config = test_config();
+        let mut builder = BranchNameBuilder::new(&config);
+        builder.parse_input("fix https://linear.app/orgname/issue/XXX-1234");
+
+        assert_eq!(builder.build(), "fix/xxx-1234");
+    }
+
+    #[test]
+    fn test_github_issue_link() {
+        let config = test_config();
+        let mut builder = BranchNameBuilder::new(&config);
+        builder.parse_input("fix api https://github.com/org/repo/issues/69");
+
+        assert_eq!(builder.build(), "fix/api/issue-69");
+    }
+
+    #[test]
+    fn test_github_pull_request_link() {
+        let config = test_config();
+        let mut builder = BranchNameBuilder::new(&config);
+        builder.parse_input("review https://github.com/org/repo/pull/42/files?w=1");
+
+        assert_eq!(builder.build(), "feat/review-pr-42");
+    }
+
+    #[test]
+    fn test_other_link_becomes_its_last_segment() {
+        let config = test_config();
+        let mut builder = BranchNameBuilder::new(&config);
+        builder.parse_input("https://example.com/docs/dark-mode/");
+
+        assert_eq!(builder.build(), "feat/dark-mode");
+    }
+
+    #[test]
+    fn test_long_prompt_is_cut_short() {
+        let config = test_config();
+        let mut builder = BranchNameBuilder::new(&config);
+        builder.parse_input("fix the flaky test in the picker that fails on every other run");
+
+        assert_eq!(builder.build(), "fix/flaky-test-in-picker-fails");
     }
 
     #[test]
