@@ -12,7 +12,7 @@ const MAX_LINK_TITLE_WORDS: usize = 3;
 const FILLER_WORDS: &[&str] = &[
     "a", "an", "and", "are", "as", "at", "be", "by", "can", "for", "from", "i", "in", "into", "is",
     "it", "its", "me", "my", "of", "on", "or", "our", "please", "should", "so", "some", "that",
-    "the", "this", "to", "we", "when", "where", "which", "with",
+    "the", "this", "we", "when", "where", "which", "with",
 ];
 
 pub struct BranchNameBuilder<'a> {
