@@ -11,7 +11,8 @@ use komrade_api_client::{
 };
 use komrade_dirs::KomradeDirs;
 use komrade_machine::client::{
-    DefaultContext, ListSessionsOpts, OpenMode, OpenSessionOpts, SessionEntry, StartSessionOpts,
+    DefaultContext, ListSessionsOpts, OpenMode, OpenSessionOpts, RemoveWorktreeOpts, SessionEntry,
+    StartSessionOpts,
 };
 use komrade_machine::prelude::*;
 use komrade_machine::workspace::{BuildDirs, Workspace, WorkspaceCache, WorkspaceWorktree};
@@ -405,12 +406,14 @@ impl MachineSource {
         });
     }
 
-    /// Remove `session` with `client`, unless work would be lost.
+    /// Remove `session` with `client`, unless work would be lost and not
+    /// `force`.
     fn remove_session(
         client: &Client<DefaultContext>,
         session: &Session,
+        force: bool,
     ) -> std::result::Result<(), String> {
-        if !session.is_stale() {
+        if !force && !session.is_stale() {
             let git = client.git().map_err(|err| err.to_string())?;
             if git
                 .has_uncommitted_changes(&session.path)
@@ -426,7 +429,10 @@ impl MachineSource {
             }
         }
         client
-            .remove_session(session.id.as_str(), RemoveSessionOpts::default())
+            .remove_session(
+                session.id.as_str(),
+                RemoveSessionOpts::default().force(force),
+            )
             .map_err(|err| (*err).to_string())?;
         Ok(())
     }
@@ -440,15 +446,15 @@ impl PickerActions for MachineSource {
         Ok(freed)
     }
 
-    fn delete_session(&self, session: &Session) -> std::result::Result<(), String> {
+    fn delete_session(&self, session: &Session, force: bool) -> std::result::Result<(), String> {
         if session.is_stale() {
-            Self::remove_session(&self.client, session)?;
+            Self::remove_session(&self.client, session, force)?;
         } else {
             let client = self
                 .global
                 .client_in(&session.path)
                 .map_err(|err| (*err).to_string())?;
-            Self::remove_session(&client, session)?;
+            Self::remove_session(&client, session, force)?;
         }
         self.refresh_daemon(Vec::new(), Vec::new());
         Ok(())
@@ -473,11 +479,11 @@ impl PickerActions for MachineSource {
         Ok(local_problem)
     }
 
-    fn delete_worktree(&self, worktree: &Path) -> std::result::Result<(), String> {
+    fn delete_worktree(&self, worktree: &Path, force: bool) -> std::result::Result<(), String> {
         self.global
             .client_in(worktree)
             .map_err(|err| (*err).to_string())?
-            .remove_worktree(worktree)
+            .remove_worktree(worktree, RemoveWorktreeOpts::default().force(force))
             .map_err(|err| (*err).to_string())?;
         self.refresh_daemon(Vec::new(), Vec::new());
         Ok(())

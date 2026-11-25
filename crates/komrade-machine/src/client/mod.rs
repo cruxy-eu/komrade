@@ -12,7 +12,7 @@ pub use remove::{
 };
 
 mod remove_worktree;
-pub use remove_worktree::RemoveWorktreeError;
+pub use remove_worktree::{RemoveWorktreeError, RemoveWorktreeOpts};
 
 mod prune;
 pub use prune::{PruneSessionsError, PruneSessionsOpts, PruneSessionsOutput};
@@ -402,12 +402,16 @@ impl<C: Context> Client<C> {
     ///
     /// # Errors
     ///
-    /// - [`RemoveWorktreeError::UncommittedChanges`] — Worktree has uncommitted changes.
-    /// - [`RemoveWorktreeError::UnpushedCommits`] — Worktree has unpushed commits.
+    /// - [`RemoveWorktreeError::UncommittedChanges`] — Worktree has uncommitted changes (unless forced).
+    /// - [`RemoveWorktreeError::UnpushedCommits`] — Worktree has unpushed commits (unless forced).
     /// - [`RemoveWorktreeError::GitRequired`] — No git repository available.
     /// - [`RemoveWorktreeError::WorktreeFailed`] — Git refused, e.g. for the main worktree.
-    pub fn remove_worktree(&self, path: &std::path::Path) -> Result<(), RemoveWorktreeError> {
-        remove_worktree::remove_worktree(&self.context, path)
+    pub fn remove_worktree(
+        &self,
+        path: &std::path::Path,
+        opts: RemoveWorktreeOpts,
+    ) -> Result<(), RemoveWorktreeError> {
+        remove_worktree::remove_worktree(&self.context, path, opts)
     }
 }
 

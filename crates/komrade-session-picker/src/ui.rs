@@ -408,8 +408,10 @@ impl App {
             let hints: &[(&str, &str)] = match self.mode {
                 Mode::Normal if self.marked_count() > 0 => &[
                     ("space", "mark"),
+                    ("M", "mark merged"),
                     ("x", "clean marked"),
                     ("d", "delete marked"),
+                    ("D", "force delete marked"),
                     ("m", "merge marked"),
                     ("esc", "unmark all"),
                 ],
@@ -418,8 +420,10 @@ impl App {
                     ("enter", "open"),
                     ("n", "new session"),
                     ("space", "mark"),
+                    ("M", "mark merged"),
                     ("x", "clean"),
                     ("d", "delete"),
+                    ("D", "force delete"),
                     ("m", "merge"),
                     ("/", "search"),
                     ("q", "quit"),
@@ -496,25 +500,25 @@ impl App {
                 format!(" delete the build directories of {name}? "),
                 Self::clean_lines(build_dirs.as_deref()),
             ),
-            Action::DeleteSession(session) => {
+            Action::DeleteSession { session, force } => {
                 let goes = if session.is_stale() {
                     " the session entry goes; the worktree is already gone"
                 } else {
                     " the worktree, its tmux session and the session entry go"
                 };
-                (
-                    format!(" delete the session {name}? "),
-                    vec![
-                        Line::from(format!(" {}", session.path.display())),
-                        Line::from(format!(" {}", session.branch)),
-                        Line::from(Span::styled(goes, Self::dim())),
-                        Line::from(Span::styled(" the branch stays", Self::dim())),
-                    ],
-                )
+                let mut lines = vec![
+                    Line::from(format!(" {}", session.path.display())),
+                    Line::from(format!(" {}", session.branch)),
+                    Line::from(Span::styled(goes, Self::dim())),
+                    Line::from(Span::styled(" the branch stays", Self::dim())),
+                ];
+                if *force {
+                    lines.push(Self::force_warning());
+                }
+                (format!(" {} the session {name}? ", action.verb()), lines)
             }
-            Action::DeleteWorktree(worktree) => (
-                format!(" delete the worktree {name}? "),
-                vec![
+            Action::DeleteWorktree { worktree, force } => {
+                let mut lines = vec![
                     Line::from(format!(" {}", worktree.path.display())),
                     Line::from(format!(
                         " {}",
@@ -525,8 +529,12 @@ impl App {
                         Self::dim(),
                     )),
                     Line::from(Span::styled(" the branch stays", Self::dim())),
-                ],
-            ),
+                ];
+                if *force {
+                    lines.push(Self::force_warning());
+                }
+                (format!(" {} the worktree {name}? ", action.verb()), lines)
+            }
             Action::Merge { pull_request, .. } => (
                 format!(
                     " merge #{} into {}? ",
@@ -565,8 +573,8 @@ impl App {
             Action::Clean { .. } => {
                 format!(" delete the build directories of {count} worktrees? ")
             }
-            Action::DeleteSession(_) | Action::DeleteWorktree(_) => {
-                format!(" delete {count} sessions and worktrees? ")
+            Action::DeleteSession { .. } | Action::DeleteWorktree { .. } => {
+                format!(" {} {count} sessions and worktrees? ", first.verb())
             }
             Action::Merge { .. } => format!(" merge {count} pull requests? "),
         };
@@ -581,8 +589,8 @@ impl App {
                         }
                         None => "not measured".to_string(),
                     },
-                    Action::DeleteSession(session) => session.path.display().to_string(),
-                    Action::DeleteWorktree(worktree) => worktree.path.display().to_string(),
+                    Action::DeleteSession { session, .. } => session.path.display().to_string(),
+                    Action::DeleteWorktree { worktree, .. } => worktree.path.display().to_string(),
                     Action::Merge { pull_request, .. } => {
                         format!("#{} into {}", pull_request.number, pull_request.base)
                     }
@@ -599,7 +607,21 @@ impl App {
                 Self::dim(),
             )));
         }
+        if matches!(
+            first,
+            Action::DeleteSession { force: true, .. } | Action::DeleteWorktree { force: true, .. }
+        ) {
+            lines.push(Self::force_warning());
+        }
         self.render_confirm_box(frame, title, lines, first.verb());
+    }
+
+    /// What a forced deletion says on top of the plain one.
+    fn force_warning() -> Line<'static> {
+        Line::from(Span::styled(
+            " uncommitted changes and unpushed commits are lost",
+            Style::default().fg(Color::Red).add_modifier(Modifier::BOLD),
+        ))
     }
 
     /// The dialog asking yes or no: `lines` under `title`, with `verb`

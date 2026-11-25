@@ -15,20 +15,41 @@ pub enum RemoveWorktreeError {
     GitRequired,
 }
 
+#[derive(Debug, Clone, Copy, Default)]
+pub struct RemoveWorktreeOpts {
+    /// Remove it even when work would be lost: uncommitted changes and
+    /// commits pushed nowhere go with it.
+    pub force: bool,
+}
+
+impl RemoveWorktreeOpts {
+    pub fn force(mut self, force: bool) -> Self {
+        self.force = force;
+        self
+    }
+}
+
 /// Remove the worktree at `path`, one without a session, and the shell
-/// opened for it. Its branch stays. Refuses when work would be lost.
-#[tracing::instrument(skip_all, fields(path = %path.display()))]
-pub fn remove_worktree<C: Context>(ctx: &C, path: &Path) -> Result<(), RemoveWorktreeError> {
+/// opened for it. Its branch stays. Refuses when work would be lost,
+/// unless forced.
+#[tracing::instrument(skip_all, fields(path = %path.display(), force = opts.force))]
+pub fn remove_worktree<C: Context>(
+    ctx: &C,
+    path: &Path,
+    opts: RemoveWorktreeOpts,
+) -> Result<(), RemoveWorktreeError> {
     let git = ctx.git().or_raise(|| RemoveWorktreeError::GitRequired)?;
     let failed = |err: komrade_git::GitError| RemoveWorktreeError::WorktreeFailed(err.to_string());
 
-    if git.has_uncommitted_changes(path).map_err(failed)? {
-        bail!(RemoveWorktreeError::UncommittedChanges);
+    if !opts.force {
+        if git.has_uncommitted_changes(path).map_err(failed)? {
+            bail!(RemoveWorktreeError::UncommittedChanges);
+        }
+        if git.has_unpushed_commits(path).map_err(failed)? {
+            bail!(RemoveWorktreeError::UnpushedCommits);
+        }
     }
-    if git.has_unpushed_commits(path).map_err(failed)? {
-        bail!(RemoveWorktreeError::UnpushedCommits);
-    }
-    git.remove_worktree(path, false).map_err(failed)?;
+    git.remove_worktree(path, opts.force).map_err(failed)?;
 
     if let Some(pty_backend) = ctx.pty()
         && let Ok(pty) = pty_backend.connect_at(path)

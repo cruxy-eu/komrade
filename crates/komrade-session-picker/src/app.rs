@@ -36,9 +36,14 @@ pub(crate) enum Action {
         build_dirs: Option<Vec<PickerBuildDir>>,
     },
     /// Remove a session: its worktree, its tmux session and its entry.
-    DeleteSession(Session),
+    /// Forced, uncommitted changes and unpushed commits go with it.
+    DeleteSession { session: Session, force: bool },
     /// Remove a worktree that has no session, and its tmux session.
-    DeleteWorktree(PickerWorktree),
+    /// Forced, uncommitted changes and unpushed commits go with it.
+    DeleteWorktree {
+        worktree: PickerWorktree,
+        force: bool,
+    },
     /// Merge the pull request of the worktree at `worktree` on GitHub, then
     /// bring the local branch it merges into up to date.
     Merge {
@@ -54,8 +59,8 @@ impl Action {
     pub(crate) fn name(&self) -> &str {
         match self {
             Action::Clean { name, .. } => name,
-            Action::DeleteSession(session) => session.dir_name().unwrap_or("-"),
-            Action::DeleteWorktree(worktree) => worktree.dir_name(),
+            Action::DeleteSession { session, .. } => session.dir_name().unwrap_or("-"),
+            Action::DeleteWorktree { worktree, .. } => worktree.dir_name(),
             Action::Merge { name, .. } => name,
         }
     }
@@ -63,7 +68,9 @@ impl Action {
     fn doing(&self) -> &'static str {
         match self {
             Action::Clean { .. } => "cleaning",
-            Action::DeleteSession(_) | Action::DeleteWorktree(_) => "deleting",
+            Action::DeleteSession { force: true, .. }
+            | Action::DeleteWorktree { force: true, .. } => "force deleting",
+            Action::DeleteSession { .. } | Action::DeleteWorktree { .. } => "deleting",
             Action::Merge { .. } => "merging",
         }
     }
@@ -71,7 +78,11 @@ impl Action {
     /// What saying yes does, in a word.
     pub(crate) fn verb(&self) -> &'static str {
         match self {
-            Action::Clean { .. } | Action::DeleteSession(_) | Action::DeleteWorktree(_) => "delete",
+            Action::DeleteSession { force: true, .. }
+            | Action::DeleteWorktree { force: true, .. } => "force delete",
+            Action::Clean { .. } | Action::DeleteSession { .. } | Action::DeleteWorktree { .. } => {
+                "delete"
+            }
             Action::Merge { .. } => "merge",
         }
     }
@@ -137,7 +148,8 @@ pub(crate) struct App {
     /// The first row the list showed when it was last drawn, so the list
     /// only scrolls when the cursor leaves what is on screen.
     pub(crate) list_offset: Cell<usize>,
-    /// The rows marked with space; `x`, `d` and `m` work on all of them.
+    /// The rows marked with space or `M`; `x`, `d`, `D` and `m` work on
+    /// all of them.
     marked: Vec<RowKey>,
     pub(crate) mode: Mode,
     pub(crate) query: String,
@@ -418,8 +430,10 @@ impl App {
             KeyCode::Char('/') => self.mode = Mode::Search,
             KeyCode::Char('n') | KeyCode::Char('i') => self.open_create(),
             KeyCode::Char(' ') => self.toggle_mark(),
+            KeyCode::Char('M') => self.mark_merged(),
             KeyCode::Char('x') => self.open_action(Self::clean_action),
             KeyCode::Char('d') => self.open_action(Self::delete_action),
+            KeyCode::Char('D') => self.open_action(Self::force_delete_action),
             KeyCode::Char('m') => self.open_action(Self::merge_action),
             KeyCode::Enter => return self.activate(),
             KeyCode::Esc if !self.marked.is_empty() => self.marked.clear(),
@@ -474,6 +488,32 @@ impl App {
             }
         }
         self.move_cursor(1);
+    }
+
+    /// Mark every shown session and worktree whose pull request is merged.
+    fn mark_merged(&mut self) {
+        let keys: Vec<RowKey> = self
+            .visible
+            .iter()
+            .map(|&index| self.rows.rows[index])
+            .filter(|&row| {
+                self.worktree_of(row).is_ok_and(|(path, _)| {
+                    self.pull_request_at(&path).is_some_and(|pull_request| {
+                        pull_request.state == PickerPullRequestState::Merged
+                    })
+                })
+            })
+            .map(|row| self.key_of(row))
+            .collect();
+        if keys.is_empty() {
+            self.notice = Some("no merged pull requests shown".to_string());
+            return;
+        }
+        for key in keys {
+            if !self.marked.contains(&key) {
+                self.marked.push(key);
+            }
+        }
     }
 
     pub(crate) fn is_marked(&self, row: Row) -> bool {
@@ -549,13 +589,23 @@ impl App {
     }
 
     fn delete_action(&self, row: Row) -> Result<Action, Refusal> {
+        self.deletion(row, false)
+    }
+
+    fn force_delete_action(&self, row: Row) -> Result<Action, Refusal> {
+        self.deletion(row, true)
+    }
+
+    fn deletion(&self, row: Row, force: bool) -> Result<Action, Refusal> {
         match row {
-            Row::Session { session, .. } => Ok(Action::DeleteSession(
-                self.sessions[session].session.clone(),
-            )),
-            Row::Worktree { worktree, .. } => {
-                Ok(Action::DeleteWorktree(self.worktrees[worktree].clone()))
-            }
+            Row::Session { session, .. } => Ok(Action::DeleteSession {
+                session: self.sessions[session].session.clone(),
+                force,
+            }),
+            Row::Worktree { worktree, .. } => Ok(Action::DeleteWorktree {
+                worktree: self.worktrees[worktree].clone(),
+                force,
+            }),
             Row::Group(_) | Row::Tmux { .. } => Err(Refusal::NotApplicable),
         }
     }
@@ -1190,7 +1240,10 @@ mod tests {
         let actions = app.take_actions();
         assert!(matches!(
             &actions[..],
-            [Action::DeleteSession(first), Action::DeleteSession(second)]
+            [
+                Action::DeleteSession { session: first, force: false },
+                Action::DeleteSession { session: second, force: false },
+            ]
                 if first.branch == "feat/login" && second.branch == "fix/crash"
         ));
         assert_eq!(app.notice.as_deref(), Some("deleting 2 rows…"));
@@ -1232,7 +1285,10 @@ mod tests {
     fn d_asks_first_and_y_deletes_the_selected_session_or_worktree() {
         let mut app = app();
         app.handle_key(key(KeyCode::Char('d')));
-        assert!(matches!(&app.mode, Mode::Confirm(Action::DeleteSession(_))));
+        assert!(matches!(
+            &app.mode,
+            Mode::Confirm(Action::DeleteSession { force: false, .. })
+        ));
         app.handle_key(key(KeyCode::Char('n')));
         assert!(app.take_actions().is_empty());
 
@@ -1241,7 +1297,7 @@ mod tests {
         let actions = app.take_actions();
         assert!(matches!(
             &actions[..],
-            [Action::DeleteSession(session)] if session.branch == "feat/login"
+            [Action::DeleteSession { session, force: false }] if session.branch == "feat/login"
         ));
         assert_eq!(app.notice.as_deref(), Some("deleting feat-login…"));
         app.finish(&actions[0], Ok(Done::Deleted));
@@ -1253,13 +1309,54 @@ mod tests {
         let actions = app.take_actions();
         assert!(matches!(
             &actions[..],
-            [Action::DeleteWorktree(worktree)] if worktree.dir_name() == "main"
+            [Action::DeleteWorktree { worktree, force: false }] if worktree.dir_name() == "main"
         ));
         app.finish(&actions[0], Err("it has uncommitted changes".to_string()));
         assert_eq!(
             app.status.as_deref(),
             Some("deleting main failed: it has uncommitted changes")
         );
+    }
+
+    #[test]
+    fn shift_d_asks_first_and_y_force_deletes_the_selected_row() {
+        let mut app = app();
+        app.handle_key(key(KeyCode::Char('D')));
+        app.handle_key(key(KeyCode::Char('y')));
+        let actions = app.take_actions();
+        assert!(matches!(
+            &actions[..],
+            [Action::DeleteSession { session, force: true }] if session.branch == "feat/login"
+        ));
+        assert_eq!(app.notice.as_deref(), Some("force deleting feat-login…"));
+    }
+
+    #[test]
+    fn shift_m_marks_the_rows_whose_pull_request_is_merged() {
+        let mut app = app_with(with_pull_request(
+            "/repos/alpha/feat-login",
+            PickerPullRequestState::Merged,
+            false,
+        ));
+        app.handle_key(key(KeyCode::Char('M')));
+        assert_eq!(app.marked_count(), 1);
+
+        app.handle_key(key(KeyCode::Char('d')));
+        app.handle_key(key(KeyCode::Char('y')));
+        let actions = app.take_actions();
+        assert!(matches!(
+            &actions[..],
+            [Action::DeleteSession { session, .. }] if session.branch == "feat/login"
+        ));
+
+        let mut app = app_with(with_pull_request(
+            "/repos/alpha/feat-login",
+            PickerPullRequestState::Open,
+            false,
+        ));
+        app.handle_key(key(KeyCode::Char('M')));
+        assert_eq!(app.marked_count(), 0);
+        assert_eq!(app.notice.as_deref(), Some("no merged pull requests shown"));
     }
 
     #[test]

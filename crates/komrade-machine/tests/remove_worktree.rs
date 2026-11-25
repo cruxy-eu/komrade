@@ -3,7 +3,7 @@
 mod common;
 
 use common::TempRepo;
-use komrade_machine::RemoveWorktreeError;
+use komrade_machine::{RemoveWorktreeError, RemoveWorktreeOpts};
 use std::path::PathBuf;
 use std::process::Command;
 
@@ -26,7 +26,7 @@ fn removes_a_clean_worktree_and_keeps_its_branch() {
     let path = add_worktree(&repo, "spare");
 
     client
-        .remove_worktree(&path)
+        .remove_worktree(&path, RemoveWorktreeOpts::default())
         .expect("Failed to remove worktree");
 
     assert!(!path.exists());
@@ -40,10 +40,27 @@ fn refuses_a_worktree_with_uncommitted_changes() {
     let path = add_worktree(&repo, "dirty");
     std::fs::write(path.join("notes.txt"), "work in progress").unwrap();
 
-    let err = client.remove_worktree(&path).unwrap_err();
+    let err = client
+        .remove_worktree(&path, RemoveWorktreeOpts::default())
+        .unwrap_err();
 
     assert!(matches!(&*err, RemoveWorktreeError::UncommittedChanges));
     assert!(path.exists());
+}
+
+#[test]
+fn force_removes_a_worktree_with_uncommitted_changes() {
+    let repo = TempRepo::new();
+    let client = repo.client().build();
+    let path = add_worktree(&repo, "dirty");
+    std::fs::write(path.join("notes.txt"), "work in progress").unwrap();
+
+    client
+        .remove_worktree(&path, RemoveWorktreeOpts::default().force(true))
+        .expect("Failed to force remove worktree");
+
+    assert!(!path.exists());
+    assert!(repo.branch_exists("dirty"));
 }
 
 #[test]
@@ -51,7 +68,9 @@ fn refuses_the_main_worktree() {
     let repo = TempRepo::new();
     let client = repo.client().build();
 
-    let err = client.remove_worktree(&repo.path).unwrap_err();
+    let err = client
+        .remove_worktree(&repo.path, RemoveWorktreeOpts::default())
+        .unwrap_err();
 
     assert!(matches!(&*err, RemoveWorktreeError::WorktreeFailed(_)));
     assert!(repo.path.exists());
@@ -71,7 +90,10 @@ fn add_worktree_with_submodule(repo: &TempRepo, name: &str) -> PathBuf {
         assert!(status.success(), "git {args:?} failed");
     };
     let library_path = library.path.to_string_lossy().into_owned();
-    git(&repo.path, &["submodule", "--quiet", "add", &library_path, "lib"]);
+    git(
+        &repo.path,
+        &["submodule", "--quiet", "add", &library_path, "lib"],
+    );
     git(&repo.path, &["commit", "--quiet", "-m", "Add lib"]);
     let path = add_worktree(repo, name);
     git(&path, &["submodule", "--quiet", "update", "--init"]);
@@ -86,7 +108,7 @@ fn removes_a_clean_worktree_with_submodules() {
     let path = add_worktree_with_submodule(&repo, "with-lib");
 
     client
-        .remove_worktree(&path)
+        .remove_worktree(&path, RemoveWorktreeOpts::default())
         .expect("Failed to remove worktree");
 
     assert!(!path.exists());
@@ -110,7 +132,9 @@ fn refuses_a_worktree_whose_submodule_has_unpushed_commits() {
     commit(&path.join("lib"), "Work in lib");
     commit(&path, "Use the work in lib");
 
-    let err = client.remove_worktree(&path).unwrap_err();
+    let err = client
+        .remove_worktree(&path, RemoveWorktreeOpts::default())
+        .unwrap_err();
 
     assert!(
         matches!(&*err, RemoveWorktreeError::WorktreeFailed(reason) if reason.contains("not pushed")),

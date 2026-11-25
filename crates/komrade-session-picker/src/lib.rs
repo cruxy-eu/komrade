@@ -42,12 +42,12 @@ pub trait PickerActions: Send + Sync + 'static {
     fn clean(&self, worktree: &Path) -> Result<u64, String>;
 
     /// Remove `session`: its worktree, its tmux session and its entry.
-    /// Refuses when work would be lost.
-    fn delete_session(&self, session: &Session) -> Result<(), String>;
+    /// Refuses when work would be lost, unless `force`.
+    fn delete_session(&self, session: &Session, force: bool) -> Result<(), String>;
 
     /// Remove the worktree at `worktree`, one without a session, and its
-    /// tmux session. Refuses when work would be lost.
-    fn delete_worktree(&self, worktree: &Path) -> Result<(), String>;
+    /// tmux session. Refuses when work would be lost, unless `force`.
+    fn delete_worktree(&self, worktree: &Path, force: bool) -> Result<(), String>;
 
     /// Merge `pull_request`, the one of the worktree at `worktree`, on
     /// GitHub, then bring the local branch it merges into up to date.
@@ -189,11 +189,11 @@ impl<S: PickerSource + PickerActions> Picker<S> {
     fn perform(actions: &S, action: &Action) -> Result<Done, String> {
         match action {
             Action::Clean { worktree, .. } => actions.clean(worktree).map(Done::Freed),
-            Action::DeleteSession(session) => {
-                actions.delete_session(session).map(|()| Done::Deleted)
-            }
-            Action::DeleteWorktree(worktree) => actions
-                .delete_worktree(&worktree.path)
+            Action::DeleteSession { session, force } => actions
+                .delete_session(session, *force)
+                .map(|()| Done::Deleted),
+            Action::DeleteWorktree { worktree, force } => actions
+                .delete_worktree(&worktree.path, *force)
                 .map(|()| Done::Deleted),
             Action::Merge {
                 worktree,
