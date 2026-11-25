@@ -108,6 +108,9 @@ pub(crate) enum Mode {
     Create {
         group: usize,
         input: String,
+        /// Whether esc quits the picker instead of closing the dialog:
+        /// when the picker was opened for the dialog.
+        quit_on_esc: bool,
     },
     /// Asking before `Action` runs.
     Confirm(Action),
@@ -160,6 +163,9 @@ pub(crate) struct App {
     actions: Vec<Action>,
     /// Whether the first read has arrived.
     pub(crate) loaded: bool,
+    /// The directory to start a session in: the dialog opens in its group
+    /// once that is listed, unless a key was pressed first.
+    new_in: Option<PathBuf>,
     current_worktree: Option<PathBuf>,
 }
 
@@ -184,8 +190,16 @@ impl App {
             notice: None,
             actions: Vec::new(),
             loaded: false,
+            new_in: None,
             current_worktree,
         }
+    }
+
+    /// Open the dialog starting a session in the group of `dir` as soon as
+    /// it is listed.
+    pub(crate) fn new_session_in(mut self, dir: PathBuf) -> Self {
+        self.new_in = Some(dir);
+        self
     }
 
     /// Show `data`, keeping the selection, the search and an open dialog
@@ -240,6 +254,26 @@ impl App {
             match (still_there, &mut self.mode) {
                 (Some(index), Mode::Create { group, .. }) => *group = index,
                 _ => self.mode = Mode::Normal,
+            }
+        }
+        if let Some(dir) = &self.new_in {
+            match self.rows.group_at(dir) {
+                Some(group) if self.rows.groups[group].create_from.is_some() => {
+                    self.mode = Mode::Create {
+                        group,
+                        input: String::new(),
+                        quit_on_esc: true,
+                    };
+                    self.status = None;
+                    self.new_in = None;
+                }
+                _ if !self.loaded => {
+                    self.status = Some(format!(
+                        "no project to start a session in at {}",
+                        tilde_path(dir)
+                    ));
+                }
+                _ => {}
             }
         }
         self.loaded = true;
@@ -415,6 +449,7 @@ impl App {
     }
 
     pub(crate) fn handle_key(&mut self, key: KeyEvent) -> Option<Choice> {
+        self.new_in = None;
         self.status = None;
         self.notice = None;
         if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('c') {
@@ -672,6 +707,7 @@ impl App {
             self.mode = Mode::Create {
                 group,
                 input: String::new(),
+                quit_on_esc: false,
             };
         } else {
             self.status = Some("no usable worktree in this group to start from".to_string());
@@ -699,10 +735,16 @@ impl App {
     }
 
     fn handle_create(&mut self, key: KeyEvent) -> Option<Choice> {
-        let Mode::Create { group, input } = &mut self.mode else {
+        let Mode::Create {
+            group,
+            input,
+            quit_on_esc,
+        } = &mut self.mode
+        else {
             return None;
         };
         match key.code {
+            KeyCode::Esc if *quit_on_esc => Some(Choice::Quit),
             KeyCode::Esc => {
                 self.mode = Mode::Normal;
                 None
@@ -1053,6 +1095,53 @@ mod tests {
 
         assert_eq!(app.cursor, cursor - 1);
         assert_eq!(selected_dir(&app), Some("main"));
+    }
+
+    #[test]
+    fn a_new_session_opens_the_dialog_in_the_project_of_the_directory_and_esc_quits() {
+        let mut app = App::new(None, 5).new_session_in(PathBuf::from("/git/cruxy/gaslightmq"));
+        app.set_data(PickerData {
+            worktrees: vec![
+                worktree("/git/cruxy/gaslightmq/main"),
+                worktree("/git/cruxy/komrade/main"),
+            ],
+            projects: vec![project("/git/cruxy/gaslightmq", "gmq", &[])],
+            recent: vec![PickerRecent::Worktree(PathBuf::from(
+                "/git/cruxy/komrade/main",
+            ))],
+            ..PickerData::default()
+        });
+
+        assert_eq!(
+            app.create_target(),
+            Some(("gmq", Path::new("/git/cruxy/gaslightmq/main")))
+        );
+        assert_eq!(app.handle_key(key(KeyCode::Esc)), Some(Choice::Quit));
+    }
+
+    #[test]
+    fn a_new_session_waits_for_its_project_until_a_key_is_pressed() {
+        let mut app = App::new(None, 5).new_session_in(PathBuf::from("/repos/beta/main"));
+        app.set_data(data());
+        assert_eq!(app.mode, Mode::Normal);
+        assert!(app.status.is_some());
+
+        let mut later = data();
+        later.worktrees.push(worktree("/repos/beta/main"));
+        app.set_data(later.clone());
+        assert!(matches!(
+            app.mode,
+            Mode::Create {
+                quit_on_esc: true,
+                ..
+            }
+        ));
+
+        let mut app = App::new(None, 5).new_session_in(PathBuf::from("/repos/beta/main"));
+        app.set_data(data());
+        app.handle_key(key(KeyCode::Char('j')));
+        app.set_data(later);
+        assert_eq!(app.mode, Mode::Normal);
     }
 
     #[test]

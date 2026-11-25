@@ -69,6 +69,7 @@ pub struct Picker<S> {
     source: Arc<S>,
     current_worktree: Option<PathBuf>,
     recent_count: usize,
+    new_in: Option<PathBuf>,
 }
 
 impl<S: PickerSource + PickerActions> Picker<S> {
@@ -88,7 +89,15 @@ impl<S: PickerSource + PickerActions> Picker<S> {
             source: Arc::new(source),
             current_worktree,
             recent_count: 0,
+            new_in: None,
         }
+    }
+
+    /// Open on the dialog starting a session, in the project of `dir`, or
+    /// the group it would be listed in; esc then quits.
+    pub fn new_session_in(mut self, dir: PathBuf) -> Self {
+        self.new_in = Some(dir);
+        self
     }
 
     /// List up to `count` of what was opened last on top.
@@ -100,6 +109,9 @@ impl<S: PickerSource + PickerActions> Picker<S> {
     /// Take over the terminal until the user picks something or quits.
     pub fn run(self) -> Result<Choice, PickerError> {
         let mut app = App::new(self.current_worktree, self.recent_count);
+        if let Some(dir) = self.new_in {
+            app = app.new_session_in(dir);
+        }
         let (data_tx, data_rx) = mpsc::channel();
         // Dropped when the picker returns, which ends the loader.
         let (refresh_tx, refresh_rx) = mpsc::channel::<()>();

@@ -35,6 +35,11 @@ pub struct PickArgs {
     /// The daemon's Unix socket [default: $XDG_RUNTIME_DIR/komrade/daemon.sock]
     #[arg(long, env = "KOMRADE_SOCKET")]
     pub socket: Option<PathBuf>,
+
+    /// Open on the dialog starting a session, in the project of the
+    /// current directory; esc quits
+    #[arg(long)]
+    pub new: bool,
 }
 
 impl HasGlobalArgs for PickArgs {
@@ -61,8 +66,14 @@ pub async fn pick(args: PickArgs) -> Result<(), CmdError> {
         current_worktree: current_worktree.clone(),
         runtime: tokio::runtime::Handle::current(),
     };
-    let choice = Picker::new(source, current_worktree)
-        .recent(client.config().picker.recent)
+    let mut picker =
+        Picker::new(source, current_worktree.clone()).recent(client.config().picker.recent);
+    if args.new
+        && let Some(here) = current_worktree.or_else(|| std::env::current_dir().ok())
+    {
+        picker = picker.new_session_in(here.canonicalize().unwrap_or(here));
+    }
+    let choice = picker
         .run()
         .or_raise(|| CmdError::failed("Failed to run the picker"))?;
 

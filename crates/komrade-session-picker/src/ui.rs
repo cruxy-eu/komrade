@@ -429,6 +429,9 @@ impl App {
                     ("q", "quit"),
                 ],
                 Mode::Search => &[("type", "filter"), ("enter", "done"), ("esc", "clear")],
+                Mode::Create {
+                    quit_on_esc: true, ..
+                } => &[("enter", "create"), ("esc", "quit")],
                 Mode::Create { .. } => &[("enter", "create"), ("esc", "cancel")],
                 Mode::Confirm(_) | Mode::ConfirmAll(_) => &[("y", "yes"), ("n", "no")],
             };

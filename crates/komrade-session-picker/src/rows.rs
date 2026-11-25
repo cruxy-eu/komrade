@@ -437,6 +437,17 @@ impl Rows {
             .unwrap_or_else(|| path.parent().map(Path::to_path_buf).unwrap_or_default())
     }
 
+    /// The group a new session started in `dir` goes to: the project at
+    /// `dir`, or the group `dir` would be listed in.
+    pub(crate) fn group_at(&self, dir: &Path) -> Option<usize> {
+        let listed = |path: &Path| {
+            self.groups
+                .iter()
+                .position(|group| !group.is_recent && !group.is_tmux && group.path == path)
+        };
+        listed(dir).or_else(|| listed(&Self::group_path(dir, &self.projects)))
+    }
+
     /// What `path` is called under each name of the project containing
     /// it, its name first; nothing outside every project.
     pub(crate) fn names_of(&self, path: &Path) -> Vec<String> {
