@@ -22,7 +22,7 @@ pub use issue_title::{IssueTitle, IssueTitleError};
 pub use komrade_kernel::SessionId;
 pub use machine::{AddMachineRequest, MachineSummary, PairResponse};
 pub use overview::{
-    Overview, OverviewBuildDir, OverviewGroup, OverviewPullRequest, OverviewPullRequestState,
+    Overview, OverviewBuildDir, OverviewProject, OverviewPullRequest, OverviewPullRequestState,
     OverviewSession, OverviewTmuxSession, OverviewTmuxWindow, OverviewWorktree,
     RefreshOverviewRequest,
 };

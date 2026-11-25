@@ -152,7 +152,7 @@ impl OverviewOps for DevOverview {
                 })
                 .collect();
             Ok(Overview {
-                groups: Vec::new(),
+                projects: Vec::new(),
                 ungrouped,
                 tmux_sessions: Vec::new(),
             })

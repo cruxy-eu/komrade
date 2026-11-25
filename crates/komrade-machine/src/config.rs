@@ -1,5 +1,5 @@
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -88,15 +88,18 @@ pub const DEFAULT_CONFIG: &str = r#"# Komrade configuration
 # "core.hooksPath" = "/dev/null"
 # "core.autocrlf" = "false"
 
-[workspace]
-# Directories that group the machine's worktrees.
+# Projects: the directories that group the machine's worktrees, by name.
 # `*` matches one directory level, so "~/git/work/*" keeps picking up new
-# directories. A match that is itself a worktree is not a group.
+# directories, each a project named after its own directory: "work/api".
+# A match that is itself a worktree is not a project.
+# The name is shown instead of the path; aliases are found by search too.
 # Read from the user config only.
-# groups = [
-#     "~/git",
-#     "~/git/work/*",
-# ]
+# [projects.gmq]
+# paths = ["~/git/gaslightmq"]
+# aliases = ["gaslightmq"]
+#
+# [projects.work]
+# paths = ["~/git/work", "~/git/work/*"]
 
 [daemon]
 # How long after the last read of the overview the daemon goes idle.
@@ -190,7 +193,7 @@ pub struct Config {
     pub terminal: TerminalConfig,
     /// Where the machine's worktrees live. User config only.
     #[serde(default)]
-    pub workspace: WorkspaceConfig,
+    pub projects: ProjectsConfig,
     /// How the daemon behaves. User config only.
     #[serde(default)]
     pub daemon: DaemonConfig,
@@ -202,14 +205,22 @@ pub struct Config {
     pub config_dir: Option<PathBuf>,
 }
 
-/// The directories that group the machine's worktrees across repositories.
+/// The projects grouping the machine's worktrees across repositories, by
+/// name.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
-pub struct WorkspaceConfig {
+#[serde(transparent)]
+pub struct ProjectsConfig(pub BTreeMap<String, ProjectConfig>);
+
+/// A project: directories grouping worktrees, under one name.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct ProjectConfig {
     /// Directory patterns, `~/...` or absolute. `*` matches within one
-    /// directory level. Every matching directory is a group, unless it is
-    /// itself a worktree.
+    /// directory level. Every matching directory is a project, unless it
+    /// is itself a worktree.
+    pub paths: Vec<String>,
+    /// More names the project is found by.
     #[serde(default)]
-    pub groups: Vec<String>,
+    pub aliases: Vec<String>,
 }
 
 /// How the daemon behaves.
@@ -420,7 +431,7 @@ impl Config {
             (None, None) => Config::default(),
             (Some(user), None) => user,
             (None, Some(repo)) => Config {
-                workspace: WorkspaceConfig::default(),
+                projects: ProjectsConfig::default(),
                 daemon: DaemonConfig::default(),
                 picker: PickerConfig::default(),
                 ..repo
@@ -484,7 +495,7 @@ impl Config {
                 terminal: TerminalConfig {
                     focus: repo.terminal.focus.or(user.terminal.focus),
                 },
-                workspace: user.workspace,
+                projects: user.projects,
                 daemon: user.daemon,
                 picker: user.picker,
                 // Use repo's config_dir if available, otherwise user's
@@ -563,7 +574,7 @@ default_type = "fix"
             worktree: WorktreeConfig::default(),
             git: GitConfig::default(),
             terminal: TerminalConfig::default(),
-            workspace: WorkspaceConfig::default(),
+            projects: ProjectsConfig::default(),
             daemon: DaemonConfig::default(),
             picker: PickerConfig::default(),
             config_dir: None,
@@ -579,7 +590,7 @@ default_type = "fix"
             worktree: WorktreeConfig::default(),
             git: GitConfig::default(),
             terminal: TerminalConfig::default(),
-            workspace: WorkspaceConfig::default(),
+            projects: ProjectsConfig::default(),
             daemon: DaemonConfig::default(),
             picker: PickerConfig::default(),
             config_dir: None,
@@ -590,40 +601,52 @@ default_type = "fix"
     }
 
     #[test]
-    fn workspace_groups_parse_as_patterns() {
+    fn projects_parse_by_name_with_their_patterns_and_aliases() {
         let toml_str = r#"
-[workspace]
-groups = [
-    "~/git/cymo",
-    "/srv/code/*",
-]
+[projects.kp]
+paths = ["~/git/cymo/kp", "~/git/cymo/kp/*"]
+aliases = ["kannika-platform"]
+
+[projects.code]
+paths = ["/srv/code/*"]
 "#;
         let config: Config = toml::from_str(toml_str).unwrap();
         assert_eq!(
-            config.workspace.groups,
-            vec!["~/git/cymo".to_string(), "/srv/code/*".to_string()]
+            config.projects.0["kp"],
+            ProjectConfig {
+                paths: vec!["~/git/cymo/kp".to_string(), "~/git/cymo/kp/*".to_string()],
+                aliases: vec!["kannika-platform".to_string()],
+            }
         );
+        assert_eq!(config.projects.0["code"].paths, vec!["/srv/code/*"]);
+        assert!(config.projects.0["code"].aliases.is_empty());
     }
 
     #[test]
-    fn workspace_groups_come_from_the_user_config_only() {
-        let groups = |pattern: &str| WorkspaceConfig {
-            groups: vec![pattern.to_string()],
+    fn projects_come_from_the_user_config_only() {
+        let projects = |pattern: &str| {
+            ProjectsConfig(BTreeMap::from([(
+                "code".to_string(),
+                ProjectConfig {
+                    paths: vec![pattern.to_string()],
+                    aliases: Vec::new(),
+                },
+            )]))
         };
         let user = Config {
-            workspace: groups("~/git"),
+            projects: projects("~/git"),
             ..Default::default()
         };
         let repo = Config {
-            workspace: groups("/elsewhere"),
+            projects: projects("/elsewhere"),
             ..Default::default()
         };
 
         let merged = Config::merge(Some(user), Some(repo.clone()));
-        assert_eq!(merged.workspace, groups("~/git"));
+        assert_eq!(merged.projects, projects("~/git"));
 
         let repo_only = Config::merge(None, Some(repo));
-        assert_eq!(repo_only.workspace, WorkspaceConfig::default());
+        assert_eq!(repo_only.projects, ProjectsConfig::default());
     }
 
     #[test]

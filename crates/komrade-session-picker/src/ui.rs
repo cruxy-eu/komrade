@@ -713,7 +713,7 @@ mod tests {
                     pull_request: None,
                 })
                 .collect(),
-            groups: Vec::new(),
+            projects: Vec::new(),
             tmux_sessions: Vec::new(),
             recent: Vec::new(),
         });

@@ -21,7 +21,7 @@ pub use workflow::{WorkflowApi, WorkflowError};
 pub use komrade_api_spec::{
     AddMachineRequest, CreateIssueRequest, DaemonActivity, DeleteIssueOptions, Event,
     HealthResponse, IssueNumber, IssueSummary, IssueTitle, IssueTitleError, ListIssuesResponse,
-    MachineSummary, MoveIssueRequest, Overview, OverviewBuildDir, OverviewGroup,
+    MachineSummary, MoveIssueRequest, Overview, OverviewBuildDir, OverviewProject,
     OverviewPullRequest, OverviewPullRequestState, OverviewSession, OverviewTmuxSession,
     OverviewTmuxWindow, OverviewWorktree, PairResponse, Phase, PhaseAction, PhaseId,
     PollingRequest, RefreshOverviewRequest, SessionId, SessionSummary, StartIssueRequest, Workflow,

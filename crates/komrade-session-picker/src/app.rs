@@ -1,5 +1,5 @@
 use crate::rows::{
-    PickerBuildDir, PickerData, PickerPullRequest, PickerPullRequestState, PickerSession,
+    Group, PickerBuildDir, PickerData, PickerPullRequest, PickerPullRequestState, PickerSession,
     PickerTmuxSession, PickerWorktree, Row, Rows, tilde_path,
 };
 use crate::search::Query;
@@ -205,7 +205,7 @@ impl App {
         self.rows = Rows::build(
             &self.sessions,
             &self.worktrees,
-            &data.groups,
+            &data.projects,
             &self.tmux_sessions,
             &data.recent,
             self.recent_count,
@@ -282,6 +282,7 @@ impl App {
     fn search_fields(&self, row: Row) -> Vec<String> {
         let at = |path: &Path| {
             let mut fields = vec![tilde_path(path)];
+            fields.extend(self.rows.names_of(path));
             if let Some(pull_request) = self.pull_request_at(path) {
                 fields.push(format!("#{}", pull_request.number));
                 fields.push(pull_request.title.clone());
@@ -319,10 +320,22 @@ impl App {
         match row {
             Row::Group(_) => group.label.clone(),
             Row::Session { session, .. } => {
-                group.member_label(&self.sessions[session].session.path)
+                self.member_label(group, &self.sessions[session].session.path)
             }
-            Row::Worktree { worktree, .. } => group.member_label(&self.worktrees[worktree].path),
+            Row::Worktree { worktree, .. } => {
+                self.member_label(group, &self.worktrees[worktree].path)
+            }
             Row::Tmux { session, .. } => self.tmux_sessions[session].name.clone(),
+        }
+    }
+
+    /// What the worktree at `path` is called in `group`: on its own in
+    /// what was opened last, below the group's directory elsewhere.
+    fn member_label(&self, group: &Group, path: &Path) -> String {
+        if group.is_recent {
+            self.rows.path_label(path)
+        } else {
+            group.member_label(path)
         }
     }
 
@@ -765,6 +778,7 @@ impl App {
 mod tests {
     use super::*;
     use crate::recent::PickerRecent;
+    use crate::rows::PickerProject;
 
     fn key(code: KeyCode) -> KeyEvent {
         KeyEvent::new(code, KeyModifiers::NONE)
@@ -804,7 +818,7 @@ mod tests {
                 ),
             ],
             worktrees: vec![worktree("/repos/alpha/main")],
-            groups: Vec::new(),
+            projects: Vec::new(),
             tmux_sessions: Vec::new(),
             recent: Vec::new(),
         }
@@ -900,6 +914,14 @@ mod tests {
         app.handle_key(key(KeyCode::Enter));
     }
 
+    fn project(path: &str, name: &str, aliases: &[&str]) -> PickerProject {
+        PickerProject {
+            path: PathBuf::from(path),
+            name: name.to_string(),
+            aliases: aliases.iter().map(|alias| alias.to_string()).collect(),
+        }
+    }
+
     fn shown(app: &App) -> Vec<String> {
         app.visible
             .iter()
@@ -919,17 +941,37 @@ mod tests {
                 },
                 worktree("/git/cruxy/other/main"),
             ],
-            groups: vec![PathBuf::from("/git/cruxy")],
+            projects: vec![project("/git/cruxy", "cruxy", &[])],
             ..PickerData::default()
         });
 
         search(&mut app, "komrade main");
-        assert_eq!(shown(&app), vec!["/git/cruxy", "komrade/main"]);
+        assert_eq!(shown(&app), vec!["cruxy", "komrade/main"]);
 
         app.handle_key(key(KeyCode::Char('/')));
         app.handle_key(key(KeyCode::Esc));
         search(&mut app, "MAIN cruxy/kom");
-        assert_eq!(shown(&app), vec!["/git/cruxy", "komrade/main"]);
+        assert_eq!(shown(&app), vec!["cruxy", "komrade/main"]);
+    }
+
+    #[test]
+    fn a_project_is_found_by_its_alias_and_recent_rows_are_named_after_it() {
+        let mut app = App::new(None, 5);
+        app.set_data(PickerData {
+            worktrees: vec![
+                worktree("/git/cruxy/gaslightmq/main"),
+                worktree("/git/cruxy/komrade/main"),
+            ],
+            projects: vec![project("/git/cruxy/gaslightmq", "gmq", &["gaslight"])],
+            recent: vec![PickerRecent::Worktree(PathBuf::from(
+                "/git/cruxy/gaslightmq/main",
+            ))],
+            ..PickerData::default()
+        });
+        assert_eq!(shown(&app)[..3], ["recent", "gmq/main", "gmq"]);
+
+        search(&mut app, "gaslight");
+        assert_eq!(shown(&app), vec!["recent", "gmq/main", "gmq", "main"]);
     }
 
     #[test]
@@ -1096,7 +1138,7 @@ mod tests {
         app.set_data(PickerData {
             sessions: Vec::new(),
             worktrees: vec![worktree("/repos/beta/main")],
-            groups: Vec::new(),
+            projects: Vec::new(),
             tmux_sessions: Vec::new(),
             recent: Vec::new(),
         });
@@ -1197,7 +1239,7 @@ mod tests {
                 worktree("/git/kannika/dave/main"),
                 worktree("/git/kannika/dave/octocrab"),
             ],
-            groups: vec![PathBuf::from("/git/kannika")],
+            projects: vec![project("/git/kannika", "kannika", &[])],
             tmux_sessions: Vec::new(),
             recent: Vec::new(),
         });
@@ -1209,7 +1251,7 @@ mod tests {
             .collect();
         assert_eq!(
             labels,
-            vec!["/git/kannika", "dave/main", "dave/octocrab", "siege/main"]
+            vec!["kannika", "dave/main", "dave/octocrab", "siege/main"]
         );
 
         for c in "/siege".chars() {

@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use komrade_api_server::{OverviewOps, ServerError};
 use komrade_api_spec::{
-    Event, Overview, OverviewBuildDir, OverviewGroup, OverviewPullRequest,
+    Event, Overview, OverviewBuildDir, OverviewProject, OverviewPullRequest,
     OverviewPullRequestState, OverviewSession, OverviewTmuxSession, OverviewTmuxWindow,
     OverviewWorktree, RefreshOverviewRequest,
 };
@@ -52,7 +52,7 @@ impl CoreOverview {
         }
     }
 
-    /// Search the workspace groups and the sessions' repositories again.
+    /// Search the projects and the sessions' repositories again.
     /// Returns whether anything changed.
     async fn refresh_worktrees(
         client: &Arc<Client<DefaultContext>>,
@@ -66,7 +66,7 @@ impl CoreOverview {
     }
 
     /// Where the sessions live, so their repositories are searched even
-    /// outside the workspace groups.
+    /// outside the projects.
     async fn session_paths(client: &Client<DefaultContext>) -> Vec<PathBuf> {
         let opts = ListSessionsOpts {
             skip_checks: true,
@@ -140,9 +140,9 @@ impl CoreOverview {
     ) -> bool {
         let mut changed = false;
         let worktrees = workspace
-            .groups
+            .projects
             .iter()
-            .flat_map(|group| &group.worktrees)
+            .flat_map(|project| &project.worktrees)
             .chain(&workspace.ungrouped);
         for worktree in worktrees {
             let asked = paths
@@ -208,12 +208,14 @@ impl CoreOverview {
     ) -> Overview {
         Overview {
             tmux_sessions: tmux_sessions.into_iter().map(Self::tmux_session).collect(),
-            groups: workspace
-                .groups
+            projects: workspace
+                .projects
                 .into_iter()
-                .map(|group| OverviewGroup {
-                    path: group.path.to_string_lossy().into_owned(),
-                    worktrees: group
+                .map(|project| OverviewProject {
+                    path: project.dir.path.to_string_lossy().into_owned(),
+                    name: project.dir.name,
+                    aliases: project.dir.aliases,
+                    worktrees: project
                         .worktrees
                         .into_iter()
                         .map(|worktree| Self::worktree(worktree, &mut sessions, pull_requests))
@@ -339,7 +341,7 @@ impl OverviewOps for CoreOverview {
     }
 }
 
-/// How often the workspace groups are searched and tmux liveness is read.
+/// How often the projects are searched and tmux liveness is read.
 const WORKTREES_INTERVAL: Duration = Duration::from_secs(10);
 
 /// How often the build directories are measured; walking them is slow.
@@ -383,9 +385,9 @@ impl OverviewRefresher {
     /// `main` or `master`.
     fn repositories(workspace: &Workspace) -> BTreeMap<PathBuf, PathBuf> {
         workspace
-            .groups
+            .projects
             .iter()
-            .flat_map(|group| &group.worktrees)
+            .flat_map(|project| &project.worktrees)
             .chain(&workspace.ungrouped)
             .filter(|worktree| {
                 worktree
@@ -483,7 +485,7 @@ impl OverviewRefresher {
 mod tests {
     use super::*;
     use komrade_api_spec::SessionId;
-    use komrade_machine::workspace::{BuildDir, BuildDirs, WorkspaceGroup};
+    use komrade_machine::workspace::{BuildDir, BuildDirs, Project, ProjectDir};
 
     fn worktree(path: &str) -> WorkspaceWorktree {
         WorkspaceWorktree {
@@ -551,8 +553,12 @@ mod tests {
     #[test]
     fn sessions_land_in_their_worktree_grouped_or_not() {
         let workspace = Workspace {
-            groups: vec![WorkspaceGroup {
-                path: PathBuf::from("/work"),
+            projects: vec![Project {
+                dir: ProjectDir {
+                    path: PathBuf::from("/work"),
+                    name: "work".to_string(),
+                    aliases: Vec::new(),
+                },
                 worktrees: vec![worktree("/work/app"), worktree("/work/lib")],
             }],
             ungrouped: vec![worktree("/elsewhere/tool")],
@@ -576,12 +582,12 @@ mod tests {
         assert_eq!(overview.tmux_sessions[0].name, "notes");
         assert!(overview.tmux_sessions[0].attached);
 
-        assert_eq!(overview.groups[0].path, "/work");
+        assert_eq!(overview.projects[0].path, "/work");
         assert_eq!(
-            overview.groups[0].worktrees[0].sessions,
+            overview.projects[0].worktrees[0].sessions,
             vec![session("a1"), session("b2")]
         );
-        assert!(overview.groups[0].worktrees[1].sessions.is_empty());
+        assert!(overview.projects[0].worktrees[1].sessions.is_empty());
         assert_eq!(overview.ungrouped[0].sessions, vec![session("c3")]);
     }
 
@@ -615,8 +621,12 @@ mod tests {
     #[test]
     fn only_repositories_with_a_branch_besides_the_default_are_asked() {
         let workspace = Workspace {
-            groups: vec![WorkspaceGroup {
-                path: PathBuf::from("/work"),
+            projects: vec![Project {
+                dir: ProjectDir {
+                    path: PathBuf::from("/work"),
+                    name: "work".to_string(),
+                    aliases: Vec::new(),
+                },
                 worktrees: vec![
                     in_repository("/work/app", "main", "/work/app/.git"),
                     in_repository("/work/app-login", "feat/login", "/work/app/.git"),
@@ -639,7 +649,7 @@ mod tests {
     fn a_worktree_carries_the_pull_request_of_its_branch() {
         let login = in_repository("/work/app-login", "feat/login", "/work/app/.git");
         let workspace = Workspace {
-            groups: Vec::new(),
+            projects: Vec::new(),
             ungrouped: vec![login.clone()],
         };
         let pull_requests = PullRequests::default();
@@ -663,7 +673,7 @@ mod tests {
             })
         );
         let asked_again = Workspace {
-            groups: Vec::new(),
+            projects: Vec::new(),
             ungrouped: vec![in_repository(
                 "/work/app-login",
                 "feat/login",

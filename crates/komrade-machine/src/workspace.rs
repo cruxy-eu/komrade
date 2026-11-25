@@ -10,27 +10,88 @@ use komrade_git::{GitBackend, GitoxideBackend};
 use komrade_pty::{PtyBackend, PtyName, SpawnError};
 use komrade_tmux::TmuxSession;
 
-use crate::config::{Config, WorkspaceConfig};
+use crate::config::{Config, ProjectsConfig};
 use crate::worktree::expand_path;
 
-impl WorkspaceConfig {
-    /// Every directory matching a group pattern, sorted, each listed once.
-    pub fn group_dirs(&self) -> Vec<PathBuf> {
-        let mut dirs: Vec<PathBuf> = self
-            .groups
-            .iter()
-            .flat_map(|pattern| Self::matching_dirs(pattern))
-            .collect();
-        dirs.sort();
-        dirs.dedup();
-        dirs
+/// A directory a project's paths match, with the names it goes by.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectDir {
+    pub path: PathBuf,
+    /// The project's name, followed by the path that a `*` matched below
+    /// it, if any: `gmq`, `cruxy/komrade`.
+    pub name: String,
+    /// The project's aliases, each followed by that path the same way.
+    pub aliases: Vec<String>,
+}
+
+impl ProjectDir {
+    /// The deepest of `dirs` containing `path`, other than `path` itself.
+    pub fn containing<'a>(dirs: &'a [ProjectDir], path: &Path) -> Option<&'a ProjectDir> {
+        dirs.iter()
+            .filter(|dir| path != dir.path && path.starts_with(&dir.path))
+            .max_by_key(|dir| dir.path.components().count())
     }
 
-    /// The directories `pattern` matches. `*` matches within one directory
-    /// level and never a hidden directory. Symlinked directories are not
-    /// followed.
-    fn matching_dirs(pattern: &str) -> Vec<PathBuf> {
+    /// What `path`, inside this directory, is called: the directory's name
+    /// followed by the path below it, such as `gmq/main`.
+    pub fn name_of(&self, path: &Path) -> String {
+        match path.strip_prefix(&self.path) {
+            Ok(below) if below.as_os_str().is_empty() => self.name.clone(),
+            Ok(below) => format!("{}/{}", self.name, below.display()),
+            Err(_) => path.display().to_string(),
+        }
+    }
+}
+
+impl ProjectsConfig {
+    /// Every directory a project's paths match, sorted, each listed once:
+    /// named after the most specific pattern matching it, the one whose
+    /// part before any `*` is the longest.
+    pub fn dirs(&self) -> Vec<ProjectDir> {
+        let mut found: BTreeMap<PathBuf, (usize, ProjectDir)> = BTreeMap::new();
+        for (name, project) in &self.0 {
+            for pattern in &project.paths {
+                let (base, matches) = Self::matching_dirs(pattern);
+                let specificity = base.components().count();
+                for path in matches {
+                    let below = path.strip_prefix(&base).unwrap_or(Path::new(""));
+                    let named = |name: &str| {
+                        if below.as_os_str().is_empty() {
+                            name.to_string()
+                        } else {
+                            format!("{name}/{}", below.display())
+                        }
+                    };
+                    let dir = ProjectDir {
+                        name: named(name),
+                        aliases: project.aliases.iter().map(|alias| named(alias)).collect(),
+                        path: path.clone(),
+                    };
+                    if found
+                        .get(&path)
+                        .is_none_or(|(known, _)| specificity > *known)
+                    {
+                        found.insert(path, (specificity, dir));
+                    }
+                }
+            }
+        }
+        found.into_values().map(|(_, dir)| dir).collect()
+    }
+
+    /// What `path` is called in the project containing it, such as
+    /// `gmq/main`, or `None` when no project contains it.
+    pub fn name_of(&self, path: &Path) -> Option<String> {
+        let dirs = self.dirs();
+        ProjectDir::containing(&dirs, path).map(|dir| dir.name_of(path))
+    }
+
+    /// The part of `pattern` before any `*`, and the directories it
+    /// matches. `*` matches within one directory level and never a hidden
+    /// directory. Symlinked directories are not followed.
+    fn matching_dirs(pattern: &str) -> (PathBuf, Vec<PathBuf>) {
         let mut dirs = vec![PathBuf::new()];
+        let mut base = None;
         for component in expand_path(pattern, Path::new("/")).components() {
             let name = match component {
                 Component::Normal(name) => name.to_string_lossy().into_owned(),
@@ -47,13 +108,16 @@ impl WorkspaceConfig {
                 }
                 continue;
             }
+            if base.is_none() {
+                base = dirs.first().cloned();
+            }
             let Ok(glob) = Glob::new(&name) else {
-                return Vec::new();
+                return (PathBuf::new(), Vec::new());
             };
             let matcher = glob.compile_matcher();
             dirs = dirs
                 .iter()
-                .flat_map(|dir| Self::child_dirs(dir))
+                .flat_map(|dir| child_dirs(dir))
                 .filter(|child| {
                     child.file_name().is_some_and(|child_name| {
                         !child_name.to_string_lossy().starts_with('.')
@@ -62,22 +126,26 @@ impl WorkspaceConfig {
                 })
                 .collect();
         }
-        dirs.into_iter()
+        let base = base.or_else(|| dirs.first().cloned()).unwrap_or_default();
+        let base = base.canonicalize().unwrap_or(base);
+        let dirs = dirs
+            .into_iter()
             .filter(|dir| dir.is_dir())
             .filter_map(|dir| dir.canonicalize().ok())
-            .collect()
+            .collect();
+        (base, dirs)
     }
+}
 
-    fn child_dirs(dir: &Path) -> Vec<PathBuf> {
-        let Ok(entries) = std::fs::read_dir(dir) else {
-            return Vec::new();
-        };
-        entries
-            .flatten()
-            .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
-            .map(|entry| entry.path())
-            .collect()
-    }
+fn child_dirs(dir: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+        .map(|entry| entry.path())
+        .collect()
 }
 
 /// A worktree of the workspace.
@@ -98,22 +166,28 @@ pub struct WorkspaceWorktree {
 
 impl WorkspaceWorktree {
     /// The shell of the worktree at `path`: the tmux session that belongs
-    /// to it, started when there is none.
-    pub fn open_shell<B: PtyBackend>(backend: &B, path: &Path) -> exn::Result<B::Pty, SpawnError> {
+    /// to it, started when there is none. `name` is what the worktree is
+    /// called in its project, such as `gmq/main`, when one contains it.
+    pub fn open_shell<B: PtyBackend>(
+        backend: &B,
+        path: &Path,
+        name: Option<&str>,
+    ) -> exn::Result<B::Pty, SpawnError> {
         if let Ok(shell) = backend.connect_at(path) {
             return Ok(shell);
         }
-        backend.spawn_shell(&Self::free_pty_name(backend, path), path)
+        backend.spawn_shell(&Self::free_pty_name(backend, path, name), path)
     }
 
     /// What a new tmux session for the worktree at `path` is called: after
     /// its directory, or after as many of the directories above it as it
-    /// takes for no other session to be called the same.
+    /// takes for no other session to be called the same. In a project,
+    /// those above it are the project's name instead.
     ///
     /// The name is only what the session is listed as. Which worktree it
     /// belongs to, it says itself.
-    fn free_pty_name<B: PtyBackend>(backend: &B, path: &Path) -> PtyName {
-        let mut names = Self::pty_names(dirs::home_dir().as_deref(), path);
+    fn free_pty_name<B: PtyBackend>(backend: &B, path: &Path, name: Option<&str>) -> PtyName {
+        let mut names = Self::pty_names(dirs::home_dir().as_deref(), path, name);
         let longest = names.pop().unwrap_or_else(|| PtyName::new("komrade"));
         names
             .into_iter()
@@ -122,21 +196,27 @@ impl WorkspaceWorktree {
     }
 
     /// The names a session for the worktree at `path` can get, shortest
-    /// first: `main`, `komrade/main`, up to its path below `home`. `.` and
-    /// `:` are special in a tmux target, so they become `_`.
-    fn pty_names(home: Option<&Path>, path: &Path) -> Vec<PtyName> {
-        let below = home
-            .and_then(|home| path.strip_prefix(home).ok())
-            .unwrap_or(path);
-        let parts: Vec<String> = below
-            .components()
-            .filter_map(|part| match part {
-                std::path::Component::Normal(name) => {
-                    Some(name.to_string_lossy().replace(['.', ':'], "_"))
-                }
-                _ => None,
-            })
-            .collect();
+    /// first: `main`, `komrade/main`, up to its `name` in its project or,
+    /// outside every project, its path below `home`. `.` and `:` are
+    /// special in a tmux target, so they become `_`.
+    fn pty_names(home: Option<&Path>, path: &Path, name: Option<&str>) -> Vec<PtyName> {
+        let sanitized = |part: &str| part.replace(['.', ':'], "_");
+        let parts: Vec<String> = match name {
+            Some(name) => name
+                .split('/')
+                .filter(|part| !part.is_empty())
+                .map(sanitized)
+                .collect(),
+            None => home
+                .and_then(|home| path.strip_prefix(home).ok())
+                .unwrap_or(path)
+                .components()
+                .filter_map(|part| match part {
+                    Component::Normal(name) => Some(sanitized(&name.to_string_lossy())),
+                    _ => None,
+                })
+                .collect(),
+        };
         (1..=parts.len())
             .map(|taken| PtyName::new(parts[parts.len() - taken..].join("/")))
             .collect()
@@ -278,10 +358,10 @@ impl BuildDirs {
     }
 }
 
-/// A directory grouping worktrees.
+/// A project's directory and the worktrees in it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct WorkspaceGroup {
-    pub path: PathBuf,
+pub struct Project {
+    pub dir: ProjectDir,
     /// Sorted by path, never empty.
     pub worktrees: Vec<WorkspaceWorktree>,
 }
@@ -290,8 +370,8 @@ pub struct WorkspaceGroup {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Workspace {
     /// Sorted by path.
-    pub groups: Vec<WorkspaceGroup>,
-    /// The worktrees in no group, sorted by path.
+    pub projects: Vec<Project>,
+    /// The worktrees in no project, sorted by path.
     pub ungrouped: Vec<WorkspaceWorktree>,
 }
 
@@ -305,9 +385,9 @@ impl Workspace {
         session_names: &[PtyName],
     ) -> Vec<TmuxSession> {
         let shell_names: Vec<String> = self
-            .groups
+            .projects
             .iter()
-            .flat_map(|group| &group.worktrees)
+            .flat_map(|project| &project.worktrees)
             .chain(&self.ungrouped)
             .filter_map(|worktree| TmuxSession::of(&all, &worktree.path))
             .map(|shell| shell.name.clone())
@@ -323,27 +403,28 @@ impl Workspace {
             .collect()
     }
 
-    /// Put every worktree in the deepest group directory containing it.
-    /// Group directories without worktrees are left out.
-    fn arrange(group_dirs: &[PathBuf], mut worktrees: Vec<WorkspaceWorktree>) -> Self {
+    /// Put every worktree in the deepest project directory containing it.
+    /// Project directories without worktrees are left out.
+    fn arrange(project_dirs: &[ProjectDir], mut worktrees: Vec<WorkspaceWorktree>) -> Self {
         worktrees.sort_by(|a, b| a.path.cmp(&b.path));
-        let mut grouped: BTreeMap<&PathBuf, Vec<WorkspaceWorktree>> = BTreeMap::new();
+        let mut grouped: BTreeMap<&PathBuf, (&ProjectDir, Vec<WorkspaceWorktree>)> =
+            BTreeMap::new();
         let mut ungrouped = Vec::new();
         for worktree in worktrees {
-            let group = group_dirs
-                .iter()
-                .filter(|dir| worktree.path != **dir && worktree.path.starts_with(dir))
-                .max_by_key(|dir| dir.components().count());
-            match group {
-                Some(dir) => grouped.entry(dir).or_default().push(worktree),
+            match ProjectDir::containing(project_dirs, &worktree.path) {
+                Some(dir) => grouped
+                    .entry(&dir.path)
+                    .or_insert_with(|| (dir, Vec::new()))
+                    .1
+                    .push(worktree),
                 None => ungrouped.push(worktree),
             }
         }
         Self {
-            groups: grouped
-                .into_iter()
-                .map(|(path, worktrees)| WorkspaceGroup {
-                    path: path.clone(),
+            projects: grouped
+                .into_values()
+                .map(|(dir, worktrees)| Project {
+                    dir: dir.clone(),
                     worktrees,
                 })
                 .collect(),
@@ -360,23 +441,23 @@ struct FoundWorktree {
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 struct WorkspaceScan {
-    group_dirs: Vec<PathBuf>,
+    project_dirs: Vec<ProjectDir>,
     worktrees: Vec<WorkspaceWorktree>,
 }
 
 /// The last known worktrees of the workspace. Reading never touches the
 /// disk; the `refresh_*` methods do, and are meant for a background task.
 pub struct WorkspaceCache {
-    config: WorkspaceConfig,
+    config: ProjectsConfig,
     git_options: HashMap<String, String>,
     scan: RwLock<WorkspaceScan>,
 }
 
 impl WorkspaceCache {
-    /// An empty cache over `config`'s workspace groups.
+    /// An empty cache over `config`'s projects.
     pub fn new(config: &Config) -> Self {
         Self {
-            config: config.workspace.clone(),
+            config: config.projects.clone(),
             git_options: config.git.options.clone(),
             scan: RwLock::new(WorkspaceScan::default()),
         }
@@ -392,10 +473,10 @@ impl WorkspaceCache {
                 worktrees.push(worktree);
             }
         }
-        Workspace::arrange(&scan.group_dirs, worktrees)
+        Workspace::arrange(&scan.project_dirs, worktrees)
     }
 
-    /// Search the groups again, and the repositories at `also`, and re-read
+    /// Search the projects again, and the repositories at `also`, and re-read
     /// each worktree's branch and shell liveness, keeping the build
     /// directories already measured. Returns whether anything changed.
     pub fn refresh_worktrees<P: PtyBackend>(&self, pty: Option<&P>, also: &[PathBuf]) -> bool {
@@ -409,16 +490,16 @@ impl WorkspaceCache {
             .collect();
 
         let mut found = BTreeMap::new();
-        let mut group_dirs = Vec::new();
-        for dir in self.config.group_dirs() {
-            self.find_worktrees(&dir, &mut found);
-            if found.contains_key(&dir) {
+        let mut project_dirs = Vec::new();
+        for dir in self.config.dirs() {
+            self.find_worktrees(&dir.path, &mut found);
+            if found.contains_key(&dir.path) {
                 continue;
             }
-            for child in WorkspaceConfig::child_dirs(&dir) {
+            for child in child_dirs(&dir.path) {
                 self.find_worktrees(&child, &mut found);
             }
-            group_dirs.push(dir);
+            project_dirs.push(dir);
         }
         for path in also {
             if let Ok(path) = path.canonicalize() {
@@ -443,7 +524,7 @@ impl WorkspaceCache {
             .collect();
         self.replace(|scan| {
             *scan = WorkspaceScan {
-                group_dirs,
+                project_dirs,
                 worktrees,
             }
         })
@@ -522,17 +603,42 @@ impl WorkspaceCache {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::ProjectConfig;
     use komrade_git::MockGitBackend;
     use komrade_pty::MockPtyBackend;
     use komrade_pty::Pty;
     use std::fs;
     use std::process::Command;
 
-    fn cache(groups: Vec<String>) -> WorkspaceCache {
+    fn projects(projects: &[(&str, Vec<String>, &[&str])]) -> ProjectsConfig {
+        ProjectsConfig(
+            projects
+                .iter()
+                .map(|(name, paths, aliases)| {
+                    let project = ProjectConfig {
+                        paths: paths.clone(),
+                        aliases: aliases.iter().map(|alias| alias.to_string()).collect(),
+                    };
+                    (name.to_string(), project)
+                })
+                .collect(),
+        )
+    }
+
+    /// A cache over one project, `code`, with `paths`.
+    fn cache(paths: Vec<String>) -> WorkspaceCache {
         WorkspaceCache::new(&Config {
-            workspace: WorkspaceConfig { groups },
+            projects: projects(&[("code", paths, &[])]),
             ..Config::default()
         })
+    }
+
+    fn dir(path: PathBuf, name: &str) -> ProjectDir {
+        ProjectDir {
+            path,
+            name: name.to_string(),
+            aliases: Vec::new(),
+        }
     }
 
     fn pattern(path: &Path) -> String {
@@ -589,8 +695,8 @@ mod tests {
     /// `workspace` without the repositories, which sit in temporary
     /// directories.
     fn plain(mut workspace: Workspace) -> Workspace {
-        let groups = workspace.groups.iter_mut().flat_map(|g| &mut g.worktrees);
-        for worktree in groups.chain(&mut workspace.ungrouped) {
+        let projects = workspace.projects.iter_mut().flat_map(|p| &mut p.worktrees);
+        for worktree in projects.chain(&mut workspace.ungrouped) {
             worktree.repository = None;
         }
         workspace
@@ -610,24 +716,27 @@ mod tests {
         fs::create_dir_all(root.join("kp/.bare")).unwrap();
         fs::write(root.join("kp/notes.md"), "").unwrap();
 
-        let config = WorkspaceConfig {
-            groups: vec![pattern(&root.join("kp/*")), pattern(&root.join("kp/0.*"))],
-        };
+        let config = projects(&[(
+            "kp",
+            vec![pattern(&root.join("kp/*")), pattern(&root.join("kp/0.*"))],
+            &[],
+        )]);
 
         assert_eq!(
-            config.group_dirs(),
-            vec![root.join("kp/0.19"), root.join("kp/0.20")]
+            config.dirs(),
+            vec![
+                dir(root.join("kp/0.19"), "kp/0.19"),
+                dir(root.join("kp/0.20"), "kp/0.20")
+            ]
         );
     }
 
     #[test]
     fn a_pattern_without_a_match_finds_nothing() {
         let tmp = tempfile::tempdir().unwrap();
-        let config = WorkspaceConfig {
-            groups: vec![pattern(&tmp.path().join("gone/*"))],
-        };
+        let config = projects(&[("gone", vec![pattern(&tmp.path().join("gone/*"))], &[])]);
 
-        assert!(config.group_dirs().is_empty());
+        assert!(config.dirs().is_empty());
     }
 
     #[test]
@@ -643,8 +752,8 @@ mod tests {
         assert_eq!(
             workspace,
             Workspace {
-                groups: vec![WorkspaceGroup {
-                    path: root.join("clones"),
+                projects: vec![Project {
+                    dir: dir(root.join("clones"), "code"),
                     worktrees: vec![
                         worktree(root.join("clones/alpha"), "main"),
                         worktree(root.join("clones/beta"), "main"),
@@ -665,14 +774,14 @@ mod tests {
 
         let before = refreshed(&cache);
         assert_eq!(
-            before.groups,
+            before.projects,
             vec![
-                WorkspaceGroup {
-                    path: root.join("kp"),
+                Project {
+                    dir: dir(root.join("kp"), "code"),
                     worktrees: vec![worktree(root.join("kp/main"), "main")],
                 },
-                WorkspaceGroup {
-                    path: root.join("kp/0.19"),
+                Project {
+                    dir: dir(root.join("kp/0.19"), "code/0.19"),
                     worktrees: vec![worktree(root.join("kp/0.19/fix"), "fix")],
                 },
             ]
@@ -681,9 +790,9 @@ mod tests {
         linked_worktree(&root.join("kp/main"), &root.join("kp/0.20/feat"), "feat");
         let after = refreshed(&cache);
         assert_eq!(
-            after.groups[2],
-            WorkspaceGroup {
-                path: root.join("kp/0.20"),
+            after.projects[2],
+            Project {
+                dir: dir(root.join("kp/0.20"), "code/0.20"),
                 worktrees: vec![worktree(root.join("kp/0.20/feat"), "feat")],
             }
         );
@@ -702,9 +811,9 @@ mod tests {
         ]));
 
         assert_eq!(
-            workspace.groups,
-            vec![WorkspaceGroup {
-                path: root.join("clones"),
+            workspace.projects,
+            vec![Project {
+                dir: dir(root.join("clones"), "code"),
                 worktrees: vec![worktree(root.join("clones/alpha"), "main")],
             }]
         );
@@ -770,7 +879,7 @@ mod tests {
         let workspace = plain(cache.workspace(vec![gone.clone(), stray.clone(), duplicate]));
 
         assert_eq!(
-            workspace.groups[0].worktrees,
+            workspace.projects[0].worktrees,
             vec![worktree(root.join("clones/alpha"), "main"), gone]
         );
         assert_eq!(workspace.ungrouped, vec![stray]);
@@ -786,7 +895,7 @@ mod tests {
         let cache = cache(vec![pattern(&root.join("clones"))]);
         cache.refresh_worktrees(None::<&MockPtyBackend>, &[]);
 
-        let worktrees = &cache.workspace(Vec::new()).groups[0].worktrees;
+        let worktrees = &cache.workspace(Vec::new()).projects[0].worktrees;
 
         assert_eq!(
             worktrees[0].repository,
@@ -800,7 +909,7 @@ mod tests {
     fn a_new_shell_is_named_after_as_few_directories_as_tell_it_apart() {
         let home = Path::new("/home/tom");
         let names = |path: &str| -> Vec<String> {
-            WorkspaceWorktree::pty_names(Some(home), Path::new(path))
+            WorkspaceWorktree::pty_names(Some(home), Path::new(path), None)
                 .iter()
                 .map(PtyName::to_string)
                 .collect()
@@ -814,14 +923,65 @@ mod tests {
     }
 
     #[test]
+    fn a_new_shell_in_a_project_is_named_after_the_project_instead_of_the_path() {
+        let names = WorkspaceWorktree::pty_names(
+            Some(Path::new("/home/tom")),
+            Path::new("/home/tom/git/cruxy/gaslightmq/0.1/main"),
+            Some("gmq/0.1/main"),
+        );
+
+        assert_eq!(
+            names.iter().map(PtyName::to_string).collect::<Vec<_>>(),
+            ["main", "0_1/main", "gmq/0_1/main"]
+        );
+    }
+
+    #[test]
+    fn a_star_match_is_named_below_the_project_and_the_most_specific_name_wins() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        fs::create_dir_all(root.join("cruxy/komrade")).unwrap();
+        fs::create_dir_all(root.join("cruxy/gaslightmq")).unwrap();
+        let config = projects(&[
+            ("cruxy", vec![pattern(&root.join("cruxy/*"))], &["cx"]),
+            (
+                "gmq",
+                vec![pattern(&root.join("cruxy/gaslightmq"))],
+                &["gaslight"],
+            ),
+        ]);
+
+        assert_eq!(
+            config.dirs(),
+            vec![
+                ProjectDir {
+                    path: root.join("cruxy/gaslightmq"),
+                    name: "gmq".to_string(),
+                    aliases: vec!["gaslight".to_string()],
+                },
+                ProjectDir {
+                    path: root.join("cruxy/komrade"),
+                    name: "cruxy/komrade".to_string(),
+                    aliases: vec!["cx/komrade".to_string()],
+                },
+            ]
+        );
+        assert_eq!(
+            config.name_of(&root.join("cruxy/gaslightmq/main")),
+            Some("gmq/main".to_string())
+        );
+        assert_eq!(config.name_of(&root.join("elsewhere/main")), None);
+    }
+
+    #[test]
     fn worktrees_called_the_same_each_get_their_own_shell() {
         let pty = MockPtyBackend::new();
         let komrade = Path::new("/git/komrade/main");
         let herdr = Path::new("/git/herdr/main");
 
-        let first = WorkspaceWorktree::open_shell(&pty, komrade).unwrap();
-        let second = WorkspaceWorktree::open_shell(&pty, herdr).unwrap();
-        let again = WorkspaceWorktree::open_shell(&pty, komrade).unwrap();
+        let first = WorkspaceWorktree::open_shell(&pty, komrade, None).unwrap();
+        let second = WorkspaceWorktree::open_shell(&pty, herdr, None).unwrap();
+        let again = WorkspaceWorktree::open_shell(&pty, komrade, None).unwrap();
 
         assert_eq!(first.name(), &PtyName::new("main"));
         assert_eq!(second.name(), &PtyName::new("herdr/main"));
@@ -833,7 +993,8 @@ mod tests {
     fn a_shell_started_by_hand_in_a_worktree_is_opened_instead_of_a_new_one() {
         let pty = MockPtyBackend::new().with_alive_at("/git/komrade/main", "notes");
 
-        let shell = WorkspaceWorktree::open_shell(&pty, Path::new("/git/komrade/main")).unwrap();
+        let shell =
+            WorkspaceWorktree::open_shell(&pty, Path::new("/git/komrade/main"), None).unwrap();
 
         assert_eq!(shell.name(), &PtyName::new("notes"));
         assert!(pty.spawns().is_empty());
@@ -842,8 +1003,8 @@ mod tests {
     #[test]
     fn tmux_sessions_that_belong_to_a_worktree_are_not_other_sessions() {
         let workspace = Workspace {
-            groups: vec![WorkspaceGroup {
-                path: PathBuf::from("/work"),
+            projects: vec![Project {
+                dir: dir(PathBuf::from("/work"), "work"),
                 worktrees: vec![
                     worktree(PathBuf::from("/work/komrade/main"), "main"),
                     worktree(PathBuf::from("/work/herdr/main"), "main"),
@@ -884,12 +1045,12 @@ mod tests {
         let pty = MockPtyBackend::new().with_alive_at(root.join("my.app"), name.clone());
 
         assert!(cache.refresh_worktrees(Some(&pty), &[]));
-        assert!(cache.workspace(Vec::new()).groups[0].worktrees[0].shell_live);
+        assert!(cache.workspace(Vec::new()).projects[0].worktrees[0].shell_live);
         assert!(!cache.refresh_worktrees(Some(&pty), &[]));
 
         pty.mark_dead(&name);
         assert!(cache.refresh_worktrees(Some(&pty), &[]));
-        assert!(!cache.workspace(Vec::new()).groups[0].worktrees[0].shell_live);
+        assert!(!cache.workspace(Vec::new()).projects[0].worktrees[0].shell_live);
     }
 
     #[test]
@@ -990,7 +1151,7 @@ mod tests {
         assert!(cache.refresh_build_dirs_of(&[dir.clone()]));
 
         assert_eq!(
-            cache.workspace(Vec::new()).groups[0].worktrees[0].build_dirs,
+            cache.workspace(Vec::new()).projects[0].worktrees[0].build_dirs,
             Some(BuildDirs::default())
         );
     }
@@ -1012,7 +1173,7 @@ mod tests {
         cache.refresh_worktrees(None::<&MockPtyBackend>, &[]);
 
         assert_eq!(
-            cache.workspace(Vec::new()).groups[0].worktrees[0].build_dirs,
+            cache.workspace(Vec::new()).projects[0].worktrees[0].build_dirs,
             Some(BuildDirs::new(vec![BuildDir {
                 path: PathBuf::from("node_modules"),
                 bytes: 7,

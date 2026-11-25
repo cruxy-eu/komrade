@@ -2,11 +2,11 @@ use crate::SessionId;
 use serde::{Deserialize, Serialize};
 
 /// Everything on this machine in one read: its worktrees, each with its
-/// sessions, in the configured workspace groups.
+/// sessions, in the configured projects.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Overview {
-    pub groups: Vec<OverviewGroup>,
-    /// The worktrees in no group.
+    pub projects: Vec<OverviewProject>,
+    /// The worktrees in no project.
     pub ungrouped: Vec<OverviewWorktree>,
     /// The tmux sessions komrade did not start: neither a session nor the
     /// shell of a worktree.
@@ -43,10 +43,14 @@ pub struct RefreshOverviewRequest {
     pub pull_requests: Vec<String>,
 }
 
-/// A directory grouping worktrees.
+/// A project's directory and the worktrees in it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct OverviewGroup {
+pub struct OverviewProject {
     pub path: String,
+    /// What the directory is shown as, such as `gmq` or `cruxy/komrade`.
+    pub name: String,
+    /// More names it is found by.
+    pub aliases: Vec<String>,
     pub worktrees: Vec<OverviewWorktree>,
 }
 
@@ -114,8 +118,10 @@ mod tests {
     #[test]
     fn overview_roundtrip() {
         let overview = Overview {
-            groups: vec![OverviewGroup {
+            projects: vec![OverviewProject {
                 path: "/work/app".to_string(),
+                name: "app".to_string(),
+                aliases: vec!["application".to_string()],
                 worktrees: vec![OverviewWorktree {
                     path: "/work/app/login".to_string(),
                     branch: Some("feat/login".to_string()),

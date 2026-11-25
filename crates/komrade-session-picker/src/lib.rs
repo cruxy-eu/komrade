@@ -10,8 +10,8 @@ mod ui;
 pub use app::Choice;
 pub use recent::{PickerRecent, RecentError, RecentlyOpened};
 pub use rows::{
-    PickerBuildDir, PickerData, PickerPullRequest, PickerPullRequestState, PickerSession,
-    PickerTmuxSession, PickerTmuxWindow, PickerWorktree,
+    PickerBuildDir, PickerData, PickerProject, PickerPullRequest, PickerPullRequestState,
+    PickerSession, PickerTmuxSession, PickerTmuxWindow, PickerWorktree,
 };
 
 use app::{Action, App, Done};

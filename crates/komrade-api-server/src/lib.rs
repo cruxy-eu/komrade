@@ -169,7 +169,7 @@ mod test_support {
         fn get(&self) -> impl std::future::Future<Output = Result<Overview, ServerError>> + Send {
             async {
                 Ok(Overview {
-                    groups: Vec::new(),
+                    projects: Vec::new(),
                     ungrouped: Vec::new(),
                     tmux_sessions: Vec::new(),
                 })

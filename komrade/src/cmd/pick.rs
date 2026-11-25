@@ -18,7 +18,7 @@ use komrade_machine::prelude::*;
 use komrade_machine::workspace::{BuildDirs, Workspace, WorkspaceCache, WorkspaceWorktree};
 use komrade_pty::PtyName;
 use komrade_session_picker::{
-    Choice, Picker, PickerActions, PickerBuildDir, PickerData, PickerPullRequest,
+    Choice, Picker, PickerActions, PickerBuildDir, PickerData, PickerProject, PickerPullRequest,
     PickerPullRequestState, PickerRecent, PickerSession, PickerSource, PickerTmuxSession,
     PickerTmuxWindow, PickerWorktree, RecentlyOpened,
 };
@@ -89,7 +89,8 @@ pub async fn pick(args: PickArgs) -> Result<(), CmdError> {
                 .pty()
                 .ok_or_raise(|| CmdError::failed("No PTY backend available"))?;
             recent.remember(PickerRecent::Worktree(worktree.path.clone()));
-            let pty = WorkspaceWorktree::open_shell(backend, &worktree.path)
+            let name = client.config().projects.name_of(&worktree.path);
+            let pty = WorkspaceWorktree::open_shell(backend, &worktree.path, name.as_deref())
                 .or_raise(|| CmdError::failed("Failed to start a tmux session"))?;
             match mode {
                 OpenMode::Switch => pty.switch_to(),
@@ -140,9 +141,9 @@ pub async fn pick(args: PickArgs) -> Result<(), CmdError> {
 }
 
 /// What is on this machine besides the registry's sessions: the worktrees,
-/// the directories grouping them, and which sessions run.
+/// the projects grouping them, and which sessions run.
 struct MachineOverview {
-    groups: Vec<PathBuf>,
+    projects: Vec<PickerProject>,
     worktrees: Vec<PickerWorktree>,
     live_sessions: HashSet<SessionId>,
     /// The tmux sessions komrade did not start.
@@ -168,7 +169,7 @@ impl MachineOverview {
         Some(Self::from(overview))
     }
 
-    /// Search the workspace groups and the repository the picker runs in,
+    /// Search the projects and the repository the picker runs in,
     /// and ask tmux which sessions run.
     fn scan(
         client: &Client<DefaultContext>,
@@ -223,15 +224,19 @@ impl MachineOverview {
 
 impl From<Overview> for MachineOverview {
     fn from(overview: Overview) -> Self {
-        let groups = overview
-            .groups
+        let projects = overview
+            .projects
             .iter()
-            .map(|group| PathBuf::from(&group.path))
+            .map(|project| PickerProject {
+                path: PathBuf::from(&project.path),
+                name: project.name.clone(),
+                aliases: project.aliases.clone(),
+            })
             .collect();
         let worktrees: Vec<OverviewWorktree> = overview
-            .groups
+            .projects
             .into_iter()
-            .flat_map(|group| group.worktrees)
+            .flat_map(|project| project.worktrees)
             .chain(overview.ungrouped)
             .collect();
         let live_sessions = worktrees
@@ -259,7 +264,7 @@ impl From<Overview> for MachineOverview {
             .collect();
         Self {
             tmux_sessions,
-            groups,
+            projects,
             worktrees: worktrees
                 .into_iter()
                 .map(|worktree| PickerWorktree {
@@ -296,15 +301,19 @@ impl From<Overview> for MachineOverview {
 
 impl From<Workspace> for MachineOverview {
     fn from(workspace: Workspace) -> Self {
-        let groups = workspace
-            .groups
+        let projects = workspace
+            .projects
             .iter()
-            .map(|group| group.path.clone())
+            .map(|project| PickerProject {
+                path: project.dir.path.clone(),
+                name: project.dir.name.clone(),
+                aliases: project.dir.aliases.clone(),
+            })
             .collect();
         let worktrees = workspace
-            .groups
+            .projects
             .into_iter()
-            .flat_map(|group| group.worktrees)
+            .flat_map(|project| project.worktrees)
             .chain(workspace.ungrouped)
             .map(|worktree: WorkspaceWorktree| PickerWorktree {
                 path: worktree.path,
@@ -323,7 +332,7 @@ impl From<Workspace> for MachineOverview {
             })
             .collect();
         Self {
-            groups,
+            projects,
             worktrees,
             live_sessions: HashSet::new(),
             tmux_sessions: Vec::new(),
@@ -373,7 +382,7 @@ impl PickerSource for MachineSource {
                     })
                     .collect(),
                 worktrees: machine.worktrees,
-                groups: machine.groups,
+                projects: machine.projects,
                 tmux_sessions: machine.tmux_sessions,
                 recent: self.recent.list(),
             }
@@ -519,7 +528,7 @@ impl PtyAlive for Client<DefaultContext> {
 mod tests {
     use super::*;
     use komrade_api_client::{
-        OverviewGroup, OverviewSession, OverviewTmuxSession, OverviewTmuxWindow,
+        OverviewProject, OverviewSession, OverviewTmuxSession, OverviewTmuxWindow,
     };
 
     fn session(id: &str, live: bool) -> OverviewSession {
@@ -545,10 +554,12 @@ mod tests {
     }
 
     #[test]
-    fn a_daemon_overview_gives_groups_worktrees_and_live_sessions() {
+    fn a_daemon_overview_gives_projects_worktrees_and_live_sessions() {
         let overview = Overview {
-            groups: vec![OverviewGroup {
+            projects: vec![OverviewProject {
                 path: "/work".to_string(),
+                name: "work".to_string(),
+                aliases: vec!["job".to_string()],
                 worktrees: vec![
                     worktree("/work/app", true, vec![session("a1", true)]),
                     worktree("/work/lib", false, vec![session("b2", false)]),
@@ -572,7 +583,14 @@ mod tests {
 
         let machine = MachineOverview::from(overview);
 
-        assert_eq!(machine.groups, vec![PathBuf::from("/work")]);
+        assert_eq!(
+            machine.projects,
+            vec![PickerProject {
+                path: PathBuf::from("/work"),
+                name: "work".to_string(),
+                aliases: vec!["job".to_string()],
+            }]
+        );
         assert_eq!(
             machine.worktrees,
             vec![

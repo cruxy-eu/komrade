@@ -100,15 +100,46 @@ pub struct PickerTmuxWindow {
     pub active: bool,
 }
 
+/// A project: a directory grouping worktrees, and the names it goes by.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PickerProject {
+    pub path: PathBuf,
+    /// Shown instead of its path, such as `gmq` or `cruxy/komrade`.
+    pub name: String,
+    /// More names it is found by.
+    pub aliases: Vec<String>,
+}
+
+impl PickerProject {
+    /// The deepest of `projects` containing `path`, other than `path`
+    /// itself.
+    fn containing<'a>(projects: &'a [PickerProject], path: &Path) -> Option<&'a PickerProject> {
+        projects
+            .iter()
+            .filter(|project| path != project.path && path.starts_with(&project.path))
+            .max_by_key(|project| project.path.components().count())
+    }
+
+    /// What `path`, inside this project, is called under each of the
+    /// project's names, its name first: `gmq/main`, `gaslight/main`.
+    fn names_of(&self, path: &Path) -> Vec<String> {
+        let below = path.strip_prefix(&self.path).unwrap_or(path);
+        std::iter::once(&self.name)
+            .chain(&self.aliases)
+            .map(|name| format!("{name}/{}", below.display()))
+            .collect()
+    }
+}
+
 /// Everything the picker lists, as one consistent read.
 #[derive(Debug, Clone, Default)]
 pub struct PickerData {
     pub sessions: Vec<PickerSession>,
     /// The worktrees; one that has a session is listed as that session.
     pub worktrees: Vec<PickerWorktree>,
-    /// The directories that group worktrees and sessions. One outside every
-    /// group is grouped by its parent directory.
-    pub groups: Vec<PathBuf>,
+    /// The projects that group worktrees and sessions. One outside every
+    /// project is grouped by its parent directory.
+    pub projects: Vec<PickerProject>,
     /// The tmux sessions komrade did not start, listed last.
     pub tmux_sessions: Vec<PickerTmuxSession>,
     /// What was opened before, most recent first. Those still there are
@@ -116,14 +147,17 @@ pub struct PickerData {
     pub recent: Vec<PickerRecent>,
 }
 
-/// Worktrees listed together: those in one configured group directory, or,
-/// outside every group, those sharing a parent directory. New sessions go
+/// Worktrees listed together: those in one project, or, outside every
+/// project, those sharing a parent directory. New sessions go
 /// next to an existing worktree, so this is also the unit a session is
 /// created in.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Group {
     pub path: PathBuf,
+    /// The project's name, or the directory's path outside every project.
     pub label: String,
+    /// The project's aliases.
+    pub aliases: Vec<String>,
     /// The worktree to run `session start` from, if the group has a usable one.
     pub create_from: Option<PathBuf>,
     /// Whether it holds the tmux sessions komrade did not start, instead
@@ -135,11 +169,16 @@ pub struct Group {
 }
 
 impl Group {
-    fn new(path: PathBuf) -> Self {
-        let label = tilde_path(&path);
+    /// The group of the project at `path`, or of the directory at `path`
+    /// when it is no project.
+    fn new(path: PathBuf, projects: &[PickerProject]) -> Self {
+        let project = projects.iter().find(|project| project.path == path);
         Self {
+            label: project.map_or_else(|| tilde_path(&path), |project| project.name.clone()),
+            aliases: project
+                .map(|project| project.aliases.clone())
+                .unwrap_or_default(),
             path,
-            label,
             create_from: None,
             is_tmux: false,
             is_recent: false,
@@ -151,6 +190,7 @@ impl Group {
         Self {
             path: PathBuf::from("tmux"),
             label: "tmux sessions".to_string(),
+            aliases: Vec::new(),
             create_from: None,
             is_tmux: true,
             is_recent: false,
@@ -162,6 +202,7 @@ impl Group {
         Self {
             path: PathBuf::from("recent"),
             label: "recent".to_string(),
+            aliases: Vec::new(),
             create_from: None,
             is_tmux: false,
             is_recent: true,
@@ -172,9 +213,6 @@ impl Group {
     /// the group's directory, so that the `main` worktrees of several
     /// repositories in one group can be told apart.
     pub(crate) fn member_label(&self, path: &Path) -> String {
-        if self.is_recent {
-            return tilde_path(path);
-        }
         let below = path.strip_prefix(&self.path).unwrap_or(path);
         match below.file_name() {
             Some(_) => below.display().to_string(),
@@ -219,6 +257,7 @@ impl Row {
 pub struct Rows {
     pub groups: Vec<Group>,
     pub rows: Vec<Row>,
+    projects: Vec<PickerProject>,
 }
 
 /// Which worktree a group starts new sessions from, best first.
@@ -246,11 +285,11 @@ impl GroupBuilder {
         }
     }
 
-    fn group(&mut self, parent: PathBuf) -> usize {
-        if let Some(index) = self.groups.iter().position(|g| g.path == parent) {
+    fn group(&mut self, path: PathBuf, projects: &[PickerProject]) -> usize {
+        if let Some(index) = self.groups.iter().position(|g| g.path == path) {
             return index;
         }
-        self.groups.push(Group::new(parent));
+        self.groups.push(Group::new(path, projects));
         self.members.push(Vec::new());
         self.ranks.push(CreateFromRank::None);
         self.groups.len() - 1
@@ -268,7 +307,7 @@ impl Rows {
     pub fn build(
         sessions: &[PickerSession],
         worktrees: &[PickerWorktree],
-        group_dirs: &[PathBuf],
+        projects: &[PickerProject],
         tmux_sessions: &[PickerTmuxSession],
         recent: &[PickerRecent],
         recent_count: usize,
@@ -276,9 +315,9 @@ impl Rows {
     ) -> Self {
         let mut builder = GroupBuilder::new();
 
-        let current_group = current_worktree.map(|current| Self::group_path(current, group_dirs));
+        let current_group = current_worktree.map(|current| Self::group_path(current, projects));
         if let (Some(parent), Some(current)) = (&current_group, current_worktree) {
-            let group = builder.group(parent.clone());
+            let group = builder.group(parent.clone(), projects);
             builder.offer_create_from(group, current, CreateFromRank::Current);
         }
 
@@ -286,7 +325,7 @@ impl Rows {
             if sessions.iter().any(|s| s.session.path == worktree.path) {
                 continue;
             }
-            let group = builder.group(Self::group_path(&worktree.path, group_dirs));
+            let group = builder.group(Self::group_path(&worktree.path, projects), projects);
             builder.members[group].push((
                 builder.groups[group].member_label(&worktree.path),
                 Row::Worktree {
@@ -303,7 +342,7 @@ impl Rows {
         }
 
         for (index, entry) in sessions.iter().enumerate() {
-            let group = builder.group(Self::group_path(&entry.session.path, group_dirs));
+            let group = builder.group(Self::group_path(&entry.session.path, projects), projects);
             builder.members[group].push((
                 builder.groups[group].member_label(&entry.session.path),
                 Row::Session {
@@ -383,18 +422,36 @@ impl Rows {
             rows.extend(group_members.iter().map(|(_, row)| *row));
         }
 
-        Self { groups, rows }
+        Self {
+            groups,
+            rows,
+            projects: projects.to_vec(),
+        }
     }
 
-    /// The deepest group directory containing `path`, or its parent
-    /// directory when no group contains it.
-    fn group_path(path: &Path, group_dirs: &[PathBuf]) -> PathBuf {
-        group_dirs
-            .iter()
-            .filter(|dir| path != dir.as_path() && path.starts_with(dir))
-            .max_by_key(|dir| dir.components().count())
-            .cloned()
+    /// The directory of the deepest project containing `path`, or its
+    /// parent directory when no project contains it.
+    fn group_path(path: &Path, projects: &[PickerProject]) -> PathBuf {
+        PickerProject::containing(projects, path)
+            .map(|project| project.path.clone())
             .unwrap_or_else(|| path.parent().map(Path::to_path_buf).unwrap_or_default())
+    }
+
+    /// What `path` is called under each name of the project containing
+    /// it, its name first; nothing outside every project.
+    pub(crate) fn names_of(&self, path: &Path) -> Vec<String> {
+        PickerProject::containing(&self.projects, path)
+            .map(|project| project.names_of(path))
+            .unwrap_or_default()
+    }
+
+    /// What `path` is called on its own, outside its group: after the
+    /// project containing it, such as `gmq/main`, or its whole path.
+    pub(crate) fn path_label(&self, path: &Path) -> String {
+        self.names_of(path)
+            .into_iter()
+            .next()
+            .unwrap_or_else(|| tilde_path(path))
     }
 
     pub(crate) fn members(&self, group: usize) -> impl Iterator<Item = Row> + '_ {
@@ -424,6 +481,31 @@ mod tests {
             build_dirs: None,
             pull_request: None,
         }
+    }
+
+    fn project(path: &str, name: &str) -> PickerProject {
+        PickerProject {
+            path: PathBuf::from(path),
+            name: name.to_string(),
+            aliases: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_project_is_shown_and_found_by_its_names() {
+        let worktrees = vec![worktree("/git/cruxy/gaslightmq/main", "main")];
+        let projects = vec![PickerProject {
+            aliases: vec!["gaslight".to_string()],
+            ..project("/git/cruxy/gaslightmq", "gmq")
+        }];
+        let rows = Rows::build(&[], &worktrees, &projects, &[], &[], 0, None);
+
+        assert_eq!(rows.groups[0].label, "gmq");
+        assert_eq!(rows.groups[0].aliases, vec!["gaslight"]);
+        let main = Path::new("/git/cruxy/gaslightmq/main");
+        assert_eq!(rows.path_label(main), "gmq/main");
+        assert_eq!(rows.names_of(main), vec!["gmq/main", "gaslight/main"]);
+        assert!(rows.names_of(Path::new("/elsewhere/main")).is_empty());
     }
 
     #[test]
@@ -507,11 +589,14 @@ mod tests {
             worktree("/repos/kp/0.19/main", "main"),
             worktree("/elsewhere/tool", "main"),
         ];
-        let group_dirs = vec![PathBuf::from("/repos/kp"), PathBuf::from("/repos/kp/0.19")];
+        let projects = vec![
+            project("/repos/kp", "kp"),
+            project("/repos/kp/0.19", "kp/0.19"),
+        ];
         let rows = Rows::build(
             &sessions,
             &worktrees,
-            &group_dirs,
+            &projects,
             &[],
             &[],
             0,
@@ -519,7 +604,7 @@ mod tests {
         );
 
         let labels: Vec<&str> = rows.groups.iter().map(|g| g.label.as_str()).collect();
-        assert_eq!(labels, vec!["/repos/kp/0.19", "/repos/kp", "/elsewhere"]);
+        assert_eq!(labels, vec!["kp/0.19", "kp", "/elsewhere"]);
         assert_eq!(
             rows.members(0).collect::<Vec<_>>(),
             vec![
@@ -617,7 +702,7 @@ mod tests {
         );
         assert_eq!(rows.rows.len(), 4 + 7);
         assert_eq!(
-            rows.groups[group].member_label(Path::new("/repos/beta/main")),
+            rows.path_label(Path::new("/repos/beta/main")),
             "/repos/beta/main"
         );
     }
