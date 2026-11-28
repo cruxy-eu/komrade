@@ -28,7 +28,7 @@ A change is known from two sides, and needs only one of them:
 - **A change without a checkout is known from its forge alone.**
   That is a pull request stacked on mine that no worktree of mine has.
 - **What a forge said is kept.**
-  Review keeps the last answer of every forge on disk.
+  Review keeps the last answer of every forge in the [workspace](reviewing.md#the-workspace).
   When the forge cannot be asked, the change keeps what was last known, and says how old that is.
 
 ### What git knows
@@ -281,7 +281,7 @@ It is a contract of review, `PullRequestFeed`, and each forge's adapter fills it
 - **A delivery is the whole of one repository.**
   It holds the summary of every open pull request of that repository, as its forge has them at that moment.
   Review replaces what it held, joins the summaries to its changes, builds the stacks again and tells its followers what changed.
-  It also keeps the delivery on disk, so the next run starts from it.
+  It also keeps the delivery in the workspace, so the next run starts from it.
 - **A failure names its repository and a reason.**
   Review decides on four of them: I am not signed in to the forge, the repository is not there or not mine to read, the forge asks to wait, or the forge cannot be reached.
   Each one leaves what was known in place, and makes the status of the repository *old*.
@@ -303,7 +303,7 @@ It polls first.
 
 A repository that GitHub asks to wait for is asked again when that wait is over.
 The feed never asks twice at the same moment, so many repositories are spread over the interval.
-[Later](../plan.md#22-github-by-webhooks) it lets GitHub tell it what changed, and asks for a repository once to start.
+[Later](../plan.md#20-github-by-webhooks) it lets GitHub tell it what changed, and asks for a repository once to start.
 
 ## Decided and open
 

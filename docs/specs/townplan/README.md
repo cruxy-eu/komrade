@@ -23,6 +23,7 @@ flowchart TB
   subgraph generic["Generic"]
     CP["Control plane<br/>features · operations · live streams · revisions"]
     HO["Daemon<br/>composition root · event bus · service · health"]
+    WS[("Workspace<br/>the stores · SQLite")]
   end
 
   subgraph forges["Forges"]
@@ -47,6 +48,7 @@ flowchart TB
   AG -->|pull requests, when it can be asked| RV
   AF -.->|pull requests| RV
   HO -->|mounts| RV
+  RV -->|keeps marks and reviews in| WS
   HO -->|runs| FL
   HO -->|hosts| CP
   RV --- KE
@@ -57,11 +59,12 @@ flowchart TB
 
 | District | Type | Owns | Responsibility |
 |---|---|---|---|
-| [Review](../domains/changes.md) | Core | Change, Stack, Checkout, Pull request, Inbox, Feed, [Mark, Content, Diff, Thread, Review, Review store](../domains/reviewing.md) | Knows what my sessions changed, how the changes stack, what I read and saw, and what is new since. Holds what I wrote about them: komrade is where reviews live. |
+| [Review](../domains/changes.md) | Core | Change, Stack, Checkout, Pull request, Inbox, Feed, [Mark, Content, Diff, Thread, Review](../domains/reviewing.md) | Knows what my sessions changed, how the changes stack, what I read and saw, and what is new since. Holds what I wrote about them: komrade is where reviews live. |
 | [HQ](../domains/hq.md) | Core | Selection, Panel, Focus mode, Command palette, Keymap, Setting, Recently opened | Shows review and takes my keys. It holds what I look at, and nothing about changes that review does not tell it. |
 | [Fleet](../domains/fleet.md) | Supporting | Machine, Mesh, Session, Worktree, Project, Overview, Fleet view | Runs sessions in tmux, in worktrees, on any number of machines, and says where each one is. See [sessions, machines and the mesh](../architecture/fleet.md). |
 | [Control plane](../architecture/control-plane.md) | Generic | Feature, Operation, Answer, Live stream, Snapshot, Change, Revision, Run, Follower | Carries operations and live state between a daemon and its clients, the same way for every feature. |
 | [Daemon](../architecture/README.md#the-daemon-hosts) | Generic | Composition root, Mount, [Event bus](../architecture/events.md), Service, Health | Runs on every machine, builds each feature from its parts, hosts the control plane and routes the events of one feature to another. |
+| [Workspace](../domains/reviewing.md#the-workspace) | Generic | Store, Workspace context | Keeps what komrade must not lose: marks, what forges last said, reviews, and later the factory's issues. One context defines every store, and what is behind a store can be swapped. |
 | [Forges](../domains/changes.md#forges) | Generic | Forge, the adapter of each kind of forge | Are where pull requests live: GitHub now, Forgejo later. Optional sources: each adds what it knows, behind [its own adapter](#every-forge-sits-behind-its-own-adapter), and review works without any. |
 
 The core districts are what this design is for.
@@ -139,7 +142,16 @@ What I say about a change is komrade's own: comments, threads, verdicts.
 No review is posted to a forge, and no adapter of a forge has a way to take one.
 Agents act on komrade's reviews, and so will the factory.
 
-Reviews are kept in a [store](../domains/reviewing.md#the-review-store) that every daemon of my fleet holds in full, and daemons bring each other up to date over the mesh.
+Reviews are kept in the [workspace](../domains/reviewing.md#the-workspace), which is on one machine: for now the one the app talks to, and later the one the factory runs on.
+
+### One context defines every store
+
+A feature keeps things through contracts of its own: review has one for its marks, one for what forges said, one for its reviews.
+The [workspace context](../architecture/crates.md#the-workspace-context) names the stores of every feature in one place.
+The composition root picks what is behind them: SQLite in a daemon, memory in a test.
+
+A feature sees its own stores through the context, and no other feature's.
+The factory's issues will be stores of the same workspace.
 
 ### The control plane carries, and knows nothing
 

@@ -5,7 +5,7 @@ Each document in this directory describes one district from the [town plan](../t
 | Document | Concepts |
 |---|---|
 | [Changes, stacks and the inbox](changes.md) | Change, State, Pull request, Summary, Stack, Position, Checkout, Inbox, Reason, Group, Watching, Old, Forge adapter, Feed, Delivery |
-| [Reviewing](reviewing.md) | Mark, Read mark, Seen mark, Viewed mark, Content, Diff, File, Hunk, Line, New, Review, Draft review, Verdict, Thread, Anchor, Suggestion, Outdated, Review store, Record |
+| [Reviewing](reviewing.md) | Mark, Read mark, Seen mark, Viewed mark, Content, Diff, File, Hunk, Line, New, Review, Draft review, Verdict, Thread, Anchor, Suggestion, Outdated, Review store, Workspace, Store, Workspace context |
 | [Fleet](fleet.md) | Machine, Mesh, Home, Forge, Repository, Worktree, Session, Project, Overview, Fleet view |
 | [HQ](hq.md) | Selection, Panel, Focus mode, Command palette, Command, Keymap, Setting, Recently opened, Connection |
 
@@ -63,11 +63,10 @@ The composition root and the mount belong to the [architecture](../architecture/
 | **Read mark** | The head commit a change had when I last read it. |
 | **Reason** | Why a change is in the inbox: mine, stacked or below. |
 | **Recently opened** | The changes I opened last, listed once more on top of the inbox. |
-| **Record** | One entry of the review store: a comment, a reply, a verdict. It is never changed once written, and names the machine that wrote it. |
 | **Repository** | A project's code on a forge, the same from every machine: `github.com/cruxy-eu/komrade`. Its host says which forge it is on. |
 | **Resync** | A message of a live stream that brings the whole state again, to a client that fell behind. |
 | **Review** | What I say about a change at one state: comments, a text and a verdict. komrade keeps it, and it is never posted to a forge. The district that holds all of this has the same name. |
-| **Review store** | Where reviews are kept: a set of records that are only added. Every daemon of my fleet holds all of it. |
+| **Review store** | The store of the workspace that keeps my reviews, with their threads and the diffs they were made on. |
 | **Revision** | A number that rises with every change of a feature's state. The later one is the newer state. |
 | **Run** | One life of a daemon, from start to stop, with a random ID. A revision means something in the run that gave it. |
 | **Seen mark** | The state of a change's diff when I last looked it through, kept with that diff. |
@@ -78,6 +77,7 @@ The composition root and the mount belong to the [architecture](../architecture/
 | **Stack** | A tree of changes, each stacked on the one whose branch is its base. It exists with or without pull requests. |
 | **Stacked** | A change that builds on one of the inbox, and that no checkout of mine has. |
 | **State** | What git knows of a checkout at one moment: its base, its head commit, what is unpushed and uncommitted, and a hash of its diff. |
+| **Store** | Something that keeps one kind of thing for a feature, behind a contract of that feature: marks, what forges last said, reviews. |
 | **Strip** | The one line above the code with everything about the change that is not code. |
 | **Suggestion** | The lines a comment would put in place of the ones it is on. |
 | **Summary** | What review holds of every open pull request of a watched repository. |
@@ -86,4 +86,6 @@ The composition root and the mount belong to the [architecture](../architecture/
 | **Verdict** | What a review decides: comment, approve or request changes. |
 | **Viewed mark** | A file I marked as viewed, kept with a hash of its patch. |
 | **Watching** | Review asks the feed of a forge for a repository because one of my checkouts names it. |
+| **Workspace** | Where komrade keeps what it must not lose: the stores of every feature. On one machine, in SQLite for now. |
+| **Workspace context** | The one trait that defines the stores of every feature. The composition root writes it and picks what is behind each store. |
 | **Worktree** | A directory on one machine with one branch of a repository checked out. Named by its machine and its path. |

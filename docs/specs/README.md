@@ -53,7 +53,9 @@ The daemon hosts the **Control plane** and mounts review on it as a **Feature**.
   Every review lives in komrade, anchored to commits, and none is posted to a forge.
   Agents now, and the factory later, act on komrade's reviews.
 - **It works without the internet.**
-  My machines and the network between them are enough.
+  My machines and the network between them are enough, and the mesh needs nothing new for that.
+- **One context defines what is kept.**
+  Marks, reviews and what forges last said are stores of one workspace, and the composition root picks what is behind them: SQLite for now.
   See [without the internet](architecture/README.md#without-the-internet).
 - **Features are decoupled, and react through events.**
   A feature says what happened, and the composition root wires who reacts.
@@ -90,7 +92,7 @@ The specs describe the target.
 |---|---|
 | 1. What my sessions changed | The inbox of my sessions and checkouts with their stacks, each one's diff from git, what a forge knows about it, the overview, and what is new since my last look. |
 | 2. Reviews | Comments, suggestions, threads and verdicts, kept by komrade, and handed to the session that wrote the code. |
-| 3. The fleet | Sessions on other machines, reviews on every machine, and the mesh at home without the internet. |
+| 3. The fleet | Sessions on other machines, and their diffs. |
 | Later | GitHub by webhooks, and Forgejo. |
 
 ## What the design leaves out

@@ -94,7 +94,7 @@ The keymap is data of `komrade_hq_state`, so a file can replace it later without
 
 ### About reviews
 
-These belong to milestone 2 and 3.
+These belong to milestone 2.
 
 #### Opening a session from the app
 
@@ -115,58 +115,28 @@ Is that text typed into the session's terminal, or is there something better for
 It works with any agent that reads its terminal.
 A session that can ask komrade for the reviews of its branch, with files and lines as data, is the factory's way, and can come with it.
 
-#### How two daemons exchange records
+#### Where the workspace is in a fleet
 
-[Every daemon keeps the whole review store](domains/reviewing.md#reviews-in-a-fleet), and two daemons send each other what the other lacks.
-How do they know what the other lacks, and when do they ask?
+The [workspace](domains/reviewing.md#the-workspace) holds my reviews and my marks, and later the factory's issues.
+It is on one machine: today the one whose daemon the app talks to.
+With several machines, which one holds it?
 
-**Recommendation: each daemon numbers the records it writes, and two daemons compare the highest number they have of each machine.**
-That is one small message, and the answer is the missing records.
-They do it when one reaches the other and every few minutes after, over the connection that the reaching one opened, since trust goes one way.
-Records are only added, so nothing is merged by hand, and two records that disagree are settled by their time and then by the name of their machine.
-The clocks of my machines are close enough for that: a wrong clock makes a late record lose, and loses no record.
+**Recommendation: the machine the factory and its orchestrator run on, decided when the factory is designed.**
+Reviews and issues are what the factory acts on, so they belong next to it, and a factory runs on one machine so that a laptop can sleep.
+Until there is a factory, the workspace stays with the daemon the app talks to, and nothing has to move.
+When it moves, the app's daemon asks the machine that holds it, and the contracts of the stores do not change.
 
-#### Which machines keep the store
+#### One database, or one for each feature
 
-Every daemon of the fleet, or only the ones I name?
+The first stores are SQLite, in one file.
 
-**Recommendation: every machine my daemon reaches, and every machine that reaches it.**
-The point is that a review survives the loss of a machine and can be read where the agents run.
-A machine I do not trust with my reviews is not a machine I added.
-A review holds parts of the code as the text its threads are anchored to, so whoever has the store has those lines.
-
-#### Whether marks are shared too
-
-Marks are kept by the daemon the app talks to.
-A second computer where I sit has its own, so a change I read on one is unread on the other.
-
-**Recommendation: yes, with the same store, in [step 20](plan.md#20-reviews-across-the-fleet).**
-A mark is a small record, and the later one holds.
-Until then they stay in `review.toml` on one machine, which is all milestone 1 needs.
-
-#### Old records
-
-A store that only grows gets large over years.
-
-**Recommendation: drop the records of a change once its branch has had no checkout and no open pull request for `review.keep_marks`, on every machine by the same rule.**
-A record of a merged change is history that the forge and git keep better.
-If the factory wants reviews for longer, the time is a setting.
+**Recommendation: one database for the whole workspace.**
+It is one thing to back up and one thing to move to another machine.
+Each feature has its own tables behind its own contracts, so splitting later changes the implementation and nothing else.
 
 ### About the fleet
 
 These belong to milestone 3.
-
-#### The mesh without the internet
-
-Machines find each other through the relay that `[daemon] relay_url` names.
-If that relay is on the internet, two machines in the same house lose each other when the internet goes.
-
-**Recommendation: run the relay on the home network, and let machines on one network find each other without any relay.**
-The relay is my own already, so it can live in the homelab, next to the Forgejo.
-iroh can also discover machines on the local network by itself, and `komrade-net` can remember where a machine was last reached.
-With the three, the fleet at home needs nothing outside the house, and a laptop on the road still reaches home through the relay when the relay is reachable from outside.
-This changes the fleet's design: a setting in `komrade-net`, and where the relay runs.
-It wants a decision of its own.
 
 #### Events across machines
 
@@ -174,14 +144,14 @@ The [event bus](architecture/events.md) is inside one daemon.
 Should an event of one machine, such as a session that started, reach the daemons of other machines?
 
 **Recommendation: not now, and probably not as events.**
-What machines owe each other is state: a report of what is there, the records of the review store.
+What machines owe each other is state: a report of what is there, the diff of a worktree.
 State can be asked for again after a machine was away, and an event that was missed is gone.
 If a use comes up that needs it, a daemon can put what another machine reports on its own bus, and no feature would know the difference.
 
 #### The machine protocol
 
 Daemons speak `komrade-protocol` on the mesh: a few messages, written with postcard.
-A machine's report, the records of the review store, starting a session and attaching a terminal need requests, streams and raw bytes.
+A machine's report, the diff of a worktree, starting a session and attaching a terminal need requests, streams and raw bytes.
 The former architecture document planned irpc for that, with a `-spec`, a `-server` and a `-client` crate.
 
 **Recommendation: decide with the first streamed call, the report of a machine, and keep `komrade-protocol` as the one crate that knows the messages.**
@@ -237,6 +207,10 @@ These were put to Tom while the specs were written, or came from him.
 | A forge is an optional source. Without it, or with it down, everything works from git and komrade's own data, and what it last said is kept and shown as old. | Tom: "We should not depend on GitHub. GitHub can go down, so I want things to work offline on my own network/fleet." | [Change](domains/changes.md#change), [without the internet](architecture/README.md#without-the-internet) |
 | Looking comes first: the inbox, the diff, the overview, the stacks and what is new since my last look are milestone 1. Review feedback is milestone 2. | Tom: "Review feedback is not high priority yet. I want the inbox + code diff/overview/changes/stacks first, so basically to see what the sessions have changed." | [Milestones](plan.md#milestones) |
 | Features are decoupled and react to each other through events. Each feature states its events, and the composition root wires the bus. | Tom: "event driven architecture: I want things to be decoupled and able to react to each other. The composition root wires up the event bus." | [Events](architecture/events.md) |
+| The mesh stays exactly as it is. | Tom's relay already runs on his home network, so the fleet at home needs no internet today. The specs had proposed to move the relay and add local discovery. | [Without the internet](architecture/fleet.md#without-the-internet) |
+| Reviews, and later issues, belong to the machine the factory runs on; for now that is the daemon the app talks to. One workspace context defines all the stores, as in gaslightmq, and the first implementation is SQLite. No store is copied between daemons. | Tom: "factories/orchestrators will run on a certain machine, so reviews/issues belong there I think? Should we have a shared workspace context which defines all the stores, just like gaslightmq? For now it does not matter much yet; it can be stored in a sqlite for now." The specs had proposed that every daemon keeps the whole review store and syncs it. | [The workspace](domains/reviewing.md#the-workspace) |
+| A change with a checkout shows the checkout's diff, also when its pull request is behind. | Approved as proposed. | [Where a diff comes from](domains/changes.md#where-a-diff-comes-from) |
+| Merging is an optional action of a forge, in step 17. | Approved as proposed. | [Forges](domains/changes.md#forges) |
 | Events carry what makes sense for each, and the bus is in memory for now, behind a seam that a Redis or a Kafka can fill later. | Tom: "Just start simple for now, let the events carry what makes sense. It does not need to be perfect yet." | [The bus](architecture/events.md#the-bus) |
 
 ### By these specs
@@ -248,15 +222,12 @@ The spec gives the reason.
 |---|---|
 | A worktree and a pull request are joined by repository and branch, never by a path. | [Repository](domains/fleet.md#repository) |
 | An entry of the inbox is a change: a branch of a repository, known from git, from a forge, or from both. | [Change](domains/changes.md#change) |
-| A change with a checkout shows what the checkout holds, also when its pull request is behind it. | [Where a diff comes from](domains/changes.md#where-a-diff-comes-from) |
 | A change counts unpushed commits, uncommitted changes and new files that git does not ignore. Its base is the branch its session was started from, or else the default branch, and the diff is taken from the merge base. | [What git knows](domains/changes.md#what-git-knows) |
 | A stack is built from the bases that git found as well as from pull requests, so it exists without a forge. | [Stack](domains/changes.md#stack) |
 | The inbox groups by repository, under the name of the project. | [Groups](domains/changes.md#groups) |
 | Marks are review's own. The seen mark keeps the diff I saw, so "new since my last look" needs no forge and no old commits. | [Marks](domains/reviewing.md#marks) |
 | Uncommitted changes do not make a change unread; new commits do. | [Read mark](domains/reviewing.md#read-mark) |
 | A thread is placed on a new diff by the text of its lines, and is outdated when they are gone. | [Where a thread sits](domains/reviewing.md#where-a-thread-sits) |
-| The review store is a set of records that are only added, so two machines that wrote while apart keep everything. | [The review store](domains/reviewing.md#the-review-store) |
-| Merging is the one thing review asks a forge to do, as a contract an adapter may leave out. | [Forges](domains/changes.md#forges) |
 | The checkouts reach review as an event of the fleet, and no longer as a contract that the daemon fills. | [What it replaces](architecture/events.md#what-it-replaces) |
 | A change of the live stream is one repository's whole part of the inbox. | [The live state of review](architecture/control-plane.md#the-live-state-of-review) |
 | The control plane stays on one machine, and daemons use the mesh. | [The control plane stays on one machine](townplan/README.md#the-control-plane-stays-on-one-machine) |

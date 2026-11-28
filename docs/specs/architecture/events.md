@@ -76,7 +76,7 @@ It is in memory, and that is all it is for now.
   The bus carries facts between features inside a daemon.
   The control server reads neither events nor the bus.
 - **It does not cross machines.**
-  Daemons exchange what they know as state: a machine's report, the records of the [review store](../domains/reviewing.md#reviews-in-a-fleet).
+  Daemons exchange what they know as state: a machine's report, the diff of a worktree.
   Whether events should travel over the mesh too is [open](../open-questions.md#events-across-machines), and nothing depends on it.
 
 ## What it replaces

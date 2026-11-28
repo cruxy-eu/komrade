@@ -14,12 +14,12 @@ Everything about review feedback comes after it, and nothing in the first milest
 |---|---|---|
 | **1. What my sessions changed** | List my sessions and checkouts as an inbox, with their stacks. Show what each one changed, from git, and what a forge knows about it. Show the overview. Show what is new since my last look. | 1 to 13 |
 | **2. Reviews** | Take my feedback: comments, suggestions, threads and verdicts, kept durably by komrade. Hand a review to the session that wrote the code. | 14 to 17 |
-| **3. The fleet** | Do all of it for sessions on other machines, share reviews between my machines, and keep working on the home network without the internet. | 18 to 21 |
-| **Later** | Listen to GitHub instead of asking it, and speak to a Forgejo. | 22 and 23 |
+| **3. The fleet** | Do all of it for sessions on other machines. | 18 and 19 |
+| **Later** | Listen to GitHub instead of asking it, and speak to a Forgejo. | 20 and 21 |
 
 Milestone 1 works without a forge after step 11, and without the internet from then on.
 Read and unread marks are part of it, because an inbox that cannot say what moved is a list.
-The open questions about the review store, its sharing and its conflicts belong to milestones 2 and 3, and hold up nothing before them.
+The open questions about reviews, and about where the workspace is in a fleet, belong to milestone 2 and later, and hold up nothing before them.
 
 ## Order
 
@@ -39,7 +39,7 @@ flowchart LR
     S3 --> S10["10 checkouts and<br/>changes from git"]
     S9 --> S10
     S10 --> S11["11 read, unread,<br/>since my last look"]
-    S10 --> S12["12 pull requests<br/>from GitHub"]
+    S11 --> S12["12 pull requests<br/>from GitHub"]
     S12 --> S13["13 content of a<br/>pull request"]
     S4 --> S13
   end
@@ -54,18 +54,14 @@ flowchart LR
   subgraph M3["Milestone 3: the fleet"]
     S18["18 fleet in the inbox"]
     S19["19 changes on<br/>other machines"]
-    S20["20 reviews across<br/>the fleet"]
-    S21["21 mesh without<br/>the internet"]
     S18 --> S19
-    S18 --> S20
   end
   S11 --> S14
   S6 --> S15
   S13 --> S17
   S15 --> S18
-  S14 --> S20
-  S12 --> S22["22 GitHub by webhooks"]
-  S13 --> S23["23 Forgejo"]
+  S12 --> S20["20 GitHub by webhooks"]
+  S13 --> S21["21 Forgejo"]
 ```
 
 ## Milestone 1: what my sessions changed
@@ -226,7 +222,10 @@ Delivers:
 
 - The [read mark](domains/reviewing.md#read-mark), the [seen mark](domains/reviewing.md#seen-mark) and the [viewed mark](domains/reviewing.md#viewed-mark) in `komrade_review`, with `mark-read`, `mark-unread`, `mark-seen`, `mark-viewed` and `unmark-viewed`.
 - `komrade_review_diff` works out what is new between two diffs.
-- The contract `MarkStore`, and `komrade_review_files`, which keeps the marks in `review.toml` and the diffs of the seen marks next to it, with their place in `komrade-dirs` and `review.keep_marks`.
+- The contract `MarkStore` in `komrade_review`, and the stores review needs as one trait.
+- `komrade_workspace`: [the workspace context](architecture/crates.md#the-workspace-context), which defines the stores of every feature.
+- `komrade_workspace_sqlite`: the stores in one SQLite database, `workspace.db`, with its place in `komrade-dirs`, and `review.keep_marks`.
+- `komrade daemon` writes the context over SQLite, and `komrade-dev` writes it over memory.
 - In the app: the dots, the count of new commits, `Unread`, `R` for "I have seen this", `New` and `All`, the yellow edge, `2 of 3 new`, `V`, and `6 of 14 viewed`.
 
 This is the first version that is used every day: it needs git and nothing else.
@@ -243,13 +242,13 @@ Delivers:
 - `komrade_review_server` is handed the forges of the machine and finds one by the host of a repository.
 - `komrade daemon` builds GitHub's adapter and hands it over.
 - In `komrade_review`: the pull request of a change, changes that only a forge knows, and the [status](domains/changes.md#watching) of a repository.
-- The contract `ForgeMemory`, filled by `komrade_review_files`: the last delivery of each repository is kept, and the next run starts from it.
+- The contract `ForgeMemory`, a store of the workspace: the last delivery of each repository is kept, and the next run starts from it.
 - In the app: numbers, titles, checks, the changes stacked on mine, and what is old when GitHub cannot be asked.
 
 Nobody asks GitHub while no app is open.
 With GitHub down, the inbox is the one of step 11 with what GitHub last said.
 
-Depends on: 10.
+Depends on: 11.
 
 ### 13. The content of a pull request
 
@@ -270,10 +269,9 @@ Depends on: 4 and 12.
 
 Delivers:
 
-- `komrade_review_store`: [the review store](domains/reviewing.md#the-review-store) as records, what a thread and a draft are from their records, and what two stores lack of each other.
 - In `komrade_review`: the draft, threads with their anchors, suggestions, verdicts and finished reviews, with the diff each was made on, and the event `ReviewFinished`.
 - `komrade_review_diff` [places a thread](domains/reviewing.md#where-a-thread-sits) on a new diff, or finds it outdated.
-- The contract `ReviewStore`, filled by `komrade_review_files` with one file of records for each change in `reviews/`.
+- The contract `ReviewStore`, a store of the workspace, filled by `komrade_workspace_sqlite`: [reviews are kept](domains/reviewing.md#the-review-store) from the first comment.
 - `add-comment`, `reply`, `resolve-thread`, `reopen-thread`, `finish-review` and `review-as-text`.
 - In the app: `C`, the pending comments, the thread under its line, suggestions, `R` with the three verdicts, outdated threads in the overview, and my last verdict on the row.
 
@@ -344,30 +342,9 @@ Until it lands, a change on another machine shows what its forge knows.
 
 Depends on: 18.
 
-### 20. Reviews across the fleet
-
-Delivers:
-
-- `komrade_review_sync`: two daemons [bring each other's review store up to date](domains/reviewing.md#reviews-in-a-fleet), when one reaches the other and at an interval.
-- `komrade-protocol` gains what they say for it.
-- Every daemon keeps the whole store, whether or not an app follows it.
-- The marks join the store, if [open questions](open-questions.md#whether-marks-are-shared-too) says so.
-
-Depends on: 14 and 18.
-
-### 21. The mesh without the internet
-
-Delivers:
-
-- Two machines on the home network find and reach each other with no connection to the internet, as [the fleet's design](architecture/fleet.md#without-the-internet) settles it.
-
-It is the fleet's own work, and it is listed here because milestone 3 is not whole without it.
-
-Depends on: [the call about the relay and local discovery](open-questions.md#the-mesh-without-the-internet).
-
 ## Later
 
-### 22. GitHub by webhooks
+### 20. GitHub by webhooks
 
 Delivers:
 
@@ -377,7 +354,7 @@ Nothing outside that crate and `komrade-github` changes.
 
 Depends on: 12, and on [how webhooks reach the daemon](open-questions.md#how-webhooks-reach-the-daemon).
 
-### 23. Forgejo
+### 21. Forgejo
 
 Delivers:
 
@@ -405,6 +382,6 @@ Depends on: 13.
 | Review actions | 14, in komrade and not on a forge. Merging: 17. |
 | Inline comments | 14, in komrade |
 | Sessions | 16 |
-| `komrade_review_feed_webhook` | 22, inside `komrade_review_github` |
+| `komrade_review_feed_webhook` | 20, inside `komrade_review_github` |
 | `komrade_sessions_api`, `_server`, `_client` | 15, next to today's `komrade-api-*` and not in their place |
-| — | 2, the checks. 5, removing the dropped crates. 8, `komrade_review_memory` and `komrade_events`. 10 and 19, the diff of a checkout through git. 11, marks and `komrade_review_files`. 14, `komrade_review_store`. 20, `komrade_review_sync`. 21, the mesh at home. 23, Forgejo. |
+| — | 2, the checks. 5, removing the dropped crates. 8, `komrade_review_memory` and `komrade_events`. 10 and 19, the diff of a checkout through git. 11, marks, `komrade_workspace` and `komrade_workspace_sqlite`. 21, Forgejo. |

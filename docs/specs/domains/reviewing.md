@@ -57,12 +57,9 @@ A file whose patch changed since is not viewed any more, whatever its name is.
 
 ### Where marks are kept
 
-Review keeps the marks in one file, `review.toml`, in komrade's data directory, and the diffs of the seen marks in a directory next to it.
+Review keeps the marks, and the diffs of the seen marks, in the [workspace](#the-workspace): one database.
 It writes them when a mark changes, and reads them once when it starts.
 The marks of a change go when its branch has had no checkout and no open pull request for `review.keep_marks`, 30 days until someone sets it.
-
-The marks are on the machine whose daemon the app talks to.
-They join the [review store](#the-review-store) when that store is shared across the fleet.
 
 ## Content
 
@@ -206,38 +203,47 @@ That is the whole path from what I think to what the agent does, and no forge is
 
 ### The review store
 
-Reviews are the one thing in review that cannot be read again from somewhere else.
-They are kept in a store of their own, built to be shared.
+Reviews are the one thing in review that cannot be read again from somewhere else, so they are kept durably from the first comment.
 
-- **The store is a set of records.**
-  A review, a comment, a reply, the resolving of a thread and a verdict are each one record.
-  A record is never changed once it is written: resolving a thread is a new record that says so.
-- **A record says who wrote it.**
-  It names the machine whose daemon wrote it, its number among the records of that machine, and when.
-- **What a thread or a draft is now follows from its records.**
-  Where two records disagree, such as resolved and reopened, the later one holds, and the name of the machine decides between two of the same moment.
-- **Nothing in a record names a worktree**, so a review outlives the worktree it was made in.
-- **It is on disk from the first record**: one file of records for each change, in `reviews/` in komrade's data directory, with the diffs the reviews were made on.
+- **A review is kept as what it is**: a review with its state, its text and its verdict, its threads with their anchors, and their comments.
+- **The diff a review was made on is kept with it.**
+- **Nothing in it names a worktree or a machine**, so a review outlives the worktree it was made in.
+- **The store is a contract of review, `ReviewStore`.**
+  Review says what to keep, and knows nothing of how it is kept.
+
+## The workspace
+
+The workspace is where komrade keeps what it must not lose.
+For review that is three things, each behind a contract of its own:
+
+| Store | Keeps |
+|---|---|
+| `MarkStore` | The marks, and the diffs of the seen marks. |
+| `ForgeMemory` | What each forge last said: the last delivery of each repository, and the content of the pull requests I opened. |
+| `ReviewStore`, with reviews | My reviews. |
+
+- **One context defines all the stores.**
+  The workspace has a context that names every store of every feature: review's three now, and the factory's later, for its issues.
+  A feature reaches its stores through the context, and never names what is behind one.
+  See [the workspace context](../architecture/crates.md#the-workspace-context).
+- **The composition root picks what is behind them.**
+  Today that is SQLite: one database file, `workspace.db`, in komrade's data directory.
+  Tests and `komrade-dev` pick stores in memory.
+  Another kind of store is another implementation of the same contracts, and no feature changes.
+- **A workspace is on one machine.**
+  For now that is the machine whose daemon the app talks to.
 
 ### Reviews in a fleet
 
-My reviews must not live in one daemon's files alone.
+Reviews, and later issues, belong where the factory that acts on them runs.
+A factory and its orchestrator will run on one machine, and its workspace is on that machine.
 
-- **Every daemon of my fleet keeps the whole store.**
-  A machine that is lost takes no review with it, and an agent on a devbox reads what I wrote on the laptop.
-- **Two daemons bring each other up to date.**
-  They compare how far each has the records of every machine, and send what the other lacks.
-  That runs when one reaches the other, and again at an interval, over the connection the reaching one opened.
-- **There is nothing to resolve by hand.**
-  Records are only added, so two machines that wrote while apart both keep everything once they meet.
-  A draft I edited on two computers while they were apart has both sets of comments.
-- **A machine that is off misses nothing for good.**
-  It gets what it lacks the next time it is reached.
-- **It needs the mesh, and not the internet.**
-
-This comes after reviews themselves: see [the plan](../plan.md#20-reviews-across-the-fleet).
-Until then the store is on the machine whose daemon the app talks to.
-The details that are still open are in [open questions](../open-questions.md#about-reviews), and none of them holds up looking at changes.
+- **For now there is one workspace**, in the daemon the app talks to.
+  An agent on another machine hears of a review when I hand it over, as text, through the fleet.
+- **Which machine holds the workspace in a fleet is not decided.**
+  It is decided with the factory: see [open questions](../open-questions.md#where-the-workspace-is-in-a-fleet).
+- **Nothing copies the workspace between machines.**
+  A daemon that wants what another machine's workspace holds asks that machine.
 
 ## Decided and open
 
@@ -248,7 +254,7 @@ Decided:
 - The diff comes from the checkout, uncommitted and unpushed work included.
 - komrade is the source of truth for reviews: every review lives in komrade, anchored to commits, and is never posted to a forge.
 - Agents and the factory act on komrade's reviews, not on a forge's.
-- Reviews are kept durably, and reach every machine of my fleet over the mesh.
+- Reviews are kept durably, in the workspace: SQLite for now, behind contracts that one context defines for all stores.
 - Looking at changes comes first, and review feedback after it.
 
 Open, and written here as its recommendation says:
@@ -260,5 +266,4 @@ Open:
 
 - [What makes a change unread.](../open-questions.md#what-makes-a-change-unread)
 - [What others wrote on a forge.](../open-questions.md#what-others-wrote-on-a-forge)
-- [How two daemons exchange records.](../open-questions.md#how-two-daemons-exchange-records)
-- [Whether marks are shared too.](../open-questions.md#whether-marks-are-shared-too)
+- [Where the workspace is in a fleet.](../open-questions.md#where-the-workspace-is-in-a-fleet)

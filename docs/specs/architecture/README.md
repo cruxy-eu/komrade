@@ -13,7 +13,7 @@ The app talks to one daemon, the one of its own machine, which these documents c
 
 | Document | What it covers |
 |---|---|
-| [Sessions, machines and the mesh](fleet.md) | The daemon, sessions in tmux, the overview, iroh, trust and pairing, the mesh without the internet, and what the fleet still has to build. |
+| [Sessions, machines and the mesh](fleet.md) | The daemon, sessions in tmux, the overview, iroh, trust and pairing, and what the fleet still has to build. |
 | [Control plane](control-plane.md) | The API between a daemon and its clients: operations, live streams, revisions, and what review says over it. |
 | [Events](events.md) | How features tell each other what happened, and how the composition root wires them. |
 | [Crate layout](crates.md) | The crates of the workspace, what each one holds, which ones are sans-IO, and how the IO edge drives them. |
@@ -39,7 +39,7 @@ flowchart LR
     BUS -->|routed by the daemon| RV
     RV -->|events| BUS
     RV <-->|operations · changes| CP["Control plane<br/>HTTP + WebSocket<br/>on the daemon's socket"]
-    RV <--> FILES[("marks · what forges last said<br/>the review store")]
+    RV <--> FILES[("Workspace<br/>marks · what forges last said · reviews<br/>SQLite")]
   end
 
   GH --> KG
@@ -52,7 +52,6 @@ flowchart LR
     UI -->|commands| STATE
   end
 
-  FILES <-.->|the review store, over the mesh, later| other["Daemons of other machines"]
   FLEET <-.->|reports, later| other
 ```
 
@@ -63,7 +62,7 @@ flowchart LR
 | **A forge's adapter** | Speak to one kind of [forge](../domains/changes.md#forges) for review: bring the open pull requests of each watched repository there, and the content of one pull request. It adds to what git knows, and review works when it is silent. GitHub's reaches GitHub through `komrade-github` alone. |
 | **Fleet** | Know the sessions and worktrees of every machine of the fleet, and say so as events. |
 | **Event bus** | Carry what a feature says happened to the daemon's routing, which turns it into inputs of other features. In memory. See [events](events.md). |
-| **Files** | Keep what must outlive the process: the marks, what each forge last said, and the review store. |
+| **Workspace** | Keep what must outlive the process: the marks, what each forge last said, and my reviews. One context defines its stores, and SQLite is behind them for now. |
 | **Control plane** | Carry operations to a feature and its live state to whoever follows it. Count the followers of each feature. |
 | **Review client** | Send review's operations and follow its live stream, typed. |
 | **App state** | Hold what I look at. Turn commands and messages into what the window shows and which operations to send. It does no IO either. |
@@ -119,7 +118,7 @@ For everything else it is a host: it mounts features, routes their events, and d
 
 ```mermaid
 flowchart TB
-  BIN["komrade daemon<br/>the binary"] -->|builds| PARTS["git's side · the adapter of each forge · the files · the event bus · review's configuration"]
+  BIN["komrade daemon<br/>the binary"] -->|builds| PARTS["git's side · the adapter of each forge · the workspace context · the event bus · review's configuration"]
   BIN -->|builds| FP["machine client · session registry · mesh"]
   subgraph D["komrade-daemon: the composition root"]
     A["puts its checkouts on the bus"]
@@ -132,7 +131,7 @@ flowchart TB
 ```
 
 - **The binary builds the parts.**
-  `komrade daemon` names the concrete ones: git's side, the adapter of each forge this machine has, GitHub's always and one for each host of `[review.forges]`, the files, and the bus in memory.
+  `komrade daemon` names the concrete ones: git's side, the adapter of each forge this machine has, GitHub's always and one for each host of `[review.forges]`, the workspace context over SQLite, and the bus in memory.
   `komrade-dev` builds others, all from `komrade_review_memory`: changes and pull requests from a list, and no file.
   Adding a forge is one line there, and leaving every forge out is none.
 - **The daemon assembles them.**
@@ -194,8 +193,8 @@ komrade is used on my own network and my own fleet, and has to work when the int
 | The inbox of my sessions and worktrees, with their stacks | The checkouts, and git. |
 | Every diff of a change with a checkout, and what is new since my last look | Git, and the diff review kept. |
 | Read, unread, seen and viewed | Review's own files. |
-| Reviews: writing them, reading them, handing one to a session | The review store. |
-| Sessions on other machines of mine, their diffs, and my reviews on every machine | The mesh, on the home network. See [the mesh without the internet](fleet.md#without-the-internet). |
+| Reviews: writing them, reading them, handing one to a session | The workspace. |
+| Sessions on other machines of mine, and their diffs | The mesh, on the home network: its relay runs there already. See [the mesh without the internet](fleet.md#without-the-internet). |
 | Pull requests of a Forgejo in the homelab | The home network. |
 | What a forge on the internet last said: numbers, titles, checks, descriptions | Review's own files, shown as old. |
 
@@ -220,8 +219,8 @@ The design holds for that because of where each fact lives.
 | A worktree and the branch it has checked out | On its machine | The daemon of that machine |
 | Whether a session is alive | On its machine | The daemon of that machine |
 | A pull request, its checks, its description | On its forge | Review, through the adapter of that forge, and from what it kept |
-| My reviews: comments, threads, verdicts | In komrade, on every machine of my fleet | Every daemon, from its copy of the review store |
-| What I read and saw | With me | Review, in the home daemon; later every daemon |
+| My reviews: comments, threads, verdicts | In komrade's workspace, on one machine | Review, in the daemon that holds the workspace: for now the home daemon |
+| What I read and saw | In the same workspace | The same |
 | What I look at | In the app | The app |
 
 ```mermaid
@@ -231,7 +230,7 @@ flowchart LR
     subgraph HD["Home daemon"]
       RV["Review"]
       FV["Fleet view"]
-      ST[("Review store")]
+      ST[("Workspace")]
       FV -->|checkouts, as events| RV
       RV <--> ST
     end
@@ -241,12 +240,9 @@ flowchart LR
 
   subgraph devbox["devbox"]
     DD["Daemon"] --- DS["Sessions and worktrees<br/>of the devbox"]
-    DT[("Review store")]
-    DD --- DT
   end
 
   DD -->|mesh: its report, the diff of a worktree| FV
-  ST <-->|mesh: records| DT
   RV -.->|the adapter of each forge, when it answers| GH["GitHub · Forgejo"]
   DS -->|git push| GH
 ```
@@ -262,12 +258,13 @@ flowchart LR
   Its daemon reports what git knows of each change with its worktrees, and answers a request for the diff of one, over the mesh.
   The home daemon hands both to review through the same contract that git fills for its own machine, so review cannot tell the two apart.
   The first version reads the checkouts of the home machine alone: a checkout elsewhere gets its diff in [a later step](../plan.md#19-changes-on-other-machines).
-- **The review store is on every machine.**
-  Each daemon of my fleet keeps all of it, and two daemons bring each other up to date over the mesh.
-  A machine that is lost takes no review with it, and an agent on the devbox reads what I wrote on the laptop.
-  See [reviews in a fleet](../domains/reviewing.md#reviews-in-a-fleet).
-- **Only what a machine alone knows, and what is mine, crosses the mesh.**
-  Daemons exchange reports, diffs of worktrees and the records of the review store, in `komrade-protocol`.
+- **The workspace is on one machine.**
+  My reviews and my marks are kept by the daemon the app talks to, in its [workspace](../domains/reviewing.md#the-workspace).
+  Later they belong to the machine the factory runs on: see [reviews in a fleet](../domains/reviewing.md#reviews-in-a-fleet).
+  Nothing copies them between daemons.
+  An agent on the devbox hears of a review when I hand it to its session.
+- **Only what a machine alone knows crosses the mesh.**
+  Daemons exchange reports and diffs of worktrees, in `komrade-protocol`.
   No operation and no pull request travels between machines.
 - **The app never talks to another machine.**
   Its home reaches the fleet for it.
@@ -283,13 +280,13 @@ They wait for the fleet's own work: see [the plan](../plan.md#18-the-fleet-in-th
 | What | Where | Lost on a restart |
 |---|---|---|
 | The changes, their stacks, the inbox | The memory of review | Yes, and read again from git at once. |
-| What each forge last said: summaries, and the content of opened pull requests | Files in the data directory | No. It is shown as old until the forge answers again. |
-| Marks, and the diffs of the seen marks | `review.toml` and files next to it | No. |
-| The review store | `reviews/` in the data directory, and later on every machine of the fleet | No. |
+| What each forge last said: summaries, and the content of opened pull requests | The same | No. It is shown as old until the forge answers again. |
+| Marks, and the diffs of the seen marks | The workspace: `workspace.db` in the data directory | No. |
+| My reviews, with their threads and the diffs they were made on | The same | No. |
 | Settings of the app | `hq.toml` in the configuration directory | No. |
 | Recently opened | A file of the app in the data directory | No. |
 
-There is no database.
+The workspace is one SQLite database for now, behind [a context that defines its stores](crates.md#the-workspace-context).
 Every location comes from `komrade-dirs`: a binary resolves the directories once, and hands each part the path it needs.
 
 ## Configuration
