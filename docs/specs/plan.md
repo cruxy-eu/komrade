@@ -1,0 +1,313 @@
+# Build plan
+
+The plan builds the PR review app in steps.
+Each step is one pull request: it compiles, it passes CI, and it leaves `main` working.
+A step names what it delivers and which steps it depends on, so steps that do not depend on each other can be built side by side.
+
+The plan starts at the window, over fake data, so the look and the keys can be judged before anything behind them exists.
+The plumbing grows next to it, and the two meet in [step 9](#9-the-app-follows-the-stream).
+
+## Order
+
+```mermaid
+flowchart LR
+  S1["1 inbox window<br/>fake data"] --> S2["2 checks"]
+  S1 --> S3["3 diff<br/>fake data"]
+  S3 --> S4["4 panels · focus<br/>overview · ⌘K"]
+  S5["5 remove console"]
+  S2 --> S6["6 control plane"]
+  S2 --> S7["7 review core"]
+  S6 --> S8["8 review on the<br/>control plane"]
+  S7 --> S8
+  S1 --> S9["9 app follows<br/>the stream"]
+  S8 --> S9
+  S8 --> S10["10 real feed"]
+  S9 --> S11["11 read and unread"]
+  S10 --> S11
+  S3 --> S12["12 content"]
+  S9 --> S12
+  S10 --> S12
+  S11 --> S13["13 since my<br/>last review"]
+  S12 --> S13
+  S13 --> S14["14 review actions"]
+  S14 --> S15["15 inline threads"]
+  S6 --> S16["16 sessions feature"]
+  S15 --> S17["17 sessions in the app"]
+  S16 --> S17
+  S16 --> S18["18 fleet in the inbox"]
+  S10 --> S19["19 webhooks"]
+```
+
+| After step | komrade can |
+|---|---|
+| 4 | Show the whole design in a real window, over fake data. The look is judged here. |
+| 10 | Show my real inbox, live. |
+| 13 | Be used every day to read pull requests: unread, content, and what is new since my last review. |
+| 15 | Review in full: verdicts, comments on lines, threads, merging. |
+| 17 | Hand a review to the session that wrote the code. |
+
+## Steps
+
+### 1. A window with the inbox, over fake data
+
+Delivers:
+
+- `komrade_desktop_state`: the inbox as state over pull requests it holds itself, with groups, stacks as trees, unread, `Unread` and `All`, the selection, `J` and `K`, and `/` with words in any order.
+- `komrade_desktop`: a gpui window in the look of the mockup, with the inbox, the strip of the selected pull request and the hints.
+  The theme holds every colour of the mockup as a named token.
+- `gpui` and `gpui-component` as pinned dependencies, and the app as a workspace member that CI builds on macOS.
+
+The fake pull requests are the ones of the mockup.
+Their types are the state crate's own until [step 9](#9-the-app-follows-the-stream) replaces them with the wire types.
+
+Depends on: nothing.
+
+### 2. The checks
+
+Delivers:
+
+- `xtask`, with the checks [`sans-io`, `dependencies` and `crate-names`](architecture/crates.md#checks), reading the tables of the crate layout.
+- `just checks`, and a CI job for each check.
+
+`komrade_desktop_state` is the first crate they hold.
+
+Depends on: 1.
+
+### 3. The diff, over fake data
+
+Delivers:
+
+- `komrade_review_diff`: a patch as files, hunks and lines, and a hunk laid out as one column or as two.
+- In the state: the files of the selected pull request, `N` and `P`, unified and split, and split when the code is wide enough.
+- In the window: the file tree and the code, with line numbers, added and removed lines, and syntax highlighting.
+
+Depends on: 1.
+
+### 4. Panels, focus mode, the overview and ⌘K
+
+Delivers:
+
+- The panels and their keys: `\`, `⌥F`, `I`.
+- Focus mode, with `1 of 6 unread` in the strip and the file dropdown.
+- The overview as a slide-over, over a fake description, stack and timeline.
+- The settings, their screen, and `desktop.toml`.
+- The command palette: actions on the selected pull request, pull requests and places to go, each with its key.
+- Recently opened, and its file.
+
+Every command exists from here on.
+The ones that need review answer that they are not there yet.
+
+Depends on: 3.
+
+### 5. Remove `komrade-console`
+
+Delivers:
+
+- The crate `komrade-console` and its workspace member are gone, with the `dioxus` dependency.
+- `komrade-daemon` serves no console: `--console`, the `embed-console` feature, `KOMRADE_ASSETS` and the embedded bundle are gone.
+- The `justfile` loses `console`, `console-release`, `serve-console` and the console half of `dev`, `run` and `install`.
+- `CLAUDE.md` and `README.md` no longer name the console.
+
+The board of issues has no UI after this step.
+The issue and factory crates stay as they are: they are [out of scope](README.md#out-of-scope).
+
+Depends on: nothing.
+It can land at any moment, and nothing waits for it.
+
+### 6. The control plane
+
+Delivers:
+
+- `komrade_control_api`, `komrade_control_server` and `komrade_control_client`, as the [control plane](architecture/control-plane.md) describes them.
+- Tests that fix the JSON of the envelope, of `RequestError` and of every message of a stream.
+- A test that runs a server and a client in one process over a Unix socket, with a small feature of its own: an operation with an answer, one with an error, a snapshot, a change, a resync after a full backlog, `501` for a feature that is not mounted, and the count of followers.
+- The first group directory, with the check that `crates/*` skips it.
+
+No daemon serves it yet.
+
+Depends on: 2.
+
+### 7. Review as a state machine
+
+Delivers:
+
+- `Repository` in `komrade-kernel`, with its reading from the URL of a remote.
+- `komrade_review`: the vocabulary, the stacks, the checkouts, watching, and the inbox with the reason of every entry, as one [state machine](architecture/crates.md#review-is-a-state-machine).
+- Its contracts `PullRequestFeed` and `Checkouts`, with their errors.
+- The contracts in memory, behind the feature `memory`.
+- Tests that hand in deliveries and checkouts and compare the inbox: a stack of four, two children on one parent, a fork, a cycle, a pull request that merges, a repository that loses its last checkout.
+
+Marks and content are not in it yet.
+
+Depends on: 2.
+
+### 8. Review on the control plane
+
+Delivers:
+
+- `komrade_review_api`: the inbox as live state, `refresh`, and the tests of their JSON.
+- `komrade_review_server`: the task that owns review, and what the control server needs to mount it.
+- `komrade_review_client`.
+- `komrade-daemon` serves the control plane on its Unix socket and mounts review from the parts it is handed.
+- `komrade-dev` builds review over the contracts in memory, with seeded pull requests and checkouts.
+
+`komrade daemon` does not mount review yet: it has no feed to hand it.
+
+Depends on: 6 and 7.
+
+### 9. The app follows the stream
+
+Delivers:
+
+- `komrade_desktop` connects to the daemon's socket, follows the stream of review and hands its messages to the state.
+- The state takes the wire types of `komrade_review_api`, and its fake pull requests become values of those types, for `--fixtures` and for tests.
+- The [states of the connection](domains/desktop.md#connection): live, connecting, no daemon, not served.
+- The selection survives a change and a resync.
+
+The app shows what `komrade-dev` serves.
+
+Depends on: 1 and 8.
+
+### 10. The real feed
+
+Delivers:
+
+- `komrade-github` asks for the open pull requests of a repository by its name.
+- `komrade_review_feed_poll`, with its schedule and `review.poll_interval` and `review.pull_request_limit`.
+- `komrade-git` reads the URL of a clone's remote, and the workspace of `komrade-machine` says the repository of each worktree.
+- `komrade-daemon` turns its worktrees and sessions into checkouts.
+- `komrade daemon` builds the polling feed and mounts review.
+- The status of a repository in the inbox: asking, current, failed and why.
+
+The app shows my real inbox.
+Nobody asks GitHub while no app is open.
+
+Depends on: 8.
+
+### 11. Read and unread
+
+Delivers:
+
+- The read mark in `komrade_review`, with `mark-read` and `mark-unread`.
+- The contract `MarkStore`, `review.toml` and its place in `komrade-dirs`, and `review.keep_marks`.
+- In the app: the dots, the count of new commits, `Unread`, and the setting that opening a pull request marks it read.
+
+Depends on: 9 and 10.
+
+### 12. Content
+
+Delivers:
+
+- `komrade-github` reads the description, commits, files, checks, threads and timeline of a pull request.
+- `komrade_review_github`, filling the contract `PullRequestContent`.
+- In `komrade_review`: the content it keeps, by head commit, and fetching ahead with `review.fetch_ahead`.
+- `get-content`, with its errors.
+- In the app: the real overview, the checks, the files and the diff, and what it says while content is on its way or could not be asked.
+
+Depends on: 3, 9 and 10.
+
+### 13. Since my last review
+
+Delivers:
+
+- The reviewed mark and the viewed mark, with `finish-review`, `mark-viewed` and `unmark-viewed`.
+- `komrade_review_diff` works out what is new between two diffs.
+- The diff of a pull request at its reviewed commit, through `PullRequestContent`.
+- In the app: `New` and `All`, the yellow edge, `2 of 3 new`, `V`, and `6 of 14 viewed`.
+
+From here the app replaces the pull request page for reading.
+
+Depends on: 11 and 12.
+
+### 14. Review actions
+
+Delivers:
+
+- The contract `ReviewActions`, filled by `komrade_review_github`.
+- `finish-review` sends a review with a verdict and a text: comment, approve, request changes.
+- `merge`, with the method the repository prefers.
+- Review asks the feed for the repository at once after it wrote.
+- In the app: `R`, `⇧A`, `⇧R`, the actions of the palette, and no verdict on a pull request that my own login opened.
+
+[What the first version can do](open-questions.md#what-the-first-version-can-do) decides whether this step is part of it.
+
+Depends on: 13.
+
+### 15. Inline threads
+
+Delivers:
+
+- Threads in the diff: open, resolved and outdated.
+- A comment on a line or a range, a suggestion, a reply, resolving.
+- The [draft review](domains/reviewing.md#draft-review), kept where [open questions](open-questions.md#where-a-draft-review-lives) settles.
+- In the app: `C`, the pending comments, and the thread under its line.
+
+Depends on: 14.
+
+### 16. The sessions feature
+
+Delivers:
+
+- `komrade_sessions`, `komrade_sessions_api`, `komrade_sessions_server` and `komrade_sessions_client`: the [fleet view](domains/fleet.md#fleet-view) as live state, and the operations on sessions and machines.
+- `komrade-daemon` fills review's checkouts from the fleet view.
+- The CLI, `komrade session pick` and `komrade-menubar` use the new client.
+- The overview carries no pull requests: the picker reads them from review, and merges through it.
+- `komrade-api-spec`, `komrade-api-server` and `komrade-api-client` are gone, and so is the cache of pull requests in `komrade-github`.
+
+This is the largest step, and it is cut into several pull requests when it is planned: the feature first, then one client after the other, then the removal.
+It removes how the picker gets its pull requests today; see [open questions](open-questions.md#the-pickers-pull-requests).
+
+Depends on: 6.
+It does not wait for steps 9 to 15.
+
+### 17. Sessions in the app
+
+Delivers:
+
+- The session of a pull request in the strip, with whether it is alive, from the stream of the sessions feature.
+- `T` opens the session of a pull request.
+- `⇧T` sends the comments of my review to its session: the app asks review for the text and asks the fleet to send it.
+- Starting a session that addresses the comments of a pull request that has none.
+
+Depends on: 15 and 16.
+
+### 18. The fleet in the inbox
+
+Delivers:
+
+- The fleet view holds the report of every machine the daemon added, so their worktrees and sessions are checkouts.
+- The inbox shows a pull request whose only worktree is on another machine, with the machine next to the session.
+- `T` and `⇧T` work for a session on another machine.
+
+Nothing in review changes in this step.
+
+Depends on: 16, and on the fleet's own build order in [`docs/architecture.md`](../architecture.md#build-order): the machine protocol and sessions on other machines.
+
+### 19. Webhooks
+
+Delivers:
+
+- `komrade_review_feed_webhook`, filling `PullRequestFeed`.
+- One line in `komrade daemon` picks it.
+
+Depends on: 10, and on [how webhooks reach the daemon](open-questions.md#how-webhooks-reach-the-daemon).
+
+## The epic's work list
+
+| The epic lists | Step |
+|---|---|
+| `komrade_desktop`: a gpui window with the inbox, the strip, the diff and the command palette, over fake data | 1, 3, 4 |
+| `komrade_control_api`, `komrade_control_server`, `komrade_control_client` | 6 |
+| `komrade_review_api` | 8 |
+| `komrade_review` | 7 |
+| `komrade_review_feed_poll` | 10 |
+| `komrade_review_server` and `komrade_review_client`, and the daemon mounting the review feature | 8, 10 |
+| `komrade_desktop` sidebar, live | 9, 10 |
+| Pull request detail | 12 |
+| Diff view | 3, 12, 13 |
+| Review actions | 14 |
+| Inline comments | 15 |
+| Sessions | 17 |
+| `komrade_review_feed_webhook` | 19 |
+| `komrade_sessions_api`, `_server`, `_client` | 16 |
+| — | 2, the checks. 5, removing the console. 11, read and unread. 18, the fleet. |
