@@ -1,0 +1,133 @@
+# Fleet
+
+The fleet is every machine I run sessions on, with the sessions and worktrees on each.
+It exists today for one machine, and `komrade machine pair|add` already connects more.
+
+Review needs little of it: where my branches are checked out.
+This document describes the concepts of the fleet that the design leans on, and what has to hold for them once sessions run on several machines.
+It does not design the fleet itself.
+
+## Machine
+
+A machine is a computer that runs a komrade daemon: a laptop, a desktop, a rented server.
+
+| Field | Meaning | Example |
+|---|---|---|
+| Name | What I call it, in `komrade machine add <name> <ticket>`. A daemon knows its own machine by its host name. | `devbox` |
+| ID | The public key of its daemon. | `ab12…` |
+| Outbound | My daemon added it, so my daemon reaches it. | |
+| Inbound | It added my daemon, so it may connect to mine. | |
+| Reachable | Whether it answered when it was last asked. | |
+
+A name is how every other district names a machine.
+The ID stays inside the mesh.
+
+## Mesh
+
+The mesh is the machines that reach each other, over iroh.
+Reaching goes one way: the machine that adds another one reaches it.
+
+- **Daemons speak to daemons over the mesh, and to nothing else there.**
+  What they say is `komrade-protocol`, and `komrade-net` moves it.
+- **A daemon without a relay is local.**
+  It has no key and joins no mesh, and its fleet is its own machine.
+
+The **home** of the desktop app is the daemon of the machine the app runs on.
+The app talks to its home alone, over the [control plane](../architecture/control-plane.md).
+Its home reaches the other machines for it.
+
+## Repository
+
+A repository is a project's code on a forge, the same from every machine.
+Its identity is the host, the owner and the name: `github.com/cruxy-eu/komrade`.
+
+- **It is read from the remote of a clone.**
+  A worktree's repository is what the URL of its remote `origin` names, whether the URL is written for SSH or for HTTPS.
+  Case does not matter, and neither does a `.git` at the end.
+- **A path is never a repository.**
+  `/Users/tom/git/cruxy/komrade` on the laptop and `/home/tom/src/komrade` on a devbox are two clones of one repository.
+- **A clone without a remote has no repository.**
+  Its worktrees are listed, and they are no [checkouts](pull-requests.md#checkout).
+
+The repository is the [shared kernel](../townplan/README.md#the-repository-is-the-shared-kernel) between the fleet and review.
+
+## Worktree
+
+A worktree is a directory on one machine with one branch of a repository checked out.
+Its identity is its machine and its path.
+
+| Field | Meaning |
+|---|---|
+| Machine | The machine it is on. |
+| Path | Where it is on that machine. |
+| Branch | What it has checked out. Absent when HEAD is detached. |
+| Repository | The [repository](#repository) of its clone. Absent when the clone has no remote. |
+| Project | The [project](#project) that holds it, when one does. |
+
+The worktree says its repository: this is the one thing review asks of the fleet that the fleet does not publish today.
+
+## Session
+
+A session is a tmux session that works in a worktree, with the prompt it was started with.
+Its identity is its machine and its `SessionId`.
+Only its machine knows whether it is alive.
+
+| State | Meaning |
+|---|---|
+| Live | Its tmux session runs. |
+| Down | Its tmux session is gone, and its worktree is there. |
+| Stale | Its worktree is gone. |
+
+A session knows the branch it was started on, so it counts as a [checkout](pull-requests.md#checkout) of that branch even when it is stale.
+
+## Project
+
+A project is a set of directories on one machine, under a name I chose: `[projects.<name>]` in the configuration of that machine, with `paths` and `aliases`.
+A worktree in such a directory is called by the project's name and its path below it: `cruxy/komrade/control-api`, `gmq/main`.
+
+- **A project is local to its machine.**
+  Two machines can name the same repository differently, or not at all.
+- **A project is not a repository.**
+  One project can hold clones of several repositories, and one repository can have clones in two projects.
+
+The session picker groups by project.
+The inbox groups by repository, and borrows the project's name: see [groups](pull-requests.md#groups).
+
+## Fleet view
+
+The fleet view is what a daemon knows about its whole fleet at one moment: its own machine and every machine it added, each with its projects, its worktrees and its sessions.
+
+```mermaid
+flowchart LR
+  subgraph home["Home daemon"]
+    FV["Fleet view"]
+  end
+  own["Own machine<br/>registry · worktrees · tmux"] --> FV
+  dev["devbox<br/>over the mesh"] -.->|later| FV
+  FV -->|checkouts| RV["Review"]
+  FV -.->|live stream, later| APP["Desktop app · picker · CLI"]
+```
+
+- **Every machine reports for itself.**
+  A machine is the source of truth for its own sessions and worktrees, and nothing is copied between machines but that report.
+- **The view is a merge of reports.**
+  It holds the last report of each machine, and whether the machine is reachable.
+  A machine that stops answering keeps its last report, marked as old.
+- **The view feeds review's checkouts.**
+  Each worktree with a branch and a repository is a checkout, and so is each session.
+
+Today the fleet view is the daemon's overview of one machine, `GET /api/overview`.
+It becomes a feature on the control plane, with a live stream, [later](../architecture/control-plane.md#sessions-later).
+Reports from other machines come with the fleet's own build order.
+
+## Decided and open
+
+Decided:
+
+- Sessions and worktrees come from the daemon.
+- A daemon manages the fleet of sessions, and nothing else.
+- A session, its worktree and its pull request may be on different machines.
+
+Open:
+
+- [What opening a session from the app does.](../open-questions.md#opening-a-session-from-the-app)
