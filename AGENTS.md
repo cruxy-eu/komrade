@@ -19,37 +19,31 @@ Rust 1.96.1 toolchain, 2024 edition. See `rust-toolchain.toml`.
 
 ## Architecture
 
-See `docs/architecture.md` for the target architecture (machine and factory layers, iroh transport, build order).
+See `docs/specs/` for the design: the town plan, the domains, the architecture (sessions in tmux, machines and the mesh, the control plane, the crate layout), the build plan of the PR review app and the open questions.
 
 Libraries live under `crates/`; the deliverables stay at the top level.
+
+New crates follow `docs/specs/architecture/crates.md`.
+Their names use underscores, and each directory carries the full crate name, nested per group: `crates/komrade_review/komrade_review_api`.
+Their logic lives in sans-IO crates, with the IO in thin adapter crates around them.
+The crates below exist today and keep their hyphenated names.
 
 **Deliverables (top level)**
 
 - **komrade** — The `komrade` binary: the CLI (clap derive, calls the application crates, formats output) and `komrade daemon`, which builds the real parts (machine client, on-disk store) and runs `komrade-daemon`. The daemon is API-only by default; `--console` serves the console and `--orchestrator` runs the reconciler. `komrade daemon install` runs it as a per-user service (launchd agent or systemd user unit) and `komrade daemon uninstall` removes it. `komrade menubar install` does the same for the menu bar item. `komrade machine pair|add|list|rm` manage the machines the daemon reaches and the ones that may connect to it, through the daemon (`/api/machines` and `/api/pair`, on its Unix socket only, not on its TCP listener); adding a machine lets the one that adds reach the one that is added, not the other way; without `[daemon] relay_url` the daemon is local: it has no key, joins no mesh and `/api/machines` answers 503; with it the daemon joins the mesh through that relay, serves before it has joined, starts when that relay does not answer or when it cannot join the mesh at all (`/api/machines` then answers 503), and exits with an error when the URL is not one or when `machines.toml` cannot be read (a name in it that is none counts). On startup the daemon writes the projects' repo codes to `repo-codes` in the state directory, for scripts. The `embed-console` feature bakes the release console into the binary.
 - **komrade-dev** — The `komrade-dev` binary: builds seeded sessions and an in-memory store and runs `komrade-daemon`, for development (`just dev`).
 - **komrade-menubar** — The `komrade-menubar` binary, macOS only: an item in the menu bar showing whether the daemon is active, idle or not running. It asks the daemon's health endpoint every two seconds, which does not count as activity. Its menu sends `POST /api/polling`: start polling, stop it until the next read of the overview, and disable or enable polling GitHub. AppKit through `objc2`, on the main thread, with no other thread.
-- **komrade-console** — Dioxus/WASM web console; talks to the daemon via `komrade-api-client`.
 
-**Machine layer** (sessions on one machine)
+**Sessions in tmux** (the machine layer: sessions on one machine)
 
 - **komrade-machine** — The machine layer's application layer: client API, config, worktrees, git, branch naming; runs sessions. Its `workspace` module finds worktrees across repositories in the configured projects (`[projects.<name>]` with `paths` and `aliases`; a `*` match is named after the project and the directory it matched, `cruxy/komrade`, and the most specific pattern names a directory) and caches them (`WorkspaceCache`); a project's name stands in for its path, also in the names of new tmux shells (`gmq/main`). A project that is one repository may name it (`repo`, a `GitRepoUrl`); its name and aliases are then codes for it (`RepoCode`, as in `kp#12`).
 - **komrade-session** — Session domain: `Session`, matching (`SessionMatch`), the `SessionStore` port and the on-disk `Registry`.
 - **komrade-git** — Git backend abstraction: `GitBackend` trait, `GitoxideBackend` (production), `MockGitBackend` (testing), and `GitRepoUrl`, a repository's web address on any forge.
 - **komrade-pty** — PTY backend abstraction: `PtyBackend` trait (factory), `Pty` trait (session handle), `PtyName` newtype, mocks for testing. A session is found by name (`connect`) or by the directory it belongs to (`connect_at`).
 - **komrade-tmux** — Tmux integration: tmux command wrappers, `TmuxPtyBackend` (each komrade session is a tmux session on the default server), window traits.
-- **komrade-tmux-layout** — KDL-based tmux layout parsing with template variable substitution.
 - **komrade-github** — GitHub pull requests through the `gh` CLI: the `PullRequestSource` port, `GhCli`, and the `PullRequests` cache the daemon keeps fresh.
 - **komrade-check-git** — Git status checks used to report session state.
 - **komrade-session-picker** — The `komrade session pick` terminal UI (ratatui): sessions and worktrees listed per project, under its name, by their path below it (per parent directory outside every project), then the tmux sessions komrade did not start with a preview of their pane, vim keys, a dialog to start a session. What was opened last (`[picker] recent`, 5 by default; remembered in `recent.toml` in the data directory by its `RecentlyOpened`) is listed once more on top. `--new` opens it on that dialog, in the project of the directory it runs in, as soon as that is listed; esc then quits. `/` searches by words in any order, over each row's path, its project's name and aliases, branch, prompt and pull request. Returns a `Choice`; the binary executes it. It opens at once and stays current: everything it lists comes in through its `PickerSource` port, read on a background thread again and again; what it does without closing (`x` cleans build directories, `d` deletes a session or worktree, `D` deletes it even when work would be lost, `m` merges a pull request; on the rows marked with space, or with `M` for every row whose pull request is merged, when there are any, after one question) goes out through its `PickerActions` port; the binary fills it from the registry and the daemon's overview, or scans the workspace itself when no daemon answers.
-- **komrade-agent** — Agent definitions and discovery, and the `Harness` (Claude Code) that turns an agent into a `ShellCommand`.
-
-**Factory layer** (issues and workflows)
-
-- **komrade-issue** — Issue domain: `Issue`, `IssueNumber`, `IssueTitle`, the `IssueRepository` port.
-- **komrade-workflow** — Workflow domain: `Workflow`, `Phase`, `PhaseId`, `PhaseAction`.
-- **komrade-factory** — The factory's application layer: commands, `Dispatcher`, `Has*` capability traits, `UseCaseEvent`.
-- **komrade-orchestrator** — The issue `Controller`: a pure `decide` per issue plus an executor, over its `Machines` and `AgentCatalog` ports; changes issues only through the board's commands.
-- **komrade-store-sqlite** — SQLite persistence for issues and counters.
 
 **API**
 
@@ -64,17 +58,27 @@ Libraries live under `crates/`; the deliverables stay at the top level.
 **Shared**
 
 - **komrade-kernel** — Identifiers shared across layers and specs (`SessionId`) only; domain types live with their domain.
-- **kibernetika-apimachinery** — Kubernetes-like resources: the `Resource` trait and the `ObjectMeta` every resource carries (`deletion_timestamp`, `finalizers`).
-- **kibernetika-controller-runtime** — Kubernetes-like controllers: the `Controller` trait, `run` (a level-triggered reconcile loop) and `Nudge`.
 - **komrade-net** — The mesh, and the only crate that knows iroh: a daemon's `Identity` (its secret key, `secret.key` in the data directory), the `Machines` it knows (`machines.toml` in the config directory, each under a `MachineName`, `outbound` when this daemon added it and `inbound` when it added this daemon and so may connect), `PairTicket`, and the `Mesh` that answers trusted machines, pairs with new ones and asks a machine whether it is there. It moves the bytes of `komrade-protocol` and does not know what they say. Its `testnet` feature gives tests a relay inside the process (`Testnet`).
 - **komrade-protocol** — What machines say to each other and how it is written as bytes (postcard): `PairRequest`, `PairAnswer`, `PairRefused` and the ALPN they are spoken under. Knows nothing of iroh; speaking another protocol is replacing this crate.
 - **komrade-dirs** — `KomradeDirs` (config, data, state, runtime) and `RepoDir`; state is `~/.local/state/komrade` on every platform, so scripts find what is written there; binaries resolve them, libraries take paths.
-- **komrade-counter** — Generic named monotonic counters.
 - **komrade-logging** — Shared tracing/logging setup (`komrade_logging::init()`).
+
+**Being dropped** (the build plan in `docs/specs/plan.md` removes them; add nothing to them)
+
+- **komrade-console** — Dioxus/WASM web console; talks to the daemon via `komrade-api-client`. The native desktop app replaces it.
+- **komrade-tmux-layout** — KDL-based tmux layout parsing. Nothing applies a layout any more.
+- **komrade-agent** — Agent definitions and discovery, and the `Harness` (Claude Code) that turns an agent into a `ShellCommand`. Only the factory uses it; whether it goes or waits with the factory is an open question in `docs/specs/open-questions.md`.
+
+**Future: the agent software factory** (kept in the repository; not relevant yet, and nothing new builds on them)
+
+`komrade-factory` (issue commands, `Dispatcher`, `Has*` capability traits, `UseCaseEvent`), `komrade-orchestrator` (the issue `Controller` over its `Machines` and `AgentCatalog` ports), `komrade-issue`, `komrade-workflow`, `komrade-store-sqlite`, `komrade-counter`, `kibernetika-apimachinery` and `kibernetika-controller-runtime`.
+The daemon still wires them in (`komrade start`, `--orchestrator`, `/api/issues`).
 
 ### Key design principle
 
-The application crates (`komrade-machine`, `komrade-factory`) hold all logic. The CLI and the daemon (both in `komrade`, the daemon via `komrade-daemon`) are thin adapters over them — the CLI in-process, the daemon over HTTP. All session orchestration (config loading, git operations, worktree creation, session management) lives in `Client` in `komrade-machine`.
+`komrade-machine` holds the logic of sessions. The CLI and the daemon (both in `komrade`, the daemon via `komrade-daemon`) are thin adapters over it — the CLI in-process, the daemon over HTTP. All session orchestration (config loading, git operations, worktree creation, session management) lives in `Client` in `komrade-machine`.
+
+New logic, such as the PR review app's, goes into sans-IO crates: no sockets, files, processes, clocks or async code, with inputs and the time handed in. See `docs/specs/architecture/crates.md`.
 
 ### Dependency injection via Context trait
 
