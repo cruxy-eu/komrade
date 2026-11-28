@@ -480,7 +480,11 @@ WantedBy=default.target
     #[test]
     fn special_characters_are_escaped_in_both_definitions() {
         let service = Service {
-            args: vec!["daemon".to_string(), "--assets".to_string(), "/a&b/100% \"x\"".to_string()],
+            args: vec![
+                "daemon".to_string(),
+                "--assets".to_string(),
+                "/a&b/100% \"x\"".to_string(),
+            ],
             ..service()
         };
 
@@ -489,11 +493,7 @@ WantedBy=default.target
                 .launchd_plist()
                 .contains("<string>/a&amp;b/100% \"x\"</string>")
         );
-        assert!(
-            service
-                .systemd_unit()
-                .contains(r#""/a&b/100%% \"x\"""#)
-        );
+        assert!(service.systemd_unit().contains(r#""/a&b/100%% \"x\"""#));
     }
 
     #[test]
@@ -516,7 +516,8 @@ WantedBy=default.target
 
         assert_eq!(
             plist,
-            tmp.path().join("LaunchAgents/eu.cruxy.komrade.daemon.plist")
+            tmp.path()
+                .join("LaunchAgents/eu.cruxy.komrade.daemon.plist")
         );
         assert_eq!(
             std::fs::read_to_string(plist).unwrap(),
@@ -524,7 +525,10 @@ WantedBy=default.target
         );
         assert!(tmp.path().join("data").is_dir());
         assert_eq!(unit, tmp.path().join("systemd/user/komrade.service"));
-        assert_eq!(std::fs::read_to_string(unit).unwrap(), service.systemd_unit());
+        assert_eq!(
+            std::fs::read_to_string(unit).unwrap(),
+            service.systemd_unit()
+        );
     }
 
     #[test]
