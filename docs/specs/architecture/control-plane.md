@@ -59,6 +59,8 @@ The sketch shows the shape of the interface, not its final names.
   A commit that arrived in between leaves the change unread.
 - **An answer says the revision it left**, when the operation changed the live state.
   A client that holds that revision or a later one has seen the change.
+- **An answer says what was there before**, when the operation replaced something I had set.
+  That is what [undo](../domains/hq.md#undo-and-redo) puts back, so the app never guesses an inverse.
 
 ## Live stream
 
@@ -205,16 +207,18 @@ For looking at changes, in the first milestone:
 |---|---|---|---|
 | `refresh` | Looks at the checkouts again, and asks the forge of one watched repository, or of all of them, now. | Nothing. | The repository is not known. |
 | `get-content` | Returns the [content](../domains/reviewing.md#content) of a change as it is now, with [what is new](../domains/reviewing.md#new-since-my-last-look). Git's parts are read when they are not there. The forge's parts come as they are known, with how old they are, and are never waited for. | The content, and the state it belongs to. | The change is not known. The checkout could not be read, and why: its worktree is gone, or it is on a machine that cannot be asked. |
-| `mark-read` | Sets the [read mark](../domains/reviewing.md#read-mark) of a change to a commit. | The revision. | The change is not known. |
-| `mark-unread` | Removes the read mark. | The revision. | The change is not known. |
-| `mark-seen` | Sets the [seen mark](../domains/reviewing.md#seen-mark) to a state, and keeps its diff. | The revision. | The change is not known. The state is not the one review holds. |
-| `mark-viewed`, `unmark-viewed` | Sets or removes the [viewed mark](../domains/reviewing.md#viewed-mark) of a file. | Nothing. | The change or the file is not known. |
+| `mark-read` | Sets the [read mark](../domains/reviewing.md#read-mark) of a change to a commit. | The revision, and the read mark it replaced. | The change is not known. |
+| `mark-unread` | Removes the read mark. | The revision, and the read mark it removed. | The change is not known. |
+| `mark-seen` | Sets the [seen mark](../domains/reviewing.md#seen-mark) to a state whose diff review holds or keeps. | The revision, and the seen mark it replaced. | The change is not known. Review has no diff of that state. |
+| `unmark-seen` | Removes the seen mark. | The revision, and the seen mark it removed. | The change is not known. |
+| `mark-viewed`, `unmark-viewed` | Sets or removes the [viewed mark](../domains/reviewing.md#viewed-mark) of a file. | Whether the file was viewed before. | The change or the file is not known. |
 
 For reviews, in the second milestone:
 
 | Operation | Does | Answer | Error |
 |---|---|---|---|
 | `add-comment` | Adds a comment to my [draft](../domains/reviewing.md#draft-review): on a line or a range of a file at a state, with a suggestion when it has one, or on the change as a whole. | The thread it started. | The change is not known. The lines are not in the diff at that state. |
+| `change-comment`, `delete-comment` | Changes or deletes a comment of my draft. A comment of a finished review does not change. | The comment as it was before. | The comment is not known, or its review is finished. |
 | `reply`, `resolve-thread`, `reopen-thread` | Answers a thread, or closes or opens it. | The thread. | The thread is not known. |
 | `finish-review` | Finishes my draft with a [verdict](../domains/reviewing.md#reviews) and a text, at a state, and sets the seen mark. The review is kept by komrade, and goes nowhere else. | The revision. | The change is not known. |
 | `review-as-text` | Returns a review, a draft or a finished one, as text for a session: each comment with its file, its lines, the code it is on and its suggestion. | The text. | The change or the review is not known. |
@@ -284,7 +288,7 @@ These parts are left out, and can come when something asks for them:
 | Presence | No client holds anything that must end when it leaves. |
 | Where a request comes from, and the journal | komrade keeps no record of who changed what. |
 | A change that expects a revision | Review's operations name a commit instead. |
-| Undo | Marks are set and removed with operations of their own. |
+| Undo, in the server | The app keeps its own [undo history](../domains/hq.md#undo-and-redo), in memory, from what the answers say. The control plane has no part in it beyond those answers. |
 | Subscriptions on the stream | The live state is small, and every follower gets all of it. |
 | Serving a web UI | There is none. |
 | A token | The Unix socket lets one user in. |

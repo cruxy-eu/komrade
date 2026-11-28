@@ -205,8 +205,8 @@ That is the whole path from what I think to what the agent does, and no forge is
 
 Reviews are the one thing in review that cannot be read again from somewhere else, so they are kept durably from the first comment.
 
-- **A review is kept as what it is**: a review with its state, its text and its verdict, its threads with their anchors, and their comments.
-- **The diff a review was made on is kept with it.**
+- **Everything I wrote about one change is kept together**, as its [review log](#review-log): its reviews, its threads and their comments.
+- **The diff a review was made on is kept too**, as a [kept diff](#kept-diff) that the review names by its state.
 - **Nothing in it names a worktree or a machine**, so a review outlives the worktree it was made in.
 - **The store is a contract of review, `ReviewStore`.**
   Review says what to keep, and knows nothing of how it is kept.
@@ -214,16 +214,21 @@ Reviews are the one thing in review that cannot be read again from somewhere els
 ## The workspace
 
 The workspace is where komrade keeps what it must not lose.
-For review that is three things, each behind a contract of its own:
+For review that is five kinds of thing, each an [aggregate](#aggregates) behind a store of its own:
 
-| Store | Keeps |
-|---|---|
-| `MarkStore` | The marks, and the diffs of the seen marks. |
-| `ForgeMemory` | What each forge last said: the last delivery of each repository, and the content of the pull requests I opened. |
-| `ReviewStore`, with reviews | My reviews. |
+| Store | Keeps one root for | The root holds |
+|---|---|---|
+| `MarkStore` | Each change I marked | Its read mark, its seen mark and its viewed marks. |
+| `DiffStore` | Each diff that a mark or a review names | The patches, under the state that names them. |
+| `ForgeMemory` | Each watched repository | The last delivery of its forge. |
+| `ContentMemory` | Each pull request I opened | What its forge last said of it in full. |
+| `ReviewStore`, with reviews | Each change I wrote about | Its review log. |
+
+- **A store works on a whole root.**
+  It loads one, saves one and drops one, and never a part of one.
 
 - **One context defines all the stores.**
-  The workspace has a context that names every store of every feature: review's three now, and the factory's later, for its issues.
+  The workspace has a context that names every store of every feature: review's five now, and the factory's later, for its issues.
   A feature reaches its stores through the context, and never names what is behind one.
   See [the workspace context](../architecture/crates.md#the-workspace-context).
 - **The composition root picks what is behind them.**
@@ -246,6 +251,71 @@ A factory and its orchestrator will run on one machine, and its workspace is on 
   It is decided with the factory: see [open questions](../open-questions.md#where-the-workspace-is-in-a-fleet).
 - **Nothing copies the workspace between machines.**
   A daemon that wants what another machine's workspace holds asks that machine.
+
+## Aggregates
+
+The rule for all of them is in [changes](changes.md#aggregates): a store works on an aggregate root, and on nothing inside one.
+
+### Marks of a change
+
+| | |
+|---|---|
+| **Root** | `ChangeMarks` |
+| **Identifier** | The `ChangeId` they are about. |
+| **Entities** | None. |
+| **Value objects** | The read mark (a `CommitId`), the seen mark (a `DiffState`), and the viewed marks (a path and the hash of the file's patch, each). |
+| **Store** | `MarkStore`: load every root, save one root, drop one root. |
+
+Invariants:
+
+- A change has one read mark and one seen mark at most.
+- A file has one viewed mark at most.
+- The seen mark names a diff that is kept.
+
+### Kept diff
+
+A diff that something refers to: a seen mark, a review, or the content of a pull request that no checkout of mine has.
+
+| | |
+|---|---|
+| **Root** | `KeptDiff` |
+| **Identifier** | Its `DiffState`: the hash of what it holds. |
+| **Entities** | None. |
+| **Value objects** | The patches of its files. |
+| **Store** | `DiffStore`: load one root, save one root, drop one root. |
+
+Invariants:
+
+- It never changes: another diff has another state, and is another root.
+- Its identifier is the hash of its patches, so the same diff is kept once, whoever names it.
+- It is dropped when no mark, no review and no content names it.
+
+A diff is a root of its own because it is large and shared.
+A mark that held its diff would write megabytes to move one flag, and two reviews of one state would keep it twice.
+
+### Review log
+
+Everything I wrote about one change.
+
+| | |
+|---|---|
+| **Root** | `ReviewLog` |
+| **Identifier** | The `ChangeId` it is about. |
+| **Entities** | `Review`, `Thread` and `Comment`, each identified by its number within the log: `ReviewId`, `ThreadId`, `CommentId`. |
+| **Value objects** | `Verdict`, the state a review was made on (a `CommitId` and a `DiffState`), `Anchor` (file, side, lines and their text), `Suggestion`, the text of a comment, and when each was written. |
+| **Store** | `ReviewStore`: load one root, save one root, drop one root. |
+
+Invariants:
+
+- A log has one draft at most.
+- A finished review does not change: its text, its verdict and its comments stay as they were finished.
+- Every comment belongs to one thread and to one review of this log.
+- A thread has at least one comment, and its anchor does not change.
+  Where it sits now is worked out, and not kept.
+- A review, a thread and a comment keep their numbers, and a number is not used again.
+- Every state that a review names is a kept diff.
+
+The log is the root, and a single review is not, because the rules reach across reviews: one draft at a time, and threads that carry over from one review to the next.
 
 ## Decided and open
 

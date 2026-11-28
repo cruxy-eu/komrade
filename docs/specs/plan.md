@@ -222,11 +222,13 @@ Delivers:
 
 - The [read mark](domains/reviewing.md#read-mark), the [seen mark](domains/reviewing.md#seen-mark) and the [viewed mark](domains/reviewing.md#viewed-mark) in `komrade_review`, with `mark-read`, `mark-unread`, `mark-seen`, `mark-viewed` and `unmark-viewed`.
 - `komrade_review_diff` works out what is new between two diffs.
-- The contract `MarkStore` in `komrade_review`, and the stores review needs as one trait.
+- The aggregates `ChangeMarks` and `KeptDiff` in `komrade_review`, their contracts `MarkStore` and `DiffStore`, each working on whole roots, and the stores review needs as one trait.
+- Each of these operations answers with what it replaced.
 - `komrade_workspace`: [the workspace context](architecture/crates.md#the-workspace-context), which defines the stores of every feature.
 - `komrade_workspace_sqlite`: the stores in one SQLite database, `workspace.db`, with its place in `komrade-dirs`, and `review.keep_marks`.
 - `komrade daemon` writes the context over SQLite, and `komrade-dev` writes it over memory.
 - In the app: the dots, the count of new commits, `Unread`, `R` for "I have seen this", `New` and `All`, the yellow edge, `2 of 3 new`, `V`, and `6 of 14 viewed`.
+- [Undo and redo](domains/hq.md#undo-and-redo) in `komrade_hq_state`: the history in memory, `⌘Z` and `⇧⌘Z`, for marks and for settings.
 
 This is the first version that is used every day: it needs git and nothing else.
 
@@ -242,7 +244,7 @@ Delivers:
 - `komrade_review_server` is handed the forges of the machine and finds one by the host of a repository.
 - `komrade daemon` builds GitHub's adapter and hands it over.
 - In `komrade_review`: the pull request of a change, changes that only a forge knows, and the [status](domains/changes.md#watching) of a repository.
-- The contract `ForgeMemory`, a store of the workspace: the last delivery of each repository is kept, and the next run starts from it.
+- The aggregate `KnownPullRequests` and its contract `ForgeMemory`, a store of the workspace: the last delivery of each repository is kept, and the next run starts from it.
 - In the app: numbers, titles, checks, the changes stacked on mine, and what is old when GitHub cannot be asked.
 
 Nobody asks GitHub while no app is open.
@@ -256,7 +258,7 @@ Delivers:
 
 - `komrade-github` reads the description, the checks and the timeline of a pull request, and its commits and files.
 - `komrade_review_github` fills the contract `PullRequestContent`.
-- In `komrade_review`: the forge's part of the content, kept next to git's and in `ForgeMemory`, the diff of a change that no checkout of mine has, and fetching ahead with `review.fetch_ahead`.
+- In `komrade_review`: the forge's part of the content, kept as the aggregate `KnownContent` through `ContentMemory`, the diff of a change that no checkout of mine has, and fetching ahead with `review.fetch_ahead`.
 - In the app: the real overview, with the description, the stack, the checks and the timeline, and what it says while the forge's part is on its way, old or missing.
 
 Milestone 1 is reached.
@@ -271,8 +273,10 @@ Delivers:
 
 - In `komrade_review`: the draft, threads with their anchors, suggestions, verdicts and finished reviews, with the diff each was made on, and the event `ReviewFinished`.
 - `komrade_review_diff` [places a thread](domains/reviewing.md#where-a-thread-sits) on a new diff, or finds it outdated.
-- The contract `ReviewStore`, a store of the workspace, filled by `komrade_workspace_sqlite`: [reviews are kept](domains/reviewing.md#the-review-store) from the first comment.
-- `add-comment`, `reply`, `resolve-thread`, `reopen-thread`, `finish-review` and `review-as-text`.
+- The aggregate [`ReviewLog`](domains/reviewing.md#review-log) of a change, and its contract `ReviewStore`, a store of the workspace filled by `komrade_workspace_sqlite`: reviews are kept from the first comment.
+- `add-comment`, `change-comment`, `delete-comment`, `reply`, `resolve-thread`, `reopen-thread`, `finish-review` and `review-as-text`.
+- Undo and redo for what I do in a draft.
+  Finishing a review is not undone.
 - In the app: `C`, the pending comments, the thread under its line, suggestions, `R` with the three verdicts, outdated threads in the overview, and my last verdict on the row.
 
 Everything in this step stays in komrade.

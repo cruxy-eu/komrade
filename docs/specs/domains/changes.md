@@ -305,6 +305,73 @@ A repository that GitHub asks to wait for is asked again when that wait is over.
 The feed never asks twice at the same moment, so many repositories are spread over the interval.
 [Later](../plan.md#20-github-by-webhooks) it lets GitHub tell it what changed, and asks for a repository once to start.
 
+## Aggregates
+
+An aggregate is a set of things that change together and are kept together, behind one root.
+Everything outside names the root by its identifier, and reaches what is inside only through it.
+
+**A store works on an aggregate root, and on nothing else.**
+It loads a whole root and saves a whole root.
+No store loads or saves an entity or a value inside one.
+
+### Change
+
+| | |
+|---|---|
+| **Root** | `Change` |
+| **Identifier** | `ChangeId`: a `Repository` and a `BranchName`. |
+| **Entities** | `Checkout`, identified by its machine and its worktree. |
+| **Value objects** | `Repository`, `BranchName`, `CommitId`, `DiffState`, `CheckoutState` (base, head commit, ahead, unpushed, uncommitted, state), `PullRequestSummary` with its `PullRequestNumber` and `Checks`, `Reason`, `Position`. |
+| **Store** | None. A change is live state: review builds it from git and from what forges last said, each time it starts. |
+
+Invariants:
+
+- Every checkout of a change names the change's repository and its branch.
+- A change has a checkout, a pull request, or both.
+  One with neither does not exist.
+- The base of a change is another branch than its own.
+- The pull request of a change has the change's branch as its head, in the change's repository.
+- A change has one parent at most, and no change is its own ancestor.
+
+The stack and the inbox are no aggregates.
+They are worked out from the changes of a repository, and nothing keeps or names them.
+
+### Known pull requests
+
+What a forge last said about one repository.
+
+| | |
+|---|---|
+| **Root** | `KnownPullRequests` |
+| **Identifier** | The `Repository`. |
+| **Entities** | None. |
+| **Value objects** | `PullRequestSummary` for every open pull request, the instant of the delivery, and how the last question ended. |
+| **Store** | `ForgeMemory`: load every root, save one root, drop one root. |
+
+Invariants:
+
+- It holds one delivery, whole: a delivery replaces everything it held.
+- A pull request number is there once.
+- Every summary is of this repository.
+
+### Known content
+
+What a forge last said about one pull request, in full.
+
+| | |
+|---|---|
+| **Root** | `KnownContent` |
+| **Identifier** | The `Repository` and the `PullRequestNumber`. |
+| **Entities** | None. |
+| **Value objects** | The description, each check, the timeline, the commits, the head commit it was read at, the instant it was read, and the `DiffState` of its diff when no checkout of mine has the branch. |
+| **Store** | `ContentMemory`: load one root, save one root, drop one root. |
+
+Invariants:
+
+- It belongs to one head commit: content of a newer head replaces it whole.
+- It holds no patch.
+  A diff is a [kept diff](reviewing.md#kept-diff), named by its state.
+
 ## Decided and open
 
 Decided:

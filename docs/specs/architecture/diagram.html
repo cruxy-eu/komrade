@@ -253,15 +253,15 @@ table.facts td:first-child{color:var(--text)}
           </div>
         </div>
 
-        <div class="feeds-h">The contracts of review, declared in <code>komrade_review</code>. The three stores are defined by one workspace context, with SQLite behind them: <code>komrade_workspace</code>, <code>komrade_workspace_sqlite</code></div>
+        <div class="feeds-h">The contracts of review, declared in <code>komrade_review</code>. The stores are defined by one workspace context, with SQLite behind them: <code>komrade_workspace</code>, <code>komrade_workspace_sqlite</code></div>
         <div class="feeds">
           <div class="feed"><b>LocalChanges</b><code><u>←</u> WatchCheckouts · ReadDiff</code><code><em>→</em> LocalChangesChanged</code><small>komrade_review_git. The one source review needs.</small></div>
           <div class="feed"><b>PullRequestFeed</b><code><u>←</u> Watch · AskNow</code><code><em>→</em> Delivered · FeedFailed</code><small>the adapter of each forge. Optional.</small></div>
           <div class="feed"><b>PullRequestContent</b><code><u>←</u> Fetch</code><code><em>→</em> ContentArrived</code><small>the adapter of each forge. Optional.</small></div>
           <div class="feed"><b>PullRequestMerge</b><code><u>←</u> Merge, later</code><code>&nbsp;</code><small>the one thing a forge is asked to do</small></div>
-          <div class="feed"><b>MarkStore</b><code><u>←</u> StoreMarks</code><code><em>→</em> MarksLoaded</code><small>a store of the workspace</small></div>
-          <div class="feed"><b>ForgeMemory</b><code><u>←</u> StoreForgeMemory</code><code><em>→</em> ForgeMemoryLoaded</code><small>a store of the workspace. What a forge last said, shown as old.</small></div>
-          <div class="feed"><b>ReviewStore</b><code><u>←</u> StoreReview, later</code><code><em>→</em> ReviewsLoaded</code><small>a store of the workspace. No forge ever.</small></div>
+          <div class="feed"><b>MarkStore · DiffStore</b><code><u>←</u> SaveMarks · SaveDiff</code><code><em>→</em> MarksLoaded · DiffLoaded</code><small>stores of the workspace. Each saves one aggregate root, whole.</small></div>
+          <div class="feed"><b>ForgeMemory · ContentMemory</b><code><u>←</u> SaveKnownPullRequests</code><code><em>→</em> ForgeMemoryLoaded</code><small>stores of the workspace. What a forge last said, shown as old.</small></div>
+          <div class="feed"><b>ReviewStore</b><code><u>←</u> SaveReviewLog, later</code><code><em>→</em> ReviewLogLoaded</code><small>a store of the workspace: the review log of a change. No forge ever.</small></div>
           <div class="feed" style="border-style:solid;border-color:var(--line-2);background:none"><b>Not a contract</b><code><em>→</em> CheckoutsChanged</code><code>&nbsp;</code><small>an event of the fleet, routed by the daemon</small></div>
         </div>
       </div>
@@ -279,7 +279,7 @@ table.facts td:first-child{color:var(--text)}
           <div class="card sans grow">
             <h4>App state <span class="tag sans">komrade_hq_state</span></h4>
             <div class="sig-line">fn handle(&amp;mut self, input: Input) -&gt; Effects</div>
-            <div class="state"><span>selection</span><span>panels</span><span>focus</span><span>search</span><span>palette</span><span>keymap</span><span>settings</span></div>
+            <div class="state"><span>selection</span><span>panels</span><span>focus</span><span>search</span><span>palette</span><span>keymap</span><span>undo history</span><span>settings</span></div>
             <p style="margin-top:8px">Commands and messages in. What the window shows, and which operations to send, out.</p>
           </div>
         </div>
@@ -446,7 +446,7 @@ const CRATES = [
   {id:"komrade_review_forgejo", row:"io", kind:"io", step:21, later:true, deps:["komrade_review","komrade-kernel","Forgejo"],
    text:"Later. Forgejo as a forge of review: the same contracts, over Forgejo's API, for each host of [review.forges]."},
   {id:"komrade_workspace_sqlite", row:"io", kind:"io", step:11, deps:["komrade_workspace","komrade_review","komrade-kernel"],
-   text:"The stores of a workspace in one SQLite database, workspace.db: marks with the diffs of the seen marks, what each forge last said, later the reviews. It implements the store contracts of each feature and does not build on komrade-store-sqlite."},
+   text:"The stores of a workspace in one SQLite database, workspace.db. Each store loads and saves whole aggregate roots: the marks of a change, a kept diff, what a forge last said of a repository and of a pull request, later the review log of a change. It does not build on komrade-store-sqlite."},
   {id:"komrade_events", row:"io", kind:"io", step:8, deps:[],
    text:"The seam of the event bus: the contract of a bus, and the bus in memory. It knows no event. A bus on Redis or Kafka can fill the same contract later."},
   {id:"komrade_review_git", row:"io", kind:"io", step:10, deps:["komrade_review","komrade-git","komrade-kernel"],
@@ -459,7 +459,7 @@ const CRATES = [
    text:"Later. A typed facade for the fleet, for the app."},
   // app state
   {id:"komrade_hq_state", row:"state", kind:"sans", step:1, deps:["komrade_review_api","komrade_review_diff","komrade_control_api","komrade-kernel"],
-   text:"The app as state: selection, the arrangement of the inbox, search, panels, focus mode, the palette, commands and keymap, settings, the connection. Tested without a window."},
+   text:"The app as state: selection, the arrangement of the inbox, search, panels, focus mode, the palette, commands and keymap, the undo history, settings, the connection. Tested without a window."},
   // feature apis
   {id:"komrade_review_api", row:"api", kind:"sans", step:8, deps:["komrade_control_api","komrade-kernel"],
    text:"What review says over the control plane, as types of its own: every operation with its answer and its error, the inbox as live state, the content. Its tests fix the JSON."},

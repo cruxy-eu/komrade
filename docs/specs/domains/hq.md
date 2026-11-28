@@ -123,6 +123,8 @@ The bindings are fixed in the first version.
 | `I` | Toggle the overview |
 | `F` | Focus mode |
 | `V` | Mark the file as viewed |
+| `⌘Z` | [Undo](#undo-and-redo) |
+| `⇧⌘Z` | Redo |
 | `C` | Comment on the line, later |
 | `R` | I have seen this: set the seen mark. Later, finish the review |
 | `⇧A` | Approve, later |
@@ -130,6 +132,45 @@ The bindings are fixed in the first version.
 | `T` | Open the session of the change |
 | `⇧T` | Send the review to its session, later |
 | `S` | Go to the stack, in the overview |
+
+## Undo and redo
+
+`⌘Z` takes back the last thing I set in this window, and `⇧⌘Z` sets it again.
+
+Undo reverses what I set, and never what happened.
+
+| Undo takes back | Undo does not take back | Why not |
+|---|---|---|
+| Marking a change read or unread. | Finishing a review. | It tells others: an event goes out that an agent or the factory may act on. I write another review instead. |
+| Marking a change seen. | Sending a review to a session. | The agent has it. |
+| Marking a file viewed, or not viewed. | Merging a pull request. | It happened on a forge. |
+| Changing a setting. | Moving through the inbox or the files, and showing or hiding a panel. | Each has a key that goes back, and undo that jumps the selection around would surprise. |
+| Later, in a draft: adding, changing or deleting a comment, resolving or reopening a thread. | A refresh, and anything komrade did by itself. | I did not set it. |
+
+- **The history is the window's, in memory.**
+  `komrade_hq_state` holds it.
+  It is lost when the app quits, and nothing of it is kept or sent anywhere.
+- **It holds as many steps as `undo_depth` says**, 100 until someone sets it.
+  The oldest step goes when a new one would be one too many.
+- **One gesture is one step**, because one gesture is one operation.
+- **A step is an operation and its inverse.**
+  The app does not guess the inverse.
+  The answer to an operation says what was there before: the read mark that a `mark-read` replaced, the seen mark that a `mark-seen` replaced.
+  Undo sends the operation that puts that back.
+- **A gesture that changed nothing leaves no step.**
+  Marking read what was read is one.
+- **A new change ends what could be redone.**
+- **One undo or redo goes out at a time.**
+  While one waits for its answer, `⌘Z` and `⇧⌘Z` do nothing.
+- **A step goes with its change.**
+  When a change leaves the inbox, the steps about it are dropped.
+- **It survives a stream that drops, and a daemon that starts again.**
+  Marks are kept by the daemon, so a step still fits what the daemon holds.
+- **Undo puts back what I had set, even if the change moved on.**
+  Undoing a `mark-seen` after the agent committed again sets the seen mark to the state it had before, and the diff then shows more as new.
+- **While a text field has the focus, `⌘Z` and `⇧⌘Z` belong to the text.**
+
+The inbox has no "dismiss": a change leaves it when its branch has no checkout and no pull request any more, and nothing I press removes one.
 
 ## Settings
 
@@ -145,6 +186,7 @@ The app keeps the settings in a file of its own, `hq.toml`, in komrade's configu
 | Overview | Slides over the code, replaces it | Slides over the code |
 | Opening a change marks it read | Yes, or only once every file is viewed or I marked it seen | Yes |
 | Recently opened | How many changes are listed on top | 5 |
+| `undo_depth` | How many steps the undo history holds | 100 |
 
 Settings are the app's own.
 Review knows none of them: the app turns "opening marks it read" into the operation that [sets a read mark](reviewing.md#read-mark).
@@ -167,12 +209,39 @@ The app follows the live stream of its [home](fleet.md#mesh) daemon.
 ## The app as state
 
 All of the above is state and rules, and none of it needs a window.
-The crate `komrade_hq_state` holds it: the selection, the panels, focus mode, the search, the palette, the keymap, the settings and the state of the connection.
+The crate `komrade_hq_state` holds it: the selection, the panels, focus mode, the search, the palette, the keymap, the undo history, the settings and the state of the connection.
 
 It takes two kinds of input: a command that I gave, and a message that a live stream or an answer brought.
 It returns what the window shows now, and which operations to send.
 A test drives it with plain function calls, and the gpui code around it only draws and listens.
 See [the crate layout](../architecture/crates.md#the-app-is-state-and-a-shell).
+
+## Aggregates
+
+The app holds one aggregate, and it is all in memory.
+
+| | |
+|---|---|
+| **Root** | `Hq`, in `komrade_hq_state`: the state of one window. |
+| **Identifier** | The window. There is one. |
+| **Entities** | None. |
+| **Value objects** | The selection (a `ChangeId`, a file, a line), the panels that are shown, focus mode, the search, the state of the palette, the keymap, the state of the connection, the [undo history](#undo-and-redo), and what review last sent, as the wire types hold it. |
+| **Store** | None. It is live state, and a window that opens again starts from what the stream brings. |
+
+Two small things outlive the window, and each is a root of its own:
+
+| Root | Holds | Kept by |
+|---|---|---|
+| `Settings` | The value of each setting. | `komrade_hq`, in `hq.toml`. It is read whole and written whole. |
+| `RecentlyOpened` | The changes I opened last, in order. | `komrade_hq`, in a file in the data directory, whole. |
+
+They are the app's own files, and no stores of the [workspace](reviewing.md#the-workspace): the workspace belongs to a daemon, and the app reaches a daemon only through the control plane.
+
+Invariants:
+
+- The selection names a change of the inbox, or nothing.
+- Recently opened holds a change once, and no more of them than its setting says.
+- A step of the undo history names an operation and its inverse, and both name the same change.
 
 ## Decided and open
 
@@ -182,6 +251,7 @@ Decided:
 - The design is version 2 of the mockups, with its command palette.
 - There is no navigation sidebar, only the inbox.
 - Settings decide the defaults, and keys override them.
+- Undo and redo work in memory, in the app, for what I set: marks and settings first, drafts later.
 - The first milestone is for looking: the inbox, the diff, the overview, the stacks and what is new since my last look.
   The keys of review feedback come with the second.
 

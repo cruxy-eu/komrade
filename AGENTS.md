@@ -19,7 +19,7 @@ Rust 1.96.1 toolchain, 2024 edition. See `rust-toolchain.toml`.
 
 ## Architecture
 
-See `docs/specs/` for the design: the town plan, the domains, the architecture (sessions in tmux, machines and the mesh, the control plane, the crate layout), events, the build plan of komrade HQ and the open questions.
+See `docs/specs/` for the design: the town plan, the domains, the architecture (sessions in tmux, machines and the mesh, the control plane, events, identity, the crate layout), the coding guidelines, the build plan of komrade HQ and the open questions.
 
 Libraries live under `crates/`; the deliverables stay at the top level.
 
@@ -115,13 +115,20 @@ Each operation (start, open, rm, prune) is a separate module under `crates/komra
 
 ### Error handling
 
-Use `thiserror` for error enums + `exn` crate for error chaining. Always use `or_raise()` — never `#[from]` on error variants for cross-module errors.
+Use `thiserror` for error types + the `exn` crate to carry one error over the one that caused it. The full rules, and how they fit `exn`, are in `docs/specs/guidelines/errors.md`. In short:
+
+- A value object has its own error: `BranchName` → `BranchNameError`, returned plain from its constructor, `TryFrom` and `FromStr`.
+- A module has its own errors at its API boundary, with one variant per case the caller decides on.
+- An error does not wrap another error: no `#[from]` and no `#[source]`. Always use `or_raise()`, which keeps the cause next to the error, in `exn`'s tree.
+- A caller decides on the error it was given (`&*exn`), never on a frame below it.
 
 ```rust
 use komrade_machine::prelude::*;  // re-exports exn::{Exn, Result, ResultExt, OptionExt, bail}
 
 self.git.branch_exists(&name).or_raise(|| StartSessionError::BranchFailed)?;
 ```
+
+Older crates still hold some errors with `#[from]` or `#[source]`; they predate these rules. Don't add more.
 
 ### API design
 

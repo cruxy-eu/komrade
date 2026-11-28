@@ -150,6 +150,52 @@ Its [overview](../architecture/fleet.md#worktrees-projects-and-the-overview), `G
 The fleet view comes next to it, as a feature on the control plane with a live stream, [later](../architecture/control-plane.md#sessions-later).
 Reports from other machines come with [the fleet's own work](../architecture/fleet.md#what-is-still-to-build).
 
+## Aggregates
+
+The fleet's aggregates exist in code today, and this design changes none of them.
+Their stores are older than the [workspace](reviewing.md#the-workspace) and are not part of its context: each machine keeps its own, in files.
+They already keep to the rule that [a store works on a whole root](changes.md#aggregates).
+
+### Session
+
+| | |
+|---|---|
+| **Root** | `Session`, in `komrade-session`. |
+| **Identifier** | Its `SessionId`, on its machine. Across the fleet: its machine and its `SessionId`. |
+| **Entities** | None. |
+| **Value objects** | The path of its worktree, its branch, its prompt, when it was made, the branch and the worktree it was started from, the name of its tmux session (`PtyName`), and its owner. |
+| **Store** | `SessionStore`, the port in `komrade-session`: save a session, get one, list them, find them by a loose query, remove one. `Registry` keeps one file for each session in the data directory of its machine. |
+
+Invariants:
+
+- A session has one worktree and one branch, which it names from the moment it is made.
+- A session with an owner is the only live session of that owner.
+- Whether it is live, down or stale is not kept: its machine works that out from tmux and the file system.
+
+### Machine
+
+| | |
+|---|---|
+| **Root** | The machines a daemon knows, in `komrade-net`: `Machines`. |
+| **Identifier** | The daemon that holds them. There is one. |
+| **Entities** | A machine entry, identified by its `MachineName`. |
+| **Value objects** | `MachineName`, `MachineId`, and whether the entry is outbound, inbound or both. |
+| **Store** | `Machines` itself reads and writes `machines.toml`, whole. |
+
+Invariants:
+
+- A name is there once, and so is a machine ID.
+- A daemon is not in its own list.
+
+### What is no aggregate
+
+| Thing | Why |
+|---|---|
+| Worktree | It is found, not kept: git and the file system are where it lives. |
+| Project, forge | They are definitions, in the configuration. |
+| Repository | It is a value object: two repositories with the same host, owner and name are the same. |
+| Overview, fleet view | They are live state, worked out again when asked. |
+
 ## Decided and open
 
 Decided:

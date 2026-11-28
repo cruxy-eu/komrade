@@ -17,8 +17,9 @@ The conventions for code are in [`AGENTS.md`](../../AGENTS.md).
 | Document | What it covers |
 |---|---|
 | [`townplan/`](townplan/README.md) | The districts of komrade, what each one owns and how they depend on each other. |
-| [`domains/`](domains/README.md) | The concepts in each district: changes, stacks, pull requests, the inbox, marks, reviews, sessions, worktrees, machines, forges, projects and the state of the app. |
-| [`architecture/`](architecture/README.md) | The target runtime: the daemon, sessions in tmux and the mesh, where each part runs in a fleet, what works without the internet, the control plane, events and the crate layout. |
+| [`domains/`](domains/README.md) | The concepts in each district, and the aggregates they form: changes, stacks, pull requests, the inbox, marks, reviews, sessions, worktrees, machines, forges, projects and the state of the app. |
+| [`architecture/`](architecture/README.md) | The target runtime: the daemon, sessions in tmux and the mesh, where each part runs in a fleet, what works without the internet, the control plane, events, what identifies each thing, and the crate layout. |
+| [`guidelines/`](guidelines/README.md) | How the code is written where the design leaves a choice: [errors](guidelines/errors.md) first. |
 | [`plan.md`](plan.md) | The build plan: milestones, and ordered steps that each land as one pull request. |
 | [`open-questions.md`](open-questions.md) | Decisions that are still open, each with a recommendation, and the ones that were settled. |
 

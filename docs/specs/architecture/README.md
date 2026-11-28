@@ -16,6 +16,7 @@ The app talks to one daemon, the one of its own machine, which these documents c
 | [Sessions, machines and the mesh](fleet.md) | The daemon, sessions in tmux, the overview, iroh, trust and pairing, and what the fleet still has to build. |
 | [Control plane](control-plane.md) | The API between a daemon and its clients: operations, live streams, revisions, and what review says over it. |
 | [Events](events.md) | How features tell each other what happened, and how the composition root wires them. |
+| [Identity](identity.md) | Every entity per district and what identifies it, and what is definition, kept state and live state. |
 | [Crate layout](crates.md) | The crates of the workspace, what each one holds, which ones are sans-IO, and how the IO edge drives them. |
 
 The [interactive diagram](diagram.html) shows one change on its way to the screen, where each part runs in a fleet, and every crate with its dependencies.
