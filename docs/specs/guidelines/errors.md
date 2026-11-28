@@ -159,13 +159,13 @@ let marks = store.load()                       // Result<_, MarkStoreError>
 review has no marks, at komrade_review_server/src/task.rs:88:10
 |
 |-> the marks could not be loaded: database is locked, at komrade_review_server/src/task.rs:88:10
-    |
-    |-> "database is locked", at komrade_review_server/src/task.rs:88:10
+|
+|-> database is locked, at komrade_review_server/src/task.rs:88:10
 ```
 
 Three things went wrong.
 The cause is there twice, once in the message of its parent and once as a frame.
-Its frame is a string: the `DatabaseError` is gone from the tree, so nothing can ask what kind of failure it was.
+Its frame holds only its text: the `DatabaseError` is gone from the tree, so nothing can ask what kind of failure it was.
 And every frame names the same line, the one of the `or_raise`, because that is where `exn` first saw any of them: where the database failed is lost.
 
 Write it without the wrapping, and raise where the failure happens:
@@ -190,8 +190,8 @@ let marks = store.load()
 review has no marks, at komrade_review_server/src/task.rs:88:10
 |
 |-> the marks could not be loaded, at komrade_workspace_sqlite/src/marks.rs:52:14
-    |
-    |-> database is locked, at komrade_workspace_sqlite/src/marks.rs:52:14
+|
+|-> database is locked, at komrade_workspace_sqlite/src/marks.rs:52:14
 ```
 
 Each error is there once, the database's error is a frame with its own type, and each line says where that error was raised.
