@@ -504,18 +504,18 @@ mod tests {
 
     #[test]
     fn a_project_is_shown_and_found_by_its_names() {
-        let worktrees = vec![worktree("/git/cruxy/gaslightmq/main", "main")];
+        let worktrees = vec![worktree("/work/acme/webshop/main", "main")];
         let projects = vec![PickerProject {
-            aliases: vec!["gaslight".to_string()],
-            ..project("/git/cruxy/gaslightmq", "gmq")
+            aliases: vec!["store".to_string()],
+            ..project("/work/acme/webshop", "shop")
         }];
         let rows = Rows::build(&[], &worktrees, &projects, &[], &[], 0, None);
 
-        assert_eq!(rows.groups[0].label, "gmq");
-        assert_eq!(rows.groups[0].aliases, vec!["gaslight"]);
-        let main = Path::new("/git/cruxy/gaslightmq/main");
-        assert_eq!(rows.path_label(main), "gmq/main");
-        assert_eq!(rows.names_of(main), vec!["gmq/main", "gaslight/main"]);
+        assert_eq!(rows.groups[0].label, "shop");
+        assert_eq!(rows.groups[0].aliases, vec!["store"]);
+        let main = Path::new("/work/acme/webshop/main");
+        assert_eq!(rows.path_label(main), "shop/main");
+        assert_eq!(rows.names_of(main), vec!["shop/main", "store/main"]);
         assert!(rows.names_of(Path::new("/elsewhere/main")).is_empty());
     }
 
