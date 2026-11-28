@@ -92,16 +92,6 @@ Can I change which key runs a command?
 **Recommendation: not in the first versions.**
 The keymap is data of `komrade_hq_state`, so a file can replace it later without a change to a command.
 
-#### How `komrade-github` reaches GitHub
-
-GitHub's adapter goes through `komrade-github`, and no adapter runs `gh`.
-`komrade-github` itself runs the `gh` CLI today, for the overview and the picker too.
-
-**Recommendation: leave that inside `komrade-github`, and change it only for a reason of its own.**
-Review cannot tell how the crate reaches GitHub.
-`gh` brings the login for free, and the overview that the session picker reads goes through the same code, which is not to change.
-If the content needs more than `gh` gives, the crate can speak to GitHub's API next to it.
-
 ### About reviews
 
 These belong to milestone 2 and 3.
@@ -251,6 +241,7 @@ These were put to Tom while the specs were written, or came from him.
 | A checkout is listed with its diff, read through git, whether it has a pull request or not. | Tom: "if there is no PR yet, I should be able to view the diff from a local checkout." | [Change](domains/changes.md#change) |
 | Review is generic over forges. One adapter for each kind of forge, which chooses itself whether it polls or listens. A repository's forge follows from its remote. | Tom will run a Forgejo in his homelab next to GitHub. | [Forges](domains/changes.md#forges) |
 | GitHub is reached through `komrade-github` alone. | Tom: "github goes via komrade_github crate, not gh". | [Every forge sits behind its own adapter](townplan/README.md#every-forge-sits-behind-its-own-adapter) |
+| `komrade-github` keeps reaching GitHub through the `gh` CLI. What the adapter needs is added next to what the crate has. | Review cannot tell how the crate reaches GitHub, and the overview that the session picker reads goes through the same code, which is not to change. | [Existing crates](architecture/crates.md#sessions-in-tmux-and-what-they-stand-on) |
 | komrade is the source of truth for reviews. Every review lives in komrade, on a change with or without a pull request, and none is posted to a forge. Agents now, and the factory later, act on komrade's reviews. | Tom: "I am doing reviews in our own komrade review thing and the agentic software factory will work based on my reviews in komrade, not the ones in GitHub." | [Reviews](domains/reviewing.md#reviews) |
 | A forge is an optional source. Without it, or with it down, everything works from git and komrade's own data, and what it last said is kept and shown as old. | Tom: "We should not depend on GitHub. GitHub can go down, so I want things to work offline on my own network/fleet." | [Change](domains/changes.md#change), [without the internet](architecture/README.md#without-the-internet) |
 | Looking comes first: the inbox, the diff, the overview, the stacks and what is new since my last look are milestone 1. Review feedback is milestone 2. | Tom: "Review feedback is not high priority yet. I want the inbox + code diff/overview/changes/stacks first, so basically to see what the sessions have changed." | [Milestones](plan.md#milestones) |
