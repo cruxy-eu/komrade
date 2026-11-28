@@ -1,7 +1,6 @@
 # Domains and concepts
 
-Each document in this directory describes one district from the [town plan](../townplan/README.md)
-and the concepts it owns.
+Each document in this directory describes one district from the [town plan](../townplan/README.md) and the concepts it owns.
 
 | Document | Concepts |
 |---|---|

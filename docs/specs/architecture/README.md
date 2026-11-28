@@ -93,13 +93,13 @@ For everything else it is a host: it mounts features and decides nothing for the
 flowchart TB
   BIN["komrade daemon<br/>the binary"] -->|builds| PARTS["feed · content · marks file · review's configuration"]
   BIN -->|builds| FP["machine client · session registry · mesh"]
-  PARTS --> D
-  FP --> D
   subgraph D["komrade-daemon: the composition root"]
     A["fills review's checkouts from the fleet"]
     M["mounts review on the control plane"]
     S["serves the control plane on the daemon's socket"]
   end
+  PARTS -->|handed in| D
+  FP -->|handed in| D
 ```
 
 - **The binary builds the parts.**
@@ -165,13 +165,14 @@ The design holds for that because of where each fact lives.
 ```mermaid
 flowchart LR
   subgraph laptop["laptop: where I sit"]
-    APP["Desktop app"] <-->|control plane| HD
+    APP["Desktop app"]
     subgraph HD["Home daemon"]
       RV["Review"]
       FV["Fleet view"]
       FV -->|checkouts| RV
     end
     LS["Sessions and worktrees<br/>of the laptop"] --> FV
+    APP <-->|control plane| RV
   end
 
   subgraph devbox["devbox"]
