@@ -120,18 +120,6 @@ The session is a tmux session, and tmux is where I work with it.
 A session on another machine opens as `komrade attach` will open it.
 The decision is due with [step 17](plan.md#17-sessions-in-the-app).
 
-#### The picker's pull requests
-
-The session picker shows the pull request of each worktree and merges it with `m`.
-It gets them from the daemon's overview, which asks `gh` itself, per local clone.
-Review is a second asker of the same question.
-
-**Recommendation: the overview stops carrying pull requests in [step 16](plan.md#16-the-sessions-feature), and the picker reads them from review.**
-One feed then asks GitHub, and the picker gets stacks and checks for free.
-Until then both ask.
-The menu bar item's switch for polling GitHub governs the overview alone: review asks only while an app is open.
-This removes something that was built, so it wants a nod.
-
 #### Marks on two computers
 
 Marks are kept by the home daemon.
@@ -156,6 +144,48 @@ Can I change which key runs a command?
 **Recommendation: not in the first versions.**
 The keymap is data of `komrade_desktop_state`, so a file can replace it later without a change to a command.
 
+### About the existing crates
+
+#### `komrade-agent`
+
+`komrade-agent` holds agent definitions and the harness that turns one into a command.
+It is on the list of crates to drop.
+`komrade-orchestrator`, which stays for the factory, uses it for the agent that a phase starts, and `komrade-daemon` uses it to find the agent files.
+Dropping it alone leaves the orchestrator unable to build.
+
+**Recommendation: keep it with the factory instead of dropping it.**
+It is a crate of the agent software factory by what uses it, and nothing around sessions in tmux touches it.
+Dropping it means cutting the agent phase out of the orchestrator, which changes a crate that is meant to wait unchanged.
+If it must go now, the step that removes it also removes the `StartAgent` action, the `AgentCatalog` port and `AgentDirs`.
+
+#### `komrade-issue` and `komrade-workflow`
+
+Are the issue and the workflow domains part of the factory's future, or do they go?
+
+**Recommendation: keep them with the factory.**
+`komrade-factory`, `komrade-orchestrator` and `komrade-store-sqlite` all depend on them, so they cannot go while those stay.
+They are small domain crates that cost nothing to keep, and the factory is not designed yet, so it is too early to say that it will not want them.
+Decide with the first design of the factory.
+
+#### Today's API
+
+The epic says that today's `komrade-api-*` move onto the control plane as `komrade_sessions_*`.
+The session picker reads that API, and the picker is not to be changed.
+
+**Recommendation: leave `komrade-api-*` where it is, and let the sessions feature stand next to it.**
+The app gets what it needs from the feature, and the picker, the CLI and the menu bar item keep what works.
+Moving a client is a decision of its own, to take when one of them needs something that only a live stream gives.
+
+#### The machine protocol
+
+Daemons speak `komrade-protocol` on the mesh: a few messages, written with postcard.
+A machine's report, starting a session and attaching a terminal need requests, streams and raw bytes.
+The former architecture document planned irpc for that, with a `-spec`, a `-server` and a `-client` crate.
+
+**Recommendation: decide with the first streamed call, the report of a machine, and keep `komrade-protocol` as the one crate that knows the messages.**
+The split between what is said (`komrade-protocol`) and how it travels (`komrade-net`) exists and works.
+Whether irpc frames the messages is a detail inside it, and review does not depend on the answer.
+
 ## Settled
 
 ### By the epic
@@ -163,11 +193,24 @@ The keymap is data of `komrade_desktop_state`, so a file can replace it later wi
 | Decision | Spec |
 |---|---|
 | Sessions and worktrees come from the daemon. | [Fleet](domains/fleet.md) |
-| All pull requests come from review, by polling first and webhooks later, behind one contract. | [The feed](domains/pull-requests.md#the-feed) |
+| All pull requests of the app come from review, by polling first and webhooks later, behind one contract. | [The feed](domains/pull-requests.md#the-feed) |
 | The daemon hosts the control plane and mounts review. | [The daemon hosts](architecture/README.md#the-daemon-hosts) |
 | The sidebar works like the session picker, with every pull request of my sessions and the stacks on them. | [Inbox](domains/pull-requests.md#inbox), [the inbox list](domains/desktop.md#the-inbox-list) |
 | Shared `komrade_control_*` crates, and one `api`, `server` and `client` group per feature. | [Crate layout](architecture/crates.md) |
 | Mockup version 2 with the command palette, and a native gpui diff. | [Desktop app](domains/desktop.md) |
+
+### By Tom
+
+These were put to Tom while the specs were written.
+
+| Decision | Reason | Spec |
+|---|---|---|
+| Review computes the inbox, not the app. It gets my branches through a contract of its own, the checkouts, which the daemon fills. | The join is logic, so it belongs in a sans-IO crate, and one stream then brings rows that are complete. | [Review is downstream of the fleet](townplan/README.md#review-is-downstream-of-the-fleet) |
+| Every daemon mounts review, and review asks GitHub only while someone follows its stream. | A pull request is a fact about GitHub, so one daemon asks: the one the app talks to. A daemon nobody follows costs nothing. | [The fleet](architecture/README.md#the-fleet) |
+| The control plane is served on the daemon's Unix socket alone. | Review acts on GitHub as me, and the TCP listener has no authentication. | [Over the network](architecture/control-plane.md#over-the-network) |
+| The session picker is not changed. Pull requests stay in the session overview as they are, and the picker, the menu bar item's switch for polling GitHub and the cache of `komrade-github` keep working unchanged. | Tom: "do not change the session picker!!" The specs had proposed to take pull requests out of the overview and let the picker read them from review, so that one thing asks GitHub. Two lookups side by side are accepted instead. | [Worktrees, projects and the overview](architecture/fleet.md#worktrees-projects-and-the-overview) |
+| The agent software factory waits. Its crates stay in the repository, and nothing in this design builds on them. | Tom: "any agent software factory crate is not relevant yet, but everything around sessions in tmux is." | [The agent software factory](README.md#future-the-agent-software-factory) |
+| `komrade-console` and `komrade-tmux-layout` are dropped. | The desktop app is the UI, and nothing applies a layout. | [Dropped](architecture/crates.md#dropped) |
 
 ### By these specs
 
@@ -176,14 +219,13 @@ The spec gives the reason.
 
 | Decision | Spec |
 |---|---|
-| Review computes the inbox, not the app. It gets my branches through a contract of its own, the checkouts. | [Review is downstream of the fleet](townplan/README.md#review-is-downstream-of-the-fleet) |
 | A worktree and a pull request are joined by repository and branch, never by a path. | [Repository](domains/fleet.md#repository) |
-| Review runs once, in the daemon the app talks to. Every daemon mounts it, and it rests where nobody follows. | [The fleet](architecture/README.md#the-fleet) |
 | The inbox groups by repository, under the name of the project. | [Groups](domains/pull-requests.md#groups) |
 | Marks are review's own, in one file, and the reviewed mark is not GitHub's. | [Marks](domains/reviewing.md#marks) |
 | A change of the live stream is one repository's whole part of the inbox. | [The live state of review](architecture/control-plane.md#the-live-state-of-review) |
-| The control plane is served on the daemon's Unix socket alone. | [Over the network](architecture/control-plane.md#over-the-network) |
 | The control plane stays on one machine, and daemons use the mesh. | [The control plane stays on one machine](townplan/README.md#the-control-plane-stays-on-one-machine) |
 | Wire types are the `api` crate's own. | [Principles](architecture/crates.md#principles) |
 | What the app decides is a sans-IO crate, `komrade_desktop_state`. | [The app is state and a shell](architecture/crates.md#the-app-is-state-and-a-shell) |
+| The daemon reads the repository of a clone itself for review's checkouts, so the overview and the workspace are not changed. | [The daemon hosts](architecture/README.md#the-daemon-hosts) |
+| `docs/architecture.md` is folded into these specs and deleted. | [What became of it](architecture/README.md#what-became-of-docsarchitecturemd) |
 | The mockups stay at `docs/specs/pr-review-v1.html` and `docs/specs/pr-review-v2.html`, where the epic links to them. | [Related material](README.md#related-material) |

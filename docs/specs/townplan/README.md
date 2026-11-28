@@ -48,7 +48,7 @@ flowchart TB
 |---|---|---|---|
 | [Review](../domains/pull-requests.md) | Core | Pull request, Stack, Checkout, Inbox, Feed, [Mark, Content, Diff, Thread, Draft review](../domains/reviewing.md) | Knows every pull request that concerns me, how they stack, what I read and reviewed, and what is new since. |
 | [Desktop app](../domains/desktop.md) | Core | Selection, Panel, Focus mode, Command palette, Keymap, Setting, Recently opened | Shows review and takes my keys. It holds what I look at, and nothing about pull requests that review does not tell it. |
-| [Fleet](../domains/fleet.md) | Supporting | Machine, Mesh, Session, Worktree, Project, Fleet view | Runs sessions in worktrees on any number of machines, and says where each one is. |
+| [Fleet](../domains/fleet.md) | Supporting | Machine, Mesh, Session, Worktree, Project, Overview, Fleet view | Runs sessions in tmux, in worktrees, on any number of machines, and says where each one is. See [sessions, machines and the mesh](../architecture/fleet.md). |
 | [Control plane](../architecture/control-plane.md) | Generic | Feature, Operation, Answer, Live stream, Snapshot, Change, Revision, Run, Follower | Carries operations and live state between a daemon and its clients, the same way for every feature. |
 | [Daemon](../architecture/README.md#the-daemon-hosts) | Generic | Composition root, Mount, Service, Health | Runs on every machine, builds each feature from its parts and hosts the control plane. |
 | GitHub | Generic | The `gh` CLI, the webhook (later) | Is where pull requests live. Everything of it stays behind [adapters](#github-sits-behind-an-anti-corruption-layer). |
@@ -63,8 +63,8 @@ The [plan](../plan.md) says in which step it arrives.
 The **shared kernel** is no district.
 It holds the two identifiers that more than one district names: the [`Repository`](../domains/fleet.md#repository) and the `SessionId`.
 
-The issues, the workflows and the factory are other districts of komrade.
-This town plan leaves them out: review needs none of them.
+Issues, workflows and the factory are districts of a later komrade, the [agent software factory](../README.md#future-the-agent-software-factory).
+This town plan leaves them out: nothing in it needs them.
 
 ## Relationships
 
@@ -105,7 +105,7 @@ It does not know what a pull request is.
 A feature brings its own operations, its own errors and its own state, and the control plane treats them all the same.
 
 Review is the first feature.
-The fleet becomes the second, when today's sessions API [moves onto the control plane](../architecture/control-plane.md#sessions-later).
+The fleet becomes the second, when the fleet view is [served on the control plane](../architecture/control-plane.md#sessions-later).
 
 ### The daemon mounts, and decides nothing
 
@@ -128,7 +128,7 @@ What a feature needs from another one all the time, it gets through a contract o
 
 ### The control plane stays on one machine
 
-A daemon serves the control plane to the clients of its own machine: the desktop app, and later the CLI, the picker and the menu bar item.
+A daemon serves the control plane to the clients of its own machine, and the desktop app is the first.
 Daemons talk to each other over the [mesh](../domains/fleet.md#mesh), in the words of `komrade-protocol`.
 The two never mix: no client speaks to a daemon over the mesh, and no daemon sends another one an operation.
 
@@ -150,6 +150,10 @@ The two never mix: no client speaks to a daemon over the mesh, and no daemon sen
 - **The feed is not the cache.**
   The feed brings pull requests, and review keeps them.
   A feed that polls and a feed that listens fill the same state.
+- **The overview's pull request is not review's.**
+  The session picker shows the pull request of a worktree from the daemon's overview, which asks `gh` in that worktree.
+  Review asks GitHub on its own, by repository.
+  The two live side by side, and neither reads the other.
 - **The inbox is not a notification list.**
   It is computed from the pull requests and my checkouts, and GitHub's notifications play no part.
 - **Review is not on every machine.**

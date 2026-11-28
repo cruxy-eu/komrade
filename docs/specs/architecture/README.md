@@ -13,6 +13,7 @@ The app talks to one daemon, the one of its own machine, which these documents c
 
 | Document | What it covers |
 |---|---|
+| [Sessions, machines and the mesh](fleet.md) | The daemon, sessions in tmux, the overview, iroh, trust and pairing, and what the fleet still has to build. |
 | [Control plane](control-plane.md) | The API between a daemon and its clients: operations, live streams, revisions, and what review says over it. |
 | [Crate layout](crates.md) | The crates of the workspace, what each one holds, which ones are sans-IO, and how the IO edge drives them. |
 
@@ -109,6 +110,9 @@ flowchart TB
 - **The daemon assembles them.**
   It mounts review on the control plane, and hands review the checkouts of its fleet.
   It builds nothing itself, and holds no logic of review.
+- **Filling the checkouts changes nothing else.**
+  While someone follows review, the daemon looks at its worktrees and sessions at `review.checkout_interval`, and reads the remote of each clone once.
+  It does not wake the [overview](fleet.md#worktrees-projects-and-the-overview): what the session picker reads, and when the overview asks GitHub, stay as they are.
 - **Every daemon mounts review.**
   It costs nothing where nobody follows it: a daemon on a headless devbox never asks GitHub, and needs no `gh` login.
 
@@ -228,6 +232,7 @@ The binary reads the file, and hands each part its own configuration.
 |---|---|---|
 | `review.poll_interval` | The time between two questions about the same repository. | 60 seconds |
 | `review.pull_request_limit` | The most open pull requests read of one repository. | 200 |
+| `review.checkout_interval` | The time between two looks at the worktrees and sessions, while someone follows review. | 5 seconds |
 | `review.fetch_ahead` | How many unread pull requests have their content fetched before I open them. | 10 |
 | `review.keep_marks` | How long the marks of a merged or closed pull request are kept. | 30 days |
 
@@ -242,20 +247,20 @@ Nothing tunable is a constant in the code: an interval, a limit or a size that s
 | `komrade_desktop` | The desktop app, which connects to the daemon's socket | Every day. |
 | `komrade_desktop --fixtures` | The desktop app over data of its own, with no daemon | Working on how the app looks. |
 
-## What these specs replace
+## What became of `docs/architecture.md`
 
-[`docs/architecture.md`](../../architecture.md) describes the target of the whole of komrade.
-For what the two have in common, these specs hold:
+`docs/architecture.md` described the target of the whole of komrade: a machine layer, a factory layer, a web console, and iroh between all of them.
+It is gone, and these specs hold what is still valid of it.
+One tree of documents cannot contradict itself the way two did.
 
-| `docs/architecture.md` says | These specs say |
+| It held | Now |
 |---|---|
-| The console is a Dioxus app in WebAssembly that the daemon serves. | `komrade-console` is removed. The UI is the native desktop app. |
-| The console reaches a daemon over iroh, on `komrade/api/1`, as a paired browser with the role `client`. | A client reaches the daemon of its own machine over the daemon's Unix socket. Nothing but daemons is on the mesh. |
-| Every protocol is a `-spec`, a `-server` and a `-client` crate, with an irpc enum. | The API between a daemon and its clients is the [control plane](control-plane.md): operations as types, one group of `api`, `server` and `client` per feature. |
-| `komrade-api-spec` stays postcard-compatible. | The control plane is JSON alone. |
-| Clients follow changes over SSE, `GET /api/events`. | A feature has a live stream over a WebSocket, a snapshot first and states after it. |
-| There are two layers, machine and factory. | A daemon also mounts features, and review is one. The factory layer is out of scope here. |
-| Crates are named with hyphens, flat under `crates/`. | New crates are named with underscores, in a directory per group. |
-| Build order step 9: the console over iroh. | Gone, with the console. |
-
-Everything else in that document stands as it is: the machine layer, the mesh, pairing, and the fleet's build order.
+| The daemon, tmux sessions, the Unix socket and the loopback port | [Sessions, machines and the mesh](fleet.md), as built. |
+| iroh, trust and pairing, `machines.toml` | [Sessions, machines and the mesh](fleet.md#transport-iroh), as built. |
+| The machine protocol, attach from anywhere, mirrors, code between machines | [What is still to build](fleet.md#what-is-still-to-build), as target. |
+| The workspace layout and the naming rules | [Crate layout](crates.md). |
+| The console: a Dioxus app in WebAssembly, served by a daemon, paired as a browser over iroh on `komrade/api/1` | Dropped. The UI is the native desktop app, which reaches the daemon of its own machine over its Unix socket. |
+| A `-spec`, a `-server` and a `-client` crate per protocol, with an irpc enum, and a postcard-compatible `komrade-api-spec` | The API between a daemon and its clients is the [control plane](control-plane.md): operations as types, JSON alone, one group of `api`, `server` and `client` per feature. What daemons say to each other is `komrade-protocol`. |
+| Changes over SSE | A feature has a live stream over a WebSocket. Today's `GET /api/events` stays as it is. |
+| The factory layer: boards, the orchestrator and its reconcile loop, placement, seats, how agents report back, switching factories | Out of this design: see [the agent software factory](../README.md#future-the-agent-software-factory). The text is in the history of the repository, in `docs/architecture.md` at commit `771c694`. |
+| A build order of ten steps | The fleet's part is [what is still to build](fleet.md#what-is-still-to-build). The PR review app has [its own plan](../plan.md). |

@@ -93,7 +93,7 @@ The other four are labels: review keeps them as they come, and hands them out wi
 
 The checkouts are a [contract](../townplan/README.md#review-is-downstream-of-the-fleet) of review.
 Whoever fills it hands over the whole set each time it changes.
-The daemon fills it from the worktrees and the sessions of the [fleet view](fleet.md#fleet-view).
+The daemon fills it from the worktrees and the sessions it knows: those of its own machine first, and those of the whole [fleet view](fleet.md#fleet-view) later.
 
 - **A session counts as a checkout of its branch**, also while its worktree is gone.
 - **A worktree without a branch is no checkout.**

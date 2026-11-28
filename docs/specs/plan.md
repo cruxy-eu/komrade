@@ -14,7 +14,7 @@ flowchart LR
   S1["1 inbox window<br/>fake data"] --> S2["2 checks"]
   S1 --> S3["3 diff<br/>fake data"]
   S3 --> S4["4 panels · focus<br/>overview · ⌘K"]
-  S5["5 remove console"]
+  S5["5 remove the<br/>dropped crates"]
   S2 --> S6["6 control plane"]
   S2 --> S7["7 review core"]
   S6 --> S8["8 review on the<br/>control plane"]
@@ -99,20 +99,36 @@ The ones that need review answer that they are not there yet.
 
 Depends on: 3.
 
-### 5. Remove `komrade-console`
+### 5. Remove the dropped crates
 
-Delivers:
+One pull request for each crate.
 
-- The crate `komrade-console` and its workspace member are gone, with the `dioxus` dependency.
+`komrade-console`:
+
+- The crate and its workspace member are gone, with the `dioxus` dependency.
 - `komrade-daemon` serves no console: `--console`, the `embed-console` feature, `KOMRADE_ASSETS` and the embedded bundle are gone.
 - The `justfile` loses `console`, `console-release`, `serve-console` and the console half of `dev`, `run` and `install`.
-- `CLAUDE.md` and `README.md` no longer name the console.
+- `AGENTS.md` and `README.md` no longer name the console.
 
-The board of issues has no UI after this step.
-The issue and factory crates stay as they are: they are [out of scope](README.md#out-of-scope).
+The board of issues has no UI after it.
+Its API stays, with the crates of the [factory](README.md#future-the-agent-software-factory).
+
+`komrade-tmux-layout`:
+
+- The crate and its workspace member are gone, with the dependency of `komrade` on it.
+- `komrade-tmux` loses the two error variants that name layouts.
+- The `layout` and `layout_file` keys of `[tmux]` are gone from the configuration, and `examples/layout-*` with them.
+
+How sessions start does not change: nothing reads a layout today.
+A configuration file that still has one of the two keys must keep loading.
+
+`komrade-agent`:
+
+- Only if [the open question](open-questions.md#komrade-agent) is answered with "remove".
+  `komrade-orchestrator` and `komrade-daemon` use the crate, so it does not go alone.
 
 Depends on: nothing.
-It can land at any moment, and nothing waits for it.
+Each can land at any moment, and nothing waits for them.
 
 ### 6. The control plane
 
@@ -172,10 +188,11 @@ Depends on: 1 and 8.
 
 Delivers:
 
-- `komrade-github` asks for the open pull requests of a repository by its name.
+- `komrade-github` gains asking for the open pull requests of a repository by its name, next to what it has.
 - `komrade_review_feed_poll`, with its schedule and `review.poll_interval` and `review.pull_request_limit`.
-- `komrade-git` reads the URL of a clone's remote, and the workspace of `komrade-machine` says the repository of each worktree.
-- `komrade-daemon` turns its worktrees and sessions into checkouts.
+- `komrade-git` reads the URL of a clone's remote.
+- `komrade-daemon` turns its worktrees and sessions into checkouts, at `review.checkout_interval` while someone follows review, and reads the repository of each clone itself.
+  The workspace of `komrade-machine`, the overview and the cache of `komrade-github` are not changed.
 - `komrade daemon` builds the polling feed and mounts review.
 - The status of a repository in the inbox: asking, current, failed and why.
 
@@ -248,14 +265,11 @@ Depends on: 14.
 
 Delivers:
 
-- `komrade_sessions`, `komrade_sessions_api`, `komrade_sessions_server` and `komrade_sessions_client`: the [fleet view](domains/fleet.md#fleet-view) as live state, and the operations on sessions and machines.
-- `komrade-daemon` fills review's checkouts from the fleet view.
-- The CLI, `komrade session pick` and `komrade-menubar` use the new client.
-- The overview carries no pull requests: the picker reads them from review, and merges through it.
-- `komrade-api-spec`, `komrade-api-server` and `komrade-api-client` are gone, and so is the cache of pull requests in `komrade-github`.
+- `komrade_sessions`, `komrade_sessions_api`, `komrade_sessions_server` and `komrade_sessions_client`: the [fleet view](domains/fleet.md#fleet-view) of the daemon's own machine as live state, and the operations the app needs on a session.
+- `komrade-daemon` mounts the feature, and fills review's checkouts from the fleet view.
 
-This is the largest step, and it is cut into several pull requests when it is planned: the feature first, then one client after the other, then the removal.
-It removes how the picker gets its pull requests today; see [open questions](open-questions.md#the-pickers-pull-requests).
+It stands next to today's API and removes nothing.
+`komrade-api-spec`, `komrade-api-server`, `komrade-api-client`, the overview, the session picker and the menu bar item are not touched.
 
 Depends on: 6.
 It does not wait for steps 9 to 15.
@@ -281,7 +295,7 @@ Delivers:
 
 Nothing in review changes in this step.
 
-Depends on: 16, and on the fleet's own build order in [`docs/architecture.md`](../architecture.md#build-order): the machine protocol and sessions on other machines.
+Depends on: 16, and on the fleet's own work: [a machine that reports, and sessions on other machines](architecture/fleet.md#what-is-still-to-build).
 
 ### 19. Webhooks
 
@@ -309,5 +323,5 @@ Depends on: 10, and on [how webhooks reach the daemon](open-questions.md#how-web
 | Inline comments | 15 |
 | Sessions | 17 |
 | `komrade_review_feed_webhook` | 19 |
-| `komrade_sessions_api`, `_server`, `_client` | 16 |
-| — | 2, the checks. 5, removing the console. 11, read and unread. 18, the fleet. |
+| `komrade_sessions_api`, `_server`, `_client` | 16, next to today's `komrade-api-*` and not in their place |
+| — | 2, the checks. 5, removing the dropped crates. 11, read and unread. 18, the fleet. |

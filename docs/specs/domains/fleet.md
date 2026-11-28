@@ -4,8 +4,8 @@ The fleet is every machine I run sessions on, with the sessions and worktrees on
 It exists today for one machine, and `komrade machine pair|add` already connects more.
 
 Review needs little of it: where my branches are checked out.
-This document describes the concepts of the fleet that the design leans on, and what has to hold for them once sessions run on several machines.
-It does not design the fleet itself.
+This document describes the concepts of the fleet, and what has to hold for them once sessions run on several machines.
+How they run is in [sessions, machines and the mesh](../architecture/fleet.md).
 
 ## Machine
 
@@ -64,7 +64,9 @@ Its identity is its machine and its path.
 | Repository | The [repository](#repository) of its clone. Absent when the clone has no remote. |
 | Project | The [project](#project) that holds it, when one does. |
 
-The worktree says its repository: this is the one thing review asks of the fleet that the fleet does not publish today.
+The overview of a machine does not carry the repository of a worktree, and it stays that way.
+The daemon reads the remote of each clone itself when it fills review's checkouts.
+The report of a machine to another daemon will carry it.
 
 ## Session
 
@@ -105,7 +107,7 @@ flowchart LR
   own["Own machine<br/>registry · worktrees · tmux"] --> FV
   dev["devbox<br/>over the mesh"] -.->|later| FV
   FV -->|checkouts| RV["Review"]
-  FV -.->|live stream, later| APP["Desktop app · picker · CLI"]
+  FV -.->|live stream, later| APP["Desktop app"]
 ```
 
 - **Every machine reports for itself.**
@@ -116,9 +118,10 @@ flowchart LR
 - **The view feeds review's checkouts.**
   Each worktree with a branch and a repository is a checkout, and so is each session.
 
-Today the fleet view is the daemon's overview of one machine, `GET /api/overview`.
-It becomes a feature on the control plane, with a live stream, [later](../architecture/control-plane.md#sessions-later).
-Reports from other machines come with the fleet's own build order.
+Today a daemon knows one machine, its own.
+Its [overview](../architecture/fleet.md#worktrees-projects-and-the-overview), `GET /api/overview`, serves that to the session picker, and stays exactly as it is.
+The fleet view comes next to it, as a feature on the control plane with a live stream, [later](../architecture/control-plane.md#sessions-later).
+Reports from other machines come with [the fleet's own work](../architecture/fleet.md#what-is-still-to-build).
 
 ## Decided and open
 
@@ -127,6 +130,7 @@ Decided:
 - Sessions and worktrees come from the daemon.
 - A daemon manages the fleet of sessions, and nothing else.
 - A session, its worktree and its pull request may be on different machines.
+- The session picker, the overview behind it and the menu bar item are not changed.
 
 Open:
 

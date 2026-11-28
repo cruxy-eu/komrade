@@ -72,7 +72,7 @@ The crates that exist today are not held to them: they were written before these
 The checks live in `xtask/`, which is tooling and not product code.
 They follow the checks of gaslightmq, and start as these three.
 
-The ban on iroh outside `komrade-net` stays a `cargo-deny` rule, as `docs/architecture.md` has it.
+That only `komrade-net` names iroh is a rule for `cargo-deny`, and belongs to the [fleet's work](fleet.md#what-is-still-to-build).
 
 ### Sans-IO code
 
@@ -167,32 +167,64 @@ Of the logic, the app state names `komrade_review_diff` alone.
 | `komrade_sessions_server` | The edge of the fleet view inside a daemon: it reads its own machine through `komrade-machine`, the other machines through the mesh, and mounts the feature. This crate does IO. | `komrade_sessions`, `komrade_sessions_api`, `komrade_control_server`, `komrade_control_api`, `komrade-machine`, `komrade-net`, `komrade-kernel` |
 | `komrade_sessions_client` | A typed facade over `komrade_control_client` for the fleet. This crate does IO. | `komrade_sessions_api`, `komrade_control_client`, `komrade_control_api` |
 
-These four replace `komrade-api-spec`, `komrade-api-server` and `komrade-api-client`.
+These four stand next to `komrade-api-spec`, `komrade-api-server` and `komrade-api-client`, and replace none of them.
 Their tables are a sketch: the fleet's own design decides what is in them.
 
 ## Existing crates
 
-The design leans on these crates as they are.
-Each does IO, and none is rewritten.
+The crates that exist today fall into three groups: the ones this design stands on, the ones it drops, and the ones that wait for the agent software factory.
 
-| Crate | Its part in this design | What changes |
+### Sessions in tmux, and what they stand on
+
+These crates are the design's ground: sessions in tmux, the fleet, and the daemon.
+Each does IO, none is rewritten, and none is held to the [checks](#checks) except `komrade-kernel`.
+The last column says what the PR review app changes in them; "nothing" means that no step of the plan touches the crate.
+
+| Crate | Holds | What changes |
 |---|---|---|
-| `komrade-kernel` | The shared kernel. | It gains the `Repository`, next to the `SessionId`. |
-| `komrade-github` | GitHub through the `gh` CLI. It is the only crate that runs `gh`. | It learns to ask for a repository by its name (`gh … -R owner/name`) instead of from inside a worktree, and to read what content needs. Its own cache of pull requests goes when the overview [stops carrying them](control-plane.md#sessions-later). |
-| `komrade-git` | Git operations. | It reads the URL of a clone's remote, for the repository of a worktree. |
-| `komrade-machine` | Sessions and worktrees of one machine. | Its workspace says the repository of each worktree. |
-| `komrade-session`, `komrade-pty`, `komrade-tmux` | The session domain and tmux. | Nothing. |
-| `komrade-net`, `komrade-protocol` | The mesh, and what machines say on it. | Nothing for review. The fleet's own work adds the report of a machine. |
+| `komrade` | The binary: the CLI, and `komrade daemon`, which builds the real parts and runs `komrade-daemon`. | `komrade daemon` also builds the polling feed, the content and review's configuration, and hands them to the daemon. It loses `--console`. |
+| `komrade-dev` | The development daemon: the same daemon over seeded sessions. | It builds review over the contracts in memory, with seeded pull requests. |
+| `komrade-menubar` | The macOS menu bar item: whether the daemon is active, and what it polls. | Nothing. |
+| `komrade-daemon` | The host: everything a daemon embeds, assembled from injected parts, the overview and its refresher, the services, health. | It serves the control plane on its Unix socket, mounts review, and holds the adapter that turns its worktrees and sessions into [checkouts](../domains/pull-requests.md#checkout). It stops serving the console. |
+| `komrade-machine` | The application layer of one machine: starting, opening, listing and removing sessions, worktrees, branch naming, configuration, and the workspace that finds worktrees in the projects. | Nothing. |
+| `komrade-session` | The session domain: `Session`, matching, the `SessionStore` port and the registry on disk. | Nothing. |
+| `komrade-pty` | The process of a session as a contract: `PtyBackend`, `Pty`, `PtyName`. | Nothing. |
+| `komrade-tmux` | tmux: the commands, `TmuxPtyBackend`, windows. | It loses the two error variants of layouts, with [`komrade-tmux-layout`](#dropped). |
+| `komrade-git` | Git behind a contract: `GitBackend`, with gitoxide. | It reads the URL of a clone's remote. |
+| `komrade-check-git` | The git checks that report the state of a session. | Nothing. |
+| `komrade-session-picker` | `komrade session pick`. | Nothing. |
+| `komrade-github` | GitHub through the `gh` CLI, and the only crate that runs `gh`: the pull requests of a worktree's clone, the cache the overview reads, merging. | It gains asking by repository name (`gh … -R owner/name`) and reading what content needs. What it has stays as it is. |
+| `komrade-net` | The mesh, and the only crate that knows iroh. | Nothing. |
+| `komrade-protocol` | What machines say to each other, as bytes. | Nothing. The fleet's own work adds the report of a machine. |
+| `komrade-api-spec`, `komrade-api-server`, `komrade-api-client` | Today's API between the daemon and the CLI, the picker and the menu bar item. | Nothing. The control plane is served next to it. |
+| `komrade-kernel` | The shared kernel: `SessionId`. | It gains the `Repository`. |
 | `komrade-dirs` | komrade's directories. | It names the file of the marks, and the files of the app. |
-| `komrade-daemon` | The host. It mounts features and fills review's checkouts from the fleet. | It serves the control plane on its Unix socket and mounts review. It turns its worktrees and sessions into checkouts each time they change, and keeps them current while review has a follower, as if someone read the overview. It stops serving the console. |
-| `komrade` | The binary. | `komrade daemon` builds the polling feed, the content and review's configuration, and hands them to the daemon. |
-| `komrade-dev` | The development daemon. | It builds review over the contracts in memory, with seeded pull requests. |
-| `komrade-session-picker`, `komrade-menubar` | The picker and the menu bar item. | Nothing until the [sessions feature](control-plane.md#sessions-later). Then they follow live streams, and the picker reads pull requests from review. |
-| `komrade-api-spec`, `komrade-api-server`, `komrade-api-client` | Today's API of sessions. | Replaced by the sessions feature, and removed. |
-| `komrade-console` | The web console. | [Removed](../plan.md#5-remove-komrade-console). |
+| `komrade-logging` | The setup of logging. | Nothing. |
 
-`komrade-daemon` depends on `komrade_control_server`, `komrade_review` and `komrade_review_server` for its part.
+`komrade-daemon` depends on `komrade_control_server`, `komrade_review`, `komrade_review_server` and `komrade-git` for its part.
 `komrade` adds `komrade_review_feed_poll` and `komrade_review_github`.
+
+- **The picker's path is not touched.**
+  `komrade-session-picker`, the overview in `komrade-daemon`, the workspace in `komrade-machine`, the cache in `komrade-github` and the menu bar item's switch for polling GitHub stay exactly as they are.
+- **Two things ask GitHub for pull requests, and that is accepted.**
+  The overview asks from inside a worktree, for the picker.
+  Review's feed asks by repository, for the app, and only while the app is open.
+
+### Dropped
+
+| Crate | Why | What goes with it |
+|---|---|---|
+| `komrade-console` | The desktop app is the UI. | `--console`, the `embed-console` feature, `KOMRADE_ASSETS`, the bundle in `komrade-daemon`, the `dioxus` dependency, and the console recipes of the `justfile`. Nothing depends on the crate. |
+| `komrade-tmux-layout` | Nothing applies a layout: starting a session does not read one. | The two error variants in `komrade-tmux` that name it, the `layout` and `layout_file` keys of `[tmux]`, which are read and then ignored, the dependency of `komrade` on it, and `examples/layout-*`. How sessions start does not change. |
+| `komrade-agent` | Nothing around sessions uses it. | `komrade-orchestrator` and `komrade-daemon` do use it, for the agent a phase starts. It cannot go while the orchestrator stays as it is: see [open questions](../open-questions.md#komrade-agent). |
+
+The [plan](../plan.md#5-remove-the-dropped-crates) removes them.
+
+### Future: the agent software factory
+
+`komrade-factory`, `komrade-orchestrator`, `komrade-issue`, `komrade-workflow`, `komrade-store-sqlite`, `komrade-counter`, `kibernetika-apimachinery` and `kibernetika-controller-runtime` stay in the repository for the [agent software factory](../README.md#future-the-agent-software-factory).
+Nothing in this design builds on them, and no new crate depends on one.
+`komrade-daemon`, `komrade` and `komrade-dev` depend on them today, and that stays as it is.
 
 ## Review is a state machine
 
@@ -375,5 +407,7 @@ The sans-IO rule and the fleet change it in these places:
 | `komrade_desktop` is the app. | `komrade_desktop_state` holds what the app decides, and `komrade_desktop` draws. | What the app decides is tested without a window. |
 | The app depends on `komrade_review_client` alone. | `komrade_desktop_state` depends on `komrade_review_api`. | A sans-IO crate cannot depend on a crate that does IO. `komrade_desktop` still reaches the daemon through the client alone. |
 | `komrade_sessions_api`, `_server`, `_client`. | Also `komrade_sessions`, for the fleet view. | Merging the reports of several machines is logic. |
+| Today's `komrade-api-*` move onto the control plane as `komrade_sessions_*`. | The sessions feature stands next to `komrade-api-*`, which stay. | The session picker and its sources are not changed. |
+| The feed polls through `komrade-github`. | It does, by repository name, and `komrade-github` keeps its lookup per worktree and its cache for the overview. | The same. |
 | The control plane is served by the daemon. | On its Unix socket alone. | Review acts on GitHub as me, and the TCP listener lets anyone on the machine in. |
 | — | `xtask`, with three checks. | A rule that nothing checks does not hold. |

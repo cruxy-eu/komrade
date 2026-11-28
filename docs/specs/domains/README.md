@@ -6,7 +6,7 @@ Each document in this directory describes one district from the [town plan](../t
 |---|---|
 | [Pull requests, stacks and the inbox](pull-requests.md) | Pull request, Summary, Stack, Position, Checkout, Inbox, Reason, Group, Watching, Feed, Delivery |
 | [Reviewing](reviewing.md) | Mark, Read mark, Reviewed mark, Viewed mark, Content, Diff, File, Hunk, Line, New, Thread, Draft review, Verdict |
-| [Fleet](fleet.md) | Machine, Mesh, Home, Repository, Worktree, Session, Project, Fleet view |
+| [Fleet](fleet.md) | Machine, Mesh, Home, Repository, Worktree, Session, Project, Overview, Fleet view |
 | [Desktop app](desktop.md) | Selection, Panel, Focus mode, Command palette, Command, Keymap, Setting, Recently opened, Connection |
 
 The first two documents are one district, Review.
@@ -45,6 +45,7 @@ The composition root and the mount belong to the [architecture](../architecture/
 | **Mount** | Putting a feature on the control plane of a daemon. |
 | **New** | A line or a file that was not part of the pull request at my reviewed mark. |
 | **Operation** | One request to a feature, with one answer or one error. |
+| **Overview** | Everything on one machine in one read, which its daemon serves to the session picker. It stays as it is. |
 | **Panel** | A part of the window that a key shows or hides: the inbox, the file tree, the overview. |
 | **Position** | Where a pull request sits in its stack: `2/4`. |
 | **Project** | A named set of directories on one machine. Local to that machine. |

@@ -106,7 +106,7 @@ A follower is a client that has the live stream of a feature open.
 The control server counts them, and tells the feature whenever the count changes.
 
 Review uses the count as its signal to work: its [feed](../domains/pull-requests.md#the-feed) polls while there is a follower, and review fetches content ahead only then.
-The sessions feature can use it the same way, in place of the idle timer of today's overview.
+The sessions feature can use it the same way.
 
 - **The server pings every follower, and a follower answers.**
   A ping and its answer are the ping and the pong of the WebSocket.
@@ -127,8 +127,8 @@ The daemon's TCP listener has no authentication, and review will act on GitHub a
 | An operation of a feature | `POST /api/<feature>/operations` |
 | The live stream of a feature | `GET /api/<feature>/stream`, which upgrades to a WebSocket |
 
-Today's routes of `komrade-api-server` stay next to them, until [the sessions feature](#sessions-later) replaces them.
-`GET /api/health` stays for good: it is the probe of the menu bar item and of a service manager, and it is no feature.
+Today's routes of `komrade-api-server` stay next to them, on both listeners, exactly as they are.
+The session picker, the CLI and the menu bar item go on using them.
 
 ### Operations over HTTP
 
@@ -236,21 +236,24 @@ A client asks for it with `get-content`, and asks again when a `repository-chang
 
 ## Sessions, later
 
-Today's API of sessions is `komrade-api-spec`, `komrade-api-server` and `komrade-api-client`: plain routes under `/api`, an SSE stream of events, and `GET /api/overview`, which the picker reads again every few seconds.
+The desktop app will want more of the fleet than a checkout gives: whether a session is alive, which machine it is on, and a way to open it or send it text.
+That is the feature `sessions`, in `komrade_sessions_api`, `komrade_sessions_server` and `komrade_sessions_client`.
 
-It moves onto the control plane as the feature `sessions`, in `komrade_sessions_api`, `komrade_sessions_server` and `komrade_sessions_client`.
-
-| Today | As a feature |
+| It serves | As |
 |---|---|
-| `GET /api/overview`, read again and again | The live state: the [fleet view](../domains/fleet.md#fleet-view), followed. |
-| `POST /api/overview/refresh`, `POST /api/polling` | Operations. |
-| The idle timer that stops the refresh | The [followers](#followers) of the stream. |
-| `/api/machines`, `/api/pair` | Operations of `sessions`. |
-| `GET /api/events` over SSE | Changes of the live stream. |
-| The pull request of each worktree in the overview | Gone from the fleet. The picker reads it from review, by repository and branch. |
+| The [fleet view](../domains/fleet.md#fleet-view): machines, projects, worktrees and sessions | Its live state, followed. |
+| Opening a session, sending it text, starting one | Operations. |
 
-Until then, the daemon fills review's checkouts in its own process, from the worktrees and sessions it knows.
-Nothing of review waits for this move.
+- **It stands next to today's API, and replaces nothing.**
+  `komrade-api-spec`, `komrade-api-server` and `komrade-api-client` stay, with `GET /api/overview`, `POST /api/polling`, `/api/machines` and the rest.
+  The session picker, its sources and the menu bar item are not touched.
+- **It carries no pull requests.**
+  The app gets those from review.
+  The overview keeps the pull request of each worktree for the picker, from its own lookup.
+- **Nothing of review waits for it.**
+  Until it exists, the daemon fills review's checkouts in its own process, from the worktrees and sessions it knows.
+
+Whether the CLI or anything else ever moves onto it is [open](../open-questions.md#todays-api), and no step of the plan does so.
 
 ## What is left out
 
