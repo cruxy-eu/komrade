@@ -180,7 +180,7 @@ Review has two kinds of source, and each adapter has one way to what it reads:
 | Crate | Holds | Depends on |
 |---|---|---|
 | `komrade_workspace` | [The workspace context](#the-workspace-context): one trait that defines the stores of every feature, by requiring the stores trait of each. Review's is the first, and the factory's joins it later. It holds no store, no logic and no implementation: it is the one place that says what a komrade keeps. | `komrade_review` |
-| `komrade_workspace_sqlite` | The stores of a workspace in one SQLite database, `workspace.db`, at the path it is handed: the marks with the diffs of the seen marks, what each forge last said, and later the reviews with their threads and the diffs they were made on. It implements the store contracts of each feature, and the tables of one feature know nothing of another's. It does not build on `komrade-store-sqlite`, which belongs to the factory. This crate does IO. | `komrade_workspace`, `komrade_review`, `komrade-kernel` |
+| `komrade_workspace_sqlite` | The stores of a workspace in one SQLite database, `workspace.db`, at the path it is handed: the marks with the diffs of the seen marks, what each forge last said, and later the reviews with their threads and the diffs they were made on. It implements the store contracts of each feature, and the tables of one feature know nothing of another's. It does not build on `komrade-store-sqlite`: that crate is the factory's SQLite, for issues and counters, and stands on `komrade-issue`, `komrade-workflow`, `komrade-counter` and the kibernetika crates, which review must not pull in. This crate does IO. | `komrade_workspace`, `komrade_review`, `komrade-kernel` |
 
 ### HQ
 
@@ -257,6 +257,9 @@ The [plan](../plan.md#5-remove-the-dropped-crates) removes them.
 
 `komrade-factory`, `komrade-orchestrator`, `komrade-agent`, `komrade-issue`, `komrade-workflow`, `komrade-store-sqlite`, `komrade-counter`, `kibernetika-apimachinery` and `kibernetika-controller-runtime` stay in the repository for the [agent software factory](../README.md#future-the-agent-software-factory).
 Nothing in this design builds on them, and no new crate depends on one.
+One direction is set for when the factory comes back: its issues and counters become stores of the [workspace context](#the-workspace-context), and `komrade-store-sqlite`, the factory's own SQLite today, is folded into `komrade_workspace_sqlite`.
+There is then one database and one crate, and issues live on the same machine as reviews.
+No step of the plan does this, because the factory is out of scope.
 `komrade-daemon`, `komrade` and `komrade-dev` depend on them today, and that stays as it is.
 
 ## Review is a state machine
@@ -397,6 +400,10 @@ It follows the workspace context of gaslightmq.
 - **An implementation returns only the errors of its contract**, and no error names SQLite.
 - **A store checks nothing between features.**
   Review decides what a review is, and the store keeps it.
+- **There is one workspace context for all stores.**
+  When the factory comes back, its stores of issues and of counters become stores of `WorkspaceContext`.
+  `komrade-store-sqlite` is then folded into `komrade_workspace_sqlite`: one SQLite database and one crate, with issues and reviews on the same machine.
+  Until then the two stand side by side, and neither depends on the other.
 - **A workspace is on one machine.**
   Nothing copies it to another daemon.
   Which machine holds it in a fleet is [open](../open-questions.md#where-the-workspace-is-in-a-fleet), and moving it changes which implementation the binary picks, and no feature.

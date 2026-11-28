@@ -126,14 +126,6 @@ Reviews and issues are what the factory acts on, so they belong next to it, and 
 Until there is a factory, the workspace stays with the daemon the app talks to, and nothing has to move.
 When it moves, the app's daemon asks the machine that holds it, and the contracts of the stores do not change.
 
-#### One database, or one for each feature
-
-The first stores are SQLite, in one file.
-
-**Recommendation: one database for the whole workspace.**
-It is one thing to back up and one thing to move to another machine.
-Each feature has its own tables behind its own contracts, so splitting later changes the implementation and nothing else.
-
 ### About the fleet
 
 These belong to milestone 3.
@@ -209,6 +201,7 @@ These were put to Tom while the specs were written, or came from him.
 | Features are decoupled and react to each other through events. Each feature states its events, and the composition root wires the bus. | Tom: "event driven architecture: I want things to be decoupled and able to react to each other. The composition root wires up the event bus." | [Events](architecture/events.md) |
 | The mesh stays exactly as it is. | Tom's relay already runs on his home network, so the fleet at home needs no internet today. The specs had proposed to move the relay and add local discovery. | [Without the internet](architecture/fleet.md#without-the-internet) |
 | Reviews, and later issues, belong to the machine the factory runs on; for now that is the daemon the app talks to. One workspace context defines all the stores, as in gaslightmq, and the first implementation is SQLite. No store is copied between daemons. | Tom: "factories/orchestrators will run on a certain machine, so reviews/issues belong there I think? Should we have a shared workspace context which defines all the stores, just like gaslightmq? For now it does not matter much yet; it can be stored in a sqlite for now." The specs had proposed that every daemon keeps the whole review store and syncs it. | [The workspace](domains/reviewing.md#the-workspace) |
+| There is one workspace context for all stores. When the factory comes back, its stores of issues and counters become stores of `WorkspaceContext`, and `komrade-store-sqlite` is folded into `komrade_workspace_sqlite`: one SQLite database and one crate. Until then review does not build on `komrade-store-sqlite`. | That crate stands on `komrade-issue`, `komrade-workflow`, `komrade-counter` and kibernetika, which stay out of review's path, and issues and reviews belong on the same machine. No step of the plan does it, since the factory is out of scope. | [The workspace context](architecture/crates.md#the-workspace-context) |
 | A change with a checkout shows the checkout's diff, also when its pull request is behind. | Approved as proposed. | [Where a diff comes from](domains/changes.md#where-a-diff-comes-from) |
 | Merging is an optional action of a forge, in step 17. | Approved as proposed. | [Forges](domains/changes.md#forges) |
 | Events carry what makes sense for each, and the bus is in memory for now, behind a seam that a Redis or a Kafka can fill later. | Tom: "Just start simple for now, let the events carry what makes sense. It does not need to be perfect yet." | [The bus](architecture/events.md#the-bus) |

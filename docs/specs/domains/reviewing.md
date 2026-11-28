@@ -228,6 +228,8 @@ For review that is three things, each behind a contract of its own:
   See [the workspace context](../architecture/crates.md#the-workspace-context).
 - **The composition root picks what is behind them.**
   Today that is SQLite: one database file, `workspace.db`, in komrade's data directory.
+  It is review's own and does not build on `komrade-store-sqlite`, the factory's SQLite for issues and counters, so no crate of the factory is in review's path.
+  When the factory comes back, its stores join this context and that crate is folded into this one: one database for issues and reviews, on one machine.
   Tests and `komrade-dev` pick stores in memory.
   Another kind of store is another implementation of the same contracts, and no feature changes.
 - **A workspace is on one machine.**
