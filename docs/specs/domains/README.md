@@ -8,7 +8,7 @@ Each document in this directory describes one district from the [town plan](../t
 | [Reviewing](reviewing.md) | Mark, Read mark, Seen mark, Viewed mark, Content, Diff, File, Hunk, Line, New, Review, Draft review, Verdict, Thread, Anchor, Suggestion, Outdated, Review log, Kept diff, Review store, Workspace, Store, Workspace context |
 | [Fleet](fleet.md) | Machine, Mesh, Home, Forge, Repository, Worktree, Session, Project, Overview, Fleet view |
 | [HQ](hq.md) | Selection, Panel, Focus mode, Command palette, Command, Keymap, Undo history, Setting, Recently opened, Connection |
-| [Factory](factory.md), later | Issue, Workflow, Orchestrator, Agent, and the chain from an issue to a review. At the level of the town plan only. |
+| [Factories](factory.md), later | Factory, Issue, Workflow, Orchestrator, Agent, and the chain from an issue to a review. At the level of the town plan only. |
 
 The first two documents are one district, Review.
 Each document ends with the aggregates of its district: the root, its identifier, its entities and value objects, its invariants and the store that keeps it.
@@ -38,7 +38,7 @@ The composition root and the mount belong to the [architecture](../architecture/
 | **Draft review** | A review I have not finished. |
 | **Event** | A fact that a feature states: something that happened in it. The composition root routes it to the features that react. |
 | **Event bus** | What carries events inside one daemon, from the features to the routing of the composition root. In memory. |
-| **Factory** | The part of komrade, later, that turns work orders into changes by itself: issues, workflows, the orchestrator and agents. Reviews are its quality control and are not its own. |
+| **Factory** | A part of komrade, later, that turns work orders into changes by itself, with its own issues, workflows, orchestrator and agents. There can be several, each on one machine. Reviews are their quality control and are not their own. |
 | **Feature** | A named part that a daemon mounts on its control plane, with its own operations and its own live state: `review`, later `sessions`. |
 | **Feed** | The contract through which pull requests reach review. The adapter of each forge fills it, by polling or by webhooks as it chooses. |
 | **Fleet** | Every machine I run sessions on, with its sessions and worktrees. |
@@ -51,7 +51,7 @@ The composition root and the mount belong to the [architecture](../architecture/
 | **Home** | The daemon of the machine the desktop app runs on. The app talks to it alone. |
 | **HQ** | The desktop app, `komrade_hq`: where I oversee the fleet, its sessions and their pull requests. |
 | **Inbox** | The changes that concern me: the ones of my checkouts, everything stacked on them, and what is below them. |
-| **Issue** | A work order of the factory, later. One issue can produce several changes, and a change belongs to one issue at most. |
+| **Issue** | A work order of one factory, later. One issue can produce several changes, and a change belongs to one issue, and so to one factory, at most. |
 | **Kept diff** | A diff that a mark, a review or the content of a pull request names, kept under the hash of what it holds. |
 | **Live stream** | The connection over which a feature sends its state: a snapshot first, and changes after it. |
 | **Machine** | A computer that runs a komrade daemon. |

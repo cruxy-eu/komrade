@@ -66,9 +66,11 @@ See [changes](../domains/changes.md) and [reviewing](../domains/reviewing.md).
 
 ### Factory, later
 
-See [factory](../domains/factory.md).
-Its entities are not designed here.
-One thing is fixed: the link from an issue to its changes names each change by its `ChangeId`, and only the factory keeps it.
+See [factories](../domains/factory.md).
+Their entities are not designed here.
+Two things are fixed.
+A factory is defined, and named by its name on the daemon that hosts it.
+The link from an issue to its changes names each change by its `ChangeId`, and only the factory of the issue keeps it.
 
 ### HQ
 
@@ -187,4 +189,4 @@ What komrade knows falls into three kinds, by where it lives and what a restart 
 
 - Whether a change should be the same change after its branch was deleted and made again.
   This document says yes.
-- [Where the workspace is in a fleet](../open-questions.md#where-the-workspace-is-in-a-fleet), and with it which machine gives the numbers of a review log.
+- [Where reviews live with several factories](../open-questions.md#where-reviews-live-with-several-factories), and with it which daemon gives the numbers of a review log.

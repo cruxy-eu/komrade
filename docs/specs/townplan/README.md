@@ -37,7 +37,7 @@ flowchart TB
   end
 
   subgraph later["Later"]
-    FA["Factory<br/>issues · workflows · orchestrator · agents"]
+    FA["Factories<br/>each: issues · workflows · orchestrator · agents"]
   end
 
   KE["Shared kernel<br/>Repository · SessionId"]
@@ -53,7 +53,7 @@ flowchart TB
   AF -.->|pull requests| RV
   HO -->|mounts| RV
   FA -.->|starts sessions| FL
-  RV -.->|verdicts, as events routed by the daemon| FA
+  RV -.->|verdicts, routed by the daemon to the factory of the change| FA
   FA -.->|keeps issues in| WS
   RV -->|keeps marks and reviews in| WS
   HO -->|runs| FL
@@ -72,7 +72,7 @@ flowchart TB
 | [Control plane](../architecture/control-plane.md) | Generic | Feature, Operation, Answer, Live stream, Snapshot, Change, Revision, Run, Follower | Carries operations and live state between a daemon and its clients, the same way for every feature. |
 | [Daemon](../architecture/README.md#the-daemon-hosts) | Generic | Composition root, Mount, [Event bus](../architecture/events.md), Service, Health | Runs on every machine, builds each feature from its parts, hosts the control plane and routes the events of one feature to another. |
 | [Workspace](../domains/reviewing.md#the-workspace) | Generic | Store, Workspace context | Keeps what komrade must not lose: marks, what forges last said, reviews, and later the factory's issues. One context defines every store, and what is behind a store can be swapped. |
-| [Factory](../domains/factory.md), later | Core | Issue, Workflow, Orchestrator, Agent | Turns work orders into changes by itself: issues are the backlog, workflows and the orchestrator the production lines, agents the workers. Reviews are its quality control, and are not its own. |
+| [Factories](../domains/factory.md), later | Core | Factory, Issue, Workflow, Orchestrator, Agent | Turn work orders into changes by themselves. There can be several, each with its own issues (the backlog), workflows and orchestrator (the production lines) and agents (the workers), and each on one machine. Reviews are their quality control, and are not their own. |
 | [Forges](../domains/changes.md#forges) | Generic | Forge, the adapter of each kind of forge | Are where pull requests live: GitHub now, Forgejo later. Optional sources: each adds what it knows, behind [its own adapter](#every-forge-sits-behind-its-own-adapter), and review works without any. |
 
 The core districts are what this design is for.
@@ -85,8 +85,8 @@ The [plan](../plan.md) says in which step it arrives.
 The **shared kernel** is no district.
 It holds the two identifiers that more than one district names: the [`Repository`](../domains/fleet.md#repository) and the `SessionId`.
 
-The factory is a district of a later komrade.
-It is on the map so that its contracts with the others are settled now, and nothing else about it is designed here.
+Factories are a district of a later komrade.
+They are on the map so that their contracts with the others are settled now, and nothing else about them is designed here.
 
 ## Relationships
 
@@ -150,7 +150,7 @@ What I say about a change is komrade's own: comments, threads, verdicts.
 No review is posted to a forge, and no adapter of a forge has a way to take one.
 Agents act on komrade's reviews, and so will the factory.
 
-Reviews are kept in the [workspace](../domains/reviewing.md#the-workspace), which is on one machine: for now the one the app talks to, and later the one the factory runs on.
+Reviews are kept in the [workspace](../domains/reviewing.md#the-workspace) of the daemon I review on: the one the app talks to.
 
 ### One context defines every store
 
@@ -192,24 +192,29 @@ Review and the fleet never send each other an operation, and neither names the o
 - What a feature needs to ask for is a contract of its own that an adapter fills: git's side of a change, a forge's feed.
 - What I do with one key may need two features, and then the app sends two operations: it asks review for my review as text, and asks the fleet to send it to a session.
 
-### The factory builds on the others, and none builds on it
+### The factories build on the others, and none builds on them
 
-The [factory](../domains/factory.md) comes later, and it touches the other districts in four places:
+[Factories](../domains/factory.md) come later.
+There can be several, and each touches the other districts in the same four places:
 
-| The factory | Through |
+| A factory | Through |
 |---|---|
 | Starts sessions | The fleet, as anyone starts a session. A session does not know that an issue started it, beyond an owner key it does not read. |
-| Hears what I decided | Review's [verdict events](../architecture/events.md#verdicts), which the daemon routes to it. |
-| Keeps its issues and counters | Stores of the same [workspace context](../architecture/crates.md#the-workspace-context) that holds the reviews. |
-| Runs on one machine that I choose | The machine where issues and reviews live. |
+| Hears what I decided about its changes | Review's [verdict events](../architecture/events.md#verdicts). The daemon hands a verdict to the factory that owns the change, on its own machine or on another. |
+| Keeps its issues and counters | Stores of the [workspace context](../architecture/crates.md#the-workspace-context), in the workspace of the daemon that hosts it. |
+| Runs on one machine | Several factories can share a machine, or each can have its own. |
 
-- **Reviews work without the factory.**
+- **Reviews work without a factory.**
   Review lists, shows and takes reviews of every change, whoever started its session.
-  It names nothing of the factory: no issue, no workflow, no agent.
-- **The factory owns the link from an issue to its changes.**
-  It started the sessions, so it knows their branches.
-  A verdict names a change, and the factory finds the issue.
-- **Nothing in the three milestones depends on it.**
+  It names nothing of a factory: no factory, no issue, no workflow, no agent.
+- **A change belongs to one factory at most.**
+  It does so through its issue, and the changes of my own sessions belong to none.
+- **A factory owns the link from its issues to their changes.**
+  It started the sessions, so it knows their branches, and it says which changes are its own.
+  A verdict names a change, and reaches the factory that claimed it, or nobody.
+- **My reviews stay where I wrote them.**
+  They are kept by the daemon I review on, whichever factory owns the change, and a factory is handed the verdict with the review.
+- **Nothing in the three milestones depends on them.**
 
 ### The control plane stays on one machine
 

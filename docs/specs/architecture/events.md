@@ -40,7 +40,7 @@ flowchart LR
   FL["Fleet"] -->|its events| BUS
   RV["Review"] -->|its events| BUS
   ROUTE -->|CheckoutsChanged, as an input| RV
-  ROUTE -.->|ChangeApproved · ChangesRequested, later| FA["The factory, later"]
+  ROUTE -.->|ChangeApproved · ChangesRequested, later| FA["The factory of the change, later"]
 ```
 
 - **Features never name each other.**
@@ -57,7 +57,7 @@ flowchart LR
 |---|---|
 | The fleet's `CheckoutsChanged` | Review's input `CheckoutsChanged`. |
 | Review's `ChangeMoved` and the others | Nothing yet. They are there for whoever comes: the factory, a notification. |
-| Review's `ChangeApproved` and `ChangesRequested`, later | Nothing while there is no factory. With one, an input of the factory: see [verdicts](#verdicts). |
+| Review's `ChangeApproved` and `ChangesRequested`, later | Nothing while no factory claimed the change. Otherwise an input of the factory that did: see [verdicts](#verdicts). |
 
 ## Verdicts
 
@@ -70,34 +70,61 @@ When I finish a review, review states what I decided as an event about one chang
 | `ChangeCommented` | I finished a review that decides nothing. | The same. |
 
 - **A verdict is about a change, and names nothing else.**
-  Review knows no issue, no workflow and no agent, so its events cannot name one.
+  Review knows no factory, no issue, no workflow and no agent, so its events cannot name one.
 - **It names the state that was reviewed.**
   Whoever hears it can tell an approval of what is there now from an approval of what an agent has since changed.
 - **Review needs nobody to listen.**
   With no factory, the root routes a verdict nowhere, and reviewing works as it does.
 
-The [factory](../domains/factory.md), later, is the listener these are for.
-The composition root routes them to it, and the factory finds the issue of the change in the link it keeps:
+[Factories](../domains/factory.md), later, are the listeners these are for.
+There can be several, and a change belongs to one of them at most.
+
+- **A factory says which changes are its own.**
+  It keeps the link from its issues to their changes, and nobody else does.
+- **The root hands a verdict to the factory that claimed its change.**
+  A verdict of a change that no factory claimed goes nowhere.
+  The route is one arm of the root's `match`, and review has no part in choosing.
+- **The factory decides.**
+  Changes requested sends the work back to the agent: the rework loop.
+  Approved on every change of an issue moves the line on.
 
 ```mermaid
 sequenceDiagram
   participant R as Review
   participant D as Daemon, the root
-  participant F as Factory, later
+  participant F as The factory of the change
   participant L as Fleet
 
   R->>D: ChangesRequested(change, review 3, state)
-  D->>F: an input of the factory
+  Note over D: Which factory claimed this change?
+  D->>F: an input of that factory
   Note over F: This change is of issue 42.<br/>Back to the agent.
   F->>L: send the review to the session of the change
   R->>D: ChangeApproved(change, review 4, state)
-  D->>F: an input of the factory
+  D->>F: an input of that factory
   Note over F: Every change of issue 42 is approved.<br/>The line moves on.
 ```
 
-Changes requested sends the work back to the agent: the rework loop.
-Approved on every change of an issue moves the line on.
-Both decisions are the factory's, and the route is one arm of the root's `match`.
+### Verdicts on another machine
+
+A factory can run on another machine than the one I review on.
+The bus does not reach it, and it does not need to.
+
+A verdict is not only an event: it is a finished review, and finished reviews are [kept](../domains/reviewing.md#the-review-store).
+What crosses the mesh is that kept fact, and it is handed over until it has arrived.
+
+| Step | Who | Does |
+|---|---|---|
+| 1 | A machine that hosts factories | Says, with what it reports, which changes its factories own. |
+| 2 | The daemon I review on | Hands that machine each finished review of those changes, with the review itself. |
+| 3 | The machine | Confirms what it has. What is not confirmed is handed over again, also after either side was off. |
+| 4 | The machine's own daemon | Puts each one on its bus as the verdict event, and routes it to the factory of the change. |
+
+A factory hears the same event whether I reviewed on its machine or on another.
+A verdict that arrives twice names the same review of the same change, so the factory can tell.
+
+This is the one place where something a feature says leaves its machine, and it does so as state, with `komrade-protocol` carrying it.
+See [open questions](../open-questions.md#events-across-machines).
 
 ## The bus
 
@@ -116,8 +143,8 @@ It is in memory, and that is all it is for now.
   The bus carries facts between features inside a daemon.
   The control server reads neither events nor the bus.
 - **It does not cross machines.**
-  Daemons exchange what they know as state: a machine's report, the diff of a worktree.
-  Whether events should travel over the mesh too is [open](../open-questions.md#events-across-machines), and nothing depends on it.
+  Daemons exchange what they know as state: a machine's report, the diff of a worktree, and later a [finished review for a factory elsewhere](#verdicts-on-another-machine).
+  Whether anything should travel over the mesh as an event is [open](../open-questions.md#events-across-machines), and nothing in the three milestones depends on it.
 
 ## What it replaces
 

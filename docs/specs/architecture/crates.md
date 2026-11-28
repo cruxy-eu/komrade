@@ -258,10 +258,11 @@ The [plan](../plan.md#5-remove-the-dropped-crates) removes them.
 
 `komrade-factory`, `komrade-orchestrator`, `komrade-agent`, `komrade-issue`, `komrade-workflow`, `komrade-store-sqlite`, `komrade-counter`, `kibernetika-apimachinery` and `kibernetika-controller-runtime` stay in the repository for the [agent software factory](../README.md#future-the-agent-software-factory).
 Nothing in this design builds on them, and no new crate depends on one.
-The [town plan](../townplan/README.md#the-factory-builds-on-the-others-and-none-builds-on-it) has the factory as a district, marked later, with its contracts to the others: it starts sessions through the fleet, hears review's verdict events, and keeps its stores in the workspace.
-Its own design and its crates are not in these specs.
+The [town plan](../townplan/README.md#the-factories-build-on-the-others-and-none-builds-on-them) has factories as a district, marked later, with their contracts to the others: a factory starts sessions through the fleet, hears review's verdict events for its own changes, and keeps its stores in the workspace of its daemon.
+There can be several.
+Their own design and their crates are not in these specs.
 One direction is set for when the factory comes back: its issues and counters become stores of the [workspace context](#the-workspace-context), and `komrade-store-sqlite`, the factory's own SQLite today, is folded into `komrade_workspace_sqlite`.
-There is then one database and one crate, and issues live on the same machine as reviews.
+There is then one crate, and one database for each daemon.
 No step of the plan does this, because the factory is out of scope.
 `komrade-daemon`, `komrade` and `komrade-dev` depend on them today, and that stays as it is.
 
@@ -412,12 +413,13 @@ It follows the workspace context of gaslightmq.
   The invariants of an aggregate are kept by its root, in the sans-IO crate.
   A store is handed a root that is right, and hands back what it was given.
 - **There is one workspace context for all stores.**
-  When the factory comes back, its stores of issues and of counters become stores of `WorkspaceContext`.
-  `komrade-store-sqlite` is then folded into `komrade_workspace_sqlite`: one SQLite database and one crate, with issues and reviews on the same machine.
+  When factories come, their stores of issues and of counters become stores of `WorkspaceContext`.
+  `komrade-store-sqlite` is then folded into `komrade_workspace_sqlite`: one crate, and one SQLite database for each daemon.
   Until then the two stand side by side, and neither depends on the other.
-- **A workspace is on one machine.**
-  Nothing copies it to another daemon.
-  Which machine holds it in a fleet is [open](../open-questions.md#where-the-workspace-is-in-a-fleet), and moving it changes which implementation the binary picks, and no feature.
+- **A daemon has one workspace.**
+  It holds what that daemon makes: my reviews and marks where I review, and the issues of the factories a daemon hosts.
+  Nothing copies a workspace to another daemon.
+  Whether reviews should live next to the factory of their change instead is [open](../open-questions.md#where-reviews-live-with-several-factories), and the answer changes which daemon keeps them, and no contract.
 
 ## The IO edge
 

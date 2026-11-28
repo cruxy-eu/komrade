@@ -220,7 +220,7 @@ The design holds for that because of where each fact lives.
 | A worktree and the branch it has checked out | On its machine | The daemon of that machine |
 | Whether a session is alive | On its machine | The daemon of that machine |
 | A pull request, its checks, its description | On its forge | Review, through the adapter of that forge, and from what it kept |
-| My reviews: comments, threads, verdicts | In komrade's workspace, on one machine | Review, in the daemon that holds the workspace: for now the home daemon |
+| My reviews: comments, threads, verdicts | In the workspace of the daemon I review on | Review, in the home daemon |
 | What I read and saw | In the same workspace | The same |
 | What I look at | In the app | The app |
 
@@ -259,13 +259,14 @@ flowchart LR
   Its daemon reports what git knows of each change with its worktrees, and answers a request for the diff of one, over the mesh.
   The home daemon hands both to review through the same contract that git fills for its own machine, so review cannot tell the two apart.
   The first version reads the checkouts of the home machine alone: a checkout elsewhere gets its diff in [a later step](../plan.md#19-changes-on-other-machines).
-- **The workspace is on one machine.**
+- **A daemon has one workspace.**
   My reviews and my marks are kept by the daemon the app talks to, in its [workspace](../domains/reviewing.md#the-workspace).
-  Later they belong to the machine the [factory](../domains/factory.md) runs on, next to its issues: see [reviews in a fleet](../domains/reviewing.md#reviews-in-a-fleet).
-  Nothing copies them between daemons.
+  A daemon that hosts a [factory](../domains/factory.md), later, keeps that factory's issues in its own.
+  Nothing copies a workspace between daemons: see [reviews in a fleet](../domains/reviewing.md#reviews-in-a-fleet).
   An agent on the devbox hears of a review when I hand it to its session.
 - **Only what a machine alone knows crosses the mesh.**
   Daemons exchange reports and diffs of worktrees, in `komrade-protocol`.
+  Later, a finished review is handed to the machine of the factory that owns its change: see [verdicts on another machine](events.md#verdicts-on-another-machine).
   No operation and no pull request travels between machines.
 - **The app never talks to another machine.**
   Its home reaches the fleet for it.

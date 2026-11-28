@@ -127,16 +127,22 @@ What I want is to press approve once: HQ can offer "approve the stack" as one op
 The factory then hears one verdict for each change, and decides about the issue itself, as it does anyway.
 It is a question for when the factory exists.
 
-#### Where the workspace is in a fleet
+#### Where reviews live with several factories
 
-The [workspace](domains/reviewing.md#the-workspace) holds my reviews and my marks, and later the factory's issues.
-It is on one machine: today the one whose daemon the app talks to.
-With several machines, which one holds it?
+There can be several factories, on several machines.
+Tom said, with one factory in mind, that reviews and issues belong on the machine the factory runs on.
+With several, the reviews of factory A's changes would be on A's machine, those of B's on B's, and those of my own sessions somewhere else.
 
-**Recommendation: the machine the factory and its orchestrator run on, decided when the factory is designed.**
-Reviews and issues are what the factory acts on, so they belong next to it, and a factory runs on one machine so that a laptop can sleep.
-Until there is a factory, the workspace stays with the daemon the app talks to, and nothing has to move.
-When it moves, the app's daemon asks the machine that holds it, and the contracts of the stores do not change.
+**Recommendation: my reviews live in the workspace of the daemon I review on, all of them, and a factory's issues live in the workspace of the daemon that hosts it.**
+Review then keeps one store, and never has to learn which factory owns a change in order to save a comment.
+I can review when a factory's machine cannot be reached.
+A factory gets what it acts on handed to it: the verdict, with the review.
+
+The other way, each review kept next to the factory of its change, puts issues and their reviews in one database.
+It makes review ask "whose change is this" before it can keep anything, which is the one thing review is not to know, and it leaves the reviews of my own sessions in a third place.
+
+This revises what was settled for one factory, so it wants a decision.
+Nothing in the three milestones depends on it: there is one workspace, with the daemon the app talks to, until a factory exists.
 
 ### About the fleet
 
@@ -145,12 +151,20 @@ These belong to milestone 3.
 #### Events across machines
 
 The [event bus](architecture/events.md) is inside one daemon.
-Should an event of one machine, such as a session that started, reach the daemons of other machines?
+Factories can run on other machines than the one I review on, and a factory has to hear the verdicts of its changes.
+So one thing a feature says must reach another machine.
 
-**Recommendation: not now, and probably not as events.**
-What machines owe each other is state: a report of what is there, the diff of a worktree.
-State can be asked for again after a machine was away, and an event that was missed is gone.
-If a use comes up that needs it, a daemon can put what another machine reports on its own bus, and no feature would know the difference.
+**Recommendation: no bus between machines; a verdict crosses the mesh as a kept fact that is handed over until it has arrived.**
+An event that was missed is gone, and a verdict must not be missed: a machine can be off when I finish a review.
+A verdict is a finished review, and finished reviews are kept.
+So the daemon I review on hands a factory's machine the finished reviews of the changes that machine claimed, and remembers how far that machine has confirmed.
+On the other side, the daemon puts each one on its own bus as the verdict event, and its factories never know it came from elsewhere.
+
+Three things follow, and each is the fleet's to settle:
+
+- The daemon I review on must reach the factory's machine, so it must have added it.
+- A machine says which changes its factories own, with what it reports.
+- What machines owe each other stays state, a report, a diff, a finished review, and no other event crosses the mesh until a use asks for it.
 
 #### The machine protocol
 
@@ -212,10 +226,11 @@ These were put to Tom while the specs were written, or came from him.
 | Looking comes first: the inbox, the diff, the overview, the stacks and what is new since my last look are milestone 1. Review feedback is milestone 2. | Tom: "Review feedback is not high priority yet. I want the inbox + code diff/overview/changes/stacks first, so basically to see what the sessions have changed." | [Milestones](plan.md#milestones) |
 | Features are decoupled and react to each other through events. Each feature states its events, and the composition root wires the bus. | Tom: "event driven architecture: I want things to be decoupled and able to react to each other. The composition root wires up the event bus." | [Events](architecture/events.md) |
 | The mesh stays exactly as it is. | Tom's relay already runs on his home network, so the fleet at home needs no internet today. The specs had proposed to move the relay and add local discovery. | [Without the internet](architecture/fleet.md#without-the-internet) |
-| Reviews, and later issues, belong to the machine the factory runs on; for now that is the daemon the app talks to. One workspace context defines all the stores, as in gaslightmq, and the first implementation is SQLite. No store is copied between daemons. | Tom: "factories/orchestrators will run on a certain machine, so reviews/issues belong there I think? Should we have a shared workspace context which defines all the stores, just like gaslightmq? For now it does not matter much yet; it can be stored in a sqlite for now." The specs had proposed that every daemon keeps the whole review store and syncs it. | [The workspace](domains/reviewing.md#the-workspace) |
+| Reviews, and later issues, belong to the machine the factory runs on; for now that is the daemon the app talks to. With several factories this is [open again](#where-reviews-live-with-several-factories). One workspace context defines all the stores, as in gaslightmq, and the first implementation is SQLite. No store is copied between daemons. | Tom: "factories/orchestrators will run on a certain machine, so reviews/issues belong there I think? Should we have a shared workspace context which defines all the stores, just like gaslightmq? For now it does not matter much yet; it can be stored in a sqlite for now." The specs had proposed that every daemon keeps the whole review store and syncs it. | [The workspace](domains/reviewing.md#the-workspace) |
 | There is one workspace context for all stores. When the factory comes back, its stores of issues and counters become stores of `WorkspaceContext`, and `komrade-store-sqlite` is folded into `komrade_workspace_sqlite`: one SQLite database and one crate. Until then review does not build on `komrade-store-sqlite`. | That crate stands on `komrade-issue`, `komrade-workflow`, `komrade-counter` and kibernetika, which stay out of review's path, and issues and reviews belong on the same machine. No step of the plan does it, since the factory is out of scope. | [The workspace context](architecture/crates.md#the-workspace-context) |
 | A change with a checkout shows the checkout's diff, also when its pull request is behind. | Approved as proposed. | [Where a diff comes from](domains/changes.md#where-a-diff-comes-from) |
 | Merging is an optional action of a forge, in step 17. | Approved as proposed. | [Forges](domains/changes.md#forges) |
+| There can be several factories. Each has its own issues, workflows, orchestrator and agents, and runs on one machine; a change belongs to one factory at most. | Tom: "There can be multiple factories." | [Factories](domains/factory.md) |
 | Events carry what makes sense for each, and the bus is in memory for now, behind a seam that a Redis or a Kafka can fill later. | Tom: "Just start simple for now, let the events carry what makes sense. It does not need to be perfect yet." | [The bus](architecture/events.md#the-bus) |
 
 ### By these specs

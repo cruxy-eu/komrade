@@ -238,20 +238,25 @@ For review that is five kinds of thing, each an [aggregate](#aggregates) behind 
   When the factory comes back, its stores join this context and that crate is folded into this one: one database for issues and reviews, on one machine.
   Tests and `komrade-dev` pick stores in memory.
   Another kind of store is another implementation of the same contracts, and no feature changes.
-- **A workspace is on one machine.**
-  For now that is the machine whose daemon the app talks to.
+- **A daemon has one workspace.**
+  Mine is the one of the daemon the app talks to.
+  A daemon that hosts a factory keeps that factory's issues in its own.
 
 ### Reviews in a fleet
 
-Reviews, and later issues, belong where the factory that acts on them runs.
-A factory and its orchestrator will run on one machine, and its workspace is on that machine.
+Every daemon has one workspace, and my reviews are in the workspace of the daemon I review on: the one the app talks to.
 
-- **For now there is one workspace**, in the daemon the app talks to.
-  An agent on another machine hears of a review when I hand it over, as text, through the fleet.
-- **Which machine holds the workspace in a fleet is not decided.**
-  It is decided with the factory: see [open questions](../open-questions.md#where-the-workspace-is-in-a-fleet).
-- **Nothing copies the workspace between machines.**
-  A daemon that wants what another machine's workspace holds asks that machine.
+- **All my reviews are there**, whichever [factory](factory.md) owns the change, and also when none does.
+  Review never has to know who owns a change, and I can review with no other machine reachable.
+- **A factory keeps its issues in the workspace of its own daemon.**
+  Several factories on several machines are several workspaces.
+- **A factory on another machine is handed what I decided.**
+  The verdict of a review reaches it with the review itself, over the mesh, and is handed over again until it has arrived.
+  See [verdicts on another machine](../architecture/events.md#verdicts-on-another-machine).
+- **An agent on another machine hears of a review when it is handed over**, as text, through the fleet.
+- **Nothing copies a workspace between machines.**
+
+Whether reviews should rather live next to the factory that owns the change is [open](../open-questions.md#where-reviews-live-with-several-factories).
 
 ## Aggregates
 
@@ -355,4 +360,4 @@ Open:
 
 - [What makes a change unread.](../open-questions.md#what-makes-a-change-unread)
 - [What others wrote on a forge.](../open-questions.md#what-others-wrote-on-a-forge)
-- [Where the workspace is in a fleet.](../open-questions.md#where-the-workspace-is-in-a-fleet)
+- [Where reviews live with several factories.](../open-questions.md#where-reviews-live-with-several-factories)
