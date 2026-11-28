@@ -294,7 +294,7 @@ Every location comes from `komrade-dirs`: a binary resolves the directories once
 
 ## Configuration
 
-Review reads its settings from `[review]` in komrade's `config.toml`.
+Review reads its settings from `[review]` in the global configuration, `~/.config/komrade/config.toml`, and from no repository's `.komrade.toml`.
 The binary reads the file, and hands each part its own configuration.
 
 | Setting | Meaning | Default |
@@ -305,7 +305,7 @@ The binary reads the file, and hands each part its own configuration.
 | `review.pull_request_limit` | The most open pull requests read of one repository. | 200 |
 | `review.fetch_ahead` | How many unread changes have their content fetched before I open them. | 10 |
 | `review.keep_marks` | How long the marks and the reviews of a change are kept once its branch has no checkout and no open pull request. | 30 days |
-| `review.forges.<host>` | A forge other than `github.com`: its kind, and where its token is. | None |
+| `review.forges."<host>"` | A forge other than `github.com`, by the host of its remotes: its kind, and its token. In the global configuration alone. | None. `github.com` is built in and has no entry. |
 
 Nothing tunable is a constant in the code: an interval, a limit or a size that someone may want to change is a setting with a name and a default.
 

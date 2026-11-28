@@ -202,16 +202,6 @@ A GitHub App is installed once per organisation.
 Its webhooks need an address on the internet, and a daemon on a laptop has none: a small relay takes them, and the home daemon connects out to it.
 A Forgejo in the homelab reaches a daemon on the same network directly, so its adapter can listen from the start.
 
-#### How a forge is set up
-
-`github.com` is known to be GitHub.
-Any other host has to be named once, with its kind and its token: `[review.forges."forgejo.home.lan"]`.
-
-**Recommendation: one entry per host in the configuration, and nothing per repository.**
-A host cannot be told to be a Forgejo from its name, and asking it costs a request to a server that may not want one.
-The token is named by a file or a variable, and is never in `config.toml` itself.
-The decision is due with [step 23](plan.md#23-forgejo).
-
 ## Settled
 
 ### By the epic
@@ -240,6 +230,7 @@ These were put to Tom while the specs were written, or came from him.
 | Today's `komrade-api-*` does not move onto the control plane. The sessions feature stands next to it. | The session picker reads through it, and the picker is not changed. | [Sessions, later](architecture/control-plane.md#sessions-later) |
 | A checkout is listed with its diff, read through git, whether it has a pull request or not. | Tom: "if there is no PR yet, I should be able to view the diff from a local checkout." | [Change](domains/changes.md#change) |
 | Review is generic over forges. One adapter for each kind of forge, which chooses itself whether it polls or listens. A repository's forge follows from its remote. | Tom will run a Forgejo in his homelab next to GitHub. | [Forges](domains/changes.md#forges) |
+| A forge is detected from the host of a repository's `origin` remote. `github.com` is GitHub and needs no configuration. Any other forge is named once, by host, with its kind and its token, in the global `~/.config/komrade/config.toml`, and never in a repository's `.komrade.toml`. A host that is neither has no forge, and its repositories work from git alone. | Tom: "just have it in my global config and detect from the remote. GitHub is from github.com, that does not even need to be configured, and Forgejo will be something on my home network / cruxy.eu domain." | [Forge](domains/fleet.md#forge) |
 | GitHub is reached through `komrade-github` alone. | Tom: "github goes via komrade_github crate, not gh". | [Every forge sits behind its own adapter](townplan/README.md#every-forge-sits-behind-its-own-adapter) |
 | `komrade-github` keeps reaching GitHub through the `gh` CLI. What the adapter needs is added next to what the crate has. | Review cannot tell how the crate reaches GitHub, and the overview that the session picker reads goes through the same code, which is not to change. | [Existing crates](architecture/crates.md#sessions-in-tmux-and-what-they-stand-on) |
 | komrade is the source of truth for reviews. Every review lives in komrade, on a change with or without a pull request, and none is posted to a forge. Agents now, and the factory later, act on komrade's reviews. | Tom: "I am doing reviews in our own komrade review thing and the agentic software factory will work based on my reviews in komrade, not the ones in GitHub." | [Reviews](domains/reviewing.md#reviews) |

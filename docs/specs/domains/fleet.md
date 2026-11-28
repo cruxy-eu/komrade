@@ -41,16 +41,22 @@ Its home reaches the other machines for it.
 A forge is a place where repositories live, with their pull requests: GitHub, or a Forgejo in a homelab.
 Its identity is its host: `github.com`, `forgejo.home.lan`.
 
-- **A repository's forge is the host in its name.**
-  Nobody says per repository where it lives: `github.com/cruxy-eu/komrade` is on GitHub because its remote says so.
+- **A repository's forge is detected from its remote.**
+  The host of its `origin` remote says where it lives: `github.com/cruxy-eu/komrade` is on GitHub because its remote says so.
+  Nobody says it per repository, and nothing about a forge is in a repository's `.komrade.toml`.
 - **A forge has a kind**, which says how it is spoken to: GitHub, Forgejo.
-  `github.com` is known to be GitHub.
-  Any other host is named once, with its kind, in `[review.forges]` of the configuration of the machine that asks it.
+
+| The host of the remote | The forge | Configured |
+|---|---|---|
+| `github.com` | GitHub, through `komrade-github`. | Nowhere. It is built in. |
+| A host named in the global configuration | The kind that the configuration says, such as a Forgejo on the home network. | Once, by host, with its kind and its token: `[review.forges."<host>"]` in `~/.config/komrade/config.toml`. |
+| Any other host | None. The repository works from git alone. | Nowhere. |
+
 - **A machine can have several forges**, and a fleet can too.
   Each repository is asked at its own.
 - **A forge is never needed.**
   It is a source that adds what it knows, and a forge on the home network is reached without the internet.
-- **A host that no forge is set up for is only a name.**
+- **A host without a forge is only a name.**
   Its repositories have checkouts and [changes](changes.md#change), read from git, and no pull requests.
 
 The fleet only reads the host.

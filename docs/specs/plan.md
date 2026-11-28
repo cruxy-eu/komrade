@@ -382,7 +382,7 @@ Depends on: 12, and on [how webhooks reach the daemon](open-questions.md#how-web
 Delivers:
 
 - `komrade_review_forgejo`: Forgejo as a forge of review, filling the feed and the content over Forgejo's API.
-- `[review.forges.<host>]` in the configuration: the kind of a host, and where its token is.
+- `[review.forges."<host>"]` in the global `~/.config/komrade/config.toml`: the kind of a host, and its token.
 - `komrade daemon` builds an adapter for each such host.
 
 Nothing in `komrade_review`, the API or the app changes in this step.
