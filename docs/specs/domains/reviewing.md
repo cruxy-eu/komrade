@@ -25,7 +25,7 @@ They are the only state of review that survives a restart.
 A pull request is **unread** when it has no read mark, or when its head commit is another one than its read mark names.
 
 - **Reading sets the mark to the head commit.**
-  Opening a pull request reads it, when the [setting](desktop.md#settings) says so.
+  Opening a pull request reads it, when the [setting](hq.md#settings) says so.
   Otherwise viewing its last file or finishing a review does.
   The app sends the operation in each case, so the setting stays a matter of the app.
 - **I can mark a pull request unread again.**

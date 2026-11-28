@@ -189,7 +189,7 @@ The inbox has one group for each repository that has an entry in it.
 A group is shown under the name of the [project](fleet.md#project) that holds a worktree of the repository on the machine of the app, and under `owner/name` when no project does.
 The aliases of that project find the group in a search, as they do in the session picker.
 
-The order of the groups, and the pull requests I opened last on top, are a matter of [the app](desktop.md#the-inbox-list).
+The order of the groups, and the pull requests I opened last on top, are a matter of [the app](hq.md#the-inbox-list).
 Review lists the groups by repository, and the stacks of a group by the number of their root, with the stacks whose root is a local change after them, by branch.
 
 ### What an entry holds

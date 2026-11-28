@@ -1,7 +1,7 @@
 # komrade design specs
 
 komrade runs agent sessions in tmux, in git worktrees, on any number of machines.
-It gets a native desktop app for reviewing the pull requests those sessions open: it lists the pull requests of my sessions and everything stacked on them, keeps that list current by itself, and opens a pull request on its diff at once.
+It gets a native desktop app, komrade HQ, for reviewing the pull requests those sessions open: it lists the pull requests of my sessions and everything stacked on them, keeps that list current by itself, and opens a pull request on its diff at once.
 A session that has no pull request yet is listed too, with the diff of its checkout.
 
 These specs describe the design of both: the sessions and the fleet, which exist, and the PR review app, which is the next thing to build.
@@ -32,7 +32,7 @@ A **Mark** remembers what I read and what I reviewed, so a pull request is unrea
 **Review** holds all of this as one state machine without IO.
 A **Feed** hands it the pull requests, by polling first and by webhooks later, and nothing else knows how they arrive.
 The daemon hosts the **Control plane** and mounts review on it as a **Feature**.
-The **Desktop app** follows the feature's **Live stream** and sends it **Operations**, and talks to nothing else.
+**HQ**, the desktop app, follows the feature's **Live stream** and sends it **Operations**, and talks to nothing else.
 
 ## Design principles
 

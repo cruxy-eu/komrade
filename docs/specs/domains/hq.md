@@ -1,6 +1,8 @@
-# Desktop app
+# HQ
 
-The desktop app is how I look at review.
+HQ is the desktop app: where I oversee the fleet, its sessions and their pull requests.
+Its crates are `komrade_hq` and `komrade_hq_state`.
+It is how I look at review.
 It is a native window, in the dark and dense look of Linear, and every part of it answers to a key.
 The chosen design is the mockup [`pr-review-v2.html`](../pr-review-v2.html).
 
@@ -133,7 +135,7 @@ The bindings are fixed in the first version.
 ## Settings
 
 A setting is a default that a key can override for the moment.
-The app keeps the settings in a file of its own, `desktop.toml`, in komrade's configuration directory.
+The app keeps the settings in a file of its own, `hq.toml`, in komrade's configuration directory.
 
 | Setting | Values | Default |
 |---|---|---|
@@ -166,7 +168,7 @@ The app follows the live stream of its [home](fleet.md#mesh) daemon.
 ## The app as state
 
 All of the above is state and rules, and none of it needs a window.
-The crate `komrade_desktop_state` holds it: the selection, the panels, focus mode, the search, the palette, the keymap, the settings and the state of the connection.
+The crate `komrade_hq_state` holds it: the selection, the panels, focus mode, the search, the palette, the keymap, the settings and the state of the connection.
 
 It takes two kinds of input: a command that I gave, and a message that a live stream or an answer brought.
 It returns what the window shows now, and which operations to send.
@@ -177,7 +179,7 @@ See [the crate layout](../architecture/crates.md#the-app-is-state-and-a-shell).
 
 Decided:
 
-- The app is `komrade_desktop`, on `gpui` and `gpui-component`, macOS first.
+- The app is `komrade_hq`, on `gpui` and `gpui-component`, macOS first.
 - The design is version 2 of the mockups, with its command palette.
 - There is no navigation sidebar, only the inbox.
 - Settings decide the defaults, and keys override them.

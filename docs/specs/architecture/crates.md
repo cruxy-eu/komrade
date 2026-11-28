@@ -108,10 +108,10 @@ flowchart BT
   CA["Control plane, types<br/>komrade_control_api"]
   L["Logic<br/>komrade_review · komrade_review_diff · komrade_sessions (later)"]
   A["Feature APIs<br/>komrade_review_api · komrade_sessions_api (later)"]
-  S["App state<br/>komrade_desktop_state"]
+  S["App state<br/>komrade_hq_state"]
   IO["IO edge<br/>komrade_control_server · komrade_control_client<br/>komrade_review_server · komrade_review_client<br/>komrade_review_feed_poll · komrade_review_github · komrade_review_git<br/>komrade_review_memory · komrade-github · komrade-git"]
   H["Host<br/>komrade-daemon"]
-  B["Applications<br/>komrade · komrade-dev · komrade_desktop"]
+  B["Applications<br/>komrade · komrade-dev · komrade_hq"]
 
   L --> K
   A --> K
@@ -157,12 +157,12 @@ Of the logic, the app state names `komrade_review_diff` alone.
 | `komrade_review_git` | The [local changes](../domains/pull-requests.md#local-change) of the checkouts of its own machine, through `komrade-git`: for each checkout it is handed, the base, the head commit, the commits ahead and unpushed, whether something is uncommitted, and the hash of the diff, taken again at an interval, and the diff of one checkout against its base as patches. It resolves the base of a checkout that names none to the default branch of its clone. It knows no pull request and never asks GitHub. This crate does IO. | `komrade_review`, `komrade-git`, `komrade-kernel` |
 | `komrade_review_feed_webhook` | Later. The feed from GitHub's webhooks: it keeps the summaries of each watched repository, applies what GitHub tells it and delivers the result, and asks for a repository once to start. This crate does IO. | `komrade_review`, `komrade-kernel` |
 
-### Desktop app
+### HQ
 
 | Crate | Holds | Depends on |
 |---|---|---|
-| `komrade_desktop_state` | [The app as state](../domains/desktop.md#the-app-as-state): the selection, the arrangement of the inbox with its groups, its recently opened and its search, the panels, focus mode, the command palette, the commands and the keymap, the settings, and the state of the connection. It takes a command or a message of review, and returns what the window shows and which operations to send. It also holds pull requests and content to show without a daemon, as values of the wire types. | `komrade_review_api`, `komrade_review_diff`, `komrade_control_api`, `komrade-kernel` |
-| `komrade_desktop` | The binary `komrade_desktop`: the window on `gpui` and `gpui-component`, its elements, its theme, and the dispatch of keys to commands. It runs the tasks that send operations and follow the live stream, and hands what arrives to the state. It reads and writes the settings and the recently opened, at the paths of `komrade-dirs`. It decides nothing that the state can decide. This crate does IO. | `komrade_desktop_state`, `komrade_review_client`, `komrade_control_client`, `komrade-dirs`, `komrade-logging` |
+| `komrade_hq_state` | [The app as state](../domains/hq.md#the-app-as-state): the selection, the arrangement of the inbox with its groups, its recently opened and its search, the panels, focus mode, the command palette, the commands and the keymap, the settings, and the state of the connection. It takes a command or a message of review, and returns what the window shows and which operations to send. It also holds pull requests and content to show without a daemon, as values of the wire types. | `komrade_review_api`, `komrade_review_diff`, `komrade_control_api`, `komrade-kernel` |
+| `komrade_hq` | The binary `komrade_hq`: the window on `gpui` and `gpui-component`, its elements, its theme, and the dispatch of keys to commands. It runs the tasks that send operations and follow the live stream, and hands what arrives to the state. It reads and writes the settings and the recently opened, at the paths of `komrade-dirs`. It decides nothing that the state can decide. This crate does IO. | `komrade_hq_state`, `komrade_review_client`, `komrade_control_client`, `komrade-dirs`, `komrade-logging` |
 
 ### Sessions, later
 
@@ -277,7 +277,7 @@ The sketch shows the shape of the interface, not its final names.
   A test hands in deliveries and checkouts, and compares the inbox that comes out.
 
 `komrade_review_diff` is plain functions and holds no state.
-`komrade_desktop_state` has the same shape as review: [the app is state and a shell](#the-app-is-state-and-a-shell).
+`komrade_hq_state` has the same shape as review: [the app is state and a shell](#the-app-is-state-and-a-shell).
 
 ## The contracts of review
 
@@ -337,7 +337,7 @@ The crates that do IO are async, and run on Tokio.
 | `komrade_review_git` | Timers, and the repositories of the checkouts through `komrade-git`. |
 | `komrade_review_memory` | None outside its process: it awaits its own channels. |
 | `komrade-github` | The `gh` process. |
-| `komrade_desktop` | The window, the keys, timers, and files of its own. |
+| `komrade_hq` | The window, the keys, timers, and files of its own. |
 
 - **The edge waits, and a sans-IO crate decides.**
   A task in the edge waits for a channel, a timer or a process.
@@ -351,10 +351,10 @@ The crates that do IO are async, and run on Tokio.
 
 ## The app is state and a shell
 
-`komrade_desktop_state` is to the app what `komrade_review` is to the daemon.
+`komrade_hq_state` is to the app what `komrade_review` is to the daemon.
 
 ```rust
-impl Desktop {
+impl Hq {
     pub fn handle(&mut self, input: Input) -> Effects;
     pub fn view(&self) -> View<'_>;
 }
@@ -377,14 +377,14 @@ The sketch shows the shape of the interface, not its final names.
 | Open a page | Opens a pull request on GitHub in the browser. |
 
 `view` is what the window shows now: the rows of the inbox with their indent and their icons, the strip, the files, the lines of the diff in the layout that was asked for, the entries of the palette, the hints.
-`komrade_desktop` draws it with gpui and holds nothing else worth testing.
+`komrade_hq` draws it with gpui and holds nothing else worth testing.
 
 - **A key becomes a command in the shell, and a command becomes a change in the state.**
   The keymap is data of the state, so a test asks what `J` does in focus mode.
 - **The state names the wire types of review.**
   It depends on `komrade_review_api` for them, and not on `komrade_review_client`, which does IO.
 - **The app works without a daemon.**
-  `komrade_desktop --fixtures` hands the state the pull requests it holds itself, as if a stream had brought them.
+  `komrade_hq --fixtures` hands the state the pull requests it holds itself, as if a stream had brought them.
 
 ## The workspace
 
@@ -392,7 +392,7 @@ The sketch shows the shape of the interface, not its final names.
 komrade/                              # bin `komrade`: the CLI and `komrade daemon`
 komrade-dev/                          # bin `komrade-dev`
 komrade-menubar/                      # bin `komrade-menubar`
-komrade_desktop/                      # bin `komrade_desktop`: the gpui app
+komrade_hq/                      # bin `komrade_hq`: the gpui app
 xtask/                                # the checks
 crates/
 ├── komrade_control/
@@ -410,7 +410,7 @@ crates/
 │   ├── komrade_review_git/
 │   └── komrade_review_memory/
 │   # later: komrade_review_feed_webhook/
-├── komrade_desktop_state/
+├── komrade_hq_state/
 ├── komrade_sessions/                 # later
 │   ├── komrade_sessions/
 │   ├── komrade_sessions_api/
@@ -423,7 +423,7 @@ The workspace lists the groups next to `crates/*`: `"crates/komrade_control/*"`,
 A group directory has no `Cargo.toml`.
 The first step that adds one checks with `cargo metadata` that `crates/*` skips it, and lists the existing crates one by one if it does not.
 
-`komrade_desktop_state` is no group: it is one crate, and its directory is its name.
+`komrade_hq_state` is no group: it is one crate, and its directory is its name.
 It is under `crates/` because it is a library, as every deliverable is at the top level.
 
 ## Where this differs from the epic
@@ -439,8 +439,8 @@ The sans-IO rule and the fleet change it in these places:
 | — | `komrade_review_memory` holds the contracts of review in memory. | They have async bodies, so they cannot be in the sans-IO `komrade_review`, and no check makes an exception. |
 | Every diff comes from GitHub. | `komrade_review_git` fills a contract `LocalChanges`: a checkout without a pull request is listed, and its diff is read through `komrade-git`. | Tom: "if there is no PR yet, I should be able to view the diff from a local checkout." |
 | The feed is the only way to GitHub. | `komrade_review_github` fills two more contracts: the content, and later the actions. | The heavy data and the writes stay on `gh` when the feed becomes webhooks. |
-| `komrade_desktop` is the app. | `komrade_desktop_state` holds what the app decides, and `komrade_desktop` draws. | What the app decides is tested without a window. |
-| The app depends on `komrade_review_client` alone. | `komrade_desktop_state` depends on `komrade_review_api`. | A sans-IO crate cannot depend on a crate that does IO. `komrade_desktop` still reaches the daemon through the client alone. |
+| `komrade_hq` is the app. | `komrade_hq_state` holds what the app decides, and `komrade_hq` draws. | What the app decides is tested without a window. |
+| The app depends on `komrade_review_client` alone. | `komrade_hq_state` depends on `komrade_review_api`. | A sans-IO crate cannot depend on a crate that does IO. `komrade_hq` still reaches the daemon through the client alone. |
 | `komrade_sessions_api`, `_server`, `_client`. | Also `komrade_sessions`, for the fleet view. | Merging the reports of several machines is logic. |
 | Today's `komrade-api-*` move onto the control plane as `komrade_sessions_*`. | The sessions feature stands next to `komrade-api-*`, which stay. | The session picker and its sources are not changed. |
 | The feed polls through `komrade-github`. | It does, by repository name, and `komrade-github` keeps its lookup per worktree and its cache for the overview. | The same. |

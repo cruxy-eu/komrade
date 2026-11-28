@@ -107,7 +107,7 @@ flowchart LR
   own["Own machine<br/>registry · worktrees · tmux"] --> FV
   dev["devbox<br/>over the mesh"] -.->|later| FV
   FV -->|checkouts| RV["Review"]
-  FV -.->|live stream, later| APP["Desktop app"]
+  FV -.->|live stream, later| APP["HQ"]
 ```
 
 - **Every machine reports for itself.**

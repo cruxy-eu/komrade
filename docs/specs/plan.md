@@ -54,8 +54,8 @@ flowchart LR
 
 Delivers:
 
-- `komrade_desktop_state`: the inbox as state over pull requests it holds itself, with groups, stacks as trees, unread, `Unread` and `All`, the selection, `J` and `K`, and `/` with words in any order.
-- `komrade_desktop`: a gpui window in the look of the mockup, with the inbox, the strip of the selected pull request and the hints.
+- `komrade_hq_state`: the inbox as state over pull requests it holds itself, with groups, stacks as trees, unread, `Unread` and `All`, the selection, `J` and `K`, and `/` with words in any order.
+- `komrade_hq`: a gpui window in the look of the mockup, with the inbox, the strip of the selected pull request and the hints.
   The theme holds every colour of the mockup as a named token.
 - `gpui` and `gpui-component` as pinned dependencies, and the app as a workspace member that CI builds on macOS.
 
@@ -71,7 +71,7 @@ Delivers:
 - `xtask`, with the checks [`sans-io`, `dependencies` and `crate-names`](architecture/crates.md#checks), reading the tables of the crate layout.
 - `just checks`, and a CI job for each check.
 
-`komrade_desktop_state` is the first crate they hold.
+`komrade_hq_state` is the first crate they hold.
 
 Depends on: 1.
 
@@ -92,7 +92,7 @@ Delivers:
 - The panels and their keys: `\`, `⌥F`, `I`.
 - Focus mode, with `1 of 6 unread` in the strip and the file dropdown.
 - The overview as a slide-over, over a fake description, stack and timeline.
-- The settings, their screen, and `desktop.toml`.
+- The settings, their screen, and `hq.toml`.
 - The command palette: actions on the selected pull request, pull requests and places to go, each with its key.
 - Recently opened, and its file.
 
@@ -172,9 +172,9 @@ Depends on: 6 and 7.
 
 Delivers:
 
-- `komrade_desktop` connects to the daemon's socket, follows the stream of review and hands its messages to the state.
+- `komrade_hq` connects to the daemon's socket, follows the stream of review and hands its messages to the state.
 - The state takes the wire types of `komrade_review_api`, and its fake pull requests become values of those types, for `--fixtures` and for tests.
-- The [states of the connection](domains/desktop.md#connection): live, connecting, no daemon, not served.
+- The [states of the connection](domains/hq.md#connection): live, connecting, no daemon, not served.
 - The selection survives a change and a resync.
 
 The app shows what `komrade-dev` serves.
@@ -338,14 +338,14 @@ Depends on: 11, and on [how webhooks reach the daemon](open-questions.md#how-web
 
 | The epic lists | Step |
 |---|---|
-| `komrade_desktop`: a gpui window with the inbox, the strip, the diff and the command palette, over fake data | 1, 3, 4 |
+| `komrade_hq`: a gpui window with the inbox, the strip, the diff and the command palette, over fake data | 1, 3, 4 |
 | `komrade_control_api`, `komrade_control_server`, `komrade_control_client` | 6 |
 | `komrade_review_api` | 8 |
 | `komrade_review` | 7 |
 | `komrade_review_feed_poll` | 11 |
 | `komrade_review_server` and `komrade_review_client`, and the daemon mounting the review feature | 8, 10 |
 | — | 8, `komrade_review_memory`: the epic had no crate for the contracts in memory |
-| `komrade_desktop` sidebar, live | 9, 10, 11 |
+| `komrade_hq` sidebar, live | 9, 10, 11 |
 | Pull request detail | 13 |
 | Diff view | 3, 10, 13, 14 |
 | Review actions | 15 |

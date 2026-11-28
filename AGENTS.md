@@ -65,7 +65,7 @@ The crates below exist today and keep their hyphenated names.
 
 **Being dropped** (the build plan in `docs/specs/plan.md` removes them; add nothing to them)
 
-- **komrade-console** — Dioxus/WASM web console; talks to the daemon via `komrade-api-client`. The native desktop app replaces it.
+- **komrade-console** — Dioxus/WASM web console; talks to the daemon via `komrade-api-client`. The native desktop app, `komrade_hq`, replaces it.
 - **komrade-tmux-layout** — KDL-based tmux layout parsing. Nothing applies a layout any more.
 
 **Future: the agent software factory** (kept in the repository; not relevant yet, and nothing new builds on them)

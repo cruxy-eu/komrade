@@ -190,7 +190,7 @@ A diff that a daemon sends to another one is for reading: it is shown, and never
 | From → To | Channel | Carries |
 |---|---|---|
 | CLI, picker → own daemon | Unix socket, today's API | Sessions, the overview, machines, pairing |
-| Desktop app → own daemon | Unix socket, the [control plane](control-plane.md) | Review, later the fleet view |
+| HQ → own daemon | Unix socket, the [control plane](control-plane.md) | Review, later the fleet view |
 | Menu bar item → own daemon | TCP on loopback | Health, and what to poll |
 | Daemon → daemon | The mesh, `komrade-protocol` | Pairing and reachability today; reports, starts, attach and the diff of a worktree later |
 | Daemon → GitHub | `gh`, with my login | Pull requests |

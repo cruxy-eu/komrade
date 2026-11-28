@@ -2,7 +2,7 @@
 
 The PR review app is built from three kinds of parts.
 
-- The **desktop app** is a window.
+- **HQ**, the desktop app, is a window.
   It shows review and takes my keys.
 - A **feature** holds logic behind the control plane.
   Review is the first one.
@@ -39,7 +39,7 @@ flowchart LR
   gh <-->|gh api| CONTENT
   CP <-->|operations · live stream| CLIENT
 
-  subgraph app["Desktop app"]
+  subgraph app["HQ, the desktop app"]
     CLIENT["Review client"] --> STATE["App state<br/>selection · panels · palette"]
     STATE --> UI["gpui<br/>windows · keys"]
     UI -->|commands| STATE
@@ -175,7 +175,7 @@ The design holds for that because of where each fact lives.
 ```mermaid
 flowchart LR
   subgraph laptop["laptop: where I sit"]
-    APP["Desktop app"]
+    APP["HQ"]
     subgraph HD["Home daemon"]
       RV["Review"]
       FV["Fleet view"]
@@ -229,7 +229,7 @@ See [open questions](../open-questions.md#marks-on-two-computers).
 | Content | The memory of review | Yes, and fetched again when a pull request is opened. |
 | Marks | `review.toml` in the data directory of the home daemon | No. |
 | The reviewed diffs of local changes | Files next to `review.toml` | No. |
-| Settings of the app | `desktop.toml` in the configuration directory | No. |
+| Settings of the app | `hq.toml` in the configuration directory | No. |
 | Recently opened | A file of the app in the data directory | No. |
 
 There is no database.
@@ -257,8 +257,8 @@ Nothing tunable is a constant in the code: an interval, a limit or a size that s
 |---|---|---|
 | `komrade daemon` | The daemon, with review mounted over the polling feed | Every day. |
 | `komrade-dev` | The same daemon over seeded sessions and seeded pull requests | Working on the app without GitHub. |
-| `komrade_desktop` | The desktop app, which connects to the daemon's socket | Every day. |
-| `komrade_desktop --fixtures` | The desktop app over data of its own, with no daemon | Working on how the app looks. |
+| `komrade_hq` | The desktop app, which connects to the daemon's socket | Every day. |
+| `komrade_hq --fixtures` | The desktop app over data of its own, with no daemon | Working on how the app looks. |
 
 ## What became of `docs/architecture.md`
 

@@ -8,7 +8,7 @@ Districts talk to each other through narrow, named contracts.
 
 ```mermaid
 flowchart TB
-  subgraph surfaces["Desktop app"]
+  subgraph surfaces["HQ, the desktop app"]
     DA["Inbox · Strip · Diff · Overview · ⌘K · Settings"]
   end
 
@@ -47,7 +47,7 @@ flowchart TB
 | District | Type | Owns | Responsibility |
 |---|---|---|---|
 | [Review](../domains/pull-requests.md) | Core | Pull request, Stack, Checkout, Local change, Inbox, Feed, [Mark, Content, Diff, Thread, Draft review](../domains/reviewing.md) | Knows every pull request that concerns me, how they stack, what I read and reviewed, and what is new since. |
-| [Desktop app](../domains/desktop.md) | Core | Selection, Panel, Focus mode, Command palette, Keymap, Setting, Recently opened | Shows review and takes my keys. It holds what I look at, and nothing about pull requests that review does not tell it. |
+| [HQ](../domains/hq.md) | Core | Selection, Panel, Focus mode, Command palette, Keymap, Setting, Recently opened | Shows review and takes my keys. It holds what I look at, and nothing about pull requests that review does not tell it. |
 | [Fleet](../domains/fleet.md) | Supporting | Machine, Mesh, Session, Worktree, Project, Overview, Fleet view | Runs sessions in tmux, in worktrees, on any number of machines, and says where each one is. See [sessions, machines and the mesh](../architecture/fleet.md). |
 | [Control plane](../architecture/control-plane.md) | Generic | Feature, Operation, Answer, Live stream, Snapshot, Change, Revision, Run, Follower | Carries operations and live state between a daemon and its clients, the same way for every feature. |
 | [Daemon](../architecture/README.md#the-daemon-hosts) | Generic | Composition root, Mount, Service, Health | Runs on every machine, builds each feature from its parts and hosts the control plane. |
@@ -123,7 +123,7 @@ For review, its composition root does three things: it builds review from its pa
 The filling is the one place where the two districts meet.
 No review logic lives in the daemon, and no fleet logic lives in review.
 
-### The desktop app holds no domain state
+### HQ holds no domain state
 
 The app sends operations and follows live streams.
 What it holds itself is what I look at: the selected pull request, the open panels, a search, my settings.

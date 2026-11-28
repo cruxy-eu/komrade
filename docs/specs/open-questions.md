@@ -135,7 +135,7 @@ When it hurts, my own daemons can exchange marks over the mesh, which is the fle
 
 Which highlighter colours the code, and where does it run?
 
-**Recommendation: the highlighter of `gpui-component`, in `komrade_desktop`.**
+**Recommendation: the highlighter of `gpui-component`, in `komrade_hq`.**
 Colouring is drawing, not a decision, so it needs no place in the state.
 It is looked at again if a large split diff becomes slow.
 
@@ -144,7 +144,7 @@ It is looked at again if a large split diff becomes slow.
 Can I change which key runs a command?
 
 **Recommendation: not in the first versions.**
-The keymap is data of `komrade_desktop_state`, so a file can replace it later without a change to a command.
+The keymap is data of `komrade_hq_state`, so a file can replace it later without a change to a command.
 
 ### About local changes
 
@@ -186,9 +186,9 @@ Whether irpc frames the messages is a detail inside it, and review does not depe
 | Sessions and worktrees come from the daemon. | [Fleet](domains/fleet.md) |
 | All pull requests of the app come from review, by polling first and webhooks later, behind one contract. | [The feed](domains/pull-requests.md#the-feed) |
 | The daemon hosts the control plane and mounts review. | [The daemon hosts](architecture/README.md#the-daemon-hosts) |
-| The sidebar works like the session picker, with every pull request of my sessions and the stacks on them. | [Inbox](domains/pull-requests.md#inbox), [the inbox list](domains/desktop.md#the-inbox-list) |
+| The sidebar works like the session picker, with every pull request of my sessions and the stacks on them. | [Inbox](domains/pull-requests.md#inbox), [the inbox list](domains/hq.md#the-inbox-list) |
 | Shared `komrade_control_*` crates, and one `api`, `server` and `client` group per feature. | [Crate layout](architecture/crates.md) |
-| Mockup version 2 with the command palette, and a native gpui diff. | [Desktop app](domains/desktop.md) |
+| Mockup version 2 with the command palette, and a native gpui diff. | [HQ](domains/hq.md) |
 
 ### By Tom
 
@@ -220,7 +220,7 @@ The spec gives the reason.
 | A change of the live stream is one repository's whole part of the inbox. | [The live state of review](architecture/control-plane.md#the-live-state-of-review) |
 | The control plane stays on one machine, and daemons use the mesh. | [The control plane stays on one machine](townplan/README.md#the-control-plane-stays-on-one-machine) |
 | Wire types are the `api` crate's own. | [Principles](architecture/crates.md#principles) |
-| What the app decides is a sans-IO crate, `komrade_desktop_state`. | [The app is state and a shell](architecture/crates.md#the-app-is-state-and-a-shell) |
+| What the app decides is a sans-IO crate, `komrade_hq_state`. | [The app is state and a shell](architecture/crates.md#the-app-is-state-and-a-shell) |
 | The daemon reads the repository of a clone itself for review's checkouts, so the overview and the workspace are not changed. | [The daemon hosts](architecture/README.md#the-daemon-hosts) |
 | `docs/architecture.md` is folded into these specs and deleted. | [What became of it](architecture/README.md#what-became-of-docsarchitecturemd) |
 | A local change counts unpushed commits, uncommitted changes and new files that git does not ignore. Its base is the branch its session was started from, or else the default branch, and the diff is taken from the merge base. | [Local change](domains/pull-requests.md#local-change) |
