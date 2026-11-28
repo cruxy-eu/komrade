@@ -23,7 +23,16 @@ flowchart TB
   subgraph generic["Generic"]
     CP["Control plane<br/>features · operations · live streams · revisions"]
     HO["Daemon<br/>composition root · service · health"]
-    GH["GitHub<br/>gh · webhooks (later)"]
+  end
+
+  subgraph forges["Forges"]
+    AG["GitHub's adapter<br/>komrade_review_github"]
+    AF["Forgejo's adapter (later)<br/>komrade_review_forgejo"]
+    KG["komrade-github"]
+    GH(["GitHub"])
+    FJ(["Forgejo"])
+    AG --> KG --> GH
+    AF -.-> FJ
   end
 
   KE["Shared kernel<br/>Repository · SessionId"]
@@ -33,8 +42,8 @@ flowchart TB
   CP -->|carries| RV
   CP -.->|carries, later| FL
   FL -->|checkouts| RV
-  GH -->|feed · content| RV
-  RV -.->|actions, later| GH
+  RV -->|feed · content · reviews| AG
+  RV -.->|feed · content · reviews| AF
   HO -->|mounts| RV
   HO -->|runs| FL
   HO -->|hosts| CP
@@ -46,12 +55,12 @@ flowchart TB
 
 | District | Type | Owns | Responsibility |
 |---|---|---|---|
-| [Review](../domains/pull-requests.md) | Core | Pull request, Stack, Checkout, Local change, Inbox, Feed, [Mark, Content, Diff, Thread, Draft review](../domains/reviewing.md) | Knows every pull request that concerns me, how they stack, what I read and reviewed, and what is new since. |
+| [Review](../domains/pull-requests.md) | Core | Pull request, Stack, Checkout, Local change, Inbox, Feed, [Mark, Content, Diff, Thread, Review, Local review](../domains/reviewing.md) | Knows every pull request and local change that concerns me, how they stack, what I read and reviewed, what is new since, and what I wrote about them. |
 | [HQ](../domains/hq.md) | Core | Selection, Panel, Focus mode, Command palette, Keymap, Setting, Recently opened | Shows review and takes my keys. It holds what I look at, and nothing about pull requests that review does not tell it. |
 | [Fleet](../domains/fleet.md) | Supporting | Machine, Mesh, Session, Worktree, Project, Overview, Fleet view | Runs sessions in tmux, in worktrees, on any number of machines, and says where each one is. See [sessions, machines and the mesh](../architecture/fleet.md). |
 | [Control plane](../architecture/control-plane.md) | Generic | Feature, Operation, Answer, Live stream, Snapshot, Change, Revision, Run, Follower | Carries operations and live state between a daemon and its clients, the same way for every feature. |
 | [Daemon](../architecture/README.md#the-daemon-hosts) | Generic | Composition root, Mount, Service, Health | Runs on every machine, builds each feature from its parts and hosts the control plane. |
-| GitHub | Generic | The `gh` CLI, the webhook (later) | Is where pull requests live. Everything of it stays behind [adapters](#github-sits-behind-an-anti-corruption-layer). |
+| [Forges](../domains/pull-requests.md#forges) | Generic | Forge, the adapter of each kind of forge | Are where pull requests live: GitHub now, Forgejo later. Each stays behind [its own adapter](#every-forge-sits-behind-its-own-adapter). |
 
 The core districts are what this design is for.
 The supporting district exists already, and serves the core.
@@ -75,8 +84,7 @@ It asks for it through a contract of its own, the [checkouts](../domains/pull-re
 A checkout names a repository and a branch, and carries the machine, the worktree and the session as labels.
 Review selects pull requests by the repository and the branch, and passes the labels on to whoever shows the inbox.
 
-The fleet knows nothing of review.
-It never asks GitHub for a pull request, and nothing in it changes when review changes.
+The fleet knows nothing of review, and nothing in it changes when review changes.
 
 ### Review reads a checkout through git
 
@@ -89,23 +97,33 @@ The fleet is not asked: a machine does not drive git for its sessions, and the s
 
 ### The repository is the shared kernel
 
-A worktree on a devbox and a pull request on GitHub are about the same thing when they name the same repository and the same branch.
+A worktree on a devbox and a pull request on a forge are about the same thing when they name the same repository and the same branch.
 The repository is therefore an identifier of its own: `github.com/cruxy-eu/komrade`, and never a path.
 The fleet says it for every worktree, and review says it for every pull request.
 A change to how a repository is named affects both, so it changes deliberately and rarely.
 
-### GitHub sits behind an anti-corruption layer
+### Every forge sits behind its own adapter
 
-Review speaks in pull requests, stacks and content.
-An adapter translates: it runs `gh`, reads what it prints and hands review its own types.
-No type of review names `gh`, a JSON key of GitHub or an HTTP status.
+Review speaks in pull requests, stacks, content and reviews, in words that are the same for every [forge](../domains/pull-requests.md#forges).
+An adapter translates for one kind of forge: it asks the forge, reads what it answers and hands review its own types.
+No type of review names a forge, a key of its API or an HTTP status.
 
-Pull requests arrive through one contract, the [feed](../domains/pull-requests.md#the-feed).
-Polling fills it first, and webhooks fill it later.
-Swapping one for the other changes one line where the daemon is built, and nothing in review, the control plane or the app.
+| Forge | Adapter | Reaches the forge through |
+|---|---|---|
+| GitHub | `komrade_review_github` | `komrade-github`, the one crate where GitHub lives. No adapter runs `gh` or calls GitHub itself. |
+| Forgejo, later | `komrade_review_forgejo` | Forgejo's API. |
 
-The heavy data of one pull request, and later what I write to GitHub, go through two other contracts.
-They stay on `gh` when the feed moves to webhooks.
+An adapter fills three contracts of review for its forge: the [feed](../domains/pull-requests.md#the-feed) of pull requests, the content of one pull request, and what I write to it.
+Whether its feed asks at an interval or listens to webhooks is its own choice, and changing it changes nothing in review, the control plane or the app.
+
+A repository's forge is the host in its name, so review routes by host and never by kind.
+Adding a forge is adding an adapter and naming it where the daemon is built.
+
+### A local review never leaves
+
+A review of a pull request goes to the forge of the pull request.
+A review of a [local change](../domains/pull-requests.md#local-change) goes nowhere: review keeps it, and no adapter of a forge ever sees it.
+That holds when a pull request is opened for the branch later: the [local reviews](../domains/reviewing.md#local-reviews) stay next to it, as history that only I see.
 
 ### The control plane carries, and knows nothing
 
@@ -155,6 +173,11 @@ The two never mix: no client speaks to a daemon over the mesh, and no daemon sen
 - **A local change is not a pull request.**
   It has no number, no checks and no reviews, and it is gone when its pull request appears.
   It is reviewed the same way, because its diff is a diff.
+- **A local review is not a draft.**
+  A draft waits to be sent to a forge.
+  A local review is finished, and stays where it is.
+- **A forge is not GitHub.**
+  Review's words name no forge, and what only GitHub does stays in GitHub's adapter.
 - **Unread is not unreviewed.**
   A pull request is read when I saw where it stands.
   It is reviewed up to the commit at which I finished a review.
@@ -163,11 +186,11 @@ The two never mix: no client speaks to a daemon over the mesh, and no daemon sen
   The feed brings pull requests, and review keeps them.
   A feed that polls and a feed that listens fill the same state.
 - **The overview's pull request is not review's.**
-  The session picker shows the pull request of a worktree from the daemon's overview, which asks `gh` in that worktree.
-  Review asks GitHub on its own, by repository.
+  The session picker shows the pull request of a worktree from the daemon's overview, which asks `komrade-github` for that worktree.
+  Review asks a forge on its own, by repository.
   The two live side by side, and neither reads the other.
 - **The inbox is not a notification list.**
-  It is computed from the pull requests and my checkouts, and GitHub's notifications play no part.
+  It is computed from the pull requests and my checkouts, and a forge's notifications play no part.
 - **Review is not on every machine.**
   It runs where I sit: in the daemon that the app talks to.
   A session on another machine reaches it as a checkout.

@@ -99,11 +99,11 @@ The **overview** is everything on one machine in one read: its projects, each wo
 The daemon serves it at `GET /api/overview`.
 `komrade session pick` reads it again every few seconds, and searches the workspace itself when no daemon answers.
 
-The pull request of a worktree comes from `komrade-github`, which runs `gh` in the worktree and keeps the last answer per clone.
+The pull request of a worktree comes from `komrade-github`, which asks GitHub from inside the worktree and keeps the last answer per clone.
 The daemon keeps that fresh while it is active and polling GitHub is on.
 
 None of this changes for the PR review app.
-Review asks GitHub on its own, through [its feed](../domains/pull-requests.md#the-feed), and the two lookups live side by side.
+Review asks each forge on its own, through [its feed](../domains/pull-requests.md#the-feed), and the two lookups live side by side.
 See [what Tom settled](../open-questions.md#by-tom).
 
 ## Transport: iroh
@@ -158,7 +158,7 @@ Installing and starting the daemon on a machine is the user's job.
 
 *Target.*
 The fleet has one machine until these exist.
-They are the fleet's own work, and no step of the [PR review plan](../plan.md) builds them; [step 19](../plan.md#19-the-fleet-in-the-inbox) waits for the first two.
+They are the fleet's own work, and no step of the [PR review plan](../plan.md) builds them; [step 20](../plan.md#20-the-fleet-in-the-inbox) waits for the first two.
 
 1. **A machine reports.**
    `komrade-protocol` gains the report of a machine: its projects, its worktrees with their branch and their [repository](../domains/fleet.md#repository), and its sessions with whether each is alive.
@@ -193,6 +193,7 @@ A diff that a daemon sends to another one is for reading: it is shown, and never
 | HQ → own daemon | Unix socket, the [control plane](control-plane.md) | Review, later the fleet view |
 | Menu bar item → own daemon | TCP on loopback | Health, and what to poll |
 | Daemon → daemon | The mesh, `komrade-protocol` | Pairing and reachability today; reports, starts, attach and the diff of a worktree later |
-| Daemon → GitHub | `gh`, with my login | Pull requests |
+| Daemon → GitHub | `komrade-github`, with my login | Pull requests, for the overview and for review; reviews of pull requests later |
+| Daemon → Forgejo, later | Its adapter, with a token | Pull requests, and reviews of pull requests |
 | Daemon → its own worktrees | git | Local changes: what a checkout without a pull request holds |
 | Machine ↔ machine, code | The forge | Branches |

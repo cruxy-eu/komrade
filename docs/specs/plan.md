@@ -23,30 +23,35 @@ flowchart LR
   S8 --> S9
   S3 --> S10["10 checkouts and<br/>local changes"]
   S9 --> S10
-  S10 --> S11["11 real feed"]
-  S10 --> S12["12 read and unread"]
-  S11 --> S12
-  S11 --> S13["13 content"]
-  S12 --> S14["14 since my<br/>last review"]
-  S13 --> S14
-  S14 --> S15["15 review actions"]
-  S15 --> S16["16 inline threads"]
-  S6 --> S17["17 sessions feature"]
-  S16 --> S18["18 sessions in the app"]
-  S17 --> S18
-  S17 --> S19["19 fleet in the inbox"]
-  S19 --> S20["20 local changes on<br/>other machines"]
-  S11 --> S21["21 webhooks"]
+  S10 --> S11["11 local reviews"]
+  S10 --> S12["12 pull requests<br/>from GitHub"]
+  S12 --> S13["13 read and unread"]
+  S12 --> S14["14 content"]
+  S11 --> S15["15 since my<br/>last review"]
+  S13 --> S15
+  S14 --> S15
+  S11 --> S16["16 reviews go<br/>to the forge"]
+  S14 --> S16
+  S16 --> S17["17 threads of<br/>the forge"]
+  S6 --> S18["18 sessions feature"]
+  S11 --> S19["19 sessions in the app"]
+  S18 --> S19
+  S18 --> S20["20 fleet in the inbox"]
+  S20 --> S21["21 local changes on<br/>other machines"]
+  S12 --> S22["22 GitHub by webhooks"]
+  S16 --> S23["23 Forgejo"]
 ```
 
 | After step | komrade can |
 |---|---|
 | 4 | Show the whole design in a real window, over fake data. The look is judged here. |
-| 10 | Show what my sessions have done before any pull request exists, from their checkouts, with no GitHub at all. |
-| 11 | Show my real inbox, live: pull requests, stacks and local changes. |
-| 14 | Be used every day to read: unread, content, and what is new since my last review. |
-| 16 | Review in full: verdicts, comments on lines, threads, merging. |
-| 18 | Hand a review to the session that wrote the code. |
+| 10 | Show what my sessions have done before any pull request exists, from their checkouts, with no forge at all. |
+| 11 | Review that work in full: comments on lines, suggestions, threads and a verdict, all kept locally. |
+| 12 | Show my real inbox, live: pull requests from GitHub, stacks and local changes. |
+| 15 | Be used every day to read: unread, content, and what is new since my last review. |
+| 17 | Review a pull request in full on its forge: verdicts, comments on lines, threads, merging. |
+| 19 | Hand a review, local or not, to the session that wrote the code. |
+| 23 | Do all of it for a second forge. |
 
 ## Steps
 
@@ -160,11 +165,11 @@ Delivers:
 - `komrade_review_api`: the inbox as live state, `refresh`, and the tests of their JSON.
 - `komrade_review_server`: the task that owns review, and what the control server needs to mount it.
 - `komrade_review_client`.
-- `komrade_review_memory`: the contracts of review in memory, a feed that delivers what it is handed and checkouts from a list.
+- `komrade_review_memory`: the contracts of review in memory, a forge that delivers the pull requests it is handed and checkouts from a list.
 - `komrade-daemon` serves the control plane on its Unix socket and mounts review from the parts it is handed.
 - `komrade-dev` builds review over `komrade_review_memory`, with seeded pull requests and checkouts.
 
-`komrade daemon` does not mount review yet: it has no feed to hand it.
+`komrade daemon` does not mount review yet: it has nothing real to hand it.
 
 Depends on: 6 and 7.
 
@@ -192,22 +197,39 @@ Delivers:
 - `komrade_review_git`, filling the contract for the checkouts of its own machine, with `review.local_change_interval`.
 - `get-content` for a local change: its commits and its files with their patches, kept by the state of its diff.
 - `komrade_review_memory` gains local changes from a list, and content from a table.
-- `komrade daemon` mounts review, with the feed of `komrade_review_memory`, which rests.
+- `komrade daemon` mounts review, with no forge: every repository has the status *no forge*, and the inbox holds local changes.
 - In the app: the row of a local change, its strip, and its diff in the view of [step 3](#3-the-diff-over-fake-data).
 
-The app shows what each of my sessions has done, uncommitted and unpushed work included, without asking GitHub for anything.
+The app shows what each of my sessions has done, uncommitted and unpushed work included, without asking a forge for anything.
 The session picker and its sources are not touched.
 
 Depends on: 3 and 9.
 
-### 11. The real feed
+### 11. Local reviews
+
+Delivers:
+
+- In `komrade_review`: the [draft](domains/reviewing.md#draft-review), threads with their anchors, suggestions, verdicts, and [local reviews](domains/reviewing.md#local-reviews), with the diff each was made on.
+- `komrade_review_diff` [places a thread](domains/reviewing.md#where-a-thread-sits) on a new diff, or finds it outdated.
+- The contract `ReviewStore`, and `komrade_review_files`, which keeps the reviews in `reviews/`, with its place in `komrade-dirs`.
+- `add-comment`, `reply`, `resolve-thread`, `reopen-thread`, `finish-review` and `review-as-text`, for a local change.
+- In the app: `C`, the pending comments, the thread under its line, suggestions, `R` with the three verdicts, outdated threads in the overview, and the verdict on the row.
+
+Everything in this step stays on the machine.
+No forge is asked, and a test checks that finishing a local review hands nothing to one.
+
+Depends on: 10.
+
+### 12. Pull requests from GitHub
 
 Delivers:
 
 - `komrade-github` gains asking for the open pull requests of a repository by its name, next to what it has.
-- `komrade_review_feed_poll`, with its schedule and `review.poll_interval` and `review.pull_request_limit`.
-- `komrade daemon` builds the polling feed in place of the one that rests, and no longer depends on `komrade_review_memory`.
-- The status of a repository in the inbox: asking, current, failed and why.
+- `komrade_review_github`, GitHub as a [forge](domains/pull-requests.md#forges) of review, with its feed: polling, its schedule, `review.poll_interval` and `review.pull_request_limit`.
+  It reaches GitHub through `komrade-github` alone.
+- `komrade_review_server` is handed the forges of the machine and finds one by the host of a repository.
+- `komrade daemon` builds GitHub's adapter and hands it over.
+- The status of a repository in the inbox: asking, current, failed and why, no forge.
 - A local change gives way to its pull request when a delivery brings one.
 
 The app shows my real inbox.
@@ -215,68 +237,70 @@ Nobody asks GitHub while no app is open.
 
 Depends on: 10.
 
-### 12. Read and unread
+### 13. Read and unread
 
 Delivers:
 
 - The read mark in `komrade_review`, with `mark-read` and `mark-unread`, for pull requests and for local changes.
-- The contract `MarkStore`, `review.toml` and its place in `komrade-dirs`, and `review.keep_marks`.
+- The contract `MarkStore`, filled by `komrade_review_files` with `review.toml`, its place in `komrade-dirs`, and `review.keep_marks`.
 - In the app: the dots, the count of new commits, `Unread`, and the setting that opening a pull request marks it read.
 
-Depends on: 11.
+Depends on: 12.
 
-### 13. Content
+### 14. Content
 
 Delivers:
 
-- `komrade-github` reads the description, commits, files, checks, threads and timeline of a pull request.
-- `komrade_review_github`, filling the contract `PullRequestContent`.
+- `komrade-github` reads the description, commits, files, checks, threads and timeline of a pull request, and what GitHub allows me on it.
+- `komrade_review_github` fills the contract `PullRequestContent`.
 - In `komrade_review`: the content of pull requests, kept by head commit next to the content of local changes, and fetching ahead with `review.fetch_ahead`.
 - `get-content` for a pull request, with its errors.
-- In the app: the real overview, the checks, the files and the diff, and what it says while content is on its way or could not be asked.
+- In the app: the real overview, the checks, the files and the diff, the threads of the forge as they stand, and what it says while content is on its way or could not be asked.
+- The local reviews of a branch [stay next to its pull request](domains/reviewing.md#when-a-pull-request-is-opened): in the timeline, and their open threads in the diff, marked as local.
 
-Depends on: 10 and 11.
+Depends on: 11 and 12.
 
-### 14. Since my last review
+### 15. Since my last review
 
 Delivers:
 
-- The reviewed mark and the viewed mark, with `finish-review`, `mark-viewed` and `unmark-viewed`.
+- The reviewed mark and the viewed mark, with `mark-viewed` and `unmark-viewed`; `finish-review` sets the reviewed mark.
 - `komrade_review_diff` works out what is new between two diffs.
 - The diff of a pull request at its reviewed commit, through `PullRequestContent`.
-- The diff of a local change as I reviewed it, kept in a file, and its marks moving to the pull request that is opened for it.
+- The diff of a local change as I reviewed it, from its local review, and its marks moving to the pull request that is opened for it.
 - In the app: `New` and `All`, the yellow edge, `2 of 3 new`, `V`, and `6 of 14 viewed`.
 
 From here the app replaces the pull request page for reading.
 
-Depends on: 12 and 13.
+Depends on: 11, 13 and 14.
 
-### 15. Review actions
+### 16. Reviews of pull requests go to their forge
 
 Delivers:
 
-- The contract `ReviewActions`, filled by `komrade_review_github`.
-- `finish-review` sends a review with a verdict and a text: comment, approve, request changes.
+- The contract `ReviewActions`, filled by `komrade_review_github` through `komrade-github`.
+- `finish-review` on a pull request hands its forge the draft as one review, with its comments, its text and its verdict.
+  A review that the forge refuses stays a draft.
+- The app offers the verdicts that the forge allows me, as the content says.
 - `merge`, with the method the repository prefers.
 - Review asks the feed for the repository at once after it wrote.
-- In the app: `R`, `⇧A`, `⇧R`, the actions of the palette, and no verdict on a pull request that my own login opened.
 
+A local review is not touched by this step, and still goes nowhere.
 [What the first version can do](open-questions.md#what-the-first-version-can-do) decides whether this step is part of it.
 
-Depends on: 14.
+Depends on: 11 and 14.
 
-### 16. Inline threads
+### 17. Threads of the forge
 
 Delivers:
 
-- Threads in the diff: open, resolved and outdated.
-- A comment on a line or a range, a suggestion, a reply, resolving.
-- The [draft review](domains/reviewing.md#draft-review), kept where [open questions](open-questions.md#where-a-draft-review-lives) settles.
-- In the app: `C`, the pending comments, and the thread under its line.
+- `reply`, `resolve-thread` and `reopen-thread` on a thread that the forge holds.
+- A suggestion in a review that goes to the forge, in the forge's own form.
+- In the app: one way to answer and close a thread, wherever it is kept, and a mark on the ones that are local.
 
-Depends on: 15.
+Depends on: 16.
 
-### 17. The sessions feature
+### 18. The sessions feature
 
 Delivers:
 
@@ -287,20 +311,21 @@ It stands next to today's API and removes nothing.
 `komrade-api-spec`, `komrade-api-server`, `komrade-api-client`, the overview, the session picker and the menu bar item are not touched.
 
 Depends on: 6.
-It does not wait for steps 9 to 16.
+It does not wait for steps 9 to 17.
 
-### 18. Sessions in the app
+### 19. Sessions in the app
 
 Delivers:
 
-- The session of a pull request in the strip, with whether it is alive, from the stream of the sessions feature.
-- `T` opens the session of a pull request.
-- `⇧T` sends the comments of my review to its session: the app asks review for the text and asks the fleet to send it.
+- The session of an entry in the strip, with whether it is alive, from the stream of the sessions feature.
+- `T` opens the session of an entry.
+- `⇧T` sends my review to its session, a draft or a finished one, of a pull request or of a local change: the app asks review for the text and asks the fleet to send it.
 - Starting a session that addresses the comments of a pull request that has none.
 
-Depends on: 16 and 17.
+Depends on: 11 and 18.
+It does not wait for the steps that write to a forge.
 
-### 19. The fleet in the inbox
+### 20. The fleet in the inbox
 
 Delivers:
 
@@ -310,9 +335,9 @@ Delivers:
 
 Nothing in review changes in this step.
 
-Depends on: 17, and on the fleet's own work: [a machine that reports, and sessions on other machines](architecture/fleet.md#what-is-still-to-build).
+Depends on: 18, and on the fleet's own work: [a machine that reports, and sessions on other machines](architecture/fleet.md#what-is-still-to-build).
 
-### 20. Local changes on other machines
+### 21. Local changes on other machines
 
 Delivers:
 
@@ -321,18 +346,33 @@ Delivers:
 - In the app: a checkout on another machine has its row and its diff, and says so when its machine cannot be reached.
 
 Nothing in `komrade_review`, the API or the app changes in this step.
+The local reviews of such a checkout are kept at home, like every other.
 Until it lands, a checkout on another machine is listed once its branch has a pull request.
 
-Depends on: 19.
+Depends on: 20.
 
-### 21. Webhooks
+### 22. GitHub by webhooks
 
 Delivers:
 
-- `komrade_review_feed_webhook`, filling `PullRequestFeed`.
-- One line in `komrade daemon` picks it.
+- The feed of `komrade_review_github` listens to GitHub instead of asking at an interval.
 
-Depends on: 11, and on [how webhooks reach the daemon](open-questions.md#how-webhooks-reach-the-daemon).
+Nothing outside that crate and `komrade-github` changes.
+
+Depends on: 12, and on [how webhooks reach the daemon](open-questions.md#how-webhooks-reach-the-daemon).
+
+### 23. Forgejo
+
+Delivers:
+
+- `komrade_review_forgejo`: Forgejo as a forge of review, filling the feed, the content and the actions over Forgejo's API.
+- `[review.forges.<host>]` in the configuration: the kind of a host, and where its token is.
+- `komrade daemon` builds an adapter for each such host.
+
+Nothing in `komrade_review`, the API or the app changes in this step: a repository on that host gets its pull requests, and a review of one goes there.
+
+Depends on: 16.
+It can start after 12 with the feed alone, and grow with 14 and 16.
 
 ## The epic's work list
 
@@ -342,15 +382,14 @@ Depends on: 11, and on [how webhooks reach the daemon](open-questions.md#how-web
 | `komrade_control_api`, `komrade_control_server`, `komrade_control_client` | 6 |
 | `komrade_review_api` | 8 |
 | `komrade_review` | 7 |
-| `komrade_review_feed_poll` | 11 |
+| `komrade_review_feed_poll` | 12, as the feed inside `komrade_review_github` |
 | `komrade_review_server` and `komrade_review_client`, and the daemon mounting the review feature | 8, 10 |
-| — | 8, `komrade_review_memory`: the epic had no crate for the contracts in memory |
-| `komrade_hq` sidebar, live | 9, 10, 11 |
-| Pull request detail | 13 |
-| Diff view | 3, 10, 13, 14 |
-| Review actions | 15 |
-| Inline comments | 16 |
-| Sessions | 18 |
-| `komrade_review_feed_webhook` | 21 |
-| `komrade_sessions_api`, `_server`, `_client` | 17, next to today's `komrade-api-*` and not in their place |
-| — | 2, the checks. 5, removing the dropped crates. 10 and 20, the diff of a checkout without a pull request. 12, read and unread. 19, the fleet. |
+| `komrade_hq` sidebar, live | 9, 10, 12 |
+| Pull request detail | 14 |
+| Diff view | 3, 10, 14, 15 |
+| Review actions | 11 locally, 16 on the forge |
+| Inline comments | 11 locally, 17 on the forge |
+| Sessions | 19 |
+| `komrade_review_feed_webhook` | 22, inside `komrade_review_github` |
+| `komrade_sessions_api`, `_server`, `_client` | 18, next to today's `komrade-api-*` and not in their place |
+| — | 2, the checks. 5, removing the dropped crates. 8, `komrade_review_memory`. 10 and 21, the diff of a checkout without a pull request. 11, local reviews and `komrade_review_files`. 13, read and unread. 20, the fleet. 23, Forgejo. |

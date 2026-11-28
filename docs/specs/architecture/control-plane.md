@@ -18,7 +18,7 @@ It brings its own operations, its own errors and its own live state.
 
 | Feature | Serves | When |
 |---|---|---|
-| `review` | Pull requests, stacks, the inbox, marks and content. See [review on the control plane](#review-on-the-control-plane). | First. |
+| `review` | Pull requests, stacks, local changes, the inbox, marks, content and my reviews. See [review on the control plane](#review-on-the-control-plane). | First. |
 | `sessions` | The fleet view: machines, projects, worktrees and sessions. See [sessions, later](#sessions-later). | Later. |
 
 - **The plumbing is shared, and knows no feature.**
@@ -46,7 +46,7 @@ pub trait Operation {
 The sketch shows the shape of the interface, not its final names.
 
 - **An error holds what can go wrong with its operation, and nothing else.**
-  A client decides on each variant: it picks another pull request, or it tells me to sign in to GitHub.
+  A client decides on each variant: it picks another pull request, or it tells me to sign in to a forge.
   The rest is text.
   Operations that fail in the same ways share an error, and an operation that cannot fail has an error without variants.
 - **A failure of the transport is not an error of the operation.**
@@ -120,7 +120,7 @@ Every body and every frame is JSON, and it is the `serde` form of a type of an `
 
 The control plane is served on the daemon's Unix socket alone, `daemon.sock` in komrade's runtime directory.
 Only the user who owns the daemon can connect to it.
-The daemon's TCP listener has no authentication, and review will act on GitHub as me, so no feature is mounted there.
+The daemon's TCP listener has no authentication, and review will act on a forge as me, so no feature is mounted there.
 
 | What | Where |
 |---|---|
@@ -204,15 +204,21 @@ What it decides is small and has no IO in it: when a backlog is full, and which 
 | `refresh` | Asks the feed for one watched repository now, or for all of them. | Nothing. | The repository is not watched. |
 | `mark-read` | Sets the [read mark](../domains/reviewing.md#read-mark) of an entry to a commit. | The revision. | The entry is not known. |
 | `mark-unread` | Removes the read mark. | The revision. | The entry is not known. |
-| `get-content` | Returns the [content](../domains/reviewing.md#content) of an entry as it is now, with [what is new](../domains/reviewing.md#new-since-my-last-review). Fetches it when it is not there: from GitHub for a pull request, from the checkout for a local change. | The content, and the head commit or the state it belongs to. | The entry is not known. GitHub could not be asked, and why: I am not signed in, GitHub asks to wait, GitHub cannot be reached. The checkout could not be read, and why: its worktree is gone, or it is on a machine that cannot be asked. |
+| `get-content` | Returns the [content](../domains/reviewing.md#content) of an entry as it is now, with [what is new](../domains/reviewing.md#new-since-my-last-review), its threads placed on its diff, and my draft. Fetches it when it is not there: from the forge for a pull request, from the checkout for a local change. | The content, and the head commit or the state it belongs to. | The entry is not known. The forge could not be asked, and why: I am not signed in, it asks to wait, it cannot be reached. The checkout could not be read, and why: its worktree is gone, or it is on a machine that cannot be asked. |
 | `mark-viewed`, `unmark-viewed` | Sets or removes the [viewed mark](../domains/reviewing.md#viewed-mark) of a file. | Nothing. | The entry or the file is not known. |
-| `finish-review` | Sets the [reviewed mark](../domains/reviewing.md#reviewed-mark) to a commit, or to the state of a local change. Later it also sends the [draft review](../domains/reviewing.md#draft-review) of a pull request with its verdict. | The revision. | The entry is not known. Later: GitHub refused the review, and why. |
+| `add-comment` | Adds a comment to my [draft](../domains/reviewing.md#draft-review): on a line or a range of a file at a commit, with a suggestion when it has one, or on the entry as a whole. | The thread it started. | The entry is not known. The lines are not in the diff at that commit. |
+| `reply`, `resolve-thread`, `reopen-thread` | Answers a thread, or closes or opens it. A thread that review keeps is changed at once; one that a forge holds is changed there. | The thread. | The thread is not known. The forge refused, and why. |
+| `finish-review` | Finishes my draft with a [verdict](../domains/reviewing.md#reviews) and a text, at a commit or a state, and sets the [reviewed mark](../domains/reviewing.md#reviewed-mark). The review of a pull request goes to its forge. The review of a local change is kept as a [local review](../domains/reviewing.md#local-reviews), and goes nowhere. | The revision. | The entry is not known. The forge refused the review, and why: the draft stays. |
+| `review-as-text` | Returns a review, a draft or a finished one, as text for a session: each comment with its file, its lines, the code it is on and its suggestion. | The text. | The entry or the review is not known. |
+| `merge` | Merges a pull request on its forge, with the method the repository prefers. | Nothing. | The entry is no pull request. The forge refused, and why. |
 
-The operations that write to GitHub come with their steps of [the plan](../plan.md): a comment, a reply, resolving a thread, merging, and a draft as text for a session.
+Every operation names an entry of the inbox: a pull request by its repository and its number, or a [local change](../domains/pull-requests.md#local-change) by its repository and its branch.
+"Not known" means that review holds no such entry: the pull request was merged or closed, its repository is not watched, or the branch has no checkout any more.
+No operation cares which of the two it is given, except `merge`.
+None names a forge: review finds it from the repository.
 
-Every operation names an entry of the inbox: a pull request by its repository and its number, or a [local change](../domains/pull-requests.md#local-change) by the machine and the worktree of its checkout.
-"Not known" means that review holds no such entry: the pull request was merged or closed, its repository is not watched, or the checkout is gone or has a pull request now.
-No operation cares which of the two it is given, except where GitHub is written to.
+An operation arrives with the step of [the plan](../plan.md) that builds what it needs.
+The ones about a review work on a local change first, where no forge is involved.
 
 ### The live state of review
 

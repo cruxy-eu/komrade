@@ -27,14 +27,14 @@ The summary is what a row of the inbox and the strip above the code need:
 | `from_fork` | Whether its head branch is in another repository. | `false` |
 | `decision` | What reviewers decided: approved, changes requested, review required, or nothing. | `changes requested` |
 | `checks` | How its checks stand: how many passed, failed and still run. | `8 of 8 passed` |
-| `updated_at` | When it last changed on GitHub. | `2026-11-28T09:14:02Z` |
-| `url` | Its page on GitHub. | |
+| `updated_at` | When it last changed on its forge. | `2026-11-28T09:14:02Z` |
+| `url` | Its page on its forge. | |
 
 - **Review holds open pull requests only.**
   A pull request that is merged or closed leaves the state with the next delivery of its repository.
   Its [marks](reviewing.md#marks) stay for a while, so a pull request that is opened again is not unread as a whole.
 - **A summary is cheap.**
-  One `gh pr list` brings the summaries of a whole repository.
+  One question to the forge brings the summaries of a whole repository.
   The description, the files, the diff, the threads and each check are [content](reviewing.md#content), and are asked for one pull request at a time.
 - **The head commit says whether a pull request moved.**
   A push and a force-push both change it.
@@ -66,14 +66,14 @@ flowchart BT
 - **A cycle is cut.**
   Two pull requests whose bases name each other's heads would never reach a root.
   The one with the lowest number becomes the root.
-- **A stack follows GitHub.**
-  When the pull request at the root merges, GitHub points its children at the branch below, and each child becomes the root of its own stack with the next delivery.
+- **A stack follows its forge.**
+  When the pull request at the root merges, the forge points its children at the branch below, and each child becomes the root of its own stack with the next delivery.
 
 A pull request has a **position** in its stack: `2/4` is the second of four, counted from the root down, each pull request before its children.
 The strip above the code shows it.
 
 Review builds the stacks of a repository from its summaries alone, each time a delivery arrives.
-It asks GitHub for nothing more, and it keeps nothing between two deliveries but the summaries.
+It asks the forge for nothing more, and it keeps nothing between two deliveries but the summaries.
 
 ## Checkout
 
@@ -99,14 +99,14 @@ The daemon fills it from the worktrees and the sessions it knows: those of its o
 
 - **A session counts as a checkout of its branch**, also while its worktree is gone.
 - **A worktree without a branch is no checkout.**
-  Neither is a worktree whose repository has no remote on GitHub.
+  Neither is a worktree of a clone that has no remote.
 - **Two worktrees can have the same branch checked out**, one on the laptop and one on a devbox.
   They are two checkouts of one pull request, and the inbox shows both.
 
 ## Local change
 
 A local change is the work on a checkout's branch that has no pull request yet.
-It is read from the checkout, through git, and GitHub plays no part: it is there without a login, without a network and before anything is pushed.
+It is read from the checkout, through git, and no forge plays a part: it is there without a login, without a network and before anything is pushed.
 
 A checkout has a local change when all of this holds:
 
@@ -127,7 +127,7 @@ A checkout has a local change when all of this holds:
 - **The base is where the session started.**
   It is the branch the session was started from, when the checkout says so, and the default branch of the clone otherwise.
   A branch that was started from another feature branch is then compared with that branch, as its pull request will be.
-- **The diff is taken from the merge base**, as GitHub takes the diff of a pull request.
+- **The diff is taken from the merge base**, as a forge takes the diff of a pull request.
   It holds what the branch changes, and nothing the base gained in the meantime.
   The base is read as the clone last fetched it, and as the local branch when it was never fetched.
 - **Unpushed commits count.**
@@ -136,12 +136,14 @@ A checkout has a local change when all of this holds:
   An agent commits late, and what I want to judge is what the session has done up to now.
   The diff is what a pull request would hold if everything were committed and pushed this moment.
   The row says that there are uncommitted changes, so I know that it may still move.
+- **It is reviewed like a pull request**, with comments on lines, threads and a verdict.
+  That review is a [local review](reviewing.md#local-reviews): review keeps it, and it never goes to a forge.
 - **Review keeps a summary, and asks for the diff when I open it.**
   The summary is the table above, and it is cheap.
   The diff is [content](reviewing.md#content).
 - **It gives way to its pull request.**
   When a delivery brings an open pull request for the branch, the local change is gone and the pull request takes its row.
-  What I [reviewed](reviewing.md#reviewed-mark) of it carries over.
+  What I [reviewed](reviewing.md#reviewed-mark) of it carries over, and its local reviews [stay next to the pull request](reviewing.md#when-a-pull-request-is-opened).
 
 The local changes are a contract of review, `LocalChanges`.
 Review hands it the checkouts it wants to know about, each with the base it was started from, and gets a summary for each whenever one changes.
@@ -150,7 +152,7 @@ Git fills it, on the machine the checkout is on: see [the crate layout](../archi
 While someone follows review, the summaries are taken again every `review.local_change_interval`, 10 seconds until someone sets it.
 
 A local change of a checkout on another machine is listed once that machine reports it, and its diff is read by the daemon of that machine.
-That comes [later](../plan.md#20-local-changes-on-other-machines).
+That comes [later](../plan.md#21-local-changes-on-other-machines).
 
 ## Inbox
 
@@ -181,7 +183,8 @@ cruxy/komrade · 7
 
 A row of a local change has no number.
 It shows a branch mark where the number is, the prompt of its session as its title, or the name of its branch when it has no session, how many commits are unpushed, and a pencil when there are uncommitted changes.
-It has no checks and no review state, because nothing on GitHub knows it.
+It has no checks, because no forge knows it.
+Its review state is the verdict of my last local review.
 
 ### Groups
 
@@ -204,8 +207,8 @@ Review lists the groups by repository, and the stacks of a group by the number o
 
 ### Watching
 
-Review **watches** a repository when one of my checkouts names it.
-It asks the [feed](#the-feed) for the pull requests of the watched repositories, and of no other.
+Review **watches** a repository when one of my checkouts names it and a [forge](#forges) is set up for its host.
+It asks the [feed](#the-feed) of that forge for the pull requests of the watched repositories, and of no other.
 A repository that loses its last checkout is no longer watched, and its group leaves the inbox.
 
 Each watched repository has a **status**, which the inbox shows on its group:
@@ -215,41 +218,65 @@ Each watched repository has a **status**, which the inbox shows on its group:
 | Asking | The repository is watched, and no delivery has arrived yet. |
 | Current | The last delivery arrived. The status names when. |
 | Failed | The feed could not get its pull requests. The status says why, and the group keeps what it had. |
+| No forge | No forge is set up for the host of the repository. It is not watched, and the group holds local changes alone. |
 
-A group lists its local changes whatever its status, because they need nothing from GitHub.
+A group lists its local changes whatever its status, because they need nothing from a forge.
 Until the first delivery of a repository arrives, a checkout whose pull request review has not learned of shows as a local change.
+
+## Forges
+
+A [forge](fleet.md#forge) is where a repository's pull requests live.
+Review speaks to a forge through three contracts, and knows nothing of what is behind them:
+
+| Contract | Review asks a forge |
+|---|---|
+| `PullRequestFeed` | For the open pull requests of the repositories it watches there. See [the feed](#the-feed). |
+| `PullRequestContent` | For the [content](reviewing.md#content) of one pull request. |
+| `ReviewActions` | To take a [review](reviewing.md#reviews), a comment or a reply, to resolve a thread, to merge. |
+
+- **One adapter serves one kind of forge**, and fills all three contracts for it.
+  GitHub has one now, and Forgejo gets one later.
+- **Review routes by host.**
+  Each repository is asked at the forge its name says, and review itself never knows which kind that is.
+- **Review's own words are the same for every forge.**
+  A pull request, the state of a check, a verdict and a thread mean the same wherever they come from.
+  An adapter translates what its forge says into them.
+- **What only one forge does stays in its adapter.**
+  An adapter says what its forge allows me on a pull request, and review offers that and no more.
+  GitHub, for one, takes no verdict on a pull request that my own login opened.
+
+| Forge | Reached through | Its feed |
+|---|---|---|
+| GitHub | The crate `komrade-github`, and nothing else. | Polling first, webhooks later. |
+| Forgejo | Its own adapter, over Forgejo's API. Later. | For its adapter to choose. |
 
 ## The feed
 
 The feed is the one way pull requests reach review.
-It is a contract of review, `PullRequestFeed`, and review knows nothing of what is behind it.
+It is a contract of review, `PullRequestFeed`, and each forge's adapter fills it for the repositories of that forge.
 
 - **Review says what to follow.**
-  It hands the feed the watched repositories, each time the set changes.
+  It hands each forge the watched repositories that live there, each time the set changes.
 - **Review says when someone looks.**
-  The feed works while someone [follows the live stream](../architecture/control-plane.md#followers) of review, and rests while nobody does.
+  A feed works while someone [follows the live stream](../architecture/control-plane.md#followers) of review, and rests while nobody does.
   A feed that comes out of a rest brings every watched repository up to date at once.
 - **A delivery is the whole of one repository.**
-  It holds the summary of every open pull request of that repository, as GitHub has them at that moment.
+  It holds the summary of every open pull request of that repository, as its forge has them at that moment.
   Review replaces what it held, builds the stacks again and tells its followers what changed.
   A delivery that holds what review held already changes nothing.
 - **A failure names its repository and a reason.**
-  Review decides on four of them: I am not signed in to GitHub, the repository is not there or not mine to read, GitHub asks to wait, or GitHub cannot be reached.
+  Review decides on four of them: I am not signed in to the forge, the repository is not there or not mine to read, the forge asks to wait, or the forge cannot be reached.
 - **Review can ask for a repository now.**
-  The app does so when I ask for a refresh, and review does so after it wrote to GitHub.
+  The app does so when I ask for a refresh, and review does so after it wrote to the forge.
+- **How a feed knows is its adapter's own matter.**
+  It may ask at an interval, or let the forge tell it what changed.
+  Either way it hands over whole repositories: a feed that listens keeps the summaries of a repository itself, applies what the forge tells it, and delivers the result.
+  Review cannot tell the two apart, and an adapter can change from one to the other without anything else changing.
 
-| Feed | How it knows | When |
-|---|---|---|
-| Polling | It runs `gh pr list` for one repository after the other, at an interval. | First. |
-| Webhooks | GitHub tells it what changed, and it asks for a repository once to start. | [Later](../plan.md#21-webhooks). |
+### GitHub's feed
 
-Both hand over whole repositories.
-A feed of webhooks keeps the summaries of a repository itself, applies what GitHub tells it, and delivers the result.
-Review cannot tell the two apart.
-
-### Polling
-
-The polling feed asks for one repository at a time, with the login of `gh`.
+GitHub's adapter asks for one repository at a time, through `komrade-github`, with the login that crate has.
+It polls first.
 
 | Setting | Meaning | Default |
 |---|---|---|
@@ -258,12 +285,14 @@ The polling feed asks for one repository at a time, with the login of `gh`.
 
 A repository that GitHub asks to wait for is asked again when that wait is over.
 The feed never asks twice at the same moment, so many repositories are spread over the interval.
+[Later](../plan.md#22-github-by-webhooks) it lets GitHub tell it what changed, and asks for a repository once to start.
 
 ## Decided and open
 
 Decided:
 
-- All pull requests and stacks come from review, through the feed.
+- All pull requests and stacks come from review, through the feed of their forge.
+- Review is generic over forges: GitHub now, Forgejo later, and a repository's forge follows from its remote.
 - A checkout without a pull request is listed too, and its diff is read from the checkout through git.
 - A stack is built from base and head branches of open pull requests, at any depth.
 - The inbox lists the pull requests of my sessions and worktrees and everything stacked on them, as trees, grouped like the session picker.
@@ -278,4 +307,4 @@ Open, and written here as its recommendation says:
 Open:
 
 - [Pull requests from forks.](../open-questions.md#pull-requests-from-forks)
-- [How webhooks reach a daemon on my machine.](../open-questions.md#how-webhooks-reach-the-daemon)
+- [How GitHub's webhooks reach a daemon on my machine.](../open-questions.md#how-webhooks-reach-the-daemon)

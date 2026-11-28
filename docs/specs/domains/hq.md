@@ -60,7 +60,7 @@ The app arranges what review hands it.
   It is the rule of the session picker.
 - **A stack is drawn as a tree**, each pull request indented under the one it is stacked on.
 - **A local change is a row like any other.**
-  It has a branch mark instead of a number, and opens on its diff the same way.
+  It has a branch mark instead of a number, opens on its diff the same way, and is reviewed the same way: `C`, `R`, the verdicts.
 
 ## Panels
 
@@ -94,7 +94,7 @@ It is one search field over three kinds of entries, in this order:
 
 | Kind | Entries |
 |---|---|
-| **Actions** | What I can do with the selected pull request: review, approve, request changes, mark unread, send the review comments to its session, open it on GitHub. |
+| **Actions** | What I can do with the selected pull request: review, approve, request changes, mark unread, send the review to its session, open it on its forge. |
 | **Pull requests** | Every pull request of the inbox, to go to. |
 | **Go to** | Places to go: a view of the inbox such as *Needs my review*, a panel, the settings. |
 
@@ -103,8 +103,8 @@ It is one search field over three kinds of entries, in this order:
 - **It searches by words in any order**, like the inbox.
 - **Every entry shows its key**, so the palette teaches the keymap.
 - **An action that cannot be done now is not offered.**
-  Approving is not offered on a pull request that my own login opened.
-  On a local change the palette offers what needs no pull request: finish the review, mark it unread, send the comments to its session.
+  What a forge does not allow me on a pull request is not offered, as review says with the content.
+  On a local change the palette offers everything but what needs a forge: review, approve, request changes, mark it unread, send the review to its session.
 
 ## Keymap
 

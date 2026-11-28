@@ -24,13 +24,15 @@ The conventions for code are in [`AGENTS.md`](../../AGENTS.md).
 ## The idea in one paragraph
 
 A **Session** is a tmux session that works in a **Worktree**, on a **Machine** of my **Fleet**, and a **Daemon** on every machine manages them.
-A **Pull request** lives in a **Repository** on GitHub, and a **Stack** is a tree of pull requests that build on each other.
+A **Pull request** lives in a **Repository** on a **Forge**, GitHub or a Forgejo, and a **Stack** is a tree of pull requests that build on each other.
 A **Checkout** is a branch that a worktree somewhere in my fleet has checked out, with the session that works in it.
 A **Local change** is the work on a checkout that has no pull request yet, read from the checkout through git.
 The **Inbox** lists the pull requests of my checkouts, every pull request stacked on them and my local changes, per repository, as trees.
 A **Mark** remembers what I read and what I reviewed, so a pull request is unread when it moved on and a diff shows only what is new.
+A **Review** is what I write about one: comments, threads and a verdict.
+The review of a pull request goes to its forge, and a **Local review**, of a local change, stays with me.
 **Review** holds all of this as one state machine without IO.
-A **Feed** hands it the pull requests, by polling first and by webhooks later, and nothing else knows how they arrive.
+An adapter for each forge hands it the pull requests through a **Feed**, and nothing else knows how they arrive.
 The daemon hosts the **Control plane** and mounts review on it as a **Feature**.
 **HQ**, the desktop app, follows the feature's **Live stream** and sends it **Operations**, and talks to nothing else.
 
@@ -43,27 +45,31 @@ The daemon hosts the **Control plane** and mounts review on it as a **Feature**.
 - **The daemon hosts, a feature decides.**
   The daemon manages the fleet of sessions.
   It mounts review on its control plane and owns none of its logic.
-- **A pull request belongs to GitHub, not to a machine.**
+- **A pull request belongs to its forge, not to a machine.**
   A session, its worktree and its pull request may be on three different computers.
   They are joined by repository and branch, never by a path.
 - **A diff is a diff.**
-  A pull request's diff comes from GitHub, and the diff of a checkout without a pull request comes from git.
+  A pull request's diff comes from its forge, and the diff of a checkout without a pull request comes from git.
   Everything that shows or compares a diff takes either.
 - **A machine is the truth for its own sessions.**
   Only a machine knows whether its tmux session is alive, and nothing is copied between machines but its report.
 - **State, not differences.**
   Every message of a live stream says what something is now.
   Applying one twice changes nothing, and a client that falls behind gets the whole state again.
-- **Nothing asks GitHub while nobody looks.**
+- **Review names no forge.**
+  It speaks to GitHub and to Forgejo through the same contracts, and a repository's forge follows from its remote.
+- **A local review stays local.**
+  What I write about a checkout without a pull request never goes to a forge, also not once it has a pull request.
+- **Nothing asks a forge while nobody looks.**
   A feed runs while someone follows the stream of its feature.
 - **One way in.**
   The desktop app reaches komrade only through the control plane.
-  It never runs `gh`, reads a session file or opens a socket to another machine.
+  It never asks a forge, reads a session file or opens a socket to another machine.
 - **What works is left alone.**
   The session picker, the overview behind it and the menu bar item stay exactly as they are.
   The PR review app is built next to them.
 - **A restart loses nothing that matters.**
-  Everything of review but the marks is read from GitHub again.
+  Everything of review but the marks and my reviews is read from the forges again.
 - **The keyboard comes first.**
   Every panel, every action and every pull request is one key or one search away.
 
@@ -76,8 +82,9 @@ The first version of the PR review app that is used for real leaves these parts 
 |---|---|
 | Sessions on other machines | The fleet is one machine. Review does not change when more arrive: see [the fleet](architecture/README.md#the-fleet). |
 | Local changes of other machines | The diff of a checkout is read on the machine of the app. See [the fleet](architecture/README.md#the-fleet). |
-| Webhooks | The feed polls `gh pr list` per repository. See [the feed](domains/pull-requests.md#the-feed). |
-| Writing to GitHub | The app reads. Approving, commenting and merging come in [later steps](plan.md). |
+| Forgejo | GitHub is the one forge. See [forges](domains/pull-requests.md#forges). |
+| Webhooks | GitHub's feed polls. See [the feed](domains/pull-requests.md#the-feed). |
+| Writing to a forge | Reviews of local changes are written and kept. A review of a pull request is sent in [a later step](plan.md). |
 | The fleet view on the control plane | The daemon fills review's checkouts from the worktrees and sessions it already knows. See [sessions, later](architecture/control-plane.md#sessions-later). |
 | Pull requests from forks | A pull request is found by a branch of its own repository. See [open questions](open-questions.md#pull-requests-from-forks). |
 

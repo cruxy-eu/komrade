@@ -24,19 +24,23 @@ Open the file in a browser.
 
 ```mermaid
 flowchart LR
-  gh["GitHub"] -->|gh pr list| FEED
+  GH(["GitHub"])
+  FJ(["Forgejo, later"])
 
   subgraph daemon["Home daemon"]
-    FEED["Feed<br/>polls, later listens"] -->|deliveries| RV
-    CONTENT["Content<br/>gh, one pull request"] <--> RV
+    KG["komrade-github"] <--> AG["GitHub's adapter<br/>feed · content · reviews"]
+    AF["Forgejo's adapter<br/>feed · content · reviews"]
+    AG <-->|deliveries · content · reviews| RV
+    AF <-.-> RV
     LOCAL["Local changes<br/>git, the checkouts of this machine"] <--> RV
-    RV["Review<br/>state machine<br/>summaries · stacks · inbox · marks"]
+    RV["Review<br/>state machine<br/>summaries · stacks · inbox · marks · reviews"]
     FLEET["Fleet<br/>sessions · worktrees"] -->|checkouts| RV
     RV <-->|operations · changes| CP["Control plane<br/>HTTP + WebSocket<br/>on the daemon's socket"]
-    RV <--> MARKS[("review.toml")]
+    RV <--> MARKS[("review.toml · reviews/")]
   end
 
-  gh <-->|gh api| CONTENT
+  GH <--> KG
+  FJ <-.-> AF
   CP <-->|operations · live stream| CLIENT
 
   subgraph app["HQ, the desktop app"]
@@ -50,9 +54,8 @@ flowchart LR
 
 | Component | Responsibility |
 |---|---|
-| **Review** | Hold the summaries of the watched repositories, build the stacks, compute the inbox from the checkouts, keep the marks, keep the content of opened pull requests, and work out what is new in a diff. It is a state machine: it does no IO and never waits. |
-| **Feed** | Bring the open pull requests of each watched repository, whole. Poll while someone follows review, and rest otherwise. |
-| **Content** | Fetch the description, files, checks and threads of one pull request, and the diff at a commit. Later, write reviews and comments. |
+| **Review** | Hold the summaries of the watched repositories, build the stacks, compute the inbox from the checkouts, keep the marks, keep the content of opened pull requests, work out what is new in a diff, and hold my reviews: drafts, and the local reviews that go nowhere. It is a state machine: it does no IO and never waits. |
+| **A forge's adapter** | Speak to one kind of [forge](../domains/pull-requests.md#forges) for review. Bring the open pull requests of each watched repository there, whole, while someone follows review. Fetch the content of one pull request. Later, hand the forge a review. GitHub's reaches GitHub through `komrade-github` alone. |
 | **Local changes** | Read what a checkout without a pull request changes against its base, from the checkout, through git: a summary of each, and the diff of the one I open. |
 | **Fleet** | Know the sessions and worktrees of every machine of the fleet, and hand review the checkouts. |
 | **Control plane** | Carry operations to a feature and its live state to whoever follows it. Count the followers of each feature. |
@@ -71,22 +74,27 @@ flowchart LR
   A single task in the daemon holds the state machine and feeds it one input at a time: a delivery, a new set of checkouts, an operation, content that arrived.
   Nothing locks, and every change has one order.
 - **Slow work never holds review up.**
-  Running `gh` takes seconds.
+  Asking a forge takes seconds, and so does git in a large worktree.
   The edge runs it elsewhere and hands the result to review as an input.
   An operation that needs content that is not there yet is answered when the content arrives, and the operations behind it do not wait for it.
 - **A follower gets states.**
   Review tells the control plane what a repository's part of the inbox is now, under a revision.
   A client that applies every message holds what review holds.
-- **Nothing asks GitHub while nobody looks.**
+- **Nothing asks a forge while nobody looks.**
   The control plane counts the followers of review's stream.
-  Review tells the feed to work while there is one.
+  Review tells each feed to work while there is one.
   That is review's own signal: the idle timer of the session overview plays no part.
 - **A diff is a diff.**
-  A pull request's diff comes from GitHub, and a local change's diff comes from git.
+  A pull request's diff comes from its forge, and a local change's diff comes from git.
   Both reach review as patches, and nothing after that point knows which it was: not the diff crate, not the API, not the app.
-- **GitHub is asked as me.**
-  The feed and the content use the login of `gh` on the home machine.
-  komrade keeps no token.
+- **Review names no forge.**
+  Its words are the same for GitHub and for Forgejo, and it routes each repository to the forge of its host.
+  What only one forge does stays in that forge's adapter.
+- **A forge is asked as me.**
+  GitHub is asked through `komrade-github`, with the login that crate has on the home machine.
+  Review keeps no token of its own for it.
+- **A local review never leaves the machine.**
+  It is written to review's own files, and no adapter of a forge is handed it.
 - **The app is one client.**
   Everything it does is an operation, so the CLI and a test can do it too.
 
@@ -97,7 +105,7 @@ For everything else it is a host: it mounts features and decides nothing for the
 
 ```mermaid
 flowchart TB
-  BIN["komrade daemon<br/>the binary"] -->|builds| PARTS["feed · content · marks file · review's configuration"]
+  BIN["komrade daemon<br/>the binary"] -->|builds| PARTS["the adapter of each forge · local changes · the files of marks and reviews · review's configuration"]
   BIN -->|builds| FP["machine client · session registry · mesh"]
   subgraph D["komrade-daemon: the composition root"]
     A["fills review's checkouts from the fleet"]
@@ -109,9 +117,9 @@ flowchart TB
 ```
 
 - **The binary builds the parts.**
-  `komrade daemon` names the concrete ones: the polling feed, the content through `gh`, the file of the marks.
-  `komrade-dev` builds others, all from `komrade_review_memory`: a feed that delivers seeded pull requests, content from a table and no file.
-  Swapping the feed for webhooks is one line there.
+  `komrade daemon` names the concrete ones: the adapter of each forge this machine has, GitHub's always and one for each host of `[review.forges]`, the local changes through git, and the files of the marks and the reviews.
+  `komrade-dev` builds others, all from `komrade_review_memory`: a forge that delivers seeded pull requests, content from a table and no file.
+  Adding a forge is one line there.
 - **The daemon assembles them.**
   It mounts review on the control plane, and hands review the checkouts of its fleet.
   It builds nothing itself, and holds no logic of review.
@@ -119,7 +127,7 @@ flowchart TB
   While someone follows review, the daemon looks at its worktrees and sessions at `review.checkout_interval`, and reads the remote of each clone once.
   It does not wake the [overview](fleet.md#worktrees-projects-and-the-overview): what the session picker reads, and when the overview asks GitHub, stay as they are.
 - **Every daemon mounts review.**
-  It costs nothing where nobody follows it: a daemon on a headless devbox never asks GitHub, and needs no `gh` login.
+  It costs nothing where nobody follows it: a daemon on a headless devbox never asks a forge, and needs no login to one.
 
 ## One change, end to end
 
@@ -128,14 +136,14 @@ An agent pushes two commits to the branch of `#104`.
 ```mermaid
 sequenceDiagram
   participant G as GitHub
-  participant F as Feed
-  participant X as Content
+  participant F as GitHub's adapter, feed
+  participant X as GitHub's adapter, content
   participant R as Review
   participant C as Control plane
   participant A as App state
   participant W as Window
 
-  F->>G: gh pr list -R cruxy-eu/komrade
+  F->>G: the open pull requests of cruxy-eu/komrade
   G-->>F: every open pull request
   F->>R: Delivered(repository, summaries)
   Note over R: #104 has a new head commit.<br/>Its read mark names the old one: unread.
@@ -147,7 +155,7 @@ sequenceDiagram
   C->>R: the operation
   Note over R: The content of the new head is not there.
   R->>X: Fetch(#104, the new head)
-  X->>G: gh api
+  X->>G: the content of #104
   G-->>X: files, checks, threads
   X->>R: ContentArrived
   R-->>C: the answer: content, with what is new
@@ -155,7 +163,8 @@ sequenceDiagram
   A->>W: the diff, new lines with a yellow edge
 ```
 
-Review asks the content, not the feed, for what `#104` holds now.
+Both arrows to GitHub go through `komrade-github`.
+Review asks the adapter's content, not its feed, for what `#104` holds now.
 The feed goes on polling on its own schedule, and other operations are answered while this one waits.
 
 ## The fleet
@@ -165,7 +174,8 @@ The design holds for that because of where each fact lives.
 
 | Fact | Lives | Known by |
 |---|---|---|
-| A pull request, its checks, its threads | On GitHub | Review, through the feed and the content |
+| A pull request, its checks, its threads | On its forge | Review, through the adapter of that forge |
+| A local review: its comments, its threads, its verdict | With me | Review, in the home daemon. No forge, ever. |
 | A worktree and the branch it has checked out | On its machine | The daemon of that machine |
 | Whether a session is alive | On its machine | The daemon of that machine |
 | Work that has no pull request: unpushed commits, uncommitted changes | In the worktree, on its machine | The daemon of that machine, through git |
@@ -190,12 +200,12 @@ flowchart LR
   end
 
   DD -->|mesh: its report| FV
-  RV <-->|gh| GH["GitHub"]
+  RV <-->|the adapter of each forge| GH["GitHub · Forgejo"]
   DS -->|git push| GH
 ```
 
 - **Review runs once, at home.**
-  A pull request is a fact about GitHub, so asking for it from every machine would ask the same question several times, with several logins.
+  A pull request is a fact about its forge, so asking for it from every machine would ask the same question several times, with several logins.
   The marks are mine, so they belong where I sit.
 - **A session on another machine reaches review as a checkout.**
   The devbox reports its worktrees to the home daemon, each with its repository and its branch.
@@ -208,7 +218,7 @@ flowchart LR
   Only that machine can run git in the worktree.
   Its daemon reports the summary of each local change with its worktrees, and answers a request for the diff of one, over the mesh.
   The home daemon hands both to review through the same contract that git fills for its own machine, so review cannot tell the two apart.
-  The first version reads the checkouts of the home machine alone: a checkout elsewhere gets its row and its diff in [a later step](../plan.md#20-local-changes-on-other-machines).
+  The first version reads the checkouts of the home machine alone: a checkout elsewhere gets its row and its diff in [a later step](../plan.md#21-local-changes-on-other-machines).
 - **The app never talks to another machine.**
   Its home reaches the fleet for it.
 - **Review does not change when the fleet arrives.**
@@ -216,7 +226,7 @@ flowchart LR
   With more, more checkouts arrive through the same contract.
 
 Actions on a session of another machine, such as opening it or sending it my comments, go to the fleet, not to review.
-They wait for the fleet's own work: see [the plan](../plan.md#19-the-fleet-in-the-inbox).
+They wait for the fleet's own work: see [the plan](../plan.md#20-the-fleet-in-the-inbox).
 
 A second computer where I sit, with its own app and its own home daemon, has its own review and its own marks.
 See [open questions](../open-questions.md#marks-on-two-computers).
@@ -225,10 +235,10 @@ See [open questions](../open-questions.md#marks-on-two-computers).
 
 | What | Where | Lost on a restart |
 |---|---|---|
-| Summaries, stacks, the inbox | The memory of review | Yes, and read again from GitHub when someone follows. |
+| Summaries, stacks, the inbox | The memory of review | Yes, and read again from the forges when someone follows. |
 | Content | The memory of review | Yes, and fetched again when a pull request is opened. |
 | Marks | `review.toml` in the data directory of the home daemon | No. |
-| The reviewed diffs of local changes | Files next to `review.toml` | No. |
+| Local reviews, with their threads and the diffs they were made on, and drafts | `reviews/` next to `review.toml` | No. |
 | Settings of the app | `hq.toml` in the configuration directory | No. |
 | Recently opened | A file of the app in the data directory | No. |
 
@@ -247,7 +257,8 @@ The binary reads the file, and hands each part its own configuration.
 | `review.checkout_interval` | The time between two looks at the worktrees and sessions, while someone follows review. | 5 seconds |
 | `review.local_change_interval` | The time between two looks at the checkouts that have no pull request, while someone follows review. | 10 seconds |
 | `review.fetch_ahead` | How many unread pull requests have their content fetched before I open them. | 10 |
-| `review.keep_marks` | How long the marks of a merged or closed pull request are kept. | 30 days |
+| `review.keep_marks` | How long the marks and the local reviews of a branch are kept once it has no checkout and no open pull request. | 30 days |
+| `review.forges.<host>` | A forge other than `github.com`: its kind, and where its token is. | None |
 
 Nothing tunable is a constant in the code: an interval, a limit or a size that someone may want to change is a setting with a name and a default.
 
@@ -255,8 +266,8 @@ Nothing tunable is a constant in the code: an interval, a limit or a size that s
 
 | Command | Starts | Use |
 |---|---|---|
-| `komrade daemon` | The daemon, with review mounted over the polling feed | Every day. |
-| `komrade-dev` | The same daemon over seeded sessions and seeded pull requests | Working on the app without GitHub. |
+| `komrade daemon` | The daemon, with review mounted over the forges of the machine | Every day. |
+| `komrade-dev` | The same daemon over seeded sessions and seeded pull requests | Working on the app without a forge. |
 | `komrade_hq` | The desktop app, which connects to the daemon's socket | Every day. |
 | `komrade_hq --fixtures` | The desktop app over data of its own, with no daemon | Working on how the app looks. |
 

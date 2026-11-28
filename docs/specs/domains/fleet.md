@@ -36,10 +36,28 @@ The **home** of the desktop app is the daemon of the machine the app runs on.
 The app talks to its home alone, over the [control plane](../architecture/control-plane.md).
 Its home reaches the other machines for it.
 
+## Forge
+
+A forge is a place where repositories live, with their pull requests: GitHub, or a Forgejo in a homelab.
+Its identity is its host: `github.com`, `forgejo.home.lan`.
+
+- **A repository's forge is the host in its name.**
+  Nobody says per repository where it lives: `github.com/cruxy-eu/komrade` is on GitHub because its remote says so.
+- **A forge has a kind**, which says how it is spoken to: GitHub, Forgejo.
+  `github.com` is known to be GitHub.
+  Any other host is named once, with its kind, in `[review.forges]` of the configuration of the machine that asks it.
+- **A machine can have several forges**, and a fleet can too.
+  Each repository is asked at its own.
+- **A host that no forge is set up for is only a name.**
+  Its repositories have checkouts and [local changes](pull-requests.md#local-change), and no pull requests.
+
+The fleet only reads the host.
+What a forge can do, and how it is asked, is a matter of [review](pull-requests.md#forges).
+
 ## Repository
 
-A repository is a project's code on a forge, the same from every machine.
-Its identity is the host, the owner and the name: `github.com/cruxy-eu/komrade`.
+A repository is a project's code on a [forge](#forge), the same from every machine.
+Its identity is the host, the owner and the name: `github.com/cruxy-eu/komrade`, `forgejo.home.lan/tom/notes`.
 
 - **It is read from the remote of a clone.**
   A worktree's repository is what the URL of its remote `origin` names, whether the URL is written for SSH or for HTTPS.
