@@ -5,6 +5,7 @@ members = [
     "komrade-console",
     "komrade-menubar",
     "crates/*",
+    "xtask",
 ]
 resolver = "2"
 
@@ -74,6 +75,9 @@ serde_yaml = "0.9"
 proptest = "1"
 which = "7"
 ratatui = "0.30"
+# For the checks in `xtask/`, which read Rust source and keep the line of what they find.
+proc-macro2 = { version = "1", default-features = false, features = ["span-locations"] }
+syn = { version = "3", default-features = false, features = ["full", "parsing", "visit"] }
 
 [profile.dev]
 opt-level = 1
