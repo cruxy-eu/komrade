@@ -67,11 +67,10 @@ The crates below exist today and keep their hyphenated names.
 
 - **komrade-console** — Dioxus/WASM web console; talks to the daemon via `komrade-api-client`. The native desktop app replaces it.
 - **komrade-tmux-layout** — KDL-based tmux layout parsing. Nothing applies a layout any more.
-- **komrade-agent** — Agent definitions and discovery, and the `Harness` (Claude Code) that turns an agent into a `ShellCommand`. Only the factory uses it; whether it goes or waits with the factory is an open question in `docs/specs/open-questions.md`.
 
 **Future: the agent software factory** (kept in the repository; not relevant yet, and nothing new builds on them)
 
-`komrade-factory` (issue commands, `Dispatcher`, `Has*` capability traits, `UseCaseEvent`), `komrade-orchestrator` (the issue `Controller` over its `Machines` and `AgentCatalog` ports), `komrade-issue`, `komrade-workflow`, `komrade-store-sqlite`, `komrade-counter`, `kibernetika-apimachinery` and `kibernetika-controller-runtime`.
+`komrade-factory` (issue commands, `Dispatcher`, `Has*` capability traits, `UseCaseEvent`), `komrade-orchestrator` (the issue `Controller` over its `Machines` and `AgentCatalog` ports), `komrade-agent` (agent definitions, and the `Harness` that turns one into a `ShellCommand`), `komrade-issue`, `komrade-workflow`, `komrade-store-sqlite`, `komrade-counter`, `kibernetika-apimachinery` and `kibernetika-controller-runtime`.
 The daemon still wires them in (`komrade start`, `--orchestrator`, `/api/issues`).
 
 ### Key design principle

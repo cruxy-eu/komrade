@@ -1,7 +1,10 @@
 # Reviewing
 
-Reviewing is what happens to one pull request once I open it.
-Review remembers what I read and what I reviewed, fetches what the pull request holds, and works out what is new.
+Reviewing is what happens to one pull request, or one [local change](pull-requests.md#local-change), once I open it.
+Review remembers what I read and what I reviewed, fetches what it holds, and works out what is new.
+
+The two are reviewed the same way.
+This document says "pull request" for both, and says where a local change differs.
 
 [Pull requests, stacks and the inbox](pull-requests.md) covers what review knows about many pull requests at once.
 
@@ -53,9 +56,25 @@ A file is viewed when I said so, with `V`.
 The mark keeps a hash of the file's patch at that moment.
 A file whose patch changed since is not viewed any more, whatever its name is.
 
+### Marks of a local change
+
+A local change has the same three marks, kept under its checkout and its branch.
+
+- **Its read mark is its head commit**, as for a pull request.
+  New commits make it unread.
+  Uncommitted changes do not: an agent at work would make it unread every few seconds.
+- **Its reviewed mark is the state of its diff**, the hash that its summary carries.
+  A commit cannot name what I reviewed when part of it was uncommitted.
+  Review keeps the diff I reviewed itself, in a file next to the marks, because nothing else has it.
+- **The marks move to the pull request** when one is opened for the branch.
+  The read mark carries over as it is.
+  The reviewed mark carries over when what I reviewed was a commit with nothing uncommitted on top, and that commit is in the pull request.
+  Otherwise the pull request starts with everything new.
+
 ### Where marks are kept
 
 Review keeps the marks in one file, `review.toml`, in komrade's data directory.
+The diffs it keeps for the reviewed marks of local changes are files in a directory next to it.
 It writes the file when a mark changes, and reads it once when it starts.
 The marks of a pull request go when the pull request has been merged or closed for `review.keep_marks`, 30 days until someone sets it.
 
@@ -75,11 +94,16 @@ The content of a pull request is everything about it that a summary leaves out.
 | **Threads** | Each [thread](#threads) of comments. |
 | **Timeline** | Reviews, comments, pushes and merges, in the order they happened. |
 
+- **Content comes from where the thing lives.**
+  A pull request's content comes from GitHub.
+  A local change's content comes from its checkout, through git: its commits since the base and its files with their patches.
+  It has no description, no checks, no threads and no timeline, and the overview shows the prompt of its session instead.
+  Everything after that point treats the two alike: the diff, what is new, the viewed files.
 - **Content belongs to a head commit.**
-  Review keeps it under the pull request and that commit.
+  Review keeps it under the pull request and that commit, and under the state of the diff for a local change.
   Content of an older commit is of no use for the files and is dropped; threads and checks are asked for again.
 - **Content is fetched when a pull request is opened, not with every delivery.**
-  It goes through a contract of its own, `PullRequestContent`, which `gh` fills.
+  It goes through a contract of its own: `PullRequestContent`, which `gh` fills, and [`LocalChanges`](pull-requests.md#local-change), which git fills.
 - **Opening is instant when the content is there.**
   Review fetches the content of unread pull requests ahead, the newest first, as many as `review.fetch_ahead` says: 10 until someone sets it.
   It does so only while someone follows its stream.
@@ -99,6 +123,7 @@ flowchart LR
   H --> L["Line<br/>context · added · removed"]
 ```
 
+A patch is text in the unified format, and nothing in it says whether GitHub or git wrote it.
 Review parses each patch once, into files, hunks and lines.
 The app lays them out: **unified**, as one column, or **split**, as old on the left and new on the right, with a removed line next to the line that replaced it.
 Both the parsing and the layout are plain functions over text.
@@ -121,6 +146,7 @@ A rebase onto a newer base therefore shows nothing as new, and a force-push by a
 
 Review asks GitHub for the diff at the reviewed commit by the commit's ID.
 When GitHub no longer has that commit, everything is new, and the strip says so.
+For a local change it reads the diff it kept when I finished the review.
 See [open questions](../open-questions.md#keeping-the-reviewed-diff).
 
 ## Threads
@@ -132,7 +158,7 @@ A thread belongs to the commit it was written on.
 When the lines it names are gone at the head, it is **outdated**: the overview lists it, and the diff does not show it.
 
 Threads are read with the content.
-Writing them comes in [a later step](../plan.md#15-inline-threads): a comment on a line, a suggestion, a reply, resolving.
+Writing them comes in [a later step](../plan.md#16-inline-threads): a comment on a line, a suggestion, a reply, resolving.
 
 ## Draft review
 
@@ -148,11 +174,15 @@ A draft review is what I have written and not sent: comments on lines, a text, a
 - **Finishing a review sends it**, as one review on GitHub, and sets the [reviewed mark](#reviewed-mark).
 - **GitHub refuses a verdict on my own pull request.**
   For a pull request that my login opened, the app offers Comment alone.
+- **A local change has no verdict.**
+  Finishing its review sets the reviewed mark and sends nothing, because there is nothing on GitHub to send it to.
+  Its comments are for its session.
 - **A draft can go to a session instead.**
   The comments of a draft, with their files and lines, are text that the [session](fleet.md#session) behind the pull request can act on.
   The app asks review for that text, and asks the fleet to send it.
 
 Where a draft is kept until I send it is [open](../open-questions.md#where-a-draft-review-lives).
+The draft of a local change is kept by review in any case.
 
 ## Decided and open
 
@@ -161,6 +191,7 @@ Decided:
 - A pull request opens on its files, the ones changed since my last review first.
 - New lines have a yellow edge, also after a force-push.
 - Heavy data is fetched when a pull request is opened.
+- Without a pull request, the diff comes from the checkout, uncommitted and unpushed work included.
 
 Open, and written here as its recommendation says:
 

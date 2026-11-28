@@ -2,6 +2,7 @@
 
 komrade runs agent sessions in tmux, in git worktrees, on any number of machines.
 It gets a native desktop app for reviewing the pull requests those sessions open: it lists the pull requests of my sessions and everything stacked on them, keeps that list current by itself, and opens a pull request on its diff at once.
+A session that has no pull request yet is listed too, with the diff of its checkout.
 
 These specs describe the design of both: the sessions and the fleet, which exist, and the PR review app, which is the next thing to build.
 They are reference material: read them in any order and jump between them.
@@ -15,7 +16,7 @@ The conventions for code are in [`AGENTS.md`](../../AGENTS.md).
 | Document | What it covers |
 |---|---|
 | [`townplan/`](townplan/README.md) | The districts of komrade, what each one owns and how they depend on each other. |
-| [`domains/`](domains/README.md) | The concepts in each district: pull requests, stacks, the inbox, marks, sessions, worktrees, machines, projects and the state of the app. |
+| [`domains/`](domains/README.md) | The concepts in each district: pull requests, stacks, local changes, the inbox, marks, sessions, worktrees, machines, projects and the state of the app. |
 | [`architecture/`](architecture/README.md) | The target runtime: the daemon, sessions in tmux and the mesh, where each part runs in a fleet, the control plane and the crate layout. |
 | [`plan.md`](plan.md) | The build plan: ordered steps that each land as one pull request. |
 | [`open-questions.md`](open-questions.md) | Decisions that are still open, each with a recommendation, and the ones that were settled. |
@@ -25,7 +26,8 @@ The conventions for code are in [`AGENTS.md`](../../AGENTS.md).
 A **Session** is a tmux session that works in a **Worktree**, on a **Machine** of my **Fleet**, and a **Daemon** on every machine manages them.
 A **Pull request** lives in a **Repository** on GitHub, and a **Stack** is a tree of pull requests that build on each other.
 A **Checkout** is a branch that a worktree somewhere in my fleet has checked out, with the session that works in it.
-The **Inbox** lists the pull requests of my checkouts and every pull request stacked on them, per repository, as trees.
+A **Local change** is the work on a checkout that has no pull request yet, read from the checkout through git.
+The **Inbox** lists the pull requests of my checkouts, every pull request stacked on them and my local changes, per repository, as trees.
 A **Mark** remembers what I read and what I reviewed, so a pull request is unread when it moved on and a diff shows only what is new.
 **Review** holds all of this as one state machine without IO.
 A **Feed** hands it the pull requests, by polling first and by webhooks later, and nothing else knows how they arrive.
@@ -44,6 +46,9 @@ The **Desktop app** follows the feature's **Live stream** and sends it **Operati
 - **A pull request belongs to GitHub, not to a machine.**
   A session, its worktree and its pull request may be on three different computers.
   They are joined by repository and branch, never by a path.
+- **A diff is a diff.**
+  A pull request's diff comes from GitHub, and the diff of a checkout without a pull request comes from git.
+  Everything that shows or compares a diff takes either.
 - **A machine is the truth for its own sessions.**
   Only a machine knows whether its tmux session is alive, and nothing is copied between machines but its report.
 - **State, not differences.**
@@ -70,6 +75,7 @@ The first version of the PR review app that is used for real leaves these parts 
 | Left out | Instead |
 |---|---|
 | Sessions on other machines | The fleet is one machine. Review does not change when more arrive: see [the fleet](architecture/README.md#the-fleet). |
+| Local changes of other machines | The diff of a checkout is read on the machine of the app. See [the fleet](architecture/README.md#the-fleet). |
 | Webhooks | The feed polls `gh pr list` per repository. See [the feed](domains/pull-requests.md#the-feed). |
 | Writing to GitHub | The app reads. Approving, commenting and merging come in [later steps](plan.md). |
 | The fleet view on the control plane | The daemon fills review's checkouts from the worktrees and sessions it already knows. See [sessions, later](architecture/control-plane.md#sessions-later). |
@@ -79,19 +85,17 @@ The first version of the PR review app that is used for real leaves these parts 
 
 ### Dropped
 
-Three crates have no place in this design, and [the plan](plan.md#5-remove-the-dropped-crates) removes them:
+Two crates have no place in this design, and [the plan](plan.md#5-remove-the-dropped-crates) removes them:
 
 - `komrade-console`, the web console.
   The desktop app is the UI.
 - `komrade-tmux-layout`, the KDL layouts for tmux.
   Nothing applies a layout any more.
-- `komrade-agent`, agent definitions and their harness.
-  Only the factory uses it, so whether it goes or waits with the factory is [open](open-questions.md#komrade-agent).
 
 ### Future: the agent software factory
 
 komrade is meant to grow into an agent software factory: boards of issues that place work on machines and move it through the phases of a workflow.
-The crates for it stay in the repository and are not part of this design: `komrade-factory`, `komrade-orchestrator`, `komrade-issue`, `komrade-workflow`, `komrade-store-sqlite`, `komrade-counter`, `kibernetika-apimachinery` and `kibernetika-controller-runtime`.
+The crates for it stay in the repository and are not part of this design: `komrade-factory`, `komrade-orchestrator`, `komrade-agent`, `komrade-issue`, `komrade-workflow`, `komrade-store-sqlite`, `komrade-counter`, `kibernetika-apimachinery` and `kibernetika-controller-runtime`.
 Nothing here builds on them.
 The daemon still wires them in today (`komrade start`, `--orchestrator`, `/api/issues`), and this design leaves that as it is.
 Whether `komrade-issue` and `komrade-workflow` belong there is [open](open-questions.md#komrade-issue-and-komrade-workflow).

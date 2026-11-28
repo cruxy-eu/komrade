@@ -22,7 +22,7 @@ It holds what I look at, and this document describes that: the concepts of the a
 | Part | Shows |
 |---|---|
 | **Inbox** | The [inbox](pull-requests.md#inbox) of review, as a narrow list. There is no other navigation. |
-| **Strip** | Everything about the selected pull request that is not code, on one line: its state, number, title, checks, review state, position in its stack and its session. |
+| **Strip** | Everything about the selected pull request that is not code, on one line: its state, number, title, checks, review state, position in its stack and its session. For a [local change](pull-requests.md#local-change): its branch, its base, what is unpushed and uncommitted, and its session. |
 | **File tree** | The files of the pull request, new ones first, with what is viewed. |
 | **Code** | The [diff](reviewing.md#diff) of one file. It gets all the room that is left. |
 | **Overview** | The description, the stack and the timeline. It slides over the code and goes away again. |
@@ -57,6 +57,8 @@ The app arranges what review hands it.
   Groups stay visible while one of their rows matches.
   It is the rule of the session picker.
 - **A stack is drawn as a tree**, each pull request indented under the one it is stacked on.
+- **A local change is a row like any other.**
+  It has a branch mark instead of a number, and opens on its diff the same way.
 
 ## Panels
 
@@ -100,6 +102,7 @@ It is one search field over three kinds of entries, in this order:
 - **Every entry shows its key**, so the palette teaches the keymap.
 - **An action that cannot be done now is not offered.**
   Approving is not offered on a pull request that my own login opened.
+  On a local change the palette offers what needs no pull request: finish the review, mark it unread, send the comments to its session.
 
 ## Keymap
 

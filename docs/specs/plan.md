@@ -21,30 +21,32 @@ flowchart LR
   S7 --> S8
   S1 --> S9["9 app follows<br/>the stream"]
   S8 --> S9
-  S8 --> S10["10 real feed"]
-  S9 --> S11["11 read and unread"]
-  S10 --> S11
-  S3 --> S12["12 content"]
-  S9 --> S12
-  S10 --> S12
-  S11 --> S13["13 since my<br/>last review"]
-  S12 --> S13
-  S13 --> S14["14 review actions"]
-  S14 --> S15["15 inline threads"]
-  S6 --> S16["16 sessions feature"]
-  S15 --> S17["17 sessions in the app"]
-  S16 --> S17
-  S16 --> S18["18 fleet in the inbox"]
-  S10 --> S19["19 webhooks"]
+  S3 --> S10["10 checkouts and<br/>local changes"]
+  S9 --> S10
+  S10 --> S11["11 real feed"]
+  S10 --> S12["12 read and unread"]
+  S11 --> S12
+  S11 --> S13["13 content"]
+  S12 --> S14["14 since my<br/>last review"]
+  S13 --> S14
+  S14 --> S15["15 review actions"]
+  S15 --> S16["16 inline threads"]
+  S6 --> S17["17 sessions feature"]
+  S16 --> S18["18 sessions in the app"]
+  S17 --> S18
+  S17 --> S19["19 fleet in the inbox"]
+  S19 --> S20["20 local changes on<br/>other machines"]
+  S11 --> S21["21 webhooks"]
 ```
 
 | After step | komrade can |
 |---|---|
 | 4 | Show the whole design in a real window, over fake data. The look is judged here. |
-| 10 | Show my real inbox, live. |
-| 13 | Be used every day to read pull requests: unread, content, and what is new since my last review. |
-| 15 | Review in full: verdicts, comments on lines, threads, merging. |
-| 17 | Hand a review to the session that wrote the code. |
+| 10 | Show what my sessions have done before any pull request exists, from their checkouts, with no GitHub at all. |
+| 11 | Show my real inbox, live: pull requests, stacks and local changes. |
+| 14 | Be used every day to read: unread, content, and what is new since my last review. |
+| 16 | Review in full: verdicts, comments on lines, threads, merging. |
+| 18 | Hand a review to the session that wrote the code. |
 
 ## Steps
 
@@ -111,7 +113,7 @@ One pull request for each crate.
 - `AGENTS.md` and `README.md` no longer name the console.
 
 The board of issues has no UI after it.
-Its API stays, with the crates of the [factory](README.md#future-the-agent-software-factory).
+That is accepted: the board belongs to the [agent software factory](README.md#future-the-agent-software-factory), which is out of scope, and its API and its crates stay.
 
 `komrade-tmux-layout`:
 
@@ -121,11 +123,6 @@ Its API stays, with the crates of the [factory](README.md#future-the-agent-softw
 
 How sessions start does not change: nothing reads a layout today.
 A configuration file that still has one of the two keys must keep loading.
-
-`komrade-agent`:
-
-- Only if [the open question](open-questions.md#komrade-agent) is answered with "remove".
-  `komrade-orchestrator` and `komrade-daemon` use the crate, so it does not go alone.
 
 Depends on: nothing.
 Each can land at any moment, and nothing waits for them.
@@ -184,59 +181,76 @@ The app shows what `komrade-dev` serves.
 
 Depends on: 1 and 8.
 
-### 10. The real feed
+### 10. Checkouts and local changes
+
+Delivers:
+
+- `komrade-git` gains reading the URL of a clone's remote, its default branch, the merge base, counting commits, and the diff between a commit and the work tree as patches.
+- `komrade-daemon` turns its worktrees and sessions into checkouts, at `review.checkout_interval` while someone follows review, and reads the repository of each clone itself.
+  The workspace of `komrade-machine`, the overview and the cache of `komrade-github` are not changed.
+- The contract `LocalChanges` in `komrade_review`, the summaries of [local changes](domains/pull-requests.md#local-change), and their rows in the inbox, at their place in a stack.
+- `komrade_review_git`, filling the contract for the checkouts of its own machine, with `review.local_change_interval`.
+- `get-content` for a local change: its commits and its files with their patches, kept by the state of its diff.
+- `komrade daemon` mounts review, with a feed that rests.
+- In the app: the row of a local change, its strip, and its diff in the view of [step 3](#3-the-diff-over-fake-data).
+
+The app shows what each of my sessions has done, uncommitted and unpushed work included, without asking GitHub for anything.
+The session picker and its sources are not touched.
+
+Depends on: 3 and 9.
+
+### 11. The real feed
 
 Delivers:
 
 - `komrade-github` gains asking for the open pull requests of a repository by its name, next to what it has.
 - `komrade_review_feed_poll`, with its schedule and `review.poll_interval` and `review.pull_request_limit`.
-- `komrade-git` reads the URL of a clone's remote.
-- `komrade-daemon` turns its worktrees and sessions into checkouts, at `review.checkout_interval` while someone follows review, and reads the repository of each clone itself.
-  The workspace of `komrade-machine`, the overview and the cache of `komrade-github` are not changed.
-- `komrade daemon` builds the polling feed and mounts review.
+- `komrade daemon` builds the polling feed in place of the one that rests.
 - The status of a repository in the inbox: asking, current, failed and why.
+- A local change gives way to its pull request when a delivery brings one.
 
 The app shows my real inbox.
 Nobody asks GitHub while no app is open.
 
-Depends on: 8.
+Depends on: 10.
 
-### 11. Read and unread
+### 12. Read and unread
 
 Delivers:
 
-- The read mark in `komrade_review`, with `mark-read` and `mark-unread`.
+- The read mark in `komrade_review`, with `mark-read` and `mark-unread`, for pull requests and for local changes.
 - The contract `MarkStore`, `review.toml` and its place in `komrade-dirs`, and `review.keep_marks`.
 - In the app: the dots, the count of new commits, `Unread`, and the setting that opening a pull request marks it read.
 
-Depends on: 9 and 10.
+Depends on: 11.
 
-### 12. Content
+### 13. Content
 
 Delivers:
 
 - `komrade-github` reads the description, commits, files, checks, threads and timeline of a pull request.
 - `komrade_review_github`, filling the contract `PullRequestContent`.
-- In `komrade_review`: the content it keeps, by head commit, and fetching ahead with `review.fetch_ahead`.
-- `get-content`, with its errors.
+- In `komrade_review`: the content of pull requests, kept by head commit next to the content of local changes, and fetching ahead with `review.fetch_ahead`.
+- `get-content` for a pull request, with its errors.
 - In the app: the real overview, the checks, the files and the diff, and what it says while content is on its way or could not be asked.
 
-Depends on: 3, 9 and 10.
+Depends on: 10 and 11.
 
-### 13. Since my last review
+### 14. Since my last review
 
 Delivers:
 
 - The reviewed mark and the viewed mark, with `finish-review`, `mark-viewed` and `unmark-viewed`.
 - `komrade_review_diff` works out what is new between two diffs.
 - The diff of a pull request at its reviewed commit, through `PullRequestContent`.
+- The diff of a local change as I reviewed it, kept in a file, and its marks moving to the pull request that is opened for it.
 - In the app: `New` and `All`, the yellow edge, `2 of 3 new`, `V`, and `6 of 14 viewed`.
 
 From here the app replaces the pull request page for reading.
 
-Depends on: 11 and 12.
+Depends on: 12 and 13.
 
-### 14. Review actions
+### 15. Review actions
 
 Delivers:
 
@@ -248,9 +262,9 @@ Delivers:
 
 [What the first version can do](open-questions.md#what-the-first-version-can-do) decides whether this step is part of it.
 
-Depends on: 13.
+Depends on: 14.
 
-### 15. Inline threads
+### 16. Inline threads
 
 Delivers:
 
@@ -259,9 +273,9 @@ Delivers:
 - The [draft review](domains/reviewing.md#draft-review), kept where [open questions](open-questions.md#where-a-draft-review-lives) settles.
 - In the app: `C`, the pending comments, and the thread under its line.
 
-Depends on: 14.
+Depends on: 15.
 
-### 16. The sessions feature
+### 17. The sessions feature
 
 Delivers:
 
@@ -272,9 +286,9 @@ It stands next to today's API and removes nothing.
 `komrade-api-spec`, `komrade-api-server`, `komrade-api-client`, the overview, the session picker and the menu bar item are not touched.
 
 Depends on: 6.
-It does not wait for steps 9 to 15.
+It does not wait for steps 9 to 16.
 
-### 17. Sessions in the app
+### 18. Sessions in the app
 
 Delivers:
 
@@ -283,9 +297,9 @@ Delivers:
 - `⇧T` sends the comments of my review to its session: the app asks review for the text and asks the fleet to send it.
 - Starting a session that addresses the comments of a pull request that has none.
 
-Depends on: 15 and 16.
+Depends on: 16 and 17.
 
-### 18. The fleet in the inbox
+### 19. The fleet in the inbox
 
 Delivers:
 
@@ -295,16 +309,29 @@ Delivers:
 
 Nothing in review changes in this step.
 
-Depends on: 16, and on the fleet's own work: [a machine that reports, and sessions on other machines](architecture/fleet.md#what-is-still-to-build).
+Depends on: 17, and on the fleet's own work: [a machine that reports, and sessions on other machines](architecture/fleet.md#what-is-still-to-build).
 
-### 19. Webhooks
+### 20. Local changes on other machines
+
+Delivers:
+
+- A machine's report carries the summary of each of its local changes, and a daemon answers a request for the diff of one of its worktrees, both read by `komrade_review_git` on that machine.
+- `komrade-daemon` fills `LocalChanges` with an adapter that asks `komrade_review_git` for its own machine and the mesh for the others.
+- In the app: a checkout on another machine has its row and its diff, and says so when its machine cannot be reached.
+
+Nothing in `komrade_review`, the API or the app changes in this step.
+Until it lands, a checkout on another machine is listed once its branch has a pull request.
+
+Depends on: 19.
+
+### 21. Webhooks
 
 Delivers:
 
 - `komrade_review_feed_webhook`, filling `PullRequestFeed`.
 - One line in `komrade daemon` picks it.
 
-Depends on: 10, and on [how webhooks reach the daemon](open-questions.md#how-webhooks-reach-the-daemon).
+Depends on: 11, and on [how webhooks reach the daemon](open-questions.md#how-webhooks-reach-the-daemon).
 
 ## The epic's work list
 
@@ -314,14 +341,14 @@ Depends on: 10, and on [how webhooks reach the daemon](open-questions.md#how-web
 | `komrade_control_api`, `komrade_control_server`, `komrade_control_client` | 6 |
 | `komrade_review_api` | 8 |
 | `komrade_review` | 7 |
-| `komrade_review_feed_poll` | 10 |
+| `komrade_review_feed_poll` | 11 |
 | `komrade_review_server` and `komrade_review_client`, and the daemon mounting the review feature | 8, 10 |
-| `komrade_desktop` sidebar, live | 9, 10 |
-| Pull request detail | 12 |
-| Diff view | 3, 12, 13 |
-| Review actions | 14 |
-| Inline comments | 15 |
-| Sessions | 17 |
-| `komrade_review_feed_webhook` | 19 |
-| `komrade_sessions_api`, `_server`, `_client` | 16, next to today's `komrade-api-*` and not in their place |
-| — | 2, the checks. 5, removing the dropped crates. 11, read and unread. 18, the fleet. |
+| `komrade_desktop` sidebar, live | 9, 10, 11 |
+| Pull request detail | 13 |
+| Diff view | 3, 10, 13, 14 |
+| Review actions | 15 |
+| Inline comments | 16 |
+| Sessions | 18 |
+| `komrade_review_feed_webhook` | 21 |
+| `komrade_sessions_api`, `_server`, `_client` | 17, next to today's `komrade-api-*` and not in their place |
+| — | 2, the checks. 5, removing the dropped crates. 10 and 20, the diff of a checkout without a pull request. 12, read and unread. 19, the fleet. |

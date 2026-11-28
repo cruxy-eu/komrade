@@ -4,7 +4,7 @@ Each document in this directory describes one district from the [town plan](../t
 
 | Document | Concepts |
 |---|---|
-| [Pull requests, stacks and the inbox](pull-requests.md) | Pull request, Summary, Stack, Position, Checkout, Inbox, Reason, Group, Watching, Feed, Delivery |
+| [Pull requests, local changes and the inbox](pull-requests.md) | Pull request, Summary, Stack, Position, Checkout, Local change, Inbox, Reason, Group, Watching, Feed, Delivery |
 | [Reviewing](reviewing.md) | Mark, Read mark, Reviewed mark, Viewed mark, Content, Diff, File, Hunk, Line, New, Thread, Draft review, Verdict |
 | [Fleet](fleet.md) | Machine, Mesh, Home, Repository, Worktree, Session, Project, Overview, Fleet view |
 | [Desktop app](desktop.md) | Selection, Panel, Focus mode, Command palette, Command, Keymap, Setting, Recently opened, Connection |
@@ -36,8 +36,9 @@ The composition root and the mount belong to the [architecture](../architecture/
 | **Follower** | A client that has the live stream of a feature open. A feed works while its feature has one. |
 | **Group** | The part of the inbox that belongs to one repository, shown under the name of its project. |
 | **Home** | The daemon of the machine the desktop app runs on. The app talks to it alone. |
-| **Inbox** | The pull requests that concern me: the ones of my checkouts, everything stacked on them, and what is below them. |
+| **Inbox** | What I can review: the pull requests of my checkouts, everything stacked on them, what is below them, and my local changes. |
 | **Live stream** | The connection over which a feature sends its state: a snapshot first, and changes after it. |
+| **Local change** | The work on a checkout's branch that has no pull request yet: unpushed commits and uncommitted changes included. Read from the checkout through git. |
 | **Machine** | A computer that runs a komrade daemon. |
 | **Mark** | What review remembers about me and one pull request: read, reviewed, viewed. |
 | **Mesh** | The machines that reach each other, over iroh. |

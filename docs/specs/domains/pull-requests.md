@@ -1,9 +1,9 @@
-# Pull requests, stacks and the inbox
+# Pull requests, local changes and the inbox
 
-Review knows the open pull requests of the repositories I work in.
-It arranges them into stacks, and picks the ones that concern me into the inbox.
+Review knows the open pull requests of the repositories I work in, and the work on my checkouts that has no pull request yet.
+It arranges the pull requests into stacks, and picks what concerns me into the inbox.
 
-This document covers what review knows about many pull requests at once.
+This document covers what review knows about many of them at once.
 [Reviewing](reviewing.md) covers what it knows about the one I have open.
 
 ## Pull request
@@ -87,9 +87,11 @@ A checkout is a branch of a repository that a worktree somewhere in my fleet has
 | `worktree` | Its path on that machine. | `/Users/tom/git/cruxy/komrade/control-api` |
 | `project` | What the worktree is called in its [project](fleet.md#project), when it is in one. | `cruxy/komrade/control-api` |
 | `session` | The ID of the session that works in it, when there is one. | `a1b2c3d4` |
+| `started_from` | The branch the session was started from, when it is known. | `feature/review/104-control` |
 
-Review selects by `repository` and `branch`, and by nothing else.
-The other four are labels: review keeps them as they come, and hands them out with the pull request, so the app can say where a pull request is worked on and can open that session.
+Review selects pull requests by `repository` and `branch`, and by nothing else.
+`machine`, `worktree`, `project` and `session` are labels: review keeps them as they come, and hands them out with the entry, so the app can say where something is worked on and can open that session.
+`machine` and `worktree` also name the checkout when review asks for its [local change](#local-change).
 
 The checkouts are a [contract](../townplan/README.md#review-is-downstream-of-the-fleet) of review.
 Whoever fills it hands over the whole set each time it changes.
@@ -101,10 +103,60 @@ The daemon fills it from the worktrees and the sessions it knows: those of its o
 - **Two worktrees can have the same branch checked out**, one on the laptop and one on a devbox.
   They are two checkouts of one pull request, and the inbox shows both.
 
+## Local change
+
+A local change is the work on a checkout's branch that has no pull request yet.
+It is read from the checkout, through git, and GitHub plays no part: it is there without a login, without a network and before anything is pushed.
+
+A checkout has a local change when all of this holds:
+
+- no open pull request that review knows has its branch as head;
+- its branch is not its own base, so a `main` worktree never has one;
+- its change is not empty.
+
+| Field | Meaning | Example |
+|---|---|---|
+| The checkout | Its identity: the machine and the worktree. | `laptop`, `/Users/tom/git/cruxy/komrade/review-core` |
+| `base` | The branch it is compared with. | `main` |
+| `head_commit` | The commit the branch is at. | `4be1c07…` |
+| `ahead` | How many commits it has that its base has not. | `3` |
+| `unpushed` | How many of those are not on the forge. All of them when the branch was never pushed. | `3` |
+| `uncommitted` | Whether the work tree holds changes that are in no commit. | `true` |
+| `state` | A hash of its whole diff, which names what it holds right now. | `c51f…` |
+
+- **The base is where the session started.**
+  It is the branch the session was started from, when the checkout says so, and the default branch of the clone otherwise.
+  A branch that was started from another feature branch is then compared with that branch, as its pull request will be.
+- **The diff is taken from the merge base**, as GitHub takes the diff of a pull request.
+  It holds what the branch changes, and nothing the base gained in the meantime.
+  The base is read as the clone last fetched it, and as the local branch when it was never fetched.
+- **Unpushed commits count.**
+  Seeing the work before it is pushed is the point.
+- **Uncommitted changes count too**, and so do new files that git does not ignore.
+  An agent commits late, and what I want to judge is what the session has done up to now.
+  The diff is what a pull request would hold if everything were committed and pushed this moment.
+  The row says that there are uncommitted changes, so I know that it may still move.
+- **Review keeps a summary, and asks for the diff when I open it.**
+  The summary is the table above, and it is cheap.
+  The diff is [content](reviewing.md#content).
+- **It gives way to its pull request.**
+  When a delivery brings an open pull request for the branch, the local change is gone and the pull request takes its row.
+  What I [reviewed](reviewing.md#reviewed-mark) of it carries over.
+
+The local changes are a contract of review, `LocalChanges`.
+Review hands it the checkouts it wants to know about, each with the base it was started from, and gets a summary for each whenever one changes.
+It asks through the same contract for the diff of one checkout.
+Git fills it, on the machine the checkout is on: see [the crate layout](../architecture/crates.md#the-contracts-of-review).
+While someone follows review, the summaries are taken again every `review.local_change_interval`, 10 seconds until someone sets it.
+
+A local change of a checkout on another machine is listed once that machine reports it, and its diff is read by the daemon of that machine.
+That comes [later](../plan.md#20-local-changes-on-other-machines).
+
 ## Inbox
 
-The inbox is the part of the open pull requests that concerns me.
+The inbox is what I can review: the open pull requests that concern me, and my local changes.
 
+A local change is always mine.
 A pull request is in the inbox for one of these reasons:
 
 | Reason | The pull request |
@@ -113,34 +165,40 @@ A pull request is in the inbox for one of these reasons:
 | **Stacked** | It is stacked on a pull request of the inbox, at any depth. No checkout of mine has its branch. |
 | **Below** | A pull request of the inbox is stacked on it, at any depth. It is there so the stack is whole. See [open questions](../open-questions.md#the-pull-requests-below-mine). |
 
-The inbox lists stacks, not single pull requests.
+The inbox lists stacks, not single entries.
 Each stack appears as one tree, with every pull request at its place, and the reason next to it.
+A local change sits in the tree where its pull request will: under the pull request whose head branch is its base, or at the root.
 
 ```text
-cruxy/komrade · 6
+cruxy/komrade · 7
   ● #104 feat(control): operations, errors and live stream     ✓  control-api
   ●   └ #105 feat(review): pull requests, stacks and the feed   ✓  review-core
   ●       ├ #107 feat(review): poll gh for open pull requests   ●
-          └ #108 feat(daemon): mount the review feature         ✕  mount-review
+          ├ #108 feat(daemon): mount the review feature         ✕  mount-review
+  ●       └ ⑂ show the diff of a checkout  ↑3 ✎                    local-diff
     #101 fix(picker): keep the selection when a row disappears  ✓  picker-selection
 ```
 
+A row of a local change has no number.
+It shows a branch mark where the number is, the prompt of its session as its title, or the name of its branch when it has no session, how many commits are unpushed, and a pencil when there are uncommitted changes.
+It has no checks and no review state, because nothing on GitHub knows it.
+
 ### Groups
 
-The inbox has one group for each watched repository that has a pull request in it.
+The inbox has one group for each repository that has an entry in it.
 A group is shown under the name of the [project](fleet.md#project) that holds a worktree of the repository on the machine of the app, and under `owner/name` when no project does.
 The aliases of that project find the group in a search, as they do in the session picker.
 
 The order of the groups, and the pull requests I opened last on top, are a matter of [the app](desktop.md#the-inbox-list).
-Review lists the groups by repository, and the stacks of a group by the number of their root.
+Review lists the groups by repository, and the stacks of a group by the number of their root, with the stacks whose root is a local change after them, by branch.
 
 ### What an entry holds
 
 | Part | Meaning |
 |---|---|
-| The summary | The [pull request](#pull-request). |
+| The summary | The [pull request](#pull-request), or the [local change](#local-change). |
 | The reason | Mine, stacked or below. |
-| The checkouts | Every [checkout](#checkout) of its head branch. Empty for a pull request that is stacked or below. |
+| The checkouts | Every [checkout](#checkout) of its head branch. Empty for a pull request that is stacked or below, and exactly one for a local change. |
 | Unread | Whether it [moved on since I read it](reviewing.md#read-mark), and how many commits it gained. A pull request that is below is never unread. |
 | The children | The entries that are stacked on it. |
 
@@ -157,6 +215,9 @@ Each watched repository has a **status**, which the inbox shows on its group:
 | Asking | The repository is watched, and no delivery has arrived yet. |
 | Current | The last delivery arrived. The status names when. |
 | Failed | The feed could not get its pull requests. The status says why, and the group keeps what it had. |
+
+A group lists its local changes whatever its status, because they need nothing from GitHub.
+Until the first delivery of a repository arrives, a checkout whose pull request review has not learned of shows as a local change.
 
 ## The feed
 
@@ -180,7 +241,7 @@ It is a contract of review, `PullRequestFeed`, and review knows nothing of what 
 | Feed | How it knows | When |
 |---|---|---|
 | Polling | It runs `gh pr list` for one repository after the other, at an interval. | First. |
-| Webhooks | GitHub tells it what changed, and it asks for a repository once to start. | [Later](../plan.md#19-webhooks). |
+| Webhooks | GitHub tells it what changed, and it asks for a repository once to start. | [Later](../plan.md#21-webhooks). |
 
 Both hand over whole repositories.
 A feed of webhooks keeps the summaries of a repository itself, applies what GitHub tells it, and delivers the result.
@@ -203,6 +264,7 @@ The feed never asks twice at the same moment, so many repositories are spread ov
 Decided:
 
 - All pull requests and stacks come from review, through the feed.
+- A checkout without a pull request is listed too, and its diff is read from the checkout through git.
 - A stack is built from base and head branches of open pull requests, at any depth.
 - The inbox lists the pull requests of my sessions and worktrees and everything stacked on them, as trees, grouped like the session picker.
 

@@ -202,16 +202,17 @@ What it decides is small and has no IO in it: when a backlog is full, and which 
 | Operation | Does | Answer | Error |
 |---|---|---|---|
 | `refresh` | Asks the feed for one watched repository now, or for all of them. | Nothing. | The repository is not watched. |
-| `mark-read` | Sets the [read mark](../domains/reviewing.md#read-mark) of a pull request to a commit. | The revision. | The pull request is not known. |
-| `mark-unread` | Removes the read mark. | The revision. | The pull request is not known. |
-| `get-content` | Returns the [content](../domains/reviewing.md#content) of a pull request at its head, with [what is new](../domains/reviewing.md#new-since-my-last-review). Fetches it when it is not there. | The content, and the head commit it belongs to. | The pull request is not known. GitHub could not be asked, and why: I am not signed in, GitHub asks to wait, GitHub cannot be reached. |
-| `mark-viewed`, `unmark-viewed` | Sets or removes the [viewed mark](../domains/reviewing.md#viewed-mark) of a file. | Nothing. | The pull request or the file is not known. |
-| `finish-review` | Sets the [reviewed mark](../domains/reviewing.md#reviewed-mark) to a commit. Later it also sends the [draft review](../domains/reviewing.md#draft-review) with its verdict. | The revision. | The pull request is not known. Later: GitHub refused the review, and why. |
+| `mark-read` | Sets the [read mark](../domains/reviewing.md#read-mark) of an entry to a commit. | The revision. | The entry is not known. |
+| `mark-unread` | Removes the read mark. | The revision. | The entry is not known. |
+| `get-content` | Returns the [content](../domains/reviewing.md#content) of an entry as it is now, with [what is new](../domains/reviewing.md#new-since-my-last-review). Fetches it when it is not there: from GitHub for a pull request, from the checkout for a local change. | The content, and the head commit or the state it belongs to. | The entry is not known. GitHub could not be asked, and why: I am not signed in, GitHub asks to wait, GitHub cannot be reached. The checkout could not be read, and why: its worktree is gone, or it is on a machine that cannot be asked. |
+| `mark-viewed`, `unmark-viewed` | Sets or removes the [viewed mark](../domains/reviewing.md#viewed-mark) of a file. | Nothing. | The entry or the file is not known. |
+| `finish-review` | Sets the [reviewed mark](../domains/reviewing.md#reviewed-mark) to a commit, or to the state of a local change. Later it also sends the [draft review](../domains/reviewing.md#draft-review) of a pull request with its verdict. | The revision. | The entry is not known. Later: GitHub refused the review, and why. |
 
 The operations that write to GitHub come with their steps of [the plan](../plan.md): a comment, a reply, resolving a thread, merging, and a draft as text for a session.
 
-Every operation names a pull request by its repository and its number.
-"Not known" means that review holds no open pull request of that name: it was merged or closed, or its repository is not watched.
+Every operation names an entry of the inbox: a pull request by its repository and its number, or a [local change](../domains/pull-requests.md#local-change) by the machine and the worktree of its checkout.
+"Not known" means that review holds no such entry: the pull request was merged or closed, its repository is not watched, or the checkout is gone or has a pull request now.
+No operation cares which of the two it is given, except where GitHub is written to.
 
 ### The live state of review
 
@@ -221,7 +222,7 @@ The live state of review is the [inbox](../domains/pull-requests.md#inbox).
 flowchart LR
   S["State"] --> R["Repository<br/>status"]
   R --> T["Stack"]
-  T --> E["Entry<br/>summary · reason · checkouts · unread"]
+  T --> E["Entry<br/>pull request or local change<br/>reason · checkouts · unread"]
   E --> E
 ```
 
@@ -232,7 +233,8 @@ flowchart LR
 
 A change holds the whole part of one repository, because a stack is only right as a whole: a pull request that moves to another parent changes two trees at once.
 Content is no part of the live state.
-A client asks for it with `get-content`, and asks again when a `repository-changed` says that the pull request it has open moved or changed.
+A client asks for it with `get-content`, and asks again when a `repository-changed` says that the entry it has open moved or changed.
+For a local change that is a new state of its diff.
 
 ## Sessions, later
 

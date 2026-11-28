@@ -158,10 +158,11 @@ Installing and starting the daemon on a machine is the user's job.
 
 *Target.*
 The fleet has one machine until these exist.
-They are the fleet's own work, and no step of the [PR review plan](../plan.md) builds them; [step 18](../plan.md#18-the-fleet-in-the-inbox) waits for the first two.
+They are the fleet's own work, and no step of the [PR review plan](../plan.md) builds them; [step 19](../plan.md#19-the-fleet-in-the-inbox) waits for the first two.
 
 1. **A machine reports.**
    `komrade-protocol` gains the report of a machine: its projects, its worktrees with their branch and their [repository](../domains/fleet.md#repository), and its sessions with whether each is alive.
+   For the PR review app it also carries the summary of each [local change](../domains/pull-requests.md#local-change), and a daemon answers a request for the diff of one of its worktrees.
    A daemon asks every machine it added, and keeps the last report of each.
 2. **The fleet view.**
    The merged reports, served to clients as [the sessions feature](control-plane.md#sessions-later).
@@ -181,7 +182,8 @@ See [open questions](../open-questions.md#the-machine-protocol).
 
 Each machine keeps its own clones and creates worktrees locally.
 A branch travels by being pushed to the forge and fetched on the other machine.
-The forge is the only channel for code, which is why a worktree and a pull request are joined by [repository and branch](../domains/fleet.md#repository).
+The forge is the only channel through which code moves to be worked on, which is why a worktree and a pull request are joined by [repository and branch](../domains/fleet.md#repository).
+A diff that a daemon sends to another one is for reading: it is shown, and never applied.
 
 ## Who talks to whom
 
@@ -190,6 +192,7 @@ The forge is the only channel for code, which is why a worktree and a pull reque
 | CLI, picker → own daemon | Unix socket, today's API | Sessions, the overview, machines, pairing |
 | Desktop app → own daemon | Unix socket, the [control plane](control-plane.md) | Review, later the fleet view |
 | Menu bar item → own daemon | TCP on loopback | Health, and what to poll |
-| Daemon → daemon | The mesh, `komrade-protocol` | Pairing and reachability today; reports, starts and attach later |
+| Daemon → daemon | The mesh, `komrade-protocol` | Pairing and reachability today; reports, starts, attach and the diff of a worktree later |
 | Daemon → GitHub | `gh`, with my login | Pull requests |
+| Daemon → its own worktrees | git | Local changes: what a checkout without a pull request holds |
 | Machine ↔ machine, code | The forge | Branches |

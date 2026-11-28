@@ -13,7 +13,7 @@ flowchart TB
   end
 
   subgraph core["Core"]
-    RV["Review<br/>pull requests · stacks · inbox · marks · content"]
+    RV["Review<br/>pull requests · stacks · local changes · inbox · marks · content"]
   end
 
   subgraph support["Supporting"]
@@ -46,7 +46,7 @@ flowchart TB
 
 | District | Type | Owns | Responsibility |
 |---|---|---|---|
-| [Review](../domains/pull-requests.md) | Core | Pull request, Stack, Checkout, Inbox, Feed, [Mark, Content, Diff, Thread, Draft review](../domains/reviewing.md) | Knows every pull request that concerns me, how they stack, what I read and reviewed, and what is new since. |
+| [Review](../domains/pull-requests.md) | Core | Pull request, Stack, Checkout, Local change, Inbox, Feed, [Mark, Content, Diff, Thread, Draft review](../domains/reviewing.md) | Knows every pull request that concerns me, how they stack, what I read and reviewed, and what is new since. |
 | [Desktop app](../domains/desktop.md) | Core | Selection, Panel, Focus mode, Command palette, Keymap, Setting, Recently opened | Shows review and takes my keys. It holds what I look at, and nothing about pull requests that review does not tell it. |
 | [Fleet](../domains/fleet.md) | Supporting | Machine, Mesh, Session, Worktree, Project, Overview, Fleet view | Runs sessions in tmux, in worktrees, on any number of machines, and says where each one is. See [sessions, machines and the mesh](../architecture/fleet.md). |
 | [Control plane](../architecture/control-plane.md) | Generic | Feature, Operation, Answer, Live stream, Snapshot, Change, Revision, Run, Follower | Carries operations and live state between a daemon and its clients, the same way for every feature. |
@@ -77,6 +77,15 @@ Review selects pull requests by the repository and the branch, and passes the la
 
 The fleet knows nothing of review.
 It never asks GitHub for a pull request, and nothing in it changes when review changes.
+
+### Review reads a checkout through git
+
+A checkout without a pull request has a [local change](../domains/pull-requests.md#local-change), and only its worktree holds it.
+Review asks for it through a second contract of its own, and an adapter fills it by reading the worktree with git.
+The adapter runs on the machine of the worktree, in the daemon there.
+It tells review what a branch changes against its base, and nothing about git: review gets a summary and patches.
+
+The fleet is not asked: a machine does not drive git for its sessions, and the session picker's checks of a worktree stay what they are.
 
 ### The repository is the shared kernel
 
@@ -143,6 +152,9 @@ The two never mix: no client speaks to a daemon over the mesh, and no daemon sen
   A project is a set of directories on one machine, under a name I chose.
   A repository is the same on every machine.
   The inbox groups by repository, and shows the name of the project where it has one.
+- **A local change is not a pull request.**
+  It has no number, no checks and no reviews, and it is gone when its pull request appears.
+  It is reviewed the same way, because its diff is a diff.
 - **Unread is not unreviewed.**
   A pull request is read when I saw where it stands.
   It is reviewed up to the commit at which I finished a review.

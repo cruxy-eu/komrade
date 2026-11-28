@@ -105,7 +105,7 @@ flowchart BT
   L["Logic<br/>komrade_review · komrade_review_diff · komrade_sessions (later)"]
   A["Feature APIs<br/>komrade_review_api · komrade_sessions_api (later)"]
   S["App state<br/>komrade_desktop_state"]
-  IO["IO edge<br/>komrade_control_server · komrade_control_client<br/>komrade_review_server · komrade_review_client<br/>komrade_review_feed_poll · komrade_review_github<br/>komrade-github"]
+  IO["IO edge<br/>komrade_control_server · komrade_control_client<br/>komrade_review_server · komrade_review_client<br/>komrade_review_feed_poll · komrade_review_github · komrade_review_git<br/>komrade-github · komrade-git"]
   H["Host<br/>komrade-daemon"]
   B["Applications<br/>komrade · komrade-dev · komrade_desktop"]
 
@@ -142,13 +142,14 @@ Of the logic, the app state names `komrade_review_diff` alone.
 
 | Crate | Holds | Depends on |
 |---|---|---|
-| `komrade_review` | [Review](../domains/pull-requests.md) as a [state machine](#review-is-a-state-machine): the summaries of the watched repositories, the stacks, the checkouts, the inbox with the reason of every entry, the marks, the content it keeps and which content to fetch ahead. It holds the vocabulary of the district as value objects that only hold valid values, the configuration of review, and [the contracts](#the-contracts-of-review) through which pull requests, checkouts, content and marks reach it, each with its errors. Behind the feature `memory`, it has each contract in memory: a feed that delivers what it is handed, content from a table, and marks that are kept nowhere. | `komrade_review_diff`, `komrade-kernel` |
+| `komrade_review` | [Review](../domains/pull-requests.md) as a [state machine](#review-is-a-state-machine): the summaries of the watched repositories, the stacks, the checkouts, the summaries of the [local changes](../domains/pull-requests.md#local-change), the inbox with the reason of every entry, the marks, the content it keeps and which content to fetch ahead. It holds the vocabulary of the district as value objects that only hold valid values, the configuration of review, and [the contracts](#the-contracts-of-review) through which pull requests, checkouts, content and marks reach it, each with its errors. Behind the feature `memory`, it has each contract in memory: a feed that delivers what it is handed, content from a table, and marks that are kept nowhere. | `komrade_review_diff`, `komrade-kernel` |
 | `komrade_review_diff` | The [diff](../domains/reviewing.md#diff) as plain functions over text: a patch as files, hunks and lines, [what is new](../domains/reviewing.md#new-since-my-last-review) between the diff at a reviewed commit and the diff at the head, the hash of a file's patch that a viewed mark keeps, and the layout of a hunk as one column or as two. It is a crate of its own because review and the app both use it, and because it reads text that someone else wrote. | — |
 | `komrade_review_api` | What review says over the control plane, as types of its own: [every operation](control-plane.md#the-operations-of-review) with its answer and its error, the inbox as [live state](control-plane.md#the-live-state-of-review) with its changes, and the content of a pull request, in which a file travels as its patch and the ranges of its new lines. Its tests fix the JSON of every operation and every message. | `komrade_control_api`, `komrade-kernel` |
-| `komrade_review_server` | The edge of review inside a daemon: the one task that owns the state machine and hands it one input at a time, and that carries out what it returns. It follows the feed and the checkouts it is handed, asks the content, reads the marks once and writes them when they change, to the path it is handed. It binds the operations of `komrade_review_api` to inputs and maps review's types to the wire's, publishes every change under the next revision, and gives the control server what it needs to mount review. It tells review the time. This crate does IO. | `komrade_review`, `komrade_review_api`, `komrade_control_server`, `komrade_control_api`, `komrade-kernel` |
+| `komrade_review_server` | The edge of review inside a daemon: the one task that owns the state machine and hands it one input at a time, and that carries out what it returns. It follows the feed, the checkouts and the local changes it is handed, asks the content, reads the marks once and writes them when they change, to the path it is handed. It binds the operations of `komrade_review_api` to inputs and maps review's types to the wire's, publishes every change under the next revision, and gives the control server what it needs to mount review. It tells review the time. This crate does IO. | `komrade_review`, `komrade_review_api`, `komrade_control_server`, `komrade_control_api`, `komrade-kernel` |
 | `komrade_review_client` | A typed facade over `komrade_control_client` for review: one method for each operation, and the live stream of the inbox. It re-exports the types of `komrade_review_api` that its methods name. This crate does IO. | `komrade_review_api`, `komrade_control_client`, `komrade_control_api` |
 | `komrade_review_feed_poll` | The [feed](../domains/pull-requests.md#the-feed) by polling: it asks `komrade-github` for the open pull requests of one watched repository after the other, and hands review each answer as a delivery. Its schedule is sans-IO code: which repository is next, when, and how long to wait for one that GitHub asked to wait for. It turns what `gh` printed into review's summaries, and what `gh` complained about into the errors of the feed. This crate does IO. | `komrade_review`, `komrade-github`, `komrade-kernel` |
 | `komrade_review_github` | The [content](../domains/reviewing.md#content) of a pull request through `komrade-github`: its description, commits, files, checks, threads and timeline, and its diff at a commit. Later, what review writes to GitHub: a review, a comment, a reply, resolving a thread, merging. It is not part of the feed, so it stays when the feed becomes webhooks. This crate does IO. | `komrade_review`, `komrade-github`, `komrade-kernel` |
+| `komrade_review_git` | The [local changes](../domains/pull-requests.md#local-change) of the checkouts of its own machine, through `komrade-git`: for each checkout it is handed, the base, the head commit, the commits ahead and unpushed, whether something is uncommitted, and the hash of the diff, taken again at an interval, and the diff of one checkout against its base as patches. It resolves the base of a checkout that names none to the default branch of its clone. It knows no pull request and never asks GitHub. This crate does IO. | `komrade_review`, `komrade-git`, `komrade-kernel` |
 | `komrade_review_feed_webhook` | Later. The feed from GitHub's webhooks: it keeps the summaries of each watched repository, applies what GitHub tells it and delivers the result, and asks for a repository once to start. This crate does IO. | `komrade_review`, `komrade-kernel` |
 
 ### Desktop app
@@ -172,7 +173,7 @@ Their tables are a sketch: the fleet's own design decides what is in them.
 
 ## Existing crates
 
-The crates that exist today fall into three groups: the ones this design stands on, the ones it drops, and the ones that wait for the agent software factory.
+The crates that exist today fall into three groups: the ones this design stands on, the two it drops, and the ones that wait for the agent software factory.
 
 ### Sessions in tmux, and what they stand on
 
@@ -190,7 +191,7 @@ The last column says what the PR review app changes in them; "nothing" means tha
 | `komrade-session` | The session domain: `Session`, matching, the `SessionStore` port and the registry on disk. | Nothing. |
 | `komrade-pty` | The process of a session as a contract: `PtyBackend`, `Pty`, `PtyName`. | Nothing. |
 | `komrade-tmux` | tmux: the commands, `TmuxPtyBackend`, windows. | It loses the two error variants of layouts, with [`komrade-tmux-layout`](#dropped). |
-| `komrade-git` | Git behind a contract: `GitBackend`, with gitoxide. | It reads the URL of a clone's remote. |
+| `komrade-git` | Git behind a contract: `GitBackend`, with gitoxide. It is the only crate that reads a repository. | It gains what the checkouts and the local changes need: the URL of a clone's remote, its default branch, the merge base of two commits, counting commits, and the diff between a commit and the work tree as patches, with the files git does not ignore. What it has stays as it is. |
 | `komrade-check-git` | The git checks that report the state of a session. | Nothing. |
 | `komrade-session-picker` | `komrade session pick`. | Nothing. |
 | `komrade-github` | GitHub through the `gh` CLI, and the only crate that runs `gh`: the pull requests of a worktree's clone, the cache the overview reads, merging. | It gains asking by repository name (`gh … -R owner/name`) and reading what content needs. What it has stays as it is. |
@@ -202,7 +203,7 @@ The last column says what the PR review app changes in them; "nothing" means tha
 | `komrade-logging` | The setup of logging. | Nothing. |
 
 `komrade-daemon` depends on `komrade_control_server`, `komrade_review`, `komrade_review_server` and `komrade-git` for its part.
-`komrade` adds `komrade_review_feed_poll` and `komrade_review_github`.
+`komrade` adds `komrade_review_feed_poll`, `komrade_review_github` and `komrade_review_git`.
 
 - **The picker's path is not touched.**
   `komrade-session-picker`, the overview in `komrade-daemon`, the workspace in `komrade-machine`, the cache in `komrade-github` and the menu bar item's switch for polling GitHub stay exactly as they are.
@@ -216,13 +217,12 @@ The last column says what the PR review app changes in them; "nothing" means tha
 |---|---|---|
 | `komrade-console` | The desktop app is the UI. | `--console`, the `embed-console` feature, `KOMRADE_ASSETS`, the bundle in `komrade-daemon`, the `dioxus` dependency, and the console recipes of the `justfile`. Nothing depends on the crate. |
 | `komrade-tmux-layout` | Nothing applies a layout: starting a session does not read one. | The two error variants in `komrade-tmux` that name it, the `layout` and `layout_file` keys of `[tmux]`, which are read and then ignored, the dependency of `komrade` on it, and `examples/layout-*`. How sessions start does not change. |
-| `komrade-agent` | Nothing around sessions uses it. | `komrade-orchestrator` and `komrade-daemon` do use it, for the agent a phase starts. It cannot go while the orchestrator stays as it is: see [open questions](../open-questions.md#komrade-agent). |
 
 The [plan](../plan.md#5-remove-the-dropped-crates) removes them.
 
 ### Future: the agent software factory
 
-`komrade-factory`, `komrade-orchestrator`, `komrade-issue`, `komrade-workflow`, `komrade-store-sqlite`, `komrade-counter`, `kibernetika-apimachinery` and `kibernetika-controller-runtime` stay in the repository for the [agent software factory](../README.md#future-the-agent-software-factory).
+`komrade-factory`, `komrade-orchestrator`, `komrade-agent`, `komrade-issue`, `komrade-workflow`, `komrade-store-sqlite`, `komrade-counter`, `kibernetika-apimachinery` and `kibernetika-controller-runtime` stay in the repository for the [agent software factory](../README.md#future-the-agent-software-factory).
 Nothing in this design builds on them, and no new crate depends on one.
 `komrade-daemon`, `komrade` and `komrade-dev` depend on them today, and that stays as it is.
 
@@ -245,7 +245,8 @@ The sketch shows the shape of the interface, not its final names.
 | `Delivered`, `FeedFailed` | The feed: one repository. |
 | `FollowersChanged` | The control server. |
 | `MarksLoaded` | The file of the marks, once. |
-| `ContentArrived`, `ContentFailed` | The content. |
+| `ContentArrived`, `ContentFailed` | The content, from GitHub or from a checkout. |
+| `LocalChangesChanged` | The local changes: the summary of each checkout that was asked about. |
 | An operation | A client, through the control plane. |
 
 | Output | The edge does |
@@ -253,6 +254,8 @@ The sketch shows the shape of the interface, not its final names.
 | `Watch` | Hands the feed the watched repositories, or tells it to rest. |
 | `AskNow` | Asks the feed for a repository at once. |
 | `Fetch` | Asks the content for a pull request at a commit. |
+| `WatchCheckouts` | Hands the local changes the checkouts to summarize: the ones without a pull request, each with the base it was started from. |
+| `ReadDiff` | Asks the local changes for the diff of one checkout. |
 | `Publish` | Sends a change to the followers, under the next revision. |
 | `Answer` | Answers the operation it belongs to. |
 | `StoreMarks` | Writes the marks. |
@@ -279,6 +282,7 @@ The sketch shows the shape of the interface, not its final names.
 | `PullRequestFeed` | Follow these repositories. Rest, or work. Ask for this repository now. The next delivery or failure. | `komrade_review_feed_poll`, later `komrade_review_feed_webhook`. In memory for tests and `komrade-dev`. |
 | `Checkouts` | The next set of checkouts. | `komrade-daemon`, from the fleet. |
 | `PullRequestContent` | The content of a pull request at a commit. The diff of a pull request at a commit. | `komrade_review_github`. |
+| `LocalChanges` | Summarize these checkouts from now on. The next summaries. The diff of this checkout against its base. | `komrade_review_git` for the checkouts of the daemon's own machine. Later, an adapter in `komrade-daemon` that asks the mesh for the others. |
 | `ReviewActions` | Later: send a review, a comment or a reply, resolve a thread, merge. | `komrade_review_github`. |
 | `MarkStore` | Load the marks. Store the marks. | `komrade_review_server`, in `review.toml`. |
 
@@ -293,6 +297,23 @@ The sketch shows the shape of the interface, not its final names.
 Swapping the feed is one line of that context, in the binary.
 Nothing in `komrade_review`, the API or the app names a feed.
 
+### Two sources of a diff
+
+A diff reaches review from one of two places, and leaves it in one form.
+
+| Source | Contract | Adapter | Reads |
+|---|---|---|---|
+| A pull request | `PullRequestContent` | `komrade_review_github` | GitHub, through `komrade-github`. |
+| A checkout without a pull request | `LocalChanges` | `komrade_review_git` | The checkout, through `komrade-git`. |
+
+Both hand review files with patches in the unified format.
+`komrade_review` keeps them as content, `komrade_review_diff` parses them and works out what is new, `komrade_review_api` carries them, and the app lays them out.
+None of the four knows which source a patch came from.
+
+The contract `LocalChanges` names a checkout by its machine and its worktree, so it holds for a checkout on any machine.
+`komrade_review_git` serves the machine it runs on.
+For another machine, the daemon fills the contract with an adapter that asks that machine over the mesh, where the same crate reads the worktree.
+
 ## The IO edge
 
 The crates that do IO are async, and run on Tokio.
@@ -305,6 +326,7 @@ The crates that do IO are async, and run on Tokio.
 | `komrade_review_client` | Nothing of its own: it calls `komrade_control_client`. |
 | `komrade_review_feed_poll` | Timers, and `gh` through `komrade-github`. |
 | `komrade_review_github` | `gh` through `komrade-github`. |
+| `komrade_review_git` | Timers, and the repositories of the checkouts through `komrade-git`. |
 | `komrade-github` | The `gh` process. |
 | `komrade_desktop` | The window, the keys, timers, and files of its own. |
 
@@ -312,9 +334,9 @@ The crates that do IO are async, and run on Tokio.
   A task in the edge waits for a channel, a timer or a process.
   Then it calls a state machine with what happened.
   That call never waits, so it runs inside the task.
-- **`gh` runs on the blocking pool.**
-  `komrade-github` is a blocking crate and stays one.
-  An adapter that calls it does so on Tokio's blocking pool, and never on the task of review.
+- **`gh` and git run on the blocking pool.**
+  `komrade-github` and `komrade-git` are blocking crates and stay so.
+  An adapter that calls one does so on Tokio's blocking pool, and never on the task of review.
 - **The edge exists once.**
   A sans-IO crate has no blocking or async side, so it needs no second variant.
 
@@ -375,7 +397,8 @@ crates/
 │   ├── komrade_review_server/
 │   ├── komrade_review_client/
 │   ├── komrade_review_feed_poll/
-│   └── komrade_review_github/
+│   ├── komrade_review_github/
+│   └── komrade_review_git/
 │   # later: komrade_review_feed_webhook/
 ├── komrade_desktop_state/
 ├── komrade_sessions/                 # later
@@ -403,6 +426,7 @@ The sans-IO rule and the fleet change it in these places:
 | `komrade_review` holds the cache, the stacks and the feed port. | It also holds the checkouts, the inbox, the marks and the content, as one state machine. | The join of pull requests with sessions is logic, so it belongs in a sans-IO crate, and one stream then brings rows that are complete. |
 | The app joins sessions with pull requests. | Review does, through its `Checkouts` contract, which the daemon fills. | The same, and review then knows which repositories to watch. |
 | No crate for the diff. | `komrade_review_diff`. | Review and the app both need it, and neither should hold the other's logic. |
+| Every diff comes from GitHub. | `komrade_review_git` fills a contract `LocalChanges`: a checkout without a pull request is listed, and its diff is read through `komrade-git`. | Tom: "if there is no PR yet, I should be able to view the diff from a local checkout." |
 | The feed is the only way to GitHub. | `komrade_review_github` fills two more contracts: the content, and later the actions. | The heavy data and the writes stay on `gh` when the feed becomes webhooks. |
 | `komrade_desktop` is the app. | `komrade_desktop_state` holds what the app decides, and `komrade_desktop` draws. | What the app decides is tested without a window. |
 | The app depends on `komrade_review_client` alone. | `komrade_desktop_state` depends on `komrade_review_api`. | A sans-IO crate cannot depend on a crate that does IO. `komrade_desktop` still reaches the daemon through the client alone. |

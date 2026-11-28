@@ -48,11 +48,11 @@ Its webhooks need an address on the internet, and a daemon on a laptop has none:
 
 Read only, approve and request changes and comment, or the full review with inline threads?
 
-**Recommendation: read only, up to [step 13](plan.md#13-since-my-last-review).**
+**Recommendation: read only, up to [step 14](plan.md#14-since-my-last-review).**
 Most pull requests here are opened by agents under my own login, and GitHub refuses a verdict on those.
-What I do with them is read what changed and tell the session what to fix.
+What I do with them is read what changed and tell the session what to fix, often before a pull request exists.
 Unread, content and "new since my last review" serve that in full, and each later step adds to a version that is already in use.
-Verdicts, comments and merging follow in [step 14](plan.md#14-review-actions), and inline threads in [step 15](plan.md#15-inline-threads).
+Verdicts, comments and merging follow in [step 15](plan.md#15-review-actions), and inline threads in [step 16](plan.md#16-inline-threads).
 
 #### Where read and unread come from
 
@@ -82,6 +82,7 @@ After a force-push, GitHub keeps that commit for a while, and promises nothing.
 
 **Recommendation: ask GitHub by commit first, and keep the diff on disk only if commits turn out to be gone in practice.**
 Keeping it is a file per reviewed pull request and a second thing that survives a restart.
+Review keeps such a file for a local change already, because no commit names what was reviewed there, so the way to do it exists.
 When GitHub no longer has the commit, the app shows everything as new and says why.
 
 #### Where a draft review lives
@@ -92,7 +93,8 @@ In the memory of the app, in a file of review, or as a pending review on GitHub?
 GitHub has the concept: one pending review per pull request, visible only to me, sent as a whole.
 It survives a restart of the app and of the daemon, shows on the pull request page too, and needs no second store that can disagree.
 It costs a request per comment.
-The decision is due with [step 15](plan.md#15-inline-threads).
+The decision is due with [step 16](plan.md#16-inline-threads).
+The draft of a [local change](domains/pull-requests.md#local-change) has no place on GitHub, so review keeps that one itself whatever is decided here.
 
 #### Viewed files on GitHub
 
@@ -118,7 +120,7 @@ What does that do: bring the terminal with its tmux session to the front, open a
 **Recommendation: ask the fleet to switch my tmux client to the session, as the picker does, and no terminal in the app.**
 The session is a tmux session, and tmux is where I work with it.
 A session on another machine opens as `komrade attach` will open it.
-The decision is due with [step 17](plan.md#17-sessions-in-the-app).
+The decision is due with [step 18](plan.md#18-sessions-in-the-app).
 
 #### Marks on two computers
 
@@ -144,19 +146,26 @@ Can I change which key runs a command?
 **Recommendation: not in the first versions.**
 The keymap is data of `komrade_desktop_state`, so a file can replace it later without a change to a command.
 
+### About local changes
+
+#### A checkout that is ahead of its pull request
+
+Once a branch has a pull request, the pull request is what the inbox lists, with the diff that GitHub has.
+The checkout may hold more: commits that are not pushed, and uncommitted changes.
+
+**Recommendation: review the pull request, and add the checkout's own diff later if it is missed.**
+The requirement is the diff of a checkout that has no pull request yet.
+The same contract can summarize every checkout, so the strip can later say that a checkout is ahead of its pull request, and a switch can show its diff instead.
+
+#### Clones without a remote on GitHub
+
+A worktree of a clone that has no remote on GitHub has no [repository](domains/fleet.md#repository), so it is no checkout and has no local change.
+
+**Recommendation: leave them out.**
+The requirement is about work that will become a pull request.
+Listing them needs a second kind of group, named after the clone and not after a repository, for a case that has not come up.
+
 ### About the existing crates
-
-#### `komrade-agent`
-
-`komrade-agent` holds agent definitions and the harness that turns one into a command.
-It is on the list of crates to drop.
-`komrade-orchestrator`, which stays for the factory, uses it for the agent that a phase starts, and `komrade-daemon` uses it to find the agent files.
-Dropping it alone leaves the orchestrator unable to build.
-
-**Recommendation: keep it with the factory instead of dropping it.**
-It is a crate of the agent software factory by what uses it, and nothing around sessions in tmux touches it.
-Dropping it means cutting the agent phase out of the orchestrator, which changes a crate that is meant to wait unchanged.
-If it must go now, the step that removes it also removes the `StartAgent` action, the `AgentCatalog` port and `AgentDirs`.
 
 #### `komrade-issue` and `komrade-workflow`
 
@@ -211,6 +220,8 @@ These were put to Tom while the specs were written.
 | The session picker is not changed. Pull requests stay in the session overview as they are, and the picker, the menu bar item's switch for polling GitHub and the cache of `komrade-github` keep working unchanged. | Tom: "do not change the session picker!!" The specs had proposed to take pull requests out of the overview and let the picker read them from review, so that one thing asks GitHub. Two lookups side by side are accepted instead. | [Worktrees, projects and the overview](architecture/fleet.md#worktrees-projects-and-the-overview) |
 | The agent software factory waits. Its crates stay in the repository, and nothing in this design builds on them. | Tom: "any agent software factory crate is not relevant yet, but everything around sessions in tmux is." | [The agent software factory](README.md#future-the-agent-software-factory) |
 | `komrade-console` and `komrade-tmux-layout` are dropped. | The desktop app is the UI, and nothing applies a layout. | [Dropped](architecture/crates.md#dropped) |
+| `komrade-agent` waits with the factory, and no step removes it. | It was on the list to drop, but `komrade-orchestrator` uses it for the agent that a phase starts, so it cannot go while the orchestrator stays. | [The agent software factory](README.md#future-the-agent-software-factory) |
+| A checkout without a pull request is listed in the inbox, and its diff is read from the checkout through git. | Tom: "if there is no PR yet, I should be able to view the diff from a local checkout." | [Local change](domains/pull-requests.md#local-change) |
 
 ### By these specs
 
@@ -228,4 +239,7 @@ The spec gives the reason.
 | What the app decides is a sans-IO crate, `komrade_desktop_state`. | [The app is state and a shell](architecture/crates.md#the-app-is-state-and-a-shell) |
 | The daemon reads the repository of a clone itself for review's checkouts, so the overview and the workspace are not changed. | [The daemon hosts](architecture/README.md#the-daemon-hosts) |
 | `docs/architecture.md` is folded into these specs and deleted. | [What became of it](architecture/README.md#what-became-of-docsarchitecturemd) |
+| A local change counts unpushed commits, uncommitted changes and new files that git does not ignore. Its base is the branch its session was started from, or else the default branch, and the diff is taken from the merge base. | [Local change](domains/pull-requests.md#local-change) |
+| Uncommitted changes do not make a local change unread; new commits do. | [Marks of a local change](domains/reviewing.md#marks-of-a-local-change) |
+| The diff of a checkout on another machine is read by that machine's daemon and travels over the mesh, in a later step. | [The fleet](architecture/README.md#the-fleet) |
 | The mockups stay at `docs/specs/pr-review-v1.html` and `docs/specs/pr-review-v2.html`, where the epic links to them. | [Related material](README.md#related-material) |

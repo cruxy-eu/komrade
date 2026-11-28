@@ -29,6 +29,7 @@ flowchart LR
   subgraph daemon["Home daemon"]
     FEED["Feed<br/>polls, later listens"] -->|deliveries| RV
     CONTENT["Content<br/>gh, one pull request"] <--> RV
+    LOCAL["Local changes<br/>git, the checkouts of this machine"] <--> RV
     RV["Review<br/>state machine<br/>summaries · stacks · inbox · marks"]
     FLEET["Fleet<br/>sessions · worktrees"] -->|checkouts| RV
     RV <-->|operations · changes| CP["Control plane<br/>HTTP + WebSocket<br/>on the daemon's socket"]
@@ -52,6 +53,7 @@ flowchart LR
 | **Review** | Hold the summaries of the watched repositories, build the stacks, compute the inbox from the checkouts, keep the marks, keep the content of opened pull requests, and work out what is new in a diff. It is a state machine: it does no IO and never waits. |
 | **Feed** | Bring the open pull requests of each watched repository, whole. Poll while someone follows review, and rest otherwise. |
 | **Content** | Fetch the description, files, checks and threads of one pull request, and the diff at a commit. Later, write reviews and comments. |
+| **Local changes** | Read what a checkout without a pull request changes against its base, from the checkout, through git: a summary of each, and the diff of the one I open. |
 | **Fleet** | Know the sessions and worktrees of every machine of the fleet, and hand review the checkouts. |
 | **Control plane** | Carry operations to a feature and its live state to whoever follows it. Count the followers of each feature. |
 | **Review client** | Send review's operations and follow its live stream, typed. |
@@ -79,6 +81,9 @@ flowchart LR
   The control plane counts the followers of review's stream.
   Review tells the feed to work while there is one.
   That is review's own signal: the idle timer of the session overview plays no part.
+- **A diff is a diff.**
+  A pull request's diff comes from GitHub, and a local change's diff comes from git.
+  Both reach review as patches, and nothing after that point knows which it was: not the diff crate, not the API, not the app.
 - **GitHub is asked as me.**
   The feed and the content use the login of `gh` on the home machine.
   komrade keeps no token.
@@ -163,6 +168,7 @@ The design holds for that because of where each fact lives.
 | A pull request, its checks, its threads | On GitHub | Review, through the feed and the content |
 | A worktree and the branch it has checked out | On its machine | The daemon of that machine |
 | Whether a session is alive | On its machine | The daemon of that machine |
+| Work that has no pull request: unpushed commits, uncommitted changes | In the worktree, on its machine | The daemon of that machine, through git |
 | What I read and reviewed | With me | Review, in the home daemon |
 | What I look at | In the app | The app |
 
@@ -195,9 +201,14 @@ flowchart LR
   The devbox reports its worktrees to the home daemon, each with its repository and its branch.
   The fleet view turns them into checkouts.
   Review selects the pull request by repository and branch, and never needs the worktree itself.
-- **Nothing of review crosses the mesh.**
+- **Only what a machine alone knows crosses the mesh.**
   Daemons exchange what they know about sessions and worktrees, in `komrade-protocol`.
   No operation of review and no pull request travels between machines.
+- **A local change is read where its worktree is.**
+  Only that machine can run git in the worktree.
+  Its daemon reports the summary of each local change with its worktrees, and answers a request for the diff of one, over the mesh.
+  The home daemon hands both to review through the same contract that git fills for its own machine, so review cannot tell the two apart.
+  The first version reads the checkouts of the home machine alone: a checkout elsewhere gets its row and its diff in [a later step](../plan.md#20-local-changes-on-other-machines).
 - **The app never talks to another machine.**
   Its home reaches the fleet for it.
 - **Review does not change when the fleet arrives.**
@@ -205,7 +216,7 @@ flowchart LR
   With more, more checkouts arrive through the same contract.
 
 Actions on a session of another machine, such as opening it or sending it my comments, go to the fleet, not to review.
-They wait for the fleet's own work: see [the plan](../plan.md#18-the-fleet-in-the-inbox).
+They wait for the fleet's own work: see [the plan](../plan.md#19-the-fleet-in-the-inbox).
 
 A second computer where I sit, with its own app and its own home daemon, has its own review and its own marks.
 See [open questions](../open-questions.md#marks-on-two-computers).
@@ -217,6 +228,7 @@ See [open questions](../open-questions.md#marks-on-two-computers).
 | Summaries, stacks, the inbox | The memory of review | Yes, and read again from GitHub when someone follows. |
 | Content | The memory of review | Yes, and fetched again when a pull request is opened. |
 | Marks | `review.toml` in the data directory of the home daemon | No. |
+| The reviewed diffs of local changes | Files next to `review.toml` | No. |
 | Settings of the app | `desktop.toml` in the configuration directory | No. |
 | Recently opened | A file of the app in the data directory | No. |
 
@@ -233,6 +245,7 @@ The binary reads the file, and hands each part its own configuration.
 | `review.poll_interval` | The time between two questions about the same repository. | 60 seconds |
 | `review.pull_request_limit` | The most open pull requests read of one repository. | 200 |
 | `review.checkout_interval` | The time between two looks at the worktrees and sessions, while someone follows review. | 5 seconds |
+| `review.local_change_interval` | The time between two looks at the checkouts that have no pull request, while someone follows review. | 10 seconds |
 | `review.fetch_ahead` | How many unread pull requests have their content fetched before I open them. | 10 |
 | `review.keep_marks` | How long the marks of a merged or closed pull request are kept. | 30 days |
 
