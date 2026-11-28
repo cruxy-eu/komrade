@@ -20,7 +20,14 @@ clippy:
 
 lint: (fmt "--check") clippy
 
-check: lint test
+check: lint checks test
+
+# Everything CI runs, cheapest first; `.github/workflows/ci.yml` runs each of these recipes as a job
+ci: (fmt "--check") checks clippy test
+
+# The rules of docs/specs/architecture/crates.md that the compiler cannot see; name checks to run only those
+checks *names:
+    cargo xtask {{names}}
 
 # Install komrade with the release console embedded
 install: console-release
