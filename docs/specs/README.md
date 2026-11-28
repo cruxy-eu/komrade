@@ -98,7 +98,6 @@ komrade is meant to grow into an agent software factory: boards of issues that p
 The crates for it stay in the repository and are not part of this design: `komrade-factory`, `komrade-orchestrator`, `komrade-agent`, `komrade-issue`, `komrade-workflow`, `komrade-store-sqlite`, `komrade-counter`, `kibernetika-apimachinery` and `kibernetika-controller-runtime`.
 Nothing here builds on them.
 The daemon still wires them in today (`komrade start`, `--orchestrator`, `/api/issues`), and this design leaves that as it is.
-Whether `komrade-issue` and `komrade-workflow` belong there is [open](open-questions.md#komrade-issue-and-komrade-workflow).
 
 ## Related material
 

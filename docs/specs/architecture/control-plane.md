@@ -255,7 +255,7 @@ That is the feature `sessions`, in `komrade_sessions_api`, `komrade_sessions_ser
 - **Nothing of review waits for it.**
   Until it exists, the daemon fills review's checkouts in its own process, from the worktrees and sessions it knows.
 
-Whether the CLI or anything else ever moves onto it is [open](../open-questions.md#todays-api), and no step of the plan does so.
+Nothing that uses today's API moves onto it: that is [settled](../open-questions.md#by-tom).
 
 ## What is left out
 

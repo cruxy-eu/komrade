@@ -165,25 +165,7 @@ A worktree of a clone that has no remote on GitHub has no [repository](domains/f
 The requirement is about work that will become a pull request.
 Listing them needs a second kind of group, named after the clone and not after a repository, for a case that has not come up.
 
-### About the existing crates
-
-#### `komrade-issue` and `komrade-workflow`
-
-Are the issue and the workflow domains part of the factory's future, or do they go?
-
-**Recommendation: keep them with the factory.**
-`komrade-factory`, `komrade-orchestrator` and `komrade-store-sqlite` all depend on them, so they cannot go while those stay.
-They are small domain crates that cost nothing to keep, and the factory is not designed yet, so it is too early to say that it will not want them.
-Decide with the first design of the factory.
-
-#### Today's API
-
-The epic says that today's `komrade-api-*` move onto the control plane as `komrade_sessions_*`.
-The session picker reads that API, and the picker is not to be changed.
-
-**Recommendation: leave `komrade-api-*` where it is, and let the sessions feature stand next to it.**
-The app gets what it needs from the feature, and the picker, the CLI and the menu bar item keep what works.
-Moving a client is a decision of its own, to take when one of them needs something that only a live stream gives.
+### About the fleet
 
 #### The machine protocol
 
@@ -220,6 +202,8 @@ These were put to Tom while the specs were written.
 | The session picker is not changed. Pull requests stay in the session overview as they are, and the picker, the menu bar item's switch for polling GitHub and the cache of `komrade-github` keep working unchanged. | Tom: "do not change the session picker!!" The specs had proposed to take pull requests out of the overview and let the picker read them from review, so that one thing asks GitHub. Two lookups side by side are accepted instead. | [Worktrees, projects and the overview](architecture/fleet.md#worktrees-projects-and-the-overview) |
 | The agent software factory waits. Its crates stay in the repository, and nothing in this design builds on them. | Tom: "any agent software factory crate is not relevant yet, but everything around sessions in tmux is." | [The agent software factory](README.md#future-the-agent-software-factory) |
 | `komrade-console` and `komrade-tmux-layout` are dropped. | The desktop app is the UI, and nothing applies a layout. | [Dropped](architecture/crates.md#dropped) |
+| `komrade-issue` and `komrade-workflow` wait with the factory too. | `komrade-factory`, `komrade-orchestrator` and `komrade-store-sqlite` depend on them, so they cannot go while those stay. | [The agent software factory](README.md#future-the-agent-software-factory) |
+| Today's `komrade-api-*` does not move onto the control plane. The sessions feature stands next to it. | The session picker reads through it, and the picker is not changed. The epic had it move as `komrade_sessions_*`. | [Sessions, later](architecture/control-plane.md#sessions-later) |
 | `komrade-agent` waits with the factory, and no step removes it. | It was on the list to drop, but `komrade-orchestrator` uses it for the agent that a phase starts, so it cannot go while the orchestrator stays. | [The agent software factory](README.md#future-the-agent-software-factory) |
 | A checkout without a pull request is listed in the inbox, and its diff is read from the checkout through git. | Tom: "if there is no PR yet, I should be able to view the diff from a local checkout." | [Local change](domains/pull-requests.md#local-change) |
 
