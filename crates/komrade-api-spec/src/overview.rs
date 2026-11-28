@@ -169,7 +169,7 @@ mod tests {
         let json = serde_json::to_string(&overview).unwrap();
         assert_eq!(
             json,
-            r#"{"groups":[{"path":"/work/app","worktrees":[{"path":"/work/app/login","branch":"feat/login","shell_live":false,"build_dirs":[{"path":"api/target","bytes":1024}],"pull_request":{"number":83,"title":"add login","state":"open","is_draft":false,"base":"main","url":"https://github.com/acme/app/pull/83"},"sessions":[{"id":"a1b2c3d4","branch":"feat/login","prompt":"add login form","created_at":"2026-06-25T14:32:00Z","is_stale":false,"live":true}]}]}],"ungrouped":[{"path":"/elsewhere/tool","branch":null,"shell_live":true,"build_dirs":null,"pull_request":null,"sessions":[]}],"tmux_sessions":[{"name":"notes","attached":true,"windows":[{"index":0,"name":"zsh","active":true}]}]}"#
+            r#"{"projects":[{"path":"/work/app","name":"app","aliases":["application"],"worktrees":[{"path":"/work/app/login","branch":"feat/login","shell_live":false,"build_dirs":[{"path":"api/target","bytes":1024}],"pull_request":{"number":83,"title":"add login","state":"open","is_draft":false,"base":"main","url":"https://github.com/acme/app/pull/83"},"sessions":[{"id":"a1b2c3d4","branch":"feat/login","prompt":"add login form","created_at":"2026-06-25T14:32:00Z","is_stale":false,"live":true}]}]}],"ungrouped":[{"path":"/elsewhere/tool","branch":null,"shell_live":true,"build_dirs":null,"pull_request":null,"sessions":[]}],"tmux_sessions":[{"name":"notes","attached":true,"windows":[{"index":0,"name":"zsh","active":true}]}]}"#
         );
         let back: Overview = serde_json::from_str(&json).unwrap();
         assert_eq!(back, overview);
