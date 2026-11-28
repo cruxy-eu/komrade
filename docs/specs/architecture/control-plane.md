@@ -18,7 +18,7 @@ It brings its own operations, its own errors and its own live state.
 
 | Feature | Serves | When |
 |---|---|---|
-| `review` | Pull requests, stacks, local changes, the inbox, marks, content and my reviews. See [review on the control plane](#review-on-the-control-plane). | First. |
+| `review` | Changes, stacks, the inbox, marks and content, and later my reviews. See [review on the control plane](#review-on-the-control-plane). | First. |
 | `sessions` | The fleet view: machines, projects, worktrees and sessions. See [sessions, later](#sessions-later). | Later. |
 
 - **The plumbing is shared, and knows no feature.**
@@ -46,17 +46,17 @@ pub trait Operation {
 The sketch shows the shape of the interface, not its final names.
 
 - **An error holds what can go wrong with its operation, and nothing else.**
-  A client decides on each variant: it picks another pull request, or it tells me to sign in to a forge.
+  A client decides on each variant: it picks another change, or it tells me that a worktree is gone.
   The rest is text.
   Operations that fail in the same ways share an error, and an operation that cannot fail has an error without variants.
 - **A failure of the transport is not an error of the operation.**
   A client gets `Result<Result<O::Answer, O::Error>, SendError>`: the outer one says whether the daemon answered at all.
 - **One gesture is one operation.**
   Whatever I do with one key is one request, so it applies as a whole or not at all.
-  Finishing a review sends the review and sets the reviewed mark, with one operation.
+  Finishing a review keeps the review and sets the seen mark, with one operation.
 - **An operation names what the client saw.**
-  Marking a pull request read names the head commit that was on the screen.
-  A push that arrived in between leaves the pull request unread.
+  Marking a change read names the head commit that was on the screen.
+  A commit that arrived in between leaves the change unread.
 - **An answer says the revision it left**, when the operation changed the live state.
   A client that holds that revision or a later one has seen the change.
 
@@ -105,7 +105,7 @@ The operations of review name what they are about, such as a commit, and need no
 A follower is a client that has the live stream of a feature open.
 The control server counts them, and tells the feature whenever the count changes.
 
-Review uses the count as its signal to work: its [feed](../domains/pull-requests.md#the-feed) polls while there is a follower, and review fetches content ahead only then.
+Review uses the count as its signal to work: its [feed](../domains/changes.md#the-feed) polls while there is a follower, and review fetches content ahead only then.
 The sessions feature can use it the same way.
 
 - **The server pings every follower, and a follower answers.**
@@ -120,7 +120,7 @@ Every body and every frame is JSON, and it is the `serde` form of a type of an `
 
 The control plane is served on the daemon's Unix socket alone, `daemon.sock` in komrade's runtime directory.
 Only the user who owns the daemon can connect to it.
-The daemon's TCP listener has no authentication, and review will act on a forge as me, so no feature is mounted there.
+The daemon's TCP listener has no authentication, and review holds my reviews and can merge as me, so no feature is mounted there.
 
 | What | Where |
 |---|---|
@@ -199,48 +199,57 @@ What it decides is small and has no IO in it: when a backlog is full, and which 
 
 ### The operations of review
 
+For looking at changes, in the first milestone:
+
 | Operation | Does | Answer | Error |
 |---|---|---|---|
-| `refresh` | Asks the feed for one watched repository now, or for all of them. | Nothing. | The repository is not watched. |
-| `mark-read` | Sets the [read mark](../domains/reviewing.md#read-mark) of an entry to a commit. | The revision. | The entry is not known. |
-| `mark-unread` | Removes the read mark. | The revision. | The entry is not known. |
-| `get-content` | Returns the [content](../domains/reviewing.md#content) of an entry as it is now, with [what is new](../domains/reviewing.md#new-since-my-last-review), its threads placed on its diff, and my draft. Fetches it when it is not there: from the forge for a pull request, from the checkout for a local change. | The content, and the head commit or the state it belongs to. | The entry is not known. The forge could not be asked, and why: I am not signed in, it asks to wait, it cannot be reached. The checkout could not be read, and why: its worktree is gone, or it is on a machine that cannot be asked. |
-| `mark-viewed`, `unmark-viewed` | Sets or removes the [viewed mark](../domains/reviewing.md#viewed-mark) of a file. | Nothing. | The entry or the file is not known. |
-| `add-comment` | Adds a comment to my [draft](../domains/reviewing.md#draft-review): on a line or a range of a file at a commit, with a suggestion when it has one, or on the entry as a whole. | The thread it started. | The entry is not known. The lines are not in the diff at that commit. |
-| `reply`, `resolve-thread`, `reopen-thread` | Answers a thread, or closes or opens it. A thread that review keeps is changed at once; one that a forge holds is changed there. | The thread. | The thread is not known. The forge refused, and why. |
-| `finish-review` | Finishes my draft with a [verdict](../domains/reviewing.md#reviews) and a text, at a commit or a state, and sets the [reviewed mark](../domains/reviewing.md#reviewed-mark). The review of a pull request goes to its forge. The review of a local change is kept as a [local review](../domains/reviewing.md#local-reviews), and goes nowhere. | The revision. | The entry is not known. The forge refused the review, and why: the draft stays. |
-| `review-as-text` | Returns a review, a draft or a finished one, as text for a session: each comment with its file, its lines, the code it is on and its suggestion. | The text. | The entry or the review is not known. |
-| `merge` | Merges a pull request on its forge, with the method the repository prefers. | Nothing. | The entry is no pull request. The forge refused, and why. |
+| `refresh` | Looks at the checkouts again, and asks the forge of one watched repository, or of all of them, now. | Nothing. | The repository is not known. |
+| `get-content` | Returns the [content](../domains/reviewing.md#content) of a change as it is now, with [what is new](../domains/reviewing.md#new-since-my-last-look). Git's parts are read when they are not there. The forge's parts come as they are known, with how old they are, and are never waited for. | The content, and the state it belongs to. | The change is not known. The checkout could not be read, and why: its worktree is gone, or it is on a machine that cannot be asked. |
+| `mark-read` | Sets the [read mark](../domains/reviewing.md#read-mark) of a change to a commit. | The revision. | The change is not known. |
+| `mark-unread` | Removes the read mark. | The revision. | The change is not known. |
+| `mark-seen` | Sets the [seen mark](../domains/reviewing.md#seen-mark) to a state, and keeps its diff. | The revision. | The change is not known. The state is not the one review holds. |
+| `mark-viewed`, `unmark-viewed` | Sets or removes the [viewed mark](../domains/reviewing.md#viewed-mark) of a file. | Nothing. | The change or the file is not known. |
 
-Every operation names an entry of the inbox: a pull request by its repository and its number, or a [local change](../domains/pull-requests.md#local-change) by its repository and its branch.
-"Not known" means that review holds no such entry: the pull request was merged or closed, its repository is not watched, or the branch has no checkout any more.
-No operation cares which of the two it is given, except `merge`.
+For reviews, in the second milestone:
+
+| Operation | Does | Answer | Error |
+|---|---|---|---|
+| `add-comment` | Adds a comment to my [draft](../domains/reviewing.md#draft-review): on a line or a range of a file at a state, with a suggestion when it has one, or on the change as a whole. | The thread it started. | The change is not known. The lines are not in the diff at that state. |
+| `reply`, `resolve-thread`, `reopen-thread` | Answers a thread, or closes or opens it. | The thread. | The thread is not known. |
+| `finish-review` | Finishes my draft with a [verdict](../domains/reviewing.md#reviews) and a text, at a state, and sets the seen mark. The review is kept by komrade, and goes nowhere else. | The revision. | The change is not known. |
+| `review-as-text` | Returns a review, a draft or a finished one, as text for a session: each comment with its file, its lines, the code it is on and its suggestion. | The text. | The change or the review is not known. |
+| `merge` | Merges the pull request of a change on its forge, with the method the repository prefers. | Nothing. | The change has no pull request. Its forge cannot merge, cannot be reached, or refused, and why. |
+
+Every operation names a change by its repository and its branch.
+"Not known" means that review holds no such change: its branch has no checkout any more, and no forge knows a pull request for it.
 None names a forge: review finds it from the repository.
+Only `merge` needs a forge to answer, and no operation of a review reaches one.
 
 An operation arrives with the step of [the plan](../plan.md) that builds what it needs.
-The ones about a review work on a local change first, where no forge is involved.
 
 ### The live state of review
 
-The live state of review is the [inbox](../domains/pull-requests.md#inbox).
+The live state of review is the [inbox](../domains/changes.md#inbox).
 
 ```mermaid
 flowchart LR
-  S["State"] --> R["Repository<br/>status"]
+  S["State"] --> R["Repository<br/>status of its forge"]
   R --> T["Stack"]
-  T --> E["Entry<br/>pull request or local change<br/>reason · checkouts · unread"]
+  T --> E["Entry<br/>a change: git's side · the forge's side<br/>reason · checkouts · unread"]
   E --> E
 ```
 
-| Change | Says |
+| Message | Says |
 |---|---|
 | `repository-changed` | What one repository's part of the inbox is now: its status and every stack, whole. |
-| `repository-removed` | A repository is no longer watched. |
+| `repository-removed` | A repository has no change in the inbox any more. |
 
-A change holds the whole part of one repository, because a stack is only right as a whole: a pull request that moves to another parent changes two trees at once.
+A message holds the whole part of one repository, because a stack is only right as a whole: a change that moves to another parent changes two trees at once.
 Content is no part of the live state.
-A client asks for it with `get-content`, and asks again when a `repository-changed` says that the entry it has open moved or changed.
-For a local change that is a new state of its diff.
+A client asks for it with `get-content`, and asks again when a `repository-changed` says that the change it has open moved: a new state of its diff, or news from its forge.
+
+The live stream is not the [event bus](events.md).
+The stream carries review's state to its clients, and the bus carries what happened between features inside the daemon.
 
 ## Sessions, later
 
@@ -257,9 +266,11 @@ That is the feature `sessions`, in `komrade_sessions_api`, `komrade_sessions_ser
   The session picker, its sources and the menu bar item are not touched.
 - **It carries no pull requests.**
   The app gets those from review.
+- **It states the fleet's events.**
+  Its `CheckoutsChanged` is what the daemon routes to review, in place of the one the daemon made itself until then.
   The overview keeps the pull request of each worktree for the picker, from its own lookup.
 - **Nothing of review waits for it.**
-  Until it exists, the daemon fills review's checkouts in its own process, from the worktrees and sessions it knows.
+  Until it exists, the daemon finds the checkouts in its own process, from the worktrees and sessions it knows, and puts them on the [event bus](events.md) itself.
 
 Nothing that uses today's API moves onto it: that is [settled](../open-questions.md#by-tom).
 

@@ -48,11 +48,13 @@ Its identity is its host: `github.com`, `forgejo.home.lan`.
   Any other host is named once, with its kind, in `[review.forges]` of the configuration of the machine that asks it.
 - **A machine can have several forges**, and a fleet can too.
   Each repository is asked at its own.
+- **A forge is never needed.**
+  It is a source that adds what it knows, and a forge on the home network is reached without the internet.
 - **A host that no forge is set up for is only a name.**
-  Its repositories have checkouts and [local changes](pull-requests.md#local-change), and no pull requests.
+  Its repositories have checkouts and [changes](changes.md#change), read from git, and no pull requests.
 
 The fleet only reads the host.
-What a forge can do, and how it is asked, is a matter of [review](pull-requests.md#forges).
+What a forge can do, and how it is asked, is a matter of [review](changes.md#forges).
 
 ## Repository
 
@@ -65,7 +67,7 @@ Its identity is the host, the owner and the name: `github.com/cruxy-eu/komrade`,
 - **A path is never a repository.**
   `/Users/tom/git/cruxy/komrade` on the laptop and `/home/tom/src/komrade` on a devbox are two clones of one repository.
 - **A clone without a remote has no repository.**
-  Its worktrees are listed, and they are no [checkouts](pull-requests.md#checkout).
+  Its worktrees are listed, and they are no [checkouts](changes.md#checkout).
 
 The repository is the [shared kernel](../townplan/README.md#the-repository-is-the-shared-kernel) between the fleet and review.
 
@@ -98,7 +100,7 @@ Only its machine knows whether it is alive.
 | Down | Its tmux session is gone, and its worktree is there. |
 | Stale | Its worktree is gone. |
 
-A session knows the branch it was started on, so it counts as a [checkout](pull-requests.md#checkout) of that branch even when it is stale.
+A session knows the branch it was started on, so it counts as a [checkout](changes.md#checkout) of that branch even when it is stale.
 
 ## Project
 
@@ -111,7 +113,7 @@ A worktree in such a directory is called by the project's name and its path belo
   One project can hold clones of several repositories, and one repository can have clones in two projects.
 
 The session picker groups by project.
-The inbox groups by repository, and borrows the project's name: see [groups](pull-requests.md#groups).
+The inbox groups by repository, and borrows the project's name: see [groups](changes.md#groups).
 
 ## Fleet view
 
@@ -133,8 +135,9 @@ flowchart LR
 - **The view is a merge of reports.**
   It holds the last report of each machine, and whether the machine is reachable.
   A machine that stops answering keeps its last report, marked as old.
-- **The view feeds review's checkouts.**
+- **The view says what my checkouts are, as an event.**
   Each worktree with a branch and a repository is a checkout, and so is each session.
+  When they change, the fleet states `CheckoutsChanged`, and the daemon [routes it](../architecture/events.md) to review.
 
 Today a daemon knows one machine, its own.
 Its [overview](../architecture/fleet.md#worktrees-projects-and-the-overview), `GET /api/overview`, serves that to the session picker, and stays exactly as it is.

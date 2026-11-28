@@ -102,8 +102,8 @@ The daemon serves it at `GET /api/overview`.
 The pull request of a worktree comes from `komrade-github`, which asks GitHub from inside the worktree and keeps the last answer per clone.
 The daemon keeps that fresh while it is active and polling GitHub is on.
 
-None of this changes for the PR review app.
-Review asks each forge on its own, through [its feed](../domains/pull-requests.md#the-feed), and the two lookups live side by side.
+None of this changes for komrade HQ.
+Review asks each forge on its own, through [its feed](../domains/changes.md#the-feed), and the two lookups live side by side.
 See [what Tom settled](../open-questions.md#by-tom).
 
 ## Transport: iroh
@@ -132,6 +132,28 @@ Two crates share the work:
 Only daemons are on the mesh.
 A client, such as the desktop app or the CLI, reaches the daemon of its own machine, and that daemon reaches the others for it.
 
+## Without the internet
+
+The fleet is for my own machines, most of them in one house, and it has to keep working when the internet does not.
+
+Today a daemon finds the others through the relay that `relay_url` names, and through nothing else.
+A relay on the internet is then a single thing outside the house that the whole fleet leans on.
+
+*Target.*
+Three things take that away:
+
+| What | Does |
+|---|---|
+| **The relay runs at home.** | `relay_url` names an `iroh-relay` on the home network. Machines at home reach it without the internet. A machine on the road reaches it when it is reachable from outside, and that is the only part that needs the internet. |
+| **Machines on one network find each other.** | iroh can announce and find machines on the local network by itself. With it, two machines in the house connect with no relay at all. |
+| **A daemon remembers where it reached a machine.** | The last address that worked is tried first the next time. |
+
+Pairing needs the two machines to reach each other once, through the relay or on the same network.
+Trust is the allowlist in `machines.toml`, and has never needed the internet.
+
+Whether to do this, and where the relay lives, is a decision about the fleet: see [open questions](../open-questions.md#the-mesh-without-the-internet).
+Nothing of the first two milestones of [the plan](../plan.md#milestones) waits for it, because they run on one machine.
+
 ## Trust and pairing
 
 iroh provides identity, not authorization.
@@ -158,11 +180,12 @@ Installing and starting the daemon on a machine is the user's job.
 
 *Target.*
 The fleet has one machine until these exist.
-They are the fleet's own work, and no step of the [PR review plan](../plan.md) builds them; [step 20](../plan.md#20-the-fleet-in-the-inbox) waits for the first two.
+They are the fleet's own work, and [the plan](../plan.md) lists them only where it waits for them: [step 18](../plan.md#18-the-fleet-in-the-inbox) waits for the first two.
 
 1. **A machine reports.**
    `komrade-protocol` gains the report of a machine: its projects, its worktrees with their branch and their [repository](../domains/fleet.md#repository), and its sessions with whether each is alive.
-   For the PR review app it also carries the summary of each [local change](../domains/pull-requests.md#local-change), and a daemon answers a request for the diff of one of its worktrees.
+   For komrade HQ it also carries [what git knows](../domains/changes.md#what-git-knows) of each change, and a daemon answers a request for the diff of one of its worktrees.
+   Two daemons also bring each other's [review store](../domains/reviewing.md#reviews-in-a-fleet) up to date.
    A daemon asks every machine it added, and keeps the last report of each.
 2. **The fleet view.**
    The merged reports, served to clients as [the sessions feature](control-plane.md#sessions-later).
@@ -192,8 +215,9 @@ A diff that a daemon sends to another one is for reading: it is shown, and never
 | CLI, picker → own daemon | Unix socket, today's API | Sessions, the overview, machines, pairing |
 | HQ → own daemon | Unix socket, the [control plane](control-plane.md) | Review, later the fleet view |
 | Menu bar item → own daemon | TCP on loopback | Health, and what to poll |
-| Daemon → daemon | The mesh, `komrade-protocol` | Pairing and reachability today; reports, starts, attach and the diff of a worktree later |
-| Daemon → GitHub | `komrade-github`, with my login | Pull requests, for the overview and for review; reviews of pull requests later |
-| Daemon → Forgejo, later | Its adapter, with a token | Pull requests, and reviews of pull requests |
-| Daemon → its own worktrees | git | Local changes: what a checkout without a pull request holds |
+| Daemon → daemon | The mesh, `komrade-protocol` | Pairing and reachability today; reports, starts, attach, the diff of a worktree and the records of the review store later |
+| Daemon → GitHub | `komrade-github`, with my login | Pull requests, for the overview and for review. No review is sent. |
+| Daemon → Forgejo, later | Its adapter, with a token | Pull requests |
+| Daemon → its own worktrees | git | What each checkout holds: review's first source |
+| Feature → feature, in one daemon | The [event bus](events.md) | What happened: checkouts that changed, a change that moved |
 | Machine ↔ machine, code | The forge | Branches |

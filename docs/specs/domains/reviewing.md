@@ -1,52 +1,52 @@
 # Reviewing
 
-Reviewing is what happens to one pull request, or one [local change](pull-requests.md#local-change), once I open it.
-Review remembers what I read and what I reviewed, fetches what it holds, works out what is new, and keeps what I write about it.
+Reviewing is what happens to one [change](changes.md#change) once I open it.
+Review remembers what I read and what I saw, gets what the change holds, works out what is new, and keeps what I write about it.
 
-The two are reviewed the same way.
-This document says "pull request" for both, and says where a local change differs.
+It comes in two parts.
+Looking at a change comes first: its diff, its overview, and what is new since my last look.
+Writing about it comes after: comments, threads and verdicts, which are komrade's own.
 
-[Pull requests, local changes and the inbox](pull-requests.md) covers what review knows about many of them at once.
+[Changes, stacks and the inbox](changes.md) covers what review knows about many changes at once.
 
 ## Marks
 
-A mark is what review remembers about me and one pull request.
+A mark is what review remembers about me and one change.
 Marks are mine: they belong to a person, not to a machine and not to a session.
 
 | Mark | Remembers | Decides |
 |---|---|---|
-| **Read mark** | The head commit the pull request had when I last read it. | Whether the inbox shows it as unread. |
-| **Reviewed mark** | The head commit at which I last finished a review. | What the diff shows as new. |
+| **Read mark** | The head commit the change had when I last read it. | Whether the inbox shows it as unread. |
+| **Seen mark** | The state of the diff when I last looked it through, with that diff. | What the diff shows as new. |
 | **Viewed mark** | A file I marked as viewed, with the content of its patch at that moment. | Which files are done, and `6 of 14 viewed`. |
 
 ### Read mark
 
-A pull request is **unread** when it has no read mark, or when its head commit is another one than its read mark names.
+A change is **unread** when it has no read mark, or when its head commit is another one than its read mark names.
 
 - **Reading sets the mark to the head commit.**
-  Opening a pull request reads it, when the [setting](hq.md#settings) says so.
-  Otherwise viewing its last file or finishing a review does.
+  Opening a change reads it, when the [setting](hq.md#settings) says so.
+  Otherwise viewing its last file or marking it as seen does.
   The app sends the operation in each case, so the setting stays a matter of the app.
-- **I can mark a pull request unread again.**
+- **I can mark a change unread again.**
   That removes its read mark.
 - **New commits make it unread, and say how many.**
-  The inbox shows `2 new commits` when the forge can count them from the mark to the head.
-  After a force-push that count means nothing, and the inbox shows that the pull request was pushed again.
-- **A pull request that is [below](pull-requests.md#inbox) mine is never unread.**
+  Git counts them from the mark to the head.
+  After a force-push that count means nothing, and the inbox shows that the branch was pushed again.
+- **Uncommitted changes do not make it unread.**
+  An agent at work would make it unread every few seconds.
+- **A change that is [below](changes.md#inbox) mine is never unread.**
   It is there for context.
 
-Comments of others do not make a pull request unread yet.
-They come with [threads](#threads); see [open questions](../open-questions.md#what-makes-a-pull-request-unread).
+### Seen mark
 
-### Reviewed mark
+The seen mark is the state up to which I have looked.
 
-The reviewed mark is the commit up to which I am done.
-
-- **Finishing a review sets it**, to the head commit I had on the screen.
-  Saying that I am done without writing anything finishes one too.
-- **It is review's own.**
-  A forge keeps the commit of a review it took, but not every review reaches a forge: a [local review](#local-reviews) never does, and a forge can refuse one.
-  GitHub takes no verdict on a pull request that my own login opened, and most pull requests here are opened by agents under my login.
+- **Saying that I am done sets it**, with `R`, to the state I had on the screen.
+  Later, finishing a [review](#reviews) sets it too.
+- **It names the state of the diff, and keeps the diff.**
+  A commit cannot name what I saw when part of it was uncommitted, and a commit can be gone after a force-push.
+  Review keeps the diff itself, in a file, so "new since my last look" needs neither a forge nor the old commits.
 - **Without one, everything is new.**
 
 ### Viewed mark
@@ -55,86 +55,71 @@ A file is viewed when I said so, with `V`.
 The mark keeps a hash of the file's patch at that moment.
 A file whose patch changed since is not viewed any more, whatever its name is.
 
-### Marks of a local change
-
-A local change has the same three marks, kept under its repository and its branch.
-
-- **Its read mark is its head commit**, as for a pull request.
-  New commits make it unread.
-  Uncommitted changes do not: an agent at work would make it unread every few seconds.
-- **Its reviewed mark is the state of its diff**, the hash that its summary carries.
-  A commit cannot name what I reviewed when part of it was uncommitted.
-- **The marks move to the pull request** when one is opened for the branch.
-  The read mark carries over as it is.
-  The reviewed mark carries over when what I reviewed was a commit with nothing uncommitted on top, and that commit is in the pull request.
-  Otherwise the pull request starts with everything new.
-
 ### Where marks are kept
 
-Review keeps the marks in one file, `review.toml`, in komrade's data directory.
-It writes the file when a mark changes, and reads it once when it starts.
-The marks of a pull request go when the pull request has been merged or closed for `review.keep_marks`, 30 days until someone sets it.
+Review keeps the marks in one file, `review.toml`, in komrade's data directory, and the diffs of the seen marks in a directory next to it.
+It writes them when a mark changes, and reads them once when it starts.
+The marks of a change go when its branch has had no checkout and no open pull request for `review.keep_marks`, 30 days until someone sets it.
 
 The marks are on the machine whose daemon the app talks to.
-Another computer with another daemon has its own.
+They join the [review store](#the-review-store) when that store is shared across the fleet.
 
 ## Content
 
-The content of a pull request is everything about it that a summary leaves out.
+The content of a change is everything about it that the inbox leaves out.
 
-| Part | Holds |
-|---|---|
-| **Description** | The text of the pull request. |
-| **Commits** | Each commit from the base to the head. |
-| **Files** | Each changed file, with its path, its old path when it was renamed, what happened to it, the lines added and removed, and its patch. |
-| **Checks** | Each check, with its name, its state and its page. |
-| **Threads** | Each [thread](#threads) of comments. |
-| **Timeline** | Reviews, comments, pushes and merges, in the order they happened. |
-| **What I may do** | The verdicts and actions the forge allows me on this pull request. |
+| Part | Holds | Comes from |
+|---|---|---|
+| **Commits** | Each commit from the base to the head. | Git. |
+| **Files** | Each changed file, with its path, its old path when it was renamed, what happened to it, the lines added and removed, and its patch. | Git. |
+| **Description** | The text of the pull request. | The forge. Without one, the prompt of the session. |
+| **Checks** | Each check, with its name, its state and its page. | The forge. |
+| **Timeline** | Pushes, comments and merges on the forge, in the order they happened, and my own reviews among them. | The forge, and komrade. |
+| **Threads** | Each [thread](#threads) of my reviews. | komrade. |
 
-- **Content comes from where the thing lives.**
-  A pull request's content comes from its [forge](pull-requests.md#forges).
-  A local change's content comes from its checkout, through git: its commits since the base and its files with their patches.
-  It has no description and no checks, and the overview shows the prompt of its session instead.
-  Its threads and its timeline are the [local reviews](#local-reviews) that review keeps.
-  Everything after that point treats the two alike: the diff, what is new, the viewed files, the threads.
-- **Content belongs to a head commit.**
-  Review keeps it under the pull request and that commit, and under the state of the diff for a local change.
-  Content of an older commit is of no use for the files and is dropped; threads and checks are asked for again.
-- **Content is fetched when a pull request is opened, not with every delivery.**
-  It goes through a contract of its own: `PullRequestContent`, which the adapter of the forge fills, and [`LocalChanges`](pull-requests.md#local-change), which git fills.
+- **Git's parts are always there** for a change with a checkout.
+  The forge's parts are there when a forge knows the change and has been asked, and they say how old they are.
+- **A change without a checkout gets its commits and its files from its forge**, through the same contract as the rest, and review keeps the last ones it got.
+- **Content belongs to a state.**
+  Review keeps it under the change and the state of its diff.
+  Content of an older state is of no use for the files and is dropped.
+- **Content is fetched when a change is opened.**
+  Git's parts come through [`LocalChanges`](changes.md#what-git-knows), and the forge's through `PullRequestContent`, which the adapter of the forge fills.
+  The app shows git's parts as soon as they are there, and does not wait for the forge.
 - **Opening is instant when the content is there.**
-  Review fetches the content of unread pull requests ahead, the newest first, as many as `review.fetch_ahead` says: 10 until someone sets it.
+  Review fetches the content of unread changes ahead, the newest first, as many as `review.fetch_ahead` says: 10 until someone sets it.
   It does so only while someone follows its stream.
 - **The app asks, and asks again.**
-  It asks for the content of the pull request it opens, with one operation.
-  When the inbox says that this pull request changed, the app asks again, and review answers from what it holds or fetches what is missing.
-- **Review keeps the content of a bounded number of pull requests**, the ones opened last.
+  It asks for the content of the change it opens, with one operation.
+  When the inbox says that this change moved, the app asks again, and review answers from what it holds or fetches what is missing.
+- **Review keeps the content of a bounded number of changes**, the ones opened last.
+
+What others wrote on a forge is part of its timeline: review shows it, and never answers it there.
 
 ## Diff
 
-The diff of a pull request is its files as hunks of lines.
+The diff of a change is its files as hunks of lines.
 
 ```mermaid
 flowchart LR
-  P["Patch<br/>text from a forge, or from git"] --> F["File<br/>path · status · hunks"]
+  P["Patch<br/>text from git, or from a forge"] --> F["File<br/>path · status · hunks"]
   F --> H["Hunk<br/>a range of old and new lines"]
   H --> L["Line<br/>context · added · removed"]
 ```
 
-A patch is text in the unified format, and nothing in it says whether a forge or git wrote it.
+A patch is text in the unified format, and nothing in it says whether git or a forge wrote it.
 Review parses each patch once, into files, hunks and lines.
 The app lays them out: **unified**, as one column, or **split**, as old on the left and new on the right, with a removed line next to the line that replaced it.
 Both the parsing and the layout are plain functions over text.
 
-### New since my last review
+### New since my last look
 
-A line is **new** when it was not part of the pull request at my [reviewed mark](#reviewed-mark).
-A file is new when it holds a new line, or when it left the pull request since.
+A line is **new** when it was not part of the change at my [seen mark](#seen-mark).
+A file is new when it holds a new line, or when it left the change since.
 
-Review works that out from two diffs: the diff of the pull request at the reviewed commit, and its diff at the head.
+Review works that out from two diffs: the diff it kept with the seen mark, and the diff as it is now.
 A line that the second adds or removes and the first does not is new.
-It compares what the pull request changes, not the commits in between.
+It compares what the change holds, not the commits in between.
 A rebase onto a newer base therefore shows nothing as new, and a force-push by an agent shows only what the agent changed.
 
 | The app shows | Meaning |
@@ -143,20 +128,47 @@ A rebase onto a newer base therefore shows nothing as new, and a force-push by a
 | **All** | Every file. New lines keep their yellow edge. |
 | `2 of 3 new` | Where I am among the new files. |
 
-Review asks the forge for the diff at the reviewed commit by the commit's ID.
-When the forge no longer has that commit, everything is new, and the strip says so.
-For a local change it reads the diff it kept with the [local review](#local-reviews).
-See [open questions](../open-questions.md#keeping-the-reviewed-diff).
+Both diffs are review's own or git's, so this works with no forge and no network.
 
-## Threads
+## Reviews
 
-A thread is a conversation on one place of a pull request: a line or a range of lines of a file, or the pull request as a whole.
+A review is what I say about a change at one moment: comments on lines, a text, and a verdict.
+
+| Verdict | Meaning |
+|---|---|
+| Comment | I say something, and decide nothing. |
+| Approve | The change may merge. |
+| Request changes | It may not, until the author answers. |
+
+- **komrade is where reviews live.**
+  Every review is kept by komrade, whether the change has a pull request or not.
+  No review, no comment and no verdict is ever posted to a forge.
+- **A review is made on a state.**
+  It names the head commit I had on the screen, and the state of the diff, and it keeps that diff.
+- **Agents act on komrade's reviews.**
+  A review is handed to the [session](fleet.md#session) that wrote the code, as text.
+  Later the agent software factory reads the same reviews, and moves work on what they say.
+  Nothing reads a forge to learn what I decided.
+- **A review needs nothing but komrade.**
+  It is written, kept and handed over with no forge and no internet.
+- **Finishing a review sets the [seen mark](#seen-mark).**
+- **A change can have several**, one after the other, as I review it again.
+  Its threads carry over from one to the next until I resolve them.
+- **My last verdict shows on the row**, with how many commits came after it.
+
+### Draft review
+
+A draft is a review I have not finished.
+There is one per change at most.
+
+- **Review keeps a draft like every review**, so it survives a restart of the app and of the daemon.
+- **The threads of a draft are placed again** when the code moves before I finish, as [every thread is](#where-a-thread-sits).
+
+### Threads
+
+A thread is a conversation on one place of a change: a line or a range of lines of a file, or the change as a whole.
 It holds comments, and it is open or resolved.
 A comment can carry a **suggestion**: the lines it would put in place of the ones it is on.
-
-Threads are read with the content.
-Writing them is the same for a pull request and a local change: a comment on a line or a range, a suggestion, a reply, resolving.
-Where a thread ends up is a matter of [the review](#reviews) it belongs to.
 
 ### Where a thread sits
 
@@ -164,12 +176,12 @@ A thread is anchored to what I saw when I wrote it.
 
 | The anchor holds | Example |
 |---|---|
-| The commit, or the state of the diff, it was written on | `4be1c07…` |
+| The commit, and the state of the diff, it was written on | `4be1c07…` |
 | The file, and the side of the diff | `komrade_control_server/src/stream.rs`, new |
 | The lines | 46 to 49 |
 | The text of those lines, and of a few lines around them | `Err(RecvError::Lagged(_)) => {` … |
 
-The code moves under a thread: an agent pushes, amends or rebases.
+The code moves under a thread: an agent commits, amends or rebases.
 Review places each thread again on every new diff, from the anchor and the diff alone:
 
 1. The lines stand where they stood, with the same text: the thread stays.
@@ -183,102 +195,61 @@ An outdated thread is how I see that something was done about a comment.
 It stays open until I resolve it.
 
 Placing a thread is a plain function over the anchor and a patch, in the same crate as the diff.
-A forge places the threads it holds itself, and its adapter hands review the result.
-Review places the threads it keeps: those of a [local review](#local-reviews), and those of a [draft](#draft-review).
 
-## Reviews
+### Handing a review to a session
 
-A review is what I say about a pull request at one moment: comments on lines, a text, and a verdict.
+The comments of a review, with their files, lines and suggestions, are text that the session behind the change can act on.
+The app asks review for that text, and asks the fleet to send it.
+It can do so for a draft and for a finished review.
 
-| Verdict | Meaning |
-|---|---|
-| Comment | I say something, and decide nothing. |
-| Approve | The change may merge. |
-| Request changes | It may not, until the author answers. |
+That is the whole path from what I think to what the agent does, and no forge is on it.
 
-- **A review is made on a commit.**
-  It names the head commit I had on the screen, or the state of the diff for a local change.
-- **Finishing a review sets the [reviewed mark](#reviewed-mark).**
-- **Where a finished review goes depends on what it is about.**
+### The review store
 
-| The review is about | It goes | It is then |
-|---|---|---|
-| A pull request | To the forge of the pull request, as one review. | The forge's. Review reads it back with the content. |
-| A local change | Nowhere. Review keeps it. | A [local review](#local-reviews). |
+Reviews are the one thing in review that cannot be read again from somewhere else.
+They are kept in a store of their own, built to be shared.
 
-- **A forge can refuse.**
-  The adapter says with the content which verdicts the forge allows me, and the app offers those.
-  A review that a forge refuses is not finished: it stays a draft, and the app says why.
+- **The store is a set of records.**
+  A review, a comment, a reply, the resolving of a thread and a verdict are each one record.
+  A record is never changed once it is written: resolving a thread is a new record that says so.
+- **A record says who wrote it.**
+  It names the machine whose daemon wrote it, its number among the records of that machine, and when.
+- **What a thread or a draft is now follows from its records.**
+  Where two records disagree, such as resolved and reopened, the later one holds, and the name of the machine decides between two of the same moment.
+- **Nothing in a record names a worktree**, so a review outlives the worktree it was made in.
+- **It is on disk from the first record**: one file of records for each change, in `reviews/` in komrade's data directory, with the diffs the reviews were made on.
 
-### Draft review
+### Reviews in a fleet
 
-A draft is a review I have not finished.
-There is one per pull request at most.
+My reviews must not live in one daemon's files alone.
 
-- **Review keeps a draft itself**, with its threads, until I finish it.
-  A draft survives a restart of the app and of the daemon, and it needs no forge to be written.
-- **The threads of a draft are placed again** when the head moves before I finish, as [every thread is](#where-a-thread-sits).
-- **A draft can go to a session.**
-  The comments of a review, with their files, lines and suggestions, are text that the [session](fleet.md#session) behind the pull request can act on.
-  The app asks review for that text, and asks the fleet to send it.
-  It can do so for a draft and for a finished review.
+- **Every daemon of my fleet keeps the whole store.**
+  A machine that is lost takes no review with it, and an agent on a devbox reads what I wrote on the laptop.
+- **Two daemons bring each other up to date.**
+  They compare how far each has the records of every machine, and send what the other lacks.
+  That runs when one reaches the other, and again at an interval, over the connection the reaching one opened.
+- **There is nothing to resolve by hand.**
+  Records are only added, so two machines that wrote while apart both keep everything once they meet.
+  A draft I edited on two computers while they were apart has both sets of comments.
+- **A machine that is off misses nothing for good.**
+  It gets what it lacks the next time it is reached.
+- **It needs the mesh, and not the internet.**
 
-### Local reviews
-
-A local review is a review of a [local change](pull-requests.md#local-change).
-It is a full review: comments on lines, suggestions, threads, replies, resolving, and a verdict.
-
-- **It stays local.**
-  Review keeps it, on the machine whose daemon the app talks to.
-  It never goes to a forge: not when I finish it, and not later.
-- **It is anchored to what I reviewed.**
-  It names the head commit of the branch, and the state of the diff when something was uncommitted.
-  Review keeps that diff with it, because no commit names it, so "new since my last review" works for a local change too.
-- **Its verdict shows on the row.**
-  A local change whose last local review requested changes says so, and says how many commits came after it.
-- **A branch can have several**, one after the other, as I review it again.
-  Its threads carry over from one to the next until I resolve them.
-- **It is handed to the session** the same way a draft is: as text, through the fleet.
-  That is how the agent hears what I asked for before any pull request exists.
-
-### When a pull request is opened
-
-A branch with local reviews gets a pull request.
-The local reviews stay what they are.
-
-- **They do not go to the forge.**
-  Nobody but me sees them, and nothing of them appears on the pull request's page.
-- **They stay next to the pull request, as its local history.**
-  The overview lists them in the timeline, marked as local, among what the forge tells.
-- **Their open threads still show in the diff**, marked as local, placed on the pull request's diff as every thread is.
-  A comment I made yesterday does not vanish because the agent opened a pull request this morning.
-  I can reply to them and resolve them, and that stays local too.
-- **What I write from then on is a review of the pull request**, and goes to its forge when I finish it.
-
-### Where reviews are kept
-
-Review keeps what it holds of reviews in a directory, `reviews/`, in komrade's data directory, next to `review.toml`.
-
-| File | Holds |
-|---|---|
-| One for each branch with local reviews | The local reviews of that branch, with their verdicts, their threads and their anchors, and the diff each one was made on. |
-| One for each pull request with a draft | The draft, with its threads and their anchors. It goes when the forge took the review. |
-
-It is more than a mark, so it is not in `review.toml`: a review holds text of any length, and the diffs are large.
-A file is named after its repository and its branch, or its pull request, and nothing in it names a machine or a worktree, so a local review outlives the worktree it was made in.
-
-The local reviews of a branch go with its marks: when the branch has had no checkout and no open pull request for `review.keep_marks`.
+This comes after reviews themselves: see [the plan](../plan.md#20-reviews-across-the-fleet).
+Until then the store is on the machine whose daemon the app talks to.
+The details that are still open are in [open questions](../open-questions.md#about-reviews), and none of them holds up looking at changes.
 
 ## Decided and open
 
 Decided:
 
-- A pull request opens on its files, the ones changed since my last review first.
+- A change opens on its files, the ones changed since my last look first.
 - New lines have a yellow edge, also after a force-push.
-- Heavy data is fetched when a pull request is opened.
-- Without a pull request, the diff comes from the checkout, uncommitted and unpushed work included.
-- A local change is reviewed like a pull request, and that review stays local: it never goes to a forge, also not when a pull request is opened later.
-- A review of a pull request goes to its forge.
+- The diff comes from the checkout, uncommitted and unpushed work included.
+- komrade is the source of truth for reviews: every review lives in komrade, anchored to commits, and is never posted to a forge.
+- Agents and the factory act on komrade's reviews, not on a forge's.
+- Reviews are kept durably, and reach every machine of my fleet over the mesh.
+- Looking at changes comes first, and review feedback after it.
 
 Open, and written here as its recommendation says:
 
@@ -287,8 +258,7 @@ Open, and written here as its recommendation says:
 
 Open:
 
-- [What the first version can do.](../open-questions.md#what-the-first-version-can-do)
-- [What makes a pull request unread.](../open-questions.md#what-makes-a-pull-request-unread)
-- [Keeping the reviewed diff.](../open-questions.md#keeping-the-reviewed-diff)
-- [Whether viewed files go to the forge.](../open-questions.md#viewed-files-on-the-forge)
-- [Local threads after a pull request is opened.](../open-questions.md#local-threads-after-a-pull-request-is-opened)
+- [What makes a change unread.](../open-questions.md#what-makes-a-change-unread)
+- [What others wrote on a forge.](../open-questions.md#what-others-wrote-on-a-forge)
+- [How two daemons exchange records.](../open-questions.md#how-two-daemons-exchange-records)
+- [Whether marks are shared too.](../open-questions.md#whether-marks-are-shared-too)

@@ -1,6 +1,6 @@
 # Crate layout
 
-The PR review app adds a set of small crates to the workspace.
+komrade HQ adds a set of small crates to the workspace.
 Each one holds one district of the [town plan](../townplan/README.md), or one side of a contract between two.
 This document describes the target layout: the new crates, the existing crates they lean on, and the rules between them.
 The [plan](../plan.md) says in which order they arrive.
@@ -31,6 +31,10 @@ No new crate gets such a name: the [`crate-names` check](#checks) knows those 31
 - **Dependencies follow the town plan.**
   A feature never depends on another feature.
   Logic depends on vocabulary, the edge depends on logic, and nothing depends on the edge except the daemon and the binaries.
+- **Features react through events.**
+  A feature's sans-IO crate holds its events as one closed enum, and returns them from its state machine.
+  The composition root routes them: no feature holds a bus, and none names another feature.
+  See [events](events.md).
 - **A contract belongs to who needs it.**
   Review declares the feed, the checkouts, the content and its stores as traits of its own.
   An adapter crate implements one of them, and review never names an adapter.
@@ -106,10 +110,10 @@ Asking the system what time it is happens at the edge alone.
 flowchart BT
   K["Shared kernel<br/>komrade-kernel"]
   CA["Control plane, types<br/>komrade_control_api"]
-  L["Logic<br/>komrade_review · komrade_review_diff · komrade_sessions (later)"]
+  L["Logic<br/>komrade_review · komrade_review_diff · komrade_review_store · komrade_sessions (later)"]
   A["Feature APIs<br/>komrade_review_api · komrade_sessions_api (later)"]
   S["App state<br/>komrade_hq_state"]
-  IO["IO edge<br/>komrade_control_server · komrade_control_client<br/>komrade_review_server · komrade_review_client<br/>komrade_review_github · komrade_review_forgejo (later) · komrade_review_git<br/>komrade_review_files · komrade_review_memory · komrade-github · komrade-git"]
+  IO["IO edge<br/>komrade_control_server · komrade_control_client<br/>komrade_review_server · komrade_review_client<br/>komrade_review_git · komrade_review_github · komrade_review_forgejo (later)<br/>komrade_review_files · komrade_review_sync (later) · komrade_review_memory · komrade_events<br/>komrade-github · komrade-git"]
   H["Host<br/>komrade-daemon"]
   B["Applications<br/>komrade · komrade-dev · komrade_hq"]
 
@@ -142,34 +146,43 @@ Of the logic, the app state names `komrade_review_diff` alone.
 | `komrade_control_server` | The HTTP and WebSocket plumbing in front of any feature: it reads an operation and writes its answer or its error with the right status, sends the snapshot and the changes of a live state to each client, keeps a backlog for each and sends a resync when one overflows, pings its clients, counts the [followers](control-plane.md#followers) of each feature and tells the feature, and answers `501` for a feature that is not mounted. It declares what a feature gives it to be [mounted](control-plane.md#mounting-a-feature). What it decides about a backlog and a revision is sans-IO code. This crate does IO. | `komrade_control_api` |
 | `komrade_control_client` | A client for any feature: `send` takes an operation and returns its answer or its error, each typed by it, and a failure of the transport is a `SendError`, so a caller never takes one for a refusal. It opens and follows a live stream, which ends with a `StreamError` and does not reconnect. It speaks HTTP and WebSocket over a Unix socket. This crate does IO. | `komrade_control_api` |
 
+### Events
+
+| Crate | Holds | Depends on |
+|---|---|---|
+| `komrade_events` | The seam of the [event bus](events.md#the-bus): the contract through which an event is put on a bus and taken from it, and the bus in memory. It knows no event: each feature's events are an enum in that feature's own crate, and the bus carries whatever the composition root makes of them. A bus on Redis or on Kafka is another implementation of the same contract, in a crate of its own. Its bus in memory awaits, so it is not sans-IO. This crate does IO. | — |
+
 ### Review
 
 | Crate | Holds | Depends on |
 |---|---|---|
-| `komrade_review` | [Review](../domains/pull-requests.md) as a [state machine](#review-is-a-state-machine): the summaries of the watched repositories, the stacks, the checkouts, the summaries of the [local changes](../domains/pull-requests.md#local-change), the inbox with the reason of every entry, the marks, the content it keeps and which content to fetch ahead, and my [reviews](../domains/reviewing.md#reviews): drafts, threads with their anchors, verdicts and local reviews. It holds the vocabulary of the district as value objects that only hold valid values, in words that name no forge, the configuration of review, and [the contracts](#the-contracts-of-review) through which forges, checkouts, local changes, marks and reviews reach it, each with its errors. It knows which hosts have a forge, and nothing of their kind. | `komrade_review_diff`, `komrade-kernel` |
-| `komrade_review_diff` | The [diff](../domains/reviewing.md#diff) as plain functions over text: a patch as files, hunks and lines, [what is new](../domains/reviewing.md#new-since-my-last-review) between the diff at a reviewed commit and the diff at the head, the hash of a file's patch that a viewed mark keeps, the hash of a whole diff, [where a thread sits](../domains/reviewing.md#where-a-thread-sits) in a new diff given its anchor, and the layout of a hunk as one column or as two. It is a crate of its own because review and the app both use it, and because it reads text that someone else wrote. It does not know whether a forge or git wrote a patch. | — |
-| `komrade_review_api` | What review says over the control plane, as types of its own: [every operation](control-plane.md#the-operations-of-review) with its answer and its error, the inbox as [live state](control-plane.md#the-live-state-of-review) with its changes, and the content of an entry, in which a file travels as its patch and the ranges of its new lines, with its threads and my draft. Its tests fix the JSON of every operation and every message. | `komrade_control_api`, `komrade-kernel` |
-| `komrade_review_server` | The edge of review inside a daemon: the one task that owns the state machine and hands it one input at a time, and that carries out what it returns. It is handed the forges of its machine, and finds the one of a repository by its host. It follows each forge's feed, the checkouts and the local changes, asks a forge or the local changes for content, hands a forge what I write to it, and loads and stores the marks and the reviews through the stores it is handed. It binds the operations of `komrade_review_api` to inputs and maps review's types to the wire's, publishes every change under the next revision, and gives the control server what it needs to mount review. It tells review the time. It reads and writes no file itself. This crate does IO. | `komrade_review`, `komrade_review_api`, `komrade_control_server`, `komrade_control_api`, `komrade-kernel` |
+| `komrade_review` | [Review](../domains/changes.md) as a [state machine](#review-is-a-state-machine): the [changes](../domains/changes.md#change) of my checkouts with what git knows and what a forge knows of each, the stacks, the inbox with the reason of every entry, the status of each repository's forge, the marks, the content it keeps and which content to fetch ahead, and later my [reviews](../domains/reviewing.md#reviews): drafts, threads with their anchors and verdicts. It holds the vocabulary of the district as value objects that only hold valid values, in words that name no forge, the configuration of review, [the contracts](#the-contracts-of-review) through which git, forges and its files reach it, each with its errors, and its [events](events.md), `ReviewEvent`. It works when no forge is set up and when none answers. | `komrade_review_diff`, `komrade_review_store`, `komrade-kernel` |
+| `komrade_review_diff` | The [diff](../domains/reviewing.md#diff) as plain functions over text: a patch as files, hunks and lines, [what is new](../domains/reviewing.md#new-since-my-last-look) between the diff of a seen mark and the diff as it is now, the hash of a file's patch that a viewed mark keeps, the hash of a whole diff, [where a thread sits](../domains/reviewing.md#where-a-thread-sits) in a new diff given its anchor, and the layout of a hunk as one column or as two. It is a crate of its own because review and the app both use it, and because it reads text that someone else wrote. It does not know whether git or a forge wrote a patch. | — |
+| `komrade_review_store` | [The review store](../domains/reviewing.md#the-review-store) as plain data and functions: a record, with the machine that wrote it, its number there and its time, what a thread, a draft and a review are from their records, which of two records that disagree holds, and what one store lacks of another, given how far each has the records of every machine. It writes no file and sends nothing. It arrives with reviews, and nothing of the first milestone uses it. | `komrade-kernel` |
+| `komrade_review_api` | What review says over the control plane, as types of its own: [every operation](control-plane.md#the-operations-of-review) with its answer and its error, the inbox as [live state](control-plane.md#the-live-state-of-review) with its changes, and the content of a change, in which a file travels as its patch and the ranges of its new lines. Its tests fix the JSON of every operation and every message. | `komrade_control_api`, `komrade-kernel` |
+| `komrade_review_server` | The edge of review inside a daemon: the one task that owns the state machine and hands it one input at a time, and that carries out what it returns. It follows git's side and each forge's feed, asks git or a forge for content, loads and stores through the stores it is handed, and hands review's events to whoever it is told to: the daemon puts them on the bus. It is handed the forges of its machine, which may be none, and finds the one of a repository by its host. It binds the operations of `komrade_review_api` to inputs and maps review's types to the wire's, publishes every change under the next revision, and gives the control server what it needs to mount review. It tells review the time. It reads and writes no file itself, and names no bus. This crate does IO. | `komrade_review`, `komrade_review_api`, `komrade_control_server`, `komrade_control_api`, `komrade-kernel` |
 | `komrade_review_client` | A typed facade over `komrade_control_client` for review: one method for each operation, and the live stream of the inbox. It re-exports the types of `komrade_review_api` that its methods name. This crate does IO. | `komrade_review_api`, `komrade_control_client`, `komrade_control_api` |
-| `komrade_review_files` | The stores of review on files: the marks in `review.toml`, and [the reviews](../domains/reviewing.md#where-reviews-are-kept) in `reviews/`, one file for each branch with local reviews and one for each pull request with a draft, each local review with the diff it was made on. It is handed the two paths. It knows no forge, and nothing it writes is ever read by an adapter of one. This crate does IO. | `komrade_review`, `komrade-kernel` |
-| `komrade_review_memory` | The [contracts of review](#the-contracts-of-review) in memory, for tests and for the steps that run over fake data: a forge that delivers the pull requests and the content it is handed, takes reviews into a list, or rests, checkouts and local changes from a list, and marks and reviews that are kept nowhere. An implementation of an async contract has an async body, so this code cannot sit in `komrade_review`: it is a crate of its own, and it is not sans-IO, although it touches nothing outside its process. This crate does IO. | `komrade_review`, `komrade-kernel` |
-| `komrade_review_github` | GitHub as a [forge](../domains/pull-requests.md#forges) of review. It fills the three contracts of a forge for `github.com`: the [feed](../domains/pull-requests.md#the-feed), which polls one watched repository after the other and later listens to webhooks, the [content](../domains/reviewing.md#content) of a pull request with its diff at a commit, and later what review writes: a review, a reply, resolving a thread, merging. It reaches GitHub through `komrade-github` alone: it runs no `gh` and opens no connection. It turns what GitHub says into review's words, and what GitHub refuses into the errors of the contracts. What only GitHub does is here: it says that a pull request of my own login takes no verdict. The schedule of its polling is sans-IO code: which repository is next, when, and how long to wait for one that GitHub asked to wait for. This crate does IO. | `komrade_review`, `komrade-github`, `komrade-kernel` |
-| `komrade_review_forgejo` | Later. Forgejo as a forge of review: the same three contracts for each Forgejo host of `[review.forges]`, over Forgejo's API, with the token the configuration names. Whether its feed polls or takes webhooks is its own choice. This crate does IO. | `komrade_review`, `komrade-kernel` |
-| `komrade_review_git` | The [local changes](../domains/pull-requests.md#local-change) of the checkouts of its own machine, through `komrade-git`: for each checkout it is handed, the base, the head commit, the commits ahead and unpushed, whether something is uncommitted, and the hash of the diff, taken again at an interval, and the diff of one checkout against its base as patches. It resolves the base of a checkout that names none to the default branch of its clone. It knows no pull request and never asks a forge. This crate does IO. | `komrade_review`, `komrade-git`, `komrade-kernel` |
+| `komrade_review_git` | Git's side of review, for the checkouts of its own machine, through `komrade-git`: for each checkout it is handed, the base, the head commit, the commits ahead and unpushed, whether something is uncommitted, and the hash of the diff, taken again at an interval, and the commits and the diff of one checkout against its base as patches. It resolves the base of a checkout that names none to the default branch of its clone. It knows no pull request and never asks a forge. This crate does IO. | `komrade_review`, `komrade-git`, `komrade-kernel` |
+| `komrade_review_files` | The stores of review on files: the marks in `review.toml` with the diffs of the seen marks next to it, what each forge last said, and later [the review store](../domains/reviewing.md#the-review-store) in `reviews/`, one file of records for each change. It is handed its paths. This crate does IO. | `komrade_review`, `komrade_review_store`, `komrade-kernel` |
+| `komrade_review_memory` | The [contracts of review](#the-contracts-of-review) in memory, for tests and for the steps that run over fake data: checkouts and what git knows of them from a list, a forge that delivers the pull requests and the content it is handed, or stays silent, and stores that keep nothing. An implementation of an async contract has an async body, so this code cannot sit in `komrade_review`: it is a crate of its own, and it is not sans-IO, although it touches nothing outside its process. This crate does IO. | `komrade_review`, `komrade_review_store`, `komrade-kernel` |
+| `komrade_review_github` | GitHub as a [forge](../domains/changes.md#forges) of review. It fills the contracts of a forge for `github.com`: the [feed](../domains/changes.md#the-feed), which polls one watched repository after the other and later listens to webhooks, the forge's part of the [content](../domains/reviewing.md#content) of a pull request, and later merging. It reaches GitHub through `komrade-github` alone: it runs no `gh` and opens no connection. It turns what GitHub says into review's words, and what GitHub refuses into the errors of the contracts. It takes no review: no contract hands it one. The schedule of its polling is sans-IO code: which repository is next, when, and how long to wait for one that GitHub asked to wait for. This crate does IO. | `komrade_review`, `komrade-github`, `komrade-kernel` |
+| `komrade_review_forgejo` | Later. Forgejo as a forge of review: the same contracts for each Forgejo host of `[review.forges]`, over Forgejo's API, with the token the configuration names. Whether its feed polls or takes webhooks is its own choice. This crate does IO. | `komrade_review`, `komrade-kernel` |
+| `komrade_review_sync` | Later. What brings the review stores of two daemons up to date: it asks `komrade_review_store` what the other side lacks, and sends and takes records over the connection it is handed, when one daemon reaches another and at an interval. The daemon hands it the mesh. This crate does IO. | `komrade_review_store`, `komrade-kernel` |
 
-Each forge has one adapter, and each adapter has one way to its forge:
+Review has two kinds of source, and each adapter has one way to what it reads:
 
-| Adapter | Forge | Reaches it through | Fills |
-|---|---|---|---|
-| `komrade_review_github` | GitHub, `github.com` | `komrade-github`, which is where GitHub lives in komrade. | `PullRequestFeed`, `PullRequestContent`, `ReviewActions` |
-| `komrade_review_forgejo`, later | A Forgejo, by its host | Forgejo's API, over HTTP, from the adapter itself. | The same three. |
-| `komrade_review_memory` | None | Nothing: it holds what a test hands it. | The same three. |
+| Adapter | Reads | Through | Fills | Needed |
+|---|---|---|---|---|
+| `komrade_review_git` | The worktrees of my checkouts | `komrade-git` | `LocalChanges` | Always. It is what the inbox is made of. |
+| `komrade_review_github` | GitHub, `github.com` | `komrade-github`, which is where GitHub lives in komrade. | `PullRequestFeed`, `PullRequestContent`, later `PullRequestMerge` | No. It adds to what git knows. |
+| `komrade_review_forgejo`, later | A Forgejo, by its host | Forgejo's API, over HTTP, from the adapter itself. | `PullRequestFeed`, `PullRequestContent` | No. |
+| `komrade_review_memory` | Nothing: it holds what a test hands it. | — | All of them | In tests and `komrade-dev`. |
 
 ### HQ
 
 | Crate | Holds | Depends on |
 |---|---|---|
-| `komrade_hq_state` | [The app as state](../domains/hq.md#the-app-as-state): the selection, the arrangement of the inbox with its groups, its recently opened and its search, the panels, focus mode, the command palette, the commands and the keymap, the settings, and the state of the connection. It takes a command or a message of review, and returns what the window shows and which operations to send. It also holds pull requests and content to show without a daemon, as values of the wire types. | `komrade_review_api`, `komrade_review_diff`, `komrade_control_api`, `komrade-kernel` |
+| `komrade_hq_state` | [The app as state](../domains/hq.md#the-app-as-state): the selection, the arrangement of the inbox with its groups, its recently opened and its search, the panels, focus mode, the command palette, the commands and the keymap, the settings, and the state of the connection. It takes a command or a message of review, and returns what the window shows and which operations to send. It also holds changes and content to show without a daemon, as values of the wire types. | `komrade_review_api`, `komrade_review_diff`, `komrade_control_api`, `komrade-kernel` |
 | `komrade_hq` | The binary `komrade_hq`: the window on `gpui` and `gpui-component`, its elements, its theme, and the dispatch of keys to commands. It runs the tasks that send operations and follow the live stream, and hands what arrives to the state. It reads and writes the settings and the recently opened, at the paths of `komrade-dirs`. It decides nothing that the state can decide. This crate does IO. | `komrade_hq_state`, `komrade_review_client`, `komrade_control_client`, `komrade-dirs`, `komrade-logging` |
 
 ### Sessions, later
@@ -192,22 +205,22 @@ The crates that exist today fall into three groups: the ones this design stands 
 
 These crates are the design's ground: sessions in tmux, the fleet, and the daemon.
 Each does IO, none is rewritten, and none is held to the [checks](#checks) except `komrade-kernel`.
-The last column says what the PR review app changes in them; "nothing" means that no step of the plan touches the crate.
+The last column says what komrade HQ changes in them; "nothing" means that no step of the plan touches the crate.
 
 | Crate | Holds | What changes |
 |---|---|---|
-| `komrade` | The binary: the CLI, and `komrade daemon`, which builds the real parts and runs `komrade-daemon`. | `komrade daemon` also builds the adapter of each forge of the machine, the local changes, the stores on files and review's configuration, and hands them to the daemon. It loses `--console`. |
-| `komrade-dev` | The development daemon: the same daemon over seeded sessions. | It builds review over `komrade_review_memory`, with seeded pull requests. |
+| `komrade` | The binary: the CLI, and `komrade daemon`, which builds the real parts and runs `komrade-daemon`. | `komrade daemon` also builds git's side of review, the adapter of each forge of the machine, the stores on files, the event bus in memory and review's configuration, and hands them to the daemon. It loses `--console`. |
+| `komrade-dev` | The development daemon: the same daemon over seeded sessions. | It builds review over `komrade_review_memory`, with seeded changes. |
 | `komrade-menubar` | The macOS menu bar item: whether the daemon is active, and what it polls. | Nothing. |
-| `komrade-daemon` | The host: everything a daemon embeds, assembled from injected parts, the overview and its refresher, the services, health. | It serves the control plane on its Unix socket, mounts review, and holds the adapter that turns its worktrees and sessions into [checkouts](../domains/pull-requests.md#checkout). It stops serving the console. |
+| `komrade-daemon` | The host: everything a daemon embeds, assembled from injected parts, the overview and its refresher, the services, health. | It serves the control plane on its Unix socket, mounts review, and is the [composition root of the events](events.md#who-wires-them): it holds the bus it is handed, and the one function that says which input each event becomes. It turns its worktrees and sessions into [checkouts](../domains/changes.md#checkout) and puts them on the bus, until the sessions feature does. Later it hands the mesh to the sync of the review store. It stops serving the console. |
 | `komrade-machine` | The application layer of one machine: starting, opening, listing and removing sessions, worktrees, branch naming, configuration, and the workspace that finds worktrees in the projects. | Nothing. |
 | `komrade-session` | The session domain: `Session`, matching, the `SessionStore` port and the registry on disk. | Nothing. |
 | `komrade-pty` | The process of a session as a contract: `PtyBackend`, `Pty`, `PtyName`. | Nothing. |
 | `komrade-tmux` | tmux: the commands, `TmuxPtyBackend`, windows. | It loses the two error variants of layouts, with [`komrade-tmux-layout`](#dropped). |
-| `komrade-git` | Git behind a contract: `GitBackend`, with gitoxide. It is the only crate that reads a repository. | It gains what the checkouts and the local changes need: the URL of a clone's remote, its default branch, the merge base of two commits, counting commits, and the diff between a commit and the work tree as patches, with the files git does not ignore. What it has stays as it is. |
+| `komrade-git` | Git behind a contract: `GitBackend`, with gitoxide. It is the only crate that reads a repository. | It gains what the checkouts and git's side of review need: the URL of a clone's remote, its default branch, the merge base of two commits, counting commits, and the diff between a commit and the work tree as patches, with the files git does not ignore. What it has stays as it is. |
 | `komrade-check-git` | The git checks that report the state of a session. | Nothing. |
 | `komrade-session-picker` | `komrade session pick`. | Nothing. |
-| `komrade-github` | GitHub: the one crate where GitHub lives in komrade. The pull requests of a worktree's clone, the cache the overview reads, merging. How it reaches GitHub is its own matter: today through the `gh` CLI, which no other crate runs. | It gains what GitHub's adapter asks of it: the open pull requests of a repository by its name, the content of a pull request, and later taking a review. What it has stays as it is. |
+| `komrade-github` | GitHub: the one crate where GitHub lives in komrade. The pull requests of a worktree's clone, the cache the overview reads, merging. How it reaches GitHub is its own matter: today through the `gh` CLI, which no other crate runs. | It gains what GitHub's adapter asks of it: the open pull requests of a repository by its name, the forge's part of the content of a pull request, and later merging one. It is never handed a review. What it has stays as it is. |
 | `komrade-net` | The mesh, and the only crate that knows iroh. | Nothing. |
 | `komrade-protocol` | What machines say to each other, as bytes. | Nothing. The fleet's own work adds the report of a machine. |
 | `komrade-api-spec`, `komrade-api-server`, `komrade-api-client` | Today's API between the daemon and the CLI, the picker and the menu bar item. | Nothing. The control plane is served next to it. |
@@ -215,8 +228,8 @@ The last column says what the PR review app changes in them; "nothing" means tha
 | `komrade-dirs` | komrade's directories. | It names the file of the marks, the directory of the reviews, and the files of the app. |
 | `komrade-logging` | The setup of logging. | Nothing. |
 
-`komrade-daemon` depends on `komrade_control_server`, `komrade_review`, `komrade_review_server` and `komrade-git` for its part.
-`komrade` adds `komrade_review_github`, `komrade_review_git` and `komrade_review_files`, and later `komrade_review_forgejo`.
+`komrade-daemon` depends on `komrade_control_server`, `komrade_review`, `komrade_review_server`, `komrade_events` and `komrade-git` for its part, and later on `komrade_review_sync`.
+`komrade` adds `komrade_review_git`, `komrade_review_github` and `komrade_review_files`, and later `komrade_review_forgejo`.
 `komrade-dev` adds `komrade_review_memory`.
 
 - **The picker's path is not touched.**
@@ -256,26 +269,27 @@ The sketch shows the shape of the interface, not its final names.
 
 | Input | Comes from |
 |---|---|
-| `CheckoutsChanged` | The checkouts: the whole set. |
+| `CheckoutsChanged` | The fleet's event of that name, which the daemon routes: the whole set. |
+| `LocalChangesChanged` | Git's side: the state of each checkout that was asked about. |
 | `Delivered`, `FeedFailed` | The feed of a forge: one repository. |
 | `FollowersChanged` | The control server. |
-| `MarksLoaded`, `ReviewsLoaded` | The stores, once. |
-| `ContentArrived`, `ContentFailed` | The content, from a forge or from a checkout. |
-| `LocalChangesChanged` | The local changes: the summary of each checkout that was asked about. |
-| `ForgeTook`, `ForgeRefused` | A forge, about something review handed it. |
+| `MarksLoaded`, `ForgeMemoryLoaded`, later `RecordsLoaded` | The stores, once. |
+| `ContentArrived`, `ContentFailed` | The content, from git or from a forge. |
+| `RecordsArrived`, later | Another daemon's review store, through the sync. |
 | An operation | A client, through the control plane. |
 
 | Output | The edge does |
 |---|---|
+| `WatchCheckouts` | Hands git's side the checkouts to look at, each with the base it was started from. |
+| `ReadDiff` | Asks git's side for the commits and the diff of one checkout. |
 | `Watch` | Hands each forge the watched repositories that live there, or tells it to rest. |
 | `AskNow` | Asks the feed of a repository's forge for it at once. |
-| `Fetch` | Asks the forge of a pull request for its content at a commit. |
-| `WatchCheckouts` | Hands the local changes the checkouts to summarize: the ones without a pull request, each with the base it was started from. |
-| `ReadDiff` | Asks the local changes for the diff of one checkout. |
-| `Hand` | Hands the forge of a pull request a review, a reply, the resolving of a thread or a merge. Never for a local change. |
+| `Fetch` | Asks the forge of a pull request for its part of the content. |
 | `Publish` | Sends a change to the followers, under the next revision. |
 | `Answer` | Answers the operation it belongs to. |
-| `StoreMarks`, `StoreReviews` | Writes the marks, or the reviews of one branch or pull request. |
+| `Emit` | Hands on a `ReviewEvent`: something happened that another feature may react to. |
+| `StoreMarks`, `StoreForgeMemory`, later `AppendRecords` | Writes the marks, what a forge said, or new records of the review store. |
+| `Merge`, later | Asks the forge of a pull request to merge it. |
 
 - **A call never waits.**
   `handle` returns at once, with everything that follows from the input.
@@ -287,11 +301,13 @@ The sketch shows the shape of the interface, not its final names.
 - **Review names a repository, and the edge finds its forge.**
   An output that concerns a forge carries the repository, whose host says which forge it is.
   Review knows which hosts have one, so it never asks for a repository that nobody can answer for.
-- **A local review produces no output for a forge.**
-  Finishing one returns a `StoreReviews` and a `Publish`, and nothing else.
-  No path through `handle` turns a local review into a `Hand`.
+- **A review produces no output for a forge.**
+  Finishing one returns an `AppendRecords`, a `Publish` and an `Emit`, and nothing else.
+  No output and no contract carries a review to a forge, so nothing can send one there by mistake.
+- **A forge that says nothing changes nothing.**
+  With no `Delivered` ever arriving, review holds what git knows and what it loaded from disk, and every operation but `merge` works.
 - **The same inputs give the same outputs.**
-  A test hands in deliveries and checkouts, and compares the inbox that comes out.
+  A test hands in checkouts, states and deliveries, and compares the inbox and the events that come out.
 
 `komrade_review_diff` is plain functions and holds no state.
 `komrade_hq_state` has the same shape as review: [the app is state and a shell](#the-app-is-state-and-a-shell).
@@ -302,21 +318,28 @@ The sketch shows the shape of the interface, not its final names.
 
 | Contract | Review asks | Filled by |
 |---|---|---|
+| `LocalChanges` | Look at these checkouts from now on. The next states. The commits and the diff of this checkout against its base. | `komrade_review_git` for the checkouts of the daemon's own machine. Later, an adapter in `komrade-daemon` that asks the mesh for the others. |
 | `PullRequestFeed` | Follow these repositories. Rest, or work. Ask for this repository now. The next delivery or failure. | The adapter of each forge: `komrade_review_github`, later `komrade_review_forgejo`. |
-| `PullRequestContent` | The content of a pull request at a commit, with what the forge allows me on it. The diff of a pull request at a commit. | The adapter of each forge. |
-| `ReviewActions` | Take this review. Take this reply. Resolve this thread. Merge. | The adapter of each forge. |
-| `Checkouts` | The next set of checkouts. | `komrade-daemon`, from the fleet. |
-| `LocalChanges` | Summarize these checkouts from now on. The next summaries. The diff of this checkout against its base. | `komrade_review_git` for the checkouts of the daemon's own machine. Later, an adapter in `komrade-daemon` that asks the mesh for the others. |
-| `MarkStore` | Load the marks. Store the marks. | `komrade_review_files`, in `review.toml`. |
-| `ReviewStore` | Load the reviews. Store the reviews of this branch, or of this pull request. Drop them. | `komrade_review_files`, in `reviews/`. |
+| `PullRequestContent` | The forge's part of the content of a pull request. Its commits and its diff, when no checkout of mine has the branch. | The adapter of each forge. |
+| `PullRequestMerge`, later | Merge this pull request. | The adapter of a forge that can. An adapter may leave it out. |
+| `MarkStore` | Load the marks. Store the marks, and the diff of a seen mark. | `komrade_review_files`. |
+| `ForgeMemory` | Load what the forges last said. Store this delivery, and this content. | `komrade_review_files`. |
+| `ReviewStore`, later | Load the records. Append these records. | `komrade_review_files`, in `reviews/`. |
+
+The checkouts are not in this table.
+They reach review as an [event](events.md#what-it-replaces) that the daemon routes, and not through a contract.
 
 - **A contract is a signature without logic.**
   Its methods are async, and `komrade_review` runs none of them: `komrade_review_server` does.
 - **An implementation returns only the errors of its contract.**
   The feed fails with a `FeedError`, whatever stood in its way: `NotSignedIn`, `NotFound`, `AskedToWait` with a time, or `Unreachable` with a reason.
-  An action that a forge does not take fails with `Refused` and a reason, and no variant says which forge or which of its rules.
-- **A forge is one value that fills three contracts.**
-  The first three belong together: one adapter fills them for one kind of forge.
+- **Git's side is the one source review needs.**
+  Every other source may be missing: the set of forges may be empty, and a forge that is there may not answer.
+- **No contract takes a review.**
+  The contracts of a forge bring what the forge knows, and `PullRequestMerge` asks for one thing.
+  A review has one way out of review's state: into its own store.
+- **A forge is one value that fills the contracts of a forge.**
+  One adapter fills them for one kind of forge.
   Whether its feed polls or listens is inside it.
 - **The forges of a machine are a closed set.**
   The binary writes it: one variant for each forge crate of its build, GitHub's always and one for each host of `[review.forges]`.
@@ -335,10 +358,10 @@ Nothing in `komrade_review`, the API or the app names a forge.
 
 A diff reaches review from one of two places, and leaves it in one form.
 
-| Source | Contract | Adapter | Reads |
+| The change has | Contract | Adapter | Reads |
 |---|---|---|---|
-| A pull request | `PullRequestContent` | The adapter of its forge | The forge: GitHub through `komrade-github`, Forgejo through its API. |
-| A checkout without a pull request | `LocalChanges` | `komrade_review_git` | The checkout, through `komrade-git`. |
+| A checkout | `LocalChanges` | `komrade_review_git` | The checkout, through `komrade-git`. |
+| No checkout, and a pull request | `PullRequestContent` | The adapter of its forge | The forge: GitHub through `komrade-github`, Forgejo through its API. |
 
 Both hand review files with patches in the unified format.
 `komrade_review` keeps them as content, `komrade_review_diff` parses them and works out what is new, `komrade_review_api` carries them, and the app lays them out.
@@ -347,6 +370,20 @@ None of the four knows which source a patch came from.
 The contract `LocalChanges` names a checkout by its machine and its worktree, so it holds for a checkout on any machine.
 `komrade_review_git` serves the machine it runs on.
 For another machine, the daemon fills the contract with an adapter that asks that machine over the mesh, where the same crate reads the worktree.
+
+### The review store, and its sharing
+
+The review store is split into what it is, where it is kept and how it travels.
+
+| Part | Crate | Does IO |
+|---|---|---|
+| Records, what follows from them, and what two stores lack of each other | `komrade_review_store` | No. |
+| The records of each change in a file | `komrade_review_files` | Yes. |
+| Bringing two daemons up to date over the mesh | `komrade_review_sync` | Yes. |
+
+`komrade_review` holds the reviews it works with and asks the store's functions what a thread is now.
+It hears of records from another daemon as an input, and treats them as it treats its own.
+`komrade-daemon` hands the sync the mesh, and runs it on every daemon, whether or not an app follows review there.
 
 ## The IO edge
 
@@ -357,7 +394,9 @@ The crates that do IO are async, and run on Tokio.
 | `komrade_control_server` | HTTP and WebSocket, on the listener it is handed. |
 | `komrade_control_client` | HTTP and WebSocket, over a Unix socket. |
 | `komrade_review_server` | One task, its channels and the system clock. |
-| `komrade_review_files` | The file of the marks, and the files of the reviews. |
+| `komrade_review_files` | The files of the marks, of what the forges last said, and of the review store. |
+| `komrade_review_sync`, later | The connection to another daemon that it is handed, and a timer. |
+| `komrade_events` | None outside its process: the bus in memory awaits its own channels. |
 | `komrade_review_client` | Nothing of its own: it calls `komrade_control_client`. |
 | `komrade_review_github` | Timers, and GitHub through `komrade-github`. |
 | `komrade_review_forgejo`, later | Timers, and HTTP to a Forgejo. |
@@ -411,7 +450,7 @@ The sketch shows the shape of the interface, not its final names.
 - **The state names the wire types of review.**
   It depends on `komrade_review_api` for them, and not on `komrade_review_client`, which does IO.
 - **The app works without a daemon.**
-  `komrade_hq --fixtures` hands the state the pull requests it holds itself, as if a stream had brought them.
+  `komrade_hq --fixtures` hands the state the changes it holds itself, as if a stream had brought them.
 
 ## The workspace
 
@@ -429,6 +468,7 @@ crates/
 ├── komrade_review/
 │   ├── komrade_review/
 │   ├── komrade_review_diff/
+│   ├── komrade_review_store/
 │   ├── komrade_review_api/
 │   ├── komrade_review_server/
 │   ├── komrade_review_client/
@@ -436,7 +476,8 @@ crates/
 │   ├── komrade_review_github/
 │   ├── komrade_review_git/
 │   └── komrade_review_memory/
-│   # later: komrade_review_forgejo/
+│   # later: komrade_review_forgejo/, komrade_review_sync/
+├── komrade_events/
 ├── komrade_hq_state/
 ├── komrade_sessions/                 # later
 │   ├── komrade_sessions/
@@ -450,29 +491,31 @@ The workspace lists the groups next to `crates/*`: `"crates/komrade_control/*"`,
 A group directory has no `Cargo.toml`.
 The first step that adds one checks with `cargo metadata` that `crates/*` skips it, and lists the existing crates one by one if it does not.
 
-`komrade_hq_state` is no group: it is one crate, and its directory is its name.
+`komrade_hq_state` and `komrade_events` are no groups: each is one crate, and its directory is its name.
 It is under `crates/` because it is a library, as every deliverable is at the top level.
 
 ## Where this differs from the epic
 
 The epic decided a layout.
-The sans-IO rule and the fleet change it in these places:
+The sans-IO rule, the fleet and what Tom decided since change it in these places:
 
 | The epic | This document | Why |
 |---|---|---|
-| `komrade_review` holds the cache, the stacks and the feed port. | It also holds the checkouts, the inbox, the marks and the content, as one state machine. | The join of pull requests with sessions is logic, so it belongs in a sans-IO crate, and one stream then brings rows that are complete. |
-| The app joins sessions with pull requests. | Review does, through its `Checkouts` contract, which the daemon fills. | The same, and review then knows which repositories to watch. |
+| The inbox is the pull requests of my sessions. | The inbox is the [changes](../domains/changes.md#change) of my sessions, read from git. A pull request is what a forge adds to a change. | Tom: "We should not depend on GitHub. GitHub can go down, so I want things to work offline on my own network/fleet." |
+| Every diff comes from GitHub. | `komrade_review_git` fills a contract `LocalChanges`: a checkout is listed with its diff, read through `komrade-git`, with or without a pull request. | Tom: "if there is no PR yet, I should be able to view the diff from a local checkout." |
+| `komrade_review_feed_poll`, later `komrade_review_feed_webhook`: the feed is swapped. | One adapter crate for each forge, `komrade_review_github` now and `komrade_review_forgejo` later. Polling or webhooks is a detail inside it, and a forge is an optional source. | Tom runs a Forgejo too, so review is generic over forges. |
+| The feed polls `gh` through `komrade-github`. | GitHub's adapter reaches GitHub through `komrade-github` alone, and no adapter runs `gh`. | Tom: "github goes via komrade_github crate, not gh". |
+| Review actions: approve, request changes, comment, on GitHub. | Reviews are komrade's own. `komrade_review_store` holds them as records, `komrade_review_files` keeps them, `komrade_review_sync` shares them across the fleet, and no contract of a forge takes one. Merging is a separate contract, `PullRequestMerge`. | Tom: "I am doing reviews in our own komrade review thing and the agentic software factory will work based on my reviews in komrade, not the ones in GitHub." |
+| `komrade_review` holds the cache, the stacks and the feed port. | It also holds the checkouts, the inbox, the marks, the content and the reviews, as one state machine. | The join of changes with sessions is logic, so it belongs in a sans-IO crate, and one stream then brings rows that are complete. |
+| The app joins sessions with pull requests. | Review does. The checkouts reach it as an event of the fleet that the daemon routes. | The same, and features stay decoupled. |
+| Features are wired by ports that the daemon fills. | What a feature tells without being asked is an event, on a bus that the composition root wires: `komrade_events`. | Tom: "event driven architecture: I want things to be decoupled and able to react to each other. The composition root wires up the event bus." |
 | No crate for the diff. | `komrade_review_diff`. | Review and the app both need it, and neither should hold the other's logic. |
 | — | `komrade_review_memory` holds the contracts of review in memory. | They have async bodies, so they cannot be in the sans-IO `komrade_review`, and no check makes an exception. |
-| Every diff comes from GitHub. | `komrade_review_git` fills a contract `LocalChanges`: a checkout without a pull request is listed, and its diff is read through `komrade-git`. | Tom: "if there is no PR yet, I should be able to view the diff from a local checkout." |
-| `komrade_review_feed_poll`, later `komrade_review_feed_webhook`: the feed is swapped. | One adapter crate for each forge, `komrade_review_github` now and `komrade_review_forgejo` later. Each fills the feed, the content and the actions for its forge, and polling or webhooks is a detail inside it. | Tom runs a Forgejo too, so review is generic over forges, and a forge is asked in one place. |
-| The feed polls `gh` through `komrade-github`. | GitHub's adapter reaches GitHub through `komrade-github` alone, and no adapter runs `gh`. | Tom: "github goes via komrade_github crate, not gh". |
-| Reviews go to GitHub. | A review of a pull request goes to its forge. A review of a local change is a local review: `komrade_review` keeps it, and `komrade_review_files` writes it to `reviews/`. | Tom: "the reviews have to stay local, not go to github." |
-| The marks are the only file. | `komrade_review_files` holds the stores on files, and `komrade_review_server` writes none. | Reviews are more than marks: text of any length, and the diffs they were made on. |
-| `komrade_hq` is the app. | `komrade_hq_state` holds what the app decides, and `komrade_hq` draws. | What the app decides is tested without a window. |
+| No file. | `komrade_review_files` holds the stores on files: marks, what the forges last said, the review store. `komrade_review_server` writes none. | Marks and reviews must outlive the process, and what a forge said must be there when the forge is not. |
+| `komrade_desktop` is the app. | It is `komrade_hq`, and `komrade_hq_state` holds what it decides. | Tom named it, and what the app decides is tested without a window. |
 | The app depends on `komrade_review_client` alone. | `komrade_hq_state` depends on `komrade_review_api`. | A sans-IO crate cannot depend on a crate that does IO. `komrade_hq` still reaches the daemon through the client alone. |
 | `komrade_sessions_api`, `_server`, `_client`. | Also `komrade_sessions`, for the fleet view. | Merging the reports of several machines is logic. |
 | Today's `komrade-api-*` move onto the control plane as `komrade_sessions_*`. | The sessions feature stands next to `komrade-api-*`, which stay. | The session picker and its sources are not changed. |
 | `komrade-github` serves the feed. | It does, by repository name, and it keeps its lookup per worktree and its cache for the overview. | The session picker and its sources are not changed. |
-| The control plane is served by the daemon. | On its Unix socket alone. | Review acts on a forge as me, and the TCP listener lets anyone on the machine in. |
+| The control plane is served by the daemon. | On its Unix socket alone. | Review holds my reviews, and the TCP listener lets anyone on the machine in. |
 | — | `xtask`, with three checks. | A rule that nothing checks does not hold. |

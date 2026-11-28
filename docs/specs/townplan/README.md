@@ -2,7 +2,7 @@
 
 The town plan splits komrade into districts.
 Each district owns a set of concepts and a clear responsibility.
-Districts talk to each other through narrow, named contracts.
+Districts talk to each other through narrow, named contracts, and tell each other what happened through events that the daemon routes.
 
 ## Map
 
@@ -13,7 +13,7 @@ flowchart TB
   end
 
   subgraph core["Core"]
-    RV["Review<br/>pull requests · stacks · local changes · inbox · marks · content"]
+    RV["Review<br/>changes · stacks · inbox · marks · content · reviews"]
   end
 
   subgraph support["Supporting"]
@@ -22,7 +22,7 @@ flowchart TB
 
   subgraph generic["Generic"]
     CP["Control plane<br/>features · operations · live streams · revisions"]
-    HO["Daemon<br/>composition root · service · health"]
+    HO["Daemon<br/>composition root · event bus · service · health"]
   end
 
   subgraph forges["Forges"]
@@ -41,9 +41,11 @@ flowchart TB
   CP -->|live stream| DA
   CP -->|carries| RV
   CP -.->|carries, later| FL
-  FL -->|checkouts| RV
-  RV -->|feed · content · reviews| AG
-  RV -.->|feed · content · reviews| AF
+  FL -->|CheckoutsChanged, an event| HO
+  HO -->|routes events| RV
+  GIT["git<br/>in the worktrees"] -->|what a change holds| RV
+  AG -->|pull requests, when it can be asked| RV
+  AF -.->|pull requests| RV
   HO -->|mounts| RV
   HO -->|runs| FL
   HO -->|hosts| CP
@@ -55,16 +57,16 @@ flowchart TB
 
 | District | Type | Owns | Responsibility |
 |---|---|---|---|
-| [Review](../domains/pull-requests.md) | Core | Pull request, Stack, Checkout, Local change, Inbox, Feed, [Mark, Content, Diff, Thread, Review, Local review](../domains/reviewing.md) | Knows every pull request and local change that concerns me, how they stack, what I read and reviewed, what is new since, and what I wrote about them. |
-| [HQ](../domains/hq.md) | Core | Selection, Panel, Focus mode, Command palette, Keymap, Setting, Recently opened | Shows review and takes my keys. It holds what I look at, and nothing about pull requests that review does not tell it. |
+| [Review](../domains/changes.md) | Core | Change, Stack, Checkout, Pull request, Inbox, Feed, [Mark, Content, Diff, Thread, Review, Review store](../domains/reviewing.md) | Knows what my sessions changed, how the changes stack, what I read and saw, and what is new since. Holds what I wrote about them: komrade is where reviews live. |
+| [HQ](../domains/hq.md) | Core | Selection, Panel, Focus mode, Command palette, Keymap, Setting, Recently opened | Shows review and takes my keys. It holds what I look at, and nothing about changes that review does not tell it. |
 | [Fleet](../domains/fleet.md) | Supporting | Machine, Mesh, Session, Worktree, Project, Overview, Fleet view | Runs sessions in tmux, in worktrees, on any number of machines, and says where each one is. See [sessions, machines and the mesh](../architecture/fleet.md). |
 | [Control plane](../architecture/control-plane.md) | Generic | Feature, Operation, Answer, Live stream, Snapshot, Change, Revision, Run, Follower | Carries operations and live state between a daemon and its clients, the same way for every feature. |
-| [Daemon](../architecture/README.md#the-daemon-hosts) | Generic | Composition root, Mount, Service, Health | Runs on every machine, builds each feature from its parts and hosts the control plane. |
-| [Forges](../domains/pull-requests.md#forges) | Generic | Forge, the adapter of each kind of forge | Are where pull requests live: GitHub now, Forgejo later. Each stays behind [its own adapter](#every-forge-sits-behind-its-own-adapter). |
+| [Daemon](../architecture/README.md#the-daemon-hosts) | Generic | Composition root, Mount, [Event bus](../architecture/events.md), Service, Health | Runs on every machine, builds each feature from its parts, hosts the control plane and routes the events of one feature to another. |
+| [Forges](../domains/changes.md#forges) | Generic | Forge, the adapter of each kind of forge | Are where pull requests live: GitHub now, Forgejo later. Optional sources: each adds what it knows, behind [its own adapter](#every-forge-sits-behind-its-own-adapter), and review works without any. |
 
 The core districts are what this design is for.
 The supporting district exists already, and serves the core.
-The generic districts solve problems that are not specific to reviewing pull requests.
+The generic districts solve problems that are not specific to reviewing changes.
 
 A part marked *later* is future work.
 The [plan](../plan.md) says in which step it arrives.
@@ -80,19 +82,22 @@ This town plan leaves them out: nothing in it needs them.
 ### Review is downstream of the fleet
 
 Review needs one thing from the fleet: which branches I have checked out, and where.
-It asks for it through a contract of its own, the [checkouts](../domains/pull-requests.md#checkout).
-A checkout names a repository and a branch, and carries the machine, the worktree and the session as labels.
-Review selects pull requests by the repository and the branch, and passes the labels on to whoever shows the inbox.
+The fleet says so as an [event](../architecture/events.md), `CheckoutsChanged`, which carries every [checkout](../domains/changes.md#checkout).
+The daemon routes that event to review.
+
+A checkout names a repository and a branch, and carries the machine, the worktree and the session.
+Review joins it to a change by the repository and the branch, and passes the rest on to whoever shows the inbox.
 
 The fleet knows nothing of review, and nothing in it changes when review changes.
 
 ### Review reads a checkout through git
 
-A checkout without a pull request has a [local change](../domains/pull-requests.md#local-change), and only its worktree holds it.
-Review asks for it through a second contract of its own, and an adapter fills it by reading the worktree with git.
+What a session changed is in its worktree, and git is how review reads it.
+Review asks through a contract of its own, and an adapter fills it by reading the worktree with git.
 The adapter runs on the machine of the worktree, in the daemon there.
-It tells review what a branch changes against its base, and nothing about git: review gets a summary and patches.
+It tells review what a branch holds against its base, and nothing about git: review gets a state and patches.
 
+This is review's first source, and the only one it needs.
 The fleet is not asked: a machine does not drive git for its sessions, and the session picker's checks of a worktree stay what they are.
 
 ### The repository is the shared kernel
@@ -104,7 +109,7 @@ A change to how a repository is named affects both, so it changes deliberately a
 
 ### Every forge sits behind its own adapter
 
-Review speaks in pull requests, stacks, content and reviews, in words that are the same for every [forge](../domains/pull-requests.md#forges).
+Review speaks in changes, pull requests and content, in words that are the same for every [forge](../domains/changes.md#forges).
 An adapter translates for one kind of forge: it asks the forge, reads what it answers and hands review its own types.
 No type of review names a forge, a key of its API or an HTTP status.
 
@@ -113,17 +118,28 @@ No type of review names a forge, a key of its API or an HTTP status.
 | GitHub | `komrade_review_github` | `komrade-github`, the one crate where GitHub lives. No adapter runs `gh` or calls GitHub itself. |
 | Forgejo, later | `komrade_review_forgejo` | Forgejo's API. |
 
-An adapter fills three contracts of review for its forge: the [feed](../domains/pull-requests.md#the-feed) of pull requests, the content of one pull request, and what I write to it.
+An adapter fills two contracts of review for its forge: the [feed](../domains/changes.md#the-feed) of pull requests, and the content of one pull request.
 Whether its feed asks at an interval or listens to webhooks is its own choice, and changing it changes nothing in review, the control plane or the app.
 
 A repository's forge is the host in its name, so review routes by host and never by kind.
 Adding a forge is adding an adapter and naming it where the daemon is built.
 
-### A local review never leaves
+### A forge is a source, and review does not depend on it
 
-A review of a pull request goes to the forge of the pull request.
-A review of a [local change](../domains/pull-requests.md#local-change) goes nowhere: review keeps it, and no adapter of a forge ever sees it.
-That holds when a pull request is opened for the branch later: the [local reviews](../domains/reviewing.md#local-reviews) stay next to it, as history that only I see.
+A forge tells review that a pull request exists, with its title, its state, its checks and its description.
+Review adds that to what it knows from git.
+
+Without a forge, or with the forge down, the inbox, the diffs, the stacks, the marks and the reviews all work.
+What the forge said last is kept, and shown as old.
+The one thing review ever asks a forge to do is to merge a pull request, and nothing else waits for that.
+
+### komrade is where reviews live
+
+What I say about a change is komrade's own: comments, threads, verdicts.
+No review is posted to a forge, and no adapter of a forge has a way to take one.
+Agents act on komrade's reviews, and so will the factory.
+
+Reviews are kept in a [store](../domains/reviewing.md#the-review-store) that every daemon of my fleet holds in full, and daemons bring each other up to date over the mesh.
 
 ### The control plane carries, and knows nothing
 
@@ -149,9 +165,12 @@ It decides nothing about a pull request: whether one is unread, where it sits in
 
 ### Features do not call each other
 
-Review and the fleet never send each other an operation.
-Where an action needs both, the app sends two operations: it asks review for the comments of my review, and asks the fleet to send them to a session.
-What a feature needs from another one all the time, it gets through a contract of its own that the daemon fills, as review gets its checkouts.
+Review and the fleet never send each other an operation, and neither names the other's crates.
+
+- What a feature tells without being asked is an [event](../architecture/events.md): the fleet's checkouts, a change that moved, a review that was finished.
+  The daemon is the composition root, and it routes each event to the inputs of the features that react to it.
+- What a feature needs to ask for is a contract of its own that an adapter fills: git's side of a change, a forge's feed.
+- What I do with one key may need two features, and then the app sends two operations: it asks review for my review as text, and asks the fleet to send it to a session.
 
 ### The control plane stays on one machine
 
@@ -161,38 +180,42 @@ The two never mix: no client speaks to a daemon over the mesh, and no daemon sen
 
 ## Boundaries that matter
 
-- **A pull request is not a session.**
-  A pull request exists without any session, and a session exists without a pull request.
+- **A change is not a pull request.**
+  A change is the work on a branch, and git knows it.
+  A pull request is what a forge knows about a change, when a forge knows it.
+- **A change is not a session.**
+  A change exists without any session, and a session exists before it changed anything.
   A checkout connects them, for as long as a worktree has the branch checked out.
 - **A stack is not a list.**
-  A stack is a tree: two pull requests can build on the same one.
+  A stack is a tree: two changes can build on the same one.
 - **A project is not a repository.**
   A project is a set of directories on one machine, under a name I chose.
   A repository is the same on every machine.
   The inbox groups by repository, and shows the name of the project where it has one.
-- **A local change is not a pull request.**
-  It has no number, no checks and no reviews, and it is gone when its pull request appears.
-  It is reviewed the same way, because its diff is a diff.
-- **A local review is not a draft.**
-  A draft waits to be sent to a forge.
-  A local review is finished, and stays where it is.
 - **A forge is not GitHub.**
   Review's words name no forge, and what only GitHub does stays in GitHub's adapter.
-- **Unread is not unreviewed.**
-  A pull request is read when I saw where it stands.
-  It is reviewed up to the commit at which I finished a review.
+- **A forge is not needed.**
+  It adds, and its absence takes nothing away.
+- **A review is not a forge's.**
+  komrade keeps it, and what a forge calls a review is part of what the forge knows.
+- **Unread is not unseen.**
+  A change is read when I saw where it stands.
+  It is seen up to the state I last looked through.
   The first decides the dot in the inbox, and the second decides what the diff shows as new.
+- **An event is not a request.**
+  An event says what happened, to whoever the daemon routes it to.
+  A contract asks for something and gets an answer.
+- **The bus is not the live stream.**
+  The bus is between features, inside a daemon.
+  The live stream is from a feature to its clients.
 - **The feed is not the cache.**
-  The feed brings pull requests, and review keeps them.
+  A feed brings pull requests, and review keeps them, also on disk.
   A feed that polls and a feed that listens fill the same state.
 - **The overview's pull request is not review's.**
   The session picker shows the pull request of a worktree from the daemon's overview, which asks `komrade-github` for that worktree.
   Review asks a forge on its own, by repository.
   The two live side by side, and neither reads the other.
 - **The inbox is not a notification list.**
-  It is computed from the pull requests and my checkouts, and a forge's notifications play no part.
-- **Review is not on every machine.**
-  It runs where I sit: in the daemon that the app talks to.
-  A session on another machine reaches it as a checkout.
+  It is computed from my checkouts and what is known about their changes, and a forge's notifications play no part.
 - **The app is not the only client.**
   Everything the app can do is an operation, so the CLI and a test can do it too.

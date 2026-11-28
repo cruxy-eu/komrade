@@ -19,7 +19,7 @@ Rust 1.96.1 toolchain, 2024 edition. See `rust-toolchain.toml`.
 
 ## Architecture
 
-See `docs/specs/` for the design: the town plan, the domains, the architecture (sessions in tmux, machines and the mesh, the control plane, the crate layout), the build plan of the PR review app and the open questions.
+See `docs/specs/` for the design: the town plan, the domains, the architecture (sessions in tmux, machines and the mesh, the control plane, the crate layout), events, the build plan of komrade HQ and the open questions.
 
 Libraries live under `crates/`; the deliverables stay at the top level.
 
@@ -77,7 +77,9 @@ The daemon still wires them in (`komrade start`, `--orchestrator`, `/api/issues`
 
 `komrade-machine` holds the logic of sessions. The CLI and the daemon (both in `komrade`, the daemon via `komrade-daemon`) are thin adapters over it — the CLI in-process, the daemon over HTTP. All session orchestration (config loading, git operations, worktree creation, session management) lives in `Client` in `komrade-machine`.
 
-New logic, such as the PR review app's, goes into sans-IO crates: no sockets, files, processes, clocks or async code, with inputs and the time handed in. See `docs/specs/architecture/crates.md`.
+New logic, such as komrade HQ's, goes into sans-IO crates: no sockets, files, processes, clocks or async code, with inputs and the time handed in. See `docs/specs/architecture/crates.md`.
+
+Features never name each other: what one tells another is an event, a closed enum in the feature's sans-IO crate, and the composition root (`komrade-daemon`) routes it. See `docs/specs/architecture/events.md`.
 
 ### Dependency injection via Context trait
 
