@@ -16,15 +16,15 @@ thiserror.workspace = true
 reqwest.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
-objc2 = "0.6"
-objc2-foundation = { version = "0.3", default-features = false, features = [
+objc2.workspace = true
+objc2-foundation = { workspace = true, features = [
     "std",
     "NSDate",
     "NSObjCRuntime",
     "NSRunLoop",
     "NSString",
 ] }
-objc2-app-kit = { version = "0.3", default-features = false, features = [
+objc2-app-kit = { workspace = true, features = [
     "std",
     "objc2-core-foundation",
     "NSApplication",

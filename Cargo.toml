@@ -75,6 +75,20 @@ serde_yaml = "0.9"
 proptest = "1"
 which = "7"
 ratatui = "0.30"
+gethostname = "1"
+iroh = { version = "1.4", default-features = false, features = ["tls-ring"] }
+iroh-tickets = "1"
+kdl = { version = "6", features = ["v1-fallback"] }
+objc2 = "0.6"
+# The members name the classes they use, so the workspace enables none.
+objc2-app-kit = { version = "0.3", default-features = false }
+objc2-foundation = { version = "0.3", default-features = false }
+percent-encoding = "2"
+postcard = { version = "1", features = ["use-std"] }
+rand = "0.10"
+tower = "0.5"
+wasm-bindgen = "0.2"
+web-sys = "0.3"
 # For the checks in `xtask/`, which read Rust source and keep the line of what they find.
 proc-macro2 = { version = "1", default-features = false, features = ["span-locations"] }
 syn = { version = "3", default-features = false, features = ["full", "parsing", "visit"] }

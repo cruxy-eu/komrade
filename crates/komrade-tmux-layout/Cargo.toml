@@ -8,5 +8,5 @@ rust-version.workspace = true
 description = "KDL-based tmux layout parsing for komrade"
 
 [dependencies]
-kdl = { version = "6", features = ["v1-fallback"] }
+kdl.workspace = true
 thiserror.workspace = true
