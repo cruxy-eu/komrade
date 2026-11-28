@@ -398,6 +398,6 @@ Some prose in between.
         assert_eq!(layout.does_io("komrade_review"), Some(false));
         assert_eq!(layout.does_io("komrade_review_server"), Some(true));
         assert_eq!(layout.does_io("komrade-kernel"), None);
-        assert!(layout.has_row("komrade_desktop_state"));
+        assert!(layout.has_row("komrade_hq_state"));
     }
 }

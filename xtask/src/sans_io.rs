@@ -766,7 +766,7 @@ mod tests {
 | `komrade_review` | Review. | `komrade_review_diff`, `komrade-kernel` |
 | `komrade_review_server` | The edge of review. This crate does IO. | `komrade_review` |
 | `komrade_review_feed_poll` | The feed by polling. This crate does IO. | `komrade_review`, `komrade-github` |
-| `komrade_desktop_state` | The app as state. | `komrade_review_diff`, `komrade_review_server` |
+| `komrade_hq_state` | The app as state. | `komrade_review_diff`, `komrade_review_server` |
 ";
 
     fn sans_io_crate() -> Member {
@@ -1318,7 +1318,7 @@ mod tests {
         assert_eq!(
             planned_violations(&layout, &workspace),
             [SansIoViolation::DependsOnIoCrate {
-                name: "komrade_desktop_state".to_owned(),
+                name: "komrade_hq_state".to_owned(),
                 dependency: "komrade_review_server".to_owned()
             }]
         );
@@ -1329,7 +1329,7 @@ mod tests {
         let layout = CrateLayout::parse(TABLES).unwrap();
         let workspace = Workspace {
             root: PathBuf::from("/repo"),
-            members: vec![Member::alone("komrade_desktop_state")],
+            members: vec![Member::alone("komrade_hq_state")],
         };
 
         assert_eq!(planned_violations(&layout, &workspace), []);

@@ -53,7 +53,7 @@ mod tests {
 | `komrade-kernel` | The shared kernel. |
 | `komrade_review`, `komrade_review_diff` | Review. |
 Prose ends the table.
-| `komrade_desktop` | Not in a table. |
+| `komrade_hq` | Not in a table. |
 
 | Step | Crates |
 |---|---|
