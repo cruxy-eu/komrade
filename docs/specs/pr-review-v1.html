@@ -1,0 +1,761 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>komrade desktop — PR review mockups</title>
+<style>
+  :root {
+    --bg: #0e0e10;
+    --panel: #121214;
+    --panel-2: #17171a;
+    --raised: #1c1c20;
+    --hover: #1f2024;
+    --select: #24252b;
+    --line: #232428;
+    --line-2: #2c2d33;
+    --text: #e6e6e9;
+    --text-2: #b4b5bb;
+    --muted: #7d7f87;
+    --faint: #55575e;
+    --accent: #6e79d6;
+    --accent-soft: rgba(110, 121, 214, .16);
+    --green: #4cb782;
+    --green-soft: rgba(76, 183, 130, .14);
+    --red: #eb5757;
+    --red-soft: rgba(235, 87, 87, .14);
+    --orange: #f2994a;
+    --orange-soft: rgba(242, 153, 74, .14);
+    --yellow: #f2c94c;
+    --purple: #a26ef0;
+    --purple-soft: rgba(162, 110, 240, .14);
+    --mono: "JetBrains Mono", "SF Mono", ui-monospace, Menlo, monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: #08080a; color: var(--text);
+    font: 13px/1.45 Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    -webkit-font-smoothing: antialiased; }
+  .page { max-width: 1440px; margin: 0 auto; padding: 28px 28px 60px; }
+  .page h1 { font-size: 15px; font-weight: 600; margin: 0 0 4px; }
+  .page p.lead { color: var(--muted); margin: 0 0 18px; }
+  .tabs { display: flex; gap: 6px; margin-bottom: 16px; flex-wrap: wrap; }
+  .tabs button { background: var(--panel-2); color: var(--text-2); border: 1px solid var(--line-2);
+    border-radius: 6px; padding: 6px 12px; font: inherit; cursor: pointer; }
+  .tabs button.on { background: var(--accent-soft); color: var(--text); border-color: var(--accent); }
+  .caption { color: var(--muted); margin: 10px 2px 0; max-width: 900px; }
+  .mock { display: none; }
+  .mock.on { display: block; }
+
+  /* window */
+  .win { height: 820px; border: 1px solid var(--line-2); border-radius: 12px; overflow: hidden;
+    background: var(--bg); display: flex; flex-direction: column; position: relative;
+    box-shadow: 0 30px 80px rgba(0,0,0,.5); }
+  .titlebar { height: 38px; flex: none; display: flex; align-items: center; padding: 0 14px;
+    border-bottom: 1px solid var(--line); background: var(--panel); gap: 8px; }
+  .lights { display: flex; gap: 8px; margin-right: 14px; }
+  .lights i { width: 12px; height: 12px; border-radius: 50%; display: block; }
+  .lights i:nth-child(1) { background: #ff5f57; } .lights i:nth-child(2) { background: #febc2e; }
+  .lights i:nth-child(3) { background: #28c840; }
+  .crumbs { color: var(--muted); display: flex; gap: 6px; align-items: center; }
+  .crumbs b { color: var(--text); font-weight: 500; }
+  .titlebar .right { margin-left: auto; display: flex; gap: 10px; align-items: center; color: var(--muted); }
+  .live { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; }
+  .live::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--green);
+    box-shadow: 0 0 0 3px var(--green-soft); }
+  .body { flex: 1; display: flex; min-height: 0; }
+
+  /* nav */
+  .nav { width: 216px; flex: none; background: var(--panel); border-right: 1px solid var(--line);
+    padding: 10px 8px; display: flex; flex-direction: column; gap: 1px; }
+  .nav .ws { display: flex; align-items: center; gap: 8px; padding: 6px 8px 12px; font-weight: 600; }
+  .logo { width: 20px; height: 20px; border-radius: 5px; background: linear-gradient(135deg, #6e79d6, #a26ef0);
+    display: grid; place-items: center; font-size: 11px; font-weight: 700; color: white; }
+  .nav .search { margin: 0 4px 10px; padding: 6px 8px; border: 1px solid var(--line-2); border-radius: 6px;
+    color: var(--faint); display: flex; justify-content: space-between; }
+  .nav a { display: flex; align-items: center; gap: 9px; padding: 5px 8px; border-radius: 5px;
+    color: var(--text-2); text-decoration: none; }
+  .nav a:hover { background: var(--hover); }
+  .nav a.on { background: var(--select); color: var(--text); }
+  .nav a .n { margin-left: auto; color: var(--muted); font-size: 12px; }
+  .nav a .n.hot { color: var(--text); background: var(--accent); border-radius: 9px; padding: 0 6px; font-size: 11px; }
+  .nav .sec { color: var(--faint); font-size: 11.5px; font-weight: 500; padding: 14px 8px 4px; }
+  .dot { width: 8px; height: 8px; border-radius: 2px; flex: none; }
+  .nav .foot { margin-top: auto; padding: 8px; color: var(--muted); font-size: 12px; display: flex; gap: 8px; align-items: center; }
+
+  /* list */
+  .list { width: 470px; flex: none; border-right: 1px solid var(--line); display: flex; flex-direction: column; min-width: 0; }
+  .list.wide { width: auto; flex: 1; border-right: 0; }
+  .listhead { height: 44px; flex: none; display: flex; align-items: center; padding: 0 14px; gap: 10px;
+    border-bottom: 1px solid var(--line); }
+  .listhead .t { font-weight: 600; }
+  .chip { display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; border: 1px solid var(--line-2);
+    border-radius: 12px; color: var(--text-2); font-size: 12px; white-space: nowrap; }
+  .chip.on { border-color: var(--accent); background: var(--accent-soft); color: var(--text); }
+  .listhead .right { margin-left: auto; display: flex; gap: 6px; }
+  .rows { overflow: hidden; flex: 1; }
+  .group { display: flex; align-items: center; gap: 8px; padding: 8px 14px 6px; color: var(--text-2);
+    font-weight: 500; background: var(--panel-2); border-bottom: 1px solid var(--line); font-size: 12.5px; }
+  .group .count { color: var(--muted); font-weight: 400; }
+  .group .alias { color: var(--faint); font-weight: 400; }
+  .row { display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 14px; border-bottom: 1px solid var(--line);
+    white-space: nowrap; position: relative; }
+  .row:hover { background: var(--hover); }
+  .row.sel { background: var(--select); }
+  .row.sel::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 2px; background: var(--accent); }
+  .row.unread .title { color: var(--text); font-weight: 500; }
+  .row .title { color: var(--text-2); overflow: hidden; text-overflow: ellipsis; flex: 1; min-width: 0; }
+  .row .num { color: var(--muted); font-size: 12px; width: 38px; flex: none; font-variant-numeric: tabular-nums; }
+  .row .meta { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 12px; flex: none; }
+  .unreaddot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); flex: none; }
+  .tree { width: 14px; flex: none; align-self: stretch; position: relative; }
+  .tree::before { content: ""; position: absolute; left: 6px; top: 0; bottom: 0; border-left: 1px solid var(--line-2); }
+  .tree.end::before { bottom: 50%; }
+  .tree::after { content: ""; position: absolute; left: 6px; top: 50%; width: 7px; border-top: 1px solid var(--line-2); }
+  .tree.pass::after { display: none; }
+  .tree.blank::before, .tree.blank::after { display: none; }
+  .sess { display: inline-flex; align-items: center; gap: 5px; padding: 1px 6px; border-radius: 4px;
+    background: var(--raised); color: var(--text-2); font-size: 11.5px; font-family: var(--mono); }
+  .sess .live-d { width: 6px; height: 6px; border-radius: 50%; background: var(--green); }
+  .sess .down-d { width: 6px; height: 6px; border-radius: 50%; border: 1px solid var(--muted); }
+  .ext { color: var(--faint); font-size: 11.5px; }
+  .avatar { width: 18px; height: 18px; border-radius: 50%; display: inline-grid; place-items: center; font-size: 9.5px;
+    font-weight: 600; color: #fff; flex: none; }
+  .av-claude { background: #c96442; } .av-tom { background: #5e6ad2; } .av-bot { background: #3a3c43; }
+  .av-kris { background: #2f8f6b; } .av-wout { background: #b0466d; }
+
+  /* icons */
+  svg.i { width: 14px; height: 14px; flex: none; }
+  .ck { width: 14px; height: 14px; flex: none; }
+
+  /* detail */
+  .detail { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  .dhead { padding: 18px 28px 0; }
+  .dhead .path { color: var(--muted); font-size: 12px; display: flex; gap: 6px; align-items: center; margin-bottom: 8px; }
+  .dhead h2 { font-size: 19px; font-weight: 600; margin: 0 0 10px; letter-spacing: -.01em; }
+  .props { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 14px; }
+  .prop { display: inline-flex; align-items: center; gap: 6px; padding: 3px 8px; border-radius: 5px; background: var(--raised);
+    color: var(--text-2); font-size: 12px; }
+  .prop.green { background: var(--green-soft); color: var(--green); }
+  .prop.orange { background: var(--orange-soft); color: var(--orange); }
+  .prop.purple { background: var(--purple-soft); color: var(--purple); }
+  .prop.red { background: var(--red-soft); color: var(--red); }
+  .dtabs { display: flex; gap: 18px; border-bottom: 1px solid var(--line); padding: 0 28px; }
+  .dtabs span { padding: 8px 0 9px; color: var(--muted); border-bottom: 2px solid transparent; }
+  .dtabs span.on { color: var(--text); border-color: var(--accent); }
+  .dtabs span em { font-style: normal; color: var(--faint); margin-left: 4px; }
+  .dbody { flex: 1; display: flex; min-height: 0; }
+  .dmain { flex: 1; padding: 18px 28px; overflow: hidden; min-width: 0; }
+  .dside { width: 250px; flex: none; border-left: 1px solid var(--line); padding: 18px 16px; color: var(--text-2); }
+  .dside h4 { font-size: 11.5px; color: var(--faint); font-weight: 500; margin: 0 0 8px; }
+  .dside .blk { margin-bottom: 20px; }
+  .kv { display: flex; justify-content: space-between; padding: 3px 0; font-size: 12.5px; }
+  .kv span:first-child { color: var(--muted); }
+  .stackmini { display: flex; flex-direction: column; gap: 2px; }
+  .stackmini div { display: flex; gap: 8px; align-items: center; padding: 4px 6px; border-radius: 5px; font-size: 12.5px; }
+  .stackmini div.cur { background: var(--select); color: var(--text); }
+  .stackmini .ix { color: var(--faint); width: 12px; font-size: 11px; }
+  .desc { color: var(--text-2); max-width: 720px; }
+  .desc p { margin: 0 0 10px; }
+  .desc ul { margin: 0 0 14px; padding-left: 18px; }
+  .desc code { font-family: var(--mono); font-size: 12px; background: var(--raised); padding: 1px 5px; border-radius: 4px; }
+  .card { border: 1px solid var(--line-2); border-radius: 8px; background: var(--panel); margin-bottom: 14px; }
+  .card .ch { padding: 9px 12px; border-bottom: 1px solid var(--line); display: flex; align-items: center; gap: 8px; font-weight: 500; }
+  .card .ch .right { margin-left: auto; color: var(--muted); font-weight: 400; font-size: 12px; }
+  .card .cr { padding: 7px 12px; display: flex; align-items: center; gap: 8px; color: var(--text-2); border-bottom: 1px solid var(--line); }
+  .card .cr:last-child { border-bottom: 0; }
+  .card .cr .right { margin-left: auto; color: var(--muted); font-size: 12px; }
+  .tl { position: relative; padding-left: 26px; }
+  .tl::before { content: ""; position: absolute; left: 8px; top: 4px; bottom: 4px; border-left: 1px solid var(--line-2); }
+  .ev { position: relative; padding: 6px 0; color: var(--muted); font-size: 12.5px; }
+  .ev .avatar { position: absolute; left: -27px; top: 5px; }
+  .ev b { color: var(--text-2); font-weight: 500; }
+  .comment { border: 1px solid var(--line-2); border-radius: 8px; background: var(--panel); padding: 10px 12px; color: var(--text-2); margin: 4px 0 8px; }
+  .kbd { font-family: var(--mono); font-size: 11px; color: var(--muted); border: 1px solid var(--line-2); border-bottom-width: 2px;
+    border-radius: 4px; padding: 0 5px; background: var(--panel-2); }
+  .actionbar { display: flex; gap: 8px; align-items: center; padding: 10px 28px; border-top: 1px solid var(--line); background: var(--panel); }
+  .btn { display: inline-flex; align-items: center; gap: 6px; padding: 5px 11px; border-radius: 6px; border: 1px solid var(--line-2);
+    background: var(--raised); color: var(--text); font-size: 12.5px; }
+  .btn.primary { background: var(--accent); border-color: var(--accent); }
+  .btn.ghost { background: transparent; }
+  .actionbar .right { margin-left: auto; display: flex; gap: 8px; align-items: center; color: var(--muted); font-size: 12px; }
+
+  /* diff */
+  .files { width: 270px; flex: none; border-right: 1px solid var(--line); padding: 10px 6px; font-size: 12.5px; }
+  .files .fh { display: flex; justify-content: space-between; color: var(--muted); padding: 2px 8px 8px; font-size: 12px; }
+  .file { display: flex; align-items: center; gap: 7px; padding: 4px 8px; border-radius: 5px; color: var(--text-2); white-space: nowrap; }
+  .file.sel { background: var(--select); color: var(--text); }
+  .file.dir { color: var(--muted); }
+  .file .stat { margin-left: auto; font-family: var(--mono); font-size: 11px; }
+  .add { color: var(--green); } .del { color: var(--red); }
+  .viewed { width: 12px; height: 12px; border: 1px solid var(--line-2); border-radius: 3px; flex: none; }
+  .viewed.y { background: var(--accent); border-color: var(--accent); }
+  .diff { flex: 1; min-width: 0; overflow: hidden; display: flex; flex-direction: column; }
+  .diffhead { display: flex; align-items: center; gap: 10px; padding: 9px 16px; border-bottom: 1px solid var(--line); background: var(--panel); }
+  .diffhead .fn { font-family: var(--mono); font-size: 12.5px; }
+  .diffhead .right { margin-left: auto; display: flex; gap: 6px; align-items: center; }
+  .seg { display: inline-flex; border: 1px solid var(--line-2); border-radius: 6px; overflow: hidden; }
+  .seg span { padding: 3px 9px; font-size: 12px; color: var(--muted); }
+  .seg span.on { background: var(--select); color: var(--text); }
+  .code { font-family: var(--mono); font-size: 12px; line-height: 20px; }
+  .ln { display: flex; }
+  .ln .a, .ln .b { width: 44px; flex: none; text-align: right; padding-right: 10px; color: var(--faint); user-select: none; }
+  .ln .s { width: 18px; flex: none; color: var(--faint); text-align: center; }
+  .ln .c { white-space: pre; color: var(--text-2); overflow: hidden; }
+  .ln.plus { background: rgba(76, 183, 130, .09); } .ln.plus .s { color: var(--green); }
+  .ln.minus { background: rgba(235, 87, 87, .09); } .ln.minus .s { color: var(--red); }
+  .ln.hunk { background: var(--accent-soft); color: var(--muted); }
+  .ln.hunk .c { color: var(--muted); }
+  .ln.new-since { box-shadow: inset 2px 0 0 var(--yellow); }
+  .kw { color: #c792ea; } .ty { color: #82aaff; } .st { color: #c3e88d; } .fnc { color: #ffcb6b; } .cm { color: #636a78; font-style: italic; }
+  .thread { margin: 4px 16px 8px 120px; border: 1px solid var(--line-2); border-radius: 8px; background: var(--panel); font-family: Inter, sans-serif; font-size: 12.5px; }
+  .thread .msg { padding: 9px 12px; display: flex; gap: 9px; border-bottom: 1px solid var(--line); }
+  .thread .msg:last-of-type { border-bottom: 0; }
+  .thread .who { color: var(--text); font-weight: 500; }
+  .thread .when { color: var(--faint); margin-left: 6px; font-weight: 400; }
+  .thread .txt { color: var(--text-2); margin-top: 2px; line-height: 1.5; }
+  .thread .reply { padding: 8px 12px; border-top: 1px solid var(--line); display: flex; gap: 8px; align-items: center; }
+  .thread .reply .in { flex: 1; color: var(--faint); border: 1px solid var(--line-2); border-radius: 6px; padding: 5px 9px; }
+  .suggest { margin-top: 6px; border: 1px solid var(--line-2); border-radius: 6px; overflow: hidden; font-family: var(--mono); font-size: 11.5px; }
+  .suggest .sh { padding: 4px 9px; color: var(--muted); background: var(--panel-2); font-family: Inter, sans-serif; font-size: 11.5px; }
+  .suggest .l { padding: 1px 9px; white-space: pre; }
+  .suggest .l.m { background: rgba(235, 87, 87, .09); } .suggest .l.p { background: rgba(76, 183, 130, .09); }
+
+  /* overlay */
+  .scrim { position: absolute; inset: 38px 0 0 0; background: rgba(5, 5, 7, .55); display: flex; justify-content: center; padding-top: 90px; }
+  .palette { width: 620px; height: max-content; background: #19191d; border: 1px solid var(--line-2); border-radius: 12px;
+    box-shadow: 0 24px 70px rgba(0,0,0,.6); overflow: hidden; }
+  .palette .ctx { padding: 10px 14px 0; display: flex; gap: 6px; }
+  .palette .q { padding: 12px 16px; font-size: 15px; border-bottom: 1px solid var(--line); color: var(--text); }
+  .palette .q .cursor { display: inline-block; width: 1px; height: 17px; background: var(--accent); vertical-align: -3px; margin-left: 1px; }
+  .palette .sec { color: var(--faint); font-size: 11.5px; padding: 10px 16px 4px; }
+  .palette .it { display: flex; align-items: center; gap: 10px; padding: 8px 16px; color: var(--text-2); }
+  .palette .it.sel { background: var(--select); color: var(--text); }
+  .palette .it .k { margin-left: auto; display: flex; gap: 4px; }
+  .palette .foot { border-top: 1px solid var(--line); padding: 8px 16px; display: flex; gap: 16px; color: var(--faint); font-size: 12px; }
+
+  .popover { position: absolute; right: 28px; bottom: 58px; width: 420px; background: #19191d; border: 1px solid var(--line-2);
+    border-radius: 10px; box-shadow: 0 24px 70px rgba(0,0,0,.6); }
+  .popover .ph { padding: 12px 14px 8px; font-weight: 600; display: flex; justify-content: space-between; }
+  .popover textarea { width: calc(100% - 28px); margin: 0 14px; height: 84px; background: var(--panel); border: 1px solid var(--line-2);
+    border-radius: 6px; color: var(--text-2); font: inherit; padding: 8px 10px; resize: none; }
+  .popover .opts { padding: 10px 14px; display: flex; flex-direction: column; gap: 4px; }
+  .popover .opt { display: flex; gap: 10px; align-items: flex-start; padding: 7px 9px; border-radius: 6px; }
+  .popover .opt.sel { background: var(--select); }
+  .popover .opt small { display: block; color: var(--muted); }
+  .radio { width: 13px; height: 13px; border-radius: 50%; border: 1px solid var(--line-2); margin-top: 3px; flex: none; }
+  .radio.y { border: 4px solid var(--accent); }
+  .popover .pf { border-top: 1px solid var(--line); padding: 10px 14px; display: flex; gap: 8px; justify-content: flex-end; align-items: center; }
+  .popover .pf .hint { margin-right: auto; color: var(--faint); font-size: 12px; }
+
+  /* stack board */
+  .stackview { flex: 1; padding: 22px 28px; overflow: hidden; }
+  .stackview h3 { margin: 0 0 4px; font-size: 15px; font-weight: 600; }
+  .stackview .sub { color: var(--muted); margin-bottom: 18px; }
+  .lane { display: flex; flex-direction: column; gap: 0; max-width: 860px; }
+  .node { display: flex; gap: 14px; align-items: stretch; }
+  .rail { width: 22px; flex: none; position: relative; display: flex; justify-content: center; }
+  .rail::before { content: ""; position: absolute; top: 0; bottom: 0; border-left: 2px solid var(--line-2); }
+  .node:first-child .rail::before { top: 50%; }
+  .node:last-child .rail::before { bottom: 50%; }
+  .rail .bead { position: relative; z-index: 1; margin-top: 22px; width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--bg); }
+  .scard { flex: 1; border: 1px solid var(--line-2); background: var(--panel); border-radius: 9px; padding: 11px 14px; margin: 6px 0; }
+  .scard.cur { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+  .scard .top { display: flex; align-items: center; gap: 8px; }
+  .scard .top .t { font-weight: 500; color: var(--text); }
+  .scard .top .right { margin-left: auto; display: flex; gap: 8px; align-items: center; color: var(--muted); font-size: 12px; }
+  .scard .br { font-family: var(--mono); font-size: 11.5px; color: var(--muted); margin-top: 5px; display: flex; gap: 8px; align-items: center; }
+  .scard .bar { margin-top: 9px; display: flex; gap: 6px; flex-wrap: wrap; }
+  .basebranch { display: flex; gap: 14px; align-items: center; color: var(--muted); font-family: var(--mono); font-size: 12px; }
+  .basebranch .rail::before { display: none; }
+  .warn { color: var(--orange); }
+</style>
+</head>
+<body>
+
+<svg width="0" height="0" style="position:absolute">
+  <defs>
+    <symbol id="i-pr" viewBox="0 0 16 16"><circle cx="4" cy="3.5" r="1.8" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="4" cy="12.5" r="1.8" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="12" cy="12.5" r="1.8" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M4 5.3v5.4M12 10.7V6.5a2 2 0 0 0-2-2H7.5" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M9 2.8 7.3 4.5 9 6.2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-draft" viewBox="0 0 16 16"><circle cx="4" cy="3.5" r="1.8" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="4" cy="12.5" r="1.8" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="12" cy="12.5" r="1.8" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M4 5.3v5.4" stroke="currentColor" stroke-width="1.4"/><path d="M12 4v1.2M12 7.2v1.2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></symbol>
+    <symbol id="i-merged" viewBox="0 0 16 16"><circle cx="4" cy="3.5" r="1.8" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="4" cy="12.5" r="1.8" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="12" cy="8" r="1.8" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M4 5.3v5.4M4.5 5.3C5.5 7.5 7.5 8 10.2 8" fill="none" stroke="currentColor" stroke-width="1.4"/></symbol>
+    <symbol id="i-check" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.3" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="m5.3 8.2 1.9 1.9 3.6-3.8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-x" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.3" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="m5.8 5.8 4.4 4.4m0-4.4-4.4 4.4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></symbol>
+    <symbol id="i-run" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.3" fill="none" stroke="currentColor" stroke-width="1.4" stroke-dasharray="3 2.2"/><circle cx="8" cy="8" r="2" fill="currentColor"/></symbol>
+    <symbol id="i-changes" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.3" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M8 4.8v3.8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><circle cx="8" cy="11" r=".95" fill="currentColor"/></symbol>
+    <symbol id="i-inbox" viewBox="0 0 16 16"><path d="M2 9.5 3.7 3.4A1 1 0 0 1 4.7 2.7h6.6a1 1 0 0 1 1 .7L14 9.5v3a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1z M2 9.5h3.5l1 1.6h3l1-1.6H14" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></symbol>
+    <symbol id="i-stack" viewBox="0 0 16 16"><path d="m8 2 6 3-6 3-6-3z M2 8l6 3 6-3 M2 11l6 3 6-3" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></symbol>
+    <symbol id="i-term" viewBox="0 0 16 16"><rect x="1.8" y="2.8" width="12.4" height="10.4" rx="1.8" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="m4.5 6.3 2 1.7-2 1.7M8 10h3.5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-eye" viewBox="0 0 16 16"><path d="M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8z" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="8" cy="8" r="2" fill="none" stroke="currentColor" stroke-width="1.3"/></symbol>
+    <symbol id="i-bot" viewBox="0 0 16 16"><rect x="3" y="5" width="10" height="8" rx="2" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M8 2.5V5" stroke="currentColor" stroke-width="1.3"/><circle cx="6" cy="9" r="1" fill="currentColor"/><circle cx="10" cy="9" r="1" fill="currentColor"/></symbol>
+    <symbol id="i-branch" viewBox="0 0 16 16"><circle cx="4.5" cy="3.5" r="1.7" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="4.5" cy="12.5" r="1.7" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="11.5" cy="5" r="1.7" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M4.5 5.2v5.6M11.5 6.7c0 3-7 2.5-7 4.1" fill="none" stroke="currentColor" stroke-width="1.3"/></symbol>
+    <symbol id="i-file" viewBox="0 0 16 16"><path d="M4 1.8h5l3 3v9.4H4z M9 1.8v3h3" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></symbol>
+    <symbol id="i-chev" viewBox="0 0 16 16"><path d="m6 4 4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-chevd" viewBox="0 0 16 16"><path d="m4 6 4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-search" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="m10.5 10.5 3 3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></symbol>
+    <symbol id="i-filter" viewBox="0 0 16 16"><path d="M2.5 4h11M4.5 8h7M6.5 12h3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></symbol>
+    <symbol id="i-comment" viewBox="0 0 16 16"><path d="M2.5 3.5h11v7.5H7l-3 2.5V11H2.5z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></symbol>
+  </defs>
+</svg>
+
+<div class="page">
+  <h1>komrade desktop — PR review</h1>
+  <p class="lead">Mockups for cruxy-eu/komrade#98. Native gpui app, Linear look and feel. Data is made up.</p>
+
+  <div class="tabs">
+    <button data-m="m1" class="on">1 · Inbox + PR overview</button>
+    <button data-m="m2">2 · Diff with threads</button>
+    <button data-m="m3">3 · Stack view</button>
+    <button data-m="m4">4 · ⌘K command palette</button>
+    <button data-m="m5">5 · Submit review</button>
+  </div>
+
+  <!-- ============ 1. INBOX + OVERVIEW ============ -->
+  <section class="mock on" id="m1">
+    <div class="win">
+      <div class="titlebar">
+        <div class="lights"><i></i><i></i><i></i></div>
+        <div class="crumbs"><span>komrade</span><svg class="i"><use href="#i-chev"/></svg><b>Pull requests</b></div>
+        <div class="right"><span class="live">Live · updated 4s ago</span></div>
+      </div>
+      <div class="body">
+        <nav class="nav">
+          <div class="ws"><div class="logo">k</div>komrade</div>
+          <div class="search"><span>Search…</span><span class="kbd">⌘K</span></div>
+          <a class="on"><svg class="i"><use href="#i-inbox"/></svg>Inbox<span class="n hot">6</span></a>
+          <a><svg class="i"><use href="#i-term"/></svg>My sessions<span class="n">14</span></a>
+          <a><svg class="i"><use href="#i-stack"/></svg>Stacks<span class="n">4</span></a>
+          <a><svg class="i"><use href="#i-eye"/></svg>Needs my review<span class="n">3</span></a>
+          <a><svg class="i"><use href="#i-x"/></svg>Failing checks<span class="n">2</span></a>
+          <div class="sec">Projects</div>
+          <a><span class="dot" style="background:#6e79d6"></span>cruxy/komrade<span class="n">9</span></a>
+          <a><span class="dot" style="background:#4cb782"></span>cruxy/gaslightmq<span class="n">4</span></a>
+          <a><span class="dot" style="background:#f2994a"></span>cymo/kp<span class="n">3</span></a>
+          <a><span class="dot" style="background:#b0466d"></span>cruxy/website<span class="n">1</span></a>
+          <div class="foot"><span class="avatar av-tom">TV</span>Tom<span style="margin-left:auto" class="kbd">?</span></div>
+        </nav>
+
+        <div class="list">
+          <div class="listhead">
+            <span class="t">Inbox</span>
+            <span class="chip on">Unread 6</span><span class="chip">All 17</span>
+            <div class="right"><span class="chip"><svg class="i"><use href="#i-filter"/></svg>Display</span></div>
+          </div>
+          <div class="rows">
+            <div class="group"><span class="dot" style="background:#6e79d6"></span>cruxy/komrade <span class="alias">km</span><span class="count">· 9</span></div>
+            <div class="row unread sel">
+              <span class="unreaddot"></span>
+              <svg class="i" style="color:var(--green)"><use href="#i-pr"/></svg>
+              <span class="num">#104</span>
+              <span class="title">feat(control): operations, errors and live stream</span>
+              <span class="meta"><svg class="ck" style="color:var(--green)"><use href="#i-check"/></svg><span class="sess"><span class="live-d"></span>control-api</span>2m</span>
+            </div>
+            <div class="row unread">
+              <span class="tree"></span>
+              <svg class="i" style="color:var(--green)"><use href="#i-pr"/></svg>
+              <span class="num">#105</span>
+              <span class="title">feat(review): pull requests, stacks and the feed port</span>
+              <span class="meta"><svg class="ck" style="color:var(--yellow)"><use href="#i-run"/></svg><span class="sess"><span class="live-d"></span>review-core</span>6m</span>
+            </div>
+            <div class="row">
+              <span class="tree"></span>
+              <svg class="i" style="color:var(--muted)"><use href="#i-draft"/></svg>
+              <span class="num">#107</span>
+              <span class="title">feat(review): poll gh for open pull requests</span>
+              <span class="meta"><svg class="ck" style="color:var(--red)"><use href="#i-x"/></svg><span class="ext">no session</span>18m</span>
+            </div>
+            <div class="row">
+              <span class="tree end"></span>
+              <svg class="i" style="color:var(--muted)"><use href="#i-draft"/></svg>
+              <span class="num">#108</span>
+              <span class="title">feat(daemon): mount the review feature</span>
+              <span class="meta"><span class="sess"><span class="down-d"></span>mount-review</span>1h</span>
+            </div>
+            <div class="row unread">
+              <span class="unreaddot"></span>
+              <svg class="i" style="color:var(--orange)"><use href="#i-changes"/></svg>
+              <span class="num">#101</span>
+              <span class="title">fix(picker): keep the selection when a row disappears</span>
+              <span class="meta"><span class="avatar av-kris">KV</span><span class="sess"><span class="live-d"></span>picker-sel</span>1h</span>
+            </div>
+            <div class="row">
+              <span class="tree blank"></span>
+              <svg class="i" style="color:var(--green)"><use href="#i-check"/></svg>
+              <span class="num">#99</span>
+              <span class="title">chore(deps): upgrade gix 0.90 → 0.91</span>
+              <span class="meta"><svg class="ck" style="color:var(--green)"><use href="#i-check"/></svg><span class="sess"><span class="down-d"></span>gix-91</span>3h</span>
+            </div>
+
+            <div class="group"><span class="dot" style="background:#4cb782"></span>cruxy/gaslightmq <span class="alias">gmq</span><span class="count">· 4</span></div>
+            <div class="row unread">
+              <span class="unreaddot"></span>
+              <svg class="i" style="color:var(--green)"><use href="#i-pr"/></svg>
+              <span class="num">#412</span>
+              <span class="title">feat(lie): fail a fetch after N records</span>
+              <span class="meta"><svg class="ck" style="color:var(--green)"><use href="#i-check"/></svg><span class="sess"><span class="live-d"></span>lie-after-n</span>12m</span>
+            </div>
+            <div class="row">
+              <span class="tree end"></span>
+              <svg class="i" style="color:var(--green)"><use href="#i-pr"/></svg>
+              <span class="num">#414</span>
+              <span class="title">feat(ui): show armed lies per partition</span>
+              <span class="meta"><svg class="ck" style="color:var(--yellow)"><use href="#i-run"/></svg><span class="ext">no session</span>40m</span>
+            </div>
+            <div class="row">
+              <span class="tree blank"></span>
+              <svg class="i" style="color:var(--purple)"><use href="#i-merged"/></svg>
+              <span class="num">#409</span>
+              <span class="title">refactor(control): one revision counter per run</span>
+              <span class="meta"><span class="sess"><span class="down-d"></span>revisions</span>5h</span>
+            </div>
+
+            <div class="group"><span class="dot" style="background:#f2994a"></span>cymo/kp <span class="count">· 3</span></div>
+            <div class="row unread">
+              <span class="unreaddot"></span>
+              <svg class="i" style="color:var(--green)"><use href="#i-pr"/></svg>
+              <span class="num">#1694</span>
+              <span class="title">fix(backup): resume from the last committed offset</span>
+              <span class="meta"><svg class="ck" style="color:var(--red)"><use href="#i-x"/></svg><span class="sess"><span class="live-d"></span>resume-offset</span>25m</span>
+            </div>
+            <div class="row unread">
+              <span class="unreaddot"></span>
+              <svg class="i" style="color:var(--green)"><use href="#i-pr"/></svg>
+              <span class="num">#1692</span>
+              <span class="title">docs: 0.19.4 release notes</span>
+              <span class="meta"><span class="avatar av-wout">WF</span><span class="sess"><span class="live-d"></span>notes-0194</span>2h</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="detail">
+          <div class="dhead">
+            <div class="path"><span class="dot" style="background:#6e79d6"></span>cruxy/komrade<svg class="i"><use href="#i-chev"/></svg>#104<span style="margin-left:auto" class="kbd">O</span><span>open on GitHub</span></div>
+            <h2>feat(control): operations, errors and live stream</h2>
+            <div class="props">
+              <span class="prop green"><svg class="i"><use href="#i-pr"/></svg>Open</span>
+              <span class="prop"><svg class="i"><use href="#i-branch"/></svg>main ← control-api</span>
+              <span class="prop green"><svg class="i"><use href="#i-check"/></svg>8/8 checks</span>
+              <span class="prop"><svg class="i"><use href="#i-stack"/></svg>1 of 4 in stack</span>
+              <span class="prop"><span class="avatar av-claude" style="width:15px;height:15px;font-size:8px">C</span>Claude · via session</span>
+              <span class="prop"><span class="add">+1,204</span>&nbsp;<span class="del">−38</span></span>
+            </div>
+          </div>
+          <div class="dtabs"><span class="on">Overview</span><span>Files<em>14</em></span><span>Checks<em>8</em></span><span>Commits<em>6</em></span></div>
+          <div class="dbody">
+            <div class="dmain">
+              <div class="desc">
+                <p>Adds the shared control plane crates, copied from gaslightmq's control plane.</p>
+                <ul>
+                  <li><code>komrade_control_api</code>: the <code>Operation</code> trait, the request and error envelope, live stream messages and revisions.</li>
+                  <li><code>komrade_control_server</code>: mounts a feature under <code>/api/&lt;feature&gt;/operations</code> and <code>/api/&lt;feature&gt;/stream</code>.</li>
+                  <li><code>komrade_control_client</code>: <code>send&lt;O: Operation&gt;</code> and <code>LiveStream</code>.</li>
+                </ul>
+              </div>
+              <div class="card">
+                <div class="ch"><svg class="i" style="color:var(--yellow)"><use href="#i-eye"/></svg>Since your last review<span class="right">2 commits · 3 files · yesterday 17:40</span></div>
+                <div class="cr"><svg class="i"><use href="#i-file"/></svg>komrade_control_server/src/stream.rs<span class="right"><span class="add">+86</span> <span class="del">−12</span></span></div>
+                <div class="cr"><svg class="i"><use href="#i-file"/></svg>komrade_control_api/src/revision.rs<span class="right"><span class="add">+41</span></span></div>
+                <div class="cr"><svg class="i"><use href="#i-file"/></svg>komrade_control_api/tests/serde.rs<span class="right"><span class="add">+120</span> <span class="del">−3</span></span></div>
+              </div>
+              <div class="tl">
+                <div class="ev"><span class="avatar av-claude">C</span><b>Claude</b> opened this from session <span class="sess"><span class="live-d"></span>control-api</span> · 2d</div>
+                <div class="ev"><span class="avatar av-tom">TV</span><b>You</b> requested changes · yesterday</div>
+                <div class="comment">The stream should send a snapshot before the first change, and resync a client that falls behind instead of dropping it.</div>
+                <div class="ev"><span class="avatar av-claude">C</span><b>Claude</b> pushed 2 commits · 2m</div>
+                <div class="ev"><span class="avatar av-bot"><svg class="i" style="width:11px;height:11px"><use href="#i-bot"/></svg></span><b>CI</b> 8 checks passed · 1m</div>
+              </div>
+            </div>
+            <aside class="dside">
+              <div class="blk">
+                <h4>Stack</h4>
+                <div class="stackmini">
+                  <div class="cur"><span class="ix">1</span><svg class="i" style="color:var(--green)"><use href="#i-pr"/></svg>#104 control plane</div>
+                  <div><span class="ix">2</span><svg class="i" style="color:var(--green)"><use href="#i-pr"/></svg>#105 review core</div>
+                  <div><span class="ix">3</span><svg class="i" style="color:var(--muted)"><use href="#i-draft"/></svg>#107 feed poll</div>
+                  <div><span class="ix">4</span><svg class="i" style="color:var(--muted)"><use href="#i-draft"/></svg>#108 mount review</div>
+                </div>
+              </div>
+              <div class="blk">
+                <h4>Session</h4>
+                <div class="kv"><span>Name</span><span>control-api</span></div>
+                <div class="kv"><span>State</span><span style="color:var(--green)">● live</span></div>
+                <div class="kv"><span>Worktree</span><span>komrade/control-api</span></div>
+                <div class="kv"><span>Agent</span><span>Claude Code</span></div>
+              </div>
+              <div class="blk">
+                <h4>Reviewers</h4>
+                <div class="kv"><span>You</span><span style="color:var(--orange)">changes requested</span></div>
+                <div class="kv"><span>Copilot</span><span>commented</span></div>
+              </div>
+              <div class="blk">
+                <h4>Labels</h4>
+                <span class="chip">control-plane</span> <span class="chip">epic #98</span>
+              </div>
+            </aside>
+          </div>
+          <div class="actionbar">
+            <span class="btn primary">Review changes <span class="kbd" style="color:#dfe2ff;border-color:rgba(255,255,255,.25);background:transparent">R</span></span>
+            <span class="btn"><svg class="i"><use href="#i-term"/></svg>Open session <span class="kbd">T</span></span>
+            <span class="btn ghost">Mark read <span class="kbd">E</span></span>
+            <div class="right"><span class="kbd">J</span><span class="kbd">K</span> move · <span class="kbd">⏎</span> files · <span class="kbd">S</span> stack</div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <p class="caption">The inbox groups pull requests per project like the session picker, and stacks show as trees inside a group. Each row shows its status, checks, reviewer and session (● live, ○ down, or "no session" for a stacked PR you have not checked out). The detail pane opens with what changed since your last review.</p>
+  </section>
+
+  <!-- ============ 2. DIFF ============ -->
+  <section class="mock" id="m2">
+    <div class="win">
+      <div class="titlebar">
+        <div class="lights"><i></i><i></i><i></i></div>
+        <div class="crumbs"><span>cruxy/komrade</span><svg class="i"><use href="#i-chev"/></svg><span>#104</span><svg class="i"><use href="#i-chev"/></svg><b>Files</b></div>
+        <div class="right"><span class="live">Live</span></div>
+      </div>
+      <div class="body">
+        <div class="files">
+          <div class="fh"><span>14 files · 6 viewed</span><span class="kbd">⌥V</span></div>
+          <div class="file dir"><svg class="i"><use href="#i-chevd"/></svg>komrade_control_api/src</div>
+          <div class="file" style="padding-left:24px"><span class="viewed y"></span>lib.rs<span class="stat"><span class="add">+18</span></span></div>
+          <div class="file" style="padding-left:24px"><span class="viewed y"></span>operation.rs<span class="stat"><span class="add">+92</span></span></div>
+          <div class="file" style="padding-left:24px"><span class="viewed"></span>revision.rs<span style="color:var(--yellow)">•</span><span class="stat"><span class="add">+41</span></span></div>
+          <div class="file" style="padding-left:24px"><span class="viewed y"></span>stream.rs<span class="stat"><span class="add">+77</span></span></div>
+          <div class="file dir"><svg class="i"><use href="#i-chevd"/></svg>komrade_control_server/src</div>
+          <div class="file" style="padding-left:24px"><span class="viewed y"></span>server.rs<span class="stat"><span class="add">+140</span></span></div>
+          <div class="file sel" style="padding-left:24px"><span class="viewed"></span>stream.rs<span style="color:var(--yellow)">•</span><span class="stat"><span class="add">+86</span> <span class="del">−12</span></span></div>
+          <div class="file" style="padding-left:24px"><span class="viewed y"></span>status.rs<span class="stat"><span class="add">+54</span></span></div>
+          <div class="file dir"><svg class="i"><use href="#i-chevd"/></svg>komrade_control_client/src</div>
+          <div class="file" style="padding-left:24px"><span class="viewed"></span>client.rs<span class="stat"><span class="add">+110</span></span></div>
+          <div class="file" style="padding-left:24px"><span class="viewed"></span>live.rs<span class="stat"><span class="add">+96</span></span></div>
+          <div class="file" style="padding-left:24px"><span class="viewed"></span>error.rs<span class="stat"><span class="add">+31</span></span></div>
+          <div class="file dir"><svg class="i"><use href="#i-chevd"/></svg>komrade_control_api/tests</div>
+          <div class="file" style="padding-left:24px"><span class="viewed"></span>serde.rs<span style="color:var(--yellow)">•</span><span class="stat"><span class="add">+120</span> <span class="del">−3</span></span></div>
+          <div class="file"><span class="viewed"></span>Cargo.toml<span class="stat"><span class="add">+6</span> <span class="del">−1</span></span></div>
+          <div style="color:var(--faint);font-size:11.5px;padding:14px 8px 0"><span style="color:var(--yellow)">•</span> changed since your last review</div>
+        </div>
+        <div class="diff">
+          <div class="diffhead">
+            <span class="fn">crates/komrade_control/komrade_control_server/src/stream.rs</span>
+            <span><span class="add">+86</span> <span class="del">−12</span></span>
+            <div class="right">
+              <div class="seg"><span>All changes</span><span class="on">Since last review</span></div>
+              <div class="seg"><span class="on">Unified</span><span>Split</span></div>
+              <span class="chip"><span class="viewed"></span>Viewed</span>
+            </div>
+          </div>
+          <div class="code">
+            <div class="ln hunk"><span class="a"></span><span class="b"></span><span class="s"></span><span class="c">@@ -38,14 +38,32 @@ impl Stream</span></div>
+            <div class="ln"><span class="a">38</span><span class="b">38</span><span class="s"></span><span class="c">    <span class="kw">pub async fn</span> <span class="fnc">serve</span>(<span class="kw">mut</span> self, socket: <span class="ty">WebSocket</span>) {</span></div>
+            <div class="ln minus"><span class="a">39</span><span class="b"></span><span class="s">−</span><span class="c">        <span class="kw">let mut</span> changes = self.feed.subscribe();</span></div>
+            <div class="ln plus new-since"><span class="a"></span><span class="b">39</span><span class="s">+</span><span class="c">        <span class="cm">// Subscribe before the snapshot, so no change falls between them.</span></span></div>
+            <div class="ln plus new-since"><span class="a"></span><span class="b">40</span><span class="s">+</span><span class="c">        <span class="kw">let mut</span> changes = self.feed.subscribe();</span></div>
+            <div class="ln plus new-since"><span class="a"></span><span class="b">41</span><span class="s">+</span><span class="c">        <span class="kw">let</span> snapshot = self.feed.snapshot();</span></div>
+            <div class="ln plus new-since"><span class="a"></span><span class="b">42</span><span class="s">+</span><span class="c">        self.send(<span class="ty">Message</span>::<span class="ty">Snapshot</span>(snapshot)).<span class="kw">await</span>?;</span></div>
+            <div class="ln"><span class="a">40</span><span class="b">43</span><span class="s"></span><span class="c">        <span class="kw">loop</span> {</span></div>
+            <div class="ln"><span class="a">41</span><span class="b">44</span><span class="s"></span><span class="c">            <span class="kw">match</span> changes.recv().<span class="kw">await</span> {</span></div>
+            <div class="ln"><span class="a">42</span><span class="b">45</span><span class="s"></span><span class="c">                <span class="ty">Ok</span>(change) =&gt; self.send(<span class="ty">Message</span>::<span class="ty">Change</span>(change)).<span class="kw">await</span>?,</span></div>
+            <div class="ln minus"><span class="a">43</span><span class="b"></span><span class="s">−</span><span class="c">                <span class="ty">Err</span>(_) =&gt; <span class="kw">return</span>,</span></div>
+            <div class="ln plus new-since"><span class="a"></span><span class="b">46</span><span class="s">+</span><span class="c">                <span class="ty">Err</span>(<span class="ty">RecvError</span>::<span class="ty">Lagged</span>(_)) =&gt; {</span></div>
+            <div class="ln plus new-since"><span class="a"></span><span class="b">47</span><span class="s">+</span><span class="c">                    <span class="kw">let</span> snapshot = self.feed.snapshot();</span></div>
+            <div class="ln plus new-since"><span class="a"></span><span class="b">48</span><span class="s">+</span><span class="c">                    self.send(<span class="ty">Message</span>::<span class="ty">Resync</span>(snapshot)).<span class="kw">await</span>?;</span></div>
+            <div class="ln plus new-since"><span class="a"></span><span class="b">49</span><span class="s">+</span><span class="c">                }</span></div>
+            <div class="thread">
+              <div class="msg"><span class="avatar av-tom">TV</span><div><span class="who">You</span><span class="when">pending</span>
+                <div class="txt">A resync after a lag should keep the client's subscription, or it silently stops getting changes for what it followed.</div>
+                <div class="suggest"><div class="sh">Suggested change</div>
+                  <div class="l m">                    self.send(Message::Resync(snapshot)).await?;</div>
+                  <div class="l p">                    self.send(Message::Resync(snapshot.filtered(&amp;self.subscription))).await?;</div>
+                </div></div></div>
+              <div class="reply"><span class="avatar av-tom">TV</span><span class="in">Reply…</span><span class="btn ghost">Resolve</span></div>
+            </div>
+            <div class="ln plus new-since"><span class="a"></span><span class="b">50</span><span class="s">+</span><span class="c">                <span class="ty">Err</span>(<span class="ty">RecvError</span>::<span class="ty">Closed</span>) =&gt; <span class="kw">return</span> self.close(<span class="ty">CloseCode</span>::<span class="ty">Away</span>).<span class="kw">await</span>,</span></div>
+            <div class="ln"><span class="a">44</span><span class="b">51</span><span class="s"></span><span class="c">            }</span></div>
+            <div class="ln"><span class="a">45</span><span class="b">52</span><span class="s"></span><span class="c">        }</span></div>
+            <div class="ln"><span class="a">46</span><span class="b">53</span><span class="s"></span><span class="c">    }</span></div>
+            <div class="ln hunk"><span class="a"></span><span class="b"></span><span class="s"></span><span class="c">@@ -71,6 +78,14 @@ impl Stream</span></div>
+            <div class="ln"><span class="a">71</span><span class="b">78</span><span class="s"></span><span class="c">    <span class="kw">fn</span> <span class="fnc">heartbeat</span>(&amp;self) -&gt; <span class="ty">Interval</span> {</span></div>
+            <div class="ln"><span class="a">72</span><span class="b">79</span><span class="s"></span><span class="c">        interval(self.config.ping_every)</span></div>
+            <div class="ln"><span class="a">73</span><span class="b">80</span><span class="s"></span><span class="c">    }</span></div>
+          </div>
+          <div class="actionbar" style="margin-top:auto">
+            <span class="btn primary">Finish review · 1 pending</span>
+            <span class="btn">Mark file viewed <span class="kbd">V</span></span>
+            <div class="right"><span class="kbd">N</span><span class="kbd">P</span> next/prev file · <span class="kbd">C</span> comment on line · <span class="kbd">⇧S</span> suggest</div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <p class="caption">A native diff with a file tree and viewed checkboxes. "Since last review" shows only what changed after your last review, with a yellow edge on new lines, which helps when an agent pushes or force-pushes again. Comments and suggestions stay pending until you submit the review.</p>
+  </section>
+
+  <!-- ============ 3. STACK ============ -->
+  <section class="mock" id="m3">
+    <div class="win">
+      <div class="titlebar">
+        <div class="lights"><i></i><i></i><i></i></div>
+        <div class="crumbs"><span>komrade</span><svg class="i"><use href="#i-chev"/></svg><span>Stacks</span><svg class="i"><use href="#i-chev"/></svg><b>control plane → review</b></div>
+        <div class="right"><span class="live">Live</span></div>
+      </div>
+      <div class="body">
+        <nav class="nav">
+          <div class="ws"><div class="logo">k</div>komrade</div>
+          <div class="search"><span>Search…</span><span class="kbd">⌘K</span></div>
+          <a><svg class="i"><use href="#i-inbox"/></svg>Inbox<span class="n hot">6</span></a>
+          <a><svg class="i"><use href="#i-term"/></svg>My sessions<span class="n">14</span></a>
+          <a class="on"><svg class="i"><use href="#i-stack"/></svg>Stacks<span class="n">4</span></a>
+          <a><svg class="i"><use href="#i-eye"/></svg>Needs my review<span class="n">3</span></a>
+          <a><svg class="i"><use href="#i-x"/></svg>Failing checks<span class="n">2</span></a>
+          <div class="sec">Stacks</div>
+          <a class="on"><span class="dot" style="background:#6e79d6"></span>control plane → review<span class="n">4</span></a>
+          <a><span class="dot" style="background:#4cb782"></span>lie after N → ui<span class="n">2</span></a>
+          <a><span class="dot" style="background:#f2994a"></span>backup resume<span class="n">3</span></a>
+          <a><span class="dot" style="background:#6e79d6"></span>picker selection<span class="n">2</span></a>
+        </nav>
+        <div class="stackview">
+          <h3>control plane → review</h3>
+          <div class="sub">cruxy/komrade · 4 pull requests · 3 sessions · top of the stack is 2 commits behind its base</div>
+          <div class="lane">
+            <div class="node">
+              <div class="rail"><span class="bead" style="background:var(--muted)"></span></div>
+              <div class="scard">
+                <div class="top"><svg class="i" style="color:var(--muted)"><use href="#i-draft"/></svg><span class="num" style="color:var(--muted)">#108</span><span class="t">feat(daemon): mount the review feature</span>
+                  <div class="right"><span class="sess"><span class="down-d"></span>mount-review</span>1h</div></div>
+                <div class="br"><svg class="i"><use href="#i-branch"/></svg>review-feed-poll ← mount-review<span class="warn">· 2 behind base</span></div>
+                <div class="bar"><span class="prop">Draft</span><span class="prop">No checks yet</span><span class="prop"><span class="add">+64</span>&nbsp;<span class="del">−9</span></span></div>
+              </div>
+            </div>
+            <div class="node">
+              <div class="rail"><span class="bead" style="background:var(--red)"></span></div>
+              <div class="scard">
+                <div class="top"><svg class="i" style="color:var(--muted)"><use href="#i-draft"/></svg><span class="num" style="color:var(--muted)">#107</span><span class="t">feat(review): poll gh for open pull requests</span>
+                  <div class="right"><span class="ext">no session</span>18m</div></div>
+                <div class="br"><svg class="i"><use href="#i-branch"/></svg>review-core ← review-feed-poll</div>
+                <div class="bar"><span class="prop red"><svg class="i"><use href="#i-x"/></svg>clippy failed</span><span class="prop">Draft</span><span class="prop"><span class="add">+210</span>&nbsp;<span class="del">−4</span></span><span class="btn" style="padding:2px 8px">Start a session to fix</span></div>
+              </div>
+            </div>
+            <div class="node">
+              <div class="rail"><span class="bead" style="background:var(--yellow)"></span></div>
+              <div class="scard">
+                <div class="top"><svg class="i" style="color:var(--green)"><use href="#i-pr"/></svg><span class="num" style="color:var(--muted)">#105</span><span class="t">feat(review): pull requests, stacks and the feed port</span>
+                  <div class="right"><span class="sess"><span class="live-d"></span>review-core</span>6m</div></div>
+                <div class="br"><svg class="i"><use href="#i-branch"/></svg>control-api ← review-core</div>
+                <div class="bar"><span class="prop"><svg class="i" style="color:var(--yellow)"><use href="#i-run"/></svg>checks running 5/8</span><span class="prop">Waiting for your review</span><span class="prop"><span class="add">+688</span>&nbsp;<span class="del">−0</span></span></div>
+              </div>
+            </div>
+            <div class="node">
+              <div class="rail"><span class="bead" style="background:var(--green)"></span></div>
+              <div class="scard cur">
+                <div class="top"><svg class="i" style="color:var(--green)"><use href="#i-pr"/></svg><span class="num" style="color:var(--muted)">#104</span><span class="t">feat(control): operations, errors and live stream</span>
+                  <div class="right"><span class="sess"><span class="live-d"></span>control-api</span>2m</div></div>
+                <div class="br"><svg class="i"><use href="#i-branch"/></svg>main ← control-api</div>
+                <div class="bar"><span class="prop green"><svg class="i"><use href="#i-check"/></svg>8/8 checks</span><span class="prop orange"><svg class="i"><use href="#i-changes"/></svg>You requested changes · 2 new commits</span><span class="prop"><span class="add">+1,204</span>&nbsp;<span class="del">−38</span></span></div>
+              </div>
+            </div>
+            <div class="node basebranch">
+              <div class="rail"></div>
+              <span><svg class="i" style="vertical-align:-3px"><use href="#i-branch"/></svg> main</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <p class="caption">A stack shows bottom-up like a commit graph: the PR on <code>main</code> at the bottom, the top of the stack above it. Each card shows its base, its checks and whether it's behind its base. A stacked PR without a session can start one in place.</p>
+  </section>
+
+  <!-- ============ 4. PALETTE ============ -->
+  <section class="mock" id="m4">
+    <div class="win">
+      <div class="titlebar">
+        <div class="lights"><i></i><i></i><i></i></div>
+        <div class="crumbs"><span>komrade</span><svg class="i"><use href="#i-chev"/></svg><b>Pull requests</b></div>
+        <div class="right"><span class="live">Live</span></div>
+      </div>
+      <div class="body" style="filter:saturate(.7)">
+        <nav class="nav">
+          <div class="ws"><div class="logo">k</div>komrade</div>
+          <div class="search"><span>Search…</span><span class="kbd">⌘K</span></div>
+          <a class="on"><svg class="i"><use href="#i-inbox"/></svg>Inbox<span class="n hot">6</span></a>
+          <a><svg class="i"><use href="#i-term"/></svg>My sessions<span class="n">14</span></a>
+          <a><svg class="i"><use href="#i-stack"/></svg>Stacks<span class="n">4</span></a>
+        </nav>
+        <div class="list wide">
+          <div class="listhead"><span class="t">Inbox</span></div>
+          <div class="rows">
+            <div class="group"><span class="dot" style="background:#6e79d6"></span>cruxy/komrade</div>
+            <div class="row sel"><span class="unreaddot"></span><svg class="i" style="color:var(--green)"><use href="#i-pr"/></svg><span class="num">#104</span><span class="title">feat(control): operations, errors and live stream</span></div>
+            <div class="row"><span class="tree"></span><svg class="i" style="color:var(--green)"><use href="#i-pr"/></svg><span class="num">#105</span><span class="title">feat(review): pull requests, stacks and the feed port</span></div>
+            <div class="row"><span class="tree end"></span><svg class="i" style="color:var(--muted)"><use href="#i-draft"/></svg><span class="num">#107</span><span class="title">feat(review): poll gh for open pull requests</span></div>
+          </div>
+        </div>
+      </div>
+      <div class="scrim">
+        <div class="palette">
+          <div class="ctx"><span class="chip">#104 feat(control): operations, errors and live stream</span></div>
+          <div class="q">rev<span class="cursor"></span></div>
+          <div class="sec">Actions on #104</div>
+          <div class="it sel"><svg class="i"><use href="#i-eye"/></svg>Review changes…<span class="k"><span class="kbd">R</span></span></div>
+          <div class="it"><svg class="i"><use href="#i-check"/></svg>Approve<span class="k"><span class="kbd">⇧A</span></span></div>
+          <div class="it"><svg class="i"><use href="#i-changes"/></svg>Request changes…<span class="k"><span class="kbd">⇧R</span></span></div>
+          <div class="it"><svg class="i"><use href="#i-term"/></svg>Send review comments to session control-api<span class="k"><span class="kbd">⇧T</span></span></div>
+          <div class="sec">Pull requests</div>
+          <div class="it"><svg class="i" style="color:var(--green)"><use href="#i-pr"/></svg>#105 feat(review): pull requests, stacks and the feed port<span class="k" style="color:var(--faint);font-size:12px">cruxy/komrade</span></div>
+          <div class="it"><svg class="i" style="color:var(--green)"><use href="#i-pr"/></svg>#1692 docs: 0.19.4 release notes<span class="k" style="color:var(--faint);font-size:12px">cymo/kp</span></div>
+          <div class="sec">Go to</div>
+          <div class="it"><svg class="i"><use href="#i-eye"/></svg>Needs my review<span class="k"><span class="kbd">G</span><span class="kbd">R</span></span></div>
+          <div class="foot"><span><span class="kbd">↑</span><span class="kbd">↓</span> select</span><span><span class="kbd">⏎</span> run</span><span><span class="kbd">esc</span> close</span></div>
+        </div>
+      </div>
+    </div>
+    <p class="caption">⌘K matches actions on the selected PR first, then PRs and views. Search uses words in any order, like the picker's <code>/</code>. "Send review comments to session" hands your review to the agent that opened the PR.</p>
+  </section>
+
+  <!-- ============ 5. SUBMIT ============ -->
+  <section class="mock" id="m5">
+    <div class="win">
+      <div class="titlebar">
+        <div class="lights"><i></i><i></i><i></i></div>
+        <div class="crumbs"><span>cruxy/komrade</span><svg class="i"><use href="#i-chev"/></svg><span>#104</span><svg class="i"><use href="#i-chev"/></svg><b>Files</b></div>
+        <div class="right"><span class="live">Live</span></div>
+      </div>
+      <div class="body" style="filter:saturate(.75) brightness(.85)">
+        <div class="files">
+          <div class="fh"><span>14 files · 14 viewed</span></div>
+          <div class="file"><span class="viewed y"></span>stream.rs<span class="stat"><span class="add">+86</span> <span class="del">−12</span></span></div>
+          <div class="file"><span class="viewed y"></span>revision.rs<span class="stat"><span class="add">+41</span></span></div>
+          <div class="file"><span class="viewed y"></span>serde.rs<span class="stat"><span class="add">+120</span></span></div>
+          <div class="file"><span class="viewed y"></span>client.rs<span class="stat"><span class="add">+110</span></span></div>
+          <div class="file"><span class="viewed y"></span>live.rs<span class="stat"><span class="add">+96</span></span></div>
+        </div>
+        <div class="diff">
+          <div class="diffhead"><span class="fn">crates/komrade_control/komrade_control_server/src/stream.rs</span></div>
+          <div class="code">
+            <div class="ln plus"><span class="a"></span><span class="b">46</span><span class="s">+</span><span class="c">                Err(RecvError::Lagged(_)) =&gt; {</span></div>
+            <div class="ln plus"><span class="a"></span><span class="b">47</span><span class="s">+</span><span class="c">                    let snapshot = self.feed.snapshot();</span></div>
+            <div class="ln plus"><span class="a"></span><span class="b">48</span><span class="s">+</span><span class="c">                    self.send(Message::Resync(snapshot)).await?;</span></div>
+          </div>
+        </div>
+      </div>
+      <div class="popover">
+        <div class="ph"><span>Finish review on #104</span><span class="kbd">esc</span></div>
+        <textarea>Snapshot-then-changes looks right now. One thing left: a resync must keep the subscription (see stream.rs:48).</textarea>
+        <div class="opts">
+          <div class="opt"><span class="radio"></span><div>Comment<small>Feedback without approving.</small></div></div>
+          <div class="opt"><span class="radio"></span><div>Approve<small>Ready to merge once checks pass.</small></div></div>
+          <div class="opt sel"><span class="radio y"></span><div>Request changes<small>1 pending comment with a suggestion.</small></div></div>
+        </div>
+        <div class="opts" style="padding-top:0">
+          <div class="opt" style="padding:4px 9px"><span class="viewed y" style="margin-top:3px"></span><div>Also send to session <span class="sess"><span class="live-d"></span>control-api</span><small>The agent picks up your comments and pushes a fix.</small></div></div>
+        </div>
+        <div class="pf"><span class="hint"><span class="kbd">⌘⏎</span> submit</span><span class="btn ghost">Cancel</span><span class="btn primary">Request changes</span></div>
+      </div>
+    </div>
+    <p class="caption">Finishing a review sends your pending comments in one go, with an option to pass them straight to the session that opened the PR, so the loop of reviewing, letting the agent fix it and reviewing again stays inside the app.</p>
+  </section>
+</div>
+
+<script>
+  document.querySelectorAll('.tabs button').forEach(b => b.addEventListener('click', () => {
+    document.querySelectorAll('.tabs button').forEach(x => x.classList.toggle('on', x === b));
+    document.querySelectorAll('.mock').forEach(m => m.classList.toggle('on', m.id === b.dataset.m));
+  }));
+</script>
+</body>
+</html>
