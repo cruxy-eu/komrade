@@ -144,7 +144,8 @@ A review is what I say about a change at one moment: comments on lines, a text, 
   It names the head commit I had on the screen, and the state of the diff, and it keeps that diff.
 - **Agents act on komrade's reviews.**
   A review is handed to the [session](fleet.md#session) that wrote the code, as text.
-  Later the agent software factory reads the same reviews, and moves work on what they say.
+  Later the [factory](factory.md) hears the verdict of each review as an event, and moves work on what it says.
+  A review is quality control for the factory, and it needs no factory: it is about a change, and never names an issue.
   Nothing reads a forge to learn what I decided.
 - **A review needs nothing but komrade.**
   It is written, kept and handed over with no forge and no internet.

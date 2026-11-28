@@ -258,6 +258,8 @@ The [plan](../plan.md#5-remove-the-dropped-crates) removes them.
 
 `komrade-factory`, `komrade-orchestrator`, `komrade-agent`, `komrade-issue`, `komrade-workflow`, `komrade-store-sqlite`, `komrade-counter`, `kibernetika-apimachinery` and `kibernetika-controller-runtime` stay in the repository for the [agent software factory](../README.md#future-the-agent-software-factory).
 Nothing in this design builds on them, and no new crate depends on one.
+The [town plan](../townplan/README.md#the-factory-builds-on-the-others-and-none-builds-on-it) has the factory as a district, marked later, with its contracts to the others: it starts sessions through the fleet, hears review's verdict events, and keeps its stores in the workspace.
+Its own design and its crates are not in these specs.
 One direction is set for when the factory comes back: its issues and counters become stores of the [workspace context](#the-workspace-context), and `komrade-store-sqlite`, the factory's own SQLite today, is folded into `komrade_workspace_sqlite`.
 There is then one database and one crate, and issues live on the same machine as reviews.
 No step of the plan does this, because the factory is out of scope.

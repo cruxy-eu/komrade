@@ -271,7 +271,7 @@ Depends on: 4 and 12.
 
 Delivers:
 
-- In `komrade_review`: the draft, threads with their anchors, suggestions, verdicts and finished reviews, with the diff each was made on, and the event `ReviewFinished`.
+- In `komrade_review`: the draft, threads with their anchors, suggestions, verdicts and finished reviews, with the diff each was made on, and the [verdict events](architecture/events.md#verdicts) `ChangeApproved`, `ChangesRequested` and `ChangeCommented`.
 - `komrade_review_diff` [places a thread](domains/reviewing.md#where-a-thread-sits) on a new diff, or finds it outdated.
 - The aggregate [`ReviewLog`](domains/reviewing.md#review-log) of a change, and its contract `ReviewStore`, a store of the workspace filled by `komrade_workspace_sqlite`: reviews are kept from the first comment.
 - `add-comment`, `change-comment`, `delete-comment`, `reply`, `resolve-thread`, `reopen-thread`, `finish-review` and `review-as-text`.

@@ -115,6 +115,18 @@ Is that text typed into the session's terminal, or is there something better for
 It works with any agent that reads its terminal.
 A session that can ask komrade for the reviews of its branch, with files and lines as data, is the factory's way, and can come with it.
 
+#### One review for a whole issue or stack
+
+A review is about one change.
+An issue can produce a stack of three changes, and I may want to approve all three at once.
+
+**Recommendation: keep a review about one change, and let one gesture finish several.**
+A verdict has to name the state it was given on, and three changes have three states and three diffs.
+Threads are anchored to the lines of one change.
+What I want is to press approve once: HQ can offer "approve the stack" as one operation that finishes a review on each change of it, all or none.
+The factory then hears one verdict for each change, and decides about the issue itself, as it does anyway.
+It is a question for when the factory exists.
+
 #### Where the workspace is in a fleet
 
 The [workspace](domains/reviewing.md#the-workspace) holds my reviews and my marks, and later the factory's issues.

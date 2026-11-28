@@ -64,6 +64,12 @@ See [changes](../domains/changes.md) and [reviewing](../domains/reviewing.md).
 | Comment | Part of a thread | A `CommentId`: its number within the log. | `12` |
 | Anchor, verdict, suggestion | Part of a thread or a review | — | |
 
+### Factory, later
+
+See [factory](../domains/factory.md).
+Its entities are not designed here.
+One thing is fixed: the link from an issue to its changes names each change by its `ChangeId`, and only the factory keeps it.
+
 ### HQ
 
 See [HQ](../domains/hq.md).

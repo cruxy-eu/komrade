@@ -261,7 +261,7 @@ flowchart LR
   The first version reads the checkouts of the home machine alone: a checkout elsewhere gets its diff in [a later step](../plan.md#19-changes-on-other-machines).
 - **The workspace is on one machine.**
   My reviews and my marks are kept by the daemon the app talks to, in its [workspace](../domains/reviewing.md#the-workspace).
-  Later they belong to the machine the factory runs on: see [reviews in a fleet](../domains/reviewing.md#reviews-in-a-fleet).
+  Later they belong to the machine the [factory](../domains/factory.md) runs on, next to its issues: see [reviews in a fleet](../domains/reviewing.md#reviews-in-a-fleet).
   Nothing copies them between daemons.
   An agent on the devbox hears of a review when I hand it to its session.
 - **Only what a machine alone knows crosses the mesh.**

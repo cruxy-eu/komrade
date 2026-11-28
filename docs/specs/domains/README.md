@@ -8,6 +8,7 @@ Each document in this directory describes one district from the [town plan](../t
 | [Reviewing](reviewing.md) | Mark, Read mark, Seen mark, Viewed mark, Content, Diff, File, Hunk, Line, New, Review, Draft review, Verdict, Thread, Anchor, Suggestion, Outdated, Review log, Kept diff, Review store, Workspace, Store, Workspace context |
 | [Fleet](fleet.md) | Machine, Mesh, Home, Forge, Repository, Worktree, Session, Project, Overview, Fleet view |
 | [HQ](hq.md) | Selection, Panel, Focus mode, Command palette, Command, Keymap, Undo history, Setting, Recently opened, Connection |
+| [Factory](factory.md), later | Issue, Workflow, Orchestrator, Agent, and the chain from an issue to a review. At the level of the town plan only. |
 
 The first two documents are one district, Review.
 Each document ends with the aggregates of its district: the root, its identifier, its entities and value objects, its invariants and the store that keeps it.
@@ -20,6 +21,7 @@ The composition root and the mount belong to the [architecture](../architecture/
 
 | Term | Meaning |
 |---|---|
+| **Agent** | A worker of the factory, later, at work in a session. |
 | **Aggregate** | A set of things that change together and are kept together, behind one root. Everything outside names the root, and a store loads and saves whole roots. |
 | **Anchor** | What a thread keeps of the place it was written on: the commit, the file, the lines and their text. Review places the thread on a new diff from it. |
 | **Answer** | What an operation returns when it worked. Each operation has its own. |
@@ -36,6 +38,7 @@ The composition root and the mount belong to the [architecture](../architecture/
 | **Draft review** | A review I have not finished. |
 | **Event** | A fact that a feature states: something that happened in it. The composition root routes it to the features that react. |
 | **Event bus** | What carries events inside one daemon, from the features to the routing of the composition root. In memory. |
+| **Factory** | The part of komrade, later, that turns work orders into changes by itself: issues, workflows, the orchestrator and agents. Reviews are its quality control and are not its own. |
 | **Feature** | A named part that a daemon mounts on its control plane, with its own operations and its own live state: `review`, later `sessions`. |
 | **Feed** | The contract through which pull requests reach review. The adapter of each forge fills it, by polling or by webhooks as it chooses. |
 | **Fleet** | Every machine I run sessions on, with its sessions and worktrees. |
@@ -48,6 +51,7 @@ The composition root and the mount belong to the [architecture](../architecture/
 | **Home** | The daemon of the machine the desktop app runs on. The app talks to it alone. |
 | **HQ** | The desktop app, `komrade_hq`: where I oversee the fleet, its sessions and their pull requests. |
 | **Inbox** | The changes that concern me: the ones of my checkouts, everything stacked on them, and what is below them. |
+| **Issue** | A work order of the factory, later. One issue can produce several changes, and a change belongs to one issue at most. |
 | **Kept diff** | A diff that a mark, a review or the content of a pull request names, kept under the hash of what it holds. |
 | **Live stream** | The connection over which a feature sends its state: a snapshot first, and changes after it. |
 | **Machine** | A computer that runs a komrade daemon. |
@@ -58,6 +62,7 @@ The composition root and the mount belong to the [architecture](../architecture/
 | **New** | A line or a file that was not part of the change at my seen mark. |
 | **Old** | What a forge said before it stopped answering. It is kept and shown, with since when. |
 | **Operation** | One request to a feature, with one answer or one error. |
+| **Orchestrator** | What moves an issue through its workflow in the factory, later: it starts agents in sessions and hears verdicts. |
 | **Outdated** | A thread whose lines are changed or gone in the diff as it is now. |
 | **Overview** | Everything on one machine in one read, which its daemon serves to the session picker. It stays as it is. |
 | **Panel** | A part of the window that a key shows or hides: the inbox, the file tree, the overview. |
@@ -90,8 +95,10 @@ The composition root and the mount belong to the [architecture](../architecture/
 | **Undo history** | The steps I can take back in the app: each an operation and its inverse. In memory, per window, lost on quit. |
 | **Unread** | A change without a read mark, or whose head commit is another one than its read mark names. |
 | **Verdict** | What a review decides: comment, approve or request changes. |
+| **Verdict event** | What review states when I finish a review: `ChangeApproved`, `ChangesRequested` or `ChangeCommented`, about one change at one state. |
 | **Viewed mark** | A file I marked as viewed, kept with a hash of its patch. |
 | **Watching** | Review asks the feed of a forge for a repository because one of my checkouts names it. |
+| **Workflow** | The phases an issue goes through in the factory, later. With the orchestrator, a production line. |
 | **Workspace** | Where komrade keeps what it must not lose: the stores of every feature. On one machine, in SQLite for now. |
 | **Workspace context** | The one trait that defines the stores of every feature. The composition root writes it and picks what is behind each store. |
 | **Worktree** | A directory on one machine with one branch of a repository checked out. Named by its machine and its path. |

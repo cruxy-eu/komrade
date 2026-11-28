@@ -36,6 +36,10 @@ flowchart TB
     AF -.-> FJ
   end
 
+  subgraph later["Later"]
+    FA["Factory<br/>issues · workflows · orchestrator · agents"]
+  end
+
   KE["Shared kernel<br/>Repository · SessionId"]
 
   DA -->|operations| CP
@@ -48,6 +52,9 @@ flowchart TB
   AG -->|pull requests, when it can be asked| RV
   AF -.->|pull requests| RV
   HO -->|mounts| RV
+  FA -.->|starts sessions| FL
+  RV -.->|verdicts, as events routed by the daemon| FA
+  FA -.->|keeps issues in| WS
   RV -->|keeps marks and reviews in| WS
   HO -->|runs| FL
   HO -->|hosts| CP
@@ -65,6 +72,7 @@ flowchart TB
 | [Control plane](../architecture/control-plane.md) | Generic | Feature, Operation, Answer, Live stream, Snapshot, Change, Revision, Run, Follower | Carries operations and live state between a daemon and its clients, the same way for every feature. |
 | [Daemon](../architecture/README.md#the-daemon-hosts) | Generic | Composition root, Mount, [Event bus](../architecture/events.md), Service, Health | Runs on every machine, builds each feature from its parts, hosts the control plane and routes the events of one feature to another. |
 | [Workspace](../domains/reviewing.md#the-workspace) | Generic | Store, Workspace context | Keeps what komrade must not lose: marks, what forges last said, reviews, and later the factory's issues. One context defines every store, and what is behind a store can be swapped. |
+| [Factory](../domains/factory.md), later | Core | Issue, Workflow, Orchestrator, Agent | Turns work orders into changes by itself: issues are the backlog, workflows and the orchestrator the production lines, agents the workers. Reviews are its quality control, and are not its own. |
 | [Forges](../domains/changes.md#forges) | Generic | Forge, the adapter of each kind of forge | Are where pull requests live: GitHub now, Forgejo later. Optional sources: each adds what it knows, behind [its own adapter](#every-forge-sits-behind-its-own-adapter), and review works without any. |
 
 The core districts are what this design is for.
@@ -77,8 +85,8 @@ The [plan](../plan.md) says in which step it arrives.
 The **shared kernel** is no district.
 It holds the two identifiers that more than one district names: the [`Repository`](../domains/fleet.md#repository) and the `SessionId`.
 
-Issues, workflows and the factory are districts of a later komrade, the [agent software factory](../README.md#future-the-agent-software-factory).
-This town plan leaves them out: nothing in it needs them.
+The factory is a district of a later komrade.
+It is on the map so that its contracts with the others are settled now, and nothing else about it is designed here.
 
 ## Relationships
 
@@ -184,6 +192,25 @@ Review and the fleet never send each other an operation, and neither names the o
 - What a feature needs to ask for is a contract of its own that an adapter fills: git's side of a change, a forge's feed.
 - What I do with one key may need two features, and then the app sends two operations: it asks review for my review as text, and asks the fleet to send it to a session.
 
+### The factory builds on the others, and none builds on it
+
+The [factory](../domains/factory.md) comes later, and it touches the other districts in four places:
+
+| The factory | Through |
+|---|---|
+| Starts sessions | The fleet, as anyone starts a session. A session does not know that an issue started it, beyond an owner key it does not read. |
+| Hears what I decided | Review's [verdict events](../architecture/events.md#verdicts), which the daemon routes to it. |
+| Keeps its issues and counters | Stores of the same [workspace context](../architecture/crates.md#the-workspace-context) that holds the reviews. |
+| Runs on one machine that I choose | The machine where issues and reviews live. |
+
+- **Reviews work without the factory.**
+  Review lists, shows and takes reviews of every change, whoever started its session.
+  It names nothing of the factory: no issue, no workflow, no agent.
+- **The factory owns the link from an issue to its changes.**
+  It started the sessions, so it knows their branches.
+  A verdict names a change, and the factory finds the issue.
+- **Nothing in the three milestones depends on it.**
+
 ### The control plane stays on one machine
 
 A daemon serves the control plane to the clients of its own machine, and the desktop app is the first.
@@ -195,6 +222,9 @@ The two never mix: no client speaks to a daemon over the mesh, and no daemon sen
 - **A change is not a pull request.**
   A change is the work on a branch, and git knows it.
   A pull request is what a forge knows about a change, when a forge knows it.
+- **A review is not the factory's.**
+  It is quality control for the factory, and it is there without one.
+  A review is about a change and never about an issue.
 - **A change is not a session.**
   A change exists without any session, and a session exists before it changed anything.
   A checkout connects them, for as long as a worktree has the branch checked out.

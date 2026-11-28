@@ -241,7 +241,7 @@ table.facts td:first-child{color:var(--text)}
             <div class="feeds-h">Driven by one task <span class="tag io" style="margin-left:6px">komrade_review_server</span></div>
             <p style="margin-top:4px">It hands review one input at a time, carries out the outputs, maps review's types to the wire's and tells review the time.</p>
             <div class="feeds-h">Events <span class="tag io" style="margin-left:6px">komrade_events</span></div>
-            <p style="margin-top:4px"><code>Emit(ChangeMoved)</code> goes on the bus. The daemon routes the fleet's <code>CheckoutsChanged</code> in, with one exhaustive match.</p>
+            <p style="margin-top:4px"><code>Emit(ChangeMoved)</code> goes on the bus, and later the verdicts: <code>ChangeApproved</code>, <code>ChangesRequested</code>. The daemon routes the fleet's <code>CheckoutsChanged</code> in, with one exhaustive match.</p>
           </div>
 
           <div class="wire mid"><span>operation</span><i class="l"></i><div class="gap"></div><i></i><span>Publish · Answer</span></div>
@@ -337,6 +337,21 @@ table.facts td:first-child{color:var(--text)}
       <div class="rowx"><span class="b x">pull requests<small>number · title · checks</small></span></div>
       <div class="rowx"><span class="a">no review of mine<br>is ever sent here</span></div>
     </div>
+  </div>
+
+  <div class="machine" style="margin-top:12px;border-style:dashed">
+    <h4>The factory <small>later · on one machine that I choose, where issues and reviews live</small></h4>
+    <div class="rowx">
+      <span class="b x">Issues<small>the backlog · work orders</small></span>
+      <span class="a">→</span>
+      <span class="b x">Workflows · orchestrator<small>the production lines</small></span>
+      <span class="a">starts sessions<br>through the fleet →</span>
+      <span class="b old">Agents in sessions<small>the workers</small></span>
+      <span class="a">a branch is<br>a change →</span>
+      <span class="b sans">Reviews<small>QA · review's own, not the factory's</small></span>
+      <span class="a">← ChangesRequested: rework<br>← ChangeApproved: the line moves on</span>
+    </div>
+    <div class="rowx"><span class="a">verdicts reach the factory as events that the daemon routes · its issues are stores of the same workspace as the reviews · review names nothing of the factory, and works without it</span></div>
   </div>
 
   <div class="panel" style="margin-top:12px">
@@ -516,7 +531,7 @@ const CRATES = [
   {id:"GitHub", row:"ext", kind:"ext", step:0, deps:[], text:"A forge. Only komrade-github reaches it."},
   {id:"Forgejo", row:"ext", kind:"ext", step:0, deps:[], text:"A forge, in the homelab. Later: only komrade_review_forgejo reaches it."},
   // future
-  {id:"komrade-factory", row:"future", kind:"old", later:true, step:0, deps:["komrade-issue","komrade-workflow","komrade-counter","kibernetika-apimachinery"], text:"Future: the agent software factory. It stays in the repository, and nothing in this design builds on it."},
+  {id:"komrade-factory", row:"future", kind:"old", later:true, step:0, deps:["komrade-issue","komrade-workflow","komrade-counter","kibernetika-apimachinery"], text:"Future: the factory, a district of the town plan marked later. It stays in the repository, and nothing in this design builds on it."},
   {id:"komrade-orchestrator", row:"future", kind:"old", later:true, step:0, deps:["komrade-factory","komrade-issue","komrade-workflow","komrade-agent","kibernetika-apimachinery","kibernetika-controller-runtime"], text:"Future: the agent software factory. It uses komrade-agent, which waits with it."},
   {id:"komrade-issue", row:"future", kind:"old", later:true, step:0, deps:["komrade-workflow","komrade-counter","kibernetika-apimachinery"], text:"Future: the agent software factory. Whether it stays is an open question."},
   {id:"komrade-workflow", row:"future", kind:"old", later:true, step:0, deps:[], text:"Future: the agent software factory. Whether it stays is an open question."},

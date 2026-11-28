@@ -109,11 +109,13 @@ Two crates have no place in this design, and [the plan](plan.md#5-remove-the-dro
 
 ### Future: the agent software factory
 
-komrade is meant to grow into an agent software factory: boards of issues that place work on machines and move it through the phases of a workflow.
+komrade is meant to grow into an agent software factory.
+Issues are its backlog, workflows and the orchestrator its production lines, agents its workers, and reviews its quality control.
+The [town plan](townplan/README.md#the-factory-builds-on-the-others-and-none-builds-on-it) has it as a district, marked later, with its contracts to the others, and [the factory](domains/factory.md) says what it is at that level.
 The crates for it stay in the repository and are not part of this design: `komrade-factory`, `komrade-orchestrator`, `komrade-agent`, `komrade-issue`, `komrade-workflow`, `komrade-store-sqlite`, `komrade-counter`, `kibernetika-apimachinery` and `kibernetika-controller-runtime`.
-Nothing here builds on them.
+Nothing here builds on them, and reviews work without a factory.
 The daemon still wires them in today (`komrade start`, `--orchestrator`, `/api/issues`), and this design leaves that as it is.
-One thing is prepared for it: the factory will act on komrade's own [reviews](domains/reviewing.md#reviews), which it will hear of as [events](architecture/events.md).
+One thing is prepared for it: the factory will act on komrade's own [reviews](domains/reviewing.md#reviews), which it will hear of as [verdict events](architecture/events.md#verdicts).
 
 ## Related material
 
