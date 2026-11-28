@@ -10,7 +10,8 @@
 //!
 //! The crates that exist today keep their names and their place: [`EXISTING`] lists them, and they pass.
 //! The list only shrinks: a name on it that the workspace no longer holds fails, so that it is taken off.
-//! The tooling in `xtask/` is an exception to where a crate lives, and not to its name.
+//! The tooling is an exception to where a crate lives, and not to its name: `xtask/` holds `komrade_checks`,
+//! and no other crate, as [`TOOLING`](crate::workspace::TOOLING) says.
 //!
 //! What the check does not catch:
 //!
@@ -22,7 +23,7 @@ use std::collections::BTreeSet;
 use std::fmt;
 use std::path::{Component, Path, PathBuf};
 
-use crate::workspace::Workspace;
+use crate::workspace::{TOOLING, TOOLING_CRATE, Workspace};
 
 /// The prefix of every new crate name.
 pub const PREFIX: &str = "komrade_";
@@ -104,6 +105,9 @@ pub fn violations(workspace: &Workspace) -> Vec<NameViolation> {
             violations.push(NameViolation::NotSnakeCase { name: name.clone() });
         }
         if member.is_tooling() {
+            if name != TOOLING_CRATE {
+                violations.push(NameViolation::OtherTooling { name: name.clone() });
+            }
             continue;
         }
         match place(&member.dir) {
@@ -224,6 +228,10 @@ pub enum NameViolation {
     NoLongerExists {
         name: String,
     },
+    /// The directory of the tooling holds a crate of another name than the one its exception names.
+    OtherTooling {
+        name: String,
+    },
 }
 
 impl fmt::Display for NameViolation {
@@ -257,6 +265,10 @@ impl fmt::Display for NameViolation {
                 f,
                 "`{name}` is on the list of the crates that exist today, and the workspace no longer holds it; \
                  take it off the list"
+            ),
+            Self::OtherTooling { name } => write!(
+                f,
+                "`{name}` lives in `{TOOLING}`, which may hold `{TOOLING_CRATE}` alone"
             ),
         }
     }
@@ -459,12 +471,40 @@ mod tests {
     }
 
     #[test]
-    fn the_tooling_lives_in_xtask_and_needs_the_prefix() {
+    fn the_tooling_lives_in_xtask() {
         assert_eq!(violations(&workspace(&[("komrade_checks", "xtask")])), []);
+    }
+
+    #[test]
+    fn xtask_holds_the_checks_and_no_other_crate() {
+        assert_eq!(
+            violations(&workspace(&[("komrade_lint", "xtask")])),
+            [NameViolation::OtherTooling {
+                name: "komrade_lint".to_owned()
+            }]
+        );
         assert_eq!(
             violations(&workspace(&[("checks", "xtask")])),
-            [NameViolation::NoPrefix {
-                name: "checks".to_owned()
+            [
+                NameViolation::NoPrefix {
+                    name: "checks".to_owned()
+                },
+                NameViolation::OtherTooling {
+                    name: "checks".to_owned()
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn a_crate_below_xtask_is_no_tooling() {
+        let dir = "xtask/komrade_checks_more";
+
+        assert_eq!(
+            violations(&workspace(&[("komrade_checks_more", dir)])),
+            [NameViolation::Elsewhere {
+                name: "komrade_checks_more".to_owned(),
+                dir: PathBuf::from(dir)
             }]
         );
     }

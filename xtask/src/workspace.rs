@@ -1,7 +1,7 @@
 //! The crates of the workspace, as `cargo metadata` describes them.
 
 use std::collections::BTreeSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use exn::{Result, ResultExt, bail};
@@ -9,8 +9,13 @@ use serde::Deserialize;
 
 /// The directory of the workspace's tooling, which is not product code: the checks themselves.
 ///
-/// Its crates need no row in `crates.md`, and they are the one exception to where a crate lives.
+/// Its crate needs no row in `crates.md`, and it is the one exception to the rule that a directory carries the name
+/// of its crate. `crates.md` places the checks in `xtask/`, where `cargo xtask` is the usual name for such tooling;
+/// the crate in it is named [`TOOLING_CRATE`], and `crate-names` fails any other.
 pub const TOOLING: &str = "xtask";
+
+/// The one crate that the directory of the tooling holds.
+pub const TOOLING_CRATE: &str = "komrade_checks";
 
 /// The crates of the workspace, and the workspace crates each one depends on.
 pub struct Workspace {
@@ -43,7 +48,7 @@ pub struct Member {
 impl Member {
     /// Whether the crate is tooling rather than product code.
     pub fn is_tooling(&self) -> bool {
-        self.dir.starts_with(TOOLING)
+        self.dir == Path::new(TOOLING)
     }
 }
 
