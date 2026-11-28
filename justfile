@@ -10,7 +10,7 @@ release:
     cargo build --release
 
 test *args:
-    cargo test {{args}}
+    cargo test --workspace --no-fail-fast {{args}}
 
 fmt *args:
     cargo fmt {{args}}
