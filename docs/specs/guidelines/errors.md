@@ -140,6 +140,62 @@ When an error is raised, `exn` walks the `source()` of that error and turns ever
 A wrapped source is then in the report twice, once as a field and once as text, and its type is gone where `exn` could have kept it.
 An error that holds nothing has no `source()`, and `or_raise` keeps the real cause, with its type and its place.
 
+Take a store that wraps what its database said:
+
+```rust
+#[derive(Debug, thiserror::Error)]
+pub enum MarkStoreError {
+    #[error("the marks could not be loaded: {0}")]
+    Unloadable(#[source] DatabaseError),
+}
+
+let marks = store.load()                       // Result<_, MarkStoreError>
+    .or_raise(|| ReviewError::MarksMissing)?;
+```
+
+`or_raise` builds the tree from the `MarkStoreError`, finds its `source()`, and writes it down as text:
+
+```text
+review has no marks, at komrade_review_server/src/task.rs:88:10
+|
+|-> the marks could not be loaded: database is locked, at komrade_review_server/src/task.rs:88:10
+    |
+    |-> "database is locked", at komrade_review_server/src/task.rs:88:10
+```
+
+Three things went wrong.
+The cause is there twice, once in the message of its parent and once as a frame.
+Its frame is a string: the `DatabaseError` is gone from the tree, so nothing can ask what kind of failure it was.
+And every frame names the same line, the one of the `or_raise`, because that is where `exn` first saw any of them: where the database failed is lost.
+
+Write it without the wrapping, and raise where the failure happens:
+
+```rust
+#[derive(Debug, thiserror::Error)]
+pub enum MarkStoreError {
+    #[error("the marks could not be loaded")]
+    Unloadable,
+}
+
+// in the store
+let rows = self.database.query(…)
+    .or_raise(|| MarkStoreError::Unloadable)?;   // exn::Result<_, MarkStoreError>
+
+// in its caller
+let marks = store.load()
+    .or_raise(|| ReviewError::MarksMissing)?;
+```
+
+```text
+review has no marks, at komrade_review_server/src/task.rs:88:10
+|
+|-> the marks could not be loaded, at komrade_workspace_sqlite/src/marks.rs:52:14
+    |
+    |-> database is locked, at komrade_workspace_sqlite/src/marks.rs:52:14
+```
+
+Each error is there once, the database's error is a frame with its own type, and each line says where that error was raised.
+
 ### When an error may hold another
 
 The rule is a preference, and one case departs from it.

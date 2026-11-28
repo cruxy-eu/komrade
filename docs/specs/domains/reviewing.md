@@ -317,6 +317,22 @@ Invariants:
 
 The log is the root, and a single review is not, because the rules reach across reviews: one draft at a time, and threads that carry over from one review to the next.
 
+A log is small, so loading and saving it whole costs nothing that matters.
+
+- **It holds only what I typed, and the few lines each thread is anchored to.**
+  The diffs are not in it: a review names its diff by its state, and the diff is a [kept diff](#kept-diff).
+- **A busy change has a handful of reviews, some tens of threads and perhaps a hundred comments.**
+  With a few hundred bytes for a comment and its anchor, that is tens of kilobytes, and most logs are a few.
+- **It is saved at the speed I type.**
+  One comment is one save of one small root.
+- **A log ends with its change.**
+  It is dropped some time after its branch is gone, so no log grows for years.
+
+It stops being fine when something writes into a log faster than a person does, or when a branch lives for years and collects reviews all that time.
+Agents that answer in threads, or a factory that writes its own notes there, would be the first.
+The thread then becomes a root of its own, and the log keeps what must stay together: the reviews, and which of them is the draft.
+Nothing outside review would notice, because the store is the only thing that changes shape.
+
 ## Decided and open
 
 Decided:
