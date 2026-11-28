@@ -110,7 +110,7 @@ flowchart TB
 
 - **The binary builds the parts.**
   `komrade daemon` names the concrete ones: the polling feed, the content through `gh`, the file of the marks.
-  `komrade-dev` builds others: a feed that delivers seeded pull requests, content from memory and no file.
+  `komrade-dev` builds others, all from `komrade_review_memory`: a feed that delivers seeded pull requests, content from a table and no file.
   Swapping the feed for webhooks is one line there.
 - **The daemon assembles them.**
   It mounts review on the control plane, and hands review the checkouts of its fleet.

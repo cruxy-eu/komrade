@@ -147,7 +147,6 @@ Delivers:
 - `Repository` in `komrade-kernel`, with its reading from the URL of a remote.
 - `komrade_review`: the vocabulary, the stacks, the checkouts, watching, and the inbox with the reason of every entry, as one [state machine](architecture/crates.md#review-is-a-state-machine).
 - Its contracts `PullRequestFeed` and `Checkouts`, with their errors.
-- The contracts in memory, behind the feature `memory`.
 - Tests that hand in deliveries and checkouts and compare the inbox: a stack of four, two children on one parent, a fork, a cycle, a pull request that merges, a repository that loses its last checkout.
 
 Marks and content are not in it yet.
@@ -161,8 +160,9 @@ Delivers:
 - `komrade_review_api`: the inbox as live state, `refresh`, and the tests of their JSON.
 - `komrade_review_server`: the task that owns review, and what the control server needs to mount it.
 - `komrade_review_client`.
+- `komrade_review_memory`: the contracts of review in memory, a feed that delivers what it is handed and checkouts from a list.
 - `komrade-daemon` serves the control plane on its Unix socket and mounts review from the parts it is handed.
-- `komrade-dev` builds review over the contracts in memory, with seeded pull requests and checkouts.
+- `komrade-dev` builds review over `komrade_review_memory`, with seeded pull requests and checkouts.
 
 `komrade daemon` does not mount review yet: it has no feed to hand it.
 
@@ -191,7 +191,8 @@ Delivers:
 - The contract `LocalChanges` in `komrade_review`, the summaries of [local changes](domains/pull-requests.md#local-change), and their rows in the inbox, at their place in a stack.
 - `komrade_review_git`, filling the contract for the checkouts of its own machine, with `review.local_change_interval`.
 - `get-content` for a local change: its commits and its files with their patches, kept by the state of its diff.
-- `komrade daemon` mounts review, with a feed that rests.
+- `komrade_review_memory` gains local changes from a list, and content from a table.
+- `komrade daemon` mounts review, with the feed of `komrade_review_memory`, which rests.
 - In the app: the row of a local change, its strip, and its diff in the view of [step 3](#3-the-diff-over-fake-data).
 
 The app shows what each of my sessions has done, uncommitted and unpushed work included, without asking GitHub for anything.
@@ -205,7 +206,7 @@ Delivers:
 
 - `komrade-github` gains asking for the open pull requests of a repository by its name, next to what it has.
 - `komrade_review_feed_poll`, with its schedule and `review.poll_interval` and `review.pull_request_limit`.
-- `komrade daemon` builds the polling feed in place of the one that rests.
+- `komrade daemon` builds the polling feed in place of the one that rests, and no longer depends on `komrade_review_memory`.
 - The status of a repository in the inbox: asking, current, failed and why.
 - A local change gives way to its pull request when a delivery brings one.
 
@@ -343,6 +344,7 @@ Depends on: 11, and on [how webhooks reach the daemon](open-questions.md#how-web
 | `komrade_review` | 7 |
 | `komrade_review_feed_poll` | 11 |
 | `komrade_review_server` and `komrade_review_client`, and the daemon mounting the review feature | 8, 10 |
+| — | 8, `komrade_review_memory`: the epic had no crate for the contracts in memory |
 | `komrade_desktop` sidebar, live | 9, 10, 11 |
 | Pull request detail | 13 |
 | Diff view | 3, 10, 13, 14 |

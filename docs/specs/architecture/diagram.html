@@ -400,8 +400,8 @@ const CRATES = [
    text:"The binary: the gpui window, its elements, its theme, and the dispatch of keys to commands. Runs the tasks that send operations and follow the stream. Decides nothing that the state can decide."},
   {id:"komrade", row:"app", kind:"old", step:0, deps:["komrade-daemon","komrade_review_feed_poll","komrade_review_github","komrade_review_git","komrade_review","komrade_review_server","komrade-machine","komrade-session-picker","komrade-tmux","komrade-net","komrade-github","komrade-dirs","komrade-logging"],
    text:"The CLI and `komrade daemon`. It builds the concrete parts: the polling feed, the content, review's configuration, and hands them to the daemon."},
-  {id:"komrade-dev", row:"app", kind:"old", step:0, deps:["komrade-daemon","komrade_review","komrade_review_server"],
-   text:"The development daemon: the same daemon over seeded sessions, and review over its contracts in memory, with seeded pull requests."},
+  {id:"komrade-dev", row:"app", kind:"old", step:0, deps:["komrade-daemon","komrade_review","komrade_review_server","komrade_review_memory"],
+   text:"The development daemon: the same daemon over seeded sessions, and review over komrade_review_memory, with seeded pull requests."},
   {id:"komrade-console", row:"app", kind:"old", step:0, gone:5, deps:["komrade-api-client"],
    text:"The Dioxus web console. Dropped: step 5 removes it."},
   {id:"komrade-menubar", row:"app", kind:"old", step:0, deps:["komrade-api-client","komrade-dirs"],
@@ -424,6 +424,8 @@ const CRATES = [
    text:"PullRequestContent through gh: description, commits, files, checks, threads, and the diff at a commit. Later ReviewActions. It stays when the feed becomes webhooks."},
   {id:"komrade_review_git", row:"io", kind:"io", step:10, deps:["komrade_review","komrade-git","komrade-kernel"],
    text:"LocalChanges through git: what a checkout without a pull request changes against its base, unpushed and uncommitted work included. A summary of each, and the diff of the one that is opened. It never asks GitHub."},
+  {id:"komrade_review_memory", row:"io", kind:"io", step:8, deps:["komrade_review","komrade-kernel"],
+   text:"The contracts of review in memory, for tests and the steps over fake data: a feed that delivers what it is handed, or rests, checkouts and local changes from a list, content from a table. Its async bodies keep it out of the sans-IO komrade_review; it touches nothing outside its process."},
   {id:"komrade_review_feed_webhook", row:"io", kind:"io", step:21, later:true, deps:["komrade_review","komrade-kernel"],
    text:"Later. PullRequestFeed from GitHub's webhooks. One line in the binary picks it."},
   {id:"komrade_sessions_server", row:"io", kind:"io", step:17, later:true, deps:["komrade_sessions","komrade_sessions_api","komrade_control_server","komrade_control_api","komrade-machine","komrade-net","komrade-kernel"],
@@ -440,7 +442,7 @@ const CRATES = [
    text:"Later. The fleet view as live state, and the operations the app needs on a session. Next to komrade-api-spec, not in its place."},
   // logic
   {id:"komrade_review", row:"logic", kind:"sans", step:7, deps:["komrade_review_diff","komrade-kernel"],
-   text:"Review as a state machine: summaries, stacks, checkouts, local changes, the inbox, marks, content. It declares its contracts: PullRequestFeed, Checkouts, LocalChanges, PullRequestContent, ReviewActions, MarkStore. In memory behind a feature."},
+   text:"Review as a state machine: summaries, stacks, checkouts, local changes, the inbox, marks, content. It declares its contracts: PullRequestFeed, Checkouts, LocalChanges, PullRequestContent, ReviewActions, MarkStore."},
   {id:"komrade_review_diff", row:"logic", kind:"sans", step:3, deps:[],
    text:"The diff as plain functions over text: a patch as files, hunks and lines, what is new between two diffs, and a hunk laid out as one column or two. It does not know whether GitHub or git wrote a patch."},
   {id:"komrade_sessions", row:"logic", kind:"sans", step:17, later:true, deps:["komrade-kernel"],
@@ -573,7 +575,7 @@ function clear() {
 function intro() {
   insp.innerHTML = `<h3>komrade</h3><p style="margin-top:8px">Hover a crate to see what it holds, what it depends on and who uses it. Click to pin it.</p>
     <h5>Rules</h5><p>A feature never depends on another feature. Logic depends on shared types, the edge depends on logic, and nothing depends on the edge except the host and the binaries.</p>
-    <h5>Checked by</h5><p><code>cargo xtask sans-io</code>, <code>dependencies</code> and <code>crate-names</code>, over the crates with underscores.</p>`;
+    <h5>Checked by</h5><p><code>cargo xtask sans-io</code>, <code>dependencies</code> and <code>crate-names</code>. No new crate gets a hyphen: the 31 that exist are a fixed list.</p>`;
 }
 function draw(id, deps, us) {
   const base = map.getBoundingClientRect(); svg.innerHTML = "";
