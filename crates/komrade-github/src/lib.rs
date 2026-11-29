@@ -313,7 +313,10 @@ mod tests {
         assert_eq!(cache.find(repository, "feat/login").unwrap().number, 7);
         assert_eq!(cache.find(repository, "fix/crash").unwrap().number, 8);
         assert_eq!(cache.find(repository, "main"), None);
-        assert_eq!(cache.find(Path::new("/repos/other/.git"), "feat/login"), None);
+        assert_eq!(
+            cache.find(Path::new("/repos/other/.git"), "feat/login"),
+            None
+        );
     }
 
     #[test]
@@ -321,7 +324,11 @@ mod tests {
         let cache = PullRequests::default();
         let repository = Path::new("/repos/app/.git");
         let worktree = Path::new("/repos/app");
-        let known = Fixed(Ok(vec![pull_request(7, "feat/login", PullRequestState::Open)]));
+        let known = Fixed(Ok(vec![pull_request(
+            7,
+            "feat/login",
+            PullRequestState::Open,
+        )]));
         cache.refresh(&known, repository, worktree);
 
         assert!(!cache.refresh(&known, repository, worktree));
@@ -334,7 +341,11 @@ mod tests {
     fn repositories_that_are_gone_are_forgotten() {
         let cache = PullRequests::default();
         let repository = Path::new("/repos/app/.git");
-        let source = Fixed(Ok(vec![pull_request(7, "feat/login", PullRequestState::Open)]));
+        let source = Fixed(Ok(vec![pull_request(
+            7,
+            "feat/login",
+            PullRequestState::Open,
+        )]));
         cache.refresh(&source, repository, Path::new("/repos/app"));
 
         cache.retain(&[PathBuf::from("/repos/other/.git")]);

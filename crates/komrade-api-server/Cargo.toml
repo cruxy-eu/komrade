@@ -19,6 +19,6 @@ tokio-stream.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
-tower = { version = "0.5", features = ["util"] }
+tower = { workspace = true, features = ["util"] }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
 serde_json.workspace = true

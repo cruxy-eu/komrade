@@ -8,6 +8,6 @@ rust-version.workspace = true
 description = "What komrade's machines say to each other, and how it is written as bytes"
 
 [dependencies]
-postcard = { version = "1", features = ["use-std"] }
+postcard.workspace = true
 serde.workspace = true
 thiserror.workspace = true

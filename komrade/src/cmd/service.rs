@@ -34,8 +34,7 @@ impl UserServices {
 
     /// The service manager of this machine, for the current user.
     pub fn manager() -> Result<ServiceManager, CmdError> {
-        let home =
-            std::env::home_dir().ok_or_raise(|| CmdError::failed("No home directory"))?;
+        let home = std::env::home_dir().ok_or_raise(|| CmdError::failed("No home directory"))?;
         if cfg!(target_os = "macos") {
             let output = Command::new("id")
                 .arg("-u")

@@ -976,24 +976,24 @@ mod tests {
         let mut app = App::new(None, 0);
         app.set_data(PickerData {
             worktrees: vec![
-                worktree("/git/cruxy/komrade/main"),
+                worktree("/work/acme/blog/main"),
                 PickerWorktree {
                     branch: Some("feat/search".to_string()),
-                    ..worktree("/git/cruxy/komrade/feat-search")
+                    ..worktree("/work/acme/blog/feat-search")
                 },
-                worktree("/git/cruxy/other/main"),
+                worktree("/work/acme/other/main"),
             ],
-            projects: vec![project("/git/cruxy", "cruxy", &[])],
+            projects: vec![project("/work/acme", "acme", &[])],
             ..PickerData::default()
         });
 
-        search(&mut app, "komrade main");
-        assert_eq!(shown(&app), vec!["cruxy", "komrade/main"]);
+        search(&mut app, "blog main");
+        assert_eq!(shown(&app), vec!["acme", "blog/main"]);
 
         app.handle_key(key(KeyCode::Char('/')));
         app.handle_key(key(KeyCode::Esc));
-        search(&mut app, "MAIN cruxy/kom");
-        assert_eq!(shown(&app), vec!["cruxy", "komrade/main"]);
+        search(&mut app, "MAIN acme/bl");
+        assert_eq!(shown(&app), vec!["acme", "blog/main"]);
     }
 
     #[test]
@@ -1001,19 +1001,19 @@ mod tests {
         let mut app = App::new(None, 5);
         app.set_data(PickerData {
             worktrees: vec![
-                worktree("/git/cruxy/gaslightmq/main"),
-                worktree("/git/cruxy/komrade/main"),
+                worktree("/work/acme/webshop/main"),
+                worktree("/work/acme/blog/main"),
             ],
-            projects: vec![project("/git/cruxy/gaslightmq", "gmq", &["gaslight"])],
+            projects: vec![project("/work/acme/webshop", "shop", &["store"])],
             recent: vec![PickerRecent::Worktree(PathBuf::from(
-                "/git/cruxy/gaslightmq/main",
+                "/work/acme/webshop/main",
             ))],
             ..PickerData::default()
         });
-        assert_eq!(shown(&app)[..3], ["recent", "gmq/main", "gmq"]);
+        assert_eq!(shown(&app)[..3], ["recent", "shop/main", "/work/acme/blog"]);
 
-        search(&mut app, "gaslight");
-        assert_eq!(shown(&app), vec!["recent", "gmq/main", "gmq", "main"]);
+        search(&mut app, "store");
+        assert_eq!(shown(&app), vec!["recent", "shop/main", "shop", "main"]);
     }
 
     #[test]
@@ -1099,22 +1099,22 @@ mod tests {
 
     #[test]
     fn a_new_session_opens_the_dialog_in_the_project_of_the_directory_and_esc_quits() {
-        let mut app = App::new(None, 5).new_session_in(PathBuf::from("/git/cruxy/gaslightmq"));
+        let mut app = App::new(None, 5).new_session_in(PathBuf::from("/work/acme/webshop"));
         app.set_data(PickerData {
             worktrees: vec![
-                worktree("/git/cruxy/gaslightmq/main"),
-                worktree("/git/cruxy/komrade/main"),
+                worktree("/work/acme/webshop/main"),
+                worktree("/work/acme/blog/main"),
             ],
-            projects: vec![project("/git/cruxy/gaslightmq", "gmq", &[])],
+            projects: vec![project("/work/acme/webshop", "shop", &[])],
             recent: vec![PickerRecent::Worktree(PathBuf::from(
-                "/git/cruxy/komrade/main",
+                "/work/acme/blog/main",
             ))],
             ..PickerData::default()
         });
 
         assert_eq!(
             app.create_target(),
-            Some(("gmq", Path::new("/git/cruxy/gaslightmq/main")))
+            Some(("shop", Path::new("/work/acme/webshop/main")))
         );
         assert_eq!(app.handle_key(key(KeyCode::Esc)), Some(Choice::Quit));
     }

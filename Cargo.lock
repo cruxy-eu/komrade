@@ -5000,6 +5000,19 @@ name = "komrade-workflow"
 version = "0.1.0"
 
 [[package]]
+name = "komrade_checks"
+version = "0.1.0"
+dependencies = [
+ "exn",
+ "proc-macro2",
+ "serde",
+ "serde_json",
+ "serde_yaml",
+ "syn 3.0.10",
+ "thiserror 2.0.17",
+]
+
+[[package]]
 name = "konst"
 version = "0.2.20"
 source = "registry+https://github.com/rust-lang/crates.io-index"

@@ -38,12 +38,12 @@ mod tests {
 
     #[test]
     fn words_match_in_any_order_and_across_fields() {
-        let fields = ["~/git/cruxy/komrade/main", "main", "Fix the Picker"];
+        let fields = ["~/work/acme/blog/main", "main", "Fix the Picker"];
 
-        assert!(Query::new("komrade main").matches(&fields));
-        assert!(Query::new("main komrade").matches(&fields));
-        assert!(Query::new("picker cruxy  FIX").matches(&fields));
-        assert!(!Query::new("komrade login").matches(&fields));
+        assert!(Query::new("blog main").matches(&fields));
+        assert!(Query::new("main blog").matches(&fields));
+        assert!(Query::new("picker acme  FIX").matches(&fields));
+        assert!(!Query::new("blog login").matches(&fields));
     }
 
     #[test]

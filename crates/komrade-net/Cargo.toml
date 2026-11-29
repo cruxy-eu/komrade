@@ -9,11 +9,11 @@ description = "komrade's mesh: a daemon's identity, the machines it trusts and p
 
 [dependencies]
 exn.workspace = true
-iroh = { version = "1.4", default-features = false, features = ["tls-ring"] }
-iroh-tickets = "1"
+iroh.workspace = true
+iroh-tickets.workspace = true
 komrade-protocol.workspace = true
-postcard = { version = "1", features = ["use-std"] }
-rand = "0.10"
+postcard.workspace = true
+rand.workspace = true
 serde.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["rt", "sync", "time", "fs"] }
@@ -25,6 +25,6 @@ tracing.workspace = true
 testnet = ["iroh/test-utils"]
 
 [dev-dependencies]
-komrade-net = { path = ".", features = ["testnet"] }
+komrade-net = { workspace = true, features = ["testnet"] }
 tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
