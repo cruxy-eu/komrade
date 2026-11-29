@@ -1,9 +1,9 @@
 //! Shared git command execution utilities.
 
 use crate::GitError;
+use std::io::Write;
 use std::path::Path;
 use std::path::PathBuf;
-use std::io::Write;
 use std::process::{Command, Stdio};
 
 /// Run a git command at a specific path and return the output.
@@ -299,10 +299,16 @@ mod tests {
         let origin = tmp.join("origin");
         std::fs::create_dir_all(&origin).unwrap();
         git(&origin, &["init", "--quiet", "--initial-branch", "main"]);
-        git(&origin, &["commit", "--quiet", "--allow-empty", "-m", "first"]);
+        git(
+            &origin,
+            &["commit", "--quiet", "--allow-empty", "-m", "first"],
+        );
         let clone = tmp.join("clone");
         git(tmp, &["clone", "--quiet", "origin", "clone"]);
-        git(&origin, &["commit", "--quiet", "--allow-empty", "-m", "second"]);
+        git(
+            &origin,
+            &["commit", "--quiet", "--allow-empty", "-m", "second"],
+        );
         (clone, git(&origin, &["rev-parse", "main"]))
     }
 
