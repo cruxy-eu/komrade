@@ -101,7 +101,7 @@ Review holds a **summary** of every open pull request of a watched repository:
 | The change has | Its diff comes from | Without the internet |
 |---|---|---|
 | A checkout on the machine of the app | Git, in that checkout. | It works. |
-| A checkout on another machine of mine | Git on that machine, through its daemon and the mesh. [Later](../plan.md#19-changes-on-other-machines). | It works on the home network. |
+| A checkout on another machine of mine | Git on that machine, through its daemon and the mesh. [Later](../plan.md#22-changes-on-other-machines). | It works on the home network. |
 | No checkout, and a pull request | Its forge. Review keeps the last diff it got. | The diff that was kept, marked as old. |
 
 A diff is text in the unified format wherever it comes from, and nothing after this table knows which row it was.
@@ -303,7 +303,7 @@ It polls first.
 
 A repository that GitHub asks to wait for is asked again when that wait is over.
 The feed never asks twice at the same moment, so many repositories are spread over the interval.
-[Later](../plan.md#20-github-by-webhooks) it lets GitHub tell it what changed, and asks for a repository once to start.
+[Later](../plan.md#23-github-by-webhooks) it lets GitHub tell it what changed, and asks for a repository once to start.
 
 ## Aggregates
 

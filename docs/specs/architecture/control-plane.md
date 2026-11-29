@@ -257,22 +257,25 @@ The stream carries review's state to its clients, and the bus carries what happe
 
 ## Sessions, later
 
-The desktop app will want more of the fleet than a checkout gives: whether a session is alive, which machine it is on, and a way to open it or send it text.
+The desktop app will want more of the fleet than a checkout gives: whether a session is alive, which machine it is on, and a way to open it, to send it text, to start one somewhere and to suspend it.
 That is the feature `sessions`, in `komrade_sessions_api`, `komrade_sessions_server` and `komrade_sessions_client`.
 
 | It serves | As |
 |---|---|
-| The [fleet view](../domains/fleet.md#fleet-view): machines, projects, worktrees and sessions | Its live state, followed. |
-| Opening a session, sending it text, starting one | Operations. |
+| The [fleet view](../domains/fleet.md#fleet-view): machines, worktrees and sessions, and later the [declared state](../domains/fleet.md#declared-state) with its status | Its live state, followed. |
+| Opening a session, sending it text | Operations. |
+| Later: declaring a session on a machine or anywhere, suspending, resuming and deleting one, setting what a machine takes | Operations that write a spec. The daemon keeps it and spreads it, and the machine it is placed on makes it true. |
 
 - **It stands next to today's API, and replaces nothing.**
   `komrade-api-spec`, `komrade-api-server` and `komrade-api-client` stay, with `GET /api/overview`, `POST /api/polling`, `/api/machines` and the rest.
   The session picker, its sources and the menu bar item are not touched.
+- **An operation that declares answers when the declaration is kept**, and not when the machine has made it true.
+  What became of it shows in the status, on the live stream.
 - **It carries no pull requests.**
   The app gets those from review.
+  The overview keeps the pull request of each worktree for the picker, from its own lookup.
 - **It states the fleet's events.**
   Its `CheckoutsChanged` is what the daemon routes to review, in place of the one the daemon made itself until then.
-  The overview keeps the pull request of each worktree for the picker, from its own lookup.
 - **Nothing of review waits for it.**
   Until it exists, the daemon finds the checkouts in its own process, from the worktrees and sessions it knows, and puts them on the [event bus](events.md) itself.
 

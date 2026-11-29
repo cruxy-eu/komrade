@@ -37,7 +37,8 @@ See [fleet](../domains/fleet.md).
 | Repository | Found | A `Repository`: the host of its forge, its owner and its name, read from the `origin` remote. | `github.com/cruxy-eu/komrade` |
 | Project | Defined | Its name in `[projects.<name>]`, on one machine. | `cruxy/komrade` |
 | Worktree | Found | Its machine and its path. | `laptop`, `/Users/tom/git/cruxy/komrade/main` |
-| Session | Made | Its machine and its `SessionId`, which the machine gives when the session starts. | `devbox`, `a1b2c3d4` |
+| Session | Made | Its `SessionId`, given when it is made: random, so it is the same session on every machine that hears of it. | `a1b2c3d4` |
+| Resource of the declared fleet, later | Made | Its kind and its name: a machine by its `MachineName`, a session by its `SessionId`, a factory by its name. | `factory`, `komrade` |
 | Overview, fleet view | Made | The daemon that holds it. There is one. | |
 
 ### Review
@@ -69,8 +70,8 @@ See [changes](../domains/changes.md) and [reviewing](../domains/reviewing.md).
 See [factories](../domains/factory.md).
 Their entities are not designed here.
 Two things are fixed.
-A factory is defined, and named by its name on the daemon that hosts it.
-The link from an issue to its changes names each change by its `ChangeId`, and only the factory of the issue keeps it.
+A factory is declared for the whole fleet, and named by its name there.
+The link from an issue to its changes is in the sessions that the factory declares: each names its owner, its repository and its branch, and only the factory writes that.
 
 ### HQ
 
@@ -132,8 +133,9 @@ Nothing in komrade is keyed by a number alone, and nothing that komrade keeps fo
 
 ### Session and machine
 
-A `SessionId` is given by the machine that starts a session, and is unique on that machine.
-Across the fleet a session is named by its machine and its ID.
+A `SessionId` is given when a session is made, by the daemon that makes or declares it.
+It is random and long enough to name one session in the whole fleet, so a declared session and the session on its machine have the same ID, and a session is named the same way from every machine.
+The machine it runs on is where it is, and no part of its name.
 
 A machine has two identifiers, and each has its place.
 The `MachineName` is what I chose, and it is how every other district names a machine.
@@ -155,11 +157,12 @@ Revisions start again with every run, so a revision means something only with it
 
 ## Defined, kept and live
 
-What komrade knows falls into three kinds, by where it lives and what a restart does to it.
+What komrade knows falls into four kinds, by where it lives and what a restart does to it.
 
 | Kind | What it is | Where | A restart |
 |---|---|---|---|
-| **Definition** | What I wrote, as text. komrade reads it and never writes it. | `~/.config/komrade/config.toml`, `machines.toml`, `hq.toml` | Reads it again. |
+| **Definition** | What I wrote, as text, about one machine or one app. komrade reads it and never writes it. | `~/.config/komrade/config.toml`, `machines.toml`, `hq.toml` | Reads it again. |
+| **Declared state**, later | What I want of the whole fleet: its machines, its sessions, its factories, each with a status that the machine running it writes. | The workspace of every daemon | Loads it, and catches up with the others. |
 | **Kept state** | What komrade made and must not lose. | The [workspace](../domains/reviewing.md#the-workspace), the session registry | Loads it. |
 | **Live state** | What komrade works out from the world, and can work out again. | Memory | Starts empty, and fills from git, the fleet and what was kept. |
 
@@ -167,6 +170,8 @@ What komrade knows falls into three kinds, by where it lives and what a restart 
 |---|---|
 | Projects, forges, review's settings | Definition |
 | The machines a daemon trusts and reaches | Definition, written by `komrade machine add` |
+| Which sessions and factories there are, where each is placed, and whether it runs or is suspended | Declared state, later. Never a file on a machine. |
+| What each machine runs, and whether it answers | The status of the declared state, later: written by that machine, and live in meaning. |
 | The settings of the app | Definition, written by the app's settings screen |
 | Sessions | Kept, by the registry of their machine |
 | Marks, kept diffs, review logs | Kept, in the workspace |
@@ -190,3 +195,4 @@ What komrade knows falls into three kinds, by where it lives and what a restart 
 - Whether a change should be the same change after its branch was deleted and made again.
   This document says yes.
 - [Where reviews live with several factories](../open-questions.md#where-reviews-live-with-several-factories), and with it which daemon gives the numbers of a review log.
+- [Where the declared state lives](../open-questions.md#where-the-declared-state-lives).

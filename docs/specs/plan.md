@@ -14,8 +14,8 @@ Everything about review feedback comes after it, and nothing in the first milest
 |---|---|---|
 | **1. What my sessions changed** | List my sessions and checkouts as an inbox, with their stacks. Show what each one changed, from git, and what a forge knows about it. Show the overview. Show what is new since my last look. | 1 to 13 |
 | **2. Reviews** | Take my feedback: comments, suggestions, threads and verdicts, kept durably by komrade. Hand a review to the session that wrote the code. | 14 to 17 |
-| **3. The fleet** | Do all of it for sessions on other machines. | 18 and 19 |
-| **Later** | Listen to GitHub instead of asking it, and speak to a Forgejo. | 20 and 21 |
+| **3. The fleet** | Take what I declare for the whole fleet: a session on a named machine or anywhere, suspended and resumed, each machine making its part true. Do everything of the first two milestones for sessions on other machines. | 18 to 22 |
+| **Later** | Listen to GitHub instead of asking it, and speak to a Forgejo. Factories, which are declared the same way, come with their own design. | 23 and 24 |
 
 Milestone 1 works without a forge after step 11, and without the internet from then on.
 Read and unread marks are part of it, because an inbox that cannot say what moved is a list.
@@ -52,16 +52,22 @@ flowchart LR
     S15 --> S16
   end
   subgraph M3["Milestone 3: the fleet"]
-    S18["18 fleet in the inbox"]
-    S19["19 changes on<br/>other machines"]
+    S18["18 declared sessions<br/>on one machine"]
+    S19["19 declared state<br/>across the fleet"]
+    S20["20 sessions on<br/>other machines"]
+    S21["21 fleet in the inbox"]
+    S22["22 changes on<br/>other machines"]
     S18 --> S19
+    S19 --> S20
+    S19 --> S21
+    S21 --> S22
   end
   S11 --> S14
   S6 --> S15
   S13 --> S17
   S15 --> S18
-  S12 --> S20["20 GitHub by webhooks"]
-  S13 --> S21["21 Forgejo"]
+  S12 --> S23["23 GitHub by webhooks"]
+  S13 --> S24["24 Forgejo"]
 ```
 
 ## Milestone 1: what my sessions changed
@@ -321,34 +327,73 @@ Depends on: 13.
 
 ## Milestone 3: the fleet
 
-### 18. The fleet in the inbox
+These steps build [the declared fleet](architecture/fleet-model.md).
+They are the fleet's own work, listed here because the last two bring it into HQ.
+A session started by hand, the session picker and the overview work unchanged through all of them.
+
+### 18. Declared sessions on one machine
 
 Delivers:
 
-- The fleet view holds the report of every machine the daemon added, so their worktrees and sessions are checkouts.
+- In `komrade_sessions`: a session as a resource with a spec and a status, on `kibernetika-apimachinery`, and what a pass decides for one session as a plain function.
+- A store of the workspace for the declared state, in `komrade_workspace_sqlite`.
+- In `komrade_sessions_server`: the reconcile loop of a daemon, on `kibernetika-controller-runtime`, for the sessions of its own machine: worktree, tmux session, status.
+- The daemon adopts the sessions that were started by hand, as declared sessions placed on its machine.
+- Suspend and resume: `komrade session suspend` and `resume`, and their operations.
+
+Depends on: 15.
+
+### 19. Declared state across the fleet
+
+Delivers:
+
+- Machines as resources, with their capacity: `komrade machine add` declares one, and `komrade machine set` changes it.
+- Two daemons bring each other's declared state up to date over the mesh, as [open questions](open-questions.md#where-the-declared-state-lives) settles it.
+  `komrade-protocol` gains what they say for it.
+- Each daemon writes the status of what it runs, and every daemon knows the sessions and worktrees of every machine from it.
+
+Depends on: 18, and on the decision about where the declared state lives.
+
+### 20. Sessions on other machines
+
+Delivers:
+
+- Placement: `komrade session start --on <machine>` and `--anywhere`, with the pick written into the session.
+- A daemon makes a session that is placed on it: it clones the repository when it has none, makes the worktree and starts the tmux session.
+- A machine refuses what is beyond its capacity, in the status.
+- `komrade attach` reaches a session on another machine, and such a session is mirrored as a local tmux session.
+
+Depends on: 19.
+
+### 21. The fleet in the inbox
+
+Delivers:
+
+- The fleet view of the sessions feature holds every machine, from the declared state and its status, so their worktrees and sessions are checkouts.
 - The inbox shows a change whose only worktree is on another machine, with the machine next to the session.
 - `T` and `⇧T` work for a session on another machine.
+- Starting, suspending and resuming a session from HQ, on any machine.
 
 Nothing in review changes in this step.
 
-Depends on: 15, and on the fleet's own work: [a machine that reports, and sessions on other machines](architecture/fleet.md#what-is-still-to-build).
+Depends on: 19.
 
-### 19. Changes on other machines
+### 22. Changes on other machines
 
 Delivers:
 
-- A machine's report carries what git knows of each of its changes, and a daemon answers a request for the diff of one of its worktrees, both read by `komrade_review_git` on that machine.
+- The status of a session carries what git knows of its change, and a daemon answers a request for the diff of one of its worktrees, both read by `komrade_review_git` on that machine.
 - `komrade-daemon` fills `LocalChanges` with an adapter that asks `komrade_review_git` for its own machine and the mesh for the others.
 - In the app: a checkout on another machine has its diff, and says so when its machine cannot be reached.
 
 Nothing in `komrade_review`, the API or the app changes in this step.
 Until it lands, a change on another machine shows what its forge knows.
 
-Depends on: 18.
+Depends on: 21.
 
 ## Later
 
-### 20. GitHub by webhooks
+### 23. GitHub by webhooks
 
 Delivers:
 
@@ -358,7 +403,7 @@ Nothing outside that crate and `komrade-github` changes.
 
 Depends on: 12, and on [how webhooks reach the daemon](open-questions.md#how-webhooks-reach-the-daemon).
 
-### 21. Forgejo
+### 24. Forgejo
 
 Delivers:
 
@@ -386,6 +431,6 @@ Depends on: 13.
 | Review actions | 14, in komrade and not on a forge. Merging: 17. |
 | Inline comments | 14, in komrade |
 | Sessions | 16 |
-| `komrade_review_feed_webhook` | 20, inside `komrade_review_github` |
+| `komrade_review_feed_webhook` | 23, inside `komrade_review_github` |
 | `komrade_sessions_api`, `_server`, `_client` | 15, next to today's `komrade-api-*` and not in their place |
-| — | 2, the checks. 5, removing the dropped crates. 8, `komrade_review_memory` and `komrade_events`. 10 and 19, the diff of a checkout through git. 11, marks, `komrade_workspace` and `komrade_workspace_sqlite`. 21, Forgejo. |
+| — | 2, the checks. 5, removing the dropped crates. 8, `komrade_review_memory` and `komrade_events`. 10 and 22, the diff of a checkout through git. 18 to 20, the declared fleet. 11, marks, `komrade_workspace` and `komrade_workspace_sqlite`. 24, Forgejo. |

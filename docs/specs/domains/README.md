@@ -6,7 +6,7 @@ Each document in this directory describes one district from the [town plan](../t
 |---|---|
 | [Changes, stacks and the inbox](changes.md) | Change, State, Pull request, Summary, Stack, Position, Checkout, Inbox, Reason, Group, Watching, Old, Forge adapter, Feed, Delivery |
 | [Reviewing](reviewing.md) | Mark, Read mark, Seen mark, Viewed mark, Content, Diff, File, Hunk, Line, New, Review, Draft review, Verdict, Thread, Anchor, Suggestion, Outdated, Review log, Kept diff, Review store, Workspace, Store, Workspace context |
-| [Fleet](fleet.md) | Machine, Mesh, Home, Forge, Repository, Worktree, Session, Project, Overview, Fleet view |
+| [Fleet](fleet.md) | Machine, Mesh, Home, Forge, Repository, Worktree, Session, Project, Overview, Fleet view, and later Resource, Spec, Status, Declared state, Placement |
 | [HQ](hq.md) | Selection, Panel, Focus mode, Command palette, Command, Keymap, Undo history, Setting, Recently opened, Connection |
 | [Factories](factory.md), later | Factory, Issue, Workflow, Orchestrator, Agent, and the chain from an issue to a review. At the level of the town plan only. |
 
@@ -33,12 +33,13 @@ The composition root and the mount belong to the [architecture](../architecture/
 | **Command palette** | The search field over actions, pull requests and places to go, opened with `⌘K`. |
 | **Content** | Everything about one change that the inbox leaves out: commits and files from git, description, checks and timeline from its forge. Fetched when the change is opened. |
 | **Daemon** | The komrade process of one machine. It manages the fleet of sessions and hosts the control plane. |
+| **Declared state** | Every resource of the fleet, with what I want of it and what is. Later. Declared once for the whole fleet, and kept by every daemon. |
 | **Delivery** | What a feed hands review: the summary of every open pull request of one repository. |
 | **Diff** | The files of a pull request as hunks of lines. |
 | **Draft review** | A review I have not finished. |
 | **Event** | A fact that a feature states: something that happened in it. The composition root routes it to the features that react. |
 | **Event bus** | What carries events inside one daemon, from the features to the routing of the composition root. In memory. |
-| **Factory** | A part of komrade, later, that turns work orders into changes by itself, with its own issues, workflows, orchestrator and agents. There can be several, each on one machine. Reviews are their quality control and are not their own. |
+| **Factory** | A part of komrade, later, that turns work orders into changes by itself, with its own issues, workflows, orchestrator and agents. There can be several. Each is declared for the fleet and names the machine it runs on. Reviews are their quality control and are not their own. |
 | **Feature** | A named part that a daemon mounts on its control plane, with its own operations and its own live state: `review`, later `sessions`. |
 | **Feed** | The contract through which pull requests reach review. The adapter of each forge fills it, by polling or by webhooks as it chooses. |
 | **Fleet** | Every machine I run sessions on, with its sessions and worktrees. |
@@ -66,13 +67,16 @@ The composition root and the mount belong to the [architecture](../architecture/
 | **Outdated** | A thread whose lines are changed or gone in the diff as it is now. |
 | **Overview** | Everything on one machine in one read, which its daemon serves to the session picker. It stays as it is. |
 | **Panel** | A part of the window that a key shows or hides: the inbox, the file tree, the overview. |
+| **Placement** | Where a session runs: a machine I name, or anywhere. A factory names its machine, and its sessions are placed there. |
 | **Position** | Where a change sits in its stack: `2/4`. |
 | **Project** | A named set of directories on one machine. Local to that machine. |
 | **Pull request** | What a forge knows about a change: its number, its title, its state, its checks, its description. |
 | **Read mark** | The head commit a change had when I last read it. |
 | **Reason** | Why a change is in the inbox: mine, stacked or below. |
 | **Recently opened** | The changes I opened last, listed once more on top of the inbox. |
+| **Reconciling** | What a daemon does all the time: compare what is declared for its machine with what is there, and act to close the gap. |
 | **Repository** | A project's code on a forge, the same from every machine: `github.com/cruxy-eu/komrade`. Its host says which forge it is on. |
+| **Resource** | Something I declare for the fleet: a machine, a session, a factory. It has a spec and a status. |
 | **Resync** | A message of a live stream that brings the whole state again, to a client that fell behind. |
 | **Review** | What I say about a change at one state: comments, a text and a verdict. komrade keeps it, and it is never posted to a forge. The district that holds all of this has the same name. |
 | **Review log** | Everything I wrote about one change: its reviews, its threads and their comments. The aggregate that the review store keeps. |
@@ -81,16 +85,19 @@ The composition root and the mount belong to the [architecture](../architecture/
 | **Run** | One life of a daemon, from start to stop, with a random ID. A revision means something in the run that gave it. |
 | **Seen mark** | The state of a change's diff when I last looked it through, kept with that diff. |
 | **Selection** | The change the window is about, and the file and line I am at. |
-| **Session** | A tmux session that works in a worktree. Named by its machine and its ID. |
+| **Session** | A tmux session that works in a worktree. Named by its `SessionId`. Later also a resource I declare, which a daemon makes into a tmux session on the machine it is placed on. |
 | **Setting** | A default of the app that a key overrides for the moment. |
 | **Snapshot** | The first message of a live stream: the whole state. |
+| **Spec** | What I want of a resource. I write it, from any machine. |
 | **Stack** | A tree of changes, each stacked on the one whose branch is its base. It exists with or without pull requests. |
 | **Stacked** | A change that builds on one of the inbox, and that no checkout of mine has. |
 | **State** | What git knows of a checkout at one moment: its base, its head commit, what is unpushed and uncommitted, and a hash of its diff. |
+| **Status** | What is, for a resource. Only the machine that runs the thing writes it. |
 | **Store** | Something that keeps the roots of one aggregate for a feature, behind a contract of that feature: it loads, saves and drops whole roots. |
 | **Strip** | The one line above the code with everything about the change that is not code. |
 | **Suggestion** | The lines a comment would put in place of the ones it is on. |
 | **Summary** | What review holds of every open pull request of a watched repository. |
+| **Suspended** | A session whose worktree is there and whose tmux session is not, because I said so. |
 | **Thread** | A conversation on a line, a range of lines or the change as a whole. Open, resolved or outdated. komrade's own. |
 | **Undo history** | The steps I can take back in the app: each an operation and its inverse. In memory, per window, lost on quit. |
 | **Unread** | A change without a read mark, or whose head commit is another one than its read mark names. |

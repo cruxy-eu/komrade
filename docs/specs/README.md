@@ -72,6 +72,10 @@ The daemon hosts the **Control plane** and mounts review on it as a **Feature**.
   Everything that shows or compares a diff takes either.
 - **A machine is the truth for its own sessions.**
   Only a machine knows whether its tmux session is alive, and what is in its worktrees.
+- **The fleet is declared, and tmux runs it.**
+  Later I say once, for all my machines, what runs where, and each daemon makes its part true.
+  What runs is a tmux session in a real worktree, and no container.
+  See [the declared fleet](architecture/fleet-model.md).
 - **State, not differences.**
   Every message of a live stream says what something is now.
   Applying one twice changes nothing, and a client that falls behind gets the whole state again.
@@ -93,7 +97,7 @@ The specs describe the target.
 |---|---|
 | 1. What my sessions changed | The inbox of my sessions and checkouts with their stacks, each one's diff from git, what a forge knows about it, the overview, and what is new since my last look. |
 | 2. Reviews | Comments, suggestions, threads and verdicts, kept by komrade, and handed to the session that wrote the code. |
-| 3. The fleet | Sessions on other machines, and their diffs. |
+| 3. The fleet | Sessions declared for the whole fleet and placed on any machine, suspended and resumed, and everything of the first two milestones for them. |
 | Later | GitHub by webhooks, and Forgejo. |
 
 ## What the design leaves out
@@ -113,7 +117,8 @@ komrade is meant to grow into agent software factories.
 There can be several, each on one machine.
 Issues are a factory's backlog, workflows and the orchestrator its production lines, agents its workers, and reviews its quality control.
 The [town plan](townplan/README.md#the-factories-build-on-the-others-and-none-builds-on-them) has factories as a district, marked later, with their contracts to the others, and [factories](domains/factory.md) says what one is at that level.
-The crates for it stay in the repository and are not part of this design: `komrade-factory`, `komrade-orchestrator`, `komrade-agent`, `komrade-issue`, `komrade-workflow`, `komrade-store-sqlite`, `komrade-counter`, `kibernetika-apimachinery` and `kibernetika-controller-runtime`.
+The crates for it stay in the repository and are not part of this design: `komrade-factory`, `komrade-orchestrator`, `komrade-agent`, `komrade-issue`, `komrade-workflow`, `komrade-store-sqlite` and `komrade-counter`.
+The two kibernetika crates are not among them any more: [the declared fleet](architecture/fleet-model.md) builds on them.
 Nothing here builds on them, and reviews work without a factory.
 The daemon still wires them in today (`komrade start`, `--orchestrator`, `/api/issues`), and this design leaves that as it is.
 One thing is prepared for them: a factory will act on komrade's own [reviews](domains/reviewing.md#reviews) of its changes, which it will hear of as [verdict events](architecture/events.md#verdicts).

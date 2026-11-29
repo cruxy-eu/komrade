@@ -240,7 +240,8 @@ For review that is five kinds of thing, each an [aggregate](#aggregates) behind 
   Another kind of store is another implementation of the same contracts, and no feature changes.
 - **A daemon has one workspace.**
   Mine is the one of the daemon the app talks to.
-  A daemon that hosts a factory keeps that factory's issues in its own.
+  A daemon keeps the issues of the factories that name its machine in its own.
+  Later every daemon also keeps the [declared state](fleet.md#declared-state) of the fleet there, which is the one thing that is the same in all of them.
 
 ### Reviews in a fleet
 
@@ -248,7 +249,7 @@ Every daemon has one workspace, and my reviews are in the workspace of the daemo
 
 - **All my reviews are there**, whichever [factory](factory.md) owns the change, and also when none does.
   Review never has to know who owns a change, and I can review with no other machine reachable.
-- **A factory keeps its issues in the workspace of its own daemon.**
+- **A factory keeps its issues in the workspace of the daemon of the machine it names.**
   Several factories on several machines are several workspaces.
 - **A factory on another machine is handed what I decided.**
   The verdict of a review reaches it with the review itself, over the mesh, and is handed over again until it has arrived.

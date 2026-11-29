@@ -97,7 +97,7 @@ The report of a machine to another daemon will carry it.
 ## Session
 
 A session is a tmux session that works in a worktree, with the prompt it was started with.
-Its identity is its machine and its `SessionId`.
+Its identity is its `SessionId`, which is given when it is made and is the same on every machine.
 Only its machine knows whether it is alive.
 
 | State | Meaning |
@@ -107,6 +107,33 @@ Only its machine knows whether it is alive.
 | Stale | Its worktree is gone. |
 
 A session knows the branch it was started on, so it counts as a [checkout](changes.md#checkout) of that branch even when it is stale.
+
+Later a session is also something I declare: see [declared state](#declared-state).
+
+## Declared state
+
+*Target.*
+What runs where is declared once for the whole fleet, and each machine makes its part true.
+How that works is in [the declared fleet](../architecture/fleet-model.md); these are its concepts.
+
+| Concept | Meaning |
+|---|---|
+| **Resource** | Something I declare: a machine, a session, a factory. |
+| **Spec** | What I want of a resource. I write it, through the CLI or HQ, from any machine. |
+| **Status** | What is. Only the machine that runs the thing writes it. |
+| **Declared state** | Every resource of the fleet, with its spec and its status. Every daemon keeps a copy. |
+| **Placement** | Where a session runs: a machine I name, or anywhere. A factory names its machine, and its sessions are placed there. |
+| **Binding** | The machine a session ended up on. It is decided once, and a session does not move. |
+| **Suspended** | A session whose worktree is there and whose tmux session is not, because I said so. Resuming starts it again in the same worktree. |
+| **Reconciling** | What a daemon does all the time: compare what is declared for its machine with what is there, and act. |
+| **Adopting** | A daemon declaring, for me, a session that I started by hand on its machine. |
+
+- **Nothing about the fleet is in a file on a machine.**
+  A machine's own configuration says what is about that machine alone: its relay, its directories, the projects whose worktrees the picker lists.
+- **A declared session and a session on its machine are two things.**
+  The first is what I want, and the second is the worktree and the tmux session that a daemon makes from it.
+  A session started by hand has the second at once, and gets the first when its machine adopts it.
+- **tmux in a real worktree is what runs**, on every machine.
 
 ## Project
 
@@ -123,7 +150,7 @@ The inbox groups by repository, and borrows the project's name: see [groups](cha
 
 ## Fleet view
 
-The fleet view is what a daemon knows about its whole fleet at one moment: its own machine and every machine it added, each with its projects, its worktrees and its sessions.
+The fleet view is what a daemon knows about its whole fleet at one moment: every machine, each with its worktrees and its sessions.
 
 ```mermaid
 flowchart LR
@@ -131,16 +158,16 @@ flowchart LR
     FV["Fleet view"]
   end
   own["Own machine<br/>registry · worktrees · tmux"] --> FV
-  dev["devbox<br/>over the mesh"] -.->|later| FV
-  FV -->|checkouts| RV["Review"]
+  dev["devbox<br/>its status, over the mesh"] -.->|later| FV
+  FV -->|checkouts, as events| RV["Review"]
   FV -.->|live stream, later| APP["HQ"]
 ```
 
-- **Every machine reports for itself.**
-  A machine is the source of truth for its own sessions and worktrees, and nothing is copied between machines but that report.
-- **The view is a merge of reports.**
-  It holds the last report of each machine, and whether the machine is reachable.
-  A machine that stops answering keeps its last report, marked as old.
+- **Every machine speaks for itself.**
+  A machine is the source of truth for its own sessions and worktrees.
+  Later it says so as the status of the [declared state](#declared-state), which every daemon has a copy of.
+- **The view holds the last that each machine said**, and whether the machine answers.
+  A machine that stops answering keeps what it last said, marked as old.
 - **The view says what my checkouts are, as an event.**
   Each worktree with a branch and a repository is a checkout, and so is each session.
   When they change, the fleet states `CheckoutsChanged`, and the daemon [routes it](../architecture/events.md) to review.
@@ -148,7 +175,7 @@ flowchart LR
 Today a daemon knows one machine, its own.
 Its [overview](../architecture/fleet.md#worktrees-projects-and-the-overview), `GET /api/overview`, serves that to the session picker, and stays exactly as it is.
 The fleet view comes next to it, as a feature on the control plane with a live stream, [later](../architecture/control-plane.md#sessions-later).
-Reports from other machines come with [the fleet's own work](../architecture/fleet.md#what-is-still-to-build).
+Other machines come with [the fleet's own work](../architecture/fleet.md#what-is-still-to-build).
 
 ## Aggregates
 
@@ -161,7 +188,7 @@ They already keep to the rule that [a store works on a whole root](changes.md#ag
 | | |
 |---|---|
 | **Root** | `Session`, in `komrade-session`. |
-| **Identifier** | Its `SessionId`, on its machine. Across the fleet: its machine and its `SessionId`. |
+| **Identifier** | Its `SessionId`. |
 | **Entities** | None. |
 | **Value objects** | The path of its worktree, its branch, its prompt, when it was made, the branch and the worktree it was started from, the name of its tmux session (`PtyName`), and its owner. |
 | **Store** | `SessionStore`, the port in `komrade-session`: save a session, get one, list them, find them by a loose query, remove one. `Registry` keeps one file for each session in the data directory of its machine. |
@@ -187,6 +214,26 @@ Invariants:
 - A name is there once, and so is a machine ID.
 - A daemon is not in its own list.
 
+### Resource
+
+*Target.*
+
+| | |
+|---|---|
+| **Root** | A resource of the [declared state](#declared-state): a `Machine`, a `Session` or a `Factory`. |
+| **Identifier** | Its kind and its name: a `MachineName`, a `SessionId`, the name of a factory. |
+| **Entities** | None. |
+| **Value objects** | Its spec, its status, and its `ObjectMeta`: when its deletion was asked for, and who still has to clean up. A spec names a `Repository`, a `BranchName`, a `MachineName`. |
+| **Store** | A store of the [workspace](reviewing.md#the-workspace), for the declared state: load every root, save one root, drop one root. |
+
+Invariants:
+
+- A spec is written by me, or by the factory that owns the session.
+  A status is written by the machine that runs the thing, and by nobody else.
+- A session that is bound to a machine stays bound to it.
+- A session that a factory owns is placed on the machine that the factory names.
+- A resource whose deletion was asked for goes only when nobody is left to clean up.
+
 ### What is no aggregate
 
 | Thing | Why |
@@ -203,6 +250,8 @@ Decided:
 - Sessions and worktrees come from the daemon.
 - A daemon manages the fleet of sessions, and nothing else.
 - A session, its worktree and its pull request may be on different machines.
+- Later, sessions and factories are declared once for the fleet, a factory names its machine, and my own sessions can be placed on any machine.
+- tmux in a real worktree stays what runs.
 - The session picker, the overview behind it and the menu bar item are not changed.
 
 Open:

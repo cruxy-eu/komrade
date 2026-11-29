@@ -1,7 +1,8 @@
 # Sessions, machines and the mesh
 
 komrade runs sessions in tmux, in worktrees, on any number of machines.
-This document describes that part: what a daemon is, how a session lives in tmux, how machines find and trust each other, and what is still to build before a session runs on another machine.
+This document describes that part as it is: what a daemon is, how a session lives in tmux, how machines find and trust each other, and what is still to build before a session runs on another machine.
+How the fleet is meant to work once that is built is in [the declared fleet](fleet-model.md).
 
 Most of it exists today.
 What does not is marked *target*.
@@ -27,8 +28,8 @@ Built:
 
 Target:
 
-- A machine reports its sessions and worktrees to the daemons that added it.
-- A session starts on another machine, and `komrade attach` reaches it.
+- Sessions and factories are declared once for the whole fleet, and each daemon makes true what is placed on its machine: [the declared fleet](fleet-model.md).
+- A session runs on another machine, and `komrade attach` reaches it.
 - The [fleet view](../domains/fleet.md#fleet-view) becomes a feature on the control plane.
 
 The order is under [what is still to build](#what-is-still-to-build).
@@ -169,24 +170,28 @@ Installing and starting the daemon on a machine is the user's job.
 
 *Target.*
 The fleet has one machine until these exist.
-They are the fleet's own work, and [the plan](../plan.md) lists them only where it waits for them: [step 18](../plan.md#18-the-fleet-in-the-inbox) waits for the first two.
+They build [the declared fleet](fleet-model.md), in this order, and [the plan](../plan.md#milestone-3-the-fleet) has a step for each.
 
-1. **A machine reports.**
-   `komrade-protocol` gains the report of a machine: its projects, its worktrees with their branch and their [repository](../domains/fleet.md#repository), and its sessions with whether each is alive.
-   For komrade HQ it also carries [what git knows](../domains/changes.md#what-git-knows) of each change, and a daemon answers a request for the diff of one of its worktrees.
-   A daemon asks every machine it added, and keeps the last report of each.
-2. **The fleet view.**
-   The merged reports, served to clients as [the sessions feature](control-plane.md#sessions-later).
+1. **Declared sessions on one machine.**
+   A session is a resource with a spec and a status, kept in the workspace.
+   The daemon reconciles the sessions of its own machine, adopts the ones started by hand, and suspends and resumes.
+2. **Declared state across the fleet.**
+   Machines are resources.
+   Two daemons bring each other's declared state up to date over the mesh, and each machine writes the status of what it runs.
+   The status takes the place of a report: every daemon knows the sessions and worktrees of every machine from it.
 3. **Sessions on other machines.**
-   `komrade session start --on <machine>` starts a session there, and a machine refuses a start beyond its capacity.
-4. **Attach from anywhere.**
+   A session is placed on a named machine, or anywhere, and that machine clones, makes the worktree and starts the tmux session.
    `komrade attach <query>` searches the sessions of every machine, with today's matching: ID prefix, directory, branch, words of the prompt.
    A local session switches the tmux client.
    A session on another machine opens a stream over the mesh that carries input and resizes one way and the terminal's bytes the other.
-5. **Mirrors.**
+4. **Mirrors.**
    Each session on another machine appears as a local tmux session whose window runs `komrade attach <id>`, so `C-b s` stays complete.
+5. **For komrade HQ.**
+   The status of a session carries [what git knows](../domains/changes.md#what-git-knows) of its change, and a daemon answers a request for the diff of one of its worktrees.
 
-How requests, streams and terminal bytes are framed on the mesh is decided with the first of these.
+Factories are declared the same way, and come with the factory.
+
+How requests, streams and terminal bytes are framed on the mesh is decided with the first of these that needs it.
 See [open questions](../open-questions.md#the-machine-protocol).
 
 ## Code between machines
@@ -203,7 +208,7 @@ A diff that a daemon sends to another one is for reading: it is shown, and never
 | CLI, picker → own daemon | Unix socket, today's API | Sessions, the overview, machines, pairing |
 | HQ → own daemon | Unix socket, the [control plane](control-plane.md) | Review, later the fleet view |
 | Menu bar item → own daemon | TCP on loopback | Health, and what to poll |
-| Daemon → daemon | The mesh, `komrade-protocol` | Pairing and reachability today; reports, starts, attach and the diff of a worktree later |
+| Daemon → daemon | The mesh, `komrade-protocol` | Pairing and reachability today. Later: the declared state of the fleet with its status, attach, the diff of a worktree, and a finished review for a factory elsewhere. |
 | Daemon → GitHub | `komrade-github`, with my login | Pull requests, for the overview and for review. No review is sent. |
 | Daemon → Forgejo, later | Its adapter, with a token | Pull requests |
 | Daemon → its own worktrees | git | What each checkout holds: review's first source |

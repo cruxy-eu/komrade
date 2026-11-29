@@ -57,7 +57,7 @@ flowchart LR
 |---|---|
 | The fleet's `CheckoutsChanged` | Review's input `CheckoutsChanged`. |
 | Review's `ChangeMoved` and the others | Nothing yet. They are there for whoever comes: the factory, a notification. |
-| Review's `ChangeApproved` and `ChangesRequested`, later | Nothing while no factory claimed the change. Otherwise an input of the factory that did: see [verdicts](#verdicts). |
+| Review's `ChangeApproved` and `ChangesRequested`, later | Nothing while no factory owns the change. Otherwise an input of the factory that does: see [verdicts](#verdicts). |
 
 ## Verdicts
 
@@ -79,10 +79,10 @@ When I finish a review, review states what I decided as an event about one chang
 [Factories](../domains/factory.md), later, are the listeners these are for.
 There can be several, and a change belongs to one of them at most.
 
-- **A factory says which changes are its own.**
-  It keeps the link from its issues to their changes, and nobody else does.
-- **The root hands a verdict to the factory that claimed its change.**
-  A verdict of a change that no factory claimed goes nowhere.
+- **The declared state says which factory owns a change.**
+  A factory declares the sessions it starts, each with its owner, its repository and its branch.
+- **The root hands a verdict to the factory that owns its change.**
+  A verdict of a change that no factory owns goes nowhere.
   The route is one arm of the root's `match`, and review has no part in choosing.
 - **The factory decides.**
   Changes requested sends the work back to the agent: the rework loop.
@@ -96,7 +96,7 @@ sequenceDiagram
   participant L as Fleet
 
   R->>D: ChangesRequested(change, review 3, state)
-  Note over D: Which factory claimed this change?
+  Note over D: Which factory owns this change?<br/>The declared state says.
   D->>F: an input of that factory
   Note over F: This change is of issue 42.<br/>Back to the agent.
   F->>L: send the review to the session of the change
@@ -115,8 +115,8 @@ What crosses the mesh is that kept fact, and it is handed over until it has arri
 
 | Step | Who | Does |
 |---|---|---|
-| 1 | A machine that hosts factories | Says, with what it reports, which changes its factories own. |
-| 2 | The daemon I review on | Hands that machine each finished review of those changes, with the review itself. |
+| 1 | The daemon I review on | Looks the change up in the [declared state](fleet-model.md#which-factory-owns-a-change): its session names the factory that owns it, and the factory names its machine. |
+| 2 | The daemon I review on | Hands that machine each finished review of that factory's changes, with the review itself. |
 | 3 | The machine | Confirms what it has. What is not confirmed is handed over again, also after either side was off. |
 | 4 | The machine's own daemon | Puts each one on its bus as the verdict event, and routes it to the factory of the change. |
 
@@ -143,7 +143,7 @@ It is in memory, and that is all it is for now.
   The bus carries facts between features inside a daemon.
   The control server reads neither events nor the bus.
 - **It does not cross machines.**
-  Daemons exchange what they know as state: a machine's report, the diff of a worktree, and later a [finished review for a factory elsewhere](#verdicts-on-another-machine).
+  Daemons exchange what they know as state: the [declared state](fleet-model.md) of the fleet with its status, the diff of a worktree, and later a [finished review for a factory elsewhere](#verdicts-on-another-machine).
   Whether anything should travel over the mesh as an event is [open](../open-questions.md#events-across-machines), and nothing in the three milestones depends on it.
 
 ## What it replaces

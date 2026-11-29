@@ -146,6 +146,62 @@ Nothing in the three milestones depends on it: there is one workspace, with the 
 
 ### About the fleet
 
+#### Where the declared state lives
+
+Sessions and factories are [declared once for the fleet](architecture/fleet-model.md).
+Where is that kept, so that it is there when any one machine is off?
+
+**Recommendation: every daemon keeps all of it, and daemons bring each other up to date over the mesh.**
+No machine is special, so the laptop can sleep and a devbox can be shut down.
+It needs the home network and nothing else, and I can declare from wherever I am.
+Two copies that changed while apart are settled per resource: the later spec holds as a whole, and a status has one writer, the machine that runs the thing.
+
+One machine that is always on is simpler, with one writer and nothing to merge.
+It stops everything that looks or declares while that machine is off, and a small fleet has no such machine.
+
+A git repository of declarations gives history and review of every change.
+It needs a forge to spread, and it cannot hold status, so it would be a second place next to the first.
+It stays possible as a way to write the declarations out and read them back.
+
+This is the largest call in the fleet's design, and it wants a decision before the fleet's steps start.
+
+#### How "anywhere" picks a machine
+
+A session of mine can be placed "anywhere".
+
+**Recommendation: the daemon where I declared it picks once: a machine that answers and has room, then one that has the repository already, then the one with the fewest sessions.**
+One daemon decides, so two machines never both take it.
+The choice is written into the session and never changes, because the worktree is then on that machine.
+A smarter choice, by load or by labels, can take its place behind the same step.
+
+#### Credentials that agents never see
+
+A session today uses the logins of its machine: git, and `gh`.
+An agent in that session can read them.
+
+**Recommendation: later, a credential is declared by reference, held by a daemon, and used by the daemon for what needs it.**
+Asking a forge is that way already: the daemon asks, and no session does.
+Pushing a branch and opening a pull request would become things a session asks its daemon for.
+It changes how an agent works with git, so it wants a design of its own, and nothing here depends on it.
+
+#### Whether forges are declared too
+
+A forge other than `github.com` is named in the global configuration of a machine, as decided.
+With a declared fleet it could be a resource, declared once like a factory.
+
+**Recommendation: leave it in the global configuration until a second machine asks a forge.**
+One machine asks forges today: the one I review on.
+When a factory's machine has to, declaring the forge once is the same step as declaring the factory.
+
+#### Whether the feature keeps the name `sessions`
+
+The fleet's feature on the control plane is called `sessions`, in `komrade_sessions_*`, as the epic named it.
+It now serves machines and factories too.
+
+**Recommendation: keep the name.**
+Sessions are what it is for, and a rename touches the control plane's paths and four crates for nothing a user sees.
+
+
 These belong to milestone 3.
 
 #### Events across machines
@@ -157,14 +213,15 @@ So one thing a feature says must reach another machine.
 **Recommendation: no bus between machines; a verdict crosses the mesh as a kept fact that is handed over until it has arrived.**
 An event that was missed is gone, and a verdict must not be missed: a machine can be off when I finish a review.
 A verdict is a finished review, and finished reviews are kept.
-So the daemon I review on hands a factory's machine the finished reviews of the changes that machine claimed, and remembers how far that machine has confirmed.
+So the daemon I review on hands a factory's machine the finished reviews of that factory's changes, and remembers how far that machine has confirmed.
+Which factory owns a change, and on which machine it runs, is in the [declared state](architecture/fleet-model.md#which-factory-owns-a-change) that every daemon has.
 On the other side, the daemon puts each one on its own bus as the verdict event, and its factories never know it came from elsewhere.
 
-Three things follow, and each is the fleet's to settle:
+Two things follow:
 
 - The daemon I review on must reach the factory's machine, so it must have added it.
-- A machine says which changes its factories own, with what it reports.
-- What machines owe each other stays state, a report, a diff, a finished review, and no other event crosses the mesh until a use asks for it.
+- What machines owe each other stays state: what is declared and its status, a diff, a finished review.
+  No other event crosses the mesh until a use asks for it.
 
 #### The machine protocol
 
@@ -230,6 +287,8 @@ These were put to Tom while the specs were written, or came from him.
 | There is one workspace context for all stores. When the factory comes back, its stores of issues and counters become stores of `WorkspaceContext`, and `komrade-store-sqlite` is folded into `komrade_workspace_sqlite`: one SQLite database and one crate. Until then review does not build on `komrade-store-sqlite`. | That crate stands on `komrade-issue`, `komrade-workflow`, `komrade-counter` and kibernetika, which stay out of review's path, and issues and reviews belong on the same machine. No step of the plan does it, since the factory is out of scope. | [The workspace context](architecture/crates.md#the-workspace-context) |
 | A change with a checkout shows the checkout's diff, also when its pull request is behind. | Approved as proposed. | [Where a diff comes from](domains/changes.md#where-a-diff-comes-from) |
 | Merging is an optional action of a forge, in step 17. | Approved as proposed. | [Forges](domains/changes.md#forges) |
+| The fleet is declared: factories, with the machine each runs on, and sessions, with where they run, are declared once for the whole fleet and never in a file on a machine. A factory names its machine and its sessions run there; my own sessions can be placed on any machine. | Tom: "I do want to say: this factory runs on this machine, so its sessions go there. But my own sessions can get spread across machines. Sort of like Kubernetes." "I don't want the factory config to live on the daemon machine." | [The declared fleet](architecture/fleet-model.md) |
+| tmux stays the runtime: every session is a tmux session in a real worktree that I can attach to. Containers, sandboxes and a Kubernetes cluster are no goals. | Tom: "I want to keep my tmux." | [tmux stays the runtime](architecture/fleet-model.md#tmux-stays-the-runtime) |
 | There can be several factories. Each has its own issues, workflows, orchestrator and agents, and runs on one machine; a change belongs to one factory at most. | Tom: "There can be multiple factories." | [Factories](domains/factory.md) |
 | Events carry what makes sense for each, and the bus is in memory for now, behind a seam that a Redis or a Kafka can fill later. | Tom: "Just start simple for now, let the events carry what makes sense. It does not need to be perfect yet." | [The bus](architecture/events.md#the-bus) |
 

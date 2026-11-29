@@ -21,12 +21,13 @@ They belong to [review](reviewing.md#reviews), which works with no factory at al
 
 ## Several factories
 
-- **A factory has a name**, and is defined on the daemon that hosts it.
-  It says there which repositories it works on, by their remotes.
+- **A factory is declared once, for the whole fleet.**
+  It has a name, the machine it runs on, and the repositories it works on, by their remotes.
+  It is a resource of [the declared fleet](../architecture/fleet-model.md), and no file on any machine defines it.
 - **Each factory has its own issues, its own workflows, its own orchestrator and its own agents.**
   Two factories share none of them.
-- **A factory runs on one machine.**
-  Several factories can run on one machine, or each on its own.
+- **A factory names its machine, and its sessions run there.**
+  Several factories can name one machine, or each its own.
   A factory on a machine that stays on lets a laptop sleep while agents work.
 - **A change belongs to one factory at most**, through its issue.
   The changes of sessions I started myself belong to none.
@@ -51,8 +52,8 @@ flowchart LR
 - **A review is about one change.**
   It never names an issue or a factory.
 - **A factory owns the link between its issues and their changes.**
-  It started the sessions, so it knows which branch came from which issue.
-  Nothing outside the factory keeps that link.
+  It started the sessions, and says so when it declares them: each names the factory and the issue that own it.
+  Everyone else reads that link, and nobody else writes it.
 
 ## What a verdict does
 
@@ -68,10 +69,11 @@ What "moves on" means is a matter of the workflow, and of a factory's own design
 
 - **Review does not pick the factory.**
   A verdict names a change.
-  Each factory says which changes are its own, and the daemon hands a verdict to the factory that claimed its change.
+  The session that a factory started is declared with its owner, its repository and its branch, so the declared state of the fleet says which factory owns which change.
+  The daemon reads that, and hands a verdict to the factory of its change.
 - **A factory can be on another machine than the one I review on.**
-  Its machine says, with what it reports, which changes its factories own.
-  The daemon I review on hands that machine the verdicts of those changes, with the review itself, and hands one over again until the machine says it has it.
+  The declared state says which machine: the one the factory names.
+  The daemon I review on hands that machine the verdict, with the review itself, and hands it over again until the machine says it has it.
   A verdict is a finished review, which is kept, so it can always be handed over again.
   See [verdicts on another machine](../architecture/events.md#verdicts-on-another-machine).
 
@@ -81,7 +83,8 @@ Every daemon has one [workspace](reviewing.md#the-workspace), and each thing is 
 
 | Thing | Lives in the workspace of |
 |---|---|
-| The issues and counters of a factory | The daemon that hosts the factory. |
+| The issues and counters of a factory | The daemon of the machine that the factory names. |
+| The declared state of the fleet: machines, sessions, factories | Every daemon. |
 | My reviews and my marks, of every change | The daemon I review on: the one the app talks to. |
 
 - **My reviews are in one place, whoever owns the change.**
@@ -95,7 +98,7 @@ This is a recommendation, and it differs from "reviews belong where the factory 
 
 ## What this leaves out
 
-A factory's own design is not here: what an issue holds, how a workflow is written, how an orchestrator decides, how a factory is configured, and its crates.
+A factory's own design is not here: what an issue holds, how a workflow is written, how an orchestrator decides, and its crates.
 The crates that exist for it [wait](../README.md#future-the-agent-software-factory), no step of [the plan](../plan.md) builds it, and nothing of the three milestones depends on it.
 
 Open:
