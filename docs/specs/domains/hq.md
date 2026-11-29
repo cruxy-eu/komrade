@@ -1,0 +1,261 @@
+# HQ
+
+HQ is the desktop app: where I oversee the fleet, its sessions and what they changed.
+Its crates are `komrade_hq` and `komrade_hq_state`.
+It is how I look at review.
+It is a native window, in the dark and dense look of Linear, and every part of it answers to a key.
+The chosen design is the mockup [`pr-review-v2.html`](../pr-review-v2.html).
+
+The app holds no state of review.
+It holds what I look at, and this document describes that: the concepts of the app as state, before anything is drawn.
+
+## The window
+
+```text
+┌ inbox ─────────┬ strip: status · #104 · title · checks · review · 1/4 · session ┐
+│ cruxy/komrade  ├ file tree ─┬ code ─────────────────────────────────────────────┤
+│ ● #104 …       │ stream.rs  │ @@ -38,14 +38,32 @@                               │
+│ ●  └ #105 …    │ serde.rs   │   38  38   pub async fn serve(…)                  │
+│ cruxy/gmq      │            │   39     − let mut changes = …                    │
+│   #412 …       │            │       39 + // Subscribe before the snapshot, …    │
+└────────────────┴────────────┴ hints: J K next/prev · N P file · I overview ─────┘
+```
+
+| Part | Shows |
+|---|---|
+| **Inbox** | The [inbox](changes.md#inbox) of review, as a narrow list. There is no other navigation. |
+| **Strip** | Everything about the selected change that is not code, on one line: its branch and its base, what is unpushed and uncommitted, its position in its stack and its session. When a forge knows a pull request for it: its number, its title, its state and its checks, and whether that is old. Later, my last verdict. |
+| **File tree** | The files of the change, new ones first, with what is viewed. |
+| **Code** | The [diff](reviewing.md#diff) of one file. It gets all the room that is left. |
+| **Overview** | The description, the stack and the timeline. It slides over the code and goes away again. |
+| **Hints** | The keys that work right now. |
+
+## Selection
+
+The selection is the one change the window is about, and the file and the line I am at inside it.
+
+- **Moving through the inbox selects.**
+  `J` and `K` go to the next and the previous change, and the rest of the window follows at once.
+- **A selection survives a change.**
+  When the inbox changes under it, the selection stays on the same change.
+  When that change leaves the inbox, the selection goes to the row that took its place.
+- **A selected change opens on its files**, on the first file that is [new since my last look](reviewing.md#new-since-my-last-look).
+  A [setting](#settings) can open it on all files, or on the overview.
+- **`N` and `P` go to the next and the previous file.**
+  `2 of 3 new` in the strip says where I am.
+
+## The inbox list
+
+The app arranges what review hands it.
+
+- **Groups come in the order I worked.**
+  The group of the change I opened last is first, and the other groups follow in the order review lists them.
+- **Recently opened comes on top.**
+  The changes I opened last are listed once more above the groups, as many as a setting says.
+  The app remembers them in a file of its own.
+- **`Unread` and `All` are two views of the same list.**
+  Unread keeps a stack whole when one change of it is unread.
+- **`/` searches by words in any order**, over the number, the title, the branch, the author, the name of the group and its aliases, and the labels of the checkouts.
+  Groups stay visible while one of their rows matches.
+  It is the rule of the session picker.
+- **A stack is drawn as a tree**, each change indented under the one it is stacked on.
+- **A change without a pull request is a row like any other.**
+  It has a branch mark instead of a number, and opens on its diff the same way.
+
+## Panels
+
+A panel is a part of the window that can be shown or hidden.
+Each one toggles with a key.
+
+| Panel | Key |
+|---|---|
+| Inbox | `\` |
+| File tree | `⌥F` |
+| Overview | `I` |
+
+- **A setting decides the default, a key overrides it on the spot.**
+- **The overview remembers where I was.**
+  `I` slides it over the code, and `I` again drops back into the diff at the same line.
+- **A hidden file tree becomes a dropdown** in the strip, and `⌘P` finds a file by name.
+
+## Focus mode
+
+Focus mode gives the code the whole width.
+`F` hides the inbox and the file tree, and the diff becomes split when the window is wide enough.
+
+- **The inbox still works while it is hidden.**
+  `J` and `K` move through it, and the strip shows `1 of 6 unread`.
+- **`F` again brings back what was open before.**
+
+## Command palette
+
+The command palette opens over everything, with `⌘K`.
+It is one search field over three kinds of entries, in this order:
+
+| Kind | Entries |
+|---|---|
+| **Actions** | What I can do with the selected change: mark it seen, mark it unread, open its session. Later: review, approve, request changes, send the review to its session. When it has a pull request: open it on its forge, and later merge it. |
+| **Changes** | Every change of the inbox, to go to. |
+| **Go to** | Places to go: a view of the inbox such as *Needs my review*, a panel, the settings. |
+
+- **The selected change is its context.**
+  The palette says which one that is, and the actions are about it.
+- **It searches by words in any order**, like the inbox.
+- **Every entry shows its key**, so the palette teaches the keymap.
+- **An action that cannot be done now is not offered.**
+  Opening a change on its forge is not offered when no forge knows it, and merging is not offered when the forge cannot be asked.
+
+## Keymap
+
+Every action of the app is a named command, and a key is bound to a command.
+A click, a key and an entry of the palette all run the same command.
+The bindings are fixed in the first version.
+
+| Key | Command |
+|---|---|
+| `J` / `K` | Next and previous change |
+| `N` / `P` | Next and previous file |
+| `/` | Search the inbox |
+| `⌘K` | Command palette |
+| `⌘P` | Go to a file |
+| `\` | Toggle the inbox |
+| `⌥F` | Toggle the file tree |
+| `I` | Toggle the overview |
+| `F` | Focus mode |
+| `V` | Mark the file as viewed |
+| `⌘Z` | [Undo](#undo-and-redo) |
+| `⇧⌘Z` | Redo |
+| `C` | Comment on the line, later |
+| `R` | I have seen this: set the seen mark. Later, finish the review |
+| `⇧A` | Approve, later |
+| `⇧R` | Request changes, later |
+| `T` | Open the session of the change |
+| `⇧T` | Send the review to its session, later |
+| `S` | Go to the stack, in the overview |
+
+## Undo and redo
+
+`⌘Z` takes back the last thing I set in this window, and `⇧⌘Z` sets it again.
+
+Undo reverses what I set, and never what happened.
+
+| Undo takes back | Undo does not take back | Why not |
+|---|---|---|
+| Marking a change read or unread. | Finishing a review. | It tells others: an event goes out that an agent or the factory may act on. I write another review instead. |
+| Marking a change seen. | Sending a review to a session. | The agent has it. |
+| Marking a file viewed, or not viewed. | Merging a pull request. | It happened on a forge. |
+| Changing a setting. | Moving through the inbox or the files, and showing or hiding a panel. | Each has a key that goes back, and undo that jumps the selection around would surprise. |
+| Later, in a draft: adding, changing or deleting a comment, resolving or reopening a thread. | A refresh, and anything komrade did by itself. | I did not set it. |
+
+- **The history is the window's, in memory.**
+  `komrade_hq_state` holds it.
+  It is lost when the app quits, and nothing of it is kept or sent anywhere.
+- **It holds as many steps as `undo_depth` says**, 100 until someone sets it.
+  The oldest step goes when a new one would be one too many.
+- **One gesture is one step**, because one gesture is one operation.
+- **A step is an operation and its inverse.**
+  The app does not guess the inverse.
+  The answer to an operation says what was there before: the read mark that a `mark-read` replaced, the seen mark that a `mark-seen` replaced.
+  Undo sends the operation that puts that back.
+- **A gesture that changed nothing leaves no step.**
+  Marking read what was read is one.
+- **A new change ends what could be redone.**
+- **One undo or redo goes out at a time.**
+  While one waits for its answer, `⌘Z` and `⇧⌘Z` do nothing.
+- **A step goes with its change.**
+  When a change leaves the inbox, the steps about it are dropped.
+- **It survives a stream that drops, and a daemon that starts again.**
+  Marks are kept by the daemon, so a step still fits what the daemon holds.
+- **Undo puts back what I had set, even if the change moved on.**
+  Undoing a `mark-seen` after the agent committed again sets the seen mark to the state it had before, and the diff then shows more as new.
+- **While a text field has the focus, `⌘Z` and `⇧⌘Z` belong to the text.**
+
+The inbox has no "dismiss": a change leaves it when its branch has no checkout and no pull request any more, and nothing I press removes one.
+
+## Settings
+
+A setting is a default that a key can override for the moment.
+The app keeps the settings in a file of its own, `hq.toml`, in komrade's configuration directory.
+
+| Setting | Values | Default |
+|---|---|---|
+| Open a change on | The files since my last look, all files, the overview | The files since my last look |
+| Inbox while reading | Always shown, hidden when the code has focus, always hidden | Hidden when the code has focus |
+| File tree | Beside the code, hidden with a dropdown in the strip | Beside the code |
+| Diff | Unified, split, split when wide enough | Split when wide enough |
+| Overview | Slides over the code, replaces it | Slides over the code |
+| Opening a change marks it read | Yes, or only once every file is viewed or I marked it seen | Yes |
+| Recently opened | How many changes are listed on top | 5 |
+| `undo_depth` | How many steps the undo history holds | 100 |
+
+Settings are the app's own.
+Review knows none of them: the app turns "opening marks it read" into the operation that [sets a read mark](reviewing.md#read-mark).
+
+## Connection
+
+The app follows the live stream of its [home](fleet.md#mesh) daemon.
+
+| State | The app shows |
+|---|---|
+| Live | The inbox as review has it. |
+| Connecting | What it held last, marked as old, while it tries again. |
+| No daemon | That no daemon answers, and how to start one. |
+| Not served | That the daemon is older than the app and does not serve review. |
+
+- **The app never shows an empty inbox for a broken connection.**
+  It keeps what it held and says how old that is.
+- **A stream that opens again starts with a snapshot**, and the selection stays where it was.
+
+## The app as state
+
+All of the above is state and rules, and none of it needs a window.
+The crate `komrade_hq_state` holds it: the selection, the panels, focus mode, the search, the palette, the keymap, the undo history, the settings and the state of the connection.
+
+It takes two kinds of input: a command that I gave, and a message that a live stream or an answer brought.
+It returns what the window shows now, and which operations to send.
+A test drives it with plain function calls, and the gpui code around it only draws and listens.
+See [the crate layout](../architecture/crates.md#the-app-is-state-and-a-shell).
+
+## Aggregates
+
+The app holds one aggregate, and it is all in memory.
+
+| | |
+|---|---|
+| **Root** | `Hq`, in `komrade_hq_state`: the state of one window. |
+| **Identifier** | The window. There is one. |
+| **Entities** | None. |
+| **Value objects** | The selection (a `ChangeId`, a file, a line), the panels that are shown, focus mode, the search, the state of the palette, the keymap, the state of the connection, the [undo history](#undo-and-redo), and what review last sent, as the wire types hold it. |
+| **Store** | None. It is live state, and a window that opens again starts from what the stream brings. |
+
+Two small things outlive the window, and each is a root of its own:
+
+| Root | Holds | Kept by |
+|---|---|---|
+| `Settings` | The value of each setting. | `komrade_hq`, in `hq.toml`. It is read whole and written whole. |
+| `RecentlyOpened` | The changes I opened last, in order. | `komrade_hq`, in a file in the data directory, whole. |
+
+They are the app's own files, and no stores of the [workspace](reviewing.md#the-workspace): the workspace belongs to a daemon, and the app reaches a daemon only through the control plane.
+
+Invariants:
+
+- The selection names a change of the inbox, or nothing.
+- Recently opened holds a change once, and no more of them than its setting says.
+- A step of the undo history names an operation and its inverse, and both name the same change.
+
+## Decided and open
+
+Decided:
+
+- The app is `komrade_hq`, on `gpui` and `gpui-component`, macOS first.
+- The design is version 2 of the mockups, with its command palette.
+- There is no navigation sidebar, only the inbox.
+- Settings decide the defaults, and keys override them.
+- Undo and redo work in memory, in the app, for what I set: marks and settings first, drafts later.
+- The first milestone is for looking: the inbox, the diff, the overview, the stacks and what is new since my last look.
+  The keys of review feedback come with the second.
+
+Open:
+
+- [Syntax highlighting.](../open-questions.md#syntax-highlighting)
+- [Whether keys can be rebound.](../open-questions.md#rebinding-keys)

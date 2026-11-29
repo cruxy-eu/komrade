@@ -1,0 +1,363 @@
+# Reviewing
+
+Reviewing is what happens to one [change](changes.md#change) once I open it.
+Review remembers what I read and what I saw, gets what the change holds, works out what is new, and keeps what I write about it.
+
+It comes in two parts.
+Looking at a change comes first: its diff, its overview, and what is new since my last look.
+Writing about it comes after: comments, threads and verdicts, which are komrade's own.
+
+[Changes, stacks and the inbox](changes.md) covers what review knows about many changes at once.
+
+## Marks
+
+A mark is what review remembers about me and one change.
+Marks are mine: they belong to a person, not to a machine and not to a session.
+
+| Mark | Remembers | Decides |
+|---|---|---|
+| **Read mark** | The head commit the change had when I last read it. | Whether the inbox shows it as unread. |
+| **Seen mark** | The state of the diff when I last looked it through, with that diff. | What the diff shows as new. |
+| **Viewed mark** | A file I marked as viewed, with the content of its patch at that moment. | Which files are done, and `6 of 14 viewed`. |
+
+### Read mark
+
+A change is **unread** when it has no read mark, or when its head commit is another one than its read mark names.
+
+- **Reading sets the mark to the head commit.**
+  Opening a change reads it, when the [setting](hq.md#settings) says so.
+  Otherwise viewing its last file or marking it as seen does.
+  The app sends the operation in each case, so the setting stays a matter of the app.
+- **I can mark a change unread again.**
+  That removes its read mark.
+- **New commits make it unread, and say how many.**
+  Git counts them from the mark to the head.
+  After a force-push that count means nothing, and the inbox shows that the branch was pushed again.
+- **Uncommitted changes do not make it unread.**
+  An agent at work would make it unread every few seconds.
+- **A change that is [below](changes.md#inbox) mine is never unread.**
+  It is there for context.
+
+### Seen mark
+
+The seen mark is the state up to which I have looked.
+
+- **Saying that I am done sets it**, with `R`, to the state I had on the screen.
+  Later, finishing a [review](#reviews) sets it too.
+- **It names the state of the diff, and keeps the diff.**
+  A commit cannot name what I saw when part of it was uncommitted, and a commit can be gone after a force-push.
+  Review keeps the diff itself, in a file, so "new since my last look" needs neither a forge nor the old commits.
+- **Without one, everything is new.**
+
+### Viewed mark
+
+A file is viewed when I said so, with `V`.
+The mark keeps a hash of the file's patch at that moment.
+A file whose patch changed since is not viewed any more, whatever its name is.
+
+### Where marks are kept
+
+Review keeps the marks, and the diffs of the seen marks, in the [workspace](#the-workspace): one database.
+It writes them when a mark changes, and reads them once when it starts.
+The marks of a change go when its branch has had no checkout and no open pull request for `review.keep_marks`, 30 days until someone sets it.
+
+## Content
+
+The content of a change is everything about it that the inbox leaves out.
+
+| Part | Holds | Comes from |
+|---|---|---|
+| **Commits** | Each commit from the base to the head. | Git. |
+| **Files** | Each changed file, with its path, its old path when it was renamed, what happened to it, the lines added and removed, and its patch. | Git. |
+| **Description** | The text of the pull request. | The forge. Without one, the prompt of the session. |
+| **Checks** | Each check, with its name, its state and its page. | The forge. |
+| **Timeline** | Pushes, comments and merges on the forge, in the order they happened, and my own reviews among them. | The forge, and komrade. |
+| **Threads** | Each [thread](#threads) of my reviews. | komrade. |
+
+- **Git's parts are always there** for a change with a checkout.
+  The forge's parts are there when a forge knows the change and has been asked, and they say how old they are.
+- **A change without a checkout gets its commits and its files from its forge**, through the same contract as the rest, and review keeps the last ones it got.
+- **Content belongs to a state.**
+  Review keeps it under the change and the state of its diff.
+  Content of an older state is of no use for the files and is dropped.
+- **Content is fetched when a change is opened.**
+  Git's parts come through [`LocalChanges`](changes.md#what-git-knows), and the forge's through `PullRequestContent`, which the adapter of the forge fills.
+  The app shows git's parts as soon as they are there, and does not wait for the forge.
+- **Opening is instant when the content is there.**
+  Review fetches the content of unread changes ahead, the newest first, as many as `review.fetch_ahead` says: 10 until someone sets it.
+  It does so only while someone follows its stream.
+- **The app asks, and asks again.**
+  It asks for the content of the change it opens, with one operation.
+  When the inbox says that this change moved, the app asks again, and review answers from what it holds or fetches what is missing.
+- **Review keeps the content of a bounded number of changes**, the ones opened last.
+
+What others wrote on a forge is part of its timeline: review shows it, and never answers it there.
+
+## Diff
+
+The diff of a change is its files as hunks of lines.
+
+```mermaid
+flowchart LR
+  P["Patch<br/>text from git, or from a forge"] --> F["File<br/>path · status · hunks"]
+  F --> H["Hunk<br/>a range of old and new lines"]
+  H --> L["Line<br/>context · added · removed"]
+```
+
+A patch is text in the unified format, and nothing in it says whether git or a forge wrote it.
+Review parses each patch once, into files, hunks and lines.
+The app lays them out: **unified**, as one column, or **split**, as old on the left and new on the right, with a removed line next to the line that replaced it.
+Both the parsing and the layout are plain functions over text.
+
+### New since my last look
+
+A line is **new** when it was not part of the change at my [seen mark](#seen-mark).
+A file is new when it holds a new line, or when it left the change since.
+
+Review works that out from two diffs: the diff it kept with the seen mark, and the diff as it is now.
+A line that the second adds or removes and the first does not is new.
+It compares what the change holds, not the commits in between.
+A rebase onto a newer base therefore shows nothing as new, and a force-push by an agent shows only what the agent changed.
+
+| The app shows | Meaning |
+|---|---|
+| **New** | Only the new files, and in them the new lines with a yellow edge. The default. |
+| **All** | Every file. New lines keep their yellow edge. |
+| `2 of 3 new` | Where I am among the new files. |
+
+Both diffs are review's own or git's, so this works with no forge and no network.
+
+## Reviews
+
+A review is what I say about a change at one moment: comments on lines, a text, and a verdict.
+
+| Verdict | Meaning |
+|---|---|
+| Comment | I say something, and decide nothing. |
+| Approve | The change may merge. |
+| Request changes | It may not, until the author answers. |
+
+- **komrade is where reviews live.**
+  Every review is kept by komrade, whether the change has a pull request or not.
+  No review, no comment and no verdict is ever posted to a forge.
+- **A review is made on a state.**
+  It names the head commit I had on the screen, and the state of the diff, and it keeps that diff.
+- **Agents act on komrade's reviews.**
+  A review is handed to the [session](fleet.md#session) that wrote the code, as text.
+  Later the [factory](factory.md) hears the verdict of each review as an event, and moves work on what it says.
+  A review is quality control for the factory, and it needs no factory: it is about a change, and never names an issue.
+  Nothing reads a forge to learn what I decided.
+- **A review needs nothing but komrade.**
+  It is written, kept and handed over with no forge and no internet.
+- **Finishing a review sets the [seen mark](#seen-mark).**
+- **A change can have several**, one after the other, as I review it again.
+  Its threads carry over from one to the next until I resolve them.
+- **My last verdict shows on the row**, with how many commits came after it.
+
+### Draft review
+
+A draft is a review I have not finished.
+There is one per change at most.
+
+- **Review keeps a draft like every review**, so it survives a restart of the app and of the daemon.
+- **The threads of a draft are placed again** when the code moves before I finish, as [every thread is](#where-a-thread-sits).
+
+### Threads
+
+A thread is a conversation on one place of a change: a line or a range of lines of a file, or the change as a whole.
+It holds comments, and it is open or resolved.
+A comment can carry a **suggestion**: the lines it would put in place of the ones it is on.
+
+### Where a thread sits
+
+A thread is anchored to what I saw when I wrote it.
+
+| The anchor holds | Example |
+|---|---|
+| The commit, and the state of the diff, it was written on | `4be1c07…` |
+| The file, and the side of the diff | `komrade_control_server/src/stream.rs`, new |
+| The lines | 46 to 49 |
+| The text of those lines, and of a few lines around them | `Err(RecvError::Lagged(_)) => {` … |
+
+The code moves under a thread: an agent commits, amends or rebases.
+Review places each thread again on every new diff, from the anchor and the diff alone:
+
+1. The lines stand where they stood, with the same text: the thread stays.
+2. The same lines stand elsewhere in the file: the thread moves with them.
+   When they stand at several places, the lines around them decide, and then the nearest place.
+3. The file was renamed: the thread follows it.
+4. The lines are changed or gone: the thread is **outdated**.
+   The overview lists it with the text it was written on, and the diff does not show it.
+
+An outdated thread is how I see that something was done about a comment.
+It stays open until I resolve it.
+
+Placing a thread is a plain function over the anchor and a patch, in the same crate as the diff.
+
+### Handing a review to a session
+
+The comments of a review, with their files, lines and suggestions, are text that the session behind the change can act on.
+The app asks review for that text, and asks the fleet to send it.
+It can do so for a draft and for a finished review.
+
+That is the whole path from what I think to what the agent does, and no forge is on it.
+
+### The review store
+
+Reviews are the one thing in review that cannot be read again from somewhere else, so they are kept durably from the first comment.
+
+- **Everything I wrote about one change is kept together**, as its [review log](#review-log): its reviews, its threads and their comments.
+- **The diff a review was made on is kept too**, as a [kept diff](#kept-diff) that the review names by its state.
+- **Nothing in it names a worktree or a machine**, so a review outlives the worktree it was made in.
+- **The store is a contract of review, `ReviewStore`.**
+  Review says what to keep, and knows nothing of how it is kept.
+
+## The workspace
+
+The workspace is where komrade keeps what it must not lose.
+For review that is five kinds of thing, each an [aggregate](#aggregates) behind a store of its own:
+
+| Store | Keeps one root for | The root holds |
+|---|---|---|
+| `MarkStore` | Each change I marked | Its read mark, its seen mark and its viewed marks. |
+| `DiffStore` | Each diff that a mark or a review names | The patches, under the state that names them. |
+| `ForgeMemory` | Each watched repository | The last delivery of its forge. |
+| `ContentMemory` | Each pull request I opened | What its forge last said of it in full. |
+| `ReviewStore`, with reviews | Each change I wrote about | Its review log. |
+
+- **A store works on a whole root.**
+  It loads one, saves one and drops one, and never a part of one.
+
+- **One context defines all the stores.**
+  The workspace has a context that names every store of every feature: review's five now, and the factory's later, for its issues.
+  A feature reaches its stores through the context, and never names what is behind one.
+  See [the workspace context](../architecture/crates.md#the-workspace-context).
+- **The composition root picks what is behind them.**
+  Today that is SQLite: one database file, `workspace.db`, in komrade's data directory.
+  It is review's own and does not build on `komrade-store-sqlite`, the factory's SQLite for issues and counters, so no crate of the factory is in review's path.
+  When the factory comes back, its stores join this context and that crate is folded into this one: one database for issues and reviews, on one machine.
+  Tests and `komrade-dev` pick stores in memory.
+  Another kind of store is another implementation of the same contracts, and no feature changes.
+- **A daemon has one workspace.**
+  Mine is the one of the daemon the app talks to.
+  A daemon keeps the issues of the factories that name its machine in its own.
+
+### Reviews in a fleet
+
+Every daemon has one workspace, and my reviews are in the workspace of the daemon I review on: the one the app talks to.
+
+- **All my reviews are there**, whichever [factory](factory.md) owns the change, and also when none does.
+  Review never has to know who owns a change, and I can review with no other machine reachable.
+- **A factory keeps its issues in the workspace of its own daemon.**
+  Several factories on several machines are several workspaces.
+- **A factory on another machine is handed what I decided.**
+  The verdict of a review reaches it with the review itself, over the mesh, and is handed over again until it has arrived.
+  See [verdicts on another machine](../architecture/events.md#verdicts-on-another-machine).
+- **An agent on another machine hears of a review when it is handed over**, as text, through the fleet.
+- **Nothing copies a workspace between machines.**
+
+Whether reviews should rather live next to the factory that owns the change is [open](../open-questions.md#where-reviews-live-with-several-factories).
+
+## Aggregates
+
+The rule for all of them is in [changes](changes.md#aggregates): a store works on an aggregate root, and on nothing inside one.
+
+### Marks of a change
+
+| | |
+|---|---|
+| **Root** | `ChangeMarks` |
+| **Identifier** | The `ChangeId` they are about. |
+| **Entities** | None. |
+| **Value objects** | The read mark (a `CommitId`), the seen mark (a `DiffState`), and the viewed marks (a path and the hash of the file's patch, each). |
+| **Store** | `MarkStore`: load every root, save one root, drop one root. |
+
+Invariants:
+
+- A change has one read mark and one seen mark at most.
+- A file has one viewed mark at most.
+- The seen mark names a diff that is kept.
+
+### Kept diff
+
+A diff that something refers to: a seen mark, a review, or the content of a pull request that no checkout of mine has.
+
+| | |
+|---|---|
+| **Root** | `KeptDiff` |
+| **Identifier** | Its `DiffState`: the hash of what it holds. |
+| **Entities** | None. |
+| **Value objects** | The patches of its files. |
+| **Store** | `DiffStore`: load one root, save one root, drop one root. |
+
+Invariants:
+
+- It never changes: another diff has another state, and is another root.
+- Its identifier is the hash of its patches, so the same diff is kept once, whoever names it.
+- It is dropped when no mark, no review and no content names it.
+
+A diff is a root of its own because it is large and shared.
+A mark that held its diff would write megabytes to move one flag, and two reviews of one state would keep it twice.
+
+### Review log
+
+Everything I wrote about one change.
+
+| | |
+|---|---|
+| **Root** | `ReviewLog` |
+| **Identifier** | The `ChangeId` it is about. |
+| **Entities** | `Review`, `Thread` and `Comment`, each identified by its number within the log: `ReviewId`, `ThreadId`, `CommentId`. |
+| **Value objects** | `Verdict`, the state a review was made on (a `CommitId` and a `DiffState`), `Anchor` (file, side, lines and their text), `Suggestion`, the text of a comment, and when each was written. |
+| **Store** | `ReviewStore`: load one root, save one root, drop one root. |
+
+Invariants:
+
+- A log has one draft at most.
+- A finished review does not change: its text, its verdict and its comments stay as they were finished.
+- Every comment belongs to one thread and to one review of this log.
+- A thread has at least one comment, and its anchor does not change.
+  Where it sits now is worked out, and not kept.
+- A review, a thread and a comment keep their numbers, and a number is not used again.
+- Every state that a review names is a kept diff.
+
+The log is the root, and a single review is not, because the rules reach across reviews: one draft at a time, and threads that carry over from one review to the next.
+
+A log is small, so loading and saving it whole costs nothing that matters.
+
+- **It holds only what I typed, and the few lines each thread is anchored to.**
+  The diffs are not in it: a review names its diff by its state, and the diff is a [kept diff](#kept-diff).
+- **A busy change has a handful of reviews, some tens of threads and perhaps a hundred comments.**
+  With a few hundred bytes for a comment and its anchor, that is tens of kilobytes, and most logs are a few.
+- **It is saved at the speed I type.**
+  One comment is one save of one small root.
+- **A log ends with its change.**
+  It is dropped some time after its branch is gone, so no log grows for years.
+
+It stops being fine when something writes into a log faster than a person does, or when a branch lives for years and collects reviews all that time.
+Agents that answer in threads, or a factory that writes its own notes there, would be the first.
+The thread then becomes a root of its own, and the log keeps what must stay together: the reviews, and which of them is the draft.
+Nothing outside review would notice, because the store is the only thing that changes shape.
+
+## Decided and open
+
+Decided:
+
+- A change opens on its files, the ones changed since my last look first.
+- New lines have a yellow edge, also after a force-push.
+- The diff comes from the checkout, uncommitted and unpushed work included.
+- komrade is the source of truth for reviews: every review lives in komrade, anchored to commits, and is never posted to a forge.
+- Agents and the factory act on komrade's reviews, not on a forge's.
+- Reviews are kept durably, in the workspace: SQLite for now, behind contracts that one context defines for all stores.
+- Looking at changes comes first, and review feedback after it.
+
+Open, and written here as its recommendation says:
+
+- [Read and unread: kept by review, or taken from the forge's notifications.](../open-questions.md#where-read-and-unread-come-from)
+  This document keeps them in review.
+
+Open:
+
+- [What makes a change unread.](../open-questions.md#what-makes-a-change-unread)
+- [What others wrote on a forge.](../open-questions.md#what-others-wrote-on-a-forge)
+- [Where reviews live with several factories.](../open-questions.md#where-reviews-live-with-several-factories)

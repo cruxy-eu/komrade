@@ -1,0 +1,668 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>komrade HQ · target architecture</title>
+<style>
+:root{
+  --bg:#0e0e10; --page:#08080a; --panel:#121214; --panel-2:#17171a; --raised:#1c1c20; --select:#24252b;
+  --hover:rgba(255,255,255,.035);
+  --line:#232428; --line-2:#2c2d33; --line-3:rgba(255,255,255,.2);
+  --text:#e6e6e9; --text-2:#b4b5bb; --muted:#7d7f87; --faint:#55575e;
+  --sans:#8f99ec; --sans-bg:rgba(110,121,214,.13); --sans-bd:rgba(110,121,214,.45);
+  --io:#f2994a;   --io-bg:rgba(242,153,74,.10);   --io-bd:rgba(242,153,74,.42);
+  --old:#b4b5bb;  --old-bg:rgba(255,255,255,.04); --old-bd:rgba(255,255,255,.18);
+  --green:#4cb782; --yellow:#f2c94c; --red:#eb5757; --purple:#a26ef0;
+  --mono:"JetBrains Mono","SF Mono",ui-monospace,Menlo,monospace;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html{background:var(--page);scroll-behavior:smooth}
+body{color:var(--text-2);font:13px/1.5 Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;-webkit-font-smoothing:antialiased}
+code,.mono{font-family:var(--mono);font-size:11.5px}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+a{color:inherit;text-decoration:none}
+
+.top{position:sticky;top:0;z-index:20;display:flex;align-items:center;gap:18px;height:48px;padding:0 22px;background:rgba(8,8,10,.88);backdrop-filter:blur(10px);border-bottom:1px solid var(--line)}
+.logo{width:18px;height:18px;border-radius:5px;background:linear-gradient(135deg,#6e79d6,#a26ef0 55%,#f2994a);flex:none}
+.top b{color:var(--text);font-weight:600}
+.top small{color:var(--faint);margin-left:6px;font-size:12px}
+.nav{display:flex;gap:2px;margin-left:8px}
+.nav a{height:28px;padding:0 10px;border-radius:6px;color:var(--muted);display:flex;align-items:center;font-size:12.5px}
+.nav a:hover{background:var(--hover);color:var(--text)}
+.sp{flex:1}
+.legend{display:flex;gap:14px;align-items:center;color:var(--muted);font-size:12px;white-space:nowrap}
+.legend span{display:flex;align-items:center;gap:6px}
+.sw{width:10px;height:10px;border-radius:3px;border:1px solid}
+.sw.sans{background:var(--sans-bg);border-color:var(--sans)}
+.sw.io{background:var(--io-bg);border-color:var(--io)}
+.sw.old{background:var(--old-bg);border-color:var(--old-bd)}
+.sw.later{border-color:var(--muted);border-style:dashed}
+.sw.sig{background:var(--sans-bg);border-color:var(--yellow);border-style:dashed}
+
+main{max-width:1960px;margin:0 auto;padding:10px 22px 80px}
+section{padding-top:34px}
+h2{color:var(--text);font-size:15px;font-weight:600;letter-spacing:-.01em}
+.lead{color:var(--muted);max-width:900px;margin:4px 0 16px}
+.lead b{color:var(--text-2);font-weight:500}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:10px}
+.tag{display:inline-flex;align-items:center;height:18px;padding:0 6px;border-radius:4px;font:500 10.5px var(--mono);border:1px solid;white-space:nowrap}
+.tag.sans{color:var(--sans);border-color:var(--sans-bd);background:var(--sans-bg)}
+.tag.io{color:var(--io);border-color:var(--io-bd);background:var(--io-bg)}
+.tag.sig{color:var(--yellow);border-color:rgba(242,201,76,.4);border-style:dashed}
+.tag.old{color:var(--old);border-color:var(--old-bd)}
+
+/* 1 · flow */
+.scroll{overflow-x:auto;padding:22px}
+.flow{display:flex;align-items:stretch;justify-content:space-between;min-width:1856px}
+.ext{flex:none;width:96px;align-self:center;padding:14px 10px;text-align:center;border:1px dashed var(--line-3);border-radius:8px;color:var(--text-2)}
+.exts{display:flex;flex-direction:column;gap:14px;align-self:center}
+.out{margin-top:7px;color:var(--muted);font:10.5px var(--mono)}
+.ext small,.card small{display:block;color:var(--faint);font-size:11.5px}
+.wire{flex:none;width:112px;padding:0 8px;display:flex;flex-direction:column;justify-content:center;gap:5px;font:10.5px var(--mono);color:var(--muted)}
+.wire.wide{width:130px}
+.wire.mid{width:140px}
+.wire span{display:block;text-align:center;white-space:nowrap}
+.wire i{display:block;height:1px;background:var(--line-3);position:relative}
+.wire i::after{content:"";position:absolute;top:-3px;right:0;border-left:6px solid var(--muted);border-top:3.5px solid transparent;border-bottom:3.5px solid transparent}
+.wire i.l::after{right:auto;left:0;border-left:0;border-right:6px solid var(--muted)}
+.wire .gap{height:6px}
+.task{flex:none;width:1012px;border:1px solid var(--io-bd);background:linear-gradient(var(--io-bg),transparent 70px);border-radius:10px;padding:12px}
+.task.app{width:492px}
+.task-h{display:flex;align-items:center;gap:8px;margin-bottom:12px;color:var(--text);font-weight:600;flex-wrap:wrap}
+.task-h small{color:var(--muted);font-weight:400}
+.task-b{display:flex;align-items:stretch;gap:10px}
+.col{display:flex;flex-direction:column;gap:10px;flex:none;width:190px}
+.card{border-radius:8px;border:1px solid var(--line-2);background:var(--panel-2);padding:10px 12px}
+.card h4{display:flex;align-items:center;gap:7px;color:var(--text);font-size:13px;font-weight:600;margin-bottom:4px;flex-wrap:wrap}
+.card p{color:var(--muted);font-size:12px}
+.card.io{border-color:var(--io-bd)}
+.card.sans{border-color:var(--sans-bd);background:linear-gradient(var(--sans-bg),var(--panel-2) 90px)}
+.grow{flex:1;min-width:0}
+.sig-line{margin:8px 0;padding:6px 8px;border-radius:6px;background:rgba(0,0,0,.35);border:1px solid var(--line);color:var(--text);font:11.5px var(--mono);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.state{display:flex;flex-wrap:wrap;gap:5px;margin-top:6px}
+.state span{padding:1px 7px;border-radius:20px;border:1px solid var(--line-2);color:var(--text-2);font-size:11.5px;white-space:nowrap}
+.feeds{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-top:10px}
+.feed{border:1px dashed rgba(242,201,76,.4);border-radius:8px;background:rgba(242,201,76,.035);padding:8px 10px}
+.feed b{display:block;color:var(--text);font-weight:500;font-size:12px;overflow-wrap:anywhere}
+.feed code{display:block;color:var(--muted);font-size:10.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.feed code em{font-style:normal;color:var(--green)}
+.feed code u{text-decoration:none;color:var(--io)}
+.feed small{display:block;color:var(--faint);font-size:11px;margin-top:3px;overflow-wrap:anywhere}
+.feeds-h{margin-top:12px;color:var(--faint);font-size:11px;text-transform:uppercase;letter-spacing:.06em}
+.inner{margin-top:8px;border:1px solid var(--sans-bd);background:var(--sans-bg);border-radius:6px;padding:7px 9px}
+.inner b{color:var(--text);font-weight:500;font-size:12px}
+.inner p{font-size:11.5px}
+.notes{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-top:10px}
+.note{padding:12px 14px}
+.note b{display:block;color:var(--text);font-weight:600;margin-bottom:2px}
+.note p{color:var(--muted);font-size:12.5px}
+
+/* 2 · fleet */
+.fleet{display:grid;grid-template-columns:minmax(0,1.45fr) minmax(0,1fr) 190px;gap:12px;align-items:stretch}
+.machine{padding:14px;border-radius:10px;border:1px solid var(--line-2);background:var(--panel)}
+.machine h4{color:var(--text);font-size:13px;font-weight:600;display:flex;gap:8px;align-items:center}
+.machine h4 small{color:var(--muted);font-weight:400}
+.machine .rowx{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap;align-items:center}
+.b{min-height:28px;padding:4px 9px;border-radius:6px;border:1px solid;display:inline-flex;flex-direction:column;justify-content:center;font-size:12px}
+.b small{color:var(--faint);font-size:11px}
+.b.sans{border-color:var(--sans-bd);background:var(--sans-bg);color:#c9ceff}
+.b.io{border-color:var(--io-bd);background:var(--io-bg);color:#ffd0a3}
+.b.x{border-color:var(--line-3);border-style:dashed;color:var(--text-2)}
+.b.old{border-color:var(--old-bd);background:var(--old-bg);color:var(--text-2)}
+.a{color:var(--faint);font:10.5px var(--mono);white-space:nowrap}
+.box{margin-top:10px;padding:10px;border:1px solid var(--io-bd);border-radius:8px;background:linear-gradient(var(--io-bg),transparent 60px)}
+.box>b{color:var(--text);font-weight:600;font-size:12.5px}
+table.facts{width:100%;border-collapse:collapse;margin-top:12px}
+table.facts td,table.facts th{text-align:left;padding:7px 12px;border-top:1px solid var(--line);font-size:12.5px}
+table.facts th{color:var(--faint);font-weight:500;font-size:11px;text-transform:uppercase;letter-spacing:.06em;border-top:0}
+table.facts td:first-child{color:var(--text)}
+
+/* 3 · stream */
+.msgs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.msg{padding:14px}
+.msg h4{color:var(--text);font-size:13px;font-weight:600;display:flex;align-items:center;gap:8px}
+.msg pre{margin:10px 0;padding:8px 10px;border-radius:6px;background:rgba(0,0,0,.35);border:1px solid var(--line);color:var(--text-2);font:11px/1.55 var(--mono);white-space:pre-wrap}
+.msg p{color:var(--muted);font-size:12.5px}
+.k{color:var(--sans)} .s{color:var(--green)} .n{color:var(--io)}
+
+/* 4 · crates */
+.tools{display:flex;align-items:center;gap:14px;margin-bottom:10px;flex-wrap:wrap}
+.seg{display:flex;gap:2px;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:2px;flex-wrap:wrap}
+.seg button{height:24px;min-width:26px;padding:0 7px;border-radius:6px;color:var(--muted);font-size:12px}
+.seg button:hover{color:var(--text)}
+.seg button.on{background:var(--select);color:var(--text)}
+.tools label{color:var(--muted);font-size:12px}
+.tools .hint{color:var(--faint);font-size:12px}
+.mapwrap{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:12px;align-items:start}
+.map{position:relative;padding:8px 14px 12px}
+.map svg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:1}
+.row{display:grid;grid-template-columns:150px minmax(0,1fr);gap:10px;align-items:center;padding:10px 0;border-top:1px solid var(--line)}
+.row:first-of-type{border-top:0}
+.row .lbl{color:var(--muted);font-size:12px}
+.row .lbl small{display:block;color:var(--faint);font-size:11px}
+.chips{display:flex;flex-wrap:wrap;gap:7px;position:relative;z-index:2}
+.edge{display:flex;align-items:center;gap:10px;margin:6px -14px;padding:5px 14px;background:repeating-linear-gradient(90deg,var(--io-bd) 0 8px,transparent 8px 14px) top/100% 1px no-repeat,repeating-linear-gradient(90deg,var(--sans-bd) 0 8px,transparent 8px 14px) bottom/100% 1px no-repeat;font-size:11.5px}
+.edge .up{color:var(--io)} .edge .down{color:var(--sans)}
+.chip{height:26px;padding:0 9px;border-radius:6px;border:1px solid;display:inline-flex;align-items:center;gap:6px;font:500 11.5px var(--mono);transition:opacity .12s,box-shadow .12s,transform .12s;white-space:nowrap;background-color:var(--panel)}
+.chip.sans{color:#c9ceff;border-color:var(--sans-bd);background-image:linear-gradient(var(--sans-bg),var(--sans-bg))}
+.chip.io{color:#ffd0a3;border-color:var(--io-bd);background-image:linear-gradient(var(--io-bg),var(--io-bg))}
+.chip.old{color:var(--text-2);border-color:var(--old-bd);background-image:linear-gradient(var(--old-bg),var(--old-bg))}
+.chip.later{border-style:dashed}
+.chip.ext{color:var(--text-2);border-color:var(--line-3);border-style:dashed;border-radius:14px}
+.chip.gone{color:var(--faint);border-color:var(--line-2);border-style:dashed;text-decoration:line-through}
+.chip:hover{transform:translateY(-1px)}
+.map.focus .chip{opacity:.26}
+.map.focus .chip.sel,.map.focus .chip.dep,.map.focus .chip.user{opacity:1}
+.chip.sel{box-shadow:0 0 0 2px var(--text)}
+.chip.dep{box-shadow:0 0 0 1.5px var(--green)}
+.chip.user{box-shadow:0 0 0 1.5px var(--faint)}
+.map.steps .chip.off{opacity:.15}
+.map.steps .chip.new{box-shadow:0 0 0 1.5px var(--yellow)}
+.insp{position:sticky;top:60px;padding:14px 16px;min-height:320px}
+.insp h3{color:var(--text);font:600 14px var(--mono);word-break:break-all}
+.insp .meta{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0 10px}
+.insp p{color:var(--text-2);font-size:12.5px}
+.insp h5{margin:14px 0 6px;color:var(--faint);font-size:11px;font-weight:500;text-transform:uppercase;letter-spacing:.06em;display:flex;align-items:center;gap:6px}
+.insp h5 i{width:14px;height:0;border-top:1.5px solid var(--green)}
+.insp h5 i.u{border-top:1.5px dashed var(--muted)}
+.insp .list{display:flex;flex-wrap:wrap;gap:5px}
+.insp .list button{height:22px;padding:0 7px;border-radius:5px;border:1px solid var(--line-2);font:11px var(--mono);color:var(--text-2)}
+.insp .list button:hover{border-color:var(--line-3);color:var(--text)}
+.insp .none{color:var(--faint);font-size:12px}
+</style>
+</head>
+<body>
+
+<div class="top">
+  <div class="logo"></div>
+  <div><b>komrade</b><small>HQ · target architecture · from docs/specs</small></div>
+  <nav class="nav">
+    <a href="#flow">One change</a>
+    <a href="#fleet">Fleet</a>
+    <a href="#stream">Live stream</a>
+    <a href="#crates">Crates</a>
+  </nav>
+  <div class="sp"></div>
+  <div class="legend">
+    <span><i class="sw sans"></i>sans-IO</span>
+    <span><i class="sw io"></i>IO edge · async</span>
+    <span><i class="sw sig"></i>contract · signature only</span>
+    <span><i class="sw old"></i>exists today</span>
+    <span><i class="sw later"></i>later</span>
+  </div>
+</div>
+
+<main>
+
+<!-- 1 · flow -->
+<section id="flow">
+  <h2>One change, from the worktree to the screen</h2>
+  <p class="lead">Review is a <b>state machine</b> inside the home daemon, and the app is a state machine inside a gpui shell. One task owns each. The task waits, the state machine decides: every arrow into it is an <code>Input</code>, every arrow out is an <code>Output</code>. <b>Git is the source it needs</b>; a forge only adds.</p>
+
+  <div class="panel scroll">
+    <div class="flow">
+
+      <div class="exts"><div class="ext">Worktrees<small>of my sessions</small></div><div class="ext" style="opacity:.7">GitHub<small>a forge · optional</small></div><div class="ext" style="opacity:.45">Forgejo<small>a forge · later</small></div></div>
+
+      <div class="wire mid" style="width:132px"><span>git reads</span><i class="l"></i><div class="gap"></div><i></i><span>states · diffs</span><div class="gap"></div><i></i><span>pull requests</span></div>
+
+      <div class="task">
+        <div class="task-h">Home daemon <span class="tag io">komrade daemon · async</span><small>the daemon of the machine the app runs on</small></div>
+        <div class="task-b">
+
+          <div class="col">
+            <div class="card io">
+              <h4>Git's side <span class="tag io">komrade_review_git</span></h4>
+              <p>What each checkout holds against its base: commits, unpushed and uncommitted work. Needs nothing outside the machine.</p>
+              <div class="out">→ <span class="tag old">komrade-git</span> → the worktrees</div>
+            </div>
+            <div class="card io" style="border-style:dashed">
+              <h4>GitHub's adapter <span class="tag io">komrade_review_github</span></h4>
+              <p>Optional. Adds pull requests: number, title, checks, description. Takes no review.</p>
+              <div class="inner"><b>schedule</b> <span class="tag sans">sans-IO</span><p>Which repository is next, and when.</p></div>
+              <div class="out">→ <span class="tag old">komrade-github</span> → GitHub</div>
+            </div>
+            <div class="card io" style="border-style:dashed;opacity:.6">
+              <h4>Forgejo's adapter <span class="tag io">komrade_review_forgejo</span></h4>
+              <p>Later. The same contracts.</p>
+              <div class="out">→ Forgejo's API → Forgejo</div>
+            </div>
+          </div>
+
+          <div class="wire mid"><span>LocalChangesChanged</span><i></i><span>Delivered</span><i></i><div class="gap"></div><i class="l"></i><span>ReadDiff</span><i class="l"></i><span>Watch · Fetch</span></div>
+
+          <div class="card sans grow">
+            <h4>Review <span class="tag sans">komrade_review + komrade_review_diff</span></h4>
+            <p>One value, one entry point. It names no forge, never reads a file, never looks at a clock.</p>
+            <div class="sig-line">fn handle(&amp;mut self, input: Input, now: Instant) -&gt; Outputs</div>
+            <p>Holds:</p>
+            <div class="state"><span>changes</span><span>stacks</span><span>checkouts</span><span>inbox</span><span>marks</span><span>content</span><span>reviews, later</span></div>
+            <div class="feeds-h">Driven by one task <span class="tag io" style="margin-left:6px">komrade_review_server</span></div>
+            <p style="margin-top:4px">It hands review one input at a time, carries out the outputs, maps review's types to the wire's and tells review the time.</p>
+            <div class="feeds-h">Events <span class="tag io" style="margin-left:6px">komrade_events</span></div>
+            <p style="margin-top:4px"><code>Emit(ChangeMoved)</code> goes on the bus, and later the verdicts: <code>ChangeApproved</code>, <code>ChangesRequested</code>. The daemon routes the fleet's <code>CheckoutsChanged</code> in, with one exhaustive match.</p>
+          </div>
+
+          <div class="wire mid"><span>operation</span><i class="l"></i><div class="gap"></div><i></i><span>Publish · Answer</span></div>
+
+          <div class="card io" style="flex:none;width:176px">
+            <h4>Control plane <span class="tag io">komrade_control_server</span></h4>
+            <p>Carries any feature. Reads operations, sends states, keeps a backlog per client, counts followers.</p>
+            <div class="inner"><b>backlog</b> <span class="tag sans">sans-IO</span><p>When a client gets a resync.</p></div>
+          </div>
+        </div>
+
+        <div class="feeds-h">The contracts of review, declared in <code>komrade_review</code>. The stores are defined by one workspace context, with SQLite behind them: <code>komrade_workspace</code>, <code>komrade_workspace_sqlite</code></div>
+        <div class="feeds">
+          <div class="feed"><b>LocalChanges</b><code><u>←</u> WatchCheckouts · ReadDiff</code><code><em>→</em> LocalChangesChanged</code><small>komrade_review_git. The one source review needs.</small></div>
+          <div class="feed"><b>PullRequestFeed</b><code><u>←</u> Watch · AskNow</code><code><em>→</em> Delivered · FeedFailed</code><small>the adapter of each forge. Optional.</small></div>
+          <div class="feed"><b>PullRequestContent</b><code><u>←</u> Fetch</code><code><em>→</em> ContentArrived</code><small>the adapter of each forge. Optional.</small></div>
+          <div class="feed"><b>PullRequestMerge</b><code><u>←</u> Merge, later</code><code>&nbsp;</code><small>the one thing a forge is asked to do</small></div>
+          <div class="feed"><b>MarkStore · DiffStore</b><code><u>←</u> SaveMarks · SaveDiff</code><code><em>→</em> MarksLoaded · DiffLoaded</code><small>stores of the workspace. Each saves one aggregate root, whole.</small></div>
+          <div class="feed"><b>ForgeMemory · ContentMemory</b><code><u>←</u> SaveKnownPullRequests</code><code><em>→</em> ForgeMemoryLoaded</code><small>stores of the workspace. What a forge last said, shown as old.</small></div>
+          <div class="feed"><b>ReviewStore</b><code><u>←</u> SaveReviewLog, later</code><code><em>→</em> ReviewLogLoaded</code><small>a store of the workspace: the review log of a change. No forge ever.</small></div>
+          <div class="feed" style="border-style:solid;border-color:var(--line-2);background:none"><b>Not a contract</b><code><em>→</em> CheckoutsChanged</code><code>&nbsp;</code><small>an event of the fleet, routed by the daemon</small></div>
+        </div>
+      </div>
+
+      <div class="wire wide"><span>POST operations</span><i class="l"></i><div class="gap"></div><i></i><span>GET stream</span><span style="color:var(--faint)">/api/review/…</span><span style="color:var(--faint)">Unix socket · JSON</span></div>
+
+      <div class="task app">
+        <div class="task-h">HQ <span class="tag io">komrade_hq · gpui</span></div>
+        <div class="task-b">
+          <div class="card io" style="flex:none;width:162px">
+            <h4>Client</h4>
+            <span class="tag io">komrade_review_client</span>
+            <p style="margin-top:6px"><code>send&lt;O&gt;</code> and a <code>LiveStream</code>.</p>
+          </div>
+          <div class="card sans grow">
+            <h4>App state <span class="tag sans">komrade_hq_state</span></h4>
+            <div class="sig-line">fn handle(&amp;mut self, input: Input) -&gt; Effects</div>
+            <div class="state"><span>selection</span><span>panels</span><span>focus</span><span>search</span><span>palette</span><span>keymap</span><span>undo history</span><span>settings</span></div>
+            <p style="margin-top:8px">Commands and messages in. What the window shows, and which operations to send, out.</p>
+          </div>
+        </div>
+        <div class="feeds-h">The shell draws <code>view()</code> and turns keys into commands</div>
+      </div>
+
+    </div>
+  </div>
+
+  <div class="notes">
+    <div class="panel note"><b>Git first, a forge second</b><p>What a session changed is in its worktree, and review reads it there. A forge adds a pull request's number, title and checks when it can be asked. With no forge, or with GitHub down, everything here still works, and what the forge last said is shown as old.</p></div>
+    <div class="panel note"><b>komrade owns reviews</b><p>Comments, threads and verdicts are kept in komrade's workspace: SQLite for now, behind a context that defines every store. No contract of a forge takes a review, so none can be posted. Agents act on what komrade holds.</p></div>
+    <div class="panel note"><b>Events decouple the features</b><p>A feature states what happened as a closed enum of events. The composition root routes each one to the inputs of whoever reacts. The bus is in memory, behind a seam.</p></div>
+  </div>
+</section>
+
+<!-- 2 · fleet -->
+<section id="fleet">
+  <h2>Where each part runs in a fleet</h2>
+  <p class="lead">A session, its worktree and its pull request may be on three computers. They are joined by <b>repository and branch</b>, never by a path. The app follows review where I sit, a session elsewhere reaches it as a <b>checkout</b>, and my marks and reviews are in one <b>workspace</b>.</p>
+
+  <div class="fleet">
+    <div class="machine">
+      <h4>laptop <small>where I sit</small></h4>
+      <div class="rowx"><span class="b io">komrade_hq<small>the app</small></span><span class="a">control plane ⇄<br>Unix socket</span>
+      </div>
+      <div class="box"><b>Home daemon</b>
+        <div class="rowx">
+          <span class="b sans">Review<small>inbox · marks</small></span>
+          <span class="a">← events</span>
+          <span class="b old">Fleet view<small>every machine's report</small></span>
+          <span class="a">←</span>
+          <span class="b old">sessions · worktrees<small>of the laptop</small></span>
+        </div>
+        <div class="rowx"><span class="b io">Git's side<small>in the worktrees</small></span><span class="b io" style="border-style:dashed">A forge's adapter<small>optional</small></span><span class="a">⇢ forges</span><span class="b sans">Workspace<small>marks · reviews · SQLite</small></span></div>
+      </div>
+    </div>
+
+    <div class="machine">
+      <h4>devbox <small>headless</small></h4>
+      <div class="box"><b>Daemon</b>
+        <div class="rowx">
+          <span class="b old">sessions · worktrees<small>each says its repository and branch</small></span>
+          <span class="b io">Git's side<small>reads them for the laptop</small></span>
+        </div>
+        <div class="rowx"><span class="b sans" style="opacity:.45">Review<small>mounted, nobody follows</small></span></div>
+      </div>
+      <div class="rowx"><span class="a">mesh · komrade-protocol → its report, and the diff of a worktree (later)</span></div>
+      <div class="rowx"><span class="a">the relay is on the home network already: the mesh stays as it is</span></div>
+    </div>
+
+    <div class="machine" style="border-style:dashed">
+      <h4>Forges <small>optional</small></h4>
+      <div class="rowx"><span class="b x">GitHub</span><span class="b x" style="opacity:.6">Forgejo<small>later</small></span></div>
+      <div class="rowx"><span class="b x">pull requests<small>number · title · checks</small></span></div>
+      <div class="rowx"><span class="a">no review of mine<br>is ever sent here</span></div>
+    </div>
+  </div>
+
+  <div class="machine" style="margin-top:12px;border-style:dashed">
+    <h4>Factories <small>later · declared once for the fleet · each names its machine, and its sessions run there, in tmux</small></h4>
+    <div class="rowx">
+      <span class="b x">Issues<small>the backlog · work orders</small></span>
+      <span class="a">→</span>
+      <span class="b x">Workflows · orchestrator<small>the production lines</small></span>
+      <span class="a">starts sessions<br>through the fleet →</span>
+      <span class="b old">Agents in sessions<small>the workers</small></span>
+      <span class="a">a branch is<br>a change →</span>
+      <span class="b sans">Reviews<small>QA · review's own, not the factory's</small></span>
+      <span class="a">← ChangesRequested: rework<br>← ChangeApproved: the line moves on<br>to the factory that owns the change</span>
+    </div>
+    <div class="rowx"><span class="a">a change belongs to one factory at most · a session names the factory that owns it, so the daemon routes a verdict to that factory, over the mesh when it is on another machine · my reviews stay where I review · review names no factory, and works without one</span></div>
+  </div>
+
+  <div class="panel" style="margin-top:12px">
+    <table class="facts">
+      <tr><th>Fact</th><th>Lives</th><th>Known by</th></tr>
+      <tr><td>What a session changed: commits, unpushed, uncommitted</td><td>In the worktree, on its machine</td><td>The daemon of that machine, through git</td></tr>
+      <tr><td>A worktree and the branch it has checked out</td><td>On its machine</td><td>The daemon of that machine, then the fleet view</td></tr>
+      <tr><td>Whether a session is alive</td><td>On its machine</td><td>The daemon of that machine</td></tr>
+      <tr><td>A pull request, its checks, its description</td><td>On its forge</td><td>Review, through that forge's adapter, and from what it kept</td></tr>
+      <tr><td>My reviews: comments, threads, verdicts</td><td>In komrade's workspace, on one machine</td><td>Review, in the daemon that holds it: for now the home daemon</td></tr>
+      <tr><td>What I read and saw</td><td>In the same workspace</td><td>The same</td></tr>
+      <tr><td>What I look at</td><td>In the app</td><td>The app</td></tr>
+    </table>
+  </div>
+
+  <div class="panel" style="margin-top:12px">
+    <table class="facts">
+      <tr><th>Without the internet it still works</th><th>From</th><th>It needs the internet</th></tr>
+      <tr><td>The inbox of my sessions, with their stacks</td><td>The checkouts, and git</td><td rowspan="5" style="vertical-align:top;color:var(--text-2)">Anything new from GitHub.<br>The diff of a pull request that no checkout of mine has and review never fetched.<br>Merging on GitHub, <code>git push</code> and <code>git fetch</code> to it.<br>A machine of mine that is not at home.</td></tr>
+      <tr><td>Every diff of a checkout, and what is new since my last look</td><td>Git, and the diff review kept</td></tr>
+      <tr><td>Reviews: writing, reading, handing one to a session</td><td>The workspace</td></tr>
+      <tr><td>Machines at home: their sessions and their diffs</td><td>The mesh, whose relay is at home</td></tr>
+      <tr><td>What a forge last said</td><td>The workspace, shown as old</td></tr>
+    </table>
+  </div>
+</section>
+
+<!-- 3 · stream -->
+<section id="stream">
+  <h2>The live stream of a feature</h2>
+  <p class="lead">Every feature has one operations endpoint and one stream. A message is a <b>state</b>, not a difference: applying one twice changes nothing, and a client that falls behind gets everything again.</p>
+  <div class="msgs">
+    <div class="panel msg">
+      <h4><span class="tag sans">snapshot</span> first, once</h4>
+<pre>{ <span class="k">"message"</span>: <span class="s">"snapshot"</span>,
+  <span class="k">"run"</span>: <span class="s">"9f86d081…"</span>,
+  <span class="k">"revision"</span>: <span class="n">41</span>,
+  <span class="k">"state"</span>: { … } }</pre>
+      <p>The whole inbox. The server follows the feature before it takes the snapshot, so no change falls between the two.</p>
+    </div>
+    <div class="panel msg">
+      <h4><span class="tag sans">change</span> after it</h4>
+<pre>{ <span class="k">"message"</span>: <span class="s">"change"</span>,
+  <span class="k">"revision"</span>: <span class="n">42</span>,
+  <span class="k">"change"</span>: {
+    <span class="k">"change"</span>: <span class="s">"repository-changed"</span>, … } }</pre>
+      <p>What one repository's part of the inbox is now, whole. A client drops a change whose revision is not later than the one it holds.</p>
+    </div>
+    <div class="panel msg">
+      <h4><span class="tag sans">resync</span> when behind</h4>
+<pre>{ <span class="k">"message"</span>: <span class="s">"resync"</span>,
+  <span class="k">"run"</span>: <span class="s">"9f86d081…"</span>,
+  <span class="k">"revision"</span>: <span class="n">57</span>,
+  <span class="k">"state"</span>: { … } }</pre>
+      <p>The backlog of a client overflowed. It replaces what it held, and keeps what is its own: the selection stays.</p>
+    </div>
+  </div>
+</section>
+
+<!-- 4 · crates -->
+<section id="crates">
+  <h2>Crates</h2>
+  <p class="lead">New crates use underscores, and each directory carries its full name: <code>crates/komrade_review/komrade_review_api</code>. Existing crates keep their hyphens. Dependencies point down the page. Hover a crate to see what it needs and who uses it, click to pin it.</p>
+
+  <div class="tools">
+    <label>Build plan</label>
+    <div class="seg" id="steps"></div>
+    <span class="hint" id="stephint"></span>
+  </div>
+
+  <div class="mapwrap">
+    <div class="panel map" id="map"><svg id="lines"></svg></div>
+    <aside class="panel insp" id="insp"></aside>
+  </div>
+</section>
+
+</main>
+
+<script>
+// kind: sans | io | old (exists today). step: the plan step that adds it (0 = exists today). gone: the step that removes it.
+const CRATES = [
+  // applications
+  {id:"komrade_hq", row:"app", kind:"io", step:1, deps:["komrade_hq_state","komrade_review_client","komrade_control_client","komrade-dirs"],
+   text:"The binary: the gpui window, its elements, its theme, and the dispatch of keys to commands. Runs the tasks that send operations and follow the stream. Decides nothing that the state can decide."},
+  {id:"komrade", row:"app", kind:"old", step:0, deps:["komrade-daemon","komrade_review_git","komrade_review_github","komrade_workspace","komrade_workspace_sqlite","komrade_events","komrade_review","komrade_review_server","komrade-machine","komrade-session-picker","komrade-tmux","komrade-net","komrade-github","komrade-dirs","komrade-logging"],
+   text:"The CLI and `komrade daemon`. It builds the concrete parts: the polling feed, the content, review's configuration, and hands them to the daemon."},
+  {id:"komrade-dev", row:"app", kind:"old", step:0, deps:["komrade-daemon","komrade_review","komrade_review_server","komrade_review_memory","komrade_workspace"],
+   text:"The development daemon: the same daemon over seeded sessions, and review over komrade_review_memory, with seeded pull requests."},
+  {id:"komrade-console", row:"app", kind:"old", step:0, gone:5, deps:["komrade-api-client"],
+   text:"The Dioxus web console. Dropped: step 5 removes it."},
+  {id:"komrade-menubar", row:"app", kind:"old", step:0, deps:["komrade-api-client","komrade-dirs"],
+   text:"The macOS menu bar item: whether the daemon is active, and what it polls. Not changed."},
+  // host
+  {id:"komrade-daemon", row:"host", kind:"old", step:0, deps:["komrade_control_server","komrade_review","komrade_review_server","komrade_events","komrade-machine","komrade-git","komrade-github","komrade-net","komrade-api-server"],
+   text:"The host and the composition root. It serves the control plane on its Unix socket, mounts review, holds the event bus and the one function that routes every event to the inputs it becomes, and puts its checkouts on the bus. Its overview for the picker stays as it is."},
+  // io edge
+  {id:"komrade_control_server", row:"io", kind:"io", step:6, deps:["komrade_control_api"],
+   text:"HTTP and WebSocket in front of any feature: operations with the right status, the snapshot and the changes of a live state, a backlog per client, pings, the count of followers. What it decides about a backlog is sans-IO code."},
+  {id:"komrade_control_client", row:"io", kind:"io", step:6, deps:["komrade_control_api"],
+   text:"`send<O: Operation>` returns the answer or the error of the operation, and a failure of the transport is a `SendError`. Opens and follows a live stream. Over a Unix socket."},
+  {id:"komrade_review_server", row:"io", kind:"io", step:8, deps:["komrade_review","komrade_review_api","komrade_control_server","komrade_control_api","komrade-kernel"],
+   text:"The edge of review inside a daemon: the one task that owns the state machine. It follows git's side and each forge's feed, hands review's events on, binds the operations, publishes changes and tells review the time. It is handed the forges of the machine, which may be none. It writes no file and names no bus."},
+  {id:"komrade_review_client", row:"io", kind:"io", step:8, deps:["komrade_review_api","komrade_control_client","komrade_control_api"],
+   text:"A typed facade over the control client: one method for each operation of review, and the live stream of the inbox."},
+  {id:"komrade_review_github", row:"io", kind:"io", step:12, deps:["komrade_review","komrade-github","komrade-kernel"],
+   text:"GitHub as a forge of review, and an optional source: its feed (polling first, webhooks later), the forge's part of the content, later merging. It reaches GitHub through komrade-github alone. It takes no review: no contract hands it one."},
+  {id:"komrade_review_forgejo", row:"io", kind:"io", step:21, later:true, deps:["komrade_review","komrade-kernel","Forgejo"],
+   text:"Later. Forgejo as a forge of review: the same contracts, over Forgejo's API, for each host of [review.forges]."},
+  {id:"komrade_workspace_sqlite", row:"io", kind:"io", step:11, deps:["komrade_workspace","komrade_review","komrade-kernel"],
+   text:"The stores of a workspace in one SQLite database, workspace.db. Each store loads and saves whole aggregate roots: the marks of a change, a kept diff, what a forge last said of a repository and of a pull request, later the review log of a change. It does not build on komrade-store-sqlite."},
+  {id:"komrade_events", row:"io", kind:"io", step:8, deps:[],
+   text:"The seam of the event bus: the contract of a bus, and the bus in memory. It knows no event. A bus on Redis or Kafka can fill the same contract later."},
+  {id:"komrade_review_git", row:"io", kind:"io", step:10, deps:["komrade_review","komrade-git","komrade-kernel"],
+   text:"Git's side of review: what each checkout holds against its base, unpushed and uncommitted work included. A state of each, and the commits and the diff of the one that is opened. It is the one source review needs, and it never asks a forge."},
+  {id:"komrade_review_memory", row:"io", kind:"io", step:8, deps:["komrade_review","komrade-kernel"],
+   text:"The contracts of review in memory, for tests and the steps over fake data: checkouts and what git knows of them from a list, a forge that delivers what it is handed or stays silent, and the stores of review in memory. Its async bodies keep it out of the sans-IO komrade_review."},
+  {id:"komrade_sessions_server", row:"io", kind:"io", step:15, later:true, deps:["komrade_sessions","komrade_sessions_api","komrade_control_server","komrade_control_api","komrade-machine","komrade-net","komrade-kernel"],
+   text:"Later. The edge of the fleet view: its own machine through komrade-machine, the others through the mesh."},
+  {id:"komrade_sessions_client", row:"io", kind:"io", step:15, later:true, deps:["komrade_sessions_api","komrade_control_client","komrade_control_api"],
+   text:"Later. A typed facade for the fleet, for the app."},
+  // app state
+  {id:"komrade_hq_state", row:"state", kind:"sans", step:1, deps:["komrade_review_api","komrade_review_diff","komrade_control_api","komrade-kernel"],
+   text:"The app as state: selection, the arrangement of the inbox, search, panels, focus mode, the palette, commands and keymap, the undo history, settings, the connection. Tested without a window."},
+  // feature apis
+  {id:"komrade_review_api", row:"api", kind:"sans", step:8, deps:["komrade_control_api","komrade-kernel"],
+   text:"What review says over the control plane, as types of its own: every operation with its answer and its error, the inbox as live state, the content. Its tests fix the JSON."},
+  {id:"komrade_sessions_api", row:"api", kind:"sans", step:15, later:true, deps:["komrade_control_api","komrade-kernel"],
+   text:"Later. The fleet view as live state, and the operations the app needs on a session. Next to komrade-api-spec, not in its place."},
+  // logic
+  {id:"komrade_review", row:"logic", kind:"sans", step:7, deps:["komrade_review_diff","komrade-kernel"],
+   text:"Review as a state machine: changes with git's side and the forge's side, stacks, the inbox, marks, content, and later my reviews. Its words name no forge, and it works with none. It declares its contracts, the stores it needs as one trait, and its events, ReviewEvent."},
+  {id:"komrade_workspace", row:"logic", kind:"sans", step:11, deps:["komrade_review"],
+   text:"The workspace context: one trait that defines the stores of every feature. It holds no store and no implementation. The composition root writes a context and picks what is behind each store."},
+  {id:"komrade_review_diff", row:"logic", kind:"sans", step:3, deps:[],
+   text:"The diff as plain functions over text: a patch as files, hunks and lines, what is new between two diffs, where a thread sits in a new diff, and a hunk laid out as one column or two. It does not know whether a forge or git wrote a patch."},
+  {id:"komrade_sessions", row:"logic", kind:"sans", step:15, later:true, deps:["komrade-kernel"],
+   text:"Later. The fleet view as a state machine: the report of each machine, merged under a revision."},
+  // control types
+  {id:"komrade_control_api", row:"types", kind:"sans", step:6, deps:[],
+   text:"The control plane as types that every feature shares: the Operation trait, RequestError, the messages of a live stream, the revision and the run. It knows no feature."},
+  {id:"komrade-kernel", row:"types", kind:"old", step:0, deps:[],
+   text:"The shared kernel: SessionId, and the Repository, the key that joins a worktree on any machine to a pull request."},
+  // existing
+  {id:"komrade-session-picker", row:"old", kind:"old", step:0, deps:["komrade-session"],
+   text:"`komrade session pick`. Not changed: it keeps reading the overview through today's API."},
+  {id:"komrade-machine", row:"old", kind:"old", step:0, deps:["komrade-session","komrade-pty","komrade-git","komrade-dirs","komrade-kernel"],
+   text:"The application layer of one machine: sessions, worktrees, branch naming, configuration, and the workspace that finds worktrees in the projects. Not changed."},
+  {id:"komrade-session", row:"old", kind:"old", step:0, deps:["komrade-pty","komrade-kernel"],
+   text:"The session domain: Session, matching, the registry."},
+  {id:"komrade-pty", row:"old", kind:"old", step:0, deps:[],
+   text:"The process of a session as a contract: PtyBackend, Pty, PtyName."},
+  {id:"komrade-tmux", row:"old", kind:"old", step:0, deps:["komrade-pty","komrade-tmux-layout"],
+   text:"tmux: the commands, TmuxPtyBackend, windows. Every session is a tmux session on the default server."},
+  {id:"komrade-git", row:"old", kind:"old", step:0, deps:[],
+   text:"Git behind a contract, with gitoxide. It gains the remote of a clone, the merge base, and the diff between a commit and the work tree, for checkouts and local changes."},
+  {id:"komrade-check-git", row:"old", kind:"old", step:0, deps:["komrade-machine","komrade-session","komrade-git"],
+   text:"The git checks that report the state of a session."},
+  {id:"komrade-github", row:"old", kind:"old", step:0, deps:["GitHub"],
+   text:"GitHub: the one crate where GitHub lives in komrade. How it reaches GitHub is its own matter, today the gh CLI. It gains what GitHub's adapter asks of it. Its lookup per worktree and its cache for the overview stay as they are."},
+  {id:"komrade-net", row:"old", kind:"old", step:0, deps:["komrade-protocol"],
+   text:"The mesh, and the only crate that knows iroh."},
+  {id:"komrade-protocol", row:"old", kind:"old", step:0, deps:[],
+   text:"What machines say to each other. The fleet's own work adds the report of a machine."},
+  {id:"komrade-dirs", row:"old", kind:"old", step:0, deps:[],
+   text:"komrade's directories. It names the database of the workspace and the files of the app."},
+  {id:"komrade-logging", row:"old", kind:"old", step:0, deps:[],
+   text:"The setup of logging."},
+  {id:"komrade-api-server", row:"old", kind:"old", step:0, deps:["komrade-api-spec"],
+   text:"Today's API between the daemon and the CLI, the picker and the menu bar item. It stays: the control plane is served next to it."},
+  {id:"komrade-api-client", row:"old", kind:"old", step:0, deps:["komrade-api-spec"],
+   text:"Today's client. It stays."},
+  {id:"komrade-api-spec", row:"old", kind:"old", step:0, deps:["komrade-kernel"],
+   text:"Today's wire types. They stay."},
+  {id:"kibernetika-apimachinery", row:"old", kind:"old", step:0, deps:[],
+   text:"Kubernetes-like resources: the Resource trait and ObjectMeta. For the fleet: the resources of the declared fleet build on it, later."},
+  {id:"kibernetika-controller-runtime", row:"old", kind:"old", step:0, deps:[],
+   text:"Kubernetes-like controllers: Controller, run and Nudge. For the fleet: each daemon's reconcile loop runs on it, later."},
+  {id:"komrade-tmux-layout", row:"old", kind:"old", step:0, gone:5, deps:[],
+   text:"KDL layouts for tmux. Dropped in step 5: nothing applies a layout, so how sessions start does not change."},
+  // outside
+  {id:"GitHub", row:"ext", kind:"ext", step:0, deps:[], text:"A forge. Only komrade-github reaches it."},
+  {id:"Forgejo", row:"ext", kind:"ext", step:0, deps:[], text:"A forge, in the homelab. Later: only komrade_review_forgejo reaches it."},
+  // future
+  {id:"komrade-factory", row:"future", kind:"old", later:true, step:0, deps:["komrade-issue","komrade-workflow","komrade-counter","kibernetika-apimachinery"], text:"Future: the factory, a district of the town plan marked later. It stays in the repository, and nothing in this design builds on it."},
+  {id:"komrade-orchestrator", row:"future", kind:"old", later:true, step:0, deps:["komrade-factory","komrade-issue","komrade-workflow","komrade-agent","kibernetika-apimachinery","kibernetika-controller-runtime"], text:"Future: the agent software factory. It uses komrade-agent, which waits with it."},
+  {id:"komrade-issue", row:"future", kind:"old", later:true, step:0, deps:["komrade-workflow","komrade-counter","kibernetika-apimachinery"], text:"Future: the agent software factory. Whether it stays is an open question."},
+  {id:"komrade-workflow", row:"future", kind:"old", later:true, step:0, deps:[], text:"Future: the agent software factory. Whether it stays is an open question."},
+  {id:"komrade-store-sqlite", row:"future", kind:"old", later:true, step:0, deps:["komrade-issue","komrade-workflow","komrade-counter","kibernetika-apimachinery"], text:"Future: the agent software factory."},
+  {id:"komrade-counter", row:"future", kind:"old", later:true, step:0, deps:[], text:"Future: the agent software factory."},
+  {id:"komrade-agent", row:"future", kind:"old", later:true, step:0, deps:[], text:"Agent definitions and their harness. Future: it waits with the factory, because komrade-orchestrator uses it."},
+];
+const ROWS = [
+  ["app","Applications","binaries"],
+  ["host","Host","the composition root"],
+  ["io","IO edge","async · thin"],
+  ["EDGE"],
+  ["state","App state","what the app decides"],
+  ["api","Feature APIs","wire types"],
+  ["logic","Logic","state machines · functions"],
+  ["types","Shared types","control plane · kernel"],
+  ["old","Existing crates","sessions in tmux · as they are"],
+  ["ext","Forges","outside komrade"],
+  ["future","Future","the agent software factory"],
+];
+const STEPS = [
+  [1,"A window with the inbox, over fake data"],[2,"The checks"],[3,"The diff, over fake data"],[4,"Panels, focus mode, the overview and ⌘K"],
+  [5,"Remove the dropped crates"],[6,"The control plane"],[7,"Review as a state machine"],[8,"Review on the control plane"],
+  [9,"The app follows the stream"],[10,"Checkouts and changes from git"],[11,"Read, unread and since my last look"],[12,"Pull requests from GitHub"],
+  [13,"The content of a pull request. Milestone 1: what my sessions changed"],[14,"Reviews"],[15,"The sessions feature"],[16,"Sessions in the app"],
+  [17,"Merging through a forge. Milestone 2: reviews"],[18,"The fleet in the inbox"],[19,"Changes on other machines. Milestone 3: the fleet"],
+  [20,"GitHub by webhooks"],[21,"Forgejo"],
+];
+
+const map = document.getElementById("map"), svg = document.getElementById("lines"), insp = document.getElementById("insp");
+const byId = Object.fromEntries(CRATES.map(c => [c.id, c]));
+const users = id => CRATES.filter(c => c.deps.includes(id)).map(c => c.id);
+const el = {};
+let pinned = null, step = null;
+
+for (const r of ROWS) {
+  if (r[0] === "EDGE") {
+    const e = document.createElement("div"); e.className = "edge";
+    e.innerHTML = '<span class="up">▲ does IO</span><span style="color:var(--faint)">every new crate below this line is sans-IO, and cargo xtask sans-io checks it</span><span class="down">▼ sans-IO</span>';
+    map.appendChild(e); continue;
+  }
+  const row = document.createElement("div"); row.className = "row";
+  row.innerHTML = `<div class="lbl">${r[1]}<small>${r[2]}</small></div><div class="chips"></div>`;
+  const chips = row.lastChild;
+  for (const c of CRATES.filter(c => c.row === r[0])) {
+    const b = document.createElement("button");
+    b.className = "chip " + c.kind + (c.later ? " later" : "");
+    b.textContent = c.id;
+    b.onmouseenter = () => { if (!pinned) show(c.id); };
+    b.onmouseleave = () => { if (!pinned) clear(); };
+    b.onclick = () => { pinned = pinned === c.id ? null : c.id; pinned ? show(c.id) : clear(); };
+    chips.appendChild(b); el[c.id] = b;
+  }
+  map.appendChild(row);
+}
+
+function tag(c) {
+  const k = c.kind === "sans" ? ["sans","sans-IO"] : c.kind === "io" ? ["io","does IO"] : c.kind === "ext" ? ["old","a forge"] : ["old","exists today"];
+  let t = `<span class="tag ${k[0]}">${k[1]}</span>`;
+  if (c.step) t += `<span class="tag old">step ${c.step}</span>`;
+  if (c.gone) t += `<span class="tag old">removed in step ${c.gone}</span>`;
+  return t;
+}
+function list(ids) {
+  return ids.length ? `<div class="list">${ids.map(i => `<button data-id="${i}">${i}</button>`).join("")}</div>` : '<div class="none">none</div>';
+}
+function show(id) {
+  const c = byId[id], us = users(id);
+  map.classList.add("focus");
+  for (const k in el) el[k].classList.remove("sel","dep","user");
+  el[id].classList.add("sel");
+  c.deps.forEach(d => el[d] && el[d].classList.add("dep"));
+  us.forEach(u => el[u].classList.add("user"));
+  insp.innerHTML = `<h3>${id}</h3><div class="meta">${tag(c)}</div><p>${c.text.replace(/`([^`]+)`/g,"<code>$1</code>")}</p>
+    <h5><i></i>depends on</h5>${list(c.deps.filter(d => byId[d]))}
+    <h5><i class="u"></i>used by</h5>${list(us)}`;
+  insp.querySelectorAll("button[data-id]").forEach(b => b.onclick = () => { pinned = b.dataset.id; show(pinned); });
+  draw(id, c.deps.filter(d => el[d]), us);
+}
+function clear() {
+  map.classList.remove("focus");
+  for (const k in el) el[k].classList.remove("sel","dep","user");
+  svg.innerHTML = "";
+  intro();
+}
+function intro() {
+  insp.innerHTML = `<h3>komrade</h3><p style="margin-top:8px">Hover a crate to see what it holds, what it depends on and who uses it. Click to pin it.</p>
+    <h5>Rules</h5><p>A feature never depends on another feature: what one tells another is an event that the host routes. Logic depends on shared types, the edge depends on logic, and nothing depends on the edge except the host and the binaries.</p>
+    <h5>Checked by</h5><p><code>cargo xtask sans-io</code>, <code>dependencies</code> and <code>crate-names</code>. No new crate gets a hyphen: the 31 that exist are a fixed list.</p>`;
+}
+function draw(id, deps, us) {
+  const base = map.getBoundingClientRect(); svg.innerHTML = "";
+  const mid = e => { const r = e.getBoundingClientRect(); return [r.left - base.left + r.width / 2, r.top - base.top + r.height / 2]; };
+  const [x0, y0] = mid(el[id]);
+  const line = (to, color, dash) => {
+    const [x1, y1] = mid(el[to]);
+    const p = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    p.setAttribute("d", `M${x0},${y0} C${x0},${(y0 + y1) / 2} ${x1},${(y0 + y1) / 2} ${x1},${y1}`);
+    p.setAttribute("fill", "none"); p.setAttribute("stroke", color); p.setAttribute("stroke-width", "1.2");
+    p.setAttribute("opacity", ".7"); if (dash) p.setAttribute("stroke-dasharray", "4 4");
+    svg.appendChild(p);
+  };
+  deps.forEach(d => line(d, "#4cb782", false));
+  us.forEach(u => line(u, "#7d7f87", true));
+}
+
+const seg = document.getElementById("steps"), hint = document.getElementById("stephint");
+const all = document.createElement("button"); all.textContent = "all"; all.className = "on";
+all.onclick = () => setStep(null); seg.appendChild(all);
+for (const [n, title] of STEPS) {
+  const b = document.createElement("button"); b.textContent = n; b.title = title;
+  b.onclick = () => setStep(n); seg.appendChild(b);
+}
+function setStep(n) {
+  step = n;
+  [...seg.children].forEach((b, i) => b.classList.toggle("on", n === null ? i === 0 : i === n));
+  map.classList.toggle("steps", n !== null);
+  for (const c of CRATES) {
+    const there = n === null || (c.step <= n && !(c.gone && c.gone <= n));
+    el[c.id].classList.toggle("off", !there);
+    el[c.id].classList.toggle("new", n !== null && c.step === n);
+    el[c.id].classList.toggle("gone", n !== null && !!c.gone && c.gone <= n);
+  }
+  hint.textContent = n === null ? "Pick a step to see which crates exist after it." : `After step ${n}: ${STEPS[n - 1][1]}. New crates have a yellow ring.`;
+}
+window.addEventListener("resize", () => { if (pinned) show(pinned); });
+intro(); setStep(null);
+</script>
+</body>
+</html>
