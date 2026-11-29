@@ -4785,6 +4785,7 @@ name = "komrade-git"
 version = "0.1.0"
 dependencies = [
  "gix",
+ "serde",
  "tempfile",
  "thiserror 2.0.17",
  "tokio",

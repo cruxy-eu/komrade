@@ -12,6 +12,7 @@ test-support = []
 
 [dependencies]
 gix.workspace = true
+serde.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 tokio = { workspace = true, features = ["process"] }

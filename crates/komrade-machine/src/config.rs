@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use komrade_dirs::{KomradeDirs, RepoDir};
+use komrade_git::GitRepoUrl;
 use thiserror::Error;
 
 // Re-export TmuxConfig from komrade-tmux
@@ -97,6 +98,10 @@ pub const DEFAULT_CONFIG: &str = r#"# Komrade configuration
 # [projects.gmq]
 # paths = ["~/git/gaslightmq"]
 # aliases = ["gaslightmq"]
+# # When the project is one repository, its name and aliases are codes for
+# # it, as in "gmq#12"; the daemon writes them to
+# # ~/.local/state/komrade/repo-codes.
+# repo = "https://github.com/cruxy/gaslightmq"
 #
 # [projects.work]
 # paths = ["~/git/work", "~/git/work/*"]
@@ -221,6 +226,11 @@ pub struct ProjectConfig {
     /// More names the project is found by.
     #[serde(default)]
     pub aliases: Vec<String>,
+    /// The project's repository on a forge, when the project is one
+    /// repository. Its name and aliases are then codes for it, as in
+    /// `kp#12`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repo: Option<GitRepoUrl>,
 }
 
 /// How the daemon behaves.
@@ -616,6 +626,7 @@ paths = ["/srv/code/*"]
             ProjectConfig {
                 paths: vec!["~/git/cymo/kp".to_string(), "~/git/cymo/kp/*".to_string()],
                 aliases: vec!["kannika-platform".to_string()],
+                repo: None,
             }
         );
         assert_eq!(config.projects.0["code"].paths, vec!["/srv/code/*"]);
@@ -630,6 +641,7 @@ paths = ["/srv/code/*"]
                 ProjectConfig {
                     paths: vec![pattern.to_string()],
                     aliases: Vec::new(),
+                    repo: None,
                 },
             )]))
         };
