@@ -194,14 +194,14 @@ Review has two kinds of source, and each adapter has one way to what it reads:
 
 | Crate | Holds | Depends on |
 |---|---|---|
-| `komrade_sessions` | [The declared fleet](fleet-model.md) as plain data and functions: the resources `Machine`, `Session` and later `Factory`, each with its spec and its status, the rule by which two copies of the declared state become one, what a pass decides for one resource given what is on the machine, the pick of a machine for "anywhere", and the [fleet view](../domains/fleet.md#fleet-view) under a revision. It states the fleet's [events](events.md), `CheckoutsChanged` among them. | `kibernetika-apimachinery`, `komrade-kernel` |
-| `komrade_sessions_api` | What the fleet says over the control plane: the operations that declare, place, suspend, resume and delete a session, the ones on machines, and the fleet view as live state. | `komrade_control_api`, `komrade-kernel` |
-| `komrade_sessions_server` | The edge of the fleet inside a daemon: the reconcile loop for what is placed on its machine, which makes worktrees and tmux sessions through `komrade-machine` and writes their status, the exchange of declared state with other daemons over the mesh, and mounting the feature. This crate does IO. | `komrade_sessions`, `komrade_sessions_api`, `komrade_control_server`, `komrade_control_api`, `kibernetika-controller-runtime`, `komrade-machine`, `komrade-net`, `komrade-kernel` |
+| `komrade_sessions` | The [fleet view](../domains/fleet.md#fleet-view) as a state machine: it takes what each machine says and whether the machine answers, and holds the merged view under a revision. It states the fleet's [events](events.md), `CheckoutsChanged` among them. | `komrade-kernel` |
+| `komrade_sessions_api` | What the fleet says over the control plane: the operations on sessions and machines, and the fleet view as live state. | `komrade_control_api`, `komrade-kernel` |
+| `komrade_sessions_server` | The edge of the fleet view inside a daemon: it reads its own machine through `komrade-machine`, the other machines through the mesh, and mounts the feature. This crate does IO. | `komrade_sessions`, `komrade_sessions_api`, `komrade_control_server`, `komrade_control_api`, `komrade-machine`, `komrade-net`, `komrade-kernel` |
 | `komrade_sessions_client` | A typed facade over `komrade_control_client` for the fleet. This crate does IO. | `komrade_sessions_api`, `komrade_control_client`, `komrade_control_api` |
 
 These four stand next to `komrade-api-spec`, `komrade-api-server` and `komrade-api-client`, and replace none of them.
 Their tables are a sketch: the fleet's own design decides what is in them.
-The declared state is kept by a store of the [workspace context](#the-workspace-context), which `komrade_workspace_sqlite` fills, and a resource is its aggregate root.
+When the fleet becomes [declared state](fleet.md#the-declared-fleet-a-sketch), the resources and the reconcile loop of each daemon come here too, on the two kibernetika crates.
 
 ## Existing crates
 
@@ -231,8 +231,8 @@ The last column says what komrade HQ changes in them; "nothing" means that no st
 | `komrade-protocol` | What machines say to each other, as bytes. | Nothing. The fleet's own work adds the report of a machine. |
 | `komrade-api-spec`, `komrade-api-server`, `komrade-api-client` | Today's API between the daemon and the CLI, the picker and the menu bar item. | Nothing. The control plane is served next to it. |
 | `komrade-kernel` | The shared kernel: `SessionId`. | It gains the `Repository`. |
-| `kibernetika-apimachinery` | Kubernetes-like resources: the `Resource` trait, and the `ObjectMeta` every resource carries, with its deletion time and its finalizers. | Nothing. [The declared fleet](fleet-model.md) builds its resources on it, later. |
-| `kibernetika-controller-runtime` | Kubernetes-like controllers: the `Controller` trait, `run`, a level-triggered reconcile loop, and `Nudge`. | Nothing. The reconcile loop of each daemon runs on it, later. |
+| `kibernetika-apimachinery` | Kubernetes-like resources: the `Resource` trait, and the `ObjectMeta` every resource carries, with its deletion time and its finalizers. | Nothing. It is for the fleet: the resources of [the declared fleet](fleet.md#the-declared-fleet-a-sketch) build on it, later. |
+| `kibernetika-controller-runtime` | Kubernetes-like controllers: the `Controller` trait, `run`, a level-triggered reconcile loop, and `Nudge`. | Nothing. It is for the fleet: the controllers of each daemon run on it, later. |
 | `komrade-dirs` | komrade's directories. | It names the database of the workspace, and the files of the app. |
 | `komrade-logging` | The setup of logging. | Nothing. |
 
@@ -403,7 +403,6 @@ It follows the workspace context of gaslightmq.
 | The stores of one feature | The same crate: `ReviewStores`, one trait with an associated type for each store of review. | Everything review keeps. Review reaches its stores through it, and names no store. |
 | The workspace context | `komrade_workspace`: `WorkspaceContext`, one trait that requires the stores trait of every feature. | Everything a komrade keeps. A context that lacks a store does not compile. |
 | An implementation | `komrade_workspace_sqlite` for a database, `komrade_review_memory` for memory. | How a store keeps what it is handed. |
-| Later, the declared state of the fleet | A store contract in `komrade_sessions`, joined to the context like every other. | The resources of [the declared fleet](fleet-model.md), one root each. Every daemon keeps them. |
 | The choice | The binary. | Which implementation is behind each store: `komrade daemon` writes a context over SQLite, and `komrade-dev` and tests write one over memory. |
 
 - **A feature sees its own stores, and no other feature's.**

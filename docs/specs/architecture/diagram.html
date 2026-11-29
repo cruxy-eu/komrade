@@ -310,7 +310,7 @@ table.facts td:first-child{color:var(--text)}
         <div class="rowx">
           <span class="b sans">Review<small>inbox · marks</small></span>
           <span class="a">← events</span>
-          <span class="b old">Fleet view<small>declared state · status</small></span>
+          <span class="b old">Fleet view<small>every machine's report</small></span>
           <span class="a">←</span>
           <span class="b old">sessions · worktrees<small>of the laptop</small></span>
         </div>
@@ -327,7 +327,7 @@ table.facts td:first-child{color:var(--text)}
         </div>
         <div class="rowx"><span class="b sans" style="opacity:.45">Review<small>mounted, nobody follows</small></span></div>
       </div>
-      <div class="rowx"><span class="a">mesh · komrade-protocol ⇄ the declared state and its status, the diff of a worktree (later)</span></div>
+      <div class="rowx"><span class="a">mesh · komrade-protocol → its report, and the diff of a worktree (later)</span></div>
       <div class="rowx"><span class="a">the relay is on the home network already: the mesh stays as it is</span></div>
     </div>
 
@@ -340,20 +340,7 @@ table.facts td:first-child{color:var(--text)}
   </div>
 
   <div class="machine" style="margin-top:12px;border-style:dashed">
-    <h4>The declared fleet <small>later · I say what runs where, once · every daemon keeps a copy and makes true what is placed on its machine</small></h4>
-    <div class="rowx">
-      <span class="b sans">Declared state<small>Machine · Session · Factory<br>spec: what I want · status: what is</small></span>
-      <span class="a">⇄ the mesh ⇄<br>every daemon</span>
-      <span class="b io">Reconcile loop<small>one per daemon · level-triggered<br>kibernetika-controller-runtime</small></span>
-      <span class="a">clone → worktree →</span>
-      <span class="b old">tmux session<small>in a real worktree · I can attach</small></span>
-      <span class="a">→ status</span>
-    </div>
-    <div class="rowx"><span class="a">a session names its machine, or "anywhere" · a factory names its machine · suspend keeps the worktree and ends the tmux session · no containers, no sandboxes, no Kubernetes cluster · a session started by hand works as today, and is adopted</span></div>
-  </div>
-
-  <div class="machine" style="margin-top:12px;border-style:dashed">
-    <h4>Factories <small>later · declared once for the fleet · each names its machine, and its sessions run there</small></h4>
+    <h4>Factories <small>later · declared once for the fleet · each names its machine, and its sessions run there, in tmux</small></h4>
     <div class="rowx">
       <span class="b x">Issues<small>the backlog · work orders</small></span>
       <span class="a">→</span>
@@ -364,7 +351,7 @@ table.facts td:first-child{color:var(--text)}
       <span class="b sans">Reviews<small>QA · review's own, not the factory's</small></span>
       <span class="a">← ChangesRequested: rework<br>← ChangeApproved: the line moves on<br>to the factory that owns the change</span>
     </div>
-    <div class="rowx"><span class="a">a change belongs to one factory at most · the declared state says which, so the daemon routes a verdict to that factory, over the mesh when it is on another machine · my reviews stay where I review · review names no factory, and works without one</span></div>
+    <div class="rowx"><span class="a">a change belongs to one factory at most · a session names the factory that owns it, so the daemon routes a verdict to that factory, over the mesh when it is on another machine · my reviews stay where I review · review names no factory, and works without one</span></div>
   </div>
 
   <div class="panel" style="margin-top:12px">
@@ -471,7 +458,7 @@ const CRATES = [
    text:"A typed facade over the control client: one method for each operation of review, and the live stream of the inbox."},
   {id:"komrade_review_github", row:"io", kind:"io", step:12, deps:["komrade_review","komrade-github","komrade-kernel"],
    text:"GitHub as a forge of review, and an optional source: its feed (polling first, webhooks later), the forge's part of the content, later merging. It reaches GitHub through komrade-github alone. It takes no review: no contract hands it one."},
-  {id:"komrade_review_forgejo", row:"io", kind:"io", step:24, later:true, deps:["komrade_review","komrade-kernel","Forgejo"],
+  {id:"komrade_review_forgejo", row:"io", kind:"io", step:21, later:true, deps:["komrade_review","komrade-kernel","Forgejo"],
    text:"Later. Forgejo as a forge of review: the same contracts, over Forgejo's API, for each host of [review.forges]."},
   {id:"komrade_workspace_sqlite", row:"io", kind:"io", step:11, deps:["komrade_workspace","komrade_review","komrade-kernel"],
    text:"The stores of a workspace in one SQLite database, workspace.db. Each store loads and saves whole aggregate roots: the marks of a change, a kept diff, what a forge last said of a repository and of a pull request, later the review log of a change. It does not build on komrade-store-sqlite."},
@@ -481,8 +468,8 @@ const CRATES = [
    text:"Git's side of review: what each checkout holds against its base, unpushed and uncommitted work included. A state of each, and the commits and the diff of the one that is opened. It is the one source review needs, and it never asks a forge."},
   {id:"komrade_review_memory", row:"io", kind:"io", step:8, deps:["komrade_review","komrade-kernel"],
    text:"The contracts of review in memory, for tests and the steps over fake data: checkouts and what git knows of them from a list, a forge that delivers what it is handed or stays silent, and the stores of review in memory. Its async bodies keep it out of the sans-IO komrade_review."},
-  {id:"komrade_sessions_server", row:"io", kind:"io", step:15, later:true, deps:["komrade_sessions","komrade_sessions_api","komrade_control_server","komrade_control_api","kibernetika-controller-runtime","komrade-machine","komrade-net","komrade-kernel"],
-   text:"Later. The edge of the fleet in a daemon: the reconcile loop for what is placed on its machine (worktree, tmux session, status), the exchange of declared state over the mesh, and mounting the feature."},
+  {id:"komrade_sessions_server", row:"io", kind:"io", step:15, later:true, deps:["komrade_sessions","komrade_sessions_api","komrade_control_server","komrade_control_api","komrade-machine","komrade-net","komrade-kernel"],
+   text:"Later. The edge of the fleet view: its own machine through komrade-machine, the others through the mesh."},
   {id:"komrade_sessions_client", row:"io", kind:"io", step:15, later:true, deps:["komrade_sessions_api","komrade_control_client","komrade_control_api"],
    text:"Later. A typed facade for the fleet, for the app."},
   // app state
@@ -500,8 +487,8 @@ const CRATES = [
    text:"The workspace context: one trait that defines the stores of every feature. It holds no store and no implementation. The composition root writes a context and picks what is behind each store."},
   {id:"komrade_review_diff", row:"logic", kind:"sans", step:3, deps:[],
    text:"The diff as plain functions over text: a patch as files, hunks and lines, what is new between two diffs, where a thread sits in a new diff, and a hunk laid out as one column or two. It does not know whether a forge or git wrote a patch."},
-  {id:"komrade_sessions", row:"logic", kind:"sans", step:15, later:true, deps:["kibernetika-apimachinery","komrade-kernel"],
-   text:"Later. The declared fleet as data and functions: the resources Machine, Session and Factory with spec and status, how two copies of the declared state become one, what a pass decides for a resource, the pick for anywhere, and the fleet view."},
+  {id:"komrade_sessions", row:"logic", kind:"sans", step:15, later:true, deps:["komrade-kernel"],
+   text:"Later. The fleet view as a state machine: the report of each machine, merged under a revision."},
   // control types
   {id:"komrade_control_api", row:"types", kind:"sans", step:6, deps:[],
    text:"The control plane as types that every feature shares: the Operation trait, RequestError, the messages of a live stream, the revision and the run. It knows no feature."},
@@ -539,9 +526,9 @@ const CRATES = [
   {id:"komrade-api-spec", row:"old", kind:"old", step:0, deps:["komrade-kernel"],
    text:"Today's wire types. They stay."},
   {id:"kibernetika-apimachinery", row:"old", kind:"old", step:0, deps:[],
-   text:"Kubernetes-like resources: the Resource trait and ObjectMeta, with its deletion time and finalizers. The declared fleet builds its resources on it, later."},
+   text:"Kubernetes-like resources: the Resource trait and ObjectMeta. For the fleet: the resources of the declared fleet build on it, later."},
   {id:"kibernetika-controller-runtime", row:"old", kind:"old", step:0, deps:[],
-   text:"Kubernetes-like controllers: Controller, run (a level-triggered reconcile loop) and Nudge. Each daemon's reconcile loop runs on it, later."},
+   text:"Kubernetes-like controllers: Controller, run and Nudge. For the fleet: each daemon's reconcile loop runs on it, later."},
   {id:"komrade-tmux-layout", row:"old", kind:"old", step:0, gone:5, deps:[],
    text:"KDL layouts for tmux. Dropped in step 5: nothing applies a layout, so how sessions start does not change."},
   // outside
@@ -574,9 +561,8 @@ const STEPS = [
   [5,"Remove the dropped crates"],[6,"The control plane"],[7,"Review as a state machine"],[8,"Review on the control plane"],
   [9,"The app follows the stream"],[10,"Checkouts and changes from git"],[11,"Read, unread and since my last look"],[12,"Pull requests from GitHub"],
   [13,"The content of a pull request. Milestone 1: what my sessions changed"],[14,"Reviews"],[15,"The sessions feature"],[16,"Sessions in the app"],
-  [17,"Merging through a forge. Milestone 2: reviews"],[18,"Declared sessions on one machine"],[19,"Declared state across the fleet"],
-  [20,"Sessions on other machines"],[21,"The fleet in the inbox"],[22,"Changes on other machines. Milestone 3: the fleet"],
-  [23,"GitHub by webhooks"],[24,"Forgejo"],
+  [17,"Merging through a forge. Milestone 2: reviews"],[18,"The fleet in the inbox"],[19,"Changes on other machines. Milestone 3: the fleet"],
+  [20,"GitHub by webhooks"],[21,"Forgejo"],
 ];
 
 const map = document.getElementById("map"), svg = document.getElementById("lines"), insp = document.getElementById("insp");

@@ -115,7 +115,7 @@ What crosses the mesh is that kept fact, and it is handed over until it has arri
 
 | Step | Who | Does |
 |---|---|---|
-| 1 | The daemon I review on | Looks the change up in the [declared state](fleet-model.md#which-factory-owns-a-change): its session names the factory that owns it, and the factory names its machine. |
+| 1 | The daemon I review on | Looks the change up in the [declared state](fleet.md#the-declared-fleet-a-sketch): its session names the factory that owns it, and the factory names its machine. |
 | 2 | The daemon I review on | Hands that machine each finished review of that factory's changes, with the review itself. |
 | 3 | The machine | Confirms what it has. What is not confirmed is handed over again, also after either side was off. |
 | 4 | The machine's own daemon | Puts each one on its bus as the verdict event, and routes it to the factory of the change. |
@@ -143,7 +143,7 @@ It is in memory, and that is all it is for now.
   The bus carries facts between features inside a daemon.
   The control server reads neither events nor the bus.
 - **It does not cross machines.**
-  Daemons exchange what they know as state: the [declared state](fleet-model.md) of the fleet with its status, the diff of a worktree, and later a [finished review for a factory elsewhere](#verdicts-on-another-machine).
+  Daemons exchange what they know as state: the [declared state](fleet.md#the-declared-fleet-a-sketch) of the fleet with its status, later, the diff of a worktree, and later a [finished review for a factory elsewhere](#verdicts-on-another-machine).
   Whether anything should travel over the mesh as an event is [open](../open-questions.md#events-across-machines), and nothing in the three milestones depends on it.
 
 ## What it replaces

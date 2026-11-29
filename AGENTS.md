@@ -62,8 +62,8 @@ The crates below exist today and keep their hyphenated names.
 - **komrade-protocol** — What machines say to each other and how it is written as bytes (postcard): `PairRequest`, `PairAnswer`, `PairRefused` and the ALPN they are spoken under. Knows nothing of iroh; speaking another protocol is replacing this crate.
 - **komrade-dirs** — `KomradeDirs` (config, data, state, runtime) and `RepoDir`; state is `~/.local/state/komrade` on every platform, so scripts find what is written there; binaries resolve them, libraries take paths.
 - **komrade-logging** — Shared tracing/logging setup (`komrade_logging::init()`).
-- **kibernetika-apimachinery** — Kubernetes-like resources: the `Resource` trait and the `ObjectMeta` every resource carries (`deletion_timestamp`, `finalizers`). The target fleet model (`docs/specs/architecture/fleet-model.md`) builds on it.
-- **kibernetika-controller-runtime** — Kubernetes-like controllers: the `Controller` trait, `run` (a level-triggered reconcile loop) and `Nudge`. Each daemon's reconcile loop will run on it.
+- **kibernetika-apimachinery** — Kubernetes-like resources: the `Resource` trait and the `ObjectMeta` every resource carries (`deletion_timestamp`, `finalizers`). For the fleet: the resources of the declared fleet build on it (`docs/specs/architecture/fleet.md`).
+- **kibernetika-controller-runtime** — Kubernetes-like controllers: the `Controller` trait, `run` (a level-triggered reconcile loop) and `Nudge`. For the fleet: each daemon's controllers run on it.
 
 **Being dropped** (the build plan in `docs/specs/plan.md` removes them; add nothing to them)
 

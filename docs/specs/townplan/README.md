@@ -68,7 +68,7 @@ flowchart TB
 |---|---|---|---|
 | [Review](../domains/changes.md) | Core | Change, Stack, Checkout, Pull request, Inbox, Feed, [Mark, Content, Diff, Thread, Review](../domains/reviewing.md) | Knows what my sessions changed, how the changes stack, what I read and saw, and what is new since. Holds what I wrote about them: komrade is where reviews live. |
 | [HQ](../domains/hq.md) | Core | Selection, Panel, Focus mode, Command palette, Keymap, Setting, Recently opened | Shows review and takes my keys. It holds what I look at, and nothing about changes that review does not tell it. |
-| [Fleet](../domains/fleet.md) | Supporting | Machine, Mesh, Session, Worktree, Project, Overview, Fleet view, and later Resource, Declared state, Placement | Runs sessions in tmux, in worktrees, on any number of machines, and says where each one is. Later it takes what I declare for the whole fleet and makes each machine do its part. See [sessions, machines and the mesh](../architecture/fleet.md) and [the declared fleet](../architecture/fleet-model.md). |
+| [Fleet](../domains/fleet.md) | Supporting | Machine, Mesh, Session, Worktree, Project, Overview, Fleet view | Runs sessions in tmux, in worktrees, on any number of machines, and says where each one is. Later it takes what I declare for the whole fleet and makes each machine do its part: [a sketch](../architecture/fleet.md#the-declared-fleet-a-sketch). See [sessions, machines and the mesh](../architecture/fleet.md). |
 | [Control plane](../architecture/control-plane.md) | Generic | Feature, Operation, Answer, Live stream, Snapshot, Change, Revision, Run, Follower | Carries operations and live state between a daemon and its clients, the same way for every feature. |
 | [Daemon](../architecture/README.md#the-daemon-hosts) | Generic | Composition root, Mount, [Event bus](../architecture/events.md), Service, Health | Runs on every machine, builds each feature from its parts, hosts the control plane and routes the events of one feature to another. |
 | [Workspace](../domains/reviewing.md#the-workspace) | Generic | Store, Workspace context | Keeps what komrade must not lose: marks, what forges last said, reviews, and later the factory's issues. One context defines every store, and what is behind a store can be swapped. |
@@ -113,12 +113,11 @@ The fleet is not asked: a machine does not drive git for its sessions, and the s
 
 ### The fleet is declared, and each machine makes it true
 
-Later, what runs where is [declared once for the fleet](../architecture/fleet-model.md): machines, sessions and factories, each a resource with what I want and what is.
-Every daemon keeps the declared state, and reconciles what is placed on its own machine: a clone, a worktree, a tmux session.
+Later, what runs where is declared once for the fleet: machines, sessions and factories, each a resource with what I want and what is.
+Every daemon reconciles what is placed on its own machine: a clone, a worktree, a tmux session.
+It is [sketched](../architecture/fleet.md#the-declared-fleet-a-sketch), and not designed in full.
 
-Nothing in a machine's own files says what the fleet should do.
-A session started by hand works as it does, and its machine declares it.
-Review is not changed by any of this: it hears of checkouts as it does today.
+A session started by hand works as it does, and review is not changed by any of this: it hears of checkouts as it does today.
 
 ### The repository is the shared kernel
 
@@ -211,7 +210,7 @@ There can be several, and each touches the other districts in the same four plac
 | Starts sessions | The fleet, as anyone starts a session. A session does not know that an issue started it, beyond an owner key it does not read. |
 | Hears what I decided about its changes | Review's [verdict events](../architecture/events.md#verdicts). The daemon hands a verdict to the factory that owns the change, on its own machine or on another. |
 | Keeps its issues and counters | Stores of the [workspace context](../architecture/crates.md#the-workspace-context), in the workspace of the daemon of its machine. |
-| Runs on the machine it names | A factory is [declared for the fleet](../architecture/fleet-model.md), with its machine, and its sessions run there. Several factories can name one machine, or each its own. |
+| Runs on the machine it names | A factory is [declared for the fleet](../architecture/fleet.md#the-declared-fleet-a-sketch), with its machine, and its sessions run there. Several factories can name one machine, or each its own. |
 
 - **Reviews work without a factory.**
   Review lists, shows and takes reviews of every change, whoever started its session.

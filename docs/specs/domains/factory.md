@@ -23,7 +23,7 @@ They belong to [review](reviewing.md#reviews), which works with no factory at al
 
 - **A factory is declared once, for the whole fleet.**
   It has a name, the machine it runs on, and the repositories it works on, by their remotes.
-  It is a resource of [the declared fleet](../architecture/fleet-model.md), and no file on any machine defines it.
+  It is a resource of [the declared fleet](../architecture/fleet.md#the-declared-fleet-a-sketch), and no file on any machine defines it.
 - **Each factory has its own issues, its own workflows, its own orchestrator and its own agents.**
   Two factories share none of them.
 - **A factory names its machine, and its sessions run there.**

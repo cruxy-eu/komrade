@@ -13,8 +13,7 @@ The app talks to one daemon, the one of its own machine, which these documents c
 
 | Document | What it covers |
 |---|---|
-| [Sessions, machines and the mesh](fleet.md) | The daemon, sessions in tmux, the overview, iroh, trust and pairing, and what the fleet still has to build. |
-| [The declared fleet](fleet-model.md) | The fleet as it is meant to work: resources I declare once, where that declared state lives, how each daemon reconciles, placement, and tmux as the runtime. |
+| [Sessions, machines and the mesh](fleet.md) | The daemon, sessions in tmux, the overview, iroh, trust and pairing, what the fleet still has to build, and a sketch of the fleet as declared state. |
 | [Control plane](control-plane.md) | The API between a daemon and its clients: operations, live streams, revisions, and what review says over it. |
 | [Events](events.md) | How features tell each other what happened, and how the composition root wires them. |
 | [Identity](identity.md) | Every entity per district and what identifies it, and what is definition, kept state and live state. |
@@ -54,7 +53,7 @@ flowchart LR
     UI -->|commands| STATE
   end
 
-  FLEET <-.->|the declared state and its status, later| other
+  FLEET <-.->|reports, later| other
 ```
 
 | Component | Responsibility |
@@ -244,7 +243,7 @@ flowchart LR
     DD["Daemon"] --- DS["Sessions and worktrees<br/>of the devbox"]
   end
 
-  DD -->|mesh: the status of what it runs, the diff of a worktree| FV
+  DD -->|mesh: its report, the diff of a worktree| FV
   RV -.->|the adapter of each forge, when it answers| GH["GitHub · Forgejo"]
   DS -->|git push| GH
 ```
@@ -253,23 +252,20 @@ flowchart LR
   The app follows the review of its home daemon, and that daemon asks the forges.
   Asking a forge from every machine would ask the same question several times.
 - **A session on another machine reaches review as a checkout.**
-  The devbox says what it runs, as the status of [the declared fleet](fleet-model.md): its worktrees, each with its repository and its branch.
+  The devbox reports its worktrees to the home daemon, each with its repository and its branch.
   The fleet view turns them into checkouts.
-- **What runs where is declared, later.**
-  I declare a session on a machine or anywhere, and a factory with its machine, once for the whole fleet.
-  Every daemon keeps that, and makes true what is placed on its own machine, in tmux.
 - **A change is read where its worktree is.**
   Only that machine can run git in the worktree.
-  Its daemon says what git knows of each change with the status of its sessions, and answers a request for the diff of one, over the mesh.
+  Its daemon reports what git knows of each change with its worktrees, and answers a request for the diff of one, over the mesh.
   The home daemon hands both to review through the same contract that git fills for its own machine, so review cannot tell the two apart.
-  The first version reads the checkouts of the home machine alone: a checkout elsewhere gets its diff in [a later step](../plan.md#22-changes-on-other-machines).
+  The first version reads the checkouts of the home machine alone: a checkout elsewhere gets its diff in [a later step](../plan.md#19-changes-on-other-machines).
 - **A daemon has one workspace.**
   My reviews and my marks are kept by the daemon the app talks to, in its [workspace](../domains/reviewing.md#the-workspace).
-  A daemon that hosts a [factory](../domains/factory.md), later, keeps that factory's issues in its own.
+  The daemon of the machine that a [factory](../domains/factory.md) names, later, keeps that factory's issues in its own.
   Nothing copies a workspace between daemons: see [reviews in a fleet](../domains/reviewing.md#reviews-in-a-fleet).
   An agent on the devbox hears of a review when I hand it to its session.
-- **Only what the fleet shares crosses the mesh.**
-  Daemons exchange the declared state with its status, and diffs of worktrees, in `komrade-protocol`.
+- **Only what a machine alone knows crosses the mesh.**
+  Daemons exchange reports and diffs of worktrees, in `komrade-protocol`.
   Later, a finished review is handed to the machine of the factory that owns its change: see [verdicts on another machine](events.md#verdicts-on-another-machine).
   No operation and no pull request travels between machines.
 - **The app never talks to another machine.**
@@ -279,7 +275,7 @@ flowchart LR
   With more, more checkouts arrive the same way.
 
 Actions on a session of another machine, such as opening it or sending it my review, go to the fleet, not to review.
-They wait for the fleet's own work: see [the plan](../plan.md#21-the-fleet-in-the-inbox).
+They wait for the fleet's own work: see [the plan](../plan.md#18-the-fleet-in-the-inbox).
 
 ## What is kept
 
@@ -289,7 +285,6 @@ They wait for the fleet's own work: see [the plan](../plan.md#21-the-fleet-in-th
 | What each forge last said: summaries, and the content of opened pull requests | The same | No. It is shown as old until the forge answers again. |
 | Marks, and the diffs of the seen marks | The workspace: `workspace.db` in the data directory | No. |
 | My reviews, with their threads and the diffs they were made on | The same | No. |
-| The declared state of the fleet, later | The workspace of every daemon | No. A daemon that was off catches up with the others. |
 | Settings of the app | `hq.toml` in the configuration directory | No. |
 | Recently opened | A file of the app in the data directory | No. |
 
