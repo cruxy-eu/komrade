@@ -17,6 +17,7 @@ pub struct NoHomeDir;
 pub struct KomradeDirs {
     config: PathBuf,
     data: PathBuf,
+    state: PathBuf,
     runtime: PathBuf,
 }
 
@@ -26,6 +27,8 @@ impl KomradeDirs {
     /// - config: `$XDG_CONFIG_HOME/komrade`, or `~/.config/komrade`;
     /// - data: the platform data dir plus `komrade` (`~/.local/share/komrade`
     ///   on Linux, `~/Library/Application Support/komrade` on macOS);
+    /// - state: `$XDG_STATE_HOME/komrade`, or `~/.local/state/komrade`, on
+    ///   every platform, so scripts find what the daemon writes there;
     /// - runtime: `$XDG_RUNTIME_DIR/komrade`, or the data dir.
     pub fn from_env() -> Result<Self, NoHomeDir> {
         let config = std::env::var_os("XDG_CONFIG_HOME")
@@ -34,23 +37,30 @@ impl KomradeDirs {
             .ok_or(NoHomeDir)?
             .join("komrade");
         let data = dirs::data_dir().ok_or(NoHomeDir)?.join("komrade");
+        let state = std::env::var_os("XDG_STATE_HOME")
+            .map(PathBuf::from)
+            .or_else(|| dirs::home_dir().map(|home| home.join(".local").join("state")))
+            .ok_or(NoHomeDir)?
+            .join("komrade");
         let runtime = std::env::var_os("XDG_RUNTIME_DIR")
             .map(|dir| PathBuf::from(dir).join("komrade"))
             .unwrap_or_else(|| data.clone());
         Ok(Self {
             config,
             data,
+            state,
             runtime,
         })
     }
 
-    /// All directories under `root` (`config/`, `data/`, `run/`), for tests
-    /// and isolated setups.
+    /// All directories under `root` (`config/`, `data/`, `state/`, `run/`),
+    /// for tests and isolated setups.
     pub fn at(root: impl AsRef<Path>) -> Self {
         let root = root.as_ref();
         Self {
             config: root.join("config"),
             data: root.join("data"),
+            state: root.join("state"),
             runtime: root.join("run"),
         }
     }
@@ -88,6 +98,12 @@ impl KomradeDirs {
     /// Whether the daemon polls, as it was last told.
     pub fn polling(&self) -> PathBuf {
         self.data.join("polling.toml")
+    }
+
+    /// The codes of the projects that are one repository, written by the
+    /// daemon for scripts: one `code<TAB>url` per line.
+    pub fn repo_codes(&self) -> PathBuf {
+        self.state.join("repo-codes")
     }
 
     /// The factory database.
@@ -144,6 +160,7 @@ mod tests {
         assert_eq!(dirs.log("daemon"), Path::new("/k/data/daemon.log"));
         assert_eq!(dirs.secret_key(), Path::new("/k/data/secret.key"));
         assert_eq!(dirs.machines(), Path::new("/k/config/machines.toml"));
+        assert_eq!(dirs.repo_codes(), Path::new("/k/state/repo-codes"));
     }
 
     #[test]

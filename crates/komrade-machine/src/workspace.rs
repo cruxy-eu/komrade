@@ -6,7 +6,7 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::RwLock;
 
 use globset::Glob;
-use komrade_git::{GitBackend, GitoxideBackend};
+use komrade_git::{GitBackend, GitRepoUrl, GitoxideBackend};
 use komrade_pty::{PtyBackend, PtyName, SpawnError};
 use komrade_tmux::TmuxSession;
 
@@ -22,6 +22,14 @@ pub struct ProjectDir {
     pub name: String,
     /// The project's aliases, each followed by that path the same way.
     pub aliases: Vec<String>,
+}
+
+/// A short name for a project's repository, such as `kp` in `kp#12`: the
+/// project's name or one of its aliases.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RepoCode {
+    pub code: String,
+    pub repo: GitRepoUrl,
 }
 
 impl ProjectDir {
@@ -77,6 +85,32 @@ impl ProjectsConfig {
             }
         }
         found.into_values().map(|(_, dir)| dir).collect()
+    }
+
+    /// The codes of the projects that are one repository: the name and
+    /// every alias of each. The longest code comes first, so a reader
+    /// matching them in order finds `kannika-platform` before `kannika`.
+    pub fn codes(&self) -> Vec<RepoCode> {
+        let mut codes: Vec<RepoCode> = self
+            .0
+            .iter()
+            .filter_map(|(name, project)| project.repo.as_ref().map(|repo| (name, project, repo)))
+            .flat_map(|(name, project, repo)| {
+                std::iter::once(name)
+                    .chain(&project.aliases)
+                    .map(|code| RepoCode {
+                        code: code.clone(),
+                        repo: repo.clone(),
+                    })
+            })
+            .collect();
+        codes.sort_by(|a, b| {
+            b.code
+                .len()
+                .cmp(&a.code.len())
+                .then_with(|| a.code.cmp(&b.code))
+        });
+        codes
     }
 
     /// What `path` is called in the project containing it, such as
@@ -618,11 +652,45 @@ mod tests {
                     let project = ProjectConfig {
                         paths: paths.clone(),
                         aliases: aliases.iter().map(|alias| alias.to_string()).collect(),
+                        repo: None,
                     };
                     (name.to_string(), project)
                 })
                 .collect(),
         )
+    }
+
+    #[test]
+    fn codes_are_the_names_and_aliases_of_projects_that_are_one_repository() {
+        let repo = |url: &str| GitRepoUrl::try_from(url.to_string()).unwrap();
+        let kannika_platform = repo("https://github.com/cymo-eu/kannika-platform");
+        let kannika = repo("https://github.com/cymo-eu/kannika");
+        let project = |repo: Option<&GitRepoUrl>, aliases: &[&str]| ProjectConfig {
+            paths: Vec::new(),
+            aliases: aliases.iter().map(|alias| alias.to_string()).collect(),
+            repo: repo.cloned(),
+        };
+        let config = ProjectsConfig(BTreeMap::from([
+            (
+                "kp".to_string(),
+                project(Some(&kannika_platform), &["kannika-platform"]),
+            ),
+            ("kannika".to_string(), project(Some(&kannika), &[])),
+            ("tomverelst".to_string(), project(None, &["tv"])),
+        ]));
+
+        let code = |code: &str, repo: &GitRepoUrl| RepoCode {
+            code: code.to_string(),
+            repo: repo.clone(),
+        };
+        assert_eq!(
+            config.codes(),
+            vec![
+                code("kannika-platform", &kannika_platform),
+                code("kannika", &kannika),
+                code("kp", &kannika_platform),
+            ]
+        );
     }
 
     /// A cache over one project, `code`, with `paths`.

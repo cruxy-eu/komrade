@@ -1,5 +1,6 @@
 pub mod command;
 mod gitoxide;
+mod repo_url;
 
 #[cfg(any(test, feature = "test-support"))]
 mod mock;
@@ -7,6 +8,7 @@ mod mock;
 pub use mock::MockGitBackend;
 
 pub use gitoxide::GitoxideBackend;
+pub use repo_url::{GitRepoUrl, InvalidGitRepoUrl};
 
 use std::fmt::Debug;
 use std::path::{Path, PathBuf};
