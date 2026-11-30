@@ -5058,6 +5058,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "komrade_review"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "exn",
+ "komrade-kernel",
+ "thiserror 2.0.17",
+]
+
+[[package]]
 name = "konst"
 version = "0.2.20"
 source = "registry+https://github.com/rust-lang/crates.io-index"
