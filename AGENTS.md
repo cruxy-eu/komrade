@@ -54,7 +54,7 @@ The crates below exist today and keep their hyphenated names.
 **Control plane** (`crates/komrade_control/`; see `docs/specs/architecture/control-plane.md`; no daemon serves it yet)
 
 - **komrade_control_api** — The types every feature shares: `Feature`, `Operation`, `AnyOperation`, `OperationRequest`, `RequestError`, `StreamMessage` (snapshot, change, resync), `Revision` and `RunId`. Knows no feature.
-- **komrade_control_server** — `POST /api/<feature>/operations` and the `GET /api/<feature>/stream` WebSocket on a Unix socket: a feature implements `FeatureServer` and publishes its changes on a `Publisher`, and is mounted on a `ControlPlane` that `ControlServer` serves. Keeps a backlog per follower and sends a resync when it overflows, pings followers, counts them, answers `501` for a feature that is not mounted.
+- **komrade_control_server** — `POST /api/<feature>/operations` and the `GET /api/<feature>/stream` WebSocket on a Unix socket: a feature implements `FeatureServer` and publishes its changes on a `Publisher`, and is mounted on a `ControlPlane`, whose `into_router` the daemon merges into its socket router (`ControlServer` serves it alone, for tests). Keeps a backlog per follower and sends a resync when it overflows, pings followers, counts them, answers `501` for a feature that is not mounted.
 - **komrade_control_client** — `ControlClient::send` (answer or the operation's own error, a `SendError` for the transport) and `follow` (a `LiveStream`, which does not reconnect), over the daemon's Unix socket.
 
 **Daemon**

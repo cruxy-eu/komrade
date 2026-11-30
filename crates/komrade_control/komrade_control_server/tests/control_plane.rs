@@ -531,3 +531,114 @@ mod mounting {
         assert_eq!(plane.features().collect::<Vec<_>>(), [Notes::NAME]);
     }
 }
+
+/// The control plane next to the routes of another API on one socket, as the daemon merges them.
+mod beside_another_api {
+    use axum::Router;
+    use axum::routing::{delete, get};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::UnixStream;
+
+    use super::*;
+
+    /// What the other API answers, so a test sees that the request reached it.
+    const OTHER: &str = "the other API";
+
+    /// Routes of the shape of `komrade-api-server`'s: nested under `/api`, with a parameter after a feature's name.
+    fn other_api() -> Router {
+        let api = Router::new()
+            .route("/health", get(|| async { OTHER }))
+            .route("/notes/{id}", delete(|| async { OTHER }))
+            .route("/unmounted/{id}", delete(|| async { OTHER }));
+        Router::new().nest("/api", api)
+    }
+
+    /// Serves the merged routes on a socket of their own, until the test ends.
+    fn serve_merged() -> (ControlClient, std::path::PathBuf, TempDir) {
+        let directory = tempfile::tempdir().expect("a directory for the socket");
+        let socket = directory.path().join("daemon.sock");
+        let listener = UnixListener::bind(&socket).expect("a socket");
+        let mut plane = ControlPlane::new(ControlServerConfiguration::default());
+        plane.mount(NotesServer::new()).expect("the feature mounts");
+        let (control, streams) = plane.into_router();
+        let router = other_api().merge(control);
+        tokio::spawn(async move {
+            let _streams = streams;
+            let _ = axum::serve(listener, router).await;
+        });
+        let client =
+            ControlClient::new(ControlClientConfiguration::new(&socket)).expect("a client");
+        (client, socket, directory)
+    }
+
+    /// The status line and the body of a plain request.
+    async fn ask(socket: &std::path::Path, method: &str, path: &str) -> (String, String) {
+        let mut connection = UnixStream::connect(socket).await.expect("a connection");
+        let request = format!(
+            "{method} {path} HTTP/1.1\r\nHost: komrade\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        );
+        connection
+            .write_all(request.as_bytes())
+            .await
+            .expect("the request is sent");
+        let mut response = String::new();
+        connection
+            .read_to_string(&mut response)
+            .await
+            .expect("a response");
+        let status = response.lines().next().unwrap_or_default().to_owned();
+        let body = response
+            .split("\r\n\r\n")
+            .nth(1)
+            .unwrap_or_default()
+            .to_owned();
+        (status, body)
+    }
+
+    #[tokio::test]
+    async fn a_mounted_feature_wins_over_a_parameter_of_the_other_api() {
+        let (client, socket, _directory) = serve_merged();
+
+        let answer = client
+            .send(note("first"))
+            .await
+            .expect("an answer of the daemon");
+        let mut stream = client.follow::<Notes>().await.expect("a stream");
+
+        assert_eq!(answer, Ok(Revision::new(1)));
+        assert!(matches!(
+            stream.next().await.expect("a message"),
+            StreamMessage::Snapshot(_)
+        ));
+        assert_eq!(ask(&socket, "DELETE", "/api/notes/first").await.1, OTHER);
+    }
+
+    #[tokio::test]
+    async fn the_other_api_keeps_its_routes() {
+        let (_client, socket, _directory) = serve_merged();
+
+        let (status, body) = ask(&socket, "GET", "/api/health").await;
+
+        assert_eq!(status, "HTTP/1.1 200 OK");
+        assert_eq!(body, OTHER);
+    }
+
+    #[tokio::test]
+    async fn a_feature_that_is_not_mounted_is_not_served() {
+        let (_client, socket, _directory) = serve_merged();
+
+        let (status, _) = ask(&socket, "POST", "/api/elsewhere/operations").await;
+
+        assert_eq!(status, "HTTP/1.1 501 Not Implemented");
+    }
+
+    #[tokio::test]
+    async fn the_other_api_answers_for_an_unmounted_feature_under_one_of_its_paths() {
+        let (_client, socket, _directory) = serve_merged();
+
+        // `/api/unmounted/{id}` of the other API takes the path, and it serves no `POST`.
+        let (status, _) = ask(&socket, "POST", "/api/unmounted/operations").await;
+
+        assert_eq!(status, "HTTP/1.1 405 Method Not Allowed");
+    }
+}

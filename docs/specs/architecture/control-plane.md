@@ -130,6 +130,9 @@ The daemon's TCP listener has no authentication, and review holds my reviews and
 | The live stream of a feature | `GET /api/<feature>/stream`, which upgrades to a WebSocket |
 
 Today's routes of `komrade-api-server` stay next to them, on both listeners, exactly as they are.
+The control server gives the daemon its routes as one router, which the daemon merges into the router of its Unix socket.
+Each mounted feature is routed by its name, so its paths win over a path of `komrade-api-server` with a parameter in the same place, such as `/api/sessions/{id}`.
+A feature that is not mounted is answered with `501` by a route with a parameter, unless such a path of `komrade-api-server` takes the request first: until `sessions` is mounted, `/api/sessions/stream` is answered by `komrade-api-server`.
 The session picker, the CLI and the menu bar item go on using them.
 
 ### Operations over HTTP

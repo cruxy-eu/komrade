@@ -7,8 +7,9 @@
 //!
 //! | Type | Is |
 //! |---|---|
-//! | [`ControlServer`] | The server, from the moment it serves until someone stops it. |
-//! | [`ControlPlane`] | The features that it serves, and what it is configured with. |
+//! | [`ControlPlane`] | The features that are mounted, and what the server is configured with. Its [router](ControlPlane::into_router) is what the daemon merges into the router of its Unix socket. |
+//! | [`ControlStreams`] | What ends the live streams of that router. |
+//! | [`ControlServer`] | A server of the control plane alone on a socket of its own, for tests. |
 //! | [`FeatureServer`], [`Reply`], [`Publisher`] | What a feature gives to be mounted: how it carries out an operation, its live state, and its count of followers. |
 //! | [`ControlServerConfiguration`], [`StreamBacklog`], [`RequestSizeLimit`], [`PingInterval`] | What the server is configured with. |
 //!
@@ -64,4 +65,4 @@ pub use error::{
 pub use feature::{FeatureServer, Reply};
 pub use plane::ControlPlane;
 pub use publisher::Publisher;
-pub use server::ControlServer;
+pub use server::{ControlServer, ControlStreams};

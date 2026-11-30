@@ -10,7 +10,7 @@ use futures::stream::{SplitSink, SplitStream};
 use futures::{SinkExt, StreamExt};
 use komrade_control_api::{Change, Feature, Snapshot, StreamMessage};
 use serde::Serialize;
-use tokio::sync::{mpsc, watch};
+use tokio::sync::watch;
 use tokio::time::Instant;
 
 use crate::backlog::Next;
@@ -26,8 +26,24 @@ pub(crate) struct StreamContext {
     pub(crate) backlog: StreamBacklog,
     pub(crate) ping_interval: PingInterval,
     pub(crate) stopping: watch::Receiver<bool>,
-    /// Held while the stream is served, so the server knows when the last one ended.
-    pub(crate) _serving: mpsc::Sender<()>,
+    /// How many streams are open, so a stop knows when the last one ended.
+    pub(crate) open: Arc<watch::Sender<usize>>,
+}
+
+/// One open stream, which counts while it lives.
+struct Open(Arc<watch::Sender<usize>>);
+
+impl Open {
+    fn new(open: &Arc<watch::Sender<usize>>) -> Self {
+        open.send_modify(|open| *open += 1);
+        Self(Arc::clone(open))
+    }
+}
+
+impl Drop for Open {
+    fn drop(&mut self) {
+        self.0.send_modify(|open| *open = open.saturating_sub(1));
+    }
 }
 
 /// Why a stream ended.
@@ -52,6 +68,7 @@ pub(crate) async fn serve<F: FeatureServer>(
     socket: WebSocket,
     context: StreamContext,
 ) {
+    let _open = Open::new(&context.open);
     let _counted = mounted.arrive();
     let (mut sender, mut receiver) = socket.split();
     let stream = Stream {

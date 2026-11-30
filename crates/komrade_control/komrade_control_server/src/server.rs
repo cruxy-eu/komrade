@@ -1,6 +1,5 @@
-//! The server: the route of the operations and the route of the live stream of every feature, on one listener.
+//! The routes of the operations and of the live stream of every feature, and a server that serves them alone.
 
-use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
@@ -16,7 +15,7 @@ use axum::routing::{get, post};
 use komrade_control_api::RequestError;
 use serde::Serialize;
 use tokio::net::UnixListener;
-use tokio::sync::{mpsc, watch};
+use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
 use crate::feature::Outcome;
@@ -24,31 +23,102 @@ use crate::plane::{Answer, Mounted};
 use crate::stream::StreamContext;
 use crate::{ControlPlane, RequestSizeLimit};
 
-/// The path of the operations of a feature.
-const OPERATIONS: &str = "/api/{feature}/operations";
+/// The path of the operations of a feature that is not mounted.
+const UNMOUNTED_OPERATIONS: &str = "/api/{feature}/operations";
 
-/// The path of the live stream of a feature.
-const STREAM: &str = "/api/{feature}/stream";
+/// The path of the live stream of a feature that is not mounted.
+const UNMOUNTED_STREAM: &str = "/api/{feature}/stream";
 
-/// The HTTP and WebSocket server of the control plane, in front of the features of one [`ControlPlane`].
-///
-/// It serves `POST /api/<feature>/operations` and `GET /api/<feature>/stream` on a Unix socket,
-/// as `docs/specs/architecture/control-plane.md` describes them under "Over the network".
-/// It runs from [`start`](Self::start) until someone [stops](Self::stop) it.
-pub struct ControlServer {
-    stop_timeout: Duration,
-    stopping: watch::Sender<bool>,
-    serving: JoinHandle<()>,
-    /// Closes once every stream has ended.
-    streams: mpsc::Receiver<()>,
-}
-
-/// What every request of one server reaches.
+/// What every request of one feature reaches.
 #[derive(Clone)]
 struct Shared {
-    features: Arc<BTreeMap<&'static str, Arc<dyn Mounted>>>,
+    mounted: Arc<dyn Mounted>,
     request_limit: RequestSizeLimit,
     stream: StreamContext,
+}
+
+impl ControlPlane {
+    /// The routes of every mounted feature, for the router that serves the daemon's Unix socket, and the handle that
+    /// ends their live streams.
+    ///
+    /// | Route | For |
+    /// |---|---|
+    /// | `POST /api/<feature>/operations`, `GET /api/<feature>/stream` | Each mounted feature, by its name: a static path, which wins over a path with a parameter of another router. |
+    /// | `POST /api/{feature}/operations`, `GET /api/{feature}/stream` | Any other name: `501` with a `RequestError::NotServed`. |
+    ///
+    /// A router that already serves a path under `/api/<name>/` with a parameter in the place of `operations` or
+    /// `stream`, such as `/api/sessions/{id}`, answers a request to an unmounted feature of that name itself.
+    ///
+    /// The router keeps serving a stream that is open until [`ControlStreams::stop`] ends it:
+    /// whoever serves the router stops the streams before it waits for its connections to end.
+    pub fn into_router(self) -> (Router, ControlStreams) {
+        let ControlPlane {
+            configuration,
+            features,
+        } = self;
+        let (stopping, stopped) = watch::channel(false);
+        let open = Arc::new(watch::Sender::new(0));
+        let streams = ControlStreams {
+            stopping,
+            open: open.subscribe(),
+        };
+        let context = StreamContext {
+            backlog: configuration.backlog,
+            ping_interval: configuration.ping_interval,
+            stopping: stopped,
+            open,
+        };
+        let unmounted = Router::new()
+            .route(UNMOUNTED_OPERATIONS, post(not_mounted))
+            .route(UNMOUNTED_STREAM, get(not_mounted));
+        let router = features
+            .into_iter()
+            .fold(unmounted, |router, (name, mounted)| {
+                let shared = Shared {
+                    mounted,
+                    request_limit: configuration.request_limit,
+                    stream: context.clone(),
+                };
+                let feature = Router::new()
+                    .route(&format!("/api/{name}/operations"), post(operation))
+                    .route(&format!("/api/{name}/stream"), get(stream))
+                    .with_state(shared);
+                router.merge(feature)
+            });
+        (router, streams)
+    }
+}
+
+/// What ends the live streams of a control plane's router. Letting go of it ends them too.
+pub struct ControlStreams {
+    stopping: watch::Sender<bool>,
+    open: watch::Receiver<usize>,
+}
+
+impl ControlStreams {
+    /// Ends every live stream with `1001 Going Away`, ends every one that opens from now on the same way,
+    /// and waits until none is open.
+    pub async fn stop(mut self) {
+        self.stopping.send_replace(true);
+        let _ = self.open.wait_for(|open| *open == 0).await;
+    }
+}
+
+impl fmt::Debug for ControlStreams {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ControlStreams")
+            .field("open", &*self.open.borrow())
+            .finish_non_exhaustive()
+    }
+}
+
+/// A server of the control plane alone, on a Unix socket of its own: for tests, and for a process that serves
+/// nothing else. The daemon merges [`ControlPlane::into_router`] into the router of its socket instead.
+pub struct ControlServer {
+    stop_timeout: Duration,
+    streams: ControlStreams,
+    stopping: watch::Sender<bool>,
+    serving: JoinHandle<()>,
 }
 
 impl ControlServer {
@@ -56,39 +126,21 @@ impl ControlServer {
     ///
     /// Whoever binds the listener decides who may connect: the daemon's socket lets only its user in.
     pub fn start(plane: ControlPlane, listener: UnixListener) -> Self {
-        let ControlPlane {
-            configuration,
-            features,
-        } = plane;
-        let (stopping, stopped) = watch::channel(false);
-        let (serving_streams, streams) = mpsc::channel(1);
-        let shared = Shared {
-            features: Arc::new(features),
-            request_limit: configuration.request_limit,
-            stream: StreamContext {
-                backlog: configuration.backlog,
-                ping_interval: configuration.ping_interval,
-                stopping: stopped.clone(),
-                _serving: serving_streams,
-            },
-        };
-        let routes = Router::new()
-            .route(OPERATIONS, post(operation))
-            .route(STREAM, get(stream))
-            .with_state(shared);
-        let mut until_stopped = stopped;
+        let stop_timeout = plane.configuration.stop_timeout;
+        let (router, streams) = plane.into_router();
+        let (stopping, mut stopped) = watch::channel(false);
         let serving = tokio::spawn(async move {
-            let serve = axum::serve(listener, routes).with_graceful_shutdown(async move {
-                self::stopped(&mut until_stopped).await;
+            let serve = axum::serve(listener, router).with_graceful_shutdown(async move {
+                let _ = stopped.wait_for(|stopping| *stopping).await;
             });
             // The listener fails only when the runtime ends, and the server ends with it.
             let _ = serve.await;
         });
         Self {
-            stop_timeout: configuration.stop_timeout,
+            stop_timeout,
+            streams,
             stopping,
             serving,
-            streams,
         }
     }
 
@@ -100,15 +152,14 @@ impl ControlServer {
     pub async fn stop(self) {
         let Self {
             stop_timeout,
+            streams,
             stopping,
             mut serving,
-            mut streams,
         } = self;
-        stopping.send_replace(true);
         let stopped = async {
+            streams.stop().await;
+            stopping.send_replace(true);
             let _ = (&mut serving).await;
-            // Every stream holds a sender, and the channel closes once the last one ended.
-            while streams.recv().await.is_some() {}
         };
         if tokio::time::timeout(stop_timeout, stopped).await.is_err() {
             serving.abort();
@@ -122,17 +173,10 @@ impl fmt::Debug for ControlServer {
     }
 }
 
-/// Answers one request to the operations of a feature.
-async fn operation(
-    State(shared): State<Shared>,
-    Path(feature): Path<String>,
-    body: Body,
-) -> Response {
-    let Some(mounted) = shared.features.get(feature.as_str()) else {
-        return not_mounted(feature);
-    };
+/// Answers one request to the operations of a mounted feature.
+async fn operation(State(shared): State<Shared>, body: Body) -> Response {
     let answer = match to_bytes(body, shared.request_limit.bytes()).await {
-        Ok(body) => mounted.answer(body).await,
+        Ok(body) => shared.mounted.answer(body).await,
         Err(error) => Answer::Refused(RequestError::Unreadable {
             reason: format!(
                 "the body was not read, and the server takes {}: {error}",
@@ -150,26 +194,23 @@ async fn operation(
     }
 }
 
-/// Opens the live stream of one follower of a feature.
+/// Opens the live stream of one follower of a mounted feature.
 async fn stream(
     State(shared): State<Shared>,
-    Path(feature): Path<String>,
     upgrade: Result<WebSocketUpgrade, WebSocketUpgradeRejection>,
 ) -> Response {
-    // A feature that is not mounted has no stream, and the request gets no upgrade.
-    let Some(mounted) = shared.features.get(feature.as_str()) else {
-        return not_mounted(feature);
-    };
     let upgrade = match upgrade {
         Ok(upgrade) => upgrade,
         Err(rejection) => return rejection.into_response(),
     };
-    let mounted = Arc::clone(mounted);
-    upgrade.on_upgrade(move |socket| mounted.follow(socket, shared.stream))
+    let Shared {
+        mounted, stream, ..
+    } = shared;
+    upgrade.on_upgrade(move |socket| mounted.follow(socket, stream))
 }
 
-/// The answer to a request to a feature that the server does not mount.
-fn not_mounted(feature: String) -> Response {
+/// The answer to a request to a feature that is not mounted. A stream gets no upgrade.
+async fn not_mounted(Path(feature): Path<String>) -> Response {
     refused(&RequestError::NotServed {
         feature,
         operation: None,
