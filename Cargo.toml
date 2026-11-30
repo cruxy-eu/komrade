@@ -8,6 +8,7 @@ members = [
     "crates/kibernetika-*",
     "crates/komrade-*",
     "crates/komrade_control/*",
+    "crates/komrade_review/*",
     "xtask",
 ]
 resolver = "2"
@@ -75,6 +76,7 @@ komrade-daemon = { path = "crates/komrade-daemon" }
 komrade-dirs = { path = "crates/komrade-dirs" }
 komrade-session = { path = "crates/komrade-session" }
 komrade-session-picker = { path = "crates/komrade-session-picker" }
+komrade_review = { path = "crates/komrade_review/komrade_review" }
 komrade-factory = { path = "crates/komrade-factory" }
 komrade-orchestrator = { path = "crates/komrade-orchestrator" }
 serde_json = "1"

@@ -286,7 +286,7 @@ The sketch shows the shape of the interface, not its final names.
 | Input | Comes from |
 |---|---|
 | `CheckoutsChanged` | The fleet's event of that name, which the daemon routes: the whole set. |
-| `LocalChangesChanged` | Git's side: the state of each checkout that was asked about. |
+| `LocalChangesChanged`, `LocalChangesFailed` | Git's side: one checkout that was asked about. |
 | `Delivered`, `FeedFailed` | The feed of a forge: one repository. |
 | `FollowersChanged` | The control server. |
 | `MarksLoaded`, `ForgeMemoryLoaded`, `DiffLoaded`, later `ReviewLogLoaded` | The stores: every root once at the start, and a diff or a review log when it is asked for. |
@@ -295,9 +295,10 @@ The sketch shows the shape of the interface, not its final names.
 
 | Output | The edge does |
 |---|---|
-| `WatchCheckouts` | Hands git's side the checkouts to look at, each with the base it was started from. |
+| `WatchCheckouts` | Hands git's side the checkouts to look at, each with its base: the base of its pull request when a forge knows one, and the branch it was started from otherwise. |
 | `ReadDiff` | Asks git's side for the commits and the diff of one checkout. |
-| `Watch` | Hands each forge the watched repositories that live there, or tells it to rest. |
+| `Watch` | Hands each forge the watched repositories that live there. |
+| `FeedsWork`, `FeedsRest` | Tells every feed that someone follows review, or that nobody does. |
 | `AskNow` | Asks the feed of a repository's forge for it at once. |
 | `Fetch` | Asks the forge of a pull request for its part of the content. |
 | `Publish` | Sends a change to the followers, under the next revision. |

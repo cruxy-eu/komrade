@@ -70,6 +70,9 @@ Its identity is the host, the owner and the name: `github.com/cruxy-eu/komrade`,
 - **It is read from the remote of a clone.**
   A worktree's repository is what the URL of its remote `origin` names, whether the URL is written for SSH or for HTTPS.
   Case does not matter, and neither does a `.git` at the end.
+  The user and the port in the URL do not either, so an SSH and an HTTPS remote of one repository name the same one.
+- **The owner is everything between the host and the name.**
+  A forge with nested groups gives an owner of several segments: `gitlab.com/acme/tools/widgets` is owned by `acme/tools`.
 - **A path is never a repository.**
   `/Users/tom/git/cruxy/komrade` on the laptop and `/home/tom/src/komrade` on a devbox are two clones of one repository.
 - **A clone without a remote has no repository.**
