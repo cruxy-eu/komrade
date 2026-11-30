@@ -231,7 +231,7 @@ The last column says what komrade HQ changes in them; "nothing" means that no st
 | `komrade-net` | The mesh, and the only crate that knows iroh. | Nothing. |
 | `komrade-protocol` | What machines say to each other, as bytes. | Nothing. The fleet's own work adds the report of a machine. |
 | `komrade-api-spec`, `komrade-api-server`, `komrade-api-client` | Today's API between the daemon and the CLI, the picker and the menu bar item. | Nothing. The control plane is served next to it. |
-| `komrade-kernel` | The shared kernel: `SessionId`. | It gains the `Repository`. |
+| `komrade-kernel` | The shared kernel: `SessionId`. | It gains the `Repository` and the `MachineName`. |
 | `kibernetika-apimachinery` | Kubernetes-like resources: the `Resource` trait, and the `ObjectMeta` every resource carries, with its deletion time and its finalizers. | Nothing. It is for the fleet: the resources of [the declared fleet](fleet.md#the-declared-fleet-a-sketch) build on it, later. |
 | `kibernetika-controller-runtime` | Kubernetes-like controllers: the `Controller` trait, `run`, a level-triggered reconcile loop, and `Nudge`. | Nothing. It is for the fleet: the controllers of each daemon run on it, later. |
 | `komrade-dirs` | komrade's directories. | It names the database of the workspace, and the files of the app. |
@@ -276,12 +276,12 @@ No step of the plan does this, because the factory is out of scope.
 
 ```rust
 impl Review {
-    pub fn handle(&mut self, input: Input, now: Instant) -> Outputs;
+    pub fn handle(&mut self, input: Input, now: Timestamp) -> Outputs;
 }
 ```
 
 The sketch shows the shape of the interface, not its final names.
-`Instant` is a moment in UTC that the caller hands in.
+`Timestamp` is a moment on the wall clock, in UTC, that the caller hands in: not a monotonic instant.
 
 | Input | Comes from |
 |---|---|

@@ -10,7 +10,7 @@ use crate::contracts::{FeedError, LocalChangesError};
 use crate::event::ReviewEvent;
 use crate::inbox::Inbox;
 use crate::pull_request::Delivery;
-use crate::vocabulary::Instant;
+use crate::vocabulary::Timestamp;
 use crate::watching::{ForgeStatus, KnownPullRequests};
 
 /// What review is set up with.
@@ -100,7 +100,7 @@ impl Review {
     }
 
     /// Takes one thing that happened at `now`, and returns what should happen, in order.
-    pub fn handle(&mut self, input: Input, now: Instant) -> Vec<Output> {
+    pub fn handle(&mut self, input: Input, now: Timestamp) -> Vec<Output> {
         let mut outputs = Vec::new();
         match input {
             Input::CheckoutsChanged(checkouts) => self.checkouts_changed(checkouts),

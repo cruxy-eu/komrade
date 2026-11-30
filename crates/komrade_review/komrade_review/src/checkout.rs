@@ -3,10 +3,10 @@
 use std::fmt;
 use std::path::PathBuf;
 
-use komrade_kernel::{Repository, SessionId};
+use komrade_kernel::{MachineName, Repository, SessionId};
 
 use crate::change::ChangeId;
-use crate::vocabulary::{BranchName, CommitId, DiffState, MachineName, ProjectName};
+use crate::vocabulary::{BranchName, CommitId, DiffState, ProjectLabel};
 
 /// A checkout, by the machine and the worktree it is on.
 ///
@@ -35,7 +35,7 @@ pub struct Checkout {
     pub repository: Repository,
     pub branch: BranchName,
     /// What the worktree is called in its project, when it is in one. A label.
-    pub project: Option<ProjectName>,
+    pub project: Option<ProjectLabel>,
     /// The session that works in it, when there is one. A label.
     pub session: Option<SessionId>,
     /// The branch the session was started from, when it is known.

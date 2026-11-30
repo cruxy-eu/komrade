@@ -4,64 +4,53 @@ mod common;
 
 use std::collections::BTreeSet;
 
-use common::{
-    DEFAULT_BRANCH, FORGE, GADGETS, WIDGETS, at, change, checkout, commit_id, pull_request, read,
-    state, widgets, worktree,
-};
-use komrade_kernel::Repository;
+use common::{DEFAULT_BRANCH, Fleet, NEXT_HEAD, Outline};
 use komrade_review::{
-    BranchName, CheckoutState, Delivery, FeedError, Input, LocalChangesError, Output,
-    PullRequestSummary, Review, ReviewConfig, ReviewEvent, WatchedCheckout,
+    BranchName, Checkout, CheckoutState, CommitId, Delivery, FeedError, Input, LocalChangesError,
+    Output, PullRequestSummary, Review, ReviewConfig, ReviewEvent, WatchedCheckout,
 };
 
 #[test]
 fn a_stack_of_four_without_pull_requests_is_built_from_the_bases_git_found() {
+    let fleet = Fleet::new();
+    let widgets = fleet.widgets();
     let mut review = Review::new(ReviewConfig::default());
     review.handle(
         Input::CheckoutsChanged(vec![
-            checkout(WIDGETS, "main", DEFAULT_BRANCH),
-            checkout(WIDGETS, "one", "feature/one"),
-            checkout(WIDGETS, "two", "feature/two"),
-            checkout(WIDGETS, "three", "feature/three"),
-            checkout(WIDGETS, "four", "feature/four"),
+            fleet.checkout(&widgets, "main", DEFAULT_BRANCH),
+            fleet.checkout(&widgets, "one", "feature/one"),
+            fleet.checkout(&widgets, "two", "feature/two"),
+            fleet.checkout(&widgets, "three", "feature/three"),
+            fleet.checkout(&widgets, "four", "feature/four"),
         ]),
-        at(0),
+        fleet.at(0),
+    );
+    let nothing_ahead = CheckoutState {
+        ahead: 0,
+        ..fleet.ahead_of(DEFAULT_BRANCH)
+    };
+    review.handle(fleet.read("main", nothing_ahead), fleet.at(1));
+    review.handle(
+        fleet.read("one", fleet.ahead_of(DEFAULT_BRANCH)),
+        fleet.at(1),
     );
     review.handle(
-        read(
-            "main",
-            CheckoutState {
-                ahead: 0,
-                ..state(DEFAULT_BRANCH, 1)
-            },
-        ),
-        at(1),
+        fleet.read("two", fleet.ahead_of("feature/one")),
+        fleet.at(1),
     );
-    review.handle(read("one", state(DEFAULT_BRANCH, 2)), at(1));
-    review.handle(read("two", state("feature/one", 3)), at(1));
-    review.handle(
-        read(
-            "three",
-            CheckoutState {
-                unpushed: 1,
-                ..state("feature/two", 4)
-            },
-        ),
-        at(1),
-    );
-    review.handle(
-        read(
-            "four",
-            CheckoutState {
-                uncommitted: true,
-                ..state("feature/three", 5)
-            },
-        ),
-        at(1),
-    );
+    let unpushed = CheckoutState {
+        unpushed: 1,
+        ..fleet.ahead_of("feature/two")
+    };
+    review.handle(fleet.read("three", unpushed), fleet.at(1));
+    let uncommitted = CheckoutState {
+        uncommitted: true,
+        ..fleet.ahead_of("feature/three")
+    };
+    review.handle(fleet.read("four", uncommitted), fleet.at(1));
 
     assert_eq!(
-        review.inbox().to_string(),
+        Outline(review.inbox()).to_string(),
         "\
 example.com/acme/widgets: no forge
   feature/one: mine
@@ -74,29 +63,34 @@ example.com/acme/widgets: no forge
 
 #[test]
 fn a_stack_of_four_with_pull_requests_lists_what_is_below_and_stacked_on_mine() {
-    let mut review = Review::new(ReviewConfig::new([FORGE]));
+    let fleet = Fleet::new();
+    let widgets = fleet.widgets();
+    let mut review = Review::new(ReviewConfig::new([Fleet::FORGE]));
     review.handle(
-        Input::CheckoutsChanged(vec![checkout(WIDGETS, "three", "feature/three")]),
-        at(0),
+        Input::CheckoutsChanged(vec![fleet.checkout(&widgets, "three", "feature/three")]),
+        fleet.at(0),
     );
-    review.handle(read("three", state("feature/two", 3)), at(1));
+    review.handle(
+        fleet.read("three", fleet.ahead_of("feature/two")),
+        fleet.at(1),
+    );
     review.handle(
         Input::Delivered(Delivery {
-            repository: widgets(),
+            repository: widgets.clone(),
             pull_requests: vec![
-                pull_request(1, "feature/one", DEFAULT_BRANCH),
-                pull_request(2, "feature/two", "feature/one"),
-                pull_request(3, "feature/three", "feature/two"),
-                pull_request(4, "feature/four", "feature/three"),
-                pull_request(5, "feature/beside", "feature/one"),
-                pull_request(6, "elsewhere", DEFAULT_BRANCH),
+                fleet.pull_request(1, "feature/one", DEFAULT_BRANCH),
+                fleet.pull_request(2, "feature/two", "feature/one"),
+                fleet.pull_request(3, "feature/three", "feature/two"),
+                fleet.pull_request(4, "feature/four", "feature/three"),
+                fleet.pull_request(5, "feature/beside", "feature/one"),
+                fleet.pull_request(6, "elsewhere", DEFAULT_BRANCH),
             ],
         }),
-        at(2),
+        fleet.at(2),
     );
 
     assert_eq!(
-        review.inbox().to_string(),
+        Outline(review.inbox()).to_string(),
         "\
 example.com/acme/widgets: current at 2026-11-30T09:02:00Z
   feature/one: below #1
@@ -109,29 +103,37 @@ example.com/acme/widgets: current at 2026-11-30T09:02:00Z
 
 #[test]
 fn two_children_on_one_parent_are_listed_by_number_then_by_branch() {
-    let mut review = Review::new(ReviewConfig::new([FORGE]));
+    let fleet = Fleet::new();
+    let widgets = fleet.widgets();
+    let mut review = Review::new(ReviewConfig::new([Fleet::FORGE]));
     review.handle(
         Input::CheckoutsChanged(vec![
-            checkout(WIDGETS, "parent", "feature/parent"),
-            checkout(WIDGETS, "local", "feature/local"),
+            fleet.checkout(&widgets, "parent", "feature/parent"),
+            fleet.checkout(&widgets, "local", "feature/local"),
         ]),
-        at(0),
+        fleet.at(0),
     );
-    review.handle(read("parent", state(DEFAULT_BRANCH, 1)), at(1));
-    review.handle(read("local", state("feature/parent", 2)), at(1));
+    review.handle(
+        fleet.read("parent", fleet.ahead_of(DEFAULT_BRANCH)),
+        fleet.at(1),
+    );
+    review.handle(
+        fleet.read("local", fleet.ahead_of("feature/parent")),
+        fleet.at(1),
+    );
     review.handle(
         Input::Delivered(Delivery {
-            repository: widgets(),
+            repository: widgets.clone(),
             pull_requests: vec![
-                pull_request(7, "feature/later", "feature/parent"),
-                pull_request(5, "feature/earlier", "feature/parent"),
+                fleet.pull_request(7, "feature/later", "feature/parent"),
+                fleet.pull_request(5, "feature/earlier", "feature/parent"),
             ],
         }),
-        at(2),
+        fleet.at(2),
     );
 
     assert_eq!(
-        review.inbox().to_string(),
+        Outline(review.inbox()).to_string(),
         "\
 example.com/acme/widgets: current at 2026-11-30T09:02:00Z
   feature/parent: mine
@@ -144,30 +146,35 @@ example.com/acme/widgets: current at 2026-11-30T09:02:00Z
 
 #[test]
 fn a_pull_request_from_a_fork_joins_no_change_and_is_no_parent() {
-    let mut review = Review::new(ReviewConfig::new([FORGE]));
+    let fleet = Fleet::new();
+    let widgets = fleet.widgets();
+    let mut review = Review::new(ReviewConfig::new([Fleet::FORGE]));
     review.handle(
-        Input::CheckoutsChanged(vec![checkout(WIDGETS, "one", "feature/one")]),
-        at(0),
+        Input::CheckoutsChanged(vec![fleet.checkout(&widgets, "one", "feature/one")]),
+        fleet.at(0),
     );
-    review.handle(read("one", state(DEFAULT_BRANCH, 1)), at(1));
+    review.handle(
+        fleet.read("one", fleet.ahead_of(DEFAULT_BRANCH)),
+        fleet.at(1),
+    );
     let same_branch_in_a_fork = PullRequestSummary {
         from_fork: true,
-        ..pull_request(9, "feature/one", DEFAULT_BRANCH)
+        ..fleet.pull_request(9, "feature/one", DEFAULT_BRANCH)
     };
     let onto_mine_from_a_fork = PullRequestSummary {
         from_fork: true,
-        ..pull_request(10, "feature/onto-one", "feature/one")
+        ..fleet.pull_request(10, "feature/onto-one", "feature/one")
     };
     review.handle(
         Input::Delivered(Delivery {
-            repository: widgets(),
+            repository: widgets.clone(),
             pull_requests: vec![same_branch_in_a_fork, onto_mine_from_a_fork],
         }),
-        at(2),
+        fleet.at(2),
     );
 
     assert_eq!(
-        review.inbox().to_string(),
+        Outline(review.inbox()).to_string(),
         "\
 example.com/acme/widgets: current at 2026-11-30T09:02:00Z
   feature/one: mine
@@ -177,21 +184,23 @@ example.com/acme/widgets: current at 2026-11-30T09:02:00Z
 
 #[test]
 fn a_cycle_is_cut_at_the_branch_that_sorts_first() {
+    let fleet = Fleet::new();
+    let widgets = fleet.widgets();
     let mut review = Review::new(ReviewConfig::default());
     review.handle(
         Input::CheckoutsChanged(vec![
-            checkout(WIDGETS, "b", "feature/b"),
-            checkout(WIDGETS, "a", "feature/a"),
-            checkout(WIDGETS, "c", "feature/c"),
+            fleet.checkout(&widgets, "b", "feature/b"),
+            fleet.checkout(&widgets, "a", "feature/a"),
+            fleet.checkout(&widgets, "c", "feature/c"),
         ]),
-        at(0),
+        fleet.at(0),
     );
-    review.handle(read("a", state("feature/c", 1)), at(1));
-    review.handle(read("b", state("feature/a", 2)), at(1));
-    review.handle(read("c", state("feature/b", 3)), at(1));
+    review.handle(fleet.read("a", fleet.ahead_of("feature/c")), fleet.at(1));
+    review.handle(fleet.read("b", fleet.ahead_of("feature/a")), fleet.at(1));
+    review.handle(fleet.read("c", fleet.ahead_of("feature/b")), fleet.at(1));
 
     assert_eq!(
-        review.inbox().to_string(),
+        Outline(review.inbox()).to_string(),
         "\
 example.com/acme/widgets: no forge
   feature/a: mine
@@ -203,68 +212,71 @@ example.com/acme/widgets: no forge
 
 #[test]
 fn a_pull_request_that_merges_leaves_and_its_child_becomes_a_root() {
-    let mut review = Review::new(ReviewConfig::new([FORGE]));
+    let fleet = Fleet::new();
+    let widgets = fleet.widgets();
+    let mut review = Review::new(ReviewConfig::new([Fleet::FORGE]));
     review.handle(
         Input::CheckoutsChanged(vec![
-            checkout(WIDGETS, "one", "feature/one"),
-            checkout(WIDGETS, "two", "feature/two"),
+            fleet.checkout(&widgets, "one", "feature/one"),
+            fleet.checkout(&widgets, "two", "feature/two"),
         ]),
-        at(0),
+        fleet.at(0),
     );
-    review.handle(read("one", state(DEFAULT_BRANCH, 1)), at(1));
-    review.handle(read("two", state("feature/one", 2)), at(1));
+    review.handle(
+        fleet.read("one", fleet.ahead_of(DEFAULT_BRANCH)),
+        fleet.at(1),
+    );
+    review.handle(
+        fleet.read("two", fleet.ahead_of("feature/one")),
+        fleet.at(1),
+    );
     review.handle(
         Input::Delivered(Delivery {
-            repository: widgets(),
+            repository: widgets.clone(),
             pull_requests: vec![
-                pull_request(1, "feature/one", DEFAULT_BRANCH),
-                pull_request(2, "feature/two", "feature/one"),
+                fleet.pull_request(1, "feature/one", DEFAULT_BRANCH),
+                fleet.pull_request(2, "feature/two", "feature/one"),
             ],
         }),
-        at(2),
+        fleet.at(2),
     );
 
     let merged = review.handle(
         Input::Delivered(Delivery {
-            repository: widgets(),
-            pull_requests: vec![pull_request(2, "feature/two", DEFAULT_BRANCH)],
+            repository: widgets.clone(),
+            pull_requests: vec![fleet.pull_request(2, "feature/two", DEFAULT_BRANCH)],
         }),
-        at(3),
+        fleet.at(3),
     );
     assert!(merged.contains(&Output::WatchCheckouts(vec![
         WatchedCheckout {
-            checkout: worktree("one"),
+            checkout: fleet.worktree("one"),
             base: None,
         },
         WatchedCheckout {
-            checkout: worktree("two"),
+            checkout: fleet.worktree("two"),
             base: Some(BranchName::new(DEFAULT_BRANCH).unwrap()),
         },
     ])));
     assert!(
         merged.contains(&Output::Emit(ReviewEvent::PullRequestChanged {
-            change: change(WIDGETS, "feature/one"),
+            change: fleet.change(&widgets, "feature/one"),
             pull_request: None,
         }))
     );
 
-    let read_after_the_merge = review.handle(
-        read(
-            "one",
-            CheckoutState {
-                ahead: 0,
-                ..state(DEFAULT_BRANCH, 1)
-            },
-        ),
-        at(4),
-    );
+    let merged_into_its_base = CheckoutState {
+        ahead: 0,
+        ..fleet.ahead_of(DEFAULT_BRANCH)
+    };
+    let read_after_the_merge = review.handle(fleet.read("one", merged_into_its_base), fleet.at(4));
     assert!(
         read_after_the_merge.contains(&Output::Emit(ReviewEvent::ChangeLeft {
-            change: change(WIDGETS, "feature/one"),
+            change: fleet.change(&widgets, "feature/one"),
         }))
     );
     assert_eq!(
-        review.inbox().to_string(),
+        Outline(review.inbox()).to_string(),
         "\
 example.com/acme/widgets: current at 2026-11-30T09:03:00Z
   feature/two: mine #2
@@ -274,55 +286,52 @@ example.com/acme/widgets: current at 2026-11-30T09:03:00Z
 
 #[test]
 fn a_forge_that_stops_answering_keeps_what_it_said_last() {
-    let mut review = Review::new(ReviewConfig::new([FORGE]));
+    let fleet = Fleet::new();
+    let widgets = fleet.widgets();
+    let mut review = Review::new(ReviewConfig::new([Fleet::FORGE]));
     review.handle(
-        Input::CheckoutsChanged(vec![checkout(WIDGETS, "one", "feature/one")]),
-        at(0),
+        Input::CheckoutsChanged(vec![fleet.checkout(&widgets, "one", "feature/one")]),
+        fleet.at(0),
     );
     assert_eq!(
-        review.inbox().to_string(),
+        Outline(review.inbox()).to_string(),
         "",
         "a checkout that git has not read yet is no change"
     );
-    review.handle(read("one", state(DEFAULT_BRANCH, 1)), at(1));
+    review.handle(
+        fleet.read("one", fleet.ahead_of(DEFAULT_BRANCH)),
+        fleet.at(1),
+    );
     assert_eq!(
-        review.inbox().to_string(),
+        Outline(review.inbox()).to_string(),
         "\
 example.com/acme/widgets: asking
   feature/one: mine
 "
     );
-    review.handle(
-        Input::Delivered(Delivery {
-            repository: widgets(),
-            pull_requests: vec![pull_request(1, "feature/one", DEFAULT_BRANCH)],
-        }),
-        at(2),
-    );
+    let delivery = Delivery {
+        repository: widgets.clone(),
+        pull_requests: vec![fleet.pull_request(1, "feature/one", DEFAULT_BRANCH)],
+    };
+    review.handle(Input::Delivered(delivery.clone()), fleet.at(2));
 
     let unreachable = FeedError::Unreachable {
-        repository: widgets(),
+        repository: widgets.clone(),
         reason: "connection refused".into(),
     };
-    review.handle(Input::FeedFailed(unreachable.clone()), at(3));
-    review.handle(Input::FeedFailed(unreachable), at(4));
+    review.handle(Input::FeedFailed(unreachable.clone()), fleet.at(3));
+    review.handle(Input::FeedFailed(unreachable), fleet.at(4));
     assert_eq!(
-        review.inbox().to_string(),
+        Outline(review.inbox()).to_string(),
         "\
 example.com/acme/widgets: old since 2026-11-30T09:03:00Z: the forge of `example.com/acme/widgets` cannot be reached: connection refused
   feature/one: mine #1
 "
     );
 
-    review.handle(
-        Input::Delivered(Delivery {
-            repository: widgets(),
-            pull_requests: vec![pull_request(1, "feature/one", DEFAULT_BRANCH)],
-        }),
-        at(5),
-    );
+    review.handle(Input::Delivered(delivery), fleet.at(5));
     assert_eq!(
-        review.inbox().to_string(),
+        Outline(review.inbox()).to_string(),
         "\
 example.com/acme/widgets: current at 2026-11-30T09:05:00Z
   feature/one: mine #1
@@ -332,30 +341,39 @@ example.com/acme/widgets: current at 2026-11-30T09:05:00Z
 
 #[test]
 fn a_repository_that_loses_its_last_checkout_is_no_longer_watched() {
-    let mut review = Review::new(ReviewConfig::new([FORGE]));
-    let gadgets: Repository = GADGETS.parse().unwrap();
+    let fleet = Fleet::new();
+    let widgets = fleet.widgets();
+    let gadgets = fleet.gadgets();
+    let mut review = Review::new(ReviewConfig::new([Fleet::FORGE]));
     let started = review.handle(
         Input::CheckoutsChanged(vec![
-            checkout(WIDGETS, "widget", "feature/widget"),
-            checkout(GADGETS, "gadget", "feature/gadget"),
+            fleet.checkout(&widgets, "widget", "feature/widget"),
+            fleet.checkout(&gadgets, "gadget", "feature/gadget"),
         ]),
-        at(0),
+        fleet.at(0),
     );
-    assert!(started.contains(&Output::Watch(BTreeSet::from([widgets(), gadgets.clone()]))));
-    review.handle(read("widget", state(DEFAULT_BRANCH, 1)), at(1));
-    review.handle(read("gadget", state(DEFAULT_BRANCH, 2)), at(1));
+    assert!(started.contains(&Output::Watch(BTreeSet::from([
+        widgets.clone(),
+        gadgets.clone()
+    ]))));
     review.handle(
-        Input::Delivered(Delivery {
-            repository: gadgets.clone(),
-            pull_requests: vec![
-                pull_request(1, "feature/gadget", DEFAULT_BRANCH),
-                pull_request(2, "feature/on-gadget", "feature/gadget"),
-            ],
-        }),
-        at(2),
+        fleet.read("widget", fleet.ahead_of(DEFAULT_BRANCH)),
+        fleet.at(1),
     );
+    review.handle(
+        fleet.read("gadget", fleet.ahead_of(DEFAULT_BRANCH)),
+        fleet.at(1),
+    );
+    let delivery = Delivery {
+        repository: gadgets.clone(),
+        pull_requests: vec![
+            fleet.pull_request(1, "feature/gadget", DEFAULT_BRANCH),
+            fleet.pull_request(2, "feature/on-gadget", "feature/gadget"),
+        ],
+    };
+    review.handle(Input::Delivered(delivery.clone()), fleet.at(2));
     assert_eq!(
-        review.inbox().to_string(),
+        Outline(review.inbox()).to_string(),
         "\
 example.com/acme/gadgets: current at 2026-11-30T09:02:00Z
   feature/gadget: mine #1
@@ -366,34 +384,26 @@ example.com/acme/widgets: asking
     );
 
     let lost = review.handle(
-        Input::CheckoutsChanged(vec![checkout(WIDGETS, "widget", "feature/widget")]),
-        at(3),
+        Input::CheckoutsChanged(vec![fleet.checkout(&widgets, "widget", "feature/widget")]),
+        fleet.at(3),
     );
 
-    assert!(lost.contains(&Output::Watch(BTreeSet::from([widgets()]))));
+    assert!(lost.contains(&Output::Watch(BTreeSet::from([widgets.clone()]))));
     assert!(lost.contains(&Output::Emit(ReviewEvent::ChangeLeft {
-        change: change(GADGETS, "feature/gadget"),
+        change: fleet.change(&gadgets, "feature/gadget"),
     })));
     assert!(lost.contains(&Output::Emit(ReviewEvent::ChangeLeft {
-        change: change(GADGETS, "feature/on-gadget"),
+        change: fleet.change(&gadgets, "feature/on-gadget"),
     })));
     assert_eq!(
-        review.inbox().to_string(),
+        Outline(review.inbox()).to_string(),
         "\
 example.com/acme/widgets: asking
   feature/widget: mine
 "
     );
-
-    let late = review.handle(
-        Input::Delivered(Delivery {
-            repository: gadgets,
-            pull_requests: vec![pull_request(1, "feature/gadget", DEFAULT_BRANCH)],
-        }),
-        at(4),
-    );
     assert_eq!(
-        late,
+        review.handle(Input::Delivered(delivery), fleet.at(4)),
         [],
         "a delivery of a repository that is not watched changes nothing"
     );
@@ -401,112 +411,133 @@ example.com/acme/widgets: asking
 
 #[test]
 fn a_main_worktree_is_no_change_whatever_it_holds() {
+    let fleet = Fleet::new();
     let mut review = Review::new(ReviewConfig::default());
     review.handle(
-        Input::CheckoutsChanged(vec![checkout(WIDGETS, "main", DEFAULT_BRANCH)]),
-        at(0),
-    );
-    let read = review.handle(
-        read(
+        Input::CheckoutsChanged(vec![fleet.checkout(
+            &fleet.widgets(),
             "main",
-            CheckoutState {
-                uncommitted: true,
-                ..state(DEFAULT_BRANCH, 1)
-            },
-        ),
-        at(1),
+            DEFAULT_BRANCH,
+        )]),
+        fleet.at(0),
     );
+    let uncommitted = CheckoutState {
+        uncommitted: true,
+        ..fleet.ahead_of(DEFAULT_BRANCH)
+    };
 
-    assert_eq!(read, []);
-    assert_eq!(review.inbox().to_string(), "");
+    assert_eq!(
+        review.handle(fleet.read("main", uncommitted), fleet.at(1)),
+        []
+    );
+    assert_eq!(Outline(review.inbox()).to_string(), "");
 }
 
 #[test]
 fn git_alone_is_enough_and_a_gone_worktree_takes_its_state_along() {
+    let fleet = Fleet::new();
+    let widgets = fleet.widgets();
     let mut review = Review::new(ReviewConfig::default());
     let started = review.handle(
-        Input::CheckoutsChanged(vec![checkout(WIDGETS, "one", "feature/one")]),
-        at(0),
+        Input::CheckoutsChanged(vec![fleet.checkout(&widgets, "one", "feature/one")]),
+        fleet.at(0),
     );
     assert_eq!(
         started,
         [Output::WatchCheckouts(vec![WatchedCheckout {
-            checkout: worktree("one"),
+            checkout: fleet.worktree("one"),
             base: None,
         }])],
         "no forge is set up, so nothing is watched"
     );
 
-    let appeared = review.handle(read("one", state(DEFAULT_BRANCH, 1)), at(1));
+    let appeared = review.handle(
+        fleet.read("one", fleet.ahead_of(DEFAULT_BRANCH)),
+        fleet.at(1),
+    );
     assert!(
         appeared.contains(&Output::Emit(ReviewEvent::ChangeAppeared {
-            change: change(WIDGETS, "feature/one"),
+            change: fleet.change(&widgets, "feature/one"),
         }))
     );
-    let moved = review.handle(read("one", state(DEFAULT_BRANCH, 2)), at(2));
+    let next_head = CommitId::new(NEXT_HEAD).unwrap();
+    let moved_on = CheckoutState {
+        head_commit: next_head.clone(),
+        ..fleet.ahead_of(DEFAULT_BRANCH)
+    };
+    let moved = review.handle(fleet.read("one", moved_on), fleet.at(2));
     assert!(moved.contains(&Output::Emit(ReviewEvent::ChangeMoved {
-        change: change(WIDGETS, "feature/one"),
-        head_commit: commit_id(2),
+        change: fleet.change(&widgets, "feature/one"),
+        head_commit: next_head,
     })));
 
     let unreadable = review.handle(
         Input::LocalChangesFailed(LocalChangesError::Unreadable {
-            checkout: worktree("one"),
+            checkout: fleet.worktree("one"),
         }),
-        at(3),
+        fleet.at(3),
     );
     assert_eq!(unreadable, [], "what git said last stays");
     review.handle(
         Input::LocalChangesFailed(LocalChangesError::WorktreeGone {
-            checkout: worktree("one"),
+            checkout: fleet.worktree("one"),
         }),
-        at(4),
+        fleet.at(4),
     );
-    assert_eq!(review.inbox().to_string(), "");
+    assert_eq!(Outline(review.inbox()).to_string(), "");
 }
 
 #[test]
 fn feeds_work_while_someone_follows() {
-    let mut review = Review::new(ReviewConfig::new([FORGE]));
+    let fleet = Fleet::new();
+    let mut review = Review::new(ReviewConfig::new([Fleet::FORGE]));
 
     assert_eq!(
-        review.handle(Input::FollowersChanged { followers: 1 }, at(0)),
+        review.handle(Input::FollowersChanged { followers: 1 }, fleet.at(0)),
         [Output::FeedsWork]
     );
     assert_eq!(
-        review.handle(Input::FollowersChanged { followers: 2 }, at(1)),
+        review.handle(Input::FollowersChanged { followers: 2 }, fleet.at(1)),
         []
     );
     assert_eq!(
-        review.handle(Input::FollowersChanged { followers: 0 }, at(2)),
+        review.handle(Input::FollowersChanged { followers: 0 }, fleet.at(2)),
         [Output::FeedsRest]
     );
 }
 
 #[test]
 fn git_compares_a_checkout_with_where_its_session_started_until_a_pull_request_says_otherwise() {
-    let mut review = Review::new(ReviewConfig::new([FORGE]));
-    let mut started_elsewhere = checkout(WIDGETS, "one", "feature/one");
-    started_elsewhere.started_from = Some(BranchName::new("feature/zero").unwrap());
-    let started = review.handle(Input::CheckoutsChanged(vec![started_elsewhere]), at(0));
+    let fleet = Fleet::new();
+    let widgets = fleet.widgets();
+    let mut review = Review::new(ReviewConfig::new([Fleet::FORGE]));
+    let started_from = BranchName::new("feature/zero").unwrap();
+    let started_elsewhere = Checkout {
+        started_from: Some(started_from.clone()),
+        ..fleet.checkout(&widgets, "one", "feature/one")
+    };
+    let started = review.handle(
+        Input::CheckoutsChanged(vec![started_elsewhere]),
+        fleet.at(0),
+    );
     assert!(
         started.contains(&Output::WatchCheckouts(vec![WatchedCheckout {
-            checkout: worktree("one"),
-            base: Some(BranchName::new("feature/zero").unwrap()),
+            checkout: fleet.worktree("one"),
+            base: Some(started_from),
         }]))
     );
 
     let delivered = review.handle(
         Input::Delivered(Delivery {
-            repository: widgets(),
-            pull_requests: vec![pull_request(1, "feature/one", DEFAULT_BRANCH)],
+            repository: widgets.clone(),
+            pull_requests: vec![fleet.pull_request(1, "feature/one", DEFAULT_BRANCH)],
         }),
-        at(1),
+        fleet.at(1),
     );
 
     assert!(
         delivered.contains(&Output::WatchCheckouts(vec![WatchedCheckout {
-            checkout: worktree("one"),
+            checkout: fleet.worktree("one"),
             base: Some(BranchName::new(DEFAULT_BRANCH).unwrap()),
         }]))
     );

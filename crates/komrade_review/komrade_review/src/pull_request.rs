@@ -2,7 +2,7 @@
 
 use komrade_kernel::Repository;
 
-use crate::vocabulary::{BranchName, CommitId, Instant, PullRequestNumber};
+use crate::vocabulary::{BranchName, CommitId, PullRequestNumber, Timestamp};
 
 /// What a forge knows of one open pull request.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -22,7 +22,7 @@ pub struct PullRequestSummary {
     pub from_fork: bool,
     pub checks: Checks,
     /// When it last changed on its forge.
-    pub updated_at: Instant,
+    pub updated_at: Timestamp,
     /// Its page on its forge.
     pub url: String,
 }

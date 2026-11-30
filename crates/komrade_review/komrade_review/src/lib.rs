@@ -23,7 +23,7 @@ pub use inbox::{Entry, Group, Inbox, Reason};
 pub use pull_request::{Checks, Delivery, PullRequestSummary};
 pub use review::{Input, Output, Review, ReviewConfig};
 pub use vocabulary::{
-    BranchName, BranchNameError, CommitId, CommitIdError, DiffState, DiffStateError, Instant,
-    MachineName, MachineNameError, ProjectName, PullRequestNumber, PullRequestNumberError,
+    BranchName, BranchNameError, CommitId, CommitIdError, DiffState, DiffStateError, ProjectLabel,
+    PullRequestNumber, PullRequestNumberError, Timestamp,
 };
 pub use watching::ForgeStatus;

@@ -1,7 +1,6 @@
 //! The inbox: the changes that concern me, as stacks, grouped by repository.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fmt;
 
 use komrade_kernel::Repository;
 
@@ -19,16 +18,6 @@ pub enum Reason {
     Stacked,
     /// A change of mine is stacked on it, at any depth: it is there so the stack is whole.
     Below,
-}
-
-impl fmt::Display for Reason {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Self::Mine => "mine",
-            Self::Stacked => "stacked",
-            Self::Below => "below",
-        })
-    }
 }
 
 /// A change of the inbox, at its place in its stack.
@@ -187,50 +176,4 @@ fn in_order(one: &Entry, other: &Entry) -> std::cmp::Ordering {
         )
     };
     key(one).cmp(&key(other))
-}
-
-/// The inbox as text: each group with its status, and each entry under its parent with its reason.
-///
-/// ```text
-/// example.com/acme/widgets: current at 2026-11-30T09:00:00Z
-///   feature/one: mine #1 ↑2 ✎
-///     feature/two: stacked #2
-/// ```
-impl fmt::Display for Inbox {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        for group in &self.groups {
-            writeln!(f, "{}: {}", group.repository, group.status)?;
-            for stack in &group.stacks {
-                write_entry(f, stack, 1)?;
-            }
-        }
-        Ok(())
-    }
-}
-
-fn write_entry(f: &mut fmt::Formatter<'_>, entry: &Entry, depth: usize) -> fmt::Result {
-    write!(
-        f,
-        "{:indent$}{}: {}",
-        "",
-        entry.change.id().branch,
-        entry.reason,
-        indent = depth * 2
-    )?;
-    if let Some(pr) = entry.change.pull_request() {
-        write!(f, " {}", pr.number)?;
-    }
-    if let Some(state) = entry.change.local() {
-        if state.unpushed > 0 {
-            write!(f, " ↑{}", state.unpushed)?;
-        }
-        if state.uncommitted {
-            f.write_str(" ✎")?;
-        }
-    }
-    writeln!(f)?;
-    for child in &entry.children {
-        write_entry(f, child, depth + 1)?;
-    }
-    Ok(())
 }

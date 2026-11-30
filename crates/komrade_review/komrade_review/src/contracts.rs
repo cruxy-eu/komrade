@@ -11,7 +11,7 @@ use komrade_kernel::Repository;
 
 use crate::checkout::{CheckoutId, LocalChange, WatchedCheckout};
 use crate::pull_request::Delivery;
-use crate::vocabulary::Instant;
+use crate::vocabulary::Timestamp;
 
 /// Git's side of review: what the checkouts hold, read through git on the machine of each.
 pub trait LocalChanges: Send + Sync {
@@ -72,7 +72,7 @@ pub enum FeedError {
     #[error("the forge of `{repository}` asks to wait until {until}")]
     AskedToWait {
         repository: Repository,
-        until: Instant,
+        until: Timestamp,
     },
     #[error("the forge of `{repository}` cannot be reached: {reason}")]
     Unreachable {

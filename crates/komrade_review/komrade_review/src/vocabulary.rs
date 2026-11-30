@@ -4,8 +4,10 @@ use std::fmt;
 use std::num::NonZeroU64;
 use std::str::FromStr;
 
-/// A moment in UTC, which the caller hands in: review never asks the system what time it is.
-pub type Instant = chrono::DateTime<chrono::Utc>;
+/// A moment on the wall clock, in UTC, which the caller hands in: review never asks the system what time it is.
+///
+/// It is not a monotonic instant: it is what review remembers and shows, such as when a forge last answered.
+pub type Timestamp = chrono::DateTime<chrono::Utc>;
 
 /// A branch of a repository, as `feature/review/104-control`.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -167,56 +169,13 @@ impl fmt::Display for PullRequestNumber {
     }
 }
 
-/// The machine of a checkout, by the name it has in my fleet: `laptop`, `devbox`.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct MachineName(String);
-
-/// What can be wrong with a [`MachineName`].
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum MachineNameError {
-    #[error("a machine name is not empty")]
-    Empty,
-    #[error("a machine name has no space: `{name}`")]
-    HasSpace { name: String },
-}
-
-impl MachineName {
-    pub fn new(name: &str) -> Result<Self, MachineNameError> {
-        if name.is_empty() {
-            return Err(MachineNameError::Empty);
-        }
-        if name.chars().any(char::is_whitespace) {
-            return Err(MachineNameError::HasSpace { name: name.into() });
-        }
-        Ok(Self(name.into()))
-    }
-
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-}
-
-impl FromStr for MachineName {
-    type Err = MachineNameError;
-
-    fn from_str(name: &str) -> Result<Self, Self::Err> {
-        Self::new(name)
-    }
-}
-
-impl fmt::Display for MachineName {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
 /// What a worktree is called in the project that holds it, as `cruxy/komrade/control-api`.
 ///
 /// Review keeps it as a label, and joins nothing by it.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct ProjectName(String);
+pub struct ProjectLabel(String);
 
-impl ProjectName {
+impl ProjectLabel {
     pub fn new(name: &str) -> Self {
         Self(name.into())
     }
@@ -226,7 +185,7 @@ impl ProjectName {
     }
 }
 
-impl fmt::Display for ProjectName {
+impl fmt::Display for ProjectLabel {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.0)
     }
