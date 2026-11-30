@@ -239,7 +239,40 @@ fn notes(names: &[&str]) -> BTreeMap<String, String> {
 }
 
 mod operations {
+    use std::collections::BTreeSet;
+
     use super::*;
+
+    /// The name of `operation`, and the body of its request.
+    fn request<O: Operation>(operation: O) -> (&'static str, String) {
+        let body = serde_json::to_string(&komrade_control_api::OperationRequest::new(&operation))
+            .expect("a request has a form");
+        (O::NAME, body)
+    }
+
+    /// Whether every request reads as the variant that `name` names, and `names` holds those names and no other.
+    fn agree<A: AnyOperation>(
+        every_operation: &[(&'static str, String)],
+        name: fn(&A) -> &'static str,
+    ) {
+        for (sent, body) in every_operation {
+            let read: A = serde_json::from_str(body).expect("an operation of the feature");
+            assert_eq!(name(&read), *sent);
+        }
+        let sent: BTreeSet<&str> = every_operation.iter().map(|(name, _)| *name).collect();
+        assert_eq!(sent, A::NAMES.iter().copied().collect());
+        assert_eq!(sent.len(), A::NAMES.len());
+    }
+
+    #[test]
+    fn the_names_of_each_feature_are_those_of_its_variants() {
+        agree::<NoteOperation>(&[request(note("first"))], |operation| match operation {
+            NoteOperation::AddNote(_) => AddNote::NAME,
+        });
+        agree::<UnmountedOperation>(&[request(Look {})], |operation| match operation {
+            UnmountedOperation::Look(_) => Look::NAME,
+        });
+    }
 
     #[tokio::test]
     async fn an_operation_gets_its_answer() {

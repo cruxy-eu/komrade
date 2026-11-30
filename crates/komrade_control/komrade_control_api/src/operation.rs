@@ -48,6 +48,87 @@ pub trait Operation: Serialize {
 ///
 /// A feature's `api` crate implements it on an enum with a variant for each operation,
 /// tagged by the `operation` key: `#[serde(tag = "operation", rename_all = "kebab-case")]`.
+///
+/// [`NAMES`](Self::NAMES) repeats the names that `serde` gives the variants, so the crate tests that the two agree:
+/// a request of every operation, written as a client writes it, reads as the variant of that operation, and
+/// `NAMES` holds the name of every variant and nothing else.
+/// The test names each variant in a `match`, so a new variant does not compile until the test sends it.
+///
+/// ```
+/// use std::collections::BTreeSet;
+///
+/// use komrade_control_api::{AnyOperation, Feature, Operation, OperationRequest};
+/// use serde::{Deserialize, Serialize};
+///
+/// struct Notes;
+///
+/// impl Feature for Notes {
+///     const NAME: &'static str = "notes";
+///     type Operation = NoteOperation;
+///     type State = Vec<String>;
+///     type Change = String;
+/// }
+///
+/// #[derive(Deserialize)]
+/// #[serde(tag = "operation", rename_all = "kebab-case")]
+/// enum NoteOperation {
+///     AddNote(AddNote),
+///     ListNotes(ListNotes),
+/// }
+///
+/// impl AnyOperation for NoteOperation {
+///     const NAMES: &'static [&'static str] = &[AddNote::NAME, ListNotes::NAME];
+/// }
+///
+/// #[derive(Serialize, Deserialize)]
+/// struct AddNote {
+///     text: String,
+/// }
+///
+/// impl Operation for AddNote {
+///     type Feature = Notes;
+///     const NAME: &'static str = "add-note";
+///     type Answer = ();
+///     type Error = NoteError;
+/// }
+///
+/// #[derive(Serialize, Deserialize)]
+/// struct ListNotes {}
+///
+/// impl Operation for ListNotes {
+///     type Feature = Notes;
+///     const NAME: &'static str = "list-notes";
+///     type Answer = Vec<String>;
+///     type Error = NoteError;
+/// }
+///
+/// #[derive(Debug, thiserror::Error, Serialize, Deserialize)]
+/// enum NoteError {}
+///
+/// /// The name of the operation that a variant holds. A new variant does not compile until it is named here.
+/// fn name(operation: &NoteOperation) -> &'static str {
+///     match operation {
+///         NoteOperation::AddNote(_) => AddNote::NAME,
+///         NoteOperation::ListNotes(_) => ListNotes::NAME,
+///     }
+/// }
+///
+/// /// The name of `operation`, and the body of its request.
+/// fn request<O: Operation>(operation: O) -> (&'static str, String) {
+///     let body = serde_json::to_string(&OperationRequest::new(&operation)).expect("a request has a form");
+///     (O::NAME, body)
+/// }
+///
+/// // In a test of the feature's `api` crate.
+/// let every_operation = [request(AddNote { text: "first".to_owned() }), request(ListNotes {})];
+/// for (sent, body) in &every_operation {
+///     let read: NoteOperation = serde_json::from_str(body).expect("an operation of the feature");
+///     assert_eq!(name(&read), *sent);
+/// }
+/// let sent: BTreeSet<&str> = every_operation.iter().map(|(name, _)| *name).collect();
+/// assert_eq!(sent, NoteOperation::NAMES.iter().copied().collect());
+/// assert_eq!(sent.len(), NoteOperation::NAMES.len());
+/// ```
 pub trait AnyOperation: DeserializeOwned + Send + 'static {
     /// The [name](Operation::NAME) of every operation of the feature.
     /// A request that names another operation is one that the feature does not serve.

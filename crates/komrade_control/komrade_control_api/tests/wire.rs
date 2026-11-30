@@ -3,6 +3,8 @@
 //!
 //! A small feature of the tests' own stands in for a real one.
 
+use std::collections::BTreeSet;
+
 use komrade_control_api::{
     AnyOperation, Change, Feature, Operation, OperationRequest, RequestError, RequestedOperation,
     Revision, RunId, Snapshot, StreamMessage,
@@ -120,6 +122,35 @@ mod operations {
             serde_json::from_str(&body).expect("an operation of the feature");
 
         assert_eq!(operation, NoteOperation::AddNote(first_note()));
+    }
+
+    /// The name of the operation that a variant holds. A new variant does not compile until it is named here.
+    fn name(operation: &NoteOperation) -> &'static str {
+        match operation {
+            NoteOperation::AddNote(_) => AddNote::NAME,
+            NoteOperation::ListNotes(_) => ListNotes::NAME,
+        }
+    }
+
+    /// The name of `operation`, and the body of its request.
+    fn request<O: Operation>(operation: O) -> (&'static str, String) {
+        let body = serde_json::to_string(&OperationRequest::new(&operation))
+            .expect("a request has a form");
+        (O::NAME, body)
+    }
+
+    #[test]
+    fn the_names_of_the_feature_are_those_of_its_variants() {
+        let every_operation = [request(first_note()), request(ListNotes {})];
+
+        for (sent, body) in &every_operation {
+            let read: NoteOperation =
+                serde_json::from_str(body).expect("an operation of the feature");
+            assert_eq!(name(&read), *sent);
+        }
+        let sent: BTreeSet<&str> = every_operation.iter().map(|(name, _)| *name).collect();
+        assert_eq!(sent, NoteOperation::NAMES.iter().copied().collect());
+        assert_eq!(sent.len(), NoteOperation::NAMES.len());
     }
 
     #[test]
