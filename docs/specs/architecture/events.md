@@ -53,9 +53,14 @@ flowchart LR
 - **The app has a root too.**
   `komrade_hq` wires what the live streams of the daemon bring to the inputs of `komrade_hq_state`, the same way.
 
+The bus of the daemon carries one enum, `FeatureEvent`, with a variant for each feature that holds that feature's events.
+Until a sessions feature crate exists, the events of the sessions in tmux are `SessionsEvent` in `komrade-daemon`.
+Its `CheckoutsChanged` holds the sessions' own `SessionCheckout`, and not review's `Checkout`: the root's `match` maps the one into the other, so neither feature names the other.
+`komrade-dev` states the worktrees of its seeded sessions on the bus; `komrade daemon` will state its own in [step 10](../plan.md#10-checkouts-and-changes-from-git).
+
 | Event | The root turns it into |
 |---|---|
-| The fleet's `CheckoutsChanged` | Review's input `CheckoutsChanged`. |
+| The sessions' `CheckoutsChanged` | Review's input `CheckoutsChanged`, each `SessionCheckout` mapped to review's `Checkout`. |
 | Review's `ChangeMoved` and the others | Nothing yet. They are there for whoever comes: the factory, a notification. |
 | Review's `ChangeApproved` and `ChangesRequested`, later | Nothing while no factory owns the change. Otherwise an input of the factory that does: see [verdicts](#verdicts). |
 
@@ -137,6 +142,7 @@ It is in memory, and that is all it is for now.
   A bus on Redis or on Kafka can fill the same contract later, and no feature changes.
 - **It keeps nothing.**
   An event that nobody took is gone, and a process that starts again starts with no events.
+  A subscription that falls further behind than the bus holds misses the oldest events, is told how many, and goes on.
   A feature therefore keeps what it must not lose in its own state, and brings itself up to date when it starts: review asks for the checkouts as they are, and does not wait for the next event.
 - **It is not the live stream.**
   The [live stream](control-plane.md#live-stream) of a feature carries its state to clients, a snapshot and then changes.

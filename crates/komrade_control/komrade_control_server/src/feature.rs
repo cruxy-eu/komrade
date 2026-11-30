@@ -61,9 +61,17 @@ pub(crate) enum Outcome {
     Failed(String),
     /// The answer or the error has no JSON form. The server answers `500 Internal Server Error`.
     Unwritable,
+    /// The feature is not running. The server answers `503 Service Unavailable`.
+    Unavailable,
 }
 
 impl Reply {
+    /// The reply of a feature that is mounted and is not running, so it cannot answer:
+    /// the server answers `503 Service Unavailable` with a `RequestError::Unavailable`.
+    pub fn unavailable() -> Self {
+        Self(Outcome::Unavailable)
+    }
+
     /// The reply of an operation of the type `O`, which takes only the answer and the error of `O`.
     ///
     /// ```

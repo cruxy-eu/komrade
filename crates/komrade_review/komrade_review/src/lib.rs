@@ -10,6 +10,7 @@ mod contracts;
 mod event;
 mod inbox;
 mod pull_request;
+mod request;
 mod review;
 mod stack;
 mod vocabulary;
@@ -21,6 +22,7 @@ pub use contracts::{FeedError, LocalChanges, LocalChangesError, PullRequestFeed}
 pub use event::ReviewEvent;
 pub use inbox::{Entry, Group, Inbox, Reason};
 pub use pull_request::{Checks, Delivery, PullRequestSummary};
+pub use request::{Answer, RefreshError, Request, RequestId};
 pub use review::{Input, Output, Review, ReviewConfig};
 pub use vocabulary::{
     BranchName, BranchNameError, CommitId, CommitIdError, DiffState, DiffStateError, ProjectLabel,

@@ -8,6 +8,7 @@ members = [
     "crates/kibernetika-*",
     "crates/komrade-*",
     "crates/komrade_control/*",
+    "crates/komrade_events",
     "crates/komrade_review/*",
     "xtask",
 ]
@@ -73,10 +74,15 @@ komrade-tmux-layout = { path = "crates/komrade-tmux-layout" }
 komrade-workflow = { path = "crates/komrade-workflow" }
 komrade-counter = { path = "crates/komrade-counter" }
 komrade-daemon = { path = "crates/komrade-daemon" }
+komrade_events = { path = "crates/komrade_events" }
 komrade-dirs = { path = "crates/komrade-dirs" }
 komrade-session = { path = "crates/komrade-session" }
 komrade-session-picker = { path = "crates/komrade-session-picker" }
 komrade_review = { path = "crates/komrade_review/komrade_review" }
+komrade_review_api = { path = "crates/komrade_review/komrade_review_api" }
+komrade_review_client = { path = "crates/komrade_review/komrade_review_client" }
+komrade_review_memory = { path = "crates/komrade_review/komrade_review_memory" }
+komrade_review_server = { path = "crates/komrade_review/komrade_review_server" }
 komrade-factory = { path = "crates/komrade-factory" }
 komrade-orchestrator = { path = "crates/komrade-orchestrator" }
 serde_json = "1"

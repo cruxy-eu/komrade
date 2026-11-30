@@ -1,0 +1,16 @@
+[package]
+name = "komrade_events"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "The seam of komrade's event bus, and the bus in memory"
+
+[dependencies]
+exn.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["sync"] }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt"] }

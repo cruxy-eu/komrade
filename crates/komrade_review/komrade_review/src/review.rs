@@ -10,6 +10,7 @@ use crate::contracts::{FeedError, LocalChangesError};
 use crate::event::ReviewEvent;
 use crate::inbox::Inbox;
 use crate::pull_request::Delivery;
+use crate::request::{Answer, RefreshError, Request, RequestId};
 use crate::vocabulary::Timestamp;
 use crate::watching::{ForgeStatus, KnownPullRequests};
 
@@ -51,6 +52,8 @@ pub enum Input {
     FeedFailed(FeedError),
     /// How many follow the live stream of review now.
     FollowersChanged { followers: u32 },
+    /// A client asks something, under a number that its answer names.
+    Requested { id: RequestId, request: Request },
 }
 
 /// What the edge does, in order, after an input.
@@ -60,6 +63,8 @@ pub enum Output {
     WatchCheckouts(Vec<WatchedCheckout>),
     /// Hand each forge the watched repositories whose host it serves: the edge splits the set by host.
     Watch(BTreeSet<Repository>),
+    /// Ask the forge of this watched repository for it at once.
+    AskNow(Repository),
     /// Someone follows review: every feed works.
     FeedsWork,
     /// Nobody follows review: every feed rests.
@@ -68,6 +73,8 @@ pub enum Output {
     Publish(Inbox),
     /// Hand on an event.
     Emit(ReviewEvent),
+    /// Answer the request of that number.
+    Answer { id: RequestId, answer: Answer },
 }
 
 /// Review: the changes of my checkouts with what git and the forges know of each, and the inbox they make.
@@ -135,6 +142,14 @@ impl Review {
                 }
                 self.followers = followers;
             }
+            Input::Requested { id, request } => {
+                let answer = match request {
+                    Request::Refresh { repository } => {
+                        Answer::Refreshed(self.refresh(repository, &mut outputs))
+                    }
+                };
+                outputs.push(Output::Answer { id, answer });
+            }
         }
         self.follow_up(&mut outputs);
         outputs
@@ -148,6 +163,37 @@ impl Review {
     /// The repositories review watches: the ones of my checkouts whose host has a forge.
     pub fn watched(&self) -> impl Iterator<Item = &Repository> {
         self.known.keys()
+    }
+
+    /// Git's side reads every checkout again, which it does for a set it is handed,
+    /// and the forge of the repository, or of every watched one, is asked now.
+    fn refresh(
+        &self,
+        repository: Option<Repository>,
+        outputs: &mut Vec<Output>,
+    ) -> Result<(), RefreshError> {
+        if let Some(repository) = &repository
+            && !self
+                .checkouts
+                .values()
+                .any(|(checkout, _)| checkout.repository == *repository)
+        {
+            return Err(RefreshError::UnknownRepository {
+                repository: repository.clone(),
+            });
+        }
+        outputs.push(Output::WatchCheckouts(self.watched_checkouts.clone()));
+        let asked: Vec<Repository> = match repository {
+            Some(repository) => self
+                .known
+                .contains_key(&repository)
+                .then_some(repository)
+                .into_iter()
+                .collect(),
+            None => self.known.keys().cloned().collect(),
+        };
+        outputs.extend(asked.into_iter().map(Output::AskNow));
+        Ok(())
     }
 
     /// A checkout keeps what git said of it while it names the same change.

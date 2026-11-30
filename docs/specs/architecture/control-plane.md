@@ -152,6 +152,7 @@ The status of the response says what its body is.
 | `422 Unprocessable Content` | The error of the operation, in the form of its `Error`. Its `error` key names the variant. |
 | `400 Bad Request` | A `RequestError::Unreadable`: the body is too large, or it is no operation that the feature knows the shape of. |
 | `501 Not Implemented` | A `RequestError::NotServed`: the daemon does not mount the feature, or the feature does not serve the operation. |
+| `503 Service Unavailable` | A `RequestError::Unavailable`: the daemon mounts the feature, and the feature is not running, so it cannot answer. The operation may not have been done. |
 
 A client knows which operation it sent, so it reads `200` with the type of the answer and `422` with the type of the error.
 A `RequestError` is the same for every feature and every operation.
@@ -240,6 +241,10 @@ Only `merge` needs a forge to answer, and no operation of a review reaches one.
 
 An operation arrives with the step of [the plan](../plan.md) that builds what it needs.
 
+`refresh` answers once review has asked, and not once git and the forges have answered: what they say comes on the live stream.
+A repository is known when one of my checkouts names it.
+Every checkout is read again, and a repository whose host has no forge is not asked.
+
 ### The live state of review
 
 The live state of review is the [inbox](../domains/changes.md#inbox).
@@ -258,6 +263,8 @@ flowchart LR
 | `repository-removed` | A repository has no change in the inbox any more. |
 
 A message holds the whole part of one repository, because a stack is only right as a whole: a change that moves to another parent changes two trees at once.
+When the inbox changes, review sends one message for each repository whose part is not the same, by repository, each under the next revision.
+Its state holds them all before the first goes out, so a snapshot never shows half of them.
 Content is no part of the live state.
 A client asks for it with `get-content`, and asks again when a `repository-changed` says that the change it has open moved: a new state of its diff, or news from its forge.
 

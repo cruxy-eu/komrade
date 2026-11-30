@@ -15,7 +15,9 @@ use crate::vocabulary::Timestamp;
 
 /// Git's side of review: what the checkouts hold, read through git on the machine of each.
 pub trait LocalChanges: Send + Sync {
-    /// Look at these checkouts from now on, and at no other.
+    /// Look at these checkouts from now on, and at no other, and read each of them now.
+    ///
+    /// Review hands the same set again when a client asks it to look again.
     fn watch(&self, checkouts: Vec<WatchedCheckout>) -> impl Future<Output = ()> + Send;
 
     /// The state of the next checkout that changed, or why it could not be read.

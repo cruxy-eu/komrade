@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 /// |---|---|
 /// | [`NotServed`](Self::NotServed) | `501 Not Implemented` |
 /// | [`Unreadable`](Self::Unreadable) | `400 Bad Request` |
+/// | [`Unavailable`](Self::Unavailable) | `503 Service Unavailable` |
 ///
 /// With `serde`, it is a map with an `error` key that names the variant:
 /// `{ "error": "not-served", "feature": "review", "operation": "merge" }`.
@@ -35,6 +36,9 @@ pub enum RequestError {
     /// The body is too large, or it is no operation that the feature knows the shape of.
     /// `reason` says what was wrong with it.
     Unreadable { reason: String },
+    /// The feature is mounted, and is not running: it took the request and cannot answer it.
+    /// The operation may not have been done.
+    Unavailable { feature: String },
 }
 
 /// Writes what was not served, or why the request was not read.
@@ -53,6 +57,9 @@ impl fmt::Display for RequestError {
                 "the feature `{feature}` does not serve the operation `{operation}`"
             ),
             RequestError::Unreadable { reason } => write!(f, "the request was not read: {reason}"),
+            RequestError::Unavailable { feature } => {
+                write!(f, "the feature `{feature}` is not running")
+            }
         }
     }
 }
