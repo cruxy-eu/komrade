@@ -254,15 +254,18 @@ async fn giving_up_while_pairing_trusts_nobody() {
     let laptop = fleet.machine("laptop").await;
     let devbox = fleet.machine("devbox").await;
     let ticket = devbox.invite().await.unwrap();
+    // The machine that was invited went away, so no answer comes, and the pairing waits until it gives up.
+    devbox.shutdown().await;
 
     let gave_up = tokio::time::timeout(
-        std::time::Duration::from_millis(1),
+        std::time::Duration::from_millis(500),
         laptop.pair("devbox", &ticket),
     )
     .await;
 
     assert!(gave_up.is_err());
     assert_eq!(laptop.machines().list().unwrap(), Vec::new());
+    assert_eq!(devbox.machines().list().unwrap(), Vec::new());
 }
 
 #[tokio::test(flavor = "multi_thread")]

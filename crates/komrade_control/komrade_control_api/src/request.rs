@@ -1,0 +1,58 @@
+//! Why a request got neither the answer nor the error of its operation.
+
+use std::fmt;
+
+use serde::{Deserialize, Serialize};
+
+/// Why the control plane answered a request with neither the answer nor the error of its operation.
+///
+/// It is the same for every feature and every operation.
+///
+/// | Variant | Status |
+/// |---|---|
+/// | [`NotServed`](Self::NotServed) | `501 Not Implemented` |
+/// | [`Unreadable`](Self::Unreadable) | `400 Bad Request` |
+///
+/// With `serde`, it is a map with an `error` key that names the variant:
+/// `{ "error": "not-served", "feature": "review", "operation": "merge" }`.
+///
+/// ```
+/// use komrade_control_api::RequestError;
+///
+/// let error = RequestError::NotServed { feature: "review".to_owned(), operation: None };
+/// assert_eq!(error.to_string(), "the daemon does not serve the feature `review`");
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, Serialize, Deserialize)]
+#[serde(tag = "error", rename_all = "kebab-case")]
+pub enum RequestError {
+    /// The daemon does not mount the feature, and `operation` is `None`,
+    /// or the feature does not serve the operation that `operation` names.
+    NotServed {
+        feature: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        operation: Option<String>,
+    },
+    /// The body is too large, or it is no operation that the feature knows the shape of.
+    /// `reason` says what was wrong with it.
+    Unreadable { reason: String },
+}
+
+/// Writes what was not served, or why the request was not read.
+impl fmt::Display for RequestError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            RequestError::NotServed {
+                feature,
+                operation: None,
+            } => write!(f, "the daemon does not serve the feature `{feature}`"),
+            RequestError::NotServed {
+                feature,
+                operation: Some(operation),
+            } => write!(
+                f,
+                "the feature `{feature}` does not serve the operation `{operation}`"
+            ),
+            RequestError::Unreadable { reason } => write!(f, "the request was not read: {reason}"),
+        }
+    }
+}

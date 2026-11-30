@@ -1,0 +1,29 @@
+[package]
+name = "komrade_control_server"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "The HTTP and WebSocket plumbing of komrade's control plane, in front of any feature"
+
+# The modules that hold values and decide, and never wait: `cargo xtask sans-io` holds them to that.
+[package.metadata.komrade]
+sans_io_modules = ["backlog", "configuration", "error", "liveness"]
+
+[dependencies]
+komrade_control_api.workspace = true
+axum = { workspace = true, features = ["ws"] }
+exn.workspace = true
+futures.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["net", "sync", "time"] }
+tracing.workspace = true
+
+[dev-dependencies]
+# Every test speaks to the server through the client, as the desktop app does.
+komrade_control_client.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["macros", "rt", "net", "sync", "time"] }

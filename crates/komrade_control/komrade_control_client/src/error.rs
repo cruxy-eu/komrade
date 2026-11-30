@@ -1,0 +1,59 @@
+//! Why an operation got no answer of its own, and why a live stream did not open or ended.
+
+/// Why a [`ControlClient`](crate::ControlClient) was not made.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ControlClientError {
+    /// The client of HTTP could not be made on this system.
+    #[error("the client of the control plane could not be made")]
+    Unavailable,
+}
+
+/// Why an operation got no answer of its own: neither its answer nor its error.
+///
+/// An operation that the daemon answered returns its own error instead, as itself, so a caller decides on it:
+/// see [`ControlClient::send`](crate::ControlClient::send). A failure of the transport is never a refusal.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum SendError {
+    /// No answer came: the daemon does not run, the connection broke,
+    /// or the [request timeout](crate::ControlClientConfiguration::request_timeout) passed.
+    /// The daemon may have done the operation.
+    #[error("the daemon is unreachable")]
+    Unreachable,
+    /// The daemon does not serve the operation yet: it does not mount the feature, or the feature does not know the
+    /// operation. The daemon is older than the client.
+    #[error("the daemon does not serve the operation `{operation}` of `{feature}` yet")]
+    NotServed {
+        feature: &'static str,
+        operation: &'static str,
+    },
+    /// The daemon could not read the request, and did nothing. `reason` is what it said.
+    #[error("the daemon did not read the request: {reason}")]
+    NotRead { reason: String },
+    /// The daemon answered what the client cannot read: no answer of the operation.
+    #[error("the daemon answered what the client cannot read")]
+    Unreadable,
+}
+
+/// Why a live stream did not open, or why it ended.
+///
+/// A stream that ended does not reconnect: a caller [follows](crate::ControlClient::follow) the feature again,
+/// and the new stream starts with a snapshot.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum StreamError {
+    /// The stream did not open within the [request timeout](crate::ControlClientConfiguration::request_timeout),
+    /// or it broke without a close frame.
+    #[error("the live stream is unreachable")]
+    Unreachable,
+    /// The daemon does not mount the feature. The daemon is older than the client.
+    #[error("the daemon does not serve the feature `{feature}`")]
+    NotServed { feature: &'static str },
+    /// The daemon stops.
+    #[error("the daemon stopped")]
+    Stopped,
+    /// The daemon ended the stream for another reason, which `reason` says: the feature could not give a snapshot.
+    #[error("the daemon closed the live stream: {reason}")]
+    Closed { reason: String },
+    /// The daemon sent a message that the client cannot read: the daemon is newer than the client.
+    #[error("the live stream sent what the client cannot read, so the daemon is newer")]
+    Unreadable,
+}

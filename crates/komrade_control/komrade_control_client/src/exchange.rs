@@ -1,0 +1,226 @@
+//! The form of what travels between the client and the daemon, and what an answer or a frame means.
+//!
+//! The transport moves text, and this module says what the text is.
+
+use exn::{Exn, ResultExt};
+use komrade_control_api::{Feature, Operation, OperationRequest, RequestError, StreamMessage};
+
+use crate::error::{SendError, StreamError};
+
+/// The host of every URL. The client reaches the daemon over its socket, and resolves no name.
+const HOST: &str = "komrade";
+
+/// The URL that takes every operation of `feature`, with a `POST`.
+pub(crate) fn operations_url(feature: &str) -> String {
+    format!("http://{HOST}/api/{feature}/operations")
+}
+
+/// The URL of the live stream of `feature`, which a `GET` upgrades to a WebSocket.
+pub(crate) fn stream_url(feature: &str) -> String {
+    format!("ws://{HOST}/api/{feature}/stream")
+}
+
+/// The content type of every request and every answer.
+pub(crate) const JSON: &str = "application/json";
+
+/// The body of the request that asks `operation`.
+pub(crate) fn request_body<O: Operation>(operation: &O) -> String {
+    serde_json::to_string(&OperationRequest::new(operation))
+        .expect("every operation has a JSON form")
+}
+
+/// The status of an answer, whose body is the answer of the operation.
+const ANSWERED: u16 = 200;
+/// The status of a refusal, whose body is the error of the operation.
+const REFUSED: u16 = 422;
+/// The status of a request that the daemon could not read, whose body is a [`RequestError`].
+const NOT_READ: u16 = 400;
+/// The status of an operation or a feature that the daemon does not serve.
+pub(crate) const NOT_SERVED: u16 = 501;
+
+/// The status that the daemon answered with is none of the control plane.
+#[derive(Debug, thiserror::Error)]
+#[error("the daemon answered with the status {status}: {body}")]
+struct OtherStatus {
+    status: u16,
+    body: String,
+}
+
+/// Reads what the daemon answered to `O`: its answer or its error, or why the daemon did not take the request.
+pub(crate) fn read_reply<O: Operation>(
+    status: u16,
+    body: &str,
+) -> exn::Result<Result<O::Answer, O::Error>, SendError> {
+    match status {
+        ANSWERED => serde_json::from_str(body)
+            .map(Ok)
+            .or_raise(|| SendError::Unreadable),
+        REFUSED => serde_json::from_str(body)
+            .map(Err)
+            .or_raise(|| SendError::Unreadable),
+        NOT_SERVED => Err(Exn::new(SendError::NotServed {
+            feature: <O::Feature as Feature>::NAME,
+            operation: O::NAME,
+        })),
+        NOT_READ => match serde_json::from_str(body).or_raise(|| SendError::Unreadable)? {
+            RequestError::Unreadable { reason } => Err(Exn::new(SendError::NotRead { reason })),
+            RequestError::NotServed { .. } => Err(Exn::new(SendError::Unreadable)),
+        },
+        status => Err(Exn::new(OtherStatus {
+            status,
+            body: body.to_owned(),
+        })
+        .raise(SendError::Unreadable)),
+    }
+}
+
+/// Reads one message of the live stream of `F`.
+pub(crate) fn read_message<F: Feature>(
+    text: &str,
+) -> exn::Result<StreamMessage<F::State, F::Change>, StreamError> {
+    serde_json::from_str(text).or_raise(|| StreamError::Unreadable)
+}
+
+/// The daemon closed the live stream with `code`, and said why in `reason`.
+pub(crate) fn closed(code: u16, reason: &str) -> StreamError {
+    /// The code of a daemon that stops.
+    const GOING_AWAY: u16 = 1001;
+    match code {
+        GOING_AWAY => StreamError::Stopped,
+        _ => StreamError::Closed {
+            reason: reason.to_owned(),
+        },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use komrade_control_api::{AnyOperation, Revision};
+    use serde::{Deserialize, Serialize};
+
+    use super::*;
+
+    struct Notes;
+
+    impl Feature for Notes {
+        const NAME: &'static str = "notes";
+        type Operation = NoteOperation;
+        type State = Vec<String>;
+        type Change = String;
+    }
+
+    /// What a server reads. The client only writes operations, so nothing here reads one.
+    #[derive(Deserialize)]
+    #[serde(tag = "operation", rename_all = "kebab-case")]
+    #[expect(dead_code, reason = "the client writes operations, and reads none")]
+    enum NoteOperation {
+        AddNote(AddNote),
+    }
+
+    impl AnyOperation for NoteOperation {
+        const NAMES: &'static [&'static str] = &[AddNote::NAME];
+    }
+
+    #[derive(Debug, Serialize, Deserialize)]
+    struct AddNote {
+        name: String,
+    }
+
+    impl Operation for AddNote {
+        type Feature = Notes;
+        const NAME: &'static str = "add-note";
+        type Answer = Revision;
+        type Error = AddNoteError;
+    }
+
+    #[derive(Debug, PartialEq, thiserror::Error, Serialize, Deserialize)]
+    #[serde(tag = "error", rename_all = "kebab-case")]
+    enum AddNoteError {
+        #[error("a note named `{name}` is there already")]
+        Taken { name: String },
+    }
+
+    #[test]
+    fn an_answer_is_read_as_the_answer_of_the_operation() {
+        let reply = read_reply::<AddNote>(ANSWERED, "42").expect("an answer of the daemon");
+
+        assert_eq!(reply, Ok(Revision::new(42)));
+    }
+
+    #[test]
+    fn a_refusal_is_read_as_the_error_of_the_operation() {
+        let reply = read_reply::<AddNote>(REFUSED, r#"{ "error": "taken", "name": "first" }"#)
+            .expect("an answer of the daemon");
+
+        assert_eq!(
+            reply,
+            Err(AddNoteError::Taken {
+                name: "first".to_owned()
+            })
+        );
+    }
+
+    #[test]
+    fn an_answer_of_another_form_is_unreadable() {
+        let error = read_reply::<AddNote>(ANSWERED, r#"{ "added": true }"#)
+            .expect_err("no answer of add-note");
+
+        assert_eq!(*error, SendError::Unreadable);
+    }
+
+    #[test]
+    fn an_operation_that_the_daemon_does_not_serve_is_named() {
+        let body = r#"{ "error": "not-served", "feature": "notes", "operation": "add-note" }"#;
+
+        let error = read_reply::<AddNote>(NOT_SERVED, body).expect_err("not served");
+
+        assert_eq!(
+            *error,
+            SendError::NotServed {
+                feature: "notes",
+                operation: "add-note"
+            }
+        );
+    }
+
+    #[test]
+    fn a_request_that_the_daemon_did_not_read_says_why() {
+        let body = r#"{ "error": "unreadable", "reason": "missing field `name`" }"#;
+
+        let error = read_reply::<AddNote>(NOT_READ, body).expect_err("not read");
+
+        assert_eq!(
+            *error,
+            SendError::NotRead {
+                reason: "missing field `name`".to_owned()
+            }
+        );
+    }
+
+    #[test]
+    fn another_status_is_unreadable() {
+        let error = read_reply::<AddNote>(404, "not found").expect_err("no answer of add-note");
+
+        assert_eq!(*error, SendError::Unreadable);
+    }
+
+    #[test]
+    fn a_stream_that_the_daemon_closes_as_it_stops_says_so() {
+        assert_eq!(closed(1001, "the daemon stops"), StreamError::Stopped);
+        assert_eq!(
+            closed(1011, "no snapshot"),
+            StreamError::Closed {
+                reason: "no snapshot".to_owned()
+            }
+        );
+    }
+
+    #[test]
+    fn the_urls_name_the_feature() {
+        assert_eq!(
+            operations_url(Notes::NAME),
+            "http://komrade/api/notes/operations"
+        );
+        assert_eq!(stream_url(Notes::NAME), "ws://komrade/api/notes/stream");
+    }
+}

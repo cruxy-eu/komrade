@@ -1,0 +1,361 @@
+//! The JSON of everything that the control plane carries for any feature:
+//! the request envelope, `RequestError` and every message of a live stream.
+//!
+//! A small feature of the tests' own stands in for a real one.
+
+use std::collections::BTreeSet;
+
+use komrade_control_api::{
+    AnyOperation, Change, Feature, Operation, OperationRequest, RequestError, RequestedOperation,
+    Revision, RunId, Snapshot, StreamMessage,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+
+struct Notes;
+
+impl Feature for Notes {
+    const NAME: &'static str = "notes";
+    type Operation = NoteOperation;
+    type State = NoteState;
+    type Change = NoteChange;
+}
+
+#[derive(Debug, PartialEq, Deserialize)]
+#[serde(tag = "operation", rename_all = "kebab-case")]
+enum NoteOperation {
+    AddNote(AddNote),
+    ListNotes(ListNotes),
+}
+
+impl AnyOperation for NoteOperation {
+    const NAMES: &'static [&'static str] = &[AddNote::NAME, ListNotes::NAME];
+}
+
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+struct AddNote {
+    name: String,
+    text: String,
+}
+
+impl Operation for AddNote {
+    type Feature = Notes;
+    const NAME: &'static str = "add-note";
+    type Answer = Revision;
+    type Error = AddNoteError;
+}
+
+#[derive(Debug, PartialEq, thiserror::Error, Serialize, Deserialize)]
+#[serde(tag = "error", rename_all = "kebab-case")]
+enum AddNoteError {
+    #[error("a note named `{name}` is there already")]
+    Taken { name: String },
+}
+
+/// An operation without keys.
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+struct ListNotes {}
+
+impl Operation for ListNotes {
+    type Feature = Notes;
+    const NAME: &'static str = "list-notes";
+    type Answer = Vec<String>;
+    type Error = ListNotesError;
+}
+
+/// The error of an operation that cannot fail.
+#[derive(Debug, PartialEq, thiserror::Error, Serialize, Deserialize)]
+enum ListNotesError {}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+struct NoteState {
+    notes: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "change", rename_all = "kebab-case")]
+enum NoteChange {
+    NoteAdded { name: String },
+}
+
+type NoteMessage = StreamMessage<NoteState, NoteChange>;
+
+const RUN: RunId = RunId::from_random_bits(0x9f86_d081_884c_7d65);
+
+fn first_note() -> AddNote {
+    AddNote {
+        name: "first".to_owned(),
+        text: "some text".to_owned(),
+    }
+}
+
+mod operations {
+    use super::*;
+
+    #[test]
+    fn a_request_is_the_operation_by_its_name_with_its_keys_next_to_it() {
+        let add = first_note();
+
+        let request =
+            serde_json::to_value(OperationRequest::new(&add)).expect("a request has a form");
+
+        assert_eq!(
+            request,
+            json!({ "operation": "add-note", "name": "first", "text": "some text" })
+        );
+    }
+
+    #[test]
+    fn a_request_of_an_operation_without_keys_is_its_name_alone() {
+        let request = serde_json::to_value(OperationRequest::new(&ListNotes {}))
+            .expect("a request has a form");
+
+        assert_eq!(request, json!({ "operation": "list-notes" }));
+    }
+
+    #[test]
+    fn a_feature_reads_the_request_as_its_operation() {
+        let body = serde_json::to_string(&OperationRequest::new(&first_note()))
+            .expect("a request has a form");
+
+        let operation: NoteOperation =
+            serde_json::from_str(&body).expect("an operation of the feature");
+
+        assert_eq!(operation, NoteOperation::AddNote(first_note()));
+    }
+
+    /// The name of the operation that a variant holds. A new variant does not compile until it is named here.
+    fn name(operation: &NoteOperation) -> &'static str {
+        match operation {
+            NoteOperation::AddNote(_) => AddNote::NAME,
+            NoteOperation::ListNotes(_) => ListNotes::NAME,
+        }
+    }
+
+    /// The name of `operation`, and the body of its request.
+    fn request<O: Operation>(operation: O) -> (&'static str, String) {
+        let body = serde_json::to_string(&OperationRequest::new(&operation))
+            .expect("a request has a form");
+        (O::NAME, body)
+    }
+
+    #[test]
+    fn the_names_of_the_feature_are_those_of_its_variants() {
+        let every_operation = [request(first_note()), request(ListNotes {})];
+
+        for (sent, body) in &every_operation {
+            let read: NoteOperation =
+                serde_json::from_str(body).expect("an operation of the feature");
+            assert_eq!(name(&read), *sent);
+        }
+        let sent: BTreeSet<&str> = every_operation.iter().map(|(name, _)| *name).collect();
+        assert_eq!(sent, NoteOperation::NAMES.iter().copied().collect());
+        assert_eq!(sent.len(), NoteOperation::NAMES.len());
+    }
+
+    #[test]
+    fn the_name_of_the_operation_is_read_without_its_keys() {
+        let requested: RequestedOperation =
+            serde_json::from_value(json!({ "operation": "add-note", "name": "first" }))
+                .expect("an operation name");
+
+        assert_eq!(requested.operation, AddNote::NAME);
+        assert!(NoteOperation::NAMES.contains(&requested.operation.as_str()));
+    }
+
+    #[test]
+    fn an_answer_is_the_form_of_its_type() {
+        let answer: <AddNote as Operation>::Answer = Revision::new(42);
+
+        assert_eq!(
+            serde_json::to_value(answer).expect("an answer has a form"),
+            json!(42)
+        );
+    }
+
+    #[test]
+    fn an_error_names_its_variant() {
+        let error = AddNoteError::Taken {
+            name: "first".to_owned(),
+        };
+
+        assert_eq!(
+            serde_json::to_value(&error).expect("an error has a form"),
+            json!({ "error": "taken", "name": "first" })
+        );
+    }
+}
+
+mod request_errors {
+    use super::*;
+
+    #[test]
+    fn a_feature_that_is_not_mounted_is_not_served() {
+        let error = RequestError::NotServed {
+            feature: Notes::NAME.to_owned(),
+            operation: None,
+        };
+
+        let form = json!({ "error": "not-served", "feature": "notes" });
+        assert_eq!(
+            serde_json::to_value(&error).expect("a request error has a form"),
+            form
+        );
+        assert_eq!(
+            serde_json::from_value::<RequestError>(form).expect("a request error"),
+            error
+        );
+        assert_eq!(
+            error.to_string(),
+            "the daemon does not serve the feature `notes`"
+        );
+    }
+
+    #[test]
+    fn an_operation_that_the_feature_does_not_serve_is_named() {
+        let error = RequestError::NotServed {
+            feature: Notes::NAME.to_owned(),
+            operation: Some("remove-note".to_owned()),
+        };
+
+        let form = json!({ "error": "not-served", "feature": "notes", "operation": "remove-note" });
+        assert_eq!(
+            serde_json::to_value(&error).expect("a request error has a form"),
+            form
+        );
+        assert_eq!(
+            serde_json::from_value::<RequestError>(form).expect("a request error"),
+            error
+        );
+        assert_eq!(
+            error.to_string(),
+            "the feature `notes` does not serve the operation `remove-note`"
+        );
+    }
+
+    #[test]
+    fn an_unreadable_request_says_why() {
+        let error = RequestError::Unreadable {
+            reason: "missing field `text`".to_owned(),
+        };
+
+        let form = json!({ "error": "unreadable", "reason": "missing field `text`" });
+        assert_eq!(
+            serde_json::to_value(&error).expect("a request error has a form"),
+            form
+        );
+        assert_eq!(
+            serde_json::from_value::<RequestError>(form).expect("a request error"),
+            error
+        );
+        assert_eq!(
+            error.to_string(),
+            "the request was not read: missing field `text`"
+        );
+    }
+}
+
+mod stream_messages {
+    use super::*;
+
+    fn snapshot() -> Snapshot<NoteState> {
+        Snapshot {
+            run: RUN,
+            revision: Revision::new(41),
+            state: NoteState {
+                notes: vec!["first".to_owned()],
+            },
+        }
+    }
+
+    fn assert_form(message: &NoteMessage, form: serde_json::Value) {
+        assert_eq!(
+            serde_json::to_value(message).expect("a message has a form"),
+            form
+        );
+        assert_eq!(
+            &serde_json::from_value::<NoteMessage>(form).expect("a message"),
+            message
+        );
+    }
+
+    #[test]
+    fn a_snapshot_names_the_run_and_the_revision_of_the_whole_state() {
+        assert_form(
+            &StreamMessage::Snapshot(snapshot()),
+            json!({
+                "message": "snapshot",
+                "run": "9f86d081884c7d65",
+                "revision": 41,
+                "state": { "notes": ["first"] },
+            }),
+        );
+    }
+
+    #[test]
+    fn a_change_holds_the_change_of_the_feature_with_its_revision() {
+        assert_form(
+            &StreamMessage::Change(Change {
+                revision: Revision::new(42),
+                change: NoteChange::NoteAdded {
+                    name: "second".to_owned(),
+                },
+            }),
+            json!({
+                "message": "change",
+                "revision": 42,
+                "change": { "change": "note-added", "name": "second" },
+            }),
+        );
+    }
+
+    #[test]
+    fn a_resync_is_a_snapshot_under_its_own_name() {
+        assert_form(
+            &StreamMessage::Resync(snapshot()),
+            json!({
+                "message": "resync",
+                "run": "9f86d081884c7d65",
+                "revision": 41,
+                "state": { "notes": ["first"] },
+            }),
+        );
+    }
+
+    #[test]
+    fn a_client_ignores_a_key_it_does_not_know() {
+        let newer = json!({
+            "message": "change",
+            "revision": 42,
+            "origin": "a newer daemon",
+            "change": { "change": "note-added", "name": "second" },
+        });
+
+        let message: NoteMessage = serde_json::from_value(newer).expect("a message");
+
+        assert!(
+            matches!(message, StreamMessage::Change(Change { revision, .. }) if revision == Revision::new(42))
+        );
+    }
+
+    #[test]
+    fn a_message_that_the_client_does_not_know_is_unreadable() {
+        let newer = json!({ "message": "presence", "revision": 42 });
+
+        assert!(serde_json::from_value::<NoteMessage>(newer).is_err());
+    }
+
+    #[test]
+    fn a_run_is_sixteen_hex_digits() {
+        let unreadable = json!({ "message": "snapshot", "run": "run-1", "revision": 41, "state": { "notes": [] } });
+
+        let error = serde_json::from_value::<NoteMessage>(unreadable).expect_err("no run ID");
+
+        assert!(
+            error
+                .to_string()
+                .contains("a run ID is 16 lowercase hex digits"),
+            "{error}"
+        );
+    }
+}

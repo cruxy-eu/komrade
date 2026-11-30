@@ -51,6 +51,12 @@ The crates below exist today and keep their hyphenated names.
 - **komrade-api-server** — HTTP layer over a `ServerOps` port trait it owns; depends on api-spec only. Routes under `/api`, plus an SSE event stream.
 - **komrade-api-client** — Typed HTTP client (WASM-compatible) mirroring the server; re-exports the spec types so consumers depend on the client alone.
 
+**Control plane** (`crates/komrade_control/`; see `docs/specs/architecture/control-plane.md`; no daemon serves it yet)
+
+- **komrade_control_api** — The types every feature shares: `Feature`, `Operation`, `AnyOperation`, `OperationRequest`, `RequestError`, `StreamMessage` (snapshot, change, resync), `Revision` and `RunId`. Knows no feature.
+- **komrade_control_server** — `POST /api/<feature>/operations` and the `GET /api/<feature>/stream` WebSocket on a Unix socket: a feature implements `FeatureServer` and publishes its changes on a `Publisher`, and is mounted on a `ControlPlane`, whose `into_router` the daemon merges into its socket router (`ControlServer` serves it alone, for tests). Keeps a backlog per follower and sends a resync when it overflows, pings followers, counts them, answers `501` for a feature that is not mounted.
+- **komrade_control_client** — `ControlClient::send` (answer or the operation's own error, a `SendError` for the transport) and `follow` (a `LiveStream`, which does not reconnect), over the daemon's Unix socket.
+
 **Daemon**
 
 - **komrade-daemon** — Everything a daemon embeds, assembled from injected parts: the adapters binding `ServerOps` to the machine and factory layers (`CoreServer`), the orchestrator's in-process `Machines` port and its `Reconciler`, the machine overview (`CoreOverview`) and the `OverviewRefresher` keeping its cache fresh while someone reads it (the daemon goes idle once nobody has read it for `[daemon] idle_after`, 15 minutes by default), the service definitions and their installation (`Service`, `ServiceKind`, `ServiceManager`), `GET /api/health` reporting whether it is active or idle and whether it polls GitHub, `CoreMachines` (the API's machines over the injected `Mesh`), `Polling` (what it was last told to poll, kept in `polling.toml` in the data directory; while GitHub is not polled it is asked once when someone starts reading the overview), the domain ⇄ wire mapping, the event bus, and serving the API plus the console (a directory, or the embedded bundle behind `embed-console`). Never builds its own parts.

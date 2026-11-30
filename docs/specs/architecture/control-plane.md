@@ -34,8 +34,8 @@ An operation is a type, and it names its feature, its answer and its error:
 
 ```rust
 pub trait Operation {
-    /// The feature that serves it: `review`.
-    const FEATURE: &'static str;
+    /// The feature that serves it: `Review`, whose name is `review`.
+    type Feature: Feature;
     /// What it is called in a request: `mark-read`.
     const NAME: &'static str;
     type Answer;
@@ -130,6 +130,9 @@ The daemon's TCP listener has no authentication, and review holds my reviews and
 | The live stream of a feature | `GET /api/<feature>/stream`, which upgrades to a WebSocket |
 
 Today's routes of `komrade-api-server` stay next to them, on both listeners, exactly as they are.
+The control server gives the daemon its routes as one router, which the daemon merges into the router of its Unix socket.
+Each mounted feature is routed by its name, so its paths win over a path of `komrade-api-server` with a parameter in the same place, such as `/api/sessions/{id}`.
+A feature that is not mounted is answered with `501` by a route with a parameter, unless such a path of `komrade-api-server` takes the request first: until `sessions` is mounted, `/api/sessions/stream` is answered by `komrade-api-server`.
 The session picker, the CLI and the menu bar item go on using them.
 
 ### Operations over HTTP
@@ -189,11 +192,17 @@ A feature mounts itself by giving the control server three things:
 | The feature gives | The control server does with it |
 |---|---|
 | A way to carry out one of its operations | It reads the body of a `POST` as the feature's operations, hands it over, and writes the answer or the error. |
-| A way to follow its live state: the state now, and every change after it, taken in one step | It sends the snapshot and the changes to each client, keeps the backlogs, and sends a resync when one overflows. |
+| A way to follow its live state: a publisher, on which it publishes every change under its revision, and the state now with its revision | It follows the publisher before it takes the state, so no change falls between the two, and drops the changes that the state holds already. It sends the snapshot and the changes to each client, keeps the backlogs, and sends a resync when one overflows. |
 | A way to hear how many followers it has | It counts the streams and says so. |
 
 The control server never looks into an operation, a state or a change.
-What it decides is small and has no IO in it: when a backlog is full, and which revision a client has.
+What it decides is small and has no IO in it: when a backlog is full, which revision a client has, and whether a client still answers its pings.
+
+A feature publishes a change after the change is in the state it gives, and in the order of the revisions.
+Publishing never waits for a client.
+
+The feature knows the names of its operations.
+A request whose `operation` key names none of them is answered with `501`, and one that names one but is not its shape with `400`: a newer client meets an older daemon as one that does not serve the operation yet.
 
 ## Review on the control plane
 

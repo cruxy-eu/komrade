@@ -1,0 +1,90 @@
+//! What a feature gives the control server to be mounted, and what it answers an operation with.
+
+use komrade_control_api::{Feature, Operation, Snapshot};
+
+use crate::{Publisher, SnapshotError};
+
+/// The three things a feature gives the control server to be mounted.
+///
+/// | The feature gives | The control server does with it |
+/// |---|---|
+/// | [`carry_out`](Self::carry_out) | It reads the body of a `POST` as the feature's operations, hands it over, and writes the answer or the error. |
+/// | [`publisher`](Self::publisher) and [`snapshot`](Self::snapshot) | It follows the publisher, takes the snapshot after that so no change falls between the two, sends both to each follower, keeps the backlogs, and sends a resync when one overflows. |
+/// | [`followers_changed`](Self::followers_changed) | It counts the streams, and says so whenever the count changes. |
+///
+/// The control server never looks into an operation, a state or a change.
+/// A feature's `server` crate implements it, and binds the types of its `api` crate to its logic.
+pub trait FeatureServer: Send + Sync + 'static {
+    /// The feature, as the types that travel for it.
+    type Feature: Feature;
+
+    /// Carries out one operation, and answers with its answer or its error, as [`Reply::of`] writes them.
+    /// It takes as long as the operation does.
+    fn carry_out(
+        &self,
+        operation: <Self::Feature as Feature>::Operation,
+    ) -> impl Future<Output = Reply> + Send;
+
+    /// The whole live state now, with the revision of the last change that it holds, and the run of the daemon.
+    ///
+    /// # Errors
+    ///
+    /// [`SnapshotError::Unavailable`] when the feature cannot say what its state is.
+    /// The server ends the stream with `1011 Internal Error`.
+    fn snapshot(
+        &self,
+    ) -> impl Future<
+        Output = exn::Result<Snapshot<<Self::Feature as Feature>::State>, SnapshotError>,
+    > + Send;
+
+    /// Where the feature publishes every change of its live state.
+    fn publisher(&self) -> &Publisher<<Self::Feature as Feature>::Change>;
+
+    /// The number of followers changed to `followers`: the clients that have the live stream of the feature open.
+    ///
+    /// The server calls it in the order in which the count changes, and never twice at once.
+    /// It does not wait: whatever the feature does about it, it does elsewhere.
+    fn followers_changed(&self, followers: usize);
+}
+
+/// What a feature answers one operation with: the answer or the error of the operation, in their JSON form.
+///
+/// The server writes an answer with `200 OK`, and an error with `422 Unprocessable Content`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Reply(pub(crate) Outcome);
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Outcome {
+    /// The operation succeeded, and this is the form of its answer.
+    Answered(String),
+    /// The operation failed, and this is the form of its error.
+    Failed(String),
+    /// The answer or the error has no JSON form. The server answers `500 Internal Server Error`.
+    Unwritable,
+}
+
+impl Reply {
+    /// The reply of an operation of the type `O`, which takes only the answer and the error of `O`.
+    ///
+    /// ```
+    /// use komrade_control_api::Operation;
+    /// use komrade_control_server::Reply;
+    ///
+    /// fn reply<O: Operation>(result: Result<O::Answer, O::Error>) -> Reply {
+    ///     Reply::of::<O>(result)
+    /// }
+    /// ```
+    pub fn of<O: Operation>(result: Result<O::Answer, O::Error>) -> Self {
+        let (written, outcome): (_, fn(String) -> Outcome) = match result {
+            Ok(answer) => (serde_json::to_string(&answer), Outcome::Answered),
+            Err(error) => (serde_json::to_string(&error), Outcome::Failed),
+        };
+        match written {
+            Ok(text) => Self(outcome(text)),
+            Err(error) => {
+                tracing::error!(feature = <O::Feature as Feature>::NAME, operation = O::NAME, %error, "the reply has no JSON form");
+                Self(Outcome::Unwritable)
+            }
+        }
+    }
+}
