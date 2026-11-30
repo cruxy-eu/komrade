@@ -237,7 +237,7 @@ The last column says what komrade HQ changes in them; "nothing" means that no st
 | `komrade-dirs` | komrade's directories. | It names the database of the workspace, and the files of the app. |
 | `komrade-logging` | The setup of logging. | Nothing. |
 
-`komrade-daemon` depends on `komrade_control_api`, `komrade_control_server`, `komrade_review`, `komrade_review_server` and `komrade_events`, and on `komrade-git` from step 10.
+`komrade-daemon` depends on `komrade_control_api`, `komrade_control_server`, `komrade_review`, `komrade_review_server`, `komrade_events` and `komrade-kernel`, and on `komrade-git` from step 10.
 `komrade` adds `komrade_review_git`, `komrade_review_github`, `komrade_workspace` and `komrade_workspace_sqlite`, and later `komrade_review_forgejo`.
 `komrade-dev` adds `komrade_review_memory`, `komrade_review_server` for the context it writes, `komrade_control_server` for its configuration and `komrade_events` for the bus it builds, and `komrade_workspace` from step 11.
 

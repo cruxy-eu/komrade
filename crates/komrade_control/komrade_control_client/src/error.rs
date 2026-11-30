@@ -32,6 +32,9 @@ pub enum SendError {
     /// The daemon answered what the client cannot read: no answer of the operation.
     #[error("the daemon answered what the client cannot read")]
     Unreadable,
+    /// The daemon mounts the feature, and the feature is not running. The operation may not have been done.
+    #[error("the feature `{feature}` of the daemon is not running")]
+    Unavailable { feature: &'static str },
 }
 
 /// Why a live stream did not open, or why it ended.

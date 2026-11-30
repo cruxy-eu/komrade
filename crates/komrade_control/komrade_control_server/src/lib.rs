@@ -17,7 +17,7 @@
 //!
 //! | Request | Answer |
 //! |---|---|
-//! | `POST /api/<feature>/operations` | `200` with the answer of the operation, `422` with its error, `400` with a `RequestError::Unreadable` for a body that is too large or no operation the feature knows the shape of, and `501` with a `RequestError::NotServed` for an operation that the feature does not serve. |
+//! | `POST /api/<feature>/operations` | `200` with the answer of the operation, `422` with its error, `400` with a `RequestError::Unreadable` for a body that is too large or no operation the feature knows the shape of, `501` with a `RequestError::NotServed` for an operation that the feature does not serve, and `503` with a `RequestError::Unavailable` when the feature replies [`Reply::unavailable`]. |
 //! | `GET /api/<feature>/stream`, a WebSocket | The snapshot, then every change, and a resync when the follower fell behind its [backlog](ControlServerConfiguration::backlog). |
 //! | Either, for a feature that is not mounted | `501` with a `RequestError::NotServed`, and no upgrade. |
 //!

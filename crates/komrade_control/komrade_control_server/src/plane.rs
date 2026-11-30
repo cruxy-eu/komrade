@@ -8,7 +8,7 @@ use axum::body::Bytes;
 use axum::extract::ws::WebSocket;
 use komrade_control_api::{AnyOperation, Feature, RequestError, RequestedOperation};
 
-use crate::feature::Reply;
+use crate::feature::{Outcome, Reply};
 use crate::stream::{self, StreamContext};
 use crate::{ControlServerConfiguration, FeatureServer, MountError};
 
@@ -145,7 +145,12 @@ impl<F: FeatureServer> Mounted for MountedFeature<F> {
                 });
             }
             match serde_json::from_slice(&body) {
-                Ok(operation) => Answer::Reply(self.feature.carry_out(operation).await),
+                Ok(operation) => match self.feature.carry_out(operation).await {
+                    Reply(Outcome::Unavailable) => Answer::Refused(RequestError::Unavailable {
+                        feature: feature.to_owned(),
+                    }),
+                    reply => Answer::Reply(reply),
+                },
                 Err(error) => unreadable(error),
             }
         })

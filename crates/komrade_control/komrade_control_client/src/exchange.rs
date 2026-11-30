@@ -37,6 +37,8 @@ const REFUSED: u16 = 422;
 const NOT_READ: u16 = 400;
 /// The status of an operation or a feature that the daemon does not serve.
 pub(crate) const NOT_SERVED: u16 = 501;
+/// The status of a feature that is mounted and is not running.
+const UNAVAILABLE: u16 = 503;
 
 /// The status that the daemon answered with is none of the control plane.
 #[derive(Debug, thiserror::Error)]
@@ -62,9 +64,14 @@ pub(crate) fn read_reply<O: Operation>(
             feature: <O::Feature as Feature>::NAME,
             operation: O::NAME,
         })),
+        UNAVAILABLE => Err(Exn::new(SendError::Unavailable {
+            feature: <O::Feature as Feature>::NAME,
+        })),
         NOT_READ => match serde_json::from_str(body).or_raise(|| SendError::Unreadable)? {
             RequestError::Unreadable { reason } => Err(Exn::new(SendError::NotRead { reason })),
-            RequestError::NotServed { .. } => Err(Exn::new(SendError::Unreadable)),
+            RequestError::NotServed { .. } | RequestError::Unavailable { .. } => {
+                Err(Exn::new(SendError::Unreadable))
+            }
         },
         status => Err(Exn::new(OtherStatus {
             status,
@@ -181,6 +188,15 @@ mod tests {
                 operation: "add-note"
             }
         );
+    }
+
+    #[test]
+    fn a_feature_that_is_not_running_is_named() {
+        let body = r#"{ "error": "unavailable", "feature": "notes" }"#;
+
+        let error = read_reply::<AddNote>(UNAVAILABLE, body).expect_err("unavailable");
+
+        assert_eq!(*error, SendError::Unavailable { feature: "notes" });
     }
 
     #[test]

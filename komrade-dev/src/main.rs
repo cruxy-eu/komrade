@@ -4,9 +4,11 @@ use std::sync::Arc;
 
 use clap::Parser;
 use komrade_control_server::ControlServerConfiguration;
-use komrade_daemon::{Control, CoreIssues, EventBus, Nudge, ServeOpts};
+use komrade_daemon::{
+    Control, CoreIssues, EventBus, FeatureEvent, Nudge, ServeOpts, SessionsEvent,
+};
 use komrade_dirs::KomradeDirs;
-use komrade_events::MemoryBus;
+use komrade_events::{Bus, MemoryBus};
 
 mod dev;
 mod review;
@@ -43,12 +45,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     seed_issues(&issues).await;
     let ops = Arc::new(DevServer::new(events, issues));
 
+    let bus = MemoryBus::default();
     let control = Control::with_review(
         ControlServerConfiguration::default(),
         DevReview::seeded(),
-        review::checkouts(),
-        MemoryBus::default(),
+        bus.clone(),
     )
+    .await?;
+    // Dev has no sessions in tmux: it states the worktrees of its seeded ones itself.
+    bus.publish(FeatureEvent::Sessions(SessionsEvent::CheckoutsChanged {
+        checkouts: review::checkouts(),
+    }))
     .await?;
 
     // A separate socket from the real daemon's, so both can run side by side.

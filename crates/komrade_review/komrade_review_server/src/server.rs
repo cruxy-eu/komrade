@@ -111,10 +111,14 @@ impl FeatureServer for ReviewServer {
             ReviewOperation::Refresh(Refresh { repository }) => Request::Refresh { repository },
         };
         let (answer, answered) = oneshot::channel();
-        let _ = self.messages.send(Message::Request(request, answer));
-        answered
-            .await
-            .expect("the task of review answers every request while a handle lives")
+        if self
+            .messages
+            .send(Message::Request(request, answer))
+            .is_err()
+        {
+            return Reply::unavailable();
+        }
+        answered.await.unwrap_or_else(|_| Reply::unavailable())
     }
 
     async fn snapshot(&self) -> exn::Result<Snapshot<Inbox>, SnapshotError> {
@@ -277,4 +281,32 @@ async fn follow_forge<C: ReviewContext>(
 /// What a mutex holds. Every change under it is one step, so a panic leaves nothing half done.
 fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn an_operation_to_review_whose_task_is_gone_is_answered_as_unavailable() {
+        let (messages, task) = mpsc::unbounded_channel();
+        drop(task);
+        let review = ReviewServer {
+            messages,
+            live: Arc::new(Live {
+                snapshot: Mutex::new(Snapshot {
+                    run: RunId::from_random_bits(1),
+                    revision: Revision::INITIAL,
+                    state: Inbox::default(),
+                }),
+                publisher: Publisher::new(),
+            }),
+        };
+
+        let reply = review
+            .carry_out(ReviewOperation::Refresh(Refresh::default()))
+            .await;
+
+        assert_eq!(reply, Reply::unavailable());
+    }
 }

@@ -54,12 +54,13 @@ flowchart LR
   `komrade_hq` wires what the live streams of the daemon bring to the inputs of `komrade_hq_state`, the same way.
 
 The bus of the daemon carries one enum, `FeatureEvent`, with a variant for each feature that holds that feature's events.
-Until something states the fleet's events, the root hands review the checkouts as they are when it mounts it: `komrade-dev` its seeded ones.
-The fleet's `CheckoutsChanged` joins `FeatureEvent` with its first producer: the daemon's own checkouts in [step 10](../plan.md#10-checkouts-and-changes-from-git), or `komrade_sessions`.
+Until a sessions feature crate exists, the events of the sessions in tmux are `SessionsEvent` in `komrade-daemon`.
+Its `CheckoutsChanged` holds the sessions' own `SessionCheckout`, and not review's `Checkout`: the root's `match` maps the one into the other, so neither feature names the other.
+`komrade-dev` states the worktrees of its seeded sessions on the bus; `komrade daemon` will state its own in [step 10](../plan.md#10-checkouts-and-changes-from-git).
 
 | Event | The root turns it into |
 |---|---|
-| The fleet's `CheckoutsChanged` | Review's input `CheckoutsChanged`. |
+| The sessions' `CheckoutsChanged` | Review's input `CheckoutsChanged`, each `SessionCheckout` mapped to review's `Checkout`. |
 | Review's `ChangeMoved` and the others | Nothing yet. They are there for whoever comes: the factory, a notification. |
 | Review's `ChangeApproved` and `ChangesRequested`, later | Nothing while no factory owns the change. Otherwise an input of the factory that does: see [verdicts](#verdicts). |
 

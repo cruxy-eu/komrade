@@ -190,6 +190,24 @@ mod request_errors {
     use super::*;
 
     #[test]
+    fn a_feature_that_is_not_running_is_unavailable() {
+        let error = RequestError::Unavailable {
+            feature: Notes::NAME.to_owned(),
+        };
+
+        let form = json!({ "error": "unavailable", "feature": "notes" });
+        assert_eq!(
+            serde_json::to_value(&error).expect("a request error has a form"),
+            form
+        );
+        assert_eq!(
+            serde_json::from_value::<RequestError>(form).expect("a request error"),
+            error
+        );
+        assert_eq!(error.to_string(), "the feature `notes` is not running");
+    }
+
+    #[test]
     fn a_feature_that_is_not_mounted_is_not_served() {
         let error = RequestError::NotServed {
             feature: Notes::NAME.to_owned(),

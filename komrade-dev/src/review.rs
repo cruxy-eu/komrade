@@ -4,11 +4,13 @@
 //! and someone stacked a pull request on it. `gadgets` has no forge, so git's side is all there is.
 
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 
 use chrono::TimeZone;
+use komrade_daemon::SessionCheckout;
 use komrade_kernel::{MachineName, Repository, SessionId};
 use komrade_review::{
-    BranchName, Checkout, CheckoutState, Checks, CommitId, Delivery, DiffState, LocalChange,
+    BranchName, CheckoutId, CheckoutState, Checks, CommitId, Delivery, DiffState, LocalChange,
     PullRequestNumber, PullRequestSummary, Timestamp,
 };
 use komrade_review_memory::{MemoryFeed, MemoryLocalChanges};
@@ -89,7 +91,10 @@ impl DevReview {
     /// Git's side with the seeded worktrees, and the forge of `github.com` with the pull requests of `widgets`.
     pub fn seeded() -> Self {
         let states = SEEDS.iter().map(|seed| LocalChange {
-            checkout: checkout(seed).id(),
+            checkout: CheckoutId {
+                machine: machine(),
+                worktree: worktree(seed),
+            },
             state: CheckoutState {
                 base: branch(seed.base),
                 head_commit: commit(seed.head),
@@ -122,20 +127,27 @@ impl DevReview {
 }
 
 /// The checkouts of the fleet: one for each seeded session.
-pub fn checkouts() -> Vec<Checkout> {
-    SEEDS.iter().map(checkout).collect()
+pub fn checkouts() -> Vec<SessionCheckout> {
+    SEEDS
+        .iter()
+        .map(|seed| SessionCheckout {
+            machine: machine(),
+            worktree: worktree(seed),
+            repository: repository(seed.repository),
+            branch: seed.branch.to_owned(),
+            project: None,
+            session: Some(SessionId::from(seed.session)),
+            started_from: Some(seed.base.to_owned()),
+        })
+        .collect()
 }
 
-fn checkout(seed: &Seed) -> Checkout {
-    Checkout {
-        machine: MachineName::new(MACHINE).expect("a machine name"),
-        worktree: format!("/dev/{}", seed.session).into(),
-        repository: repository(seed.repository),
-        branch: branch(seed.branch),
-        project: None,
-        session: Some(SessionId::from(seed.session)),
-        started_from: Some(branch(seed.base)),
-    }
+fn machine() -> MachineName {
+    MachineName::new(MACHINE).expect("a machine name")
+}
+
+fn worktree(seed: &Seed) -> PathBuf {
+    format!("/dev/{}", seed.session).into()
 }
 
 fn pull_request(

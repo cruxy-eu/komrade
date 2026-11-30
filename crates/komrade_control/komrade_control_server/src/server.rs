@@ -189,6 +189,8 @@ async fn operation(State(shared): State<Shared>, body: Body) -> Response {
             Outcome::Answered(body) => json(StatusCode::OK, body),
             Outcome::Failed(body) => json(StatusCode::UNPROCESSABLE_ENTITY, body),
             Outcome::Unwritable => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+            // The plane answers an unavailable feature with a refusal before it gets here.
+            Outcome::Unavailable => StatusCode::SERVICE_UNAVAILABLE.into_response(),
         },
         Answer::Refused(error) => refused(&error),
     }
@@ -222,6 +224,7 @@ fn refused(error: &RequestError) -> Response {
     let status = match error {
         RequestError::NotServed { .. } => StatusCode::NOT_IMPLEMENTED,
         RequestError::Unreadable { .. } => StatusCode::BAD_REQUEST,
+        RequestError::Unavailable { .. } => StatusCode::SERVICE_UNAVAILABLE,
     };
     json(status, form(error))
 }

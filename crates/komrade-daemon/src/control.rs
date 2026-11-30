@@ -1,6 +1,7 @@
 //! The control plane a daemon serves on its Unix socket, the features it mounts there,
 //! and the composition root of their events: the bus it is handed, and the one function that routes them.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use axum::Router;
@@ -8,12 +9,37 @@ use exn::ResultExt;
 use komrade_control_api::RunId;
 use komrade_control_server::{ControlPlane, ControlServerConfiguration, ControlStreams};
 use komrade_events::{Bus, ReceiveError, Subscription};
-use komrade_review::{Checkout, ReviewEvent};
+use komrade_kernel::{MachineName, Repository, SessionId};
+use komrade_review::{BranchName, Checkout, ProjectLabel, ReviewEvent};
 use komrade_review_server::{ReviewContext, ReviewEvents, ReviewServer};
+
+/// What the sessions in tmux state, until a sessions feature crate does: `komrade-dev` states it, and the daemon
+/// will from its own worktrees and sessions.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SessionsEvent {
+    /// The worktrees of the sessions that have a branch of a repository checked out, the whole set.
+    CheckoutsChanged { checkouts: Vec<SessionCheckout> },
+}
+
+/// A worktree with a branch of a repository checked out, in the words of the sessions.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionCheckout {
+    pub machine: MachineName,
+    pub worktree: PathBuf,
+    pub repository: Repository,
+    pub branch: String,
+    /// What the worktree is called in its project, when it is in one.
+    pub project: Option<String>,
+    /// The session that works in it, when there is one.
+    pub session: Option<SessionId>,
+    /// The branch the session was started from, when it is known.
+    pub started_from: Option<String>,
+}
 
 /// Every event that the daemon's bus carries: what each feature states, under the feature's name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FeatureEvent {
+    Sessions(SessionsEvent),
     Review(ReviewEvent),
 }
 
@@ -52,9 +78,8 @@ impl Control {
 
     /// A control plane that mounts review over `context`, with its events routed over `bus`.
     ///
-    /// Review starts with `checkouts`, the checkouts of the fleet as they are.
-    /// No feature states them yet: `komrade-dev` hands its seeded ones, and the daemon will find its own.
-    /// Review's events go on the bus, and every event of the bus is [routed](route) from the moment this returns.
+    /// Review's events go on the bus, and every event of the bus is [routed](route) from the moment this returns:
+    /// an event published after it reaches the feature that it is routed to.
     ///
     /// # Errors
     ///
@@ -63,7 +88,6 @@ impl Control {
     pub async fn with_review<C, B>(
         configuration: ControlServerConfiguration,
         context: C,
-        checkouts: Vec<Checkout>,
         bus: B,
     ) -> exn::Result<Self, ControlError>
     where
@@ -81,9 +105,8 @@ impl Control {
         plane
             .mount(review.clone())
             .or_raise(|| ControlError::NotMounted { feature: "review" })?;
-        review.checkouts_changed(checkouts);
         tokio::spawn(put_on_bus(events, Arc::clone(&bus)));
-        tokio::spawn(follow_bus(subscription));
+        tokio::spawn(follow_bus(subscription, review));
         Ok(Self { plane })
     }
 
@@ -96,8 +119,11 @@ impl Control {
 /// Which input of which feature each event becomes.
 ///
 /// It names every event: a new one does not compile until it is routed here, even when it goes nowhere.
-fn route(event: FeatureEvent) {
+fn route(event: FeatureEvent, review: &ReviewServer) {
     match event {
+        FeatureEvent::Sessions(SessionsEvent::CheckoutsChanged { checkouts }) => {
+            review.checkouts_changed(checkouts.into_iter().filter_map(checkout).collect());
+        }
         // For whoever comes: the factory of a change, a notification.
         FeatureEvent::Review(
             ReviewEvent::ChangeAppeared { .. }
@@ -106,6 +132,28 @@ fn route(event: FeatureEvent) {
             | ReviewEvent::ChangeLeft { .. },
         ) => {}
     }
+}
+
+/// Review's checkout of a session's worktree. A branch that is no branch name is no checkout.
+fn checkout(checkout: SessionCheckout) -> Option<Checkout> {
+    let branch = match BranchName::new(&checkout.branch) {
+        Ok(branch) => branch,
+        Err(error) => {
+            tracing::warn!(worktree = %checkout.worktree.display(), %error, "a session's branch is no checkout");
+            return None;
+        }
+    };
+    Some(Checkout {
+        machine: checkout.machine,
+        worktree: checkout.worktree,
+        repository: checkout.repository,
+        branch,
+        project: checkout.project.as_deref().map(ProjectLabel::new),
+        session: checkout.session,
+        started_from: checkout
+            .started_from
+            .and_then(|started_from| BranchName::new(&started_from).ok()),
+    })
 }
 
 /// Puts every event of review on the bus, until review is gone.
@@ -118,10 +166,13 @@ async fn put_on_bus<B: Bus<Event = FeatureEvent>>(mut events: ReviewEvents, bus:
 }
 
 /// Routes every event of the bus, until the bus is gone.
-async fn follow_bus<S: Subscription<Event = FeatureEvent>>(mut subscription: S) {
+async fn follow_bus<S: Subscription<Event = FeatureEvent>>(
+    mut subscription: S,
+    review: ReviewServer,
+) {
     loop {
         match subscription.next().await {
-            Ok(event) => route(event),
+            Ok(event) => route(event, &review),
             Err(error) => match &*error {
                 ReceiveError::Missed { .. } => {
                     tracing::warn!(error = ?error, "the routing of events fell behind the bus");
@@ -181,7 +232,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn review_starts_with_the_checkouts_it_is_handed_and_its_events_go_on_the_bus() {
+    async fn the_sessions_checkouts_on_the_bus_reach_review_and_its_events_come_back_on_it() {
         let dir = tempfile::tempdir().unwrap();
         let socket = dir.path().join("daemon.sock");
         let memory = Memory {
@@ -200,14 +251,10 @@ mod tests {
         };
         let bus = MemoryBus::default();
         let mut heard = bus.subscribe().await.unwrap();
-        let control = Control::with_review(
-            ControlServerConfiguration::default(),
-            memory,
-            vec![checkout()],
-            bus.clone(),
-        )
-        .await
-        .unwrap();
+        let control =
+            Control::with_review(ControlServerConfiguration::default(), memory, bus.clone())
+                .await
+                .unwrap();
         let (router, _streams) = control.into_router();
         let listener = UnixListener::bind(&socket).unwrap();
         tokio::spawn(async move { axum::serve(listener, router).await });
@@ -218,6 +265,19 @@ mod tests {
             panic!("the stream starts with a snapshot");
         };
         let mut inbox = snapshot.state;
+
+        let checkouts_changed = FeatureEvent::Sessions(SessionsEvent::CheckoutsChanged {
+            checkouts: vec![SessionCheckout {
+                machine: MachineName::new("laptop").unwrap(),
+                worktree: "/work/one".into(),
+                repository: "example.com/acme/widgets".parse().unwrap(),
+                branch: "feature/one".into(),
+                project: None,
+                session: None,
+                started_from: None,
+            }],
+        });
+        bus.publish(checkouts_changed.clone()).await.unwrap();
 
         while inbox.repositories.is_empty() {
             let StreamMessage::Change(change) = stream.next().await.unwrap() else {
@@ -230,6 +290,7 @@ mod tests {
             (entry.branch.as_str(), entry.reason),
             ("feature/one", Reason::Mine)
         );
+        assert_eq!(heard.next().await.unwrap(), checkouts_changed);
         assert_eq!(
             heard.next().await.unwrap(),
             FeatureEvent::Review(ReviewEvent::ChangeAppeared {
