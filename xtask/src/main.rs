@@ -207,7 +207,7 @@ mod tests {
 
         assert_eq!(list.as_array().map(Vec::len), Some(Check::ALL.len()));
         assert_eq!(list[0]["name"], "workspace-rules");
-        assert_eq!(list[0]["title"], "edition 2024 and workspace dependencies");
+        assert_eq!(list[0]["title"], "edition 2024, workspace dependencies, every crate a member");
     }
 
     #[test]
