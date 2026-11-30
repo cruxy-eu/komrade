@@ -1,0 +1,14 @@
+[package]
+name = "komrade_review_client"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "A typed client of review on komrade's control plane"
+
+[dependencies]
+exn.workspace = true
+komrade_control_api.workspace = true
+komrade_control_client.workspace = true
+komrade_review_api.workspace = true

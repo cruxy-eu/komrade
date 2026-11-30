@@ -5,9 +5,11 @@ mod common;
 use std::collections::BTreeSet;
 
 use common::{DEFAULT_BRANCH, Fleet, NEXT_HEAD, Outline};
+use komrade_kernel::Repository;
 use komrade_review::{
-    BranchName, Checkout, CheckoutState, CommitId, Delivery, FeedError, Input, LocalChangesError,
-    Output, PullRequestSummary, Review, ReviewConfig, ReviewEvent, WatchedCheckout,
+    Answer, BranchName, Checkout, CheckoutState, CommitId, Delivery, FeedError, Input,
+    LocalChangesError, Output, PullRequestSummary, RefreshError, Request, RequestId, Review,
+    ReviewConfig, ReviewEvent, WatchedCheckout,
 };
 
 #[test]
@@ -540,5 +542,114 @@ fn git_compares_a_checkout_with_where_its_session_started_until_a_pull_request_s
             checkout: fleet.worktree("one"),
             base: Some(BranchName::new(DEFAULT_BRANCH).unwrap()),
         }]))
+    );
+}
+
+#[test]
+fn a_refresh_looks_at_every_checkout_again_and_asks_the_forge_of_the_repository_now() {
+    let fleet = Fleet::new();
+    let widgets = fleet.widgets();
+    let gadgets = fleet.gadgets();
+    let mut review = Review::new(ReviewConfig::new([Fleet::FORGE]));
+    review.handle(
+        Input::CheckoutsChanged(vec![
+            fleet.checkout(&widgets, "one", "feature/one"),
+            fleet.checkout(&gadgets, "two", "feature/two"),
+        ]),
+        fleet.at(0),
+    );
+    let id = RequestId::new(7);
+
+    let outputs = review.handle(
+        Input::Requested {
+            id,
+            request: Request::Refresh {
+                repository: Some(widgets.clone()),
+            },
+        },
+        fleet.at(1),
+    );
+
+    assert_eq!(
+        outputs,
+        vec![
+            Output::WatchCheckouts(vec![
+                WatchedCheckout {
+                    checkout: fleet.worktree("one"),
+                    base: None,
+                },
+                WatchedCheckout {
+                    checkout: fleet.worktree("two"),
+                    base: None,
+                },
+            ]),
+            Output::AskNow(widgets),
+            Output::Answer {
+                id,
+                answer: Answer::Refreshed(Ok(())),
+            },
+        ]
+    );
+}
+
+#[test]
+fn a_refresh_of_every_repository_asks_every_watched_one_and_none_without_a_forge() {
+    let fleet = Fleet::new();
+    let widgets = fleet.widgets();
+    let elsewhere: Repository = "elsewhere.org/acme/tools".parse().unwrap();
+    let mut review = Review::new(ReviewConfig::new([Fleet::FORGE]));
+    review.handle(
+        Input::CheckoutsChanged(vec![
+            fleet.checkout(&widgets, "one", "feature/one"),
+            fleet.checkout(&elsewhere, "two", "feature/two"),
+        ]),
+        fleet.at(0),
+    );
+
+    let outputs = review.handle(
+        Input::Requested {
+            id: RequestId::new(1),
+            request: Request::Refresh { repository: None },
+        },
+        fleet.at(1),
+    );
+
+    let asked: Vec<&Output> = outputs
+        .iter()
+        .filter(|output| matches!(output, Output::AskNow(_)))
+        .collect();
+    assert_eq!(asked, vec![&Output::AskNow(widgets)]);
+}
+
+#[test]
+fn a_refresh_of_a_repository_that_no_checkout_names_is_refused_and_does_nothing() {
+    let fleet = Fleet::new();
+    let widgets = fleet.widgets();
+    let gadgets = fleet.gadgets();
+    let mut review = Review::new(ReviewConfig::new([Fleet::FORGE]));
+    review.handle(
+        Input::CheckoutsChanged(vec![fleet.checkout(&widgets, "one", "feature/one")]),
+        fleet.at(0),
+    );
+    let id = RequestId::new(3);
+
+    let outputs = review.handle(
+        Input::Requested {
+            id,
+            request: Request::Refresh {
+                repository: Some(gadgets.clone()),
+            },
+        },
+        fleet.at(1),
+    );
+
+    assert_eq!(
+        outputs,
+        vec![Output::Answer {
+            id,
+            answer: Answer::Refreshed(Err(RefreshError::UnknownRepository {
+                repository: gadgets
+            })),
+        }]
     );
 }

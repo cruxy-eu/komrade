@@ -4730,12 +4730,22 @@ dependencies = [
  "komrade-factory",
  "komrade-github",
  "komrade-issue",
+ "komrade-kernel",
  "komrade-machine",
  "komrade-net",
  "komrade-orchestrator",
  "komrade-store-sqlite",
  "komrade-tmux",
  "komrade-workflow",
+ "komrade_control_api",
+ "komrade_control_client",
+ "komrade_control_server",
+ "komrade_events",
+ "komrade_review",
+ "komrade_review_client",
+ "komrade_review_memory",
+ "komrade_review_server",
+ "rand 0.10.3",
  "rust-embed",
  "serde",
  "tempfile",
@@ -4750,13 +4760,20 @@ dependencies = [
 name = "komrade-dev"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "clap",
  "komrade-api-server",
  "komrade-api-spec",
  "komrade-daemon",
  "komrade-dirs",
+ "komrade-kernel",
  "komrade-logging",
  "komrade-store-sqlite",
+ "komrade_control_server",
+ "komrade_events",
+ "komrade_review",
+ "komrade_review_memory",
+ "komrade_review_server",
  "tokio",
  "tracing",
 ]
@@ -5058,6 +5075,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "komrade_events"
+version = "0.1.0"
+dependencies = [
+ "exn",
+ "thiserror 2.0.17",
+ "tokio",
+]
+
+[[package]]
 name = "komrade_review"
 version = "0.1.0"
 dependencies = [
@@ -5065,6 +5091,58 @@ dependencies = [
  "exn",
  "komrade-kernel",
  "thiserror 2.0.17",
+]
+
+[[package]]
+name = "komrade_review_api"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "komrade-kernel",
+ "komrade_control_api",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.17",
+]
+
+[[package]]
+name = "komrade_review_client"
+version = "0.1.0"
+dependencies = [
+ "exn",
+ "komrade_control_api",
+ "komrade_control_client",
+ "komrade_review_api",
+]
+
+[[package]]
+name = "komrade_review_memory"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "exn",
+ "komrade-kernel",
+ "komrade_review",
+ "tokio",
+]
+
+[[package]]
+name = "komrade_review_server"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "exn",
+ "komrade-kernel",
+ "komrade_control_api",
+ "komrade_control_client",
+ "komrade_control_server",
+ "komrade_review",
+ "komrade_review_api",
+ "komrade_review_client",
+ "komrade_review_memory",
+ "tempfile",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]

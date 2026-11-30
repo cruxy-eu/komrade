@@ -1,0 +1,34 @@
+//! What review says over the control plane, as types of its own.
+//!
+//! `docs/specs/architecture/control-plane.md` describes [review on the control plane](Review):
+//! its operations, each with its answer and its error, and the [inbox](Inbox) as its live state.
+//! These types share nothing with the logic behind them, in `komrade_review`:
+//! `komrade_review_server` maps between the two, so a change inside review never changes what travels by accident.
+//!
+//! | Type | Is |
+//! |---|---|
+//! | [`Review`] | The feature, as the types that travel for it. |
+//! | [`ReviewOperation`] | Every operation of review, as one value. |
+//! | [`Refresh`], [`RefreshError`] | The operation `refresh`, and why it failed. |
+//! | [`Inbox`], [`InboxChange`] | The live state, and what one repository of it is now. |
+//!
+//! ```
+//! use komrade_control_api::OperationRequest;
+//! use komrade_review_api::Refresh;
+//!
+//! let refresh = Refresh { repository: Some("github.com/acme/widgets".parse()?) };
+//! assert_eq!(
+//!     serde_json::to_value(OperationRequest::new(&refresh))?,
+//!     serde_json::json!({ "operation": "refresh", "repository": "github.com/acme/widgets" }),
+//! );
+//! # Ok::<(), Box<dyn std::error::Error>>(())
+//! ```
+
+mod inbox;
+mod operation;
+
+pub use inbox::{
+    Checkout, Checks, Entry, ForgeError, ForgeStatus, Inbox, InboxChange, LocalState, PullRequest,
+    Reason, RepositoryInbox, Timestamp,
+};
+pub use operation::{Refresh, RefreshError, Review, ReviewOperation};

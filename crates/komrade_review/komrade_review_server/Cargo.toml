@@ -1,0 +1,31 @@
+[package]
+name = "komrade_review_server"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "The edge of review inside a daemon: the task that owns review, and its feature on the control plane"
+
+# The modules that hold values and decide, and never wait: `cargo xtask sans-io` holds them to that.
+[package.metadata.komrade]
+sans_io_modules = ["wire"]
+
+[dependencies]
+chrono.workspace = true
+exn.workspace = true
+komrade_control_api.workspace = true
+komrade_control_server.workspace = true
+komrade-kernel.workspace = true
+komrade_review.workspace = true
+komrade_review_api.workspace = true
+tokio = { workspace = true, features = ["rt", "sync"] }
+tracing.workspace = true
+
+[dev-dependencies]
+# Every test speaks to review through its client, as the desktop app does.
+komrade_control_client.workspace = true
+komrade_review_client.workspace = true
+komrade_review_memory.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["macros", "rt", "net", "sync"] }
