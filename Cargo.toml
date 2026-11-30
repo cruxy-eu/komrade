@@ -4,7 +4,10 @@ members = [
     "komrade-dev",
     "komrade-console",
     "komrade-menubar",
-    "crates/*",
+    # The crates that exist today. A group directory has no `Cargo.toml`, and `crates/*` would take it for a crate.
+    "crates/kibernetika-*",
+    "crates/komrade-*",
+    "crates/komrade_control/*",
     "xtask",
 ]
 resolver = "2"
@@ -30,6 +33,7 @@ exn = "0.3"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 reqwest = { version = "0.12", features = ["json"] }
+tokio-tungstenite = "0.29"
 nanoid = "0.4"
 dirs = "6"
 chrono = { version = "0.4", features = ["serde"] }
@@ -48,6 +52,9 @@ komrade-api-server = { path = "crates/komrade-api-server" }
 komrade-api-spec = { path = "crates/komrade-api-spec" }
 komrade-check-git = { path = "crates/komrade-check-git" }
 komrade-console = { path = "komrade-console" }
+komrade_control_api = { path = "crates/komrade_control/komrade_control_api" }
+komrade_control_client = { path = "crates/komrade_control/komrade_control_client" }
+komrade_control_server = { path = "crates/komrade_control/komrade_control_server" }
 komrade-machine = { path = "crates/komrade-machine" }
 komrade-net = { path = "crates/komrade-net" }
 komrade-protocol = { path = "crates/komrade-protocol" }

@@ -34,8 +34,8 @@ An operation is a type, and it names its feature, its answer and its error:
 
 ```rust
 pub trait Operation {
-    /// The feature that serves it: `review`.
-    const FEATURE: &'static str;
+    /// The feature that serves it: `Review`, whose name is `review`.
+    type Feature: Feature;
     /// What it is called in a request: `mark-read`.
     const NAME: &'static str;
     type Answer;
@@ -189,11 +189,17 @@ A feature mounts itself by giving the control server three things:
 | The feature gives | The control server does with it |
 |---|---|
 | A way to carry out one of its operations | It reads the body of a `POST` as the feature's operations, hands it over, and writes the answer or the error. |
-| A way to follow its live state: the state now, and every change after it, taken in one step | It sends the snapshot and the changes to each client, keeps the backlogs, and sends a resync when one overflows. |
+| A way to follow its live state: a publisher, on which it publishes every change under its revision, and the state now with its revision | It follows the publisher before it takes the state, so no change falls between the two, and drops the changes that the state holds already. It sends the snapshot and the changes to each client, keeps the backlogs, and sends a resync when one overflows. |
 | A way to hear how many followers it has | It counts the streams and says so. |
 
 The control server never looks into an operation, a state or a change.
-What it decides is small and has no IO in it: when a backlog is full, and which revision a client has.
+What it decides is small and has no IO in it: when a backlog is full, which revision a client has, and whether a client still answers its pings.
+
+A feature publishes a change after the change is in the state it gives, and in the order of the revisions.
+Publishing never waits for a client.
+
+The feature knows the names of its operations.
+A request whose `operation` key names none of them is answered with `501`, and one that names one but is not its shape with `400`: a newer client meets an older daemon as one that does not serve the operation yet.
 
 ## Review on the control plane
 

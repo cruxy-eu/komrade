@@ -143,8 +143,8 @@ Of the logic, the app state names `komrade_review_diff` alone.
 
 | Crate | Holds | Depends on |
 |---|---|---|
-| `komrade_control_api` | The [control plane](control-plane.md) as types that every feature shares: the `Operation` trait, which ties an operation to its feature, its answer and its error, the `RequestError` of a request that is unreadable or not served, the messages of a live stream (snapshot, change, resync), the revision and the ID of a run. It knows no feature. | — |
-| `komrade_control_server` | The HTTP and WebSocket plumbing in front of any feature: it reads an operation and writes its answer or its error with the right status, sends the snapshot and the changes of a live state to each client, keeps a backlog for each and sends a resync when one overflows, pings its clients, counts the [followers](control-plane.md#followers) of each feature and tells the feature, and answers `501` for a feature that is not mounted. It declares what a feature gives it to be [mounted](control-plane.md#mounting-a-feature). What it decides about a backlog and a revision is sans-IO code. This crate does IO. | `komrade_control_api` |
+| `komrade_control_api` | The [control plane](control-plane.md) as types that every feature shares: the `Feature` trait, which names a feature and its operations, state and change as types, the `Operation` trait, which ties an operation to its feature, its answer and its error, the `RequestError` of a request that is unreadable or not served, the messages of a live stream (snapshot, change, resync), the revision and the ID of a run. It knows no feature. | — |
+| `komrade_control_server` | The HTTP and WebSocket plumbing in front of any feature: it reads an operation and writes its answer or its error with the right status, sends the snapshot and the changes of a live state to each client, keeps a backlog for each and sends a resync when one overflows, pings its clients, counts the [followers](control-plane.md#followers) of each feature and tells the feature, and answers `501` for a feature that is not mounted. It declares what a feature gives it to be [mounted](control-plane.md#mounting-a-feature), `FeatureServer`, and the `Publisher` on which a feature publishes its changes. What it decides about a backlog and a revision is sans-IO code. This crate does IO. | `komrade_control_api` |
 | `komrade_control_client` | A client for any feature: `send` takes an operation and returns its answer or its error, each typed by it, and a failure of the transport is a `SendError`, so a caller never takes one for a refusal. It opens and follows a live stream, which ends with a `StreamError` and does not reconnect. It speaks HTTP and WebSocket over a Unix socket. This crate does IO. | `komrade_control_api` |
 
 ### Events
@@ -526,9 +526,10 @@ crates/
 └── komrade-*/                        # the crates that exist today
 ```
 
-The Cargo workspace lists the groups next to `crates/*`: `"crates/komrade_control/*"`, `"crates/komrade_review/*"`, `"crates/komrade_workspace/*"`.
-A group directory has no `Cargo.toml`.
-The first step that adds one checks with `cargo metadata` that `crates/*` skips it, and lists the existing crates one by one if it does not.
+A group directory has no `Cargo.toml`, and `crates/*` does not skip it: Cargo takes every directory that the glob matches for a crate, and fails on one without a manifest.
+`exclude` does not help, because it leaves out the crates below the group directory too.
+So the Cargo workspace lists the crates that exist today by two globs that only their hyphenated names match, `"crates/kibernetika-*"` and `"crates/komrade-*"`, and each group by its own: `"crates/komrade_control/*"`, `"crates/komrade_review/*"`, `"crates/komrade_workspace/*"`.
+A crate that is no group, such as `komrade_events`, is listed by its directory: `"crates/komrade_events"`.
 
 `komrade_hq_state` and `komrade_events` are no groups: each is one crate, and its directory is its name.
 It is under `crates/` because it is a library, as every deliverable is at the top level.

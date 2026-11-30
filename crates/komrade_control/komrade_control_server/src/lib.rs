@@ -1,0 +1,67 @@
+//! The HTTP and WebSocket plumbing of the control plane, in front of any feature.
+//!
+//! The control plane is the API between a daemon and the clients of its machine:
+//! `docs/specs/architecture/control-plane.md` describes it, and `komrade_control_api` holds what travels.
+//! This crate serves it. It knows no feature: a feature [mounts](ControlPlane::mount) itself by giving the server
+//! what [`FeatureServer`] asks for, and the server never looks into an operation, a state or a change.
+//!
+//! | Type | Is |
+//! |---|---|
+//! | [`ControlServer`] | The server, from the moment it serves until someone stops it. |
+//! | [`ControlPlane`] | The features that it serves, and what it is configured with. |
+//! | [`FeatureServer`], [`Reply`], [`Publisher`] | What a feature gives to be mounted: how it carries out an operation, its live state, and its count of followers. |
+//! | [`ControlServerConfiguration`], [`StreamBacklog`], [`RequestSizeLimit`], [`PingInterval`] | What the server is configured with. |
+//!
+//! # What the server does
+//!
+//! | Request | Answer |
+//! |---|---|
+//! | `POST /api/<feature>/operations` | `200` with the answer of the operation, `422` with its error, `400` with a `RequestError::Unreadable` for a body that is too large or no operation the feature knows the shape of, and `501` with a `RequestError::NotServed` for an operation that the feature does not serve. |
+//! | `GET /api/<feature>/stream`, a WebSocket | The snapshot, then every change, and a resync when the follower fell behind its [backlog](ControlServerConfiguration::backlog). |
+//! | Either, for a feature that is not mounted | `501` with a `RequestError::NotServed`, and no upgrade. |
+//!
+//! - **The snapshot comes first.** The server follows the feature's [`Publisher`] before it takes the snapshot,
+//!   so no change falls between the two, and drops every change that the snapshot holds already.
+//! - **A follower that falls behind gets a resync.** Its backlog is dropped, and the stream goes on from a new
+//!   snapshot.
+//! - **The server pings every follower**, at the [interval](ControlServerConfiguration::ping_interval) of its
+//!   configuration. A follower that answers no ping, or takes no message for as long, is gone, and the server ends
+//!   its stream.
+//! - **The server counts the followers of each feature**, and tells the feature whenever the count changes.
+//! - **The server ends a stream with a close frame**: `1001 Going Away` when it stops, and `1011 Internal Error`
+//!   when the feature cannot give a snapshot.
+//!
+//! # Errors
+//!
+//! | What fails | Error |
+//! |---|---|
+//! | [`ControlPlane::mount`] | [`MountError`] |
+//! | [`FeatureServer::snapshot`] | [`SnapshotError`] |
+//! | [`StreamBacklog::new`], [`RequestSizeLimit::new`], [`PingInterval::new`] | [`StreamBacklogError`], [`RequestSizeLimitError`], [`PingIntervalError`] |
+//!
+//! # IO
+//!
+//! This crate is part of the IO edge: it is async, it runs on Tokio, and it serves a Unix socket.
+//! What it decides about a backlog, the revision a follower has and whether a follower still answers is sans-IO
+//! code, and so are its configuration and its errors.
+
+mod backlog;
+mod configuration;
+mod error;
+mod feature;
+mod liveness;
+mod plane;
+mod publisher;
+mod server;
+mod stream;
+
+pub use configuration::{
+    ControlServerConfiguration, PingInterval, RequestSizeLimit, StreamBacklog,
+};
+pub use error::{
+    MountError, PingIntervalError, RequestSizeLimitError, SnapshotError, StreamBacklogError,
+};
+pub use feature::{FeatureServer, Reply};
+pub use plane::ControlPlane;
+pub use publisher::Publisher;
+pub use server::ControlServer;
