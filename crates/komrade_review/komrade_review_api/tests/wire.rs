@@ -353,3 +353,29 @@ fn a_repository_that_arrives_takes_its_place_by_repository() {
         .collect();
     assert_eq!(order, [GADGETS, WIDGETS]);
 }
+
+#[test]
+fn applying_the_changes_to_an_inbox_gives_that_inbox_from_an_empty_one() {
+    let empty = Inbox::default();
+    let next = Inbox {
+        repositories: vec![gadgets(ForgeStatus::NoForge), widgets()],
+    };
+
+    let mut applied = empty.clone();
+    for change in empty.changes_to(&next) {
+        applied.apply(change);
+    }
+
+    assert_eq!(applied, next);
+    assert_eq!(
+        next.changes_to(&empty),
+        vec![
+            InboxChange::RepositoryRemoved {
+                repository: repository(GADGETS)
+            },
+            InboxChange::RepositoryRemoved {
+                repository: repository(WIDGETS)
+            },
+        ]
+    );
+}

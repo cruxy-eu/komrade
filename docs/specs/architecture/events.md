@@ -54,8 +54,8 @@ flowchart LR
   `komrade_hq` wires what the live streams of the daemon bring to the inputs of `komrade_hq_state`, the same way.
 
 The bus of the daemon carries one enum, `FeatureEvent`, with a variant for each feature that holds that feature's events.
-Until `komrade_sessions` exists, the fleet's events are `FleetEvent` in `komrade-daemon`, and its `CheckoutsChanged` carries review's checkouts: the root names both features, and no feature names the other.
-`komrade-dev` states the checkouts of its seeded sessions on the bus itself; `komrade daemon` will, from its worktrees and sessions, in [step 10](../plan.md#10-checkouts-and-changes-from-git).
+Until something states the fleet's events, the root hands review the checkouts as they are when it mounts it: `komrade-dev` its seeded ones.
+The fleet's `CheckoutsChanged` joins `FeatureEvent` with its first producer: the daemon's own checkouts in [step 10](../plan.md#10-checkouts-and-changes-from-git), or `komrade_sessions`.
 
 | Event | The root turns it into |
 |---|---|

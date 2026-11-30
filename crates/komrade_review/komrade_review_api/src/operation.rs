@@ -28,7 +28,9 @@ impl AnyOperation for ReviewOperation {
     const NAMES: &'static [&'static str] = &[Refresh::NAME];
 }
 
-/// `refresh`: look at the checkouts again, and ask the forge of `repository` now, or of every watched repository.
+/// `refresh`: look at the checkouts again, and ask the forge of `repository` now.
+///
+/// A `repository` of `None` asks the forge of every watched repository: `{ "operation": "refresh" }`.
 ///
 /// It answers once review has asked, and not once the forges answered: what they say comes on the live stream.
 /// A repository whose host has no forge is not asked.

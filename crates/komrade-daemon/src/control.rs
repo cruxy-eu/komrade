@@ -11,17 +11,9 @@ use komrade_events::{Bus, ReceiveError, Subscription};
 use komrade_review::{Checkout, ReviewEvent};
 use komrade_review_server::{ReviewContext, ReviewEvents, ReviewServer};
 
-/// What the fleet states, until the sessions feature does: the daemon and `komrade-dev` make it themselves.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum FleetEvent {
-    /// The checkouts of the fleet, the whole set.
-    CheckoutsChanged { checkouts: Vec<Checkout> },
-}
-
 /// Every event that the daemon's bus carries: what each feature states, under the feature's name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FeatureEvent {
-    Fleet(FleetEvent),
     Review(ReviewEvent),
 }
 
@@ -60,8 +52,9 @@ impl Control {
 
     /// A control plane that mounts review over `context`, with its events routed over `bus`.
     ///
-    /// Review's events go on the bus, and every event of the bus is [routed](route) from the moment this returns:
-    /// an event published after it reaches the feature that it is routed to.
+    /// Review starts with `checkouts`, the checkouts of the fleet as they are.
+    /// No feature states them yet: `komrade-dev` hands its seeded ones, and the daemon will find its own.
+    /// Review's events go on the bus, and every event of the bus is [routed](route) from the moment this returns.
     ///
     /// # Errors
     ///
@@ -70,6 +63,7 @@ impl Control {
     pub async fn with_review<C, B>(
         configuration: ControlServerConfiguration,
         context: C,
+        checkouts: Vec<Checkout>,
         bus: B,
     ) -> exn::Result<Self, ControlError>
     where
@@ -87,8 +81,9 @@ impl Control {
         plane
             .mount(review.clone())
             .or_raise(|| ControlError::NotMounted { feature: "review" })?;
+        review.checkouts_changed(checkouts);
         tokio::spawn(put_on_bus(events, Arc::clone(&bus)));
-        tokio::spawn(follow_bus(subscription, review));
+        tokio::spawn(follow_bus(subscription));
         Ok(Self { plane })
     }
 
@@ -101,11 +96,8 @@ impl Control {
 /// Which input of which feature each event becomes.
 ///
 /// It names every event: a new one does not compile until it is routed here, even when it goes nowhere.
-fn route(event: FeatureEvent, review: &ReviewServer) {
+fn route(event: FeatureEvent) {
     match event {
-        FeatureEvent::Fleet(FleetEvent::CheckoutsChanged { checkouts }) => {
-            review.checkouts_changed(checkouts);
-        }
         // For whoever comes: the factory of a change, a notification.
         FeatureEvent::Review(
             ReviewEvent::ChangeAppeared { .. }
@@ -126,13 +118,10 @@ async fn put_on_bus<B: Bus<Event = FeatureEvent>>(mut events: ReviewEvents, bus:
 }
 
 /// Routes every event of the bus, until the bus is gone.
-async fn follow_bus<S: Subscription<Event = FeatureEvent>>(
-    mut subscription: S,
-    review: ReviewServer,
-) {
+async fn follow_bus<S: Subscription<Event = FeatureEvent>>(mut subscription: S) {
     loop {
         match subscription.next().await {
-            Ok(event) => route(event, &review),
+            Ok(event) => route(event),
             Err(error) => match &*error {
                 ReceiveError::Missed { .. } => {
                     tracing::warn!(error = ?error, "the routing of events fell behind the bus");
@@ -192,7 +181,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_fleets_checkouts_on_the_bus_reach_review_and_its_events_come_back_on_it() {
+    async fn review_starts_with_the_checkouts_it_is_handed_and_its_events_go_on_the_bus() {
         let dir = tempfile::tempdir().unwrap();
         let socket = dir.path().join("daemon.sock");
         let memory = Memory {
@@ -211,10 +200,14 @@ mod tests {
         };
         let bus = MemoryBus::default();
         let mut heard = bus.subscribe().await.unwrap();
-        let control =
-            Control::with_review(ControlServerConfiguration::default(), memory, bus.clone())
-                .await
-                .unwrap();
+        let control = Control::with_review(
+            ControlServerConfiguration::default(),
+            memory,
+            vec![checkout()],
+            bus.clone(),
+        )
+        .await
+        .unwrap();
         let (router, _streams) = control.into_router();
         let listener = UnixListener::bind(&socket).unwrap();
         tokio::spawn(async move { axum::serve(listener, router).await });
@@ -225,11 +218,6 @@ mod tests {
             panic!("the stream starts with a snapshot");
         };
         let mut inbox = snapshot.state;
-
-        let checkouts_changed = FeatureEvent::Fleet(FleetEvent::CheckoutsChanged {
-            checkouts: vec![checkout()],
-        });
-        bus.publish(checkouts_changed.clone()).await.unwrap();
 
         while inbox.repositories.is_empty() {
             let StreamMessage::Change(change) = stream.next().await.unwrap() else {
@@ -242,7 +230,6 @@ mod tests {
             (entry.branch.as_str(), entry.reason),
             ("feature/one", Reason::Mine)
         );
-        assert_eq!(heard.next().await.unwrap(), checkouts_changed);
         assert_eq!(
             heard.next().await.unwrap(),
             FeatureEvent::Review(ReviewEvent::ChangeAppeared {
