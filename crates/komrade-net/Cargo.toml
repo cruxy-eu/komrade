@@ -11,6 +11,7 @@ description = "komrade's mesh: a daemon's identity, the machines it trusts and p
 exn.workspace = true
 iroh.workspace = true
 iroh-tickets.workspace = true
+komrade-kernel.workspace = true
 komrade-protocol.workspace = true
 postcard.workspace = true
 rand.workspace = true

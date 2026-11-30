@@ -43,7 +43,7 @@ Review holds a **state** for every checkout of a change:
 | `ahead` | How many commits it has that its base has not. | `3` |
 | `unpushed` | How many of those are not on the forge. All of them when the branch was never pushed. | `3` |
 | `uncommitted` | Whether the work tree holds changes that are in no commit. | `true` |
-| `state` | A hash of its whole diff, which names what it holds right now. | `c51f…` |
+| `diff` | A hash of its whole diff, which names what it holds right now. | `c51f…` |
 
 - **The base is where the session started.**
   It is the branch the session was started from, when the checkout says so, and the default branch of the clone otherwise.
@@ -59,9 +59,15 @@ Review holds a **state** for every checkout of a change:
 - **A branch that is its own base is no change.**
   A `main` worktree is never listed, whatever is uncommitted in it.
 - **An empty diff is no change**, until a forge knows a pull request for the branch.
+  A diff is empty when the branch has no commit ahead of its base and nothing is uncommitted.
+- **A checkout is no change until git has read it.**
+  Until then review does not know its base, so it cannot tell a `main` worktree from a branch.
+  A pull request of its branch makes it a change at once.
+- **A worktree that is gone takes its state along**, and one that git cannot read keeps the state git read last.
 
 Git's side is a contract of review, `LocalChanges`.
-Review hands it the checkouts it wants to know about, each with the base it was started from, and gets a state for each whenever one changes.
+Review hands it the checkouts it wants to know about, each with its base, and gets a state for each whenever one changes.
+The base it hands over is the pull request's when a forge knows one, and the branch the session was started from otherwise, so git compares a branch with what its pull request merges into.
 It asks through the same contract for the diff of one checkout.
 Git fills it, on the machine the checkout is on: see [the crate layout](../architecture/crates.md#the-contracts-of-review).
 While someone follows review, the states are taken again every `review.local_change_interval`, 10 seconds until someone sets it.
@@ -86,6 +92,7 @@ Review holds a **summary** of every open pull request of a watched repository:
 
 - **A pull request belongs to the change of its head branch.**
   Review joins the two by repository and branch.
+  When two open pull requests come from one branch, into two bases, the one with the lowest number is the change's.
 - **Review holds open pull requests only.**
   A pull request that is merged or closed leaves with the next delivery of its repository.
   The change stays for as long as a checkout has the branch.
@@ -127,6 +134,7 @@ flowchart BT
 - **A change has one parent at most**, because it has one base.
 - **A pull request from a fork is no parent.**
   Its head branch is in another repository, so no base in this one names it.
+  Until [forks](../open-questions.md#pull-requests-from-forks) are decided, it is no change either: review leaves it out, also when it is stacked on mine or its branch has the name of mine.
 - **A stack is a tree, not a list.**
   Two changes can be stacked on the same one.
   The children of a change are listed by the number of their pull request, and the ones without a pull request after them, by branch.
@@ -175,8 +183,11 @@ A change is in the inbox for one of these reasons:
 | Reason | The change |
 |---|---|
 | **Mine** | One of my checkouts has its branch. |
-| **Stacked** | It is stacked on a change of the inbox, at any depth, and no checkout of mine has its branch. A forge told review about it. |
-| **Below** | A change of the inbox is stacked on it, at any depth. It is there so the stack is whole. See [open questions](../open-questions.md#the-changes-below-mine). |
+| **Stacked** | It is stacked on a change of mine, at any depth, and no checkout of mine has its branch. A forge told review about it. |
+| **Below** | A change of mine is stacked on it, at any depth. It is there so the stack is whole. See [open questions](../open-questions.md#the-changes-below-mine). |
+
+The other changes stacked on a change below mine are not listed: they are someone else's branch of the tree.
+Review's [events](../architecture/events.md) `ChangeAppeared`, `ChangeMoved`, `PullRequestChanged` and `ChangeLeft` are about the changes of the inbox, and say nothing of the others.
 
 The inbox lists stacks, not single changes.
 Each stack appears as one tree, with every change at its place, and the reason next to it.
@@ -233,10 +244,13 @@ Each repository of the inbox has a **status**, which the inbox shows on its grou
 | No forge | No forge is set up for the host of the repository. The group holds what git knows, and that is all there is. |
 | Asking | The repository is watched, and no delivery has arrived in this run. The group shows what was kept from the last run. |
 | Current | The last delivery arrived. The status names when. |
-| Old | The forge cannot be reached, or refuses. The status says why and since when, and the group keeps what was last known. |
+| Old | The forge cannot be reached, or refuses. The status says why, and since the first failure after the last delivery, and the group keeps what was last known. |
 
 Whatever the status, the group lists every change that git knows, with its diff.
 A status is about the forge's side alone.
+
+A repository that loses its last checkout is no longer watched.
+Review forgets what its forge said, and the changes that only the forge knew leave the inbox with it.
 
 ## Forges
 

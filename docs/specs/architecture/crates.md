@@ -231,7 +231,7 @@ The last column says what komrade HQ changes in them; "nothing" means that no st
 | `komrade-net` | The mesh, and the only crate that knows iroh. | Nothing. |
 | `komrade-protocol` | What machines say to each other, as bytes. | Nothing. The fleet's own work adds the report of a machine. |
 | `komrade-api-spec`, `komrade-api-server`, `komrade-api-client` | Today's API between the daemon and the CLI, the picker and the menu bar item. | Nothing. The control plane is served next to it. |
-| `komrade-kernel` | The shared kernel: `SessionId`. | It gains the `Repository`. |
+| `komrade-kernel` | The shared kernel: `SessionId`. | It gains the `Repository` and the `MachineName`. |
 | `kibernetika-apimachinery` | Kubernetes-like resources: the `Resource` trait, and the `ObjectMeta` every resource carries, with its deletion time and its finalizers. | Nothing. It is for the fleet: the resources of [the declared fleet](fleet.md#the-declared-fleet-a-sketch) build on it, later. |
 | `kibernetika-controller-runtime` | Kubernetes-like controllers: the `Controller` trait, `run`, a level-triggered reconcile loop, and `Nudge`. | Nothing. It is for the fleet: the controllers of each daemon run on it, later. |
 | `komrade-dirs` | komrade's directories. | It names the database of the workspace, and the files of the app. |
@@ -276,17 +276,17 @@ No step of the plan does this, because the factory is out of scope.
 
 ```rust
 impl Review {
-    pub fn handle(&mut self, input: Input, now: Instant) -> Outputs;
+    pub fn handle(&mut self, input: Input, now: Timestamp) -> Outputs;
 }
 ```
 
 The sketch shows the shape of the interface, not its final names.
-`Instant` is a moment in UTC that the caller hands in.
+`Timestamp` is a moment on the wall clock, in UTC, that the caller hands in: not a monotonic instant.
 
 | Input | Comes from |
 |---|---|
 | `CheckoutsChanged` | The fleet's event of that name, which the daemon routes: the whole set. |
-| `LocalChangesChanged` | Git's side: the state of each checkout that was asked about. |
+| `LocalChangesChanged`, `LocalChangesFailed` | Git's side: one checkout that was asked about. |
 | `Delivered`, `FeedFailed` | The feed of a forge: one repository. |
 | `FollowersChanged` | The control server. |
 | `MarksLoaded`, `ForgeMemoryLoaded`, `DiffLoaded`, later `ReviewLogLoaded` | The stores: every root once at the start, and a diff or a review log when it is asked for. |
@@ -295,9 +295,10 @@ The sketch shows the shape of the interface, not its final names.
 
 | Output | The edge does |
 |---|---|
-| `WatchCheckouts` | Hands git's side the checkouts to look at, each with the base it was started from. |
+| `WatchCheckouts` | Hands git's side the checkouts to look at, each with its base: the base of its pull request when a forge knows one, and the branch it was started from otherwise. |
 | `ReadDiff` | Asks git's side for the commits and the diff of one checkout. |
-| `Watch` | Hands each forge the watched repositories that live there, or tells it to rest. |
+| `Watch` | Hands each forge the watched repositories that live there. |
+| `FeedsWork`, `FeedsRest` | Tells every feed that someone follows review, or that nobody does. |
 | `AskNow` | Asks the feed of a repository's forge for it at once. |
 | `Fetch` | Asks the forge of a pull request for its part of the content. |
 | `Publish` | Sends a change to the followers, under the next revision. |

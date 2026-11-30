@@ -137,6 +137,7 @@ Across the fleet a session is named by its machine and its ID.
 
 A machine has two identifiers, and each has its place.
 The `MachineName` is what I chose, and it is how every other district names a machine.
+The fleet says what a name may be, and the type lives in `komrade-kernel`, so every district names a machine with the same one.
 The `MachineId` is the key of its daemon, and it is how the mesh knows that a machine is the one I added.
 
 ### Numbers within a review log

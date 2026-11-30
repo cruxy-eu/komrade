@@ -1,4 +1,7 @@
-use crate::{MachineId, MachineName, NetError};
+use komrade_kernel::MachineName;
+
+use crate::name::MachineNameExt;
+use crate::{MachineId, NetError};
 use exn::{Result, ResultExt, bail};
 use serde::{Deserialize, Serialize};
 use std::io::ErrorKind;

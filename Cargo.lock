@@ -4880,6 +4880,7 @@ dependencies = [
  "exn",
  "iroh",
  "iroh-tickets",
+ "komrade-kernel",
  "komrade-net",
  "komrade-protocol",
  "postcard",
@@ -5054,6 +5055,16 @@ dependencies = [
  "thiserror 2.0.17",
  "tokio",
  "tracing",
+]
+
+[[package]]
+name = "komrade_review"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "exn",
+ "komrade-kernel",
+ "thiserror 2.0.17",
 ]
 
 [[package]]
