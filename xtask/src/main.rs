@@ -30,7 +30,8 @@ const LIST: &str = "--list";
 /// One check, by the name it has on the command line.
 #[derive(Clone, Copy)]
 enum Check {
-    /// Every crate builds with edition 2024, takes its dependencies from the workspace, and leaves `async-trait` out.
+    /// Every crate builds with edition 2024, takes its dependencies from the workspace, and leaves `async-trait` out,
+    /// and every crate under `crates/` is a member.
     WorkspaceRules,
     /// Every new crate name starts with `komrade_`, and its directory carries it.
     CrateNames,
@@ -64,7 +65,7 @@ impl Check {
     /// What the check holds the workspace to, short enough for the name of a CI job.
     fn title(self) -> &'static str {
         match self {
-            Check::WorkspaceRules => "edition 2024 and workspace dependencies",
+            Check::WorkspaceRules => "edition 2024, workspace dependencies, every crate a member",
             Check::CrateNames => "new crate names start with komrade_",
             Check::SansIo => "sans-IO code does no IO",
             Check::Dependencies => "every new crate depends on what its row lists",

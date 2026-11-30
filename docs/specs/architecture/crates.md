@@ -67,6 +67,7 @@ CI runs each check as a job of its own, so a pull request names the check that f
 |---|---|
 | `sans-io` | [Sans-IO code](#sans-io-code) is async, or it names a runtime, a socket, the file system, a process, a thread, the system clock, the environment or global randomness. |
 | `dependencies` | A crate depends on a workspace crate that its row in this document does not list, or its row lists one that it does not depend on. A listed crate that does not exist yet is a plan, and passes. |
+| `workspace-rules` | A crate builds with another edition than 2024, names a dependency without `workspace = true`, or depends on `async-trait`, or a directory under `crates/` holds a crate that is no member of the workspace. |
 | `crate-names` | A crate's name does not start with `komrade_`, is not in snake case, or is not the name of its directory. The only crates it lets pass are the 31 hyphenated ones that exist today, which it holds as a fixed list. A name on the list that is no crate any more fails too, so the list only shrinks. |
 
 A check reads the names in the code, and not what the code does.
@@ -530,6 +531,8 @@ A group directory has no `Cargo.toml`, and `crates/*` does not skip it: Cargo ta
 `exclude` does not help, because it leaves out the crates below the group directory too.
 So the Cargo workspace lists the crates that exist today by two globs that only their hyphenated names match, `"crates/kibernetika-*"` and `"crates/komrade-*"`, and each group by its own: `"crates/komrade_control/*"`, `"crates/komrade_review/*"`, `"crates/komrade_workspace/*"`.
 A crate that is no group, such as `komrade_events`, is listed by its directory: `"crates/komrade_events"`.
+The plan asked for a check that `crates/*` skips a group directory; it does not, so the check is another one.
+`workspace-rules` fails when a directory under `crates/`, or a directory of a group below it, holds a `Cargo.toml` and is no member of the workspace, so a forgotten glob is caught instead of leaving its crates out without a word.
 
 `komrade_hq_state` and `komrade_events` are no groups: each is one crate, and its directory is its name.
 It is under `crates/` because it is a library, as every deliverable is at the top level.

@@ -4,6 +4,9 @@
 //! - **Native async traits.** No crate depends on `async-trait`, for its code or for its tests.
 //! - **Workspace dependency versions.** Every dependency in a crate's manifest says `workspace = true`,
 //!   so its version, its path or its repository stands once, in `[workspace.dependencies]`.
+//! - **Every crate is a member.** A directory under `crates/` that holds a `Cargo.toml`, or a directory of a group
+//!   below it, is a member of the workspace. `crates/*` would take a group directory for a crate, so the workspace
+//!   lists the groups by globs of their own, and a forgotten one would leave its crates out without a word.
 //!
 //! The rules hold for every crate, those of today included, and for the tooling in `xtask/` too.
 //!
@@ -13,7 +16,7 @@
 //! - What the [reader of manifests](crate::manifest) does not read.
 
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use exn::{Result, ResultExt};
 
@@ -29,9 +32,12 @@ const ASYNC_TRAIT: &str = "async-trait";
 /// The file name of a manifest.
 const MANIFEST: &str = "Cargo.toml";
 
+/// The directory of the libraries, which holds a crate or a group of crates in each directory.
+const LIBRARIES: &str = "crates";
+
 /// Everything in which a crate breaks the workspace rules.
 pub fn violations(workspace: &Workspace) -> Result<Vec<RuleViolation>, ManifestError> {
-    let mut violations = Vec::new();
+    let mut violations = unlisted(&crate_dirs(&workspace.root)?, workspace);
     for member in &workspace.members {
         let path = member.dir.join(MANIFEST);
         let text = std::fs::read_to_string(workspace.root.join(&path))
@@ -39,6 +45,49 @@ pub fn violations(workspace: &Workspace) -> Result<Vec<RuleViolation>, ManifestE
         violations.extend(of_member(member, &text));
     }
     Ok(violations)
+}
+
+/// The directories under `crates/` that hold a manifest, relative to the workspace root:
+/// `crates/<crate>`, and `crates/<group>/<crate>` in a directory that holds none.
+fn crate_dirs(root: &Path) -> Result<Vec<PathBuf>, ManifestError> {
+    let listed = |dir: &Path| -> Result<Vec<PathBuf>, ManifestError> {
+        let entries = std::fs::read_dir(root.join(dir)).or_raise(|| ManifestError::Unlisted {
+            path: dir.to_path_buf(),
+        })?;
+        let mut dirs = Vec::new();
+        for entry in entries {
+            let entry = entry.or_raise(|| ManifestError::Unlisted {
+                path: dir.to_path_buf(),
+            })?;
+            if entry.path().is_dir() {
+                dirs.push(dir.join(entry.file_name()));
+            }
+        }
+        Ok(dirs)
+    };
+    let mut crates = Vec::new();
+    for dir in listed(Path::new(LIBRARIES))? {
+        if root.join(&dir).join(MANIFEST).is_file() {
+            crates.push(dir);
+            continue;
+        }
+        for inner in listed(&dir)? {
+            if root.join(&inner).join(MANIFEST).is_file() {
+                crates.push(inner);
+            }
+        }
+    }
+    crates.sort();
+    Ok(crates)
+}
+
+/// The crates of `crate_dirs` that the workspace does not hold.
+fn unlisted(crate_dirs: &[PathBuf], workspace: &Workspace) -> Vec<RuleViolation> {
+    crate_dirs
+        .iter()
+        .filter(|dir| !workspace.members.iter().any(|member| member.dir == **dir))
+        .map(|dir| RuleViolation::NotAMember { dir: dir.clone() })
+        .collect()
 }
 
 /// The rules that one crate breaks. `manifest` is the text of its `Cargo.toml`.
@@ -83,6 +132,8 @@ pub enum RuleViolation {
         table: String,
         dependency: String,
     },
+    /// A directory under `crates/` holds a crate that no glob of `[workspace] members` names.
+    NotAMember { dir: PathBuf },
 }
 
 impl fmt::Display for RuleViolation {
@@ -109,6 +160,12 @@ impl fmt::Display for RuleViolation {
                  its version stands in `[workspace.dependencies]`",
                 path.display()
             ),
+            Self::NotAMember { dir } => write!(
+                f,
+                "{} holds a crate that is no member of the workspace; \
+                 `[workspace] members` names its group, or its directory",
+                dir.display()
+            ),
         }
     }
 }
@@ -118,6 +175,8 @@ impl fmt::Display for RuleViolation {
 pub enum ManifestError {
     #[error("{} cannot be read", .path.display())]
     Unreadable { path: PathBuf },
+    #[error("the directories in {} cannot be listed", .path.display())]
+    Unlisted { path: PathBuf },
 }
 
 #[cfg(test)]
@@ -218,5 +277,34 @@ serde_json.workspace = true
         );
 
         assert_eq!(of_member(&member(), &manifest).len(), 1);
+    }
+
+    #[test]
+    fn a_crate_that_is_no_member_fails() {
+        let workspace = Workspace {
+            root: PathBuf::from("/workspace"),
+            members: vec![Member {
+                dir: PathBuf::from("crates/komrade_review/komrade_review"),
+                ..member()
+            }],
+        };
+        let found = [
+            PathBuf::from("crates/komrade_review/komrade_review"),
+            PathBuf::from("crates/komrade_review/komrade_review_api"),
+        ];
+
+        let violations = unlisted(&found, &workspace);
+
+        assert_eq!(
+            violations,
+            [RuleViolation::NotAMember {
+                dir: PathBuf::from("crates/komrade_review/komrade_review_api")
+            }]
+        );
+        assert_eq!(
+            violations[0].to_string(),
+            "crates/komrade_review/komrade_review_api holds a crate that is no member of the workspace; \
+             `[workspace] members` names its group, or its directory"
+        );
     }
 }
