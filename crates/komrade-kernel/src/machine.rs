@@ -27,7 +27,7 @@ pub enum MachineNameError {
 
 impl MachineName {
     /// As long as one label of a host name may be.
-    const LONGEST: usize = 63;
+    pub const LONGEST: usize = 63;
 
     pub fn new(name: &str) -> Result<Self, MachineNameError> {
         let Some(first) = name.chars().next() else {
@@ -73,6 +73,18 @@ impl From<MachineName> for String {
     }
 }
 
+impl PartialEq<str> for MachineName {
+    fn eq(&self, other: &str) -> bool {
+        self.0 == other
+    }
+}
+
+impl PartialEq<&str> for MachineName {
+    fn eq(&self, other: &&str) -> bool {
+        self.0 == *other
+    }
+}
+
 impl fmt::Display for MachineName {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.0)
@@ -82,6 +94,24 @@ impl fmt::Display for MachineName {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_name_is_something_to_type() {
+        for name in ["", "dev box", "dev/box", ".", "..", "-dev", ".dev", "dév"] {
+            assert!(name.parse::<MachineName>().is_err(), "{name:?}");
+        }
+        assert_eq!(
+            "dev-box_1.local".parse::<MachineName>().unwrap(),
+            "dev-box_1.local"
+        );
+    }
+
+    #[test]
+    fn a_name_that_is_none_is_not_read() {
+        for json in ["\"dev box\"", "\"..\""] {
+            assert!(serde_json::from_str::<MachineName>(json).is_err(), "{json}");
+        }
+    }
 
     #[test]
     fn a_machine_name_is_one_segment_of_a_url() {

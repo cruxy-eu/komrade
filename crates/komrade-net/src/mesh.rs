@@ -4,6 +4,7 @@ use exn::{Result, ResultExt, bail};
 use iroh::endpoint::{Builder, Connection, presets};
 use iroh::protocol::{AcceptError, ProtocolHandler, Router};
 use iroh::{Endpoint, EndpointAddr, RelayMode, RelayUrl};
+use komrade_kernel::MachineName;
 use komrade_protocol::{PairAnswer, PairRefused, PairRequest};
 use std::sync::Arc;
 use std::time::Duration;
@@ -147,7 +148,9 @@ impl Mesh {
         let machines = &self.inner.machines;
         let before = machines.find(id);
         let entry = MachineEntry {
-            name: name.parse()?,
+            name: name
+                .parse::<MachineName>()
+                .or_raise(|| NetError::InvalidName(name.to_string()))?,
             id,
             relay_url: ticket.addr.relay_urls().next().map(ToString::to_string),
             outbound: true,
