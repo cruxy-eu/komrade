@@ -240,6 +240,10 @@ Only `merge` needs a forge to answer, and no operation of a review reaches one.
 
 An operation arrives with the step of [the plan](../plan.md) that builds what it needs.
 
+`refresh` answers once review has asked, and not once git and the forges have answered: what they say comes on the live stream.
+A repository is known when one of my checkouts names it.
+Every checkout is read again, and a repository whose host has no forge is not asked.
+
 ### The live state of review
 
 The live state of review is the [inbox](../domains/changes.md#inbox).
@@ -258,6 +262,8 @@ flowchart LR
 | `repository-removed` | A repository has no change in the inbox any more. |
 
 A message holds the whole part of one repository, because a stack is only right as a whole: a change that moves to another parent changes two trees at once.
+When the inbox changes, review sends one message for each repository whose part is not the same, by repository, each under the next revision.
+Its state holds them all before the first goes out, so a snapshot never shows half of them.
 Content is no part of the live state.
 A client asks for it with `get-content`, and asks again when a `repository-changed` says that the change it has open moved: a new state of its diff, or news from its forge.
 

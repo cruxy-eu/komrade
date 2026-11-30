@@ -8,6 +8,7 @@ use komrade_api_server::ServerOps;
 use tokio::net::{TcpListener, UnixListener};
 use tower_http::trace::TraceLayer;
 
+use crate::Control;
 use crate::console::Console;
 
 /// How the daemon serves.
@@ -32,16 +33,19 @@ pub struct ServeOpts {
 /// `opts.listen` over TCP, and on `opts.socket` for the CLI.
 ///
 /// Only the socket proves who asks, so only there machines are paired,
-/// added and removed.
+/// added and removed, and only there the features of `control` are served.
 ///
 /// `listening` is called once both are this daemon's: what must not start
 /// while another daemon may be running starts there.
 pub async fn serve<S: ServerOps>(
     ops: Arc<S>,
     opts: ServeOpts,
+    control: Control,
     listening: impl FnOnce(),
 ) -> io::Result<()> {
-    let mut owner = komrade_api_server::router(Arc::clone(&ops));
+    // Held while the daemon serves: letting go of it ends the live streams.
+    let (control, _streams) = control.into_router();
+    let mut owner = komrade_api_server::router(Arc::clone(&ops)).merge(control);
     let mut anyone = komrade_api_server::public_router(ops);
     if let (Some(for_owner), Some(for_anyone)) = (console(&opts), console(&opts)) {
         owner = for_owner.mount(owner);

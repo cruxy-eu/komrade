@@ -8,7 +8,14 @@ rust-version.workspace = true
 description = "A komrade daemon with seeded data for development"
 
 [dependencies]
+chrono.workspace = true
+komrade_control_server.workspace = true
 komrade-daemon.workspace = true
+komrade_events.workspace = true
+komrade-kernel.workspace = true
+komrade_review.workspace = true
+komrade_review_memory.workspace = true
+komrade_review_server.workspace = true
 komrade-dirs.workspace = true
 komrade-api-server.workspace = true
 komrade-api-spec.workspace = true

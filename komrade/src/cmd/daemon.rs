@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
 use clap::Args;
-use komrade_daemon::{AgentDirs, CoreServer, ServeOpts, Service, ServiceKind};
+use komrade_daemon::{AgentDirs, Control, CoreServer, ServeOpts, Service, ServiceKind};
 use komrade_dirs::{KomradeDirs, RepoDir};
 use komrade_machine::prelude::*;
 use komrade_machine::workspace::RepoCode;
@@ -234,7 +234,8 @@ pub async fn daemon(args: DaemonArgs) -> Result<(), CmdError> {
         }
     };
     let served = tokio::select! {
-        served = komrade_daemon::serve(ops, opts, listening) => served,
+        // Review is not mounted until the daemon has real parts to hand it.
+        served = komrade_daemon::serve(ops, opts, Control::default(), listening) => served,
         () = stopped() => Ok(()),
     };
     if let Some(mesh) = mesh.as_deref().and_then(OnceLock::get) {

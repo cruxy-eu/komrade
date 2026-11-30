@@ -53,6 +53,10 @@ flowchart LR
 - **The app has a root too.**
   `komrade_hq` wires what the live streams of the daemon bring to the inputs of `komrade_hq_state`, the same way.
 
+The bus of the daemon carries one enum, `FeatureEvent`, with a variant for each feature that holds that feature's events.
+Until `komrade_sessions` exists, the fleet's events are `FleetEvent` in `komrade-daemon`, and its `CheckoutsChanged` carries review's checkouts: the root names both features, and no feature names the other.
+`komrade-dev` states the checkouts of its seeded sessions on the bus itself; `komrade daemon` will, from its worktrees and sessions, in [step 10](../plan.md#10-checkouts-and-changes-from-git).
+
 | Event | The root turns it into |
 |---|---|
 | The fleet's `CheckoutsChanged` | Review's input `CheckoutsChanged`. |
@@ -137,6 +141,7 @@ It is in memory, and that is all it is for now.
   A bus on Redis or on Kafka can fill the same contract later, and no feature changes.
 - **It keeps nothing.**
   An event that nobody took is gone, and a process that starts again starts with no events.
+  A subscription that falls further behind than the bus holds misses the oldest events, is told how many, and goes on.
   A feature therefore keeps what it must not lose in its own state, and brings itself up to date when it starts: review asks for the checkouts as they are, and does not wait for the next event.
 - **It is not the live stream.**
   The [live stream](control-plane.md#live-stream) of a feature carries its state to clients, a snapshot and then changes.
