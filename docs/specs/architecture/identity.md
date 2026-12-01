@@ -49,7 +49,6 @@ See [changes](../domains/changes.md) and [reviewing](../domains/reviewing.md).
 | Change | Found | A `ChangeId`: its repository and its branch. | `github.com/cruxy-eu/komrade`, `feature/review/104-control` |
 | Branch | Found | A `BranchName`, within its repository. | `feature/review/104-control` |
 | Commit | Found | A `CommitId`, the hash git gives it. | `4be1c07…` |
-| Checkout | Found | Its machine and its worktree. It is part of the change of its branch. | `laptop`, `…/komrade/control-api` |
 | State of a diff | Made | A `DiffState`: a hash of the whole diff. | `c51f…` |
 | Kept diff | Made | The `DiffState` of what it holds. | `c51f…` |
 | Pull request | Found | Its repository and its `PullRequestNumber`, which the forge gives. A number means something on one forge, in one repository. | `github.com/cruxy-eu/komrade`, `104` |
@@ -108,9 +107,8 @@ It is the one identifier that both the fleet and review name, so it lives in `ko
 
 A `ChangeId` is a `Repository` and a `BranchName`.
 
-- **It is the same on every machine**, so a checkout on a devbox and a pull request on a forge are about one change when they name it.
+- **It is the same on every machine**, so a session on a devbox and a pull request on a forge are about one change when they name it.
 - **It does not name a pull request.**
-  A change is there before its pull request and without one.
   A branch whose pull request was merged and that gets a new pull request is one change.
 - **A branch that is deleted and made again under the same name is the same change.**
   Its marks and its reviews are found again, which is what I want when an agent rebuilds a branch.
@@ -118,11 +116,11 @@ A `ChangeId` is a `Repository` and a `BranchName`.
 ### Commit and state
 
 A `CommitId` names a commit, and a `DiffState` names what a change holds at one moment: a hash of its whole diff.
-Two commits can have one state, after a rebase that changed nothing, and one commit can have many, while something is uncommitted.
+Two commits can have one state, after a rebase that changed nothing.
 
 | Named by a commit | Named by a state |
 |---|---|
-| The read mark: new commits make a change unread. | The seen mark, a review and a thread's anchor: what I saw may have been uncommitted. |
+| The read mark: new commits make a change unread. | The seen mark, a review and a thread's anchor: what I saw is a diff, and a rebase gives the same diff another commit. |
 
 ### Pull request number
 
@@ -172,8 +170,9 @@ What komrade knows falls into three kinds, by where it lives and what a restart 
 | Sessions | Kept, by the registry of their machine |
 | Marks, kept diffs, review logs | Kept, in the workspace |
 | What forges last said | Kept, in the workspace, so that it is there when a forge is not |
-| Checkouts, changes, their states, stacks, the inbox | Live. Read from git and the fleet. |
-| Content | Live. Read from git, and from what forges last said. |
+| Changes, stacks, the inbox | Live. Built from what forges say, as it arrives. |
+| The commits of a pull request | Kept, in review's clones, once fetched |
+| Content | Live, for a change that someone has open. Read from review's clones, and from what forges say. |
 | The fleet view | Live. Read from each machine. |
 | Revisions, the run, followers | Live. |
 | What I look at: the selection, the panels, the undo history | Live, in the app. |

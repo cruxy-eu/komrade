@@ -2,8 +2,9 @@
 
 komrade runs agent sessions in tmux, in git worktrees, on any number of machines.
 It gets a native desktop app, komrade HQ, to see what those sessions have changed and to review it.
-HQ lists the changes of my sessions and everything stacked on them, keeps that list current by itself, and opens a change on its diff at once.
-It reads the changes from git, so it needs no forge, and it works on my own network when the internet does not.
+HQ lists the pull requests that concern me, with their stacks, keeps that list current while I look, and opens one on its diff at once.
+An agent's work is in it from the draft pull request the agent opens when it starts.
+It reads every diff from git, in a clone it keeps, so what was fetched works when the internet does not.
 
 These specs describe the design of both: the sessions and the fleet, which exist, and HQ, which is the next thing to build.
 They are reference material: read them in any order and jump between them.
@@ -18,7 +19,7 @@ The conventions for code are in [`AGENTS.md`](../../AGENTS.md).
 |---|---|
 | [`townplan/`](townplan/README.md) | The districts of komrade, what each one owns and how they depend on each other. |
 | [`domains/`](domains/README.md) | The concepts in each district, and the aggregates they form: changes, stacks, pull requests, the inbox, marks, reviews, sessions, worktrees, machines, forges, projects and the state of the app. |
-| [`architecture/`](architecture/README.md) | The target runtime: the daemon, sessions in tmux and the mesh, where each part runs in a fleet, what works without the internet, the control plane, events, what identifies each thing, and the crate layout. |
+| [`architecture/`](architecture/README.md) | The target runtime: the daemon, sessions in tmux and the mesh, where each part runs in a fleet, what works without the internet, the control plane, events, [where review gets its data](architecture/sources.md), what identifies each thing, and the crate layout. |
 | [`guidelines/`](guidelines/README.md) | How the code is written where the design leaves a choice: [errors](guidelines/errors.md) first. |
 | [`plan.md`](plan.md) | The build plan: milestones, and ordered steps that each land as one pull request. |
 | [`open-questions.md`](open-questions.md) | Decisions that are still open, each with a recommendation, and the ones that were settled. |
@@ -26,17 +27,16 @@ The conventions for code are in [`AGENTS.md`](../../AGENTS.md).
 ## The idea in one paragraph
 
 A **Session** is a tmux session that works in a **Worktree**, on a **Machine** of my **Fleet**, and a **Daemon** on every machine manages them.
-A **Checkout** is a branch that a worktree somewhere in my fleet has checked out, with the session that works in it.
-A **Change** is the work on one branch of a **Repository**, and review reads it from a checkout through git: commits, unpushed and uncommitted work.
-A **Forge**, GitHub or a Forgejo, may know a **Pull request** for a change, and then adds its number, its title and its checks.
+A **Forge**, GitHub or a Forgejo, tells review of each **Pull request** that concerns me: one I opened, a draft of an agent among them, or one that asks for my review.
+A **Change** is the work on one branch of a **Repository**, as its pull request shows it, and git says what is in it, in a clone that review keeps.
 A **Stack** is a tree of changes that build on each other.
-The **Inbox** lists the changes of my checkouts and everything stacked on them, per repository, as trees.
+The **Inbox** lists the changes that concern me, per repository, as trees.
 A **Mark** remembers what I read and what I saw, so a change is unread when it moved on and a diff shows only what is new.
 A **Review** is what I write about a change: comments, threads and a verdict, kept by komrade and by nothing else.
 **Review**, the feature, holds all of this as one state machine without IO.
 Features tell each other what happened as **Events**, and the daemon routes them.
 The daemon hosts the **Control plane** and mounts review on it as a **Feature**.
-**HQ**, the desktop app, follows the feature's **Live stream** and sends it **Operations**, and talks to nothing else.
+**HQ**, the desktop app, follows the feature's **Live streams**, the inbox and the change it has open, sends it **Operations**, and talks to nothing else.
 
 ## Design principles
 
@@ -44,12 +44,16 @@ The daemon hosts the **Control plane** and mounts review on it as a **Feature**.
   What komrade decides from here on lives in crates without sockets, files, processes, clocks or async code.
   A thin edge of adapter crates does the IO and calls them.
   See [the crate layout](architecture/crates.md#principles).
-- **Git first, a forge second.**
-  What a session changed is in its worktree.
-  Review reads it there, and a forge only adds what it knows.
-- **komrade does not depend on a forge.**
-  A forge is an optional source.
-  With none set up, or with GitHub down, the inbox, the diffs, the stacks, the marks and the reviews work, and what the forge last said is shown as old.
+- **Pull requests only.**
+  The inbox and the review screen are built from the pull requests of forges.
+  Nothing watches a file system, installs a git hook or reads a worktree to find or follow a change.
+- **Streams inside, and work only while someone looks.**
+  A feed hands review what changed, and the control plane streams it to HQ.
+  A forge is asked about the inbox while the inbox is followed, and about one pull request while its review screen is open.
+  See [where review gets its data](architecture/sources.md).
+- **komrade works when a forge cannot be reached.**
+  With GitHub down, the inbox shows what GitHub last said, as old, and every diff that was fetched, the marks and the reviews work.
+  A Forgejo at home needs no internet.
 - **komrade owns reviews.**
   Every review lives in komrade, anchored to commits, and none is posted to a forge.
   Agents now, and the factory later, act on komrade's reviews.
@@ -67,9 +71,9 @@ The daemon hosts the **Control plane** and mounts review on it as a **Feature**.
 - **A change belongs to its repository, not to a machine.**
   A session, its worktree and its pull request may be on three different computers.
   They are joined by repository and branch, never by a path.
-- **A diff is a diff.**
-  It comes from git, or from a forge when no checkout of mine has the branch.
-  Everything that shows or compares a diff takes either.
+- **A diff comes from git.**
+  A forge says which commits a pull request holds, and git reads them in a clone that review keeps.
+  No forge hands over a diff.
 - **A machine is the truth for its own sessions.**
   Only a machine knows whether its tmux session is alive, and what is in its worktrees.
 - **State, not differences.**
@@ -91,10 +95,10 @@ The specs describe the target.
 
 | Milestone | What it brings |
 |---|---|
-| 1. What my sessions changed | The inbox of my sessions and checkouts with their stacks, each one's diff from git, what a forge knows about it, the overview, and what is new since my last look. |
+| 1. What my sessions changed | The inbox of the pull requests that concern me, with their stacks, each one's diff from git, the overview, and what is new since my last look. |
 | 2. Reviews | Comments, suggestions, threads and verdicts, kept by komrade, and handed to the session that wrote the code. |
 | 3. The fleet | Sessions on other machines, and their diffs. |
-| Later | GitHub by webhooks, and Forgejo. |
+| Later | Forgejo, which tells komrade what changes. |
 
 ## What the design leaves out
 

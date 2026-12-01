@@ -54,10 +54,10 @@ Its identity is its host: `github.com`, `forgejo.home.lan`.
 
 - **A machine can have several forges**, and a fleet can too.
   Each repository is asked at its own.
-- **A forge is never needed.**
-  It is a source that adds what it knows, and a forge on the home network is reached without the internet.
+- **A forge that cannot be reached leaves what it said.**
+  Review keeps it, and a forge on the home network is reached without the internet.
 - **A host without a forge is only a name.**
-  Its repositories have checkouts and [changes](changes.md#change), read from git, and no pull requests.
+  Its repositories have no pull requests, so they have no [changes](changes.md#change).
 
 The fleet only reads the host.
 What a forge can do, and how it is asked, is a matter of [review](changes.md#forges).
@@ -76,7 +76,7 @@ Its identity is the host, the owner and the name: `github.com/cruxy-eu/komrade`,
 - **A path is never a repository.**
   `/Users/tom/git/cruxy/komrade` on the laptop and `/home/tom/src/komrade` on a devbox are two clones of one repository.
 - **A clone without a remote has no repository.**
-  Its worktrees are listed, and they are no [checkouts](changes.md#checkout).
+  Its worktrees are listed, and its sessions name no [change](changes.md#change).
 
 The repository is the [shared kernel](../townplan/README.md#the-repository-is-the-shared-kernel) between the fleet and review.
 
@@ -94,7 +94,6 @@ Its identity is its machine and its path.
 | Project | The [project](#project) that holds it, when one does. |
 
 The overview of a machine does not carry the repository of a worktree, and it stays that way.
-The daemon reads the remote of each clone itself when it fills review's checkouts.
 The report of a machine to another daemon will carry it.
 
 ## Session
@@ -109,7 +108,7 @@ Only its machine knows whether it is alive.
 | Down | Its tmux session is gone, and its worktree is there. |
 | Stale | Its worktree is gone. |
 
-A session knows the branch it was started on, so it counts as a [checkout](changes.md#checkout) of that branch even when it is stale.
+A session knows the branch it was started on, so the fleet can say which change it works on: the [pull request](changes.md#pull-request) of that branch, in its repository.
 
 ## Project
 
@@ -135,7 +134,7 @@ flowchart LR
   end
   own["Own machine<br/>registry · worktrees · tmux"] --> FV
   dev["devbox<br/>over the mesh"] -.->|later| FV
-  FV -->|checkouts| RV["Review"]
+  FV -.->|which session works on which branch, later| RV["Review"]
   FV -.->|live stream, later| APP["HQ"]
 ```
 
@@ -144,9 +143,9 @@ flowchart LR
 - **The view is a merge of reports.**
   It holds the last report of each machine, and whether the machine is reachable.
   A machine that stops answering keeps its last report, marked as old.
-- **The view says what my checkouts are, as an event.**
-  Each worktree with a branch and a repository is a checkout, and so is each session.
-  When they change, the fleet states `CheckoutsChanged`, and the daemon [routes it](../architecture/events.md) to review.
+- **The view says which session works on which branch, as an event, later.**
+  The daemon [routes it](../architecture/events.md) to review, which shows the session next to the change of that branch.
+  Review needs nothing else from the fleet, and nothing at all in its first milestone: it is built from pull requests.
 
 Today a daemon knows one machine, its own.
 Its [overview](../architecture/fleet.md#worktrees-projects-and-the-overview), `GET /api/overview`, serves that to the session picker, and stays exactly as it is.
