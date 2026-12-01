@@ -24,7 +24,7 @@ It holds what I look at, and this document describes that: the concepts of the a
 | Part | Shows |
 |---|---|
 | **Inbox** | The [inbox](changes.md#inbox) of review, as a narrow list. There is no other navigation. |
-| **Strip** | Everything about the selected change that is not code, on one line: its branch and its base, what is unpushed and uncommitted, its position in its stack and its session. When a forge knows a pull request for it: its number, its title, its state and its checks, and whether that is old. Later, my last verdict. |
+| **Strip** | Everything about the selected change that is not code, on one line: the number, the title and the state of its pull request, whether it is a draft, its checks and whether that is old, its branch and its base, and its position in its stack. Later, its session and my last verdict. |
 | **File tree** | The files of the change, new ones first, with what is viewed. |
 | **Code** | The [diff](reviewing.md#diff) of one file. It gets all the room that is left. |
 | **Overview** | The description, the stack and the timeline. It slides over the code and goes away again. |
@@ -55,12 +55,14 @@ The app arranges what review hands it.
   The app remembers them in a file of its own.
 - **`Unread` and `All` are two views of the same list.**
   Unread keeps a stack whole when one change of it is unread.
-- **`/` searches by words in any order**, over the number, the title, the branch, the author, the name of the group and its aliases, and the labels of the checkouts.
+- **`/` searches by words in any order**, over the number, the title, the branch, the author, and the name of the group and its aliases.
   Groups stay visible while one of their rows matches.
   It is the rule of the session picker.
 - **A stack is drawn as a tree**, each change indented under the one it is stacked on.
-- **A change without a pull request is a row like any other.**
-  It has a branch mark instead of a number, and opens on its diff the same way.
+- **A draft is a row like any other**, marked as a draft.
+  An agent's work is in the inbox from the draft it opens when it starts.
+- **A group says when its forge last answered**, `GitHub · as of 14:02`, or since when it cannot be reached.
+  See [the status of a forge](changes.md#the-status-of-a-forge).
 
 ## Panels
 
@@ -94,7 +96,7 @@ It is one search field over three kinds of entries, in this order:
 
 | Kind | Entries |
 |---|---|
-| **Actions** | What I can do with the selected change: mark it seen, mark it unread, open its session. Later: review, approve, request changes, send the review to its session. When it has a pull request: open it on its forge, and later merge it. |
+| **Actions** | What I can do with the selected change: mark it seen, mark it unread, open it on its forge. Later: review, approve, request changes, open its session, send the review to its session, and merge it. |
 | **Changes** | Every change of the inbox, to go to. |
 | **Go to** | Places to go: a view of the inbox such as *Needs my review*, a panel, the settings. |
 
@@ -170,7 +172,7 @@ Undo reverses what I set, and never what happened.
   Undoing a `mark-seen` after the agent committed again sets the seen mark to the state it had before, and the diff then shows more as new.
 - **While a text field has the focus, `⌘Z` and `⇧⌘Z` belong to the text.**
 
-The inbox has no "dismiss": a change leaves it when its branch has no checkout and no pull request any more, and nothing I press removes one.
+The inbox has no "dismiss": a change leaves it when its pull request is merged or closed, and nothing I press removes one.
 
 ## Settings
 
@@ -193,7 +195,19 @@ Review knows none of them: the app turns "opening marks it read" into the operat
 
 ## Connection
 
-The app follows the live stream of its [home](fleet.md#mesh) daemon.
+The app follows two kinds of live stream of its [home](fleet.md#mesh) daemon.
+
+| Stream | Followed | Says to review |
+|---|---|---|
+| The inbox | While the app has a window on the screen. | Someone looks: the feeds work. |
+| [One change](../architecture/control-plane.md#the-live-state-of-a-change) | While the review screen of that change is open. | This review is open: read its content, fetch its head, keep its pull request current. |
+
+- **Opening a review screen is following its change, and closing it ends the stream.**
+  The app sends no operation for either.
+- **The content of the open change arrives on its stream.**
+- **The app sends `refresh` when its window comes to the front**, and when I press its key.
+  A forge that cannot tell komrade anything is asked then, and what it said before is shown with its age.
+- **The app asks for nothing by the clock.**
 
 | State | The app shows |
 |---|---|

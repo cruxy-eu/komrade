@@ -20,19 +20,66 @@ What a change builds on is what I need to judge it.
 They are listed with the reason [below](domains/changes.md#inbox), drawn dimmer, and never unread, so they add no work.
 The other children of a change below mine are not listed: they are someone else's branch of the tree.
 
-#### Which repositories review watches
+A forge now tells review of the pull requests that concern me alone, so a change below mine that someone else opened is not known.
+The question comes back when a feed brings more than that.
 
-The ones of my sessions, or the configured projects?
+#### When GitHub is asked
 
-**Recommendation: the repositories of my [checkouts](domains/changes.md#checkout).**
-A checkout is a session or a worktree, on any machine of the fleet.
-A project is a set of directories on one machine: it can hold many clones I never work in, and a devbox need not have the same projects.
-A checkout says that I work there, and review needs the checkouts anyway to know which changes are mine.
+GitHub cannot tell komrade anything without a webhook, and Tom decided against webhooks for now.
+So GitHub's adapter asks.
+When, while a screen stays open?
 
-One cost stays.
-A clone with nothing but its `main` worktree is a checkout too, so its repository is watched, and its forge is asked every minute for pull requests that are never mine.
-With many clones that is many questions.
-When it shows, review tells the feed which watched repositories have no entry in the inbox, and the feed asks those less often.
+**Recommendation: on events alone, with no timer.**
+GitHub is asked when HQ opens, when its window comes to the front, when a review screen opens and when I press refresh.
+The group says `GitHub · as of 14:02`.
+While a screen stays open and I do nothing, what it shows goes stale: a push and a check that finishes show at the next event.
+
+The other way is to ask every minute while a screen is followed, with conditional requests.
+A row is then never more than a minute behind, and komrade has a timer, which is what Tom ruled out.
+It fits behind the same contract, so it can come later without a change to review.
+[Where review gets its data](architecture/sources.md#github-is-asked) has both.
+
+#### Which pull requests ask for my review
+
+The ones that name me, or also the ones that name a team I am in?
+
+**Recommendation: the ones that name me.**
+A team request is for whoever takes it, and it would fill the inbox with pull requests nobody means me to read.
+
+#### Fetching ahead
+
+A diff is read in a clone that review keeps, and a head has to be fetched before it can be read.
+May review fetch the heads of unread pull requests before I open them?
+
+**Recommendation: yes, for as many as `review.fetch_ahead` says, 10, while the inbox is followed.**
+It is what makes a diff open at once, and what makes a pull request I did not open yet readable without the internet.
+Without it nothing is fetched until a review screen opens.
+
+#### Review's own clones
+
+A diff is read with git, so the commits of a pull request have to be in a clone on the machine.
+May review keep a bare clone of its own for each repository, in komrade's data directory?
+
+**Recommendation: yes.**
+It costs disk once for each repository, and one fetch for each new head.
+The other way is to fetch into the clones I work in: that writes refs into them, and komrade would have to find them, which is the scanning that is ruled out.
+
+#### The session of a pull request
+
+With pull requests alone, review knows nothing of sessions, so a row of milestone 1 shows none.
+
+**Recommendation: accept that, and bring the session back as a label with [the sessions feature](plan.md#16-the-sessions-feature).**
+The fleet then says which session works on which branch, the daemon routes that to review, and `T` opens it.
+Nothing reads a worktree for it.
+
+#### Where the convention for agents is written
+
+An agent is followed through a draft pull request: it opens one when it starts, and pushes as it goes.
+Where does an agent learn that?
+
+**Recommendation: in the instructions each repository gives its agents, such as its `AGENTS.md`, and nowhere in komrade's code.**
+komrade shows a draft like any pull request, and needs nothing else.
+An agent that does not follow it is not in the inbox until it opens a pull request.
 
 #### Where read and unread come from
 
@@ -63,19 +110,12 @@ Threads in the diff are komrade's own, so the two are never mixed up, and nothin
 
 #### Pull requests from forks
 
-A pull request from my fork lives in another repository than the one my worktree names, so review does not join it to its change by [repository and branch](domains/changes.md#checkout).
+A pull request from a fork has its head branch in another repository, so no base in this one names it, and its branch can have the name of one of mine.
 
 **Recommendation: leave it out until it is needed.**
 The repositories here are worked on with branches, not forks.
-The change is listed from git in any case, and only the forge's side is missing.
-
-#### Clones without a remote
-
-A worktree of a clone that has no remote has no [repository](domains/fleet.md#repository), so it is no checkout and has no change.
-A clone whose remote is on a host without a forge has one: its changes are listed and shown from git.
-
-**Recommendation: leave clones without any remote out.**
-Listing them needs a second kind of group, named after the clone and not after a repository, for a case that has not come up.
+Its diff would be no problem: a forge keeps the head of every pull request in the repository it merges into.
+What is open is how it is named, since a change is a repository and a branch.
 
 #### Syntax highlighting
 
@@ -104,7 +144,7 @@ What does that do: bring the terminal with its tmux session to the front, open a
 **Recommendation: ask the fleet to switch my tmux client to the session, as the picker does, and no terminal in the app.**
 The session is a tmux session, and tmux is where I work with it.
 A session on another machine opens as `komrade attach` will open it.
-The decision is due with [step 16](plan.md#16-sessions-in-the-app).
+The decision is due with [step 17](plan.md#17-sessions-in-the-app).
 
 #### How a session gets a review
 
@@ -196,17 +236,22 @@ Whether irpc frames the messages is a detail inside it, and review does not depe
 
 ### For later
 
-#### How webhooks reach the daemon
+#### A bot for GitHub's webhooks
 
-GitHub's adapter polls first.
-When it listens instead: `gh webhook forward`, a relay, or a GitHub App?
+GitHub's adapter asks, because komrade uses no webhook of GitHub.
+Tom: "Maybe later I will create a bot that listens to webhooks, but right now let's not."
 
-**Recommendation: decide when polling proves too slow, and then a GitHub App with a small relay.**
-Polling once a minute is enough, and how a feed knows is inside its adapter so that this can wait.
-`gh webhook forward` needs admin rights on each repository and allows one listener per repository, so it does not fit an organisation I do not administer.
-A GitHub App is installed once per organisation.
-Its webhooks need an address on the internet, and a daemon on a laptop has none: a small relay takes them, and the home daemon connects out to it.
-A Forgejo in the homelab reaches a daemon on the same network directly, so its adapter can listen from the start.
+**Recommendation: nothing now.**
+Such a bot would fill the same contract as the adapter that asks, so review would not change.
+
+#### Forgejo's webhooks and a laptop
+
+A Forgejo at home sends its webhooks straight to the daemon.
+A laptop sleeps and leaves the house, and a delivery sent then is lost.
+
+**Recommendation: straight to the daemon, healed by asking when HQ starts to follow and when I press refresh.**
+A small receiver at home that is always on would lose none, and is worth building only if this bites.
+It is due with [step 20](plan.md#20-forgejo).
 
 ## Settled
 
@@ -215,9 +260,9 @@ A Forgejo in the homelab reaches a daemon on the same network directly, so its a
 | Decision | Spec |
 |---|---|
 | Sessions and worktrees come from the daemon. | [Fleet](domains/fleet.md) |
-| Pull requests reach the app through review, by polling first and webhooks later, behind one contract. | [The feed](domains/changes.md#the-feed), now filled by the adapter of each [forge](domains/changes.md#forges) |
+| Pull requests reach the app through review, behind one contract that is a stream. GitHub's adapter fills it by asking, and no webhook of GitHub is used: see [by Tom](#by-tom). | [The feed](domains/changes.md#the-feed), filled by the adapter of each [forge](domains/changes.md#forges) |
 | The daemon hosts the control plane and mounts review. | [The daemon hosts](architecture/README.md#the-daemon-hosts) |
-| The sidebar works like the session picker, with every pull request of my sessions and the stacks on them. | [Inbox](domains/changes.md#inbox), [the inbox list](domains/hq.md#the-inbox-list) |
+| The sidebar works like the session picker, with every pull request that concerns me and their stacks. | [Inbox](domains/changes.md#inbox), [the inbox list](domains/hq.md#the-inbox-list) |
 | Shared `komrade_control_*` crates, and one `api`, `server` and `client` group per feature. | [Crate layout](architecture/crates.md) |
 | Mockup version 2 with the command palette, and a native gpui diff. | [HQ](domains/hq.md) |
 
@@ -227,27 +272,33 @@ These were put to Tom while the specs were written, or came from him.
 
 | Decision | Reason | Spec |
 |---|---|---|
-| Review computes the inbox, not the app. | The join is logic, so it belongs in a sans-IO crate, and one stream then brings rows that are complete. | [Review is downstream of the fleet](townplan/README.md#review-is-downstream-of-the-fleet) |
+| Review computes the inbox, not the app. | The join is logic, so it belongs in a sans-IO crate, and one stream then brings rows that are complete. | [Review is downstream of the forges](townplan/README.md#review-is-downstream-of-the-forges) |
 | Every daemon mounts review, and review asks a forge only while someone follows its stream. | A daemon nobody follows costs nothing. | [The fleet](architecture/README.md#the-fleet) |
 | The control plane is served on the daemon's Unix socket alone. | The TCP listener has no authentication. | [Over the network](architecture/control-plane.md#over-the-network) |
 | The session picker is not changed. Pull requests stay in the session overview as they are, and the picker, the menu bar item's switch for polling GitHub and the cache of `komrade-github` keep working unchanged. | Tom: "do not change the session picker!!" Two lookups side by side are accepted. | [Worktrees, projects and the overview](architecture/fleet.md#worktrees-projects-and-the-overview) |
 | The agent software factory waits. Its crates stay in the repository, `komrade-agent`, `komrade-issue` and `komrade-workflow` among them, and nothing in this design builds on them. | Tom: "any agent software factory crate is not relevant yet, but everything around sessions in tmux is." | [The agent software factory](README.md#future-the-agent-software-factory) |
 | `komrade-console` and `komrade-tmux-layout` are dropped. | The desktop app is the UI, and nothing applies a layout. | [Dropped](architecture/crates.md#dropped) |
 | Today's `komrade-api-*` does not move onto the control plane. The sessions feature stands next to it. | The session picker reads through it, and the picker is not changed. | [Sessions, later](architecture/control-plane.md#sessions-later) |
-| A checkout is listed with its diff, read through git, whether it has a pull request or not. | Tom: "if there is no PR yet, I should be able to view the diff from a local checkout." | [Change](domains/changes.md#change) |
-| Review is generic over forges. One adapter for each kind of forge, which chooses itself whether it polls or listens. A repository's forge follows from its remote. | Tom will run a Forgejo in his homelab next to GitHub. | [Forges](domains/changes.md#forges) |
+| The inbox and the review screen are built from pull requests alone, of GitHub and of a Forgejo. Nothing watches a file system, installs a git hook or reads a worktree to find or follow a change. This replaces "a checkout is listed with its diff, whether it has a pull request or not". | Tom decided, after: "Perhaps we should only work based on pull requests." | [Change](domains/changes.md#change) |
+| An agent is followed through a draft pull request, which it opens when it starts and pushes to as it goes. | Tom decided. It is a convention of the agent. | [Where review gets its data](architecture/sources.md#following-an-agent) |
+| Inside komrade everything is a stream: a feed hands review what changed, and the control plane streams it to HQ. | Tom decided. | [The feed](domains/changes.md#the-feed), [the control plane](architecture/control-plane.md#live-stream) |
+| No webhook of GitHub is used. GitHub's adapter asks, behind the same contract. | Tom decided. "Maybe later I will create a bot that listens to webhooks, but right now let's not." | [GitHub's feed](domains/changes.md#githubs-feed) |
+| A Forgejo at home may push: its webhooks reach the daemon on the home network. | Tom decided. | [Forgejo's feed](domains/changes.md#forgejos-feed) |
+| Work happens only while someone looks: the inbox while it is followed, and one pull request while its review screen is open. | Tom: "it doesn't need to happen all the time, only when I am reviewing". | [Work only while someone looks](architecture/sources.md#3-work-only-while-someone-looks) |
+| A diff works without the internet: the head of a pull request is fetched into a clone on the machine, once. Which clone is [open](#reviews-own-clones). | Tom decided. | [Review's own clone](domains/changes.md#reviews-own-clone) |
+| Nothing polls, and nothing runs at an interval. `review.checkout_interval`, `review.local_change_interval` and `review.poll_interval` are gone. | Tom: "I don't want polling/intervals.. only streams". | [Where review gets its data](architecture/sources.md#where-a-clock-is-involved) |
+| Review is generic over forges. One adapter for each kind of forge: GitHub's asks, and Forgejo's is told. A repository's forge follows from its remote. | Tom will run a Forgejo in his homelab next to GitHub. | [Forges](domains/changes.md#forges) |
 | A forge is detected from the host of a repository's `origin` remote. `github.com` is GitHub and needs no configuration. Any other forge is named once, by host, with its kind and its token, in the global `~/.config/komrade/config.toml`, and never in a repository's `.komrade.toml`. A host that is neither has no forge, and its repositories work from git alone. | Tom: "just have it in my global config and detect from the remote. GitHub is from github.com, that does not even need to be configured, and Forgejo will be something on my home network / cruxy.eu domain." | [Forge](domains/fleet.md#forge) |
 | GitHub is reached through `komrade-github` alone. | Tom: "github goes via komrade_github crate, not gh". | [Every forge sits behind its own adapter](townplan/README.md#every-forge-sits-behind-its-own-adapter) |
 | `komrade-github` keeps reaching GitHub through the `gh` CLI. What the adapter needs is added next to what the crate has. | Review cannot tell how the crate reaches GitHub, and the overview that the session picker reads goes through the same code, which is not to change. | [Existing crates](architecture/crates.md#sessions-in-tmux-and-what-they-stand-on) |
 | komrade is the source of truth for reviews. Every review lives in komrade, on a change with or without a pull request, and none is posted to a forge. Agents now, and the factory later, act on komrade's reviews. | Tom: "I am doing reviews in our own komrade review thing and the agentic software factory will work based on my reviews in komrade, not the ones in GitHub." | [Reviews](domains/reviewing.md#reviews) |
-| A forge is an optional source. Without it, or with it down, everything works from git and komrade's own data, and what it last said is kept and shown as old. | Tom: "We should not depend on GitHub. GitHub can go down, so I want things to work offline on my own network/fleet." | [Change](domains/changes.md#change), [without the internet](architecture/README.md#without-the-internet) |
+| komrade works when a forge cannot be reached: what it last said is kept and shown as old, every head that was fetched has its diff, and marks and reviews are komrade's own. The Forgejo at home needs no internet. | Tom: "We should not depend on GitHub. GitHub can go down, so I want things to work offline on my own network/fleet." | [Change](domains/changes.md#change), [without the internet](architecture/README.md#without-the-internet) |
 | Looking comes first: the inbox, the diff, the overview, the stacks and what is new since my last look are milestone 1. Review feedback is milestone 2. | Tom: "Review feedback is not high priority yet. I want the inbox + code diff/overview/changes/stacks first, so basically to see what the sessions have changed." | [Milestones](plan.md#milestones) |
 | Features are decoupled and react to each other through events. Each feature states its events, and the composition root wires the bus. | Tom: "event driven architecture: I want things to be decoupled and able to react to each other. The composition root wires up the event bus." | [Events](architecture/events.md) |
 | The mesh stays exactly as it is. | Tom's relay already runs on his home network, so the fleet at home needs no internet today. The specs had proposed to move the relay and add local discovery. | [Without the internet](architecture/fleet.md#without-the-internet) |
 | Reviews, and later issues, belong to the machine the factory runs on; for now that is the daemon the app talks to. With several factories this is [open again](#where-reviews-live-with-several-factories). One workspace context defines all the stores, as in gaslightmq, and the first implementation is SQLite. No store is copied between daemons. | Tom: "factories/orchestrators will run on a certain machine, so reviews/issues belong there I think? Should we have a shared workspace context which defines all the stores, just like gaslightmq? For now it does not matter much yet; it can be stored in a sqlite for now." The specs had proposed that every daemon keeps the whole review store and syncs it. | [The workspace](domains/reviewing.md#the-workspace) |
 | There is one workspace context for all stores. When the factory comes back, its stores of issues and counters become stores of `WorkspaceContext`, and `komrade-store-sqlite` is folded into `komrade_workspace_sqlite`: one SQLite database and one crate. Until then review does not build on `komrade-store-sqlite`. | That crate stands on `komrade-issue`, `komrade-workflow`, `komrade-counter` and kibernetika, which stay out of review's path, and issues and reviews belong on the same machine. No step of the plan does it, since the factory is out of scope. | [The workspace context](architecture/crates.md#the-workspace-context) |
-| A change with a checkout shows the checkout's diff, also when its pull request is behind. | Approved as proposed. | [Where a diff comes from](domains/changes.md#where-a-diff-comes-from) |
-| Merging is an optional action of a forge, in step 17. | Approved as proposed. | [Forges](domains/changes.md#forges) |
+| Merging is an optional action of a forge, in step 18. | Approved as proposed. | [Forges](domains/changes.md#forges) |
 | The fleet is declared: factories, with the machine each runs on, and sessions, with where they run, are declared once for the whole fleet and never in a file on a machine. A factory names its machine and its sessions run there; my own sessions can be placed on any machine. | Tom: "I do want to say: this factory runs on this machine, so its sessions go there. But my own sessions can get spread across machines. Sort of like Kubernetes." "I don't want the factory config to live on the daemon machine." | [The declared fleet, a sketch](architecture/fleet.md#the-declared-fleet-a-sketch) |
 | tmux stays the runtime: every session is a tmux session in a real worktree that I can attach to. Containers, sandboxes and a Kubernetes cluster are no goals. | Tom: "I want to keep my tmux." | [The declared fleet, a sketch](architecture/fleet.md#the-declared-fleet-a-sketch) |
 | The fleet model is recorded as a sketch and not designed in full; the work now is the control plane with reviews. | Tom: "okay, I guess we can stop here now and just focus on the control plane with the reviews." | [The declared fleet, a sketch](architecture/fleet.md#the-declared-fleet-a-sketch) |
@@ -263,19 +314,19 @@ The spec gives the reason.
 | Decision | Spec |
 |---|---|
 | A worktree and a pull request are joined by repository and branch, never by a path. | [Repository](domains/fleet.md#repository) |
-| An entry of the inbox is a change: a branch of a repository, known from git, from a forge, or from both. | [Change](domains/changes.md#change) |
-| A change counts unpushed commits, uncommitted changes and new files that git does not ignore. Its base is the branch its session was started from, or else the default branch, and the diff is taken from the merge base. | [What git knows](domains/changes.md#what-git-knows) |
-| A stack is built from the bases that git found as well as from pull requests, so it exists without a forge. | [Stack](domains/changes.md#stack) |
+| An entry of the inbox is a change: a branch of a repository, known from its pull request. | [Change](domains/changes.md#change) |
+| A stack is built from the bases of pull requests. | [Stack](domains/changes.md#stack) |
+| A delivery of a feed is every pull request that concerns me on one forge, and review names no repository to a forge. | [The feed](domains/changes.md#the-feed) |
+| HQ says which review is open by following the live stream of that change, and the content of a change arrives on it. | [Subject streams](architecture/control-plane.md#subject-streams) |
+| A diff is read in a bare clone that review keeps itself, and never in a clone I work in. | [Review's own clone](domains/changes.md#reviews-own-clone) |
 | The inbox groups by repository, under the name of the project. | [Groups](domains/changes.md#groups) |
 | Marks are review's own. The seen mark keeps the diff I saw, so "new since my last look" needs no forge and no old commits. | [Marks](domains/reviewing.md#marks) |
-| Uncommitted changes do not make a change unread; new commits do. | [Read mark](domains/reviewing.md#read-mark) |
+| New commits make a change unread. | [Read mark](domains/reviewing.md#read-mark) |
 | A thread is placed on a new diff by the text of its lines, and is outdated when they are gone. | [Where a thread sits](domains/reviewing.md#where-a-thread-sits) |
-| The checkouts reach review as an event of the fleet, and no longer as a contract that the daemon fills. | [What it replaces](architecture/events.md#what-it-replaces) |
+| Review hears nothing of sessions in milestone 1. The session of a change comes back in milestone 2, as an event of the fleet that the daemon routes. | [Events](architecture/events.md) |
 | A change of the live stream is one repository's whole part of the inbox. | [The live state of review](architecture/control-plane.md#the-live-state-of-review) |
 | The control plane stays on one machine, and daemons use the mesh. | [The control plane stays on one machine](townplan/README.md#the-control-plane-stays-on-one-machine) |
 | Wire types are the `api` crate's own. | [Principles](architecture/crates.md#principles) |
 | What the app decides is a sans-IO crate, `komrade_hq_state`. | [The app is state and a shell](architecture/crates.md#the-app-is-state-and-a-shell) |
-| The daemon reads the repository of a clone itself for the checkouts, so the overview and the workspace are not changed. | [The daemon hosts](architecture/README.md#the-daemon-hosts) |
-| The diff of a checkout on another machine is read by that machine's daemon and travels over the mesh, in a later step. | [The fleet](architecture/README.md#the-fleet) |
 | `docs/architecture.md` is folded into these specs and deleted. | [What became of it](architecture/README.md#what-became-of-docsarchitecturemd) |
 | The mockups stay at `docs/specs/pr-review-v1.html` and `docs/specs/pr-review-v2.html`, where the epic links to them. | [Related material](README.md#related-material) |

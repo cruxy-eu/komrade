@@ -46,7 +46,7 @@ flowchart LR
   It does so through the fleet, as anyone starts a session.
   The branch is named after the issue, as komrade names a session's branch today.
 - **That branch is a change.**
-  Review lists it like every other change, from the checkout of the session, and knows nothing of the issue or the factory behind it.
+  Review lists it like every other change, from the pull request its agent opens, and knows nothing of the issue or the factory behind it.
 - **One issue can produce several changes**, such as a stack.
   A change belongs to one issue at most.
 - **A review is about one change.**

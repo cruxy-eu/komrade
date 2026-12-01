@@ -89,12 +89,36 @@ A feature has one live state, and it sends it to every client that follows.
 - **A stream does not reconnect.**
   The client opens a new one, and it starts with a snapshot.
 - **The stream goes one way.**
-  A client sends nothing on it: what it wants, it asks with an operation.
+  A client sends nothing on it: what it wants, it asks with an operation, and what it looks at, it says by following [the stream of that subject](#subject-streams).
+
+## Subject streams
+
+A feature may serve, next to its one live state, a live state for each **subject** it names.
+A subject is one thing of the feature that a client looks at closely: for review, one change.
+
+| | The live stream of a feature | A subject stream |
+|---|---|---|
+| Holds | The state everyone needs: the inbox. | The state of one subject: the content of one change. |
+| Followed | For as long as the client runs. | For as long as the client looks at that subject. |
+| Messages | Snapshot, change, resync. | The same three. |
+| Revisions | One counter for the feature. | One counter for each subject. |
+| Followers | Counted for the feature. | Counted for each subject. |
+
+- **Following a subject is how a client says that it looks at it.**
+  No operation says "I opened this", and none says "I closed it".
+  The stream is open while the review screen is, and it ends when the screen closes, when the app quits and when the app crashes.
+- **The server tells the feature how many follow each subject**, whenever that count changes.
+  A feature does the work of a subject while the count is above zero, and stops it at zero.
+- **A subject that the feature does not know ends its stream** with an error that says so, as an operation on it would.
+- **A subject stream is the same plumbing**: the same messages, the same backlog for each client, the same pings.
+
+A feature declares its subjects in its `api` crate, as it declares its operations: a type that names the subject, with the state and the change that its stream carries.
 
 ## Revisions
 
 A revision is a number that says which state of a feature someone saw.
 A feature has one counter, and every change of its live state takes the next number.
+Each subject has a counter of its own.
 
 A **run** is one life of a daemon, with a random ID.
 A revision means something in the run that gave it, so the snapshot names the run, and a client compares revisions of one run alone.
@@ -104,11 +128,14 @@ The operations of review name what they are about, such as a commit, and need no
 
 ## Followers
 
-A follower is a client that has the live stream of a feature open.
-The control server counts them, and tells the feature whenever the count changes.
+A follower is a client that has the live stream of a feature open, or the stream of one of its [subjects](#subject-streams).
+The control server counts them, for the feature and for each subject, and tells the feature whenever a count changes.
 
-Review uses the count as its signal to work: its [feed](../domains/changes.md#the-feed) polls while there is a follower, and review fetches content ahead only then.
-The sessions feature can use it the same way.
+Review uses the counts as its signal to work.
+While the inbox has a follower, its [feeds](../domains/changes.md#the-feed) work, and review fetches ahead.
+When a change gets a follower, review reads the content of that pull request, fetches its head, and tells the feed of its forge that someone has it open.
+With no follower at all, nothing is asked and nothing is fetched.
+The sessions feature can use the counts the same way.
 
 - **The server pings every follower, and a follower answers.**
   A ping and its answer are the ping and the pong of the WebSocket.
@@ -128,6 +155,7 @@ The daemon's TCP listener has no authentication, and review holds my reviews and
 |---|---|
 | An operation of a feature | `POST /api/<feature>/operations` |
 | The live stream of a feature | `GET /api/<feature>/stream`, which upgrades to a WebSocket |
+| The stream of a subject of a feature | `GET /api/<feature>/subjects/<kind>/stream`, with the subject in the query, which upgrades to a WebSocket |
 
 Today's routes of `komrade-api-server` stay next to them, on both listeners, exactly as they are.
 The control server gives the daemon its routes as one router, which the daemon merges into the router of its Unix socket.
@@ -156,7 +184,7 @@ The status of the response says what its body is.
 
 A client knows which operation it sent, so it reads `200` with the type of the answer and `422` with the type of the error.
 A `RequestError` is the same for every feature and every operation.
-An answer takes as long as its operation: asking for content waits until the content is there.
+An answer takes as long as its operation.
 
 ### The live stream over a WebSocket
 
@@ -195,6 +223,7 @@ A feature mounts itself by giving the control server three things:
 | A way to carry out one of its operations | It reads the body of a `POST` as the feature's operations, hands it over, and writes the answer or the error. |
 | A way to follow its live state: a publisher, on which it publishes every change under its revision, and the state now with its revision | It follows the publisher before it takes the state, so no change falls between the two, and drops the changes that the state holds already. It sends the snapshot and the changes to each client, keeps the backlogs, and sends a resync when one overflows. |
 | A way to hear how many followers it has | It counts the streams and says so. |
+| For each kind of subject it serves: the state of a subject now, a publisher for it, and a way to hear how many follow it | The same as for the feature's own state, for each subject by itself. |
 
 The control server never looks into an operation, a state or a change.
 What it decides is small and has no IO in it: when a backlog is full, which revision a client has, and whether a client still answers its pings.
@@ -215,8 +244,7 @@ For looking at changes, in the first milestone:
 
 | Operation | Does | Answer | Error |
 |---|---|---|---|
-| `refresh` | Looks at the checkouts again, and asks the forge of one watched repository, or of all of them, now. | Nothing. | The repository is not known. |
-| `get-content` | Returns the [content](../domains/reviewing.md#content) of a change as it is now, with [what is new](../domains/reviewing.md#new-since-my-last-look). Git's parts are read when they are not there. The forge's parts come as they are known, with how old they are, and are never waited for. | The content, and the state it belongs to. | The change is not known. The checkout could not be read, and why: its worktree is gone, or it is on a machine that cannot be asked. |
+| `refresh` | Asks the forge of one repository, or every forge, now. | Nothing. | The repository is not known. |
 | `mark-read` | Sets the [read mark](../domains/reviewing.md#read-mark) of a change to a commit. | The revision, and the read mark it replaced. | The change is not known. |
 | `mark-unread` | Removes the read mark. | The revision, and the read mark it removed. | The change is not known. |
 | `mark-seen` | Sets the [seen mark](../domains/reviewing.md#seen-mark) to a state whose diff review holds or keeps. | The revision, and the seen mark it replaced. | The change is not known. Review has no diff of that state. |
@@ -235,15 +263,18 @@ For reviews, in the second milestone:
 | `merge` | Merges the pull request of a change on its forge, with the method the repository prefers. | Nothing. | The change has no pull request. Its forge cannot merge, cannot be reached, or refused, and why. |
 
 Every operation names a change by its repository and its branch.
-"Not known" means that review holds no such change: its branch has no checkout any more, and no forge knows a pull request for it.
+"Not known" means that review holds no such change: no forge knows an open pull request for it that concerns me.
 None names a forge: review finds it from the repository.
 Only `merge` needs a forge to answer, and no operation of a review reaches one.
 
 An operation arrives with the step of [the plan](../plan.md) that builds what it needs.
 
-`refresh` answers once review has asked, and not once git and the forges have answered: what they say comes on the live stream.
-A repository is known when one of my checkouts names it.
-Every checkout is read again, and a repository whose host has no forge is not asked.
+`refresh` answers once review has asked, and not once the forges have answered: what they say comes on the live stream.
+A repository is known when review holds a change of it.
+The app sends `refresh` when I press its key, and when its window comes to the front: a forge that cannot tell is asked when I look, and never by the clock.
+
+No operation returns the content of a change.
+A client follows [the change](#the-live-state-of-a-change), and its content arrives there.
 
 ### The live state of review
 
@@ -253,7 +284,7 @@ The live state of review is the [inbox](../domains/changes.md#inbox).
 flowchart LR
   S["State"] --> R["Repository<br/>status of its forge"]
   R --> T["Stack"]
-  T --> E["Entry<br/>a change: git's side · the forge's side<br/>reason · checkouts · unread"]
+  T --> E["Entry<br/>a change: its pull request<br/>reason · unread"]
   E --> E
 ```
 
@@ -265,15 +296,34 @@ flowchart LR
 A message holds the whole part of one repository, because a stack is only right as a whole: a change that moves to another parent changes two trees at once.
 When the inbox changes, review sends one message for each repository whose part is not the same, by repository, each under the next revision.
 Its state holds them all before the first goes out, so a snapshot never shows half of them.
-Content is no part of the live state.
-A client asks for it with `get-content`, and asks again when a `repository-changed` says that the change it has open moved: a new state of its diff, or news from its forge.
+Content is no part of the inbox.
+It is the live state of the change that a client has open.
+
+### The live state of a change
+
+A change is a [subject](#subject-streams) of review, named by its repository and its branch.
+Its live state is its [content](../domains/reviewing.md#content): the summary of its pull request, its description, its checks and its timeline from its forge, its commits and its files from git, and what is new since my last look.
+
+| Message | Says |
+|---|---|
+| `pull-request-changed` | What the forge says of the pull request now: its summary, its description, its checks and its timeline, and how old that is. |
+| `files-changed` | The commits and the files of the change at its head, with their patches and what is new in them. Or that its commits are on their way, or cannot be fetched, and why. |
+| `left` | The change is no longer known: its pull request was merged or closed. |
+
+- **Following a change is what makes review work on it.**
+  Review reads the forge's part, fetches the head into [its clone](../domains/changes.md#reviews-own-clone) when it is not there, and tells the feed of its forge that the pull request is open: a forge that has to be asked is asked then.
+- **The snapshot holds what review has**, at once: what was kept from the last time, marked with how old it is.
+  The messages after it bring what was read since.
+- **When the last follower leaves, that work stops.**
+  Review keeps what it read for a bounded number of changes, so the next snapshot is there at once.
+- **A patch travels once for each head**: a `files-changed` for a head the client holds repeats nothing but its name.
 
 The live stream is not the [event bus](events.md).
 The stream carries review's state to its clients, and the bus carries what happened between features inside the daemon.
 
 ## Sessions, later
 
-The desktop app will want more of the fleet than a checkout gives: whether a session is alive, which machine it is on, and a way to open it or send it text.
+The desktop app will want the fleet next to review: which session works on a change, whether it is alive, which machine it is on, and a way to open it or send it text.
 That is the feature `sessions`, in `komrade_sessions_api`, `komrade_sessions_server` and `komrade_sessions_client`.
 
 | It serves | As |
@@ -287,10 +337,10 @@ That is the feature `sessions`, in `komrade_sessions_api`, `komrade_sessions_ser
 - **It carries no pull requests.**
   The app gets those from review.
 - **It states the fleet's events.**
-  Its `CheckoutsChanged` is what the daemon routes to review, in place of the one the daemon made itself until then.
+  One of them says which session works on which branch, and the daemon routes it to review, which shows the session next to its change.
   The overview keeps the pull request of each worktree for the picker, from its own lookup.
 - **Nothing of review waits for it.**
-  Until it exists, the daemon finds the checkouts in its own process, from the worktrees and sessions it knows, and puts them on the [event bus](events.md) itself.
+  Until it exists, review knows no session, and a row shows none.
 
 Nothing that uses today's API moves onto it: that is [settled](../open-questions.md#by-tom).
 

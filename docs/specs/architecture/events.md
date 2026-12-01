@@ -13,7 +13,7 @@ An event is a fact that a feature states: something that happened in it.
 
 | Feature | Events, for example |
 |---|---|
-| The fleet | `CheckoutsChanged`, with the whole set of checkouts. `SessionStarted`. `SessionEnded`. |
+| The fleet, later | `SessionsChanged`, with every session and the branch it works on. `SessionStarted`. `SessionEnded`. |
 | Review | `ChangeAppeared`. `ChangeMoved`, with its new head commit. `PullRequestChanged`. `ChangeLeft`. Later the [verdicts](#verdicts): `ChangeApproved`, `ChangesRequested`. |
 
 - **A feature's events are a closed set.**
@@ -22,7 +22,7 @@ An event is a fact that a feature states: something that happened in it.
   `handle` returns them among its outputs, next to what the edge should do.
   A test reads them like any other output.
 - **An event carries what makes sense for it.**
-  `CheckoutsChanged` carries the checkouts, because whoever hears it needs them all.
+  `SessionsChanged` carries every session, because whoever hears it needs them all.
   `ChangeMoved` carries the change and its head, and whoever wants more asks.
   No rule says how much: each event is shaped for what it tells.
 - **An event names nothing outside its feature.**
@@ -37,9 +37,9 @@ flowchart LR
     ROUTE["route<br/>an exhaustive match"]
     BUS --> ROUTE
   end
-  FL["Fleet"] -->|its events| BUS
+  FL["Fleet, later"] -.->|its events| BUS
   RV["Review"] -->|its events| BUS
-  ROUTE -->|CheckoutsChanged, as an input| RV
+  ROUTE -.->|SessionsChanged, as an input, later| RV
   ROUTE -.->|ChangeApproved · ChangesRequested, later| FA["The factory of the change, later"]
 ```
 
@@ -54,13 +54,13 @@ flowchart LR
   `komrade_hq` wires what the live streams of the daemon bring to the inputs of `komrade_hq_state`, the same way.
 
 The bus of the daemon carries one enum, `FeatureEvent`, with a variant for each feature that holds that feature's events.
-Until a sessions feature crate exists, the events of the sessions in tmux are `SessionsEvent` in `komrade-daemon`.
-Its `CheckoutsChanged` holds the sessions' own `SessionCheckout`, and not review's `Checkout`: the root's `match` maps the one into the other, so neither feature names the other.
-`komrade-dev` states the worktrees of its seeded sessions on the bus; `komrade daemon` will state its own in [step 10](../plan.md#10-checkouts-and-changes-from-git).
+Review is built from pull requests alone, so until the sessions feature exists the bus carries review's events and no other.
+The `SessionsEvent` of `komrade-daemon`, with its `CheckoutsChanged`, was built for an inbox of checkouts: [step 10](../plan.md#10-pull-requests-from-github) removes it.
+With [the sessions feature](../plan.md#16-the-sessions-feature), the fleet states which session works on which branch, in its own words, and the root's `match` maps that into review's, so neither feature names the other.
 
 | Event | The root turns it into |
 |---|---|
-| The sessions' `CheckoutsChanged` | Review's input `CheckoutsChanged`, each `SessionCheckout` mapped to review's `Checkout`. |
+| The fleet's `SessionsChanged`, later | Review's input of the same meaning: which session works on which branch, as labels of its changes. |
 | Review's `ChangeMoved` and the others | Nothing yet. They are there for whoever comes: the factory, a notification. |
 | Review's `ChangeApproved` and `ChangesRequested`, later | Nothing while no factory owns the change. Otherwise an input of the factory that does: see [verdicts](#verdicts). |
 
@@ -143,22 +143,22 @@ It is in memory, and that is all it is for now.
 - **It keeps nothing.**
   An event that nobody took is gone, and a process that starts again starts with no events.
   A subscription that falls further behind than the bus holds misses the oldest events, is told how many, and goes on.
-  A feature therefore keeps what it must not lose in its own state, and brings itself up to date when it starts: review asks for the checkouts as they are, and does not wait for the next event.
+  A feature therefore keeps what it must not lose in its own state, and whoever states a whole set states it once when it starts.
 - **It is not the live stream.**
   The [live stream](control-plane.md#live-stream) of a feature carries its state to clients, a snapshot and then changes.
   The bus carries facts between features inside a daemon.
   The control server reads neither events nor the bus.
 - **It does not cross machines.**
-  Daemons exchange what they know as state: the [declared state](fleet.md#the-declared-fleet-a-sketch) of the fleet with its status, later, the diff of a worktree, and later a [finished review for a factory elsewhere](#verdicts-on-another-machine).
+  Daemons exchange what they know as state: the [declared state](fleet.md#the-declared-fleet-a-sketch) of the fleet with its status, later, and later a [finished review for a factory elsewhere](#verdicts-on-another-machine).
   Whether anything should travel over the mesh as an event is [open](../open-questions.md#events-across-machines), and nothing in the three milestones depends on it.
 
 ## What it replaces
 
 | Before | Now |
 |---|---|
-| A contract of review, `Checkouts`, that the daemon filled: "the next set of checkouts". | An event of the fleet that the root routes to review. A contract that only waits for the next value was a subscription. |
+| A contract of review, `Checkouts`, that the daemon filled, and then an event of the fleet, `CheckoutsChanged`. | Neither: review is built from pull requests alone. What review shows of a session, later, reaches it as an event that the root routes. |
 | The app sends two operations to get a review to a session. | It still does, for the key I press. What happens by itself when a review is finished is a route of the root. |
 | The event bus of `komrade-daemon` that feeds `GET /api/events`. | It stays as it is, for today's API. The new bus is beside it and does not use it. |
 
-The contracts that ask for something and get an answer stay contracts: the feed, the content, git's side, the stores.
+The contracts that ask for something and get an answer stay contracts: the feed, the content, review's clones, the stores.
 An event is for what a feature tells without being asked.

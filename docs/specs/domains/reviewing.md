@@ -33,8 +33,6 @@ A change is **unread** when it has no read mark, or when its head commit is anot
 - **New commits make it unread, and say how many.**
   Git counts them from the mark to the head.
   After a force-push that count means nothing, and the inbox shows that the branch was pushed again.
-- **Uncommitted changes do not make it unread.**
-  An agent at work would make it unread every few seconds.
 - **A change that is [below](changes.md#inbox) mine is never unread.**
   It is there for context.
 
@@ -45,8 +43,8 @@ The seen mark is the state up to which I have looked.
 - **Saying that I am done sets it**, with `R`, to the state I had on the screen.
   Later, finishing a [review](#reviews) sets it too.
 - **It names the state of the diff, and keeps the diff.**
-  A commit cannot name what I saw when part of it was uncommitted, and a commit can be gone after a force-push.
-  Review keeps the diff itself, in a file, so "new since my last look" needs neither a forge nor the old commits.
+  A commit can be gone from its forge after a force-push.
+  Review keeps the diff itself, so "new since my last look" needs neither a forge nor the old commits.
 - **Without one, everything is new.**
 
 ### Viewed mark
@@ -59,7 +57,7 @@ A file whose patch changed since is not viewed any more, whatever its name is.
 
 Review keeps the marks, and the diffs of the seen marks, in the [workspace](#the-workspace): one database.
 It writes them when a mark changes, and reads them once when it starts.
-The marks of a change go when its branch has had no checkout and no open pull request for `review.keep_marks`, 30 days until someone sets it.
+The marks of a change go when its branch has had no open pull request for `review.keep_marks`, 30 days until someone sets it.
 
 ## Content
 
@@ -74,21 +72,21 @@ The content of a change is everything about it that the inbox leaves out.
 | **Timeline** | Pushes, comments and merges on the forge, in the order they happened, and my own reviews among them. | The forge, and komrade. |
 | **Threads** | Each [thread](#threads) of my reviews. | komrade. |
 
-- **Git's parts are always there** for a change with a checkout.
-  The forge's parts are there when a forge knows the change and has been asked, and they say how old they are.
-- **A change without a checkout gets its commits and its files from its forge**, through the same contract as the rest, and review keeps the last ones it got.
+- **Git's parts are there once the head was fetched** into [review's own clone](changes.md#reviews-own-clone), and from then on without the internet.
+  The forge's parts are there when the forge has been asked, and they say how old they are.
 - **Content belongs to a state.**
   Review keeps it under the change and the state of its diff.
   Content of an older state is of no use for the files and is dropped.
-- **Content is fetched when a change is opened.**
-  Git's parts come through [`LocalChanges`](changes.md#what-git-knows), and the forge's through `PullRequestContent`, which the adapter of the forge fills.
-  The app shows git's parts as soon as they are there, and does not wait for the forge.
+- **Content is the live state of a change.**
+  The app follows [the change](../architecture/control-plane.md#the-live-state-of-a-change) it has open, and its content arrives on that stream: what review holds at once, and what it reads after.
+  The app never asks for content, and never asks again.
+- **Content is read while someone has the change open**, and only then.
+  Git's parts come through `Clones`, and the forge's through `PullRequestContent`, which the adapter of the forge fills.
+  The app shows each part as soon as it is there, and waits for none.
+  When the screen closes, review stops reading for that change.
 - **Opening is instant when the content is there.**
-  Review fetches the content of unread changes ahead, the newest first, as many as `review.fetch_ahead` says: 10 until someone sets it.
-  It does so only while someone follows its stream.
-- **The app asks, and asks again.**
-  It asks for the content of the change it opens, with one operation.
-  When the inbox says that this change moved, the app asks again, and review answers from what it holds or fetches what is missing.
+  Review fetches the heads of unread changes ahead, the newest first, as many as `review.fetch_ahead` says: 10 until someone sets it.
+  It does so only while someone follows the inbox.
 - **Review keeps the content of a bounded number of changes**, the ones opened last.
 
 What others wrote on a forge is part of its timeline: review shows it, and never answers it there.
@@ -99,12 +97,12 @@ The diff of a change is its files as hunks of lines.
 
 ```mermaid
 flowchart LR
-  P["Patch<br/>text from git, or from a forge"] --> F["File<br/>path · status · hunks"]
+  P["Patch<br/>text from git"] --> F["File<br/>path · status · hunks"]
   F --> H["Hunk<br/>a range of old and new lines"]
   H --> L["Line<br/>context · added · removed"]
 ```
 
-A patch is text in the unified format, and nothing in it says whether git or a forge wrote it.
+A patch is text in the unified format, as git writes it.
 Review parses each patch once, into files, hunks and lines.
 The app lays them out: **unified**, as one column, or **split**, as old on the left and new on the right, with a removed line next to the line that replaced it.
 Both the parsing and the layout are plain functions over text.
@@ -221,7 +219,7 @@ For review that is five kinds of thing, each an [aggregate](#aggregates) behind 
 |---|---|---|
 | `MarkStore` | Each change I marked | Its read mark, its seen mark and its viewed marks. |
 | `DiffStore` | Each diff that a mark or a review names | The patches, under the state that names them. |
-| `ForgeMemory` | Each watched repository | The last delivery of its forge. |
+| `ForgeMemory` | Each forge | Its last delivery: the pull requests that concern me there. |
 | `ContentMemory` | Each pull request I opened | What its forge last said of it in full. |
 | `ReviewStore`, with reviews | Each change I wrote about | Its review log. |
 
@@ -280,7 +278,7 @@ Invariants:
 
 ### Kept diff
 
-A diff that something refers to: a seen mark, a review, or the content of a pull request that no checkout of mine has.
+A diff that something refers to: a seen mark, or a review.
 
 | | |
 |---|---|
@@ -345,7 +343,7 @@ Decided:
 
 - A change opens on its files, the ones changed since my last look first.
 - New lines have a yellow edge, also after a force-push.
-- The diff comes from the checkout, uncommitted and unpushed work included.
+- The diff is the one of the pull request: what was pushed, read with git.
 - komrade is the source of truth for reviews: every review lives in komrade, anchored to commits, and is never posted to a forge.
 - Agents and the factory act on komrade's reviews, not on a forge's.
 - Reviews are kept durably, in the workspace: SQLite for now, behind contracts that one context defines for all stores.

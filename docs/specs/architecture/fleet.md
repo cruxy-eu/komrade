@@ -170,11 +170,11 @@ Installing and starting the daemon on a machine is the user's job.
 
 *Target.*
 The fleet has one machine until these exist.
-They are the fleet's own work, and [the plan](../plan.md) lists them only where it waits for them: [step 18](../plan.md#18-the-fleet-in-the-inbox) waits for the first two.
+They are the fleet's own work, and [the plan](../plan.md) lists them only where it waits for them: [step 19](../plan.md#19-the-fleet-in-the-inbox) waits for the first two.
 
 1. **A machine reports.**
    `komrade-protocol` gains the report of a machine: its projects, its worktrees with their branch and their [repository](../domains/fleet.md#repository), and its sessions with whether each is alive.
-   For komrade HQ it also carries [what git knows](../domains/changes.md#what-git-knows) of each change, and a daemon answers a request for the diff of one of its worktrees.
+   Review needs nothing more of it: a pull request is the same wherever its session runs.
    A daemon asks every machine it added, and keeps the last report of each.
 2. **The fleet view.**
    The merged reports, served to clients as [the sessions feature](control-plane.md#sessions-later).
@@ -236,9 +236,10 @@ A diff that a daemon sends to another one is for reading: it is shown, and never
 | CLI, picker → own daemon | Unix socket, today's API | Sessions, the overview, machines, pairing |
 | HQ → own daemon | Unix socket, the [control plane](control-plane.md) | Review, later the fleet view |
 | Menu bar item → own daemon | TCP on loopback | Health, and what to poll |
-| Daemon → daemon | The mesh, `komrade-protocol` | Pairing and reachability today; reports, starts, attach and the diff of a worktree later |
-| Daemon → GitHub | `komrade-github`, with my login | Pull requests, for the overview and for review. No review is sent. |
-| Daemon → Forgejo, later | Its adapter, with a token | Pull requests |
-| Daemon → its own worktrees | git | What each checkout holds: review's first source |
-| Feature → feature, in one daemon | The [event bus](events.md) | What happened: checkouts that changed, a change that moved |
+| Daemon → daemon | The mesh, `komrade-protocol` | Pairing and reachability today; reports, starts and attach later |
+| Daemon → GitHub | `komrade-github`, with my login | Pull requests, for the overview and for review: review asks when someone looks, and never at an interval. No review is sent. |
+| Daemon → Forgejo, later | Its adapter, with a token | Pull requests, once |
+| Forgejo → daemon, later | Webhooks, on a listener the home network reaches | What changed in a pull request |
+| Daemon → the git of a forge | `git fetch`, into review's own clones | The commits of a pull request, once for each head |
+| Feature → feature, in one daemon | The [event bus](events.md) | What happened: a change that moved, later which session works on which branch |
 | Machine ↔ machine, code | The forge | Branches |

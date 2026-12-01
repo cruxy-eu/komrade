@@ -98,6 +98,24 @@ h2{color:var(--text);font-size:15px;font-weight:600;letter-spacing:-.01em}
 .note b{display:block;color:var(--text);font-weight:600;margin-bottom:2px}
 .note p{color:var(--muted);font-size:12.5px}
 
+/* 0 · sources */
+.keys{display:flex;gap:22px;margin-bottom:18px;color:var(--muted);font-size:12px;flex-wrap:wrap}
+.keys i{display:inline-block;width:28px;height:0;vertical-align:middle;margin-right:7px}
+.k-stream{border-top:2px solid var(--green)} .k-ask{border-top:1px dashed var(--io)} .k-look{border-top:1px solid var(--sans)}
+.src{display:grid;grid-template-columns:150px 150px 210px 130px 280px 170px 260px 170px 240px;gap:16px 0;align-items:center;min-width:1760px}
+.src .ext{width:auto}
+.src .card{align-self:stretch}
+.src .wire{width:auto}
+.src .wire span{white-space:normal}
+.wire.stream i,.wire i.st{height:2px;background:var(--green)}
+.wire.stream i::after,.wire i.st::after{top:-2.5px;border-left-color:var(--green)}
+.wire.stream span:first-child,.wire .s-green{color:var(--green)}
+.wire.ask i{height:0;background:none;border-top:1px dashed var(--io)}
+.wire.ask i.l::after{top:-4px;border-right-color:var(--io)}
+.wire.ask span:first-child{color:var(--io)}
+.wire i.lk{background:var(--sans)}
+.wire i.lk::after{border-right-color:var(--sans)}
+
 /* 2 · fleet */
 .fleet{display:grid;grid-template-columns:minmax(0,1.45fr) minmax(0,1fr) 190px;gap:12px;align-items:stretch}
 .machine{padding:14px;border-radius:10px;border:1px solid var(--line-2);background:var(--panel)}
@@ -178,6 +196,7 @@ table.facts td:first-child{color:var(--text)}
   <div class="logo"></div>
   <div><b>komrade</b><small>HQ · target architecture · from docs/specs</small></div>
   <nav class="nav">
+    <a href="#sources">Sources</a>
     <a href="#flow">One change</a>
     <a href="#fleet">Fleet</a>
     <a href="#stream">Live stream</a>
@@ -195,17 +214,105 @@ table.facts td:first-child{color:var(--text)}
 
 <main>
 
+<!-- 0 · sources -->
+<section id="sources">
+  <h2>Where review gets its data</h2>
+  <p class="lead">The inbox and the review screen are built from <b>pull requests alone</b>. Inside komrade everything is a <b>stream</b>: a feed hands review what changed, and the control plane streams it to HQ. GitHub cannot tell komrade anything without a webhook, so <b>GitHub is asked when I look</b>, and never by the clock: what it said is shown with its age. A Forgejo at home <b>tells</b>. Every diff is read with git, in a clone that review keeps. The decisions are in <code>docs/specs/architecture/sources.md</code>.</p>
+
+  <div class="panel scroll">
+    <div class="keys">
+      <span><i class="k-stream"></i>a stream: the tail tells the head</span>
+      <span><i class="k-ask"></i>a question komrade asks, and when</span>
+      <span><i class="k-look"></i>following a stream says: I look</span>
+    </div>
+    <div class="src">
+
+      <div class="ext" style="grid-area:1/1">GitHub<small>cannot push:<br>no webhooks</small></div>
+      <div class="wire ask" style="grid-area:1/2/2/5"><span>one conditional request · If-None-Match</span><i class="l"></i><span>when HQ opens · when its window comes to the front · when a review screen opens · when I refresh · no timer</span></div>
+      <div class="card io" style="grid-area:1/5">
+        <h4>GitHub's adapter <span class="tag io">komrade_review_github</span></h4>
+        <p>It asks when review says that someone looks, and has no timer. It holds my open pull requests, and hands review the whole set after each answer.</p>
+        <div class="inner"><b>the set</b> <span class="tag sans">sans-IO</span><p>Which requests an event leads to, and what an answer changes.</p></div>
+        <div class="out">→ <span class="tag old">komrade-github</span> → GitHub</div>
+      </div>
+      <div class="wire stream" style="grid-area:1/6"><span>Delivered</span><i></i><span>my pull requests,<br>the whole set</span></div>
+
+      <div class="ext" style="grid-area:2/1;opacity:.75">Forgejo<small>at home · pushes ·<br>later</small></div>
+      <div class="wire stream" style="grid-area:2/2"><span>webhook</span><i></i><span>over the<br>home network</span></div>
+      <div class="card old" style="grid-area:2/3;opacity:.75">
+        <h4>Hook route <span class="tag old">komrade-daemon</span></h4>
+        <p>Checks the signature of each delivery, and hands it on.</p>
+      </div>
+      <div class="wire stream" style="grid-area:2/4"><span>the delivery</span><i></i></div>
+      <div class="card io" style="grid-area:2/5;border-style:dashed;opacity:.75">
+        <h4>Forgejo's adapter <span class="tag io">komrade_review_forgejo</span></h4>
+        <p>Later. The same contract, filled the other way: it asks once when it starts to work, and is told after that. No interval.</p>
+      </div>
+      <div class="wire stream" style="grid-area:2/6"><span>Delivered</span><i></i><span>the same contract:<br>PullRequestFeed</span></div>
+
+      <div class="ext" style="grid-area:3/1">The forge's git<small>refs/pull/N/head</small></div>
+      <div class="wire ask" style="grid-area:3/2/4/5"><span>git fetch pull/N/head</span><i class="l"></i><span>once for each new head · when a review screen is open on it, and ahead of time for a few unread ones</span></div>
+      <div class="card io" style="grid-area:3/5">
+        <h4>Review's clones <span class="tag io">komrade_review_git</span></h4>
+        <p>One bare clone for each repository, in komrade's data directory. Every diff is read here, with no network once its head was fetched.</p>
+        <div class="out">no worktree is read · no clone of mine is touched</div>
+      </div>
+      <div class="wire stream" style="grid-area:3/6"><span>Fetched</span><i></i><span>commits · patches</span></div>
+
+      <div class="card sans" style="grid-area:1/7/4/8">
+        <h4>Review <span class="tag sans">komrade_review</span></h4>
+        <p>The state machine. A row is a pull request that concerns me: one I opened, a draft of an agent among them, or one that asks for my review.</p>
+        <div class="state"><span>my pull requests</span><span>stacks</span><span>inbox</span><span>open changes</span></div>
+        <p style="margin-top:10px">It reads no clock and asks nobody. It cannot tell a feed that asks from a feed that is told.</p>
+        <div class="sig-line">handle(input, now) -&gt; Outputs</div>
+        <p>It tells each feed when someone looks, and at which pull requests: <code>FeedsWork</code>, <code>FeedsRest</code>, <code>LookAt</code>.</p>
+      </div>
+
+      <div class="wire" style="grid-area:1/8"><span class="s-green">inbox stream</span><i class="st"></i><div class="gap"></div><i class="l lk"></i><span>following it says:<br>someone looks</span></div>
+      <div class="card io" style="grid-area:1/9">
+        <h4>HQ: the inbox <span class="tag io">komrade_hq</span></h4>
+        <p>Followed while HQ has a window on the screen. A group says <code>GitHub · as of 14:02</code>: GitHub is asked again when the window comes to the front, or on refresh.</p>
+      </div>
+      <div class="wire" style="grid-area:2/8/4/9"><span class="s-green">change stream</span><i class="st"></i><div class="gap"></div><i class="l lk"></i><span>following it says:<br>this review is open</span></div>
+      <div class="card io" style="grid-area:2/9/4/10">
+        <h4>HQ: a review screen <span class="tag io">komrade_hq</span></h4>
+        <p>Opening a pull request follows the stream of that change, and closing it ends the stream. No operation says "open" or "close".</p>
+        <p style="margin-top:8px">Its content arrives on the stream: description, checks, timeline, commits, files.</p>
+        <div class="out">a subject stream of the control plane</div>
+      </div>
+
+    </div>
+  </div>
+
+  <div class="notes">
+    <div class="panel note"><b>Pull requests only</b><p>Nothing watches a file system, installs a git hook or reads a worktree. An agent is followed through the draft pull request it opens when it starts, and pushes to as it goes. What is not pushed is not seen.</p></div>
+    <div class="panel note"><b>GitHub is asked, Forgejo tells</b><p>Both adapters fill one contract, <code>PullRequestFeed</code>, which is a stream. GitHub's asks on events, so what it said goes stale while a screen stays open and I do nothing. An adapter that asks at an interval, or a bot that listens to webhooks, could replace it later, and review would not change.</p></div>
+    <div class="panel note"><b>The forge says which commits, git says what is in them</b><p>No forge hands over a diff. Review fetches the head of a pull request into its own clone once, and reads every diff there, so what was fetched works without the internet.</p></div>
+  </div>
+
+  <div class="panel" style="margin-top:10px">
+    <table class="facts">
+      <tr><th>While</th><th>GitHub's adapter</th><th>Forgejo's adapter, later</th><th>Review's clones</th></tr>
+      <tr><td>HQ is closed</td><td>Asks nothing.</td><td>Does nothing.</td><td>Fetch nothing.</td></tr>
+      <tr><td>The inbox is followed</td><td>Asks when HQ opens, when its window comes to the front, and on refresh: which pull requests I opened, and which ask for my review.</td><td>Asks once, then applies each webhook.</td><td>Fetch ahead the heads of a few unread pull requests.</td></tr>
+      <tr><td>A review screen opens</td><td>Asks once: that pull request, and the checks of its head.</td><td>Nothing more: it is told.</td><td>Fetch that head when the clone does not have it, and read its diff.</td></tr>
+      <tr><td>A screen stays open, and I do nothing</td><td>Asks nothing. What it said is shown with its age.</td><td>Is told, so it stays current.</td><td>Fetch nothing.</td></tr>
+      <tr><td>The review screen closes</td><td>Nothing more for that pull request.</td><td>—</td><td>Keep what was fetched.</td></tr>
+    </table>
+  </div>
+</section>
+
 <!-- 1 · flow -->
 <section id="flow">
-  <h2>One change, from the worktree to the screen</h2>
-  <p class="lead">Review is a <b>state machine</b> inside the home daemon, and the app is a state machine inside a gpui shell. One task owns each. The task waits, the state machine decides: every arrow into it is an <code>Input</code>, every arrow out is an <code>Output</code>. <b>Git is the source it needs</b>; a forge only adds.</p>
+  <h2>One change, from the forge to the screen</h2>
+  <p class="lead">Review is a <b>state machine</b> inside the home daemon, and the app is a state machine inside a gpui shell. One task owns each. The task waits, the state machine decides: every arrow into it is an <code>Input</code>, every arrow out is an <code>Output</code>. <b>Review is built from pull requests</b>, and git reads every diff.</p>
 
   <div class="panel scroll">
     <div class="flow">
 
-      <div class="exts"><div class="ext">Worktrees<small>of my sessions</small></div><div class="ext" style="opacity:.7">GitHub<small>a forge · optional</small></div><div class="ext" style="opacity:.45">Forgejo<small>a forge · later</small></div></div>
+      <div class="exts"><div class="ext">The forge's git<small>pull/N/head</small></div><div class="ext">GitHub<small>a forge · is asked</small></div><div class="ext" style="opacity:.45">Forgejo<small>a forge · tells · later</small></div></div>
 
-      <div class="wire mid" style="width:132px"><span>git reads</span><i class="l"></i><div class="gap"></div><i></i><span>states · diffs</span><div class="gap"></div><i></i><span>pull requests</span></div>
+      <div class="wire mid" style="width:132px"><span>git fetch</span><i class="l"></i><div class="gap"></div><span>asked when I look</span><i class="l"></i><div class="gap"></div><i></i><span>webhooks, later</span></div>
 
       <div class="task">
         <div class="task-h">Home daemon <span class="tag io">komrade daemon · async</span><small>the daemon of the machine the app runs on</small></div>
@@ -213,60 +320,60 @@ table.facts td:first-child{color:var(--text)}
 
           <div class="col">
             <div class="card io">
-              <h4>Git's side <span class="tag io">komrade_review_git</span></h4>
-              <p>What each checkout holds against its base: commits, unpushed and uncommitted work. Needs nothing outside the machine.</p>
-              <div class="out">→ <span class="tag old">komrade-git</span> → the worktrees</div>
+              <h4>Review's clones <span class="tag io">komrade_review_git</span></h4>
+              <p>One bare clone for each repository. Fetches the head of a pull request once, and reads its commits and its diff there. Reads no worktree.</p>
+              <div class="out">→ <span class="tag old">komrade-git</span> → review's own clones</div>
             </div>
-            <div class="card io" style="border-style:dashed">
+            <div class="card io">
               <h4>GitHub's adapter <span class="tag io">komrade_review_github</span></h4>
-              <p>Optional. Adds pull requests: number, title, checks, description. Takes no review.</p>
-              <div class="inner"><b>schedule</b> <span class="tag sans">sans-IO</span><p>Which repository is next, and when.</p></div>
+              <p>Brings the pull requests that concern me. It asks GitHub when someone looks, with conditional requests and no timer. Takes no review.</p>
+              <div class="inner"><b>the set</b> <span class="tag sans">sans-IO</span><p>What an answer changes in my pull requests.</p></div>
               <div class="out">→ <span class="tag old">komrade-github</span> → GitHub</div>
             </div>
             <div class="card io" style="border-style:dashed;opacity:.6">
               <h4>Forgejo's adapter <span class="tag io">komrade_review_forgejo</span></h4>
-              <p>Later. The same contracts.</p>
+              <p>Later. The same contracts, told by webhooks.</p>
               <div class="out">→ Forgejo's API → Forgejo</div>
             </div>
           </div>
 
-          <div class="wire mid"><span>LocalChangesChanged</span><i></i><span>Delivered</span><i></i><div class="gap"></div><i class="l"></i><span>ReadDiff</span><i class="l"></i><span>Watch · Fetch</span></div>
+          <div class="wire mid"><span>Fetched</span><i></i><span>Delivered</span><i></i><div class="gap"></div><i class="l"></i><span>Fetch</span><i class="l"></i><span>LookAt · AskNow</span></div>
 
           <div class="card sans grow">
             <h4>Review <span class="tag sans">komrade_review + komrade_review_diff</span></h4>
             <p>One value, one entry point. It names no forge, never reads a file, never looks at a clock.</p>
             <div class="sig-line">fn handle(&amp;mut self, input: Input, now: Instant) -&gt; Outputs</div>
             <p>Holds:</p>
-            <div class="state"><span>changes</span><span>stacks</span><span>checkouts</span><span>inbox</span><span>marks</span><span>content</span><span>reviews, later</span></div>
+            <div class="state"><span>changes</span><span>stacks</span><span>inbox</span><span>open changes</span><span>marks</span><span>content</span><span>reviews, later</span></div>
             <div class="feeds-h">Driven by one task <span class="tag io" style="margin-left:6px">komrade_review_server</span></div>
             <p style="margin-top:4px">It hands review one input at a time, carries out the outputs, maps review's types to the wire's and tells review the time.</p>
             <div class="feeds-h">Events <span class="tag io" style="margin-left:6px">komrade_events</span></div>
-            <p style="margin-top:4px"><code>Emit(ChangeMoved)</code> goes on the bus, and later the verdicts: <code>ChangeApproved</code>, <code>ChangesRequested</code>. The daemon routes the fleet's <code>CheckoutsChanged</code> in, with one exhaustive match.</p>
+            <p style="margin-top:4px"><code>Emit(ChangeMoved)</code> goes on the bus, and later the verdicts: <code>ChangeApproved</code>, <code>ChangesRequested</code>. The daemon routes every event with one exhaustive match, and later the fleet's, which say which session works on which branch.</p>
           </div>
 
-          <div class="wire mid"><span>operation</span><i class="l"></i><div class="gap"></div><i></i><span>Publish · Answer</span></div>
+          <div class="wire mid"><span>operation</span><i class="l"></i><span>followers</span><i class="l"></i><div class="gap"></div><i></i><span>Publish · Answer</span></div>
 
           <div class="card io" style="flex:none;width:176px">
             <h4>Control plane <span class="tag io">komrade_control_server</span></h4>
-            <p>Carries any feature. Reads operations, sends states, keeps a backlog per client, counts followers.</p>
+            <p>Carries any feature. Reads operations, sends states, keeps a backlog per client, counts the followers of the inbox and of each open change.</p>
             <div class="inner"><b>backlog</b> <span class="tag sans">sans-IO</span><p>When a client gets a resync.</p></div>
           </div>
         </div>
 
         <div class="feeds-h">The contracts of review, declared in <code>komrade_review</code>. The stores are defined by one workspace context, with SQLite behind them: <code>komrade_workspace</code>, <code>komrade_workspace_sqlite</code></div>
         <div class="feeds">
-          <div class="feed"><b>LocalChanges</b><code><u>←</u> WatchCheckouts · ReadDiff</code><code><em>→</em> LocalChangesChanged</code><small>komrade_review_git. The one source review needs.</small></div>
-          <div class="feed"><b>PullRequestFeed</b><code><u>←</u> Watch · AskNow</code><code><em>→</em> Delivered · FeedFailed</code><small>the adapter of each forge. Optional.</small></div>
-          <div class="feed"><b>PullRequestContent</b><code><u>←</u> Fetch</code><code><em>→</em> ContentArrived</code><small>the adapter of each forge. Optional.</small></div>
+          <div class="feed"><b>PullRequestFeed</b><code><u>←</u> FeedsWork · LookAt · AskNow</code><code><em>→</em> Delivered · FeedFailed</code><small>the adapter of each forge. A stream: one adapter asks, one is told.</small></div>
+          <div class="feed"><b>Clones</b><code><u>←</u> Fetch</code><code><em>→</em> Fetched · FetchFailed</code><small>komrade_review_git. Every diff, from review's own clones.</small></div>
+          <div class="feed"><b>PullRequestContent</b><code><u>←</u> ReadContent</code><code><em>→</em> ContentArrived</code><small>the adapter of each forge. Description, checks, timeline: never a diff.</small></div>
           <div class="feed"><b>PullRequestMerge</b><code><u>←</u> Merge, later</code><code>&nbsp;</code><small>the one thing a forge is asked to do</small></div>
           <div class="feed"><b>MarkStore · DiffStore</b><code><u>←</u> SaveMarks · SaveDiff</code><code><em>→</em> MarksLoaded · DiffLoaded</code><small>stores of the workspace. Each saves one aggregate root, whole.</small></div>
           <div class="feed"><b>ForgeMemory · ContentMemory</b><code><u>←</u> SaveKnownPullRequests</code><code><em>→</em> ForgeMemoryLoaded</code><small>stores of the workspace. What a forge last said, shown as old.</small></div>
           <div class="feed"><b>ReviewStore</b><code><u>←</u> SaveReviewLog, later</code><code><em>→</em> ReviewLogLoaded</code><small>a store of the workspace: the review log of a change. No forge ever.</small></div>
-          <div class="feed" style="border-style:solid;border-color:var(--line-2);background:none"><b>Not a contract</b><code><em>→</em> CheckoutsChanged</code><code>&nbsp;</code><small>an event of the fleet, routed by the daemon</small></div>
+          <div class="feed" style="border-style:solid;border-color:var(--line-2);background:none"><b>Not a contract</b><code><em>→</em> SessionsChanged, later</code><code>&nbsp;</code><small>an event of the fleet, routed by the daemon: the session of a change, as a label</small></div>
         </div>
       </div>
 
-      <div class="wire wide"><span>POST operations</span><i class="l"></i><div class="gap"></div><i></i><span>GET stream</span><span style="color:var(--faint)">/api/review/…</span><span style="color:var(--faint)">Unix socket · JSON</span></div>
+      <div class="wire wide"><span>POST operations</span><i class="l"></i><div class="gap"></div><i></i><span>GET streams</span><span style="color:var(--faint)">/api/review/…</span><span style="color:var(--faint)">Unix socket · JSON</span></div>
 
       <div class="task app">
         <div class="task-h">HQ <span class="tag io">komrade_hq · gpui</span></div>
@@ -274,7 +381,7 @@ table.facts td:first-child{color:var(--text)}
           <div class="card io" style="flex:none;width:162px">
             <h4>Client</h4>
             <span class="tag io">komrade_review_client</span>
-            <p style="margin-top:6px"><code>send&lt;O&gt;</code> and a <code>LiveStream</code>.</p>
+            <p style="margin-top:6px"><code>send&lt;O&gt;</code>, the stream of the inbox, and the stream of each open change.</p>
           </div>
           <div class="card sans grow">
             <h4>App state <span class="tag sans">komrade_hq_state</span></h4>
@@ -290,7 +397,7 @@ table.facts td:first-child{color:var(--text)}
   </div>
 
   <div class="notes">
-    <div class="panel note"><b>Git first, a forge second</b><p>What a session changed is in its worktree, and review reads it there. A forge adds a pull request's number, title and checks when it can be asked. With no forge, or with GitHub down, everything here still works, and what the forge last said is shown as old.</p></div>
+    <div class="panel note"><b>Pull requests only</b><p>The inbox is the pull requests that concern me, drafts of agents among them. A forge says which commits each holds, and git reads them in a clone that review keeps. With GitHub down, what it last said is shown as old, and every diff that was fetched still opens.</p></div>
     <div class="panel note"><b>komrade owns reviews</b><p>Comments, threads and verdicts are kept in komrade's workspace: SQLite for now, behind a context that defines every store. No contract of a forge takes a review, so none can be posted. Agents act on what komrade holds.</p></div>
     <div class="panel note"><b>Events decouple the features</b><p>A feature states what happened as a closed enum of events. The composition root routes each one to the inputs of whoever reacts. The bus is in memory, behind a seam.</p></div>
   </div>
@@ -299,7 +406,7 @@ table.facts td:first-child{color:var(--text)}
 <!-- 2 · fleet -->
 <section id="fleet">
   <h2>Where each part runs in a fleet</h2>
-  <p class="lead">A session, its worktree and its pull request may be on three computers. They are joined by <b>repository and branch</b>, never by a path. The app follows review where I sit, a session elsewhere reaches it as a <b>checkout</b>, and my marks and reviews are in one <b>workspace</b>.</p>
+  <p class="lead">A session, its worktree and its pull request may be on three computers. They are joined by <b>repository and branch</b>, never by a path. The app follows review where I sit, a pull request is the same wherever its session runs, and my marks and reviews are in one <b>workspace</b>.</p>
 
   <div class="fleet">
     <div class="machine">
@@ -309,12 +416,12 @@ table.facts td:first-child{color:var(--text)}
       <div class="box"><b>Home daemon</b>
         <div class="rowx">
           <span class="b sans">Review<small>inbox · marks</small></span>
-          <span class="a">← events</span>
+          <span class="a">← events, later:<br>session labels</span>
           <span class="b old">Fleet view<small>every machine's report</small></span>
           <span class="a">←</span>
           <span class="b old">sessions · worktrees<small>of the laptop</small></span>
         </div>
-        <div class="rowx"><span class="b io">Git's side<small>in the worktrees</small></span><span class="b io" style="border-style:dashed">A forge's adapter<small>optional</small></span><span class="a">⇢ forges</span><span class="b sans">Workspace<small>marks · reviews · SQLite</small></span></div>
+        <div class="rowx"><span class="b io">Review's clones<small>one for each repository</small></span><span class="b io">A forge's adapter<small>asks, or is told</small></span><span class="a">⇢ forges</span><span class="b sans">Workspace<small>marks · reviews · SQLite</small></span></div>
       </div>
     </div>
 
@@ -323,16 +430,16 @@ table.facts td:first-child{color:var(--text)}
       <div class="box"><b>Daemon</b>
         <div class="rowx">
           <span class="b old">sessions · worktrees<small>each says its repository and branch</small></span>
-          <span class="b io">Git's side<small>reads them for the laptop</small></span>
+          <span class="a">agents push to the forge,<br>and open a draft</span>
         </div>
         <div class="rowx"><span class="b sans" style="opacity:.45">Review<small>mounted, nobody follows</small></span></div>
       </div>
-      <div class="rowx"><span class="a">mesh · komrade-protocol → its report, and the diff of a worktree (later)</span></div>
+      <div class="rowx"><span class="a">mesh · komrade-protocol → its report (later)</span></div>
       <div class="rowx"><span class="a">the relay is on the home network already: the mesh stays as it is</span></div>
     </div>
 
     <div class="machine" style="border-style:dashed">
-      <h4>Forges <small>optional</small></h4>
+      <h4>Forges <small>where pull requests live</small></h4>
       <div class="rowx"><span class="b x">GitHub</span><span class="b x" style="opacity:.6">Forgejo<small>later</small></span></div>
       <div class="rowx"><span class="b x">pull requests<small>number · title · checks</small></span></div>
       <div class="rowx"><span class="a">no review of mine<br>is ever sent here</span></div>
@@ -357,8 +464,8 @@ table.facts td:first-child{color:var(--text)}
   <div class="panel" style="margin-top:12px">
     <table class="facts">
       <tr><th>Fact</th><th>Lives</th><th>Known by</th></tr>
-      <tr><td>What a session changed: commits, unpushed, uncommitted</td><td>In the worktree, on its machine</td><td>The daemon of that machine, through git</td></tr>
-      <tr><td>A worktree and the branch it has checked out</td><td>On its machine</td><td>The daemon of that machine, then the fleet view</td></tr>
+      <tr><td>What a pull request changes</td><td>In the commits its forge has, and in review's clone once fetched</td><td>Review, through git</td></tr>
+      <tr><td>A session and the branch it works on</td><td>On its machine</td><td>The daemon of that machine, then the fleet view</td></tr>
       <tr><td>Whether a session is alive</td><td>On its machine</td><td>The daemon of that machine</td></tr>
       <tr><td>A pull request, its checks, its description</td><td>On its forge</td><td>Review, through that forge's adapter, and from what it kept</td></tr>
       <tr><td>My reviews: comments, threads, verdicts</td><td>In komrade's workspace, on one machine</td><td>Review, in the daemon that holds it: for now the home daemon</td></tr>
@@ -370,11 +477,11 @@ table.facts td:first-child{color:var(--text)}
   <div class="panel" style="margin-top:12px">
     <table class="facts">
       <tr><th>Without the internet it still works</th><th>From</th><th>It needs the internet</th></tr>
-      <tr><td>The inbox of my sessions, with their stacks</td><td>The checkouts, and git</td><td rowspan="5" style="vertical-align:top;color:var(--text-2)">Anything new from GitHub.<br>The diff of a pull request that no checkout of mine has and review never fetched.<br>Merging on GitHub, <code>git push</code> and <code>git fetch</code> to it.<br>A machine of mine that is not at home.</td></tr>
-      <tr><td>Every diff of a checkout, and what is new since my last look</td><td>Git, and the diff review kept</td></tr>
+      <tr><td>The inbox as the forges last told it, shown as old</td><td>The workspace</td><td rowspan="5" style="vertical-align:top;color:var(--text-2)">Anything new from GitHub.<br>The diff of a pull request whose head review never fetched.<br>Merging on GitHub, <code>git push</code> and <code>git fetch</code> to it.<br>A machine of mine that is not at home.</td></tr>
+      <tr><td>Every diff whose head was fetched, and what is new since my last look</td><td>Review's clones, and the diff review kept</td></tr>
       <tr><td>Reviews: writing, reading, handing one to a session</td><td>The workspace</td></tr>
-      <tr><td>Machines at home: their sessions and their diffs</td><td>The mesh, whose relay is at home</td></tr>
-      <tr><td>What a forge last said</td><td>The workspace, shown as old</td></tr>
+      <tr><td>A Forgejo at home, and machines at home</td><td>The home network, and the mesh, whose relay is at home</td></tr>
+      <tr><td>The description, checks and timeline of a pull request I opened a screen of</td><td>The workspace, shown as old</td></tr>
     </table>
   </div>
 </section>
@@ -437,7 +544,7 @@ const CRATES = [
   {id:"komrade_hq", row:"app", kind:"io", step:1, deps:["komrade_hq_state","komrade_review_client","komrade_control_client","komrade-dirs"],
    text:"The binary: the gpui window, its elements, its theme, and the dispatch of keys to commands. Runs the tasks that send operations and follow the stream. Decides nothing that the state can decide."},
   {id:"komrade", row:"app", kind:"old", step:0, deps:["komrade-daemon","komrade_review_git","komrade_review_github","komrade_workspace","komrade_workspace_sqlite","komrade_events","komrade_review","komrade_review_server","komrade-machine","komrade-session-picker","komrade-tmux","komrade-net","komrade-github","komrade-dirs","komrade-logging"],
-   text:"The CLI and `komrade daemon`. It builds the concrete parts: the polling feed, the content, review's configuration, and hands them to the daemon."},
+   text:"The CLI and `komrade daemon`. It builds the concrete parts: review's clones, the adapter of each forge, the workspace, review's configuration, and hands them to the daemon."},
   {id:"komrade-dev", row:"app", kind:"old", step:0, deps:["komrade-daemon","komrade_review","komrade_review_server","komrade_review_memory","komrade_workspace"],
    text:"The development daemon: the same daemon over seeded sessions, and review over komrade_review_memory, with seeded pull requests."},
   {id:"komrade-console", row:"app", kind:"old", step:0, gone:5, deps:["komrade-api-client"],
@@ -445,53 +552,53 @@ const CRATES = [
   {id:"komrade-menubar", row:"app", kind:"old", step:0, deps:["komrade-api-client","komrade-dirs"],
    text:"The macOS menu bar item: whether the daemon is active, and what it polls. Not changed."},
   // host
-  {id:"komrade-daemon", row:"host", kind:"old", step:0, deps:["komrade_control_server","komrade_review","komrade_review_server","komrade_events","komrade-machine","komrade-git","komrade-github","komrade-net","komrade-api-server"],
-   text:"The host and the composition root. It serves the control plane on its Unix socket, mounts review, holds the event bus and the one function that routes every event to the inputs it becomes, and puts its checkouts on the bus. Its overview for the picker stays as it is."},
+  {id:"komrade-daemon", row:"host", kind:"old", step:0, deps:["komrade_control_server","komrade_review","komrade_review_server","komrade_events","komrade-machine","komrade-github","komrade-net","komrade-api-server"],
+   text:"The host and the composition root. It serves the control plane on its Unix socket, mounts review, holds the event bus and the one function that routes every event to the inputs it becomes. It hands review nothing of its sessions. Later it serves the route that takes a Forgejo's webhooks. Its overview for the picker stays as it is."},
   // io edge
   {id:"komrade_control_server", row:"io", kind:"io", step:6, deps:["komrade_control_api"],
-   text:"HTTP and WebSocket in front of any feature: operations with the right status, the snapshot and the changes of a live state, a backlog per client, pings, the count of followers. What it decides about a backlog is sans-IO code."},
+   text:"HTTP and WebSocket in front of any feature: operations with the right status, the snapshot and the changes of a live state, a backlog per client, pings, the count of followers, for a feature and for each subject it serves a stream of. What it decides about a backlog is sans-IO code."},
   {id:"komrade_control_client", row:"io", kind:"io", step:6, deps:["komrade_control_api"],
    text:"`send<O: Operation>` returns the answer or the error of the operation, and a failure of the transport is a `SendError`. Opens and follows a live stream. Over a Unix socket."},
   {id:"komrade_review_server", row:"io", kind:"io", step:8, deps:["komrade_review","komrade_review_api","komrade_control_server","komrade_control_api","komrade-kernel"],
-   text:"The edge of review inside a daemon: the one task that owns the state machine. It follows git's side and each forge's feed, hands review's events on, binds the operations, publishes changes and tells review the time. It is handed the forges of the machine, which may be none. It writes no file and names no bus."},
+   text:"The edge of review inside a daemon: the one task that owns the state machine. It follows each forge's feed, asks review's clones for commits, hands review's events on, binds the operations, publishes the inbox and each followed change, and tells review the time. It is handed the forges of the machine, which may be none. It writes no file and names no bus."},
   {id:"komrade_review_client", row:"io", kind:"io", step:8, deps:["komrade_review_api","komrade_control_client","komrade_control_api"],
    text:"A typed facade over the control client: one method for each operation of review, and the live stream of the inbox."},
-  {id:"komrade_review_github", row:"io", kind:"io", step:12, deps:["komrade_review","komrade-github","komrade-kernel"],
-   text:"GitHub as a forge of review, and an optional source: its feed (polling first, webhooks later), the forge's part of the content, later merging. It reaches GitHub through komrade-github alone. It takes no review: no contract hands it one."},
-  {id:"komrade_review_forgejo", row:"io", kind:"io", step:21, later:true, deps:["komrade_review","komrade-kernel","Forgejo"],
-   text:"Later. Forgejo as a forge of review: the same contracts, over Forgejo's API, for each host of [review.forges]."},
-  {id:"komrade_workspace_sqlite", row:"io", kind:"io", step:11, deps:["komrade_workspace","komrade_review","komrade-kernel"],
-   text:"The stores of a workspace in one SQLite database, workspace.db. Each store loads and saves whole aggregate roots: the marks of a change, a kept diff, what a forge last said of a repository and of a pull request, later the review log of a change. It does not build on komrade-store-sqlite."},
+  {id:"komrade_review_github", row:"io", kind:"io", step:10, deps:["komrade_review","komrade-github","komrade-kernel"],
+   text:"GitHub as a forge of review: its feed, the forge's part of the content, later merging. GitHub cannot tell komrade anything without a webhook, so the feed asks, with conditional requests, when review says that someone looks. It has no timer. It reaches GitHub through komrade-github alone. It takes no review: no contract hands it one."},
+  {id:"komrade_review_forgejo", row:"io", kind:"io", step:20, later:true, deps:["komrade_review","komrade-kernel","Forgejo"],
+   text:"Later. Forgejo as a forge of review: the same contracts, over Forgejo's API, for each host of [review.forges]. Its feed is told, by the webhooks the daemon hands it, and never asks at an interval."},
+  {id:"komrade_workspace_sqlite", row:"io", kind:"io", step:13, deps:["komrade_workspace","komrade_review","komrade-kernel"],
+   text:"The stores of a workspace in one SQLite database, workspace.db. Each store loads and saves whole aggregate roots: the marks of a change, a kept diff, what a forge last said of my pull requests and of each one I opened, later the review log of a change. It does not build on komrade-store-sqlite."},
   {id:"komrade_events", row:"io", kind:"io", step:8, deps:[],
    text:"The seam of the event bus: the contract of a bus, and the bus in memory. It knows no event. A bus on Redis or Kafka can fill the same contract later."},
-  {id:"komrade_review_git", row:"io", kind:"io", step:10, deps:["komrade_review","komrade-git","komrade-kernel"],
-   text:"Git's side of review: what each checkout holds against its base, unpushed and uncommitted work included. A state of each, and the commits and the diff of the one that is opened. It is the one source review needs, and it never asks a forge."},
+  {id:"komrade_review_git", row:"io", kind:"io", step:12, deps:["komrade_review","komrade-git","komrade-kernel"],
+   text:"Review's own clones: one bare clone for each repository. It fetches the head of a pull request once, and reads the commits and the diff between a base and a head. It reads no worktree and touches no clone of mine."},
   {id:"komrade_review_memory", row:"io", kind:"io", step:8, deps:["komrade_review","komrade-kernel"],
-   text:"The contracts of review in memory, for tests and the steps over fake data: checkouts and what git knows of them from a list, a forge that delivers what it is handed or stays silent, and the stores of review in memory. Its async bodies keep it out of the sans-IO komrade_review."},
-  {id:"komrade_sessions_server", row:"io", kind:"io", step:15, later:true, deps:["komrade_sessions","komrade_sessions_api","komrade_control_server","komrade_control_api","komrade-machine","komrade-net","komrade-kernel"],
+   text:"The contracts of review in memory, for tests and the steps over fake data: a forge that delivers what it is handed or stays silent, clones that hold commits from a list, and the stores of review in memory. Its async bodies keep it out of the sans-IO komrade_review."},
+  {id:"komrade_sessions_server", row:"io", kind:"io", step:16, later:true, deps:["komrade_sessions","komrade_sessions_api","komrade_control_server","komrade_control_api","komrade-machine","komrade-net","komrade-kernel"],
    text:"Later. The edge of the fleet view: its own machine through komrade-machine, the others through the mesh."},
-  {id:"komrade_sessions_client", row:"io", kind:"io", step:15, later:true, deps:["komrade_sessions_api","komrade_control_client","komrade_control_api"],
+  {id:"komrade_sessions_client", row:"io", kind:"io", step:16, later:true, deps:["komrade_sessions_api","komrade_control_client","komrade_control_api"],
    text:"Later. A typed facade for the fleet, for the app."},
   // app state
   {id:"komrade_hq_state", row:"state", kind:"sans", step:1, deps:["komrade_review_api","komrade_review_diff","komrade_control_api","komrade-kernel"],
    text:"The app as state: selection, the arrangement of the inbox, search, panels, focus mode, the palette, commands and keymap, the undo history, settings, the connection. Tested without a window."},
   // feature apis
   {id:"komrade_review_api", row:"api", kind:"sans", step:8, deps:["komrade_control_api","komrade-kernel"],
-   text:"What review says over the control plane, as types of its own: every operation with its answer and its error, the inbox as live state, the content. Its tests fix the JSON."},
-  {id:"komrade_sessions_api", row:"api", kind:"sans", step:15, later:true, deps:["komrade_control_api","komrade-kernel"],
+   text:"What review says over the control plane, as types of its own: every operation with its answer and its error, the inbox as live state, and the change as a subject whose live state is its content. Its tests fix the JSON."},
+  {id:"komrade_sessions_api", row:"api", kind:"sans", step:16, later:true, deps:["komrade_control_api","komrade-kernel"],
    text:"Later. The fleet view as live state, and the operations the app needs on a session. Next to komrade-api-spec, not in its place."},
   // logic
   {id:"komrade_review", row:"logic", kind:"sans", step:7, deps:["komrade_review_diff","komrade-kernel"],
-   text:"Review as a state machine: changes with git's side and the forge's side, stacks, the inbox, marks, content, and later my reviews. Its words name no forge, and it works with none. It declares its contracts, the stores it needs as one trait, and its events, ReviewEvent."},
-  {id:"komrade_workspace", row:"logic", kind:"sans", step:11, deps:["komrade_review"],
+   text:"Review as a state machine: the pull requests that concern me as changes, stacks, the inbox, which changes someone has open, marks, content, and later my reviews. Its words name no forge, and it knows no session and no worktree. It declares its contracts, the stores it needs as one trait, and its events, ReviewEvent."},
+  {id:"komrade_workspace", row:"logic", kind:"sans", step:13, deps:["komrade_review"],
    text:"The workspace context: one trait that defines the stores of every feature. It holds no store and no implementation. The composition root writes a context and picks what is behind each store."},
   {id:"komrade_review_diff", row:"logic", kind:"sans", step:3, deps:[],
    text:"The diff as plain functions over text: a patch as files, hunks and lines, what is new between two diffs, where a thread sits in a new diff, and a hunk laid out as one column or two. It does not know whether a forge or git wrote a patch."},
-  {id:"komrade_sessions", row:"logic", kind:"sans", step:15, later:true, deps:["komrade-kernel"],
+  {id:"komrade_sessions", row:"logic", kind:"sans", step:16, later:true, deps:["komrade-kernel"],
    text:"Later. The fleet view as a state machine: the report of each machine, merged under a revision."},
   // control types
   {id:"komrade_control_api", row:"types", kind:"sans", step:6, deps:[],
-   text:"The control plane as types that every feature shares: the Operation trait, RequestError, the messages of a live stream, the revision and the run. It knows no feature."},
+   text:"The control plane as types that every feature shares: the Operation trait, RequestError, the messages of a live stream, the Subject trait for a stream of one subject, the revision and the run. It knows no feature."},
   {id:"komrade-kernel", row:"types", kind:"old", step:0, deps:[],
    text:"The shared kernel: SessionId, and the Repository, the key that joins a worktree on any machine to a pull request."},
   // existing
@@ -506,11 +613,11 @@ const CRATES = [
   {id:"komrade-tmux", row:"old", kind:"old", step:0, deps:["komrade-pty","komrade-tmux-layout"],
    text:"tmux: the commands, TmuxPtyBackend, windows. Every session is a tmux session on the default server."},
   {id:"komrade-git", row:"old", kind:"old", step:0, deps:[],
-   text:"Git behind a contract, with gitoxide. It gains the remote of a clone, the merge base, and the diff between a commit and the work tree, for checkouts and local changes."},
+   text:"Git behind a contract, with gitoxide. It gains making a bare clone, fetching refs into it, the merge base, and the diff between two commits, for review's clones."},
   {id:"komrade-check-git", row:"old", kind:"old", step:0, deps:["komrade-machine","komrade-session","komrade-git"],
    text:"The git checks that report the state of a session."},
   {id:"komrade-github", row:"old", kind:"old", step:0, deps:["GitHub"],
-   text:"GitHub: the one crate where GitHub lives in komrade. How it reaches GitHub is its own matter, today the gh CLI. It gains what GitHub's adapter asks of it. Its lookup per worktree and its cache for the overview stay as they are."},
+   text:"GitHub: the one crate where GitHub lives in komrade. How it reaches GitHub is its own matter, today the gh CLI. It gains what GitHub's adapter asks of it, as conditional requests. Its lookup per worktree and its cache for the overview stay as they are."},
   {id:"komrade-net", row:"old", kind:"old", step:0, deps:["komrade-protocol"],
    text:"The mesh, and the only crate that knows iroh."},
   {id:"komrade-protocol", row:"old", kind:"old", step:0, deps:[],
@@ -559,10 +666,11 @@ const ROWS = [
 const STEPS = [
   [1,"A window with the inbox, over fake data"],[2,"The checks"],[3,"The diff, over fake data"],[4,"Panels, focus mode, the overview and ⌘K"],
   [5,"Remove the dropped crates"],[6,"The control plane"],[7,"Review as a state machine"],[8,"Review on the control plane"],
-  [9,"The app follows the stream"],[10,"Checkouts and changes from git"],[11,"Read, unread and since my last look"],[12,"Pull requests from GitHub"],
-  [13,"The content of a pull request. Milestone 1: what my sessions changed"],[14,"Reviews"],[15,"The sessions feature"],[16,"Sessions in the app"],
-  [17,"Merging through a forge. Milestone 2: reviews"],[18,"The fleet in the inbox"],[19,"Changes on other machines. Milestone 3: the fleet"],
-  [20,"GitHub by webhooks"],[21,"Forgejo"],
+  [9,"The app follows the stream"],[10,"Pull requests from GitHub"],[11,"The review screen as a stream"],[12,"The diff from git"],
+  [13,"Read, unread and since my last look"],[14,"The overview of a pull request. Milestone 1: what my sessions changed"],
+  [15,"Reviews"],[16,"The sessions feature"],[17,"Sessions in the app"],
+  [18,"Merging through a forge. Milestone 2: reviews"],[19,"The fleet in the inbox. Milestone 3: the fleet"],
+  [20,"Forgejo"],
 ];
 
 const map = document.getElementById("map"), svg = document.getElementById("lines"), insp = document.getElementById("insp");
