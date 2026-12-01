@@ -237,7 +237,7 @@ A diff that a daemon sends to another one is for reading: it is shown, and never
 | HQ → own daemon | Unix socket, the [control plane](control-plane.md) | Review, later the fleet view |
 | Menu bar item → own daemon | TCP on loopback | Health, and what to poll |
 | Daemon → daemon | The mesh, `komrade-protocol` | Pairing and reachability today; reports, starts and attach later |
-| Daemon → GitHub | `komrade-github`, with my login | Pull requests, for the overview and for review: review asks with conditional requests, while someone looks. No review is sent. |
+| Daemon → GitHub | `komrade-github`, with my login | Pull requests, for the overview and for review: review asks when someone looks, and never at an interval. No review is sent. |
 | Daemon → Forgejo, later | Its adapter, with a token | Pull requests, once |
 | Forgejo → daemon, later | Webhooks, on a listener the home network reaches | What changed in a pull request |
 | Daemon → the git of a forge | `git fetch`, into review's own clones | The commits of a pull request, once for each head |

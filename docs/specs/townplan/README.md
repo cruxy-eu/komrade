@@ -49,7 +49,7 @@ flowchart TB
   FL -.->|which session works on which branch, an event, later| HO
   HO -->|routes events| RV
   GIT["git<br/>in review's own clones"] -->|what a pull request holds| RV
-  AG -->|my pull requests, asked while someone looks| RV
+  AG -->|my pull requests, asked when I look| RV
   AF -.->|my pull requests, told by webhooks| RV
   HO -->|mounts| RV
   FA -.->|starts sessions| FL
@@ -144,7 +144,7 @@ No type of review names a forge, a key of its API or an HTTP status.
 
 An adapter fills two contracts of review for its forge: the [feed](../domains/changes.md#the-feed) of pull requests, and the content of one pull request.
 The feed is a stream, and how an adapter fills it is its own matter.
-GitHub cannot tell komrade anything without a webhook, so GitHub's adapter asks, with conditional requests, while someone looks.
+GitHub cannot tell komrade anything without a webhook, so GitHub's adapter asks, when someone looks, and never by the clock.
 A Forgejo at home tells its adapter, with webhooks.
 Swapping one way for the other changes nothing in review, the control plane or the app.
 

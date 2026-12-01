@@ -61,7 +61,7 @@ The app arranges what review hands it.
 - **A stack is drawn as a tree**, each change indented under the one it is stacked on.
 - **A draft is a row like any other**, marked as a draft.
   An agent's work is in the inbox from the draft it opens when it starts.
-- **A group says when its forge last answered**, or since when it cannot be reached.
+- **A group says when its forge last answered**, `GitHub · as of 14:02`, or since when it cannot be reached.
   See [the status of a forge](changes.md#the-status-of-a-forge).
 
 ## Panels
@@ -204,7 +204,9 @@ The app follows two kinds of live stream of its [home](fleet.md#mesh) daemon.
 
 - **Opening a review screen is following its change, and closing it ends the stream.**
   The app sends no operation for either.
-- **The content of the open change arrives on its stream**, and moves by itself when its pull request does.
+- **The content of the open change arrives on its stream.**
+- **The app sends `refresh` when its window comes to the front**, and when I press its key.
+  A forge that cannot tell komrade anything is asked then, and what it said before is shown with its age.
 - **The app asks for nothing by the clock.**
 
 | State | The app shows |

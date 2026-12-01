@@ -12,12 +12,12 @@ Everything about review feedback comes after it, and nothing in the first milest
 
 | Milestone | komrade can | Steps |
 |---|---|---|
-| **1. What my sessions changed** | List the pull requests that concern me as an inbox, with their stacks, drafts among them. Keep the list current while I look. Show what each one changes, from git, and its overview. Show what is new since my last look. | 1 to 14 |
+| **1. What my sessions changed** | List the pull requests that concern me as an inbox, with their stacks, drafts among them. Ask the forges when I look, and say how old what they said is. Show what each one changes, from git, and its overview. Show what is new since my last look. | 1 to 14 |
 | **2. Reviews** | Take my feedback: comments, suggestions, threads and verdicts, kept durably by komrade. Hand a review to the session that wrote the code. | 15 to 18 |
 | **3. The fleet** | Do it for sessions on other machines. | 19 |
 | **Later** | Speak to a Forgejo, which tells komrade what changes. | 20 |
 
-Steps 10 to 14 follow [where review gets its data](architecture/sources.md): the inbox is pull requests, every source reaches review as a stream, and a forge is asked only while someone looks.
+Steps 10 to 14 follow [where review gets its data](architecture/sources.md): the inbox is pull requests, every source reaches review as a stream, a forge is asked only when someone looks, and nothing runs by the clock.
 An agent is followed through the draft pull request it opens when it starts.
 
 Milestone 1 is used every day from step 13.
@@ -213,13 +213,13 @@ Delivers:
   Its tests hand in deliveries alone.
 - `komrade_review_api`, `komrade_review_server` and `komrade_review_memory` follow that change, `komrade-daemon` loses `SessionsEvent`, and `komrade-dev` seeds pull requests alone.
 - `komrade-github` gains conditional requests, next to what it has: the open pull requests its login opened, the ones that ask for its review, one pull request, and the checks of a commit, each with the `ETag` of the last answer, and what an answer says about waiting.
-- `komrade_review_github`, GitHub as a [forge](domains/changes.md#forges) of review, with its [feed](domains/changes.md#githubs-feed): it asks every `review.github.poll_interval` while it works, and nothing while it rests.
-  Which requests to make, what an answer changes in the set it holds, and how long to wait are sans-IO code with their tests.
+- `komrade_review_github`, GitHub as a [forge](domains/changes.md#forges) of review, with its [feed](domains/changes.md#githubs-feed): it asks when it starts to work and when review asks it to, and never by the clock.
+  Which requests an event leads to, and what an answer changes in the set it holds, are sans-IO code with their tests.
   It reaches GitHub through `komrade-github` alone, and reads at most `review.pull_request_limit` pull requests.
 - The step checks what [the design assumes](architecture/sources.md#github-is-asked) of GitHub's answers, and how `komrade-github` speaks HTTP.
 - `komrade daemon` builds GitHub's adapter and mounts review.
 - In the app: the real inbox of my pull requests, with numbers, titles, checks and stacks, drafts marked, the ones that ask for my review, and when GitHub last answered on each group.
-  The app follows the inbox while it has a window on the screen.
+  The app follows the inbox while it has a window on the screen, and sends `refresh` when that window comes to the front.
 
 Nobody asks GitHub while no app is open.
 What GitHub last said is in memory until [step 13](#13-read-unread-and-since-my-last-look) keeps it.
@@ -234,9 +234,9 @@ Delivers:
 - `komrade_review_api`: the change as a subject, and its live state: the summary of its pull request now, and its content as the next steps add it.
 - In `komrade_review`: the followers of each change, and `LookAt`, which hands each feed the pull requests that someone has open.
 - `komrade_review_server` serves the stream of each followed change.
-- `komrade_review_github` asks for a pull request that someone has open, and for the checks of its head, every `review.github.poll_interval`.
+- `komrade_review_github` asks for a pull request, and for the checks of its head, when someone opens it.
 - In the app: opening a change follows its stream, and closing it ends the stream.
-  The strip of the open change moves by itself.
+  The strip of the open change shows what its forge says as of that moment.
 
 Nothing is asked about a pull request that nobody has open, beyond what the inbox needs.
 
@@ -391,7 +391,7 @@ It has no step, and nothing is designed for it.
 | `komrade_control_api`, `komrade_control_server`, `komrade_control_client` | 6, and subject streams in 11 |
 | `komrade_review_api` | 8 |
 | `komrade_review` | 7, and 10 for what goes |
-| `komrade_review_feed_poll` | 10 and 11, as the feed inside `komrade_review_github`: conditional requests, while someone looks |
+| `komrade_review_feed_poll` | None: nothing polls. The feed inside `komrade_review_github` asks on events, in 10 and 11. |
 | `komrade_review_server` and `komrade_review_client`, and the daemon mounting the review feature | 8, 10 |
 | The sidebar, live | 9, 10 |
 | Pull request detail | 11, 14 |

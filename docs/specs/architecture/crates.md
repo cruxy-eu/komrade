@@ -165,14 +165,14 @@ Of the logic, the app state names `komrade_review_diff` alone.
 | `komrade_review_client` | A typed facade over `komrade_control_client` for review: one method for each operation, the live stream of the inbox, and the stream of one change. It re-exports the types of `komrade_review_api` that its methods name. This crate does IO. | `komrade_review_api`, `komrade_control_client`, `komrade_control_api` |
 | `komrade_review_git` | [Review's own clones](../domains/changes.md#reviews-own-clone), through `komrade-git`: one bare clone for each repository, at the directory it is handed. It fetches the head of a pull request and its base branch from the address and the ref it is given, keeps each fetched head under a ref, and reads the commits and the diff between a base and a head as patches. It fills the contract `Clones`. It reads no worktree, finds no clone of mine and writes into none, and it knows no pull request and never asks a forge's API. This crate does IO. | `komrade_review`, `komrade-git`, `komrade-kernel` |
 | `komrade_review_memory` | The [contracts of review](#the-contracts-of-review) in memory, for tests and for the steps that run over fake data: a forge that delivers the pull requests and the content it is handed, or stays silent, clones that hold the commits and patches of a list, and the stores of review in memory. An implementation of an async contract has an async body, so this code cannot sit in `komrade_review`: it is a crate of its own, and it is not sans-IO, although it touches nothing outside its process. This crate does IO. | `komrade_review`, `komrade-kernel` |
-| `komrade_review_github` | GitHub as a [forge](../domains/changes.md#forges) of review. It fills the contracts of a forge for `github.com`: the [feed](../domains/changes.md#githubs-feed), which asks GitHub with conditional requests every `review.github.poll_interval` while someone looks, the forge's part of the [content](../domains/reviewing.md#content) of a pull request, and later merging. GitHub cannot tell komrade anything without a webhook, so this adapter polls, and it is the one place in review that runs by the clock. It reaches GitHub through `komrade-github` alone: it runs no `gh` and opens no connection. It turns what GitHub says into review's words, and what GitHub refuses into the errors of the contracts. It takes no review: no contract hands it one. The schedule of its questions is sans-IO code: which requests to make while what is looked at, what an answer changes in the set it holds, and how long to wait when GitHub asks to. This crate does IO. | `komrade_review`, `komrade-github`, `komrade-kernel` |
+| `komrade_review_github` | GitHub as a [forge](../domains/changes.md#forges) of review. It fills the contracts of a forge for `github.com`: the [feed](../domains/changes.md#githubs-feed), the forge's part of the [content](../domains/reviewing.md#content) of a pull request, and later merging. GitHub cannot tell komrade anything without a webhook, so its feed asks, with conditional requests, when review says that someone looks: when it starts to work, when a pull request is opened on a review screen, and when it is asked to. It has no timer. It reaches GitHub through `komrade-github` alone: it runs no `gh` and opens no connection. It turns what GitHub says into review's words, and what GitHub refuses into the errors of the contracts. It takes no review: no contract hands it one. Which requests an event leads to, and what an answer changes in the set it holds, is sans-IO code. This crate does IO. | `komrade_review`, `komrade-github`, `komrade-kernel` |
 | `komrade_review_forgejo` | Later. Forgejo as a forge of review: the same contracts for each Forgejo host of `[review.forges]`, over Forgejo's API, with the token the configuration names. Its [feed](../domains/changes.md#forgejos-feed) is told: it asks once when it starts to work, and applies the webhooks that the daemon hands it after that. It hands the daemon the route that takes them. This crate does IO. | `komrade_review`, `komrade-kernel` |
 
 Review has two kinds of source, and each adapter has one way to what it reads:
 
 | Adapter | Reads | Through | Fills | How it hears |
 |---|---|---|---|---|
-| `komrade_review_github` | GitHub, `github.com` | `komrade-github`, which is where GitHub lives in komrade. | `PullRequestFeed`, `PullRequestContent`, later `PullRequestMerge` | It asks, at an interval, while someone looks. |
+| `komrade_review_github` | GitHub, `github.com` | `komrade-github`, which is where GitHub lives in komrade. | `PullRequestFeed`, `PullRequestContent`, later `PullRequestMerge` | It asks, when someone looks. No timer. |
 | `komrade_review_forgejo`, later | A Forgejo, by its host | Forgejo's API, over HTTP, from the adapter itself. | `PullRequestFeed`, `PullRequestContent` | It is told, by webhooks. |
 | `komrade_review_git` | Review's own clones, and the git of each forge | `komrade-git` | `Clones` | It is asked: fetch this head, read this diff. |
 | `komrade_review_memory` | Nothing: it holds what a test hands it. | — | All of them | — |
@@ -313,7 +313,7 @@ The sketch shows the shape of the interface, not its final names.
 - **An operation is answered by an output.**
   Nothing an operation asks for waits for a forge or for a fetch: what arrives later comes on a stream.
 - **Review sets no timer.**
-  When to ask a forge is a matter of its adapter: GitHub's asks at an interval while someone looks, and Forgejo's is told.
+  Neither does an adapter: GitHub's asks when review says that someone looks, and Forgejo's is told.
   Review reads the time for what it remembers: when a repository was last current, and when a mark may go.
 - **Review names a repository, and the edge finds its forge.**
   An output that concerns a forge carries the repository, whose host says which forge it is.
@@ -436,7 +436,7 @@ The crates that do IO are async, and run on Tokio.
 | `komrade_workspace_sqlite` | One database file. |
 | `komrade_events` | None outside its process: the bus in memory awaits its own channels. |
 | `komrade_review_client` | Nothing of its own: it calls `komrade_control_client`. |
-| `komrade_review_github` | One timer, for its poll interval while someone looks, and GitHub through `komrade-github`. |
+| `komrade_review_github` | GitHub through `komrade-github`. No timer. |
 | `komrade_review_forgejo`, later | HTTP to a Forgejo, and the webhooks the daemon hands it. No timer. |
 | `komrade_review_git` | Review's clones, and `git fetch`, through `komrade-git`. No timer. |
 | `komrade_review_memory` | None outside its process: it awaits its own channels. |
@@ -444,7 +444,7 @@ The crates that do IO are async, and run on Tokio.
 | `komrade_hq` | The window, the keys, timers, and files of its own. |
 
 - **The edge waits, and a sans-IO crate decides.**
-  A task in the edge waits for a channel, a timer or a process.
+  A task in the edge waits for a channel, a stream or a process.
   Then it calls a state machine with what happened.
   That call never waits, so it runs inside the task.
 - **GitHub and git are asked on the blocking pool.**
@@ -545,7 +545,7 @@ The sans-IO rule, the fleet and what Tom decided since change it in these places
 |---|---|---|
 | The inbox is the pull requests of my sessions. | The inbox is the pull requests that concern me: the ones I opened, drafts of agents among them, and the ones that ask for my review. Review knows no session. | Tom decided on pull requests alone, and an agent is followed through its draft. |
 | Every diff comes from GitHub. | Every diff comes from git: `komrade_review_git` fetches the head of a pull request into a clone that review keeps, and reads it there. | Tom: "GitHub can go down, so I want things to work offline on my own network/fleet." |
-| `komrade_review_feed_poll`, later `komrade_review_feed_webhook`: the feed is swapped. | One adapter crate for each forge, `komrade_review_github` now and `komrade_review_forgejo` later. GitHub's asks, with conditional requests while someone looks, and Forgejo's is told by webhooks. | Tom runs a Forgejo too, and decided against webhooks of GitHub for now. |
+| `komrade_review_feed_poll`, later `komrade_review_feed_webhook`: the feed is swapped. | One adapter crate for each forge, `komrade_review_github` now and `komrade_review_forgejo` later. GitHub's asks when someone looks, with no timer, and Forgejo's is told by webhooks. | Tom runs a Forgejo too, and decided against webhooks of GitHub and against polling. |
 | The feed polls `gh` through `komrade-github`. | GitHub's adapter reaches GitHub through `komrade-github` alone, and no adapter runs `gh`. | Tom: "github goes via komrade_github crate, not gh". |
 | Review actions: approve, request changes, comment, on GitHub. | Reviews are komrade's own. `komrade_review` holds them, the workspace keeps them, and no contract of a forge takes one. Merging is a separate contract, `PullRequestMerge`. | Tom: "I am doing reviews in our own komrade review thing and the agentic software factory will work based on my reviews in komrade, not the ones in GitHub." |
 | `komrade_review` holds the cache, the stacks and the feed port. | It also holds the inbox, the marks, the content and the reviews, as one state machine. | What the inbox is, is logic, so it belongs in a sans-IO crate, and one stream then brings rows that are complete. |

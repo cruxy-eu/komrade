@@ -23,16 +23,21 @@ The other children of a change below mine are not listed: they are someone else'
 A forge now tells review of the pull requests that concern me alone, so a change below mine that someone else opened is not known.
 The question comes back when a feed brings more than that.
 
-#### How often GitHub is asked
+#### When GitHub is asked
 
 GitHub cannot tell komrade anything without a webhook, and Tom decided against webhooks for now.
-So GitHub's adapter asks, with conditional requests, while someone looks.
-How often?
+So GitHub's adapter asks.
+When, while a screen stays open?
 
-**Recommendation: once a minute, as `review.github.poll_interval`.**
-It is how far a row can be behind GitHub.
-An answer that did not change costs no rate limit, so the price is that komrade wakes once a minute while HQ is open.
-[Where review gets its data](architecture/sources.md#github-is-asked) has the trade-off.
+**Recommendation: on events alone, with no timer.**
+GitHub is asked when HQ opens, when its window comes to the front, when a review screen opens and when I press refresh.
+The group says `GitHub · as of 14:02`.
+While a screen stays open and I do nothing, what it shows goes stale: a push and a check that finishes show at the next event.
+
+The other way is to ask every minute while a screen is followed, with conditional requests.
+A row is then never more than a minute behind, and komrade has a timer, which is what Tom ruled out.
+It fits behind the same contract, so it can come later without a change to review.
+[Where review gets its data](architecture/sources.md#github-is-asked) has both.
 
 #### Which pull requests ask for my review
 
@@ -49,6 +54,15 @@ May review fetch the heads of unread pull requests before I open them?
 **Recommendation: yes, for as many as `review.fetch_ahead` says, 10, while the inbox is followed.**
 It is what makes a diff open at once, and what makes a pull request I did not open yet readable without the internet.
 Without it nothing is fetched until a review screen opens.
+
+#### Review's own clones
+
+A diff is read with git, so the commits of a pull request have to be in a clone on the machine.
+May review keep a bare clone of its own for each repository, in komrade's data directory?
+
+**Recommendation: yes.**
+It costs disk once for each repository, and one fetch for each new head.
+The other way is to fetch into the clones I work in: that writes refs into them, and komrade would have to find them, which is the scanning that is ruled out.
 
 #### The session of a pull request
 
@@ -268,10 +282,11 @@ These were put to Tom while the specs were written, or came from him.
 | The inbox and the review screen are built from pull requests alone, of GitHub and of a Forgejo. Nothing watches a file system, installs a git hook or reads a worktree to find or follow a change. This replaces "a checkout is listed with its diff, whether it has a pull request or not". | Tom decided, after: "Perhaps we should only work based on pull requests." | [Change](domains/changes.md#change) |
 | An agent is followed through a draft pull request, which it opens when it starts and pushes to as it goes. | Tom decided. It is a convention of the agent. | [Where review gets its data](architecture/sources.md#following-an-agent) |
 | Inside komrade everything is a stream: a feed hands review what changed, and the control plane streams it to HQ. | Tom decided. | [The feed](domains/changes.md#the-feed), [the control plane](architecture/control-plane.md#live-stream) |
-| No webhook of GitHub is used. GitHub's adapter asks, with conditional requests at an interval, behind the same contract. | Tom decided. "Maybe later I will create a bot that listens to webhooks, but right now let's not." | [GitHub's feed](domains/changes.md#githubs-feed) |
+| No webhook of GitHub is used. GitHub's adapter asks, behind the same contract. | Tom decided. "Maybe later I will create a bot that listens to webhooks, but right now let's not." | [GitHub's feed](domains/changes.md#githubs-feed) |
 | A Forgejo at home may push: its webhooks reach the daemon on the home network. | Tom decided. | [Forgejo's feed](domains/changes.md#forgejos-feed) |
 | Work happens only while someone looks: the inbox while it is followed, and one pull request while its review screen is open. | Tom: "it doesn't need to happen all the time, only when I am reviewing". | [Work only while someone looks](architecture/sources.md#3-work-only-while-someone-looks) |
-| A diff works without the internet: the head of a pull request is fetched into a clone on the machine, once. | Tom decided. | [Review's own clone](domains/changes.md#reviews-own-clone) |
+| A diff works without the internet: the head of a pull request is fetched into a clone on the machine, once. Which clone is [open](#reviews-own-clones). | Tom decided. | [Review's own clone](domains/changes.md#reviews-own-clone) |
+| Nothing polls, and nothing runs at an interval. `review.checkout_interval`, `review.local_change_interval` and `review.poll_interval` are gone. | Tom: "I don't want polling/intervals.. only streams". | [Where review gets its data](architecture/sources.md#where-a-clock-is-involved) |
 | Review is generic over forges. One adapter for each kind of forge: GitHub's asks, and Forgejo's is told. A repository's forge follows from its remote. | Tom will run a Forgejo in his homelab next to GitHub. | [Forges](domains/changes.md#forges) |
 | A forge is detected from the host of a repository's `origin` remote. `github.com` is GitHub and needs no configuration. Any other forge is named once, by host, with its kind and its token, in the global `~/.config/komrade/config.toml`, and never in a repository's `.komrade.toml`. A host that is neither has no forge, and its repositories work from git alone. | Tom: "just have it in my global config and detect from the remote. GitHub is from github.com, that does not even need to be configured, and Forgejo will be something on my home network / cruxy.eu domain." | [Forge](domains/fleet.md#forge) |
 | GitHub is reached through `komrade-github` alone. | Tom: "github goes via komrade_github crate, not gh". | [Every forge sits behind its own adapter](townplan/README.md#every-forge-sits-behind-its-own-adapter) |

@@ -4,7 +4,7 @@ Review knows the pull requests that concern me.
 A forge tells it which there are, and git tells it what is in each of them.
 It arranges them into stacks, and picks what concerns me into the inbox.
 
-Everything reaches review as a stream, and a forge is asked only while someone looks.
+Everything reaches review as a stream, and a forge is asked only when someone looks.
 [Where review gets its data](../architecture/sources.md) has the decisions behind this document.
 
 This document covers what review knows about many changes at once.
@@ -188,7 +188,7 @@ Each forge has a **status**, which the inbox shows on the groups of its reposito
 | Status | Meaning |
 |---|---|
 | Asking | The forge has not answered in this run. The group shows what was kept from the last run. |
-| Current | The forge answered, or told. The status names when. |
+| Current | The forge answered, or told. The status names when: `GitHub · as of 14:02`. |
 | Old | The forge cannot be reached, or refuses. The status says why, and since the first failure after the last answer, and the group keeps what was last known. |
 
 A repository has a group for as long as it has a change in the inbox.
@@ -223,7 +223,7 @@ Review speaks to a forge through two contracts, and knows nothing of what is beh
 
 | Forge | Reached through | Its feed |
 |---|---|---|
-| GitHub | The crate `komrade-github`, and nothing else. | It is asked: GitHub cannot tell komrade anything. |
+| GitHub | The crate `komrade-github`, and nothing else. | It is asked, when I look: GitHub cannot tell komrade anything. |
 | Forgejo | Its own adapter, over Forgejo's API. Later. | It tells: its webhooks reach the daemon on the home network. |
 
 ## The feed
@@ -240,7 +240,7 @@ A feed is a stream: review follows it, and never asks it for a value.
   A feed works while someone [follows the live stream](../architecture/control-plane.md#followers) of the inbox, and rests while nobody does.
   A feed that comes out of a rest brings itself up to date at once.
 - **Review says which pull requests are open on a review screen.**
-  A feed keeps each of them as current as its forge allows, for as long as someone [follows that change](../architecture/control-plane.md#the-live-state-of-a-change).
+  A feed brings each of them up to date when someone starts to [follow that change](../architecture/control-plane.md#the-live-state-of-a-change), and keeps it as current as its forge allows after that.
 - **A delivery is the whole of one forge.**
   It holds the summary of every open pull request that concerns me there, as the forge has them at that moment.
   Review replaces what it held, builds the stacks again and tells its followers what changed.
@@ -251,7 +251,7 @@ A feed is a stream: review follows it, and never asks it for a value.
   Review decides on three of them: I am not signed in to the forge, the forge asks to wait, or the forge cannot be reached.
   Each one leaves what was known in place, and makes the status of the forge *old*.
 - **Review can ask a forge now.**
-  It does so when I ask for a refresh.
+  It does so when I ask for a refresh, and when the window of the app comes to the front.
 - **How a feed knows is its adapter's own matter.**
   One is told by its forge, and one has to ask.
   Either way it hands over the whole of its forge, and review cannot tell the two apart.
@@ -259,16 +259,17 @@ A feed is a stream: review follows it, and never asks it for a value.
 ### GitHub's feed
 
 GitHub can tell only through webhooks, and komrade uses none.
-So GitHub's adapter asks: this is polling, and it is the one place in review that runs by the clock.
+So GitHub's adapter asks, when something says that I look, and never by the clock.
 
 It asks with conditional requests, through `komrade-github`, with the login that crate has.
 An answer that did not change is a `304`: it carries no body and counts against no rate limit.
 
-| While | It asks, every `review.github.poll_interval` |
+| Event | It asks |
 |---|---|
-| Nobody follows review | Nothing. |
-| The inbox is followed | Which open pull requests I opened, and which ask for my review. For each pull request whose checks still run: how they stand. |
-| A change is followed | That pull request, and the checks of its head. |
+| The inbox gets its first follower: HQ opens | Which open pull requests I opened, and which ask for my review. |
+| The window of HQ comes to the front | The same. The app sends `refresh` for it. |
+| A change gets its first follower: its review screen opens | That pull request, and the checks of its head. |
+| I press refresh | Everything above, for what is followed. |
 
 ```mermaid
 sequenceDiagram
@@ -282,29 +283,33 @@ sequenceDiagram
   A->>G: my open pull requests?
   G-->>A: 200, with an ETag
   A->>R: Delivered, the whole set
-  Note over A: one poll interval
-  A->>G: my open pull requests? If-None-Match
-  G-->>A: 304, nothing changed
-  Note over A: one poll interval
+  Note over Q,G: Nothing is asked while nothing happens.<br/>The group says: GitHub · as of 14:02
+  Q->>R: refresh: the window came to the front
+  R->>A: ask now
   A->>G: my open pull requests? If-None-Match
   G-->>A: 200, pull request 104 has a new head
   A->>R: Delivered, the whole set
+  Q->>R: follows the change of pull request 104
+  R->>A: look at pull request 104
+  A->>G: pull request 104, and its checks? If-None-Match
+  G-->>A: 304, nothing changed
   Q->>R: closes its window
   R->>A: rest
-  Note over A: asks nothing
 ```
 
-- **A row is up to one interval behind GitHub**, and so is the pull request I have open.
-- **The adapter obeys what GitHub says about waiting**: an `X-Poll-Interval`, a `Retry-After`, a rate limit that ran out.
-  Review hears that the forge asks to wait, and until when.
+- **What GitHub said is as of the last event**, and the group says when: `GitHub · as of 14:02`.
+- **It goes stale while a screen stays open and I do nothing.**
+  A push and a check that finishes show when I come back to the window, or press refresh.
+  That is the price of no timer where a forge cannot tell.
+- **The adapter obeys what GitHub says about waiting**: a `Retry-After`, a rate limit that ran out.
+  Review hears that the forge asks to wait, and until when, and the next event after that asks again.
 - **Nothing is asked while no app is open.**
 
 | Setting | Meaning | Default |
 |---|---|---|
-| `review.github.poll_interval` | The time between two rounds of questions to GitHub, while someone looks. | 60 seconds |
 | `review.pull_request_limit` | The most open pull requests read of one forge. | 200 |
 
-A bot that listens to GitHub's webhooks could fill the same contract later, and nothing in review would change.
+Two things can replace this adapter later, behind the same contract, and nothing in review would change: one that asks at an interval while someone looks, and a bot that listens to GitHub's webhooks.
 
 ### Forgejo's feed
 
@@ -388,8 +393,9 @@ Decided:
 
 - The inbox is built from pull requests alone: the ones I opened, drafts among them, and the ones that ask for my review.
 - An agent is followed through the draft pull request it opens when it starts.
-- Everything reaches review as a stream, and a forge is asked only while someone looks.
-- GitHub is asked, with conditional requests at an interval, and no webhook of GitHub is used.
+- Everything reaches review as a stream, and work happens only while someone looks.
+- No webhook of GitHub is used, so GitHub is asked.
+- Nothing in review runs by the clock.
 - A Forgejo at home tells, through its webhooks.
 - A diff comes from git, in a clone that review keeps, and works without the internet once its head was fetched.
 - What a forge last said is kept, and shown as old when the forge cannot be asked.
@@ -398,8 +404,10 @@ Decided:
 
 Open, and written here as its recommendation says:
 
-- [How often GitHub is asked.](../open-questions.md#how-often-github-is-asked)
-  This document asks once a minute.
+- [When GitHub is asked.](../open-questions.md#when-github-is-asked)
+  This document asks on events, and lets what GitHub said go stale in between.
+- [Whether review keeps its own clones.](../open-questions.md#reviews-own-clones)
+  This document keeps one for each repository.
 - [Which pull requests ask for my review.](../open-questions.md#which-pull-requests-ask-for-my-review)
   This document takes the ones that name me.
 - [Whether review fetches ahead.](../open-questions.md#fetching-ahead)

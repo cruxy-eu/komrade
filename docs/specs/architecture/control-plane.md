@@ -133,7 +133,7 @@ The control server counts them, for the feature and for each subject, and tells 
 
 Review uses the counts as its signal to work.
 While the inbox has a follower, its [feeds](../domains/changes.md#the-feed) work, and review fetches ahead.
-While a change has a follower, review reads the content of that pull request, fetches its head, and tells the feed of its forge to keep it current.
+When a change gets a follower, review reads the content of that pull request, fetches its head, and tells the feed of its forge that someone has it open.
 With no follower at all, nothing is asked and nothing is fetched.
 The sessions feature can use the counts the same way.
 
@@ -271,6 +271,7 @@ An operation arrives with the step of [the plan](../plan.md) that builds what it
 
 `refresh` answers once review has asked, and not once the forges have answered: what they say comes on the live stream.
 A repository is known when review holds a change of it.
+The app sends `refresh` when I press its key, and when its window comes to the front: a forge that cannot tell is asked when I look, and never by the clock.
 
 No operation returns the content of a change.
 A client follows [the change](#the-live-state-of-a-change), and its content arrives there.
@@ -310,7 +311,7 @@ Its live state is its [content](../domains/reviewing.md#content): the summary of
 | `left` | The change is no longer known: its pull request was merged or closed. |
 
 - **Following a change is what makes review work on it.**
-  Review reads the forge's part, fetches the head into [its clone](../domains/changes.md#reviews-own-clone) when it is not there, and tells the feed of its forge to keep the pull request current.
+  Review reads the forge's part, fetches the head into [its clone](../domains/changes.md#reviews-own-clone) when it is not there, and tells the feed of its forge that the pull request is open: a forge that has to be asked is asked then.
 - **The snapshot holds what review has**, at once: what was kept from the last time, marked with how old it is.
   The messages after it bring what was read since.
 - **When the last follower leaves, that work stops.**

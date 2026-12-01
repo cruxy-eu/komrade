@@ -31,7 +31,7 @@ flowchart LR
   FJ(["Forgejo, later"])
 
   subgraph daemon["Home daemon"]
-    KG["komrade-github"] --> AG["GitHub's adapter<br/>feed · content<br/>asks while someone looks"]
+    KG["komrade-github"] --> AG["GitHub's adapter<br/>feed · content<br/>asks when I look"]
     AF["Forgejo's adapter<br/>feed · content<br/>takes webhooks"]
     AG -->|my pull requests| RV
     AF -.-> RV
@@ -58,7 +58,7 @@ flowchart LR
 | Component | Responsibility |
 |---|---|
 | **Review** | Hold the pull requests that concern me, build the stacks, compute the inbox, keep the marks, hold the content of the changes someone has open, and work out what is new in a diff. Later, hold my reviews. It is a state machine: it does no IO and never waits. |
-| **A forge's adapter** | Speak to one kind of [forge](../domains/changes.md#forges) for review: bring the open pull requests that concern me there, as a stream, and the forge's part of the content of one pull request. GitHub's asks GitHub while someone looks, through `komrade-github` alone. Forgejo's is told, by webhooks. |
+| **A forge's adapter** | Speak to one kind of [forge](../domains/changes.md#forges) for review: bring the open pull requests that concern me there, as a stream, and the forge's part of the content of one pull request. GitHub's asks GitHub when someone looks, through `komrade-github` alone, and has no timer. Forgejo's is told, by webhooks. |
 | **Review's clones** | Keep one bare clone for each repository, fetch the head of a pull request into it once, and read its commits and its diff there, through git. Nothing of mine is read: no worktree and no clone I work in. |
 | **Event bus** | Carry what a feature says happened to the daemon's routing, which turns it into inputs of other features. In memory. See [events](events.md). |
 | **Workspace** | Keep what must outlive the process: the marks, what each forge last said, and my reviews. One context defines its stores, and SQLite is behind them for now. |
@@ -106,6 +106,10 @@ flowchart LR
   The control plane counts the followers of the inbox, and of each change.
   Review tells each feed to work while the inbox has one, and which pull requests someone has open.
   Nothing is asked, and nothing is fetched, while no app is open.
+- **Nothing runs by the clock.**
+  A forge that can tell, tells.
+  GitHub cannot, so it is asked when something says that I look: the app opens, its window comes to the front, a review screen opens, I press refresh.
+  In between, what GitHub said is shown with its age.
   That is review's own signal: the idle timer of the session overview plays no part.
 - **A diff comes from git.**
   A forge names the commits of a pull request, and git reads them in a clone that review keeps.
@@ -151,7 +155,8 @@ flowchart TB
 
 ## One change, end to end
 
-An agent pushes two commits to the draft pull request it opened when it started, and I have that pull request open.
+An agent pushed two commits to the draft pull request it opened when it started.
+I come back to HQ, and open that pull request.
 
 ```mermaid
 sequenceDiagram
@@ -163,28 +168,34 @@ sequenceDiagram
   participant S as App state
   participant W as Window
 
-  Note over A: I follow the inbox, and the change of pull request 104.
-  A->>F: pull request 104? If-None-Match
-  F-->>A: 200, a new head
+  W->>S: the window comes to the front
+  S->>C: refresh
+  C->>R: the operation
+  R->>A: ask now
+  A->>F: my open pull requests? If-None-Match
+  F-->>A: 200, pull request 104 has a new head
   A->>R: Delivered, the whole set
   Note over R: The head moved.<br/>The read mark names the old one: unread.
   R->>C: Publish(repository changed, revision 42)
   C->>S: the inbox: change, revision 42
   S->>W: the row gets its dot
-  Note over R: Someone follows this change,<br/>and its head is not in the clone.
+  W->>S: I open the row
+  S->>C: follow the change of pull request 104
+  C->>R: this change has a follower
+  Note over R: Its head is not in the clone.
   R->>G: Fetch(the ref of its head)
   G->>F: git fetch
   F-->>G: the commits
   G->>R: Fetched, with the commits and the patches
   Note over R: Compared with the diff of the seen mark.
-  R->>C: Publish(the change, revision 43)
+  R->>C: Publish(the change, revision 1)
   C->>S: the change: its files, with what is new
   S->>W: the diff, new lines with a yellow edge
 ```
 
-GitHub was asked, because GitHub cannot tell: the adapter asks once each `review.github.poll_interval` while I look.
-A Forgejo would have told the adapter with a webhook, and everything from `Delivered` on would be the same.
-Had I not had the change open, the row would have moved and nothing would have been fetched.
+GitHub was asked because I came back: it cannot tell, and nothing asks it by the clock.
+Had the window stayed in front untouched, the row would have kept saying `as of 14:02` until I pressed refresh.
+A Forgejo would have told the adapter with a webhook when the agent pushed, and everything from `Delivered` on would be the same.
 
 ## Without the internet
 
@@ -269,13 +280,13 @@ The binary reads the file, and hands each part its own configuration.
 
 | Setting | Meaning | Default |
 |---|---|---|
-| `review.github.poll_interval` | The time between two rounds of questions to GitHub, while someone looks. GitHub cannot tell komrade anything, so it is asked: this is the one interval of review. | 60 seconds |
 | `review.pull_request_limit` | The most open pull requests read of one forge. | 200 |
 | `review.fetch_ahead` | How many unread changes have their head fetched before I open them, while the inbox is followed. | 10 |
 | `review.keep_marks` | How long the marks and the reviews of a change are kept once its branch has no open pull request. | 30 days |
 | `review.forges."<host>"` | A forge other than `github.com`, by the host of its remotes: its kind, its token, and the secret of its webhook. In the global configuration alone. | None. `github.com` is built in and has no entry. |
 
-Nothing tunable is a constant in the code: an interval, a limit or a size that someone may want to change is a setting with a name and a default.
+Nothing tunable is a constant in the code: a limit or a size that someone may want to change is a setting with a name and a default.
+No setting is an interval: nothing in review runs by the clock.
 
 ## Processes
 

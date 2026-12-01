@@ -2,7 +2,7 @@
 
 komrade runs agent sessions in tmux, in git worktrees, on any number of machines.
 It gets a native desktop app, komrade HQ, to see what those sessions have changed and to review it.
-HQ lists the pull requests that concern me, with their stacks, keeps that list current while I look, and opens one on its diff at once.
+HQ lists the pull requests that concern me, with their stacks, brings that list up to date when I look, and opens one on its diff at once.
 An agent's work is in it from the draft pull request the agent opens when it starts.
 It reads every diff from git, in a clone it keeps, so what was fetched works when the internet does not.
 
@@ -49,7 +49,7 @@ The daemon hosts the **Control plane** and mounts review on it as a **Feature**.
   Nothing watches a file system, installs a git hook or reads a worktree to find or follow a change.
 - **Streams inside, and work only while someone looks.**
   A feed hands review what changed, and the control plane streams it to HQ.
-  A forge is asked about the inbox while the inbox is followed, and about one pull request while its review screen is open.
+  A forge is asked about the inbox when I come to it, and about one pull request when I open its review screen: nothing polls, and nothing runs by the clock.
   See [where review gets its data](architecture/sources.md).
 - **komrade works when a forge cannot be reached.**
   With GitHub down, the inbox shows what GitHub last said, as old, and every diff that was fetched, the marks and the reviews work.

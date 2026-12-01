@@ -14,7 +14,7 @@ The other specs are written as it says; where one still says otherwise, this doc
 | **Pull requests only.** | The inbox and the review screen are built from the pull requests of GitHub and of a Forgejo. Nothing watches a file system, installs a git hook or reads a worktree to find or follow a change. |
 | **An agent is followed through a draft pull request.** | An agent opens a draft as soon as it starts, and pushes as it goes. That is a convention for the agent, and komrade only has to show drafts. |
 | **Inside komrade everything is a stream.** | A feed hands review what changed, and the control plane streams it to HQ. Nothing inside komrade asks again and again. |
-| **No GitHub webhooks.** | GitHub cannot tell komrade anything, so GitHub is asked. That is polling, and this document calls it that. |
+| **No GitHub webhooks.** | GitHub cannot tell komrade anything, so GitHub is asked. This document says plainly when, and what goes stale in between. |
 | **A Forgejo at home may push.** | Its webhooks reach the daemon on the home network. It is the push case of the same contract. |
 | **Work only while someone looks.** | A forge is asked about the inbox while the inbox is followed, and about one pull request while its review screen is open. Otherwise nothing runs. |
 | **Diffs work without the internet.** | The commits of a pull request are fetched into a clone on the machine, once, and read there. |
@@ -25,8 +25,8 @@ The other specs are written as it says; where one still says otherwise, this doc
 | Question | Answer |
 |---|---|
 | [What the inbox is built from](#1-the-inbox-is-pull-requests) | The open pull requests that concern me: the ones I opened, drafts among them, and the ones that ask for my review. |
-| [How pull requests arrive](#2-how-pull-requests-arrive) | Through one contract, the feed, which is a stream. GitHub's adapter fills it by asking GitHub with conditional requests, at an interval, while someone looks. Forgejo's adapter fills it from webhooks. Review cannot tell the two apart. |
-| [What runs when](#3-work-only-while-someone-looks) | Nothing while HQ is closed. The list of pull requests while the inbox is followed. The whole of one pull request while its review screen is open, which HQ says by following a stream of that change. |
+| [How pull requests arrive](#2-how-pull-requests-arrive) | Through one contract, the feed, which is a stream. GitHub's adapter fills it by asking GitHub when something says that I look, and at no other moment: no timer. Forgejo's adapter fills it from webhooks. Review cannot tell the two apart. |
+| [What runs when](#3-work-only-while-someone-looks) | Nothing while HQ is closed. The list of pull requests for the inbox, and the whole of one pull request for its review screen, which HQ says is open by following a stream of that change. |
 | [Where a diff comes from](#4-where-a-diff-comes-from) | Git, in a clone that review keeps itself: it fetches `pull/N/head` once for each new head, and every diff after that needs no network. |
 | [What changes in what is merged](#5-what-changes-in-what-is-merged) | Everything about local checkouts goes. The feed changes shape, and the control plane gains a stream for one subject. |
 | [The plan](#6-the-plan) | Steps 10 to 14 are new, and milestone 1 ends with step 14. |
@@ -37,7 +37,7 @@ flowchart LR
   FJ(["Forgejo, at home<br/>pushes"])
 
   subgraph daemon["komrade daemon"]
-    AG["GitHub's adapter<br/>komrade_review_github<br/>asks while someone looks"]
+    AG["GitHub's adapter<br/>komrade_review_github<br/>asks when I look"]
     AF["Forgejo's adapter, later<br/>komrade_review_forgejo<br/>takes webhooks"]
     CL["Review's clones<br/>komrade_review_git<br/>one bare clone for each repository"]
     RV["Review<br/>the state machine"]
@@ -49,7 +49,7 @@ flowchart LR
     SCREEN["Review screen<br/>follows one change"]
   end
 
-  AG -.->|"conditional requests, every poll interval"| GH
+  AG -.->|"one conditional request, on each named event"| GH
   FJ ==>|"webhook, over the home network"| AF
   AG ==>|"Delivered: my pull requests"| RV
   AF ==>|"Delivered"| RV
@@ -67,7 +67,7 @@ A thick arrow is a stream: the left side tells the right side.
 A dotted arrow is a question that komrade asks, and what triggers it is named on it.
 
 ```text
- GitHub ◀┄┄ conditional requests, every poll interval, while someone looks ┄┄ GitHub's adapter ══ Delivered ══╗
+ GitHub ◀┄┄ one conditional request, on each named event: no timer ┄┄┄┄┄┄┄┄┄┄ GitHub's adapter ══ Delivered ══╗
  (cannot push)                                                                 (komrade_review_github)        ║
  Forgejo ══ webhook, over the home network ══▶ Forgejo's adapter, later ══ Delivered ═════════════════════════╣
  (pushes)                                      (komrade_review_forgejo)                                       ▼
@@ -140,7 +140,6 @@ Review never asks it for a value: it follows it.
 
 GitHub has one way to tell: webhooks.
 Tom decided against them for now, so GitHub's adapter asks.
-This is polling, behind a contract that is a stream.
 
 What GitHub offers for asking:
 
@@ -152,40 +151,40 @@ What GitHub offers for asking:
 | GraphQL | Queries and mutations, and no subscriptions. One query answers a whole question, and costs points every time. |
 | The rate limit | 5,000 requests an hour for a login, and 30 searches a minute. [Rate limits](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api). |
 
-**The adapter asks the pull request endpoints with conditional requests, every `review.github.poll_interval`: 60 seconds until someone sets it.**
+What is left to choose is when the adapter asks while a screen stays open.
 
-- **The two endpoints that name an interval do not tell what review needs.**
-  Events come too late, and notifications leave out my own agents.
-  So the interval is komrade's own setting.
-  The adapter obeys every `X-Poll-Interval`, `Retry-After` and rate limit header that an answer does carry, and waits as long as it says.
-- **It asks only while someone looks**, and only for what they look at:
+| Option | Asks | What I see | Costs |
+|---|---|---|---|
+| **On events** | When something says that I look: see the table below. Never by the clock. | What GitHub said at my last look. A group says `GitHub · as of 14:02`. While a screen stays open and I do nothing, it goes stale: a push or a check that finishes shows at the next event. | Nothing while nothing happens. |
+| At an interval, while followed | Every minute or so, with conditional requests, while the inbox or a review screen is followed. | A row is at most one interval behind, also while I do nothing. | A timer, which is the polling Tom ruled out. It wakes komrade once a minute while HQ is open, for answers that are nearly all `304`. |
 
-  | While | It asks, each interval |
-  |---|---|
-  | Nobody follows review | Nothing. |
-  | The inbox is followed | Which open pull requests I opened, and which ask for my review: two requests. For each pull request whose checks still run: how they stand. |
-  | A review screen is open | That pull request, and the checks of its head: two requests. |
+**Recommendation: on events, with no timer.**
+It is what "only when I am looking" asks for, and the staleness has a name on the screen.
+The second option fits behind the same contract, and so does a bot that listens to GitHub's webhooks: either can replace this adapter later, and nothing in review changes.
+Nothing is designed for them now.
 
-- **Nearly every answer is a `304`**, which costs no rate limit and carries no body.
-  A pull request that changed is read once more in full.
-  An hour with HQ open is a few hundred requests of the 5,000, and far fewer that count.
-- **It hands review the whole set after each change**, so review cannot tell that it was asked.
+A question goes to GitHub at these moments, and at no other:
+
+| Event | The adapter asks |
+|---|---|
+| The inbox gets its first follower: HQ opens | Which open pull requests I opened, and which ask for my review. |
+| The window of HQ comes to the front | The same. The app sends `refresh` for it. |
+| A review screen opens: a change gets its first follower | That pull request, the checks of its head, and its description and timeline. |
+| I press refresh | Everything above, for what is followed. |
+
+- **Every question is a conditional request.**
+  An answer that did not change is a `304`, which carries no body and counts against no rate limit.
+- **What goes stale, plainly**: with a review screen open and nothing pressed, a new push and a check that finishes are not seen.
+  Coming back to the window, or pressing refresh, brings them.
+- **The adapter obeys what GitHub says about waiting**: a `Retry-After`, a rate limit that ran out.
+  Review hears that the forge asks to wait, and the next event after that wait asks again.
+- **It hands review the whole set after each answer**, so review cannot tell that it was asked.
 - **How it speaks HTTP is `komrade-github`'s own matter.**
   That crate is where GitHub lives, with the login of `gh`.
-  Starting `gh` for every request is a process each time; keeping one HTTP client with the token `gh` hands out is cheaper, and [step 10](../plan.md#10-pull-requests-from-github) decides.
+  [Step 10](../plan.md#10-pull-requests-from-github) decides whether it starts `gh` for a request or keeps one HTTP client with the token `gh` hands out.
 
-The trade-off, for Tom:
-
-| It gives | It costs |
-|---|---|
-| Nothing to host, no address the internet can reach, no rights on a repository or an organisation. | A row is up to one interval behind GitHub. A check that finishes shows within a minute, and not at once. |
-| It works for every repository I can read, also where I am no admin. | komrade wakes once a minute while HQ is open, and does nothing while it is closed. |
-
-A bot that listens to GitHub's webhooks can replace this adapter later, behind the same contract, and nothing in review changes.
-Nothing is designed for it now.
-
-[Step 10](../plan.md#10-pull-requests-from-github) checks two things this design assumes: that the list and search endpoints answer a conditional request with a `304`, and that a push moves the `updated_at` of its pull request.
-If one does not hold, the adapter asks each pull request of the inbox instead of the lists, which is more requests of the same kind.
+[Step 10](../plan.md#10-pull-requests-from-github) also checks that the list and search endpoints answer a conditional request with a `304`.
+If they do not, a question costs one request of the 5,000 an hour, which the events above never come near.
 
 ### Forgejo tells
 
@@ -205,9 +204,10 @@ Its adapter, [later](../plan.md#20-forgejo), is the same contract filled the oth
 | While | Runs |
 |---|---|
 | HQ is closed | Nothing. No forge is asked, and nothing is fetched. What was known is kept in the workspace. |
-| The inbox is followed | The feeds work: which pull requests there are, with their titles, their heads and how their checks stand. |
-| A review screen is open | For that one pull request: the feed keeps it current, its description, checks and timeline are read, and its head is fetched into review's clone when it moved. |
-| A review screen closes | All of that stops for that pull request. What was read stays, so it opens at once next time, and without the internet. |
+| The inbox is followed | The feeds work: which pull requests there are, with their titles, their heads and how their checks stand. GitHub's is asked when HQ opens, when its window comes to the front and when I refresh. Forgejo's is told. |
+| A review screen opens | For that one pull request: its forge is asked for it, its description, checks and timeline are read, and its head is fetched into review's clone when the clone does not have it. |
+| A review screen stays open | A forge that tells keeps it current. GitHub is asked again when the window comes to the front and when I refresh. |
+| A review screen closes | Nothing more is done for that pull request. What was read stays, so it opens at once next time, and without the internet. |
 
 HQ follows the inbox while it has a window on the screen.
 
@@ -226,7 +226,7 @@ HQ follows the inbox while it has a window on the screen.
   A screen that closes, an app that quits and an app that crashes all end the stream, so nothing can stay open by mistake.
 - **The content of a change arrives as a stream**: a snapshot of its description, its checks, its timeline, its commits and its files, and then what changes.
   The app no longer asks for content, and asks again when the inbox says that something moved: `get-content` goes.
-- **Review tells each feed which pull requests are followed**, and the feed of a forge that has to ask asks about those.
+- **Review tells each feed which pull requests are followed**, and the feed of a forge that has to ask asks about one when it joins that set.
 
 The control plane changes in one place: a feature may serve, next to its one live stream, a live stream for each **subject** it names.
 A subject stream has the same messages, the same backlog and the same count of followers, for each subject by itself.
@@ -300,7 +300,7 @@ Nothing in milestone 1 shows it.
 | `komrade_review_server` | It splits the watched repositories by host. | It hands review the host of a feed that failed, and serves the stream of each followed change. |
 | `komrade_review_memory` | `MemoryFeed` delivers repositories. | It delivers the pull requests of a forge. |
 | `komrade_control_api`, `_server`, `_client` | One live stream for each feature. | Also a live stream for each subject of a feature: see [how HQ says which review is open](#how-hq-says-which-review-is-open). |
-| The specs | `review.checkout_interval`, `review.local_change_interval`, `review.poll_interval`. | The first two are gone with what they timed. The third is `review.github.poll_interval`, and belongs to GitHub's adapter alone. |
+| The specs | `review.checkout_interval`, `review.local_change_interval`, `review.poll_interval`. | All three are gone. Review has no interval. |
 
 ### What stays
 
@@ -318,7 +318,7 @@ Nothing in milestone 1 shows it.
 
 | Crate | Holds |
 |---|---|
-| `komrade_review_github` | GitHub's feed: which requests to make while what is looked at, what an answer changes in the set it holds, and how long to wait. That is sans-IO code. The requests go through `komrade-github`. |
+| `komrade_review_github` | GitHub's feed: which requests an event leads to, and what an answer changes in the set it holds. That is sans-IO code. The requests go through `komrade-github`. It has no timer. |
 | `komrade_review_git` | Review's clones, through `komrade-git`: it fetches the head of a pull request, and reads the commits and the diff between a base and a head. It fills the contract `Clones`. It reads no worktree. |
 | `komrade_review_forgejo`, later | Forgejo's feed, from webhooks. |
 
@@ -329,7 +329,7 @@ Steps 1 to 9 do not change.
 
 | Step | Delivers | Was |
 |---|---|---|
-| 10 | Pull requests from GitHub: the real inbox, kept current while it is followed. The local side leaves the merged code. | 12. What 10 was is gone. |
+| 10 | Pull requests from GitHub: the real inbox, asked when I look. The local side leaves the merged code. | 12. What 10 was is gone. |
 | 11 | The review screen as a stream: subject streams on the control plane, and the stream of a change that says which review is open. | New |
 | 12 | The diff from git: review's clones, and the commits and files of the open change. | Part of 10 and of 13 |
 | 13 | Read, unread and since my last look, and the workspace. | 11 |
@@ -342,21 +342,23 @@ The step that read the diff of a worktree on another machine is gone, and so is 
 
 ## Where a clock is involved
 
-| Where | What | Says so |
-|---|---|---|
-| GitHub's adapter | It asks every `review.github.poll_interval`, while someone looks. This is a poll. | The setting has `poll` in its name, and the group of a GitHub repository says when GitHub last answered. |
-| A forge that asks to wait | The adapter asks again when the wait the forge named is over. | The group says that it waits, and until when. |
-| The control plane's pings | As today. | They are about the connection, and carry no question. |
+Nowhere in review.
 
-Nothing else in review runs by the clock: not review itself, not the clones, not Forgejo's adapter.
+| Part | When it works |
+|---|---|
+| GitHub's adapter | On an event that says that I look. It has no timer, and what it holds is as of the last event. |
+| Forgejo's adapter | When its forge tells it, and once when it starts to work. |
+| Review's clones | When a review screen opens on a head they do not have, and ahead of time for a few unread ones, on a delivery. |
+| The control plane's pings | As today. They are about the connection, and carry no question. |
 
 ## Questions for Tom
 
 Each has a recommendation, and none holds up step 10.
 
-1. **Is once a minute right for GitHub, while HQ is open?**
-   It is the time a row can be behind, and it is one setting.
-   **Recommendation: 60 seconds.**
+1. **Is it right that GitHub goes stale while a screen stays open and I do nothing?**
+   GitHub is asked when HQ opens, when its window comes to the front, when a review screen opens and when I refresh, and the group says `as of 14:02`.
+   The other way is to ask every minute while a screen is followed, which is a timer.
+   **Recommendation: yes, on events alone.**
 2. **Which pull requests ask for my review: the ones that name me, or also the ones that name a team I am in?**
    **Recommendation: the ones that name me.**
 3. **May review fetch the commits of unread pull requests before I open them?**
@@ -369,7 +371,11 @@ Each has a recommendation, and none holds up step 10.
    **Recommendation: yes.**
 5. **Where is the convention for agents written: open a draft at once, push as you go?**
    **Recommendation: in the instructions each repository gives its agents, and nowhere in komrade's code.**
-6. **Is a webhook from the Forgejo straight to the laptop good enough?**
+6. **May review keep its own bare clone of a repository, for its diffs?**
+   It costs disk, once for each repository, and one fetch for each new head.
+   The other way is to fetch into the clones I work in, which writes refs there and means finding them.
+   **Recommendation: yes, review's own clone.**
+7. **Is a webhook from the Forgejo straight to the laptop good enough?**
    A delivery is lost while the laptop sleeps or is elsewhere, and it is healed when HQ starts to follow and when I press refresh.
    A small receiver that is always on would lose none.
    **Recommendation: yes, straight to the daemon, and the receiver only if it bites.**

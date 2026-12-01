@@ -41,7 +41,7 @@ The composition root and the mount belong to the [architecture](../architecture/
 | **Event bus** | What carries events inside one daemon, from the features to the routing of the composition root. In memory. |
 | **Factory** | A part of komrade, later, that turns work orders into changes by itself, with its own issues, workflows, orchestrator and agents. There can be several. Each is declared for the fleet and names the machine it runs on. Reviews are their quality control and are not their own. |
 | **Feature** | A named part that a daemon mounts on its control plane, with its own operations and its own live state: `review`, later `sessions`. |
-| **Feed** | The contract through which pull requests reach review, as a stream. The adapter of each forge fills it: GitHub's by asking while someone looks, Forgejo's from webhooks. |
+| **Feed** | The contract through which pull requests reach review, as a stream. The adapter of each forge fills it: GitHub's by asking when someone looks, with no timer, Forgejo's from webhooks. |
 | **Fleet** | Every machine I run sessions on, with its sessions and worktrees. |
 | **Fleet view** | What a daemon knows about its whole fleet at one moment. |
 | **Focus mode** | The window with nothing but the strip and the code. |
