@@ -3,6 +3,16 @@
 //! [`PullRequestSource`] is the port; [`GhCli`] is the real thing.
 //! [`PullRequests`] keeps the last answer per repository, so readers never
 //! wait on the network.
+//!
+//! Next to it, [`GitHubApi`] asks GitHub's GraphQL API one question, for review:
+//! which open pull requests concern the login, each whole, with how its checks stand.
+
+mod api;
+
+pub use api::{
+    AskError, CommitChecks, Cursor, FoundPullRequests, GitHubApi, GitHubClient, GitHubClientConfig,
+    GitHubClientError, ListPage, OpenPullRequest, PAGE_SIZE, Page, Pages, RepositoryName,
+};
 
 use serde::Deserialize;
 use std::collections::HashMap;

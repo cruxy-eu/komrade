@@ -1,0 +1,59 @@
+query (
+  $opened: String!
+  $asking: String!
+  $withOpened: Boolean!
+  $withAsking: Boolean!
+  $firstOpened: Int
+  $firstAsking: Int
+  $afterOpened: String
+  $afterAsking: String
+) {
+  opened: search(query: $opened, type: ISSUE, first: $firstOpened, after: $afterOpened)
+    @include(if: $withOpened) {
+    ...list
+  }
+  asking: search(query: $asking, type: ISSUE, first: $firstAsking, after: $afterAsking)
+    @include(if: $withAsking) {
+    ...list
+  }
+}
+
+fragment list on SearchResultItemConnection {
+  pageInfo {
+    hasNextPage
+    endCursor
+  }
+  nodes {
+    ... on PullRequest {
+      number
+      title
+      isDraft
+      state
+      updatedAt
+      url
+      author {
+        login
+      }
+      repository {
+        nameWithOwner
+        url
+      }
+      headRefName
+      headRefOid
+      baseRefName
+      isCrossRepository
+      statusCheckRollup {
+        contexts {
+          checkRunCountsByState {
+            state
+            count
+          }
+          statusContextCountsByState {
+            state
+            count
+          }
+        }
+      }
+    }
+  }
+}
