@@ -2,11 +2,13 @@
 
 use komrade_kernel::Repository;
 
-use crate::vocabulary::{BranchName, CommitId, PullRequestNumber, Timestamp};
+use crate::vocabulary::{BranchName, CommitId, ForgeHost, PullRequestNumber, Timestamp};
 
 /// What a forge knows of one open pull request.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PullRequestSummary {
+    /// The repository it is in, which is the one it merges into.
+    pub repository: Repository,
     pub number: PullRequestNumber,
     pub title: String,
     /// The login that opened it.
@@ -25,6 +27,29 @@ pub struct PullRequestSummary {
     pub updated_at: Timestamp,
     /// Its page on its forge.
     pub url: String,
+    /// Why it concerns me.
+    /// `None` when its feed brought it without it concerning me.
+    pub concern: Option<Concern>,
+    /// Where git finds its commits.
+    pub fetch: FetchSource,
+}
+
+/// Why a pull request concerns me.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Concern {
+    /// I opened it. My agents push under my login, so theirs are mine.
+    OpenedByMe,
+    /// It asks for my review, by my name, and I did not open it.
+    AsksMyReview,
+}
+
+/// Where git finds a pull request, as its forge lays it out: review fetches from here, and knows no forge's layout.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FetchSource {
+    /// The address git reaches the repository at, as `https://example.com/acme/widgets.git`.
+    pub address: String,
+    /// The ref the forge keeps the head of the pull request under, as `refs/pull/104/head`.
+    pub head_ref: String,
 }
 
 /// How the checks of a pull request stand.
@@ -35,11 +60,12 @@ pub struct Checks {
     pub running: u32,
 }
 
-/// One delivery of a feed: every open pull request of one repository, as its forge has them now.
+/// One delivery of a feed: every open pull request that concerns me on one forge, as the forge has them now.
 ///
-/// It replaces whatever review held of that repository.
+/// It replaces whatever review held of that forge.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Delivery {
-    pub repository: Repository,
+    /// The forge that delivers.
+    pub host: ForgeHost,
     pub pull_requests: Vec<PullRequestSummary>,
 }

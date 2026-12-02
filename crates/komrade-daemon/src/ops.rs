@@ -20,6 +20,7 @@ use komrade_workflow::Workflow;
 use tokio::sync::broadcast;
 
 use crate::agents::AgentDirs;
+use crate::checkouts::CheckoutReporter;
 use crate::convert::{self, issue_summary};
 use crate::error::IntoServerError;
 use crate::events::{EventBus, EventBusSink};
@@ -44,8 +45,9 @@ pub struct CoreServer {
 
 impl CoreServer {
     /// The server, plus the [`Reconciler`] that runs the board's issues on
-    /// this machine and the [`OverviewRefresher`] that keeps the overview
-    /// fresh; the caller decides which of them to run. What it polls is
+    /// this machine, the [`OverviewRefresher`] that keeps the overview
+    /// fresh and the [`CheckoutReporter`], which review follows for the
+    /// worktrees the overview knows; the caller decides which of them to run. What it polls is
     /// kept in the file at `polling`. `mesh` is its place among the other
     /// machines, once it has one; until then it serves everything but them.
     pub fn new(
@@ -54,13 +56,14 @@ impl CoreServer {
         agents: AgentDirs,
         polling: PathBuf,
         mesh: Option<Arc<OnceLock<komrade_net::Mesh>>>,
-    ) -> (Self, Reconciler, OverviewRefresher) {
+    ) -> (Self, Reconciler, OverviewRefresher, CheckoutReporter) {
         let events = EventBus::new();
         let nudge = Nudge::new();
         let client = Arc::new(client);
         let workspace = Arc::new(WorkspaceCache::new(client.config()));
         let pull_requests = Arc::new(komrade_github::PullRequests::default());
         let polling = Arc::new(Polling::restore(client.config().daemon.idle_after, polling));
+        let checkouts = CheckoutReporter::new(Arc::clone(&client), Arc::clone(&workspace), &events);
         let refresher = OverviewRefresher::new(
             Arc::clone(&client),
             Arc::clone(&workspace),
@@ -99,7 +102,7 @@ impl CoreServer {
             polling,
             events,
         };
-        (server, reconciler, refresher)
+        (server, reconciler, refresher, checkouts)
     }
 }
 

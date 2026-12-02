@@ -1,0 +1,25 @@
+[package]
+name = "komrade_review_github"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "GitHub as a forge of review: its feed, which asks GitHub when someone looks"
+
+# The modules that hold values and decide, and never wait: `cargo xtask sans-io` holds them to that.
+[package.metadata.komrade]
+sans_io_modules = ["feed"]
+
+[dependencies]
+chrono.workspace = true
+exn.workspace = true
+futures.workspace = true
+komrade-github.workspace = true
+komrade-kernel.workspace = true
+komrade_review.workspace = true
+tokio = { workspace = true, features = ["macros", "rt", "sync"] }
+tracing.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt"] }

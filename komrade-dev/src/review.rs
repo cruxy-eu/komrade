@@ -1,178 +1,326 @@
-//! Review over seeded changes: the checkouts of the seeded sessions, what git knows of each, and a forge in memory.
+//! Review over seeds alone: a source of rows and a forge, both in memory.
 //!
-//! `widgets` lives on a forge: `feat/login` is stacked on a pull request of someone else's,
-//! and someone stacked a pull request on it. `gadgets` has no forge, so git's side is all there is.
+//! The rows are stated as they are written here, with no session and no worktree behind them:
+//! it is the proof that the inbox is built from what a source says, whatever the source is.
+//!
+//! `widgets` has a row for `main`, and a stack: a worktree on `feat/auth`, the session on `feat/login`
+//! that was started from it, and under that session the worktree of an agent it started, on a pull request
+//! of someone else that asks for my review. Next to them are a fix whose checks still run, and a draft.
+//! `gadgets` has a worktree with no pull request, and a pull request with no row: that one is not listed.
+//! Two rows have nothing attached at all.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use chrono::TimeZone;
-use komrade_daemon::SessionCheckout;
-use komrade_kernel::{MachineName, Repository, SessionId};
+use komrade_kernel::{Repository, SessionId};
 use komrade_review::{
-    BranchName, CheckoutId, CheckoutState, Checks, CommitId, Delivery, DiffState, LocalChange,
-    PullRequestNumber, PullRequestSummary, Timestamp,
+    Attachment, BranchName, ChangeId, Checks, CommitId, Concern, FetchSource, ForgeHost, GroupId,
+    PullRequestNumber, PullRequestSummary, RowId, RowsStated, SourceId, StatedGroup, StatedRow,
+    Timestamp,
 };
-use komrade_review_memory::{MemoryFeed, MemoryLocalChanges};
-use komrade_review_server::ReviewContext;
+use komrade_review_memory::{MemoryFeed, MemoryRows};
+use komrade_review_server::{ReviewContext, Titled};
 
 /// The host of the seeded forge.
 const FORGE: &str = "github.com";
 const WIDGETS: &str = "github.com/acme/widgets";
-const GADGETS: &str = "git.example.org/acme/gadgets";
-const MACHINE: &str = "dev";
+const GADGETS: &str = "github.com/acme/gadgets";
+
+/// The login that the seeded forge knows me by.
+const ME: &str = "dev";
+const SOMEONE_ELSE: &str = "robin";
 
 /// Review's parts in memory, as `komrade-dev` hands them to the daemon.
 pub struct DevReview {
-    local_changes: MemoryLocalChanges,
-    forges: BTreeMap<String, MemoryFeed>,
+    row_sources: BTreeMap<SourceId, Titled<MemoryRows>>,
+    forges: BTreeMap<ForgeHost, Titled<MemoryFeed>>,
 }
 
 impl ReviewContext for DevReview {
-    type LocalChanges = MemoryLocalChanges;
+    type Rows = MemoryRows;
     type Forge = MemoryFeed;
 
-    fn local_changes(&self) -> &MemoryLocalChanges {
-        &self.local_changes
+    fn row_sources(&self) -> &BTreeMap<SourceId, Titled<MemoryRows>> {
+        &self.row_sources
     }
 
-    fn forges(&self) -> &BTreeMap<String, MemoryFeed> {
+    fn forges(&self) -> &BTreeMap<ForgeHost, Titled<MemoryFeed>> {
         &self.forges
     }
 }
 
-/// One seeded checkout: the worktree of a seeded session, and what git knows of it.
-struct Seed {
-    session: &'static str,
+/// One seeded row that has a worktree: the one of a seeded session, at the path the dev overview shows,
+/// or one made by hand.
+struct Worktree {
+    path: &'static str,
+    title: &'static str,
     repository: &'static str,
     branch: &'static str,
-    base: &'static str,
-    head: char,
-    ahead: u32,
-    unpushed: u32,
-    uncommitted: bool,
+    session: Option<&'static str>,
+    started_from: Option<&'static str>,
+    /// The path of the worktree whose row this one is listed under.
+    under: Option<&'static str>,
 }
 
-/// The worktrees of the seeded sessions, at the paths the dev overview shows.
-const SEEDS: [Seed; 3] = [
-    Seed {
-        session: "a1b2c3d4",
+const WORKTREES: [Worktree; 7] = [
+    Worktree {
+        path: "/dev/widgets/main",
+        title: "main",
+        repository: WIDGETS,
+        branch: "main",
+        session: None,
+        started_from: None,
+        under: None,
+    },
+    Worktree {
+        path: "/dev/widgets/auth",
+        title: "auth",
+        repository: WIDGETS,
+        branch: "feat/auth",
+        session: None,
+        started_from: None,
+        under: None,
+    },
+    Worktree {
+        path: "/dev/a1b2c3d4",
+        title: "add login form",
         repository: WIDGETS,
         branch: "feat/login",
-        base: "feat/auth",
-        head: 'a',
-        ahead: 2,
-        unpushed: 1,
-        uncommitted: false,
+        session: Some("a1b2c3d4"),
+        started_from: Some("feat/auth"),
+        under: None,
     },
-    Seed {
-        session: "e5f6a7b8",
+    Worktree {
+        path: "/dev/widgets/remember-me",
+        title: "remember-me",
+        repository: WIDGETS,
+        branch: "feat/remember-me",
+        session: None,
+        started_from: Some("feat/login"),
+        under: Some("/dev/a1b2c3d4"),
+    },
+    Worktree {
+        path: "/dev/e5f6a7b8",
+        title: "fix the api timeout",
         repository: WIDGETS,
         branch: "fix/api-timeout",
+        session: Some("e5f6a7b8"),
+        started_from: Some("main"),
+        under: None,
+    },
+    Worktree {
+        path: "/dev/0099aabb",
+        title: "remove dead code",
+        repository: WIDGETS,
+        branch: "chore/cleanup",
+        session: Some("0099aabb"),
+        started_from: Some("main"),
+        under: None,
+    },
+    Worktree {
+        path: "/dev/gadgets/scratch",
+        title: "scratch",
+        repository: GADGETS,
+        branch: "scratch",
+        session: None,
+        started_from: None,
+        under: None,
+    },
+];
+
+/// The name of the row of the worktree at `path`.
+fn row_id(path: &str) -> RowId {
+    RowId::new(&format!("worktree:{path}"))
+}
+
+/// The row of a seeded worktree, in the group of its repository.
+fn worktree_row(worktree: &Worktree) -> StatedRow {
+    let repository: Repository = worktree.repository.parse().expect("a repository");
+    let project = format!("{}/{}", repository.owner(), repository.name());
+    let mut attachments = vec![Attachment::Worktree {
+        path: PathBuf::from(worktree.path),
+    }];
+    attachments.extend(worktree.session.map(|id| Attachment::Session {
+        id: SessionId::from(id),
+    }));
+    attachments.push(Attachment::Branch {
+        change: ChangeId {
+            repository,
+            branch: BranchName::new(worktree.branch).expect("a branch name"),
+        },
+        base: worktree
+            .started_from
+            .map(|base| BranchName::new(base).expect("a branch name")),
+    });
+    StatedRow {
+        group: Some(StatedGroup {
+            id: GroupId::new(&format!("project:{project}")),
+            title: Some(project),
+        }),
+        parent: worktree.under.map(row_id),
+        attachments,
+        ..StatedRow::new(row_id(worktree.path), worktree.title)
+    }
+}
+
+/// Every seeded row: the worktrees, and two rows that have a name and a title and nothing else.
+fn rows() -> Vec<StatedRow> {
+    let note = RowId::new("note:welcome");
+    let under_the_note = StatedRow {
+        parent: Some(note.clone()),
+        badges: vec!["seed".to_owned()],
+        ..StatedRow::new(RowId::new("note:nested"), "and so has the row under it")
+    };
+    let mut rows: Vec<StatedRow> = WORKTREES.iter().map(worktree_row).collect();
+    rows.push(StatedRow::new(note, "This row has nothing attached"));
+    rows.push(under_the_note);
+    rows
+}
+
+/// One seeded pull request.
+struct Seed {
+    repository: &'static str,
+    number: u64,
+    title: &'static str,
+    author: &'static str,
+    draft: bool,
+    head: &'static str,
+    base: &'static str,
+    /// The digit that its head commit is made of.
+    head_commit: char,
+    checks: Checks,
+}
+
+const ALL_PASSED: Checks = Checks {
+    passed: 4,
+    failed: 0,
+    running: 0,
+};
+
+const SEEDS: [Seed; 6] = [
+    Seed {
+        repository: WIDGETS,
+        number: 11,
+        title: "Add the auth middleware",
+        author: ME,
+        draft: false,
+        head: "feat/auth",
         base: "main",
-        head: 'b',
-        ahead: 1,
-        unpushed: 0,
-        uncommitted: true,
+        head_commit: 'd',
+        checks: ALL_PASSED,
     },
     Seed {
-        session: "0099aabb",
-        repository: GADGETS,
-        branch: "chore/cleanup",
+        repository: WIDGETS,
+        number: 12,
+        title: "Add the login form",
+        author: ME,
+        draft: false,
+        head: "feat/login",
+        base: "feat/auth",
+        head_commit: 'a',
+        checks: ALL_PASSED,
+    },
+    Seed {
+        repository: WIDGETS,
+        number: 14,
+        title: "Remember me on login",
+        author: SOMEONE_ELSE,
+        draft: false,
+        head: "feat/remember-me",
+        base: "feat/login",
+        head_commit: 'e',
+        checks: Checks {
+            passed: 3,
+            failed: 1,
+            running: 0,
+        },
+    },
+    Seed {
+        repository: WIDGETS,
+        number: 9,
+        title: "Fix the API timeout",
+        author: ME,
+        draft: false,
+        head: "fix/api-timeout",
         base: "main",
-        head: 'c',
-        ahead: 3,
-        unpushed: 3,
-        uncommitted: false,
+        head_commit: 'b',
+        checks: Checks {
+            passed: 3,
+            failed: 0,
+            running: 1,
+        },
+    },
+    Seed {
+        repository: WIDGETS,
+        number: 15,
+        title: "Remove dead code",
+        author: ME,
+        draft: true,
+        head: "chore/cleanup",
+        base: "main",
+        head_commit: 'c',
+        checks: Checks {
+            passed: 0,
+            failed: 0,
+            running: 0,
+        },
+    },
+    Seed {
+        repository: GADGETS,
+        number: 3,
+        title: "Retry the upload",
+        author: SOMEONE_ELSE,
+        draft: false,
+        head: "fix/upload-retry",
+        base: "main",
+        head_commit: 'f',
+        checks: ALL_PASSED,
     },
 ];
 
 impl DevReview {
-    /// Git's side with the seeded worktrees, and the forge of `github.com` with the pull requests of `widgets`.
+    /// The seeded rows, stated once, and the forge of `github.com` with the seeded pull requests.
     pub fn seeded() -> Self {
-        let states = SEEDS.iter().map(|seed| LocalChange {
-            checkout: CheckoutId {
-                machine: machine(),
-                worktree: worktree(seed),
-            },
-            state: CheckoutState {
-                base: branch(seed.base),
-                head_commit: commit(seed.head),
-                ahead: seed.ahead,
-                unpushed: seed.unpushed,
-                uncommitted: seed.uncommitted,
-                diff: DiffState::new(&seed.head.to_string().repeat(8)).expect("a hash"),
-            },
+        let forge = ForgeHost::new(FORGE).expect("a host");
+        let feed = MemoryFeed::new(forge.clone(), SEEDS.iter().map(pull_request));
+        let seeds = MemoryRows::new(RowsStated {
+            as_of: seeded_at(),
+            rows: rows(),
         });
-        let widgets = Delivery {
-            repository: repository(WIDGETS),
-            pull_requests: vec![
-                pull_request(11, "Add the auth middleware", "feat/auth", "main", 'd'),
-                pull_request(12, "Add the login form", "feat/login", "feat/auth", 'a'),
-                pull_request(
-                    14,
-                    "Remember me on login",
-                    "feat/remember-me",
-                    "feat/login",
-                    'e',
-                ),
-                pull_request(9, "Fix the API timeout", "fix/api-timeout", "main", 'b'),
-            ],
-        };
         Self {
-            local_changes: MemoryLocalChanges::new(states),
-            forges: BTreeMap::from([(FORGE.to_owned(), MemoryFeed::new([widgets]))]),
+            row_sources: BTreeMap::from([(SourceId::new("seeds"), Titled::new("Seeds", seeds))]),
+            forges: BTreeMap::from([(forge, Titled::new("GitHub, seeded", feed))]),
         }
     }
 }
 
-/// The checkouts of the fleet: one for each seeded session.
-pub fn checkouts() -> Vec<SessionCheckout> {
-    SEEDS
-        .iter()
-        .map(|seed| SessionCheckout {
-            machine: machine(),
-            worktree: worktree(seed),
-            repository: repository(seed.repository),
-            branch: seed.branch.to_owned(),
-            project: None,
-            session: Some(SessionId::from(seed.session)),
-            started_from: Some(seed.base.to_owned()),
-        })
-        .collect()
-}
-
-fn machine() -> MachineName {
-    MachineName::new(MACHINE).expect("a machine name")
-}
-
-fn worktree(seed: &Seed) -> PathBuf {
-    format!("/dev/{}", seed.session).into()
-}
-
-fn pull_request(
-    number: u64,
-    title: &str,
-    head: &str,
-    base: &str,
-    head_commit: char,
-) -> PullRequestSummary {
+/// The summary of a seeded pull request. One that I did not open asks for my review.
+fn pull_request(seed: &Seed) -> PullRequestSummary {
+    let repository: Repository = seed.repository.parse().expect("a repository");
+    let number = seed.number;
     PullRequestSummary {
         number: PullRequestNumber::new(number).expect("a pull request number"),
-        title: title.to_owned(),
-        author: "dev".to_owned(),
-        draft: false,
-        head: branch(head),
-        head_commit: commit(head_commit),
-        base: branch(base),
+        title: seed.title.to_owned(),
+        author: seed.author.to_owned(),
+        draft: seed.draft,
+        head: BranchName::new(seed.head).expect("a branch name"),
+        head_commit: CommitId::new(&seed.head_commit.to_string().repeat(40)).expect("a commit"),
+        base: BranchName::new(seed.base).expect("a branch name"),
         from_fork: false,
-        checks: Checks {
-            passed: 4,
-            failed: u32::from(number == 14),
-            running: u32::from(number == 9),
-        },
+        checks: seed.checks,
         updated_at: seeded_at(),
-        url: format!("https://{WIDGETS}/pull/{number}"),
+        url: format!("https://{repository}/pull/{number}"),
+        concern: Some(if seed.author == ME {
+            Concern::OpenedByMe
+        } else {
+            Concern::AsksMyReview
+        }),
+        fetch: FetchSource {
+            address: format!("https://{repository}.git"),
+            head_ref: format!("refs/pull/{number}/head"),
+        },
+        repository,
     }
 }
 
@@ -183,14 +331,78 @@ fn seeded_at() -> Timestamp {
         .expect("a moment")
 }
 
-fn repository(name: &str) -> Repository {
-    name.parse().expect("a repository")
-}
+#[cfg(test)]
+mod tests {
+    use komrade_review::{Delivery, Input, Review, ReviewConfig, Row};
 
-fn branch(name: &str) -> BranchName {
-    BranchName::new(name).expect("a branch name")
-}
+    use super::*;
 
-fn commit(digit: char) -> CommitId {
-    CommitId::new(&digit.to_string().repeat(40)).expect("a commit")
+    fn titles(rows: &[Row]) -> Vec<&str> {
+        rows.iter().map(|row| row.title.as_str()).collect()
+    }
+
+    #[test]
+    fn the_seeds_alone_make_the_whole_inbox_with_rows_that_have_nothing_attached() {
+        let seeds = SourceId::new("seeds");
+        let forge = ForgeHost::new(FORGE).unwrap();
+        let mut review = Review::new(ReviewConfig::new(
+            [(seeds.clone(), "Seeds".to_owned())],
+            [(forge.clone(), "GitHub, seeded".to_owned())],
+        ));
+
+        review.handle(
+            Input::RowsStated {
+                source: seeds,
+                stated: RowsStated {
+                    as_of: seeded_at(),
+                    rows: rows(),
+                },
+            },
+            seeded_at(),
+        );
+        review.handle(
+            Input::Delivered(Delivery {
+                host: forge,
+                pull_requests: SEEDS.iter().map(pull_request).collect(),
+            }),
+            seeded_at(),
+        );
+
+        let groups = &review.inbox().groups;
+        let listed: Vec<(Option<&str>, Vec<&str>)> = groups
+            .iter()
+            .map(|group| (group.title.as_deref(), titles(&group.rows)))
+            .collect();
+        assert_eq!(
+            listed,
+            [
+                (None, vec!["This row has nothing attached"]),
+                (Some("acme/gadgets"), vec!["scratch"]),
+                (
+                    Some("acme/widgets"),
+                    vec![
+                        "main",
+                        "auth",
+                        "add login form",
+                        "fix the api timeout",
+                        "remove dead code",
+                    ]
+                ),
+            ]
+        );
+        let note = &groups[0].rows[0];
+        assert_eq!(note.attachments, []);
+        assert_eq!(titles(&note.children), ["and so has the row under it"]);
+        let login = &groups[2].rows[2];
+        assert_eq!(
+            titles(&login.children),
+            ["Add the auth middleware", "Remember me on login"],
+            "the session's stack: the pull request below it, and the one stacked on it"
+        );
+        assert_eq!(
+            titles(&login.children[1].children),
+            ["remember-me"],
+            "the worktree it started, under the branch that worktree is on"
+        );
+    }
 }

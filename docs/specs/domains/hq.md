@@ -61,8 +61,9 @@ The app arranges what review hands it.
 - **A stack is drawn as a tree**, each change indented under the one it is stacked on.
 - **A draft is a row like any other**, marked as a draft.
   An agent's work is in the inbox from the draft it opens when it starts.
-- **A group says when its forge last answered**, `GitHub · as of 14:02`, or since when it cannot be reached.
-  See [the status of a forge](changes.md#the-status-of-a-forge).
+- **The inbox says how current each of its sources is**: the sessions, and each forge, `GitHub · as of 14:02`, or why it cannot be asked.
+  An empty inbox says why it is empty there.
+  See [the sources of the inbox](changes.md#the-sources-of-the-inbox).
 
 ## Panels
 

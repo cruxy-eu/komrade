@@ -1,0 +1,151 @@
+//! GitHub's GraphQL API, asked one question: which open pull requests concern the login.
+//!
+//! [`GitHubApi`] is the port; [`GitHubClient`] is the real thing: one HTTP client, with the token that `gh` hands out.
+//! It stands next to [`GhCli`](crate::GhCli) and shares nothing with it.
+//!
+//! One query answers the whole question: the pull requests the login opened and the ones that ask for its review,
+//! each whole, with how its checks stand.
+//! GitHub's REST API would need a search for each list, which it answers with no `ETag`, and then one request
+//! for each pull request and one for the checks of each head.
+
+mod answer;
+mod client;
+
+use std::fmt;
+
+use chrono::{DateTime, Utc};
+
+pub use client::{GitHubClient, GitHubClientConfig, GitHubClientError};
+
+/// GitHub as its login sees it: the one question that review's adapter asks.
+pub trait GitHubApi: Send + Sync {
+    /// The pages that `pages` names, of the two lists of open pull requests that concern the login:
+    /// the ones it opened, and the ones that ask the login itself for a review, and no team it is in.
+    /// Each list has the pull request that changed last first.
+    fn pull_requests(
+        &self,
+        pages: &Pages,
+    ) -> impl Future<Output = exn::Result<FoundPullRequests, AskError>> + Send;
+}
+
+/// The most pull requests GitHub puts on one page of a list.
+pub const PAGE_SIZE: u32 = 100;
+
+/// Which page to read of each of the two lists. A list without a page is not asked for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Pages {
+    /// Of the pull requests that the login opened.
+    pub opened: Option<Page>,
+    /// Of the pull requests that ask for the login's review.
+    pub asking_review: Option<Page>,
+}
+
+/// One page of a list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Page {
+    /// How many pull requests to read: [`PAGE_SIZE`] at most.
+    pub first: u32,
+    /// Where the page starts: at the start of the list, or after the page that named this cursor.
+    pub after: Option<Cursor>,
+}
+
+/// A place in a list, which GitHub hands out with a page to name the page after it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Cursor(String);
+
+impl Cursor {
+    pub fn new(cursor: impl Into<String>) -> Self {
+        Self(cursor.into())
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// What GitHub answers: the page of each list that was asked for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FoundPullRequests {
+    pub opened: Option<ListPage>,
+    pub asking_review: Option<ListPage>,
+}
+
+/// One page of a list of pull requests.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListPage {
+    pub pull_requests: Vec<OpenPullRequest>,
+    /// The cursor of the next page, when the list goes on.
+    pub next: Option<Cursor>,
+}
+
+/// Why GitHub gave no answer.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum AskError {
+    /// `gh` hands out no token, or GitHub does not take the one it handed out.
+    #[error("not signed in to GitHub")]
+    NotSignedIn,
+    /// GitHub said when to ask again: a rate limit ran out, or it named a time to wait.
+    #[error("GitHub asks to wait until {until}")]
+    AskedToWait { until: DateTime<Utc> },
+    /// GitHub did not answer, or not with what was asked for. The reason is a sentence for whoever looks.
+    #[error("GitHub cannot be reached: {reason}")]
+    Unreachable { reason: String },
+}
+
+/// A repository on GitHub, as GitHub's API names it: `acme/widgets`.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct RepositoryName {
+    pub owner: String,
+    pub name: String,
+}
+
+impl fmt::Display for RepositoryName {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}/{}", self.owner, self.name)
+    }
+}
+
+/// One open pull request, as GitHub has it now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenPullRequest {
+    /// The repository it is in, which is the one it merges into.
+    pub repository: RepositoryName,
+    pub number: u64,
+    pub title: String,
+    /// The login that opened it.
+    pub author: String,
+    pub draft: bool,
+    /// The branch it comes from.
+    pub head: String,
+    /// The commit GitHub has for its head.
+    pub head_commit: String,
+    /// The branch it merges into.
+    pub base: String,
+    /// Whether its head branch is in another repository than the one it merges into.
+    pub from_fork: bool,
+    /// When it last changed.
+    pub updated_at: DateTime<Utc>,
+    /// Its page on GitHub.
+    pub url: String,
+    /// The address git clones its repository from, over HTTPS.
+    pub clone_url: String,
+    pub checks: CommitChecks,
+}
+
+impl OpenPullRequest {
+    /// The ref GitHub keeps the head of this pull request under, in the repository it merges into.
+    pub fn head_ref(&self) -> String {
+        format!("refs/pull/{}/head", self.number)
+    }
+}
+
+/// How the checks of the head of a pull request stand: its check runs, and the statuses of the older kind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct CommitChecks {
+    /// The checks that ended well, or were skipped.
+    pub passed: u32,
+    /// The checks that ended any other way.
+    pub failed: u32,
+    /// The checks that have not ended.
+    pub running: u32,
+}

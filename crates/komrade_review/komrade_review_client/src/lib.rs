@@ -21,11 +21,11 @@
 use komrade_control_client::{ControlClient, LiveStream, SendError, StreamError};
 
 pub use komrade_review_api::{
-    Checkout, Checks, Entry, ForgeError, ForgeStatus, Inbox, InboxChange, LocalState, PullRequest,
-    Reason, Refresh, RefreshError, RepositoryInbox, Review, Timestamp,
+    Attachment, Checks, Concern, ForgeError, Group, Inbox, InboxChange, PullRequest, Refresh,
+    RefreshError, Review, Row, Source, SourceStatus, Timestamp,
 };
 
-/// The live stream of review: a snapshot of the inbox, then what each repository's part is now.
+/// The live stream of review: a snapshot of the inbox, then what its sources and each of its groups are now.
 pub type InboxStream = LiveStream<Review>;
 
 /// A message of the live stream of review.
@@ -42,7 +42,7 @@ impl ReviewClient {
         Self { control }
     }
 
-    /// Asks review to look at the checkouts again, and to ask the forge of one repository, or of all, now.
+    /// Asks review to ask the forge of one repository, or every forge, now.
     ///
     /// # Errors
     ///

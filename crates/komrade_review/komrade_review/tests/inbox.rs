@@ -1,589 +1,995 @@
-//! Scenarios that hand review checkouts, states and deliveries, and compare the inbox that comes out.
+//! Scenarios that hand review the rows of a source and the deliveries of forges,
+//! and compare the inbox and the events that come out.
 
 mod common;
 
-use std::collections::BTreeSet;
-
-use common::{DEFAULT_BRANCH, Fleet, NEXT_HEAD, Outline};
-use komrade_kernel::Repository;
+use common::{DEFAULT_BRANCH, NEXT_HEAD, Outline, Scene};
+use komrade_kernel::{Repository, SessionId};
 use komrade_review::{
-    Answer, BranchName, Checkout, CheckoutState, CommitId, Delivery, FeedError, Input,
-    LocalChangesError, Output, PullRequestSummary, RefreshError, Request, RequestId, Review,
-    ReviewConfig, ReviewEvent, WatchedCheckout,
+    Answer, Attachment, BranchName, CommitId, Concern, Delivery, FeedError, ForgeHost, GroupId,
+    Input, Output, PullRequestNumber, PullRequestSummary, RefreshError, Request, RequestId, Review,
+    ReviewConfig, ReviewEvent, RowId, SourceId, StatedGroup, StatedRow,
 };
 
+/// The events among what review returned, in their order.
+fn emitted(outputs: Vec<Output>) -> Vec<ReviewEvent> {
+    outputs
+        .into_iter()
+        .filter_map(|output| match output {
+            Output::Emit(event) => Some(event),
+            _ => None,
+        })
+        .collect()
+}
+
 #[test]
-fn a_stack_of_four_without_pull_requests_is_built_from_the_bases_git_found() {
-    let fleet = Fleet::new();
-    let widgets = fleet.widgets();
-    let mut review = Review::new(ReviewConfig::default());
-    review.handle(
-        Input::CheckoutsChanged(vec![
-            fleet.checkout(&widgets, "main", DEFAULT_BRANCH),
-            fleet.checkout(&widgets, "one", "feature/one"),
-            fleet.checkout(&widgets, "two", "feature/two"),
-            fleet.checkout(&widgets, "three", "feature/three"),
-            fleet.checkout(&widgets, "four", "feature/four"),
-        ]),
-        fleet.at(0),
-    );
-    let nothing_ahead = CheckoutState {
-        ahead: 0,
-        ..fleet.ahead_of(DEFAULT_BRANCH)
-    };
-    review.handle(fleet.read("main", nothing_ahead), fleet.at(1));
-    review.handle(
-        fleet.read("one", fleet.ahead_of(DEFAULT_BRANCH)),
-        fleet.at(1),
-    );
-    review.handle(
-        fleet.read("two", fleet.ahead_of("feature/one")),
-        fleet.at(1),
-    );
-    let unpushed = CheckoutState {
-        unpushed: 1,
-        ..fleet.ahead_of("feature/two")
-    };
-    review.handle(fleet.read("three", unpushed), fleet.at(1));
-    let uncommitted = CheckoutState {
-        uncommitted: true,
-        ..fleet.ahead_of("feature/three")
-    };
-    review.handle(fleet.read("four", uncommitted), fleet.at(1));
+fn before_anything_is_said_the_inbox_is_empty_and_names_its_sources() {
+    let review = Review::new(Scene::config());
 
     assert_eq!(
         Outline(review.inbox()).to_string(),
         "\
-example.com/acme/widgets: no forge
-  feature/one: mine
-    feature/two: mine
-      feature/three: mine ↑1
-        feature/four: mine ✎
+Sessions: waiting
+Example: waiting
 "
     );
 }
 
 #[test]
-fn a_stack_of_four_with_pull_requests_lists_what_is_below_and_stacked_on_mine() {
-    let fleet = Fleet::new();
-    let widgets = fleet.widgets();
-    let mut review = Review::new(ReviewConfig::new([Fleet::FORGE]));
-    review.handle(
-        Input::CheckoutsChanged(vec![fleet.checkout(&widgets, "three", "feature/three")]),
-        fleet.at(0),
-    );
-    review.handle(
-        fleet.read("three", fleet.ahead_of("feature/two")),
-        fleet.at(1),
-    );
-    review.handle(
-        Input::Delivered(Delivery {
-            repository: widgets.clone(),
-            pull_requests: vec![
-                fleet.pull_request(1, "feature/one", DEFAULT_BRANCH),
-                fleet.pull_request(2, "feature/two", "feature/one"),
-                fleet.pull_request(3, "feature/three", "feature/two"),
-                fleet.pull_request(4, "feature/four", "feature/three"),
-                fleet.pull_request(5, "feature/beside", "feature/one"),
-                fleet.pull_request(6, "elsewhere", DEFAULT_BRANCH),
-            ],
+fn a_row_needs_a_name_and_a_title_and_nothing_else() {
+    let scene = Scene::new();
+    let mut review = Review::new(Scene::config());
+    let in_a_group = StatedRow {
+        group: Some(StatedGroup {
+            id: GroupId::new("notes"),
+            title: Some("Notes".to_owned()),
         }),
-        fleet.at(2),
+        badges: vec!["new".to_owned()],
+        ..StatedRow::new(RowId::new("note:2"), "call the plumber")
+    };
+
+    review.handle(
+        Input::RowsStated {
+            source: Scene::sessions(),
+            stated: scene.rows(
+                0,
+                vec![StatedRow::new(RowId::new("note:1"), "read me"), in_a_group],
+            ),
+        },
+        scene.at(0),
     );
 
     assert_eq!(
         Outline(review.inbox()).to_string(),
         "\
-example.com/acme/widgets: current at 2026-11-30T09:02:00Z
-  feature/one: below #1
-    feature/two: below #2
-      feature/three: mine #3
-        feature/four: stacked #4
+Sessions: current at 2026-11-30T09:00:00Z
+Example: waiting
+no title ()
+  read me
+Notes (notes)
+  call the plumber [new]
 "
     );
 }
 
 #[test]
-fn two_children_on_one_parent_are_listed_by_number_then_by_branch() {
-    let fleet = Fleet::new();
-    let widgets = fleet.widgets();
-    let mut review = Review::new(ReviewConfig::new([Fleet::FORGE]));
+fn a_row_that_names_a_branch_gets_its_pull_request_and_a_pull_request_makes_no_row_of_a_group() {
+    let scene = Scene::new();
+    let widgets = scene.widgets();
+    let gadgets = scene.gadgets();
+    let mut review = Review::new(Scene::config());
+    let asks_my_review = PullRequestSummary {
+        concern: Some(Concern::AsksMyReview),
+        ..scene.pull_request(&gadgets, 7, "feature/theirs", DEFAULT_BRANCH)
+    };
+    let a_draft = PullRequestSummary {
+        draft: true,
+        ..scene.pull_request(&widgets, 1, "feature/one", DEFAULT_BRANCH)
+    };
+
     review.handle(
-        Input::CheckoutsChanged(vec![
-            fleet.checkout(&widgets, "parent", "feature/parent"),
-            fleet.checkout(&widgets, "local", "feature/local"),
-        ]),
-        fleet.at(0),
+        Input::RowsStated {
+            source: Scene::sessions(),
+            stated: scene.rows(
+                0,
+                vec![
+                    scene.worktree(&widgets, DEFAULT_BRANCH),
+                    scene.worktree(&widgets, "feature/one"),
+                ],
+            ),
+        },
+        scene.at(0),
     );
     review.handle(
-        fleet.read("parent", fleet.ahead_of(DEFAULT_BRANCH)),
-        fleet.at(1),
-    );
-    review.handle(
-        fleet.read("local", fleet.ahead_of("feature/parent")),
-        fleet.at(1),
-    );
-    review.handle(
-        Input::Delivered(Delivery {
-            repository: widgets.clone(),
-            pull_requests: vec![
-                fleet.pull_request(7, "feature/later", "feature/parent"),
-                fleet.pull_request(5, "feature/earlier", "feature/parent"),
-            ],
-        }),
-        fleet.at(2),
+        Input::Delivered(scene.delivery(vec![
+            a_draft,
+            scene.pull_request(&widgets, 2, "feature/elsewhere", DEFAULT_BRANCH),
+            asks_my_review,
+        ])),
+        scene.at(1),
     );
 
     assert_eq!(
         Outline(review.inbox()).to_string(),
         "\
-example.com/acme/widgets: current at 2026-11-30T09:02:00Z
-  feature/parent: mine
-    feature/earlier: stacked #5
-    feature/later: stacked #7
-    feature/local: mine
+Sessions: current at 2026-11-30T09:00:00Z
+Example: current at 2026-11-30T09:01:00Z
+acme/widgets (project:widgets)
+  main | worktree /work/widgets/main | branch main
+  feature/one | worktree /work/widgets/feature/one | branch feature/one onto main | pr #1 draft
 "
     );
 }
 
 #[test]
-fn a_pull_request_from_a_fork_joins_no_change_and_is_no_parent() {
-    let fleet = Fleet::new();
-    let widgets = fleet.widgets();
-    let mut review = Review::new(ReviewConfig::new([Fleet::FORGE]));
+fn a_pull_request_is_attached_to_its_row_whichever_of_the_two_is_said_first() {
+    let scene = Scene::new();
+    let widgets = scene.widgets();
+    let stated = Input::RowsStated {
+        source: Scene::sessions(),
+        stated: scene.rows(0, vec![scene.worktree(&widgets, "feature/one")]),
+    };
+    let delivered = Input::Delivered(scene.delivery(vec![scene.pull_request(
+        &widgets,
+        1,
+        "feature/one",
+        DEFAULT_BRANCH,
+    )]));
+
+    let mut row_first = Review::new(Scene::config());
+    row_first.handle(stated.clone(), scene.at(1));
+    row_first.handle(delivered.clone(), scene.at(1));
+    let mut pull_request_first = Review::new(Scene::config());
+    pull_request_first.handle(delivered, scene.at(1));
+    assert_eq!(pull_request_first.inbox().groups, []);
+    pull_request_first.handle(stated, scene.at(1));
+
+    assert_eq!(row_first.inbox(), pull_request_first.inbox());
+    assert_eq!(
+        Outline(row_first.inbox()).to_string(),
+        "\
+Sessions: current at 2026-11-30T09:00:00Z
+Example: current at 2026-11-30T09:01:00Z
+acme/widgets (project:widgets)
+  feature/one | worktree /work/widgets/feature/one | branch feature/one onto main | pr #1
+"
+    );
+}
+
+#[test]
+fn the_same_rows_twice_change_nothing_and_an_older_set_is_left_out() {
+    let scene = Scene::new();
+    let widgets = scene.widgets();
+    let one = scene.change(&widgets, "feature/one");
+    let mut review = Review::new(Scene::config());
+    let stated = Input::RowsStated {
+        source: Scene::sessions(),
+        stated: scene.rows(5, vec![scene.worktree(&widgets, "feature/one")]),
+    };
+
+    let first = review.handle(stated.clone(), scene.at(5));
+    assert_eq!(
+        emitted(first),
+        [ReviewEvent::ChangeAppeared {
+            change: one.clone()
+        }]
+    );
+    assert_eq!(review.handle(stated, scene.at(6)), []);
+
+    let older = Input::RowsStated {
+        source: Scene::sessions(),
+        stated: scene.rows(4, Vec::new()),
+    };
+    assert_eq!(review.handle(older, scene.at(7)), []);
+
+    let newer = Input::RowsStated {
+        source: Scene::sessions(),
+        stated: scene.rows(8, Vec::new()),
+    };
+    assert_eq!(
+        emitted(review.handle(newer, scene.at(9))),
+        [ReviewEvent::ChangeLeft { change: one }]
+    );
+    assert_eq!(
+        Outline(review.inbox()).to_string(),
+        "\
+Sessions: current at 2026-11-30T09:08:00Z
+Example: waiting
+"
+    );
+}
+
+#[test]
+fn each_source_states_its_own_rows_and_one_that_review_does_not_have_states_none() {
+    let scene = Scene::new();
+    let notes = SourceId::new("notes");
+    let mut review = Review::new(ReviewConfig::new(
+        [
+            (Scene::sessions(), "Sessions".to_owned()),
+            (notes.clone(), "Notes".to_owned()),
+        ],
+        [],
+    ));
     review.handle(
-        Input::CheckoutsChanged(vec![fleet.checkout(&widgets, "one", "feature/one")]),
-        fleet.at(0),
+        Input::RowsStated {
+            source: Scene::sessions(),
+            stated: scene.rows(
+                0,
+                vec![StatedRow::new(RowId::new("session:1"), "a session")],
+            ),
+        },
+        scene.at(0),
     );
     review.handle(
-        fleet.read("one", fleet.ahead_of(DEFAULT_BRANCH)),
-        fleet.at(1),
+        Input::RowsStated {
+            source: notes.clone(),
+            stated: scene.rows(1, vec![StatedRow::new(RowId::new("note:1"), "a note")]),
+        },
+        scene.at(1),
     );
+
+    let from_nobody = review.handle(
+        Input::RowsStated {
+            source: SourceId::new("nobody"),
+            stated: scene.rows(2, vec![StatedRow::new(RowId::new("stray"), "a stray")]),
+        },
+        scene.at(2),
+    );
+    review.handle(
+        Input::RowsStated {
+            source: notes,
+            stated: scene.rows(3, Vec::new()),
+        },
+        scene.at(3),
+    );
+
+    assert_eq!(from_nobody, []);
+    assert_eq!(
+        Outline(review.inbox()).to_string(),
+        "\
+Notes: current at 2026-11-30T09:03:00Z
+Sessions: current at 2026-11-30T09:00:00Z
+no title ()
+  a session
+"
+    );
+}
+
+#[test]
+fn the_stack_of_a_row_s_branch_hangs_under_it_also_where_no_row_names_a_branch_of_it() {
+    let scene = Scene::new();
+    let widgets = scene.widgets();
+    let mut review = Review::new(Scene::config());
+
+    review.handle(
+        Input::RowsStated {
+            source: Scene::sessions(),
+            stated: scene.rows(0, vec![scene.worktree(&widgets, "feature/two")]),
+        },
+        scene.at(0),
+    );
+    review.handle(
+        Input::Delivered(scene.delivery(vec![
+            scene.pull_request(&widgets, 1, "feature/one", DEFAULT_BRANCH),
+            scene.pull_request(&widgets, 2, "feature/two", "feature/one"),
+            scene.pull_request(&widgets, 3, "feature/three", "feature/two"),
+            scene.pull_request(&widgets, 4, "feature/four", "feature/three"),
+            scene.pull_request(&widgets, 5, "feature/beside", "feature/two"),
+            scene.pull_request(&widgets, 6, "feature/elsewhere", DEFAULT_BRANCH),
+        ])),
+        scene.at(0),
+    );
+
+    assert_eq!(
+        Outline(review.inbox()).to_string(),
+        "\
+Sessions: current at 2026-11-30T09:00:00Z
+Example: current at 2026-11-30T09:00:00Z
+acme/widgets (project:widgets)
+  feature/two | worktree /work/widgets/feature/two | branch feature/two onto feature/one | pr #2
+    change 1 [below] | branch feature/one onto main | pr #1
+    change 3 [stacked] | branch feature/three onto feature/two | pr #3
+      change 4 [stacked] | branch feature/four onto feature/three | pr #4
+    change 5 [stacked] | branch feature/beside onto feature/two | pr #5
+"
+    );
+}
+
+#[test]
+fn a_row_under_another_is_listed_under_the_branch_of_the_stack_that_it_names() {
+    let scene = Scene::new();
+    let widgets = scene.widgets();
+    let mut review = Review::new(Scene::config());
+    let of_a_session = StatedRow {
+        attachments: [
+            vec![Attachment::Session {
+                id: SessionId::from("a1b2c3d4"),
+            }],
+            scene.worktree(&widgets, "feature/one").attachments,
+        ]
+        .concat(),
+        ..scene.worktree(&widgets, "feature/one")
+    };
+    let started_by_it = StatedRow {
+        parent: Some(of_a_session.id.clone()),
+        attachments: vec![Attachment::Branch {
+            change: scene.change(&widgets, "feature/two"),
+            base: Some(BranchName::new("feature/one").unwrap()),
+        }],
+        ..StatedRow::new(RowId::new("worktree:agent"), "an agent")
+    };
+    let a_note = StatedRow {
+        parent: Some(of_a_session.id.clone()),
+        ..StatedRow::new(RowId::new("note:1"), "a note")
+    };
+
+    review.handle(
+        Input::RowsStated {
+            source: Scene::sessions(),
+            stated: scene.rows(0, vec![a_note, started_by_it, of_a_session]),
+        },
+        scene.at(0),
+    );
+    review.handle(
+        Input::Delivered(scene.delivery(vec![scene.pull_request(
+            &widgets,
+            1,
+            "feature/one",
+            DEFAULT_BRANCH,
+        )])),
+        scene.at(0),
+    );
+
+    assert_eq!(
+        Outline(review.inbox()).to_string(),
+        "\
+Sessions: current at 2026-11-30T09:00:00Z
+Example: current at 2026-11-30T09:00:00Z
+acme/widgets (project:widgets)
+  feature/one | session a1b2c3d4 | worktree /work/widgets/feature/one | branch feature/one onto main | pr #1
+    feature/two [stacked] | branch feature/two onto feature/one
+      an agent | branch feature/two onto feature/one
+    a note
+"
+    );
+}
+
+#[test]
+fn nothing_is_stacked_on_a_branch_whose_base_is_not_known() {
+    let scene = Scene::new();
+    let widgets = scene.widgets();
+    let mut review = Review::new(Scene::config());
+    let mut started_from_scratch = scene.worktree(&widgets, "feature/on-scratch");
+    started_from_scratch.attachments[1] = Attachment::Branch {
+        change: scene.change(&widgets, "feature/on-scratch"),
+        base: Some(BranchName::new("scratch").unwrap()),
+    };
+
+    review.handle(
+        Input::RowsStated {
+            source: Scene::sessions(),
+            stated: scene.rows(
+                0,
+                vec![
+                    scene.worktree(&widgets, DEFAULT_BRANCH),
+                    scene.worktree(&widgets, "feature/one"),
+                    scene.worktree(&widgets, "scratch"),
+                    started_from_scratch,
+                ],
+            ),
+        },
+        scene.at(0),
+    );
+    review.handle(
+        Input::Delivered(scene.delivery(vec![scene.pull_request(
+            &widgets,
+            1,
+            "feature/one",
+            DEFAULT_BRANCH,
+        )])),
+        scene.at(0),
+    );
+
+    assert_eq!(
+        Outline(review.inbox()).to_string(),
+        "\
+Sessions: current at 2026-11-30T09:00:00Z
+Example: current at 2026-11-30T09:00:00Z
+acme/widgets (project:widgets)
+  main | worktree /work/widgets/main | branch main
+  feature/one | worktree /work/widgets/feature/one | branch feature/one onto main | pr #1
+  scratch | worktree /work/widgets/scratch | branch scratch
+  feature/on-scratch | worktree /work/widgets/feature/on-scratch | branch feature/on-scratch onto scratch
+"
+    );
+}
+
+#[test]
+fn a_row_whose_parent_nobody_states_or_leads_back_to_it_is_listed_in_its_group() {
+    let scene = Scene::new();
+    let mut review = Review::new(Scene::config());
+    let under = |id: &str, parent: &str| StatedRow {
+        parent: Some(RowId::new(parent)),
+        ..StatedRow::new(RowId::new(id), id)
+    };
+
+    review.handle(
+        Input::RowsStated {
+            source: Scene::sessions(),
+            stated: scene.rows(
+                0,
+                vec![
+                    under("one", "two"),
+                    under("two", "one"),
+                    under("orphan", "nobody"),
+                    under("child", "orphan"),
+                ],
+            ),
+        },
+        scene.at(0),
+    );
+
+    assert_eq!(
+        Outline(review.inbox()).to_string(),
+        "\
+Sessions: current at 2026-11-30T09:00:00Z
+Example: waiting
+no title ()
+  one
+  two
+  orphan
+    child
+"
+    );
+}
+
+#[test]
+fn of_two_rows_with_one_name_the_one_stated_first_is_the_row() {
+    let scene = Scene::new();
+    let mut review = Review::new(Scene::config());
+
+    review.handle(
+        Input::RowsStated {
+            source: Scene::sessions(),
+            stated: scene.rows(
+                0,
+                vec![
+                    StatedRow::new(RowId::new("note:1"), "the first"),
+                    StatedRow::new(RowId::new("note:1"), "the second"),
+                ],
+            ),
+        },
+        scene.at(0),
+    );
+
+    let titles: Vec<&str> = review
+        .inbox()
+        .rows()
+        .map(|row| row.title.as_str())
+        .collect();
+    assert_eq!(titles, ["the first"]);
+}
+
+#[test]
+fn a_pull_request_from_a_fork_is_not_attached_and_of_two_from_one_branch_the_lowest_number_is() {
+    let scene = Scene::new();
+    let widgets = scene.widgets();
+    let mut review = Review::new(Scene::config());
     let same_branch_in_a_fork = PullRequestSummary {
         from_fork: true,
-        ..fleet.pull_request(9, "feature/one", DEFAULT_BRANCH)
-    };
-    let onto_mine_from_a_fork = PullRequestSummary {
-        from_fork: true,
-        ..fleet.pull_request(10, "feature/onto-one", "feature/one")
+        concern: Some(Concern::AsksMyReview),
+        ..scene.pull_request(&widgets, 2, "feature/one", DEFAULT_BRANCH)
     };
     review.handle(
-        Input::Delivered(Delivery {
-            repository: widgets.clone(),
-            pull_requests: vec![same_branch_in_a_fork, onto_mine_from_a_fork],
-        }),
-        fleet.at(2),
-    );
-
-    assert_eq!(
-        Outline(review.inbox()).to_string(),
-        "\
-example.com/acme/widgets: current at 2026-11-30T09:02:00Z
-  feature/one: mine
-"
-    );
-}
-
-#[test]
-fn a_cycle_is_cut_at_the_branch_that_sorts_first() {
-    let fleet = Fleet::new();
-    let widgets = fleet.widgets();
-    let mut review = Review::new(ReviewConfig::default());
-    review.handle(
-        Input::CheckoutsChanged(vec![
-            fleet.checkout(&widgets, "b", "feature/b"),
-            fleet.checkout(&widgets, "a", "feature/a"),
-            fleet.checkout(&widgets, "c", "feature/c"),
-        ]),
-        fleet.at(0),
-    );
-    review.handle(fleet.read("a", fleet.ahead_of("feature/c")), fleet.at(1));
-    review.handle(fleet.read("b", fleet.ahead_of("feature/a")), fleet.at(1));
-    review.handle(fleet.read("c", fleet.ahead_of("feature/b")), fleet.at(1));
-
-    assert_eq!(
-        Outline(review.inbox()).to_string(),
-        "\
-example.com/acme/widgets: no forge
-  feature/a: mine
-    feature/b: mine
-      feature/c: mine
-"
-    );
-}
-
-#[test]
-fn a_pull_request_that_merges_leaves_and_its_child_becomes_a_root() {
-    let fleet = Fleet::new();
-    let widgets = fleet.widgets();
-    let mut review = Review::new(ReviewConfig::new([Fleet::FORGE]));
-    review.handle(
-        Input::CheckoutsChanged(vec![
-            fleet.checkout(&widgets, "one", "feature/one"),
-            fleet.checkout(&widgets, "two", "feature/two"),
-        ]),
-        fleet.at(0),
-    );
-    review.handle(
-        fleet.read("one", fleet.ahead_of(DEFAULT_BRANCH)),
-        fleet.at(1),
-    );
-    review.handle(
-        fleet.read("two", fleet.ahead_of("feature/one")),
-        fleet.at(1),
-    );
-    review.handle(
-        Input::Delivered(Delivery {
-            repository: widgets.clone(),
-            pull_requests: vec![
-                fleet.pull_request(1, "feature/one", DEFAULT_BRANCH),
-                fleet.pull_request(2, "feature/two", "feature/one"),
-            ],
-        }),
-        fleet.at(2),
-    );
-
-    let merged = review.handle(
-        Input::Delivered(Delivery {
-            repository: widgets.clone(),
-            pull_requests: vec![fleet.pull_request(2, "feature/two", DEFAULT_BRANCH)],
-        }),
-        fleet.at(3),
-    );
-    assert!(merged.contains(&Output::WatchCheckouts(vec![
-        WatchedCheckout {
-            checkout: fleet.worktree("one"),
-            base: None,
+        Input::RowsStated {
+            source: Scene::sessions(),
+            stated: scene.rows(0, vec![scene.worktree(&widgets, "feature/one")]),
         },
-        WatchedCheckout {
-            checkout: fleet.worktree("two"),
-            base: Some(BranchName::new(DEFAULT_BRANCH).unwrap()),
+        scene.at(0),
+    );
+
+    review.handle(
+        Input::Delivered(scene.delivery(vec![
+            same_branch_in_a_fork,
+            scene.pull_request(&widgets, 8, "feature/one", "release"),
+            scene.pull_request(&widgets, 4, "feature/one", DEFAULT_BRANCH),
+        ])),
+        scene.at(0),
+    );
+
+    assert_eq!(
+        Outline(review.inbox()).to_string(),
+        "\
+Sessions: current at 2026-11-30T09:00:00Z
+Example: current at 2026-11-30T09:00:00Z
+acme/widgets (project:widgets)
+  feature/one | worktree /work/widgets/feature/one | branch feature/one onto main | pr #4
+"
+    );
+}
+
+#[test]
+fn a_cycle_of_branches_is_cut_at_the_one_that_sorts_first() {
+    let scene = Scene::new();
+    let widgets = scene.widgets();
+    let mut review = Review::new(Scene::config());
+    review.handle(
+        Input::RowsStated {
+            source: Scene::sessions(),
+            stated: scene.rows(0, vec![scene.worktree(&widgets, "feature/a")]),
         },
-    ])));
-    assert!(
-        merged.contains(&Output::Emit(ReviewEvent::PullRequestChanged {
-            change: fleet.change(&widgets, "feature/one"),
-            pull_request: None,
-        }))
+        scene.at(0),
     );
 
-    let merged_into_its_base = CheckoutState {
-        ahead: 0,
-        ..fleet.ahead_of(DEFAULT_BRANCH)
-    };
-    let read_after_the_merge = review.handle(fleet.read("one", merged_into_its_base), fleet.at(4));
-    assert!(
-        read_after_the_merge.contains(&Output::Emit(ReviewEvent::ChangeLeft {
-            change: fleet.change(&widgets, "feature/one"),
-        }))
+    review.handle(
+        Input::Delivered(scene.delivery(vec![
+            scene.pull_request(&widgets, 2, "feature/b", "feature/a"),
+            scene.pull_request(&widgets, 1, "feature/a", "feature/c"),
+            scene.pull_request(&widgets, 3, "feature/c", "feature/b"),
+        ])),
+        scene.at(0),
     );
+
     assert_eq!(
         Outline(review.inbox()).to_string(),
         "\
-example.com/acme/widgets: current at 2026-11-30T09:03:00Z
-  feature/two: mine #2
+Sessions: current at 2026-11-30T09:00:00Z
+Example: current at 2026-11-30T09:00:00Z
+acme/widgets (project:widgets)
+  feature/a | worktree /work/widgets/feature/a | branch feature/a onto feature/c | pr #1
+    change 2 [stacked] | branch feature/b onto feature/a | pr #2
+      change 3 [stacked] | branch feature/c onto feature/b | pr #3
 "
     );
 }
 
 #[test]
-fn a_forge_that_stops_answering_keeps_what_it_said_last() {
-    let fleet = Fleet::new();
-    let widgets = fleet.widgets();
-    let mut review = Review::new(ReviewConfig::new([Fleet::FORGE]));
+fn a_row_that_is_gone_takes_its_change_and_its_branch_stays_in_the_stack_of_another() {
+    let scene = Scene::new();
+    let widgets = scene.widgets();
+    let mut review = Review::new(Scene::config());
     review.handle(
-        Input::CheckoutsChanged(vec![fleet.checkout(&widgets, "one", "feature/one")]),
-        fleet.at(0),
-    );
-    assert_eq!(
-        Outline(review.inbox()).to_string(),
-        "",
-        "a checkout that git has not read yet is no change"
+        Input::RowsStated {
+            source: Scene::sessions(),
+            stated: scene.rows(
+                0,
+                vec![
+                    scene.worktree(&widgets, "feature/one"),
+                    scene.worktree(&widgets, "feature/two"),
+                ],
+            ),
+        },
+        scene.at(0),
     );
     review.handle(
-        fleet.read("one", fleet.ahead_of(DEFAULT_BRANCH)),
-        fleet.at(1),
-    );
-    assert_eq!(
-        Outline(review.inbox()).to_string(),
-        "\
-example.com/acme/widgets: asking
-  feature/one: mine
-"
-    );
-    let delivery = Delivery {
-        repository: widgets.clone(),
-        pull_requests: vec![fleet.pull_request(1, "feature/one", DEFAULT_BRANCH)],
-    };
-    review.handle(Input::Delivered(delivery.clone()), fleet.at(2));
-
-    let unreachable = FeedError::Unreachable {
-        repository: widgets.clone(),
-        reason: "connection refused".into(),
-    };
-    review.handle(Input::FeedFailed(unreachable.clone()), fleet.at(3));
-    review.handle(Input::FeedFailed(unreachable), fleet.at(4));
-    assert_eq!(
-        Outline(review.inbox()).to_string(),
-        "\
-example.com/acme/widgets: old since 2026-11-30T09:03:00Z: the forge of `example.com/acme/widgets` cannot be reached: connection refused
-  feature/one: mine #1
-"
+        Input::Delivered(scene.delivery(vec![
+            scene.pull_request(&widgets, 1, "feature/one", DEFAULT_BRANCH),
+            scene.pull_request(&widgets, 2, "feature/two", "feature/one"),
+        ])),
+        scene.at(0),
     );
 
-    review.handle(Input::Delivered(delivery), fleet.at(5));
+    let removed = review.handle(
+        Input::RowsStated {
+            source: Scene::sessions(),
+            stated: scene.rows(1, vec![scene.worktree(&widgets, "feature/two")]),
+        },
+        scene.at(1),
+    );
+
+    assert_eq!(
+        emitted(removed),
+        [ReviewEvent::ChangeLeft {
+            change: scene.change(&widgets, "feature/one"),
+        }]
+    );
     assert_eq!(
         Outline(review.inbox()).to_string(),
         "\
-example.com/acme/widgets: current at 2026-11-30T09:05:00Z
-  feature/one: mine #1
+Sessions: current at 2026-11-30T09:01:00Z
+Example: current at 2026-11-30T09:00:00Z
+acme/widgets (project:widgets)
+  feature/two | worktree /work/widgets/feature/two | branch feature/two onto feature/one | pr #2
+    change 1 [below] | branch feature/one onto main | pr #1
 "
     );
 }
 
 #[test]
-fn a_repository_that_loses_its_last_checkout_is_no_longer_watched() {
-    let fleet = Fleet::new();
-    let widgets = fleet.widgets();
-    let gadgets = fleet.gadgets();
-    let mut review = Review::new(ReviewConfig::new([Fleet::FORGE]));
-    let started = review.handle(
-        Input::CheckoutsChanged(vec![
-            fleet.checkout(&widgets, "widget", "feature/widget"),
-            fleet.checkout(&gadgets, "gadget", "feature/gadget"),
-        ]),
-        fleet.at(0),
-    );
-    assert!(started.contains(&Output::Watch(BTreeSet::from([
-        widgets.clone(),
-        gadgets.clone()
-    ]))));
+fn a_pull_request_that_is_opened_and_then_merged_comes_and_goes_and_its_row_stays() {
+    let scene = Scene::new();
+    let widgets = scene.widgets();
+    let one = scene.change(&widgets, "feature/one");
+    let mut review = Review::new(Scene::config());
     review.handle(
-        fleet.read("widget", fleet.ahead_of(DEFAULT_BRANCH)),
-        fleet.at(1),
-    );
-    review.handle(
-        fleet.read("gadget", fleet.ahead_of(DEFAULT_BRANCH)),
-        fleet.at(1),
-    );
-    let delivery = Delivery {
-        repository: gadgets.clone(),
-        pull_requests: vec![
-            fleet.pull_request(1, "feature/gadget", DEFAULT_BRANCH),
-            fleet.pull_request(2, "feature/on-gadget", "feature/gadget"),
-        ],
-    };
-    review.handle(Input::Delivered(delivery.clone()), fleet.at(2));
-    assert_eq!(
-        Outline(review.inbox()).to_string(),
-        "\
-example.com/acme/gadgets: current at 2026-11-30T09:02:00Z
-  feature/gadget: mine #1
-    feature/on-gadget: stacked #2
-example.com/acme/widgets: asking
-  feature/widget: mine
-"
+        Input::RowsStated {
+            source: Scene::sessions(),
+            stated: scene.rows(0, vec![scene.worktree(&widgets, "feature/one")]),
+        },
+        scene.at(0),
     );
 
-    let lost = review.handle(
-        Input::CheckoutsChanged(vec![fleet.checkout(&widgets, "widget", "feature/widget")]),
-        fleet.at(3),
-    );
-
-    assert!(lost.contains(&Output::Watch(BTreeSet::from([widgets.clone()]))));
-    assert!(lost.contains(&Output::Emit(ReviewEvent::ChangeLeft {
-        change: fleet.change(&gadgets, "feature/gadget"),
-    })));
-    assert!(lost.contains(&Output::Emit(ReviewEvent::ChangeLeft {
-        change: fleet.change(&gadgets, "feature/on-gadget"),
-    })));
-    assert_eq!(
-        Outline(review.inbox()).to_string(),
-        "\
-example.com/acme/widgets: asking
-  feature/widget: mine
-"
-    );
-    assert_eq!(
-        review.handle(Input::Delivered(delivery), fleet.at(4)),
-        [],
-        "a delivery of a repository that is not watched changes nothing"
-    );
-}
-
-#[test]
-fn a_main_worktree_is_no_change_whatever_it_holds() {
-    let fleet = Fleet::new();
-    let mut review = Review::new(ReviewConfig::default());
-    review.handle(
-        Input::CheckoutsChanged(vec![fleet.checkout(
-            &fleet.widgets(),
-            "main",
+    let opened = review.handle(
+        Input::Delivered(scene.delivery(vec![scene.pull_request(
+            &widgets,
+            1,
+            "feature/one",
             DEFAULT_BRANCH,
-        )]),
-        fleet.at(0),
+        )])),
+        scene.at(1),
     );
-    let uncommitted = CheckoutState {
-        uncommitted: true,
-        ..fleet.ahead_of(DEFAULT_BRANCH)
-    };
-
     assert_eq!(
-        review.handle(fleet.read("main", uncommitted), fleet.at(1)),
-        []
+        emitted(opened),
+        [ReviewEvent::PullRequestChanged {
+            change: one.clone(),
+            pull_request: Some(PullRequestNumber::new(1).unwrap()),
+        }]
     );
-    assert_eq!(Outline(review.inbox()).to_string(), "");
+
+    let merged = review.handle(Input::Delivered(scene.delivery(Vec::new())), scene.at(2));
+    assert_eq!(
+        emitted(merged),
+        [ReviewEvent::PullRequestChanged {
+            change: one,
+            pull_request: None,
+        }]
+    );
+    assert_eq!(
+        Outline(review.inbox()).to_string(),
+        "\
+Sessions: current at 2026-11-30T09:00:00Z
+Example: current at 2026-11-30T09:02:00Z
+acme/widgets (project:widgets)
+  feature/one | worktree /work/widgets/feature/one | branch feature/one
+"
+    );
 }
 
 #[test]
-fn git_alone_is_enough_and_a_gone_worktree_takes_its_state_along() {
-    let fleet = Fleet::new();
-    let widgets = fleet.widgets();
-    let mut review = Review::new(ReviewConfig::default());
-    let started = review.handle(
-        Input::CheckoutsChanged(vec![fleet.checkout(&widgets, "one", "feature/one")]),
-        fleet.at(0),
+fn a_push_moves_the_change_and_a_delivery_that_says_the_same_tells_nothing() {
+    let scene = Scene::new();
+    let widgets = scene.widgets();
+    let mut review = Review::new(Scene::config());
+    let pushed = PullRequestSummary {
+        head_commit: CommitId::new(NEXT_HEAD).unwrap(),
+        ..scene.pull_request(&widgets, 1, "feature/one", DEFAULT_BRANCH)
+    };
+    review.handle(
+        Input::RowsStated {
+            source: Scene::sessions(),
+            stated: scene.rows(0, vec![scene.worktree(&widgets, "feature/one")]),
+        },
+        scene.at(0),
+    );
+    review.handle(
+        Input::Delivered(scene.delivery(vec![scene.pull_request(
+            &widgets,
+            1,
+            "feature/one",
+            DEFAULT_BRANCH,
+        )])),
+        scene.at(0),
+    );
+
+    let moved = review.handle(
+        Input::Delivered(scene.delivery(vec![pushed.clone()])),
+        scene.at(1),
     );
     assert_eq!(
-        started,
-        [Output::WatchCheckouts(vec![WatchedCheckout {
-            checkout: fleet.worktree("one"),
-            base: None,
-        }])],
-        "no forge is set up, so nothing is watched"
+        emitted(moved),
+        [
+            ReviewEvent::ChangeMoved {
+                change: scene.change(&widgets, "feature/one"),
+                head_commit: CommitId::new(NEXT_HEAD).unwrap(),
+            },
+            ReviewEvent::PullRequestChanged {
+                change: scene.change(&widgets, "feature/one"),
+                pull_request: Some(PullRequestNumber::new(1).unwrap()),
+            },
+        ]
     );
 
-    let appeared = review.handle(
-        fleet.read("one", fleet.ahead_of(DEFAULT_BRANCH)),
-        fleet.at(1),
+    let again = review.handle(Input::Delivered(scene.delivery(vec![pushed])), scene.at(2));
+    assert_eq!(
+        emitted(again),
+        [],
+        "the forge is current as of a later moment, and no change moved"
     );
-    assert!(
-        appeared.contains(&Output::Emit(ReviewEvent::ChangeAppeared {
-            change: fleet.change(&widgets, "feature/one"),
-        }))
-    );
-    let next_head = CommitId::new(NEXT_HEAD).unwrap();
-    let moved_on = CheckoutState {
-        head_commit: next_head.clone(),
-        ..fleet.ahead_of(DEFAULT_BRANCH)
-    };
-    let moved = review.handle(fleet.read("one", moved_on), fleet.at(2));
-    assert!(moved.contains(&Output::Emit(ReviewEvent::ChangeMoved {
-        change: fleet.change(&widgets, "feature/one"),
-        head_commit: next_head,
-    })));
+}
 
-    let unreadable = review.handle(
-        Input::LocalChangesFailed(LocalChangesError::Unreadable {
-            checkout: fleet.worktree("one"),
-        }),
-        fleet.at(3),
-    );
-    assert_eq!(unreadable, [], "what git said last stays");
+#[test]
+fn a_forge_that_stops_answering_says_why_and_keeps_what_it_said_last() {
+    let scene = Scene::new();
+    let widgets = scene.widgets();
+    let mut review = Review::new(Scene::config());
+    let delivery = scene.delivery(vec![scene.pull_request(
+        &widgets,
+        1,
+        "feature/one",
+        DEFAULT_BRANCH,
+    )]);
     review.handle(
-        Input::LocalChangesFailed(LocalChangesError::WorktreeGone {
-            checkout: fleet.worktree("one"),
-        }),
-        fleet.at(4),
+        Input::RowsStated {
+            source: Scene::sessions(),
+            stated: scene.rows(0, vec![scene.worktree(&widgets, "feature/one")]),
+        },
+        scene.at(0),
     );
-    assert_eq!(Outline(review.inbox()).to_string(), "");
+    review.handle(Input::Delivered(delivery.clone()), scene.at(2));
+
+    let unreachable = Input::FeedFailed {
+        host: Scene::host(),
+        error: FeedError::Unreachable {
+            reason: "connection refused".into(),
+        },
+    };
+    review.handle(unreachable.clone(), scene.at(3));
+    review.handle(unreachable, scene.at(4));
+    assert_eq!(
+        Outline(review.inbox()).to_string(),
+        "\
+Sessions: current at 2026-11-30T09:00:00Z
+Example: old since 2026-11-30T09:03:00Z: the forge cannot be reached: connection refused
+acme/widgets (project:widgets)
+  feature/one | worktree /work/widgets/feature/one | branch feature/one onto main | pr #1
+"
+    );
+
+    review.handle(Input::Delivered(delivery), scene.at(5));
+    assert_eq!(
+        review.inbox().sources[1].status,
+        komrade_review::SourceStatus::Current { at: scene.at(5) }
+    );
+}
+
+#[test]
+fn a_forge_that_fails_before_it_ever_answered_says_why_on_an_empty_inbox() {
+    let scene = Scene::new();
+    let mut review = Review::new(Scene::config());
+
+    review.handle(
+        Input::FeedFailed {
+            host: Scene::host(),
+            error: FeedError::NotSignedIn,
+        },
+        scene.at(1),
+    );
+
+    assert_eq!(
+        Outline(review.inbox()).to_string(),
+        "\
+Sessions: waiting
+Example: old since 2026-11-30T09:01:00Z: not signed in to the forge
+"
+    );
+}
+
+#[test]
+fn a_delivery_replaces_the_whole_of_its_forge_and_leaves_another_forge_alone() {
+    let scene = Scene::new();
+    let widgets = scene.widgets();
+    let gadgets = scene.gadgets();
+    let tools: Repository = "elsewhere.org/acme/tools".parse().unwrap();
+    let elsewhere = ForgeHost::of(&tools);
+    let mut review = Review::new(ReviewConfig::new(
+        [(Scene::sessions(), "Sessions".to_owned())],
+        [
+            (Scene::host(), "Example".to_owned()),
+            (elsewhere.clone(), "Elsewhere".to_owned()),
+        ],
+    ));
+    review.handle(
+        Input::RowsStated {
+            source: Scene::sessions(),
+            stated: scene.rows(
+                0,
+                vec![
+                    scene.worktree(&widgets, "feature/widget"),
+                    scene.worktree(&gadgets, "feature/gadget"),
+                    scene.worktree(&tools, "feature/tool"),
+                ],
+            ),
+        },
+        scene.at(0),
+    );
+    review.handle(
+        Input::Delivered(scene.delivery(vec![
+            scene.pull_request(&widgets, 1, "feature/widget", DEFAULT_BRANCH),
+            scene.pull_request(&gadgets, 1, "feature/gadget", DEFAULT_BRANCH),
+        ])),
+        scene.at(0),
+    );
+    review.handle(
+        Input::Delivered(Delivery {
+            host: elsewhere,
+            pull_requests: vec![scene.pull_request(&tools, 1, "feature/tool", DEFAULT_BRANCH)],
+        }),
+        scene.at(1),
+    );
+
+    let replaced = review.handle(
+        Input::Delivered(scene.delivery(vec![scene.pull_request(
+            &widgets,
+            1,
+            "feature/widget",
+            DEFAULT_BRANCH,
+        )])),
+        scene.at(2),
+    );
+
+    assert_eq!(
+        emitted(replaced),
+        [ReviewEvent::PullRequestChanged {
+            change: scene.change(&gadgets, "feature/gadget"),
+            pull_request: None,
+        }]
+    );
+    assert_eq!(
+        Outline(review.inbox()).to_string(),
+        "\
+Sessions: current at 2026-11-30T09:00:00Z
+Elsewhere: current at 2026-11-30T09:01:00Z
+Example: current at 2026-11-30T09:02:00Z
+acme/gadgets (project:gadgets)
+  feature/gadget | worktree /work/gadgets/feature/gadget | branch feature/gadget
+acme/tools (project:tools)
+  feature/tool | worktree /work/tools/feature/tool | branch feature/tool onto main | pr #1
+acme/widgets (project:widgets)
+  feature/widget | worktree /work/widgets/feature/widget | branch feature/widget onto main | pr #1
+"
+    );
+}
+
+#[test]
+fn a_forge_delivers_its_own_repositories_and_a_host_without_a_forge_delivers_nothing() {
+    let scene = Scene::new();
+    let widgets = scene.widgets();
+    let tools: Repository = "elsewhere.org/acme/tools".parse().unwrap();
+    let mut review = Review::new(Scene::config());
+    review.handle(
+        Input::RowsStated {
+            source: Scene::sessions(),
+            stated: scene.rows(0, vec![scene.worktree(&tools, "feature/tool")]),
+        },
+        scene.at(0),
+    );
+
+    let from_no_forge = review.handle(
+        Input::Delivered(Delivery {
+            host: ForgeHost::of(&tools),
+            pull_requests: vec![scene.pull_request(&tools, 1, "feature/tool", DEFAULT_BRANCH)],
+        }),
+        scene.at(0),
+    );
+    assert_eq!(from_no_forge, []);
+
+    review.handle(
+        Input::Delivered(scene.delivery(vec![
+            scene.pull_request(&widgets, 1, "feature/widget", DEFAULT_BRANCH),
+            scene.pull_request(&tools, 1, "feature/tool", DEFAULT_BRANCH),
+        ])),
+        scene.at(1),
+    );
+    assert_eq!(
+        Outline(review.inbox()).to_string(),
+        "\
+Sessions: current at 2026-11-30T09:00:00Z
+Example: current at 2026-11-30T09:01:00Z
+acme/tools (project:tools)
+  feature/tool | worktree /work/tools/feature/tool | branch feature/tool
+"
+    );
 }
 
 #[test]
 fn feeds_work_while_someone_follows() {
-    let fleet = Fleet::new();
-    let mut review = Review::new(ReviewConfig::new([Fleet::FORGE]));
+    let scene = Scene::new();
+    let mut review = Review::new(Scene::config());
 
     assert_eq!(
-        review.handle(Input::FollowersChanged { followers: 1 }, fleet.at(0)),
+        review.handle(Input::FollowersChanged { followers: 1 }, scene.at(0)),
         [Output::FeedsWork]
     );
     assert_eq!(
-        review.handle(Input::FollowersChanged { followers: 2 }, fleet.at(1)),
+        review.handle(Input::FollowersChanged { followers: 2 }, scene.at(1)),
         []
     );
     assert_eq!(
-        review.handle(Input::FollowersChanged { followers: 0 }, fleet.at(2)),
+        review.handle(Input::FollowersChanged { followers: 0 }, scene.at(2)),
         [Output::FeedsRest]
     );
 }
 
 #[test]
-fn git_compares_a_checkout_with_where_its_session_started_until_a_pull_request_says_otherwise() {
-    let fleet = Fleet::new();
-    let widgets = fleet.widgets();
-    let mut review = Review::new(ReviewConfig::new([Fleet::FORGE]));
-    let started_from = BranchName::new("feature/zero").unwrap();
-    let started_elsewhere = Checkout {
-        started_from: Some(started_from.clone()),
-        ..fleet.checkout(&widgets, "one", "feature/one")
-    };
-    let started = review.handle(
-        Input::CheckoutsChanged(vec![started_elsewhere]),
-        fleet.at(0),
+fn a_refresh_of_a_repository_asks_its_forge_now_when_its_host_has_one() {
+    let scene = Scene::new();
+    let widgets = scene.widgets();
+    let tools: Repository = "elsewhere.org/acme/tools".parse().unwrap();
+    let mut review = Review::new(Scene::config());
+    review.handle(
+        Input::RowsStated {
+            source: Scene::sessions(),
+            stated: scene.rows(
+                0,
+                vec![
+                    scene.worktree(&widgets, "feature/one"),
+                    scene.worktree(&tools, "feature/tool"),
+                ],
+            ),
+        },
+        scene.at(0),
     );
-    assert!(
-        started.contains(&Output::WatchCheckouts(vec![WatchedCheckout {
-            checkout: fleet.worktree("one"),
-            base: Some(started_from),
-        }]))
+    let of_widgets = RequestId::new(7);
+    let of_tools = RequestId::new(8);
+
+    let asked = review.handle(
+        Input::Requested {
+            id: of_widgets,
+            request: Request::Refresh {
+                repository: Some(widgets),
+            },
+        },
+        scene.at(1),
+    );
+    let without_a_forge = review.handle(
+        Input::Requested {
+            id: of_tools,
+            request: Request::Refresh {
+                repository: Some(tools),
+            },
+        },
+        scene.at(1),
     );
 
-    let delivered = review.handle(
-        Input::Delivered(Delivery {
-            repository: widgets.clone(),
-            pull_requests: vec![fleet.pull_request(1, "feature/one", DEFAULT_BRANCH)],
-        }),
-        fleet.at(1),
+    assert_eq!(
+        asked,
+        [
+            Output::AskNow {
+                host: Scene::host()
+            },
+            Output::Answer {
+                id: of_widgets,
+                answer: Answer::Refreshed(Ok(())),
+            },
+        ]
     );
-
-    assert!(
-        delivered.contains(&Output::WatchCheckouts(vec![WatchedCheckout {
-            checkout: fleet.worktree("one"),
-            base: Some(BranchName::new(DEFAULT_BRANCH).unwrap()),
-        }]))
+    assert_eq!(
+        without_a_forge,
+        [Output::Answer {
+            id: of_tools,
+            answer: Answer::Refreshed(Ok(())),
+        }]
     );
 }
 
 #[test]
-fn a_refresh_looks_at_every_checkout_again_and_asks_the_forge_of_the_repository_now() {
-    let fleet = Fleet::new();
-    let widgets = fleet.widgets();
-    let gadgets = fleet.gadgets();
-    let mut review = Review::new(ReviewConfig::new([Fleet::FORGE]));
-    review.handle(
-        Input::CheckoutsChanged(vec![
-            fleet.checkout(&widgets, "one", "feature/one"),
-            fleet.checkout(&gadgets, "two", "feature/two"),
-        ]),
-        fleet.at(0),
-    );
-    let id = RequestId::new(7);
+fn a_refresh_of_everything_asks_every_forge_also_before_one_answered() {
+    let scene = Scene::new();
+    let elsewhere = ForgeHost::new("elsewhere.org").unwrap();
+    let mut review = Review::new(ReviewConfig::new(
+        [],
+        [
+            (Scene::host(), "Example".to_owned()),
+            (elsewhere.clone(), "Elsewhere".to_owned()),
+        ],
+    ));
+    let id = RequestId::new(1);
 
     let outputs = review.handle(
         Input::Requested {
             id,
-            request: Request::Refresh {
-                repository: Some(widgets.clone()),
-            },
+            request: Request::Refresh { repository: None },
         },
-        fleet.at(1),
+        scene.at(0),
     );
 
     assert_eq!(
         outputs,
-        vec![
-            Output::WatchCheckouts(vec![
-                WatchedCheckout {
-                    checkout: fleet.worktree("one"),
-                    base: None,
-                },
-                WatchedCheckout {
-                    checkout: fleet.worktree("two"),
-                    base: None,
-                },
-            ]),
-            Output::AskNow(widgets),
+        [
+            Output::AskNow { host: elsewhere },
+            Output::AskNow {
+                host: Scene::host()
+            },
             Output::Answer {
                 id,
                 answer: Answer::Refreshed(Ok(())),
@@ -593,43 +999,17 @@ fn a_refresh_looks_at_every_checkout_again_and_asks_the_forge_of_the_repository_
 }
 
 #[test]
-fn a_refresh_of_every_repository_asks_every_watched_one_and_none_without_a_forge() {
-    let fleet = Fleet::new();
-    let widgets = fleet.widgets();
-    let elsewhere: Repository = "elsewhere.org/acme/tools".parse().unwrap();
-    let mut review = Review::new(ReviewConfig::new([Fleet::FORGE]));
+fn a_refresh_of_a_repository_that_no_row_names_is_refused_and_asks_nobody() {
+    let scene = Scene::new();
+    let widgets = scene.widgets();
+    let gadgets = scene.gadgets();
+    let mut review = Review::new(Scene::config());
     review.handle(
-        Input::CheckoutsChanged(vec![
-            fleet.checkout(&widgets, "one", "feature/one"),
-            fleet.checkout(&elsewhere, "two", "feature/two"),
-        ]),
-        fleet.at(0),
-    );
-
-    let outputs = review.handle(
-        Input::Requested {
-            id: RequestId::new(1),
-            request: Request::Refresh { repository: None },
+        Input::RowsStated {
+            source: Scene::sessions(),
+            stated: scene.rows(0, vec![scene.worktree(&widgets, "feature/one")]),
         },
-        fleet.at(1),
-    );
-
-    let asked: Vec<&Output> = outputs
-        .iter()
-        .filter(|output| matches!(output, Output::AskNow(_)))
-        .collect();
-    assert_eq!(asked, vec![&Output::AskNow(widgets)]);
-}
-
-#[test]
-fn a_refresh_of_a_repository_that_no_checkout_names_is_refused_and_does_nothing() {
-    let fleet = Fleet::new();
-    let widgets = fleet.widgets();
-    let gadgets = fleet.gadgets();
-    let mut review = Review::new(ReviewConfig::new([Fleet::FORGE]));
-    review.handle(
-        Input::CheckoutsChanged(vec![fleet.checkout(&widgets, "one", "feature/one")]),
-        fleet.at(0),
+        scene.at(0),
     );
     let id = RequestId::new(3);
 
@@ -640,12 +1020,12 @@ fn a_refresh_of_a_repository_that_no_checkout_names_is_refused_and_does_nothing(
                 repository: Some(gadgets.clone()),
             },
         },
-        fleet.at(1),
+        scene.at(1),
     );
 
     assert_eq!(
         outputs,
-        vec![Output::Answer {
+        [Output::Answer {
             id,
             answer: Answer::Refreshed(Err(RefreshError::UnknownRepository {
                 repository: gadgets

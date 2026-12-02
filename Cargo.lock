@@ -4619,6 +4619,11 @@ dependencies = [
  "komrade-store-sqlite",
  "komrade-tmux",
  "komrade-tmux-layout",
+ "komrade_control_server",
+ "komrade_events",
+ "komrade_review",
+ "komrade_review_github",
+ "komrade_review_server",
  "serde",
  "serde_json",
  "tempfile",
@@ -4728,6 +4733,7 @@ dependencies = [
  "komrade-api-server",
  "komrade-api-spec",
  "komrade-factory",
+ "komrade-git",
  "komrade-github",
  "komrade-issue",
  "komrade-kernel",
@@ -4816,9 +4822,13 @@ dependencies = [
 name = "komrade-github"
 version = "0.1.0"
 dependencies = [
+ "chrono",
+ "exn",
+ "reqwest 0.12.28",
  "serde",
  "serde_json",
  "thiserror 2.0.17",
+ "tokio",
 ]
 
 [[package]]
@@ -5116,12 +5126,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "komrade_review_github"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "exn",
+ "futures",
+ "komrade-github",
+ "komrade-kernel",
+ "komrade_review",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "komrade_review_memory"
 version = "0.1.0"
 dependencies = [
  "chrono",
  "exn",
- "komrade-kernel",
  "komrade_review",
  "tokio",
 ]

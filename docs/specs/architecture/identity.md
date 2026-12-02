@@ -33,7 +33,7 @@ See [fleet](../domains/fleet.md).
 |---|---|---|---|
 | Machine | Defined | Its name, a `MachineName`, which whoever adds it chooses. A daemon knows its own machine by its host name. | `devbox` |
 | Machine, on the mesh | Found | Its `MachineId`, the public key of its daemon. It stays inside `komrade-net`. | `ab12…` |
-| Forge | Defined, or built in | Its host. | `github.com`, `forgejo.home.lan` |
+| Forge | Defined, or built in | A `ForgeHost`: its host, in lowercase. | `github.com`, `forgejo.home.lan` |
 | Repository | Found | A `Repository`: the host of its forge, its owner and its name, read from the `origin` remote. | `github.com/cruxy-eu/komrade` |
 | Project | Defined | Its name in `[projects.<name>]`, on one machine. | `cruxy/komrade` |
 | Worktree | Found | Its machine and its path. | `laptop`, `/Users/tom/git/cruxy/komrade/main` |
@@ -52,7 +52,7 @@ See [changes](../domains/changes.md) and [reviewing](../domains/reviewing.md).
 | State of a diff | Made | A `DiffState`: a hash of the whole diff. | `c51f…` |
 | Kept diff | Made | The `DiffState` of what it holds. | `c51f…` |
 | Pull request | Found | Its repository and its `PullRequestNumber`, which the forge gives. A number means something on one forge, in one repository. | `github.com/cruxy-eu/komrade`, `104` |
-| What a forge last said of a repository | Made | The repository. | |
+| What a forge last said of the pull requests that concern me | Made | The `ForgeHost`. | |
 | What a forge last said of a pull request | Made | The repository and the number. | |
 | Stack | Made | The change at its root. It is worked out, and nothing refers to it. | |
 | Marks of a change | Made | The `ChangeId` they are about. | |

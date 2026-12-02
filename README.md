@@ -138,6 +138,12 @@ relay_url = "https://relay.example.com"
 # `komrade session pick` lists on top. 0 lists none.
 # User config only. Default: 5
 recent = 5
+
+[review]
+# The most open pull requests the daemon reads of one forge for review:
+# the ones you opened and the ones that ask for your review.
+# User config only. Default: 200
+pull_request_limit = 200
 ```
 
 ### Glob Pattern Syntax

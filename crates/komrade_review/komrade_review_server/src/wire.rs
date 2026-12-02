@@ -1,13 +1,15 @@
 //! Review's types as the wire's: what `komrade_review_api` carries of each.
 
 use komrade_review::{
-    Change, Checkout, Entry, FeedError, ForgeStatus, Group, Inbox, Reason, RefreshError,
+    Attachment, Concern, FeedError, Group, Inbox, PullRequestSummary, RefreshError, Row, Source,
+    SourceStatus,
 };
 use komrade_review_api as api;
 
 pub(crate) fn inbox(inbox: &Inbox) -> api::Inbox {
     api::Inbox {
-        repositories: inbox.groups.iter().map(group).collect(),
+        sources: inbox.sources.iter().map(source).collect(),
+        groups: inbox.groups.iter().map(group).collect(),
     }
 }
 
@@ -19,20 +21,19 @@ pub(crate) fn refresh_error(error: RefreshError) -> api::RefreshError {
     }
 }
 
-fn group(group: &Group) -> api::RepositoryInbox {
-    api::RepositoryInbox {
-        repository: group.repository.clone(),
-        status: status(&group.status),
-        stacks: group.stacks.iter().map(entry).collect(),
+fn source(source: &Source) -> api::Source {
+    api::Source {
+        id: source.id.to_string(),
+        title: source.title.clone(),
+        status: status(&source.status),
     }
 }
 
-fn status(status: &ForgeStatus) -> api::ForgeStatus {
+fn status(status: &SourceStatus) -> api::SourceStatus {
     match status {
-        ForgeStatus::NoForge => api::ForgeStatus::NoForge,
-        ForgeStatus::Asking => api::ForgeStatus::Asking,
-        ForgeStatus::Current { at } => api::ForgeStatus::Current { at: *at },
-        ForgeStatus::Old { since, error } => api::ForgeStatus::Old {
+        SourceStatus::Waiting => api::SourceStatus::Waiting,
+        SourceStatus::Current { at } => api::SourceStatus::Current { at: *at },
+        SourceStatus::Old { since, error } => api::SourceStatus::Old {
             since: *since,
             error: forge_error(error),
         },
@@ -41,57 +42,64 @@ fn status(status: &ForgeStatus) -> api::ForgeStatus {
 
 fn forge_error(error: &FeedError) -> api::ForgeError {
     match error {
-        FeedError::NotSignedIn { .. } => api::ForgeError::NotSignedIn,
-        FeedError::NotFound { .. } => api::ForgeError::NotFound,
-        FeedError::AskedToWait { until, .. } => api::ForgeError::AskedToWait { until: *until },
-        FeedError::Unreachable { reason, .. } => api::ForgeError::Unreachable {
+        FeedError::NotSignedIn => api::ForgeError::NotSignedIn,
+        FeedError::AskedToWait { until } => api::ForgeError::AskedToWait { until: *until },
+        FeedError::Unreachable { reason } => api::ForgeError::Unreachable {
             reason: reason.clone(),
         },
     }
 }
 
-fn entry(entry: &Entry) -> api::Entry {
-    let change: &Change = &entry.change;
-    api::Entry {
-        branch: change.id().branch.to_string(),
-        reason: match entry.reason {
-            Reason::Mine => api::Reason::Mine,
-            Reason::Stacked => api::Reason::Stacked,
-            Reason::Below => api::Reason::Below,
-        },
-        base: change.base().to_string(),
-        local: change.local().map(|state| api::LocalState {
-            head_commit: state.head_commit.to_string(),
-            ahead: state.ahead,
-            unpushed: state.unpushed,
-            uncommitted: state.uncommitted,
-            diff: state.diff.to_string(),
-        }),
-        pull_request: change.pull_request().map(|pr| api::PullRequest {
-            number: pr.number.get(),
-            title: pr.title.clone(),
-            author: pr.author.clone(),
-            draft: pr.draft,
-            head_commit: pr.head_commit.to_string(),
-            checks: api::Checks {
-                passed: pr.checks.passed,
-                failed: pr.checks.failed,
-                running: pr.checks.running,
-            },
-            updated_at: pr.updated_at,
-            url: pr.url.clone(),
-        }),
-        checkouts: change.checkouts().iter().map(checkout).collect(),
-        children: entry.children.iter().map(self::entry).collect(),
+fn group(group: &Group) -> api::Group {
+    api::Group {
+        id: group.id.to_string(),
+        title: group.title.clone(),
+        rows: group.rows.iter().map(row).collect(),
     }
 }
 
-fn checkout(checkout: &Checkout) -> api::Checkout {
-    api::Checkout {
-        machine: checkout.machine.clone(),
-        worktree: checkout.worktree.display().to_string(),
-        project: checkout.project.as_ref().map(ToString::to_string),
-        session: checkout.session.clone(),
-        started_from: checkout.started_from.as_ref().map(ToString::to_string),
+fn row(row: &Row) -> api::Row {
+    api::Row {
+        id: row.id.to_string(),
+        title: row.title.clone(),
+        badges: row.badges.clone(),
+        attachments: row.attachments.iter().map(attachment).collect(),
+        children: row.children.iter().map(self::row).collect(),
+    }
+}
+
+fn attachment(attachment: &Attachment) -> api::Attachment {
+    match attachment {
+        Attachment::Session { id } => api::Attachment::Session { id: id.clone() },
+        Attachment::Worktree { path } => api::Attachment::Worktree {
+            path: path.to_string_lossy().into_owned(),
+        },
+        Attachment::Branch { change, base } => api::Attachment::Branch {
+            repository: change.repository.clone(),
+            branch: change.branch.to_string(),
+            base: base.as_ref().map(ToString::to_string),
+        },
+        Attachment::PullRequest(summary) => api::Attachment::PullRequest(pull_request(summary)),
+    }
+}
+
+fn pull_request(pull_request: &PullRequestSummary) -> api::PullRequest {
+    api::PullRequest {
+        number: pull_request.number.get(),
+        title: pull_request.title.clone(),
+        author: pull_request.author.clone(),
+        draft: pull_request.draft,
+        head_commit: pull_request.head_commit.to_string(),
+        checks: api::Checks {
+            passed: pull_request.checks.passed,
+            failed: pull_request.checks.failed,
+            running: pull_request.checks.running,
+        },
+        updated_at: pull_request.updated_at,
+        url: pull_request.url.clone(),
+        concern: pull_request.concern.map(|concern| match concern {
+            Concern::OpenedByMe => api::Concern::OpenedByMe,
+            Concern::AsksMyReview => api::Concern::AsksMyReview,
+        }),
     }
 }

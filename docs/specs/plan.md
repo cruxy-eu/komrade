@@ -169,8 +169,8 @@ Delivers:
 
 Marks and content are not in it yet.
 
-Its local side, the checkouts and `LocalChanges`, was built for an inbox of checkouts.
-[Step 10](#10-pull-requests-from-github) removes it: the inbox is pull requests alone.
+Its contract `LocalChanges`, which read the git state of each worktree, was built for an inbox with a diff for each checkout.
+[Step 10](#10-pull-requests-from-github) removes it, and the checkouts with it: a source states rows.
 
 Depends on: 2.
 
@@ -207,22 +207,32 @@ Depends on: 1 and 8.
 
 Delivers:
 
-- In `komrade_review`: the local side [goes](architecture/sources.md#what-goes), and the feed takes [its new shape](architecture/sources.md#what-changes).
-  No checkout and no `LocalChanges`: a change is always a pull request.
-  `PullRequestFeed` loses `follow`, a delivery is every pull request that concerns me on one forge, a summary names its repository, how it concerns me and where git fetches it, and `Asked` is a reason.
-  Its tests hand in deliveries alone.
-- `komrade_review_api`, `komrade_review_server` and `komrade_review_memory` follow that change, `komrade-daemon` loses `SessionsEvent`, and `komrade-dev` seeds pull requests alone.
-- `komrade-github` gains conditional requests, next to what it has: the open pull requests its login opened, the ones that ask for its review, one pull request, and the checks of a commit, each with the `ETag` of the last answer, and what an answer says about waiting.
+- In `komrade_review`: reading the git state of a worktree [goes](architecture/sources.md#what-goes), and the inbox, its sources and the feed take [their new shape](architecture/sources.md#what-changes).
+  The [inbox](domains/changes.md#inbox) is generic: groups of rows, each with a name, a title, badges, rows under it and optional attachments, and a row needs nothing attached.
+  A source of rows is a contract, `RowSource`: a stream that states the whole of what it has, with its moment, so the same set twice changes nothing and an older one is left out.
+  Where a row names a branch, review attaches the pull request of that branch, and hangs its stack under it: a pull request makes no row of a group.
+  `PullRequestFeed` loses `follow`, a delivery is every pull request that concerns me on one forge, and a summary names its repository, how it concerns me and where git fetches it.
+  The inbox lists its [sources](domains/changes.md#the-sources-of-the-inbox), each with its status.
+  Its tests hand in rows and deliveries, and compare the inbox.
+- `komrade_review_api`, `komrade_review_server` and `komrade_review_memory` follow that change: the wire has the same generic inbox, and `MemoryRows` states the rows it is told.
+- `komrade-daemon` is the source of rows of its machine: its `CheckoutReporter` states the worktrees and sessions that the overview knows, [as the session picker lists them](domains/changes.md#what-the-sessions-state), when the overview says that its data changed: no new scan and no new timer.
+  The overview, the workspace of `komrade-machine`, the cache of `komrade-github` and the session picker are read and not changed.
+  `komrade-dev` fills the whole inbox from seeded rows, some with nothing attached.
+- `komrade-github` gains GitHub's GraphQL API, next to what it has: one query for the open pull requests its login opened and the ones that ask for its review, each whole with how its checks stand, and what an answer says about waiting.
+  The step first built this over REST with conditional requests, and [found](architecture/sources.md#what-github-answers) that the lists have no `ETag`.
 - `komrade_review_github`, GitHub as a [forge](domains/changes.md#forges) of review, with its [feed](domains/changes.md#githubs-feed): it asks when it starts to work and when review asks it to, and never by the clock.
   Which requests an event leads to, and what an answer changes in the set it holds, are sans-IO code with their tests.
   It reaches GitHub through `komrade-github` alone, and reads at most `review.pull_request_limit` pull requests.
-- The step checks what [the design assumes](architecture/sources.md#github-is-asked) of GitHub's answers, and how `komrade-github` speaks HTTP.
-- `komrade daemon` builds GitHub's adapter and mounts review.
-- In the app: the real inbox of my pull requests, with numbers, titles, checks and stacks, drafts marked, the ones that ask for my review, and when GitHub last answered on each group.
+- The step checks what [the design assumes](architecture/sources.md#github-is-asked) of GitHub's answers, and settles how `komrade-github` speaks HTTP: [what GitHub answers](architecture/sources.md#what-github-answers) has both.
+- `komrade daemon` builds GitHub's adapter and mounts review, with `[review]` of the global configuration.
+- In the app: the real inbox, drawn from groups, rows and attachments alone: under each project its sessions and worktrees, each with its pull request, its number, title, checks and stack, drafts marked, and when each source last said something.
   The app follows the inbox while it has a window on the screen, and sends `refresh` when that window comes to the front.
 
 Nobody asks GitHub while no app is open.
 What GitHub last said is in memory until [step 13](#13-read-unread-and-since-my-last-look) keeps it.
+
+Everything but the app's part is built, ahead of the app.
+The app's part comes once [the app follows the stream](#9-the-app-follows-the-stream).
 
 Depends on: 9.
 
@@ -232,7 +242,7 @@ Delivers:
 
 - `komrade_control_api`, `komrade_control_server` and `komrade_control_client` gain [subject streams](architecture/control-plane.md#subject-streams): a live stream for each subject of a feature, with its own followers, and the tests of step 6 for them.
 - `komrade_review_api`: the change as a subject, and its live state: the summary of its pull request now, and its content as the next steps add it.
-- In `komrade_review`: the followers of each change, and `LookAt`, which hands each feed the pull requests that someone has open.
+- In `komrade_review`: the followers of each change, and `LookAt`, which hands each feed the pull requests that someone has open, through `look_at` of `PullRequestFeed`.
 - `komrade_review_server` serves the stream of each followed change.
 - `komrade_review_github` asks for a pull request, and for the checks of its head, when someone opens it.
 - In the app: opening a change follows its stream, and closing it ends the stream.
@@ -282,7 +292,7 @@ Depends on: 12.
 
 Delivers:
 
-- `komrade-github` reads the description, the checks and the timeline of a pull request, with conditional requests.
+- `komrade-github` reads the description, the checks and the timeline of a pull request.
 - `komrade_review_github` fills the contract `PullRequestContent`, for a pull request that someone has open.
 - In `komrade_review`: the forge's part of the content in the live state of a change, kept as the aggregate `KnownContent` through `ContentMemory`.
 - In the app: the real overview, with the description, the stack, the checks and the timeline, and what it says while the forge's part is on its way, old or missing.

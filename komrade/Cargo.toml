@@ -14,7 +14,12 @@ embed-console = ["komrade-daemon/embed-console"]
 [dependencies]
 komrade-tmux.workspace = true
 komrade-tmux-layout.workspace = true
+komrade_control_server.workspace = true
 komrade-daemon.workspace = true
+komrade_events.workspace = true
+komrade_review.workspace = true
+komrade_review_github.workspace = true
+komrade_review_server.workspace = true
 komrade-dirs.workspace = true
 komrade-api-client.workspace = true
 komrade-machine.workspace = true

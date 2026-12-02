@@ -16,7 +16,6 @@ chrono.workspace = true
 exn.workspace = true
 komrade_control_api.workspace = true
 komrade_control_server.workspace = true
-komrade-kernel.workspace = true
 komrade_review.workspace = true
 komrade_review_api.workspace = true
 tokio = { workspace = true, features = ["rt", "sync"] }
@@ -26,6 +25,7 @@ tracing.workspace = true
 # Every test speaks to review through its client, as the desktop app does.
 komrade_control_client.workspace = true
 komrade_review_client.workspace = true
+komrade-kernel.workspace = true
 komrade_review_memory.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "rt", "net", "sync"] }

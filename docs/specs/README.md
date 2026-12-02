@@ -44,9 +44,10 @@ The daemon hosts the **Control plane** and mounts review on it as a **Feature**.
   What komrade decides from here on lives in crates without sockets, files, processes, clocks or async code.
   A thin edge of adapter crates does the IO and calls them.
   See [the crate layout](architecture/crates.md#principles).
-- **Pull requests only.**
-  The inbox and the review screen are built from the pull requests of forges.
-  Nothing watches a file system, installs a git hook or reads a worktree to find or follow a change.
+- **The inbox is generic, and a source maps its data into it.**
+  It is groups of rows, each with a name, a title and whatever is attached to it, and a row needs nothing attached.
+  Today's source states my sessions and worktrees under their projects, from what the daemon's overview knows already, and the pull requests of forges are attached to them.
+  Nothing new scans, watches a file system or installs a git hook, and nothing reads the git state of a worktree.
 - **Streams inside, and work only while someone looks.**
   A feed hands review what changed, and the control plane streams it to HQ.
   A forge is asked about the inbox when I come to it, and about one pull request when I open its review screen: nothing polls, and nothing runs by the clock.

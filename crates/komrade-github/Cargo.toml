@@ -5,9 +5,13 @@ edition.workspace = true
 authors.workspace = true
 license.workspace = true
 rust-version.workspace = true
-description = "GitHub pull requests for komrade, through the gh CLI"
+description = "GitHub for komrade: pull requests through the gh CLI, and its GraphQL API with the login of gh"
 
 [dependencies]
+chrono.workspace = true
+exn.workspace = true
+reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
+tokio = { workspace = true, features = ["process", "sync"] }

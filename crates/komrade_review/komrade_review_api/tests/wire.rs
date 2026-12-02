@@ -6,15 +6,18 @@ use chrono::TimeZone;
 use komrade_control_api::{
     AnyOperation, Change, Operation, OperationRequest, Revision, RunId, Snapshot, StreamMessage,
 };
-use komrade_kernel::Repository;
+use komrade_kernel::{Repository, SessionId};
 use komrade_review_api::{
-    Checkout, Checks, Entry, ForgeError, ForgeStatus, Inbox, InboxChange, LocalState, PullRequest,
-    Reason, Refresh, RefreshError, RepositoryInbox, ReviewOperation, Timestamp,
+    Attachment, Checks, Concern, ForgeError, Group, Inbox, InboxChange, PullRequest, Refresh,
+    RefreshError, ReviewOperation, Row, Source, SourceStatus, Timestamp,
 };
 use serde_json::{Value, json};
 
 const WIDGETS: &str = "example.com/acme/widgets";
-const GADGETS: &str = "example.com/acme/gadgets";
+const FORGE: &str = "example.com";
+const PROJECT: &str = "project:acme/widgets";
+const NOTES: &str = "notes";
+const SESSION: &str = "a1b2c3d4";
 const HEAD: &str = "1111111111111111111111111111111111111111";
 const NINE_O_CLOCK: &str = "2026-11-30T09:00:00Z";
 const RUN: &str = "9f86d081884c7d65";
@@ -27,50 +30,103 @@ fn repository(name: &str) -> Repository {
     name.parse().unwrap()
 }
 
-/// `feature/one`, mine, with a pull request and a checkout, and `feature/two` stacked on it, from the forge alone.
-fn widgets() -> RepositoryInbox {
-    RepositoryInbox {
-        repository: repository(WIDGETS),
-        status: ForgeStatus::Current { at: nine_o_clock() },
-        stacks: vec![Entry {
-            branch: "feature/one".into(),
-            reason: Reason::Mine,
-            base: "main".into(),
-            local: Some(LocalState {
-                head_commit: HEAD.into(),
-                ahead: 2,
-                unpushed: 1,
-                uncommitted: true,
-                diff: "d1ff".into(),
-            }),
-            pull_request: Some(PullRequest {
-                number: 1,
-                title: "the first change".into(),
-                author: "someone".into(),
-                draft: false,
-                head_commit: HEAD.into(),
-                checks: Checks {
-                    passed: 3,
-                    failed: 0,
-                    running: 1,
+/// The pull request of `branch`, which I opened, at [`HEAD`], with three checks that passed and one that runs.
+fn pull_request(number: u64, branch: &str, draft: bool) -> PullRequest {
+    PullRequest {
+        number,
+        title: format!("the change of {branch}"),
+        author: "someone".into(),
+        draft,
+        head_commit: HEAD.into(),
+        checks: Checks {
+            passed: 3,
+            failed: 0,
+            running: 1,
+        },
+        updated_at: nine_o_clock(),
+        url: format!("https://{WIDGETS}/pull/{number}"),
+        concern: Some(Concern::OpenedByMe),
+    }
+}
+
+fn pull_request_json(number: u64, branch: &str, draft: bool) -> Value {
+    json!({
+        "number": number,
+        "title": format!("the change of {branch}"),
+        "author": "someone",
+        "draft": draft,
+        "head_commit": HEAD,
+        "checks": { "passed": 3, "failed": 0, "running": 1 },
+        "updated_at": NINE_O_CLOCK,
+        "url": format!("https://{WIDGETS}/pull/{number}"),
+        "concern": "opened-by-me",
+    })
+}
+
+/// The sessions, which stated their rows at nine, and the forge of `example.com`, which has said nothing.
+fn sources() -> Vec<Source> {
+    vec![
+        Source {
+            id: "sessions".into(),
+            title: "Sessions".into(),
+            status: SourceStatus::Current { at: nine_o_clock() },
+        },
+        Source {
+            id: FORGE.into(),
+            title: "Example".into(),
+            status: SourceStatus::Waiting,
+        },
+    ]
+}
+
+fn sources_json() -> Value {
+    json!([
+        {
+            "id": "sessions",
+            "title": "Sessions",
+            "status": { "status": "current", "at": NINE_O_CLOCK },
+        },
+        {
+            "id": FORGE,
+            "title": "Example",
+            "status": { "status": "waiting" },
+        },
+    ])
+}
+
+/// The group of a project with one row: the worktree of a session on `feature/one`, with its pull request,
+/// and under it the branch that is stacked on it, which has nothing but its branch.
+fn widgets() -> Group {
+    Group {
+        id: PROJECT.into(),
+        title: Some("acme/widgets".into()),
+        rows: vec![Row {
+            id: "worktree:/work/widgets/one".into(),
+            title: "one".into(),
+            badges: Vec::new(),
+            attachments: vec![
+                Attachment::Worktree {
+                    path: "/work/widgets/one".into(),
                 },
-                updated_at: nine_o_clock(),
-                url: "https://example.com/acme/widgets/pull/1".into(),
-            }),
-            checkouts: vec![Checkout {
-                machine: "laptop".parse().unwrap(),
-                worktree: "/work/one".into(),
-                project: Some("widgets/one".into()),
-                session: Some("a1b2c3d4".into()),
-                started_from: Some("main".into()),
-            }],
-            children: vec![Entry {
-                branch: "feature/two".into(),
-                reason: Reason::Stacked,
-                base: "feature/one".into(),
-                local: None,
-                pull_request: None,
-                checkouts: Vec::new(),
+                Attachment::Session {
+                    id: SessionId::from(SESSION),
+                },
+                Attachment::Branch {
+                    repository: repository(WIDGETS),
+                    branch: "feature/one".into(),
+                    base: Some("main".into()),
+                },
+                Attachment::PullRequest(pull_request(1, "feature/one", true)),
+            ],
+            children: vec![Row {
+                id: "worktree:/work/widgets/one/feature/two".into(),
+                title: "feature/two".into(),
+                badges: vec!["stacked".into()],
+                attachments: vec![Attachment::Branch {
+                    repository: repository(WIDGETS),
+                    branch: "feature/two".into(),
+                    base: Some("feature/one".into()),
+                }],
                 children: Vec::new(),
             }],
         }],
@@ -79,55 +135,57 @@ fn widgets() -> RepositoryInbox {
 
 fn widgets_json() -> Value {
     json!({
-        "repository": WIDGETS,
-        "status": { "status": "current", "at": NINE_O_CLOCK },
-        "stacks": [{
-            "branch": "feature/one",
-            "reason": "mine",
-            "base": "main",
-            "local": {
-                "head_commit": HEAD,
-                "ahead": 2,
-                "unpushed": 1,
-                "uncommitted": true,
-                "diff": "d1ff",
-            },
-            "pull_request": {
-                "number": 1,
-                "title": "the first change",
-                "author": "someone",
-                "draft": false,
-                "head_commit": HEAD,
-                "checks": { "passed": 3, "failed": 0, "running": 1 },
-                "updated_at": NINE_O_CLOCK,
-                "url": "https://example.com/acme/widgets/pull/1",
-            },
-            "checkouts": [{
-                "machine": "laptop",
-                "worktree": "/work/one",
-                "project": "widgets/one",
-                "session": "a1b2c3d4",
-                "started_from": "main",
-            }],
+        "id": PROJECT,
+        "title": "acme/widgets",
+        "rows": [{
+            "id": "worktree:/work/widgets/one",
+            "title": "one",
+            "badges": [],
+            "attachments": [
+                { "kind": "worktree", "path": "/work/widgets/one" },
+                { "kind": "session", "id": SESSION },
+                {
+                    "kind": "branch",
+                    "repository": WIDGETS,
+                    "branch": "feature/one",
+                    "base": "main",
+                },
+                pull_request_attachment_json(1, "feature/one", true),
+            ],
             "children": [{
-                "branch": "feature/two",
-                "reason": "stacked",
-                "base": "feature/one",
-                "local": null,
-                "pull_request": null,
-                "checkouts": [],
+                "id": "worktree:/work/widgets/one/feature/two",
+                "title": "feature/two",
+                "badges": ["stacked"],
+                "attachments": [{
+                    "kind": "branch",
+                    "repository": WIDGETS,
+                    "branch": "feature/two",
+                    "base": "feature/one",
+                }],
                 "children": [],
             }],
         }],
     })
 }
 
-/// A repository whose host has no forge, with nothing in its stacks: only its status matters to the tests.
-fn gadgets(status: ForgeStatus) -> RepositoryInbox {
-    RepositoryInbox {
-        repository: repository(GADGETS),
-        status,
-        stacks: Vec::new(),
+fn pull_request_attachment_json(number: u64, branch: &str, draft: bool) -> Value {
+    let mut attachment = pull_request_json(number, branch, draft);
+    attachment["kind"] = json!("pull-request");
+    attachment
+}
+
+/// A group with no title, of one row that has a name and a title and nothing else.
+fn notes() -> Group {
+    Group {
+        id: NOTES.into(),
+        title: None,
+        rows: vec![Row {
+            id: "note:1".into(),
+            title: "read me".into(),
+            badges: Vec::new(),
+            attachments: Vec::new(),
+            children: Vec::new(),
+        }],
     }
 }
 
@@ -201,12 +259,13 @@ fn refresh_answers_null_and_fails_for_an_unknown_repository() {
 }
 
 #[test]
-fn a_snapshot_holds_the_inbox_with_each_repository_whole() {
+fn a_snapshot_holds_the_inbox_with_its_sources_and_each_group_whole() {
     let snapshot: StreamMessage<Inbox, InboxChange> = StreamMessage::Snapshot(Snapshot {
         run: RUN.parse::<RunId>().unwrap(),
         revision: Revision::new(41),
         state: Inbox {
-            repositories: vec![widgets()],
+            sources: sources(),
+            groups: vec![notes(), widgets()],
         },
     });
 
@@ -216,19 +275,48 @@ fn a_snapshot_holds_the_inbox_with_each_repository_whole() {
             "message": "snapshot",
             "run": RUN,
             "revision": 41,
-            "state": { "repositories": [widgets_json()] },
+            "state": {
+                "sources": sources_json(),
+                "groups": [
+                    {
+                        "id": NOTES,
+                        "title": null,
+                        "rows": [{
+                            "id": "note:1",
+                            "title": "read me",
+                            "badges": [],
+                            "attachments": [],
+                            "children": [],
+                        }],
+                    },
+                    widgets_json(),
+                ],
+            },
         })
     );
 }
 
 #[test]
-fn a_change_says_what_one_repository_is_now_or_that_it_is_gone() {
+fn a_change_says_what_the_sources_or_one_group_are_now_or_that_a_group_is_gone() {
+    let sources_changed: StreamMessage<Inbox, InboxChange> = StreamMessage::Change(Change {
+        revision: Revision::new(41),
+        change: InboxChange::SourcesChanged { sources: sources() },
+    });
+    assert_eq!(
+        round_trip(&sources_changed),
+        json!({
+            "message": "change",
+            "revision": 41,
+            "change": { "change": "sources-changed", "sources": sources_json() },
+        })
+    );
+
     let changed: StreamMessage<Inbox, InboxChange> = StreamMessage::Change(Change {
         revision: Revision::new(42),
-        change: InboxChange::RepositoryChanged(widgets()),
+        change: InboxChange::GroupChanged(widgets()),
     });
     let mut changed_json = widgets_json();
-    changed_json["change"] = json!("repository-changed");
+    changed_json["change"] = json!("group-changed");
     assert_eq!(
         round_trip(&changed),
         json!({ "message": "change", "revision": 42, "change": changed_json })
@@ -236,8 +324,8 @@ fn a_change_says_what_one_repository_is_now_or_that_it_is_gone() {
 
     let removed: StreamMessage<Inbox, InboxChange> = StreamMessage::Change(Change {
         revision: Revision::new(43),
-        change: InboxChange::RepositoryRemoved {
-            repository: repository(WIDGETS),
+        change: InboxChange::GroupRemoved {
+            group: PROJECT.into(),
         },
     });
     assert_eq!(
@@ -245,36 +333,54 @@ fn a_change_says_what_one_repository_is_now_or_that_it_is_gone() {
         json!({
             "message": "change",
             "revision": 43,
-            "change": { "change": "repository-removed", "repository": WIDGETS },
+            "change": { "change": "group-removed", "group": PROJECT },
         })
     );
 }
 
 #[test]
-fn every_status_of_a_forge_is_named_by_its_status_key() {
+fn an_attachment_of_a_kind_that_is_not_known_reads_as_unknown_and_its_row_stays() {
+    let from_a_newer_daemon = json!({
+        "id": "note:1",
+        "title": "read me",
+        "badges": [],
+        "attachments": [
+            { "kind": "issue", "number": 12 },
+            { "kind": "worktree", "path": "/work/widgets/one" },
+        ],
+        "children": [],
+    });
+
+    let row: Row = serde_json::from_value(from_a_newer_daemon).unwrap();
+
+    assert_eq!(
+        row.attachments,
+        [
+            Attachment::Unknown,
+            Attachment::Worktree {
+                path: "/work/widgets/one".into()
+            },
+        ]
+    );
+}
+
+#[test]
+fn every_status_of_a_source_is_named_by_its_status_key() {
     let statuses = [
-        (ForgeStatus::NoForge, json!({ "status": "no-forge" })),
-        (ForgeStatus::Asking, json!({ "status": "asking" })),
+        (SourceStatus::Waiting, json!({ "status": "waiting" })),
         (
-            ForgeStatus::Current { at: nine_o_clock() },
+            SourceStatus::Current { at: nine_o_clock() },
             json!({ "status": "current", "at": NINE_O_CLOCK }),
         ),
         (
-            ForgeStatus::Old {
+            SourceStatus::Old {
                 since: nine_o_clock(),
                 error: ForgeError::NotSignedIn,
             },
             json!({ "status": "old", "since": NINE_O_CLOCK, "error": { "error": "not-signed-in" } }),
         ),
         (
-            ForgeStatus::Old {
-                since: nine_o_clock(),
-                error: ForgeError::NotFound,
-            },
-            json!({ "status": "old", "since": NINE_O_CLOCK, "error": { "error": "not-found" } }),
-        ),
-        (
-            ForgeStatus::Old {
+            SourceStatus::Old {
                 since: nine_o_clock(),
                 error: ForgeError::AskedToWait {
                     until: nine_o_clock(),
@@ -287,7 +393,7 @@ fn every_status_of_a_forge_is_named_by_its_status_key() {
             }),
         ),
         (
-            ForgeStatus::Old {
+            SourceStatus::Old {
                 since: nine_o_clock(),
                 error: ForgeError::Unreachable {
                     reason: "timed out".into(),
@@ -302,19 +408,35 @@ fn every_status_of_a_forge_is_named_by_its_status_key() {
     ];
 
     for (status, expected) in statuses {
-        assert_eq!(round_trip(&gadgets(status))["status"], expected);
+        assert_eq!(round_trip(&status), expected);
+    }
+}
+
+#[test]
+fn why_a_pull_request_concerns_me_is_named_in_words() {
+    let concerns = [
+        (Concern::OpenedByMe, "opened-by-me"),
+        (Concern::AsksMyReview, "asks-my-review"),
+    ];
+
+    for (concern, name) in concerns {
+        assert_eq!(round_trip(&concern), json!(name));
     }
 }
 
 #[test]
 fn the_changes_between_two_inboxes_turn_the_one_into_the_other() {
     let before = Inbox {
-        repositories: vec![gadgets(ForgeStatus::NoForge), widgets()],
+        sources: sources(),
+        groups: vec![notes(), widgets()],
     };
-    let mut moved = widgets();
-    moved.status = ForgeStatus::Asking;
+    let mut without_its_child = widgets();
+    without_its_child.rows[0].children.clear();
+    let mut the_forge_answered = sources();
+    the_forge_answered[1].status = SourceStatus::Current { at: nine_o_clock() };
     let after = Inbox {
-        repositories: vec![moved.clone()],
+        sources: the_forge_answered.clone(),
+        groups: vec![without_its_child.clone()],
     };
 
     let changes = before.changes_to(&after);
@@ -322,10 +444,13 @@ fn the_changes_between_two_inboxes_turn_the_one_into_the_other() {
     assert_eq!(
         changes,
         vec![
-            InboxChange::RepositoryRemoved {
-                repository: repository(GADGETS)
+            InboxChange::SourcesChanged {
+                sources: the_forge_answered
             },
-            InboxChange::RepositoryChanged(moved),
+            InboxChange::GroupRemoved {
+                group: NOTES.into()
+            },
+            InboxChange::GroupChanged(without_its_child),
         ]
     );
     let mut applied = before.clone();
@@ -337,28 +462,24 @@ fn the_changes_between_two_inboxes_turn_the_one_into_the_other() {
 }
 
 #[test]
-fn a_repository_that_arrives_takes_its_place_by_repository() {
+fn a_group_that_arrives_takes_its_place_by_its_id() {
     let mut inbox = Inbox {
-        repositories: vec![widgets()],
+        sources: sources(),
+        groups: vec![widgets()],
     };
 
-    inbox.apply(InboxChange::RepositoryChanged(gadgets(
-        ForgeStatus::NoForge,
-    )));
+    inbox.apply(InboxChange::GroupChanged(notes()));
 
-    let order: Vec<String> = inbox
-        .repositories
-        .iter()
-        .map(|part| part.repository.to_string())
-        .collect();
-    assert_eq!(order, [GADGETS, WIDGETS]);
+    let order: Vec<&str> = inbox.groups.iter().map(|group| group.id.as_str()).collect();
+    assert_eq!(order, [NOTES, PROJECT]);
 }
 
 #[test]
 fn applying_the_changes_to_an_inbox_gives_that_inbox_from_an_empty_one() {
     let empty = Inbox::default();
     let next = Inbox {
-        repositories: vec![gadgets(ForgeStatus::NoForge), widgets()],
+        sources: sources(),
+        groups: vec![notes(), widgets()],
     };
 
     let mut applied = empty.clone();
@@ -370,11 +491,14 @@ fn applying_the_changes_to_an_inbox_gives_that_inbox_from_an_empty_one() {
     assert_eq!(
         next.changes_to(&empty),
         vec![
-            InboxChange::RepositoryRemoved {
-                repository: repository(GADGETS)
+            InboxChange::SourcesChanged {
+                sources: Vec::new()
             },
-            InboxChange::RepositoryRemoved {
-                repository: repository(WIDGETS)
+            InboxChange::GroupRemoved {
+                group: NOTES.into()
+            },
+            InboxChange::GroupRemoved {
+                group: PROJECT.into()
             },
         ]
     );

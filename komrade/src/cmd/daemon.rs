@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
 use clap::Args;
-use komrade_daemon::{AgentDirs, Control, CoreServer, ServeOpts, Service, ServiceKind};
+use komrade_daemon::{AgentDirs, CoreServer, ServeOpts, Service, ServiceKind};
 use komrade_dirs::{KomradeDirs, RepoDir};
 use komrade_machine::prelude::*;
 use komrade_machine::workspace::RepoCode;
@@ -12,6 +12,7 @@ use komrade_net::{Identity, Machines, Mesh, MeshOpts};
 
 use crate::cmd::CmdError;
 use crate::cmd::global::current_repo;
+use crate::cmd::review;
 use crate::cmd::service::UserServices;
 
 /// Arguments for the daemon command.
@@ -204,7 +205,7 @@ pub async fn daemon(args: DaemonArgs) -> Result<(), CmdError> {
             .or_raise(|| CmdError::failed("The machines this daemon trusts cannot be read"))?;
     }
     let mesh = relay_url.as_ref().map(|_| Arc::new(OnceLock::new()));
-    let (server, reconciler, overview) = CoreServer::new(
+    let (server, reconciler, overview, checkouts) = CoreServer::new(
         client,
         store,
         AgentDirs::new(agent_dirs),
@@ -224,6 +225,7 @@ pub async fn daemon(args: DaemonArgs) -> Result<(), CmdError> {
         console: args.console,
         assets: args.assets,
     };
+    let control = review::control(&dirs.config_file(), checkouts).await?;
     // Joined once this daemon is the one listening, so a second daemon
     // never takes the first one's place on the relay, and while it already
     // serves, so nothing waits for it.
@@ -234,8 +236,7 @@ pub async fn daemon(args: DaemonArgs) -> Result<(), CmdError> {
         }
     };
     let served = tokio::select! {
-        // Review is not mounted until the daemon has real parts to hand it.
-        served = komrade_daemon::serve(ops, opts, Control::default(), listening) => served,
+        served = komrade_daemon::serve(ops, opts, control, listening) => served,
         () = stopped() => Ok(()),
     };
     if let Some(mesh) = mesh.as_deref().and_then(OnceLock::get) {

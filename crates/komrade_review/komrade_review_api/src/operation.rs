@@ -28,15 +28,16 @@ impl AnyOperation for ReviewOperation {
     const NAMES: &'static [&'static str] = &[Refresh::NAME];
 }
 
-/// `refresh`: look at the checkouts again, and ask the forge of `repository` now.
+/// `refresh`: ask the forge of `repository` now.
 ///
-/// A `repository` of `None` asks the forge of every watched repository: `{ "operation": "refresh" }`.
+/// A `repository` of `None` asks every forge: `{ "operation": "refresh" }`.
 ///
 /// It answers once review has asked, and not once the forges answered: what they say comes on the live stream.
-/// A repository whose host has no forge is not asked.
+/// A forge that has to be asked is asked then, and when someone starts to follow review, and at no other moment.
+/// It asks no source of rows: each states its rows itself, when they change.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Refresh {
-    /// The repository whose forge is asked, or every watched repository when there is none.
+    /// The repository whose forge is asked, or every forge when there is none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub repository: Option<Repository>,
 }
@@ -54,7 +55,7 @@ impl Operation for Refresh {
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, Serialize, Deserialize)]
 #[serde(tag = "error", rename_all = "kebab-case")]
 pub enum RefreshError {
-    /// No checkout names the repository, so review holds nothing of it.
+    /// Review holds no change of the repository, so it knows no forge to ask for it.
     #[error("review knows no repository `{repository}`")]
     UnknownRepository { repository: Repository },
 }

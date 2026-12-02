@@ -217,7 +217,7 @@ table.facts td:first-child{color:var(--text)}
 <!-- 0 · sources -->
 <section id="sources">
   <h2>Where review gets its data</h2>
-  <p class="lead">The inbox and the review screen are built from <b>pull requests alone</b>. Inside komrade everything is a <b>stream</b>: a feed hands review what changed, and the control plane streams it to HQ. GitHub cannot tell komrade anything without a webhook, so <b>GitHub is asked when I look</b>, and never by the clock: what it said is shown with its age. A Forgejo at home <b>tells</b>. Every diff is read with git, in a clone that review keeps. The decisions are in <code>docs/specs/architecture/sources.md</code>.</p>
+  <p class="lead">The inbox is <b>generic</b>: groups of rows that a source states, each with whatever is <b>attached</b> to it. Today's source states <b>my sessions and worktrees</b>, and their pull requests are attached. Inside komrade everything is a <b>stream</b>: the daemon states those rows when the data of its overview changed, a feed hands review what changed on a forge, and the control plane streams the inbox to HQ. GitHub cannot tell komrade anything without a webhook, so <b>GitHub is asked when I look</b>, and never by the clock: what it said is shown with its age. A Forgejo at home <b>tells</b>. Every diff is read with git, in a clone that review keeps. The decisions are in <code>docs/specs/architecture/sources.md</code>.</p>
 
   <div class="panel scroll">
     <div class="keys">
@@ -285,7 +285,7 @@ table.facts td:first-child{color:var(--text)}
   </div>
 
   <div class="notes">
-    <div class="panel note"><b>Pull requests only</b><p>Nothing watches a file system, installs a git hook or reads a worktree. An agent is followed through the draft pull request it opens when it starts, and pushes to as it goes. What is not pushed is not seen.</p></div>
+    <div class="panel note"><b>Rows from sessions and worktrees</b><p>The daemon states its worktrees and sessions as rows, from what its overview knows. Nothing new scans, watches a file system or installs a git hook, and nothing reads the git state of a worktree. An agent is followed through its session and the draft pull request it opens when it starts. What is not pushed is not seen.</p></div>
     <div class="panel note"><b>GitHub is asked, Forgejo tells</b><p>Both adapters fill one contract, <code>PullRequestFeed</code>, which is a stream. GitHub's asks on events, so what it said goes stale while a screen stays open and I do nothing. An adapter that asks at an interval, or a bot that listens to webhooks, could replace it later, and review would not change.</p></div>
     <div class="panel note"><b>The forge says which commits, git says what is in them</b><p>No forge hands over a diff. Review fetches the head of a pull request into its own clone once, and reads every diff there, so what was fetched works without the internet.</p></div>
   </div>
@@ -397,7 +397,7 @@ table.facts td:first-child{color:var(--text)}
   </div>
 
   <div class="notes">
-    <div class="panel note"><b>Pull requests only</b><p>The inbox is the pull requests that concern me, drafts of agents among them. A forge says which commits each holds, and git reads them in a clone that review keeps. With GitHub down, what it last said is shown as old, and every diff that was fetched still opens.</p></div>
+    <div class="panel note"><b>A pull request is attached to its row</b><p>The pull requests that concern me, drafts of agents among them, are attached to the rows of my sessions and worktrees: one with neither makes no row. A forge says which commits each holds, and git reads them in a clone that review keeps. With GitHub down, what it last said is shown as old, and every diff that was fetched still opens.</p></div>
     <div class="panel note"><b>komrade owns reviews</b><p>Comments, threads and verdicts are kept in komrade's workspace: SQLite for now, behind a context that defines every store. No contract of a forge takes a review, so none can be posted. Agents act on what komrade holds.</p></div>
     <div class="panel note"><b>Events decouple the features</b><p>A feature states what happened as a closed enum of events. The composition root routes each one to the inputs of whoever reacts. The bus is in memory, behind a seam.</p></div>
   </div>
@@ -504,8 +504,8 @@ table.facts td:first-child{color:var(--text)}
 <pre>{ <span class="k">"message"</span>: <span class="s">"change"</span>,
   <span class="k">"revision"</span>: <span class="n">42</span>,
   <span class="k">"change"</span>: {
-    <span class="k">"change"</span>: <span class="s">"repository-changed"</span>, … } }</pre>
-      <p>What one repository's part of the inbox is now, whole. A client drops a change whose revision is not later than the one it holds.</p>
+    <span class="k">"change"</span>: <span class="s">"group-changed"</span>, … } }</pre>
+      <p>What one group of the inbox is now, whole. A client drops a change whose revision is not later than the one it holds.</p>
     </div>
     <div class="panel msg">
       <h4><span class="tag sans">resync</span> when behind</h4>
@@ -589,7 +589,7 @@ const CRATES = [
    text:"Later. The fleet view as live state, and the operations the app needs on a session. Next to komrade-api-spec, not in its place."},
   // logic
   {id:"komrade_review", row:"logic", kind:"sans", step:7, deps:["komrade_review_diff","komrade-kernel"],
-   text:"Review as a state machine: the pull requests that concern me as changes, stacks, the inbox, which changes someone has open, marks, content, and later my reviews. Its words name no forge, and it knows no session and no worktree. It declares its contracts, the stores it needs as one trait, and its events, ReviewEvent."},
+   text:"Review as a state machine: a generic inbox of rows that sources state, the pull request and the stack of each row's branch, the sources with their status, which changes someone has open, marks, content, and later my reviews. Its words name no forge, and it reads no worktree. It declares its contracts, the stores it needs as one trait, and its events, ReviewEvent."},
   {id:"komrade_workspace", row:"logic", kind:"sans", step:13, deps:["komrade_review"],
    text:"The workspace context: one trait that defines the stores of every feature. It holds no store and no implementation. The composition root writes a context and picks what is behind each store."},
   {id:"komrade_review_diff", row:"logic", kind:"sans", step:3, deps:[],

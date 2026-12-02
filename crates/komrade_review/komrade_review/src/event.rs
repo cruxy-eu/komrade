@@ -3,12 +3,12 @@
 use crate::change::ChangeId;
 use crate::vocabulary::{CommitId, PullRequestNumber};
 
-/// Something that happened to a change of the inbox.
+/// Something that happened to a change that a row of the inbox names.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ReviewEvent {
-    /// A change came into the inbox.
+    /// A row names its branch now.
     ChangeAppeared { change: ChangeId },
-    /// A change of the inbox is at another commit.
+    /// The pull request of a change of the inbox is at another commit.
     ChangeMoved {
         change: ChangeId,
         head_commit: CommitId,
@@ -18,6 +18,6 @@ pub enum ReviewEvent {
         change: ChangeId,
         pull_request: Option<PullRequestNumber>,
     },
-    /// A change left the inbox.
+    /// No row names its branch any more.
     ChangeLeft { change: ChangeId },
 }
