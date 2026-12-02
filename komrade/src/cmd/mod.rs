@@ -9,6 +9,7 @@ mod menubar;
 mod open;
 mod pick;
 mod prune;
+mod review;
 mod rm;
 mod service;
 mod session_start;
