@@ -5,7 +5,7 @@ edition.workspace = true
 authors.workspace = true
 license.workspace = true
 rust-version.workspace = true
-description = "The contracts of review in memory: what a forge knows, from a list"
+description = "The contracts of review in memory: the rows of a source and what a forge knows, from what they are told"
 
 [dependencies]
 exn.workspace = true

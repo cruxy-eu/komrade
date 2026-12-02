@@ -4,26 +4,39 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use komrade_control_server::ControlServerConfiguration;
-use komrade_daemon::{Control, FeatureEvent};
-use komrade_events::Bus;
+use komrade_daemon::{CheckoutReporter, Control};
+use komrade_events::MemoryBus;
 use komrade_github::{GitHubClient, GitHubClientConfig};
 use komrade_machine::prelude::*;
-use komrade_review::ForgeHost;
+use komrade_review::{ForgeHost, SourceId};
 use komrade_review_github::{GitHubFeed, GitHubFeedConfig};
-use komrade_review_server::ReviewContext;
+use komrade_review_server::{ReviewContext, Titled};
 use serde::Deserialize;
 
 use crate::cmd::CmdError;
 
-/// The forges of this machine: GitHub alone, until another kind of forge has an adapter.
-struct Forges {
-    forges: BTreeMap<ForgeHost, GitHubFeed>,
+/// What the inbox calls the worktrees and sessions of this machine, and the name that source has in it.
+const SESSIONS: (&str, &str) = ("sessions", "Sessions");
+
+/// What the inbox calls GitHub.
+const GITHUB: &str = "GitHub";
+
+/// The sources of review on this machine: its worktrees and sessions for the rows,
+/// and GitHub alone for the pull requests, until another kind of forge has an adapter.
+struct Sources {
+    row_sources: BTreeMap<SourceId, Titled<CheckoutReporter>>,
+    forges: BTreeMap<ForgeHost, Titled<GitHubFeed>>,
 }
 
-impl ReviewContext for Forges {
+impl ReviewContext for Sources {
+    type Rows = CheckoutReporter;
     type Forge = GitHubFeed;
 
-    fn forges(&self) -> &BTreeMap<ForgeHost, GitHubFeed> {
+    fn row_sources(&self) -> &BTreeMap<SourceId, Titled<CheckoutReporter>> {
+        &self.row_sources
+    }
+
+    fn forges(&self) -> &BTreeMap<ForgeHost, Titled<GitHubFeed>> {
         &self.forges
     }
 }
@@ -67,14 +80,12 @@ impl ReviewSettings {
     }
 }
 
-/// The control plane of the daemon, with review mounted over GitHub's feed, and its events routed over `bus`.
+/// The control plane of the daemon, with review mounted over the worktrees and sessions of this machine,
+/// which `checkouts` states, and over GitHub's feed.
 ///
 /// Nothing reaches GitHub here: the feed asks once someone follows review.
 /// Without an HTTP client review has no forge, and its rows have no pull request.
-pub async fn control<B: Bus<Event = FeatureEvent>>(
-    config_file: &Path,
-    bus: B,
-) -> Result<Control, CmdError> {
+pub async fn control(config_file: &Path, checkouts: CheckoutReporter) -> Result<Control, CmdError> {
     let settings = ReviewSettings::load(config_file)?;
     let github = GitHubClientConfig::default();
     let host = ForgeHost::new(&github.host)
@@ -86,14 +97,20 @@ pub async fn control<B: Bus<Event = FeatureEvent>>(
                 pull_request_limit: settings.pull_request_limit,
                 ..GitHubFeedConfig::new(host.clone())
             };
-            forges.insert(host, GitHubFeed::start(github, config));
+            let feed = GitHubFeed::start(github, config);
+            forges.insert(host, Titled::new(GITHUB, feed));
         }
         Err(error) => tracing::warn!(?error, "review runs without GitHub"),
     }
+    let (id, title) = SESSIONS;
+    let sources = Sources {
+        row_sources: BTreeMap::from([(SourceId::new(id), Titled::new(title, checkouts))]),
+        forges,
+    };
     Control::with_review(
         ControlServerConfiguration::default(),
-        Forges { forges },
-        bus,
+        sources,
+        MemoryBus::default(),
     )
     .await
     .or_raise(|| CmdError::failed("Failed to mount review"))

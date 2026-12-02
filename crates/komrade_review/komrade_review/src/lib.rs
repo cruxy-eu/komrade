@@ -1,14 +1,15 @@
-//! Review as a sans-IO state machine: my checkouts as changes, the pull request that the forge of each last delivered,
-//! the stacks they make, and the inbox with the sources it is built from.
+//! Review as a sans-IO state machine: the rows its sources state, the pull requests its forges deliver,
+//! the stacks their branches make, and the inbox.
 //!
 //! Everything goes in through [`Review::handle`], with the time, and comes out as [`Output`]s.
-//! A checkout of mine makes a row, and a forge's pull request is attached to the row of its repository and branch.
-//! The sessions state my checkouts as an event that the composition root routes in,
-//! and the forges reach review through [`PullRequestFeed`], which the edge fills and runs.
-//! Review reads no worktree: what git knows of a checkout is not here.
+//! The [inbox](Inbox) is what a screen is built from, and it is generic: groups of [rows](Row),
+//! each with a name, a title and whatever is [attached](Attachment) to it, and the sources with their status.
+//! A [`RowSource`] states rows, in whatever shape it has them, and a [`PullRequestFeed`] delivers pull requests;
+//! the edge fills and runs both.
+//! Where a row names a branch, a [change](ChangeId), review hangs its pull request and its stack on it.
+//! Review reads no worktree, and knows a session as something attached to a row.
 
 mod change;
-mod checkout;
 mod contracts;
 mod event;
 mod forge;
@@ -16,20 +17,21 @@ mod inbox;
 mod pull_request;
 mod request;
 mod review;
+mod row;
 mod source;
 mod stack;
 mod vocabulary;
 
-pub use change::{Change, ChangeId};
-pub use checkout::Checkout;
-pub use contracts::{FeedError, PullRequestFeed};
+pub use change::ChangeId;
+pub use contracts::{FeedError, PullRequestFeed, RowSource};
 pub use event::ReviewEvent;
-pub use inbox::{Entry, Group, Inbox};
+pub use inbox::{BELOW, Group, Inbox, Row, STACKED};
 pub use pull_request::{Checks, Concern, Delivery, FetchSource, PullRequestSummary};
 pub use request::{Answer, RefreshError, Request, RequestId};
 pub use review::{Input, Output, Review, ReviewConfig};
-pub use source::{Source, SourceKind, SourceStatus};
+pub use row::{Attachment, RowsStated, StatedGroup, StatedRow};
+pub use source::{Source, SourceStatus};
 pub use vocabulary::{
     BranchName, BranchNameError, CommitId, CommitIdError, DiffState, DiffStateError, ForgeHost,
-    ForgeHostError, ProjectLabel, PullRequestNumber, PullRequestNumberError, Timestamp,
+    ForgeHostError, GroupId, PullRequestNumber, PullRequestNumberError, RowId, SourceId, Timestamp,
 };

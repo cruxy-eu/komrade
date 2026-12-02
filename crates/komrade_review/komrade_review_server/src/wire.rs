@@ -1,15 +1,15 @@
 //! Review's types as the wire's: what `komrade_review_api` carries of each.
 
 use komrade_review::{
-    Checkout, Concern, Entry, FeedError, Group, Inbox, PullRequestSummary, RefreshError, Source,
-    SourceKind, SourceStatus,
+    Attachment, Concern, FeedError, Group, Inbox, PullRequestSummary, RefreshError, Row, Source,
+    SourceStatus,
 };
 use komrade_review_api as api;
 
 pub(crate) fn inbox(inbox: &Inbox) -> api::Inbox {
     api::Inbox {
         sources: inbox.sources.iter().map(source).collect(),
-        repositories: inbox.groups.iter().map(group).collect(),
+        groups: inbox.groups.iter().map(group).collect(),
     }
 }
 
@@ -23,12 +23,8 @@ pub(crate) fn refresh_error(error: RefreshError) -> api::RefreshError {
 
 fn source(source: &Source) -> api::Source {
     api::Source {
-        source: match &source.kind {
-            SourceKind::Sessions => api::SourceKind::Sessions,
-            SourceKind::Forge(host) => api::SourceKind::Forge {
-                host: host.to_string(),
-            },
-        },
+        id: source.id.to_string(),
+        title: source.title.clone(),
         status: status(&source.status),
     }
 }
@@ -54,30 +50,36 @@ fn forge_error(error: &FeedError) -> api::ForgeError {
     }
 }
 
-fn group(group: &Group) -> api::RepositoryInbox {
-    api::RepositoryInbox {
-        repository: group.repository.clone(),
-        stacks: group.stacks.iter().map(entry).collect(),
+fn group(group: &Group) -> api::Group {
+    api::Group {
+        id: group.id.to_string(),
+        title: group.title.clone(),
+        rows: group.rows.iter().map(row).collect(),
     }
 }
 
-fn entry(entry: &Entry) -> api::Entry {
-    let change = &entry.change;
-    api::Entry {
-        branch: change.id().branch.to_string(),
-        base: change.base().map(ToString::to_string),
-        pull_request: change.pull_request().map(pull_request),
-        checkouts: change.checkouts().iter().map(checkout).collect(),
-        children: entry.children.iter().map(self::entry).collect(),
+fn row(row: &Row) -> api::Row {
+    api::Row {
+        id: row.id.to_string(),
+        title: row.title.clone(),
+        badges: row.badges.clone(),
+        attachments: row.attachments.iter().map(attachment).collect(),
+        children: row.children.iter().map(self::row).collect(),
     }
 }
 
-fn checkout(checkout: &Checkout) -> api::Checkout {
-    api::Checkout {
-        worktree: checkout.worktree.to_string_lossy().into_owned(),
-        project: checkout.project.as_ref().map(ToString::to_string),
-        sessions: checkout.sessions.clone(),
-        started_from: checkout.started_from.as_ref().map(ToString::to_string),
+fn attachment(attachment: &Attachment) -> api::Attachment {
+    match attachment {
+        Attachment::Session { id } => api::Attachment::Session { id: id.clone() },
+        Attachment::Worktree { path } => api::Attachment::Worktree {
+            path: path.to_string_lossy().into_owned(),
+        },
+        Attachment::Branch { change, base } => api::Attachment::Branch {
+            repository: change.repository.clone(),
+            branch: change.branch.to_string(),
+            base: base.as_ref().map(ToString::to_string),
+        },
+        Attachment::PullRequest(summary) => api::Attachment::PullRequest(pull_request(summary)),
     }
 }
 

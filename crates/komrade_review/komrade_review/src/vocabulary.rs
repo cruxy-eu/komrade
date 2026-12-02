@@ -221,26 +221,46 @@ impl fmt::Display for PullRequestNumber {
     }
 }
 
-/// What a worktree is called in the project that holds it, as `cruxy/komrade/control-api`.
-///
-/// Review keeps it as a label, and joins nothing by it.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct ProjectLabel(String);
+/// Declares a name that a source of the inbox chose for something it states: any text, which stays the same
+/// for as long as the thing is the same. Review compares it, and reads nothing in it.
+macro_rules! chosen_name {
+    ($(#[$doc:meta])* $name:ident) => {
+        $(#[$doc])*
+        #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+        pub struct $name(String);
 
-impl ProjectLabel {
-    pub fn new(name: &str) -> Self {
-        Self(name.into())
-    }
+        impl $name {
+            pub fn new(name: &str) -> Self {
+                Self(name.into())
+            }
 
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
+            pub fn as_str(&self) -> &str {
+                &self.0
+            }
+        }
+
+        impl fmt::Display for $name {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str(&self.0)
+            }
+        }
+    };
 }
 
-impl fmt::Display for ProjectLabel {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
-    }
+chosen_name! {
+    /// What names a source of the inbox, as `sessions` or `github.com`.
+    SourceId
+}
+
+chosen_name! {
+    /// What names a group of the inbox, as `project:cruxy/komrade`. The source of its rows chose it.
+    GroupId
+}
+
+chosen_name! {
+    /// What names a row of the inbox, as `worktree:/work/widgets/one`. Its source chose it,
+    /// and no two rows of the inbox have the same.
+    RowId
 }
 
 #[cfg(test)]

@@ -1,0 +1,67 @@
+//! A source of rows in memory.
+
+use std::sync::Arc;
+
+use komrade_review::{RowSource, RowsStated};
+
+use crate::queue::Queue;
+
+/// A source of rows from what it is told: it states each set it is handed, in turn, and nothing by itself.
+///
+/// It is what `komrade-dev` and the tests fill the whole inbox with, with no session and no worktree behind it.
+/// A clone is the same source, so a test keeps one while review uses another.
+#[derive(Clone)]
+pub struct MemoryRows {
+    stated: Arc<Queue<RowsStated>>,
+}
+
+impl MemoryRows {
+    /// A source that states `first` as soon as it is followed.
+    pub fn new(first: RowsStated) -> Self {
+        let rows = Self::silent();
+        rows.state(first);
+        rows
+    }
+
+    /// A source that has stated nothing yet.
+    pub fn silent() -> Self {
+        Self {
+            stated: Arc::new(Queue::new()),
+        }
+    }
+
+    /// The source states this set next.
+    pub fn state(&self, rows: RowsStated) {
+        self.stated.push(rows);
+    }
+}
+
+impl RowSource for MemoryRows {
+    async fn next(&self) -> RowsStated {
+        self.stated.next().await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use chrono::TimeZone;
+    use komrade_review::{RowId, StatedRow};
+
+    use super::*;
+
+    fn stated(title: &str) -> RowsStated {
+        RowsStated {
+            as_of: chrono::Utc.with_ymd_and_hms(2026, 11, 30, 9, 0, 0).unwrap(),
+            rows: vec![StatedRow::new(RowId::new("note:1"), title)],
+        }
+    }
+
+    #[tokio::test]
+    async fn a_source_states_each_set_it_is_told_in_turn() {
+        let rows = MemoryRows::new(stated("the first"));
+        rows.state(stated("the second"));
+
+        assert_eq!(rows.next().await, stated("the first"));
+        assert_eq!(rows.next().await, stated("the second"));
+    }
+}

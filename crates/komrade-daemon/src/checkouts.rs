@@ -1,40 +1,50 @@
-//! What the sessions state for the other features: the checkouts of this machine.
+//! The sessions and worktrees of this machine as a source of rows for review.
 //!
-//! A checkout is a worktree that the overview knows, with a branch of a repository checked out,
-//! and the sessions that live in it.
-//! [`CheckoutReporter`] states the whole set on the daemon's bus when it starts,
-//! and again each time the overview says that what it knows changed.
-//! It searches nothing itself: it reads the workspace cache and the session registry, as the overview does.
+//! [`CheckoutReporter`] states a row for every worktree that the overview knows, as the session picker lists them:
+//! under its project, with its sessions and the branch it has checked out attached.
+//! It searches nothing itself: it reads the workspace cache and the session registry, as the overview does,
+//! when it is first followed and again each time the overview says that what it knows changed.
 
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use komrade_api_spec::Event;
-use komrade_events::Bus;
 use komrade_kernel::{Repository, SessionId};
 use komrade_machine::workspace::{ProjectDir, Workspace, WorkspaceCache, WorkspaceWorktree};
 use komrade_machine::{Client, DefaultContext, ListSessionsOpts, SessionEntry};
+use komrade_review::{
+    Attachment, BranchName, ChangeId, GroupId, RowId, RowSource, RowsStated, StatedGroup, StatedRow,
+};
+use tokio::sync::Mutex;
 use tokio::sync::broadcast;
 use tokio::sync::broadcast::error::RecvError;
 
-use crate::control::{FeatureEvent, SessionCheckout, SessionsEvent};
 use crate::events::EventBus;
 
-/// States the checkouts of this machine on the daemon's bus, for as long as the daemon runs.
+/// The worktrees and sessions of this machine, as rows that review follows.
 ///
 /// It works when the overview's data changed, and at no other moment: it has no timer.
 /// While nobody reads the overview nothing refreshes that data, so what it stated last stays as it was.
+/// Whatever else comes to tell that a session started or went has only to wake [`next`](RowSource::next):
+/// review and the inbox take the next set as they take this one.
 pub struct CheckoutReporter {
     client: Arc<Client<DefaultContext>>,
     cache: Arc<WorkspaceCache>,
+    watch: Mutex<Watch>,
+}
+
+/// What the reporter keeps between two sets.
+struct Watch {
     changed: broadcast::Receiver<Event>,
+    /// Whether a set was stated: the first one waits for nothing.
+    stated: bool,
     /// The repository that the remote of each clone names, by the clone's git directory.
     /// A remote is read once: the overview knows a clone by its directory, and not what it is a clone of.
     repositories: HashMap<PathBuf, Repository>,
 }
 
-/// A session, as far as a checkout says something of it.
+/// A session, as far as a row says something of it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct LivingSession {
     id: SessionId,
@@ -44,6 +54,8 @@ struct LivingSession {
     branch: String,
     /// The branch its worktree was made from.
     started_from: Option<String>,
+    /// The directory it was started in.
+    started_in: Option<PathBuf>,
 }
 
 impl CheckoutReporter {
@@ -56,30 +68,17 @@ impl CheckoutReporter {
         Self {
             client,
             cache,
-            changed: events.subscribe(),
-            repositories: HashMap::new(),
+            watch: Mutex::new(Watch {
+                changed: events.subscribe(),
+                stated: false,
+                repositories: HashMap::new(),
+            }),
         }
     }
 
-    /// States the checkouts on `bus` now, and again after each change of the overview, until the daemon ends.
-    pub async fn run<B: Bus<Event = FeatureEvent>>(mut self, bus: B) {
-        loop {
-            self.state(&bus).await;
-            loop {
-                match self.changed.recv().await {
-                    Ok(event) if may_change_checkouts(&event) => break,
-                    Ok(_) => {}
-                    // What was missed may have been a change, and stating the same set again changes nothing.
-                    Err(RecvError::Lagged(_)) => break,
-                    Err(RecvError::Closed) => return,
-                }
-            }
-        }
-    }
-
-    /// Reads what the overview knows, and states the checkouts it makes as of the moment before the read.
-    /// A registry that cannot be read states nothing, so what was stated last stays.
-    async fn state<B: Bus<Event = FeatureEvent>>(&mut self, bus: &B) {
+    /// Reads what the overview knows, and the rows it makes as of the moment before the read.
+    /// `None` when the registry cannot be read: what was stated last stays.
+    async fn read(&self, watch: &mut Watch) -> Option<RowsStated> {
         let as_of = chrono::Utc::now();
         let opts = ListSessionsOpts {
             skip_checks: true,
@@ -88,41 +87,66 @@ impl CheckoutReporter {
         let entries = match self.client.list_sessions(opts).await {
             Ok(entries) => entries,
             Err(error) => {
-                tracing::warn!("listing the sessions for their checkouts failed: {error}");
-                return;
+                tracing::warn!("listing the sessions for review failed: {error}");
+                return None;
             }
         };
         let cache = Arc::clone(&self.cache);
-        let known = std::mem::take(&mut self.repositories);
+        let known = std::mem::take(&mut watch.repositories);
         let read = tokio::task::spawn_blocking(move || {
             let workspace = cache.workspace(Vec::new());
             let sessions: Vec<LivingSession> = entries.iter().filter_map(living).collect();
             let repositories = repositories(&workspace, known);
-            let checkouts = checkouts(&workspace, &sessions, &repositories);
-            (repositories, checkouts)
+            let rows = rows(&workspace, &sessions, &repositories);
+            (repositories, rows)
         })
         .await;
-        let checkouts = match read {
-            Ok((repositories, checkouts)) => {
-                self.repositories = repositories;
-                checkouts
+        match read {
+            Ok((repositories, rows)) => {
+                watch.repositories = repositories;
+                Some(RowsStated { as_of, rows })
             }
             Err(error) => {
-                tracing::warn!("reading the checkouts failed: {error}");
-                return;
+                tracing::warn!("reading the worktrees for review failed: {error}");
+                None
             }
-        };
-        let stated = FeatureEvent::Sessions(SessionsEvent::CheckoutsChanged { as_of, checkouts });
-        if let Err(error) = bus.publish(stated).await {
-            tracing::warn!(error = ?error, "the checkouts did not reach the bus");
         }
     }
 }
 
-/// Whether `event` tells of something that a checkout is made of.
+impl RowSource for CheckoutReporter {
+    async fn next(&self) -> RowsStated {
+        let mut watch = self.watch.lock().await;
+        loop {
+            if watch.stated {
+                changed(&mut watch.changed).await;
+            }
+            watch.stated = true;
+            if let Some(stated) = self.read(&mut watch).await {
+                return stated;
+            }
+        }
+    }
+}
+
+/// Waits until the overview says something that a row is made of.
+async fn changed(events: &mut broadcast::Receiver<Event>) {
+    loop {
+        match events.recv().await {
+            Ok(event) if may_change_rows(&event) => return,
+            Ok(_) => {}
+            // What was missed may have been a change, and stating the same set again changes nothing.
+            Err(RecvError::Lagged(_)) => return,
+            // The daemon ends, and nothing more is said.
+            Err(RecvError::Closed) => std::future::pending().await,
+        }
+    }
+}
+
+/// Whether `event` tells of something that a row is made of.
 ///
 /// It names every event: a new one does not compile until it is said here whether it counts.
-fn may_change_checkouts(event: &Event) -> bool {
+fn may_change_rows(event: &Event) -> bool {
     match event {
         Event::OverviewChanged | Event::SessionRemoved { .. } => true,
         Event::IssueCreated { .. }
@@ -141,6 +165,10 @@ fn living(entry: &SessionEntry) -> Option<LivingSession> {
         worktree,
         branch: session.branch.clone(),
         started_from: session.source_branch.clone(),
+        started_in: session
+            .source_path
+            .as_ref()
+            .and_then(|path| path.canonicalize().ok()),
     })
 }
 
@@ -183,37 +211,102 @@ fn worktrees(
     in_projects.chain(ungrouped)
 }
 
-/// The checkouts that the worktrees of `workspace` make, each with the sessions that live in it.
+/// The name of the row of the worktree at `path`.
+fn row_id(path: &Path) -> RowId {
+    RowId::new(&format!("worktree:{}", path.display()))
+}
+
+/// A row for every worktree of `workspace`, in the overview's order.
 ///
-/// A worktree without a branch is no checkout, and neither is one of a clone that is not in `repositories`.
-/// A session says which branch a checkout was started from only while its worktree is still on the session's branch.
-fn checkouts(
+/// - Its group is its project, and the directory it is in when it is in no project.
+/// - Its title is what it is called below its project.
+/// - The worktree and the sessions that live in it are attached, and the branch it has checked out,
+///   when it has one and its clone is in `repositories`.
+///   A session says which branch that one was started from only while its worktree is still on the session's branch.
+/// - It is listed under the worktree of the session that started one of its sessions:
+///   the registry keeps the directory a session was started in, and a session lives in that directory.
+fn rows(
     workspace: &Workspace,
     sessions: &[LivingSession],
     repositories: &HashMap<PathBuf, Repository>,
-) -> Vec<SessionCheckout> {
+) -> Vec<StatedRow> {
+    let lives_in = |path: &Path| sessions.iter().any(|session| session.worktree == path);
+    let started_by = |started_in: &Path, own: &Path| {
+        worktrees(workspace)
+            .map(|(_, other)| other.path.as_path())
+            .filter(|other| *other != own && started_in.starts_with(other) && lives_in(other))
+            .max_by_key(|other| other.components().count())
+            .map(row_id)
+    };
     worktrees(workspace)
-        .filter_map(|(project, worktree)| {
-            let branch = worktree.branch.clone()?;
-            let repository = repositories.get(worktree.repository.as_ref()?)?.clone();
+        .map(|(project, worktree)| {
+            let path = &worktree.path;
             let living: Vec<&LivingSession> = sessions
                 .iter()
-                .filter(|session| session.worktree == worktree.path)
+                .filter(|session| session.worktree == *path)
                 .collect();
-            let started_from = living
-                .iter()
-                .filter(|session| session.branch == branch)
-                .find_map(|session| session.started_from.clone());
-            Some(SessionCheckout {
-                worktree: worktree.path.clone(),
-                repository,
-                branch,
-                project: project.map(|dir| dir.name_of(&worktree.path)),
-                sessions: living.iter().map(|session| session.id.clone()).collect(),
-                started_from,
-            })
+            let mut attachments = vec![Attachment::Worktree { path: path.clone() }];
+            attachments.extend(living.iter().map(|session| Attachment::Session {
+                id: session.id.clone(),
+            }));
+            attachments.extend(branch(worktree, &living, repositories));
+            let (group, title) = match project {
+                Some(dir) => (
+                    StatedGroup {
+                        id: GroupId::new(&format!("project:{}", dir.name)),
+                        title: Some(dir.name.clone()),
+                    },
+                    match path.strip_prefix(&dir.path) {
+                        Ok(below) if !below.as_os_str().is_empty() => below.display().to_string(),
+                        _ => dir.name.clone(),
+                    },
+                ),
+                None => {
+                    let directory = path.parent().unwrap_or(path).display().to_string();
+                    (
+                        StatedGroup {
+                            id: GroupId::new(&format!("directory:{directory}")),
+                            title: Some(directory),
+                        },
+                        path.file_name().map_or_else(
+                            || path.display().to_string(),
+                            |name| name.to_string_lossy().into_owned(),
+                        ),
+                    )
+                }
+            };
+            StatedRow {
+                group: Some(group),
+                parent: living
+                    .iter()
+                    .filter_map(|session| session.started_in.as_deref())
+                    .find_map(|started_in| started_by(started_in, path)),
+                attachments,
+                ..StatedRow::new(row_id(path), &title)
+            }
         })
         .collect()
+}
+
+/// The branch that `worktree` has checked out, as something attached to its row.
+fn branch(
+    worktree: &WorkspaceWorktree,
+    living: &[&LivingSession],
+    repositories: &HashMap<PathBuf, Repository>,
+) -> Option<Attachment> {
+    let name = worktree.branch.as_deref()?;
+    let repository = repositories.get(worktree.repository.as_ref()?)?.clone();
+    let started_from = living
+        .iter()
+        .filter(|session| session.branch == name)
+        .find_map(|session| session.started_from.as_deref());
+    Some(Attachment::Branch {
+        change: ChangeId {
+            repository,
+            branch: BranchName::new(name).ok()?,
+        },
+        base: started_from.and_then(|base| BranchName::new(base).ok()),
+    })
 }
 
 #[cfg(test)]
@@ -225,6 +318,7 @@ mod tests {
     const CLONE: &str = "/work/widgets/.bare";
     const WIDGETS: &str = "example.com/acme/widgets";
     const SESSION: &str = "a1b2c3d4";
+    const AGENT: &str = "e5f6a7b8";
 
     /// A worktree of the clone at [`CLONE`], at `path`, with `branch` checked out.
     fn worktree(path: &str, branch: Option<&str>) -> WorkspaceWorktree {
@@ -254,19 +348,39 @@ mod tests {
         HashMap::from([(PathBuf::from(CLONE), WIDGETS.parse().unwrap())])
     }
 
-    /// The session [`SESSION`], which lives in the worktree at `worktree`,
-    /// was started on `feature/one` and from `main`.
-    fn session(worktree: &str) -> LivingSession {
+    /// The session `id`, which lives in the worktree at `worktree`,
+    /// and was started on `feature/one`, from `main`, in `/work/widgets/main`.
+    fn session(id: &str, worktree: &str) -> LivingSession {
         LivingSession {
-            id: SessionId::from(SESSION),
+            id: SessionId::from(id),
             worktree: PathBuf::from(worktree),
             branch: "feature/one".to_owned(),
             started_from: Some("main".to_owned()),
+            started_in: Some(PathBuf::from("/work/widgets/main")),
+        }
+    }
+
+    /// The group of the project `acme/widgets`.
+    fn the_project() -> Option<StatedGroup> {
+        Some(StatedGroup {
+            id: GroupId::new("project:acme/widgets"),
+            title: Some("acme/widgets".to_owned()),
+        })
+    }
+
+    /// The branch `name` of `widgets`, as something attached, with `base`.
+    fn attached_branch(name: &str, base: Option<&str>) -> Attachment {
+        Attachment::Branch {
+            change: ChangeId {
+                repository: WIDGETS.parse().unwrap(),
+                branch: BranchName::new(name).unwrap(),
+            },
+            base: base.map(|base| BranchName::new(base).unwrap()),
         }
     }
 
     #[test]
-    fn a_worktree_with_a_branch_is_a_checkout_with_the_sessions_that_live_in_it() {
+    fn a_worktree_is_a_row_of_its_project_with_its_sessions_and_its_branch_attached() {
         let workspace = Workspace {
             projects: vec![project(vec![
                 worktree("/work/widgets/main", Some("main")),
@@ -275,59 +389,147 @@ mod tests {
             ungrouped: vec![worktree("/elsewhere/widgets", Some("feature/two"))],
         };
 
-        let checkouts = checkouts(&workspace, &[session("/work/widgets/one")], &known());
+        let rows = rows(
+            &workspace,
+            &[session(SESSION, "/work/widgets/one")],
+            &known(),
+        );
 
         assert_eq!(
-            checkouts,
+            rows,
             [
-                SessionCheckout {
-                    worktree: PathBuf::from("/work/widgets/main"),
-                    repository: WIDGETS.parse().unwrap(),
-                    branch: "main".to_owned(),
-                    project: Some("acme/widgets/main".to_owned()),
-                    sessions: Vec::new(),
-                    started_from: None,
+                StatedRow {
+                    group: the_project(),
+                    attachments: vec![
+                        Attachment::Worktree {
+                            path: PathBuf::from("/work/widgets/main"),
+                        },
+                        attached_branch("main", None),
+                    ],
+                    ..StatedRow::new(RowId::new("worktree:/work/widgets/main"), "main")
                 },
-                SessionCheckout {
-                    worktree: PathBuf::from("/work/widgets/one"),
-                    repository: WIDGETS.parse().unwrap(),
-                    branch: "feature/one".to_owned(),
-                    project: Some("acme/widgets/one".to_owned()),
-                    sessions: vec![SessionId::from(SESSION)],
-                    started_from: Some("main".to_owned()),
+                StatedRow {
+                    group: the_project(),
+                    attachments: vec![
+                        Attachment::Worktree {
+                            path: PathBuf::from("/work/widgets/one"),
+                        },
+                        Attachment::Session {
+                            id: SessionId::from(SESSION),
+                        },
+                        attached_branch("feature/one", Some("main")),
+                    ],
+                    ..StatedRow::new(RowId::new("worktree:/work/widgets/one"), "one")
                 },
-                SessionCheckout {
-                    worktree: PathBuf::from("/elsewhere/widgets"),
-                    repository: WIDGETS.parse().unwrap(),
-                    branch: "feature/two".to_owned(),
-                    project: None,
-                    sessions: Vec::new(),
-                    started_from: None,
+                StatedRow {
+                    group: Some(StatedGroup {
+                        id: GroupId::new("directory:/elsewhere"),
+                        title: Some("/elsewhere".to_owned()),
+                    }),
+                    attachments: vec![
+                        Attachment::Worktree {
+                            path: PathBuf::from("/elsewhere/widgets"),
+                        },
+                        attached_branch("feature/two", None),
+                    ],
+                    ..StatedRow::new(RowId::new("worktree:/elsewhere/widgets"), "widgets")
                 },
             ]
         );
     }
 
     #[test]
-    fn a_worktree_without_a_branch_or_of_a_clone_that_names_no_repository_is_no_checkout() {
+    fn a_worktree_without_a_branch_or_of_a_clone_that_names_no_repository_is_a_row_with_no_branch()
+    {
         let of_another_clone = WorkspaceWorktree {
             repository: Some(PathBuf::from("/work/local/.git")),
             ..worktree("/work/local", Some("main"))
         };
-        let never_found = WorkspaceWorktree {
-            repository: None,
-            ..worktree("/work/widgets/new", Some("feature/new"))
-        };
         let workspace = Workspace {
             projects: Vec::new(),
-            ungrouped: vec![
-                worktree("/work/widgets/detached", None),
-                of_another_clone,
-                never_found,
-            ],
+            ungrouped: vec![worktree("/work/detached", None), of_another_clone],
         };
 
-        assert_eq!(checkouts(&workspace, &[], &known()), []);
+        let rows = rows(&workspace, &[], &known());
+
+        let attached: Vec<&[Attachment]> =
+            rows.iter().map(|row| row.attachments.as_slice()).collect();
+        assert_eq!(
+            attached,
+            [
+                [Attachment::Worktree {
+                    path: PathBuf::from("/work/detached"),
+                }],
+                [Attachment::Worktree {
+                    path: PathBuf::from("/work/local"),
+                }],
+            ]
+        );
+    }
+
+    #[test]
+    fn a_worktree_is_listed_under_the_one_of_the_session_that_started_its_session() {
+        let workspace = Workspace {
+            projects: vec![project(vec![
+                worktree("/work/widgets/agent", Some("feature/two")),
+                worktree("/work/widgets/main", Some("main")),
+                worktree("/work/widgets/one", Some("feature/one")),
+            ])],
+            ungrouped: Vec::new(),
+        };
+        let started_in_a_session = LivingSession {
+            branch: "feature/two".to_owned(),
+            started_from: Some("feature/one".to_owned()),
+            started_in: Some(PathBuf::from("/work/widgets/one/src")),
+            ..session(AGENT, "/work/widgets/agent")
+        };
+
+        let rows = rows(
+            &workspace,
+            &[session(SESSION, "/work/widgets/one"), started_in_a_session],
+            &known(),
+        );
+
+        let parents: Vec<(&str, Option<&str>)> = rows
+            .iter()
+            .map(|row| (row.title.as_str(), row.parent.as_ref().map(RowId::as_str)))
+            .collect();
+        assert_eq!(
+            parents,
+            [
+                ("agent", Some("worktree:/work/widgets/one")),
+                ("main", None),
+                ("one", None),
+            ],
+            "nobody lives in the worktree of `main`, so what was started there is under nothing"
+        );
+    }
+
+    #[test]
+    fn a_session_says_where_a_branch_started_only_while_its_worktree_is_on_its_branch() {
+        let workspace = Workspace {
+            projects: Vec::new(),
+            ungrouped: vec![worktree("/work/widgets/one", Some("feature/other"))],
+        };
+
+        let rows = rows(
+            &workspace,
+            &[session(SESSION, "/work/widgets/one")],
+            &known(),
+        );
+
+        assert_eq!(
+            rows[0].attachments,
+            [
+                Attachment::Worktree {
+                    path: PathBuf::from("/work/widgets/one"),
+                },
+                Attachment::Session {
+                    id: SessionId::from(SESSION),
+                },
+                attached_branch("feature/other", None),
+            ]
+        );
     }
 
     #[test]
@@ -349,25 +551,12 @@ mod tests {
     }
 
     #[test]
-    fn a_session_says_where_a_checkout_started_only_while_its_worktree_is_on_its_branch() {
-        let workspace = Workspace {
-            projects: Vec::new(),
-            ungrouped: vec![worktree("/work/widgets/one", Some("feature/other"))],
-        };
-
-        let checkouts = checkouts(&workspace, &[session("/work/widgets/one")], &known());
-
-        assert_eq!(checkouts[0].sessions, [SessionId::from(SESSION)]);
-        assert_eq!(checkouts[0].started_from, None);
-    }
-
-    #[test]
-    fn the_overview_and_a_removed_session_may_change_checkouts_and_an_issue_does_not() {
-        assert!(may_change_checkouts(&Event::OverviewChanged));
-        assert!(may_change_checkouts(&Event::SessionRemoved {
+    fn the_overview_and_a_removed_session_may_change_rows_and_an_issue_does_not() {
+        assert!(may_change_rows(&Event::OverviewChanged));
+        assert!(may_change_rows(&Event::SessionRemoved {
             id: SessionId::from(SESSION)
         }));
-        assert!(!may_change_checkouts(&Event::IssueEnabledChanged {
+        assert!(!may_change_rows(&Event::IssueEnabledChanged {
             number: komrade_api_spec::IssueNumber::new(1),
             enabled: true,
         }));

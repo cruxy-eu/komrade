@@ -6,8 +6,9 @@ use std::path::PathBuf;
 use chrono::{SecondsFormat, TimeDelta, TimeZone};
 use komrade_kernel::Repository;
 use komrade_review::{
-    BranchName, ChangeId, Checkout, Checks, CommitId, Concern, Delivery, Entry, FetchSource,
-    ForgeHost, Inbox, PullRequestNumber, PullRequestSummary, SourceKind, SourceStatus, Timestamp,
+    Attachment, BranchName, ChangeId, Checks, CommitId, Concern, Delivery, FetchSource, ForgeHost,
+    GroupId, Inbox, PullRequestNumber, PullRequestSummary, ReviewConfig, Row, RowId, RowsStated,
+    SourceId, SourceStatus, StatedGroup, StatedRow, Timestamp,
 };
 
 pub const DEFAULT_BRANCH: &str = "main";
@@ -18,15 +19,28 @@ pub const HEAD: &str = "1111111111111111111111111111111111111111";
 /// The commit a pull request moves to.
 pub const NEXT_HEAD: &str = "2222222222222222222222222222222222222222";
 
-/// My machine, and one forge with two repositories on it.
+/// One source of rows, `sessions`, and one forge, `example.com`, with two repositories on it.
 pub struct Scene {
     start: Timestamp,
 }
 
 impl Scene {
+    /// The source of rows.
+    pub fn sessions() -> SourceId {
+        SourceId::new("sessions")
+    }
+
     /// The host of the forge.
     pub fn host() -> ForgeHost {
         ForgeHost::new("example.com").unwrap()
+    }
+
+    /// Review with the source `sessions`, called `Sessions`, and the forge, called `Example`.
+    pub fn config() -> ReviewConfig {
+        ReviewConfig::new(
+            [(Self::sessions(), "Sessions".to_owned())],
+            [(Self::host(), "Example".to_owned())],
+        )
     }
 
     pub fn new() -> Self {
@@ -48,16 +62,33 @@ impl Scene {
         self.start + TimeDelta::minutes(minutes)
     }
 
-    /// A worktree of mine with `branch` of `repository` checked out, at `/work/<repository>/<branch>`,
-    /// in no project and with no session.
-    pub fn checkout(&self, repository: &Repository, branch: &str) -> Checkout {
-        Checkout {
-            worktree: PathBuf::from(format!("/work/{}/{branch}", repository.name())),
-            repository: repository.clone(),
-            branch: BranchName::new(branch).unwrap(),
-            project: None,
-            sessions: Vec::new(),
-            started_from: None,
+    /// The row of a worktree at `/work/<repository>/<branch>` that has `branch` of `repository` checked out:
+    /// in the group of its repository, with the branch as its title, and with no base that its source knows.
+    pub fn worktree(&self, repository: &Repository, branch: &str) -> StatedRow {
+        let path = format!("/work/{}/{branch}", repository.name());
+        StatedRow {
+            group: Some(StatedGroup {
+                id: GroupId::new(&format!("project:{}", repository.name())),
+                title: Some(format!("{}/{}", repository.owner(), repository.name())),
+            }),
+            attachments: vec![
+                Attachment::Worktree {
+                    path: PathBuf::from(&path),
+                },
+                Attachment::Branch {
+                    change: self.change(repository, branch),
+                    base: None,
+                },
+            ],
+            ..StatedRow::new(RowId::new(&format!("worktree:{path}")), branch)
+        }
+    }
+
+    /// What a source states at `minutes`.
+    pub fn rows(&self, minutes: i64, rows: Vec<StatedRow>) -> RowsStated {
+        RowsStated {
+            as_of: self.at(minutes),
+            rows,
         }
     }
 
@@ -106,16 +137,15 @@ impl Scene {
     }
 }
 
-/// An inbox as the scenarios read it: each source with its status, then each group,
-/// and each entry under its parent, with its pull request, whether that is a draft, and its base.
+/// An inbox as the scenarios read it: each source with its status, then each group with its name,
+/// and each row under the one it is listed under, with its badges and what is attached to it.
 ///
 /// ```text
-/// sessions: current at 2026-11-30T09:00:00Z
-/// forge example.com: waiting
-/// example.com/acme/widgets
-///   feature/one #1 onto main
-///     feature/two #2 draft onto feature/one
-///   main
+/// Sessions: current at 2026-11-30T09:00:00Z
+/// Example: waiting
+/// acme/widgets (project:widgets)
+///   feature/one | worktree /work/widgets/feature/one | branch feature/one onto main | pr #1 draft
+///     change 2 [stacked] | branch feature/two onto feature/one | pr #2
 /// ```
 pub struct Outline<'a>(pub &'a Inbox);
 
@@ -123,10 +153,7 @@ impl fmt::Display for Outline<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let time = |at: &Timestamp| at.to_rfc3339_opts(SecondsFormat::Secs, true);
         for source in &self.0.sources {
-            match &source.kind {
-                SourceKind::Sessions => write!(f, "sessions: ")?,
-                SourceKind::Forge(host) => write!(f, "forge {host}: ")?,
-            }
+            write!(f, "{}: ", source.title)?;
             match &source.status {
                 SourceStatus::Waiting => writeln!(f, "waiting")?,
                 SourceStatus::Current { at } => writeln!(f, "current at {}", time(at))?,
@@ -136,30 +163,45 @@ impl fmt::Display for Outline<'_> {
             }
         }
         for group in &self.0.groups {
-            writeln!(f, "{}", group.repository)?;
-            for stack in &group.stacks {
-                write_entry(f, stack, 1)?;
+            match &group.title {
+                Some(title) => writeln!(f, "{title} ({})", group.id)?,
+                None => writeln!(f, "no title ({})", group.id)?,
+            }
+            for row in &group.rows {
+                write_row(f, row, 1)?;
             }
         }
         Ok(())
     }
 }
 
-fn write_entry(f: &mut fmt::Formatter<'_>, entry: &Entry, depth: usize) -> fmt::Result {
+fn write_row(f: &mut fmt::Formatter<'_>, row: &Row, depth: usize) -> fmt::Result {
     let indent = depth * 2;
-    write!(f, "{:indent$}{}", "", entry.change.id().branch)?;
-    if let Some(pull_request) = entry.change.pull_request() {
-        write!(f, " {}", pull_request.number)?;
-        if pull_request.draft {
-            f.write_str(" draft")?;
+    write!(f, "{:indent$}{}", "", row.title)?;
+    for badge in &row.badges {
+        write!(f, " [{badge}]")?;
+    }
+    for attachment in &row.attachments {
+        match attachment {
+            Attachment::Session { id } => write!(f, " | session {id}")?,
+            Attachment::Worktree { path } => write!(f, " | worktree {}", path.display())?,
+            Attachment::Branch { change, base } => {
+                write!(f, " | branch {}", change.branch)?;
+                if let Some(base) = base {
+                    write!(f, " onto {base}")?;
+                }
+            }
+            Attachment::PullRequest(pull_request) => {
+                write!(f, " | pr {}", pull_request.number)?;
+                if pull_request.draft {
+                    f.write_str(" draft")?;
+                }
+            }
         }
     }
-    if let Some(base) = entry.change.base() {
-        write!(f, " onto {base}")?;
-    }
     writeln!(f)?;
-    for child in &entry.children {
-        write_entry(f, child, depth + 1)?;
+    for child in &row.children {
+        write_row(f, child, depth + 1)?;
     }
     Ok(())
 }

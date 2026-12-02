@@ -5,7 +5,6 @@ use std::sync::{Arc, OnceLock};
 use clap::Args;
 use komrade_daemon::{AgentDirs, CoreServer, ServeOpts, Service, ServiceKind};
 use komrade_dirs::{KomradeDirs, RepoDir};
-use komrade_events::MemoryBus;
 use komrade_machine::prelude::*;
 use komrade_machine::workspace::RepoCode;
 use komrade_machine::{Client, ConfigResolver};
@@ -226,10 +225,7 @@ pub async fn daemon(args: DaemonArgs) -> Result<(), CmdError> {
         console: args.console,
         assets: args.assets,
     };
-    let bus = MemoryBus::default();
-    let control = review::control(&dirs.config_file(), bus.clone()).await?;
-    // Started once review is mounted, so the checkouts it states first are routed to it.
-    tokio::spawn(checkouts.run(bus));
+    let control = review::control(&dirs.config_file(), checkouts).await?;
     // Joined once this daemon is the one listening, so a second daemon
     // never takes the first one's place on the relay, and while it already
     // serves, so nothing waits for it.

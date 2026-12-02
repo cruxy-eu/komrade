@@ -6,8 +6,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use komrade_control_api::{Revision, RunId, Snapshot};
 use komrade_control_server::{FeatureServer, Publisher, Reply, SnapshotError};
 use komrade_review::{
-    Answer, Checkout, ForgeHost, Input, Output, PullRequestFeed, Request, RequestId, Review,
-    ReviewConfig, ReviewEvent, Timestamp,
+    Answer, ForgeHost, Input, Output, PullRequestFeed, Request, RequestId, Review, ReviewConfig,
+    ReviewEvent, RowSource, SourceId,
 };
 use komrade_review_api::{self as api, Inbox, InboxChange, Refresh, ReviewOperation};
 use tokio::sync::{mpsc, oneshot};
@@ -52,12 +52,21 @@ struct Live {
 
 impl ReviewServer {
     /// Starts the task that owns review over `context`, on the runtime that the caller runs on,
-    /// with the forges of the context, no checkout and nobody following, so every feed rests.
+    /// with the sources of the context and nobody following, so every feed rests.
     ///
     /// The snapshots of its live state name `run`, the run of the daemon.
     /// Its events come out of the [`ReviewEvents`] it returns.
     pub fn start<C: ReviewContext>(context: C, run: RunId) -> (Self, ReviewEvents) {
-        let review = Review::new(ReviewConfig::new(context.forges().keys().cloned()));
+        let review = Review::new(ReviewConfig::new(
+            context
+                .row_sources()
+                .iter()
+                .map(|(id, rows)| (id.clone(), rows.title.clone())),
+            context
+                .forges()
+                .iter()
+                .map(|(host, forge)| (host.clone(), forge.title.clone())),
+        ));
         let context = Arc::new(context);
         let (messages, inbox) = mpsc::unbounded_channel();
         let (emitted, events) = mpsc::unbounded_channel();
@@ -70,6 +79,13 @@ impl ReviewServer {
             publisher: Publisher::new(),
         });
 
+        for source in context.row_sources().keys() {
+            tokio::spawn(follow_rows(
+                Arc::clone(&context),
+                source.clone(),
+                messages.clone(),
+            ));
+        }
         for host in context.forges().keys() {
             tokio::spawn(follow_forge(
                 Arc::clone(&context),
@@ -87,14 +103,6 @@ impl ReviewServer {
         };
         tokio::spawn(task.run(inbox));
         (Self { messages, live }, ReviewEvents { events })
-    }
-
-    /// The checkouts as the sessions stated them: every worktree of mine with a branch, as they were at `as_of`.
-    ///
-    /// It is the whole set, so handing in the same one twice changes nothing,
-    /// and review leaves out one that is older than the one it holds.
-    pub fn checkouts_changed(&self, as_of: Timestamp, checkouts: Vec<Checkout>) {
-        self.send(Input::CheckoutsChanged { as_of, checkouts });
     }
 
     fn send(&self, input: Input) {
@@ -169,17 +177,17 @@ impl<C: ReviewContext> Task<C> {
         match output {
             Output::AskNow { host } => {
                 if let Some(forge) = context.forges().get(&host) {
-                    forge.ask_now().await;
+                    forge.source.ask_now().await;
                 }
             }
             Output::FeedsWork => {
                 for forge in context.forges().values() {
-                    forge.work().await;
+                    forge.source.work().await;
                 }
             }
             Output::FeedsRest => {
                 for forge in context.forges().values() {
-                    forge.rest().await;
+                    forge.source.rest().await;
                 }
             }
             Output::Publish(inbox) => self.publish(wire::inbox(&inbox)),
@@ -225,6 +233,26 @@ fn reply(answer: Answer) -> Reply {
     }
 }
 
+/// Hands review what the source of rows `source` states, each time it does, until review is gone.
+async fn follow_rows<C: ReviewContext>(
+    context: Arc<C>,
+    source: SourceId,
+    messages: mpsc::UnboundedSender<Message>,
+) {
+    let Some(rows) = context.row_sources().get(&source) else {
+        return;
+    };
+    loop {
+        let input = Input::RowsStated {
+            source: source.clone(),
+            stated: rows.source.next().await,
+        };
+        if messages.send(Message::Input(input)).is_err() {
+            return;
+        }
+    }
+}
+
 /// Hands review every delivery of the forge of `host`, and every failure, until review is gone.
 async fn follow_forge<C: ReviewContext>(
     context: Arc<C>,
@@ -235,7 +263,7 @@ async fn follow_forge<C: ReviewContext>(
         return;
     };
     loop {
-        let input = match forge.next().await {
+        let input = match forge.source.next().await {
             Ok(delivery) => Input::Delivered(delivery),
             Err(error) => {
                 tracing::warn!(%host, error = ?error, "a forge could not be asked");

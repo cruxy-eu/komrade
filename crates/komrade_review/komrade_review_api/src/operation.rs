@@ -34,7 +34,7 @@ impl AnyOperation for ReviewOperation {
 ///
 /// It answers once review has asked, and not once the forges answered: what they say comes on the live stream.
 /// A forge that has to be asked is asked then, and when someone starts to follow review, and at no other moment.
-/// It reads no worktree and no session again: the sessions state their checkouts themselves, when they change.
+/// It asks no source of rows: each states its rows itself, when they change.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Refresh {
     /// The repository whose forge is asked, or every forge when there is none.

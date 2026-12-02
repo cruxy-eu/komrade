@@ -7,7 +7,18 @@
 use exn::Exn;
 
 use crate::pull_request::Delivery;
+use crate::row::RowsStated;
 use crate::vocabulary::Timestamp;
+
+/// A source of rows: something that has rows to show, as the sessions of a machine have.
+///
+/// It is a stream: review follows [`next`](Self::next), and never asks it for a value.
+/// It hands over the whole of what it has each time, with the moment that is as of,
+/// so what makes it say something, and how often, is its own matter.
+pub trait RowSource: Send + Sync {
+    /// The rows as they are now, the first time, and after that the next time the source has something to say.
+    fn next(&self) -> impl Future<Output = RowsStated> + Send;
+}
 
 /// The feed of one forge: the open pull requests that concern me there, wherever on the forge they are.
 ///

@@ -3,11 +3,14 @@
 //! | Type | Fills | With |
 //! |---|---|---|
 //! | [`MemoryFeed`] | `PullRequestFeed` | The open pull requests of one forge that concern me, from a list, or nothing at all. |
+//! | [`MemoryRows`] | `RowSource` | The rows it is told to state, each set in turn. |
 //!
 //! It hands over what it was given at once, when review asks for it, and again when a test changes it.
 //! It touches nothing outside its process, and awaits its own channels alone.
 
 mod feed;
 mod queue;
+mod rows;
 
 pub use feed::MemoryFeed;
+pub use rows::MemoryRows;

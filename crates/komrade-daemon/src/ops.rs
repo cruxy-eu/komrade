@@ -46,8 +46,8 @@ pub struct CoreServer {
 impl CoreServer {
     /// The server, plus the [`Reconciler`] that runs the board's issues on
     /// this machine, the [`OverviewRefresher`] that keeps the overview
-    /// fresh and the [`CheckoutReporter`] that states the checkouts the
-    /// overview knows; the caller decides which of them to run. What it polls is
+    /// fresh and the [`CheckoutReporter`], which review follows for the
+    /// worktrees the overview knows; the caller decides which of them to run. What it polls is
     /// kept in the file at `polling`. `mesh` is its place among the other
     /// machines, once it has one; until then it serves everything but them.
     pub fn new(

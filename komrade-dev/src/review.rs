@@ -1,22 +1,26 @@
-//! Review over seeds: the worktrees of the seeded sessions and a few by hand, and one forge in memory.
+//! Review over seeds alone: a source of rows and a forge, both in memory.
 //!
-//! `widgets` has a stack of three worktrees: two pull requests of mine, and one of someone else on top
-//! that asks for my review. Next to it are a fix of mine whose checks still run, a draft, and its `main`.
-//! `gadgets` has a worktree with no pull request, and a pull request that asks for my review with no worktree:
-//! that one makes no row.
+//! The rows are stated as they are written here, with no session and no worktree behind them:
+//! it is the proof that the inbox is built from what a source says, whatever the source is.
+//!
+//! `widgets` has a row for `main`, and a stack: a worktree on `feat/auth`, the session on `feat/login`
+//! that was started from it, and under that session the worktree of an agent it started, on a pull request
+//! of someone else that asks for my review. Next to them are a fix whose checks still run, and a draft.
+//! `gadgets` has a worktree with no pull request, and a pull request with no row: that one is not listed.
+//! Two rows have nothing attached at all.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use chrono::TimeZone;
-use komrade_daemon::SessionCheckout;
 use komrade_kernel::{Repository, SessionId};
 use komrade_review::{
-    BranchName, Checks, CommitId, Concern, FetchSource, ForgeHost, PullRequestNumber,
-    PullRequestSummary, Timestamp,
+    Attachment, BranchName, ChangeId, Checks, CommitId, Concern, FetchSource, ForgeHost, GroupId,
+    PullRequestNumber, PullRequestSummary, RowId, RowsStated, SourceId, StatedGroup, StatedRow,
+    Timestamp,
 };
-use komrade_review_memory::MemoryFeed;
-use komrade_review_server::ReviewContext;
+use komrade_review_memory::{MemoryFeed, MemoryRows};
+use komrade_review_server::{ReviewContext, Titled};
 
 /// The host of the seeded forge.
 const FORGE: &str = "github.com";
@@ -29,15 +33,149 @@ const SOMEONE_ELSE: &str = "robin";
 
 /// Review's parts in memory, as `komrade-dev` hands them to the daemon.
 pub struct DevReview {
-    forges: BTreeMap<ForgeHost, MemoryFeed>,
+    row_sources: BTreeMap<SourceId, Titled<MemoryRows>>,
+    forges: BTreeMap<ForgeHost, Titled<MemoryFeed>>,
 }
 
 impl ReviewContext for DevReview {
+    type Rows = MemoryRows;
     type Forge = MemoryFeed;
 
-    fn forges(&self) -> &BTreeMap<ForgeHost, MemoryFeed> {
+    fn row_sources(&self) -> &BTreeMap<SourceId, Titled<MemoryRows>> {
+        &self.row_sources
+    }
+
+    fn forges(&self) -> &BTreeMap<ForgeHost, Titled<MemoryFeed>> {
         &self.forges
     }
+}
+
+/// One seeded row that has a worktree: the one of a seeded session, at the path the dev overview shows,
+/// or one made by hand.
+struct Worktree {
+    path: &'static str,
+    title: &'static str,
+    repository: &'static str,
+    branch: &'static str,
+    session: Option<&'static str>,
+    started_from: Option<&'static str>,
+    /// The path of the worktree whose row this one is listed under.
+    under: Option<&'static str>,
+}
+
+const WORKTREES: [Worktree; 7] = [
+    Worktree {
+        path: "/dev/widgets/main",
+        title: "main",
+        repository: WIDGETS,
+        branch: "main",
+        session: None,
+        started_from: None,
+        under: None,
+    },
+    Worktree {
+        path: "/dev/widgets/auth",
+        title: "auth",
+        repository: WIDGETS,
+        branch: "feat/auth",
+        session: None,
+        started_from: None,
+        under: None,
+    },
+    Worktree {
+        path: "/dev/a1b2c3d4",
+        title: "add login form",
+        repository: WIDGETS,
+        branch: "feat/login",
+        session: Some("a1b2c3d4"),
+        started_from: Some("feat/auth"),
+        under: None,
+    },
+    Worktree {
+        path: "/dev/widgets/remember-me",
+        title: "remember-me",
+        repository: WIDGETS,
+        branch: "feat/remember-me",
+        session: None,
+        started_from: Some("feat/login"),
+        under: Some("/dev/a1b2c3d4"),
+    },
+    Worktree {
+        path: "/dev/e5f6a7b8",
+        title: "fix the api timeout",
+        repository: WIDGETS,
+        branch: "fix/api-timeout",
+        session: Some("e5f6a7b8"),
+        started_from: Some("main"),
+        under: None,
+    },
+    Worktree {
+        path: "/dev/0099aabb",
+        title: "remove dead code",
+        repository: WIDGETS,
+        branch: "chore/cleanup",
+        session: Some("0099aabb"),
+        started_from: Some("main"),
+        under: None,
+    },
+    Worktree {
+        path: "/dev/gadgets/scratch",
+        title: "scratch",
+        repository: GADGETS,
+        branch: "scratch",
+        session: None,
+        started_from: None,
+        under: None,
+    },
+];
+
+/// The name of the row of the worktree at `path`.
+fn row_id(path: &str) -> RowId {
+    RowId::new(&format!("worktree:{path}"))
+}
+
+/// The row of a seeded worktree, in the group of its repository.
+fn worktree_row(worktree: &Worktree) -> StatedRow {
+    let repository: Repository = worktree.repository.parse().expect("a repository");
+    let project = format!("{}/{}", repository.owner(), repository.name());
+    let mut attachments = vec![Attachment::Worktree {
+        path: PathBuf::from(worktree.path),
+    }];
+    attachments.extend(worktree.session.map(|id| Attachment::Session {
+        id: SessionId::from(id),
+    }));
+    attachments.push(Attachment::Branch {
+        change: ChangeId {
+            repository,
+            branch: BranchName::new(worktree.branch).expect("a branch name"),
+        },
+        base: worktree
+            .started_from
+            .map(|base| BranchName::new(base).expect("a branch name")),
+    });
+    StatedRow {
+        group: Some(StatedGroup {
+            id: GroupId::new(&format!("project:{project}")),
+            title: Some(project),
+        }),
+        parent: worktree.under.map(row_id),
+        attachments,
+        ..StatedRow::new(row_id(worktree.path), worktree.title)
+    }
+}
+
+/// Every seeded row: the worktrees, and two rows that have a name and a title and nothing else.
+fn rows() -> Vec<StatedRow> {
+    let note = RowId::new("note:welcome");
+    let under_the_note = StatedRow {
+        parent: Some(note.clone()),
+        badges: vec!["seed".to_owned()],
+        ..StatedRow::new(RowId::new("note:nested"), "and so has the row under it")
+    };
+    let mut rows: Vec<StatedRow> = WORKTREES.iter().map(worktree_row).collect();
+    rows.push(StatedRow::new(note, "This row has nothing attached"));
+    rows.push(under_the_note);
+    rows
 }
 
 /// One seeded pull request.
@@ -141,89 +279,18 @@ const SEEDS: [Seed; 6] = [
     },
 ];
 
-/// One seeded worktree: the one of a seeded session, at the path the dev overview shows, or one made by hand.
-struct Worktree {
-    path: &'static str,
-    repository: &'static str,
-    branch: &'static str,
-    session: Option<&'static str>,
-    started_from: Option<&'static str>,
-}
-
-const WORKTREES: [Worktree; 7] = [
-    Worktree {
-        path: "/dev/widgets/main",
-        repository: WIDGETS,
-        branch: "main",
-        session: None,
-        started_from: None,
-    },
-    Worktree {
-        path: "/dev/widgets/auth",
-        repository: WIDGETS,
-        branch: "feat/auth",
-        session: None,
-        started_from: None,
-    },
-    Worktree {
-        path: "/dev/a1b2c3d4",
-        repository: WIDGETS,
-        branch: "feat/login",
-        session: Some("a1b2c3d4"),
-        started_from: Some("feat/auth"),
-    },
-    Worktree {
-        path: "/dev/widgets/remember-me",
-        repository: WIDGETS,
-        branch: "feat/remember-me",
-        session: None,
-        started_from: None,
-    },
-    Worktree {
-        path: "/dev/e5f6a7b8",
-        repository: WIDGETS,
-        branch: "fix/api-timeout",
-        session: Some("e5f6a7b8"),
-        started_from: Some("main"),
-    },
-    Worktree {
-        path: "/dev/0099aabb",
-        repository: WIDGETS,
-        branch: "chore/cleanup",
-        session: Some("0099aabb"),
-        started_from: Some("main"),
-    },
-    Worktree {
-        path: "/dev/gadgets/scratch",
-        repository: GADGETS,
-        branch: "scratch",
-        session: None,
-        started_from: None,
-    },
-];
-
-/// The checkouts that the seeded worktrees make, as the sessions state them.
-pub fn checkouts() -> Vec<SessionCheckout> {
-    WORKTREES
-        .iter()
-        .map(|worktree| SessionCheckout {
-            worktree: PathBuf::from(worktree.path),
-            repository: worktree.repository.parse().expect("a repository"),
-            branch: worktree.branch.to_owned(),
-            project: None,
-            sessions: worktree.session.map(SessionId::from).into_iter().collect(),
-            started_from: worktree.started_from.map(str::to_owned),
-        })
-        .collect()
-}
-
 impl DevReview {
-    /// The forge of `github.com` with the seeded pull requests.
+    /// The seeded rows, stated once, and the forge of `github.com` with the seeded pull requests.
     pub fn seeded() -> Self {
         let forge = ForgeHost::new(FORGE).expect("a host");
         let feed = MemoryFeed::new(forge.clone(), SEEDS.iter().map(pull_request));
+        let seeds = MemoryRows::new(RowsStated {
+            as_of: seeded_at(),
+            rows: rows(),
+        });
         Self {
-            forges: BTreeMap::from([(forge, feed)]),
+            row_sources: BTreeMap::from([(SourceId::new("seeds"), Titled::new("Seeds", seeds))]),
+            forges: BTreeMap::from([(forge, Titled::new("GitHub, seeded", feed))]),
         }
     }
 }
@@ -262,4 +329,80 @@ fn seeded_at() -> Timestamp {
         .with_ymd_and_hms(2026, 6, 26, 9, 10, 0)
         .single()
         .expect("a moment")
+}
+
+#[cfg(test)]
+mod tests {
+    use komrade_review::{Delivery, Input, Review, ReviewConfig, Row};
+
+    use super::*;
+
+    fn titles(rows: &[Row]) -> Vec<&str> {
+        rows.iter().map(|row| row.title.as_str()).collect()
+    }
+
+    #[test]
+    fn the_seeds_alone_make_the_whole_inbox_with_rows_that_have_nothing_attached() {
+        let seeds = SourceId::new("seeds");
+        let forge = ForgeHost::new(FORGE).unwrap();
+        let mut review = Review::new(ReviewConfig::new(
+            [(seeds.clone(), "Seeds".to_owned())],
+            [(forge.clone(), "GitHub, seeded".to_owned())],
+        ));
+
+        review.handle(
+            Input::RowsStated {
+                source: seeds,
+                stated: RowsStated {
+                    as_of: seeded_at(),
+                    rows: rows(),
+                },
+            },
+            seeded_at(),
+        );
+        review.handle(
+            Input::Delivered(Delivery {
+                host: forge,
+                pull_requests: SEEDS.iter().map(pull_request).collect(),
+            }),
+            seeded_at(),
+        );
+
+        let groups = &review.inbox().groups;
+        let listed: Vec<(Option<&str>, Vec<&str>)> = groups
+            .iter()
+            .map(|group| (group.title.as_deref(), titles(&group.rows)))
+            .collect();
+        assert_eq!(
+            listed,
+            [
+                (None, vec!["This row has nothing attached"]),
+                (Some("acme/gadgets"), vec!["scratch"]),
+                (
+                    Some("acme/widgets"),
+                    vec![
+                        "main",
+                        "auth",
+                        "add login form",
+                        "fix the api timeout",
+                        "remove dead code",
+                    ]
+                ),
+            ]
+        );
+        let note = &groups[0].rows[0];
+        assert_eq!(note.attachments, []);
+        assert_eq!(titles(&note.children), ["and so has the row under it"]);
+        let login = &groups[2].rows[2];
+        assert_eq!(
+            titles(&login.children),
+            ["Add the auth middleware", "Remember me on login"],
+            "the session's stack: the pull request below it, and the one stacked on it"
+        );
+        assert_eq!(
+            titles(&login.children[1].children),
+            ["remember-me"],
+            "the worktree it started, under the branch that worktree is on"
+        );
+    }
 }

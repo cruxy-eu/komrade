@@ -26,7 +26,7 @@ mod service;
 
 pub use agents::AgentDirs;
 pub use checkouts::CheckoutReporter;
-pub use control::{Control, ControlError, FeatureEvent, SessionCheckout, SessionsEvent};
+pub use control::{Control, ControlError, FeatureEvent};
 pub use events::EventBus;
 pub use kibernetika_controller_runtime::Nudge;
 pub use mesh::CoreMachines;
