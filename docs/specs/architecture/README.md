@@ -43,7 +43,7 @@ flowchart LR
     RV <--> FILES[("Workspace<br/>marks · what forges last said · reviews<br/>SQLite")]
   end
 
-  KG -.->|conditional requests| GH
+  KG -.->|one GraphQL query, when I look| GH
   FJ -.->|webhooks| AF
   GIT -.->|git fetch, once for each head| GH
   CP <-->|operations · live streams| CLIENT
@@ -172,8 +172,8 @@ sequenceDiagram
   S->>C: refresh
   C->>R: the operation
   R->>A: ask now
-  A->>F: my open pull requests? If-None-Match
-  F-->>A: 200, pull request 104 has a new head
+  A->>F: one query: what I opened, and what asks for my review?
+  F-->>A: both lists: pull request 104 has a new head
   A->>R: Delivered, the whole set
   Note over R: The head moved.<br/>The read mark names the old one: unread.
   R->>C: Publish(repository changed, revision 42)

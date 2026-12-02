@@ -48,14 +48,15 @@ Review holds a **summary** of every open pull request that concerns me:
 | `checks` | How its checks stand: how many passed, failed and still run. | `8 of 8 passed` |
 | `updated_at` | When it last changed on its forge. | `2026-11-28T09:14:02Z` |
 | `url` | Its page on its forge. | |
-| `concern` | Why it concerns me: I opened it, or it asks for my review. | Opened by me |
+| `concern` | Why it concerns me: I opened it, or it asks for my review. Empty when a feed brings it without it concerning me. | Opened by me |
 | `fetch` | Where git finds it: the address of its repository, and the ref its forge keeps its head under. | `refs/pull/104/head` |
 
 - **A pull request concerns me** when I opened it, or when it asks for my review.
   My agents push under my login, so their pull requests are mine.
 - **The forge says which pull requests concern me.**
   Review names no repository to it, and keeps no list of repositories.
-  A pull request of someone else that asks nothing of me is not held, also when it is stacked on mine.
+  GitHub's feed brings no pull request of someone else that asks nothing of me, also when it is stacked on mine.
+  A feed that brings one says that it does not concern me, and review lists it only where it is [stacked on mine or below it](#inbox).
 - **A pull request belongs to the change of its head branch.**
   When two open pull requests come from one branch, into two bases, the one with the lowest number is the change's.
 - **Review holds open pull requests only.**
@@ -187,7 +188,7 @@ Each forge has a **status**, which the inbox shows on the groups of its reposito
 
 | Status | Meaning |
 |---|---|
-| Asking | The forge has not answered in this run. The group shows what was kept from the last run. |
+| Asking | The forge has not answered in this run. The group shows what was kept from the last run. Until [the last delivery is kept](../plan.md#13-read-unread-and-since-my-last-look), a forge that has not answered has no group to show it on. |
 | Current | The forge answered, or told. The status names when: `GitHub · as of 14:02`. |
 | Old | The forge cannot be reached, or refuses. The status says why, and since the first failure after the last answer, and the group keeps what was last known. |
 
@@ -261,8 +262,7 @@ A feed is a stream: review follows it, and never asks it for a value.
 GitHub can tell only through webhooks, and komrade uses none.
 So GitHub's adapter asks, when something says that I look, and never by the clock.
 
-It asks with conditional requests, through `komrade-github`, with the login that crate has.
-An answer that did not change is a `304`: it carries no body and counts against no rate limit.
+It asks through `komrade-github`, with the login that crate has, and with one GraphQL query.
 
 | Event | It asks |
 |---|---|
@@ -270,6 +270,24 @@ An answer that did not change is a `304`: it carries no body and counts against 
 | The window of HQ comes to the front | The same. The app sends `refresh` for it. |
 | A change gets its first follower: its review screen opens | That pull request, and the checks of its head. |
 | I press refresh | Everything above, for what is followed. |
+
+Asking for the pull requests that concern me is one **round**, and a round ends with one delivery of the whole set.
+A round is one query, which asks for two lists, and for each pull request on them whole:
+
+| List | Holds |
+|---|---|
+| Mine | The open pull requests I opened, drafts among them. |
+| Asked | The open pull requests that ask for my review by my name, and not through a team I am in. |
+
+- **A pull request arrives whole**: everything its [summary](#pull-request) holds, with how its checks stand, its check runs and its statuses counted together.
+- **A pull request that is on both lists is mine.**
+- **A list longer than 100 is read page after page**, one query for each page, up to `review.pull_request_limit`.
+  What I opened is read first.
+- **A round reads everything again.**
+  The feed holds nothing between two rounds: a pull request that left both lists, or that is not open any more, is not in the next delivery.
+- **An event while a round runs starts no second round**, and a feed that is told to rest gives its round up.
+- **Why not REST with conditional requests**: GitHub tags no answer of its search with an `ETag`, so the lists would be read each time anyway, and each pull request and its checks would be a request of their own.
+  [Where review gets its data](../architecture/sources.md#what-github-answers) has what was found.
 
 ```mermaid
 sequenceDiagram
@@ -280,19 +298,19 @@ sequenceDiagram
 
   Q->>R: follows the inbox
   R->>A: work
-  A->>G: my open pull requests?
-  G-->>A: 200, with an ETag
+  A->>G: one query: what I opened, and what asks for my review?
+  G-->>A: both lists, each pull request whole
   A->>R: Delivered, the whole set
   Note over Q,G: Nothing is asked while nothing happens.<br/>The group says: GitHub · as of 14:02
   Q->>R: refresh: the window came to the front
   R->>A: ask now
-  A->>G: my open pull requests? If-None-Match
-  G-->>A: 200, pull request 104 has a new head
+  A->>G: the same query
+  G-->>A: both lists: pull request 104 has a new head
   A->>R: Delivered, the whole set
   Q->>R: follows the change of pull request 104
   R->>A: look at pull request 104
-  A->>G: pull request 104, and its checks? If-None-Match
-  G-->>A: 304, nothing changed
+  A->>G: pull request 104, and its checks?
+  G-->>A: pull request 104, as it is now
   Q->>R: closes its window
   R->>A: rest
 ```
@@ -303,11 +321,14 @@ sequenceDiagram
   That is the price of no timer where a forge cannot tell.
 - **The adapter obeys what GitHub says about waiting**: a `Retry-After`, a rate limit that ran out.
   Review hears that the forge asks to wait, and until when, and the next event after that asks again.
+  An event before that moment asks nothing, and says again that the forge asks to wait.
+- **It needs the login of `gh`.**
+  Without one, review hears that I am not signed in, and the next event tries again.
 - **Nothing is asked while no app is open.**
 
 | Setting | Meaning | Default |
 |---|---|---|
-| `review.pull_request_limit` | The most open pull requests read of one forge. | 200 |
+| `review.pull_request_limit` | The most open pull requests read of one forge: the ones I opened first, the one that changed last first. | 200 |
 
 Two things can replace this adapter later, behind the same contract, and nothing in review would change: one that asks at an interval while someone looks, and a bot that listens to GitHub's webhooks.
 
@@ -359,7 +380,7 @@ What a forge last said about the pull requests that concern me.
 | | |
 |---|---|
 | **Root** | `KnownPullRequests` |
-| **Identifier** | The host of the forge. |
+| **Identifier** | A `ForgeHost`: the host of the forge, in lowercase. |
 | **Entities** | None. |
 | **Value objects** | `PullRequestSummary` for every open pull request, the instant of the delivery, and how the last question ended. |
 | **Store** | `ForgeMemory`: load every root, save one root, drop one root. |

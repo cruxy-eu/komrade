@@ -55,7 +55,7 @@ flowchart LR
 
 The bus of the daemon carries one enum, `FeatureEvent`, with a variant for each feature that holds that feature's events.
 Review is built from pull requests alone, so until the sessions feature exists the bus carries review's events and no other.
-The `SessionsEvent` of `komrade-daemon`, with its `CheckoutsChanged`, was built for an inbox of checkouts: [step 10](../plan.md#10-pull-requests-from-github) removes it.
+The `SessionsEvent` of `komrade-daemon`, with its `CheckoutsChanged`, was built for an inbox of checkouts: [step 10](../plan.md#10-pull-requests-from-github) removed it.
 With [the sessions feature](../plan.md#16-the-sessions-feature), the fleet states which session works on which branch, in its own words, and the root's `match` maps that into review's, so neither feature names the other.
 
 | Event | The root turns it into |

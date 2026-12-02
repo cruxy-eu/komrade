@@ -15,6 +15,7 @@ The other specs are written as it says; where one still says otherwise, this doc
 | **An agent is followed through a draft pull request.** | An agent opens a draft as soon as it starts, and pushes as it goes. That is a convention for the agent, and komrade only has to show drafts. |
 | **Inside komrade everything is a stream.** | A feed hands review what changed, and the control plane streams it to HQ. Nothing inside komrade asks again and again. |
 | **No GitHub webhooks.** | GitHub cannot tell komrade anything, so GitHub is asked. This document says plainly when, and what goes stale in between. |
+| **GitHub is asked with one GraphQL query.** | One query answers which pull requests concern me, each whole. Its REST API would need a search for each list, which it answers with no `ETag`, and then requests for each pull request and its checks: see [what GitHub answers](#what-github-answers). |
 | **A Forgejo at home may push.** | Its webhooks reach the daemon on the home network. It is the push case of the same contract. |
 | **Work only while someone looks.** | A forge is asked about the inbox while the inbox is followed, and about one pull request while its review screen is open. Otherwise nothing runs. |
 | **Diffs work without the internet.** | The commits of a pull request are fetched into a clone on the machine, once, and read there. |
@@ -49,7 +50,7 @@ flowchart LR
     SCREEN["Review screen<br/>follows one change"]
   end
 
-  AG -.->|"one conditional request, on each named event"| GH
+  AG -.->|"one query, on each named event"| GH
   FJ ==>|"webhook, over the home network"| AF
   AG ==>|"Delivered: my pull requests"| RV
   AF ==>|"Delivered"| RV
@@ -67,7 +68,7 @@ A thick arrow is a stream: the left side tells the right side.
 A dotted arrow is a question that komrade asks, and what triggers it is named on it.
 
 ```text
- GitHub ◀┄┄ one conditional request, on each named event: no timer ┄┄┄┄┄┄┄┄┄┄ GitHub's adapter ══ Delivered ══╗
+ GitHub ◀┄┄ one query, on each named event: no timer ┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄ GitHub's adapter ══ Delivered ══╗
  (cannot push)                                                                 (komrade_review_github)        ║
  Forgejo ══ webhook, over the home network ══▶ Forgejo's adapter, later ══ Delivered ═════════════════════════╣
  (pushes)                                      (komrade_review_forgejo)                                       ▼
@@ -145,10 +146,10 @@ What GitHub offers for asking:
 
 | Way | Facts |
 |---|---|
-| Conditional requests | A request with `If-None-Match` and the `ETag` of the last answer gets `304 Not Modified` when nothing changed, and a `304` with a login does not count against the rate limit. [Best practices](https://docs.github.com/en/rest/using-the-rest-api/best-practices-for-using-the-rest-api). It is REST alone: GraphQL has no such thing. |
+| Conditional requests | A request with `If-None-Match` and the `ETag` of the last answer gets `304 Not Modified` when nothing changed, and a `304` with a login does not count against the rate limit. [Best practices](https://docs.github.com/en/rest/using-the-rest-api/best-practices-for-using-the-rest-api). It is REST alone: GraphQL has no such thing. The answers of the search carry no `ETag`, so the lists of what concerns me cannot be asked this way: see [what GitHub answers](#what-github-answers). |
 | The events API | It carries `X-Poll-Interval`, and it is "not built to serve real-time use cases": an event is between 30 seconds and 6 hours late. [Events](https://docs.github.com/en/rest/activity/events). |
 | The notifications API | It carries `X-Poll-Interval` too. It needs a classic token, and it tells me nothing of what I did myself: an agent under my login is me. [Notifications](https://docs.github.com/en/rest/activity/notifications). |
-| GraphQL | Queries and mutations, and no subscriptions. One query answers a whole question, and costs points every time. |
+| GraphQL | Queries and mutations, and no subscriptions. One query answers a whole question, and costs points every time: one point for a page of both lists, of 5,000 an hour. |
 | The rate limit | 5,000 requests an hour for a login, and 30 searches a minute. [Rate limits](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api). |
 
 What is left to choose is when the adapter asks while a screen stays open.
@@ -172,19 +173,55 @@ A question goes to GitHub at these moments, and at no other:
 | A review screen opens: a change gets its first follower | That pull request, the checks of its head, and its description and timeline. |
 | I press refresh | Everything above, for what is followed. |
 
-- **Every question is a conditional request.**
-  An answer that did not change is a `304`, which carries no body and counts against no rate limit.
+Asking for the pull requests that concern me is one **round**, which ends with one delivery.
+A round is one GraphQL query, and one more for each further page of a list:
+
+| The query asks for | As |
+|---|---|
+| The open pull requests I opened, drafts among them. | A search, `is:pr is:open author:@me`, the one that changed last first. |
+| The open pull requests that ask for my review, by my name and not through a team. | A search, `is:pr is:open user-review-requested:@me`. |
+| Each of them whole. | Its repository, number, title, author, state, whether it is a draft, its head and base branch, its head commit, whether it comes from a fork, when it changed, and how its checks stand: its check runs and its statuses, counted by state. |
+
+- **A page is 100 pull requests of each list**, and a round reads pages until both lists end or `review.pull_request_limit` is reached.
+  What I opened comes first, and a pull request that is on both lists is mine.
+- **A round reads everything again.**
+  The feed holds nothing between two rounds, so there is nothing to keep in step with GitHub.
+- **A round that is asking is not asked twice.**
+  An event that arrives while a round runs starts no second one.
+  When review tells the feed to rest, the round is given up.
 - **What goes stale, plainly**: with a review screen open and nothing pressed, a new push and a check that finishes are not seen.
   Coming back to the window, or pressing refresh, brings them.
-- **The adapter obeys what GitHub says about waiting**: a `Retry-After`, a rate limit that ran out.
+- **The adapter obeys what GitHub says about waiting**: a `Retry-After`, a rate limit that ran out, which GraphQL also says with the status `200` and an error in place of the data.
   Review hears that the forge asks to wait, and the next event after that wait asks again.
 - **It hands review the whole set after each answer**, so review cannot tell that it was asked.
 - **How it speaks HTTP is `komrade-github`'s own matter.**
   That crate is where GitHub lives, with the login of `gh`.
-  [Step 10](../plan.md#10-pull-requests-from-github) decides whether it starts `gh` for a request or keeps one HTTP client with the token `gh` hands out.
+  It keeps one HTTP client, and asks `gh auth token` for the token: when it is first asked something, and again after GitHub refused the token it holds.
+  The token stays in memory.
+  It does not start `gh` for each question: it reads the status and the headers of an answer to know how long to wait, and it keeps one connection.
+  What the session picker reads still goes through `gh`, as before.
 
-[Step 10](../plan.md#10-pull-requests-from-github) also checks that the list and search endpoints answer a conditional request with a `304`.
-If they do not, a question costs one request of the 5,000 an hour, which the events above never come near.
+### What GitHub answers
+
+This design first assumed conditional requests over REST for every question.
+[Step 10](../plan.md#10-pull-requests-from-github) asked GitHub, with a single request for each line:
+
+| Asked | Found |
+|---|---|
+| Does a search answer a conditional request with a `304`? | No: `GET /search/issues` answers with no `ETag`, and with `Cache-Control: no-cache`. |
+| Does one pull request? | Yes: `GET /repos/{owner}/{repo}/pulls/{number}` has an `ETag`, and its `304` left `X-RateLimit-Used` where it was. |
+| Do the check runs of a commit? | Yes, with a weak `ETag`, `W/"…"`. |
+| Does a push move the `updated_at` of a pull request? | Yes: a pull request whose last event was a commit had an `updated_at` five seconds after that commit. |
+| Does one GraphQL query answer both lists, each pull request whole, with its checks? | Yes, for one point of the 5,000 an hour. |
+
+| Way | A round costs |
+|---|---|
+| REST, with conditional requests | Two searches that are never a `304`, then a request for each pull request that changed and one for the checks of each head: 2 + N + N requests the first time, some at once, and 2 + N after that, the N being `304`s. The adapter has to hold what it read, with its tags, in step with GitHub. |
+| **GraphQL** | One query for every 100 pull requests of a list, at a point each. The adapter holds nothing. |
+
+**Tom decided: GraphQL.**
+GitHub is asked on events alone, a few times an hour, so a `304` would spare little, and the lists cannot have one.
+The points are spent each time, and they are far from the limit.
 
 ### Forgejo tells
 
@@ -276,7 +313,8 @@ None of them has a timer or reads a worktree, so what changes is shape, and what
 | `komrade_review` | The local side of `Change`, and its checkouts. | A change is known from its pull request. |
 | `komrade_review` | `PullRequestFeed::follow`, `Output::Watch`, and watching a repository. | The forge says which pull requests concern me. |
 | `komrade_review` | `FeedError::NotFound`, and the repository in every `FeedError`. | A feed speaks for a forge, and the edge knows which. |
-| `komrade_review_api` | `LocalState` and `Checkout` of an entry, `ForgeError::NotFound`. | They carried the above. |
+| `komrade_review` | `ForgeStatus::NoForge`, `ProjectLabel`, and `Review::watched`. | A repository is known from a delivery of its forge, so it always has one. Nothing is watched, and a worktree has no label. |
+| `komrade_review_api` | `LocalState` and `Checkout` of an entry, `ForgeError::NotFound`, and the status `no-forge`. | They carried the above. |
 | `komrade_review_server` | `ReviewContext::LocalChanges`, the task that follows it, and `ReviewServer::checkouts_changed`. | The same. |
 | `komrade_review_memory` | `MemoryLocalChanges`. | The same. |
 | `komrade-daemon` | `SessionsEvent`, `SessionCheckout`, `FeatureEvent::Sessions`, and their arm of `route`. | Review needs nothing from the sessions. |
@@ -290,9 +328,9 @@ Nothing in milestone 1 shows it.
 | Where | Now | Becomes |
 |---|---|---|
 | `komrade_review`: `PullRequestFeed` | `follow`, `work`, `rest`, `ask_now(repository)`, `next`. | `work`, `rest`, `look_at(pull requests)`, `ask_now()`, `next`. |
-| `komrade_review`: `Delivery` | Every open pull request of one repository. | Every open pull request that concerns me on one forge, by its host. |
+| `komrade_review`: `Delivery` | Every open pull request of one repository. | Every open pull request that concerns me on one forge, by its host, a `ForgeHost`. |
 | `komrade_review`: `PullRequestSummary` | — | It gains its `repository`, how it concerns me, and where git fetches it: the address of its repository and the ref of its head. |
-| `komrade_review`: `Change` | A checkout, a pull request, or both. | Always a pull request. Its identity stays its repository and its branch. |
+| `komrade_review`: `Change` | A checkout, a pull request, or both. | Always a pull request. Its identity stays its repository and its branch. `ReviewEvent::PullRequestChanged` always names one. |
 | `komrade_review`: `Reason` | `Mine` is a checkout of mine. | `Mine` is a pull request I opened. `Asked` is new. `Stacked` and `Below` stay, for a feed that brings more than what concerns me. |
 | `komrade_review`: `Input` and `Output` | `Output::AskNow(repository)`, `Input::FeedFailed(error)`. | `AskNow` names a host, `FeedFailed` names the host next to the error. New: `Input::ChangeFollowersChanged`, and `Output::LookAt`, which hands each feed the pull requests that are followed. |
 | `komrade_review`: what a forge said | Held for each watched repository. | Held for each forge. The status of a group is the status of its forge. |
@@ -301,6 +339,13 @@ Nothing in milestone 1 shows it.
 | `komrade_review_memory` | `MemoryFeed` delivers repositories. | It delivers the pull requests of a forge. |
 | `komrade_control_api`, `_server`, `_client` | One live stream for each feature. | Also a live stream for each subject of a feature: see [how HQ says which review is open](#how-hq-says-which-review-is-open). |
 | The specs | `review.checkout_interval`, `review.local_change_interval`, `review.poll_interval`. | All three are gone. Review has no interval. |
+
+[Step 10](../plan.md#10-pull-requests-from-github) makes these changes, but for what a followed change needs.
+`look_at`, `Input::ChangeFollowersChanged`, `Output::LookAt`, the change as a subject and the subject streams of the control plane arrive together, with [step 11](../plan.md#11-the-review-screen-as-a-stream).
+Until then `PullRequestFeed` is `work`, `rest`, `ask_now()` and `next`.
+
+How a summary says that it concerns me has one more case than the table shows: `concern` is empty for a pull request that a feed brings without it concerning me.
+Such a one is listed only as `Stacked` or `Below`, and GitHub's feed brings none.
 
 ### What stays
 
@@ -318,7 +363,7 @@ Nothing in milestone 1 shows it.
 
 | Crate | Holds |
 |---|---|
-| `komrade_review_github` | GitHub's feed: which requests an event leads to, and what an answer changes in the set it holds. That is sans-IO code. The requests go through `komrade-github`. It has no timer. |
+| `komrade_review_github` | GitHub's feed: which requests an event leads to, and what an answer changes in the set it holds. That is sans-IO code. The requests go through `komrade-github`. It has no timer. Built in [step 10](../plan.md#10-pull-requests-from-github). |
 | `komrade_review_git` | Review's clones, through `komrade-git`: it fetches the head of a pull request, and reads the commits and the diff between a base and a head. It fills the contract `Clones`. It reads no worktree. |
 | `komrade_review_forgejo`, later | Forgejo's feed, from webhooks. |
 
@@ -387,6 +432,7 @@ Each has a recommendation, and none holds up step 10.
 - GitHub, [REST API endpoints for events](https://docs.github.com/en/rest/activity/events): `ETag`, `X-Poll-Interval`, and the latency of 30 seconds to 6 hours.
 - GitHub, [REST API endpoints for notifications](https://docs.github.com/en/rest/activity/notifications): `Last-Modified`, `X-Poll-Interval`, and the reasons of a notification.
 - GitHub, [Forming calls with GraphQL](https://docs.github.com/en/graphql/guides/forming-calls-with-graphql): queries and mutations alone.
+- GitHub, [Rate limits and query limits for the GraphQL API](https://docs.github.com/en/graphql/overview/rate-limits-and-query-limits-for-the-graphql-api): 5,000 points an hour, and a limit that ran out is said with the status `200` and an error.
 - GitHub, [Searching issues and pull requests](https://docs.github.com/en/search-github/searching-issues-and-pull-requests): `author:@me`, `review-requested:@me`, which includes my teams, and `user-review-requested:@me`, which does not.
 - GitHub, [Checking out pull requests locally](https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/reviewing-changes-in-pull-requests/checking-out-pull-requests-locally): `git fetch origin pull/ID/head`, and that the refs under `refs/pull/` cannot be written.
 - GitHub, [REST API endpoints for pull requests](https://docs.github.com/en/rest/pulls/pulls): the list of files of a pull request stops at 3,000.

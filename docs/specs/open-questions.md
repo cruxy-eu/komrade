@@ -34,7 +34,7 @@ GitHub is asked when HQ opens, when its window comes to the front, when a review
 The group says `GitHub · as of 14:02`.
 While a screen stays open and I do nothing, what it shows goes stale: a push and a check that finishes show at the next event.
 
-The other way is to ask every minute while a screen is followed, with conditional requests.
+The other way is to ask every minute while a screen is followed.
 A row is then never more than a minute behind, and komrade has a timer, which is what Tom ruled out.
 It fits behind the same contract, so it can come later without a change to review.
 [Where review gets its data](architecture/sources.md#github-is-asked) has both.
