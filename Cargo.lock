@@ -4730,7 +4730,6 @@ dependencies = [
  "komrade-factory",
  "komrade-github",
  "komrade-issue",
- "komrade-kernel",
  "komrade-machine",
  "komrade-net",
  "komrade-orchestrator",
@@ -5121,7 +5120,6 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "exn",
- "komrade-kernel",
  "komrade_review",
  "tokio",
 ]

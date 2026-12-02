@@ -5,51 +5,41 @@ use std::collections::{BTreeMap, BTreeSet};
 use komrade_kernel::Repository;
 
 use crate::change::{Change, ChangeId};
-use crate::checkout::{Checkout, CheckoutId, CheckoutState, LocalChange, WatchedCheckout};
-use crate::contracts::{FeedError, LocalChangesError};
+use crate::contracts::FeedError;
 use crate::event::ReviewEvent;
+use crate::forge::KnownPullRequests;
 use crate::inbox::Inbox;
 use crate::pull_request::Delivery;
 use crate::request::{Answer, RefreshError, Request, RequestId};
-use crate::vocabulary::Timestamp;
-use crate::watching::{ForgeStatus, KnownPullRequests};
+use crate::vocabulary::{ForgeHost, Timestamp};
 
 /// What review is set up with.
 #[derive(Debug, Clone, Default)]
 pub struct ReviewConfig {
-    forges: BTreeSet<String>,
+    forges: BTreeSet<ForgeHost>,
 }
 
 impl ReviewConfig {
-    /// Review with a forge for each of these hosts, as `github.com`.
-    pub fn new(forge_hosts: impl IntoIterator<Item = impl AsRef<str>>) -> Self {
+    /// Review with a forge for each of these hosts.
+    pub fn new(forge_hosts: impl IntoIterator<Item = ForgeHost>) -> Self {
         Self {
-            forges: forge_hosts
-                .into_iter()
-                .map(|host| host.as_ref().to_lowercase())
-                .collect(),
+            forges: forge_hosts.into_iter().collect(),
         }
     }
 
-    /// Whether a forge is set up for the host of a repository.
-    pub fn has_forge(&self, repository: &Repository) -> bool {
-        self.forges.contains(repository.host())
+    /// The hosts that have a forge.
+    pub fn forges(&self) -> impl Iterator<Item = &ForgeHost> {
+        self.forges.iter()
     }
 }
 
 /// Something that happened, which review takes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Input {
-    /// The fleet's checkouts, the whole set, as the composition root routes them.
-    CheckoutsChanged(Vec<Checkout>),
-    /// Git's side read a checkout.
-    LocalChangesChanged(LocalChange),
-    /// Git's side could not read a checkout.
-    LocalChangesFailed(LocalChangesError),
-    /// A feed brought every open pull request of one repository.
+    /// A feed brought every open pull request that concerns me on its forge.
     Delivered(Delivery),
-    /// A feed could not ask for one repository.
-    FeedFailed(FeedError),
+    /// The feed of the forge of `host` could not ask it.
+    FeedFailed { host: ForgeHost, error: FeedError },
     /// How many follow the live stream of review now.
     FollowersChanged { followers: u32 },
     /// A client asks something, under a number that its answer names.
@@ -59,12 +49,8 @@ pub enum Input {
 /// What the edge does, in order, after an input.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Output {
-    /// Hand git's side the checkouts to look at, each with its base.
-    WatchCheckouts(Vec<WatchedCheckout>),
-    /// Hand each forge the watched repositories whose host it serves: the edge splits the set by host.
-    Watch(BTreeSet<Repository>),
-    /// Ask the forge of this watched repository for it at once.
-    AskNow(Repository),
+    /// Ask the feed of the forge of `host` to bring itself up to date at once.
+    AskNow { host: ForgeHost },
     /// Someone follows review: every feed works.
     FeedsWork,
     /// Nobody follows review: every feed rests.
@@ -77,31 +63,28 @@ pub enum Output {
     Answer { id: RequestId, answer: Answer },
 }
 
-/// Review: the changes of my checkouts with what git and the forges know of each, and the inbox they make.
+/// Review: the pull requests that concern me as changes, with what the forge of each last said, and the inbox they make.
 ///
 /// It reads no clock, sets no timer and asks nobody: the edge hands it what happened at `now`,
 /// and carries out what [`handle`](Self::handle) returns.
-/// It works when no forge is set up, and when none answers.
+/// With no forge the inbox is empty, and a forge that does not answer leaves what it said last.
 #[derive(Debug, Clone)]
 pub struct Review {
-    config: ReviewConfig,
-    checkouts: BTreeMap<CheckoutId, (Checkout, Option<CheckoutState>)>,
-    /// What the forge of each watched repository last said. A repository is watched when it has a key here.
-    known: BTreeMap<Repository, KnownPullRequests>,
+    /// What each forge last said, by its host. A host has a forge when it has a key here.
+    known: BTreeMap<ForgeHost, KnownPullRequests>,
     followers: u32,
-    watched_checkouts: Vec<WatchedCheckout>,
     inbox: Inbox,
 }
 
 impl Review {
-    /// Review before anything happened: no checkouts, no forge asked, nobody following, so every feed rests.
+    /// Review before anything happened: no forge answered, and nobody follows, so every feed rests.
     pub fn new(config: ReviewConfig) -> Self {
         Self {
-            config,
-            checkouts: BTreeMap::new(),
-            known: BTreeMap::new(),
+            known: config
+                .forges()
+                .map(|host| (host.clone(), KnownPullRequests::asking()))
+                .collect(),
             followers: 0,
-            watched_checkouts: Vec::new(),
             inbox: Inbox::default(),
         }
     }
@@ -110,25 +93,16 @@ impl Review {
     pub fn handle(&mut self, input: Input, now: Timestamp) -> Vec<Output> {
         let mut outputs = Vec::new();
         match input {
-            Input::CheckoutsChanged(checkouts) => self.checkouts_changed(checkouts),
-            Input::LocalChangesChanged(LocalChange { checkout, state }) => {
-                if let Some((_, known)) = self.checkouts.get_mut(&checkout) {
-                    *known = Some(state);
+            Input::Delivered(Delivery {
+                host,
+                pull_requests,
+            }) => {
+                if let Some(known) = self.known.get_mut(&host) {
+                    known.delivered(&host, pull_requests, now);
                 }
             }
-            Input::LocalChangesFailed(LocalChangesError::WorktreeGone { checkout }) => {
-                if let Some((_, known)) = self.checkouts.get_mut(&checkout) {
-                    *known = None;
-                }
-            }
-            Input::LocalChangesFailed(LocalChangesError::Unreadable { .. }) => {}
-            Input::Delivered(delivery) => {
-                if let Some(known) = self.known.get_mut(&delivery.repository) {
-                    known.delivered(delivery, now);
-                }
-            }
-            Input::FeedFailed(error) => {
-                if let Some(known) = self.known.get_mut(error.repository()) {
+            Input::FeedFailed { host, error } => {
+                if let Some(known) = self.known.get_mut(&host) {
                     known.failed(error, now);
                 }
             }
@@ -160,138 +134,54 @@ impl Review {
         &self.inbox
     }
 
-    /// The repositories review watches: the ones of my checkouts whose host has a forge.
-    pub fn watched(&self) -> impl Iterator<Item = &Repository> {
-        self.known.keys()
-    }
-
-    /// Git's side reads every checkout again, which it does for a set it is handed,
-    /// and the forge of the repository, or of every watched one, is asked now.
+    /// The forge of the repository, or every forge, is asked now.
+    /// A repository is known while it has a change in the inbox.
     fn refresh(
         &self,
         repository: Option<Repository>,
         outputs: &mut Vec<Output>,
     ) -> Result<(), RefreshError> {
-        if let Some(repository) = &repository
-            && !self
-                .checkouts
-                .values()
-                .any(|(checkout, _)| checkout.repository == *repository)
-        {
-            return Err(RefreshError::UnknownRepository {
-                repository: repository.clone(),
-            });
-        }
-        outputs.push(Output::WatchCheckouts(self.watched_checkouts.clone()));
-        let asked: Vec<Repository> = match repository {
-            Some(repository) => self
-                .known
-                .contains_key(&repository)
-                .then_some(repository)
-                .into_iter()
-                .collect(),
+        let hosts: Vec<ForgeHost> = match repository {
+            Some(repository) => {
+                let known = self
+                    .inbox
+                    .groups
+                    .iter()
+                    .any(|group| group.repository == repository);
+                if !known {
+                    return Err(RefreshError::UnknownRepository { repository });
+                }
+                vec![ForgeHost::of(&repository)]
+            }
             None => self.known.keys().cloned().collect(),
         };
-        outputs.extend(asked.into_iter().map(Output::AskNow));
+        outputs.extend(hosts.into_iter().map(|host| Output::AskNow { host }));
         Ok(())
     }
 
-    /// A checkout keeps what git said of it while it names the same change.
-    fn checkouts_changed(&mut self, checkouts: Vec<Checkout>) {
-        let mut previous = std::mem::take(&mut self.checkouts);
-        for checkout in checkouts {
-            let id = checkout.id();
-            let state = previous
-                .remove(&id)
-                .filter(|(before, _)| before.change() == checkout.change())
-                .and_then(|(_, state)| state);
-            self.checkouts.insert(id, (checkout, state));
-        }
-    }
-
     fn follow_up(&mut self, outputs: &mut Vec<Output>) {
-        let watched: BTreeSet<Repository> = self
-            .checkouts
-            .values()
-            .map(|(checkout, _)| &checkout.repository)
-            .filter(|repository| self.config.has_forge(repository))
-            .cloned()
-            .collect();
-        if !watched.iter().eq(self.known.keys()) {
+        let inbox = Inbox::build(
             self.known
-                .retain(|repository, _| watched.contains(repository));
-            for repository in &watched {
-                self.known
-                    .entry(repository.clone())
-                    .or_insert_with(KnownPullRequests::asking);
-            }
-            outputs.push(Output::Watch(watched));
-        }
-
-        let watched_checkouts = self.watched_checkouts();
-        if watched_checkouts != self.watched_checkouts {
-            self.watched_checkouts = watched_checkouts.clone();
-            outputs.push(Output::WatchCheckouts(watched_checkouts));
-        }
-
-        let inbox = Inbox::build(self.changes(), |repository| {
-            self.known
-                .get(repository)
-                .map_or(ForgeStatus::NoForge, |known| known.status().clone())
-        });
+                .values()
+                .map(|known| (known.status(), changes(known))),
+        );
         if inbox != self.inbox {
             let before = std::mem::replace(&mut self.inbox, inbox);
             outputs.push(Output::Publish(self.inbox.clone()));
             outputs.extend(events(&before, &self.inbox).into_iter().map(Output::Emit));
         }
     }
+}
 
-    /// Each checkout with its base: its pull request's when a forge knows one, and the branch its session started from otherwise.
-    fn watched_checkouts(&self) -> Vec<WatchedCheckout> {
-        self.checkouts
-            .iter()
-            .map(|(id, (checkout, _))| WatchedCheckout {
-                checkout: id.clone(),
-                base: self
-                    .known
-                    .get(&checkout.repository)
-                    .and_then(|known| known.of_branch(&checkout.branch))
-                    .map(|pr| pr.base.clone())
-                    .or_else(|| checkout.started_from.clone()),
-            })
-            .collect()
+/// The changes of the pull requests of one forge.
+///
+/// Two open pull requests can come from one branch, into two bases: the one with the lowest number is the change's.
+fn changes(known: &KnownPullRequests) -> Vec<Change> {
+    let mut changes: BTreeMap<ChangeId, Change> = BTreeMap::new();
+    for change in known.pull_requests().cloned().filter_map(Change::of) {
+        changes.entry(change.id().clone()).or_insert(change);
     }
-
-    /// Every change that git or a forge knows.
-    fn changes(&self) -> Vec<Change> {
-        let from_checkouts = self
-            .checkouts
-            .values()
-            .map(|(checkout, _)| checkout.change());
-        let from_forges = self.known.iter().flat_map(|(repository, known)| {
-            known.of_own_branches().map(|pr| ChangeId {
-                repository: repository.clone(),
-                branch: pr.head.clone(),
-            })
-        });
-        let ids: BTreeSet<ChangeId> = from_checkouts.chain(from_forges).collect();
-        ids.into_iter()
-            .filter_map(|id| {
-                let checkouts = self
-                    .checkouts
-                    .values()
-                    .filter(|(checkout, _)| checkout.change() == id)
-                    .cloned()
-                    .collect();
-                let pull_request = self
-                    .known
-                    .get(&id.repository)
-                    .and_then(|known| known.of_branch(&id.branch))
-                    .cloned();
-                Change::join(id, checkouts, pull_request)
-            })
-            .collect()
-    }
+    changes.into_values().collect()
 }
 
 /// What changed between two inboxes, change by change.
@@ -309,18 +199,16 @@ fn events(before: &Inbox, after: &Inbox) -> Vec<ReviewEvent> {
             events.push(ReviewEvent::ChangeAppeared { change: id.clone() });
             continue;
         };
-        if let Some(head_commit) = now.head_commit()
-            && was.head_commit() != Some(head_commit)
-        {
+        if was.head_commit() != now.head_commit() {
             events.push(ReviewEvent::ChangeMoved {
                 change: id.clone(),
-                head_commit: head_commit.clone(),
+                head_commit: now.head_commit().clone(),
             });
         }
         if was.pull_request() != now.pull_request() {
             events.push(ReviewEvent::PullRequestChanged {
                 change: id.clone(),
-                pull_request: now.pull_request().map(|pr| pr.number),
+                pull_request: now.pull_request().number,
             });
         }
     }

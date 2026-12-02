@@ -28,7 +28,7 @@ mod inbox;
 mod operation;
 
 pub use inbox::{
-    Checkout, Checks, Entry, ForgeError, ForgeStatus, Inbox, InboxChange, LocalState, PullRequest,
-    Reason, RepositoryInbox, Timestamp,
+    Checks, Entry, ForgeError, ForgeStatus, Inbox, InboxChange, PullRequest, Reason,
+    RepositoryInbox, Timestamp,
 };
 pub use operation::{Refresh, RefreshError, Review, ReviewOperation};

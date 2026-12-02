@@ -5,11 +5,10 @@ edition.workspace = true
 authors.workspace = true
 license.workspace = true
 rust-version.workspace = true
-description = "The contracts of review in memory: what git and the forges know, from a list"
+description = "The contracts of review in memory: what a forge knows, from a list"
 
 [dependencies]
 exn.workspace = true
-komrade-kernel.workspace = true
 komrade_review.workspace = true
 tokio = { workspace = true, features = ["sync"] }
 

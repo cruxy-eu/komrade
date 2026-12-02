@@ -21,8 +21,8 @@
 use komrade_control_client::{ControlClient, LiveStream, SendError, StreamError};
 
 pub use komrade_review_api::{
-    Checkout, Checks, Entry, ForgeError, ForgeStatus, Inbox, InboxChange, LocalState, PullRequest,
-    Reason, Refresh, RefreshError, RepositoryInbox, Review, Timestamp,
+    Checks, Entry, ForgeError, ForgeStatus, Inbox, InboxChange, PullRequest, Reason, Refresh,
+    RefreshError, RepositoryInbox, Review, Timestamp,
 };
 
 /// The live stream of review: a snapshot of the inbox, then what each repository's part is now.
@@ -42,7 +42,7 @@ impl ReviewClient {
         Self { control }
     }
 
-    /// Asks review to look at the checkouts again, and to ask the forge of one repository, or of all, now.
+    /// Asks review to ask the forge of one repository, or every forge, now.
     ///
     /// # Errors
     ///

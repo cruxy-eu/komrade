@@ -1,39 +1,35 @@
-//! The fleet the scenarios run in, and the outline of an inbox they compare.
+//! The forge the scenarios run on, and the outline of an inbox they compare.
 
 use std::fmt;
 
 use chrono::{SecondsFormat, TimeDelta, TimeZone};
-use komrade_kernel::{MachineName, Repository};
+use komrade_kernel::Repository;
 use komrade_review::{
-    BranchName, ChangeId, Checkout, CheckoutId, CheckoutState, Checks, CommitId, DiffState, Entry,
-    ForgeStatus, Inbox, Input, LocalChange, PullRequestNumber, PullRequestSummary, Reason,
-    Timestamp,
+    BranchName, ChangeId, Checks, CommitId, Concern, Delivery, Entry, FetchSource, ForgeHost,
+    ForgeStatus, Inbox, PullRequestNumber, PullRequestSummary, Reason, Timestamp,
 };
 
 pub const DEFAULT_BRANCH: &str = "main";
 
-/// The commit every branch is at, until a scenario moves one.
+/// The commit every pull request is at, until a scenario moves one.
 pub const HEAD: &str = "1111111111111111111111111111111111111111";
 
-/// The commit a branch moves to.
+/// The commit a pull request moves to.
 pub const NEXT_HEAD: &str = "2222222222222222222222222222222222222222";
 
-/// The state of the diff of every checkout.
-const DIFF: &str = "d1ff";
-
-/// One machine, a forge, and two repositories on that forge, with the worktrees of the machine under `/work`.
-pub struct Fleet {
-    machine: MachineName,
+/// One forge, with two repositories on it.
+pub struct Forge {
     start: Timestamp,
 }
 
-impl Fleet {
-    /// The host of the one forge.
-    pub const FORGE: &'static str = "example.com";
+impl Forge {
+    /// The host of the forge.
+    pub fn host() -> ForgeHost {
+        ForgeHost::new("example.com").unwrap()
+    }
 
     pub fn new() -> Self {
         Self {
-            machine: MachineName::new("laptop").unwrap(),
             start: chrono::Utc.with_ymd_and_hms(2026, 11, 30, 9, 0, 0).unwrap(),
         }
     }
@@ -51,52 +47,19 @@ impl Fleet {
         self.start + TimeDelta::minutes(minutes)
     }
 
-    /// The worktree `/work/<worktree>`, with `branch` of `repository` checked out.
-    pub fn checkout(&self, repository: &Repository, worktree: &str, branch: &str) -> Checkout {
-        Checkout {
-            machine: self.machine.clone(),
-            worktree: format!("/work/{worktree}").into(),
-            repository: repository.clone(),
-            branch: BranchName::new(branch).unwrap(),
-            project: None,
-            session: None,
-            started_from: None,
-        }
-    }
-
-    pub fn worktree(&self, worktree: &str) -> CheckoutId {
-        CheckoutId {
-            machine: self.machine.clone(),
-            worktree: format!("/work/{worktree}").into(),
-        }
-    }
-
-    /// Git's side read the checkout `/work/<worktree>`.
-    pub fn read(&self, worktree: &str, state: CheckoutState) -> Input {
-        Input::LocalChangesChanged(LocalChange {
-            checkout: self.worktree(worktree),
-            state,
-        })
-    }
-
-    /// What git says of a branch one pushed commit ahead of `base`, at [`HEAD`].
-    pub fn ahead_of(&self, base: &str) -> CheckoutState {
-        CheckoutState {
-            base: BranchName::new(base).unwrap(),
-            head_commit: CommitId::new(HEAD).unwrap(),
-            ahead: 1,
-            unpushed: 0,
-            uncommitted: false,
-            diff: DiffState::new(DIFF).unwrap(),
-        }
-    }
-
-    /// An open pull request of a branch of the repository itself, from `head` into `base`, at [`HEAD`].
-    pub fn pull_request(&self, number: u64, head: &str, base: &str) -> PullRequestSummary {
+    /// An open pull request that I opened, from `head` into `base`, both in `repository`, at [`HEAD`].
+    pub fn pull_request(
+        &self,
+        repository: &Repository,
+        number: u64,
+        head: &str,
+        base: &str,
+    ) -> PullRequestSummary {
         PullRequestSummary {
+            repository: repository.clone(),
             number: PullRequestNumber::new(number).unwrap(),
             title: format!("change {number}"),
-            author: "someone".into(),
+            author: "me".into(),
             draft: false,
             head: BranchName::new(head).unwrap(),
             head_commit: CommitId::new(HEAD).unwrap(),
@@ -104,7 +67,20 @@ impl Fleet {
             from_fork: false,
             checks: Checks::default(),
             updated_at: self.start,
-            url: format!("https://{}/pull/{number}", Self::FORGE),
+            url: format!("https://{repository}/pull/{number}"),
+            concern: Some(Concern::OpenedByMe),
+            fetch: FetchSource {
+                address: format!("https://{repository}.git"),
+                head_ref: format!("refs/pull/{number}/head"),
+            },
+        }
+    }
+
+    /// A delivery of this forge.
+    pub fn delivery(&self, pull_requests: Vec<PullRequestSummary>) -> Delivery {
+        Delivery {
+            host: Self::host(),
+            pull_requests,
         }
     }
 
@@ -117,12 +93,12 @@ impl Fleet {
 }
 
 /// An inbox as the scenarios read it: each group with the status of its forge,
-/// and each entry under its parent, with its reason, its pull request, what is unpushed (`↑`) and uncommitted (`✎`).
+/// and each entry under its parent, with its reason, its pull request, and whether that is a draft.
 ///
 /// ```text
 /// example.com/acme/widgets: current at 2026-11-30T09:00:00Z
-///   feature/one: mine #1 ↑2 ✎
-///     feature/two: stacked #2
+///   feature/one: mine #1
+///     feature/two: asked #2 draft
 /// ```
 pub struct Outline<'a>(pub &'a Inbox);
 
@@ -132,7 +108,6 @@ impl fmt::Display for Outline<'_> {
         for group in &self.0.groups {
             write!(f, "{}: ", group.repository)?;
             match &group.status {
-                ForgeStatus::NoForge => writeln!(f, "no forge")?,
                 ForgeStatus::Asking => writeln!(f, "asking")?,
                 ForgeStatus::Current { at } => writeln!(f, "current at {}", time(at))?,
                 ForgeStatus::Old { since, error } => {
@@ -150,21 +125,21 @@ impl fmt::Display for Outline<'_> {
 fn write_entry(f: &mut fmt::Formatter<'_>, entry: &Entry, depth: usize) -> fmt::Result {
     let reason = match entry.reason {
         Reason::Mine => "mine",
+        Reason::Asked => "asked",
         Reason::Stacked => "stacked",
         Reason::Below => "below",
     };
     let indent = depth * 2;
-    write!(f, "{:indent$}{}: {reason}", "", entry.change.id().branch)?;
-    if let Some(pr) = entry.change.pull_request() {
-        write!(f, " {}", pr.number)?;
-    }
-    if let Some(state) = entry.change.local() {
-        if state.unpushed > 0 {
-            write!(f, " ↑{}", state.unpushed)?;
-        }
-        if state.uncommitted {
-            f.write_str(" ✎")?;
-        }
+    let pull_request = entry.change.pull_request();
+    write!(
+        f,
+        "{:indent$}{}: {reason} {}",
+        "",
+        entry.change.id().branch,
+        pull_request.number
+    )?;
+    if pull_request.draft {
+        f.write_str(" draft")?;
     }
     writeln!(f)?;
     for child in &entry.children {

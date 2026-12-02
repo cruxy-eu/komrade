@@ -13,11 +13,11 @@ pub enum ReviewEvent {
         change: ChangeId,
         head_commit: CommitId,
     },
-    /// What a forge says of the pull request of a change of the inbox changed: it came, it went, or it is another.
+    /// What a forge says of the pull request of a change of the inbox changed, or another one is the change's now.
     PullRequestChanged {
         change: ChangeId,
-        pull_request: Option<PullRequestNumber>,
+        pull_request: PullRequestNumber,
     },
-    /// A change left the inbox.
+    /// A change left the inbox: its pull request was merged or closed, or concerns me no more.
     ChangeLeft { change: ChangeId },
 }

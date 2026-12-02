@@ -21,7 +21,7 @@ impl RequestId {
 /// What a client asks of review.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Request {
-    /// Look at the checkouts again, and ask the forge of `repository` now, or of every watched repository.
+    /// Ask the forge of `repository` now, or every forge.
     Refresh { repository: Option<Repository> },
 }
 
@@ -34,7 +34,7 @@ pub enum Answer {
 /// Why review did not refresh.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum RefreshError {
-    /// No checkout names the repository, so review holds nothing of it.
+    /// Review holds no change of the repository, so it knows no forge to ask for it.
     #[error("review knows no repository `{repository}`")]
     UnknownRepository { repository: Repository },
 }

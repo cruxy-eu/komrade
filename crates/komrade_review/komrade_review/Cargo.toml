@@ -5,7 +5,7 @@ edition.workspace = true
 authors.workspace = true
 license.workspace = true
 rust-version.workspace = true
-description = "Review as a state machine: changes, stacks, checkouts, watching and the inbox"
+description = "Review as a state machine: the pull requests that concern me as changes, stacks and the inbox"
 
 [dependencies]
 chrono.workspace = true

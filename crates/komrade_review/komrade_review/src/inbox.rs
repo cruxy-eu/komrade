@@ -5,16 +5,19 @@ use std::collections::{BTreeMap, BTreeSet};
 use komrade_kernel::Repository;
 
 use crate::change::Change;
+use crate::forge::ForgeStatus;
+use crate::pull_request::Concern;
 use crate::stack;
-use crate::vocabulary::BranchName;
-use crate::watching::ForgeStatus;
+use crate::vocabulary::{BranchName, PullRequestNumber};
 
 /// Why a change is in the inbox.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Reason {
-    /// One of my checkouts has its branch.
+    /// I opened its pull request.
     Mine,
-    /// It is stacked on a change of mine, at any depth, and no checkout of mine has its branch.
+    /// Its pull request asks for my review, and it is not mine.
+    Asked,
+    /// It is stacked on a change of mine, at any depth, and it is neither mine nor asked.
     Stacked,
     /// A change of mine is stacked on it, at any depth: it is there so the stack is whole.
     Below,
@@ -25,7 +28,7 @@ pub enum Reason {
 pub struct Entry {
     pub change: Change,
     pub reason: Reason,
-    /// The entries stacked on it: by the number of their pull request, and the ones without after them, by branch.
+    /// The entries stacked on it, by the number of their pull request.
     pub children: Vec<Entry>,
 }
 
@@ -33,8 +36,9 @@ pub struct Entry {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Group {
     pub repository: Repository,
+    /// The status of the forge of the repository.
     pub status: ForgeStatus,
-    /// The root of each stack: by the number of its pull request, and the ones without after them, by branch.
+    /// The root of each stack, by the number of its pull request.
     pub stacks: Vec<Entry>,
 }
 
@@ -45,29 +49,32 @@ pub struct Inbox {
 }
 
 impl Inbox {
-    /// Picks what concerns me from the changes, and arranges it.
-    pub(crate) fn build(
-        changes: impl IntoIterator<Item = Change>,
-        status: impl Fn(&Repository) -> ForgeStatus,
+    /// Picks what concerns me from the changes of each forge, and arranges it.
+    pub(crate) fn build<'a>(
+        forges: impl IntoIterator<Item = (&'a ForgeStatus, Vec<Change>)>,
     ) -> Self {
-        let mut by_repository: BTreeMap<Repository, BTreeMap<BranchName, Change>> = BTreeMap::new();
-        for change in changes {
-            by_repository
-                .entry(change.id().repository.clone())
-                .or_default()
-                .insert(change.id().branch.clone(), change);
-        }
-        let groups = by_repository
-            .into_iter()
-            .filter_map(|(repository, changes)| {
+        let mut groups = Vec::new();
+        for (status, changes) in forges {
+            let mut by_repository: BTreeMap<Repository, BTreeMap<BranchName, Change>> =
+                BTreeMap::new();
+            for change in changes {
+                by_repository
+                    .entry(change.id().repository.clone())
+                    .or_default()
+                    .insert(change.id().branch.clone(), change);
+            }
+            for (repository, changes) in by_repository {
                 let stacks = stacks(changes);
-                (!stacks.is_empty()).then(|| Group {
-                    status: status(&repository),
-                    repository,
-                    stacks,
-                })
-            })
-            .collect();
+                if !stacks.is_empty() {
+                    groups.push(Group {
+                        repository,
+                        status: status.clone(),
+                        stacks,
+                    });
+                }
+            }
+        }
+        groups.sort_by(|one, other| one.repository.cmp(&other.repository));
         Self { groups }
     }
 
@@ -97,10 +104,20 @@ fn stacks(mut changes: BTreeMap<BranchName, Change>) -> Vec<Entry> {
 
     let mut reasons: BTreeMap<BranchName, Reason> = changes
         .iter()
-        .filter(|(_, change)| !change.checkouts().is_empty())
-        .map(|(branch, _)| (branch.clone(), Reason::Mine))
+        .filter_map(|(branch, change)| {
+            let reason = match change.pull_request().concern? {
+                Concern::OpenedByMe => Reason::Mine,
+                Concern::AsksMyReview => Reason::Asked,
+            };
+            Some((branch.clone(), reason))
+        })
         .collect();
-    let mut above: Vec<&BranchName> = reasons.keys().collect();
+    let mine: Vec<BranchName> = reasons
+        .iter()
+        .filter(|(_, reason)| **reason == Reason::Mine)
+        .map(|(branch, _)| branch.clone())
+        .collect();
+    let mut above: Vec<&BranchName> = mine.iter().collect();
     let mut stacked = BTreeSet::new();
     while let Some(branch) = above.pop() {
         for child in children.get(branch).into_iter().flatten() {
@@ -110,7 +127,7 @@ fn stacks(mut changes: BTreeMap<BranchName, Change>) -> Vec<Entry> {
         }
     }
     let mut below = BTreeSet::new();
-    for branch in reasons.keys() {
+    for branch in &mine {
         let mut at = branch;
         while let Some(parent) = parents.get(at) {
             if !reasons.contains_key(parent) && !stacked.contains(parent) {
@@ -139,7 +156,7 @@ fn stacks(mut changes: BTreeMap<BranchName, Change>) -> Vec<Entry> {
         .iter()
         .filter_map(|root| entry(root, &mut changes, &children, &reasons))
         .collect();
-    stacks.sort_by(in_order);
+    stacks.sort_by_key(number);
     stacks
 }
 
@@ -158,7 +175,7 @@ fn entry(
         .flatten()
         .filter_map(|child| entry(child, changes, children, reasons))
         .collect();
-    stacked.sort_by(in_order);
+    stacked.sort_by_key(number);
     Some(Entry {
         change,
         reason,
@@ -166,14 +183,7 @@ fn entry(
     })
 }
 
-/// By the number of their pull request, and the ones without after them, by branch.
-fn in_order(one: &Entry, other: &Entry) -> std::cmp::Ordering {
-    let key = |entry: &Entry| {
-        (
-            entry.change.pull_request().map(|pr| pr.number).is_none(),
-            entry.change.pull_request().map(|pr| pr.number),
-            entry.change.id().branch.clone(),
-        )
-    };
-    key(one).cmp(&key(other))
+/// The number of the pull request of an entry, which orders the entries of one repository.
+fn number(entry: &Entry) -> PullRequestNumber {
+    entry.change.pull_request().number
 }

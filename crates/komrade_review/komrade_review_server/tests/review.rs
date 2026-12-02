@@ -1,4 +1,4 @@
-//! Review mounted on a control server, over its contracts in memory, as the desktop app sees it through its client.
+//! Review mounted on a control server, over a forge in memory, as the desktop app sees it through its client.
 
 use std::collections::BTreeMap;
 
@@ -6,91 +6,56 @@ use chrono::TimeZone;
 use komrade_control_api::{Revision, RunId, StreamMessage};
 use komrade_control_client::{ControlClient, ControlClientConfiguration};
 use komrade_control_server::{ControlPlane, ControlServer, ControlServerConfiguration};
-use komrade_kernel::{MachineName, Repository};
+use komrade_kernel::Repository;
 use komrade_review::{
-    BranchName, Checkout, CheckoutState, Checks, CommitId, Delivery, DiffState, LocalChange,
+    BranchName, ChangeId, Checks, CommitId, Concern, FeedError, FetchSource, ForgeHost,
     PullRequestNumber, PullRequestSummary, ReviewEvent, Timestamp,
 };
 use komrade_review_client::{self as wire, InboxStream, ReviewClient};
-use komrade_review_memory::{MemoryFeed, MemoryLocalChanges};
+use komrade_review_memory::MemoryFeed;
 use komrade_review_server::{ReviewContext, ReviewEvents, ReviewServer};
 use tempfile::TempDir;
 use tokio::net::UnixListener;
 
-const FORGE: &str = "example.com";
 const WIDGETS: &str = "example.com/acme/widgets";
 const GADGETS: &str = "example.com/acme/gadgets";
-const MACHINE: &str = "laptop";
-const WORKTREE: &str = "/work/one";
 const BRANCH: &str = "feature/one";
 const BASE: &str = "main";
 const HEAD: &str = "1111111111111111111111111111111111111111";
-const DIFF: &str = "d1ff";
 const NUMBER: u64 = 1;
 const RUN: &str = "9f86d081884c7d65";
 
-/// Review's parts in memory: git's side with one worktree, and the forge of `example.com`.
+/// Review's parts in memory: the forge of `example.com`.
 #[derive(Clone)]
 struct Memory {
-    local_changes: MemoryLocalChanges,
-    forges: BTreeMap<String, MemoryFeed>,
+    forges: BTreeMap<ForgeHost, MemoryFeed>,
 }
 
 impl ReviewContext for Memory {
-    type LocalChanges = MemoryLocalChanges;
     type Forge = MemoryFeed;
 
-    fn local_changes(&self) -> &MemoryLocalChanges {
-        &self.local_changes
-    }
-
-    fn forges(&self) -> &BTreeMap<String, MemoryFeed> {
+    fn forges(&self) -> &BTreeMap<ForgeHost, MemoryFeed> {
         &self.forges
     }
 }
 
 impl Memory {
-    /// The worktree of [`BRANCH`] one commit ahead of [`BASE`], and its pull request on the forge.
-    fn one_change() -> Self {
-        let checkout = checkout();
-        let state = CheckoutState {
-            base: BranchName::new(BASE).unwrap(),
-            head_commit: CommitId::new(HEAD).unwrap(),
-            ahead: 1,
-            unpushed: 0,
-            uncommitted: false,
-            diff: DiffState::new(DIFF).unwrap(),
-        };
-        let delivery = Delivery {
-            repository: widgets(),
-            pull_requests: vec![PullRequestSummary {
-                number: PullRequestNumber::new(NUMBER).unwrap(),
-                title: "the first change".into(),
-                author: "someone".into(),
-                draft: false,
-                head: BranchName::new(BRANCH).unwrap(),
-                head_commit: CommitId::new(HEAD).unwrap(),
-                base: BranchName::new(BASE).unwrap(),
-                from_fork: false,
-                checks: Checks::default(),
-                updated_at: updated_at(),
-                url: format!("https://{WIDGETS}/pull/{NUMBER}"),
-            }],
-        };
+    /// The forge with one open pull request, which I opened: [`NUMBER`] of `widgets`, from [`BRANCH`] into [`BASE`].
+    fn one_pull_request() -> Self {
+        let feed = MemoryFeed::new(forge(), [pull_request(NUMBER, BRANCH)]);
         Self {
-            local_changes: MemoryLocalChanges::new([LocalChange {
-                checkout: checkout.id(),
-                state,
-            }]),
-            forges: BTreeMap::from([(FORGE.to_owned(), MemoryFeed::new([delivery]))]),
+            forges: BTreeMap::from([(forge(), feed)]),
         }
+    }
+
+    fn forge(&self) -> &MemoryFeed {
+        &self.forges[&forge()]
     }
 }
 
 /// Review on a control server of its own, on a Unix socket in a directory of the test's own.
 struct Served {
     server: ControlServer,
-    review: ReviewServer,
     events: ReviewEvents,
     client: ReviewClient,
     _dir: TempDir,
@@ -102,12 +67,11 @@ impl Served {
         let socket = dir.path().join("daemon.sock");
         let (review, events) = ReviewServer::start(memory, RUN.parse::<RunId>().unwrap());
         let mut plane = ControlPlane::new(ControlServerConfiguration::default());
-        plane.mount(review.clone()).unwrap();
+        plane.mount(review).unwrap();
         let server = ControlServer::start(plane, UnixListener::bind(&socket).unwrap());
         let control = ControlClient::new(ControlClientConfiguration::new(socket)).unwrap();
         Self {
             server,
-            review,
             events,
             client: ReviewClient::new(control),
             _dir: dir,
@@ -156,42 +120,55 @@ fn widgets() -> Repository {
     WIDGETS.parse().unwrap()
 }
 
+/// The forge that `widgets` is on.
+fn forge() -> ForgeHost {
+    ForgeHost::of(&widgets())
+}
+
 fn updated_at() -> Timestamp {
     chrono::Utc.with_ymd_and_hms(2026, 11, 30, 9, 0, 0).unwrap()
 }
 
-fn checkout() -> Checkout {
-    Checkout {
-        machine: MachineName::new(MACHINE).unwrap(),
-        worktree: WORKTREE.into(),
+/// An open pull request of `widgets` that I opened, from `branch` into [`BASE`], at [`HEAD`].
+fn pull_request(number: u64, branch: &str) -> PullRequestSummary {
+    PullRequestSummary {
         repository: widgets(),
-        branch: BranchName::new(BRANCH).unwrap(),
-        project: None,
-        session: None,
-        started_from: None,
+        number: PullRequestNumber::new(number).unwrap(),
+        title: format!("change {number}"),
+        author: "someone".into(),
+        draft: false,
+        head: BranchName::new(branch).unwrap(),
+        head_commit: CommitId::new(HEAD).unwrap(),
+        base: BranchName::new(BASE).unwrap(),
+        from_fork: false,
+        checks: Checks::default(),
+        updated_at: updated_at(),
+        url: format!("https://{WIDGETS}/pull/{number}"),
+        concern: Some(Concern::OpenedByMe),
+        fetch: FetchSource {
+            address: format!("https://{WIDGETS}.git"),
+            head_ref: format!("refs/pull/{number}/head"),
+        },
     }
 }
 
-/// Whether the forge of the repository answered, and its change has both sides.
-fn both_sides_known(inbox: &wire::Inbox) -> bool {
-    inbox.repositories.iter().any(|part| {
-        matches!(part.status, wire::ForgeStatus::Current { .. })
-            && part
-                .stacks
-                .iter()
-                .any(|entry| entry.local.is_some() && entry.pull_request.is_some())
-    })
+/// Whether the forge answered, and `widgets` has as many stacks as `stacks`.
+fn delivered(stacks: usize) -> impl Fn(&wire::Inbox) -> bool {
+    move |inbox| {
+        inbox.part(&widgets()).is_some_and(|part| {
+            matches!(part.status, wire::ForgeStatus::Current { .. }) && part.stacks.len() == stacks
+        })
+    }
 }
 
 #[tokio::test]
-async fn a_follower_gets_the_change_of_a_checkout_with_what_git_and_the_forge_know() {
-    let served = Served::start(Memory::one_change()).await;
+async fn following_review_makes_its_forge_work_and_brings_the_pull_requests_that_concern_me() {
+    let served = Served::start(Memory::one_pull_request()).await;
+
     let mut follower = Follower::follow(&served.client).await;
     assert_eq!(follower.inbox, wire::Inbox::default());
     assert_eq!(follower.revision, Revision::INITIAL);
-
-    served.review.checkouts_changed(vec![checkout()]);
-    follower.until(both_sides_known).await;
+    follower.until(delivered(1)).await;
 
     let part = follower.inbox.part(&widgets()).unwrap();
     assert_eq!(
@@ -200,30 +177,16 @@ async fn a_follower_gets_the_change_of_a_checkout_with_what_git_and_the_forge_kn
             branch: BRANCH.into(),
             reason: wire::Reason::Mine,
             base: BASE.into(),
-            local: Some(wire::LocalState {
-                head_commit: HEAD.into(),
-                ahead: 1,
-                unpushed: 0,
-                uncommitted: false,
-                diff: DIFF.into(),
-            }),
-            pull_request: Some(wire::PullRequest {
+            pull_request: wire::PullRequest {
                 number: NUMBER,
-                title: "the first change".into(),
+                title: format!("change {NUMBER}"),
                 author: "someone".into(),
                 draft: false,
                 head_commit: HEAD.into(),
                 checks: wire::Checks::default(),
                 updated_at: updated_at(),
                 url: format!("https://{WIDGETS}/pull/{NUMBER}"),
-            }),
-            checkouts: vec![wire::Checkout {
-                machine: MachineName::new(MACHINE).unwrap(),
-                worktree: WORKTREE.into(),
-                project: None,
-                session: None,
-                started_from: None,
-            }],
+            },
             children: Vec::new(),
         }]
     );
@@ -231,11 +194,45 @@ async fn a_follower_gets_the_change_of_a_checkout_with_what_git_and_the_forge_kn
 }
 
 #[tokio::test]
+async fn what_the_forge_tells_while_someone_follows_reaches_the_follower() {
+    const ASKS_MY_REVIEW: u64 = 2;
+    let memory = Memory::one_pull_request();
+    let served = Served::start(memory.clone()).await;
+    let mut follower = Follower::follow(&served.client).await;
+    follower.until(delivered(1)).await;
+
+    memory.forge().set([
+        pull_request(NUMBER, BRANCH),
+        PullRequestSummary {
+            concern: Some(Concern::AsksMyReview),
+            ..pull_request(ASKS_MY_REVIEW, "feature/theirs")
+        },
+    ]);
+    follower.until(delivered(2)).await;
+
+    let reasons: Vec<(u64, wire::Reason)> = follower
+        .inbox
+        .part(&widgets())
+        .unwrap()
+        .stacks
+        .iter()
+        .map(|entry| (entry.pull_request.number, entry.reason))
+        .collect();
+    assert_eq!(
+        reasons,
+        [
+            (NUMBER, wire::Reason::Mine),
+            (ASKS_MY_REVIEW, wire::Reason::Asked)
+        ]
+    );
+    served.server.stop().await;
+}
+
+#[tokio::test]
 async fn a_follower_that_comes_later_gets_the_inbox_and_its_revision_in_the_snapshot() {
-    let served = Served::start(Memory::one_change()).await;
+    let served = Served::start(Memory::one_pull_request()).await;
     let mut first = Follower::follow(&served.client).await;
-    served.review.checkouts_changed(vec![checkout()]);
-    first.until(both_sides_known).await;
+    first.until(delivered(1)).await;
 
     let later = Follower::follow(&served.client).await;
 
@@ -245,24 +242,54 @@ async fn a_follower_that_comes_later_gets_the_inbox_and_its_revision_in_the_snap
 }
 
 #[tokio::test]
-async fn review_tells_that_a_change_appeared() {
-    let mut served = Served::start(Memory::one_change()).await;
+async fn a_forge_that_fails_keeps_its_pull_requests_and_says_why_it_is_old() {
+    let memory = Memory::one_pull_request();
+    let served = Served::start(memory.clone()).await;
+    let mut follower = Follower::follow(&served.client).await;
+    follower.until(delivered(1)).await;
 
-    served.review.checkouts_changed(vec![checkout()]);
+    memory.forge().fail(FeedError::NotSignedIn);
+    follower
+        .until(|inbox| {
+            inbox.part(&widgets()).is_some_and(|part| {
+                matches!(
+                    part.status,
+                    wire::ForgeStatus::Old {
+                        error: wire::ForgeError::NotSignedIn,
+                        ..
+                    }
+                )
+            })
+        })
+        .await;
+
+    assert_eq!(follower.inbox.part(&widgets()).unwrap().stacks.len(), 1);
+    served.server.stop().await;
+}
+
+#[tokio::test]
+async fn review_tells_that_a_change_appeared() {
+    let mut served = Served::start(Memory::one_pull_request()).await;
+
+    let _follower = Follower::follow(&served.client).await;
 
     assert_eq!(
         served.events.next().await,
         Some(ReviewEvent::ChangeAppeared {
-            change: checkout().change()
+            change: ChangeId {
+                repository: widgets(),
+                branch: BranchName::new(BRANCH).unwrap(),
+            }
         })
     );
     served.server.stop().await;
 }
 
 #[tokio::test]
-async fn refresh_answers_for_a_repository_of_a_checkout_and_refuses_another() {
-    let served = Served::start(Memory::one_change()).await;
-    served.review.checkouts_changed(vec![checkout()]);
+async fn refresh_answers_for_a_repository_with_a_change_and_refuses_another() {
+    let served = Served::start(Memory::one_pull_request()).await;
+    let mut follower = Follower::follow(&served.client).await;
+    follower.until(delivered(1)).await;
     let gadgets: Repository = GADGETS.parse().unwrap();
 
     let known = served

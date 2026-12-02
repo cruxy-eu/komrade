@@ -1,8 +1,6 @@
 //! Review's types as the wire's: what `komrade_review_api` carries of each.
 
-use komrade_review::{
-    Change, Checkout, Entry, FeedError, ForgeStatus, Group, Inbox, Reason, RefreshError,
-};
+use komrade_review::{Entry, FeedError, ForgeStatus, Group, Inbox, Reason, RefreshError};
 use komrade_review_api as api;
 
 pub(crate) fn inbox(inbox: &Inbox) -> api::Inbox {
@@ -29,7 +27,6 @@ fn group(group: &Group) -> api::RepositoryInbox {
 
 fn status(status: &ForgeStatus) -> api::ForgeStatus {
     match status {
-        ForgeStatus::NoForge => api::ForgeStatus::NoForge,
         ForgeStatus::Asking => api::ForgeStatus::Asking,
         ForgeStatus::Current { at } => api::ForgeStatus::Current { at: *at },
         ForgeStatus::Old { since, error } => api::ForgeStatus::Old {
@@ -41,57 +38,40 @@ fn status(status: &ForgeStatus) -> api::ForgeStatus {
 
 fn forge_error(error: &FeedError) -> api::ForgeError {
     match error {
-        FeedError::NotSignedIn { .. } => api::ForgeError::NotSignedIn,
-        FeedError::NotFound { .. } => api::ForgeError::NotFound,
-        FeedError::AskedToWait { until, .. } => api::ForgeError::AskedToWait { until: *until },
-        FeedError::Unreachable { reason, .. } => api::ForgeError::Unreachable {
+        FeedError::NotSignedIn => api::ForgeError::NotSignedIn,
+        FeedError::AskedToWait { until } => api::ForgeError::AskedToWait { until: *until },
+        FeedError::Unreachable { reason } => api::ForgeError::Unreachable {
             reason: reason.clone(),
         },
     }
 }
 
 fn entry(entry: &Entry) -> api::Entry {
-    let change: &Change = &entry.change;
+    let change = &entry.change;
+    let pull_request = change.pull_request();
     api::Entry {
         branch: change.id().branch.to_string(),
         reason: match entry.reason {
             Reason::Mine => api::Reason::Mine,
+            Reason::Asked => api::Reason::Asked,
             Reason::Stacked => api::Reason::Stacked,
             Reason::Below => api::Reason::Below,
         },
         base: change.base().to_string(),
-        local: change.local().map(|state| api::LocalState {
-            head_commit: state.head_commit.to_string(),
-            ahead: state.ahead,
-            unpushed: state.unpushed,
-            uncommitted: state.uncommitted,
-            diff: state.diff.to_string(),
-        }),
-        pull_request: change.pull_request().map(|pr| api::PullRequest {
-            number: pr.number.get(),
-            title: pr.title.clone(),
-            author: pr.author.clone(),
-            draft: pr.draft,
-            head_commit: pr.head_commit.to_string(),
+        pull_request: api::PullRequest {
+            number: pull_request.number.get(),
+            title: pull_request.title.clone(),
+            author: pull_request.author.clone(),
+            draft: pull_request.draft,
+            head_commit: pull_request.head_commit.to_string(),
             checks: api::Checks {
-                passed: pr.checks.passed,
-                failed: pr.checks.failed,
-                running: pr.checks.running,
+                passed: pull_request.checks.passed,
+                failed: pull_request.checks.failed,
+                running: pull_request.checks.running,
             },
-            updated_at: pr.updated_at,
-            url: pr.url.clone(),
-        }),
-        checkouts: change.checkouts().iter().map(checkout).collect(),
+            updated_at: pull_request.updated_at,
+            url: pull_request.url.clone(),
+        },
         children: entry.children.iter().map(self::entry).collect(),
-    }
-}
-
-fn checkout(checkout: &Checkout) -> api::Checkout {
-    api::Checkout {
-        machine: checkout.machine.clone(),
-        worktree: checkout.worktree.display().to_string(),
-        project: checkout.project.as_ref().map(ToString::to_string),
-        session: checkout.session.clone(),
-        started_from: checkout.started_from.as_ref().map(ToString::to_string),
     }
 }

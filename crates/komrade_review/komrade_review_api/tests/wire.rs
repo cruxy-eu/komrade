@@ -8,8 +8,8 @@ use komrade_control_api::{
 };
 use komrade_kernel::Repository;
 use komrade_review_api::{
-    Checkout, Checks, Entry, ForgeError, ForgeStatus, Inbox, InboxChange, LocalState, PullRequest,
-    Reason, Refresh, RefreshError, RepositoryInbox, ReviewOperation, Timestamp,
+    Checks, Entry, ForgeError, ForgeStatus, Inbox, InboxChange, PullRequest, Reason, Refresh,
+    RefreshError, RepositoryInbox, ReviewOperation, Timestamp,
 };
 use serde_json::{Value, json};
 
@@ -27,7 +27,38 @@ fn repository(name: &str) -> Repository {
     name.parse().unwrap()
 }
 
-/// `feature/one`, mine, with a pull request and a checkout, and `feature/two` stacked on it, from the forge alone.
+/// The pull request of `branch`, at [`HEAD`], with three checks that passed and one that runs.
+fn pull_request(number: u64, branch: &str, draft: bool) -> PullRequest {
+    PullRequest {
+        number,
+        title: format!("the change of {branch}"),
+        author: "someone".into(),
+        draft,
+        head_commit: HEAD.into(),
+        checks: Checks {
+            passed: 3,
+            failed: 0,
+            running: 1,
+        },
+        updated_at: nine_o_clock(),
+        url: format!("https://{WIDGETS}/pull/{number}"),
+    }
+}
+
+fn pull_request_json(number: u64, branch: &str, draft: bool) -> Value {
+    json!({
+        "number": number,
+        "title": format!("the change of {branch}"),
+        "author": "someone",
+        "draft": draft,
+        "head_commit": HEAD,
+        "checks": { "passed": 3, "failed": 0, "running": 1 },
+        "updated_at": NINE_O_CLOCK,
+        "url": format!("https://{WIDGETS}/pull/{number}"),
+    })
+}
+
+/// `feature/one`, mine, and `feature/two` stacked on it: a draft that asks for my review.
 fn widgets() -> RepositoryInbox {
     RepositoryInbox {
         repository: repository(WIDGETS),
@@ -36,41 +67,12 @@ fn widgets() -> RepositoryInbox {
             branch: "feature/one".into(),
             reason: Reason::Mine,
             base: "main".into(),
-            local: Some(LocalState {
-                head_commit: HEAD.into(),
-                ahead: 2,
-                unpushed: 1,
-                uncommitted: true,
-                diff: "d1ff".into(),
-            }),
-            pull_request: Some(PullRequest {
-                number: 1,
-                title: "the first change".into(),
-                author: "someone".into(),
-                draft: false,
-                head_commit: HEAD.into(),
-                checks: Checks {
-                    passed: 3,
-                    failed: 0,
-                    running: 1,
-                },
-                updated_at: nine_o_clock(),
-                url: "https://example.com/acme/widgets/pull/1".into(),
-            }),
-            checkouts: vec![Checkout {
-                machine: "laptop".parse().unwrap(),
-                worktree: "/work/one".into(),
-                project: Some("widgets/one".into()),
-                session: Some("a1b2c3d4".into()),
-                started_from: Some("main".into()),
-            }],
+            pull_request: pull_request(1, "feature/one", false),
             children: vec![Entry {
                 branch: "feature/two".into(),
-                reason: Reason::Stacked,
+                reason: Reason::Asked,
                 base: "feature/one".into(),
-                local: None,
-                pull_request: None,
-                checkouts: Vec::new(),
+                pull_request: pull_request(2, "feature/two", true),
                 children: Vec::new(),
             }],
         }],
@@ -85,44 +87,19 @@ fn widgets_json() -> Value {
             "branch": "feature/one",
             "reason": "mine",
             "base": "main",
-            "local": {
-                "head_commit": HEAD,
-                "ahead": 2,
-                "unpushed": 1,
-                "uncommitted": true,
-                "diff": "d1ff",
-            },
-            "pull_request": {
-                "number": 1,
-                "title": "the first change",
-                "author": "someone",
-                "draft": false,
-                "head_commit": HEAD,
-                "checks": { "passed": 3, "failed": 0, "running": 1 },
-                "updated_at": NINE_O_CLOCK,
-                "url": "https://example.com/acme/widgets/pull/1",
-            },
-            "checkouts": [{
-                "machine": "laptop",
-                "worktree": "/work/one",
-                "project": "widgets/one",
-                "session": "a1b2c3d4",
-                "started_from": "main",
-            }],
+            "pull_request": pull_request_json(1, "feature/one", false),
             "children": [{
                 "branch": "feature/two",
-                "reason": "stacked",
+                "reason": "asked",
                 "base": "feature/one",
-                "local": null,
-                "pull_request": null,
-                "checkouts": [],
+                "pull_request": pull_request_json(2, "feature/two", true),
                 "children": [],
             }],
         }],
     })
 }
 
-/// A repository whose host has no forge, with nothing in its stacks: only its status matters to the tests.
+/// Another repository, with nothing in its stacks: only its status matters to the tests.
 fn gadgets(status: ForgeStatus) -> RepositoryInbox {
     RepositoryInbox {
         repository: repository(GADGETS),
@@ -253,7 +230,6 @@ fn a_change_says_what_one_repository_is_now_or_that_it_is_gone() {
 #[test]
 fn every_status_of_a_forge_is_named_by_its_status_key() {
     let statuses = [
-        (ForgeStatus::NoForge, json!({ "status": "no-forge" })),
         (ForgeStatus::Asking, json!({ "status": "asking" })),
         (
             ForgeStatus::Current { at: nine_o_clock() },
@@ -265,13 +241,6 @@ fn every_status_of_a_forge_is_named_by_its_status_key() {
                 error: ForgeError::NotSignedIn,
             },
             json!({ "status": "old", "since": NINE_O_CLOCK, "error": { "error": "not-signed-in" } }),
-        ),
-        (
-            ForgeStatus::Old {
-                since: nine_o_clock(),
-                error: ForgeError::NotFound,
-            },
-            json!({ "status": "old", "since": NINE_O_CLOCK, "error": { "error": "not-found" } }),
         ),
         (
             ForgeStatus::Old {
@@ -307,9 +276,23 @@ fn every_status_of_a_forge_is_named_by_its_status_key() {
 }
 
 #[test]
+fn every_reason_is_named_in_one_word() {
+    let reasons = [
+        (Reason::Mine, "mine"),
+        (Reason::Asked, "asked"),
+        (Reason::Stacked, "stacked"),
+        (Reason::Below, "below"),
+    ];
+
+    for (reason, name) in reasons {
+        assert_eq!(round_trip(&reason), json!(name));
+    }
+}
+
+#[test]
 fn the_changes_between_two_inboxes_turn_the_one_into_the_other() {
     let before = Inbox {
-        repositories: vec![gadgets(ForgeStatus::NoForge), widgets()],
+        repositories: vec![gadgets(ForgeStatus::Asking), widgets()],
     };
     let mut moved = widgets();
     moved.status = ForgeStatus::Asking;
@@ -342,9 +325,7 @@ fn a_repository_that_arrives_takes_its_place_by_repository() {
         repositories: vec![widgets()],
     };
 
-    inbox.apply(InboxChange::RepositoryChanged(gadgets(
-        ForgeStatus::NoForge,
-    )));
+    inbox.apply(InboxChange::RepositoryChanged(gadgets(ForgeStatus::Asking)));
 
     let order: Vec<String> = inbox
         .repositories
@@ -358,7 +339,7 @@ fn a_repository_that_arrives_takes_its_place_by_repository() {
 fn applying_the_changes_to_an_inbox_gives_that_inbox_from_an_empty_one() {
     let empty = Inbox::default();
     let next = Inbox {
-        repositories: vec![gadgets(ForgeStatus::NoForge), widgets()],
+        repositories: vec![gadgets(ForgeStatus::Asking), widgets()],
     };
 
     let mut applied = empty.clone();

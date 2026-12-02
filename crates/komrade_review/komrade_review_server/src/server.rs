@@ -1,14 +1,13 @@
 //! The one task that owns review, and the handle through which the control server and the daemon reach it.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use komrade_control_api::{Revision, RunId, Snapshot};
 use komrade_control_server::{FeatureServer, Publisher, Reply, SnapshotError};
-use komrade_kernel::Repository;
 use komrade_review::{
-    Answer, Checkout, Input, LocalChanges, Output, PullRequestFeed, Request, RequestId, Review,
-    ReviewConfig, ReviewEvent,
+    Answer, ForgeHost, Input, Output, PullRequestFeed, Request, RequestId, Review, ReviewConfig,
+    ReviewEvent,
 };
 use komrade_review_api::{self as api, Inbox, InboxChange, Refresh, ReviewOperation};
 use tokio::sync::{mpsc, oneshot};
@@ -18,8 +17,7 @@ use crate::wire;
 
 /// Review inside a daemon: the handle of the task that owns it.
 ///
-/// It is what the control server mounts, and what the daemon hands the inputs that its events become.
-/// A clone reaches the same task.
+/// It is what the control server mounts. A clone reaches the same task.
 #[derive(Clone)]
 pub struct ReviewServer {
     messages: mpsc::UnboundedSender<Message>,
@@ -59,7 +57,7 @@ impl ReviewServer {
     /// The snapshots of its live state name `run`, the run of the daemon.
     /// Its events come out of the [`ReviewEvents`] it returns.
     pub fn start<C: ReviewContext>(context: C, run: RunId) -> (Self, ReviewEvents) {
-        let review = Review::new(ReviewConfig::new(context.forges().keys()));
+        let review = Review::new(ReviewConfig::new(context.forges().keys().cloned()));
         let context = Arc::new(context);
         let (messages, inbox) = mpsc::unbounded_channel();
         let (emitted, events) = mpsc::unbounded_channel();
@@ -72,7 +70,6 @@ impl ReviewServer {
             publisher: Publisher::new(),
         });
 
-        tokio::spawn(follow_local_changes(Arc::clone(&context), messages.clone()));
         for host in context.forges().keys() {
             tokio::spawn(follow_forge(
                 Arc::clone(&context),
@@ -90,11 +87,6 @@ impl ReviewServer {
         };
         tokio::spawn(task.run(inbox));
         (Self { messages, live }, ReviewEvents { events })
-    }
-
-    /// The fleet's checkouts changed, and these are all of them now.
-    pub fn checkouts_changed(&self, checkouts: Vec<Checkout>) {
-        self.send(Input::CheckoutsChanged(checkouts));
     }
 
     fn send(&self, input: Input) {
@@ -167,20 +159,9 @@ impl<C: ReviewContext> Task<C> {
     async fn carry_out(&mut self, output: Output) {
         let context = &*self.context;
         match output {
-            Output::WatchCheckouts(checkouts) => context.local_changes().watch(checkouts).await,
-            Output::Watch(watched) => {
-                for (host, forge) in context.forges() {
-                    let there: BTreeSet<Repository> = watched
-                        .iter()
-                        .filter(|repository| repository.host() == host)
-                        .cloned()
-                        .collect();
-                    forge.follow(there).await;
-                }
-            }
-            Output::AskNow(repository) => {
-                if let Some(forge) = context.forges().get(repository.host()) {
-                    forge.ask_now(repository).await;
+            Output::AskNow { host } => {
+                if let Some(forge) = context.forges().get(&host) {
+                    forge.ask_now().await;
                 }
             }
             Output::FeedsWork => {
@@ -236,29 +217,10 @@ fn reply(answer: Answer) -> Reply {
     }
 }
 
-/// Hands review every state that git's side reads, and every failure, until review is gone.
-async fn follow_local_changes<C: ReviewContext>(
-    context: Arc<C>,
-    messages: mpsc::UnboundedSender<Message>,
-) {
-    loop {
-        let input = match context.local_changes().next().await {
-            Ok(change) => Input::LocalChangesChanged(change),
-            Err(error) => {
-                tracing::warn!(error = ?error, "git's side could not read a checkout");
-                Input::LocalChangesFailed((*error).clone())
-            }
-        };
-        if messages.send(Message::Input(input)).is_err() {
-            return;
-        }
-    }
-}
-
 /// Hands review every delivery of the forge of `host`, and every failure, until review is gone.
 async fn follow_forge<C: ReviewContext>(
     context: Arc<C>,
-    host: String,
+    host: ForgeHost,
     messages: mpsc::UnboundedSender<Message>,
 ) {
     let Some(forge) = context.forges().get(&host) else {
@@ -269,7 +231,10 @@ async fn follow_forge<C: ReviewContext>(
             Ok(delivery) => Input::Delivered(delivery),
             Err(error) => {
                 tracing::warn!(%host, error = ?error, "a forge could not be asked");
-                Input::FeedFailed((*error).clone())
+                Input::FeedFailed {
+                    host: host.clone(),
+                    error: (*error).clone(),
+                }
             }
         };
         if messages.send(Message::Input(input)).is_err() {

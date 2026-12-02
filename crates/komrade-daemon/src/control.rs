@@ -1,7 +1,6 @@
 //! The control plane a daemon serves on its Unix socket, the features it mounts there,
 //! and the composition root of their events: the bus it is handed, and the one function that routes them.
 
-use std::path::PathBuf;
 use std::sync::Arc;
 
 use axum::Router;
@@ -9,37 +8,14 @@ use exn::ResultExt;
 use komrade_control_api::RunId;
 use komrade_control_server::{ControlPlane, ControlServerConfiguration, ControlStreams};
 use komrade_events::{Bus, ReceiveError, Subscription};
-use komrade_kernel::{MachineName, Repository, SessionId};
-use komrade_review::{BranchName, Checkout, ProjectLabel, ReviewEvent};
+use komrade_review::ReviewEvent;
 use komrade_review_server::{ReviewContext, ReviewEvents, ReviewServer};
 
-/// What the sessions in tmux state, until a sessions feature crate does: `komrade-dev` states it, and the daemon
-/// will from its own worktrees and sessions.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum SessionsEvent {
-    /// The worktrees of the sessions that have a branch of a repository checked out, the whole set.
-    CheckoutsChanged { checkouts: Vec<SessionCheckout> },
-}
-
-/// A worktree with a branch of a repository checked out, in the words of the sessions.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SessionCheckout {
-    pub machine: MachineName,
-    pub worktree: PathBuf,
-    pub repository: Repository,
-    pub branch: String,
-    /// What the worktree is called in its project, when it is in one.
-    pub project: Option<String>,
-    /// The session that works in it, when there is one.
-    pub session: Option<SessionId>,
-    /// The branch the session was started from, when it is known.
-    pub started_from: Option<String>,
-}
-
 /// Every event that the daemon's bus carries: what each feature states, under the feature's name.
+///
+/// Review is the one feature that states any today: the sessions get their variant with their feature.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FeatureEvent {
-    Sessions(SessionsEvent),
     Review(ReviewEvent),
 }
 
@@ -78,8 +54,7 @@ impl Control {
 
     /// A control plane that mounts review over `context`, with its events routed over `bus`.
     ///
-    /// Review's events go on the bus, and every event of the bus is [routed](route) from the moment this returns:
-    /// an event published after it reaches the feature that it is routed to.
+    /// Review's events go on the bus, and every event of the bus is [routed](route) from the moment this returns.
     ///
     /// # Errors
     ///
@@ -103,10 +78,10 @@ impl Control {
         let (review, events) = ReviewServer::start(context, run);
         let mut plane = ControlPlane::new(configuration);
         plane
-            .mount(review.clone())
+            .mount(review)
             .or_raise(|| ControlError::NotMounted { feature: "review" })?;
         tokio::spawn(put_on_bus(events, Arc::clone(&bus)));
-        tokio::spawn(follow_bus(subscription, review));
+        tokio::spawn(follow_bus(subscription));
         Ok(Self { plane })
     }
 
@@ -119,11 +94,8 @@ impl Control {
 /// Which input of which feature each event becomes.
 ///
 /// It names every event: a new one does not compile until it is routed here, even when it goes nowhere.
-fn route(event: FeatureEvent, review: &ReviewServer) {
+fn route(event: FeatureEvent) {
     match event {
-        FeatureEvent::Sessions(SessionsEvent::CheckoutsChanged { checkouts }) => {
-            review.checkouts_changed(checkouts.into_iter().filter_map(checkout).collect());
-        }
         // For whoever comes: the factory of a change, a notification.
         FeatureEvent::Review(
             ReviewEvent::ChangeAppeared { .. }
@@ -132,28 +104,6 @@ fn route(event: FeatureEvent, review: &ReviewServer) {
             | ReviewEvent::ChangeLeft { .. },
         ) => {}
     }
-}
-
-/// Review's checkout of a session's worktree. A branch that is no branch name is no checkout.
-fn checkout(checkout: SessionCheckout) -> Option<Checkout> {
-    let branch = match BranchName::new(&checkout.branch) {
-        Ok(branch) => branch,
-        Err(error) => {
-            tracing::warn!(worktree = %checkout.worktree.display(), %error, "a session's branch is no checkout");
-            return None;
-        }
-    };
-    Some(Checkout {
-        machine: checkout.machine,
-        worktree: checkout.worktree,
-        repository: checkout.repository,
-        branch,
-        project: checkout.project.as_deref().map(ProjectLabel::new),
-        session: checkout.session,
-        started_from: checkout
-            .started_from
-            .and_then(|started_from| BranchName::new(&started_from).ok()),
-    })
 }
 
 /// Puts every event of review on the bus, until review is gone.
@@ -166,13 +116,10 @@ async fn put_on_bus<B: Bus<Event = FeatureEvent>>(mut events: ReviewEvents, bus:
 }
 
 /// Routes every event of the bus, until the bus is gone.
-async fn follow_bus<S: Subscription<Event = FeatureEvent>>(
-    mut subscription: S,
-    review: ReviewServer,
-) {
+async fn follow_bus<S: Subscription<Event = FeatureEvent>>(mut subscription: S) {
     loop {
         match subscription.next().await {
-            Ok(event) => route(event, &review),
+            Ok(event) => route(event),
             Err(error) => match &*error {
                 ReceiveError::Missed { .. } => {
                     tracing::warn!(error = ?error, "the routing of events fell behind the bus");
@@ -187,67 +134,67 @@ async fn follow_bus<S: Subscription<Event = FeatureEvent>>(
 mod tests {
     use std::collections::BTreeMap;
 
+    use chrono::TimeZone;
     use komrade_control_api::StreamMessage;
     use komrade_control_client::{ControlClient, ControlClientConfiguration};
     use komrade_events::MemoryBus;
-    use komrade_kernel::MachineName;
     use komrade_review::{
-        BranchName, CheckoutState, CommitId, DiffState, LocalChange, ReviewEvent,
+        BranchName, ChangeId, Checks, CommitId, Concern, FetchSource, ForgeHost, PullRequestNumber,
+        PullRequestSummary,
     };
     use komrade_review_client::{Reason, ReviewClient};
-    use komrade_review_memory::{MemoryFeed, MemoryLocalChanges};
+    use komrade_review_memory::MemoryFeed;
     use tokio::net::UnixListener;
 
     use super::*;
 
-    /// Git's side with one worktree, and no forge.
+    const WIDGETS: &str = "example.com/acme/widgets";
+    const BRANCH: &str = "feature/one";
+    const NUMBER: u64 = 1;
+
+    /// One forge in memory.
     struct Memory {
-        local_changes: MemoryLocalChanges,
-        forges: BTreeMap<String, MemoryFeed>,
+        forges: BTreeMap<ForgeHost, MemoryFeed>,
     }
 
     impl ReviewContext for Memory {
-        type LocalChanges = MemoryLocalChanges;
         type Forge = MemoryFeed;
 
-        fn local_changes(&self) -> &MemoryLocalChanges {
-            &self.local_changes
-        }
-
-        fn forges(&self) -> &BTreeMap<String, MemoryFeed> {
+        fn forges(&self) -> &BTreeMap<ForgeHost, MemoryFeed> {
             &self.forges
         }
     }
 
-    fn checkout() -> Checkout {
-        Checkout {
-            machine: MachineName::new("laptop").unwrap(),
-            worktree: "/work/one".into(),
-            repository: "example.com/acme/widgets".parse().unwrap(),
-            branch: BranchName::new("feature/one").unwrap(),
-            project: None,
-            session: None,
-            started_from: None,
+    /// An open pull request of `widgets` that I opened, from [`BRANCH`].
+    fn pull_request() -> PullRequestSummary {
+        PullRequestSummary {
+            repository: WIDGETS.parse().unwrap(),
+            number: PullRequestNumber::new(NUMBER).unwrap(),
+            title: "the first change".into(),
+            author: "someone".into(),
+            draft: false,
+            head: BranchName::new(BRANCH).unwrap(),
+            head_commit: CommitId::new(&"1".repeat(40)).unwrap(),
+            base: BranchName::new("main").unwrap(),
+            from_fork: false,
+            checks: Checks::default(),
+            updated_at: chrono::Utc.with_ymd_and_hms(2026, 11, 30, 9, 0, 0).unwrap(),
+            url: format!("https://{WIDGETS}/pull/{NUMBER}"),
+            concern: Some(Concern::OpenedByMe),
+            fetch: FetchSource {
+                address: format!("https://{WIDGETS}.git"),
+                head_ref: format!("refs/pull/{NUMBER}/head"),
+            },
         }
     }
 
     #[tokio::test]
-    async fn the_sessions_checkouts_on_the_bus_reach_review_and_its_events_come_back_on_it() {
+    async fn a_follower_gets_the_pull_requests_of_the_forge_and_review_s_events_go_on_the_bus() {
         let dir = tempfile::tempdir().unwrap();
         let socket = dir.path().join("daemon.sock");
+        let forge = ForgeHost::of(&pull_request().repository);
         let memory = Memory {
-            local_changes: MemoryLocalChanges::new([LocalChange {
-                checkout: checkout().id(),
-                state: CheckoutState {
-                    base: BranchName::new("main").unwrap(),
-                    head_commit: CommitId::new(&"1".repeat(40)).unwrap(),
-                    ahead: 1,
-                    unpushed: 1,
-                    uncommitted: false,
-                    diff: DiffState::new("d1ff").unwrap(),
-                },
-            }]),
-            forges: BTreeMap::new(),
+            forges: BTreeMap::from([(forge.clone(), MemoryFeed::new(forge, [pull_request()]))]),
         };
         let bus = MemoryBus::default();
         let mut heard = bus.subscribe().await.unwrap();
@@ -260,41 +207,31 @@ mod tests {
         tokio::spawn(async move { axum::serve(listener, router).await });
         let client =
             ReviewClient::new(ControlClient::new(ControlClientConfiguration::new(socket)).unwrap());
+
         let mut stream = client.follow().await.unwrap();
         let StreamMessage::Snapshot(snapshot) = stream.next().await.unwrap() else {
             panic!("the stream starts with a snapshot");
         };
         let mut inbox = snapshot.state;
-
-        let checkouts_changed = FeatureEvent::Sessions(SessionsEvent::CheckoutsChanged {
-            checkouts: vec![SessionCheckout {
-                machine: MachineName::new("laptop").unwrap(),
-                worktree: "/work/one".into(),
-                repository: "example.com/acme/widgets".parse().unwrap(),
-                branch: "feature/one".into(),
-                project: None,
-                session: None,
-                started_from: None,
-            }],
-        });
-        bus.publish(checkouts_changed.clone()).await.unwrap();
-
         while inbox.repositories.is_empty() {
             let StreamMessage::Change(change) = stream.next().await.unwrap() else {
                 panic!("only changes follow the snapshot");
             };
             inbox.apply(change.change);
         }
+
         let entry = &inbox.repositories[0].stacks[0];
         assert_eq!(
             (entry.branch.as_str(), entry.reason),
-            ("feature/one", Reason::Mine)
+            (BRANCH, Reason::Mine)
         );
-        assert_eq!(heard.next().await.unwrap(), checkouts_changed);
         assert_eq!(
             heard.next().await.unwrap(),
             FeatureEvent::Review(ReviewEvent::ChangeAppeared {
-                change: checkout().change()
+                change: ChangeId {
+                    repository: WIDGETS.parse().unwrap(),
+                    branch: BranchName::new(BRANCH).unwrap(),
+                }
             })
         );
     }

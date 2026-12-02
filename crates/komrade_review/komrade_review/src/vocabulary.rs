@@ -4,10 +4,62 @@ use std::fmt;
 use std::num::NonZeroU64;
 use std::str::FromStr;
 
+use komrade_kernel::Repository;
+
 /// A moment on the wall clock, in UTC, which the caller hands in: review never asks the system what time it is.
 ///
 /// It is not a monotonic instant: it is what review remembers and shows, such as when a forge last answered.
 pub type Timestamp = chrono::DateTime<chrono::Utc>;
+
+/// The host of a forge, as `github.com`: what names a forge in review.
+///
+/// Case does not matter, so it is held in lowercase, as the host of a [`Repository`] is.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ForgeHost(String);
+
+/// What can be wrong with a [`ForgeHost`].
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ForgeHostError {
+    #[error("the host of a forge is not empty")]
+    Empty,
+    #[error("the host of a forge has no space and no slash: `{host}`")]
+    NotAHost { host: String },
+}
+
+impl ForgeHost {
+    pub fn new(host: &str) -> Result<Self, ForgeHostError> {
+        if host.is_empty() {
+            return Err(ForgeHostError::Empty);
+        }
+        if host.chars().any(|part| part.is_whitespace() || part == '/') {
+            return Err(ForgeHostError::NotAHost { host: host.into() });
+        }
+        Ok(Self(host.to_lowercase()))
+    }
+
+    /// The host of the forge that a repository is on.
+    pub fn of(repository: &Repository) -> Self {
+        Self(repository.host().to_owned())
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl FromStr for ForgeHost {
+    type Err = ForgeHostError;
+
+    fn from_str(host: &str) -> Result<Self, Self::Err> {
+        Self::new(host)
+    }
+}
+
+impl fmt::Display for ForgeHost {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
 
 /// A branch of a repository, as `feature/review/104-control`.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -169,31 +221,28 @@ impl fmt::Display for PullRequestNumber {
     }
 }
 
-/// What a worktree is called in the project that holds it, as `cruxy/komrade/control-api`.
-///
-/// Review keeps it as a label, and joins nothing by it.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct ProjectLabel(String);
-
-impl ProjectLabel {
-    pub fn new(name: &str) -> Self {
-        Self(name.into())
-    }
-
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-}
-
-impl fmt::Display for ProjectLabel {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_host_of_a_forge_is_one_name_in_lower_case() {
+        assert_eq!(ForgeHost::new(""), Err(ForgeHostError::Empty));
+        assert!(matches!(
+            ForgeHost::new("example.com/acme"),
+            Err(ForgeHostError::NotAHost { .. })
+        ));
+        assert!(matches!(
+            ForgeHost::new("example com"),
+            Err(ForgeHostError::NotAHost { .. })
+        ));
+        let repository: Repository = "Example.com/acme/widgets".parse().unwrap();
+        assert_eq!(
+            ForgeHost::new("Example.COM").unwrap(),
+            ForgeHost::of(&repository)
+        );
+        assert_eq!(ForgeHost::of(&repository).as_str(), "example.com");
+    }
 
     #[test]
     fn a_branch_name_has_no_space() {
