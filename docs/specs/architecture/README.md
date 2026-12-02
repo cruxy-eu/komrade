@@ -16,7 +16,7 @@ The app talks to one daemon, the one of its own machine, which these documents c
 | [Sessions, machines and the mesh](fleet.md) | The daemon, sessions in tmux, the overview, iroh, trust and pairing, what the fleet still has to build, and a sketch of the fleet as declared state. |
 | [Control plane](control-plane.md) | The API between a daemon and its clients: operations, live streams, revisions, and what review says over it. |
 | [Events](events.md) | How features tell each other what happened, and how the composition root wires them. |
-| [Where review gets its data](sources.md) | Rows from my sessions and worktrees, pull requests attached to them, every source as an event or a stream, what runs while someone looks, where a diff is read, and what that changes in what is built. |
+| [Where review gets its data](sources.md) | A generic inbox that sources fill, my sessions and worktrees as its rows, pull requests attached to them, every source as a stream, what runs while someone looks, where a diff is read, and what that changes in what is built. |
 | [Identity](identity.md) | Every entity per district and what identifies it, and what is definition, kept state and live state. |
 | [Crate layout](crates.md) | The crates of the workspace, what each one holds, which ones are sans-IO, and how the IO edge drives them. |
 
@@ -74,8 +74,8 @@ flowchart LR
   They do no IO, and they never wait.
   The edge is async: it owns the sockets, the processes, the timers and the tasks, and it calls a state machine with what happened.
   See [the crate layout](crates.md#review-is-a-state-machine).
-- **A row is a session or a worktree, and its pull request is attached to it.**
-  The daemon states my checkouts as an event, when the data of its overview changed, and the pull requests of forges are attached to the rows they make.
+- **The inbox is generic, and a source maps its data into it.**
+  The daemon states the worktrees and sessions that its overview knows as rows, when that data changed, and the pull requests of forges are attached to the rows that name their branch.
   Nothing new scans, watches a file system or installs a git hook, and nothing reads the git state of a worktree.
   An agent is followed through its session, and the draft pull request it opens when it starts.
 - **Everything reaches review as a stream.**
@@ -149,7 +149,7 @@ flowchart TB
   Every event of every feature has an arm that says which inputs it becomes.
   See [who wires them](events.md#who-wires-them).
 - **Review reads nothing of the machine.**
-  It asks no session, no worktree and no overview for anything: the daemon states my checkouts as an event, from what its overview knows, and routes it in.
+  It asks no session, no worktree and no overview for anything: it follows a source of rows, which the daemon fills from what its overview knows.
   What the session picker reads, and when the overview asks GitHub, stay as they are.
 - **Every daemon mounts review.**
   It costs nothing where nobody follows it: a daemon on a headless devbox never asks a forge, and needs no login to one.

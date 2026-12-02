@@ -93,7 +93,7 @@ They are on the map so that their contracts with the others are settled now, and
 ### Review is downstream of the forges
 
 A forge tells review which pull requests concern me, through the [feed](../domains/changes.md#the-feed) that the adapter of that forge fills, and review follows that feed as a stream.
-A pull request makes no row: it is attached to the row of its repository and its branch, and one without a row is not listed.
+A pull request makes no row of a group: it is attached to the rows that name its repository and its branch, and listed in the stacks under them.
 
 An agent is followed through its session, and the draft pull request it opens when it starts.
 That is a convention of the agent, and review only shows the draft.
@@ -101,11 +101,12 @@ That is a convention of the agent, and review only shows the draft.
 ### Review is downstream of the sessions
 
 The fleet knows nothing of review, and review asks the fleet for nothing.
-A row of the inbox is a branch that a session or a worktree of mine has checked out.
+The inbox of review is generic: groups of rows, which a source states.
+Review knows no session and no worktree: it knows a row, and what is attached to it.
 
-The sessions state those [checkouts](../domains/changes.md#checkout) as an [event](../architecture/events.md), the whole set and the moment it is as of, and the daemon routes it to review.
-In the first milestone the daemon states it itself, for its own machine, from what its overview knows.
-Review joins a checkout to a pull request by the repository and the branch, and passes the sessions on as labels to whoever shows the inbox.
+The sessions are a [source of rows](../domains/changes.md#what-the-sessions-state): a stream that states the whole of what it has, with the moment that is as of.
+In the first milestone the daemon is that source itself, for its own machine, from what its overview knows.
+Review joins a row to a pull request by the branch that is attached to it, and passes sessions and worktrees on, as they were attached, to whoever shows the inbox.
 
 ### Review reads a pull request through git
 

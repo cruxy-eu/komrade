@@ -11,10 +11,11 @@ The other specs are written as it says; where one still says otherwise, this doc
 
 | Decision | Means here |
 |---|---|
-| **A row is a session or a worktree of mine.** | The inbox has a row for each branch that a worktree of mine has checked out, with the sessions in it, as the session picker lists them. The daemon knows them already, for its overview, and states them as an event when they change. Nothing new scans, watches a file system or installs a git hook. |
-| **A pull request is attached to its row.** | The pull requests of GitHub and of a Forgejo come through a feed, and each is attached to the row of its repository and its head branch. A pull request with no session and no worktree of mine makes no row. Showing only the rows that have a pull request is a filter of the app, later, and changes nothing in the data. |
-| **Things get into the inbox by events, and nothing is loaded ad hoc.** | An event states the whole of what its source knows. Taking one twice changes nothing, and an older one that arrives after a newer one is left out. Review reads nothing itself to build a row. |
-| **The inbox says where it has its data from.** | It lists its sources, the sessions and each forge, each with how current it is: `as of 14:02`, `not signed in`. An empty inbox says why. A group of a repository only groups. |
+| **The inbox is generic, and a source maps its data into it.** | The inbox is groups of rows, and the sources with their status. A row has a name, a title, badges, rows under it, and whatever is attached to it: a session, a worktree, a branch, a pull request. A row needs nothing attached. Tom: "The inbox screen should be able to be built without actual data, so the source maps it to inbox things." |
+| **It shows what the session picker shows, under projects.** | A project, then its sessions and worktrees, each with its pull request when it has one, then under each its stack. That is what today's source of rows states. Nothing new scans, watches a file system or installs a git hook: the daemon knows these worktrees already, for its overview. |
+| **A pull request is attached, and makes no item by itself.** | The pull requests of GitHub and of a Forgejo come through a feed. Each is attached to the rows that name its repository and its head branch, and appears in the stack under them. Showing only the rows that have a pull request is a filter of the app, later. |
+| **Things get into the inbox as a stream of events, and nothing is loaded ad hoc.** | A source is followed: each time it has something to say, it states the whole of what it has, with the moment that is as of. Taking a set twice changes nothing, and an older one that arrives after a newer one is left out. What makes a source speak can change later, and review and the inbox do not. |
+| **The inbox says where it has its data from.** | It lists its sources, each with how current it is: `Sessions · as of 14:02`, `GitHub · not signed in`. An empty inbox says why. |
 | **An agent is followed through its session, and its draft pull request.** | Its session is a row from the start. An agent opens a draft as soon as it starts, and pushes as it goes, so the row has its pull request and its checks. That is a convention for the agent. |
 | **Inside komrade everything is a stream.** | A feed hands review what changed, and the control plane streams it to HQ. Nothing inside komrade asks again and again. |
 | **No GitHub webhooks.** | GitHub cannot tell komrade anything, so GitHub is asked. This document says plainly when, and what goes stale in between. |
@@ -28,11 +29,11 @@ The other specs are written as it says; where one still says otherwise, this doc
 
 | Question | Answer |
 |---|---|
-| [What the inbox is built from](#1-the-inbox-is-my-sessions-and-worktrees) | My checkouts: each branch that a worktree of mine has checked out is a row. The open pull requests that concern me are attached to their rows. |
+| [What the inbox is built from](#1-the-inbox-is-generic) | Rows that sources state. Today's source states my sessions and worktrees, under their projects. The open pull requests that concern me are attached to the rows that name their branch. |
 | [How pull requests arrive](#2-how-pull-requests-arrive) | Through one contract, the feed, which is a stream. GitHub's adapter fills it by asking GitHub when something says that I look, and at no other moment: no timer. Forgejo's adapter fills it from webhooks. Review cannot tell the two apart. |
 | [What runs when](#3-work-only-while-someone-looks) | Nothing while HQ is closed. The list of pull requests for the inbox, and the whole of one pull request for its review screen, which HQ says is open by following a stream of that change. |
 | [Where a diff comes from](#4-where-a-diff-comes-from) | Git, in a clone that review keeps itself: it fetches `pull/N/head` once for each new head, and every diff after that needs no network. |
-| [What changes in what is merged](#5-what-changes-in-what-is-merged) | Reading the git state of a worktree goes. The checkouts stay, as an event with a moment. The feed changes shape, the inbox names its sources, and the control plane gains a stream for one subject. |
+| [What changes in what is merged](#5-what-changes-in-what-is-merged) | Reading the git state of a worktree goes, and so do the checkouts inside review. The inbox becomes generic, a source of rows is a contract next to the feed, and the control plane gains a stream for one subject. |
 | [The plan](#6-the-plan) | Steps 10 to 14 are new, and milestone 1 ends with step 14. |
 
 ```mermaid
@@ -41,7 +42,7 @@ flowchart LR
   FJ(["Forgejo, at home<br/>pushes"])
 
   subgraph daemon["komrade daemon"]
-    OV["The overview's data<br/>worktrees and sessions<br/>as the picker lists them"]
+    OV["The sessions, a source of rows<br/>CheckoutReporter, in komrade-daemon<br/>reads what the overview knows"]
     AG["GitHub's adapter<br/>komrade_review_github<br/>asks when I look"]
     AF["Forgejo's adapter, later<br/>komrade_review_forgejo<br/>takes webhooks"]
     CL["Review's clones<br/>komrade_review_git<br/>one bare clone for each repository"]
@@ -54,7 +55,7 @@ flowchart LR
     SCREEN["Review screen<br/>follows one change"]
   end
 
-  OV ==>|"CheckoutsChanged: my checkouts, whole"| RV
+  OV ==>|"RowsStated: its rows, whole"| RV
   AG -.->|"one query, on each named event"| GH
   FJ ==>|"webhook, over the home network"| AF
   AG ==>|"Delivered: my pull requests"| RV
@@ -73,8 +74,8 @@ A thick arrow is a stream: the left side tells the right side.
 A dotted arrow is a question that komrade asks, and what triggers it is named on it.
 
 ```text
- the overview's data ══ CheckoutsChanged, when that data changed ══════════════════════════════════════════▶ Review
- (worktrees and sessions)                                                                          makes the rows
+ the sessions, a source of rows ══ RowsStated, when the overview's data changed ═══════════════════════════▶ Review
+ (CheckoutReporter: worktrees and sessions)                                                        makes the rows
  GitHub ◀┄┄ one query, on each named event: no timer ┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄ GitHub's adapter ══ Delivered ══╗
  (cannot push)                                                                 (komrade_review_github)        ║
  Forgejo ══ webhook, over the home network ══▶ Forgejo's adapter, later ══ Delivered ═════════════════════════╣
@@ -89,65 +90,102 @@ A dotted arrow is a question that komrade asks, and what triggers it is named on
  ══▶ a stream: the left side tells      ┄┄▶ a question komrade asks
 ```
 
-## 1. The inbox is my sessions and worktrees
+## 1. The inbox is generic
 
-A row of the inbox is a branch of a repository that a worktree of mine has checked out.
-Review calls it a [change](../domains/changes.md#change), the work on one branch of a repository, and names it by its repository and its branch: that is what stacks are built from, and what marks and reviews are kept under.
+The inbox is what the screen is built from, and it knows nothing of where a row comes from.
 
-- **A worktree with a branch makes a row**, with the sessions that live in it.
-  The session picker lists the same worktrees, and the row of `main` is among them.
-  Two worktrees on one branch are one row.
-- **A pull request is attached to the row of its repository and its head branch.**
-  It concerns me when I opened it, or when it asks for my review, and the forge decides that.
-  A draft is attached like any other, marked as a draft.
-- **A pull request with no worktree of mine makes no row.**
-  That holds for one in the middle of a stack too: the row above it becomes a root, and names its base.
-- **A row without a pull request stays a row.**
-  A session that pushed nothing yet is in the inbox.
-  Showing only the rows with a pull request is a filter of the app, later.
-- **Stacks follow the bases**: the base of a row is the base of its pull request, and the branch its session was started from when it has none.
-  A row whose base nobody knows, as the one of `main`, has nothing stacked on it.
+| Part | Is |
+|---|---|
+| A **source** | A name that stays, a title, and a status: `Sessions · as of 14:02`. |
+| A **group** | A name that stays, a title, and its rows. Today a group is a project. |
+| A **row** | A name that stays, a title, badges, what is attached to it, and the rows under it. |
+| An **attachment** | Something a row is about: a session, a worktree, a branch, a pull request. The set is open. |
 
-### The checkouts are an event
+- **A row needs a name and a title, and nothing else.**
+  Every attachment is optional, so a source can state a row for anything.
+- **A source maps its own data into rows.**
+  The inbox has no word for a project, for the session picker or for GitHub.
+- **The inbox can be filled without real data.**
+  `komrade-dev` states seeded rows, some with nothing attached, and the whole inbox is built from them.
+- **A change stays what review works on.**
+  A branch of a repository is what a pull request, a diff, a mark and a review hang off.
+  A row reaches all of that by having a branch attached.
+
+### A source of rows is a stream
+
+A source of rows is a contract of review, `RowSource`, next to the feed of a forge.
+Review follows it, and never asks it for a value.
+
+| The source says | Meaning |
+|---|---|
+| Its rows, stated. | Every row it has to show, as they were at one moment. Review replaces what it held of that source. |
+
+- **It is idempotent.**
+  Review holds one set for each source, with its moment.
+  The same set twice leaves everything as it is, and a set that is older than the one held is left out.
+  The inbox is worked out from what review holds, so nothing is made twice.
+- **A row has a name that its source chose**, and so has a group.
+  The app keys and compares by them, and never by a title.
+- **What makes a source speak is its own matter.**
+  Today's speaks when the overview's data changed.
+  Whatever comes later, a session that tells the daemon that it started or went, wakes the same stream, and review and the inbox do not change.
+
+### The sessions are today's source of rows
 
 The daemon knows my worktrees and my sessions already: its overview lists them for the session picker.
-What review needs of them is a **checkout**: a worktree, the repository and the branch it has checked out, what it is called in its project, the sessions in it, and the branch a session of it was started from.
+`CheckoutReporter`, in `komrade-daemon`, states them as rows, and shows what the session picker shows.
 
-- **The sessions state the checkouts as one event**, `CheckoutsChanged`, on the daemon's bus: the whole set, and the moment it is as of.
-  The daemon [routes](events.md#who-wires-them) it into review.
-- **It is stated when the overview's data changed**, and once when the daemon starts.
-  The overview announces a change on the daemon's own event stream already, and that announcement is the trigger.
-  No new scan and no new timer: the workspace cache and the session registry are read, as the overview reads them.
-- **It is idempotent.**
-  Review holds one set, with its moment.
-  The same event twice leaves everything as it is, and a set that is older than the one held is left out.
-  The inbox is worked out from what review holds, so nothing is made twice.
+| What the overview knows | Becomes |
+|---|---|
+| A project of `[projects.*]` | A group, with the project's name. A worktree in no project is in the group of its directory. |
+| A worktree | A row, called what it is called below its project, with the worktree attached. |
+| The sessions that live in it | Attached to its row. One row for a worktree, however many sessions it has. |
+| The branch it has checked out | Attached, with its repository, and with the branch its session was started from as its base. |
+| A session that was started inside the worktree of another session | Its row is listed under that one's. |
+
+- **It reads, and searches nothing.**
+  It reads the workspace cache and the session registry, as the overview does, when it is first followed and each time the overview says that its data changed.
+  No new scan and no new timer.
 - **A repository is named by its remote.**
   The overview knows a clone by its git directory, and a pull request names `github.com/acme/widgets`.
   So the remote `origin` of a clone is read once, when the clone is first seen, and kept for the run.
-  A clone whose `origin` names no repository makes no row.
+  A worktree of a clone whose `origin` names no repository is a row with no branch attached.
+- **Which session started a session is read from where it was started.**
+  The registry keeps the directory `komrade start` ran in, and no session.
+  A session that lives in the worktree of that directory is the one that started it.
 - **It is as current as the overview.**
   The overview refreshes while something reads it, the session picker for one, and rests when the daemon is idle.
-  A worktree made in between reaches review with the next read of the overview.
-  The inbox says how old its checkouts are: the sessions are one of its [sources](#the-sources-of-the-inbox).
+  A worktree made in between reaches review with the next read of the overview, and the inbox says `Sessions · as of 14:02`.
 - **The overview, the workspace, the cache of pull requests and the session picker are not changed.**
+
+### What review hangs on a row
+
+Review joins on one thing: the branch that is attached to a row.
+
+- **A row that names a branch gets the pull request of that branch**, when a forge delivered one.
+- **A row of a group that names a branch gets its stack under it**: the branches below it, the nearest first, and the ones stacked on it, each under the one it is stacked on.
+  They come from the bases of the pull requests, and from the base a source states where there is no pull request.
+  A pull request with no worktree of mine is listed there, and makes no row of a group.
+- **A row that is stated under another, and names a branch of that stack, is listed under that branch.**
+  So the worktree of an agent is under the branch it works on, under the session that started it.
+- **Nothing is stacked on a branch whose base nobody knows.**
+  `main` is one, and every branch of a repository would hang under it otherwise.
+- **A row with no branch passes through as it was stated.**
 
 ### The sources of the inbox
 
-The inbox lists where its data comes from, and how current each source is.
-
 | Source | Says | Its status |
 |---|---|---|
-| The sessions | My checkouts: they make the rows. | Waiting until they were stated once, and then `as of 14:02`. |
-| Each forge, by host | The pull requests that concern me there: they are attached to the rows. | Waiting until it answered, `as of 14:02`, or old since a moment, with the reason: I am not signed in, the forge asks to wait, or it cannot be reached. |
+| A source of rows, as the sessions | Its rows. | Waiting until it stated once, and then `as of 14:02`. |
+| Each forge, by host | The pull requests that concern me there. | Waiting until it answered, `as of 14:02`, or old since a moment, with the reason: I am not signed in, the forge asks to wait, or it cannot be reached. |
 
-- **An empty inbox says why**: no checkout was stated yet, or there is none, and whether GitHub answered.
-- **A group of a repository only groups.**
+- **An empty inbox says why**: no source stated a row yet, or there is none, and whether GitHub answered.
+- **A group only groups.**
   It carries no status.
 
 ### Following an agent
 
-The session of an agent is a row from the moment its worktree exists.
+The session of an agent has a row from the moment its worktree exists.
 An agent that opens a draft pull request when it starts, and pushes as it goes, has that pull request on its row from its first push.
 Each push moves its row, and its diff is the one of what it pushed.
 
@@ -181,7 +219,7 @@ Review never asks it for a value: it follows it.
 
 | The feed says | Meaning |
 |---|---|
-| A delivery. | Every open pull request that concerns me on its forge, as the forge has them now. Review replaces what it held, and attaches each to the row of its repository and branch. |
+| A delivery. | Every open pull request that concerns me on its forge, as the forge has them now. Review replaces what it held, and attaches each to the rows that name its repository and branch. |
 | A failure. | I am not signed in, the forge asks to wait, or it cannot be reached. What was known stays. |
 
 - **A delivery is the whole of one forge**, so one that arrives twice, late or out of order changes nothing wrong.
@@ -292,7 +330,7 @@ Its adapter, [later](../plan.md#20-forgejo), is the same contract filled the oth
 
 | While | Runs |
 |---|---|
-| HQ is closed | No forge is asked, and nothing is fetched. What was known is kept in the workspace. The checkouts are still stated when the overview's data changes: that reads memory and the session registry, and reaches nobody. |
+| HQ is closed | No forge is asked, and nothing is fetched. What was known is kept in the workspace. The sessions still state their rows when the overview's data changes: that reads memory and the session registry, and reaches nobody. |
 | The inbox is followed | The feeds work: which pull requests there are, with their titles, their heads and how their checks stand. GitHub's is asked when HQ opens, when its window comes to the front and when I refresh. Forgejo's is told. |
 | A review screen opens | For that one pull request: its forge is asked for it, its description, checks and timeline are read, and its head is fetched into review's clone when the clone does not have it. |
 | A review screen stays open | A forge that tells keeps it current. GitHub is asked again when the window comes to the front and when I refresh. |
@@ -361,33 +399,33 @@ What goes is reading the git state of a worktree, and what changes is shape.
 | Where | What | Why |
 |---|---|---|
 | `komrade_review` | The contract `LocalChanges` and `LocalChangesError`. | Nothing reads the git state of a worktree. Diffs are a later step, from review's own clones. |
-| `komrade_review` | `CheckoutState`, `WatchedCheckout`, `LocalChange`, `CheckoutId`. | They carried that state, and a machine: there is one machine. |
-| `komrade_review` | `Input::LocalChangesChanged`, `Input::LocalChangesFailed`, `Output::WatchCheckouts`. | The same. |
-| `komrade_review` | The local state of a `Change`. | A change is known from its checkouts and its pull request. |
+| `komrade_review` | `Checkout`, `CheckoutId`, `CheckoutState`, `WatchedCheckout`, `LocalChange`, `ProjectLabel`. | Review knows no worktree: a source states rows. |
+| `komrade_review` | `Input::CheckoutsChanged`, `Input::LocalChangesChanged`, `Input::LocalChangesFailed`, `Output::WatchCheckouts`. | The same. |
+| `komrade_review` | `Change` with its two sides, `Entry`, a group for each repository, and `Reason`. | The inbox is rows in groups that a source names. |
 | `komrade_review` | `PullRequestFeed::follow`, `Output::Watch`, and watching a repository. | The forge says which pull requests concern me. |
 | `komrade_review` | `FeedError::NotFound`, and the repository in every `FeedError`. | A feed speaks for a forge, and the edge knows which. |
-| `komrade_review` | `ForgeStatus`, with `NoForge`, on a group, `Review::watched`, and `Reason`. | The status is one of a source of the inbox. Every row is there for one reason: a worktree of mine has its branch. |
-| `komrade_review_api` | `LocalState` of an entry, `ForgeError::NotFound`, the status on a repository, and `Reason`. | They carried the above. |
-| `komrade_review_server` | `ReviewContext::LocalChanges`, and the task that follows it. | The same. |
+| `komrade_review` | `ForgeStatus`, with `NoForge`, on a group, and `Review::watched`. | The status is one of a source of the inbox. |
+| `komrade_review_api` | `RepositoryInbox`, `Entry`, `LocalState`, `Checkout`, `Reason`, `ForgeError::NotFound`, and the messages `repository-changed` and `repository-removed`. | They carried the above. |
+| `komrade_review_server` | `ReviewContext::LocalChanges`, the task that follows it, and `ReviewServer::checkouts_changed`. | The same. |
 | `komrade_review_memory` | `MemoryLocalChanges`. | The same. |
+| `komrade-daemon` | `SessionsEvent`, `SessionCheckout`, `FeatureEvent::Sessions`, and their arm of `route`. | A source reaches review through its contract, as a forge does, and not over the bus. |
 
 ### What changes
 
 | Where | Now | Becomes |
 |---|---|---|
-| `komrade_review`: `Checkout` | A machine, a worktree, a repository and a branch, a project label, one session. | A worktree, a repository and a branch, a project label, the sessions in it, and the branch one was started from. |
-| `komrade_review`: `Input::CheckoutsChanged` | The whole set. | The whole set and the moment it is as of. An older set than the one held is left out. |
-| `komrade_review`: `Change` | A checkout, a pull request, or both, with the state git read. | A checkout at least, and its pull request when a forge delivered one. Its base may be unknown. `ReviewEvent::PullRequestChanged` names the pull request, or none. |
+| `komrade_review`: the inbox | Groups by repository, each with the status of its forge, and entries with a reason. | `Inbox { sources, groups }`, `Group { id, title, rows }`, `Row { id, title, badges, attachments, children }`, and `Attachment`: a session, a worktree, a branch, a pull request. |
+| `komrade_review`: what a source states | Checkouts, handed in by the daemon. | `RowSource`, a stream whose `next` yields `RowsStated`: the whole set and its moment. `Input::RowsStated` names its source. An older set than the one held is left out. |
+| `komrade_review`: a change | A checkout, a pull request, or both, with the state git read. | A `ChangeId`, the branch that is attached to a row. `ReviewEvent`s are about the changes that rows name, and `PullRequestChanged` names the pull request, or none. |
 | `komrade_review`: `PullRequestFeed` | `follow`, `work`, `rest`, `ask_now(repository)`, `next`. | `work`, `rest`, `look_at(pull requests)`, `ask_now()`, `next`. |
 | `komrade_review`: `Delivery` | Every open pull request of one repository. | Every open pull request that concerns me on one forge, by its host, a `ForgeHost`. |
 | `komrade_review`: `PullRequestSummary` | — | It gains its `repository`, how it concerns me, and where git fetches it: the address of its repository and the ref of its head. |
-| `komrade_review`: the inbox | Groups, each with the status of its forge, and entries with a reason. | Its sources, each with its status, and groups that only group. An entry has its checkouts, and its pull request when it has one. |
 | `komrade_review`: `Input` and `Output` | `Output::AskNow(repository)`, `Input::FeedFailed(error)`. | `AskNow` names a host, `FeedFailed` names the host next to the error. New: `Input::ChangeFollowersChanged`, and `Output::LookAt`, which hands each feed the pull requests that are followed. |
 | `komrade_review`: what a forge said | Held for each watched repository. | Held for each forge. Its status is a source of the inbox. |
-| `komrade_review_api` | An entry has a reason, a local state and its checkouts. `refresh` reads the checkouts again. | The inbox has `sources`, and `sources-changed` is a message of its stream. An entry has its checkouts, and its pull request says how it concerns me. `refresh` asks the forges, and reads no checkout. Later, the change as a subject with its live state. |
-| `komrade_review_server` | It splits the watched repositories by host. | It hands review the host of a feed that failed, takes the checkouts with their moment, and serves the stream of each followed change. |
-| `komrade_review_memory` | `MemoryFeed` delivers repositories. | It delivers the pull requests of a forge. |
-| `komrade-daemon`: `SessionsEvent::CheckoutsChanged` | The whole set, stated by `komrade-dev` alone. | The whole set and its moment. `CheckoutReporter` states it for `komrade daemon`, from the overview's data, when the overview says that it changed. |
+| `komrade_review_api` | An entry has a reason, a local state and its checkouts. `refresh` reads the checkouts again. | The same generic inbox as review's, as wire types of its own. Its messages are `sources-changed`, `group-changed` and `group-removed`. An attachment of a kind that a client does not know reads as unknown. `refresh` asks the forges, and no source of rows. Later, the change as a subject with its live state. |
+| `komrade_review_server` | It splits the watched repositories by host. | Its context holds the sources of rows and the forges, each with its title. It follows each, and serves the stream of each followed change. |
+| `komrade_review_memory` | `MemoryFeed` delivers repositories. | It delivers the pull requests of a forge. `MemoryRows` states the rows it is told. |
+| `komrade-daemon` | It states checkouts on its bus, for `komrade-dev` alone. | `CheckoutReporter` is a `RowSource`: the worktrees and sessions that the overview knows, as rows. |
 | `komrade_control_api`, `_server`, `_client` | One live stream for each feature. | Also a live stream for each subject of a feature: see [how HQ says which review is open](#how-hq-says-which-review-is-open). |
 | The specs | `review.checkout_interval`, `review.local_change_interval`, `review.poll_interval`. | All three are gone. Review has no interval. |
 
@@ -403,12 +441,11 @@ GitHub's feed brings none.
 | Part | Why it is still right |
 |---|---|
 | `komrade_review` as one state machine, with `handle`, `Input` and `Output` | It reads no clock and asks nobody. |
-| `ChangeId`, a repository and a branch | A checkout and a pull request are joined by it, stacks are built from it, and marks and reviews are kept under it. |
-| `Checkout`, `Input::CheckoutsChanged`, `SessionsEvent` and its arm of `route` | The rows come from them. |
+| `ChangeId`, a repository and a branch | A row and a pull request are joined by it, stacks are built from it, and marks and reviews are kept under it. |
 | `PullRequestFeed` as a stream, with `work`, `rest` and `next` | It is what lets one adapter ask and another be told. |
-| Stacks, `ReviewEvent` | Unchanged, but that a stack holds rows alone. |
-| The inbox as the live state of review, one message for each repository | Unchanged, with one more message for its sources. |
-| `komrade_events`, the bus in the daemon, and `route` | They carry the sessions' checkouts and review's events. |
+| How branches are stacked, and `ReviewEvent` | Unchanged. |
+| The inbox as the live state of review, sent part by part | Unchanged: a part is a group now. |
+| `komrade_events`, the bus in the daemon, and `route` | They carry review's events for whoever comes, and the sessions' with their feature. |
 | Operations, revisions, backlogs and followers of the control plane | Unchanged. A subject stream uses them as they are. |
 
 ### What is new
@@ -426,7 +463,7 @@ Steps 1 to 9 do not change.
 
 | Step | Delivers | Was |
 |---|---|---|
-| 10 | Pull requests from GitHub: the real inbox, with a row for each session and worktree, and GitHub asked when I look. Reading the git state of a worktree leaves the merged code. | 12. What 10 was is gone. |
+| 10 | Pull requests from GitHub: a generic inbox that sources fill, the sessions and worktrees as its rows, and GitHub asked when I look. Reading the git state of a worktree leaves the merged code. | 12. What 10 was is gone. |
 | 11 | The review screen as a stream: subject streams on the control plane, and the stream of a change that says which review is open. | New |
 | 12 | The diff from git: review's clones, and the commits and files of the open change. | Part of 10 and of 13 |
 | 13 | Read, unread and since my last look, and the workspace. | 11 |
@@ -443,7 +480,7 @@ Nowhere in review.
 
 | Part | When it works |
 |---|---|
-| The checkouts | When the overview says that its data changed, and once when the daemon starts. The overview keeps the timers it has for the session picker, and review adds none. |
+| The sessions, as a source of rows | When the overview says that its data changed, and once when it is first followed. The overview keeps the timers it has for the session picker, and review adds none. |
 | GitHub's adapter | On an event that says that I look. It has no timer, and what it holds is as of the last event. |
 | Forgejo's adapter | When its forge tells it, and once when it starts to work. |
 | Review's clones | When a review screen opens on a head they do not have, and ahead of time for a few unread ones, on a delivery. |
@@ -464,8 +501,9 @@ Each has a recommendation, and none holds up step 10.
    It costs a fetch for each new head of up to `review.fetch_ahead` pull requests, while the inbox is followed.
    **Recommendation: yes, 10 of them.**
 4. **Should following the inbox wake the overview?**
-   The checkouts are as current as the overview, which refreshes while something reads it and rests when the daemon is idle.
-   A worktree made while it rests reaches review with the next read of the overview, and the inbox says how old its checkouts are.
+   The rows of the sessions are as current as the overview, which refreshes while something reads it and rests when the daemon is idle.
+   A worktree made while it rests reaches review with the next read of the overview, and the inbox says how old they are.
+   Tom accepted that, since the source is a stream: a session that tells the daemon that it started can wake it later.
    The other way is to count a follower of the inbox as a reader of the overview, which runs the overview's timers while HQ is open.
    **Recommendation: no, not now.**
 5. **Where is the convention for agents written: open a draft at once, push as you go?**
@@ -480,13 +518,16 @@ Each has a recommendation, and none holds up step 10.
    **Recommendation: yes, straight to the daemon, and the receiver only if it bites.**
 
 8. **Is the row of `main` wanted?**
-   The worktree of `main` is a row, as the session picker lists it, and nothing is stacked on it.
+   The worktree of `main` is a row, as the session picker lists it, and nothing hangs under it.
    The filter for rows with a pull request hides it, once the app has that filter.
    **Recommendation: yes, it is a row.**
 9. **May the remote of a clone be read to name its repository?**
    The overview knows a clone by its directory, and a pull request names its repository on the forge.
    The remote `origin` is read once for each clone, when it is first seen.
    **Recommendation: yes. There is no other way to join the two.**
+10. **Is one row for a worktree right, with its sessions attached?**
+    The other way is a row for each session, and a worktree with two sessions twice.
+    **Recommendation: one row for a worktree.**
 
 ## Sources
 

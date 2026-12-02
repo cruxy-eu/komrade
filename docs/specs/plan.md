@@ -170,7 +170,7 @@ Delivers:
 Marks and content are not in it yet.
 
 Its contract `LocalChanges`, which read the git state of each worktree, was built for an inbox with a diff for each checkout.
-[Step 10](#10-pull-requests-from-github) removes it, and keeps the checkouts: they make the rows.
+[Step 10](#10-pull-requests-from-github) removes it, and the checkouts with it: a source states rows.
 
 Depends on: 2.
 
@@ -207,16 +207,17 @@ Depends on: 1 and 8.
 
 Delivers:
 
-- In `komrade_review`: reading the git state of a worktree [goes](architecture/sources.md#what-goes), and the checkouts, the feed and the inbox take [their new shape](architecture/sources.md#what-changes).
-  A [checkout](domains/changes.md#checkout) makes a row, and a pull request is attached to the row of its repository and its head branch: one with no worktree of mine makes none.
-  The checkouts arrive as the whole set with its moment, so the same set twice changes nothing and an older one is left out.
+- In `komrade_review`: reading the git state of a worktree [goes](architecture/sources.md#what-goes), and the inbox, its sources and the feed take [their new shape](architecture/sources.md#what-changes).
+  The [inbox](domains/changes.md#inbox) is generic: groups of rows, each with a name, a title, badges, rows under it and optional attachments, and a row needs nothing attached.
+  A source of rows is a contract, `RowSource`: a stream that states the whole of what it has, with its moment, so the same set twice changes nothing and an older one is left out.
+  Where a row names a branch, review attaches the pull request of that branch, and hangs its stack under it: a pull request makes no row of a group.
   `PullRequestFeed` loses `follow`, a delivery is every pull request that concerns me on one forge, and a summary names its repository, how it concerns me and where git fetches it.
-  The inbox lists its [sources](domains/changes.md#the-sources-of-the-inbox), the sessions and each forge, each with its status, and a group of a repository only groups.
-  Its tests hand in checkouts and deliveries, and compare the inbox.
-- `komrade_review_api`, `komrade_review_server` and `komrade_review_memory` follow that change.
-- `komrade-daemon` states the checkouts of its machine as `SessionsEvent::CheckoutsChanged`, from what its overview knows, when the overview says that its data changed: no new scan and no new timer.
+  The inbox lists its [sources](domains/changes.md#the-sources-of-the-inbox), each with its status.
+  Its tests hand in rows and deliveries, and compare the inbox.
+- `komrade_review_api`, `komrade_review_server` and `komrade_review_memory` follow that change: the wire has the same generic inbox, and `MemoryRows` states the rows it is told.
+- `komrade-daemon` is the source of rows of its machine: its `CheckoutReporter` states the worktrees and sessions that the overview knows, [as the session picker lists them](domains/changes.md#what-the-sessions-state), when the overview says that its data changed: no new scan and no new timer.
   The overview, the workspace of `komrade-machine`, the cache of `komrade-github` and the session picker are read and not changed.
-  `komrade-dev` states the checkouts of its seeds.
+  `komrade-dev` fills the whole inbox from seeded rows, some with nothing attached.
 - `komrade-github` gains GitHub's GraphQL API, next to what it has: one query for the open pull requests its login opened and the ones that ask for its review, each whole with how its checks stand, and what an answer says about waiting.
   The step first built this over REST with conditional requests, and [found](architecture/sources.md#what-github-answers) that the lists have no `ETag`.
 - `komrade_review_github`, GitHub as a [forge](domains/changes.md#forges) of review, with its [feed](domains/changes.md#githubs-feed): it asks when it starts to work and when review asks it to, and never by the clock.
@@ -224,7 +225,7 @@ Delivers:
   It reaches GitHub through `komrade-github` alone, and reads at most `review.pull_request_limit` pull requests.
 - The step checks what [the design assumes](architecture/sources.md#github-is-asked) of GitHub's answers, and settles how `komrade-github` speaks HTTP: [what GitHub answers](architecture/sources.md#what-github-answers) has both.
 - `komrade daemon` builds GitHub's adapter and mounts review, with `[review]` of the global configuration.
-- In the app: the real inbox, a row for each session and worktree of mine with its pull request, its number, title, checks and stack, drafts marked, and when each source last said something.
+- In the app: the real inbox, drawn from groups, rows and attachments alone: under each project its sessions and worktrees, each with its pull request, its number, title, checks and stack, drafts marked, and when each source last said something.
   The app follows the inbox while it has a window on the screen, and sends `refresh` when that window comes to the front.
 
 Nobody asks GitHub while no app is open.

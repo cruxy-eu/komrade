@@ -25,8 +25,8 @@ The composition root and the mount belong to the [architecture](../architecture/
 | **Aggregate** | A set of things that change together and are kept together, behind one root. Everything outside names the root, and a store loads and saves whole roots. |
 | **Anchor** | What a thread keeps of the place it was written on: the commit, the file, the lines and their text. Review places the thread on a new diff from it. |
 | **Answer** | What an operation returns when it worked. Each operation has its own. |
-| **Change** | The work on one branch of one repository that a worktree of mine has checked out, with its pull request when it has one. It is what a row of the inbox is. |
-| **Checkout** | A worktree of mine with a branch of a repository checked out, and the sessions in it. The sessions state the checkouts, and they make the rows of the inbox. |
+| **Attachment** | Something a row of the inbox is about: a session, a worktree, a branch, a pull request. A row needs none. |
+| **Change** | The work on one branch of one repository. A pull request, a diff, a mark and a review hang off it, and a row of the inbox reaches it by the branch that is attached to it. |
 | **Change message** | A message of a live stream that says what one thing is now. The control plane calls it a change too; these documents say "message" where the two could be mixed up. |
 | **Command** | A named action of the app. A key, a click and an entry of the palette run the same one. |
 | **Command palette** | The search field over actions, pull requests and places to go, opened with `⌘K`. |
@@ -85,7 +85,8 @@ The composition root and the mount belong to the [architecture](../architecture/
 | **Session** | A tmux session that works in a worktree. Named by its machine and its ID. |
 | **Setting** | A default of the app that a key overrides for the moment. |
 | **Snapshot** | The first message of a live stream: the whole state. |
-| **Source** | Where the inbox has its data from: the sessions, or a forge. The inbox lists each with how current it is. |
+| **Row** | One line of the inbox: a name that stays, a title, badges, what is attached to it, and the rows under it. A source states it. |
+| **Source** | Where the inbox has its data from: a source of rows, as the sessions, or a forge. The inbox lists each with how current it is. |
 | **Stack** | A tree of changes, each stacked on the one whose branch is its base. It exists with or without pull requests. |
 | **State** | A hash of what a diff holds, which names that diff. |
 | **Subject** | One thing of a feature that a client looks at closely, with a live stream of its own: for review, one change. Following it is how the app says that its review screen is open. |

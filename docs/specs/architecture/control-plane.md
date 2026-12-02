@@ -193,7 +193,7 @@ Every frame is a text frame, from the server to the client, and holds one messag
 
 ```json
 { "message": "snapshot", "run": "9f86d081884c7d65", "revision": 41, "state": { } }
-{ "message": "change", "revision": 42, "change": { "change": "repository-changed" } }
+{ "message": "change", "revision": 42, "change": { "change": "group-changed" } }
 { "message": "resync", "run": "9f86d081884c7d65", "revision": 57, "state": { } }
 ```
 
@@ -282,21 +282,23 @@ The live state of review is the [inbox](../domains/changes.md#inbox).
 
 ```mermaid
 flowchart LR
-  S["State"] --> O["Source<br/>the sessions, or a forge<br/>its status"]
-  S --> R["Repository"]
-  R --> T["Stack"]
-  T --> E["Entry<br/>a change: its checkouts<br/>its pull request · unread"]
-  E --> E
+  S["State"] --> O["Source<br/>a name, a title<br/>its status"]
+  S --> G["Group<br/>a name, a title"]
+  G --> R["Row<br/>a name, a title, badges"]
+  R --> A["Attachment<br/>a session · a worktree<br/>a branch · a pull request"]
+  R --> R
 ```
 
 | Message | Says |
 |---|---|
 | `sources-changed` | What the sources of the inbox are now, every one with its status. |
-| `repository-changed` | What one repository's part of the inbox is now: every stack, whole. |
-| `repository-removed` | A repository has no change in the inbox any more. |
+| `group-changed` | What one group of the inbox is now: every row, whole. |
+| `group-removed` | A group has no row any more. |
 
-A message holds the whole part of one repository, because a stack is only right as a whole: a change that moves to another parent changes two trees at once.
-When the inbox changes, review sends one message for its sources when they are not the same, and one for each repository whose part is not the same, by repository, each under the next revision.
+The inbox is generic: a row has a name, a title, badges, rows under it and whatever is attached to it, and it needs nothing attached.
+An attachment says its `kind`, and a client reads one of a kind it does not know as unknown, so a newer daemon can attach more.
+A message holds a whole group, because a stack is only right as a whole: a row that moves under another changes two trees at once.
+When the inbox changes, review sends one message for its sources when they are not the same, and one for each group that is not the same, by the name of the group, each under the next revision.
 Its state holds them all before the first goes out, so a snapshot never shows half of them.
 Content is no part of the inbox.
 It is the live state of the change that a client has open.
@@ -342,7 +344,7 @@ That is the feature `sessions`, in `komrade_sessions_api`, `komrade_sessions_ser
   One of them says which session works on which branch, and the daemon routes it to review, which shows the session next to its change.
   The overview keeps the pull request of each worktree for the picker, from its own lookup.
 - **Nothing of review waits for it.**
-  Until it exists, `komrade-daemon` states the checkouts of its machine itself, from what its overview knows, and a row shows its sessions from them.
+  Until it exists, `komrade-daemon` is review's source of rows itself: it states the worktrees and sessions that its overview knows.
 
 Nothing that uses today's API moves onto it: that is [settled](../open-questions.md#by-tom).
 
