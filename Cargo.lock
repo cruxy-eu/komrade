@@ -5119,6 +5119,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "komrade_review_github"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "exn",
+ "futures",
+ "komrade-github",
+ "komrade-kernel",
+ "komrade_review",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "komrade_review_memory"
 version = "0.1.0"
 dependencies = [

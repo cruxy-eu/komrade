@@ -1,0 +1,253 @@
+//! GitHub's feed as a state machine: which questions an event leads to, and what an answer changes in the set it holds.
+//!
+//! It asks in rounds. A round starts when the feed is told to work or to ask now, and at no other moment.
+//! It asks GitHub for the two lists of pull requests that concern me, page after page up to its limit,
+//! and ends with one delivery of the whole set.
+//! Nothing here waits or reads a clock: the adapter hands in what happened and when, and asks what it is told to.
+
+mod summary;
+
+use std::collections::BTreeSet;
+
+use komrade_github::{
+    AskError, Cursor, FoundPullRequests, OpenPullRequest, PAGE_SIZE, Page, Pages,
+};
+use komrade_review::{Concern, Delivery, FeedError, ForgeHost, Timestamp};
+
+/// How GitHub's feed is set up.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GitHubFeedConfig {
+    /// The host review knows GitHub by.
+    pub host: ForgeHost,
+    /// The most open pull requests read: `review.pull_request_limit`.
+    pub pull_request_limit: u32,
+}
+
+impl GitHubFeedConfig {
+    /// The most open pull requests read, until someone sets it.
+    pub const PULL_REQUEST_LIMIT: u32 = 200;
+
+    /// The feed of the forge that review knows as `host`, with the default limit.
+    pub fn new(host: ForgeHost) -> Self {
+        Self {
+            host,
+            pull_request_limit: Self::PULL_REQUEST_LIMIT,
+        }
+    }
+}
+
+/// A question to GitHub, under the number that its answer names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Question {
+    pub(crate) number: u64,
+    pub(crate) pages: Pages,
+}
+
+/// Something that happened, which the feed takes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Event {
+    /// Someone follows the inbox.
+    Work,
+    /// Nobody follows the inbox.
+    Rest,
+    /// Review asks to be brought up to date at once.
+    AskNow,
+    /// GitHub answered the question of that number, or gave no answer.
+    Answered {
+        question: u64,
+        answer: Result<FoundPullRequests, AskError>,
+    },
+}
+
+/// What the adapter does, in order, after an event.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Effect {
+    /// Ask GitHub, and hand the answer back as an event.
+    Ask(Question),
+    /// Hand review the whole set.
+    Deliver(Delivery),
+    /// Tell review why GitHub could not be asked.
+    Fail(FeedError),
+}
+
+/// GitHub's feed: whether it works, until when GitHub asked to wait, and the round that is asking, if any.
+///
+/// It holds nothing between two rounds: each round reads the whole set again.
+#[derive(Debug)]
+pub(crate) struct Feed {
+    config: GitHubFeedConfig,
+    working: bool,
+    /// GitHub asked to wait until this moment.
+    wait_until: Option<Timestamp>,
+    /// How many questions were asked, which numbers the next one.
+    questions: u64,
+    round: Option<Round>,
+}
+
+/// One bringing up to date: the question that is with GitHub, and what the pages before it brought.
+#[derive(Debug)]
+struct Round {
+    asked: u64,
+    opened: Vec<OpenPullRequest>,
+    asking_review: Vec<OpenPullRequest>,
+}
+
+impl Feed {
+    /// A feed that rests.
+    pub(crate) fn new(config: GitHubFeedConfig) -> Self {
+        Self {
+            config,
+            working: false,
+            wait_until: None,
+            questions: 0,
+            round: None,
+        }
+    }
+
+    /// Takes one thing that happened at `now`, and returns what should happen, in order.
+    pub(crate) fn handle(&mut self, event: Event, now: Timestamp) -> Vec<Effect> {
+        match event {
+            Event::Work => {
+                if std::mem::replace(&mut self.working, true) {
+                    return Vec::new();
+                }
+                self.begin(now)
+            }
+            Event::Rest => {
+                self.working = false;
+                self.round = None;
+                Vec::new()
+            }
+            Event::AskNow => self.begin(now),
+            Event::Answered { question, answer } => self.answered(question, answer),
+        }
+    }
+
+    /// The most pull requests read, as a count.
+    fn limit(&self) -> usize {
+        usize::try_from(self.config.pull_request_limit).unwrap_or(usize::MAX)
+    }
+
+    /// Starts a round, unless one is asking already or GitHub asked to wait.
+    fn begin(&mut self, now: Timestamp) -> Vec<Effect> {
+        if self.round.is_some() {
+            return Vec::new();
+        }
+        if let Some(until) = self.wait_until {
+            if now < until {
+                return vec![Effect::Fail(FeedError::AskedToWait { until })];
+            }
+            self.wait_until = None;
+        }
+        let round = Round {
+            asked: 0,
+            opened: Vec::new(),
+            asking_review: Vec::new(),
+        };
+        let first_page = page(self.limit(), None);
+        self.go_on(round, first_page.clone(), first_page)
+    }
+
+    /// Takes the answer to the question of the round that is asking, and goes on with the round.
+    /// An answer to any other question changes nothing: its round was given up.
+    fn answered(
+        &mut self,
+        question: u64,
+        answer: Result<FoundPullRequests, AskError>,
+    ) -> Vec<Effect> {
+        let Some(mut round) = self.round.take_if(|round| round.asked == question) else {
+            return Vec::new();
+        };
+        let found = match answer {
+            Ok(found) => found,
+            Err(error) => return vec![Effect::Fail(self.failed(error))],
+        };
+        let limit = self.limit();
+        let next_of_opened = found.opened.and_then(|list| {
+            round.opened.extend(list.pull_requests);
+            list.next
+        });
+        let next_of_asking_review = found.asking_review.and_then(|list| {
+            round.asking_review.extend(list.pull_requests);
+            list.next
+        });
+        let opened = next_of_opened
+            .and_then(|next| page(limit.saturating_sub(round.opened.len()), Some(next)));
+        let room_for_asking_review =
+            limit.saturating_sub(round.opened.len() + round.asking_review.len());
+        let asking_review =
+            next_of_asking_review.and_then(|next| page(room_for_asking_review, Some(next)));
+        self.go_on(round, opened, asking_review)
+    }
+
+    /// Asks for the pages that are still to read, or delivers when there is none.
+    fn go_on(
+        &mut self,
+        mut round: Round,
+        opened: Option<Page>,
+        asking_review: Option<Page>,
+    ) -> Vec<Effect> {
+        if opened.is_none() && asking_review.is_none() {
+            return vec![Effect::Deliver(self.delivery(round))];
+        }
+        self.questions += 1;
+        round.asked = self.questions;
+        self.round = Some(round);
+        vec![Effect::Ask(Question {
+            number: self.questions,
+            pages: Pages {
+                opened,
+                asking_review,
+            },
+        })]
+    }
+
+    /// The whole set: what I opened first, then what asks for my review, up to the limit.
+    /// A pull request that is on both lists is mine.
+    fn delivery(&self, round: Round) -> Delivery {
+        let mine = round
+            .opened
+            .into_iter()
+            .map(|pull_request| (pull_request, Concern::OpenedByMe));
+        let asked = round
+            .asking_review
+            .into_iter()
+            .map(|pull_request| (pull_request, Concern::AsksMyReview));
+        let mut named = BTreeSet::new();
+        let pull_requests = mine
+            .chain(asked)
+            .filter(|(pull_request, _)| {
+                named.insert((pull_request.repository.clone(), pull_request.number))
+            })
+            .take(self.limit())
+            .filter_map(|(pull_request, concern)| {
+                summary::summary(&self.config.host, &pull_request, concern)
+            })
+            .collect();
+        Delivery {
+            host: self.config.host.clone(),
+            pull_requests,
+        }
+    }
+
+    /// The round is given up, and review hears why in its own words.
+    fn failed(&mut self, error: AskError) -> FeedError {
+        match error {
+            AskError::NotSignedIn => FeedError::NotSignedIn,
+            AskError::AskedToWait { until } => {
+                self.wait_until = Some(until);
+                FeedError::AskedToWait { until }
+            }
+            AskError::Unreachable { reason } => FeedError::Unreachable { reason },
+        }
+    }
+}
+
+/// The page of a list that starts after `after`, when the limit leaves `room` for more of it.
+fn page(room: usize, after: Option<Cursor>) -> Option<Page> {
+    let first = u32::try_from(room).unwrap_or(u32::MAX).min(PAGE_SIZE);
+    (first > 0).then_some(Page { first, after })
+}
+
+#[cfg(test)]
+mod tests;

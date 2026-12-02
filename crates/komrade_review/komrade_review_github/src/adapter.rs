@@ -1,0 +1,228 @@
+//! GitHub's feed as review follows it: the task that asks GitHub what the feed says to ask.
+
+use std::pin::Pin;
+use std::sync::Arc;
+
+use exn::Exn;
+use futures::StreamExt;
+use futures::stream::FuturesUnordered;
+use komrade_github::GitHubApi;
+use komrade_review::{Delivery, FeedError, PullRequestFeed};
+use tokio::sync::{Mutex, mpsc};
+
+use crate::feed::{Effect, Event, Feed, GitHubFeedConfig, Question};
+
+/// GitHub's feed: the open pull requests that I opened and the ones that ask for my review, as GitHub has them.
+///
+/// It asks GitHub when it is told to work after a rest and when it is asked to, and at no other moment:
+/// it has no timer. Each time, it hands review the whole set, or why GitHub could not be asked.
+/// It rests until it is told to work.
+pub struct GitHubFeed {
+    events: mpsc::UnboundedSender<Event>,
+    delivered: Mutex<mpsc::UnboundedReceiver<Result<Delivery, FeedError>>>,
+}
+
+impl GitHubFeed {
+    /// Starts the task of the feed over `github`, on the runtime that the caller runs on.
+    /// It asks nothing until it is told to work.
+    pub fn start<G: GitHubApi + 'static>(github: G, config: GitHubFeedConfig) -> Self {
+        let (events, told) = mpsc::unbounded_channel();
+        let (deliver, delivered) = mpsc::unbounded_channel();
+        tokio::spawn(run(Arc::new(github), Feed::new(config), told, deliver));
+        Self {
+            events,
+            delivered: Mutex::new(delivered),
+        }
+    }
+
+    fn tell(&self, event: Event) {
+        // The task runs while the feed lives, so the channel is open.
+        let _ = self.events.send(event);
+    }
+}
+
+impl PullRequestFeed for GitHubFeed {
+    async fn work(&self) {
+        self.tell(Event::Work);
+    }
+
+    async fn rest(&self) {
+        self.tell(Event::Rest);
+    }
+
+    async fn ask_now(&self) {
+        self.tell(Event::AskNow);
+    }
+
+    async fn next(&self) -> exn::Result<Delivery, FeedError> {
+        let mut delivered = self.delivered.lock().await;
+        match delivered.recv().await {
+            Some(delivered) => delivered.map_err(Exn::new),
+            // The task is gone, so nothing will ever be delivered.
+            None => std::future::pending().await,
+        }
+    }
+}
+
+/// A question that is with GitHub, as the event its answer becomes.
+type Asked = Pin<Box<dyn Future<Output = Event> + Send>>;
+
+/// Hands the feed what it is told and what GitHub answers, and carries out what the feed returns, until the feed
+/// is dropped.
+async fn run<G: GitHubApi + 'static>(
+    github: Arc<G>,
+    mut feed: Feed,
+    mut told: mpsc::UnboundedReceiver<Event>,
+    deliver: mpsc::UnboundedSender<Result<Delivery, FeedError>>,
+) {
+    let mut asked: FuturesUnordered<Asked> = FuturesUnordered::new();
+    loop {
+        let event = tokio::select! {
+            told = told.recv() => match told {
+                Some(event) => event,
+                None => return,
+            },
+            Some(answered) = asked.next() => answered,
+        };
+        for effect in feed.handle(event, chrono::Utc::now()) {
+            match effect {
+                Effect::Ask(question) => asked.push(Box::pin(ask(Arc::clone(&github), question))),
+                Effect::Deliver(delivery) => {
+                    let _ = deliver.send(Ok(delivery));
+                }
+                Effect::Fail(error) => {
+                    let _ = deliver.send(Err(error));
+                }
+            }
+        }
+    }
+}
+
+/// Asks GitHub one question, and returns its answer as the event that the feed takes.
+///
+/// The feed decides on the error on top. What caused it is logged here, where it stops.
+async fn ask<G: GitHubApi>(github: Arc<G>, question: Question) -> Event {
+    let answer = github.pull_requests(&question.pages).await;
+    Event::Answered {
+        question: question.number,
+        answer: answer.map_err(|error| {
+            tracing::warn!(error = ?error, "GitHub gave no answer");
+            (*error).clone()
+        }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use chrono::TimeZone;
+    use komrade_github::{
+        AskError, CommitChecks, FoundPullRequests, ListPage, OpenPullRequest, Pages, RepositoryName,
+    };
+    use komrade_review::{Concern, ForgeHost};
+
+    use super::*;
+
+    const NUMBER: u64 = 4;
+
+    fn config() -> GitHubFeedConfig {
+        GitHubFeedConfig::new(ForgeHost::new("github.com").unwrap())
+    }
+
+    /// GitHub with one open pull request, [`NUMBER`] of `acme/widgets`, which its login opened,
+    /// and one check that passed on its head.
+    struct OnePullRequest;
+
+    impl GitHubApi for OnePullRequest {
+        async fn pull_requests(&self, _pages: &Pages) -> exn::Result<FoundPullRequests, AskError> {
+            let opened = OpenPullRequest {
+                repository: RepositoryName {
+                    owner: "acme".into(),
+                    name: "widgets".into(),
+                },
+                number: NUMBER,
+                title: "add the login form".into(),
+                author: "someone".into(),
+                draft: false,
+                head: "feature/login".into(),
+                head_commit: "1".repeat(40),
+                base: "main".into(),
+                from_fork: false,
+                updated_at: chrono::Utc.with_ymd_and_hms(2026, 11, 30, 9, 0, 0).unwrap(),
+                url: format!("https://github.com/acme/widgets/pull/{NUMBER}"),
+                clone_url: "https://github.com/acme/widgets.git".into(),
+                checks: CommitChecks {
+                    passed: 1,
+                    failed: 0,
+                    running: 0,
+                },
+            };
+            Ok(FoundPullRequests {
+                opened: Some(ListPage {
+                    pull_requests: vec![opened],
+                    next: None,
+                }),
+                asking_review: Some(ListPage {
+                    pull_requests: Vec::new(),
+                    next: None,
+                }),
+            })
+        }
+    }
+
+    /// GitHub for a login that `gh` hands out no token for.
+    struct SignedOut;
+
+    impl GitHubApi for SignedOut {
+        async fn pull_requests(&self, _pages: &Pages) -> exn::Result<FoundPullRequests, AskError> {
+            Err(Exn::new(AskError::NotSignedIn))
+        }
+    }
+
+    #[tokio::test]
+    async fn a_feed_that_is_told_to_work_asks_github_and_hands_review_the_whole_set() {
+        let feed = GitHubFeed::start(OnePullRequest, config());
+
+        feed.work().await;
+        let delivery = feed.next().await.unwrap();
+
+        assert_eq!(delivery.host, config().host);
+        let delivered: Vec<_> = delivery
+            .pull_requests
+            .iter()
+            .map(|pr| {
+                (
+                    pr.repository.to_string(),
+                    pr.number.get(),
+                    pr.concern,
+                    pr.checks.passed,
+                )
+            })
+            .collect();
+        assert_eq!(
+            delivered,
+            [(
+                "github.com/acme/widgets".to_owned(),
+                NUMBER,
+                Some(Concern::OpenedByMe),
+                1
+            )]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_feed_that_is_asked_now_delivers_again_and_one_that_is_not_signed_in_says_so() {
+        let feed = GitHubFeed::start(OnePullRequest, config());
+        feed.work().await;
+        let first = feed.next().await.unwrap();
+
+        feed.ask_now().await;
+        assert_eq!(feed.next().await.unwrap(), first);
+
+        let signed_out = GitHubFeed::start(SignedOut, config());
+        signed_out.ask_now().await;
+        assert_eq!(
+            *signed_out.next().await.unwrap_err(),
+            FeedError::NotSignedIn
+        );
+    }
+}

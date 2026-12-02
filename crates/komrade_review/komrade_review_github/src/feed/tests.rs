@@ -1,0 +1,510 @@
+//! Scenarios that hand the feed what it is told and what GitHub answers, and compare what it asks and delivers.
+
+use chrono::{TimeDelta, TimeZone};
+use komrade_github::{CommitChecks, Cursor, ListPage, RepositoryName};
+use komrade_review::{
+    BranchName, Checks, CommitId, FetchSource, PullRequestNumber, PullRequestSummary,
+};
+
+use super::*;
+
+/// The commit every pull request is at.
+const HEAD: &str = "1111111111111111111111111111111111111111";
+
+/// The cursors GitHub names the second page of each list by.
+const MORE_OPENED: &str = "b3BlbmVkOjI=";
+const MORE_ASKING: &str = "YXNraW5nOjI=";
+
+/// GitHub as the scenarios have it: two repositories, and the answers it gives about their pull requests.
+struct GitHub {
+    start: Timestamp,
+}
+
+impl GitHub {
+    fn new() -> Self {
+        Self {
+            start: chrono::Utc.with_ymd_and_hms(2026, 11, 30, 9, 0, 0).unwrap(),
+        }
+    }
+
+    /// The moment `minutes` after the scenario started, at 09:00 UTC.
+    fn at(&self, minutes: i64) -> Timestamp {
+        self.start + TimeDelta::minutes(minutes)
+    }
+
+    fn host(&self) -> ForgeHost {
+        ForgeHost::new("github.com").unwrap()
+    }
+
+    fn widgets(&self) -> RepositoryName {
+        RepositoryName {
+            owner: "acme".into(),
+            name: "widgets".into(),
+        }
+    }
+
+    fn gadgets(&self) -> RepositoryName {
+        RepositoryName {
+            owner: "acme".into(),
+            name: "gadgets".into(),
+        }
+    }
+
+    /// An open pull request of `repository`, from `feature/<number>` into `main`, at [`HEAD`], with no check.
+    fn pull_request(&self, repository: &RepositoryName, number: u64) -> OpenPullRequest {
+        OpenPullRequest {
+            repository: repository.clone(),
+            number,
+            title: format!("change {number}"),
+            author: "someone".into(),
+            draft: false,
+            head: format!("feature/{number}"),
+            head_commit: HEAD.into(),
+            base: "main".into(),
+            from_fork: false,
+            updated_at: self.start,
+            url: format!("https://github.com/{repository}/pull/{number}"),
+            clone_url: format!("https://github.com/{repository}.git"),
+            checks: CommitChecks::default(),
+        }
+    }
+
+    /// What review is handed of [`pull_request`](Self::pull_request).
+    fn summary(
+        &self,
+        repository: &RepositoryName,
+        number: u64,
+        concern: Concern,
+    ) -> PullRequestSummary {
+        PullRequestSummary {
+            repository: format!("github.com/{repository}").parse().unwrap(),
+            number: PullRequestNumber::new(number).unwrap(),
+            title: format!("change {number}"),
+            author: "someone".into(),
+            draft: false,
+            head: BranchName::new(&format!("feature/{number}")).unwrap(),
+            head_commit: CommitId::new(HEAD).unwrap(),
+            base: BranchName::new("main").unwrap(),
+            from_fork: false,
+            checks: Checks::default(),
+            updated_at: self.start,
+            url: format!("https://github.com/{repository}/pull/{number}"),
+            concern: Some(concern),
+            fetch: FetchSource {
+                address: format!("https://github.com/{repository}.git"),
+                head_ref: format!("refs/pull/{number}/head"),
+            },
+        }
+    }
+
+    /// The numbers and concerns of what a delivery holds, in its order.
+    fn delivered(&self, effects: &[Effect]) -> Vec<(u64, Option<Concern>)> {
+        match effects {
+            [Effect::Deliver(delivery)] => delivery
+                .pull_requests
+                .iter()
+                .map(|pull_request| (pull_request.number.get(), pull_request.concern))
+                .collect(),
+            other => panic!("the round ends with one delivery: {other:?}"),
+        }
+    }
+}
+
+/// A list that ends with this page.
+fn the_whole_list(pull_requests: Vec<OpenPullRequest>) -> Option<ListPage> {
+    Some(ListPage {
+        pull_requests,
+        next: None,
+    })
+}
+
+/// The question a round starts with: the first page of both lists, a whole page of each.
+fn first_question(number: u64) -> Effect {
+    let first_page = Page {
+        first: PAGE_SIZE,
+        after: None,
+    };
+    Effect::Ask(Question {
+        number,
+        pages: Pages {
+            opened: Some(first_page.clone()),
+            asking_review: Some(first_page),
+        },
+    })
+}
+
+#[test]
+fn a_feed_that_starts_to_work_asks_for_both_lists_and_delivers_the_whole_set() {
+    let github = GitHub::new();
+    let widgets = github.widgets();
+    let gadgets = github.gadgets();
+    let mut feed = Feed::new(GitHubFeedConfig::new(github.host()));
+
+    assert_eq!(feed.handle(Event::Work, github.at(0)), [first_question(1)]);
+
+    let with_checks = OpenPullRequest {
+        checks: CommitChecks {
+            passed: 3,
+            failed: 1,
+            running: 2,
+        },
+        ..github.pull_request(&widgets, 4)
+    };
+    let answered = feed.handle(
+        Event::Answered {
+            question: 1,
+            answer: Ok(FoundPullRequests {
+                opened: the_whole_list(vec![with_checks]),
+                asking_review: the_whole_list(vec![github.pull_request(&gadgets, 9)]),
+            }),
+        },
+        github.at(0),
+    );
+
+    assert_eq!(
+        answered,
+        [Effect::Deliver(Delivery {
+            host: github.host(),
+            pull_requests: vec![
+                PullRequestSummary {
+                    checks: Checks {
+                        passed: 3,
+                        failed: 1,
+                        running: 2,
+                    },
+                    ..github.summary(&widgets, 4, Concern::OpenedByMe)
+                },
+                github.summary(&gadgets, 9, Concern::AsksMyReview),
+            ],
+        })]
+    );
+}
+
+#[test]
+fn a_pull_request_that_i_opened_and_that_asks_for_my_review_is_mine() {
+    let github = GitHub::new();
+    let widgets = github.widgets();
+    let mut feed = Feed::new(GitHubFeedConfig::new(github.host()));
+    feed.handle(Event::Work, github.at(0));
+
+    let answered = feed.handle(
+        Event::Answered {
+            question: 1,
+            answer: Ok(FoundPullRequests {
+                opened: the_whole_list(vec![github.pull_request(&widgets, 4)]),
+                asking_review: the_whole_list(vec![
+                    github.pull_request(&widgets, 4),
+                    github.pull_request(&widgets, 5),
+                ]),
+            }),
+        },
+        github.at(0),
+    );
+
+    assert_eq!(
+        github.delivered(&answered),
+        [
+            (4, Some(Concern::OpenedByMe)),
+            (5, Some(Concern::AsksMyReview))
+        ]
+    );
+}
+
+#[test]
+fn a_list_that_goes_on_is_asked_for_page_after_page_and_the_other_one_is_not_asked_for_again() {
+    let github = GitHub::new();
+    let widgets = github.widgets();
+    let mut feed = Feed::new(GitHubFeedConfig::new(github.host()));
+    feed.handle(Event::Work, github.at(0));
+
+    let goes_on = feed.handle(
+        Event::Answered {
+            question: 1,
+            answer: Ok(FoundPullRequests {
+                opened: Some(ListPage {
+                    pull_requests: vec![github.pull_request(&widgets, 1)],
+                    next: Some(Cursor::new(MORE_OPENED)),
+                }),
+                asking_review: the_whole_list(vec![github.pull_request(&widgets, 9)]),
+            }),
+        },
+        github.at(0),
+    );
+    assert_eq!(
+        goes_on,
+        [Effect::Ask(Question {
+            number: 2,
+            pages: Pages {
+                opened: Some(Page {
+                    first: PAGE_SIZE,
+                    after: Some(Cursor::new(MORE_OPENED)),
+                }),
+                asking_review: None,
+            },
+        })]
+    );
+
+    let ended = feed.handle(
+        Event::Answered {
+            question: 2,
+            answer: Ok(FoundPullRequests {
+                opened: the_whole_list(vec![github.pull_request(&widgets, 2)]),
+                asking_review: None,
+            }),
+        },
+        github.at(0),
+    );
+    assert_eq!(
+        github.delivered(&ended),
+        [
+            (1, Some(Concern::OpenedByMe)),
+            (2, Some(Concern::OpenedByMe)),
+            (9, Some(Concern::AsksMyReview)),
+        ]
+    );
+}
+
+#[test]
+fn no_more_pull_requests_are_read_than_the_limit_and_mine_come_first() {
+    const LIMIT: u32 = 3;
+    let github = GitHub::new();
+    let widgets = github.widgets();
+    let mut feed = Feed::new(GitHubFeedConfig {
+        pull_request_limit: LIMIT,
+        ..GitHubFeedConfig::new(github.host())
+    });
+
+    let asked = feed.handle(Event::Work, github.at(0));
+    let up_to_the_limit = Page {
+        first: LIMIT,
+        after: None,
+    };
+    assert_eq!(
+        asked,
+        [Effect::Ask(Question {
+            number: 1,
+            pages: Pages {
+                opened: Some(up_to_the_limit.clone()),
+                asking_review: Some(up_to_the_limit),
+            },
+        })]
+    );
+
+    let both_go_on = feed.handle(
+        Event::Answered {
+            question: 1,
+            answer: Ok(FoundPullRequests {
+                opened: Some(ListPage {
+                    pull_requests: vec![
+                        github.pull_request(&widgets, 1),
+                        github.pull_request(&widgets, 2),
+                    ],
+                    next: Some(Cursor::new(MORE_OPENED)),
+                }),
+                asking_review: Some(ListPage {
+                    pull_requests: vec![github.pull_request(&widgets, 8)],
+                    next: Some(Cursor::new(MORE_ASKING)),
+                }),
+            }),
+        },
+        github.at(0),
+    );
+    assert_eq!(
+        both_go_on,
+        [Effect::Ask(Question {
+            number: 2,
+            pages: Pages {
+                opened: Some(Page {
+                    first: 1,
+                    after: Some(Cursor::new(MORE_OPENED)),
+                }),
+                asking_review: None,
+            },
+        })],
+        "one more of mine fits, and three are read already"
+    );
+
+    let ended = feed.handle(
+        Event::Answered {
+            question: 2,
+            answer: Ok(FoundPullRequests {
+                opened: Some(ListPage {
+                    pull_requests: vec![github.pull_request(&widgets, 3)],
+                    next: Some(Cursor::new(MORE_OPENED)),
+                }),
+                asking_review: None,
+            }),
+        },
+        github.at(0),
+    );
+    assert_eq!(
+        github.delivered(&ended),
+        [
+            (1, Some(Concern::OpenedByMe)),
+            (2, Some(Concern::OpenedByMe)),
+            (3, Some(Concern::OpenedByMe)),
+        ]
+    );
+}
+
+#[test]
+fn a_feed_asks_when_it_starts_to_work_and_when_it_is_asked_now_and_never_twice_at_once() {
+    let github = GitHub::new();
+    let mut feed = Feed::new(GitHubFeedConfig::new(github.host()));
+    let nothing = || FoundPullRequests {
+        opened: the_whole_list(Vec::new()),
+        asking_review: the_whole_list(Vec::new()),
+    };
+
+    assert_eq!(feed.handle(Event::Work, github.at(0)), [first_question(1)]);
+    assert_eq!(
+        feed.handle(Event::AskNow, github.at(0)),
+        [],
+        "the round that is asking is as current as GitHub allows"
+    );
+    feed.handle(
+        Event::Answered {
+            question: 1,
+            answer: Ok(nothing()),
+        },
+        github.at(0),
+    );
+
+    assert_eq!(feed.handle(Event::Work, github.at(1)), []);
+    assert_eq!(
+        feed.handle(Event::AskNow, github.at(2)),
+        [first_question(2)]
+    );
+    feed.handle(
+        Event::Answered {
+            question: 2,
+            answer: Ok(nothing()),
+        },
+        github.at(2),
+    );
+
+    feed.handle(Event::Rest, github.at(3));
+    assert_eq!(feed.handle(Event::Work, github.at(4)), [first_question(3)]);
+}
+
+#[test]
+fn a_feed_that_is_told_to_rest_gives_up_its_round_and_takes_no_answer_of_it() {
+    let github = GitHub::new();
+    let widgets = github.widgets();
+    let mut feed = Feed::new(GitHubFeedConfig::new(github.host()));
+    let one_of_mine = || FoundPullRequests {
+        opened: the_whole_list(vec![github.pull_request(&widgets, 4)]),
+        asking_review: the_whole_list(Vec::new()),
+    };
+    feed.handle(Event::Work, github.at(0));
+
+    feed.handle(Event::Rest, github.at(1));
+    let answered_too_late = feed.handle(
+        Event::Answered {
+            question: 1,
+            answer: Ok(one_of_mine()),
+        },
+        github.at(1),
+    );
+    assert_eq!(answered_too_late, []);
+
+    assert_eq!(feed.handle(Event::Work, github.at(2)), [first_question(2)]);
+    let of_the_round_before = feed.handle(
+        Event::Answered {
+            question: 1,
+            answer: Ok(one_of_mine()),
+        },
+        github.at(2),
+    );
+    assert_eq!(of_the_round_before, []);
+    let of_this_round = feed.handle(
+        Event::Answered {
+            question: 2,
+            answer: Ok(one_of_mine()),
+        },
+        github.at(2),
+    );
+    assert_eq!(
+        github.delivered(&of_this_round),
+        [(4, Some(Concern::OpenedByMe))]
+    );
+}
+
+#[test]
+fn github_asking_to_wait_ends_the_round_and_nothing_is_asked_until_that_moment() {
+    let github = GitHub::new();
+    let mut feed = Feed::new(GitHubFeedConfig::new(github.host()));
+    let until = github.at(30);
+    feed.handle(Event::Work, github.at(5));
+
+    let refused = feed.handle(
+        Event::Answered {
+            question: 1,
+            answer: Err(AskError::AskedToWait { until }),
+        },
+        github.at(5),
+    );
+    assert_eq!(refused, [Effect::Fail(FeedError::AskedToWait { until })]);
+
+    assert_eq!(
+        feed.handle(Event::AskNow, github.at(29)),
+        [Effect::Fail(FeedError::AskedToWait { until })]
+    );
+    assert_eq!(
+        feed.handle(Event::AskNow, github.at(30)),
+        [first_question(2)]
+    );
+}
+
+#[test]
+fn a_failure_ends_the_round_in_review_s_words_and_the_next_event_asks_again() {
+    let github = GitHub::new();
+    let mut feed = Feed::new(GitHubFeedConfig::new(github.host()));
+    feed.handle(Event::Work, github.at(0));
+
+    let not_signed_in = feed.handle(
+        Event::Answered {
+            question: 1,
+            answer: Err(AskError::NotSignedIn),
+        },
+        github.at(0),
+    );
+    assert_eq!(not_signed_in, [Effect::Fail(FeedError::NotSignedIn)]);
+
+    assert_eq!(
+        feed.handle(Event::AskNow, github.at(1)),
+        [first_question(2)]
+    );
+    let unreachable = feed.handle(
+        Event::Answered {
+            question: 2,
+            answer: Err(AskError::Unreachable {
+                reason: "no connection to GitHub".into(),
+            }),
+        },
+        github.at(1),
+    );
+    assert_eq!(
+        unreachable,
+        [Effect::Fail(FeedError::Unreachable {
+            reason: "no connection to GitHub".into(),
+        })]
+    );
+}
+
+#[test]
+fn a_feed_whose_limit_is_none_asks_nothing_and_delivers_nothing() {
+    let github = GitHub::new();
+    let mut feed = Feed::new(GitHubFeedConfig {
+        pull_request_limit: 0,
+        ..GitHubFeedConfig::new(github.host())
+    });
+
+    assert_eq!(
+        feed.handle(Event::Work, github.at(0)),
+        [Effect::Deliver(Delivery {
+            host: github.host(),
+            pull_requests: Vec::new(),
+        })]
+    );
+}
