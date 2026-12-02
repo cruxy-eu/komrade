@@ -33,8 +33,6 @@ A change is **unread** when it has no read mark, or when its head commit is anot
 - **New commits make it unread, and say how many.**
   Git counts them from the mark to the head.
   After a force-push that count means nothing, and the inbox shows that the branch was pushed again.
-- **A change that is [below](changes.md#inbox) mine is never unread.**
-  It is there for context.
 
 ### Seen mark
 

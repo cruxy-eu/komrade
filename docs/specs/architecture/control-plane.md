@@ -282,19 +282,21 @@ The live state of review is the [inbox](../domains/changes.md#inbox).
 
 ```mermaid
 flowchart LR
-  S["State"] --> R["Repository<br/>status of its forge"]
+  S["State"] --> O["Source<br/>the sessions, or a forge<br/>its status"]
+  S --> R["Repository"]
   R --> T["Stack"]
-  T --> E["Entry<br/>a change: its pull request<br/>reason · unread"]
+  T --> E["Entry<br/>a change: its checkouts<br/>its pull request · unread"]
   E --> E
 ```
 
 | Message | Says |
 |---|---|
-| `repository-changed` | What one repository's part of the inbox is now: its status and every stack, whole. |
+| `sources-changed` | What the sources of the inbox are now, every one with its status. |
+| `repository-changed` | What one repository's part of the inbox is now: every stack, whole. |
 | `repository-removed` | A repository has no change in the inbox any more. |
 
 A message holds the whole part of one repository, because a stack is only right as a whole: a change that moves to another parent changes two trees at once.
-When the inbox changes, review sends one message for each repository whose part is not the same, by repository, each under the next revision.
+When the inbox changes, review sends one message for its sources when they are not the same, and one for each repository whose part is not the same, by repository, each under the next revision.
 Its state holds them all before the first goes out, so a snapshot never shows half of them.
 Content is no part of the inbox.
 It is the live state of the change that a client has open.
@@ -340,7 +342,7 @@ That is the feature `sessions`, in `komrade_sessions_api`, `komrade_sessions_ser
   One of them says which session works on which branch, and the daemon routes it to review, which shows the session next to its change.
   The overview keeps the pull request of each worktree for the picker, from its own lookup.
 - **Nothing of review waits for it.**
-  Until it exists, review knows no session, and a row shows none.
+  Until it exists, `komrade-daemon` states the checkouts of its machine itself, from what its overview knows, and a row shows its sessions from them.
 
 Nothing that uses today's API moves onto it: that is [settled](../open-questions.md#by-tom).
 

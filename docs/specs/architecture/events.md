@@ -54,9 +54,14 @@ flowchart LR
   `komrade_hq` wires what the live streams of the daemon bring to the inputs of `komrade_hq_state`, the same way.
 
 The bus of the daemon carries one enum, `FeatureEvent`, with a variant for each feature that holds that feature's events.
-Review is built from pull requests alone, so until the sessions feature exists the bus carries review's events and no other.
-The `SessionsEvent` of `komrade-daemon`, with its `CheckoutsChanged`, was built for an inbox of checkouts: [step 10](../plan.md#10-pull-requests-from-github) removed it.
-With [the sessions feature](../plan.md#16-the-sessions-feature), the fleet states which session works on which branch, in its own words, and the root's `match` maps that into review's, so neither feature names the other.
+Until the sessions feature exists, `komrade-daemon` owns the sessions' event itself: `SessionsEvent::CheckoutsChanged`, every worktree of its machine that has a branch of a repository checked out, with the sessions in it, and the moment the set is as of.
+Its `CheckoutReporter` states it when the daemon starts, and each time the overview says that its data changed: it reads the workspace cache and the session registry, as the overview does, and searches nothing itself.
+The root's `match` maps a `SessionCheckout` into review's `Checkout`, so neither feature names the other.
+With [the sessions feature](../plan.md#16-the-sessions-feature), the event moves to that feature's crate, and the route stays.
+
+An event that states something states the whole of it, with its moment.
+Whoever takes it holds the newest: the same event twice changes nothing, and an older one that arrives after a newer one is left out.
+So a bus may deliver twice, or late, and nothing is made twice.
 
 | Event | The root turns it into |
 |---|---|
@@ -156,7 +161,7 @@ It is in memory, and that is all it is for now.
 
 | Before | Now |
 |---|---|
-| A contract of review, `Checkouts`, that the daemon filled, and then an event of the fleet, `CheckoutsChanged`. | Neither: review is built from pull requests alone. What review shows of a session, later, reaches it as an event that the root routes. |
+| A contract of review, `Checkouts`, that the daemon filled. | An event of the sessions, `CheckoutsChanged`, that the root routes into review: the whole set and its moment. |
 | The app sends two operations to get a review to a session. | It still does, for the key I press. What happens by itself when a review is finished is a route of the root. |
 | The event bus of `komrade-daemon` that feeds `GET /api/events`. | It stays as it is, for today's API. The new bus is beside it and does not use it. |
 

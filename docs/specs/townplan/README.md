@@ -92,20 +92,20 @@ They are on the map so that their contracts with the others are settled now, and
 
 ### Review is downstream of the forges
 
-Review is built from pull requests alone.
-A forge tells it which pull requests concern me, through the [feed](../domains/changes.md#the-feed) that the adapter of that forge fills, and review follows that feed as a stream.
-Nothing on a machine makes a row: no session, no worktree and no branch without a pull request.
+A forge tells review which pull requests concern me, through the [feed](../domains/changes.md#the-feed) that the adapter of that forge fills, and review follows that feed as a stream.
+A pull request makes no row: it is attached to the row of its repository and its branch, and one without a row is not listed.
 
-An agent is followed through the draft pull request it opens when it starts.
+An agent is followed through its session, and the draft pull request it opens when it starts.
 That is a convention of the agent, and review only shows the draft.
 
-### Review needs nothing from the fleet, for now
+### Review is downstream of the sessions
 
 The fleet knows nothing of review, and review asks the fleet for nothing.
-In the first milestone review knows no session at all.
+A row of the inbox is a branch that a session or a worktree of mine has checked out.
 
-Later the fleet says which session works on which branch, as an [event](../architecture/events.md), and the daemon routes it to review.
-Review joins a session to a change by the repository and the branch, as a label, and passes it on to whoever shows the inbox.
+The sessions state those [checkouts](../domains/changes.md#checkout) as an [event](../architecture/events.md), the whole set and the moment it is as of, and the daemon routes it to review.
+In the first milestone the daemon states it itself, for its own machine, from what its overview knows.
+Review joins a checkout to a pull request by the repository and the branch, and passes the sessions on as labels to whoever shows the inbox.
 
 ### Review reads a pull request through git
 
@@ -113,7 +113,7 @@ What a pull request changes is in its commits, and git is how review reads them.
 Review keeps a clone of its own for each repository, fetches the head of a pull request into it once, and reads the diff there.
 It asks through a contract of its own, and an adapter fills it.
 
-No worktree is read, and no clone I work in is touched or even found.
+No worktree is read for a diff, and no clone I work in is written to.
 The fleet is not asked: a machine does not drive git for its sessions, and the session picker's checks of a worktree stay what they are.
 
 ### The fleet is declared, and each machine makes it true

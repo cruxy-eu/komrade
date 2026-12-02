@@ -1,10 +1,10 @@
 # Changes, stacks and the inbox
 
-Review knows the pull requests that concern me.
-A forge tells it which there are, and git tells it what is in each of them.
-It arranges them into stacks, and picks what concerns me into the inbox.
+Review knows the branches that my sessions and worktrees have checked out, and the pull requests that concern me.
+The sessions tell it which checkouts there are, a forge tells it which pull requests there are, and git tells it what is in each of them.
+It arranges them into stacks, and lists them in the inbox.
 
-Everything reaches review as a stream, and a forge is asked only when someone looks.
+Everything reaches review as an event or a stream, and a forge is asked only when someone looks.
 [Where review gets its data](../architecture/sources.md) has the decisions behind this document.
 
 This document covers what review knows about many changes at once.
@@ -12,23 +12,51 @@ This document covers what review knows about many changes at once.
 
 ## Change
 
-A change is the work on one branch of one repository, as its pull request shows it.
+A change is the work on one branch of one repository, as my checkouts and its pull request show it.
 Its identity is its [repository](fleet.md#repository) and its branch: `github.com/cruxy-eu/komrade`, `feature/review/104-control`.
 Every operation and every message names it that way.
 
-- **A change is a pull request.**
-  Review knows a change because a [forge](#forges) told it of an open pull request with that head branch.
-  Nothing on my machine makes a change: no session, no worktree and no branch without a pull request.
-- **A draft is a change like any other.**
-  An agent opens a draft when it starts and pushes as it goes, so its work is in the inbox from its first push.
+- **A change is a branch that a worktree of mine has checked out.**
+  Review knows a change because the sessions stated a [checkout](#checkout) of its branch.
+  A pull request alone makes no change: one with no worktree of mine is not in the inbox.
+- **A change has a pull request, or none yet.**
+  A [forge](#forges) tells of the open pull requests that concern me, and each is attached to the change of its repository and its head branch.
+  A session that pushed nothing is a change without one.
+- **A draft is attached like any other.**
+  An agent opens a draft when it starts and pushes as it goes, so its row shows its pull request and its checks from its first push.
   That is a convention of the agent, and review only shows the draft.
 - **A forge says which commits a change holds, and git says what is in them.**
   A forge never hands over a diff.
 - **What a forge said is kept.**
   Review keeps the last answer of every forge in the [workspace](reviewing.md#the-workspace).
-  When the forge cannot be asked, the change keeps what was last known, and says how old that is.
+  When the forge cannot be asked, the change keeps what was last known, and the inbox says how old that is.
 - **What is not pushed is not seen.**
-  An uncommitted edit and a commit that stayed on a machine are in no pull request.
+  An uncommitted edit and a commit that stayed on a machine are in no pull request, and review reads no worktree for them.
+
+### Checkout
+
+A checkout is a worktree of mine that has a branch of a repository checked out.
+The sessions state the checkouts, and they are what the session picker lists: the worktrees of my projects and of my sessions.
+
+| Field | Meaning | Example |
+|---|---|---|
+| `worktree` | Its path, which names it. | `/Users/tom/git/cruxy/komrade/review-github` |
+| `repository` | The repository that the remote of its clone names. | `github.com/cruxy-eu/komrade` |
+| `branch` | The branch it has checked out. | `feature/review/github-pull-requests` |
+| `project` | What it is called in its project, when it is in one. A label. | `cruxy/komrade/review-github` |
+| `sessions` | The sessions that live in it. Labels. | |
+| `started_from` | The branch a session of it was started from, when one is known. | `main` |
+
+- **The sessions state the whole set, as one event**, with the moment it is as of: `CheckoutsChanged`.
+  The daemon states it when the data of its overview changed, and once when it starts.
+  Nothing is searched for it, and nothing runs by the clock for it.
+- **Taking it is idempotent.**
+  Review holds one set and its moment.
+  The same set twice changes nothing, and a set that is older than the one held is left out.
+- **A worktree without a branch is no checkout**, and neither is one of a clone whose remote names no repository.
+- **Several worktrees on one branch are one change**, which holds each of them.
+- **Review reads nothing of a checkout.**
+  It knows no commit of it and no diff: what git knows of a worktree is not review's.
 
 ### Pull request
 
@@ -55,12 +83,13 @@ Review holds a **summary** of every open pull request that concerns me:
   My agents push under my login, so their pull requests are mine.
 - **The forge says which pull requests concern me.**
   Review names no repository to it, and keeps no list of repositories.
-  GitHub's feed brings no pull request of someone else that asks nothing of me, also when it is stacked on mine.
-  A feed that brings one says that it does not concern me, and review lists it only where it is [stacked on mine or below it](#inbox).
+  GitHub's feed brings no pull request of someone else that asks nothing of me.
+  So a worktree of mine on such a branch is a row without a pull request.
 - **A pull request belongs to the change of its head branch.**
   When two open pull requests come from one branch, into two bases, the one with the lowest number is the change's.
 - **Review holds open pull requests only.**
-  A pull request that is merged or closed leaves with the next delivery of its forge, and its change with it.
+  A pull request that is merged or closed leaves with the next delivery of its forge.
+  Its change stays for as long as a worktree of mine has its branch.
 - **A summary is cheap.**
   It is what a row of the inbox needs.
   The description, the checks one by one and the timeline are [content](reviewing.md#content), read for the pull request I have open.
@@ -105,44 +134,46 @@ flowchart BT
   D["109-diff<br/>base: 105-review · #109, a draft"] --> B
 ```
 
-- **A base is the base of the pull request.**
-- **The root of a stack is compared with a branch that is no change.**
+- **A base is the base of the pull request**, and the branch a session of the change was started from when it has no pull request.
+  Without either, the base of a change is not known.
+- **Nothing is stacked on a change whose base is not known.**
+  The worktree of `main` is such a change: every branch of a repository would hang under it otherwise.
+- **A stack holds changes alone.**
+  A pull request in the middle of a stack that no worktree of mine has checked out is no change, so the one above it is a root, and names its base.
+- **The root of a stack is compared with a branch that no change is stacked on.**
   That is the default branch, most of the time.
 - **A change has one parent at most**, because it has one base.
 - **A pull request from a fork is no parent.**
   Its head branch is in another repository, so no base in this one names it.
-  Until [forks](../open-questions.md#pull-requests-from-forks) are decided, it is no change either: review leaves it out, also when it is stacked on mine or its branch has the name of mine.
+  Until [forks](../open-questions.md#pull-requests-from-forks) are decided, it is attached to no change either, also when its branch has the name of mine.
 - **A stack is a tree, not a list.**
   Two changes can be stacked on the same one.
-  The children of a change are listed by the number of their pull request.
+  The children of a change are listed by the number of their pull request, and the ones without one after them, by branch.
 - **A cycle is cut.**
   Two changes whose bases name each other would never reach a root.
   The one whose branch sorts first becomes the root.
 - **A stack follows what happens.**
   When the change at the root merges, its forge points its children at the branch below, and each child becomes the root of its own stack with the next delivery of the forge.
+  When its worktree is removed, the change leaves, and its children become roots.
 
 A change has a **position** in its stack: `2/4` is the second of four, counted from the root down, each change before its children.
 The strip above the code shows it.
 
 ## Inbox
 
-The inbox is the changes that concern me.
+The inbox is the changes of my checkouts: a row for each branch that a session or a worktree of mine has checked out.
 
-A change is in the inbox for one of these reasons:
+- **A row exists because a worktree of mine has its branch.**
+  That is the one reason, so a row names none.
+- **A pull request is on the row of its repository and its head branch.**
+  Its summary says how it concerns me: I opened it, or it asks for my review.
+- **A pull request that has no row is not in the inbox.**
+- **Showing only the rows that have a pull request is a filter of the app**, and no part of the data.
 
-| Reason | The change |
-|---|---|
-| **Mine** | I opened its pull request. |
-| **Asked** | Its pull request asks for my review, and it is not mine. |
-| **Stacked** | It is stacked on a change of mine, at any depth, and it is neither mine nor asked. |
-| **Below** | A change of mine is stacked on it, at any depth. It is there so the stack is whole. See [open questions](../open-questions.md#the-changes-below-mine). |
-
-A forge tells review of the pull requests that concern me, so a change that is stacked or below appears only where a feed brings more than that.
-GitHub's does not.
-Review's [events](../architecture/events.md) `ChangeAppeared`, `ChangeMoved`, `PullRequestChanged` and `ChangeLeft` are about the changes of the inbox, and say nothing of the others.
+Review's [events](../architecture/events.md) `ChangeAppeared`, `ChangeMoved`, `PullRequestChanged` and `ChangeLeft` are about the changes of the inbox.
 
 The inbox lists stacks, not single changes.
-Each stack appears as one tree, with every change at its place, and the reason next to it.
+Each stack appears as one tree, with every change at its place.
 
 ```text
 cruxy/komrade · 6
@@ -156,11 +187,12 @@ cruxy/komrade · 6
 
 | A row shows | From |
 |---|---|
-| The number and the title of its pull request, and that it is a draft | The forge. |
+| Its branch, its worktrees and the sessions in them | The sessions. |
+| The number and the title of its pull request, and that it is a draft, when it has one | The forge. |
 | Its checks | The forge. |
 | My last verdict, once [reviews](reviewing.md#reviews) exist | komrade. |
-| Its session, [later](../plan.md#16-the-sessions-feature) | The fleet, joined by repository and branch. |
-| When its forge last answered, or that it cannot be reached | The [status](#the-status-of-a-forge) of its forge. |
+
+When each source last said something, or that a forge cannot be reached, is on [the inbox](#the-sources-of-the-inbox), and on no row.
 
 ### Groups
 
@@ -169,28 +201,40 @@ A group is shown under the name of the [project](fleet.md#project) that names th
 The aliases of that project find the group in a search, as they do in the session picker.
 
 The order of the groups, and the changes I opened last on top, are a matter of [the app](hq.md#the-inbox-list).
-Review lists the groups by repository, and the stacks of a group by the number of their root's pull request.
+Review lists the groups by repository, and the stacks of a group by the number of their root's pull request, the ones without one after them, by branch.
+A group only groups: it says nothing of a source.
 
 ### What an entry holds
 
 | Part | Meaning |
 |---|---|
 | The change | Its repository and its branch. |
-| The pull request | Its [summary](#pull-request), and how old it is. |
-| The reason | Mine, asked, stacked or below. |
-| Unread | Whether it [moved on since I read it](reviewing.md#read-mark), and how many commits it gained. A change that is below is never unread. |
+| The base | The branch it is compared with, when it is known. |
+| The checkouts | Every [worktree](#checkout) that has its branch, with its sessions. There is one at least. |
+| The pull request | Its [summary](#pull-request), when it has one. |
+| Unread | Whether it [moved on since I read it](reviewing.md#read-mark), and how many commits it gained. |
 | The children | The entries that are stacked on it. |
 
-### The status of a forge
+### The sources of the inbox
 
-Review asks nothing about a repository: a forge tells it of the pull requests that concern me, in whichever repository they are.
-Each forge has a **status**, which the inbox shows on the groups of its repositories:
+The inbox lists where its data comes from, and how current each source is, so an empty inbox says why it is empty.
+
+| Source | Says |
+|---|---|
+| The sessions | My checkouts, which make the rows. |
+| Each forge, by its host | The pull requests that concern me there, which are attached to the rows. |
+
+Each source has a **status**:
 
 | Status | Meaning |
 |---|---|
-| Asking | The forge has not answered in this run. The group shows what was kept from the last run. Until [the last delivery is kept](../plan.md#13-read-unread-and-since-my-last-look), a forge that has not answered has no group to show it on. |
-| Current | The forge answered, or told. The status names when: `GitHub · as of 14:02`. |
-| Old | The forge cannot be reached, or refuses. The status says why, and since the first failure after the last answer, and the group keeps what was last known. |
+| Waiting | The source has said nothing in this run. |
+| Current | What it said last is as of a moment: `GitHub · as of 14:02`. |
+| Old | A forge cannot be reached, or refuses. The status says why, and since the first failure after the last answer, and the rows keep what was last known. |
+
+- **The sessions are current as of the moment their checkouts were stated for.**
+  That is as current as the overview of the daemon, which rests while nothing reads it.
+- **A forge that never answered still says why**: `GitHub · not signed in` stands over an inbox whose rows have no pull request.
 
 A repository has a group for as long as it has a change in the inbox.
 Nothing else is kept of it.
@@ -219,7 +263,7 @@ Review speaks to a forge through two contracts, and knows nothing of what is beh
 - **Merging is the one thing review asks a forge to do**, and only because the forge is where a pull request merges.
   It is a third contract, `PullRequestMerge`, that an adapter may leave out.
   It comes [late](../plan.md#18-merging-through-a-forge), and nothing else needs it.
-- **With no forge, the inbox is empty.**
+- **With no forge, the rows have no pull request.**
   A forge that cannot be reached leaves what it last said, and every diff that was fetched.
 
 | Forge | Reached through | Its feed |
@@ -244,13 +288,13 @@ A feed is a stream: review follows it, and never asks it for a value.
   A feed brings each of them up to date when someone starts to [follow that change](../architecture/control-plane.md#the-live-state-of-a-change), and keeps it as current as its forge allows after that.
 - **A delivery is the whole of one forge.**
   It holds the summary of every open pull request that concerns me there, as the forge has them at that moment.
-  Review replaces what it held, builds the stacks again and tells its followers what changed.
+  Review replaces what it held, attaches each pull request to its row, builds the stacks again and tells its followers what changed.
   It also keeps the delivery in the workspace, so the next run starts from it.
 - **A feed holds its set, and hands it over whole.**
   A delivery that arrives twice, late or out of order changes nothing wrong.
 - **A failure has a reason.**
   Review decides on three of them: I am not signed in to the forge, the forge asks to wait, or the forge cannot be reached.
-  Each one leaves what was known in place, and makes the status of the forge *old*.
+  Each one leaves what was known in place, and makes the status of the forge *old*, in [the sources of the inbox](#the-sources-of-the-inbox).
 - **Review can ask a forge now.**
   It does so when I ask for a refresh, and when the window of the app comes to the front.
 - **How a feed knows is its adapter's own matter.**
@@ -301,7 +345,7 @@ sequenceDiagram
   A->>G: one query: what I opened, and what asks for my review?
   G-->>A: both lists, each pull request whole
   A->>R: Delivered, the whole set
-  Note over Q,G: Nothing is asked while nothing happens.<br/>The group says: GitHub · as of 14:02
+  Note over Q,G: Nothing is asked while nothing happens.<br/>The inbox says: GitHub · as of 14:02
   Q->>R: refresh: the window came to the front
   R->>A: ask now
   A->>G: the same query
@@ -315,7 +359,7 @@ sequenceDiagram
   R->>A: rest
 ```
 
-- **What GitHub said is as of the last event**, and the group says when: `GitHub · as of 14:02`.
+- **What GitHub said is as of the last event**, and the inbox says when: `GitHub · as of 14:02`.
 - **It goes stale while a screen stays open and I do nothing.**
   A push and a check that finishes show when I come back to the window, or press refresh.
   That is the price of no timer where a forge cannot tell.
@@ -359,19 +403,37 @@ No store loads or saves an entity or a value inside one.
 | **Root** | `Change` |
 | **Identifier** | `ChangeId`: a `Repository` and a `BranchName`. |
 | **Entities** | None. |
-| **Value objects** | `Repository`, `BranchName`, `CommitId`, `PullRequestSummary` with its `PullRequestNumber`, its `Checks`, how it concerns me and where git fetches it, `Reason`, `Position`. |
-| **Store** | None. A change is live state: review builds it from what forges say, and from what they last said each time it starts. |
+| **Value objects** | `Repository`, `BranchName`, `CommitId`, each `Checkout` with its `ProjectLabel` and its sessions, `PullRequestSummary` with its `PullRequestNumber`, its `Checks`, how it concerns me and where git fetches it, `Position`. |
+| **Store** | None. A change is live state: review builds it from what the sessions state and from what forges say. |
 
 Invariants:
 
-- A change has a pull request.
+- A change has a checkout at least.
   One without does not exist.
-- The base of a change is another branch than its own.
+- Every checkout of a change names its repository and its branch.
+- The base of a change, when it is known, is another branch than its own.
 - The pull request of a change has the change's branch as its head, in the change's repository.
 - A change has one parent at most, and no change is its own ancestor.
 
 The stack and the inbox are no aggregates.
 They are worked out from the changes of a repository, and nothing keeps or names them.
+
+### Stated checkouts
+
+What the sessions last stated.
+
+| | |
+|---|---|
+| **Root** | `StatedCheckouts` |
+| **Identifier** | None: there is one, of the daemon's machine. |
+| **Entities** | None. |
+| **Value objects** | Each `Checkout`, and the moment the set is as of. |
+| **Store** | None. The sessions state it again when the daemon starts. |
+
+Invariants:
+
+- It holds one set, whole: a newer set replaces everything it held.
+- A set that is older than the one held changes nothing.
 
 ### Known pull requests
 
@@ -412,8 +474,11 @@ Invariants:
 
 Decided:
 
-- The inbox is built from pull requests alone: the ones I opened, drafts among them, and the ones that ask for my review.
-- An agent is followed through the draft pull request it opens when it starts.
+- A row of the inbox is a session or a worktree of mine: a branch that one has checked out.
+  The pull requests that concern me, the ones I opened and the ones that ask for my review, are attached to their rows, and one without a row is not listed.
+- Things get into the inbox by events that state the whole of what their source knows, so each can be taken twice, and nothing is loaded ad hoc.
+- The inbox lists its sources, each with how current it is, and a group of a repository only groups.
+- An agent is followed through its session, and the draft pull request it opens when it starts.
 - Everything reaches review as a stream, and work happens only while someone looks.
 - No webhook of GitHub is used, so GitHub is asked.
 - Nothing in review runs by the clock.
@@ -421,7 +486,8 @@ Decided:
 - A diff comes from git, in a clone that review keeps, and works without the internet once its head was fetched.
 - What a forge last said is kept, and shown as old when the forge cannot be asked.
 - Review is generic over forges: GitHub now, Forgejo later, and a repository's forge follows from its remote.
-- A stack is built from the bases of pull requests, at any depth.
+- A stack is built from the bases of pull requests, and from the branch a session was started from where there is none, at any depth.
+- What git knows of a worktree, its commits and its uncommitted changes, is not read: diffs come later, from review's own clones.
 
 Open, and written here as its recommendation says:
 
@@ -434,7 +500,7 @@ Open, and written here as its recommendation says:
 - [Whether review fetches ahead.](../open-questions.md#fetching-ahead)
   This document does, for the unread changes.
 - [Whether the changes below mine are listed.](../open-questions.md#the-changes-below-mine)
-  This document lists them, where a feed brings them.
+  This document lists a change only where a worktree of mine has its branch.
 
 Open:
 

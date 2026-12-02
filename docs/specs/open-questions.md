@@ -20,8 +20,9 @@ What a change builds on is what I need to judge it.
 They are listed with the reason [below](domains/changes.md#inbox), drawn dimmer, and never unread, so they add no work.
 The other children of a change below mine are not listed: they are someone else's branch of the tree.
 
-A forge now tells review of the pull requests that concern me alone, so a change below mine that someone else opened is not known.
-The question comes back when a feed brings more than that.
+Tom decided since that a row is a session or a worktree of mine, and that a pull request with neither makes no row.
+So a change below mine is listed where I have a worktree of it, and not otherwise: the row above it is a root that names its base.
+The question comes back if a stack should be whole after all.
 
 #### When GitHub is asked
 
@@ -66,11 +67,10 @@ The other way is to fetch into the clones I work in: that writes refs into them,
 
 #### The session of a pull request
 
-With pull requests alone, review knows nothing of sessions, so a row of milestone 1 shows none.
-
-**Recommendation: accept that, and bring the session back as a label with [the sessions feature](plan.md#16-the-sessions-feature).**
-The fleet then says which session works on which branch, the daemon routes that to review, and `T` opens it.
-Nothing reads a worktree for it.
+Settled: a row is a session or a worktree of mine, so it names its sessions.
+The daemon states the [checkouts](domains/changes.md#checkout) of its machine as an event, from what its overview knows, and routes it to review.
+With [the sessions feature](plan.md#16-the-sessions-feature) the fleet states them, and `T` opens the session.
+Nothing reads the git state of a worktree for it.
 
 #### Where the convention for agents is written
 
@@ -279,7 +279,7 @@ These were put to Tom while the specs were written, or came from him.
 | The agent software factory waits. Its crates stay in the repository, `komrade-agent`, `komrade-issue` and `komrade-workflow` among them, and nothing in this design builds on them. | Tom: "any agent software factory crate is not relevant yet, but everything around sessions in tmux is." | [The agent software factory](README.md#future-the-agent-software-factory) |
 | `komrade-console` and `komrade-tmux-layout` are dropped. | The desktop app is the UI, and nothing applies a layout. | [Dropped](architecture/crates.md#dropped) |
 | Today's `komrade-api-*` does not move onto the control plane. The sessions feature stands next to it. | The session picker reads through it, and the picker is not changed. | [Sessions, later](architecture/control-plane.md#sessions-later) |
-| The inbox and the review screen are built from pull requests alone, of GitHub and of a Forgejo. Nothing watches a file system, installs a git hook or reads a worktree to find or follow a change. This replaces "a checkout is listed with its diff, whether it has a pull request or not". | Tom decided, after: "Perhaps we should only work based on pull requests." | [Change](domains/changes.md#change) |
+| A row of the inbox is a session or a worktree of mine, as the session picker lists them, and the pull requests of GitHub and of a Forgejo are attached to their rows. A pull request with neither makes no row. Things get into the inbox by events that can be taken twice, and nothing is loaded ad hoc. Nothing new scans, and nothing reads the git state of a worktree. This replaces "the inbox is built from pull requests alone". | Tom decided: "I just want to see for each session the pull requests/stacks/worktrees", "based on an event, things get created in the inbox. has to be idempotent." | [Change](domains/changes.md#change), [where review gets its data](architecture/sources.md#1-the-inbox-is-my-sessions-and-worktrees) |
 | An agent is followed through a draft pull request, which it opens when it starts and pushes to as it goes. | Tom decided. It is a convention of the agent. | [Where review gets its data](architecture/sources.md#following-an-agent) |
 | Inside komrade everything is a stream: a feed hands review what changed, and the control plane streams it to HQ. | Tom decided. | [The feed](domains/changes.md#the-feed), [the control plane](architecture/control-plane.md#live-stream) |
 | No webhook of GitHub is used. GitHub's adapter asks, behind the same contract. | Tom decided. "Maybe later I will create a bot that listens to webhooks, but right now let's not." | [GitHub's feed](domains/changes.md#githubs-feed) |
