@@ -1,81 +1,57 @@
-//! The inbox: the changes that concern me, as stacks, grouped by repository.
+//! The inbox: my checkouts as changes, in stacks, grouped by repository, and the sources it is built from.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use komrade_kernel::Repository;
 
 use crate::change::Change;
-use crate::forge::ForgeStatus;
-use crate::pull_request::Concern;
+use crate::source::Source;
 use crate::stack;
-use crate::vocabulary::{BranchName, PullRequestNumber};
-
-/// Why a change is in the inbox.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Reason {
-    /// I opened its pull request.
-    Mine,
-    /// Its pull request asks for my review, and it is not mine.
-    Asked,
-    /// It is stacked on a change of mine, at any depth, and it is neither mine nor asked.
-    Stacked,
-    /// A change of mine is stacked on it, at any depth: it is there so the stack is whole.
-    Below,
-}
+use crate::vocabulary::BranchName;
 
 /// A change of the inbox, at its place in its stack.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Entry {
     pub change: Change,
-    pub reason: Reason,
-    /// The entries stacked on it, by the number of their pull request.
+    /// The entries stacked on it: by the number of their pull request, and the ones without after them, by branch.
     pub children: Vec<Entry>,
 }
 
-/// The stacks of one repository that has a change in the inbox.
+/// The stacks of one repository that has a change in the inbox. A group groups, and says nothing of a source.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Group {
     pub repository: Repository,
-    /// The status of the forge of the repository.
-    pub status: ForgeStatus,
-    /// The root of each stack, by the number of its pull request.
+    /// The root of each stack: by the number of its pull request, and the ones without after them, by branch.
     pub stacks: Vec<Entry>,
 }
 
-/// The changes that concern me, one group for each repository, by repository.
+/// The changes of my checkouts, one group for each repository, by repository,
+/// and the sources they were learned from, each with how current it is.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Inbox {
+    /// The sessions first, and then each forge, by host.
+    pub sources: Vec<Source>,
     pub groups: Vec<Group>,
 }
 
 impl Inbox {
-    /// Picks what concerns me from the changes of each forge, and arranges it.
-    pub(crate) fn build<'a>(
-        forges: impl IntoIterator<Item = (&'a ForgeStatus, Vec<Change>)>,
-    ) -> Self {
-        let mut groups = Vec::new();
-        for (status, changes) in forges {
-            let mut by_repository: BTreeMap<Repository, BTreeMap<BranchName, Change>> =
-                BTreeMap::new();
-            for change in changes {
-                by_repository
-                    .entry(change.id().repository.clone())
-                    .or_default()
-                    .insert(change.id().branch.clone(), change);
-            }
-            for (repository, changes) in by_repository {
-                let stacks = stacks(changes);
-                if !stacks.is_empty() {
-                    groups.push(Group {
-                        repository,
-                        status: status.clone(),
-                        stacks,
-                    });
-                }
-            }
+    /// Arranges the changes, under the sources they were learned from.
+    pub(crate) fn build(sources: Vec<Source>, changes: impl IntoIterator<Item = Change>) -> Self {
+        let mut by_repository: BTreeMap<Repository, BTreeMap<BranchName, Change>> = BTreeMap::new();
+        for change in changes {
+            by_repository
+                .entry(change.id().repository.clone())
+                .or_default()
+                .insert(change.id().branch.clone(), change);
         }
-        groups.sort_by(|one, other| one.repository.cmp(&other.repository));
-        Self { groups }
+        let groups = by_repository
+            .into_iter()
+            .map(|(repository, changes)| Group {
+                repository,
+                stacks: stacks(changes),
+            })
+            .collect();
+        Self { sources, groups }
     }
 
     /// Every entry, each before its children.
@@ -94,96 +70,54 @@ impl Inbox {
     }
 }
 
-/// The stacks of the changes of one repository that concern me.
+/// The stacks of the changes of one repository.
 fn stacks(mut changes: BTreeMap<BranchName, Change>) -> Vec<Entry> {
     let parents = stack::parents(&changes);
-    let mut children: BTreeMap<&BranchName, Vec<&BranchName>> = BTreeMap::new();
+    let mut children: BTreeMap<BranchName, Vec<BranchName>> = BTreeMap::new();
     for (child, parent) in &parents {
-        children.entry(parent).or_default().push(child);
+        children
+            .entry(parent.clone())
+            .or_default()
+            .push(child.clone());
     }
-
-    let mut reasons: BTreeMap<BranchName, Reason> = changes
-        .iter()
-        .filter_map(|(branch, change)| {
-            let reason = match change.pull_request().concern? {
-                Concern::OpenedByMe => Reason::Mine,
-                Concern::AsksMyReview => Reason::Asked,
-            };
-            Some((branch.clone(), reason))
-        })
-        .collect();
-    let mine: Vec<BranchName> = reasons
-        .iter()
-        .filter(|(_, reason)| **reason == Reason::Mine)
-        .map(|(branch, _)| branch.clone())
-        .collect();
-    let mut above: Vec<&BranchName> = mine.iter().collect();
-    let mut stacked = BTreeSet::new();
-    while let Some(branch) = above.pop() {
-        for child in children.get(branch).into_iter().flatten() {
-            if !reasons.contains_key(*child) && stacked.insert((*child).clone()) {
-                above.push(child);
-            }
-        }
-    }
-    let mut below = BTreeSet::new();
-    for branch in &mine {
-        let mut at = branch;
-        while let Some(parent) = parents.get(at) {
-            if !reasons.contains_key(parent) && !stacked.contains(parent) {
-                below.insert(parent.clone());
-            }
-            at = parent;
-        }
-    }
-    reasons.extend(stacked.into_iter().map(|branch| (branch, Reason::Stacked)));
-    reasons.extend(below.into_iter().map(|branch| (branch, Reason::Below)));
-
-    let roots: Vec<BranchName> = reasons
+    let roots: Vec<BranchName> = changes
         .keys()
-        .filter(|branch| {
-            !parents
-                .get(*branch)
-                .is_some_and(|parent| reasons.contains_key(parent))
-        })
+        .filter(|branch| !parents.contains_key(*branch))
         .cloned()
-        .collect();
-    let children: BTreeMap<BranchName, Vec<BranchName>> = children
-        .into_iter()
-        .map(|(parent, children)| (parent.clone(), children.into_iter().cloned().collect()))
         .collect();
     let mut stacks: Vec<Entry> = roots
         .iter()
-        .filter_map(|root| entry(root, &mut changes, &children, &reasons))
+        .filter_map(|root| entry(root, &mut changes, &children))
         .collect();
-    stacks.sort_by_key(number);
+    stacks.sort_by(in_order);
     stacks
 }
 
-/// The entry of a branch that concerns me, with the entries stacked on it.
+/// The entry of a branch, with the entries stacked on it.
 fn entry(
     branch: &BranchName,
     changes: &mut BTreeMap<BranchName, Change>,
     children: &BTreeMap<BranchName, Vec<BranchName>>,
-    reasons: &BTreeMap<BranchName, Reason>,
 ) -> Option<Entry> {
-    let reason = *reasons.get(branch)?;
     let change = changes.remove(branch)?;
     let mut stacked: Vec<Entry> = children
         .get(branch)
         .into_iter()
         .flatten()
-        .filter_map(|child| entry(child, changes, children, reasons))
+        .filter_map(|child| entry(child, changes, children))
         .collect();
-    stacked.sort_by_key(number);
+    stacked.sort_by(in_order);
     Some(Entry {
         change,
-        reason,
         children: stacked,
     })
 }
 
-/// The number of the pull request of an entry, which orders the entries of one repository.
-fn number(entry: &Entry) -> PullRequestNumber {
-    entry.change.pull_request().number
+/// By the number of their pull request, and the ones without after them, by branch.
+fn in_order(one: &Entry, other: &Entry) -> std::cmp::Ordering {
+    let key = |entry: &Entry| {
+        let number = entry.change.pull_request().map(|pr| pr.number);
+        (number.is_none(), number, entry.change.id().branch.clone())
+    };
+    key(one).cmp(&key(other))
 }

@@ -4,8 +4,8 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use komrade_control_server::ControlServerConfiguration;
-use komrade_daemon::Control;
-use komrade_events::MemoryBus;
+use komrade_daemon::{Control, FeatureEvent};
+use komrade_events::Bus;
 use komrade_github::{GitHubClient, GitHubClientConfig};
 use komrade_machine::prelude::*;
 use komrade_review::ForgeHost;
@@ -67,11 +67,14 @@ impl ReviewSettings {
     }
 }
 
-/// The control plane of the daemon, with review mounted over GitHub's feed.
+/// The control plane of the daemon, with review mounted over GitHub's feed, and its events routed over `bus`.
 ///
 /// Nothing reaches GitHub here: the feed asks once someone follows review.
-/// Without an HTTP client review has no forge, and its inbox is empty.
-pub async fn control(config_file: &Path) -> Result<Control, CmdError> {
+/// Without an HTTP client review has no forge, and its rows have no pull request.
+pub async fn control<B: Bus<Event = FeatureEvent>>(
+    config_file: &Path,
+    bus: B,
+) -> Result<Control, CmdError> {
     let settings = ReviewSettings::load(config_file)?;
     let github = GitHubClientConfig::default();
     let host = ForgeHost::new(&github.host)
@@ -90,7 +93,7 @@ pub async fn control(config_file: &Path) -> Result<Control, CmdError> {
     Control::with_review(
         ControlServerConfiguration::default(),
         Forges { forges },
-        MemoryBus::default(),
+        bus,
     )
     .await
     .or_raise(|| CmdError::failed("Failed to mount review"))

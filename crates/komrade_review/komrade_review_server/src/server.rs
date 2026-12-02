@@ -6,8 +6,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use komrade_control_api::{Revision, RunId, Snapshot};
 use komrade_control_server::{FeatureServer, Publisher, Reply, SnapshotError};
 use komrade_review::{
-    Answer, ForgeHost, Input, Output, PullRequestFeed, Request, RequestId, Review, ReviewConfig,
-    ReviewEvent,
+    Answer, Checkout, ForgeHost, Input, Output, PullRequestFeed, Request, RequestId, Review,
+    ReviewConfig, ReviewEvent, Timestamp,
 };
 use komrade_review_api::{self as api, Inbox, InboxChange, Refresh, ReviewOperation};
 use tokio::sync::{mpsc, oneshot};
@@ -52,7 +52,7 @@ struct Live {
 
 impl ReviewServer {
     /// Starts the task that owns review over `context`, on the runtime that the caller runs on,
-    /// with the forges of the context and nobody following, so every feed rests.
+    /// with the forges of the context, no checkout and nobody following, so every feed rests.
     ///
     /// The snapshots of its live state name `run`, the run of the daemon.
     /// Its events come out of the [`ReviewEvents`] it returns.
@@ -65,7 +65,7 @@ impl ReviewServer {
             snapshot: Mutex::new(Snapshot {
                 run,
                 revision: Revision::INITIAL,
-                state: Inbox::default(),
+                state: wire::inbox(review.inbox()),
             }),
             publisher: Publisher::new(),
         });
@@ -87,6 +87,14 @@ impl ReviewServer {
         };
         tokio::spawn(task.run(inbox));
         (Self { messages, live }, ReviewEvents { events })
+    }
+
+    /// The checkouts as the sessions stated them: every worktree of mine with a branch, as they were at `as_of`.
+    ///
+    /// It is the whole set, so handing in the same one twice changes nothing,
+    /// and review leaves out one that is older than the one it holds.
+    pub fn checkouts_changed(&self, as_of: Timestamp, checkouts: Vec<Checkout>) {
+        self.send(Input::CheckoutsChanged { as_of, checkouts });
     }
 
     fn send(&self, input: Input) {
@@ -187,7 +195,7 @@ impl<C: ReviewContext> Task<C> {
         }
     }
 
-    /// Takes in the inbox as it is now, and publishes each repository whose part changed under the next revision.
+    /// Takes in the inbox as it is now, and publishes each part of it that changed under the next revision.
     ///
     /// The state moves to the last revision before the first change is published,
     /// so a follower that takes a snapshot in between drops the changes it holds already.

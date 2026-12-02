@@ -10,7 +10,7 @@
 //! | [`Review`] | The feature, as the types that travel for it. |
 //! | [`ReviewOperation`] | Every operation of review, as one value. |
 //! | [`Refresh`], [`RefreshError`] | The operation `refresh`, and why it failed. |
-//! | [`Inbox`], [`InboxChange`] | The live state, and what one repository of it is now. |
+//! | [`Inbox`], [`InboxChange`] | The live state, and what its sources or one repository of it are now. |
 //!
 //! ```
 //! use komrade_control_api::OperationRequest;
@@ -28,7 +28,7 @@ mod inbox;
 mod operation;
 
 pub use inbox::{
-    Checks, Entry, ForgeError, ForgeStatus, Inbox, InboxChange, PullRequest, Reason,
-    RepositoryInbox, Timestamp,
+    Checkout, Checks, Concern, Entry, ForgeError, Inbox, InboxChange, PullRequest, RepositoryInbox,
+    Source, SourceKind, SourceStatus, Timestamp,
 };
 pub use operation::{Refresh, RefreshError, Review, ReviewOperation};

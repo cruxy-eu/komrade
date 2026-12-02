@@ -1,39 +1,52 @@
-//! The inbox as the live state of review: the pull requests that concern me as changes, in stacks,
-//! one part for each repository.
+//! The inbox as the live state of review: my checkouts as changes, in stacks, one part for each repository,
+//! and the sources they were learned from.
 
-use komrade_kernel::Repository;
+use komrade_kernel::{Repository, SessionId};
 use serde::{Deserialize, Serialize};
 
 /// A moment, in UTC. With `serde`, it is RFC 3339: `"2026-11-30T09:00:00Z"`.
 pub type Timestamp = chrono::DateTime<chrono::Utc>;
 
-/// The live state of review: one part for each repository that has a change in the inbox, by repository.
+/// The live state of review: its sources, and one part for each repository that has a change in the inbox,
+/// by repository.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Inbox {
+    /// Where the inbox was learned from, each with how current it is: the sessions first, then each forge, by host.
+    /// An empty inbox says why here.
+    pub sources: Vec<Source>,
     pub repositories: Vec<RepositoryInbox>,
 }
 
-/// What one repository's part of the inbox is now: the status of its forge, and every stack, whole.
+/// One source of the inbox, with how current what it said is.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct RepositoryInbox {
-    pub repository: Repository,
-    /// The status of the forge of the repository, which is the same on every repository of that forge.
-    pub status: ForgeStatus,
-    /// The root of each stack, by the number of its pull request.
-    pub stacks: Vec<Entry>,
+pub struct Source {
+    pub source: SourceKind,
+    pub status: SourceStatus,
 }
 
-/// How current what the forge of a repository said is.
+/// Where review learns something from.
+///
+/// With `serde`, its `kind` key names it: `{ "kind": "forge", "host": "github.com" }`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+pub enum SourceKind {
+    /// The sessions and worktrees of the daemon's machine: they make the entries.
+    Sessions,
+    /// A forge, which delivers the pull requests that are attached to the entries.
+    Forge { host: String },
+}
+
+/// How current what a source said is.
 ///
 /// With `serde`, its `status` key names it: `{ "status": "current", "at": "2026-11-30T09:00:00Z" }`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "status", rename_all = "kebab-case")]
-pub enum ForgeStatus {
-    /// The forge has not answered in this run.
-    Asking,
-    /// The forge last answered at this moment.
+pub enum SourceStatus {
+    /// The source has said nothing in this run.
+    Waiting,
+    /// What it said last is as of this moment.
     Current { at: Timestamp },
-    /// The forge cannot be asked since this moment, for this reason. What it said last stays.
+    /// The source cannot be asked since this moment, for this reason. What it said last stays.
     Old { since: Timestamp, error: ForgeError },
 }
 
@@ -53,32 +66,42 @@ pub enum ForgeError {
     },
 }
 
-/// A change of the inbox, at its place in its stack: one branch of the repository of its part.
+/// What one repository's part of the inbox is now: every stack, whole.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RepositoryInbox {
+    pub repository: Repository,
+    /// The root of each stack: by the number of its pull request, and the ones without after them, by branch.
+    pub stacks: Vec<Entry>,
+}
+
+/// A change of the inbox, at its place in its stack: one branch of the repository of its part,
+/// which a worktree of mine has checked out.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Entry {
-    /// The branch of the change, which names it within its repository: the head of its pull request.
+    /// The branch of the change, which names it within its repository.
     pub branch: String,
-    pub reason: Reason,
-    /// The branch it is compared with: the base of its pull request.
-    pub base: String,
-    /// What its forge last said of its pull request.
-    pub pull_request: PullRequest,
-    /// The entries stacked on it, by the number of their pull request.
+    /// The branch it is compared with: the base of its pull request when it has one,
+    /// and the branch a session of it was started from otherwise. `null` when neither is known.
+    pub base: Option<String>,
+    /// What its forge last said of its pull request, when it has one.
+    pub pull_request: Option<PullRequest>,
+    /// Every worktree that has its branch checked out, by path. There is one at least.
+    pub checkouts: Vec<Checkout>,
+    /// The entries stacked on it: by the number of their pull request, and the ones without after them, by branch.
     pub children: Vec<Entry>,
 }
 
-/// Why a change is in the inbox. With `serde`: `"mine"`, `"asked"`, `"stacked"` or `"below"`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum Reason {
-    /// I opened its pull request.
-    Mine,
-    /// Its pull request asks for my review, and it is not mine.
-    Asked,
-    /// It is stacked on a change of mine, at any depth, and it is neither mine nor asked.
-    Stacked,
-    /// A change of mine is stacked on it, at any depth: it is there so the stack is whole.
-    Below,
+/// A worktree that has the branch of a change checked out.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Checkout {
+    /// The path of the worktree, on the daemon's machine.
+    pub worktree: String,
+    /// What the worktree is called in its project, when it is in one: `acme/widgets/feature-one`.
+    pub project: Option<String>,
+    /// The sessions that work in it.
+    pub sessions: Vec<SessionId>,
+    /// The branch a session of it was started from, when one is known.
+    pub started_from: Option<String>,
 }
 
 /// What a forge knows of the pull request of a change.
@@ -96,6 +119,17 @@ pub struct PullRequest {
     pub updated_at: Timestamp,
     /// Its page on its forge.
     pub url: String,
+    /// Why it concerns me, when its forge says so.
+    pub concern: Option<Concern>,
+}
+
+/// Why a pull request concerns me. With `serde`: `"opened-by-me"` or `"asks-my-review"`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Concern {
+    OpenedByMe,
+    /// It asks for my review, by my name, and I did not open it.
+    AsksMyReview,
 }
 
 /// How the checks of a pull request stand.
@@ -106,14 +140,16 @@ pub struct Checks {
     pub running: u32,
 }
 
-/// What one repository's part of the inbox is now: a message of the live stream of review.
+/// What one part of the inbox is now: a message of the live stream of review.
 ///
 /// With `serde`, its `change` key names it:
 /// `{ "change": "repository-removed", "repository": "github.com/acme/widgets" }`.
-/// A change can repeat what a client holds already, and applying it again changes nothing.
+/// A change says the whole of its part, so one that repeats what a client holds changes nothing when it is applied.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "change", rename_all = "kebab-case")]
 pub enum InboxChange {
+    /// What the sources of the inbox are now, every one of them.
+    SourcesChanged { sources: Vec<Source> },
     /// What one repository's part of the inbox is now, whole.
     RepositoryChanged(RepositoryInbox),
     /// A repository has no change in the inbox any more.
@@ -121,29 +157,45 @@ pub enum InboxChange {
 }
 
 impl Inbox {
-    /// The changes that turn this inbox into `next`, one for each repository whose part is not the same,
-    /// by repository.
+    /// The changes that turn this inbox into `next`: the sources first, when they are not the same,
+    /// and then one for each repository whose part is not the same, by repository.
     pub fn changes_to(&self, next: &Inbox) -> Vec<InboxChange> {
+        let sources = (self.sources != next.sources).then(|| InboxChange::SourcesChanged {
+            sources: next.sources.clone(),
+        });
         let removed = self
             .repositories
             .iter()
             .filter(|part| next.part(&part.repository).is_none())
-            .map(|part| InboxChange::RepositoryRemoved {
-                repository: part.repository.clone(),
+            .map(|part| {
+                let repository = part.repository.clone();
+                (
+                    &part.repository,
+                    InboxChange::RepositoryRemoved { repository },
+                )
             });
         let changed = next
             .repositories
             .iter()
             .filter(|part| self.part(&part.repository) != Some(*part))
-            .map(|part| InboxChange::RepositoryChanged(part.clone()));
-        let mut changes: Vec<InboxChange> = removed.chain(changed).collect();
-        changes.sort_by(|one, other| one.repository().cmp(other.repository()));
-        changes
+            .map(|part| {
+                (
+                    &part.repository,
+                    InboxChange::RepositoryChanged(part.clone()),
+                )
+            });
+        let mut of_repositories: Vec<(&Repository, InboxChange)> = removed.chain(changed).collect();
+        of_repositories.sort_by_key(|(repository, _)| *repository);
+        sources
+            .into_iter()
+            .chain(of_repositories.into_iter().map(|(_, change)| change))
+            .collect()
     }
 
-    /// Takes in what one repository's part is now, and keeps the parts by repository.
+    /// Takes in what one part is now, and keeps the parts of the repositories by repository.
     pub fn apply(&mut self, change: InboxChange) {
         match change {
+            InboxChange::SourcesChanged { sources } => self.sources = sources,
             InboxChange::RepositoryChanged(part) => {
                 match self
                     .repositories
@@ -165,15 +217,5 @@ impl Inbox {
         self.repositories
             .iter()
             .find(|part| part.repository == *repository)
-    }
-}
-
-impl InboxChange {
-    /// The repository whose part it says.
-    pub fn repository(&self) -> &Repository {
-        match self {
-            InboxChange::RepositoryChanged(part) => &part.repository,
-            InboxChange::RepositoryRemoved { repository } => repository,
-        }
     }
 }

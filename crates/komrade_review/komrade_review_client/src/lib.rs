@@ -21,8 +21,8 @@
 use komrade_control_client::{ControlClient, LiveStream, SendError, StreamError};
 
 pub use komrade_review_api::{
-    Checks, Entry, ForgeError, ForgeStatus, Inbox, InboxChange, PullRequest, Reason, Refresh,
-    RefreshError, RepositoryInbox, Review, Timestamp,
+    Checkout, Checks, Concern, Entry, ForgeError, Inbox, InboxChange, PullRequest, Refresh,
+    RefreshError, RepositoryInbox, Review, Source, SourceKind, SourceStatus, Timestamp,
 };
 
 /// The live stream of review: a snapshot of the inbox, then what each repository's part is now.

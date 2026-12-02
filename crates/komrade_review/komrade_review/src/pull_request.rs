@@ -28,7 +28,7 @@ pub struct PullRequestSummary {
     /// Its page on its forge.
     pub url: String,
     /// Why it concerns me.
-    /// `None` when its feed brought it without it concerning me: it is listed only where it is in a stack of mine.
+    /// `None` when its feed brought it without it concerning me.
     pub concern: Option<Concern>,
     /// Where git finds its commits.
     pub fetch: FetchSource,

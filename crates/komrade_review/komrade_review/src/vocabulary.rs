@@ -221,6 +221,28 @@ impl fmt::Display for PullRequestNumber {
     }
 }
 
+/// What a worktree is called in the project that holds it, as `cruxy/komrade/control-api`.
+///
+/// Review keeps it as a label, and joins nothing by it.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ProjectLabel(String);
+
+impl ProjectLabel {
+    pub fn new(name: &str) -> Self {
+        Self(name.into())
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Display for ProjectLabel {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

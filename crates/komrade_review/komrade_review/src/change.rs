@@ -1,9 +1,10 @@
-//! A change: the work on one branch of one repository, as its pull request shows it.
+//! A change: the work on one branch of one repository, as my checkouts and its pull request show it.
 
 use std::fmt;
 
 use komrade_kernel::Repository;
 
+use crate::checkout::Checkout;
 use crate::pull_request::PullRequestSummary;
 use crate::vocabulary::{BranchName, CommitId};
 
@@ -20,49 +21,83 @@ impl fmt::Display for ChangeId {
     }
 }
 
-/// A change with what a forge knows of it: the summary of its pull request.
+/// A change: the checkouts of its branch, and the pull request of that branch when a forge delivered one.
 ///
+/// It has a checkout at least: a pull request alone makes no change.
 /// Its pull request is in its repository and has its branch as head, and its base is another branch than its own.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Change {
     id: ChangeId,
-    pull_request: PullRequestSummary,
+    base: Option<BranchName>,
+    pull_request: Option<PullRequestSummary>,
+    checkouts: Vec<Checkout>,
 }
 
 impl Change {
-    /// The change of the head branch of a pull request.
+    /// Joins the checkouts of a branch and the pull request that a forge knows for it.
     ///
-    /// A pull request from a fork has its head branch in another repository, and is no change.
-    /// Neither is one whose base is its own head branch.
-    pub(crate) fn of(pull_request: PullRequestSummary) -> Option<Self> {
-        if pull_request.from_fork || pull_request.base == pull_request.head {
+    /// The result is no change without a checkout of the branch.
+    /// A pull request from a fork has its head branch in another repository, and does not count.
+    /// Neither does one whose base is its own head branch.
+    pub(crate) fn join(
+        id: ChangeId,
+        checkouts: Vec<Checkout>,
+        pull_request: Option<PullRequestSummary>,
+    ) -> Option<Self> {
+        let checkouts: Vec<Checkout> = checkouts
+            .into_iter()
+            .filter(|checkout| checkout.change() == id)
+            .collect();
+        if checkouts.is_empty() {
             return None;
         }
+        let pull_request = pull_request.filter(|pr| Self::is_of(&id, pr));
+        let started_from = checkouts
+            .iter()
+            .filter_map(|checkout| checkout.started_from.as_ref())
+            .find(|started_from| **started_from != id.branch);
+        let base = match &pull_request {
+            Some(pr) => Some(pr.base.clone()),
+            None => started_from.cloned(),
+        };
         Some(Self {
-            id: ChangeId {
-                repository: pull_request.repository.clone(),
-                branch: pull_request.head.clone(),
-            },
+            id,
+            base,
             pull_request,
+            checkouts,
         })
+    }
+
+    /// Whether `pull_request` is the one of the change `id`, as far as the pull request itself says.
+    pub(crate) fn is_of(id: &ChangeId, pull_request: &PullRequestSummary) -> bool {
+        !pull_request.from_fork
+            && pull_request.repository == id.repository
+            && pull_request.head == id.branch
+            && pull_request.base != id.branch
     }
 
     pub fn id(&self) -> &ChangeId {
         &self.id
     }
 
-    /// The branch it is compared with: the base of its pull request.
-    pub fn base(&self) -> &BranchName {
-        &self.pull_request.base
+    /// The branch it is compared with: the base of its pull request when a forge knows one,
+    /// and the branch a session of it was started from otherwise. Unknown without either.
+    pub fn base(&self) -> Option<&BranchName> {
+        self.base.as_ref()
     }
 
-    /// What its forge last said of its pull request.
-    pub fn pull_request(&self) -> &PullRequestSummary {
-        &self.pull_request
+    /// What its forge last said of its pull request, when it has one.
+    pub fn pull_request(&self) -> Option<&PullRequestSummary> {
+        self.pull_request.as_ref()
     }
 
-    /// The commit it is at, as its forge has it.
-    pub fn head_commit(&self) -> &CommitId {
-        &self.pull_request.head_commit
+    /// Every checkout of its branch, by worktree. There is one at least.
+    pub fn checkouts(&self) -> &[Checkout] {
+        &self.checkouts
+    }
+
+    /// The commit it is at, as its forge has it. Unknown without a pull request: review reads no worktree.
+    pub fn head_commit(&self) -> Option<&CommitId> {
+        self.pull_request.as_ref().map(|pr| &pr.head_commit)
     }
 }

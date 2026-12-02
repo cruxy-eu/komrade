@@ -1,12 +1,13 @@
-//! The forge the scenarios run on, and the outline of an inbox they compare.
+//! The scene the scenarios run on, and the outline of an inbox they compare.
 
 use std::fmt;
+use std::path::PathBuf;
 
 use chrono::{SecondsFormat, TimeDelta, TimeZone};
 use komrade_kernel::Repository;
 use komrade_review::{
-    BranchName, ChangeId, Checks, CommitId, Concern, Delivery, Entry, FetchSource, ForgeHost,
-    ForgeStatus, Inbox, PullRequestNumber, PullRequestSummary, Reason, Timestamp,
+    BranchName, ChangeId, Checkout, Checks, CommitId, Concern, Delivery, Entry, FetchSource,
+    ForgeHost, Inbox, PullRequestNumber, PullRequestSummary, SourceKind, SourceStatus, Timestamp,
 };
 
 pub const DEFAULT_BRANCH: &str = "main";
@@ -17,12 +18,12 @@ pub const HEAD: &str = "1111111111111111111111111111111111111111";
 /// The commit a pull request moves to.
 pub const NEXT_HEAD: &str = "2222222222222222222222222222222222222222";
 
-/// One forge, with two repositories on it.
-pub struct Forge {
+/// My machine, and one forge with two repositories on it.
+pub struct Scene {
     start: Timestamp,
 }
 
-impl Forge {
+impl Scene {
     /// The host of the forge.
     pub fn host() -> ForgeHost {
         ForgeHost::new("example.com").unwrap()
@@ -45,6 +46,19 @@ impl Forge {
     /// The moment `minutes` after the scenario started, at 09:00 UTC.
     pub fn at(&self, minutes: i64) -> Timestamp {
         self.start + TimeDelta::minutes(minutes)
+    }
+
+    /// A worktree of mine with `branch` of `repository` checked out, at `/work/<repository>/<branch>`,
+    /// in no project and with no session.
+    pub fn checkout(&self, repository: &Repository, branch: &str) -> Checkout {
+        Checkout {
+            worktree: PathBuf::from(format!("/work/{}/{branch}", repository.name())),
+            repository: repository.clone(),
+            branch: BranchName::new(branch).unwrap(),
+            project: None,
+            sessions: Vec::new(),
+            started_from: None,
+        }
     }
 
     /// An open pull request that I opened, from `head` into `base`, both in `repository`, at [`HEAD`].
@@ -76,7 +90,7 @@ impl Forge {
         }
     }
 
-    /// A delivery of this forge.
+    /// A delivery of the forge.
     pub fn delivery(&self, pull_requests: Vec<PullRequestSummary>) -> Delivery {
         Delivery {
             host: Self::host(),
@@ -92,28 +106,37 @@ impl Forge {
     }
 }
 
-/// An inbox as the scenarios read it: each group with the status of its forge,
-/// and each entry under its parent, with its reason, its pull request, and whether that is a draft.
+/// An inbox as the scenarios read it: each source with its status, then each group,
+/// and each entry under its parent, with its pull request, whether that is a draft, and its base.
 ///
 /// ```text
-/// example.com/acme/widgets: current at 2026-11-30T09:00:00Z
-///   feature/one: mine #1
-///     feature/two: asked #2 draft
+/// sessions: current at 2026-11-30T09:00:00Z
+/// forge example.com: waiting
+/// example.com/acme/widgets
+///   feature/one #1 onto main
+///     feature/two #2 draft onto feature/one
+///   main
 /// ```
 pub struct Outline<'a>(pub &'a Inbox);
 
 impl fmt::Display for Outline<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let time = |at: &Timestamp| at.to_rfc3339_opts(SecondsFormat::Secs, true);
-        for group in &self.0.groups {
-            write!(f, "{}: ", group.repository)?;
-            match &group.status {
-                ForgeStatus::Asking => writeln!(f, "asking")?,
-                ForgeStatus::Current { at } => writeln!(f, "current at {}", time(at))?,
-                ForgeStatus::Old { since, error } => {
+        for source in &self.0.sources {
+            match &source.kind {
+                SourceKind::Sessions => write!(f, "sessions: ")?,
+                SourceKind::Forge(host) => write!(f, "forge {host}: ")?,
+            }
+            match &source.status {
+                SourceStatus::Waiting => writeln!(f, "waiting")?,
+                SourceStatus::Current { at } => writeln!(f, "current at {}", time(at))?,
+                SourceStatus::Old { since, error } => {
                     writeln!(f, "old since {}: {error}", time(since))?
                 }
             }
+        }
+        for group in &self.0.groups {
+            writeln!(f, "{}", group.repository)?;
             for stack in &group.stacks {
                 write_entry(f, stack, 1)?;
             }
@@ -123,23 +146,16 @@ impl fmt::Display for Outline<'_> {
 }
 
 fn write_entry(f: &mut fmt::Formatter<'_>, entry: &Entry, depth: usize) -> fmt::Result {
-    let reason = match entry.reason {
-        Reason::Mine => "mine",
-        Reason::Asked => "asked",
-        Reason::Stacked => "stacked",
-        Reason::Below => "below",
-    };
     let indent = depth * 2;
-    let pull_request = entry.change.pull_request();
-    write!(
-        f,
-        "{:indent$}{}: {reason} {}",
-        "",
-        entry.change.id().branch,
-        pull_request.number
-    )?;
-    if pull_request.draft {
-        f.write_str(" draft")?;
+    write!(f, "{:indent$}{}", "", entry.change.id().branch)?;
+    if let Some(pull_request) = entry.change.pull_request() {
+        write!(f, " {}", pull_request.number)?;
+        if pull_request.draft {
+            f.write_str(" draft")?;
+        }
+    }
+    if let Some(base) = entry.change.base() {
+        write!(f, " onto {base}")?;
     }
     writeln!(f)?;
     for child in &entry.children {

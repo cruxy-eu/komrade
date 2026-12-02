@@ -5,6 +5,7 @@ use std::sync::{Arc, OnceLock};
 use clap::Args;
 use komrade_daemon::{AgentDirs, CoreServer, ServeOpts, Service, ServiceKind};
 use komrade_dirs::{KomradeDirs, RepoDir};
+use komrade_events::MemoryBus;
 use komrade_machine::prelude::*;
 use komrade_machine::workspace::RepoCode;
 use komrade_machine::{Client, ConfigResolver};
@@ -205,7 +206,7 @@ pub async fn daemon(args: DaemonArgs) -> Result<(), CmdError> {
             .or_raise(|| CmdError::failed("The machines this daemon trusts cannot be read"))?;
     }
     let mesh = relay_url.as_ref().map(|_| Arc::new(OnceLock::new()));
-    let (server, reconciler, overview) = CoreServer::new(
+    let (server, reconciler, overview, checkouts) = CoreServer::new(
         client,
         store,
         AgentDirs::new(agent_dirs),
@@ -225,7 +226,10 @@ pub async fn daemon(args: DaemonArgs) -> Result<(), CmdError> {
         console: args.console,
         assets: args.assets,
     };
-    let control = review::control(&dirs.config_file()).await?;
+    let bus = MemoryBus::default();
+    let control = review::control(&dirs.config_file(), bus.clone()).await?;
+    // Started once review is mounted, so the checkouts it states first are routed to it.
+    tokio::spawn(checkouts.run(bus));
     // Joined once this daemon is the one listening, so a second daemon
     // never takes the first one's place on the relay, and while it already
     // serves, so nothing waits for it.
