@@ -204,9 +204,9 @@ Review has two kinds of source, and each adapter has one way to what it reads:
 
 | Crate | Holds | Depends on |
 |---|---|---|
-| `komrade_hq_shell` | What every feature of the app shares, and the state that belongs to none of them: which screen is in front, where the keys are, and how each live stream stands. It holds the words of a keymap, a binding and a hint, that each feature writes its own keys in, and what the window says of a stream. Later the panels, focus mode, the command palette, the [undo history](../domains/hq.md#undo-and-redo) and the settings. It knows no feature. | — |
+| `komrade_hq_shell` | What every feature of the app shares, and the state that belongs to none of them: which screen is in front, where the keys are, and how each live stream stands. It holds the words of a keymap, a binding and a hint, that each feature writes its own keys in, and what the window says of a stream. Later the panels, focus mode, the command palette, the [undo history](../domains/hq.md#undo-and-redo) and the settings. It also holds what names the things that more than one feature speaks of: a row, a pull request, a file of a change. It knows no feature. | `komrade-kernel` |
 | `komrade_hq_inbox` | The inbox as [a feature of the app](../domains/hq.md#the-app-as-features), whole: the rows of review as a list with its groups and its trees, the selection, the search and the filter, its commands and its keys, the events it states, and an inbox to show without a daemon, as values of the wire types. Its view, the list and the strip of the selected row, is drawn with gpui behind the feature `ui`, on macOS alone for now. Without that feature it is sans-IO. | `komrade_hq_shell`, `komrade_hq_theme`, `komrade_review_api`, `komrade_control_api`, `komrade-kernel` |
-| `komrade_hq_change` | What a row changes as a feature of the app, whole: the files of the shown row as a tree, the file I am at, the diff of that file laid out in one column or two, its commands and its keys, the events it states, and what the pull requests of the fixtures change. Its view, the file tree and the code with the colours of its syntax, is drawn with gpui behind the feature `ui`, on macOS alone for now. Without that feature it is sans-IO. | `komrade_hq_shell`, `komrade_hq_theme`, `komrade_review_diff`, `komrade-kernel` |
+| `komrade_hq_change` | What a row changes as a feature of the app, whole: the files of the shown row as a tree, the file I am at, the diff of that file laid out in one column or two, its commands and its keys, the events it states, and what the pull requests of the fixtures change. Its view, the file tree and the code with the colours of its syntax, is drawn with gpui behind the feature `ui`, on macOS alone for now. Without that feature it is sans-IO. | `komrade_hq_shell`, `komrade_hq_theme`, `komrade_review_diff` |
 | `komrade_hq_theme` | The look that every view of the app shares: every colour of the mockup as a named token, its fonts, its icons and its small elements. On macOS alone for now. This crate does IO. | — |
 | `komrade_hq` | The binary `komrade_hq`, on macOS alone for now, and the composition root of the app: it holds the shell and every feature side by side as one state, routes what a feature says happened to the inputs of the others, and opens the window that draws their views on `gpui` and `gpui-component`, with its title bar and its hints. It runs the tasks that send operations and follow the live stream, and hands what arrives to the state. It reads and writes the settings and the recently opened, at the paths of `komrade-dirs`. It decides nothing that a feature can decide. This crate does IO. | `komrade_hq_shell`, `komrade_hq_inbox`, `komrade_hq_change`, `komrade_hq_theme`, `komrade_review_client`, `komrade_control_client`, `komrade-dirs`, `komrade-logging` |
 
@@ -519,7 +519,8 @@ flowchart BT
   A view decides nothing: a click runs a command of its feature, through a function that the root hands it.
 - **Features never name each other.**
   What one tells the others is an event, a closed enum of its crate: `InboxEvent`, `ChangeEvent`.
-  They speak of the same things by identifiers that both know: the name of a row as review states it, a `Repository`, the number of a pull request, a `SessionId`.
+  They speak of the same things by names that both know, which the shell holds: a `RowId`, as review states it, a `PullRequestRef`, which is a `Repository` and the number of the pull request there, and a `FilePath`.
+  A feature turns what it was handed into such a name at its edge, as the inbox does with the rows of the wire, so no event carries a bare text or number.
 - **The root routes.**
   `komrade_hq` holds the shell and every feature side by side as one state, `Hq`, in its sans-IO module `hq`.
   One function there takes every event and says which input of which feature it becomes, as the daemon's does:
@@ -560,7 +561,7 @@ flowchart BT
   It depends on `komrade_review_api` for them, and not on `komrade_review_client`, which does IO.
 - **The app works without a daemon.**
   `komrade_hq --fixtures` hands the state the inbox that the inbox holds itself and what the change says its pull requests change, as if a stream had brought them.
-  The root joins the two by the repository and the number of each pull request.
+  The root joins the two by the `PullRequestRef` of each pull request, the same value that the inbox says of a selected row.
 
 ## The Cargo workspace
 

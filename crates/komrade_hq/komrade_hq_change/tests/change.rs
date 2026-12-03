@@ -8,7 +8,7 @@ use komrade_hq_change::{
 };
 use std::sync::Arc;
 
-use komrade_hq_shell::{Focus, Hint, HintKind, command_for};
+use komrade_hq_shell::{FilePath, Focus, Hint, HintKind, PullRequestRef, RowId, command_for};
 
 const GREETING_ROW: &str = "worktree:/work/acme/widgets/greeting";
 const FAREWELL_ROW: &str = "worktree:/work/acme/widgets/farewell";
@@ -72,10 +72,18 @@ const END_LINE: &str = "}";
 /// A width at which nothing is wide: one column short of where a diff splits.
 const NARROW: u32 = SPLIT_FROM_COLUMNS - 1;
 
+/// The number of the one pull request these tests speak of. The state shows a row, and that it has a pull request
+/// is what says that the row names a change.
+const NUMBER: u64 = 7;
+
 /// A row with a pull request, as the rest of the app names it.
 fn pull_request(row: &str) -> Subject {
     Subject::PullRequest {
-        row: row.to_owned(),
+        row: RowId::new(row),
+        pull_request: PullRequestRef {
+            repository: "example.com/acme/widgets".parse().unwrap(),
+            number: NUMBER,
+        },
     }
 }
 
@@ -107,7 +115,7 @@ fn at_the_greeting() -> ChangeState {
 
 fn said(change: &mut ChangeState, row: &str, files: ChangedFiles) -> Vec<ChangeEvent> {
     change.handle(ChangeInput::Files {
-        row: row.to_owned(),
+        row: RowId::new(row),
         files,
     })
 }
@@ -129,7 +137,7 @@ fn files(change: &ChangeState) -> FilesView {
 
 /// The path of the file I am at.
 fn at(change: &ChangeState) -> String {
-    files(change).diff.expect("a file I am at").path
+    files(change).diff.expect("a file I am at").path.to_string()
 }
 
 fn layout(change: &ChangeState) -> Layout {
@@ -179,7 +187,7 @@ fn a_window_with_no_row_selected_shows_no_change() {
 #[test]
 fn a_row_with_no_pull_request_names_no_change() {
     let change = showing(Subject::Row {
-        row: SCRATCH_ROW.to_owned(),
+        row: RowId::new(SCRATCH_ROW),
     });
 
     assert_eq!(*change.view(), ChangeView::NoPullRequest);
@@ -254,7 +262,7 @@ fn a_file_is_listed_with_its_name_its_status_and_the_lines_it_gains_and_loses() 
         file_rows(&files),
         [
             &FileView {
-                path: README.to_owned(),
+                path: FilePath::new(README),
                 name: "README.md".to_owned(),
                 in_folder: false,
                 status: FileStatus::Modified,
@@ -264,7 +272,7 @@ fn a_file_is_listed_with_its_name_its_status_and_the_lines_it_gains_and_loses() 
                 generated: false,
             },
             &FileView {
-                path: GREETING.to_owned(),
+                path: FilePath::new(GREETING),
                 name: "greeting.rs".to_owned(),
                 in_folder: true,
                 status: FileStatus::Modified,
@@ -274,7 +282,7 @@ fn a_file_is_listed_with_its_name_its_status_and_the_lines_it_gains_and_loses() 
                 generated: false,
             },
             &FileView {
-                path: FAREWELL.to_owned(),
+                path: FilePath::new(FAREWELL),
                 name: "farewell.rs".to_owned(),
                 in_folder: true,
                 status: FileStatus::Added,
@@ -284,7 +292,7 @@ fn a_file_is_listed_with_its_name_its_status_and_the_lines_it_gains_and_loses() 
                 generated: false,
             },
             &FileView {
-                path: GREETING_TEST.to_owned(),
+                path: FilePath::new(GREETING_TEST),
                 name: "greeting.rs".to_owned(),
                 in_folder: true,
                 status: FileStatus::Modified,
@@ -370,8 +378,8 @@ fn the_hints_name_n_and_p_while_the_shown_row_has_files_and_the_keys_are_in_the_
 #[test]
 fn coming_to_a_file_is_said_once_with_its_row() {
     let opened = |row: &str, path: &str| ChangeEvent::FileOpened {
-        row: row.to_owned(),
-        path: path.to_owned(),
+        row: RowId::new(row),
+        path: FilePath::new(path),
     };
     let mut change = showing(pull_request(GREETING_ROW));
 
@@ -430,7 +438,7 @@ fn a_diff_keeps_its_key_until_it_is_laid_out_again() {
     command(
         &mut change,
         ChangeCommand::SelectFile {
-            path: README.to_owned(),
+            path: FilePath::new(README),
         },
     );
     show(&mut change, pull_request(GREETING_ROW));
@@ -459,14 +467,14 @@ fn a_file_that_is_listed_can_be_gone_to_by_its_path() {
     command(
         &mut change,
         ChangeCommand::SelectFile {
-            path: FAREWELL.to_owned(),
+            path: FilePath::new(FAREWELL),
         },
     );
 
     assert_eq!(at(&change), FAREWELL);
     let files = files(&change);
     let at = files.at.expect("a file I am at");
-    assert!(matches!(&files.tree[at], TreeRow::File(file) if file.path == FAREWELL));
+    assert!(matches!(&files.tree[at], TreeRow::File(file) if file.path.as_str() == FAREWELL));
 }
 
 #[test]
@@ -477,7 +485,7 @@ fn going_to_a_file_that_the_change_does_not_have_changes_nothing() {
     command(
         &mut change,
         ChangeCommand::SelectFile {
-            path: "src/nowhere.rs".to_owned(),
+            path: FilePath::new("src/nowhere.rs"),
         },
     );
 
@@ -560,7 +568,7 @@ fn the_diff_of_a_file_in_one_column_has_every_line_on_a_row_of_its_own() {
 
     let diff = files(&change).diff.expect("a file I am at");
 
-    assert_eq!(diff.path, GREETING);
+    assert_eq!(diff.path.as_str(), GREETING);
     assert_eq!(diff.status, FileStatus::Modified);
     assert_eq!((diff.added, diff.removed), (2, 1));
     assert!(!diff.binary);
@@ -630,7 +638,7 @@ fn the_lines_that_are_new_since_my_last_look_are_marked_and_so_is_their_file() {
         ChangedFiles {
             patch: GREETING_PATCH.to_owned(),
             unseen: vec![UnseenLines {
-                path: GREETING.to_owned(),
+                path: FilePath::new(GREETING),
                 first: 6,
                 last: 6,
             }],
@@ -665,7 +673,7 @@ fn the_lines_that_are_new_since_my_last_look_are_marked_and_so_is_their_file() {
 #[test]
 fn every_change_of_the_fixtures_has_files_that_read() {
     for fixture in fixtures::changes() {
-        let row = format!("{}#{}", fixture.repository, fixture.number);
+        let row = fixture.pull_request.to_string();
         let mut change = showing(pull_request(&row));
 
         said(&mut change, &row, fixture.files);
@@ -677,7 +685,7 @@ fn every_change_of_the_fixtures_has_files_that_read() {
 #[test]
 fn every_line_that_the_fixtures_call_new_is_a_line_that_its_change_adds() {
     for fixture in fixtures::changes() {
-        let row = format!("{}#{}", fixture.repository, fixture.number);
+        let row = fixture.pull_request.to_string();
         let told: u32 = fixture
             .files
             .unseen
@@ -756,7 +764,7 @@ fn a_lockfile_starts_collapsed_with_its_header_and_its_counts_and_no_lines() {
 
     let diff = diff(&change);
 
-    assert_eq!(diff.path, LOCKFILE);
+    assert_eq!(diff.path.as_str(), LOCKFILE);
     assert!(diff.generated);
     assert_eq!(diff.fold, Fold::Collapsed);
     assert_eq!((diff.added, diff.removed), (1, 1));
@@ -775,7 +783,7 @@ fn a_file_that_nobody_generated_starts_expanded() {
     command(&mut change, ChangeCommand::NextFile);
 
     let diff = diff(&change);
-    assert_eq!(diff.path, MANIFEST);
+    assert_eq!(diff.path.as_str(), MANIFEST);
     assert!(!diff.generated);
     assert_eq!(diff.fold, Fold::Expanded);
     assert_eq!(diff.hunks.len(), 1);
@@ -810,7 +818,7 @@ fn any_file_can_be_collapsed() {
     command(&mut change, ChangeCommand::ToggleFold);
 
     let diff = diff(&change);
-    assert_eq!(diff.path, MANIFEST);
+    assert_eq!(diff.path.as_str(), MANIFEST);
     assert_eq!(diff.fold, Fold::Collapsed);
     assert_eq!(diff.hunks, []);
 }
@@ -876,7 +884,7 @@ fn the_lockfile_of_the_fixtures_starts_collapsed() {
             let mut change = showing(pull_request("row"));
             said(&mut change, "row", fixture.files);
             let diff = diff(&change);
-            (diff.fold == Fold::Collapsed).then_some(diff.path)
+            (diff.fold == Fold::Collapsed).then(|| diff.path.to_string())
         })
         .collect();
 

@@ -7260,7 +7260,6 @@ version = "0.1.0"
 dependencies = [
  "gpui-component",
  "gpui-pre",
- "komrade-kernel",
  "komrade_hq_shell",
  "komrade_hq_theme",
  "komrade_review_diff",
@@ -7285,6 +7284,7 @@ name = "komrade_hq_shell"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "komrade-kernel",
 ]
 
 [[package]]

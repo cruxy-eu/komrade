@@ -11,6 +11,7 @@ mod files;
 use std::rc::Rc;
 
 use gpui::{App, IntoElement, ScrollStrategy, UniformListScrollHandle, Window, div, prelude::*};
+use komrade_hq_shell::{FilePath, RowId};
 use komrade_hq_theme::Theme;
 use komrade_hq_theme::bits::nothing;
 
@@ -32,7 +33,7 @@ pub struct ChangePane {
     /// The diff that is drawn, with the colours of its syntax, for as long as the state shows that diff.
     painted: Option<Painted>,
     /// The row and the file whose diff the code shows.
-    reading: Option<(String, String)>,
+    reading: Option<(RowId, FilePath)>,
 }
 
 impl Default for ChangePane {
@@ -111,7 +112,7 @@ impl ChangePane {
 }
 
 /// The shown row and the file I am at in it, when the view shows the diff of one.
-fn reading(view: &ChangeView) -> Option<(String, String)> {
+fn reading(view: &ChangeView) -> Option<(RowId, FilePath)> {
     let ChangeView::Files(files) = view else {
         return None;
     };

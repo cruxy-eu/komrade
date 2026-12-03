@@ -264,7 +264,8 @@ The panels, focus mode, the palette, the undo history and the settings join it a
   A test drives it with plain function calls, and the view around it only draws and listens.
 - **Features never name each other.**
   What one says happened is an event, and `komrade_hq` routes it: when the inbox says that the selection came to another row, the change is told to show that row.
-  Both know the row by the name review gives it.
+  Both know the row by the name review gives it, a `RowId`, and its pull request by its repository and its number, a `PullRequestRef`: the shell holds those names, and no event carries a bare text or number.
+  A pull request hangs off the branch that its row names, which says which repository it is in, so a row that names no branch has no pull request for the rest of the app.
 - **A feature holds its own keys and its own hints**, in the words of the shell.
   The window asks each feature in turn what a key runs where the keys are, and no key is bound by two of them in one place.
   The hints name the keys that move before the keys that act.
@@ -273,6 +274,8 @@ The panels, focus mode, the palette, the undo history and the settings join it a
 - **Which screen is in front is the shell's.**
   There is one screen today.
   Where I was before, and where back and forward lead, is kept there once there is a second.
+
+What the views share to look alike is no feature either: `komrade_hq_theme` holds every colour of the mockup as a named token, its fonts, its icons and its small elements.
 
 See [the crate layout](../architecture/crates.md#the-app-is-features-and-a-root).
 

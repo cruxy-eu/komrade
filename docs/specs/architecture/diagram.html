@@ -580,11 +580,11 @@ const CRATES = [
   {id:"komrade_sessions_client", row:"io", kind:"io", step:16, later:true, deps:["komrade_sessions_api","komrade_control_client","komrade_control_api"],
    text:"Later. A typed facade for the fleet, for the app."},
   // app state
-  {id:"komrade_hq_shell", row:"state", kind:"sans", step:1, deps:[],
+  {id:"komrade_hq_shell", row:"state", kind:"sans", step:1, deps:["komrade-kernel"],
    text:"What every feature of the app shares, and the state that belongs to none: the screen in front, where the keys are, the connection of each stream. Later panels, focus mode, the palette, the undo history, settings. Knows no feature."},
   {id:"komrade_hq_inbox", row:"state", kind:"sans", step:1, deps:["komrade_hq_shell","komrade_hq_theme","komrade_review_api","komrade_control_api","komrade-kernel"],
    text:"The inbox as a feature of the app, whole: its rows as a list, the selection, the search and the filter, and its events. Its gpui view is behind the feature ui; without it the crate is sans-IO and tested without a window."},
-  {id:"komrade_hq_change", row:"state", kind:"sans", step:3, deps:["komrade_hq_shell","komrade_hq_theme","komrade_review_diff","komrade-kernel"],
+  {id:"komrade_hq_change", row:"state", kind:"sans", step:3, deps:["komrade_hq_shell","komrade_hq_theme","komrade_review_diff"],
    text:"What a row changes as a feature of the app, whole: its files as a tree, the file I am at and its diff in one column or two, and its events. Its gpui view is behind the feature ui; without it the crate is sans-IO."},
   {id:"komrade_hq_theme", row:"io", kind:"io", step:1, deps:[],
    text:"The look that every view of the app shares: the colours of the mockup as tokens, its icons and its small elements."},

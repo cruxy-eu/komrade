@@ -6,7 +6,7 @@ use komrade_hq_inbox::{
     InboxMessage, InboxState, InboxView, KEYMAP, RowIcon, SearchView, SelectedRow, StackView,
     fixtures,
 };
-use komrade_hq_shell::{Focus, command_for};
+use komrade_hq_shell::{Focus, PullRequestRef, RowId, command_for};
 use komrade_kernel::SessionId;
 use komrade_review_api::{
     Attachment, Checks, Concern, Group, Inbox, InboxChange, PullRequest, Row, Source, SourceStatus,
@@ -16,6 +16,14 @@ use komrade_review_api::{
 const WIDGETS: &str = "github.com/acme/widgets";
 const WIDGETS_GROUP: &str = "project:acme/widgets";
 const GADGETS_GROUP: &str = "project:acme/gadgets";
+
+/// The rows of [`login_and_scratch`], by their names, which are their titles too.
+const LOGIN: &str = "login";
+const STACKED_ON_LOGIN: &str = "stacked on login";
+const SCRATCH: &str = "scratch";
+
+/// The number of the pull request on the branch of [`LOGIN`].
+const LOGIN_PULL_REQUEST: u64 = 12;
 
 const FIRST_REVISION: u64 = 1;
 const SECOND_REVISION: u64 = 2;
@@ -111,9 +119,17 @@ fn command(inbox: &mut InboxState, command: InboxCommand) -> Vec<InboxEvent> {
 /// What the rest of the app knows of a selected row that has no pull request.
 fn selected_row(row: &str) -> InboxEvent {
     InboxEvent::Selected(Some(SelectedRow {
-        row: row.to_owned(),
+        row: RowId::new(row),
         pull_request: None,
     }))
+}
+
+/// What names the pull request `number` of the repository that every branch of these tests is in.
+fn pull_request_ref(number: u64) -> PullRequestRef {
+    PullRequestRef {
+        repository: WIDGETS.parse().unwrap(),
+        number,
+    }
 }
 
 /// The titles of the listed rows, in the order they are drawn.
@@ -239,7 +255,7 @@ fn a_click_selects_a_listed_row_and_no_other() {
     command(
         &mut inbox,
         InboxCommand::SelectRow {
-            row: "two".to_owned(),
+            row: RowId::new("two"),
         },
     );
     assert_eq!(selected(inbox.view()), Some("two"));
@@ -247,7 +263,7 @@ fn a_click_selects_a_listed_row_and_no_other() {
     command(
         &mut inbox,
         InboxCommand::SelectRow {
-            row: "gone".to_owned(),
+            row: RowId::new("gone"),
         },
     );
     assert_eq!(selected(inbox.view()), Some("two"));
@@ -422,15 +438,15 @@ fn login_and_scratch() -> Vec<Group> {
     let login = Row {
         attachments: vec![
             branch("feat/login", Some("main")),
-            Attachment::PullRequest(pull_request(12, "Add the form", "robin")),
+            Attachment::PullRequest(pull_request(LOGIN_PULL_REQUEST, "Add the form", "robin")),
         ],
-        children: vec![row("stacked on login")],
-        ..row("login")
+        children: vec![row(STACKED_ON_LOGIN)],
+        ..row(LOGIN)
     };
     vec![group(
         WIDGETS_GROUP,
         "acme/widgets",
-        vec![login, row("scratch")],
+        vec![login, row(SCRATCH)],
     )]
 }
 
@@ -453,7 +469,7 @@ fn a_search_keeps_the_items_that_have_every_word_in_any_order() {
             .collect::<Vec<_>>()
     };
 
-    let the_stack = ["login", "stacked on login"];
+    let the_stack = [LOGIN, STACKED_ON_LOGIN];
     assert_eq!(
         searched("form add"),
         the_stack,
@@ -467,14 +483,14 @@ fn a_search_keeps_the_items_that_have_every_word_in_any_order() {
         the_stack,
         "a row under it keeps the stack whole"
     );
-    assert_eq!(searched("scratch"), ["scratch"]);
+    assert_eq!(searched(SCRATCH), [SCRATCH]);
     assert_eq!(
         searched("widgets"),
-        ["login", "stacked on login", "scratch"],
+        [LOGIN, STACKED_ON_LOGIN, SCRATCH],
         "the title of the group"
     );
-    assert_eq!(searched("widgets scratch"), ["scratch"]);
-    assert_eq!(searched("   "), ["login", "stacked on login", "scratch"]);
+    assert_eq!(searched("widgets scratch"), [SCRATCH]);
+    assert_eq!(searched("   "), [LOGIN, STACKED_ON_LOGIN, SCRATCH]);
 }
 
 #[test]
@@ -496,8 +512,8 @@ fn a_search_that_keeps_nothing_says_so_and_closing_it_lists_everything_again() {
     command(&mut inbox, InboxCommand::CloseSearch);
     let view = inbox.view();
     assert_eq!(view.search, None);
-    assert_eq!(listed(view), ["login", "stacked on login", "scratch"]);
-    assert_eq!(selected(view), Some("login"));
+    assert_eq!(listed(view), [LOGIN, STACKED_ON_LOGIN, SCRATCH]);
+    assert_eq!(selected(view), Some(LOGIN));
 }
 
 #[test]
@@ -507,13 +523,13 @@ fn the_selection_follows_the_search_and_stays_when_the_search_ends() {
     command(
         &mut inbox,
         InboxCommand::Search {
-            query: "scratch".to_owned(),
+            query: SCRATCH.to_owned(),
         },
     );
-    assert_eq!(selected(inbox.view()), Some("scratch"));
+    assert_eq!(selected(inbox.view()), Some(SCRATCH));
 
     command(&mut inbox, InboxCommand::CloseSearch);
-    assert_eq!(selected(inbox.view()), Some("scratch"));
+    assert_eq!(selected(inbox.view()), Some(SCRATCH));
 }
 
 #[test]
@@ -546,7 +562,7 @@ fn opening_the_search_puts_the_keys_in_its_field_and_so_does_a_search_that_start
         command(
             &mut inbox,
             InboxCommand::Search {
-                query: "login".to_owned(),
+                query: LOGIN.to_owned(),
             },
         ),
         [],
@@ -558,7 +574,7 @@ fn opening_the_search_puts_the_keys_in_its_field_and_so_does_a_search_that_start
         command(
             &mut typed_into,
             InboxCommand::Search {
-                query: "login".to_owned(),
+                query: LOGIN.to_owned(),
             },
         ),
         [InboxEvent::SearchEntered]
@@ -572,7 +588,7 @@ fn keeping_a_search_puts_the_keys_back_in_the_list_and_keeps_what_it_lists() {
     command(
         &mut inbox,
         InboxCommand::Search {
-            query: "scratch".to_owned(),
+            query: SCRATCH.to_owned(),
         },
     );
 
@@ -580,11 +596,11 @@ fn keeping_a_search_puts_the_keys_back_in_the_list_and_keeps_what_it_lists() {
 
     assert_eq!(events, [InboxEvent::SearchLeft]);
     let view = inbox.view();
-    assert_eq!(listed(view), ["scratch"]);
+    assert_eq!(listed(view), [SCRATCH]);
     assert_eq!(
         view.search,
         Some(SearchView {
-            query: "scratch".to_owned(),
+            query: SCRATCH.to_owned(),
         })
     );
 
@@ -594,7 +610,7 @@ fn keeping_a_search_puts_the_keys_back_in_the_list_and_keeps_what_it_lists() {
     );
     assert_eq!(
         listed(inbox.view()),
-        ["scratch"],
+        [SCRATCH],
         "opening it again keeps its words"
     );
 }
@@ -630,29 +646,37 @@ fn closing_a_search_puts_the_keys_back_in_the_list() {
 fn the_selection_that_moves_is_said_once_with_the_pull_request_of_its_row() {
     let mut inbox = holding(login_and_scratch());
     let login = InboxEvent::Selected(Some(SelectedRow {
-        row: "login".to_owned(),
-        pull_request: Some(12),
+        row: RowId::new(LOGIN),
+        pull_request: Some(pull_request_ref(LOGIN_PULL_REQUEST)),
     }));
 
     assert_eq!(command(&mut inbox, InboxCommand::PreviousRow), []);
     assert_eq!(
         command(&mut inbox, InboxCommand::NextRow),
-        [selected_row("stacked on login")]
+        [selected_row(STACKED_ON_LOGIN)]
     );
     assert_eq!(command(&mut inbox, InboxCommand::PreviousRow), [login]);
 }
 
 #[test]
 fn a_selected_row_that_gets_a_pull_request_is_said_again_and_so_is_a_selection_that_ends() {
+    const NUMBER: u64 = 7;
+    let on_its_branch = Row {
+        attachments: vec![branch("feat/scratch", None)],
+        ..row(SCRATCH)
+    };
+    let with_pull_request = Row {
+        attachments: vec![
+            branch("feat/scratch", Some("main")),
+            Attachment::PullRequest(pull_request(NUMBER, "Scratch", "robin")),
+        ],
+        ..row(SCRATCH)
+    };
     let mut inbox = holding(vec![group(
         WIDGETS_GROUP,
         "acme/widgets",
-        vec![row("scratch")],
+        vec![on_its_branch],
     )]);
-    let with_pull_request = Row {
-        attachments: vec![Attachment::PullRequest(pull_request(7, "Scratch", "robin"))],
-        ..row("scratch")
-    };
 
     let events = inbox.handle(InboxInput::Review(group_changed(
         SECOND_REVISION,
@@ -661,8 +685,8 @@ fn a_selected_row_that_gets_a_pull_request_is_said_again_and_so_is_a_selection_t
     assert_eq!(
         events,
         [InboxEvent::Selected(Some(SelectedRow {
-            row: "scratch".to_owned(),
-            pull_request: Some(7),
+            row: RowId::new(SCRATCH),
+            pull_request: Some(pull_request_ref(NUMBER)),
         }))]
     );
 
@@ -673,6 +697,28 @@ fn a_selected_row_that_gets_a_pull_request_is_said_again_and_so_is_a_selection_t
         },
     })));
     assert_eq!(events, [InboxEvent::Selected(None)]);
+}
+
+#[test]
+fn a_pull_request_on_a_row_that_names_no_branch_is_in_no_repository_that_the_row_says() {
+    let without_branch = Row {
+        attachments: vec![Attachment::PullRequest(pull_request(7, "Scratch", "robin"))],
+        ..row(SCRATCH)
+    };
+    let mut inbox = InboxState::new();
+
+    let events = inbox.handle(InboxInput::Review(snapshot(vec![group(
+        WIDGETS_GROUP,
+        "acme/widgets",
+        vec![without_branch],
+    )])));
+
+    assert_eq!(events, [selected_row(SCRATCH)]);
+    assert_eq!(
+        inbox.view().strip.as_ref().and_then(|strip| strip.number),
+        Some(7),
+        "the list still shows what the forge said"
+    );
 }
 
 #[test]
@@ -848,7 +894,7 @@ fn the_strip_says_everything_about_the_selected_row_on_one_line() {
             running: 1,
         },
         concern: Some(Concern::AsksMyReview),
-        ..pull_request(12, "Add the form", "robin")
+        ..pull_request(LOGIN_PULL_REQUEST, "Add the form", "robin")
     };
     let login = Row {
         badges: vec!["new".to_owned()],
@@ -867,12 +913,12 @@ fn the_strip_says_everything_about_the_selected_row_on_one_line() {
                 id: None,
             },
         ],
-        ..row("login")
+        ..row(LOGIN)
     };
     let mut inbox = holding(vec![group(
         WIDGETS_GROUP,
         "acme/widgets",
-        vec![login, row("scratch")],
+        vec![login, row(SCRATCH)],
     )]);
 
     let view = inbox.view();
@@ -912,7 +958,7 @@ fn the_strip_says_everything_about_the_selected_row_on_one_line() {
 
     command(&mut inbox, InboxCommand::NextRow);
     let strip = inbox.view().strip.clone().expect("a row is selected");
-    assert_eq!(strip.title, "scratch");
+    assert_eq!(strip.title, SCRATCH);
     assert_eq!(
         (
             strip.number,
@@ -974,7 +1020,7 @@ fn the_hints_name_the_keys_that_work_where_the_keys_are() {
     command(
         &mut inbox,
         InboxCommand::Search {
-            query: "scratch".to_owned(),
+            query: SCRATCH.to_owned(),
         },
     );
     command(&mut inbox, InboxCommand::KeepSearch);

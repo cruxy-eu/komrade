@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+use komrade_hq_shell::FilePath;
 use komrade_review_diff::{FilePatch, Layout, Patch};
 
 use crate::generated::is_generated;
@@ -23,7 +24,7 @@ pub struct ChangedFiles {
 /// A run of lines of one file that are new since my last look, by their numbers in the file after the change.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnseenLines {
-    pub path: String,
+    pub path: FilePath,
     pub first: u32,
     pub last: u32,
 }
@@ -89,7 +90,7 @@ pub(crate) struct ReadFiles {
     /// The files in the order they are listed.
     listed: Vec<Listed>,
     /// Where each path is in `listed`.
-    by_path: BTreeMap<String, usize>,
+    by_path: BTreeMap<FilePath, usize>,
 }
 
 /// One file as it is listed.
@@ -156,7 +157,7 @@ impl ReadFiles {
     }
 
     /// Where the file at `path` is among the listed files.
-    pub(crate) fn position_of(&self, path: &str) -> Option<usize> {
+    pub(crate) fn position_of(&self, path: &FilePath) -> Option<usize> {
         self.by_path.get(path).copied()
     }
 
@@ -174,8 +175,11 @@ impl ReadFiles {
     }
 
     /// The lines of the file at `path` that are new since my last look.
-    pub(crate) fn unseen_in<'a>(&'a self, path: &'a str) -> impl Iterator<Item = &'a UnseenLines> {
-        self.unseen.iter().filter(move |lines| lines.path == path)
+    pub(crate) fn unseen_in<'a>(
+        &'a self,
+        path: &'a FilePath,
+    ) -> impl Iterator<Item = &'a UnseenLines> {
+        self.unseen.iter().filter(move |lines| lines.path == *path)
     }
 }
 
@@ -190,7 +194,7 @@ pub(crate) struct ListedFile<'a> {
 fn file_view(file: &FilePatch, unseen: bool) -> FileView {
     let (folder, name) = folder_and_name(file.path());
     FileView {
-        path: file.path().to_owned(),
+        path: FilePath::new(file.path()),
         name: name.to_owned(),
         in_folder: !folder.is_empty(),
         status: file.status().clone(),

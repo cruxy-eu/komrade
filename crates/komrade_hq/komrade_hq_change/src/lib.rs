@@ -24,6 +24,7 @@
 //!
 //! ```
 //! use komrade_hq_change::{ChangeInput, ChangeState, ChangeView, ChangedFiles, Subject};
+//! use komrade_hq_shell::{PullRequestRef, RowId};
 //!
 //! let patch = "\
 //! diff --git a/src/greeting.rs b/src/greeting.rs
@@ -33,9 +34,16 @@
 //! -fn hello() {}
 //! +fn good_morning() {}
 //! ";
-//! let row = || "worktree:/work/acme/widgets/greeting".to_owned();
+//! let row = || RowId::new("worktree:/work/acme/widgets/greeting");
+//! let pull_request = PullRequestRef {
+//!     repository: "example.com/acme/widgets".parse().expect("a repository"),
+//!     number: 7,
+//! };
 //! let mut change = ChangeState::new();
-//! change.handle(ChangeInput::Show(Subject::PullRequest { row: row() }));
+//! change.handle(ChangeInput::Show(Subject::PullRequest {
+//!     row: row(),
+//!     pull_request,
+//! }));
 //! change.handle(ChangeInput::Files {
 //!     row: row(),
 //!     files: ChangedFiles {

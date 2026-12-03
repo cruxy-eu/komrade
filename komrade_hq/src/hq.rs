@@ -10,7 +10,7 @@ use komrade_hq_change::{
 };
 use komrade_hq_inbox::{InboxCommand, InboxEvent, InboxInput, InboxMessage, InboxState, InboxView};
 use komrade_hq_shell::{
-    Connection, Focus, Hint, Refusal, Shell, ShellEffect, ShellInput, Stream, Timestamp,
+    Connection, Focus, Hint, Refusal, RowId, Shell, ShellEffect, ShellInput, Stream, Timestamp,
     command_for, in_order,
 };
 
@@ -30,7 +30,7 @@ pub enum Input {
     /// The stream of review ended after it was open.
     StreamEnded,
     /// What the row `row` changes was said.
-    Files { row: String, files: ChangedFiles },
+    Files { row: RowId, files: ChangedFiles },
     /// The code has room for `columns` columns of its font.
     CodeResized { columns: u32 },
 }
@@ -77,7 +77,10 @@ pub fn route(event: Event) -> Vec<Routed> {
             let subject = match selected {
                 None => Subject::Nothing,
                 Some(selected) => match selected.pull_request {
-                    Some(_) => Subject::PullRequest { row: selected.row },
+                    Some(pull_request) => Subject::PullRequest {
+                        row: selected.row,
+                        pull_request,
+                    },
                     None => Subject::Row { row: selected.row },
                 },
             };
@@ -221,24 +224,24 @@ impl Hq {
 pub mod fixtures {
     use komrade_hq_change::ChangedFiles;
     use komrade_hq_inbox::InboxMessage;
+    use komrade_hq_shell::RowId;
 
     /// The inbox as the first message of a stream.
     pub fn snapshot() -> InboxMessage {
         komrade_hq_inbox::fixtures::snapshot()
     }
 
-    /// What the pull requests of the inbox change, each with the name of its row: a pull request is the same one
-    /// in both features when its repository and its number are.
-    pub fn files() -> Vec<(String, ChangedFiles)> {
+    /// What the pull requests of the inbox change, each with its row: both features name a pull request by the
+    /// same value.
+    pub fn files() -> Vec<(RowId, ChangedFiles)> {
         let changes = komrade_hq_change::fixtures::changes();
         komrade_hq_inbox::fixtures::pull_requests()
             .into_iter()
-            .filter_map(|pull_request| {
-                let change = changes.iter().find(|change| {
-                    change.repository == pull_request.repository
-                        && change.number == pull_request.number
-                })?;
-                Some((pull_request.row, change.files.clone()))
+            .filter_map(|listed| {
+                let change = changes
+                    .iter()
+                    .find(|change| change.pull_request == listed.pull_request)?;
+                Some((listed.row, change.files.clone()))
             })
             .collect()
     }

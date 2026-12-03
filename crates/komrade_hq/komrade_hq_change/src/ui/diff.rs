@@ -94,7 +94,7 @@ fn head(diff: &DiffView, theme: &Theme, run: &Run) -> impl IntoElement + use<> {
                 .truncate()
                 .font_family(theme.mono.clone())
                 .text_size(px(12.5))
-                .child(diff.path.clone()),
+                .child(diff.path.to_string()),
         )
         .child(lines(diff.added, diff.removed, theme).text_size(theme.small_size))
         .children(words::file_status(&diff.status).map(quiet))

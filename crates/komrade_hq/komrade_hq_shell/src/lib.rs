@@ -11,6 +11,7 @@
 //! | [`ShellInput`], [`ShellEffect`] | What reaches that state, and what the app does for it. |
 //! | [`Screen`] | A screen of the app. There is one. |
 //! | [`Stream`], [`Connection`], [`Refusal`] | A live stream that the app follows, how it stands, and why it did not open. |
+//! | [`RowId`], [`PullRequestRef`], [`FilePath`] | What names a row, a pull request and a file of a change, for whatever one feature tells another. |
 //! | [`Focus`] | Where the keys go. |
 //! | [`Binding`], [`command_for`] | One key of a feature's keymap, and the command a key runs in one. |
 //! | [`Hint`], [`HintKind`], [`in_order`] | Keys that work right now, and the order the window names them in. |
@@ -28,8 +29,10 @@
 //! ```
 
 mod keymap;
+mod names;
 mod shell;
 pub mod words;
 
 pub use keymap::{Binding, Focus, Hint, HintKind, command_for, in_order};
+pub use names::{FilePath, PullRequestRef, RowId};
 pub use shell::{Connection, Refusal, Screen, Shell, ShellEffect, ShellInput, Stream, Timestamp};

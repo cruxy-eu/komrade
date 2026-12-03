@@ -1,0 +1,87 @@
+//! What names the things that more than one feature speaks of: a row, a pull request, a file of a change.
+//!
+//! A feature tells another of a thing by its name here, so that an event says what it carries, and two features
+//! that name the same thing hold the same value.
+
+use std::fmt;
+
+use komrade_kernel::Repository;
+
+/// What names a row of the inbox, as review states it. It stays the same while the row is in the inbox, and no two
+/// rows have the same.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct RowId(String);
+
+impl RowId {
+    pub fn new(id: impl Into<String>) -> Self {
+        Self(id.into())
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Display for RowId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+/// What names a pull request anywhere: its repository, and the number its forge gave it there.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct PullRequestRef {
+    pub repository: Repository,
+    pub number: u64,
+}
+
+impl fmt::Display for PullRequestRef {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}#{}", self.repository, self.number)
+    }
+}
+
+/// What names a file of a change: its path in the repository after the change, and the path it had when the change
+/// removed it.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct FilePath(String);
+
+impl FilePath {
+    pub fn new(path: impl Into<String>) -> Self {
+        Self(path.into())
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Display for FilePath {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_pull_request_is_written_as_its_repository_and_its_number() {
+        let pull_request = PullRequestRef {
+            repository: "example.com/acme/widgets".parse().unwrap(),
+            number: 12,
+        };
+
+        assert_eq!(pull_request.to_string(), "example.com/acme/widgets#12");
+    }
+
+    #[test]
+    fn a_row_and_a_file_are_named_by_the_text_they_were_made_of() {
+        assert_eq!(
+            RowId::new("worktree:/work/one").as_str(),
+            "worktree:/work/one"
+        );
+        assert_eq!(FilePath::new("src/lib.rs").to_string(), "src/lib.rs");
+    }
+}

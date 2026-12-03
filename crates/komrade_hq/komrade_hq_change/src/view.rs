@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use komrade_hq_shell::{FilePath, RowId};
 use komrade_review_diff::{Cell, FileStatus, Hunk, Layout, LineKind, LineRange};
 
 use crate::files::{ListedFile, UnseenLines};
@@ -23,8 +24,8 @@ pub enum ChangeView {
 /// The files of the shown row.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FilesView {
-    /// The name of the row whose change this is.
-    pub row: String,
+    /// The row whose change this is.
+    pub row: RowId,
     /// How many files the change has.
     pub count: usize,
     /// How many lines the change adds, over all its files.
@@ -53,7 +54,7 @@ pub enum TreeRow {
 /// One file of the tree.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileView {
-    pub path: String,
+    pub path: FilePath,
     /// Its name in its folder.
     pub name: String,
     /// Whether it is listed under the row of a folder. A file at the root is not.
@@ -72,7 +73,7 @@ pub struct FileView {
 pub struct DiffView {
     /// What tells this diff from any other that the same state laid out.
     pub key: DiffKey,
-    pub path: String,
+    pub path: FilePath,
     pub status: FileStatus,
     pub added: u32,
     pub removed: u32,

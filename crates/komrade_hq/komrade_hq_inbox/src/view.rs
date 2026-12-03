@@ -1,5 +1,6 @@
 //! What the window shows of the inbox now, worked out from its state: plain values that the view draws.
 
+use komrade_hq_shell::RowId;
 use komrade_kernel::SessionId;
 use komrade_review_api::{Checks, Concern, Group, Row, Source};
 
@@ -54,7 +55,7 @@ pub struct GroupView {
 /// One row of the list. It shows what the row has attached, and nothing it lacks.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RowView {
-    pub id: String,
+    pub id: RowId,
     pub selected: bool,
     /// The lines of the tree before the row, one for each row it is under. A row of a group has none.
     pub guides: Vec<Guide>,
@@ -194,8 +195,8 @@ pub(crate) fn of(inbox: &InboxState) -> (InboxView, Option<SelectedRow>) {
         sources: inbox.inbox().sources.clone(),
     };
     let selected = selected.map(|(_, row)| SelectedRow {
-        row: row.id.clone(),
-        pull_request: row.pull_request().map(|pull_request| pull_request.number),
+        row: RowId::new(&row.id),
+        pull_request: row.pull_request_ref(),
     });
     (view, selected)
 }
@@ -228,7 +229,7 @@ fn group_view(group: &Group, items: &[&Row], selected: Option<&str>) -> GroupVie
 fn draw(row: &Row, guides: &[Guide], selected: Option<&str>, rows: &mut Vec<RowView>) {
     let pull_request = row.pull_request();
     rows.push(RowView {
-        id: row.id.clone(),
+        id: RowId::new(&row.id),
         selected: selected == Some(row.id.as_str()),
         guides: guides.to_vec(),
         icon: icon(row),

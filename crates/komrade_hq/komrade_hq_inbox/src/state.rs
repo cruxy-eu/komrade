@@ -1,7 +1,7 @@
 //! The state of the inbox: what review said, where the selection is, and what is listed.
 
 use komrade_control_api::{Revision, RunId, StreamMessage};
-use komrade_hq_shell::{Focus, Hint};
+use komrade_hq_shell::{Focus, Hint, PullRequestRef, RowId};
 use komrade_review_api::{Inbox, InboxChange};
 
 use crate::arrange::{self, Filter};
@@ -28,7 +28,7 @@ pub enum InboxCommand {
     /// Select the row before the selected one.
     PreviousRow,
     /// Select the row that `row` names.
-    SelectRow { row: String },
+    SelectRow { row: RowId },
     /// Put the keys in the search field.
     OpenSearch,
     /// List the rows that have every word of `query`.
@@ -55,10 +55,12 @@ pub enum InboxEvent {
 /// The selected row, as the rest of the app knows it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SelectedRow {
-    /// The name of the row, as review states it.
-    pub row: String,
-    /// The number of its pull request, when it has one.
-    pub pull_request: Option<u64>,
+    pub row: RowId,
+    /// Its pull request, when it has one.
+    ///
+    /// A pull request hangs off the branch that its row names, and that branch says which repository it is in.
+    /// Review states no pull request on a row without its branch, and such a row has none here.
+    pub pull_request: Option<PullRequestRef>,
 }
 
 /// Which state of review the inbox holds: a revision means something in one run of the daemon.
@@ -192,8 +194,9 @@ impl InboxState {
             InboxCommand::NextRow => self.step(1),
             InboxCommand::PreviousRow => self.step(-1),
             InboxCommand::SelectRow { row } => {
-                if self.listed_rows().contains(&row) {
-                    self.selected = Some(row);
+                let listed = self.listed_rows();
+                if listed.iter().any(|listed| listed == row.as_str()) {
+                    self.selected = Some(row.as_str().to_owned());
                 }
             }
             InboxCommand::OpenSearch => {

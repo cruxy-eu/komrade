@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use komrade_hq_shell::{Focus, Hint};
+use komrade_hq_shell::{FilePath, Focus, Hint, PullRequestRef, RowId};
 use komrade_review_diff::Layout;
 
 use crate::files::{ChangedFiles, DiffStyle, Files, ReadFiles};
@@ -16,17 +16,20 @@ pub enum Subject {
     #[default]
     Nothing,
     /// A row that has no pull request, so it names no change.
-    Row { row: String },
+    Row { row: RowId },
     /// A row with a pull request.
-    PullRequest { row: String },
+    PullRequest {
+        row: RowId,
+        pull_request: PullRequestRef,
+    },
 }
 
 impl Subject {
-    /// The name of the row, when there is one.
-    pub fn row(&self) -> Option<&str> {
+    /// The row, when there is one.
+    pub fn row(&self) -> Option<&RowId> {
         match self {
             Self::Nothing => None,
-            Self::Row { row } | Self::PullRequest { row } => Some(row),
+            Self::Row { row } | Self::PullRequest { row, .. } => Some(row),
         }
     }
 }
@@ -37,7 +40,7 @@ pub enum ChangeInput {
     /// Show what `Subject` changes.
     Show(Subject),
     /// What the row `row` changes was said.
-    Files { row: String, files: ChangedFiles },
+    Files { row: RowId, files: ChangedFiles },
     /// The code has room for `columns` columns of its font.
     CodeResized { columns: u32 },
     /// Something I did, by a key or a click.
@@ -52,7 +55,7 @@ pub enum ChangeCommand {
     /// Go to the file before the one I am at.
     PreviousFile,
     /// Go to the file at `path`.
-    SelectFile { path: String },
+    SelectFile { path: FilePath },
     /// Lay the diff out in `style`.
     LayOut { style: DiffStyle },
     /// Show the lines of the file I am at, or leave its header alone when they are shown.
@@ -63,7 +66,7 @@ pub enum ChangeCommand {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ChangeEvent {
     /// I came to the file at `path` of the row `row`: its diff is what the window shows.
-    FileOpened { row: String, path: String },
+    FileOpened { row: RowId, path: FilePath },
 }
 
 /// What one window holds of the changes of its rows.
@@ -71,13 +74,13 @@ pub enum ChangeEvent {
 pub struct ChangeState {
     subject: Subject,
     /// What each row changes, by the name of the row, as far as it was said.
-    files: BTreeMap<String, Files>,
+    files: BTreeMap<RowId, Files>,
     /// The path of the file I am at in the shown row. With none, I am at its first file.
-    file: Option<String>,
+    file: Option<FilePath>,
     diff_style: DiffStyle,
     /// The files whose lines I chose to show or not, by the name of their row and their path.
     /// Any other file is as its path says: collapsed when a tool wrote it.
-    folds: BTreeMap<(String, String), Fold>,
+    folds: BTreeMap<(RowId, FilePath), Fold>,
     /// How many columns of its font the code has room for, once the app said so.
     code_columns: Option<u32>,
     /// What the window shows, as of the last input. An input renews the part of it that it changes.
@@ -85,7 +88,7 @@ pub struct ChangeState {
     /// How many diffs were laid out: the key of the last one.
     laid_out: u64,
     /// The row and the file that the last event said I came to.
-    said: Option<(String, String)>,
+    said: Option<(RowId, FilePath)>,
 }
 
 impl Default for ChangeState {
@@ -124,7 +127,7 @@ impl ChangeState {
                 }
             }
             ChangeInput::Files { row, files } => {
-                let shown = self.subject.row() == Some(row.as_str());
+                let shown = self.subject.row() == Some(&row);
                 self.files.insert(row, Files::read(files));
                 if shown {
                     self.renew();
@@ -165,7 +168,7 @@ impl ChangeState {
 
     /// Where the file I am at is among the listed files of `read`: the one I went to, or the first one.
     fn position_in(&self, read: &ReadFiles) -> Option<usize> {
-        let went_to = self.file.as_deref().and_then(|path| read.position_of(path));
+        let went_to = self.file.as_ref().and_then(|path| read.position_of(path));
         went_to.or((read.count() > 0).then_some(0))
     }
 
@@ -175,7 +178,7 @@ impl ChangeState {
     }
 
     /// The shown row and the file I am at in it, when the window shows the diff of one.
-    fn at(&self) -> Option<(String, String)> {
+    fn at(&self) -> Option<(RowId, FilePath)> {
         let ChangeView::Files(files) = &self.view else {
             return None;
         };
@@ -184,7 +187,7 @@ impl ChangeState {
 
     /// Works out the whole of what the window shows: the row is another one, or what it changes was said.
     fn renew(&mut self) {
-        let Some(row) = self.subject.row().map(str::to_owned) else {
+        let Some(row) = self.subject.row().cloned() else {
             self.view = ChangeView::NoSelection;
             return;
         };
@@ -222,7 +225,7 @@ impl ChangeState {
         let file = read.file(self.position_in(read)?)?;
         let key = DiffKey(self.laid_out + 1);
         let unseen = read.unseen_in(&file.view.path);
-        let row = self.subject.row()?.to_owned();
+        let row = self.subject.row()?.clone();
         let chosen = self.folds.get(&(row, file.view.path.clone())).copied();
         let fold = chosen.unwrap_or(if file.view.generated {
             Fold::Collapsed

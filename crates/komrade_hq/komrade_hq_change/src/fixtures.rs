@@ -1,11 +1,11 @@
 //! What pull requests change, to show without a daemon: the patch of each pull request of the inbox that the app
 //! holds itself, as git would write it, with names that are nobody's.
 //!
-//! A pull request is named by its repository and its number, as it is anywhere. The first of them is the change of
+//! A pull request is named as it is anywhere, by its [`PullRequestRef`]. The first of them is the change of
 //! the mockup `docs/specs/pr-review-v2.html`, with a file that is new, one that is gone, one that moved, and lines
 //! that are new since my last look.
 
-use komrade_kernel::Repository;
+use komrade_hq_shell::{FilePath, PullRequestRef};
 
 use crate::{ChangedFiles, UnseenLines};
 
@@ -42,9 +42,7 @@ const UNSEEN: [(&str, u64, &str, u32, u32); 6] = [
 /// What one pull request changes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FixtureChange {
-    pub repository: Repository,
-    /// The number of the pull request in its repository.
-    pub number: u64,
+    pub pull_request: PullRequestRef,
     pub files: ChangedFiles,
 }
 
@@ -57,14 +55,16 @@ pub fn changes() -> Vec<FixtureChange> {
                 .iter()
                 .filter(|(of, pull_request, ..)| (of, pull_request) == (repository, number))
                 .map(|(_, _, path, first, last)| UnseenLines {
-                    path: (*path).to_owned(),
+                    path: FilePath::new(*path),
                     first: *first,
                     last: *last,
                 })
                 .collect();
             FixtureChange {
-                repository: repository.parse().expect("a repository"),
-                number: *number,
+                pull_request: PullRequestRef {
+                    repository: repository.parse().expect("a repository"),
+                    number: *number,
+                },
                 files: ChangedFiles {
                     patch: (*patch).to_owned(),
                     unseen,

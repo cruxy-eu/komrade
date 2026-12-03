@@ -63,7 +63,7 @@ impl Painted {
                 .map(|cell| &*cell.text)
                 .collect::<Vec<&str>>()
         };
-        let language = language(&diff.path);
+        let language = language(diff.path.as_str());
         // A side that is not read has no colours to hand out, and each of its lines is drawn in one.
         let colours = |side: fn(&CodeRow) -> Option<&CodeCell>| match diff.syntax {
             Syntax::Coloured => coloured(&cells(side), language, theme),
@@ -231,6 +231,7 @@ impl HighlightStyleResolver for Tokens<'_> {
 #[cfg(test)]
 mod tests {
     use gpui::Hsla;
+    use komrade_hq_shell::FilePath;
     use komrade_review_diff::{FileStatus, Layout, LineRange};
 
     use crate::view::{Fold, HunkView};
@@ -391,7 +392,7 @@ mod tests {
         let added = "    \"good morning\".to_owned()";
         let diff = DiffView {
             key: DiffKey(1),
-            path: "src/greeting.rs".to_owned(),
+            path: FilePath::new("src/greeting.rs"),
             status: FileStatus::Modified,
             added: 1,
             removed: 1,

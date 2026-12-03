@@ -3,7 +3,9 @@
 use komrade_hq::hq::{Command, Effect, Event, Hq, Input, Routed, fixtures, route};
 use komrade_hq_change::{ChangeCommand, ChangeEvent, ChangeInput, ChangeView, Subject};
 use komrade_hq_inbox::{InboxCommand, InboxEvent, SelectedRow};
-use komrade_hq_shell::{Connection, Focus, Refusal, ShellInput, Timestamp};
+use komrade_hq_shell::{
+    Connection, FilePath, Focus, PullRequestRef, Refusal, RowId, ShellInput, Timestamp,
+};
 
 fn morning() -> Timestamp {
     "2026-01-01T09:00:00Z".parse().unwrap()
@@ -44,7 +46,10 @@ fn in_the_change(hq: &mut Hq, command: ChangeCommand) {
 /// The path of the file I am at.
 fn at(hq: &Hq) -> String {
     match hq.view().change {
-        ChangeView::Files(files) => files.diff.as_ref().expect("a file I am at").path.clone(),
+        ChangeView::Files(files) => {
+            let diff = files.diff.as_ref().expect("a file I am at");
+            diff.path.to_string()
+        }
         other => panic!("the files of the selected row, and not {other:?}"),
     }
 }
@@ -57,22 +62,37 @@ fn caps(hq: &Hq) -> Vec<&'static str> {
         .collect()
 }
 
+/// A row of a worktree of `acme/widgets`.
+fn login() -> RowId {
+    RowId::new("worktree:/work/acme/widgets/login")
+}
+
+/// The pull request on the branch of that row.
+fn its_pull_request() -> PullRequestRef {
+    PullRequestRef {
+        repository: "example.com/acme/widgets".parse().unwrap(),
+        number: 12,
+    }
+}
+
 #[test]
 fn the_selection_of_the_inbox_is_the_row_that_the_change_shows() {
     let selected = |pull_request| {
         Event::Inbox(InboxEvent::Selected(Some(SelectedRow {
-            row: "login".to_owned(),
+            row: login(),
             pull_request,
         })))
     };
     let show = |subject| vec![Routed::Change(ChangeInput::Show(subject))];
-    let row = || "login".to_owned();
 
     assert_eq!(
-        route(selected(Some(12))),
-        show(Subject::PullRequest { row: row() })
+        route(selected(Some(its_pull_request()))),
+        show(Subject::PullRequest {
+            row: login(),
+            pull_request: its_pull_request(),
+        })
     );
-    assert_eq!(route(selected(None)), show(Subject::Row { row: row() }));
+    assert_eq!(route(selected(None)), show(Subject::Row { row: login() }));
     assert_eq!(
         route(Event::Inbox(InboxEvent::Selected(None))),
         show(Subject::Nothing)
@@ -94,8 +114,8 @@ fn the_search_field_of_the_inbox_takes_the_keys_and_gives_them_back() {
 #[test]
 fn a_file_that_i_come_to_concerns_nobody_yet() {
     let opened = ChangeEvent::FileOpened {
-        row: "login".to_owned(),
-        path: "src/login.rs".to_owned(),
+        row: login(),
+        path: FilePath::new("src/login.rs"),
     };
 
     assert_eq!(route(Event::Change(opened)), []);
@@ -139,7 +159,7 @@ fn a_stream_that_does_not_open_says_why_and_keeps_what_the_window_held() {
 fn every_pull_request_of_the_fixtures_has_files_that_read_and_no_other_row_has() {
     let mut hq = over_the_fixtures();
 
-    let rows: Vec<(String, bool)> = hq
+    let rows: Vec<(RowId, bool)> = hq
         .view()
         .inbox
         .groups
