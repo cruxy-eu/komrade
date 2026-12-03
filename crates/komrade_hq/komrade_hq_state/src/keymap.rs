@@ -1,6 +1,8 @@
 //! The keymap: which key runs which command, and where the keys are when it does.
 
 use crate::Command;
+use crate::change::ChangeView;
+use crate::hq::Search;
 
 /// Where the keys go.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -111,15 +113,19 @@ const KEEP_SEARCH: Hint = Hint {
     does: "to the rows",
 };
 
-/// The hints while the keys are at `focus`, with or without a search that is held, and with or without files of the
-/// selected row to move through.
-pub(crate) fn hints(focus: Focus, searching: bool, files: bool) -> Vec<Hint> {
+/// The hints while the keys are at `focus`: over the search that is held, when there is one, and over what the window
+/// shows of the change of the selected row.
+pub(crate) fn hints(focus: Focus, search: Option<&Search>, change: &ChangeView) -> Vec<Hint> {
     if focus == Focus::Search {
         return vec![KEEP_SEARCH, CLEAR_SEARCH];
     }
     let mut hints = vec![NEXT_AND_PREVIOUS];
-    hints.extend(files.then_some(NEXT_AND_PREVIOUS_FILE));
+    if let ChangeView::Files(_) = change {
+        hints.push(NEXT_AND_PREVIOUS_FILE);
+    }
     hints.push(SEARCH);
-    hints.extend(searching.then_some(CLEAR_SEARCH));
+    if search.is_some() {
+        hints.push(CLEAR_SEARCH);
+    }
     hints
 }

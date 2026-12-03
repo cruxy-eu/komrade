@@ -215,11 +215,7 @@ pub(crate) fn of(hq: &Hq) -> View {
             sources: hq.inbox().sources.clone(),
         },
         strip: selected.map(|(_, row)| strip(row)),
-        hints: keymap::hints(
-            hq.focus(),
-            search.is_some(),
-            matches!(change, ChangeView::Files(_)),
-        ),
+        hints: keymap::hints(hq.focus(), search, &change),
         change,
     }
 }
