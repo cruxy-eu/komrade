@@ -7,7 +7,7 @@ use komrade_review_diff::Layout;
 
 use crate::files::{ChangedFiles, DiffStyle, Files, ReadFiles};
 use crate::keymap;
-use crate::view::{self, ChangeView, DiffKey, DiffView, FilesView};
+use crate::view::{self, ChangeView, DiffKey, DiffView, FilesView, Fold};
 
 /// The row whose change is shown, as the rest of the app names it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -55,6 +55,8 @@ pub enum ChangeCommand {
     SelectFile { path: String },
     /// Lay the diff out in `style`.
     LayOut { style: DiffStyle },
+    /// Show the lines of the file I am at, or leave its header alone when they are shown.
+    ToggleFold,
 }
 
 /// What happened among the files of a change that the rest of the app may care about.
@@ -73,6 +75,9 @@ pub struct ChangeState {
     /// The path of the file I am at in the shown row. With none, I am at its first file.
     file: Option<String>,
     diff_style: DiffStyle,
+    /// The files whose lines I chose to show or not, by the name of their row and their path.
+    /// Any other file is as its path says: collapsed when a tool wrote it.
+    folds: BTreeMap<(String, String), Fold>,
     /// How many columns of its font the code has room for, once the app said so.
     code_columns: Option<u32>,
     /// What the window shows, as of the last input. An input renews the part of it that it changes.
@@ -97,6 +102,7 @@ impl ChangeState {
             files: BTreeMap::new(),
             file: None,
             diff_style: DiffStyle::default(),
+            folds: BTreeMap::new(),
             code_columns: None,
             view: ChangeView::NoSelection,
             laid_out: 0,
@@ -216,7 +222,14 @@ impl ChangeState {
         let file = read.file(self.position_in(read)?)?;
         let key = DiffKey(self.laid_out + 1);
         let unseen = read.unseen_in(&file.view.path);
-        let diff = view::diff_view(file, unseen, self.layout(), key);
+        let row = self.subject.row()?.to_owned();
+        let chosen = self.folds.get(&(row, file.view.path.clone())).copied();
+        let fold = chosen.unwrap_or(if file.view.generated {
+            Fold::Collapsed
+        } else {
+            Fold::Expanded
+        });
+        let diff = view::diff_view(file, unseen, self.layout(), fold, key);
         let at = file.row;
         self.laid_out = key.0;
         Some((at, diff))
@@ -247,6 +260,17 @@ impl ChangeState {
             }
             ChangeCommand::LayOut { style } => {
                 self.keeping_the_layout(|change| change.diff_style = style);
+            }
+            ChangeCommand::ToggleFold => {
+                let ChangeView::Files(files) = &self.view else {
+                    return;
+                };
+                let Some(diff) = &files.diff else {
+                    return;
+                };
+                let file = (files.row.clone(), diff.path.clone());
+                self.folds.insert(file, diff.fold.toggled());
+                self.renew_the_diff();
             }
         }
     }

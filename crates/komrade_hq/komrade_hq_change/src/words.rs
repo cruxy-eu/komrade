@@ -2,7 +2,7 @@
 
 use komrade_review_diff::{FileStatus, LineRange};
 
-use crate::view::{ChangeView, HunkView};
+use crate::view::{ChangeView, DiffView, HIGHLIGHTED_UP_TO_LINES, HunkView, Syntax};
 
 /// What the window says where the files of the shown row would be, when it has none to show: a line, and a
 /// quieter one under it. Nothing while it shows files.
@@ -49,6 +49,27 @@ pub fn file_status(status: &FileStatus) -> Option<String> {
         FileStatus::Renamed { from } => Some(format!("moved from {from}")),
         FileStatus::Copied { from } => Some(format!("copied from {from}")),
     }
+}
+
+/// What the window says where the lines of a collapsed file would be: a line, and a quieter one under it.
+pub fn collapsed(diff: &DiffView) -> (&'static str, &'static str) {
+    if diff.generated {
+        (
+            "Generated file",
+            "A lockfile or a generated file starts collapsed. X or a click shows its lines.",
+        )
+    } else {
+        ("Collapsed", "X or a click shows its lines.")
+    }
+}
+
+/// What the head of a diff says of the file beyond what became of it: that a tool wrote it, and that it is too
+/// long for the colours of its syntax.
+pub fn remarks(diff: &DiffView) -> Vec<String> {
+    let generated = diff.generated.then(|| "generated".to_owned());
+    let plain = (diff.syntax == Syntax::Plain)
+        .then(|| format!("no colours over {HIGHLIGHTED_UP_TO_LINES} lines"));
+    generated.into_iter().chain(plain).collect()
 }
 
 /// The header of a hunk in one column, as a patch writes it: `@@ -38,14 +38,32 @@ impl Stream`.

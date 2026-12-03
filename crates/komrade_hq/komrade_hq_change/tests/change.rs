@@ -2,8 +2,9 @@
 
 use komrade_hq_change::{
     ChangeCommand, ChangeEvent, ChangeInput, ChangeState, ChangeView, ChangedFiles, CodeCell,
-    CodeRow, DiffStyle, FileStatus, FileView, FilesView, KEYMAP, Layout, LineKind, LineRange,
-    SPLIT_FROM_COLUMNS, Subject, TreeRow, UnseenLines, fixtures,
+    CodeRow, DiffStyle, DiffView, FileStatus, FileView, FilesView, Fold, HIGHLIGHTED_UP_TO_LINES,
+    KEYMAP, Layout, LineKind, LineRange, SPLIT_FROM_COLUMNS, Subject, Syntax, TreeRow, UnseenLines,
+    fixtures,
 };
 use std::sync::Arc;
 
@@ -260,6 +261,7 @@ fn a_file_is_listed_with_its_name_its_status_and_the_lines_it_gains_and_loses() 
                 added: 1,
                 removed: 1,
                 unseen: false,
+                generated: false,
             },
             &FileView {
                 path: GREETING.to_owned(),
@@ -269,6 +271,7 @@ fn a_file_is_listed_with_its_name_its_status_and_the_lines_it_gains_and_loses() 
                 added: 2,
                 removed: 1,
                 unseen: false,
+                generated: false,
             },
             &FileView {
                 path: FAREWELL.to_owned(),
@@ -278,6 +281,7 @@ fn a_file_is_listed_with_its_name_its_status_and_the_lines_it_gains_and_loses() 
                 added: 2,
                 removed: 0,
                 unseen: false,
+                generated: false,
             },
             &FileView {
                 path: GREETING_TEST.to_owned(),
@@ -287,6 +291,7 @@ fn a_file_is_listed_with_its_name_its_status_and_the_lines_it_gains_and_loses() 
                 added: 1,
                 removed: 1,
                 unseen: false,
+                generated: false,
             },
         ]
     );
@@ -355,7 +360,10 @@ fn the_hints_name_n_and_p_while_the_shown_row_has_files_and_the_keys_are_in_the_
 
     said(&mut change, GREETING_ROW, changed(GREETING_PATCH));
 
-    assert_eq!(change.hints(Focus::Commands), [NEXT_AND_PREVIOUS_FILE]);
+    assert_eq!(
+        change.hints(Focus::Commands),
+        [NEXT_AND_PREVIOUS_FILE, COLLAPSE]
+    );
     assert_eq!(change.hints(Focus::Text), []);
 }
 
@@ -697,4 +705,212 @@ fn every_line_that_the_fixtures_call_new_is_a_line_that_its_change_adds() {
 
         assert_eq!(marked, told, "the new lines of `{row}`");
     }
+}
+
+/// A change of a lockfile and of the manifest it locks.
+const LOCKED_PATCH: &str = "\
+diff --git a/Cargo.lock b/Cargo.lock
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -1,2 +1,2 @@
+ name = \"parsley\"
+-version = \"0.90.2\"
++version = \"0.91.0\"
+diff --git a/Cargo.toml b/Cargo.toml
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -1 +1 @@
+-parsley = \"0.90\"
++parsley = \"0.91\"
+";
+
+const LOCKFILE: &str = "Cargo.lock";
+const MANIFEST: &str = "Cargo.toml";
+
+const EXPAND: Hint = Hint {
+    keys: &["X"],
+    does: "expand",
+    kind: HintKind::Acts,
+};
+
+const COLLAPSE: Hint = Hint {
+    keys: &["X"],
+    does: "collapse",
+    kind: HintKind::Acts,
+};
+
+/// A window that shows the greeting row, whose change is the one of a lockfile and its manifest.
+fn at_the_lockfile() -> ChangeState {
+    let mut change = showing(pull_request(GREETING_ROW));
+    said(&mut change, GREETING_ROW, changed(LOCKED_PATCH));
+    change
+}
+
+fn diff(change: &ChangeState) -> DiffView {
+    files(change).diff.expect("a file I am at")
+}
+
+#[test]
+fn a_lockfile_starts_collapsed_with_its_header_and_its_counts_and_no_lines() {
+    let change = at_the_lockfile();
+
+    let diff = diff(&change);
+
+    assert_eq!(diff.path, LOCKFILE);
+    assert!(diff.generated);
+    assert_eq!(diff.fold, Fold::Collapsed);
+    assert_eq!((diff.added, diff.removed), (1, 1));
+    assert_eq!(diff.hunks, []);
+    assert_eq!(
+        (files(&change).added, files(&change).removed),
+        (2, 2),
+        "a collapsed file counts in what the change gains and loses"
+    );
+}
+
+#[test]
+fn a_file_that_nobody_generated_starts_expanded() {
+    let mut change = at_the_lockfile();
+
+    command(&mut change, ChangeCommand::NextFile);
+
+    let diff = diff(&change);
+    assert_eq!(diff.path, MANIFEST);
+    assert!(!diff.generated);
+    assert_eq!(diff.fold, Fold::Expanded);
+    assert_eq!(diff.hunks.len(), 1);
+}
+
+#[test]
+fn x_shows_the_lines_of_a_collapsed_file_and_hides_them_again() {
+    let mut change = at_the_lockfile();
+    assert_eq!(
+        command_for(&KEYMAP, "x", Focus::Commands),
+        Some(ChangeCommand::ToggleFold)
+    );
+    assert_eq!(command_for(&KEYMAP, "x", Focus::Text), None);
+    let collapsed = diff(&change).key;
+
+    command(&mut change, ChangeCommand::ToggleFold);
+    let expanded = diff(&change);
+    assert_eq!(expanded.fold, Fold::Expanded);
+    assert_eq!(expanded.hunks.len(), 1);
+    assert_ne!(expanded.key, collapsed, "it is another diff to draw");
+
+    command(&mut change, ChangeCommand::ToggleFold);
+    assert_eq!(diff(&change).fold, Fold::Collapsed);
+    assert_eq!(diff(&change).hunks, []);
+}
+
+#[test]
+fn any_file_can_be_collapsed() {
+    let mut change = at_the_lockfile();
+    command(&mut change, ChangeCommand::NextFile);
+
+    command(&mut change, ChangeCommand::ToggleFold);
+
+    let diff = diff(&change);
+    assert_eq!(diff.path, MANIFEST);
+    assert_eq!(diff.fold, Fold::Collapsed);
+    assert_eq!(diff.hunks, []);
+}
+
+#[test]
+fn a_file_stays_as_i_folded_it_while_i_am_elsewhere_and_when_its_change_is_said_again() {
+    let mut change = at_the_lockfile();
+    said(&mut change, FAREWELL_ROW, changed(FAREWELL_PATCH));
+    command(&mut change, ChangeCommand::ToggleFold);
+
+    command(&mut change, ChangeCommand::NextFile);
+    command(&mut change, ChangeCommand::PreviousFile);
+    assert_eq!(diff(&change).fold, Fold::Expanded, "after another file");
+
+    show(&mut change, pull_request(FAREWELL_ROW));
+    show(&mut change, pull_request(GREETING_ROW));
+    assert_eq!(diff(&change).fold, Fold::Expanded, "after another row");
+
+    said(&mut change, GREETING_ROW, changed(LOCKED_PATCH));
+    assert_eq!(
+        diff(&change).fold,
+        Fold::Expanded,
+        "after it was said again"
+    );
+
+    said(&mut change, FAREWELL_ROW, changed(LOCKED_PATCH));
+    show(&mut change, pull_request(FAREWELL_ROW));
+    assert_eq!(
+        diff(&change).fold,
+        Fold::Collapsed,
+        "the lockfile of another row is as its path says"
+    );
+}
+
+#[test]
+fn the_hints_name_x_by_what_it_does_to_the_file_i_am_at() {
+    let mut change = at_the_lockfile();
+    assert_eq!(
+        change.hints(Focus::Commands),
+        [NEXT_AND_PREVIOUS_FILE, EXPAND]
+    );
+
+    command(&mut change, ChangeCommand::ToggleFold);
+    assert_eq!(
+        change.hints(Focus::Commands),
+        [NEXT_AND_PREVIOUS_FILE, COLLAPSE]
+    );
+    assert_eq!(change.hints(Focus::Text), []);
+
+    said(&mut change, GREETING_ROW, changed(""));
+    assert_eq!(
+        change.hints(Focus::Commands),
+        [NEXT_AND_PREVIOUS_FILE],
+        "a change with no file has none to fold"
+    );
+}
+
+#[test]
+fn the_lockfile_of_the_fixtures_starts_collapsed() {
+    let lockfiles: Vec<String> = fixtures::changes()
+        .into_iter()
+        .filter_map(|fixture| {
+            let mut change = showing(pull_request("row"));
+            said(&mut change, "row", fixture.files);
+            let diff = diff(&change);
+            (diff.fold == Fold::Collapsed).then_some(diff.path)
+        })
+        .collect();
+
+    assert_eq!(lockfiles, [LOCKFILE]);
+}
+
+/// A change that adds one file of `lines` lines.
+fn a_new_file_of(lines: usize) -> ChangedFiles {
+    let mut patch = format!(
+        "diff --git a/src/long.rs b/src/long.rs\nnew file mode 100644\n--- /dev/null\n+++ b/src/long.rs\n@@ -0,0 +1,{lines} @@\n"
+    );
+    for line in 1..=lines {
+        patch.push_str(&format!("+const LINE_{line}: u32 = {line};\n"));
+    }
+    changed(&patch)
+}
+
+#[test]
+fn a_diff_is_read_for_its_colours_up_to_a_number_of_lines_and_is_plain_beyond() {
+    let mut change = showing(pull_request(GREETING_ROW));
+
+    said(
+        &mut change,
+        GREETING_ROW,
+        a_new_file_of(HIGHLIGHTED_UP_TO_LINES),
+    );
+    assert_eq!(diff(&change).syntax, Syntax::Coloured);
+
+    said(
+        &mut change,
+        GREETING_ROW,
+        a_new_file_of(HIGHLIGHTED_UP_TO_LINES + 1),
+    );
+    let diff = diff(&change);
+    assert_eq!(diff.syntax, Syntax::Plain);
+    assert_eq!(diff.hunks[0].rows.len(), HIGHLIGHTED_UP_TO_LINES + 1);
 }

@@ -44,6 +44,29 @@ The selection is the one change the window is about, and the file and the line I
 - **`N` and `P` go to the next and the previous file.**
   `2 of 3 new` in the strip says where I am.
 
+## Files
+
+The file tree lists the files of the selected change under their folders, and the code shows the diff of the file I am at.
+
+- **A lockfile or a generated file starts collapsed**, as on a forge.
+  A collapsed file shows its header, with what it gains and loses, and none of its lines.
+  `X` shows its lines, and so does a click where they would be; `X` again hides them.
+- **Any file can be collapsed**, with the same key.
+  A file stays as I left it while I look at other files and other changes, and when its change moves on.
+  It is not kept when the app quits.
+- **A tool wrote a file when its path says so.**
+  The rule is data of `komrade_hq_change`, `GENERATED`: the name of a lockfile in any folder, such as `Cargo.lock`, `package-lock.json`, `yarn.lock`, `pnpm-lock.yaml` and `go.sum`, and the end of a name that a tool emits, such as `.min.js`, `.js.map` and `.pb.go`.
+  A repository can say more with `linguist-generated` in its `.gitattributes`.
+  The app reads no repository yet, so it goes by the path alone.
+- **A long diff is drawn in one colour.**
+  Reading code for the colours of its syntax takes longer the more code there is, and the window waits for it.
+  The diff of one file is read up to 5000 lines, `HIGHLIGHTED_UP_TO_LINES`, and its head says so when it is longer.
+  The number is a constant until the settings exist, and a [setting](#settings) from then on.
+- **The window does no more work than what I look at asks for.**
+  What a change does to its files is worked out once, when the files arrive: the tree, and what each file and the whole change gain and lose.
+  Going to another file lays out the diff of that file and nothing else, and a collapsed file is not laid out at all.
+  The file tree and the code draw the rows that are in sight.
+
 ## The inbox list
 
 The app arranges what review hands it.
@@ -118,6 +141,7 @@ The bindings are fixed in the first version.
 |---|---|
 | `J` / `K` | Next and previous change |
 | `N` / `P` | Next and previous file |
+| `X` | Expand or collapse the file I am at |
 | `/` | Search the inbox |
 | `⌘K` | Command palette |
 | `⌘P` | Go to a file |
@@ -190,6 +214,7 @@ The app keeps the settings in a file of its own, `hq.toml`, in komrade's configu
 | Opening a change marks it read | Yes, or only once every file is viewed or I marked it seen | Yes |
 | Recently opened | How many changes are listed on top | 5 |
 | `undo_depth` | How many steps the undo history holds | 100 |
+| Colours of the syntax | Up to how many lines the diff of one file is read for them | 5000 |
 
 Settings are the app's own.
 Review knows none of them: the app turns "opening marks it read" into the operation that [sets a read mark](reviewing.md#read-mark).

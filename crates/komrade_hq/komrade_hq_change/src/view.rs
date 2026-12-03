@@ -63,6 +63,8 @@ pub struct FileView {
     pub removed: u32,
     /// Whether it has a line that is new since my last look.
     pub unseen: bool,
+    /// Whether a tool wrote it, as its path tells. The diff of such a file starts collapsed.
+    pub generated: bool,
 }
 
 /// The diff of one file, laid out.
@@ -76,10 +78,50 @@ pub struct DiffView {
     pub removed: u32,
     /// Whether the file is no text. It has no hunks then.
     pub binary: bool,
+    /// Whether a tool wrote the file, as its path tells.
+    pub generated: bool,
+    /// Whether its lines are shown.
+    pub fold: Fold,
+    /// Whether its code is read for the colours of its syntax.
+    pub syntax: Syntax,
     /// How its hunks are laid out.
     pub layout: Layout,
+    /// Its hunks, laid out. A collapsed file has none: its lines are laid out when they are shown.
     pub hunks: Vec<HunkView>,
 }
+
+/// Whether the lines of a file are shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Fold {
+    /// Its header, and its lines under it.
+    Expanded,
+    /// Its header alone, with what it gains and loses.
+    Collapsed,
+}
+
+impl Fold {
+    /// The other one.
+    pub(crate) fn toggled(self) -> Self {
+        match self {
+            Self::Expanded => Self::Collapsed,
+            Self::Collapsed => Self::Expanded,
+        }
+    }
+}
+
+/// Whether the code of a diff is read for the colours of its syntax.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Syntax {
+    Coloured,
+    /// The diff has more lines than [`HIGHLIGHTED_UP_TO_LINES`], and is drawn in one colour.
+    Plain,
+}
+
+/// How many lines the diff of one file may have and still be read for the colours of its syntax.
+///
+/// Reading code takes the longer the more of it there is, and the window waits for it.
+/// It is a constant until the settings exist, and a setting from then on.
+pub const HIGHLIGHTED_UP_TO_LINES: usize = 5_000;
 
 /// What tells one diff from another: the state gives each diff that it lays out a key of its own.
 ///
@@ -121,14 +163,30 @@ pub struct CodeCell {
     pub text: Arc<str>,
 }
 
-/// The diff of `file` in `layout`, under `key`.
+/// The diff of `file` in `layout`, under `key`, with its lines shown or not as `fold` says.
 pub(crate) fn diff_view<'a>(
     file: ListedFile<'_>,
     unseen: impl Iterator<Item = &'a UnseenLines>,
     layout: Layout,
+    fold: Fold,
     key: DiffKey,
 ) -> DiffView {
     let unseen: Vec<&UnseenLines> = unseen.collect();
+    let lines: usize = file
+        .patch
+        .hunks()
+        .iter()
+        .map(|hunk| hunk.lines().len())
+        .sum();
+    let hunks = match fold {
+        Fold::Collapsed => Vec::new(),
+        Fold::Expanded => file
+            .patch
+            .hunks()
+            .iter()
+            .map(|hunk| hunk_view(hunk, layout, &unseen))
+            .collect(),
+    };
     DiffView {
         key,
         path: file.view.path.clone(),
@@ -136,13 +194,15 @@ pub(crate) fn diff_view<'a>(
         added: file.view.added,
         removed: file.view.removed,
         binary: file.patch.is_binary(),
+        generated: file.view.generated,
+        fold,
+        syntax: if lines > HIGHLIGHTED_UP_TO_LINES {
+            Syntax::Plain
+        } else {
+            Syntax::Coloured
+        },
         layout,
-        hunks: file
-            .patch
-            .hunks()
-            .iter()
-            .map(|hunk| hunk_view(hunk, layout, &unseen))
-            .collect(),
+        hunks,
     }
 }
 

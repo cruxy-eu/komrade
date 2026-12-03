@@ -15,7 +15,7 @@ use super::code::{Painted, PaintedCell, PaintedLine};
 use super::files::lines;
 use crate::files::DiffStyle;
 use crate::state::ChangeCommand;
-use crate::view::DiffView;
+use crate::view::{DiffView, Fold};
 use crate::words;
 
 /// The height of a line of code of the mockup.
@@ -45,7 +45,15 @@ pub(super) fn diff(
     let (Some(diff), Some(painted)) = (diff, painted) else {
         return part.child(nothing("No files", "This change has no file.", theme));
     };
-    let body = if diff.binary {
+    let body = if diff.fold == Fold::Collapsed {
+        let (line, under) = words::collapsed(diff);
+        let run = Rc::clone(run);
+        nothing(line, under, theme)
+            .id("expand")
+            .cursor_pointer()
+            .on_click(move |_, window, cx| run(ChangeCommand::ToggleFold, window, cx))
+            .into_any_element()
+    } else if diff.binary {
         nothing(
             "No text",
             "This file is no text, so it has no lines to show.",
@@ -62,6 +70,14 @@ pub(super) fn diff(
 
 /// The head of the code: the path of the file, what it gains and loses, and the two layouts.
 fn head(diff: &DiffView, theme: &Theme, run: &Run) -> impl IntoElement + use<> {
+    let quiet = |words: String| {
+        div()
+            .min_w_0()
+            .truncate()
+            .text_size(theme.small_size)
+            .text_color(theme.muted)
+            .child(words)
+    };
     div()
         .flex()
         .flex_none()
@@ -81,14 +97,8 @@ fn head(diff: &DiffView, theme: &Theme, run: &Run) -> impl IntoElement + use<> {
                 .child(diff.path.clone()),
         )
         .child(lines(diff.added, diff.removed, theme).text_size(theme.small_size))
-        .children(words::file_status(&diff.status).map(|status| {
-            div()
-                .min_w_0()
-                .truncate()
-                .text_size(theme.small_size)
-                .text_color(theme.muted)
-                .child(status)
-        }))
+        .children(words::file_status(&diff.status).map(quiet))
+        .children(words::remarks(diff).into_iter().map(quiet))
         .child(
             div()
                 .ml_auto()

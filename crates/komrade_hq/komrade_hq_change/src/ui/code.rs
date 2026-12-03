@@ -16,7 +16,7 @@ use gpui_component::input::HighlightStyleResolver;
 use komrade_hq_theme::Theme;
 use komrade_review_diff::LineKind;
 
-use crate::view::{CodeCell, CodeRow, DiffKey, DiffView};
+use crate::view::{CodeCell, CodeRow, DiffKey, DiffView, Syntax};
 use crate::words;
 
 /// The parts of one line that have a colour of their own, by their bytes in the line.
@@ -64,8 +64,13 @@ impl Painted {
                 .collect::<Vec<&str>>()
         };
         let language = language(&diff.path);
-        let mut old = coloured(&cells(|row| row.old.as_ref()), language, theme).into_iter();
-        let mut new = coloured(&cells(|row| row.new.as_ref()), language, theme).into_iter();
+        // A side that is not read has no colours to hand out, and each of its lines is drawn in one.
+        let colours = |side: fn(&CodeRow) -> Option<&CodeCell>| match diff.syntax {
+            Syntax::Coloured => coloured(&cells(side), language, theme),
+            Syntax::Plain => Vec::new(),
+        };
+        let mut old = colours(|row| row.old.as_ref()).into_iter();
+        let mut new = colours(|row| row.new.as_ref()).into_iter();
         let paint = |cell: &CodeCell, colours: Option<Colours>| PaintedCell {
             number: cell.number,
             kind: cell.kind,
@@ -122,7 +127,7 @@ fn coloured(lines: &[&str], language: &str, theme: &Theme) -> Vec<Colours> {
     // A highlighter is made for each text: one that read another text takes the next one for an edit of it.
     let mut highlighter = SyntaxHighlighter::new(language);
     highlighter.update(None, &Rope::from_str(&text), None);
-    let styles = highlighter.styles(&(0..text.len()), &Syntax(theme));
+    let styles = highlighter.styles(&(0..text.len()), &Tokens(theme));
     let mut coloured = Vec::with_capacity(lines.len());
     let mut start = 0;
     let mut first = 0;
@@ -187,9 +192,9 @@ fn as_a_type(style: HighlightStyle, theme: &Theme) -> HighlightStyle {
 /// The colours of code: what a grammar calls a part of it, as a token of the theme.
 /// What the mockup gives no colour, such as the name of a field or of a method that is called, keeps the colour
 /// of code.
-struct Syntax<'a>(&'a Theme);
+struct Tokens<'a>(&'a Theme);
 
-impl HighlightStyleResolver for Syntax<'_> {
+impl HighlightStyleResolver for Tokens<'_> {
     fn style(&self, name: &str) -> Option<HighlightStyle> {
         let theme = self.0;
         let colour = |colour| HighlightStyle {
@@ -228,7 +233,7 @@ mod tests {
     use gpui::Hsla;
     use komrade_review_diff::{FileStatus, Layout, LineRange};
 
-    use crate::view::HunkView;
+    use crate::view::{Fold, HunkView};
 
     use super::*;
 
@@ -391,6 +396,9 @@ mod tests {
             added: 1,
             removed: 1,
             binary: false,
+            generated: false,
+            fold: Fold::Expanded,
+            syntax: Syntax::Coloured,
             layout: Layout::Split,
             hunks: vec![HunkView {
                 old: LineRange { start: 1, count: 2 },
@@ -412,11 +420,22 @@ mod tests {
         let painted = Painted::of(&diff, &theme);
 
         assert!(painted.is_of(&diff));
-        let laid_out_again = DiffView {
+        let too_long = DiffView {
             key: DiffKey(2),
+            syntax: Syntax::Plain,
             ..diff.clone()
         };
-        assert!(!painted.is_of(&laid_out_again));
+        assert!(!painted.is_of(&too_long));
+        let plain = Painted::of(&too_long, &theme);
+        let has_colours = |line: &PaintedLine| match line {
+            PaintedLine::Hunk { .. } => false,
+            PaintedLine::Code { old, new } => [old, new]
+                .into_iter()
+                .flatten()
+                .any(|cell| !cell.colours.is_empty()),
+        };
+        assert_eq!(plain.lines().len(), painted.lines().len());
+        assert!(!plain.lines().iter().any(has_colours));
         let lines = painted.lines();
         let [
             PaintedLine::Hunk { both, old, new },

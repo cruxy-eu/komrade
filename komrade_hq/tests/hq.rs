@@ -185,11 +185,16 @@ fn a_key_runs_the_command_of_the_feature_that_binds_it_and_is_text_in_the_search
         hq.command_for("n"),
         Some(Command::Change(ChangeCommand::NextFile))
     );
+    assert_eq!(
+        hq.command_for("x"),
+        Some(Command::Change(ChangeCommand::ToggleFold))
+    );
 
     in_the_inbox(&mut hq, InboxCommand::OpenSearch);
     assert_eq!(hq.focus(), Focus::Text);
     assert_eq!(hq.command_for("j"), None);
     assert_eq!(hq.command_for("n"), None);
+    assert_eq!(hq.command_for("x"), None);
     assert_eq!(
         hq.command_for("enter"),
         Some(Command::Inbox(InboxCommand::KeepSearch))
@@ -222,7 +227,7 @@ fn the_hints_name_the_keys_that_move_before_the_keys_that_act() {
     );
 
     in_the_inbox(&mut hq, InboxCommand::NextRow);
-    assert_eq!(caps(&hq), ["J", "K", "N", "P", "/"]);
+    assert_eq!(caps(&hq), ["J", "K", "N", "P", "/", "X"]);
 
     in_the_inbox(&mut hq, InboxCommand::OpenSearch);
     assert_eq!(caps(&hq), ["↵", "esc"]);
@@ -234,5 +239,5 @@ fn the_hints_name_the_keys_that_move_before_the_keys_that_act() {
         },
     );
     in_the_inbox(&mut hq, InboxCommand::KeepSearch);
-    assert_eq!(caps(&hq), ["J", "K", "N", "P", "/", "esc"]);
+    assert_eq!(caps(&hq), ["J", "K", "N", "P", "/", "esc", "X"]);
 }

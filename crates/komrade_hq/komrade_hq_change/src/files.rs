@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use komrade_review_diff::{FilePatch, Layout, Patch};
 
+use crate::generated::is_generated;
 use crate::view::{FileView, TreeRow};
 
 /// What a row changes, as the state is told.
@@ -196,6 +197,7 @@ fn file_view(file: &FilePatch, unseen: bool) -> FileView {
         added: file.added(),
         removed: file.removed(),
         unseen,
+        generated: is_generated(file.path()),
     }
 }
 

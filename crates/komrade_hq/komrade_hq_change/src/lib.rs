@@ -14,6 +14,8 @@
 //! | [`Subject`] | The row whose change is shown, as the rest of the app names it. |
 //! | [`ChangeEvent`] | What happened in it: I came to another file. |
 //! | [`ChangeView`] | What the window shows: the files as a tree, and the diff of the file I am at, laid out. |
+//! | [`GENERATED`], [`is_generated`] | Which files a tool wrote, by their path: their diff starts collapsed. |
+//! | [`HIGHLIGHTED_UP_TO_LINES`] | How long a diff may be and still get the colours of its syntax. |
 //! | [`ChangedFiles`], [`DiffStyle`] | What a row changes, as the state is told, and how I want a diff laid out. |
 //! | [`KEYMAP`] | Which key runs which command of the change, and where. |
 //! | [`words`] | What the view says in words. |
@@ -54,6 +56,7 @@
 
 mod files;
 pub mod fixtures;
+mod generated;
 mod keymap;
 mod state;
 mod view;
@@ -63,9 +66,13 @@ pub mod words;
 pub mod ui;
 
 pub use files::{ChangedFiles, DiffStyle, SPLIT_FROM_COLUMNS, UnseenLines};
+pub use generated::{GENERATED, GeneratedPath, is_generated};
 pub use keymap::KEYMAP;
 pub use state::{ChangeCommand, ChangeEvent, ChangeInput, ChangeState, Subject};
-pub use view::{ChangeView, CodeCell, CodeRow, DiffView, FileView, FilesView, HunkView, TreeRow};
+pub use view::{
+    ChangeView, CodeCell, CodeRow, DiffKey, DiffView, FileView, FilesView, Fold,
+    HIGHLIGHTED_UP_TO_LINES, HunkView, Syntax, TreeRow,
+};
 
 /// The words of a diff that the view is made of: they are `komrade_review_diff`'s.
 pub use komrade_review_diff::{FileStatus, Layout, LineKind, LineRange};
