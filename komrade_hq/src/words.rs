@@ -4,7 +4,9 @@
 //! A moment is written in the zone of the offset that is handed in: the window knows the zone, and this does not.
 
 use chrono::{DateTime, FixedOffset};
-use komrade_hq_state::{ChecksView, Connection, FileStatus, HunkView, LineRange, StackView, Work};
+use komrade_hq_state::{
+    ChangeView, ChecksView, Connection, FileStatus, HunkView, LineRange, StackView,
+};
 use komrade_review_client::{Concern, ForgeError, Source, SourceStatus, Timestamp};
 
 /// How the stream stands, in a word or two, for the corner of the window.
@@ -96,19 +98,19 @@ pub fn concern(concern: Concern) -> &'static str {
 
 /// What the window says where the files of the selected row would be, when it has none to show: a line, and a
 /// quieter one under it. Nothing while it shows files.
-pub fn no_files(work: &Work) -> Option<(&'static str, &'static str)> {
-    match work {
-        Work::Files(_) => None,
-        Work::Nothing => Some(("Nothing selected", "J and K move through the inbox.")),
-        Work::NoPullRequest => Some((
+pub fn no_files(change: &ChangeView) -> Option<(&'static str, &'static str)> {
+    match change {
+        ChangeView::Files(_) => None,
+        ChangeView::NoSelection => Some(("Nothing selected", "J and K move through the inbox.")),
+        ChangeView::NoPullRequest => Some((
             "No pull request",
             "This row has no pull request, so there is no change to show.",
         )),
-        Work::NotRead => Some((
+        ChangeView::Waiting => Some((
             "No diff yet",
             "Review does not say yet what a change does to its files.",
         )),
-        Work::Unreadable => Some(("No diff", "What review said of this change is no patch.")),
+        ChangeView::Unreadable => Some(("No diff", "What review said of this change is no patch.")),
     }
 }
 
@@ -366,12 +368,12 @@ mod tests {
     #[test]
     fn the_window_says_why_it_shows_no_files() {
         let said = [
-            Work::Nothing,
-            Work::NoPullRequest,
-            Work::NotRead,
-            Work::Unreadable,
+            ChangeView::NoSelection,
+            ChangeView::NoPullRequest,
+            ChangeView::Waiting,
+            ChangeView::Unreadable,
         ]
-        .map(|work| no_files(&work).map(|(line, _)| line));
+        .map(|change| no_files(&change).map(|(line, _)| line));
 
         assert_eq!(
             said,

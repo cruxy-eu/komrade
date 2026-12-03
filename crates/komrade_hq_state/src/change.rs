@@ -9,13 +9,13 @@ use crate::hq::Hq;
 
 /// What the window shows of what the selected row changes.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Work {
+pub enum ChangeView {
     /// No row is selected.
-    Nothing,
+    NoSelection,
     /// The selected row has no pull request, so it names no change.
     NoPullRequest,
     /// Nothing said yet what the selected row changes.
-    NotRead,
+    Waiting,
     /// What was said of the selected row is no patch.
     Unreadable,
     Files(FilesView),
@@ -110,14 +110,14 @@ pub struct CodeCell {
     pub text: String,
 }
 
-pub(crate) fn of(hq: &Hq, selected: Option<&Row>) -> Work {
+pub(crate) fn of(hq: &Hq, selected: Option<&Row>) -> ChangeView {
     let Some(row) = selected else {
-        return Work::Nothing;
+        return ChangeView::NoSelection;
     };
     match hq.files_of(&row.id) {
-        None if row.pull_request().is_none() => Work::NoPullRequest,
-        None => Work::NotRead,
-        Some(Files::Unreadable) => Work::Unreadable,
+        None if row.pull_request().is_none() => ChangeView::NoPullRequest,
+        None => ChangeView::Waiting,
+        Some(Files::Unreadable) => ChangeView::Unreadable,
         Some(files @ Files::Read { patch, unseen }) => {
             let at = hq.file_in(files);
             let mut tree = Vec::new();
@@ -134,7 +134,7 @@ pub(crate) fn of(hq: &Hq, selected: Option<&Row>) -> Work {
                 );
             }
             let layout = hq.layout();
-            Work::Files(FilesView {
+            ChangeView::Files(FilesView {
                 count: patch.files().len(),
                 added: patch.files().iter().map(FilePatch::added).sum(),
                 removed: patch.files().iter().map(FilePatch::removed).sum(),

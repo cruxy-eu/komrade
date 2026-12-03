@@ -1,7 +1,7 @@
 //! What the selected row changes: its files beside the diff of the file I am at, or why there is none to show.
 
 use gpui::{Context, IntoElement, div, prelude::*};
-use komrade_hq_state::{View, Work};
+use komrade_hq_state::{ChangeView, View};
 
 use super::bits::nothing;
 use super::{diff, files};
@@ -10,7 +10,7 @@ use crate::theme::Theme;
 use crate::window::HqWindow;
 use crate::words;
 
-pub(crate) fn work(
+pub(crate) fn change(
     window: &HqWindow,
     view: &View,
     painted: Option<&Painted>,
@@ -18,8 +18,8 @@ pub(crate) fn work(
     cx: &mut Context<HqWindow>,
 ) -> impl IntoElement {
     let part = div().flex_1().min_h_0().flex();
-    match &view.work {
-        Work::Files(changed) => {
+    match &view.change {
+        ChangeView::Files(changed) => {
             part.child(files::files(window, changed, theme, cx))
                 .child(diff::diff(
                     window,

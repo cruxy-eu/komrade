@@ -2,9 +2,9 @@
 
 use komrade_control_api::{Revision, RunId, Snapshot, StreamMessage};
 use komrade_hq_state::{
-    ChangedFiles, CodeCell, CodeRow, Command, DiffStyle, FileStatus, FileView, FilesView, Focus,
-    Hint, Hq, Input, Layout, LineKind, LineRange, SPLIT_FROM_COLUMNS, TreeRow, UnseenLines, Work,
-    fixtures,
+    ChangeView, ChangedFiles, CodeCell, CodeRow, Command, DiffStyle, FileStatus, FileView,
+    FilesView, Focus, Hint, Hq, Input, Layout, LineKind, LineRange, SPLIT_FROM_COLUMNS, TreeRow,
+    UnseenLines, fixtures,
 };
 use komrade_review_api::{Attachment, Checks, Group, Inbox, PullRequest, Row, Timestamp};
 
@@ -175,8 +175,8 @@ fn resized(hq: &mut Hq, columns: u32) {
 }
 
 fn files(hq: &Hq) -> FilesView {
-    match hq.view().work {
-        Work::Files(files) => files,
+    match hq.view().change {
+        ChangeView::Files(files) => files,
         other => panic!("the files of the selected row, and not {other:?}"),
     }
 }
@@ -223,24 +223,24 @@ const NEXT_AND_PREVIOUS_FILE: Hint = Hint {
 };
 
 #[test]
-fn a_window_with_no_row_selected_shows_no_work() {
+fn a_window_with_no_row_selected_shows_no_change() {
     let hq = Hq::new();
 
-    assert_eq!(hq.view().work, Work::Nothing);
+    assert_eq!(hq.view().change, ChangeView::NoSelection);
 }
 
 #[test]
 fn a_row_with_no_pull_request_names_no_change() {
     let hq = holding(vec![plain_row(SCRATCH_ROW)]);
 
-    assert_eq!(hq.view().work, Work::NoPullRequest);
+    assert_eq!(hq.view().change, ChangeView::NoPullRequest);
 }
 
 #[test]
-fn a_row_whose_files_nothing_said_is_not_read() {
+fn a_row_whose_files_nothing_said_yet_is_waiting() {
     let hq = holding(vec![row_with_pull_request(GREETING_ROW, 7)]);
 
-    assert_eq!(hq.view().work, Work::NotRead);
+    assert_eq!(hq.view().change, ChangeView::Waiting);
 }
 
 #[test]
@@ -253,7 +253,7 @@ fn what_is_no_patch_is_unreadable() {
         changed("@@ -1 +1 @@\n-a hunk of no file\n+at all\n"),
     );
 
-    assert_eq!(hq.view().work, Work::Unreadable);
+    assert_eq!(hq.view().change, ChangeView::Unreadable);
 }
 
 #[test]
@@ -265,7 +265,7 @@ fn what_is_said_of_another_row_does_not_show_under_the_selected_one() {
 
     said(&mut hq, FAREWELL_ROW, changed(FAREWELL_PATCH));
 
-    assert_eq!(hq.view().work, Work::NotRead);
+    assert_eq!(hq.view().change, ChangeView::Waiting);
 }
 
 #[test]
@@ -648,10 +648,10 @@ fn every_pull_request_of_the_fixtures_has_files_that_read_and_no_other_row_has()
         .collect();
     for (row, has_pull_request) in &rows {
         command(&mut hq, Command::SelectRow { row: row.clone() });
-        match (hq.view().work, has_pull_request) {
-            (Work::Files(files), true) => assert!(files.count > 0, "`{row}` changes a file"),
-            (Work::NoPullRequest, false) => {}
-            (work, _) => panic!("`{row}` shows {work:?}"),
+        match (hq.view().change, has_pull_request) {
+            (ChangeView::Files(files), true) => assert!(files.count > 0, "`{row}` changes a file"),
+            (ChangeView::NoPullRequest, false) => {}
+            (change, _) => panic!("`{row}` shows {change:?}"),
         }
     }
     let with_pull_request = rows.iter().filter(|(_, has)| *has).count();

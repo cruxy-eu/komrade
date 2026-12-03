@@ -11,7 +11,7 @@ use gpui::{
     font, prelude::*, px, relative,
 };
 use gpui_component::input::{InputEvent, InputState};
-use komrade_hq_state::{Command, Focus, Hq, Input, TreeRow, View, Work, fixtures};
+use komrade_hq_state::{ChangeView, Command, Focus, Hq, Input, TreeRow, View, fixtures};
 use komrade_review_client::Timestamp;
 
 use crate::code::Painted;
@@ -245,7 +245,7 @@ impl HqWindow {
         }
         self.reading = reading;
         self.code.scroll_to_item(0, ScrollStrategy::Top);
-        let Work::Files(files) = &view.work else {
+        let ChangeView::Files(files) = &view.change else {
             return;
         };
         let at = files
@@ -259,9 +259,12 @@ impl HqWindow {
 
     /// The diff that the state shows, painted. It is painted once for as long as the state shows it.
     fn paint(&mut self, view: &View, theme: &Theme) {
-        let diff = match &view.work {
-            Work::Files(files) => files.diff.as_ref(),
-            Work::Nothing | Work::NoPullRequest | Work::NotRead | Work::Unreadable => None,
+        let diff = match &view.change {
+            ChangeView::Files(files) => files.diff.as_ref(),
+            ChangeView::NoSelection
+            | ChangeView::NoPullRequest
+            | ChangeView::Waiting
+            | ChangeView::Unreadable => None,
         };
         let painted = self.painted.take().zip(diff);
         self.painted = match painted {
@@ -288,7 +291,7 @@ impl HqWindow {
 
 /// The selected row and the file I am at in it, when the window shows the diff of one.
 fn reading(view: &View) -> Option<(String, String)> {
-    let Work::Files(files) = &view.work else {
+    let ChangeView::Files(files) = &view.change else {
         return None;
     };
     let rows = view.inbox.groups.iter().flat_map(|group| &group.rows);
@@ -340,7 +343,13 @@ impl Render for HqWindow {
                             .flex()
                             .flex_col()
                             .child(parts::strip(view.strip.as_ref(), &theme))
-                            .child(parts::work(self, &view, self.painted.as_ref(), &theme, cx))
+                            .child(parts::change(
+                                self,
+                                &view,
+                                self.painted.as_ref(),
+                                &theme,
+                                cx,
+                            ))
                             .child(parts::hints(&view.hints, &theme)),
                     ),
             )
