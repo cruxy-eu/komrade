@@ -29,6 +29,15 @@ ci: (fmt "--check") checks clippy test
 checks *names:
     cargo xtask {{names}}
 
+# komrade HQ, the desktop app; `just hq --fixtures` runs it without a daemon
+hq *args:
+    cargo run --package komrade_hq -- {{args}}
+
+# Lint and test komrade HQ, whose window builds on macOS alone; CI runs it there
+hq-checks:
+    cargo clippy --package komrade_hq --all-targets
+    cargo test --package komrade_hq
+
 # Install komrade with the release console embedded
 install: console-release
     cargo install --path komrade --features embed-console

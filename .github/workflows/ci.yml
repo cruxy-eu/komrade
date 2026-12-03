@@ -103,11 +103,24 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install --yes tmux
       - run: just test
 
+  # The window of komrade HQ builds on macOS alone: on another system `komrade_hq` holds none of it,
+  # so the jobs above lint and test the rest of that crate, and this one the window.
+  hq:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4
+      - run: just hq-checks
+
   # GitHub reads a skipped required job as passed, so this job runs always and fails unless every job succeeded.
   ci-success:
     name: CI
     if: always()
-    needs: [fmt, xtask, check, clippy, test]
+    needs: [fmt, xtask, check, clippy, test, hq]
     runs-on: ubuntu-latest
     steps:
       - name: Every job passed

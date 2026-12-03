@@ -1,0 +1,112 @@
+//! The icons of the mockup, drawn in the colour of the text around them.
+
+use std::borrow::Cow;
+
+use gpui::{AssetSource, Hsla, SharedString, Styled, Svg, px, svg};
+
+/// One icon of the mockup `docs/specs/pr-review-v2.html`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Icon {
+    PullRequest,
+    Draft,
+    Check,
+    Failed,
+    Running,
+    Session,
+    Branch,
+    File,
+    Chevron,
+    Search,
+}
+
+/// Every icon, with the path it is asked for by and what it draws.
+const ICONS: [(Icon, &str, &[u8]); 10] = [
+    (
+        Icon::PullRequest,
+        "icons/pull-request.svg",
+        include_bytes!("../assets/icons/pull-request.svg"),
+    ),
+    (
+        Icon::Draft,
+        "icons/draft.svg",
+        include_bytes!("../assets/icons/draft.svg"),
+    ),
+    (
+        Icon::Check,
+        "icons/check.svg",
+        include_bytes!("../assets/icons/check.svg"),
+    ),
+    (
+        Icon::Failed,
+        "icons/failed.svg",
+        include_bytes!("../assets/icons/failed.svg"),
+    ),
+    (
+        Icon::Running,
+        "icons/running.svg",
+        include_bytes!("../assets/icons/running.svg"),
+    ),
+    (
+        Icon::Session,
+        "icons/session.svg",
+        include_bytes!("../assets/icons/session.svg"),
+    ),
+    (
+        Icon::Branch,
+        "icons/branch.svg",
+        include_bytes!("../assets/icons/branch.svg"),
+    ),
+    (
+        Icon::File,
+        "icons/file.svg",
+        include_bytes!("../assets/icons/file.svg"),
+    ),
+    (
+        Icon::Chevron,
+        "icons/chevron.svg",
+        include_bytes!("../assets/icons/chevron.svg"),
+    ),
+    (
+        Icon::Search,
+        "icons/search.svg",
+        include_bytes!("../assets/icons/search.svg"),
+    ),
+];
+
+impl Icon {
+    fn path(self) -> &'static str {
+        ICONS
+            .iter()
+            .find(|(icon, _, _)| *icon == self)
+            .map_or("", |(_, path, _)| path)
+    }
+
+    /// The icon at the size of the mockup, 14 pixels, in `colour`.
+    pub fn in_colour(self, colour: Hsla) -> Svg {
+        svg()
+            .path(self.path())
+            .size(px(14.))
+            .flex_none()
+            .text_color(colour)
+    }
+}
+
+/// The icons, as the source of the app's assets. They are part of the binary.
+pub struct Assets;
+
+impl AssetSource for Assets {
+    fn load(&self, path: &str) -> gpui::Result<Option<Cow<'static, [u8]>>> {
+        Ok(ICONS
+            .iter()
+            .find(|(_, known, _)| *known == path)
+            .map(|(_, _, drawing)| Cow::Borrowed(*drawing)))
+    }
+
+    fn list(&self, path: &str) -> gpui::Result<Vec<SharedString>> {
+        Ok(ICONS
+            .iter()
+            .filter(|(_, known, _)| known.starts_with(path))
+            .map(|(_, known, _)| SharedString::from(*known))
+            .collect())
+    }
+}
