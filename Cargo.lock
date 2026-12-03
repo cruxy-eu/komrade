@@ -7250,6 +7250,7 @@ dependencies = [
  "komrade-kernel",
  "komrade_control_api",
  "komrade_review_api",
+ "komrade_review_diff",
 ]
 
 [[package]]
@@ -7282,6 +7283,13 @@ dependencies = [
  "komrade_control_api",
  "komrade_control_client",
  "komrade_review_api",
+]
+
+[[package]]
+name = "komrade_review_diff"
+version = "0.1.0"
+dependencies = [
+ "thiserror 2.0.17",
 ]
 
 [[package]]
