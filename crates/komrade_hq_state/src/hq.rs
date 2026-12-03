@@ -1,9 +1,13 @@
 //! The state of one window: the inbox it holds, where the selection is, and how its stream stands.
 
+use std::collections::BTreeMap;
+
 use komrade_control_api::{Revision, RunId, StreamMessage};
 use komrade_review_api::{Inbox, InboxChange, Refresh, Timestamp};
+use komrade_review_diff::Layout;
 
 use crate::arrange::{self, Filter};
+use crate::files::{ChangedFiles, DiffStyle, Files};
 use crate::keymap::{self, Focus};
 use crate::view::{self, View};
 
@@ -25,6 +29,10 @@ pub enum Input {
     StreamRefused(Refusal),
     /// The stream of review ended after it was open.
     StreamEnded,
+    /// What the row `row` changes was said.
+    Files { row: String, files: ChangedFiles },
+    /// The code has room for `columns` columns of its font.
+    CodeResized { columns: u32 },
 }
 
 /// Something I did.
@@ -46,6 +54,14 @@ pub enum Command {
     CloseSearch,
     /// List the items that `filter` keeps.
     Show { filter: Filter },
+    /// Go to the file after the one I am at, in the selected row.
+    NextFile,
+    /// Go to the file before the one I am at, in the selected row.
+    PreviousFile,
+    /// Go to the file at `path`, in the selected row.
+    SelectFile { path: String },
+    /// Lay the diff out in `style`.
+    LayOut { style: DiffStyle },
 }
 
 /// What the shell does for the state.
@@ -107,6 +123,13 @@ pub struct Hq {
     selected: Option<String>,
     filter: Filter,
     search: Option<Search>,
+    /// What each row changes, by the name of the row, as far as it was said.
+    files: BTreeMap<String, Files>,
+    /// The path of the file I am at in the selected row. With none, I am at its first file.
+    file: Option<String>,
+    diff_style: DiffStyle,
+    /// How many columns of its font the code has room for, once the shell said so.
+    code_columns: Option<u32>,
 }
 
 impl Default for Hq {
@@ -126,11 +149,25 @@ impl Hq {
             selected: None,
             filter: Filter::All,
             search: None,
+            files: BTreeMap::new(),
+            file: None,
+            diff_style: DiffStyle::default(),
+            code_columns: None,
         }
     }
 
     /// Takes in one input at the moment `now`, and returns what the shell has to do.
     pub fn handle(&mut self, input: Input, now: Timestamp) -> Vec<Effect> {
+        let selected = self.selected.clone();
+        let effects = self.take_in(input, now);
+        // A row opens on its first file.
+        if self.selected != selected {
+            self.file = None;
+        }
+        effects
+    }
+
+    fn take_in(&mut self, input: Input, now: Timestamp) -> Vec<Effect> {
         match input {
             Input::WindowOpened => vec![Effect::Follow],
             Input::WindowActivated => match self.connection {
@@ -158,6 +195,14 @@ impl Hq {
             Input::StreamEnded => {
                 self.connection = Connection::Connecting;
                 vec![Effect::Follow]
+            }
+            Input::Files { row, files } => {
+                self.files.insert(row, Files::read(files));
+                Vec::new()
+            }
+            Input::CodeResized { columns } => {
+                self.code_columns = Some(columns);
+                Vec::new()
             }
         }
     }
@@ -202,6 +247,25 @@ impl Hq {
 
     pub(crate) fn search(&self) -> Option<&Search> {
         self.search.as_ref()
+    }
+
+    /// What was said of what the row `row` changes.
+    pub(crate) fn files_of(&self, row: &str) -> Option<&Files> {
+        self.files.get(row)
+    }
+
+    /// The path of the file I am at among `files`: the one I went to, or the first one.
+    pub(crate) fn file_in<'a>(&self, files: &'a Files) -> Option<&'a str> {
+        let paths = files.paths();
+        let went_to = paths
+            .iter()
+            .find(|path| Some(**path) == self.file.as_deref());
+        went_to.or(paths.first()).copied()
+    }
+
+    /// How a diff is laid out now.
+    pub(crate) fn layout(&self) -> Layout {
+        self.diff_style.layout(self.code_columns)
     }
 
     /// The words of the search, or none without a search.
@@ -268,7 +332,39 @@ impl Hq {
             },
             Command::CloseSearch => self.keeping_the_selection(|hq| hq.search = None),
             Command::Show { filter } => self.keeping_the_selection(|hq| hq.filter = filter),
+            Command::NextFile => self.step_file(1),
+            Command::PreviousFile => self.step_file(-1),
+            Command::SelectFile { path } => {
+                let listed = self
+                    .selected_files()
+                    .is_some_and(|files| files.paths().contains(&path.as_str()));
+                if listed {
+                    self.file = Some(path);
+                }
+            }
+            Command::LayOut { style } => self.diff_style = style,
         }
+    }
+
+    fn selected_files(&self) -> Option<&Files> {
+        self.files.get(self.selected.as_ref()?)
+    }
+
+    /// Moves to the file `by` files further in the selected row, and stops at its first and its last file.
+    fn step_file(&mut self, by: isize) {
+        let Some(files) = self.selected.as_ref().and_then(|row| self.files.get(row)) else {
+            return;
+        };
+        let paths = files.paths();
+        let Some(last) = paths.len().checked_sub(1) else {
+            return;
+        };
+        let at = self
+            .file
+            .as_deref()
+            .and_then(|file| paths.iter().position(|path| *path == file))
+            .unwrap_or(0);
+        self.file = Some(paths[at.saturating_add_signed(by).min(last)].to_owned());
     }
 
     /// Moves the selection by `by` rows of the list, and stops at its ends. With nothing selected, it selects the

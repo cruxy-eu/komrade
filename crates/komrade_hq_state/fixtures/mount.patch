@@ -1,0 +1,33 @@
+diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml
+index 523e530..bba594d 100644
+--- a/.github/workflows/ci.yml
++++ b/.github/workflows/ci.yml
+@@ -4,6 +4,9 @@ on:
+ jobs:
+   test:
+     runs-on: ubuntu-latest
++    strategy:
++      matrix:
++        package: [gadgets_server, gadgets_orders, gadgets_daemon]
+     steps:
+       - uses: actions/checkout@v4
+-      - run: cargo test --package gadgets_server
++      - run: cargo test --package ${{ matrix.package }}
+diff --git a/gadgets_daemon/src/main.rs b/gadgets_daemon/src/main.rs
+index aab2ac3..ac8246d 100644
+--- a/gadgets_daemon/src/main.rs
++++ b/gadgets_daemon/src/main.rs
+@@ -1,9 +1,11 @@
+-//! The daemon: it serves the API.
++//! The daemon: it serves the API, with every feature it is built with.
+ 
++use gadgets_orders::Orders;
+ use gadgets_server::Server;
+ 
+ #[tokio::main]
+ async fn main() -> anyhow::Result<()> {
+-    let server = Server::bind("127.0.0.1:4100").await?;
++    let mut server = Server::bind("127.0.0.1:4100").await?;
++    server.mount("orders", Orders::default());
+     server.run().await
+ }

@@ -1,0 +1,27 @@
+diff --git a/src/fetch.rs b/src/fetch.rs
+index 291214d..9a3856d 100644
+--- a/src/fetch.rs
++++ b/src/fetch.rs
+@@ -7,8 +7,22 @@ pub struct Fetched {
+     pub records: Vec<Record>,
+ }
+ 
++/// A failure that a test arms: the fetch that reads the record number `after` fails.
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub struct FailAfter {
++    pub after: u64,
++}
++
+ /// Reads up to `limit` records of `partition`, from `offset` on.
++///
++/// With a failure armed, the fetch that would read past its record fails, and disarms it.
+ pub fn fetch(partition: &Partition, offset: u64, limit: usize) -> Result<Fetched, FetchError> {
++    if let Some(armed) = partition.armed()
++        && offset + limit as u64 > armed.after
++    {
++        partition.disarm();
++        return Err(FetchError::Armed { after: armed.after });
++    }
+     let records = partition.read(offset, limit)?;
+     Ok(Fetched { records })
+ }

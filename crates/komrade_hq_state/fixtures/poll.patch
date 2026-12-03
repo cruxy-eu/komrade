@@ -1,0 +1,30 @@
+diff --git a/gadgets_orders/src/poll.rs b/gadgets_orders/src/poll.rs
+index 73e9017..cd6ae67 100644
+--- a/gadgets_orders/src/poll.rs
++++ b/gadgets_orders/src/poll.rs
+@@ -1,15 +1,23 @@
+ //! Asks the warehouse for its open orders.
+ 
++use std::collections::VecDeque;
++
+ use crate::feed::OrderFeed;
+ use crate::order::Order;
+ 
+-/// A feed that asks the warehouse again and again.
++/// A feed that asks the warehouse when it has handed out everything it was told.
+ pub struct Poll {
+     warehouse: Warehouse,
++    /// The orders of the last answer that nobody took yet.
++    waiting: VecDeque<Order>,
+ }
+ 
+ impl OrderFeed for Poll {
+     async fn next(&mut self) -> Option<Order> {
+-        self.warehouse.open_orders().await.ok()?.pop()
++        if self.waiting.is_empty() {
++            let open = self.warehouse.open_orders().await.ok()?;
++            self.waiting.extend(open);
++        }
++        self.waiting.pop_front()
+     }
+ }

@@ -1,0 +1,236 @@
+diff --git a/Cargo.toml b/Cargo.toml
+index d433eb7..99e88e9 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -1,15 +1,17 @@
+ [workspace]
+ members = [
+     "gadgets_api",
++    "gadgets_client",
+     "gadgets_server",
+ ]
+ resolver = "2"
+ 
+ [workspace.package]
+-version = "0.4.0"
++version = "0.5.0"
+ edition = "2024"
+ 
+ [workspace.dependencies]
+ serde = { version = "1", features = ["derive"] }
+ serde_json = "1"
++thiserror = "2"
+ tokio = { version = "1", features = ["rt", "sync", "time"] }
+diff --git a/docs/api.md b/docs/api.md
+index 30afe76..1a4d46e 100644
+--- a/docs/api.md
++++ b/docs/api.md
+@@ -1,12 +1,18 @@
+ # The API
+ 
+-A client asks the server for the gadgets it has, and asks again to see what changed.
++A client sends the server an operation, and follows a live stream to see what changed.
+ 
+-## Polling
++## Operations
+ 
+-The server answers `GET /gadgets` with every gadget.
+-A client that wants to stay current asks again, every few seconds.
++An operation is a `POST` with a name and its arguments, as JSON.
++The server answers with the result of that operation, or with its error.
++
++## The live stream
++
++The server sends a **snapshot** first, and every change after it.
++Each message carries a revision, so a client drops a change that is not later than what it holds.
++A client that falls too far behind gets a *resync*: a new snapshot.
+ 
+ ## Errors
+ 
+-An error is a status and a line of text.
++An error names what went wrong, in a `code` that a client can decide on.
+diff --git a/gadgets_api/src/error.rs b/gadgets_api/src/errors.rs
+similarity index 80%
+rename from gadgets_api/src/error.rs
+rename to gadgets_api/src/errors.rs
+index 527283d..0a0911f 100644
+--- a/gadgets_api/src/error.rs
++++ b/gadgets_api/src/errors.rs
+@@ -6,6 +6,8 @@ use serde::{Deserialize, Serialize};
+ #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+ pub struct Error {
+     pub status: u16,
++    /// What a client decides on.
++    pub code: String,
+     pub text: String,
+ }
+ 
+@@ -13,6 +15,7 @@ impl Error {
+     pub fn not_found(what: &str) -> Self {
+         Self {
+             status: 404,
++            code: "not-found".to_owned(),
+             text: format!("no such {what}"),
+         }
+     }
+diff --git a/gadgets_api/src/revision.rs b/gadgets_api/src/revision.rs
+new file mode 100644
+index 0000000..1a43870
+--- /dev/null
++++ b/gadgets_api/src/revision.rs
+@@ -0,0 +1,38 @@
++//! The revision of a live state: a number that grows with every change.
++
++use std::fmt;
++
++use serde::{Deserialize, Serialize};
++
++/// How many changes a live state has seen in one run of the server.
++///
++/// A revision means something in one run alone: a server that starts again counts from one.
++#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
++#[serde(transparent)]
++pub struct Revision(u64);
++
++impl Revision {
++    /// The revision of a state that nothing changed yet.
++    pub const FIRST: Self = Self(1);
++
++    pub fn new(number: u64) -> Self {
++        Self(number)
++    }
++
++    /// The revision after this one.
++    #[must_use]
++    pub fn next(self) -> Self {
++        Self(self.0 + 1)
++    }
++
++    /// Whether a change of this revision is news to a client that holds `held`.
++    pub fn is_later_than(self, held: Self) -> bool {
++        self > held
++    }
++}
++
++impl fmt::Display for Revision {
++    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
++        write!(f, "r{}", self.0)
++    }
++}
+diff --git a/gadgets_api/tests/serde.rs b/gadgets_api/tests/serde.rs
+index 04bb4f8..9d9ddc5 100644
+--- a/gadgets_api/tests/serde.rs
++++ b/gadgets_api/tests/serde.rs
+@@ -1,6 +1,6 @@
+ //! The JSON of every message, fixed.
+ 
+-use gadgets_api::{Error, Gadget};
++use gadgets_api::{Error, Gadget, Message, Revision};
+ use serde_json::json;
+ 
+ #[test]
+@@ -14,11 +14,47 @@ fn a_gadget_is_written_with_its_name() {
+ }
+ 
+ #[test]
+-fn an_error_is_written_with_its_status() {
++fn an_error_is_written_with_its_code() {
+     let error = Error::not_found("gadget");
+ 
+     assert_eq!(
+         serde_json::to_value(&error).unwrap(),
+-        json!({ "status": 404, "text": "no such gadget" })
++        json!({ "status": 404, "code": "not-found", "text": "no such gadget" })
+     );
+ }
++
++#[test]
++fn a_revision_is_written_as_its_number() {
++    let revision = Revision::new(7);
++
++    assert_eq!(serde_json::to_value(revision).unwrap(), json!(7));
++}
++
++#[test]
++fn a_snapshot_is_written_with_its_revision_and_its_state() {
++    let snapshot = Message::Snapshot {
++        revision: Revision::FIRST,
++        state: vec![Gadget::new("sprocket")],
++    };
++
++    assert_eq!(
++        serde_json::to_value(&snapshot).unwrap(),
++        json!({
++            "kind": "snapshot",
++            "revision": 1,
++            "state": [{ "name": "sprocket" }],
++        })
++    );
++}
++
++#[test]
++fn a_resync_reads_back_as_it_was_written() {
++    let resync = Message::Resync {
++        revision: Revision::new(12),
++        state: Vec::new(),
++    };
++
++    let written = serde_json::to_string(&resync).unwrap();
++
++    assert_eq!(serde_json::from_str::<Message>(&written).unwrap(), resync);
++}
+diff --git a/gadgets_server/src/poll.rs b/gadgets_server/src/poll.rs
+deleted file mode 100644
+index 0daea4d..0000000
+--- a/gadgets_server/src/poll.rs
++++ /dev/null
+@@ -1,9 +0,0 @@
+-//! Answers a client that asks for every gadget, again and again.
+-
+-use crate::feed::Feed;
+-use crate::message::Message;
+-
+-/// Every gadget, as one message.
+-pub fn poll(feed: &Feed) -> Message {
+-    Message::All(feed.snapshot())
+-}
+diff --git a/gadgets_server/src/stream.rs b/gadgets_server/src/stream.rs
+index d830294..b829777 100644
+--- a/gadgets_server/src/stream.rs
++++ b/gadgets_server/src/stream.rs
+@@ -36,11 +36,18 @@ pub struct Stream {
+ 
+ impl Stream {
+     pub async fn serve(mut self, socket: WebSocket) {
++        // Subscribe before the snapshot, so no change falls between them.
+         let mut changes = self.feed.subscribe();
++        let snapshot = self.feed.snapshot();
++        self.send(Message::Snapshot(snapshot)).await?;
+         loop {
+             match changes.recv().await {
+                 Ok(change) => self.send(Message::Change(change)).await?,
+-                Err(_) => return,
++                Err(RecvError::Lagged(_)) => {
++                    let snapshot = self.feed.snapshot();
++                    self.send(Message::Resync(snapshot)).await?;
++                }
++                Err(RecvError::Closed) => return self.close(CloseCode::Away).await,
+             }
+         }
+     }
+@@ -71,4 +78,15 @@ impl Stream {
+     fn heartbeat(&self) -> Interval {
+         interval(self.config.ping_every)
+     }
++
++    /// Pings the client until it stops answering.
++    async fn keep_alive(&mut self) {
++        let mut beat = self.heartbeat();
++        loop {
++            beat.tick().await;
++            if self.socket.ping().await.is_err() {
++                return;
++            }
++        }
++    }
+ }

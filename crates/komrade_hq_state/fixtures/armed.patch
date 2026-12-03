@@ -1,0 +1,27 @@
+diff --git a/gizmos_ui/src/partitions.rs b/gizmos_ui/src/partitions.rs
+index 0951050..e19b63d 100644
+--- a/gizmos_ui/src/partitions.rs
++++ b/gizmos_ui/src/partitions.rs
+@@ -3,12 +3,18 @@
+ pub struct PartitionRow {
+     pub number: u32,
+     pub offset: u64,
++    /// The record after which a fetch fails, when a failure is armed.
++    pub fails_after: Option<u64>,
+ }
+ 
+-pub fn header() -> [&'static str; 2] {
+-    ["Partition", "Offset"]
++pub fn header() -> [&'static str; 3] {
++    ["Partition", "Offset", "Armed"]
+ }
+ 
+-pub fn cells(row: &PartitionRow) -> [String; 2] {
+-    [row.number.to_string(), row.offset.to_string()]
++pub fn cells(row: &PartitionRow) -> [String; 3] {
++    let armed = match row.fails_after {
++        Some(after) => format!("fails after {after}"),
++        None => "—".to_owned(),
++    };
++    [row.number.to_string(), row.offset.to_string(), armed]
+ }

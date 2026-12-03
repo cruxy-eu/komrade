@@ -10,9 +10,11 @@
 //! | [`Input`], [`Command`] | What reaches the state: a message of review, the state of its stream, and what I did. |
 //! | [`Effect`] | What the shell does for the state: follow the stream of review, send an operation. |
 //! | [`View`] | What the window shows: the inbox as groups of rows, the strip of the selected row, the hints. |
+//! | [`Work`] | What the selected row changes: its files as a tree, and the diff of the file I am at, laid out. |
+//! | [`ChangedFiles`], [`DiffStyle`] | What a row changes, as the state is told, and how I want a diff laid out. |
 //! | [`Connection`] | Whether the inbox is live, and why not. |
 //! | [`KEYMAP`], [`Binding`] | Which key runs which command, and where. |
-//! | [`fixtures`] | An inbox to show without a daemon, as values of review's wire types. |
+//! | [`fixtures`] | An inbox to show without a daemon, as values of review's wire types, and what its rows change. |
 //!
 //! The inbox is review's, as `komrade_review_api` holds it: the state keeps what the stream brought, and decides
 //! nothing about a row beyond how it is listed.
@@ -32,15 +34,22 @@
 //! ```
 
 mod arrange;
+mod files;
 pub mod fixtures;
 mod hq;
 mod keymap;
 mod view;
+mod work;
 
 pub use arrange::Filter;
+pub use files::{ChangedFiles, DiffStyle, SPLIT_FROM_COLUMNS, UnseenLines};
 pub use hq::{Command, Connection, Effect, Hq, InboxMessage, Input, Refusal};
 pub use keymap::{Binding, Focus, Hint, KEYMAP};
 pub use view::{
     BranchView, ChecksMark, ChecksView, Empty, GroupView, Guide, InboxView, RowIcon, RowView,
     SearchView, StackView, Strip, View,
 };
+pub use work::{CodeCell, CodeRow, DiffView, FileView, FilesView, HunkView, TreeRow, Work};
+
+/// The words of a diff that the view is made of: they are `komrade_review_diff`'s, and the shell draws them.
+pub use komrade_review_diff::{FileStatus, Layout, LineKind, LineRange};

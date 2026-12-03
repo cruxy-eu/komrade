@@ -1,0 +1,26 @@
+diff --git a/src/revision.rs b/src/revision.rs
+index 46ce984..c5a84e0 100644
+--- a/src/revision.rs
++++ b/src/revision.rs
+@@ -1,16 +1,13 @@
+-//! Revisions: one counter for each topic.
+-
+-use std::collections::HashMap;
++//! Revisions: one counter for each run.
+ 
+ #[derive(Default)]
+ pub struct Revisions {
+-    of_topic: HashMap<String, u64>,
++    last: u64,
+ }
+ 
+ impl Revisions {
+-    pub fn next(&mut self, topic: &str) -> u64 {
+-        let revision = self.of_topic.entry(topic.to_owned()).or_insert(0);
+-        *revision += 1;
+-        *revision
++    pub fn next(&mut self) -> u64 {
++        self.last += 1;
++        self.last
+     }
+ }

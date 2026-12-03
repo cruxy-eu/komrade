@@ -6,6 +6,7 @@ use komrade_review_api::{Checks, Concern, Group, Row, Source, Timestamp};
 use crate::arrange::{self, Attached, Filter};
 use crate::hq::{Connection, Hq};
 use crate::keymap::{self, Hint};
+use crate::work::{self, Work};
 
 /// What the window shows now.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -18,6 +19,8 @@ pub struct View {
     pub inbox: InboxView,
     /// The selected row on one line, or nothing while no row is selected.
     pub strip: Option<Strip>,
+    /// What the selected row changes: its files, and the diff of the file I am at.
+    pub work: Work,
     /// The keys that work now.
     pub hints: Vec<Hint>,
 }
@@ -192,6 +195,7 @@ pub(crate) fn of(hq: &Hq) -> View {
         })
     });
     let search = hq.search();
+    let work = work::of(hq, selected.map(|(_, row)| row));
     View {
         connection: hq.connection(),
         as_of: hq.as_of(),
@@ -211,7 +215,8 @@ pub(crate) fn of(hq: &Hq) -> View {
             sources: hq.inbox().sources.clone(),
         },
         strip: selected.map(|(_, row)| strip(row)),
-        hints: keymap::hints(hq.focus(), search.is_some()),
+        hints: keymap::hints(hq.focus(), search.is_some(), matches!(work, Work::Files(_))),
+        work,
     }
 }
 

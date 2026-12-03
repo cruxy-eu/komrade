@@ -4,6 +4,10 @@
 //! The mockup lists pull requests. Review lists worktrees and sessions under their projects, with the pull request
 //! of each attached and its stack under it, so the pull requests are here on the rows of the worktrees that hold
 //! them: a stack of four, one of two, checks that passed, run and failed, drafts, and worktrees with no pull request.
+//!
+//! Each pull request changes files: [`files`] says which, as the patch that git would write. The first of them
+//! is the change of the mockup, with a file that is new, one that is gone, one that moved, and lines that are new
+//! since my last look.
 
 use komrade_control_api::{Revision, RunId, Snapshot, StreamMessage};
 use komrade_kernel::{Repository, SessionId};
@@ -11,7 +15,8 @@ use komrade_review_api::{
     Attachment, Checks, Concern, Group, Inbox, PullRequest, Row, Source, SourceStatus, Timestamp,
 };
 
-use crate::InboxMessage;
+use crate::arrange::{self, Attached};
+use crate::{ChangedFiles, InboxMessage, UnseenLines};
 
 const GADGETS: &str = "example.com/acme/gadgets";
 const GIZMOS: &str = "example.com/acme/gizmos";
@@ -41,6 +46,32 @@ const NO_CHECKS: Checks = Checks {
     running: 0,
 };
 
+/// The patch of each pull request of the inbox, by its repository and its number.
+const PATCHES: [(&str, u64, &str); 11] = [
+    (GADGETS, 104, include_str!("../fixtures/operations.patch")),
+    (GADGETS, 105, include_str!("../fixtures/parcels.patch")),
+    (GADGETS, 107, include_str!("../fixtures/poll.patch")),
+    (GADGETS, 108, include_str!("../fixtures/mount.patch")),
+    (GADGETS, 101, include_str!("../fixtures/selection.patch")),
+    (GADGETS, 99, include_str!("../fixtures/deps.patch")),
+    (GIZMOS, 412, include_str!("../fixtures/fetch.patch")),
+    (GIZMOS, 414, include_str!("../fixtures/armed.patch")),
+    (GIZMOS, 409, include_str!("../fixtures/revision.patch")),
+    (WIDGETS, 1694, include_str!("../fixtures/backup.patch")),
+    (WIDGETS, 1692, include_str!("../fixtures/notes.patch")),
+];
+
+/// The lines that are new since my last look, in the files of one pull request: its repository and its number,
+/// the path of a file, and the first and the last line of a run in that file after the change.
+const UNSEEN: [(&str, u64, &str, u32, u32); 6] = [
+    (GADGETS, 104, "gadgets_api/src/revision.rs", 1, 38),
+    (GADGETS, 104, "gadgets_api/tests/serde.rs", 32, 60),
+    (GADGETS, 104, "gadgets_server/src/stream.rs", 39, 39),
+    (GADGETS, 104, "gadgets_server/src/stream.rs", 41, 42),
+    (GADGETS, 104, "gadgets_server/src/stream.rs", 46, 50),
+    (GIZMOS, 412, "src/fetch.rs", 10, 15),
+];
+
 /// The moment the fixtures are as of.
 pub fn as_of() -> Timestamp {
     "2026-11-30T14:02:00Z".parse().expect("a moment")
@@ -53,6 +84,41 @@ pub fn snapshot() -> InboxMessage {
         revision: Revision::new(1),
         state: inbox(),
     })
+}
+
+/// What the pull requests of the inbox change, each with the name of its row: what review would say on the stream
+/// of each change.
+pub fn files() -> Vec<(String, ChangedFiles)> {
+    let inbox = inbox();
+    arrange::every_row(&inbox)
+        .filter_map(|row| {
+            let pull_request = row.pull_request()?;
+            let is_this =
+                |repository: &str, number: u64| pull_request.url == url(repository, number);
+            let (_, _, patch) = PATCHES
+                .iter()
+                .find(|(repository, number, _)| is_this(repository, *number))?;
+            let unseen = UNSEEN
+                .iter()
+                .filter(|(repository, number, ..)| is_this(repository, *number))
+                .map(|(_, _, path, first, last)| UnseenLines {
+                    path: (*path).to_owned(),
+                    first: *first,
+                    last: *last,
+                })
+                .collect();
+            let files = ChangedFiles {
+                patch: (*patch).to_owned(),
+                unseen,
+            };
+            Some((row.id.clone(), files))
+        })
+        .collect()
+}
+
+/// The page of the pull request `number` of `repository`.
+fn url(repository: &str, number: u64) -> String {
+    format!("https://{repository}/pull/{number}")
 }
 
 /// The inbox: three projects, their worktrees and sessions, and the stacks under them.
@@ -245,7 +311,7 @@ impl Change {
     /// in one.
     fn attachments(&self, stack: Option<(u32, u32)>) -> Vec<Attachment> {
         let repository: Repository = self.repository.parse().expect("a repository");
-        let url = format!("https://{repository}/pull/{}", self.number);
+        let url = url(self.repository, self.number);
         let mut attachments = vec![
             Attachment::Branch {
                 repository,

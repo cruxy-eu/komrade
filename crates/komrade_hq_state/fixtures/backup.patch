@@ -1,0 +1,32 @@
+diff --git a/scripts/restore.sh b/scripts/restore.sh
+index a050f19..056a1f2 100644
+--- a/scripts/restore.sh
++++ b/scripts/restore.sh
+@@ -2,4 +2,7 @@
+ set -eu
+ 
+ backup="$1"
+-widgets restore "$backup"
++if [ ! -f "$backup/progress.json" ]; then
++    echo "no progress in $backup: restoring from the start" >&2
++fi
++widgets restore --resume "$backup"
+diff --git a/src/backup/resume.rs b/src/backup/resume.rs
+index 66dd57e..76767a4 100644
+--- a/src/backup/resume.rs
++++ b/src/backup/resume.rs
+@@ -2,7 +2,12 @@
+ 
+ use crate::backup::Progress;
+ 
+-/// The offset a backup starts again from.
++/// The offset a backup starts again from: the one after the last offset it committed.
++///
++/// What it read and did not commit is read again, so nothing is lost and nothing is written twice.
+ pub fn resume_from(progress: &Progress) -> u64 {
+-    progress.last_read
++    match progress.last_committed {
++        Some(committed) => committed + 1,
++        None => progress.first,
++    }
+ }

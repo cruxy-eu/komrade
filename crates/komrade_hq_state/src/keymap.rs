@@ -22,7 +22,7 @@ pub struct Binding {
 }
 
 /// Every key of the app. The bindings are fixed.
-pub const KEYMAP: [Binding; 7] = [
+pub const KEYMAP: [Binding; 9] = [
     Binding {
         key: "j",
         focus: Focus::Inbox,
@@ -32,6 +32,16 @@ pub const KEYMAP: [Binding; 7] = [
         key: "k",
         focus: Focus::Inbox,
         command: Command::PreviousRow,
+    },
+    Binding {
+        key: "n",
+        focus: Focus::Inbox,
+        command: Command::NextFile,
+    },
+    Binding {
+        key: "p",
+        focus: Focus::Inbox,
+        command: Command::PreviousFile,
     },
     Binding {
         key: "/",
@@ -81,6 +91,11 @@ const NEXT_AND_PREVIOUS: Hint = Hint {
     does: "next/prev",
 };
 
+const NEXT_AND_PREVIOUS_FILE: Hint = Hint {
+    keys: &["N", "P"],
+    does: "next/prev file",
+};
+
 const SEARCH: Hint = Hint {
     keys: &["/"],
     does: "search",
@@ -96,11 +111,15 @@ const KEEP_SEARCH: Hint = Hint {
     does: "to the rows",
 };
 
-/// The hints while the keys are at `focus`, with or without a search that is held.
-pub(crate) fn hints(focus: Focus, searching: bool) -> Vec<Hint> {
-    match (focus, searching) {
-        (Focus::Search, _) => vec![KEEP_SEARCH, CLEAR_SEARCH],
-        (Focus::Inbox, true) => vec![NEXT_AND_PREVIOUS, SEARCH, CLEAR_SEARCH],
-        (Focus::Inbox, false) => vec![NEXT_AND_PREVIOUS, SEARCH],
+/// The hints while the keys are at `focus`, with or without a search that is held, and with or without files of the
+/// selected row to move through.
+pub(crate) fn hints(focus: Focus, searching: bool, files: bool) -> Vec<Hint> {
+    if focus == Focus::Search {
+        return vec![KEEP_SEARCH, CLEAR_SEARCH];
     }
+    let mut hints = vec![NEXT_AND_PREVIOUS];
+    hints.extend(files.then_some(NEXT_AND_PREVIOUS_FILE));
+    hints.push(SEARCH);
+    hints.extend(searching.then_some(CLEAR_SEARCH));
+    hints
 }
