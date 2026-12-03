@@ -44,7 +44,15 @@ tokio = { workspace = true, features = ["macros", "net"] }
 [target.'cfg(target_os = "macos")'.dependencies]
 clap.workspace = true
 gpui.workspace = true
-gpui-component.workspace = true
+# The diff reads code with tree-sitter, and each language is a grammar that the app is built with: JSON comes with
+# `tree-sitter`, and a file in a language that is not listed here is drawn in one colour.
+gpui-component = { workspace = true, features = [
+    "tree-sitter-bash",
+    "tree-sitter-markdown",
+    "tree-sitter-rust",
+    "tree-sitter-toml",
+    "tree-sitter-yaml",
+] }
 gpui_platform.workspace = true
 komrade-dirs.workspace = true
 komrade-logging.workspace = true

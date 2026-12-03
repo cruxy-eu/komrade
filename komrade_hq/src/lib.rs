@@ -9,6 +9,7 @@
 //! | [`follow`] | The tasks that follow the live stream of review and send its operations. |
 //! | [`words`] | What the window says in words. |
 //! | `theme` | Every colour of the mockup as a named token, on macOS. |
+//! | `code` | The diff of a file as lines to draw, with the colours of its syntax, on macOS. |
 //! | `window`, `parts`, `icons` | The window, on macOS. |
 //!
 //! # IO
@@ -19,6 +20,8 @@
 pub mod follow;
 pub mod words;
 
+#[cfg(target_os = "macos")]
+mod code;
 #[cfg(target_os = "macos")]
 mod icons;
 #[cfg(target_os = "macos")]

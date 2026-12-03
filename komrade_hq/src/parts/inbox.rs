@@ -19,7 +19,7 @@ use crate::window::HqWindow;
 use crate::words;
 
 /// The width of the inbox of the mockup.
-const WIDTH: f32 = 330.;
+pub(crate) const WIDTH: f32 = 330.;
 
 /// The height of a row of the inbox of the mockup.
 const ROW_HEIGHT: f32 = 34.;

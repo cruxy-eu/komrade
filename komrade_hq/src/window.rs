@@ -7,12 +7,14 @@ use futures::StreamExt;
 use futures::channel::mpsc::UnboundedReceiver;
 use gpui::{
     App, Context, Entity, FocusHandle, Focusable, IntoElement, KeyDownEvent, OperatingSystem,
-    Render, ScrollHandle, Subscription, Task, Window, div, prelude::*, relative,
+    Render, ScrollHandle, ScrollStrategy, Subscription, Task, UniformListScrollHandle, Window, div,
+    font, prelude::*, px, relative,
 };
 use gpui_component::input::{InputEvent, InputState};
-use komrade_hq_state::{Command, Focus, Hq, Input, View, fixtures};
+use komrade_hq_state::{Command, Focus, Hq, Input, TreeRow, View, Work, fixtures};
 use komrade_review_client::Timestamp;
 
+use crate::code::Painted;
 use crate::follow::{Arrived, Effects};
 use crate::parts;
 use crate::theme::Theme;
@@ -39,6 +41,14 @@ pub struct HqWindow {
     search: Entity<InputState>,
     focus: FocusHandle,
     rows: ScrollHandle,
+    files: ScrollHandle,
+    code: UniformListScrollHandle,
+    /// The diff that is drawn, with the colours of its syntax, for as long as the state shows that diff.
+    painted: Option<Painted>,
+    /// The row and the file whose diff the code shows.
+    reading: Option<(String, String)>,
+    /// How many columns of its font the code has room for, as the state was last told.
+    columns: Option<u32>,
     _subscriptions: Vec<Subscription>,
     _inputs: Option<Task<()>>,
 }
@@ -53,6 +63,7 @@ impl HqWindow {
                     this.take(Input::WindowActivated, Utc::now(), cx);
                 }
             }),
+            cx.observe_window_bounds(window, Self::measure),
         ];
         let mut this = Self {
             hq: Hq::new(),
@@ -61,11 +72,21 @@ impl HqWindow {
             search,
             focus: cx.focus_handle(),
             rows: ScrollHandle::new(),
+            files: ScrollHandle::new(),
+            code: UniformListScrollHandle::new(),
+            painted: None,
+            reading: None,
+            columns: None,
             _subscriptions: subscriptions,
             _inputs: None,
         };
         match feed {
-            Feed::Fixtures => this.take(Input::Review(fixtures::snapshot()), Utc::now(), cx),
+            Feed::Fixtures => {
+                this.take(Input::Review(fixtures::snapshot()), Utc::now(), cx);
+                for (row, files) in fixtures::files() {
+                    this.take(Input::Files { row, files }, Utc::now(), cx);
+                }
+            }
             Feed::Review {
                 socket,
                 effects,
@@ -84,6 +105,7 @@ impl HqWindow {
                 this.take(Input::WindowOpened, Utc::now(), cx);
             }
         }
+        this.measure(window, cx);
         window.focus(&this.focus, cx);
         this
     }
@@ -99,6 +121,33 @@ impl HqWindow {
 
     pub(crate) fn rows(&self) -> &ScrollHandle {
         &self.rows
+    }
+
+    pub(crate) fn files(&self) -> &ScrollHandle {
+        &self.files
+    }
+
+    pub(crate) fn code(&self) -> &UniformListScrollHandle {
+        &self.code
+    }
+
+    /// Tells the state how many columns of its font the code has room for, when that is another number than it
+    /// was last told.
+    fn measure(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let theme = Theme::of(cx);
+        let text = cx.text_system();
+        let mono = text.resolve_font(&font(theme.mono.clone()));
+        let Ok(column) = text.em_advance(mono, theme.code_size) else {
+            return;
+        };
+        let beside = px(parts::INBOX_WIDTH + parts::FILES_WIDTH);
+        let room = (window.viewport_size().width - beside).max(px(0.));
+        // A part of a column shows no character, and a window is nowhere near `u32::MAX` columns wide.
+        let columns = (room / column).floor() as u32;
+        if self.columns != Some(columns) {
+            self.columns = Some(columns);
+            self.take(Input::CodeResized { columns }, Utc::now(), cx);
+        }
     }
 
     /// Hands one input to the state, and does what it asks.
@@ -121,6 +170,7 @@ impl HqWindow {
         let view = self.hq.view();
         self.show_the_search(&view, window, cx);
         self.show_the_selection(&view);
+        self.show_the_file(&view);
     }
 
     /// Runs the command of `key`, when it has one now. Returns whether it had one.
@@ -186,6 +236,40 @@ impl HqWindow {
         }
     }
 
+    /// When I am at another file than before, scrolls the file tree so that it is in sight, and shows its code
+    /// from the top.
+    fn show_the_file(&mut self, view: &View) {
+        let reading = reading(view);
+        if self.reading == reading {
+            return;
+        }
+        self.reading = reading;
+        self.code.scroll_to_item(0, ScrollStrategy::Top);
+        let Work::Files(files) = &view.work else {
+            return;
+        };
+        let at = files
+            .tree
+            .iter()
+            .position(|row| matches!(row, TreeRow::File(file) if file.selected));
+        if let Some(at) = at {
+            self.files.scroll_to_item(at);
+        }
+    }
+
+    /// The diff that the state shows, painted. It is painted once for as long as the state shows it.
+    fn paint(&mut self, view: &View, theme: &Theme) {
+        let diff = match &view.work {
+            Work::Files(files) => files.diff.as_ref(),
+            Work::Nothing | Work::NoPullRequest | Work::NotRead | Work::Unreadable => None,
+        };
+        let painted = self.painted.take().zip(diff);
+        self.painted = match painted {
+            Some((painted, diff)) if painted.is_of(diff) => Some(painted),
+            _ => diff.map(|diff| Painted::of(diff, theme)),
+        };
+    }
+
     /// Scrolls the list so that the selected row is in sight.
     fn show_the_selection(&self, view: &View) {
         let mut at = 0;
@@ -200,6 +284,16 @@ impl HqWindow {
             }
         }
     }
+}
+
+/// The selected row and the file I am at in it, when the window shows the diff of one.
+fn reading(view: &View) -> Option<(String, String)> {
+    let Work::Files(files) = &view.work else {
+        return None;
+    };
+    let rows = view.inbox.groups.iter().flat_map(|group| &group.rows);
+    let row = rows.into_iter().find(|row| row.selected)?;
+    Some((row.id.clone(), files.diff.as_ref()?.path.clone()))
 }
 
 impl Focusable for HqWindow {
@@ -219,6 +313,7 @@ impl Render for HqWindow {
         let theme = Theme::of(cx).clone();
         let now = Utc::now();
         let zone = zone();
+        self.paint(&view, &theme);
         div()
             .id("hq")
             .size_full()
@@ -245,7 +340,7 @@ impl Render for HqWindow {
                             .flex()
                             .flex_col()
                             .child(parts::strip(view.strip.as_ref(), &theme))
-                            .child(parts::work(view.strip.is_some(), &theme))
+                            .child(parts::work(self, &view, self.painted.as_ref(), &theme, cx))
                             .child(parts::hints(&view.hints, &theme)),
                     ),
             )

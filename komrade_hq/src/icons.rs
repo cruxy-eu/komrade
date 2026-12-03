@@ -17,11 +17,12 @@ pub enum Icon {
     Stack,
     File,
     Chevron,
+    ChevronDown,
     Search,
 }
 
 /// Every icon, with the path it is asked for by and what it draws.
-const ICONS: [(Icon, &str, &[u8]); 11] = [
+const ICONS: [(Icon, &str, &[u8]); 12] = [
     (
         Icon::PullRequest,
         "icons/pull-request.svg",
@@ -71,6 +72,11 @@ const ICONS: [(Icon, &str, &[u8]); 11] = [
         Icon::Chevron,
         "icons/chevron.svg",
         include_bytes!("../assets/icons/chevron.svg"),
+    ),
+    (
+        Icon::ChevronDown,
+        "icons/chevron-down.svg",
+        include_bytes!("../assets/icons/chevron-down.svg"),
     ),
     (
         Icon::Search,

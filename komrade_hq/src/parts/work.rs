@@ -1,19 +1,37 @@
-//! Where the files and the diff of the selected row come. Nothing reads a diff yet, and the part says so.
+//! What the selected row changes: its files beside the diff of the file I am at, or why there is none to show.
 
-use gpui::{IntoElement, div, prelude::*};
+use gpui::{Context, IntoElement, div, prelude::*};
+use komrade_hq_state::{View, Work};
 
 use super::bits::nothing;
+use super::{diff, files};
+use crate::code::Painted;
 use crate::theme::Theme;
+use crate::window::HqWindow;
+use crate::words;
 
-pub(crate) fn work(selected: bool, theme: &Theme) -> impl IntoElement {
-    let said = if selected {
-        nothing(
-            "No diff yet",
-            "The files and the diff of a change come with a later step.",
-            theme,
-        )
-    } else {
-        nothing("Nothing selected", "J and K move through the inbox.", theme)
-    };
-    div().flex_1().min_h_0().flex().child(said)
+pub(crate) fn work(
+    window: &HqWindow,
+    view: &View,
+    painted: Option<&Painted>,
+    theme: &Theme,
+    cx: &mut Context<HqWindow>,
+) -> impl IntoElement {
+    let part = div().flex_1().min_h_0().flex();
+    match &view.work {
+        Work::Files(changed) => {
+            part.child(files::files(window, changed, theme, cx))
+                .child(diff::diff(
+                    window,
+                    changed.diff.as_ref(),
+                    painted,
+                    theme,
+                    cx,
+                ))
+        }
+        other => {
+            let (line, under) = words::no_files(other).unwrap_or_default();
+            part.child(nothing(line, under, theme))
+        }
+    }
 }

@@ -55,6 +55,8 @@ pub struct Theme {
     pub added_line: Hsla,
     /// Behind a removed line of a diff.
     pub removed_line: Hsla,
+    /// The stripes on the side of a row that has no line, in a diff of two columns.
+    pub empty_line: Hsla,
     pub syntax_keyword: Hsla,
     pub syntax_type: Hsla,
     pub syntax_string: Hsla,
@@ -68,13 +70,15 @@ pub struct Theme {
     pub small_size: Pixels,
     /// The size of what is said under the breath: a session, a badge, a source.
     pub fine_size: Pixels,
+    /// The size of code.
+    pub code_size: Pixels,
 }
 
 impl Global for Theme {}
 
 impl Theme {
     /// The look of the mockup, with the first of its fonts that `installed` names.
-    fn of_the_mockup(installed: &[String]) -> Self {
+    pub(crate) fn of_the_mockup(installed: &[String]) -> Self {
         let first_installed = |families: &[&'static str]| -> SharedString {
             families
                 .iter()
@@ -115,6 +119,7 @@ impl Theme {
             purple_soft: see_through(0xa26ef024),
             added_line: see_through(0x4cb78217),
             removed_line: see_through(0xeb575717),
+            empty_line: see_through(0xffffff05),
             syntax_keyword: solid(0xc792ea),
             syntax_type: solid(0x82aaff),
             syntax_string: solid(0xc3e88d),
@@ -125,6 +130,7 @@ impl Theme {
             text_size: px(13.),
             small_size: px(12.),
             fine_size: px(11.5),
+            code_size: px(12.),
         }
     }
 
