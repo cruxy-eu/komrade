@@ -15,7 +15,7 @@ cargo fmt                             # format
 cargo install --path komrade          # install binary
 ```
 
-Rust 1.96.1 toolchain, 2024 edition. See `rust-toolchain.toml`.
+Rust 1.100.1 toolchain, 2024 edition. See `rust-toolchain.toml`.
 
 ## Architecture
 
