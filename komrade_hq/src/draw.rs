@@ -15,9 +15,10 @@ use gpui_component::Root;
 use komrade_hq_change::{ChangeCommand, DiffStyle};
 use komrade_hq_theme::{icons, theme};
 
+use crate::Source;
+use crate::app::{HEIGHT, WIDTH, feed};
 use crate::hq::Command;
 use crate::window::{Feed, HqWindow};
-use crate::{HEIGHT, Source, WIDTH};
 
 /// How long a window that follows a daemon waits for its inbox before it is drawn.
 const SETTLES_IN: Duration = Duration::from_secs(2);
@@ -49,7 +50,7 @@ pub fn draw(
     keys: Vec<Keystroke>,
     into: PathBuf,
 ) -> exn::Result<(), DrawError> {
-    let feed = crate::feed(source).or_raise(|| DrawError::Unreachable)?;
+    let feed = feed(source).or_raise(|| DrawError::Unreachable)?;
     let follows_a_daemon = matches!(feed, Feed::Review { .. });
     // The platform is asked for its text system alone: it opens no window and starts no application.
     let text_system = gpui_platform::current_platform(true).text_system();

@@ -35,9 +35,6 @@ pub use app::{Source, run};
 pub use draw::{DrawError, draw};
 
 #[cfg(target_os = "macos")]
-use app::{HEIGHT, WIDTH, feed};
-
-#[cfg(target_os = "macos")]
 mod app {
     use gpui::{
         App, AppContext, Bounds, WindowBounds, WindowHandle, WindowOptions, point, px, size,
