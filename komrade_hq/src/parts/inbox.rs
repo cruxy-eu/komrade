@@ -12,7 +12,7 @@ use komrade_hq_state::{
 };
 use komrade_review_client::Timestamp;
 
-use super::bits::{chip, nothing};
+use super::bits::{Choice, chip, nothing};
 use crate::icons::Icon;
 use crate::theme::Theme;
 use crate::window::HqWindow;
@@ -93,6 +93,13 @@ pub(crate) fn inbox(
 /// The head of the list: its name, its two views, and the search.
 fn head(inbox: &InboxView, theme: &Theme, cx: &mut Context<HqWindow>) -> impl IntoElement {
     let searching = inbox.search.is_some();
+    let choice = |filter: Filter| {
+        if inbox.filter == filter {
+            Choice::InEffect
+        } else {
+            Choice::Offered
+        }
+    };
     div()
         .h(px(40.))
         .flex_none()
@@ -104,19 +111,15 @@ fn head(inbox: &InboxView, theme: &Theme, cx: &mut Context<HqWindow>) -> impl In
         .border_color(theme.line)
         .child(div().font_weight(FontWeight::SEMIBOLD).child("Inbox"))
         .child(
-            chip(
-                format!("All {}", inbox.all),
-                inbox.filter == Filter::All,
-                theme,
-            )
-            .id("show-all")
-            .cursor_pointer()
-            .on_click(show(Filter::All, cx)),
+            chip(format!("All {}", inbox.all), choice(Filter::All), theme)
+                .id("show-all")
+                .cursor_pointer()
+                .on_click(show(Filter::All, cx)),
         )
         .child(
             chip(
                 format!("Pull requests {}", inbox.with_pull_request),
-                inbox.filter == Filter::PullRequests,
+                choice(Filter::PullRequests),
                 theme,
             )
             .id("show-pull-requests")

@@ -329,7 +329,7 @@ impl Render for HqWindow {
             .line_height(relative(1.45))
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key_down))
-            .child(parts::titlebar(&view, self.socket.is_none(), &theme))
+            .child(parts::titlebar(&view, self.socket(), &theme))
             .child(
                 div()
                     .flex_1()

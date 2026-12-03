@@ -1,5 +1,7 @@
 //! The title bar: where the selection is, and how the stream of review stands.
 
+use std::path::Path;
+
 use gpui::{FontWeight, IntoElement, div, prelude::*, px};
 use gpui_component::TitleBar;
 use komrade_hq_state::{Connection, View};
@@ -12,8 +14,9 @@ use crate::words;
 /// The height of the title bar of the mockup.
 pub(crate) const HEIGHT: f32 = 38.;
 
-/// `fixtures` says that no daemon is followed, so there is no stream to say anything of.
-pub(crate) fn titlebar(view: &View, fixtures: bool, theme: &Theme) -> impl IntoElement {
+/// `socket` is where the daemon listens whose review the window follows. A window over fixtures follows none, so
+/// it has no stream to say anything of.
+pub(crate) fn titlebar(view: &View, socket: Option<&Path>, theme: &Theme) -> impl IntoElement {
     let last = view.crumbs.len().saturating_sub(1);
     let crumbs = view.crumbs.iter().enumerate().flat_map(|(at, crumb)| {
         let word = if at == last && at > 0 {
@@ -28,7 +31,7 @@ pub(crate) fn titlebar(view: &View, fixtures: bool, theme: &Theme) -> impl IntoE
         chevron.into_iter().chain([word.into_any_element()])
     });
     let (label, colour, soft) = match view.connection {
-        _ if fixtures => ("Fixtures", theme.muted, theme.raised),
+        _ if socket.is_none() => ("Fixtures", theme.muted, theme.raised),
         Connection::Live => (
             words::connection(Connection::Live),
             theme.green,
