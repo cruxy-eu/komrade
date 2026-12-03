@@ -522,7 +522,8 @@ crates/
 │   ├── komrade_workspace/
 │   └── komrade_workspace_sqlite/
 ├── komrade_events/
-├── komrade_hq_state/
+├── komrade_hq/
+│   └── komrade_hq_state/
 ├── komrade_sessions/                 # later
 │   ├── komrade_sessions/
 │   ├── komrade_sessions_api/
@@ -533,13 +534,14 @@ crates/
 
 A group directory has no `Cargo.toml`, and `crates/*` does not skip it: Cargo takes every directory that the glob matches for a crate, and fails on one without a manifest.
 `exclude` does not help, because it leaves out the crates below the group directory too.
-So the Cargo workspace lists the crates that exist today by two globs that only their hyphenated names match, `"crates/kibernetika-*"` and `"crates/komrade-*"`, and each group by its own: `"crates/komrade_control/*"`, `"crates/komrade_review/*"`, `"crates/komrade_workspace/*"`.
+So the Cargo workspace lists the crates that exist today by two globs that only their hyphenated names match, `"crates/kibernetika-*"` and `"crates/komrade-*"`, and each group by its own: `"crates/komrade_control/*"`, `"crates/komrade_hq/*"`, `"crates/komrade_review/*"`, `"crates/komrade_workspace/*"`.
 A crate that is no group, such as `komrade_events`, is listed by its directory: `"crates/komrade_events"`.
 The plan asked for a check that `crates/*` skips a group directory; it does not, so the check is another one.
 `workspace-rules` fails when a directory under `crates/`, or a directory of a group below it, holds a `Cargo.toml` and is no member of the workspace, so a forgotten glob is caught instead of leaving its crates out without a word.
 
-`komrade_hq_state` and `komrade_events` are no groups: each is one crate, and its directory is its name.
-It is under `crates/` because it is a library, as every deliverable is at the top level.
+`komrade_events` is no group: it is one crate, and its directory is its name.
+`komrade_hq_state` is in the group `komrade_hq`, under `crates/` because it is a library.
+The app itself, the binary `komrade_hq`, is at the top level, as every deliverable is.
 
 ## Where this differs from the epic
 

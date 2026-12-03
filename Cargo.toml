@@ -10,7 +10,7 @@ members = [
     "crates/komrade-*",
     "crates/komrade_control/*",
     "crates/komrade_events",
-    "crates/komrade_hq_state",
+    "crates/komrade_hq/*",
     "crates/komrade_review/*",
     "xtask",
 ]
@@ -77,7 +77,7 @@ komrade-workflow = { path = "crates/komrade-workflow" }
 komrade-counter = { path = "crates/komrade-counter" }
 komrade-daemon = { path = "crates/komrade-daemon" }
 komrade_events = { path = "crates/komrade_events" }
-komrade_hq_state = { path = "crates/komrade_hq_state" }
+komrade_hq_state = { path = "crates/komrade_hq/komrade_hq_state" }
 komrade-dirs = { path = "crates/komrade-dirs" }
 komrade-session = { path = "crates/komrade-session" }
 komrade-session-picker = { path = "crates/komrade-session-picker" }
