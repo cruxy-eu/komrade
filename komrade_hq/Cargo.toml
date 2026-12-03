@@ -13,7 +13,7 @@ sans_io_modules = ["words"]
 
 [features]
 # `komrade_hq --screenshot <file>` draws the window into an image and quits, to compare it with the mockup,
-# and `--keys` presses keys before it does. It works with no display, and builds gpui with what its tests use,
+# and `--keys` presses keys and `--diff` lays the diff out before it does. It works with no display, and builds gpui with what its tests use,
 # so it is no part of the app that is installed.
 screenshot = ["gpui/test-support", "gpui_platform/test-support"]
 
