@@ -25,8 +25,10 @@
 //! hq.handle(Input::Command(Command::NextRow), fixtures::as_of());
 //!
 //! let view = hq.view();
-//! let selected = view.inbox.groups.iter().flat_map(|group| &group.rows).find(|row| row.selected);
-//! assert_eq!(selected.map(|row| row.number), Some(Some(414)));
+//! let mut rows = view.inbox.groups.iter().flat_map(|group| &group.rows);
+//! let selected = rows.find(|row| row.selected).expect("a row is selected");
+//! assert_eq!(selected.title, "operations");
+//! assert_eq!(selected.number, Some(104));
 //! ```
 
 mod arrange;

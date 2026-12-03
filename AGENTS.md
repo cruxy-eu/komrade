@@ -74,7 +74,7 @@ The crates below exist today and keep their hyphenated names.
 
 **HQ** (the desktop app; see `docs/specs/domains/hq.md`)
 
-- **komrade_hq_state** — The app as sans-IO state: `Hq::handle(input, now) -> Vec<Effect>` takes a command, a message of review's stream or what became of that stream, and `Hq::view()` is what the window shows. It holds the inbox as review's wire types (`komrade_review_api`), drops a change that is not later than what it holds, keeps the selection on its row through changes and resyncs, lists the rows that a search (words in any order) and a filter keep, with a stack kept whole, and knows the four states of the connection. `KEYMAP` is the keymap as data, and `fixtures` is the inbox of the mockup as review would state it.
+- **komrade_hq_state** — The app as sans-IO state: `Hq::handle(input, now) -> Vec<Effect>` takes a command, a message of review's stream or what became of that stream, and `Hq::view()` is what the window shows. It holds the inbox as review's wire types (`komrade_review_api`), drops a change that is not later than what it holds, keeps the selection on its row through changes and resyncs, lists the rows that a search (words in any order) and a filter keep, with a stack kept whole, and knows the four states of the connection. `KEYMAP` is the keymap as data, and `fixtures` is an inbox in the shape of the mockup's, as review would state it, with neutral names.
 
 **Events**
 

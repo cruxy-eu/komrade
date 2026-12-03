@@ -1,9 +1,9 @@
-//! An inbox to show without a daemon: the one of the mockup `docs/specs/pr-review-v2.html`, as review would state
-//! it today.
+//! An inbox to show without a daemon: one in the shape of the mockup `docs/specs/pr-review-v2.html`,
+//! as review would state it today, with names that are nobody's.
 //!
 //! The mockup lists pull requests. Review lists worktrees and sessions under their projects, with the pull request
-//! of each attached and its stack under it, so the pull requests of the mockup are here on the rows of the
-//! worktrees that hold them.
+//! of each attached and its stack under it, so the pull requests are here on the rows of the worktrees that hold
+//! them: a stack of four, one of two, checks that passed, run and failed, drafts, and worktrees with no pull request.
 
 use komrade_control_api::{Revision, RunId, Snapshot, StreamMessage};
 use komrade_kernel::{Repository, SessionId};
@@ -13,12 +13,12 @@ use komrade_review_api::{
 
 use crate::InboxMessage;
 
-const KOMRADE: &str = "github.com/cruxy/komrade";
-const GASLIGHTMQ: &str = "github.com/cruxy/gaslightmq";
-const KP: &str = "github.com/cymo/kp";
+const GADGETS: &str = "example.com/acme/gadgets";
+const GIZMOS: &str = "example.com/acme/gizmos";
+const WIDGETS: &str = "example.com/acme/widgets";
 
-const ME: &str = "tom";
-const A_COLLEAGUE: &str = "kris";
+const ME: &str = "dev";
+const A_COLLEAGUE: &str = "robin";
 
 const PASSED: Checks = Checks {
     passed: 8,
@@ -55,7 +55,7 @@ pub fn snapshot() -> InboxMessage {
     })
 }
 
-/// The inbox of the mockup: three projects, their worktrees and sessions, and the stacks under them.
+/// The inbox: three projects, their worktrees and sessions, and the stacks under them.
 pub fn inbox() -> Inbox {
     Inbox {
         sources: vec![
@@ -65,137 +65,139 @@ pub fn inbox() -> Inbox {
                 status: SourceStatus::Current { at: as_of() },
             },
             Source {
-                id: "github.com".to_owned(),
-                title: "GitHub".to_owned(),
+                id: "example.com".to_owned(),
+                title: "Example".to_owned(),
                 status: SourceStatus::Current { at: as_of() },
             },
         ],
-        groups: vec![gaslightmq(), komrade(), kp()],
+        groups: vec![gadgets(), gizmos(), widgets()],
     }
 }
 
-fn komrade() -> Group {
-    let daemon = Change {
+fn gadgets() -> Group {
+    let mount = Change {
         number: 108,
-        title: "feat(daemon): mount the review feature",
-        branch: "feature/daemon/mount-review",
-        base: "feature/review/poll-gh",
+        title: "feat(daemon): mount the orders feature",
+        branch: "feature/daemon/mount-orders",
+        base: "feature/orders/poll",
         draft: true,
         checks: NO_CHECKS,
-        ..Change::of(KOMRADE)
+        ..Change::of(GADGETS)
     };
     let poll = Change {
         number: 107,
-        title: "feat(review): poll gh for open pull requests",
-        branch: "feature/review/poll-gh",
-        base: "feature/review/stacks",
+        title: "feat(orders): poll the warehouse for open orders",
+        branch: "feature/orders/poll",
+        base: "feature/orders/parcels",
         draft: true,
         checks: FAILED,
-        ..Change::of(KOMRADE)
+        ..Change::of(GADGETS)
     };
-    let stacks = Change {
+    let parcels = Change {
         number: 105,
-        title: "feat(review): pull requests, stacks and the feed port",
-        branch: "feature/review/stacks",
-        base: "feature/control/operations",
+        title: "feat(orders): orders, parcels and the feed port",
+        branch: "feature/orders/parcels",
+        base: "feature/api/operations",
         checks: RUNNING,
-        ..Change::of(KOMRADE)
+        ..Change::of(GADGETS)
     };
-    let control = Change {
+    let operations = Change {
         number: 104,
-        title: "feat(control): operations, errors and live stream",
-        branch: "feature/control/operations",
-        ..Change::of(KOMRADE)
+        title: "feat(api): operations, errors and a live stream",
+        branch: "feature/api/operations",
+        ..Change::of(GADGETS)
     };
-    let picker = Change {
+    let selection = Change {
         number: 101,
-        title: "fix(picker): keep the selection when a row disappears",
-        branch: "fix/picker/selection",
+        title: "fix(list): keep the selection when a row disappears",
+        branch: "fix/list/selection",
         checks: NO_CHECKS,
-        ..Change::of(KOMRADE)
+        ..Change::of(GADGETS)
     };
     let deps = Change {
         number: 99,
-        title: "chore(deps): upgrade gix 0.90 → 0.91",
-        branch: "chore/deps/gix",
-        ..Change::of(KOMRADE)
+        title: "chore(deps): upgrade the parser",
+        branch: "chore/deps/parser",
+        ..Change::of(GADGETS)
     };
+    let four = |position| Some((position, 4));
     project(
-        "cruxy/komrade",
+        "acme/gadgets",
         vec![
-            worktree(KOMRADE, "main", "main"),
+            worktree(GADGETS, "main", "main"),
             Row {
                 children: vec![Row {
                     children: vec![Row {
-                        children: vec![daemon.stacked()],
-                        ..poll.stacked()
+                        children: vec![mount.stacked(four(4))],
+                        ..poll.stacked(four(3))
                     }],
-                    ..stacks.stacked()
+                    ..parcels.stacked(four(2))
                 }],
-                ..control.in_session("control-api", "a1b2c3d4")
+                ..operations.in_session("operations", "a1b2c3d4", four(1))
             },
-            picker.in_session("picker-selection", "c3d4e5f6"),
-            deps.in_worktree("deps"),
+            selection.in_session("keep-selection", "c3d4e5f6", None),
+            deps.in_worktree("deps", None),
         ],
     )
 }
 
-fn gaslightmq() -> Group {
+fn gizmos() -> Group {
     let armed = Change {
         number: 414,
-        title: "feat(ui): show armed lies per partition",
-        branch: "feature/ui/armed-lies",
-        base: "feature/lie/fail-fetch",
+        title: "feat(ui): show armed failures per partition",
+        branch: "feature/ui/armed-failures",
+        base: "feature/fetch/fail",
         checks: RUNNING,
-        ..Change::of(GASLIGHTMQ)
+        ..Change::of(GIZMOS)
     };
     let fetch = Change {
         number: 412,
-        title: "feat(lie): fail a fetch after N records",
-        branch: "feature/lie/fail-fetch",
-        ..Change::of(GASLIGHTMQ)
+        title: "feat(fetch): fail a fetch after N records",
+        branch: "feature/fetch/fail",
+        ..Change::of(GIZMOS)
     };
     let revision = Change {
         number: 409,
-        title: "refactor(control): one revision counter per run",
-        branch: "refactor/control/revision",
+        title: "refactor(api): one revision counter per run",
+        branch: "refactor/api/revision",
         author: A_COLLEAGUE,
         concern: Concern::AsksMyReview,
-        ..Change::of(GASLIGHTMQ)
+        ..Change::of(GIZMOS)
     };
+    let two = |position| Some((position, 2));
     project(
-        "cruxy/gaslightmq",
+        "acme/gizmos",
         vec![
             Row {
-                children: vec![armed.stacked()],
-                ..fetch.in_session("lie-fetch", "e5f6a7b8")
+                children: vec![armed.stacked(two(2))],
+                ..fetch.in_session("fail-fetch", "e5f6a7b8", two(1))
             },
-            revision.in_worktree("revision-counter"),
-            worktree(GASLIGHTMQ, "scratch", "scratch"),
+            revision.in_worktree("revision-counter", None),
+            worktree(GIZMOS, "scratch", "scratch"),
         ],
     )
 }
 
-fn kp() -> Group {
+fn widgets() -> Group {
     let backup = Change {
         number: 1694,
         title: "fix(backup): resume from the last committed offset",
         branch: "fix/backup/resume",
         checks: FAILED,
-        ..Change::of(KP)
+        ..Change::of(WIDGETS)
     };
     let notes = Change {
         number: 1692,
-        title: "docs: 0.19.4 release notes",
+        title: "docs: the release notes of 0.19.4",
         branch: "docs/release-notes",
         checks: NO_CHECKS,
-        ..Change::of(KP)
+        ..Change::of(WIDGETS)
     };
     project(
-        "cymo/kp",
+        "acme/widgets",
         vec![
-            backup.in_session("backup-resume", "0099aabb"),
-            notes.in_worktree("release-notes"),
+            backup.in_session("backup-resume", "0099aabb", None),
+            notes.in_worktree("release-notes", None),
         ],
     )
 }
@@ -239,10 +241,12 @@ impl Change {
         }
     }
 
-    fn attachments(&self) -> Vec<Attachment> {
+    /// What is attached to a row of this branch, with its place in a stack of `(position, size)` when it is
+    /// in one.
+    fn attachments(&self, stack: Option<(u32, u32)>) -> Vec<Attachment> {
         let repository: Repository = self.repository.parse().expect("a repository");
         let url = format!("https://{repository}/pull/{}", self.number);
-        vec![
+        let mut attachments = vec![
             Attachment::Branch {
                 repository,
                 branch: self.branch.to_owned(),
@@ -259,14 +263,20 @@ impl Change {
                 url,
                 concern: Some(self.concern),
             }),
-        ]
+        ];
+        attachments.extend(stack.map(|(position, size)| Attachment::Stack {
+            position,
+            size,
+            id: None,
+        }));
+        attachments
     }
 
     /// The row of the worktree `name` that has this branch checked out.
-    fn in_worktree(&self, name: &str) -> Row {
+    fn in_worktree(&self, name: &str, stack: Option<(u32, u32)>) -> Row {
         let path = worktree_path(self.repository, name);
         let mut attachments = vec![Attachment::Worktree { path: path.clone() }];
-        attachments.extend(self.attachments());
+        attachments.extend(self.attachments(stack));
         Row {
             id: format!("worktree:{path}"),
             title: name.to_owned(),
@@ -277,8 +287,8 @@ impl Change {
     }
 
     /// The row of the worktree `name`, with the session `session` that works in it.
-    fn in_session(&self, name: &str, session: &str) -> Row {
-        let mut row = self.in_worktree(name);
+    fn in_session(&self, name: &str, session: &str, stack: Option<(u32, u32)>) -> Row {
+        let mut row = self.in_worktree(name, stack);
         row.attachments.insert(
             1,
             Attachment::Session {
@@ -289,12 +299,12 @@ impl Change {
     }
 
     /// The row of this branch in the stack of another row, stacked on the row it is listed under.
-    fn stacked(&self) -> Row {
+    fn stacked(&self, stack: Option<(u32, u32)>) -> Row {
         Row {
             id: format!("branch:{}:{}", self.repository, self.branch),
             title: self.title.to_owned(),
-            badges: vec!["stacked".to_owned()],
-            attachments: self.attachments(),
+            badges: Vec::new(),
+            attachments: self.attachments(stack),
             children: Vec::new(),
         }
     }
