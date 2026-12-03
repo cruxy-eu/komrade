@@ -5,9 +5,9 @@ use std::collections::BTreeMap;
 use komrade_hq_shell::{Focus, Hint};
 use komrade_review_diff::Layout;
 
-use crate::files::{ChangedFiles, DiffStyle, Files};
+use crate::files::{ChangedFiles, DiffStyle, Files, ReadFiles};
 use crate::keymap;
-use crate::view::{self, ChangeView};
+use crate::view::{self, ChangeView, DiffKey, DiffView, FilesView};
 
 /// The row whose change is shown, as the rest of the app names it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -75,8 +75,10 @@ pub struct ChangeState {
     diff_style: DiffStyle,
     /// How many columns of its font the code has room for, once the app said so.
     code_columns: Option<u32>,
-    /// What the window shows, as of the last input.
+    /// What the window shows, as of the last input. An input renews the part of it that it changes.
     view: ChangeView,
+    /// How many diffs were laid out: the key of the last one.
+    laid_out: u64,
     /// The row and the file that the last event said I came to.
     said: Option<(String, String)>,
 }
@@ -97,6 +99,7 @@ impl ChangeState {
             diff_style: DiffStyle::default(),
             code_columns: None,
             view: ChangeView::NoSelection,
+            laid_out: 0,
             said: None,
         }
     }
@@ -105,19 +108,27 @@ impl ChangeState {
     pub fn handle(&mut self, input: ChangeInput) -> Vec<ChangeEvent> {
         match input {
             ChangeInput::Show(subject) => {
-                // A row opens on its first file.
-                if subject.row() != self.subject.row() {
-                    self.file = None;
+                if subject != self.subject {
+                    // A row opens on its first file.
+                    if subject.row() != self.subject.row() {
+                        self.file = None;
+                    }
+                    self.subject = subject;
+                    self.renew();
                 }
-                self.subject = subject;
             }
             ChangeInput::Files { row, files } => {
+                let shown = self.subject.row() == Some(row.as_str());
                 self.files.insert(row, Files::read(files));
+                if shown {
+                    self.renew();
+                }
             }
-            ChangeInput::CodeResized { columns } => self.code_columns = Some(columns),
+            ChangeInput::CodeResized { columns } => {
+                self.keeping_the_layout(|change| change.code_columns = Some(columns));
+            }
             ChangeInput::Command(command) => self.run(command),
         }
-        self.view = view::of(self);
         let at = self.at();
         if at == self.said {
             return Vec::new();
@@ -138,34 +149,86 @@ impl ChangeState {
         keymap::hints(focus, &self.view)
     }
 
-    pub(crate) fn subject(&self) -> &Subject {
-        &self.subject
+    /// What was read of what the shown row changes.
+    fn shown(&self) -> Option<&ReadFiles> {
+        match self.files.get(self.subject.row()?)? {
+            Files::Read(read) => Some(read),
+            Files::Unreadable => None,
+        }
     }
 
-    /// What was said of what the shown row changes.
-    pub(crate) fn shown_files(&self) -> Option<&Files> {
-        self.files.get(self.subject.row()?)
-    }
-
-    /// The path of the file I am at among `files`: the one I went to, or the first one.
-    pub(crate) fn file_in<'a>(&self, files: &'a Files) -> Option<&'a str> {
-        let paths = files.paths();
-        let went_to = paths
-            .iter()
-            .find(|path| Some(**path) == self.file.as_deref());
-        went_to.or(paths.first()).copied()
+    /// Where the file I am at is among the listed files of `read`: the one I went to, or the first one.
+    fn position_in(&self, read: &ReadFiles) -> Option<usize> {
+        let went_to = self.file.as_deref().and_then(|path| read.position_of(path));
+        went_to.or((read.count() > 0).then_some(0))
     }
 
     /// How a diff is laid out now.
-    pub(crate) fn layout(&self) -> Layout {
+    fn layout(&self) -> Layout {
         self.diff_style.layout(self.code_columns)
     }
 
     /// The shown row and the file I am at in it, when the window shows the diff of one.
     fn at(&self) -> Option<(String, String)> {
-        let files = self.shown_files()?;
-        let path = self.file_in(files)?;
-        Some((self.subject.row()?.to_owned(), path.to_owned()))
+        let ChangeView::Files(files) = &self.view else {
+            return None;
+        };
+        Some((files.row.clone(), files.diff.as_ref()?.path.clone()))
+    }
+
+    /// Works out the whole of what the window shows: the row is another one, or what it changes was said.
+    fn renew(&mut self) {
+        let Some(row) = self.subject.row().map(str::to_owned) else {
+            self.view = ChangeView::NoSelection;
+            return;
+        };
+        let diff = self.lay_out();
+        self.view = match (&self.subject, self.files.get(&row)) {
+            (Subject::Nothing, _) => ChangeView::NoSelection,
+            (Subject::Row { .. }, None) => ChangeView::NoPullRequest,
+            (Subject::PullRequest { .. }, None) => ChangeView::Waiting,
+            (_, Some(Files::Unreadable)) => ChangeView::Unreadable,
+            (_, Some(Files::Read(read))) => ChangeView::Files(FilesView {
+                row,
+                count: read.count(),
+                added: read.added(),
+                removed: read.removed(),
+                tree: read.tree(),
+                at: diff.as_ref().map(|(at, _)| *at),
+                diff: diff.map(|(_, diff)| diff),
+            }),
+        };
+    }
+
+    /// Works out the file I am at and its diff, and leaves the rest of what the window shows as it is: I went to
+    /// another file, or its diff is laid out another way.
+    fn renew_the_diff(&mut self) {
+        let diff = self.lay_out();
+        if let ChangeView::Files(files) = &mut self.view {
+            files.at = diff.as_ref().map(|(at, _)| *at);
+            files.diff = diff.map(|(_, diff)| diff);
+        }
+    }
+
+    /// The diff of the file I am at, laid out under a key of its own, with where that file is in the tree.
+    fn lay_out(&mut self) -> Option<(usize, DiffView)> {
+        let read = self.shown()?;
+        let file = read.file(self.position_in(read)?)?;
+        let key = DiffKey(self.laid_out + 1);
+        let unseen = read.unseen_in(&file.view.path);
+        let diff = view::diff_view(file, unseen, self.layout(), key);
+        let at = file.row;
+        self.laid_out = key.0;
+        Some((at, diff))
+    }
+
+    /// Changes what decides the layout of a diff, and lays the diff out again when that is another layout.
+    fn keeping_the_layout(&mut self, change: impl FnOnce(&mut Self)) {
+        let before = self.layout();
+        change(self);
+        if self.layout() != before {
+            self.renew_the_diff();
+        }
     }
 
     fn run(&mut self, command: ChangeCommand) {
@@ -173,31 +236,37 @@ impl ChangeState {
             ChangeCommand::NextFile => self.step_file(1),
             ChangeCommand::PreviousFile => self.step_file(-1),
             ChangeCommand::SelectFile { path } => {
-                let listed = self
-                    .shown_files()
-                    .is_some_and(|files| files.paths().contains(&path.as_str()));
-                if listed {
+                let Some(read) = self.shown() else {
+                    return;
+                };
+                let listed = read.position_of(&path);
+                if listed.is_some() && listed != self.position_in(read) {
                     self.file = Some(path);
+                    self.renew_the_diff();
                 }
             }
-            ChangeCommand::LayOut { style } => self.diff_style = style,
+            ChangeCommand::LayOut { style } => {
+                self.keeping_the_layout(|change| change.diff_style = style);
+            }
         }
     }
 
     /// Moves to the file `by` files further in the shown row, and stops at its first and its last file.
     fn step_file(&mut self, by: isize) {
-        let Some(files) = self.shown_files() else {
+        let Some(read) = self.shown() else {
             return;
         };
-        let paths = files.paths();
-        let Some(last) = paths.len().checked_sub(1) else {
+        let Some(at) = self.position_in(read) else {
             return;
         };
-        let at = self
-            .file
-            .as_deref()
-            .and_then(|file| paths.iter().position(|path| *path == file))
-            .unwrap_or(0);
-        self.file = Some(paths[at.saturating_add_signed(by).min(last)].to_owned());
+        let next = at.saturating_add_signed(by).min(read.count() - 1);
+        if next == at {
+            return;
+        }
+        let Some(file) = read.file(next) else {
+            return;
+        };
+        self.file = Some(file.view.path.clone());
+        self.renew_the_diff();
     }
 }

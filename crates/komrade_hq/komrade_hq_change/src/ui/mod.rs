@@ -10,15 +10,12 @@ mod files;
 
 use std::rc::Rc;
 
-use gpui::{
-    App, IntoElement, ScrollHandle, ScrollStrategy, UniformListScrollHandle, Window, div,
-    prelude::*,
-};
+use gpui::{App, IntoElement, ScrollStrategy, UniformListScrollHandle, Window, div, prelude::*};
 use komrade_hq_theme::Theme;
 use komrade_hq_theme::bits::nothing;
 
 use crate::state::ChangeCommand;
-use crate::view::{ChangeView, TreeRow};
+use crate::view::ChangeView;
 use crate::words;
 use code::Painted;
 
@@ -30,7 +27,7 @@ pub type Run = Rc<dyn Fn(ChangeCommand, &mut Window, &mut App)>;
 /// What the view of a change holds between two frames: how far its file tree and its code are scrolled, and the
 /// diff it painted last.
 pub struct ChangePane {
-    files: ScrollHandle,
+    files: UniformListScrollHandle,
     code: UniformListScrollHandle,
     /// The diff that is drawn, with the colours of its syntax, for as long as the state shows that diff.
     painted: Option<Painted>,
@@ -47,7 +44,7 @@ impl Default for ChangePane {
 impl ChangePane {
     pub fn new() -> Self {
         Self {
-            files: ScrollHandle::new(),
+            files: UniformListScrollHandle::new(),
             code: UniformListScrollHandle::new(),
             painted: None,
             reading: None,
@@ -63,15 +60,10 @@ impl ChangePane {
         }
         self.reading = reading;
         self.code.scroll_to_item(0, ScrollStrategy::Top);
-        let ChangeView::Files(files) = view else {
-            return;
-        };
-        let at = files
-            .tree
-            .iter()
-            .position(|row| matches!(row, TreeRow::File(file) if file.selected));
-        if let Some(at) = at {
-            self.files.scroll_to_item(at);
+        if let ChangeView::Files(files) = view
+            && let Some(at) = files.at
+        {
+            self.files.scroll_to_item(at, ScrollStrategy::Nearest);
         }
     }
 

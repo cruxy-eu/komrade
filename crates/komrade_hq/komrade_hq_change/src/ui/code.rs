@@ -16,7 +16,7 @@ use gpui_component::input::HighlightStyleResolver;
 use komrade_hq_theme::Theme;
 use komrade_review_diff::LineKind;
 
-use crate::view::{CodeCell, CodeRow, DiffView};
+use crate::view::{CodeCell, CodeRow, DiffKey, DiffView};
 use crate::words;
 
 /// The parts of one line that have a colour of their own, by their bytes in the line.
@@ -24,8 +24,8 @@ type Colours = Vec<(Range<usize>, HighlightStyle)>;
 
 /// One diff, ready to draw.
 pub(super) struct Painted {
-    /// The diff this was made of: another one is painted anew.
-    of: DiffView,
+    /// The key of the diff this was made of: a diff under another key is painted anew.
+    of: DiffKey,
     lines: Rc<[PaintedLine]>,
 }
 
@@ -60,7 +60,7 @@ impl Painted {
                 .iter()
                 .flat_map(|hunk| &hunk.rows)
                 .filter_map(side)
-                .map(|cell| cell.text.as_str())
+                .map(|cell| &*cell.text)
                 .collect::<Vec<&str>>()
         };
         let language = language(&diff.path);
@@ -70,7 +70,7 @@ impl Painted {
             number: cell.number,
             kind: cell.kind,
             unseen: cell.unseen,
-            text: SharedString::from(cell.text.clone()),
+            text: SharedString::from(&cell.text),
             colours: colours.unwrap_or_default(),
         };
         let mut lines = Vec::new();
@@ -88,14 +88,14 @@ impl Painted {
             }
         }
         Self {
-            of: diff.clone(),
+            of: diff.key,
             lines: lines.into(),
         }
     }
 
     /// Whether this is `diff`, painted.
     pub(super) fn is_of(&self, diff: &DiffView) -> bool {
-        self.of == *diff
+        self.of == diff.key
     }
 
     pub(super) fn lines(&self) -> Rc<[PaintedLine]> {
@@ -252,7 +252,7 @@ mod tests {
             number,
             kind,
             unseen: false,
-            text: text.to_owned(),
+            text: text.into(),
         }
     }
 
@@ -385,6 +385,7 @@ mod tests {
         let removed = "    \"hello\".to_owned()";
         let added = "    \"good morning\".to_owned()";
         let diff = DiffView {
+            key: DiffKey(1),
             path: "src/greeting.rs".to_owned(),
             status: FileStatus::Modified,
             added: 1,
@@ -411,6 +412,11 @@ mod tests {
         let painted = Painted::of(&diff, &theme);
 
         assert!(painted.is_of(&diff));
+        let laid_out_again = DiffView {
+            key: DiffKey(2),
+            ..diff.clone()
+        };
+        assert!(!painted.is_of(&laid_out_again));
         let lines = painted.lines();
         let [
             PaintedLine::Hunk { both, old, new },

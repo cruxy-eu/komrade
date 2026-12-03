@@ -1,9 +1,10 @@
 //! What the window shows of a change: the files of the shown row, and the diff of the file I am at.
 
-use komrade_review_diff::{Cell, FilePatch, FileStatus, Hunk, Layout, LineKind, LineRange};
+use std::sync::Arc;
 
-use crate::files::{self, Files, UnseenLines};
-use crate::state::{ChangeState, Subject};
+use komrade_review_diff::{Cell, FileStatus, Hunk, Layout, LineKind, LineRange};
+
+use crate::files::{ListedFile, UnseenLines};
 
 /// What the window shows of what the shown row changes.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -30,8 +31,11 @@ pub struct FilesView {
     pub added: u32,
     /// How many lines the change removes, over all its files.
     pub removed: u32,
-    /// The folders and their files, in the order they are drawn.
-    pub tree: Vec<TreeRow>,
+    /// The folders and their files, in the order they are drawn. It is one value for as long as nothing says
+    /// again what the row changes.
+    pub tree: Arc<[TreeRow]>,
+    /// Where the file I am at is in the tree. A change with no file has none.
+    pub at: Option<usize>,
     /// The diff of the file I am at. A change with no file has none.
     pub diff: Option<DiffView>,
 }
@@ -57,8 +61,6 @@ pub struct FileView {
     pub status: FileStatus,
     pub added: u32,
     pub removed: u32,
-    /// Whether it is the file I am at.
-    pub selected: bool,
     /// Whether it has a line that is new since my last look.
     pub unseen: bool,
 }
@@ -66,6 +68,8 @@ pub struct FileView {
 /// The diff of one file, laid out.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DiffView {
+    /// What tells this diff from any other that the same state laid out.
+    pub key: DiffKey,
     pub path: String,
     pub status: FileStatus,
     pub added: u32,
@@ -76,6 +80,13 @@ pub struct DiffView {
     pub layout: Layout,
     pub hunks: Vec<HunkView>,
 }
+
+/// What tells one diff from another: the state gives each diff that it lays out a key of its own.
+///
+/// Two diffs of one state that have the same key are the same diff, so whoever draws a diff need not compare its
+/// lines to know whether it is the one it drew before.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct DiffKey(pub(crate) u64);
 
 /// One hunk of a diff, laid out.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -107,74 +118,27 @@ pub struct CodeCell {
     pub kind: LineKind,
     /// Whether the line is new since my last look.
     pub unseen: bool,
-    pub text: String,
+    pub text: Arc<str>,
 }
 
-pub(crate) fn of(change: &ChangeState) -> ChangeView {
-    match (change.subject(), change.shown_files()) {
-        (Subject::Nothing, _) => ChangeView::NoSelection,
-        (Subject::Row { .. }, None) => ChangeView::NoPullRequest,
-        (Subject::PullRequest { .. }, None) => ChangeView::Waiting,
-        (_, Some(Files::Unreadable)) => ChangeView::Unreadable,
-        (subject, Some(files @ Files::Read { patch, unseen })) => {
-            let at = change.file_in(files);
-            let mut tree = Vec::new();
-            for (folder, files) in files::in_folders(patch) {
-                if !folder.is_empty() {
-                    tree.push(TreeRow::Folder {
-                        path: folder.to_owned(),
-                    });
-                }
-                tree.extend(
-                    files
-                        .into_iter()
-                        .map(|file| TreeRow::File(file_view(file, at, unseen))),
-                );
-            }
-            let layout = change.layout();
-            ChangeView::Files(FilesView {
-                row: subject.row().unwrap_or_default().to_owned(),
-                count: patch.files().len(),
-                added: patch.files().iter().map(FilePatch::added).sum(),
-                removed: patch.files().iter().map(FilePatch::removed).sum(),
-                tree,
-                diff: patch
-                    .files()
-                    .iter()
-                    .find(|file| Some(file.path()) == at)
-                    .map(|file| diff_view(file, layout, unseen)),
-            })
-        }
-    }
-}
-
-fn file_view(file: &FilePatch, at: Option<&str>, unseen: &[UnseenLines]) -> FileView {
-    let (folder, name) = files::folder_and_name(file.path());
-    FileView {
-        path: file.path().to_owned(),
-        name: name.to_owned(),
-        in_folder: !folder.is_empty(),
-        status: file.status().clone(),
-        added: file.added(),
-        removed: file.removed(),
-        selected: at == Some(file.path()),
-        unseen: unseen.iter().any(|lines| lines.path == file.path()),
-    }
-}
-
-fn diff_view(file: &FilePatch, layout: Layout, unseen: &[UnseenLines]) -> DiffView {
-    let unseen: Vec<&UnseenLines> = unseen
-        .iter()
-        .filter(|lines| lines.path == file.path())
-        .collect();
+/// The diff of `file` in `layout`, under `key`.
+pub(crate) fn diff_view<'a>(
+    file: ListedFile<'_>,
+    unseen: impl Iterator<Item = &'a UnseenLines>,
+    layout: Layout,
+    key: DiffKey,
+) -> DiffView {
+    let unseen: Vec<&UnseenLines> = unseen.collect();
     DiffView {
-        path: file.path().to_owned(),
-        status: file.status().clone(),
-        added: file.added(),
-        removed: file.removed(),
-        binary: file.is_binary(),
+        key,
+        path: file.view.path.clone(),
+        status: file.view.status.clone(),
+        added: file.view.added,
+        removed: file.view.removed,
+        binary: file.patch.is_binary(),
         layout,
         hunks: file
+            .patch
             .hunks()
             .iter()
             .map(|hunk| hunk_view(hunk, layout, &unseen))
@@ -212,6 +176,6 @@ fn code_cell(cell: Cell<'_>, unseen: bool) -> CodeCell {
         number: cell.number,
         kind: cell.kind,
         unseen,
-        text: cell.text.to_owned(),
+        text: cell.text.into(),
     }
 }

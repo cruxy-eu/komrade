@@ -5,6 +5,8 @@ use komrade_hq_change::{
     CodeRow, DiffStyle, FileStatus, FileView, FilesView, KEYMAP, Layout, LineKind, LineRange,
     SPLIT_FROM_COLUMNS, Subject, TreeRow, UnseenLines, fixtures,
 };
+use std::sync::Arc;
+
 use komrade_hq_shell::{Focus, Hint, HintKind, command_for};
 
 const GREETING_ROW: &str = "worktree:/work/acme/widgets/greeting";
@@ -149,7 +151,7 @@ fn cell(number: u32, kind: LineKind, text: &str) -> CodeCell {
         number,
         kind,
         unseen: false,
-        text: text.to_owned(),
+        text: text.into(),
     }
 }
 
@@ -257,7 +259,6 @@ fn a_file_is_listed_with_its_name_its_status_and_the_lines_it_gains_and_loses() 
                 status: FileStatus::Modified,
                 added: 1,
                 removed: 1,
-                selected: true,
                 unseen: false,
             },
             &FileView {
@@ -267,7 +268,6 @@ fn a_file_is_listed_with_its_name_its_status_and_the_lines_it_gains_and_loses() 
                 status: FileStatus::Modified,
                 added: 2,
                 removed: 1,
-                selected: false,
                 unseen: false,
             },
             &FileView {
@@ -277,7 +277,6 @@ fn a_file_is_listed_with_its_name_its_status_and_the_lines_it_gains_and_loses() 
                 status: FileStatus::Added,
                 added: 2,
                 removed: 0,
-                selected: false,
                 unseen: false,
             },
             &FileView {
@@ -287,7 +286,6 @@ fn a_file_is_listed_with_its_name_its_status_and_the_lines_it_gains_and_loses() 
                 status: FileStatus::Modified,
                 added: 1,
                 removed: 1,
-                selected: false,
                 unseen: false,
             },
         ]
@@ -303,7 +301,8 @@ fn a_change_with_no_file_has_no_diff() {
 
     let files = files(&change);
     assert_eq!(files.count, 0);
-    assert_eq!(files.tree, []);
+    assert_eq!(*files.tree, []);
+    assert_eq!(files.at, None);
     assert_eq!(files.diff, None);
 }
 
@@ -391,6 +390,61 @@ fn coming_to_a_file_is_said_once_with_its_row() {
 }
 
 #[test]
+fn the_tree_of_a_change_is_worked_out_when_its_files_arrive_and_not_when_i_move() {
+    let mut change = at_the_greeting();
+    let arrived = files(&change).tree;
+
+    command(&mut change, ChangeCommand::NextFile);
+    command(
+        &mut change,
+        ChangeCommand::LayOut {
+            style: DiffStyle::Split,
+        },
+    );
+    show(&mut change, pull_request(FAREWELL_ROW));
+    show(&mut change, pull_request(GREETING_ROW));
+    assert!(Arc::ptr_eq(&files(&change).tree, &arrived));
+
+    said(&mut change, GREETING_ROW, changed(GREETING_PATCH));
+    let said_again = files(&change).tree;
+    assert!(!Arc::ptr_eq(&said_again, &arrived));
+    assert_eq!(said_again, arrived);
+}
+
+#[test]
+fn a_diff_keeps_its_key_until_it_is_laid_out_again() {
+    let key = |change: &ChangeState| files(change).diff.expect("a file I am at").key;
+    let mut change = at_the_greeting();
+    let first = key(&change);
+
+    command(&mut change, ChangeCommand::PreviousFile);
+    resized(&mut change, NARROW);
+    command(
+        &mut change,
+        ChangeCommand::SelectFile {
+            path: README.to_owned(),
+        },
+    );
+    show(&mut change, pull_request(GREETING_ROW));
+    said(&mut change, FAREWELL_ROW, changed(FAREWELL_PATCH));
+    assert_eq!(key(&change), first, "nothing of this changes the diff");
+
+    command(&mut change, ChangeCommand::NextFile);
+    let second = key(&change);
+    assert_ne!(second, first, "another file");
+
+    resized(&mut change, SPLIT_FROM_COLUMNS);
+    let third = key(&change);
+    assert!(third != second && third != first, "another layout");
+
+    command(&mut change, ChangeCommand::PreviousFile);
+    assert!(
+        ![first, second, third].contains(&key(&change)),
+        "a key is given once"
+    );
+}
+
+#[test]
 fn a_file_that_is_listed_can_be_gone_to_by_its_path() {
     let mut change = at_the_greeting();
 
@@ -403,12 +457,8 @@ fn a_file_that_is_listed_can_be_gone_to_by_its_path() {
 
     assert_eq!(at(&change), FAREWELL);
     let files = files(&change);
-    let selected: Vec<&str> = file_rows(&files)
-        .into_iter()
-        .filter(|file| file.selected)
-        .map(|file| file.path.as_str())
-        .collect();
-    assert_eq!(selected, [FAREWELL]);
+    let at = files.at.expect("a file I am at");
+    assert!(matches!(&files.tree[at], TreeRow::File(file) if file.path == FAREWELL));
 }
 
 #[test]
@@ -595,7 +645,7 @@ fn the_lines_that_are_new_since_my_last_look_are_marked_and_so_is_their_file() {
         .flat_map(|row| [&row.old, &row.new])
         .flatten()
         .filter(|cell| cell.unseen)
-        .map(|cell| cell.text.as_str())
+        .map(|cell| &*cell.text)
         .collect();
     assert_eq!(
         unseen_lines,
