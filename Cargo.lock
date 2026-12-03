@@ -7240,7 +7240,10 @@ dependencies = [
  "komrade_control_api",
  "komrade_control_client",
  "komrade_control_server",
- "komrade_hq_state",
+ "komrade_hq_change",
+ "komrade_hq_inbox",
+ "komrade_hq_shell",
+ "komrade_hq_theme",
  "komrade_review",
  "komrade_review_client",
  "komrade_review_memory",
@@ -7252,13 +7255,44 @@ dependencies = [
 ]
 
 [[package]]
-name = "komrade_hq_state"
+name = "komrade_hq_change"
 version = "0.1.0"
 dependencies = [
+ "gpui-component",
+ "gpui-pre",
+ "komrade-kernel",
+ "komrade_hq_shell",
+ "komrade_hq_theme",
+ "komrade_review_diff",
+]
+
+[[package]]
+name = "komrade_hq_inbox"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "gpui-component",
+ "gpui-pre",
  "komrade-kernel",
  "komrade_control_api",
+ "komrade_hq_shell",
+ "komrade_hq_theme",
  "komrade_review_api",
- "komrade_review_diff",
+]
+
+[[package]]
+name = "komrade_hq_shell"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+]
+
+[[package]]
+name = "komrade_hq_theme"
+version = "0.1.0"
+dependencies = [
+ "gpui-component",
+ "gpui-pre",
 ]
 
 [[package]]

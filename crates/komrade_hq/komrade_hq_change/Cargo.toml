@@ -1,0 +1,36 @@
+[package]
+name = "komrade_hq_change"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "What a row of komrade HQ changes: its files as a tree and the diff of one, in one column or two, and their view"
+
+# The feature that adds code that does IO: `cargo xtask sans-io` holds the crate to sans-IO without it.
+[package.metadata.komrade]
+io_features = ["ui"]
+
+[features]
+# The view of a change, drawn with gpui. Without it the crate is sans-IO, and builds on any system.
+ui = ["dep:gpui", "dep:gpui-component", "dep:komrade_hq_theme"]
+
+[dependencies]
+komrade_hq_shell.workspace = true
+komrade-kernel.workspace = true
+komrade_review_diff.workspace = true
+
+# The view is macOS first, as the window of `komrade_hq` is: on another system the feature `ui` adds nothing.
+[target.'cfg(target_os = "macos")'.dependencies]
+gpui = { workspace = true, optional = true }
+# The diff reads code with tree-sitter, and each language is a grammar that the view is built with: JSON comes with
+# `tree-sitter`, and a file in a language that is not listed here is drawn in one colour.
+gpui-component = { workspace = true, optional = true, features = [
+    "tree-sitter-bash",
+    "tree-sitter-java",
+    "tree-sitter-markdown",
+    "tree-sitter-rust",
+    "tree-sitter-toml",
+    "tree-sitter-yaml",
+] }
+komrade_hq_theme = { workspace = true, optional = true }

@@ -12,10 +12,13 @@ use futures::channel::mpsc as to_the_window;
 use komrade_control_client::{
     ControlClient, ControlClientConfiguration, ControlClientError, StreamError,
 };
-use komrade_hq_state::{Effect, InboxMessage, Input, Refusal};
-use komrade_review_client::{InboxStream, ReviewClient, Timestamp};
+use komrade_hq_inbox::InboxMessage;
+use komrade_hq_shell::Refusal;
+use komrade_review_client::{InboxStream, Refresh, ReviewClient, Timestamp};
 use tokio::sync::mpsc as from_the_window;
 use tokio::task::JoinHandle;
+
+use crate::hq::{Effect, Input};
 
 /// How the app reaches review.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -118,10 +121,10 @@ async fn serve(
                     arrived.clone(),
                 )));
             }
-            Effect::Send(refresh) => {
+            Effect::Refresh => {
                 let review = review.clone();
                 tokio::spawn(async move {
-                    match review.refresh(refresh).await {
+                    match review.refresh(Refresh::default()).await {
                         Ok(Ok(())) => {}
                         Ok(Err(refused)) => tracing::warn!("review did not refresh: {refused}"),
                         Err(error) => tracing::warn!("review was not asked to refresh: {error:?}"),

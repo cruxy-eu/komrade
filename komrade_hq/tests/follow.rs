@@ -11,7 +11,9 @@ use futures::channel::mpsc::UnboundedReceiver;
 use komrade_control_api::RunId;
 use komrade_control_server::{ControlPlane, ControlServer, ControlServerConfiguration};
 use komrade_hq::follow::{self, Arrived, Effects, FollowConfiguration};
-use komrade_hq_state::{Command, Connection, Hq, Input, View};
+use komrade_hq::hq::{Command, Hq, Input, View};
+use komrade_hq_inbox::InboxCommand;
+use komrade_hq_shell::Connection;
 use komrade_kernel::Repository;
 use komrade_review::{
     Attachment, BranchName, ChangeId, Checks, CommitId, Concern, FetchSource, ForgeHost, GroupId,
@@ -165,24 +167,21 @@ impl App {
     }
 
     /// Takes what the tasks bring until the window shows what `shown` waits for, and returns that view.
-    async fn until(&mut self, shown: impl Fn(&View) -> bool) -> View {
+    async fn until(&mut self, shown: impl Fn(&View<'_>) -> bool) -> View<'_> {
         let waiting = async {
-            loop {
-                let view = self.hq.view();
-                if shown(&view) {
-                    return view;
-                }
+            while !shown(&self.hq.view()) {
                 let (input, at) = self.inputs.next().await.expect("the tasks run");
                 self.take(input, at);
             }
         };
         tokio::time::timeout(PATIENCE, waiting)
             .await
-            .expect("the window shows what the test waits for")
+            .expect("the window shows what the test waits for");
+        self.hq.view()
     }
 }
 
-fn titles(view: &View) -> Vec<&str> {
+fn titles<'a>(view: &View<'a>) -> Vec<&'a str> {
     view.inbox
         .groups
         .iter()
@@ -191,7 +190,7 @@ fn titles(view: &View) -> Vec<&str> {
         .collect()
 }
 
-fn selected(view: &View) -> Option<&str> {
+fn selected<'a>(view: &View<'a>) -> Option<&'a str> {
     view.inbox
         .groups
         .iter()
@@ -257,7 +256,7 @@ async fn a_window_that_comes_to_the_front_makes_review_ask_its_forge_again() {
     let feed = MemoryFeed::new(forge(), [pull_request()]);
     let server = serve(&socket, FIRST_RUN, &rows, &feed);
     let mut app = App::open(&socket);
-    let number = |view: &View| view.strip.as_ref().and_then(|strip| strip.number);
+    let number = |view: &View| view.inbox.strip.as_ref().and_then(|strip| strip.number);
     let view = app
         .until(|view| number(view) == Some(NUMBER) && forge_as_of(view).is_some())
         .await;
@@ -278,7 +277,10 @@ async fn the_app_keeps_its_inbox_and_its_selection_while_the_daemon_is_gone_and_
     let server = serve(&socket, FIRST_RUN, &rows, &MemoryFeed::silent(forge()));
     let mut app = App::open(&socket);
     app.until(|view| titles(view) == ["one", "two"]).await;
-    app.take(Input::Command(Command::NextRow), nine());
+    app.take(
+        Input::Command(Command::Inbox(InboxCommand::NextRow)),
+        nine(),
+    );
 
     server.stop().await;
     std::fs::remove_file(&socket).unwrap();

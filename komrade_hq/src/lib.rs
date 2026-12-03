@@ -1,33 +1,28 @@
 //! komrade HQ: the desktop app that shows what my sessions changed.
 //!
-//! `docs/specs/domains/hq.md` describes the app. What it decides is in `komrade_hq_state`, and this crate is the
-//! shell around that state: it draws what the state shows with `gpui` and `gpui-component`, hands it the keys and
-//! the clicks, and runs the tasks that follow review on the daemon's control plane.
+//! `docs/specs/domains/hq.md` describes the app. Each feature of it is a crate of its own that holds its state
+//! and its view: `komrade_hq_inbox` and `komrade_hq_change`. What they share is in `komrade_hq_shell`, and their
+//! look in `komrade_hq_theme`.
+//! This crate is their composition root: it holds the features side by side and routes what one says happened to
+//! the others, opens the window that draws their views, hands the state the keys and the clicks, and runs the
+//! tasks that follow review on the daemon's control plane.
 //!
 //! | Module | Holds |
 //! |---|---|
+//! | [`hq`] | The app as one state: the shell and every feature, and the one place that routes their events. |
 //! | [`follow`] | The tasks that follow the live stream of review and send its operations. |
-//! | [`words`] | What the window says in words. |
-//! | `theme` | Every colour of the mockup as a named token, on macOS. |
-//! | `code` | The diff of a file as lines to draw, with the colours of its syntax, on macOS. |
-//! | `window`, `parts`, `icons` | The window, on macOS. |
+//! | `window`, `parts` | The window, its title bar and its hints, on macOS. |
 //!
 //! # IO
 //!
 //! This crate is part of the IO edge: it opens a window, and reaches the daemon's Unix socket on a Tokio runtime
-//! of its own thread. [`words`] is sans-IO.
+//! of its own thread. [`hq`] is sans-IO.
 
 pub mod follow;
-pub mod words;
+pub mod hq;
 
 #[cfg(target_os = "macos")]
-mod code;
-#[cfg(target_os = "macos")]
-mod icons;
-#[cfg(target_os = "macos")]
 mod parts;
-#[cfg(target_os = "macos")]
-pub mod theme;
 #[cfg(target_os = "macos")]
 mod window;
 
@@ -43,9 +38,10 @@ mod app {
     };
     use gpui_component::{Root, TitleBar};
 
+    use komrade_hq_theme::{icons, theme};
+
     use crate::follow::{self, FollowConfiguration, FollowError};
     use crate::window::{Feed, HqWindow};
-    use crate::{icons, theme};
 
     /// Where the window gets its inbox from.
     #[derive(Debug, Clone, PartialEq, Eq)]
@@ -88,7 +84,7 @@ mod app {
     pub fn draw(
         source: Source,
         size: Option<(f32, f32)>,
-        style: Option<komrade_hq_state::DiffStyle>,
+        style: Option<komrade_hq_change::DiffStyle>,
         keys: Vec<gpui::Keystroke>,
         into: std::path::PathBuf,
     ) -> exn::Result<(), FollowError> {
@@ -158,7 +154,7 @@ mod app {
     #[cfg(feature = "screenshot")]
     fn draw_and_quit(
         window: WindowHandle<Root>,
-        style: Option<komrade_hq_state::DiffStyle>,
+        style: Option<komrade_hq_change::DiffStyle>,
         keys: Vec<gpui::Keystroke>,
         into: std::path::PathBuf,
         cx: &mut App,
@@ -168,7 +164,10 @@ mod app {
             if let Some(style) = style {
                 let laid_out = window.update(cx, |root, window, cx| {
                     if let Ok(hq) = root.view().clone().downcast::<HqWindow>() {
-                        let lay_out = komrade_hq_state::Command::LayOut { style };
+                        let lay_out =
+                            crate::hq::Command::Change(komrade_hq_change::ChangeCommand::LayOut {
+                                style,
+                            });
                         hq.update(cx, |hq, cx| hq.command(lay_out, window, cx));
                     }
                 });

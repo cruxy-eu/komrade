@@ -1,6 +1,6 @@
 //! The crates of the workspace, as `cargo metadata` describes them.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -43,6 +43,15 @@ pub struct Member {
     ///
     /// The manifest lists them as `sans_io_modules` under `[package.metadata.komrade]`.
     pub sans_io_modules: Vec<String>,
+    /// The features it declares as the ones that do IO: `ui`.
+    ///
+    /// The manifest lists them as `io_features` under `[package.metadata.komrade]`.
+    pub io_features: Vec<String>,
+    /// Its features, each with what it turns on, as the manifest writes it: `dep:gpui`, `serde/derive`.
+    pub features: BTreeMap<String, Vec<String>>,
+    /// The optional ones among what it builds with, from the workspace or from outside: the name of each package,
+    /// with the name its manifest gives it, which is what a feature turns on.
+    pub optional_dependencies: BTreeMap<String, String>,
 }
 
 impl Member {
@@ -93,6 +102,14 @@ impl Workspace {
                     .dependencies
                     .iter()
                     .partition(|dependency| dependency.kind.as_deref() == Some("dev"));
+                let optional_dependencies = built_with
+                    .iter()
+                    .filter(|dependency| dependency.optional)
+                    .map(|dependency| {
+                        let key = dependency.rename.as_ref().unwrap_or(&dependency.name);
+                        (dependency.name.clone(), key.clone())
+                    })
+                    .collect();
                 let (dependencies, outside_dependencies) = built_with
                     .into_iter()
                     .map(|dependency| dependency.name.clone())
@@ -113,6 +130,10 @@ impl Workspace {
                     edition: package.edition.clone(),
                     sans_io_modules: declared
                         .map_or_else(Vec::new, |declared| declared.sans_io_modules.clone()),
+                    io_features: declared
+                        .map_or_else(Vec::new, |declared| declared.io_features.clone()),
+                    features: package.features.clone(),
+                    optional_dependencies,
                 }
             })
             .collect();
@@ -136,6 +157,8 @@ struct Package {
     manifest_path: PathBuf,
     edition: String,
     dependencies: Vec<Dependency>,
+    #[serde(default)]
+    features: BTreeMap<String, Vec<String>>,
     /// The `[package.metadata]` table of the manifest, which cargo leaves to tools.
     metadata: Option<PackageMetadata>,
 }
@@ -153,6 +176,8 @@ struct PackageMetadata {
 struct Declared {
     #[serde(default)]
     sans_io_modules: Vec<String>,
+    #[serde(default)]
+    io_features: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -160,6 +185,11 @@ struct Dependency {
     name: String,
     /// `None` for a normal dependency, `"dev"` or `"build"` otherwise.
     kind: Option<String>,
+    /// The name the manifest gives it, when that is another one than the name of its package.
+    #[serde(default)]
+    rename: Option<String>,
+    #[serde(default)]
+    optional: bool,
 }
 
 /// Why the checks could not learn what the workspace holds.
@@ -185,6 +215,9 @@ impl Member {
             dev_dependencies: BTreeSet::new(),
             edition: "2024".to_owned(),
             sans_io_modules: Vec::new(),
+            io_features: Vec::new(),
+            features: BTreeMap::new(),
+            optional_dependencies: BTreeMap::new(),
         }
     }
 }
@@ -235,6 +268,18 @@ mod tests {
                 "edition": "2024",
                 "metadata": { "komrade": { "sans_io_modules": ["schedule", "schedule::wait"] }, "docs": { "rs": {} } },
                 "dependencies": []
+            },
+            {
+                "name": "komrade_hq_inbox",
+                "manifest_path": "/repo/crates/komrade_hq/komrade_hq_inbox/Cargo.toml",
+                "edition": "2024",
+                "metadata": { "komrade": { "io_features": ["ui"] } },
+                "features": { "ui": ["dep:gpui", "dep:komrade_review_diff"] },
+                "dependencies": [
+                    { "name": "gpui-pre", "kind": null, "rename": "gpui", "optional": true },
+                    { "name": "komrade_review_diff", "kind": null, "rename": null, "optional": true },
+                    { "name": "komrade-kernel", "kind": null, "rename": null, "optional": false }
+                ]
             }
         ]
     }"#;
@@ -304,6 +349,32 @@ mod tests {
             workspace.members[4].sans_io_modules,
             ["schedule", "schedule::wait"]
         );
+    }
+
+    #[test]
+    fn a_member_declares_its_io_features_and_names_what_each_feature_turns_on() {
+        let workspace = Workspace::from_metadata(METADATA).unwrap();
+
+        let inbox = &workspace.members[5];
+        assert_eq!(inbox.io_features, ["ui"]);
+        assert_eq!(
+            inbox.features,
+            BTreeMap::from([(
+                "ui".to_owned(),
+                vec!["dep:gpui".to_owned(), "dep:komrade_review_diff".to_owned()]
+            )])
+        );
+        assert_eq!(
+            inbox.optional_dependencies,
+            BTreeMap::from([
+                ("gpui-pre".to_owned(), "gpui".to_owned()),
+                (
+                    "komrade_review_diff".to_owned(),
+                    "komrade_review_diff".to_owned()
+                ),
+            ])
+        );
+        assert_eq!(workspace.members[0].io_features, [""; 0]);
     }
 
     #[test]

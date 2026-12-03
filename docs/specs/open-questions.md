@@ -121,7 +121,7 @@ What is open is how it is named, since a change is a repository and a branch.
 
 Which highlighter colours the code, and where does it run?
 
-**Recommendation: the highlighter of `gpui-component`, in `komrade_hq`.**
+**Recommendation: the highlighter of `gpui-component`, in the view of `komrade_hq_change`.**
 Colouring is drawing, not a decision, so it needs no place in the state.
 It is looked at again if a large split diff becomes slow.
 
@@ -130,7 +130,7 @@ It is looked at again if a large split diff becomes slow.
 Can I change which key runs a command?
 
 **Recommendation: not in the first versions.**
-The keymap is data of `komrade_hq_state`, so a file can replace it later without a change to a command.
+A keymap is data of its feature, in the words of `komrade_hq_shell`, so a file can replace it later without a change to a command.
 
 ### About reviews
 
@@ -327,6 +327,6 @@ The spec gives the reason.
 | A change of the live stream is one repository's whole part of the inbox. | [The live state of review](architecture/control-plane.md#the-live-state-of-review) |
 | The control plane stays on one machine, and daemons use the mesh. | [The control plane stays on one machine](townplan/README.md#the-control-plane-stays-on-one-machine) |
 | Wire types are the `api` crate's own. | [Principles](architecture/crates.md#principles) |
-| What the app decides is a sans-IO crate, `komrade_hq_state`. | [The app is state and a shell](architecture/crates.md#the-app-is-state-and-a-shell) |
+| What the app decides is sans-IO: each feature of it is a crate that is sans-IO without its view, such as `komrade_hq_inbox`. | [The app is features and a root](architecture/crates.md#the-app-is-features-and-a-root) |
 | `docs/architecture.md` is folded into these specs and deleted. | [What became of it](architecture/README.md#what-became-of-docsarchitecturemd) |
 | The mockups stay at `docs/specs/pr-review-v1.html` and `docs/specs/pr-review-v2.html`, where the epic links to them. | [Related material](README.md#related-material) |

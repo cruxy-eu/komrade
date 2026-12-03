@@ -1,0 +1,1006 @@
+//! The inbox as state, driven as the app drives it: inputs in, the view and the events out.
+
+use komrade_control_api::{Change, Revision, RunId, Snapshot, StreamMessage};
+use komrade_hq_inbox::{
+    BranchView, ChecksMark, ChecksView, Empty, Filter, Guide, InboxCommand, InboxEvent, InboxInput,
+    InboxMessage, InboxState, InboxView, KEYMAP, RowIcon, SearchView, SelectedRow, StackView,
+    fixtures,
+};
+use komrade_hq_shell::{Focus, command_for};
+use komrade_kernel::SessionId;
+use komrade_review_api::{
+    Attachment, Checks, Concern, Group, Inbox, InboxChange, PullRequest, Row, Source, SourceStatus,
+    Timestamp,
+};
+
+const WIDGETS: &str = "github.com/acme/widgets";
+const WIDGETS_GROUP: &str = "project:acme/widgets";
+const GADGETS_GROUP: &str = "project:acme/gadgets";
+
+const FIRST_REVISION: u64 = 1;
+const SECOND_REVISION: u64 = 2;
+const THIRD_REVISION: u64 = 3;
+
+fn run() -> RunId {
+    RunId::from_random_bits(1)
+}
+
+fn another_run() -> RunId {
+    RunId::from_random_bits(2)
+}
+
+fn morning() -> Timestamp {
+    "2026-01-01T09:00:00Z".parse().unwrap()
+}
+
+/// A row with a name and a title, and nothing else.
+fn row(id: &str) -> Row {
+    Row {
+        id: id.to_owned(),
+        title: id.to_owned(),
+        badges: Vec::new(),
+        attachments: Vec::new(),
+        children: Vec::new(),
+    }
+}
+
+fn branch(branch: &str, base: Option<&str>) -> Attachment {
+    Attachment::Branch {
+        repository: WIDGETS.parse().unwrap(),
+        branch: branch.to_owned(),
+        base: base.map(str::to_owned),
+    }
+}
+
+/// An open pull request of `author` with no check, which they opened.
+fn pull_request(number: u64, title: &str, author: &str) -> PullRequest {
+    PullRequest {
+        number,
+        title: title.to_owned(),
+        author: author.to_owned(),
+        draft: false,
+        head_commit: "0".repeat(40),
+        checks: Checks::default(),
+        updated_at: morning(),
+        url: format!("https://{WIDGETS}/pull/{number}"),
+        concern: None,
+    }
+}
+
+fn group(id: &str, title: &str, rows: Vec<Row>) -> Group {
+    Group {
+        id: id.to_owned(),
+        title: Some(title.to_owned()),
+        rows,
+    }
+}
+
+fn snapshot_of(run: RunId, revision: u64, groups: Vec<Group>) -> Snapshot<Inbox> {
+    Snapshot {
+        run,
+        revision: Revision::new(revision),
+        state: Inbox {
+            sources: Vec::new(),
+            groups,
+        },
+    }
+}
+
+fn snapshot(groups: Vec<Group>) -> InboxMessage {
+    StreamMessage::Snapshot(snapshot_of(run(), FIRST_REVISION, groups))
+}
+
+fn group_changed(revision: u64, group: Group) -> InboxMessage {
+    StreamMessage::Change(Change {
+        revision: Revision::new(revision),
+        change: InboxChange::GroupChanged(group),
+    })
+}
+
+/// An inbox that holds `groups`, as the first snapshot of a stream brought them.
+fn holding(groups: Vec<Group>) -> InboxState {
+    let mut inbox = InboxState::new();
+    inbox.handle(InboxInput::Review(snapshot(groups)));
+    inbox
+}
+
+fn command(inbox: &mut InboxState, command: InboxCommand) -> Vec<InboxEvent> {
+    inbox.handle(InboxInput::Command(command))
+}
+
+/// What the rest of the app knows of a selected row that has no pull request.
+fn selected_row(row: &str) -> InboxEvent {
+    InboxEvent::Selected(Some(SelectedRow {
+        row: row.to_owned(),
+        pull_request: None,
+    }))
+}
+
+/// The titles of the listed rows, in the order they are drawn.
+fn listed(view: &InboxView) -> Vec<&str> {
+    view.groups
+        .iter()
+        .flat_map(|group| &group.rows)
+        .map(|row| row.title.as_str())
+        .collect()
+}
+
+fn selected(view: &InboxView) -> Option<&str> {
+    view.groups
+        .iter()
+        .flat_map(|group| &group.rows)
+        .find(|row| row.selected)
+        .map(|row| row.id.as_str())
+}
+
+#[test]
+fn an_inbox_that_heard_nothing_yet_has_no_row_and_no_selection() {
+    let inbox = InboxState::new();
+
+    let view = inbox.view();
+    assert_eq!(view.empty, Some(Empty::NoRows));
+    assert_eq!(view.strip, None);
+    assert_eq!(view.crumbs, ["Inbox"]);
+}
+
+#[test]
+fn a_snapshot_selects_its_first_row_and_says_so() {
+    let mut inbox = InboxState::new();
+
+    let events = inbox.handle(InboxInput::Review(snapshot(vec![
+        group(GADGETS_GROUP, "acme/gadgets", vec![row("one")]),
+        group(WIDGETS_GROUP, "acme/widgets", vec![row("two")]),
+    ])));
+
+    assert_eq!(events, [selected_row("one")]);
+    let view = inbox.view();
+    assert_eq!(listed(view), ["one", "two"]);
+    assert_eq!(selected(view), Some("one"));
+    assert_eq!(view.crumbs, ["Inbox", "acme/gadgets", "one"]);
+    assert_eq!(view.empty, None);
+}
+
+#[test]
+fn the_rows_under_a_row_are_drawn_as_a_tree() {
+    let stack = Row {
+        children: vec![
+            Row {
+                children: vec![row("under the first")],
+                ..row("first")
+            },
+            Row {
+                children: vec![row("under the last")],
+                ..row("last")
+            },
+        ],
+        ..row("item")
+    };
+    let inbox = holding(vec![group(WIDGETS_GROUP, "acme/widgets", vec![stack])]);
+
+    let view = inbox.view();
+    let guides: Vec<(&str, &[Guide])> = view.groups[0]
+        .rows
+        .iter()
+        .map(|row| (row.title.as_str(), row.guides.as_slice()))
+        .collect();
+    assert_eq!(
+        guides,
+        [
+            ("item", [].as_slice()),
+            ("first", &[Guide::Branch]),
+            ("under the first", &[Guide::Pass, Guide::LastBranch]),
+            ("last", &[Guide::LastBranch]),
+            ("under the last", &[Guide::Blank, Guide::LastBranch]),
+        ]
+    );
+}
+
+#[test]
+fn next_and_previous_move_through_every_listed_row_and_stop_at_the_ends() {
+    let item = Row {
+        children: vec![row("under")],
+        ..row("item")
+    };
+    let mut inbox = holding(vec![
+        group(GADGETS_GROUP, "acme/gadgets", vec![item]),
+        group(WIDGETS_GROUP, "acme/widgets", vec![row("other")]),
+    ]);
+
+    command(&mut inbox, InboxCommand::PreviousRow);
+    assert_eq!(
+        selected(inbox.view()),
+        Some("item"),
+        "it stops at the first row"
+    );
+
+    command(&mut inbox, InboxCommand::NextRow);
+    assert_eq!(selected(inbox.view()), Some("under"));
+    command(&mut inbox, InboxCommand::NextRow);
+    assert_eq!(selected(inbox.view()), Some("other"));
+    command(&mut inbox, InboxCommand::NextRow);
+    assert_eq!(
+        selected(inbox.view()),
+        Some("other"),
+        "it stops at the last row"
+    );
+
+    command(&mut inbox, InboxCommand::PreviousRow);
+    assert_eq!(selected(inbox.view()), Some("under"));
+}
+
+#[test]
+fn a_click_selects_a_listed_row_and_no_other() {
+    let mut inbox = holding(vec![group(
+        WIDGETS_GROUP,
+        "acme/widgets",
+        vec![row("one"), row("two")],
+    )]);
+
+    command(
+        &mut inbox,
+        InboxCommand::SelectRow {
+            row: "two".to_owned(),
+        },
+    );
+    assert_eq!(selected(inbox.view()), Some("two"));
+
+    command(
+        &mut inbox,
+        InboxCommand::SelectRow {
+            row: "gone".to_owned(),
+        },
+    );
+    assert_eq!(selected(inbox.view()), Some("two"));
+}
+
+#[test]
+fn the_selection_stays_on_its_row_when_rows_come_before_it() {
+    let mut inbox = holding(vec![group(
+        WIDGETS_GROUP,
+        "acme/widgets",
+        vec![row("one"), row("two")],
+    )]);
+    command(&mut inbox, InboxCommand::NextRow);
+
+    inbox.handle(InboxInput::Review(group_changed(
+        SECOND_REVISION,
+        group(
+            WIDGETS_GROUP,
+            "acme/widgets",
+            vec![row("new"), row("one"), row("two")],
+        ),
+    )));
+
+    let view = inbox.view();
+    assert_eq!(listed(view), ["new", "one", "two"]);
+    assert_eq!(selected(view), Some("two"));
+}
+
+#[test]
+fn the_selection_goes_to_the_row_that_took_the_place_of_one_that_left() {
+    let mut inbox = holding(vec![group(
+        WIDGETS_GROUP,
+        "acme/widgets",
+        vec![row("one"), row("two"), row("three")],
+    )]);
+    command(&mut inbox, InboxCommand::NextRow);
+
+    inbox.handle(InboxInput::Review(group_changed(
+        SECOND_REVISION,
+        group(
+            WIDGETS_GROUP,
+            "acme/widgets",
+            vec![row("one"), row("three")],
+        ),
+    )));
+
+    assert_eq!(selected(inbox.view()), Some("three"));
+}
+
+#[test]
+fn the_selection_goes_to_the_last_row_when_the_last_one_left_and_to_nothing_when_all_did() {
+    let mut inbox = holding(vec![
+        group(GADGETS_GROUP, "acme/gadgets", vec![row("one")]),
+        group(WIDGETS_GROUP, "acme/widgets", vec![row("two")]),
+    ]);
+    command(&mut inbox, InboxCommand::NextRow);
+
+    let removed = |revision: u64, group: &str| {
+        StreamMessage::Change(Change {
+            revision: Revision::new(revision),
+            change: InboxChange::GroupRemoved {
+                group: group.to_owned(),
+            },
+        })
+    };
+    inbox.handle(InboxInput::Review(removed(SECOND_REVISION, WIDGETS_GROUP)));
+    assert_eq!(selected(inbox.view()), Some("one"));
+
+    inbox.handle(InboxInput::Review(removed(THIRD_REVISION, GADGETS_GROUP)));
+    let view = inbox.view();
+    assert_eq!(selected(view), None);
+    assert_eq!(view.strip, None);
+    assert_eq!(view.empty, Some(Empty::NoRows));
+}
+
+#[test]
+fn the_selection_survives_a_resync_and_the_snapshot_of_another_run() {
+    let groups = || {
+        vec![group(
+            WIDGETS_GROUP,
+            "acme/widgets",
+            vec![row("one"), row("two")],
+        )]
+    };
+    let mut inbox = holding(groups());
+    command(&mut inbox, InboxCommand::NextRow);
+
+    inbox.handle(InboxInput::Review(StreamMessage::Resync(snapshot_of(
+        run(),
+        SECOND_REVISION,
+        groups(),
+    ))));
+    assert_eq!(selected(inbox.view()), Some("two"));
+
+    inbox.handle(InboxInput::Review(StreamMessage::Snapshot(snapshot_of(
+        another_run(),
+        FIRST_REVISION,
+        groups(),
+    ))));
+    assert_eq!(selected(inbox.view()), Some("two"));
+}
+
+#[test]
+fn a_change_that_is_not_later_than_what_the_inbox_holds_is_left_out() {
+    let mut inbox = holding(vec![group(
+        WIDGETS_GROUP,
+        "acme/widgets",
+        vec![row("held")],
+    )]);
+
+    inbox.handle(InboxInput::Review(group_changed(
+        FIRST_REVISION,
+        group(WIDGETS_GROUP, "acme/widgets", vec![row("older")]),
+    )));
+    assert_eq!(listed(inbox.view()), ["held"]);
+
+    inbox.handle(InboxInput::Review(group_changed(
+        SECOND_REVISION,
+        group(WIDGETS_GROUP, "acme/widgets", vec![row("newer")]),
+    )));
+    assert_eq!(listed(inbox.view()), ["newer"]);
+}
+
+#[test]
+fn a_change_of_another_run_counts_from_the_snapshot_of_that_run() {
+    let mut inbox = holding(vec![group(
+        WIDGETS_GROUP,
+        "acme/widgets",
+        vec![row("held")],
+    )]);
+    inbox.handle(InboxInput::Review(group_changed(
+        THIRD_REVISION,
+        group(
+            WIDGETS_GROUP,
+            "acme/widgets",
+            vec![row("late in the first run")],
+        ),
+    )));
+
+    inbox.handle(InboxInput::Review(StreamMessage::Snapshot(snapshot_of(
+        another_run(),
+        FIRST_REVISION,
+        vec![group(
+            WIDGETS_GROUP,
+            "acme/widgets",
+            vec![row("the other run")],
+        )],
+    ))));
+    inbox.handle(InboxInput::Review(group_changed(
+        SECOND_REVISION,
+        group(WIDGETS_GROUP, "acme/widgets", vec![row("its first change")]),
+    )));
+
+    assert_eq!(listed(inbox.view()), ["its first change"]);
+}
+
+#[test]
+fn a_change_before_any_snapshot_is_left_out() {
+    let mut inbox = InboxState::new();
+
+    inbox.handle(InboxInput::Review(group_changed(
+        FIRST_REVISION,
+        group(WIDGETS_GROUP, "acme/widgets", vec![row("early")]),
+    )));
+
+    assert_eq!(listed(inbox.view()), [] as [&str; 0]);
+}
+
+/// Two items: a worktree called `login` on `feat/login` with the pull request 12 of `robin`, and one row under
+/// it; and a worktree called `scratch` with nothing else.
+fn login_and_scratch() -> Vec<Group> {
+    let login = Row {
+        attachments: vec![
+            branch("feat/login", Some("main")),
+            Attachment::PullRequest(pull_request(12, "Add the form", "robin")),
+        ],
+        children: vec![row("stacked on login")],
+        ..row("login")
+    };
+    vec![group(
+        WIDGETS_GROUP,
+        "acme/widgets",
+        vec![login, row("scratch")],
+    )]
+}
+
+#[test]
+fn a_search_keeps_the_items_that_have_every_word_in_any_order() {
+    let mut inbox = holding(login_and_scratch());
+    let mut searched = |query: &str| {
+        command(
+            &mut inbox,
+            InboxCommand::Search {
+                query: query.to_owned(),
+            },
+        );
+        inbox
+            .view()
+            .groups
+            .iter()
+            .flat_map(|group| &group.rows)
+            .map(|row| row.title.clone())
+            .collect::<Vec<_>>()
+    };
+
+    let the_stack = ["login", "stacked on login"];
+    assert_eq!(
+        searched("form add"),
+        the_stack,
+        "the title of its pull request"
+    );
+    assert_eq!(searched("#12"), the_stack, "its number");
+    assert_eq!(searched("ROBIN"), the_stack, "its author, in any case");
+    assert_eq!(searched("feat/login"), the_stack, "its branch");
+    assert_eq!(
+        searched("stacked"),
+        the_stack,
+        "a row under it keeps the stack whole"
+    );
+    assert_eq!(searched("scratch"), ["scratch"]);
+    assert_eq!(
+        searched("widgets"),
+        ["login", "stacked on login", "scratch"],
+        "the title of the group"
+    );
+    assert_eq!(searched("widgets scratch"), ["scratch"]);
+    assert_eq!(searched("   "), ["login", "stacked on login", "scratch"]);
+}
+
+#[test]
+fn a_search_that_keeps_nothing_says_so_and_closing_it_lists_everything_again() {
+    let mut inbox = holding(login_and_scratch());
+
+    command(&mut inbox, InboxCommand::OpenSearch);
+    command(
+        &mut inbox,
+        InboxCommand::Search {
+            query: "nowhere".to_owned(),
+        },
+    );
+    let view = inbox.view();
+    assert_eq!(view.empty, Some(Empty::NoneKept));
+    assert_eq!(view.strip, None);
+    assert_eq!(view.all, 3, "the inbox still has its rows");
+
+    command(&mut inbox, InboxCommand::CloseSearch);
+    let view = inbox.view();
+    assert_eq!(view.search, None);
+    assert_eq!(listed(view), ["login", "stacked on login", "scratch"]);
+    assert_eq!(selected(view), Some("login"));
+}
+
+#[test]
+fn the_selection_follows_the_search_and_stays_when_the_search_ends() {
+    let mut inbox = holding(login_and_scratch());
+
+    command(
+        &mut inbox,
+        InboxCommand::Search {
+            query: "scratch".to_owned(),
+        },
+    );
+    assert_eq!(selected(inbox.view()), Some("scratch"));
+
+    command(&mut inbox, InboxCommand::CloseSearch);
+    assert_eq!(selected(inbox.view()), Some("scratch"));
+}
+
+#[test]
+fn the_keys_are_text_while_they_are_in_the_search_field() {
+    let key = |key: &str, focus: Focus| command_for(&KEYMAP, key, focus);
+
+    assert_eq!(key("j", Focus::Commands), Some(InboxCommand::NextRow));
+    assert_eq!(key("k", Focus::Commands), Some(InboxCommand::PreviousRow));
+    assert_eq!(key("/", Focus::Commands), Some(InboxCommand::OpenSearch));
+    assert_eq!(
+        key("escape", Focus::Commands),
+        Some(InboxCommand::CloseSearch)
+    );
+
+    assert_eq!(key("j", Focus::Text), None);
+    assert_eq!(key("enter", Focus::Text), Some(InboxCommand::KeepSearch));
+    assert_eq!(key("down", Focus::Text), Some(InboxCommand::KeepSearch));
+    assert_eq!(key("escape", Focus::Text), Some(InboxCommand::CloseSearch));
+}
+
+#[test]
+fn opening_the_search_puts_the_keys_in_its_field_and_so_does_a_search_that_starts_with_its_words() {
+    let mut inbox = holding(login_and_scratch());
+
+    assert_eq!(
+        command(&mut inbox, InboxCommand::OpenSearch),
+        [InboxEvent::SearchEntered]
+    );
+    assert_eq!(
+        command(
+            &mut inbox,
+            InboxCommand::Search {
+                query: "login".to_owned(),
+            },
+        ),
+        [],
+        "the keys are in the field already"
+    );
+
+    let mut typed_into = holding(login_and_scratch());
+    assert_eq!(
+        command(
+            &mut typed_into,
+            InboxCommand::Search {
+                query: "login".to_owned(),
+            },
+        ),
+        [InboxEvent::SearchEntered]
+    );
+}
+
+#[test]
+fn keeping_a_search_puts_the_keys_back_in_the_list_and_keeps_what_it_lists() {
+    let mut inbox = holding(login_and_scratch());
+    command(&mut inbox, InboxCommand::OpenSearch);
+    command(
+        &mut inbox,
+        InboxCommand::Search {
+            query: "scratch".to_owned(),
+        },
+    );
+
+    let events = command(&mut inbox, InboxCommand::KeepSearch);
+
+    assert_eq!(events, [InboxEvent::SearchLeft]);
+    let view = inbox.view();
+    assert_eq!(listed(view), ["scratch"]);
+    assert_eq!(
+        view.search,
+        Some(SearchView {
+            query: "scratch".to_owned(),
+        })
+    );
+
+    assert_eq!(
+        command(&mut inbox, InboxCommand::OpenSearch),
+        [InboxEvent::SearchEntered]
+    );
+    assert_eq!(
+        listed(inbox.view()),
+        ["scratch"],
+        "opening it again keeps its words"
+    );
+}
+
+#[test]
+fn keeping_a_search_with_no_word_ends_it() {
+    let mut inbox = holding(login_and_scratch());
+    command(&mut inbox, InboxCommand::OpenSearch);
+
+    let events = command(&mut inbox, InboxCommand::KeepSearch);
+
+    assert_eq!(events, [InboxEvent::SearchLeft]);
+    assert_eq!(inbox.view().search, None);
+    assert_eq!(
+        command(&mut inbox, InboxCommand::KeepSearch),
+        [],
+        "with no search, the keys are in the list already"
+    );
+}
+
+#[test]
+fn closing_a_search_puts_the_keys_back_in_the_list() {
+    let mut inbox = holding(login_and_scratch());
+    command(&mut inbox, InboxCommand::OpenSearch);
+
+    let events = command(&mut inbox, InboxCommand::CloseSearch);
+
+    assert_eq!(events, [InboxEvent::SearchLeft]);
+    assert_eq!(inbox.view().search, None);
+}
+
+#[test]
+fn the_selection_that_moves_is_said_once_with_the_pull_request_of_its_row() {
+    let mut inbox = holding(login_and_scratch());
+    let login = InboxEvent::Selected(Some(SelectedRow {
+        row: "login".to_owned(),
+        pull_request: Some(12),
+    }));
+
+    assert_eq!(command(&mut inbox, InboxCommand::PreviousRow), []);
+    assert_eq!(
+        command(&mut inbox, InboxCommand::NextRow),
+        [selected_row("stacked on login")]
+    );
+    assert_eq!(command(&mut inbox, InboxCommand::PreviousRow), [login]);
+}
+
+#[test]
+fn a_selected_row_that_gets_a_pull_request_is_said_again_and_so_is_a_selection_that_ends() {
+    let mut inbox = holding(vec![group(
+        WIDGETS_GROUP,
+        "acme/widgets",
+        vec![row("scratch")],
+    )]);
+    let with_pull_request = Row {
+        attachments: vec![Attachment::PullRequest(pull_request(7, "Scratch", "robin"))],
+        ..row("scratch")
+    };
+
+    let events = inbox.handle(InboxInput::Review(group_changed(
+        SECOND_REVISION,
+        group(WIDGETS_GROUP, "acme/widgets", vec![with_pull_request]),
+    )));
+    assert_eq!(
+        events,
+        [InboxEvent::Selected(Some(SelectedRow {
+            row: "scratch".to_owned(),
+            pull_request: Some(7),
+        }))]
+    );
+
+    let events = inbox.handle(InboxInput::Review(StreamMessage::Change(Change {
+        revision: Revision::new(THIRD_REVISION),
+        change: InboxChange::GroupRemoved {
+            group: WIDGETS_GROUP.to_owned(),
+        },
+    })));
+    assert_eq!(events, [InboxEvent::Selected(None)]);
+}
+
+#[test]
+fn the_filter_of_pull_requests_keeps_an_item_with_one_on_any_of_its_rows() {
+    let under = Row {
+        attachments: vec![Attachment::PullRequest(pull_request(7, "Below", "robin"))],
+        ..row("has one")
+    };
+    let item = Row {
+        children: vec![under],
+        ..row("has one under it")
+    };
+    let mut inbox = holding(vec![group(
+        WIDGETS_GROUP,
+        "acme/widgets",
+        vec![row("has none"), item],
+    )]);
+    let view = inbox.view();
+    assert_eq!((view.all, view.with_pull_request), (3, 1));
+    assert_eq!(view.filter, Filter::All);
+
+    command(
+        &mut inbox,
+        InboxCommand::Show {
+            filter: Filter::PullRequests,
+        },
+    );
+
+    let view = inbox.view();
+    assert_eq!(listed(view), ["has one under it", "has one"]);
+    assert_eq!(selected(view), Some("has one under it"));
+    assert_eq!((view.all, view.with_pull_request), (3, 1));
+
+    command(
+        &mut inbox,
+        InboxCommand::Show {
+            filter: Filter::All,
+        },
+    );
+    assert_eq!(
+        listed(inbox.view()),
+        ["has none", "has one under it", "has one"]
+    );
+}
+
+#[test]
+fn a_row_shows_what_it_has_attached_and_nothing_it_lacks() {
+    let session = SessionId::from("a1b2c3d4");
+    let checks = |passed, failed, running| Checks {
+        passed,
+        failed,
+        running,
+    };
+    let with = |id: &str, attachments: Vec<Attachment>| Row {
+        attachments,
+        ..row(id)
+    };
+    let draft = PullRequest {
+        draft: true,
+        checks: checks(1, 0, 1),
+        ..pull_request(3, "A draft", "robin")
+    };
+    let failing = PullRequest {
+        checks: checks(1, 1, 1),
+        ..pull_request(4, "failing", "robin")
+    };
+    let passed = PullRequest {
+        checks: checks(2, 0, 0),
+        ..pull_request(5, "Passed", "robin")
+    };
+    let inbox = holding(vec![group(
+        WIDGETS_GROUP,
+        "acme/widgets",
+        vec![
+            row("plain"),
+            with(
+                "worktree",
+                vec![Attachment::Worktree {
+                    path: "/work/one".to_owned(),
+                }],
+            ),
+            with("branch", vec![branch("feat/one", None)]),
+            with(
+                "session",
+                vec![
+                    Attachment::Session {
+                        id: session.clone(),
+                    },
+                    branch("feat/two", None),
+                ],
+            ),
+            with("draft", vec![Attachment::PullRequest(draft)]),
+            with("failing", vec![Attachment::PullRequest(failing)]),
+            with(
+                "passed",
+                vec![
+                    Attachment::Session {
+                        id: session.clone(),
+                    },
+                    Attachment::PullRequest(passed),
+                ],
+            ),
+            with("unknown", vec![Attachment::Unknown]),
+        ],
+    )]);
+
+    let view = inbox.view();
+    let shown: Vec<_> = view.groups[0]
+        .rows
+        .iter()
+        .map(|row| {
+            (
+                row.title.as_str(),
+                row.icon,
+                row.number,
+                row.detail.as_deref(),
+                row.session.as_ref(),
+                row.checks,
+            )
+        })
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            ("plain", RowIcon::Plain, None, None, None, None),
+            ("worktree", RowIcon::Worktree, None, None, None, None),
+            ("branch", RowIcon::Branch, None, None, None, None),
+            (
+                "session",
+                RowIcon::Session,
+                None,
+                None,
+                Some(&session),
+                None
+            ),
+            (
+                "draft",
+                RowIcon::Draft,
+                Some(3),
+                Some("A draft"),
+                None,
+                Some(ChecksMark::Running)
+            ),
+            (
+                "failing",
+                RowIcon::PullRequest,
+                Some(4),
+                None,
+                None,
+                Some(ChecksMark::Failed)
+            ),
+            (
+                "passed",
+                RowIcon::PullRequest,
+                Some(5),
+                Some("Passed"),
+                Some(&session),
+                Some(ChecksMark::Passed)
+            ),
+            ("unknown", RowIcon::Plain, None, None, None, None),
+        ]
+    );
+}
+
+#[test]
+fn the_strip_says_everything_about_the_selected_row_on_one_line() {
+    let session = SessionId::from("a1b2c3d4");
+    let asked = PullRequest {
+        draft: true,
+        checks: Checks {
+            passed: 3,
+            failed: 0,
+            running: 1,
+        },
+        concern: Some(Concern::AsksMyReview),
+        ..pull_request(12, "Add the form", "robin")
+    };
+    let login = Row {
+        badges: vec!["new".to_owned()],
+        attachments: vec![
+            Attachment::Worktree {
+                path: "/work/widgets/login".to_owned(),
+            },
+            Attachment::Session {
+                id: session.clone(),
+            },
+            branch("feat/login", Some("feat/auth")),
+            Attachment::PullRequest(asked),
+            Attachment::Stack {
+                position: 2,
+                size: 3,
+                id: None,
+            },
+        ],
+        ..row("login")
+    };
+    let mut inbox = holding(vec![group(
+        WIDGETS_GROUP,
+        "acme/widgets",
+        vec![login, row("scratch")],
+    )]);
+
+    let view = inbox.view();
+    assert_eq!(view.crumbs, ["Inbox", "acme/widgets", "#12"]);
+    let strip = view.strip.as_ref().expect("a row is selected");
+    assert_eq!(strip.icon, RowIcon::Draft);
+    assert_eq!(strip.number, Some(12));
+    assert_eq!(strip.title, "Add the form");
+    assert_eq!(
+        strip.checks,
+        Some(ChecksView {
+            mark: ChecksMark::Running,
+            passed: 3,
+            total: 4,
+        })
+    );
+    assert!(strip.draft);
+    assert_eq!(strip.concern, Some(Concern::AsksMyReview));
+    assert_eq!(strip.author.as_deref(), Some("robin"));
+    assert_eq!(
+        strip.branch,
+        Some(BranchView {
+            branch: "feat/login".to_owned(),
+            base: Some("feat/auth".to_owned()),
+        })
+    );
+    assert_eq!(
+        strip.stack,
+        Some(StackView {
+            position: 2,
+            size: 3,
+        })
+    );
+    assert_eq!(strip.session, Some(session));
+    assert_eq!(strip.worktree.as_deref(), Some("/work/widgets/login"));
+    assert_eq!(strip.badges, ["new"]);
+
+    command(&mut inbox, InboxCommand::NextRow);
+    let strip = inbox.view().strip.clone().expect("a row is selected");
+    assert_eq!(strip.title, "scratch");
+    assert_eq!(
+        (
+            strip.number,
+            strip.checks,
+            strip.draft,
+            strip.concern,
+            strip.author,
+            strip.branch
+        ),
+        (None, None, false, None, None, None)
+    );
+    assert_eq!(
+        (strip.stack, strip.session, strip.worktree, strip.badges),
+        (None, None, None, Vec::new())
+    );
+}
+
+#[test]
+fn the_sources_of_the_inbox_are_shown_as_review_states_them() {
+    let sessions = Source {
+        id: "sessions".to_owned(),
+        title: "Sessions".to_owned(),
+        status: SourceStatus::Current { at: morning() },
+    };
+    let forge = Source {
+        id: "forge.example".to_owned(),
+        title: "A forge".to_owned(),
+        status: SourceStatus::Waiting,
+    };
+    let mut inbox = holding(Vec::new());
+
+    inbox.handle(InboxInput::Review(StreamMessage::Change(Change {
+        revision: Revision::new(SECOND_REVISION),
+        change: InboxChange::SourcesChanged {
+            sources: vec![sessions.clone(), forge.clone()],
+        },
+    })));
+
+    let view = inbox.view();
+    assert_eq!(view.sources, [sessions, forge]);
+    assert_eq!(view.empty, Some(Empty::NoRows));
+}
+
+#[test]
+fn the_hints_name_the_keys_that_work_where_the_keys_are() {
+    let caps = |inbox: &InboxState, focus: Focus| -> Vec<&'static str> {
+        inbox
+            .hints(focus)
+            .iter()
+            .flat_map(|hint| hint.keys.iter().copied())
+            .collect()
+    };
+    let mut inbox = holding(login_and_scratch());
+    assert_eq!(caps(&inbox, Focus::Commands), ["J", "K", "/"]);
+
+    command(&mut inbox, InboxCommand::OpenSearch);
+    assert_eq!(caps(&inbox, Focus::Text), ["↵", "esc"]);
+
+    command(
+        &mut inbox,
+        InboxCommand::Search {
+            query: "scratch".to_owned(),
+        },
+    );
+    command(&mut inbox, InboxCommand::KeepSearch);
+    assert_eq!(caps(&inbox, Focus::Commands), ["J", "K", "/", "esc"]);
+}
+
+#[test]
+fn the_fixtures_are_an_inbox_as_review_states_one() {
+    let inbox = fixtures::inbox();
+
+    let groups: Vec<&str> = inbox.groups.iter().map(|group| group.id.as_str()).collect();
+    let mut sorted = groups.clone();
+    sorted.sort_unstable();
+    assert_eq!(groups, sorted, "review lists its groups by their name");
+
+    let mut inbox = InboxState::new();
+    inbox.handle(InboxInput::Review(fixtures::snapshot()));
+    let view = inbox.view();
+    let mut names: Vec<&str> = view
+        .groups
+        .iter()
+        .flat_map(|group| &group.rows)
+        .map(|row| row.id.as_str())
+        .collect();
+    assert_eq!(names.len(), view.all);
+    names.sort_unstable();
+    names.dedup();
+    assert_eq!(names.len(), view.all, "no two rows have one name");
+}

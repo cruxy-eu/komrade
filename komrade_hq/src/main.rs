@@ -38,7 +38,7 @@ mod mac {
         /// How the diff is laid out before the window is drawn: `unified` or `split`
         #[cfg(feature = "screenshot")]
         #[arg(long, value_name = "LAYOUT", requires = "screenshot", value_parser = style)]
-        diff: Option<komrade_hq_state::DiffStyle>,
+        diff: Option<komrade_hq_change::DiffStyle>,
 
         /// The keys to press before the window is drawn, as gpui writes them: `j`, `/`, `escape`
         #[cfg(feature = "screenshot")]
@@ -53,10 +53,10 @@ mod mac {
     }
 
     #[cfg(feature = "screenshot")]
-    fn style(written: &str) -> Result<komrade_hq_state::DiffStyle, String> {
+    fn style(written: &str) -> Result<komrade_hq_change::DiffStyle, String> {
         match written {
-            "unified" => Ok(komrade_hq_state::DiffStyle::Unified),
-            "split" => Ok(komrade_hq_state::DiffStyle::Split),
+            "unified" => Ok(komrade_hq_change::DiffStyle::Unified),
+            "split" => Ok(komrade_hq_change::DiffStyle::Split),
             _ => Err(format!(
                 "`{written}` is no layout, as `unified` and `split` are"
             )),

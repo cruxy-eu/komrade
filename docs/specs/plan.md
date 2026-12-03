@@ -79,6 +79,7 @@ Delivers:
 
 The fake changes are the ones of the mockup.
 Their types are the state crate's own until [step 9](#9-the-app-follows-the-stream) replaces them with the wire types.
+`komrade_hq_state` has since become [a crate for each feature of the app](architecture/crates.md#the-app-is-features-and-a-root): `komrade_hq_inbox`, `komrade_hq_change`, and what they share, `komrade_hq_shell`.
 
 Depends on: nothing.
 
@@ -281,7 +282,7 @@ Delivers:
 - `komrade daemon` writes the context over SQLite, and `komrade-dev` writes it over memory.
 - Fetching ahead: the heads of the unread changes are fetched before I open them, as many as `review.fetch_ahead` says, while the inbox is followed.
 - In the app: the dots, the count of new commits, `Unread`, `R` for "I have seen this", `New` and `All`, the yellow edge, `2 of 3 new`, `V`, `6 of 14 viewed`, and what is old when a forge cannot be asked.
-- [Undo and redo](domains/hq.md#undo-and-redo) in `komrade_hq_state`: the history in memory, `⌘Z` and `⇧⌘Z`, for marks and for settings.
+- [Undo and redo](domains/hq.md#undo-and-redo) in `komrade_hq_shell`: the history in memory, `⌘Z` and `⇧⌘Z`, for marks and for settings.
 
 This is the first version that is used every day.
 With GitHub down, the inbox is what GitHub last said, and every head that was fetched has its diff.

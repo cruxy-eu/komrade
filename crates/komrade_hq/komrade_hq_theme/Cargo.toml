@@ -1,0 +1,13 @@
+[package]
+name = "komrade_hq_theme"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "The look that every view of komrade HQ shares: the colours of the mockup as tokens, its icons and its small elements"
+
+# The window is macOS first: on another system this crate holds nothing, and builds none of gpui.
+[target.'cfg(target_os = "macos")'.dependencies]
+gpui.workspace = true
+gpui-component.workspace = true

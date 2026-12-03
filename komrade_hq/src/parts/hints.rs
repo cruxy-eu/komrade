@@ -1,12 +1,11 @@
 //! The bar at the foot of the window: the keys that work right now.
 
 use gpui::{IntoElement, div, prelude::*, px};
-use komrade_hq_state::Hint;
+use komrade_hq_shell::Hint;
+use komrade_hq_theme::Theme;
+use komrade_hq_theme::bits::kbd;
 
-use super::bits::kbd;
-use crate::theme::Theme;
-
-pub(crate) fn hints(hints: &[Hint], theme: &Theme) -> impl IntoElement {
+pub(crate) fn hints(hints: &[Hint], theme: &Theme) -> impl IntoElement + use<> {
     div()
         .h(px(30.))
         .flex_none()

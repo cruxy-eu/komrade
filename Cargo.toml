@@ -77,7 +77,10 @@ komrade-workflow = { path = "crates/komrade-workflow" }
 komrade-counter = { path = "crates/komrade-counter" }
 komrade-daemon = { path = "crates/komrade-daemon" }
 komrade_events = { path = "crates/komrade_events" }
-komrade_hq_state = { path = "crates/komrade_hq/komrade_hq_state" }
+komrade_hq_change = { path = "crates/komrade_hq/komrade_hq_change" }
+komrade_hq_inbox = { path = "crates/komrade_hq/komrade_hq_inbox" }
+komrade_hq_shell = { path = "crates/komrade_hq/komrade_hq_shell" }
+komrade_hq_theme = { path = "crates/komrade_hq/komrade_hq_theme" }
 komrade-dirs = { path = "crates/komrade-dirs" }
 komrade-session = { path = "crates/komrade-session" }
 komrade-session-picker = { path = "crates/komrade-session-picker" }

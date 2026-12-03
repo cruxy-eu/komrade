@@ -1,0 +1,123 @@
+//! What the window says of a stream in words, and how it writes a moment.
+//!
+//! A moment is written in the zone of the offset that is handed in: the window knows the zone, and this does not.
+
+use chrono::{DateTime, FixedOffset};
+
+use crate::shell::{Connection, Timestamp};
+
+/// How a stream stands, in a word or two, for the corner of the window.
+pub fn connection(connection: Connection) -> &'static str {
+    match connection {
+        Connection::Live => "Live",
+        Connection::Connecting => "Connecting",
+        Connection::NoDaemon => "No daemon",
+        Connection::NotServed => "Not served",
+    }
+}
+
+/// What the window says above an inbox that is not live, or nothing while it is.
+///
+/// `as_of` is when its stream last said something, and `socket` is where the app looks for its daemon.
+pub fn notice(connection: Connection, as_of: Option<&str>, socket: &str) -> Option<String> {
+    let why = match connection {
+        Connection::Live => return None,
+        Connection::Connecting => "Connecting to the daemon.".to_owned(),
+        Connection::NoDaemon => {
+            format!("No daemon answers on {socket}. Start one with `komrade daemon`.")
+        }
+        Connection::NotServed => {
+            "The daemon does not serve review as this app reads it: the two are of different versions."
+                .to_owned()
+        }
+    };
+    Some(match as_of {
+        Some(as_of) => format!("{why} The inbox is as of {as_of}."),
+        None => why,
+    })
+}
+
+/// A moment as the window writes it at `now`: the time alone on the day of `now`, and with its day otherwise.
+pub fn moment(at: Timestamp, now: Timestamp, zone: FixedOffset) -> String {
+    let at: DateTime<FixedOffset> = at.with_timezone(&zone);
+    let today = now.with_timezone(&zone).date_naive();
+    if at.date_naive() == today {
+        at.format("%H:%M").to_string()
+    } else {
+        at.format("%-d %b %H:%M").to_string()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SOCKET: &str = "/run/komrade/daemon.sock";
+
+    fn at(moment: &str) -> Timestamp {
+        moment.parse().unwrap()
+    }
+
+    fn utc() -> FixedOffset {
+        FixedOffset::east_opt(0).unwrap()
+    }
+
+    #[test]
+    fn a_moment_of_today_is_its_time_and_one_of_another_day_has_its_day() {
+        let now = at("2026-01-02T12:00:00Z");
+
+        assert_eq!(moment(at("2026-01-02T09:05:00Z"), now, utc()), "09:05");
+        assert_eq!(
+            moment(at("2026-01-01T09:05:00Z"), now, utc()),
+            "1 Jan 09:05"
+        );
+    }
+
+    #[test]
+    fn a_moment_is_written_in_the_zone_that_is_handed_in() {
+        let two_hours_east = FixedOffset::east_opt(2 * 60 * 60).unwrap();
+        let late = at("2026-01-01T23:30:00Z");
+
+        assert_eq!(moment(late, late, two_hours_east), "01:30");
+        assert_eq!(
+            moment(late, at("2026-01-01T12:00:00Z"), two_hours_east),
+            "2 Jan 01:30",
+            "it is the next day there, and not yet at the moment of now"
+        );
+    }
+
+    #[test]
+    fn a_live_inbox_has_no_notice_and_any_other_says_why_and_how_old_it_is() {
+        assert_eq!(notice(Connection::Live, Some("09:00"), SOCKET), None);
+        assert_eq!(
+            notice(Connection::Connecting, None, SOCKET).as_deref(),
+            Some("Connecting to the daemon.")
+        );
+        assert_eq!(
+            notice(Connection::NoDaemon, Some("09:00"), SOCKET).as_deref(),
+            Some(
+                "No daemon answers on /run/komrade/daemon.sock. Start one with `komrade daemon`. \
+                 The inbox is as of 09:00."
+            )
+        );
+        assert_eq!(
+            notice(Connection::NotServed, None, SOCKET).as_deref(),
+            Some(
+                "The daemon does not serve review as this app reads it: the two are of different versions."
+            )
+        );
+    }
+
+    #[test]
+    fn the_stream_is_named_in_a_word_or_two() {
+        let named = [
+            Connection::Live,
+            Connection::Connecting,
+            Connection::NoDaemon,
+            Connection::NotServed,
+        ]
+        .map(connection);
+
+        assert_eq!(named, ["Live", "Connecting", "No daemon", "Not served"]);
+    }
+}

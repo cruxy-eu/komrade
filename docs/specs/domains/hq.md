@@ -1,7 +1,7 @@
 # HQ
 
 HQ is the desktop app: where I oversee the fleet, its sessions and what they changed.
-Its crates are `komrade_hq` and `komrade_hq_state`.
+Its crates are `komrade_hq`, its features `komrade_hq_inbox` and `komrade_hq_change`, and what those share: `komrade_hq_shell` and `komrade_hq_theme`.
 It is how I look at review.
 It is a native window, in the dark and dense look of Linear, and every part of it answers to a key.
 The chosen design is the mockup [`pr-review-v2.html`](../pr-review-v2.html).
@@ -151,7 +151,7 @@ Undo reverses what I set, and never what happened.
 | Later, in a draft: adding, changing or deleting a comment, resolving or reopening a thread. | A refresh, and anything komrade did by itself. | I did not set it. |
 
 - **The history is the window's, in memory.**
-  `komrade_hq_state` holds it.
+  `komrade_hq_shell` holds it, because a step may be about any feature.
   It is lost when the app quits, and nothing of it is kept or sent anywhere.
 - **It holds as many steps as `undo_depth` says**, 100 until someone sets it.
   The oldest step goes when a new one would be one too many.
@@ -221,15 +221,35 @@ The app follows two kinds of live stream of its [home](fleet.md#mesh) daemon.
   It keeps what it held and says how old that is.
 - **A stream that opens again starts with a snapshot**, and the selection stays where it was.
 
-## The app as state
+## The app as features
 
 All of the above is state and rules, and none of it needs a window.
-The crate `komrade_hq_state` holds it: the selection, the panels, focus mode, the search, the palette, the keymap, the undo history, the settings and the state of the connection.
+The app holds it as features, each a crate of its own that has its state and the view that draws it.
 
-It takes two kinds of input: a command that I gave, and a message that a live stream or an answer brought.
-It returns what the window shows now, and which operations to send.
-A test drives it with plain function calls, and the gpui code around it only draws and listens.
-See [the crate layout](../architecture/crates.md#the-app-is-state-and-a-shell).
+| Feature | Crate | Holds |
+|---|---|---|
+| **The inbox** | `komrade_hq_inbox` | The rows of review as a list, the selection, the search and the filter, and the strip of the selected row. |
+| **The change** | `komrade_hq_change` | What the selected row changes: its files as a tree, the file I am at, and the diff of that file in one column or two. |
+
+What belongs to no feature is the shell, `komrade_hq_shell`: which screen is in front, where the keys are, and the state of the connection of each stream.
+The panels, focus mode, the palette, the undo history and the settings join it as they are built.
+
+- **A feature takes two kinds of input**: a command that I gave, and what a live stream or another feature brought.
+  It returns its events, and what the window shows of it is a value that it holds and renews when an input changes it.
+  A test drives it with plain function calls, and the view around it only draws and listens.
+- **Features never name each other.**
+  What one says happened is an event, and `komrade_hq` routes it: when the inbox says that the selection came to another row, the change is told to show that row.
+  Both know the row by the name review gives it.
+- **A feature holds its own keys and its own hints**, in the words of the shell.
+  The window asks each feature in turn what a key runs where the keys are, and no key is bound by two of them in one place.
+  The hints name the keys that move before the keys that act.
+- **The keys are in one place at a time**, and the shell knows where: in the window, where a key is a command, or in a text field, where a key is text.
+  The one text field today is the search of the inbox, which says when the keys go into it and when they leave.
+- **Which screen is in front is the shell's.**
+  There is one screen today.
+  Where I was before, and where back and forward lead, is kept there once there is a second.
+
+See [the crate layout](../architecture/crates.md#the-app-is-features-and-a-root).
 
 ## Aggregates
 
@@ -237,10 +257,10 @@ The app holds one aggregate, and it is all in memory.
 
 | | |
 |---|---|
-| **Root** | `Hq`, in `komrade_hq_state`: the state of one window. |
+| **Root** | `Hq`, in `komrade_hq`: the state of one window. It is the shell and every feature side by side: `Shell`, `InboxState` and `ChangeState`, each of its own crate. |
 | **Identifier** | The window. There is one. |
 | **Entities** | None. |
-| **Value objects** | The selection (a `ChangeId`, a file, a line), the panels that are shown, focus mode, the search, the state of the palette, the keymap, the state of the connection, the [undo history](#undo-and-redo), and what review last sent, as the wire types hold it. |
+| **Value objects** | In the shell: the screen in front, where the keys are, the state of the connection, and later the panels that are shown, focus mode, the state of the palette, the [undo history](#undo-and-redo). In the inbox: the selection, the search, the filter, and what review last sent, as the wire types hold it. In the change: the row it shows, what each row changes, the file I am at and how I want a diff laid out. |
 | **Store** | None. It is live state, and a window that opens again starts from what the stream brings. |
 
 Two small things outlive the window, and each is a root of its own:
@@ -254,7 +274,8 @@ They are the app's own files, and no stores of the [workspace](reviewing.md#the-
 
 Invariants:
 
-- The selection names a change of the inbox, or nothing.
+- The selection names a row of the inbox that is listed, or nothing.
+- The change shows the row that the inbox has selected.
 - Recently opened holds a change once, and no more of them than its setting says.
 - A step of the undo history names an operation and its inverse, and both name the same change.
 

@@ -9,7 +9,7 @@ description = "komrade HQ: the desktop app that shows what my sessions changed"
 
 # The modules that hold values and decide, and never wait: `cargo xtask sans-io` holds them to that.
 [package.metadata.komrade]
-sans_io_modules = ["words"]
+sans_io_modules = ["hq"]
 
 [features]
 # `komrade_hq --screenshot <file>` draws the window into an image and quits, to compare it with the mockup,
@@ -23,7 +23,9 @@ chrono.workspace = true
 exn.workspace = true
 futures.workspace = true
 komrade_control_client.workspace = true
-komrade_hq_state.workspace = true
+komrade_hq_change.workspace = true
+komrade_hq_inbox.workspace = true
+komrade_hq_shell.workspace = true
 komrade_review_client.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["rt", "sync", "time"] }
@@ -44,16 +46,11 @@ tokio = { workspace = true, features = ["macros", "net"] }
 [target.'cfg(target_os = "macos")'.dependencies]
 clap.workspace = true
 gpui.workspace = true
-# The diff reads code with tree-sitter, and each language is a grammar that the app is built with: JSON comes with
-# `tree-sitter`, and a file in a language that is not listed here is drawn in one colour.
-gpui-component = { workspace = true, features = [
-    "tree-sitter-bash",
-    "tree-sitter-java",
-    "tree-sitter-markdown",
-    "tree-sitter-rust",
-    "tree-sitter-toml",
-    "tree-sitter-yaml",
-] }
+gpui-component.workspace = true
 gpui_platform.workspace = true
+# The views of the features are behind their feature `ui`, which only the window turns on.
+komrade_hq_change = { workspace = true, features = ["ui"] }
+komrade_hq_inbox = { workspace = true, features = ["ui"] }
+komrade_hq_theme.workspace = true
 komrade-dirs.workspace = true
 komrade-logging.workspace = true
