@@ -80,6 +80,11 @@ fn attachment(attachment: &Attachment) -> api::Attachment {
             base: base.as_ref().map(ToString::to_string),
         },
         Attachment::PullRequest(summary) => api::Attachment::PullRequest(pull_request(summary)),
+        Attachment::Stack(place) => api::Attachment::Stack {
+            position: place.position,
+            size: place.size,
+            id: place.id.clone(),
+        },
     }
 }
 

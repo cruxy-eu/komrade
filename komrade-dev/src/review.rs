@@ -320,6 +320,7 @@ fn pull_request(seed: &Seed) -> PullRequestSummary {
             address: format!("https://{repository}.git"),
             head_ref: format!("refs/pull/{number}/head"),
         },
+        stack: None,
         repository,
     }
 }

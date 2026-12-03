@@ -99,7 +99,7 @@ The inbox is what the screen is built from, and it knows nothing of where a row 
 | A **source** | A name that stays, a title, and a status: `Sessions · as of 14:02`. |
 | A **group** | A name that stays, a title, and its rows. Today a group is a project. |
 | A **row** | A name that stays, a title, badges, what is attached to it, and the rows under it. |
-| An **attachment** | Something a row is about: a session, a worktree, a branch, a pull request. The set is open. |
+| An **attachment** | Something a row is about: a session, a worktree, a branch, a pull request, the position of its branch in its stack. The set is open. |
 
 - **A row needs a name and a title, and nothing else.**
   Every attachment is optional, so a source can state a row for anything.

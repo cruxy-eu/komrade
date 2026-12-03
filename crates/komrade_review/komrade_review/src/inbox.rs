@@ -11,12 +11,6 @@ use crate::source::Source;
 use crate::stack::Branches;
 use crate::vocabulary::{GroupId, RowId};
 
-/// The badge of a row that review lists under an item because the item's branch is stacked on its branch.
-pub const BELOW: &str = "below";
-
-/// The badge of a row that review lists under an item because its branch is stacked on the item's branch.
-pub const STACKED: &str = "stacked";
-
 /// One row of the inbox. Its name and its title are all it needs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Row {
@@ -54,10 +48,11 @@ impl Inbox {
     ///
     /// - A row is listed under the row it names as its parent, and in its group otherwise.
     ///   A parent that nobody states, or that leads back to the row, is none.
-    /// - A row that names a branch gets the pull request of that branch.
+    /// - A row that names a branch gets the pull request of that branch, and the place of that branch in its stack.
     /// - A row of a group that names a branch gets its stack as rows under it:
     ///   the branches below it, the nearest first, and the ones stacked on it, each under the one it is stacked on.
     ///   A row under it that names a branch of that stack is listed under that branch.
+    ///   Which of them is below and which is stacked on it, their places say.
     ///
     /// Of two rows with one name, the one stated first is the row.
     pub(crate) fn build<'a>(
@@ -133,6 +128,15 @@ fn parent<'a>(row: &'a StatedRow, by_id: &BTreeMap<&'a RowId, &'a StatedRow>) ->
     }
 }
 
+/// Where a branch of the stack of an item is, seen from the item.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Side {
+    /// The item's branch is stacked on it.
+    Below,
+    /// It is stacked on the item's branch.
+    Stacked,
+}
+
 /// The stated rows by the row each is listed under, and what review knows of the branches.
 struct Arranged<'a> {
     under: BTreeMap<&'a RowId, Vec<&'a StatedRow>>,
@@ -147,10 +151,16 @@ impl Arranged<'_> {
         let mut children = Vec::new();
         if let Some((change, _)) = stated.branch() {
             for below in self.branches.below(change) {
-                children.push(self.of_the_stack(stated, below, BELOW, under, &mut placed));
+                children.push(self.of_the_stack(stated, below, Side::Below, under, &mut placed));
             }
             for stacked in self.branches.stacked_on(change) {
-                children.push(self.of_the_stack(stated, stacked, STACKED, under, &mut placed));
+                children.push(self.of_the_stack(
+                    stated,
+                    stacked,
+                    Side::Stacked,
+                    under,
+                    &mut placed,
+                ));
             }
         }
         let others = under.iter().filter(|row| !placed.contains(&row.id));
@@ -171,7 +181,7 @@ impl Arranged<'_> {
         &self,
         item: &StatedRow,
         change: &ChangeId,
-        badge: &str,
+        side: Side,
         under: &[&StatedRow],
         placed: &mut BTreeSet<RowId>,
     ) -> Row {
@@ -180,11 +190,17 @@ impl Arranged<'_> {
             change: change.clone(),
             base: self.branches.base(change).cloned(),
         }];
-        attachments.extend(pull_request.cloned().map(Attachment::PullRequest));
+        attachments.extend(
+            pull_request
+                .cloned()
+                .map(Box::new)
+                .map(Attachment::PullRequest),
+        );
+        attachments.extend(self.branches.place(change).map(Attachment::Stack));
         let mut children = Vec::new();
-        if badge == STACKED {
+        if side == Side::Stacked {
             for stacked in self.branches.stacked_on(change) {
-                children.push(self.of_the_stack(item, stacked, STACKED, under, placed));
+                children.push(self.of_the_stack(item, stacked, Side::Stacked, under, placed));
             }
         }
         for row in under {
@@ -196,7 +212,7 @@ impl Arranged<'_> {
         Row {
             id: RowId::new(&format!("{}/{}", item.id, change.branch)),
             title: pull_request.map_or_else(|| change.branch.to_string(), |pr| pr.title.clone()),
-            badges: vec![badge.to_owned()],
+            badges: Vec::new(),
             attachments,
             children,
         }
@@ -215,7 +231,7 @@ impl Arranged<'_> {
     }
 
     /// What is attached to a stated row, with what review knows of its branch:
-    /// the base of that branch, and its pull request.
+    /// the base of that branch, its pull request, and its place in its stack.
     fn attachments(&self, stated: &StatedRow) -> Vec<Attachment> {
         let mut attachments: Vec<Attachment> = stated
             .attachments
@@ -228,10 +244,16 @@ impl Arranged<'_> {
                 other => other.clone(),
             })
             .collect();
-        let pull_request = stated
-            .branch()
-            .and_then(|(change, _)| self.branches.pull_request(change));
-        attachments.extend(pull_request.cloned().map(Attachment::PullRequest));
+        if let Some((change, _)) = stated.branch() {
+            let pull_request = self.branches.pull_request(change);
+            attachments.extend(
+                pull_request
+                    .cloned()
+                    .map(Box::new)
+                    .map(Attachment::PullRequest),
+            );
+            attachments.extend(self.branches.place(change).map(Attachment::Stack));
+        }
         attachments
     }
 }

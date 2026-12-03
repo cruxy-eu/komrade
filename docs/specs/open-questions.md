@@ -21,7 +21,7 @@ They are listed with the reason [below](domains/changes.md#inbox), drawn dimmer,
 The other children of a change below mine are not listed: they are someone else's branch of the tree.
 
 Tom decided since that an item of the inbox is a session or a worktree of mine, with its stack under it.
-So a change below mine is listed under my row, with the badge `below`, where a forge delivered its pull request, and it makes no row of a group.
+So a change below mine is listed under my row, with its position in the stack, where a forge delivered its pull request, and it makes no row of a group.
 GitHub's feed brings the pull requests that concern me alone, so one below mine that someone else opened is not known.
 
 #### When GitHub is asked

@@ -32,6 +32,19 @@ pub struct PullRequestSummary {
     pub concern: Option<Concern>,
     /// Where git finds its commits.
     pub fetch: FetchSource,
+    /// Its place in a stack of pull requests, when its forge keeps it in one.
+    pub stack: Option<ForgeStack>,
+}
+
+/// The place of a pull request in a stack of pull requests, as its forge keeps one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ForgeStack {
+    /// What names the stack on its forge.
+    pub id: String,
+    /// The place in the stack, where 1 is the nearest to the branch that the stack merges into.
+    pub position: u32,
+    /// How many pull requests the stack has.
+    pub size: u32,
 }
 
 /// Why a pull request concerns me.

@@ -42,6 +42,13 @@ fragment list on SearchResultItemConnection {
       headRefOid
       baseRefName
       isCrossRepository
+      stack {
+        id
+        size
+      }
+      stackEntry {
+        position
+      }
       statusCheckRollup {
         contexts {
           checkRunCountsByState {

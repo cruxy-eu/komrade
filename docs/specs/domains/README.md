@@ -25,7 +25,7 @@ The composition root and the mount belong to the [architecture](../architecture/
 | **Aggregate** | A set of things that change together and are kept together, behind one root. Everything outside names the root, and a store loads and saves whole roots. |
 | **Anchor** | What a thread keeps of the place it was written on: the commit, the file, the lines and their text. Review places the thread on a new diff from it. |
 | **Answer** | What an operation returns when it worked. Each operation has its own. |
-| **Attachment** | Something a row of the inbox is about: a session, a worktree, a branch, a pull request. A row needs none. |
+| **Attachment** | Something a row of the inbox is about: a session, a worktree, a branch, a pull request, the position of its branch in its stack. A row needs none. |
 | **Change** | The work on one branch of one repository. A pull request, a diff, a mark and a review hang off it, and a row of the inbox reaches it by the branch that is attached to it. |
 | **Change message** | A message of a live stream that says what one thing is now. The control plane calls it a change too; these documents say "message" where the two could be mixed up. |
 | **Command** | A named action of the app. A key, a click and an entry of the palette run the same one. |

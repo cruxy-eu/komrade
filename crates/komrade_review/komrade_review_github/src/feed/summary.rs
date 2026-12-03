@@ -3,7 +3,7 @@
 use komrade_github::OpenPullRequest;
 use komrade_kernel::Repository;
 use komrade_review::{
-    BranchName, Checks, CommitId, Concern, FetchSource, ForgeHost, PullRequestNumber,
+    BranchName, Checks, CommitId, Concern, FetchSource, ForgeHost, ForgeStack, PullRequestNumber,
     PullRequestSummary,
 };
 
@@ -39,5 +39,10 @@ pub(crate) fn summary(
             address: pull_request.clone_url.clone(),
             head_ref: pull_request.head_ref(),
         },
+        stack: pull_request.stack.as_ref().map(|place| ForgeStack {
+            id: place.stack.clone(),
+            position: place.position,
+            size: place.size,
+        }),
     })
 }

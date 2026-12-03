@@ -6,9 +6,9 @@ mod common;
 use common::{DEFAULT_BRANCH, NEXT_HEAD, Outline, Scene};
 use komrade_kernel::{Repository, SessionId};
 use komrade_review::{
-    Answer, Attachment, BranchName, CommitId, Concern, Delivery, FeedError, ForgeHost, GroupId,
-    Input, Output, PullRequestNumber, PullRequestSummary, RefreshError, Request, RequestId, Review,
-    ReviewConfig, ReviewEvent, RowId, SourceId, StatedGroup, StatedRow,
+    Answer, Attachment, BranchName, CommitId, Concern, Delivery, FeedError, ForgeHost, ForgeStack,
+    GroupId, Input, Output, PullRequestNumber, PullRequestSummary, RefreshError, Request,
+    RequestId, Review, ReviewConfig, ReviewEvent, RowId, SourceId, StatedGroup, StatedRow,
 };
 
 /// The events among what review returned, in their order.
@@ -286,11 +286,11 @@ fn the_stack_of_a_row_s_branch_hangs_under_it_also_where_no_row_names_a_branch_o
 Sessions: current at 2026-11-30T09:00:00Z
 Example: current at 2026-11-30T09:00:00Z
 acme/widgets (project:widgets)
-  feature/two | worktree /work/widgets/feature/two | branch feature/two onto feature/one | pr #2
-    change 1 [below] | branch feature/one onto main | pr #1
-    change 3 [stacked] | branch feature/three onto feature/two | pr #3
-      change 4 [stacked] | branch feature/four onto feature/three | pr #4
-    change 5 [stacked] | branch feature/beside onto feature/two | pr #5
+  feature/two | worktree /work/widgets/feature/two | branch feature/two onto feature/one | pr #2 | stack 2/5
+    change 1 | branch feature/one onto main | pr #1 | stack 1/5
+    change 3 | branch feature/three onto feature/two | pr #3 | stack 3/5
+      change 4 | branch feature/four onto feature/three | pr #4 | stack 4/5
+    change 5 | branch feature/beside onto feature/two | pr #5 | stack 5/5
 "
     );
 }
@@ -346,12 +346,96 @@ fn a_row_under_another_is_listed_under_the_branch_of_the_stack_that_it_names() {
 Sessions: current at 2026-11-30T09:00:00Z
 Example: current at 2026-11-30T09:00:00Z
 acme/widgets (project:widgets)
-  feature/one | session a1b2c3d4 | worktree /work/widgets/feature/one | branch feature/one onto main | pr #1
-    feature/two [stacked] | branch feature/two onto feature/one
-      an agent | branch feature/two onto feature/one
+  feature/one | session a1b2c3d4 | worktree /work/widgets/feature/one | branch feature/one onto main | pr #1 | stack 1/2
+    feature/two | branch feature/two onto feature/one | stack 2/2
+      an agent | branch feature/two onto feature/one | stack 2/2
     a note
 "
     );
+}
+
+#[test]
+fn the_place_in_a_stack_is_the_forge_s_where_the_forge_keeps_the_stack() {
+    let scene = Scene::new();
+    let widgets = scene.widgets();
+    let mut review = Review::new(Scene::config());
+    let kept = |position| {
+        Some(ForgeStack {
+            id: "stack-7".to_owned(),
+            position,
+            size: 3,
+        })
+    };
+    let first_of_three = PullRequestSummary {
+        stack: kept(1),
+        ..scene.pull_request(&widgets, 1, "feature/one", DEFAULT_BRANCH)
+    };
+    let second_of_three = PullRequestSummary {
+        stack: kept(2),
+        ..scene.pull_request(&widgets, 2, "feature/two", "feature/one")
+    };
+
+    review.handle(
+        Input::RowsStated {
+            source: Scene::sessions(),
+            stated: scene.rows(0, vec![scene.worktree(&widgets, "feature/one")]),
+        },
+        scene.at(0),
+    );
+    review.handle(
+        Input::Delivered(scene.delivery(vec![first_of_three, second_of_three])),
+        scene.at(0),
+    );
+
+    assert_eq!(
+        Outline(review.inbox()).to_string(),
+        "\
+Sessions: current at 2026-11-30T09:00:00Z
+Example: current at 2026-11-30T09:00:00Z
+acme/widgets (project:widgets)
+  feature/one | worktree /work/widgets/feature/one | branch feature/one onto main | pr #1 | stack 1/3 of stack-7
+    change 2 | branch feature/two onto feature/one | pr #2 | stack 2/3 of stack-7
+",
+        "the third of the stack concerns nobody here, and the forge still counts it"
+    );
+}
+
+#[test]
+fn a_branch_that_is_in_no_stack_has_no_place_in_one() {
+    let scene = Scene::new();
+    let widgets = scene.widgets();
+    let mut review = Review::new(Scene::config());
+
+    review.handle(
+        Input::RowsStated {
+            source: Scene::sessions(),
+            stated: scene.rows(
+                0,
+                vec![
+                    scene.worktree(&widgets, DEFAULT_BRANCH),
+                    scene.worktree(&widgets, "feature/one"),
+                ],
+            ),
+        },
+        scene.at(0),
+    );
+    review.handle(
+        Input::Delivered(scene.delivery(vec![scene.pull_request(
+            &widgets,
+            1,
+            "feature/one",
+            DEFAULT_BRANCH,
+        )])),
+        scene.at(0),
+    );
+
+    let places = review
+        .inbox()
+        .rows()
+        .flat_map(|row| &row.attachments)
+        .filter(|attachment| matches!(attachment, Attachment::Stack(_)))
+        .count();
+    assert_eq!(places, 0);
 }
 
 #[test]
@@ -536,9 +620,9 @@ fn a_cycle_of_branches_is_cut_at_the_one_that_sorts_first() {
 Sessions: current at 2026-11-30T09:00:00Z
 Example: current at 2026-11-30T09:00:00Z
 acme/widgets (project:widgets)
-  feature/a | worktree /work/widgets/feature/a | branch feature/a onto feature/c | pr #1
-    change 2 [stacked] | branch feature/b onto feature/a | pr #2
-      change 3 [stacked] | branch feature/c onto feature/b | pr #3
+  feature/a | worktree /work/widgets/feature/a | branch feature/a onto feature/c | pr #1 | stack 1/3
+    change 2 | branch feature/b onto feature/a | pr #2 | stack 2/3
+      change 3 | branch feature/c onto feature/b | pr #3 | stack 3/3
 "
     );
 }
@@ -589,8 +673,8 @@ fn a_row_that_is_gone_takes_its_change_and_its_branch_stays_in_the_stack_of_anot
 Sessions: current at 2026-11-30T09:01:00Z
 Example: current at 2026-11-30T09:00:00Z
 acme/widgets (project:widgets)
-  feature/two | worktree /work/widgets/feature/two | branch feature/two onto feature/one | pr #2
-    change 1 [below] | branch feature/one onto main | pr #1
+  feature/two | worktree /work/widgets/feature/two | branch feature/two onto feature/one | pr #2 | stack 2/2
+    change 1 | branch feature/one onto main | pr #1 | stack 1/2
 "
     );
 }

@@ -130,6 +130,19 @@ pub struct OpenPullRequest {
     /// The address git clones its repository from, over HTTPS.
     pub clone_url: String,
     pub checks: CommitChecks,
+    /// Its place in a stack of pull requests, when GitHub keeps it in one.
+    pub stack: Option<StackPlace>,
+}
+
+/// The place of a pull request in a stack of pull requests, as GitHub keeps one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StackPlace {
+    /// What names the stack in GitHub's API: its node ID.
+    pub stack: String,
+    /// The place in the stack, where 1 is the nearest to the branch that the stack merges into.
+    pub position: u32,
+    /// How many pull requests the stack has.
+    pub size: u32,
 }
 
 impl OpenPullRequest {

@@ -197,6 +197,7 @@ fn pull_request(head_commit: &str) -> PullRequestSummary {
             address: format!("https://{WIDGETS}.git"),
             head_ref: format!("refs/pull/{NUMBER}/head"),
         },
+        stack: None,
     }
 }
 

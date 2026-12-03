@@ -66,6 +66,7 @@ impl GitHub {
             url: format!("https://github.com/{repository}/pull/{number}"),
             clone_url: format!("https://github.com/{repository}.git"),
             checks: CommitChecks::default(),
+            stack: None,
         }
     }
 
@@ -94,6 +95,7 @@ impl GitHub {
                 address: format!("https://github.com/{repository}.git"),
                 head_ref: format!("refs/pull/{number}/head"),
             },
+            stack: None,
         }
     }
 
