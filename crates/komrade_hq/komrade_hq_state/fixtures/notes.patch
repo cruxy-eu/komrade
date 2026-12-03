@@ -1,0 +1,37 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index c03ebc9..ef43561 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -1,5 +1,10 @@
+ # Changelog
+ 
++## 0.19.4
++
++- A backup resumes from the last offset it committed.
++  See [the release notes](docs/release-notes/0.19.4.md).
++
+ ## 0.19.3
+ 
+ - A restore reads the progress of its backup.
+diff --git a/docs/release-notes/0.19.4.md b/docs/release-notes/0.19.4.md
+new file mode 100644
+index 0000000..01b2c56
+--- /dev/null
++++ b/docs/release-notes/0.19.4.md
+@@ -0,0 +1,16 @@
++# Widgets 0.19.4
++
++This release fixes one bug in backups.
++
++## A backup resumes where it committed
++
++A backup that was interrupted used to go on from the last offset it **read**.
++Records that were read and not yet written were then missing from the backup.
++
++It now goes on from the offset after the last one it committed:
++
++```sh
++widgets backup --resume ./backups/orders
++```
++
++Nothing changes for a backup that was never interrupted.

@@ -11,3 +11,4 @@ description = "komrade HQ as state: what its window shows, and what it asks of r
 komrade_control_api.workspace = true
 komrade-kernel.workspace = true
 komrade_review_api.workspace = true
+komrade_review_diff.workspace = true

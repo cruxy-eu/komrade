@@ -1,0 +1,78 @@
+diff --git a/gadgets_orders/src/feed.rs b/gadgets_orders/src/feed.rs
+new file mode 100644
+index 0000000..0806fa7
+--- /dev/null
++++ b/gadgets_orders/src/feed.rs
+@@ -0,0 +1,9 @@
++//! Where orders come from.
++
++use crate::order::Order;
++
++/// The orders of a warehouse, as they change.
++pub trait OrderFeed {
++    /// Waits for the next order that changed.
++    async fn next(&mut self) -> Option<Order>;
++}
+diff --git a/gadgets_orders/src/lib.rs b/gadgets_orders/src/lib.rs
+index 0cd870f..f80a6f3 100644
+--- a/gadgets_orders/src/lib.rs
++++ b/gadgets_orders/src/lib.rs
+@@ -1,5 +1,9 @@
+-//! Orders: what a customer asked for, and how far it is.
++//! Orders: what a customer asked for, how far it is, and the parcels it ships in.
+ 
++mod feed;
+ mod order;
++mod parcel;
+ 
++pub use feed::OrderFeed;
+ pub use order::{Order, OrderId};
++pub use parcel::{Parcel, ParcelError};
+diff --git a/gadgets_orders/src/parcel.rs b/gadgets_orders/src/parcel.rs
+new file mode 100644
+index 0000000..0a73928
+--- /dev/null
++++ b/gadgets_orders/src/parcel.rs
+@@ -0,0 +1,42 @@
++//! A parcel: some of the gadgets of one order, shipped together.
++
++use crate::order::OrderId;
++
++/// What can be wrong with a parcel.
++#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
++pub enum ParcelError {
++    #[error("a parcel holds at least one gadget")]
++    Empty,
++    #[error("a parcel weighs at most {limit} grams, and this one weighs {grams}")]
++    TooHeavy { grams: u32, limit: u32 },
++}
++
++/// Some of the gadgets of one order, shipped together.
++#[derive(Debug, Clone, PartialEq, Eq)]
++pub struct Parcel {
++    order: OrderId,
++    gadgets: Vec<String>,
++    grams: u32,
++}
++
++impl Parcel {
++    /// The heaviest parcel a courier takes.
++    pub const LIMIT: u32 = 30_000;
++
++    pub fn new(order: OrderId, gadgets: Vec<String>, grams: u32) -> Result<Self, ParcelError> {
++        if gadgets.is_empty() {
++            return Err(ParcelError::Empty);
++        }
++        if grams > Self::LIMIT {
++            return Err(ParcelError::TooHeavy {
++                grams,
++                limit: Self::LIMIT,
++            });
++        }
++        Ok(Self {
++            order,
++            gadgets,
++            grams,
++        })
++    }
++}

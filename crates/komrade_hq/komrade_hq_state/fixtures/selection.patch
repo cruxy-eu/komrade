@@ -1,0 +1,45 @@
+diff --git a/gadgets_ui/src/list.rs b/gadgets_ui/src/list.rs
+index dc92f2a..32bbff2 100644
+--- a/gadgets_ui/src/list.rs
++++ b/gadgets_ui/src/list.rs
+@@ -7,13 +7,37 @@ pub struct List {
+ }
+ 
+ impl List {
+-    /// Removes the row `name`.
++    /// Removes the row `name`, and keeps the selection on the row it was on.
++    /// When that row is the one that goes, the selection takes the row that comes in its place.
+     pub fn remove(&mut self, name: &str) {
+-        self.rows.retain(|row| row != name);
+-        self.selected = 0;
++        let Some(gone) = self.rows.iter().position(|row| row == name) else {
++            return;
++        };
++        self.rows.remove(gone);
++        if gone < self.selected {
++            self.selected -= 1;
++        }
++        self.selected = self.selected.min(self.rows.len().saturating_sub(1));
+     }
+ 
+     pub fn selected(&self) -> Option<&str> {
+         self.rows.get(self.selected).map(String::as_str)
+     }
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn the_selection_stays_on_its_row_when_a_row_above_it_goes() {
++        let mut list = List {
++            rows: vec!["cog".to_owned(), "gear".to_owned(), "sprocket".to_owned()],
++            selected: 2,
++        };
++
++        list.remove("cog");
++
++        assert_eq!(list.selected(), Some("sprocket"));
++    }
++}

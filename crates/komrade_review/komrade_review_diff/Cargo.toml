@@ -1,0 +1,11 @@
+[package]
+name = "komrade_review_diff"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "The diff of a change as plain functions over text: a patch as files, hunks and lines, and a hunk laid out as one column or as two"
+
+[dependencies]
+thiserror.workspace = true

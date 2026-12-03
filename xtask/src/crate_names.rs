@@ -2,7 +2,7 @@
 //!
 //! A crate name starts with `komrade_` and uses lowercase letters, digits and underscores.
 //! Its directory carries its full name: a deliverable lives at the top level, as `komrade_hq/`,
-//! a library in `crates/`, as `crates/komrade_hq_state/`, and the crates of one group share a directory
+//! a library in `crates/`, as `crates/komrade_events/`, and the crates of one group share a directory
 //! named after the group, as `crates/komrade_review/komrade_review_api/`.
 //! A crate whose name belongs to a group, because it is the group's name or starts with it and `_`,
 //! lives in that group's directory once the group has one.
@@ -334,10 +334,7 @@ mod tests {
     #[test]
     fn a_library_in_its_own_directory_passes() {
         assert_eq!(
-            violations(&workspace(&[(
-                "komrade_hq_state",
-                "crates/komrade_hq_state"
-            )])),
+            violations(&workspace(&[("komrade_events", "crates/komrade_events")])),
             []
         );
     }

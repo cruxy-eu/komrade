@@ -1,6 +1,8 @@
 //! The keymap: which key runs which command, and where the keys are when it does.
 
 use crate::Command;
+use crate::change::ChangeView;
+use crate::hq::Search;
 
 /// Where the keys go.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -22,7 +24,7 @@ pub struct Binding {
 }
 
 /// Every key of the app. The bindings are fixed.
-pub const KEYMAP: [Binding; 7] = [
+pub const KEYMAP: [Binding; 9] = [
     Binding {
         key: "j",
         focus: Focus::Inbox,
@@ -32,6 +34,16 @@ pub const KEYMAP: [Binding; 7] = [
         key: "k",
         focus: Focus::Inbox,
         command: Command::PreviousRow,
+    },
+    Binding {
+        key: "n",
+        focus: Focus::Inbox,
+        command: Command::NextFile,
+    },
+    Binding {
+        key: "p",
+        focus: Focus::Inbox,
+        command: Command::PreviousFile,
     },
     Binding {
         key: "/",
@@ -81,6 +93,11 @@ const NEXT_AND_PREVIOUS: Hint = Hint {
     does: "next/prev",
 };
 
+const NEXT_AND_PREVIOUS_FILE: Hint = Hint {
+    keys: &["N", "P"],
+    does: "next/prev file",
+};
+
 const SEARCH: Hint = Hint {
     keys: &["/"],
     does: "search",
@@ -96,11 +113,19 @@ const KEEP_SEARCH: Hint = Hint {
     does: "to the rows",
 };
 
-/// The hints while the keys are at `focus`, with or without a search that is held.
-pub(crate) fn hints(focus: Focus, searching: bool) -> Vec<Hint> {
-    match (focus, searching) {
-        (Focus::Search, _) => vec![KEEP_SEARCH, CLEAR_SEARCH],
-        (Focus::Inbox, true) => vec![NEXT_AND_PREVIOUS, SEARCH, CLEAR_SEARCH],
-        (Focus::Inbox, false) => vec![NEXT_AND_PREVIOUS, SEARCH],
+/// The hints while the keys are at `focus`: over the search that is held, when there is one, and over what the window
+/// shows of the change of the selected row.
+pub(crate) fn hints(focus: Focus, search: Option<&Search>, change: &ChangeView) -> Vec<Hint> {
+    if focus == Focus::Search {
+        return vec![KEEP_SEARCH, CLEAR_SEARCH];
     }
+    let mut hints = vec![NEXT_AND_PREVIOUS];
+    if let ChangeView::Files(_) = change {
+        hints.push(NEXT_AND_PREVIOUS_FILE);
+    }
+    hints.push(SEARCH);
+    if search.is_some() {
+        hints.push(CLEAR_SEARCH);
+    }
+    hints
 }

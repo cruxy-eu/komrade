@@ -35,6 +35,11 @@ mod mac {
         #[arg(long, value_name = "WIDTHxHEIGHT", requires = "screenshot", value_parser = size)]
         size: Option<(f32, f32)>,
 
+        /// How the diff is laid out before the window is drawn: `unified` or `split`
+        #[cfg(feature = "screenshot")]
+        #[arg(long, value_name = "LAYOUT", requires = "screenshot", value_parser = style)]
+        diff: Option<komrade_hq_state::DiffStyle>,
+
         /// The keys to press before the window is drawn, as gpui writes them: `j`, `/`, `escape`
         #[cfg(feature = "screenshot")]
         #[arg(long, value_name = "KEY", num_args = 1.., requires = "screenshot", value_parser = key)]
@@ -45,6 +50,17 @@ mod mac {
     fn key(written: &str) -> Result<gpui::Keystroke, String> {
         gpui::Keystroke::parse_with_os(written, gpui::OperatingSystem::Mac)
             .map_err(|_| format!("`{written}` is no key"))
+    }
+
+    #[cfg(feature = "screenshot")]
+    fn style(written: &str) -> Result<komrade_hq_state::DiffStyle, String> {
+        match written {
+            "unified" => Ok(komrade_hq_state::DiffStyle::Unified),
+            "split" => Ok(komrade_hq_state::DiffStyle::Split),
+            _ => Err(format!(
+                "`{written}` is no layout, as `unified` and `split` are"
+            )),
+        }
     }
 
     #[cfg(feature = "screenshot")]
@@ -73,7 +89,7 @@ mod mac {
         };
         #[cfg(feature = "screenshot")]
         let ran = match args.screenshot {
-            Some(into) => komrade_hq::draw(source, args.size, args.keys, into),
+            Some(into) => komrade_hq::draw(source, args.size, args.diff, args.keys, into),
             None => komrade_hq::run(source),
         };
         #[cfg(not(feature = "screenshot"))]

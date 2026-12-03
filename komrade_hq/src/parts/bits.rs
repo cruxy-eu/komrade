@@ -39,8 +39,15 @@ pub(crate) fn toned_prop(colour: Hsla, soft: Hsla, theme: &Theme) -> Div {
     prop(theme).bg(soft).text_color(colour)
 }
 
-/// A view of the list that I choose: it is `on` while it is the one shown.
-pub(crate) fn chip(label: String, on: bool, theme: &Theme) -> Div {
+/// Whether something that the window offers to choose is what is in effect now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Choice {
+    InEffect,
+    Offered,
+}
+
+/// A view of the list that I choose, drawn as the one that is shown while it is in effect.
+pub(crate) fn chip(label: String, choice: Choice, theme: &Theme) -> Div {
     let chip = div()
         .flex_none()
         .px(px(8.))
@@ -48,7 +55,7 @@ pub(crate) fn chip(label: String, on: bool, theme: &Theme) -> Div {
         .rounded(px(12.))
         .border_1()
         .text_size(theme.small_size);
-    let chip = if on {
+    let chip = if choice == Choice::InEffect {
         chip.border_color(theme.accent)
             .bg(theme.accent_soft)
             .text_color(theme.text)

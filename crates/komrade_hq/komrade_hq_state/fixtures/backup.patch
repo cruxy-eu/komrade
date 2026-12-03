@@ -1,0 +1,80 @@
+diff --git a/client/src/main/java/com/example/widgets/BackupClient.java b/client/src/main/java/com/example/widgets/BackupClient.java
+index 1a66b8a..c9bf335 100644
+--- a/client/src/main/java/com/example/widgets/BackupClient.java
++++ b/client/src/main/java/com/example/widgets/BackupClient.java
+@@ -2,26 +2,41 @@ package com.example.widgets;
+ 
+ import java.io.IOException;
+ import java.nio.file.Path;
++import java.util.OptionalLong;
+ 
+ /**
+  * Reads the records of a topic into a backup.
+  */
+ public final class BackupClient {
+ 
++    private static final long FIRST_OFFSET = 0;
++
+     private final Path directory;
+     private long lastRead = -1;
++    private OptionalLong lastCommitted = OptionalLong.empty();
+ 
+     public BackupClient(Path directory) {
+         this.directory = directory;
+     }
+ 
+-    /** The offset a backup that was interrupted goes on from. */
++    /**
++     * The offset a backup that was interrupted goes on from: the one after the last offset it committed.
++     */
+     public long resumeFrom() {
+-        return lastRead;
++        if (lastCommitted.isPresent()) {
++            return lastCommitted.getAsLong() + 1;
++        }
++        return FIRST_OFFSET;
+     }
+ 
+     public void write(Record record) throws IOException {
+         Files.write(directory.resolve("records"), record.bytes());
+         lastRead = record.offset();
+     }
++
++    /** Says that every record up to the last one read is in the backup. */
++    public void commit() throws IOException {
++        Files.writeString(directory.resolve("progress.json"), "{\"committed\": " + lastRead + "}");
++        lastCommitted = OptionalLong.of(lastRead);
++    }
+ }
+diff --git a/scripts/restore.sh b/scripts/restore.sh
+index a050f19..056a1f2 100644
+--- a/scripts/restore.sh
++++ b/scripts/restore.sh
+@@ -2,4 +2,7 @@
+ set -eu
+ 
+ backup="$1"
+-widgets restore "$backup"
++if [ ! -f "$backup/progress.json" ]; then
++    echo "no progress in $backup: restoring from the start" >&2
++fi
++widgets restore --resume "$backup"
+diff --git a/src/backup/resume.rs b/src/backup/resume.rs
+index 66dd57e..76767a4 100644
+--- a/src/backup/resume.rs
++++ b/src/backup/resume.rs
+@@ -2,7 +2,12 @@
+ 
+ use crate::backup::Progress;
+ 
+-/// The offset a backup starts again from.
++/// The offset a backup starts again from: the one after the last offset it committed.
++///
++/// What it read and did not commit is read again, so nothing is lost and nothing is written twice.
+ pub fn resume_from(progress: &Progress) -> u64 {
+-    progress.last_read
++    match progress.last_committed {
++        Some(committed) => committed + 1,
++        None => progress.first,
++    }
+ }

@@ -9,6 +9,7 @@
 //! | [`follow`] | The tasks that follow the live stream of review and send its operations. |
 //! | [`words`] | What the window says in words. |
 //! | `theme` | Every colour of the mockup as a named token, on macOS. |
+//! | `code` | The diff of a file as lines to draw, with the colours of its syntax, on macOS. |
 //! | `window`, `parts`, `icons` | The window, on macOS. |
 //!
 //! # IO
@@ -19,6 +20,8 @@
 pub mod follow;
 pub mod words;
 
+#[cfg(target_os = "macos")]
+mod code;
 #[cfg(target_os = "macos")]
 mod icons;
 #[cfg(target_os = "macos")]
@@ -74,8 +77,9 @@ mod app {
         start(source, (WIDTH, HEIGHT), |_, cx| cx.activate(true))
     }
 
-    /// Opens the window over `source`, at `size` when there is one, presses `keys` once its inbox had time to
-    /// arrive, draws the window into the image file `into`, and quits.
+    /// Opens the window over `source`, at `size` when there is one, lays its diff out in `style` when there is one
+    /// and presses `keys` once its inbox had time to arrive, draws the window into the image file `into`, and
+    /// quits. A window is never larger than its display, so a style is how a narrow one shows two columns.
     ///
     /// # Errors
     ///
@@ -84,13 +88,14 @@ mod app {
     pub fn draw(
         source: Source,
         size: Option<(f32, f32)>,
+        style: Option<komrade_hq_state::DiffStyle>,
         keys: Vec<gpui::Keystroke>,
         into: std::path::PathBuf,
     ) -> exn::Result<(), FollowError> {
         start(
             source,
             size.unwrap_or((WIDTH, HEIGHT)),
-            move |window, cx| draw_and_quit(window, keys, into, cx),
+            move |window, cx| draw_and_quit(window, style, keys, into, cx),
         )
     }
 
@@ -148,17 +153,29 @@ mod app {
             .ok()
     }
 
-    /// After [`SETTLES_IN`], presses `keys` in `window`, draws it into the image file `into`, whether a display
-    /// shows it or not, and quits.
+    /// After [`SETTLES_IN`], lays the diff of `window` out in `style` when there is one, presses `keys` in it, draws
+    /// it into the image file `into`, whether a display shows it or not, and quits.
     #[cfg(feature = "screenshot")]
     fn draw_and_quit(
         window: WindowHandle<Root>,
+        style: Option<komrade_hq_state::DiffStyle>,
         keys: Vec<gpui::Keystroke>,
         into: std::path::PathBuf,
         cx: &mut App,
     ) {
         cx.spawn(async move |cx| {
             cx.background_executor().timer(SETTLES_IN).await;
+            if let Some(style) = style {
+                let laid_out = window.update(cx, |root, window, cx| {
+                    if let Ok(hq) = root.view().clone().downcast::<HqWindow>() {
+                        let lay_out = komrade_hq_state::Command::LayOut { style };
+                        hq.update(cx, |hq, cx| hq.command(lay_out, window, cx));
+                    }
+                });
+                if let Err(error) = laid_out {
+                    tracing::error!("the window is gone: {error:#}");
+                }
+            }
             // Through the handle of any window, which leaves the root free for the drawing to read.
             let window = gpui::AnyWindowHandle::from(window);
             // One update for each key: what a key sets off is done when its update ends, and the frame after it
