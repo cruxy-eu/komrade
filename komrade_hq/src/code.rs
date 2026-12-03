@@ -262,6 +262,7 @@ mod tests {
         assert_eq!(language(".github/workflows/ci.yml"), "yaml");
         assert_eq!(language("scripts/restore.sh"), "bash");
         assert_eq!(language("package.json"), "json");
+        assert_eq!(language("src/main/java/BackupClient.java"), "java");
     }
 
     #[test]
@@ -324,6 +325,27 @@ mod tests {
         assert_eq!(
             colour_of("Snapshot", line, &coloured[0]),
             Some(theme.syntax_type)
+        );
+    }
+
+    #[test]
+    fn a_line_of_java_has_the_colours_of_its_keyword_its_type_and_its_string() {
+        let theme = theme();
+        let line = "final String name = \"world\";";
+
+        let coloured = coloured(&[line], "java", &theme);
+
+        assert_eq!(
+            colour_of("final", line, &coloured[0]),
+            Some(theme.syntax_keyword)
+        );
+        assert_eq!(
+            colour_of("String", line, &coloured[0]),
+            Some(theme.syntax_type)
+        );
+        assert_eq!(
+            colour_of("\"world\"", line, &coloured[0]),
+            Some(theme.syntax_string)
         );
     }
 

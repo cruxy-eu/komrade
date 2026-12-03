@@ -48,6 +48,7 @@ gpui.workspace = true
 # `tree-sitter`, and a file in a language that is not listed here is drawn in one colour.
 gpui-component = { workspace = true, features = [
     "tree-sitter-bash",
+    "tree-sitter-java",
     "tree-sitter-markdown",
     "tree-sitter-rust",
     "tree-sitter-toml",
