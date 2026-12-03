@@ -118,6 +118,7 @@ impl Scene {
                 address: format!("https://{repository}.git"),
                 head_ref: format!("refs/pull/{number}/head"),
             },
+            stack: None,
         }
     }
 
@@ -144,8 +145,8 @@ impl Scene {
 /// Sessions: current at 2026-11-30T09:00:00Z
 /// Example: waiting
 /// acme/widgets (project:widgets)
-///   feature/one | worktree /work/widgets/feature/one | branch feature/one onto main | pr #1 draft
-///     change 2 [stacked] | branch feature/two onto feature/one | pr #2
+///   feature/one | worktree /work/widgets/feature/one | branch feature/one onto main | pr #1 draft | stack 1/2
+///     change 2 | branch feature/two onto feature/one | pr #2 | stack 2/2
 /// ```
 pub struct Outline<'a>(pub &'a Inbox);
 
@@ -195,6 +196,12 @@ fn write_row(f: &mut fmt::Formatter<'_>, row: &Row, depth: usize) -> fmt::Result
                 write!(f, " | pr {}", pull_request.number)?;
                 if pull_request.draft {
                     f.write_str(" draft")?;
+                }
+            }
+            Attachment::Stack(place) => {
+                write!(f, " | stack {}/{}", place.position, place.size)?;
+                if let Some(id) = &place.id {
+                    write!(f, " of {id}")?;
                 }
             }
         }

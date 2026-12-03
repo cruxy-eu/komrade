@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 
 use crate::change::ChangeId;
 use crate::pull_request::PullRequestSummary;
+use crate::row::StackPlace;
 use crate::vocabulary::BranchName;
 
 /// A branch that review knows: one that a row names, or the head of a delivered pull request.
@@ -90,6 +91,43 @@ impl Branches {
             (number.is_none(), number, *child)
         });
         stacked
+    }
+
+    /// The place of `change` in its stack, or `None` for a branch that is stacked on nothing and has nothing
+    /// stacked on it.
+    ///
+    /// It is the forge's, when the forge keeps the pull request of the branch in a stack.
+    /// Otherwise it is counted over the tree of the bases, from its root down, each branch before the ones
+    /// stacked on it.
+    pub(crate) fn place(&self, change: &ChangeId) -> Option<StackPlace> {
+        let kept = self
+            .pull_request(change)
+            .and_then(|pull_request| pull_request.stack.as_ref());
+        if let Some(stack) = kept {
+            return Some(StackPlace {
+                position: stack.position,
+                size: stack.size,
+                id: Some(stack.id.clone()),
+            });
+        }
+        let root = self.below(change).last().copied().unwrap_or(change);
+        let stack = self.with_the_stacked(root);
+        let at = stack.iter().position(|branch| *branch == change)?;
+        let counted = |branches: usize| u32::try_from(branches).unwrap_or(u32::MAX);
+        (stack.len() > 1).then(|| StackPlace {
+            position: counted(at + 1),
+            size: counted(stack.len()),
+            id: None,
+        })
+    }
+
+    /// `change` and every branch that is stacked on it, at any depth: each before the ones stacked on it.
+    fn with_the_stacked<'a>(&'a self, change: &'a ChangeId) -> Vec<&'a ChangeId> {
+        let mut stack = vec![change];
+        for stacked in self.stacked_on(change) {
+            stack.extend(self.with_the_stacked(stacked));
+        }
+        stack
     }
 }
 

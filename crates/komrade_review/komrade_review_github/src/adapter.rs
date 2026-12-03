@@ -155,6 +155,7 @@ mod tests {
                     failed: 0,
                     running: 0,
                 },
+                stack: None,
             };
             Ok(FoundPullRequests {
                 opened: Some(ListPage {

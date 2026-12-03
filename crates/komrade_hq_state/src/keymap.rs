@@ -1,0 +1,106 @@
+//! The keymap: which key runs which command, and where the keys are when it does.
+
+use crate::Command;
+
+/// Where the keys go.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Focus {
+    /// The list of the inbox: a key is a command.
+    Inbox,
+    /// The search field: a key is text, but for the ones that leave the field.
+    Search,
+}
+
+/// One key, and the command it runs while the keys are at `focus`.
+///
+/// A key is written as gpui writes a keystroke: `j`, `/`, `escape`, `cmd-k`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Binding {
+    pub key: &'static str,
+    pub focus: Focus,
+    pub command: Command,
+}
+
+/// Every key of the app. The bindings are fixed.
+pub const KEYMAP: [Binding; 7] = [
+    Binding {
+        key: "j",
+        focus: Focus::Inbox,
+        command: Command::NextRow,
+    },
+    Binding {
+        key: "k",
+        focus: Focus::Inbox,
+        command: Command::PreviousRow,
+    },
+    Binding {
+        key: "/",
+        focus: Focus::Inbox,
+        command: Command::OpenSearch,
+    },
+    Binding {
+        key: "escape",
+        focus: Focus::Inbox,
+        command: Command::CloseSearch,
+    },
+    Binding {
+        key: "enter",
+        focus: Focus::Search,
+        command: Command::KeepSearch,
+    },
+    Binding {
+        key: "down",
+        focus: Focus::Search,
+        command: Command::KeepSearch,
+    },
+    Binding {
+        key: "escape",
+        focus: Focus::Search,
+        command: Command::CloseSearch,
+    },
+];
+
+/// The command that `key` runs while the keys are at `focus`.
+pub(crate) fn command_for(key: &str, focus: Focus) -> Option<Command> {
+    KEYMAP
+        .iter()
+        .find(|binding| binding.key == key && binding.focus == focus)
+        .map(|binding| binding.command.clone())
+}
+
+/// Keys that work right now, as the bar at the foot of the window names them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Hint {
+    /// The keys, as their caps read.
+    pub keys: &'static [&'static str],
+    pub does: &'static str,
+}
+
+const NEXT_AND_PREVIOUS: Hint = Hint {
+    keys: &["J", "K"],
+    does: "next/prev",
+};
+
+const SEARCH: Hint = Hint {
+    keys: &["/"],
+    does: "search",
+};
+
+const CLEAR_SEARCH: Hint = Hint {
+    keys: &["esc"],
+    does: "clear search",
+};
+
+const KEEP_SEARCH: Hint = Hint {
+    keys: &["↵"],
+    does: "to the rows",
+};
+
+/// The hints while the keys are at `focus`, with or without a search that is held.
+pub(crate) fn hints(focus: Focus, searching: bool) -> Vec<Hint> {
+    match (focus, searching) {
+        (Focus::Search, _) => vec![KEEP_SEARCH, CLEAR_SEARCH],
+        (Focus::Inbox, true) => vec![NEXT_AND_PREVIOUS, SEARCH, CLEAR_SEARCH],
+        (Focus::Inbox, false) => vec![NEXT_AND_PREVIOUS, SEARCH],
+    }
+}

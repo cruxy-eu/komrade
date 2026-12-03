@@ -135,6 +135,13 @@ flowchart BT
 A change has a **position** in its stack: `2/4` is the second of four, counted from the root down, each change before its children.
 The strip above the code shows it.
 
+- **A forge that keeps stacks says the position itself.**
+  GitHub keeps stacks of pull requests, and says of each pull request which stack it is in, its position there and the size of that stack.
+  Review hands that on as it is, with what names the stack on its forge, so a later operation on the stack can address it.
+- **Review counts the position where no forge says it**, over the tree of the bases.
+  Such a position names no stack of a forge.
+- **A change that is stacked on nothing, with nothing stacked on it, has no position.**
+
 ## Inbox
 
 The inbox is what a screen is built from: groups of rows, and the sources they were learned from.
@@ -145,7 +152,7 @@ It is generic, and says nothing of where a row comes from.
 | A **source** | A name that stays, a title, and its [status](#the-sources-of-the-inbox). |
 | A **group** | A name that stays, a title, and its rows. |
 | A **row** | A name that stays, a title, badges, what is attached to it, and the rows under it. |
-| An **attachment** | Something a row is about: a session, a worktree, a branch with its base, a pull request. The set is open. |
+| An **attachment** | Something a row is about: a session, a worktree, a branch with its base, a pull request, the position of its branch in its stack. The set is open. |
 
 - **A row needs a name and a title, and nothing else.**
   Every attachment is optional.
@@ -166,8 +173,8 @@ It shows what the session picker shows:
 cruxy/komrade                                              a project: a group
   main                                                     a worktree: a row
   review-github · session a1b2 · #107 draft                a session's worktree, with its pull request
-      #106 docs(specs): where review gets its data   below     its stack: the branch below it
-      #109 show the diff of a pull request           stacked   and the one stacked on it
+      #106 docs(specs): where review gets its data   1/3       its stack: the branch below it
+      #109 show the diff of a pull request           3/3       and the one stacked on it
           diff-agent · session c3d4                            the worktree of an agent that it started
   scratch                                                  a worktree with no pull request
 ```
@@ -188,8 +195,10 @@ cruxy/komrade                                              a project: a group
 
 - **A row that names a branch gets the pull request of that branch.**
   Its summary says how it concerns me: I opened it, or it asks for my review.
-- **A row of a group that names a branch gets its [stack](#stack) under it**: the branches below it, the nearest first, with the badge `below`, and the ones stacked on it, each under the one it is stacked on, with the badge `stacked`.
+- **A row of a group that names a branch gets its [stack](#stack) under it**: the branches below it, the nearest first, and the ones stacked on it, each under the one it is stacked on.
   Each is a row with its branch and its pull request attached, called by the title of its pull request, or by its branch.
+- **A row that names a branch of a stack gets the [position](#stack) of that branch.**
+  It says which rows under an item are below it and which are stacked on it: no badge does.
 - **A row that is stated under another and names a branch of that stack is listed under that branch.**
 - **A pull request makes no row of a group.**
   One that no row names the branch of is listed in the stacks it is part of, and nowhere else.
@@ -315,7 +324,7 @@ A round is one query, which asks for two lists, and for each pull request on the
 | Mine | The open pull requests I opened, drafts among them. |
 | Asked | The open pull requests that ask for my review by my name, and not through a team I am in. |
 
-- **A pull request arrives whole**: everything its [summary](#pull-request) holds, with how its checks stand, its check runs and its statuses counted together.
+- **A pull request arrives whole**: everything its [summary](#pull-request) holds, with how its checks stand, its check runs and its statuses counted together, and its place in the stack GitHub keeps it in, when it is in one.
 - **A pull request that is on both lists is mine.**
 - **A list longer than 100 is read page after page**, one query for each page, up to `review.pull_request_limit`.
   What I opened is read first.

@@ -1,0 +1,315 @@
+//! The app following review on a daemon's socket: the state and the tasks of `follow` together, as the window
+//! joins them, against review mounted on a control server over parts in memory.
+
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::time::Duration;
+
+use chrono::TimeZone;
+use futures::StreamExt;
+use futures::channel::mpsc::UnboundedReceiver;
+use komrade_control_api::RunId;
+use komrade_control_server::{ControlPlane, ControlServer, ControlServerConfiguration};
+use komrade_hq::follow::{self, Arrived, Effects, FollowConfiguration};
+use komrade_hq_state::{Command, Connection, Hq, Input, View};
+use komrade_kernel::Repository;
+use komrade_review::{
+    Attachment, BranchName, ChangeId, Checks, CommitId, Concern, FetchSource, ForgeHost, GroupId,
+    PullRequestNumber, PullRequestSummary, RowId, RowsStated, SourceId, StatedGroup, StatedRow,
+    Timestamp,
+};
+use komrade_review_client::SourceStatus;
+use komrade_review_memory::{MemoryFeed, MemoryRows};
+use komrade_review_server::{ReviewContext, ReviewServer, Titled};
+use tempfile::TempDir;
+use tokio::net::UnixListener;
+
+const WIDGETS: &str = "example.com/acme/widgets";
+const PROJECT: &str = "project:acme/widgets";
+const BRANCH: &str = "feature/one";
+const NUMBER: u64 = 1;
+const FIRST_RUN: u64 = 1;
+const SECOND_RUN: u64 = 2;
+
+/// How long a test waits for what it expects before it fails, so a broken stream ends a test and does not hang it.
+const PATIENCE: Duration = Duration::from_secs(30);
+
+/// Review's parts in memory: one source of rows, and the forge of `example.com`.
+struct Memory {
+    row_sources: BTreeMap<SourceId, Titled<MemoryRows>>,
+    forges: BTreeMap<ForgeHost, Titled<MemoryFeed>>,
+}
+
+impl ReviewContext for Memory {
+    type Rows = MemoryRows;
+    type Forge = MemoryFeed;
+
+    fn row_sources(&self) -> &BTreeMap<SourceId, Titled<MemoryRows>> {
+        &self.row_sources
+    }
+
+    fn forges(&self) -> &BTreeMap<ForgeHost, Titled<MemoryFeed>> {
+        &self.forges
+    }
+}
+
+fn widgets() -> Repository {
+    WIDGETS.parse().unwrap()
+}
+
+fn forge() -> ForgeHost {
+    ForgeHost::of(&widgets())
+}
+
+fn nine() -> Timestamp {
+    chrono::Utc.with_ymd_and_hms(2026, 1, 1, 9, 0, 0).unwrap()
+}
+
+/// A row of the project that is called `title`, with nothing attached.
+fn row(title: &str) -> StatedRow {
+    StatedRow {
+        group: Some(StatedGroup {
+            id: GroupId::new(PROJECT),
+            title: Some("acme/widgets".to_owned()),
+        }),
+        ..StatedRow::new(RowId::new(&format!("row:{title}")), title)
+    }
+}
+
+/// A row of the project that is called `title` and names the branch [`BRANCH`] of `widgets`.
+fn row_on_the_branch(title: &str) -> StatedRow {
+    StatedRow {
+        attachments: vec![Attachment::Branch {
+            change: ChangeId {
+                repository: widgets(),
+                branch: BranchName::new(BRANCH).unwrap(),
+            },
+            base: None,
+        }],
+        ..row(title)
+    }
+}
+
+fn stated(rows: Vec<StatedRow>) -> RowsStated {
+    RowsStated {
+        as_of: nine(),
+        rows,
+    }
+}
+
+/// The open pull request [`NUMBER`] of `widgets`, from [`BRANCH`].
+fn pull_request() -> PullRequestSummary {
+    PullRequestSummary {
+        repository: widgets(),
+        number: PullRequestNumber::new(NUMBER).unwrap(),
+        title: "A change".to_owned(),
+        author: "someone".to_owned(),
+        draft: false,
+        head: BranchName::new(BRANCH).unwrap(),
+        head_commit: CommitId::new(&"1".repeat(40)).unwrap(),
+        base: BranchName::new("main").unwrap(),
+        from_fork: false,
+        checks: Checks::default(),
+        updated_at: nine(),
+        url: format!("https://{WIDGETS}/pull/{NUMBER}"),
+        concern: Some(Concern::OpenedByMe),
+        fetch: FetchSource {
+            address: format!("https://{WIDGETS}.git"),
+            head_ref: format!("refs/pull/{NUMBER}/head"),
+        },
+        stack: None,
+    }
+}
+
+/// Serves review over `rows` and `feed` on `socket`, as the run `run` of a daemon.
+fn serve(socket: &Path, run: u64, rows: &MemoryRows, feed: &MemoryFeed) -> ControlServer {
+    let memory = Memory {
+        row_sources: BTreeMap::from([(SourceId::new("rows"), Titled::new("Rows", rows.clone()))]),
+        forges: BTreeMap::from([(forge(), Titled::new("Example", feed.clone()))]),
+    };
+    let (review, _events) = ReviewServer::start(memory, RunId::from_random_bits(run));
+    let mut plane = ControlPlane::new(ControlServerConfiguration::default());
+    plane.mount(review).unwrap();
+    ControlServer::start(plane, UnixListener::bind(socket).unwrap())
+}
+
+/// The state of a window with the tasks that reach review for it, joined as the window joins them.
+struct App {
+    hq: Hq,
+    effects: Effects,
+    inputs: UnboundedReceiver<Arrived>,
+}
+
+impl App {
+    /// An app whose window just opened, for the daemon that listens on `socket`. It tries again at once.
+    fn open(socket: &Path) -> Self {
+        let configuration = FollowConfiguration {
+            first_wait: Duration::from_millis(1),
+            longest_wait: Duration::from_millis(1),
+            ..FollowConfiguration::new(socket)
+        };
+        let (effects, inputs) = follow::start(configuration).unwrap();
+        let mut app = Self {
+            hq: Hq::new(),
+            effects,
+            inputs,
+        };
+        app.take(Input::WindowOpened, nine());
+        app
+    }
+
+    fn take(&mut self, input: Input, at: Timestamp) {
+        for effect in self.hq.handle(input, at) {
+            self.effects.run(effect);
+        }
+    }
+
+    /// Takes what the tasks bring until the window shows what `shown` waits for, and returns that view.
+    async fn until(&mut self, shown: impl Fn(&View) -> bool) -> View {
+        let waiting = async {
+            loop {
+                let view = self.hq.view();
+                if shown(&view) {
+                    return view;
+                }
+                let (input, at) = self.inputs.next().await.expect("the tasks run");
+                self.take(input, at);
+            }
+        };
+        tokio::time::timeout(PATIENCE, waiting)
+            .await
+            .expect("the window shows what the test waits for")
+    }
+}
+
+fn titles(view: &View) -> Vec<&str> {
+    view.inbox
+        .groups
+        .iter()
+        .flat_map(|group| &group.rows)
+        .map(|row| row.title.as_str())
+        .collect()
+}
+
+fn selected(view: &View) -> Option<&str> {
+    view.inbox
+        .groups
+        .iter()
+        .flat_map(|group| &group.rows)
+        .find(|row| row.selected)
+        .map(|row| row.title.as_str())
+}
+
+#[tokio::test]
+async fn the_app_says_that_no_daemon_answers_and_goes_live_when_one_starts() {
+    let dir = TempDir::new().unwrap();
+    let socket = dir.path().join("daemon.sock");
+    let mut app = App::open(&socket);
+
+    let view = app
+        .until(|view| view.connection == Connection::NoDaemon)
+        .await;
+    assert_eq!(titles(&view), [] as [&str; 0]);
+
+    let rows = MemoryRows::new(stated(vec![row("one")]));
+    let server = serve(&socket, FIRST_RUN, &rows, &MemoryFeed::silent(forge()));
+    let view = app.until(|view| titles(view) == ["one"]).await;
+    assert_eq!(view.connection, Connection::Live);
+    assert_eq!(selected(&view), Some("one"));
+
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn the_app_shows_each_change_that_the_stream_brings() {
+    let dir = TempDir::new().unwrap();
+    let socket = dir.path().join("daemon.sock");
+    let rows = MemoryRows::new(stated(vec![row("one")]));
+    let server = serve(&socket, FIRST_RUN, &rows, &MemoryFeed::silent(forge()));
+    let mut app = App::open(&socket);
+    app.until(|view| titles(view) == ["one"]).await;
+
+    rows.state(stated(vec![row("one"), row("two")]));
+
+    let view = app.until(|view| titles(view) == ["one", "two"]).await;
+    assert_eq!(view.connection, Connection::Live);
+    server.stop().await;
+}
+
+/// When the forge of the inbox last said something, as the window shows it.
+fn forge_as_of(view: &View) -> Option<Timestamp> {
+    let forge = forge().to_string();
+    view.inbox
+        .sources
+        .iter()
+        .find(|source| source.id == forge)
+        .and_then(|source| match source.status {
+            SourceStatus::Current { at } => Some(at),
+            SourceStatus::Waiting | SourceStatus::Old { .. } => None,
+        })
+}
+
+#[tokio::test]
+async fn a_window_that_comes_to_the_front_makes_review_ask_its_forge_again() {
+    let dir = TempDir::new().unwrap();
+    let socket = dir.path().join("daemon.sock");
+    let rows = MemoryRows::new(stated(vec![row_on_the_branch("one")]));
+    let feed = MemoryFeed::new(forge(), [pull_request()]);
+    let server = serve(&socket, FIRST_RUN, &rows, &feed);
+    let mut app = App::open(&socket);
+    let number = |view: &View| view.strip.as_ref().and_then(|strip| strip.number);
+    let view = app
+        .until(|view| number(view) == Some(NUMBER) && forge_as_of(view).is_some())
+        .await;
+    let answered_first = forge_as_of(&view);
+
+    app.take(Input::WindowActivated, nine());
+
+    app.until(|view| forge_as_of(view) > answered_first).await;
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn the_app_keeps_its_inbox_and_its_selection_while_the_daemon_is_gone_and_follows_the_next_one()
+ {
+    let dir = TempDir::new().unwrap();
+    let socket = dir.path().join("daemon.sock");
+    let rows = MemoryRows::new(stated(vec![row("one"), row("two")]));
+    let server = serve(&socket, FIRST_RUN, &rows, &MemoryFeed::silent(forge()));
+    let mut app = App::open(&socket);
+    app.until(|view| titles(view) == ["one", "two"]).await;
+    app.take(Input::Command(Command::NextRow), nine());
+
+    server.stop().await;
+    std::fs::remove_file(&socket).unwrap();
+
+    let view = app
+        .until(|view| view.connection == Connection::NoDaemon)
+        .await;
+    assert_eq!(titles(&view), ["one", "two"]);
+    assert_eq!(selected(&view), Some("two"));
+
+    let rows = MemoryRows::new(stated(vec![row("zero"), row("one"), row("two")]));
+    let server = serve(&socket, SECOND_RUN, &rows, &MemoryFeed::silent(forge()));
+
+    let view = app
+        .until(|view| titles(view) == ["zero", "one", "two"])
+        .await;
+    assert_eq!(view.connection, Connection::Live);
+    assert_eq!(selected(&view), Some("two"));
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn the_app_says_so_when_the_daemon_does_not_serve_review() {
+    let dir = TempDir::new().unwrap();
+    let socket = dir.path().join("daemon.sock");
+    let plane = ControlPlane::new(ControlServerConfiguration::default());
+    let server = ControlServer::start(plane, UnixListener::bind(&socket).unwrap());
+    let mut app = App::open(&socket);
+
+    app.until(|view| view.connection == Connection::NotServed)
+        .await;
+
+    server.stop().await;
+}

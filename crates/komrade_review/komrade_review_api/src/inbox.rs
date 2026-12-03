@@ -101,6 +101,16 @@ pub enum Attachment {
     },
     /// What a forge says of a pull request.
     PullRequest(PullRequest),
+    /// The place of the row's branch in its stack: `1` of `4` is the branch nearest to the trunk.
+    /// A branch that is in no stack has none.
+    Stack {
+        position: u32,
+        /// How many branches the stack has.
+        size: u32,
+        /// What names the stack on its forge, when the forge keeps it as one. `null` when review counted the
+        /// stack from the bases of its branches.
+        id: Option<String>,
+    },
     /// A kind of attachment that this client does not know.
     #[serde(other)]
     Unknown,

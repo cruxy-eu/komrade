@@ -18,6 +18,7 @@ const FORGE: &str = "example.com";
 const PROJECT: &str = "project:acme/widgets";
 const NOTES: &str = "notes";
 const SESSION: &str = "a1b2c3d4";
+const STACK: &str = "stack-7";
 const HEAD: &str = "1111111111111111111111111111111111111111";
 const NINE_O_CLOCK: &str = "2026-11-30T09:00:00Z";
 const RUN: &str = "9f86d081884c7d65";
@@ -94,8 +95,9 @@ fn sources_json() -> Value {
     ])
 }
 
-/// The group of a project with one row: the worktree of a session on `feature/one`, with its pull request,
-/// and under it the branch that is stacked on it, which has nothing but its branch.
+/// The group of a project with one row: the worktree of a session on `feature/one`, with its pull request
+/// and its place in the stack that its forge keeps, and under it the branch that is stacked on it,
+/// which has a badge, its branch, and a place that review counted.
 fn widgets() -> Group {
     Group {
         id: PROJECT.into(),
@@ -117,16 +119,28 @@ fn widgets() -> Group {
                     base: Some("main".into()),
                 },
                 Attachment::PullRequest(pull_request(1, "feature/one", true)),
+                Attachment::Stack {
+                    position: 1,
+                    size: 2,
+                    id: Some(STACK.into()),
+                },
             ],
             children: vec![Row {
                 id: "worktree:/work/widgets/one/feature/two".into(),
                 title: "feature/two".into(),
-                badges: vec!["stacked".into()],
-                attachments: vec![Attachment::Branch {
-                    repository: repository(WIDGETS),
-                    branch: "feature/two".into(),
-                    base: Some("feature/one".into()),
-                }],
+                badges: vec!["new".into()],
+                attachments: vec![
+                    Attachment::Branch {
+                        repository: repository(WIDGETS),
+                        branch: "feature/two".into(),
+                        base: Some("feature/one".into()),
+                    },
+                    Attachment::Stack {
+                        position: 2,
+                        size: 2,
+                        id: None,
+                    },
+                ],
                 children: Vec::new(),
             }],
         }],
@@ -151,17 +165,21 @@ fn widgets_json() -> Value {
                     "base": "main",
                 },
                 pull_request_attachment_json(1, "feature/one", true),
+                { "kind": "stack", "position": 1, "size": 2, "id": STACK },
             ],
             "children": [{
                 "id": "worktree:/work/widgets/one/feature/two",
                 "title": "feature/two",
-                "badges": ["stacked"],
-                "attachments": [{
-                    "kind": "branch",
-                    "repository": WIDGETS,
-                    "branch": "feature/two",
-                    "base": "feature/one",
-                }],
+                "badges": ["new"],
+                "attachments": [
+                    {
+                        "kind": "branch",
+                        "repository": WIDGETS,
+                        "branch": "feature/two",
+                        "base": "feature/one",
+                    },
+                    { "kind": "stack", "position": 2, "size": 2, "id": null },
+                ],
                 "children": [],
             }],
         }],

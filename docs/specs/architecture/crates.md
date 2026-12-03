@@ -189,7 +189,7 @@ Review has two kinds of source, and each adapter has one way to what it reads:
 | Crate | Holds | Depends on |
 |---|---|---|
 | `komrade_hq_state` | [The app as state](../domains/hq.md#the-app-as-state): the selection, the arrangement of the inbox with its groups, its recently opened and its search, the panels, focus mode, the command palette, the commands and the keymap, the [undo history](../domains/hq.md#undo-and-redo), the settings, and the state of the connection. It takes a command or a message of review, and returns what the window shows and which operations to send. It also holds changes and content to show without a daemon, as values of the wire types. | `komrade_review_api`, `komrade_review_diff`, `komrade_control_api`, `komrade-kernel` |
-| `komrade_hq` | The binary `komrade_hq`: the window on `gpui` and `gpui-component`, its elements, its theme, and the dispatch of keys to commands. It runs the tasks that send operations and follow the live stream, and hands what arrives to the state. It reads and writes the settings and the recently opened, at the paths of `komrade-dirs`. It decides nothing that the state can decide. This crate does IO. | `komrade_hq_state`, `komrade_review_client`, `komrade_control_client`, `komrade-dirs`, `komrade-logging` |
+| `komrade_hq` | The binary `komrade_hq`, on macOS alone for now: the window on `gpui` and `gpui-component`, its elements, its theme, and the dispatch of keys to commands. It runs the tasks that send operations and follow the live stream, and hands what arrives to the state. It reads and writes the settings and the recently opened, at the paths of `komrade-dirs`. It decides nothing that the state can decide. This crate does IO. | `komrade_hq_state`, `komrade_review_client`, `komrade_control_client`, `komrade-dirs`, `komrade-logging` |
 
 ### Sessions, later
 
@@ -462,24 +462,23 @@ The crates that do IO are async, and run on Tokio.
 
 ```rust
 impl Hq {
-    pub fn handle(&mut self, input: Input) -> Effects;
-    pub fn view(&self) -> View<'_>;
+    pub fn handle(&mut self, input: Input, now: Timestamp) -> Vec<Effect>;
+    pub fn view(&self) -> View;
 }
 ```
-
-The sketch shows the shape of the interface, not its final names.
 
 | Input | Comes from |
 |---|---|
 | A command | A key, a click or an entry of the palette. |
 | A message of review | The live stream. |
-| An answer or an error | An operation that the app sent. |
-| The connection changed | The task that follows the stream. |
+| An answer or an error | An operation that the app sent. None yet: `refresh` answers nothing that the state decides on. |
+| The stream did not open, or it ended | The task that follows the stream. |
+| The window opened, or came to the front | The window. |
 
 | Effect | The shell does |
 |---|---|
 | Send an operation | Sends it through `komrade_review_client`, and hands the answer back. |
-| Open the stream again | Opens a new stream, with a wait between two tries. |
+| Follow the stream | Opens the stream, with a wait between two tries until it opens, and says each try that failed. The state asks again when an open stream ends. |
 | Store the settings or the recently opened | Writes the file. |
 | Open a page | Opens a pull request on its forge in the browser. |
 

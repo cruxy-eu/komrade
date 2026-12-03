@@ -144,6 +144,7 @@ mod tests {
                 address: format!("https://{WIDGETS}.git"),
                 head_ref: format!("refs/pull/{number}/head"),
             },
+            stack: None,
         }
     }
 

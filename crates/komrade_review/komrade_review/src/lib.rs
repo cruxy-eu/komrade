@@ -25,11 +25,11 @@ mod vocabulary;
 pub use change::ChangeId;
 pub use contracts::{FeedError, PullRequestFeed, RowSource};
 pub use event::ReviewEvent;
-pub use inbox::{BELOW, Group, Inbox, Row, STACKED};
-pub use pull_request::{Checks, Concern, Delivery, FetchSource, PullRequestSummary};
+pub use inbox::{Group, Inbox, Row};
+pub use pull_request::{Checks, Concern, Delivery, FetchSource, ForgeStack, PullRequestSummary};
 pub use request::{Answer, RefreshError, Request, RequestId};
 pub use review::{Input, Output, Review, ReviewConfig};
-pub use row::{Attachment, RowsStated, StatedGroup, StatedRow};
+pub use row::{Attachment, RowsStated, StackPlace, StatedGroup, StatedRow};
 pub use source::{Source, SourceStatus};
 pub use vocabulary::{
     BranchName, BranchNameError, CommitId, CommitIdError, DiffState, DiffStateError, ForgeHost,

@@ -8,7 +8,7 @@ use serde::Deserialize;
 
 use super::{
     AskError, CommitChecks, Cursor, FoundPullRequests, ListPage, OpenPullRequest, Pages,
-    RepositoryName,
+    RepositoryName, StackPlace,
 };
 
 /// An answer of GitHub as it arrived, with the headers that are read.
@@ -98,6 +98,23 @@ struct Node {
     is_cross_repository: bool,
     /// `null` when its head has no check at all.
     status_check_rollup: Option<Rollup>,
+    /// `null` when it is in no stack.
+    #[serde(default)]
+    stack: Option<NodeStack>,
+    /// `null` when it is in no stack.
+    #[serde(default)]
+    stack_entry: Option<NodeStackEntry>,
+}
+
+#[derive(Deserialize)]
+struct NodeStack {
+    id: String,
+    size: u32,
+}
+
+#[derive(Deserialize)]
+struct NodeStackEntry {
+    position: u32,
 }
 
 #[derive(Deserialize)]
@@ -285,6 +302,14 @@ fn pull_request(node: Node) -> exn::Result<OpenPullRequest, UnreadableBody> {
         url: node.url,
         clone_url: format!("{}.git", node.repository.url),
         checks: node.status_check_rollup.map(checks).unwrap_or_default(),
+        stack: node
+            .stack
+            .zip(node.stack_entry)
+            .map(|(stack, entry)| StackPlace {
+                stack: stack.id,
+                position: entry.position,
+                size: stack.size,
+            }),
     })
 }
 
@@ -343,8 +368,14 @@ mod tests {
         }
     }
 
-    /// Pull request 4 of `acme/widgets` as GitHub writes it, in `state`, with `rollup` for its checks.
+    /// Pull request 4 of `acme/widgets` as GitHub writes it, in `state`, with `rollup` for its checks,
+    /// in no stack.
     fn node(state: &str, rollup: &str) -> String {
+        node_in(state, rollup, "null", "null")
+    }
+
+    /// Pull request 4 of `acme/widgets` as GitHub writes it, with `stack` and `entry` for its place in a stack.
+    fn node_in(state: &str, rollup: &str, stack: &str, entry: &str) -> String {
         format!(
             r#"{{
                 "number": 4,
@@ -362,6 +393,8 @@ mod tests {
                 "headRefOid": "{HEAD}",
                 "baseRefName": "main",
                 "isCrossRepository": false,
+                "stack": {stack},
+                "stackEntry": {entry},
                 "statusCheckRollup": {rollup}
             }}"#
         )
@@ -399,6 +432,7 @@ mod tests {
             url: "https://github.com/acme/widgets/pull/4".into(),
             clone_url: "https://github.com/acme/widgets.git".into(),
             checks: CommitChecks::default(),
+            stack: None,
         }
     }
 
@@ -461,6 +495,33 @@ mod tests {
 
         assert_eq!(found.opened.unwrap().pull_requests, []);
         assert_eq!(found.asking_review.unwrap().pull_requests, [pull_request()]);
+    }
+
+    #[test]
+    fn a_pull_request_of_a_stack_has_its_place_in_it() {
+        let second_of_three = node_in(
+            "OPEN",
+            "null",
+            r#"{ "id": "PRS_stack", "size": 3 }"#,
+            r#"{ "position": 2 }"#,
+        );
+        let body = format!(
+            r#"{{ "data": {{ "opened": {}, "asking": {} }} }}"#,
+            list(&[second_of_three], None),
+            list(&[node("OPEN", "null")], None),
+        );
+
+        let found = read(&answer(OK, &body), &both_lists()).unwrap();
+
+        assert_eq!(
+            found.opened.unwrap().pull_requests[0].stack,
+            Some(StackPlace {
+                stack: "PRS_stack".into(),
+                position: 2,
+                size: 3,
+            })
+        );
+        assert_eq!(found.asking_review.unwrap().pull_requests[0].stack, None);
     }
 
     #[test]

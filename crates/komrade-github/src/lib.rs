@@ -12,6 +12,7 @@ mod api;
 pub use api::{
     AskError, CommitChecks, Cursor, FoundPullRequests, GitHubApi, GitHubClient, GitHubClientConfig,
     GitHubClientError, ListPage, OpenPullRequest, PAGE_SIZE, Page, Pages, RepositoryName,
+    StackPlace,
 };
 
 use serde::Deserialize;

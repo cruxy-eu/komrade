@@ -1,0 +1,50 @@
+[package]
+name = "komrade_hq"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "komrade HQ: the desktop app that shows what my sessions changed"
+
+# The modules that hold values and decide, and never wait: `cargo xtask sans-io` holds them to that.
+[package.metadata.komrade]
+sans_io_modules = ["words"]
+
+[features]
+# `komrade_hq --screenshot <file>` draws the window into an image and quits, to compare it with the mockup,
+# and `--keys` presses keys before it does. It works with no display, and builds gpui with what its tests use,
+# so it is no part of the app that is installed.
+screenshot = ["gpui/test-support", "gpui_platform/test-support"]
+
+[dependencies]
+backon = { workspace = true, features = ["tokio-sleep"] }
+chrono.workspace = true
+exn.workspace = true
+futures.workspace = true
+komrade_control_client.workspace = true
+komrade_hq_state.workspace = true
+komrade_review_client.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["rt", "sync", "time"] }
+tracing.workspace = true
+
+[dev-dependencies]
+# The tests follow review as `komrade-dev` serves it: mounted on a control server, over parts in memory.
+komrade_control_api.workspace = true
+komrade_control_server.workspace = true
+komrade-kernel.workspace = true
+komrade_review.workspace = true
+komrade_review_memory.workspace = true
+komrade_review_server.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["macros", "net"] }
+
+# The window is macOS first: on another system the binary says so, and builds none of this.
+[target.'cfg(target_os = "macos")'.dependencies]
+clap.workspace = true
+gpui.workspace = true
+gpui-component.workspace = true
+gpui_platform.workspace = true
+komrade-dirs.workspace = true
+komrade-logging.workspace = true

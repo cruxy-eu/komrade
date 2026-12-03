@@ -23,8 +23,25 @@ pub enum Attachment {
         change: ChangeId,
         base: Option<BranchName>,
     },
-    /// What a forge says of a pull request.
-    PullRequest(PullRequestSummary),
+    /// What a forge says of a pull request. It is by far the largest of the kinds, so it is kept apart.
+    PullRequest(Box<PullRequestSummary>),
+    /// The place of the row's branch in its stack. A branch that is in no stack has none.
+    Stack(StackPlace),
+}
+
+/// The place of a branch in its stack: the branches that are stacked on each other, from a trunk up.
+///
+/// It is what the forge says of the pull request of the branch, when the forge keeps stacks.
+/// Otherwise review counts it from the bases of the branches it knows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StackPlace {
+    /// The place in the stack, where 1 is the nearest to the trunk.
+    /// Review counts from the root of the stack down, each branch before the ones stacked on it.
+    pub position: u32,
+    /// How many branches the stack has.
+    pub size: u32,
+    /// What names the stack on its forge, when the forge keeps it as one.
+    pub id: Option<String>,
 }
 
 /// The group a source puts a row in: a name that stays, and what to call it.
