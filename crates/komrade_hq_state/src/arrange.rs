@@ -23,6 +23,8 @@ pub(crate) trait Attached {
     fn worktree(&self) -> Option<&str>;
     /// The branch it names, and the branch that one is compared with.
     fn branch(&self) -> Option<(&str, Option<&str>)>;
+    /// The place of its branch in its stack, and how many branches that stack has.
+    fn stack(&self) -> Option<(u32, u32)>;
 }
 
 impl Attached for Row {
@@ -58,6 +60,15 @@ impl Attached for Row {
             .iter()
             .find_map(|attachment| match attachment {
                 Attachment::Branch { branch, base, .. } => Some((branch.as_str(), base.as_deref())),
+                _ => None,
+            })
+    }
+
+    fn stack(&self) -> Option<(u32, u32)> {
+        self.attachments
+            .iter()
+            .find_map(|attachment| match attachment {
+                Attachment::Stack { position, size, .. } => Some((*position, *size)),
                 _ => None,
             })
     }

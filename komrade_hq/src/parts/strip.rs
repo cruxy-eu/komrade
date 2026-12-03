@@ -53,6 +53,11 @@ pub(crate) fn strip(strip: Option<&Strip>, theme: &Theme) -> impl IntoElement {
                 .child(Icon::Branch.in_colour(theme.muted))
                 .child(named)
         }))
+        .children(strip.stack.map(|stack| {
+            prop(theme)
+                .child(Icon::Stack.in_colour(theme.text_2))
+                .child(words::stack(stack))
+        }))
         .children(
             strip
                 .badges

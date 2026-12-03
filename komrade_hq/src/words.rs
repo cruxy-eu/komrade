@@ -3,7 +3,7 @@
 //! A moment is written in the zone of the offset that is handed in: the window knows the zone, and this does not.
 
 use chrono::{DateTime, FixedOffset};
-use komrade_hq_state::{ChecksView, Connection};
+use komrade_hq_state::{ChecksView, Connection, StackView};
 use komrade_review_client::{Concern, ForgeError, Source, SourceStatus, Timestamp};
 
 /// How the stream stands, in a word or two, for the corner of the window.
@@ -78,6 +78,11 @@ pub fn is_old(source: &Source) -> bool {
 /// The checks of a pull request, counted: `8/8`.
 pub fn checks(checks: ChecksView) -> String {
     format!("{}/{}", checks.passed, checks.total)
+}
+
+/// The place of a branch in its stack: `1/4`.
+pub fn stack(stack: StackView) -> String {
+    format!("{}/{}", stack.position, stack.size)
 }
 
 /// Why a pull request concerns me.
@@ -219,6 +224,16 @@ mod tests {
         .map(connection);
 
         assert_eq!(named, ["Live", "Connecting", "No daemon", "Not served"]);
+    }
+
+    #[test]
+    fn a_place_in_a_stack_is_written_as_its_position_of_the_size() {
+        let second_of_four = StackView {
+            position: 2,
+            size: 4,
+        };
+
+        assert_eq!(stack(second_of_four), "2/4");
     }
 
     #[test]

@@ -3,7 +3,7 @@
 use komrade_control_api::{Change, Revision, RunId, Snapshot, StreamMessage};
 use komrade_hq_state::{
     BranchView, ChecksMark, ChecksView, Command, Connection, Effect, Empty, Filter, Focus, Guide,
-    Hq, InboxMessage, Input, Refusal, RowIcon, View, fixtures,
+    Hq, InboxMessage, Input, Refusal, RowIcon, StackView, View, fixtures,
 };
 use komrade_kernel::SessionId;
 use komrade_review_api::{
@@ -859,7 +859,7 @@ fn the_strip_says_everything_about_the_selected_row_on_one_line() {
         ..pull_request(12, "Add the form", "robin")
     };
     let login = Row {
-        badges: vec!["stacked".to_owned()],
+        badges: vec!["new".to_owned()],
         attachments: vec![
             Attachment::Worktree {
                 path: "/work/widgets/login".to_owned(),
@@ -869,6 +869,11 @@ fn the_strip_says_everything_about_the_selected_row_on_one_line() {
             },
             branch("feat/login", Some("feat/auth")),
             Attachment::PullRequest(asked),
+            Attachment::Stack {
+                position: 2,
+                size: 3,
+                id: None,
+            },
         ],
         ..row("login")
     };
@@ -902,9 +907,16 @@ fn the_strip_says_everything_about_the_selected_row_on_one_line() {
             base: Some("feat/auth".to_owned()),
         })
     );
+    assert_eq!(
+        strip.stack,
+        Some(StackView {
+            position: 2,
+            size: 3,
+        })
+    );
     assert_eq!(strip.session, Some(session));
     assert_eq!(strip.worktree.as_deref(), Some("/work/widgets/login"));
-    assert_eq!(strip.badges, ["stacked"]);
+    assert_eq!(strip.badges, ["new"]);
 
     command(&mut hq, Command::NextRow);
     let strip = hq.view().strip.expect("a row is selected");
@@ -921,8 +933,8 @@ fn the_strip_says_everything_about_the_selected_row_on_one_line() {
         (None, None, false, None, None, None)
     );
     assert_eq!(
-        (strip.session, strip.worktree, strip.badges),
-        (None, None, Vec::new())
+        (strip.stack, strip.session, strip.worktree, strip.badges),
+        (None, None, None, Vec::new())
     );
 }
 

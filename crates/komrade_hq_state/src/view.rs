@@ -139,6 +139,13 @@ pub struct BranchView {
     pub base: Option<String>,
 }
 
+/// The place of a branch in its stack: `1` of `4` is the branch nearest to the trunk.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StackView {
+    pub position: u32,
+    pub size: u32,
+}
+
 /// Everything about the selected row on one line.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Strip {
@@ -154,6 +161,8 @@ pub struct Strip {
     /// The login that opened its pull request.
     pub author: Option<String>,
     pub branch: Option<BranchView>,
+    /// The place of its branch in its stack.
+    pub stack: Option<StackView>,
     pub session: Option<SessionId>,
     /// The path of its worktree.
     pub worktree: Option<String>,
@@ -311,6 +320,9 @@ fn strip(row: &Row) -> Strip {
             branch: branch.to_owned(),
             base: base.map(str::to_owned),
         }),
+        stack: row
+            .stack()
+            .map(|(position, size)| StackView { position, size }),
         session: row.session().cloned(),
         worktree: row.worktree().map(str::to_owned),
         badges: row.badges.clone(),

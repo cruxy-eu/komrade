@@ -40,5 +40,5 @@ pub use hq::{Command, Connection, Effect, Hq, InboxMessage, Input, Refusal};
 pub use keymap::{Binding, Focus, Hint, KEYMAP};
 pub use view::{
     BranchView, ChecksMark, ChecksView, Empty, GroupView, Guide, InboxView, RowIcon, RowView,
-    SearchView, Strip, View,
+    SearchView, StackView, Strip, View,
 };
