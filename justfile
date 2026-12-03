@@ -36,7 +36,8 @@ checks *names:
 hq *args:
     cargo run --package komrade_hq -- {{args}}
 
-# Draw the window of komrade HQ into an image, with no display: `just hq-screenshot /tmp/hq.png --fixtures --keys j j /`
+# Draw the window of komrade HQ into an image, headless: no window opens, and nothing shows on the screen or takes the keys.
+# `just hq-screenshot /tmp/hq.png --fixtures --keys j j /`
 hq-screenshot file *args:
     cargo run --package komrade_hq --features screenshot -- --screenshot {{file}} {{args}}
 

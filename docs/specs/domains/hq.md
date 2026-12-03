@@ -30,6 +30,23 @@ It holds what I look at, and this document describes that: the concepts of the a
 | **Overview** | The description, the stack and the timeline. It slides over the code and goes away again. |
 | **Hints** | The keys that work right now. |
 
+## The window as an image
+
+`komrade_hq --screenshot <file>` draws the window into an image file and quits.
+It is how the window is compared with the mockup, and one version of the window with the next.
+It is built with the cargo feature `screenshot`, which is no part of the app that is installed, and `just hq-screenshot` runs it.
+
+- **Nothing shows on the screen.**
+  No window is opened: the app runs on the platform that gpui has for its tests, whose windows are values in memory.
+  Nothing is shown, nothing takes the keys, and the Dock holds no icon, so it can run while I work, and from a script.
+- **The image is what a window would show.**
+  Two parts are the real ones: the text is shaped by the text system of the machine, and each frame is rendered through Metal, into a texture and never onto a display.
+  The image has two pixels for each point, as on a Retina display.
+- **It shows the state it is asked for.**
+  `--fixtures` shows the inbox that the app holds itself, `--keys` presses keys before the window is drawn, `--size` sets its size in points, and `--diff unified` or `--diff split` lays the diff out.
+  Over a daemon, it waits two seconds for the inbox first.
+- **The same state draws the same image**, pixel for pixel, so two images that differ show a change.
+
 ## Selection
 
 The selection is the one change the window is about, and the file and the line I am at inside it.
