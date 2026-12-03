@@ -143,8 +143,10 @@ impl Theme {
             self.yellow,
             self.red,
         ];
-        let sum: usize = id.bytes().map(usize::from).sum();
-        marks[sum % marks.len()]
+        let mixed = id.bytes().fold(0_usize, |mixed, byte| {
+            mixed.wrapping_mul(31).wrapping_add(usize::from(byte))
+        });
+        marks[mixed % marks.len()]
     }
 }
 

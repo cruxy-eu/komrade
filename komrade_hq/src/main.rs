@@ -29,6 +29,32 @@ mod mac {
         #[cfg(feature = "screenshot")]
         #[arg(long, value_name = "FILE")]
         screenshot: Option<PathBuf>,
+
+        /// The size of the window that is drawn, in points: `900x400`
+        #[cfg(feature = "screenshot")]
+        #[arg(long, value_name = "WIDTHxHEIGHT", requires = "screenshot", value_parser = size)]
+        size: Option<(f32, f32)>,
+
+        /// The keys to press before the window is drawn, as gpui writes them: `j`, `/`, `escape`
+        #[cfg(feature = "screenshot")]
+        #[arg(long, value_name = "KEY", num_args = 1.., requires = "screenshot", value_parser = key)]
+        keys: Vec<gpui::Keystroke>,
+    }
+
+    #[cfg(feature = "screenshot")]
+    fn key(written: &str) -> Result<gpui::Keystroke, String> {
+        gpui::Keystroke::parse_with_os(written, gpui::OperatingSystem::Mac)
+            .map_err(|_| format!("`{written}` is no key"))
+    }
+
+    #[cfg(feature = "screenshot")]
+    fn size(written: &str) -> Result<(f32, f32), String> {
+        let no_size = || format!("`{written}` is no size, as `900x400` is");
+        let (width, height) = written.split_once('x').ok_or_else(no_size)?;
+        Ok((
+            width.parse().map_err(|_| no_size())?,
+            height.parse().map_err(|_| no_size())?,
+        ))
     }
 
     pub fn main() -> ExitCode {
@@ -47,7 +73,7 @@ mod mac {
         };
         #[cfg(feature = "screenshot")]
         let ran = match args.screenshot {
-            Some(into) => komrade_hq::draw(source, into),
+            Some(into) => komrade_hq::draw(source, args.size, args.keys, into),
             None => komrade_hq::run(source),
         };
         #[cfg(not(feature = "screenshot"))]

@@ -71,7 +71,7 @@ pub(crate) fn status_dot(colour: Hsla, soft: Hsla) -> Div {
         .child(div().size(px(6.)).rounded_full().bg(colour))
 }
 
-/// What a part says when it has nothing to show: a line, and a quieter one under it.
+/// What a part says when it has nothing to show: a line, and a quieter one under it when there is one.
 pub(crate) fn nothing(line: &str, under: &str, theme: &Theme) -> Div {
     div()
         .flex_1()
@@ -87,10 +87,10 @@ pub(crate) fn nothing(line: &str, under: &str, theme: &Theme) -> Div {
                 .font_weight(FontWeight::MEDIUM)
                 .child(line.to_owned()),
         )
-        .child(
+        .children((!under.is_empty()).then(|| {
             div()
                 .text_size(theme.small_size)
                 .text_color(theme.faint)
-                .child(under.to_owned()),
-        )
+                .child(under.to_owned())
+        }))
 }

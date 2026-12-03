@@ -71,23 +71,33 @@ mod app {
     ///
     /// [`FollowError::Unavailable`] when the tasks that reach the daemon cannot start. No window opens then.
     pub fn run(source: Source) -> exn::Result<(), FollowError> {
-        start(source, |_, cx| cx.activate(true))
+        start(source, (WIDTH, HEIGHT), |_, cx| cx.activate(true))
     }
 
-    /// Opens the window over `source`, draws it into the image file `into` once its inbox had time to arrive,
-    /// and quits.
+    /// Opens the window over `source`, at `size` when there is one, presses `keys` once its inbox had time to
+    /// arrive, draws the window into the image file `into`, and quits.
     ///
     /// # Errors
     ///
     /// [`FollowError::Unavailable`] when the tasks that reach the daemon cannot start. No window opens then.
     #[cfg(feature = "screenshot")]
-    pub fn draw(source: Source, into: std::path::PathBuf) -> exn::Result<(), FollowError> {
-        start(source, move |window, cx| draw_and_quit(window, into, cx))
+    pub fn draw(
+        source: Source,
+        size: Option<(f32, f32)>,
+        keys: Vec<gpui::Keystroke>,
+        into: std::path::PathBuf,
+    ) -> exn::Result<(), FollowError> {
+        start(
+            source,
+            size.unwrap_or((WIDTH, HEIGHT)),
+            move |window, cx| draw_and_quit(window, keys, into, cx),
+        )
     }
 
-    /// Runs the app with one window over `source`, and does `then` with that window once it is open.
+    /// Runs the app with one window of `size` over `source`, and does `then` with that window once it is open.
     fn start(
         source: Source,
+        size: (f32, f32),
         then: impl FnOnce(WindowHandle<Root>, &mut App) + 'static,
     ) -> exn::Result<(), FollowError> {
         let feed = match source {
@@ -108,7 +118,7 @@ mod app {
                 gpui_component::init(cx);
                 theme::init(cx);
                 cx.on_window_closed(|cx, _| cx.quit()).detach();
-                match open(feed, cx) {
+                match open(feed, size, cx) {
                     Some(window) => then(window, cx),
                     None => cx.quit(),
                 }
@@ -116,8 +126,8 @@ mod app {
         Ok(())
     }
 
-    fn open(feed: Feed, cx: &mut App) -> Option<WindowHandle<Root>> {
-        let bounds = Bounds::centered(None, size(px(WIDTH), px(HEIGHT)), cx);
+    fn open(feed: Feed, (width, height): (f32, f32), cx: &mut App) -> Option<WindowHandle<Root>> {
+        let bounds = Bounds::centered(None, size(px(width), px(height)), cx);
         let mut options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             window_min_size: Some(size(px(SMALLEST_WIDTH), px(SMALLEST_HEIGHT))),
@@ -138,13 +148,31 @@ mod app {
             .ok()
     }
 
-    /// Draws `window` into the image file `into` after [`SETTLES_IN`], whether a display shows it or not, and quits.
+    /// After [`SETTLES_IN`], presses `keys` in `window`, draws it into the image file `into`, whether a display
+    /// shows it or not, and quits.
     #[cfg(feature = "screenshot")]
-    fn draw_and_quit(window: WindowHandle<Root>, into: std::path::PathBuf, cx: &mut App) {
+    fn draw_and_quit(
+        window: WindowHandle<Root>,
+        keys: Vec<gpui::Keystroke>,
+        into: std::path::PathBuf,
+        cx: &mut App,
+    ) {
         cx.spawn(async move |cx| {
             cx.background_executor().timer(SETTLES_IN).await;
             // Through the handle of any window, which leaves the root free for the drawing to read.
-            let drawn = cx.update_window(window.into(), |_, window, cx| {
+            let window = gpui::AnyWindowHandle::from(window);
+            // One update for each key: what a key sets off is done when its update ends, and the frame after it
+            // says where the next key goes.
+            for key in keys {
+                let pressed = cx.update_window(window, |_, window, cx| {
+                    window.draw(cx).clear(cx);
+                    window.dispatch_keystroke(key, cx);
+                });
+                if let Err(error) = pressed {
+                    tracing::error!("the window is gone: {error:#}");
+                }
+            }
+            let drawn = cx.update_window(window, |_, window, cx| {
                 window.draw(cx).clear(cx);
                 window.render_to_image()
             });

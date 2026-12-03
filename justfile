@@ -33,6 +33,10 @@ checks *names:
 hq *args:
     cargo run --package komrade_hq -- {{args}}
 
+# Draw the window of komrade HQ into an image, with no display: `just hq-screenshot /tmp/hq.png --fixtures --keys j j /`
+hq-screenshot file *args:
+    cargo run --package komrade_hq --features screenshot -- --screenshot {{file}} {{args}}
+
 # Lint and test komrade HQ, whose window builds on macOS alone; CI runs it there
 hq-checks:
     cargo clippy --package komrade_hq --all-targets
