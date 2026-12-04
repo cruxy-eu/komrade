@@ -11,6 +11,7 @@ description = "Git backend abstraction for komrade"
 test-support = []
 
 [dependencies]
+exn.workspace = true
 gix.workspace = true
 serde.workspace = true
 thiserror.workspace = true

@@ -8,8 +8,10 @@
 //! the edge fills and runs both.
 //! Where a row names a branch, a [change](ChangeId), review hangs its pull request and its stack on it.
 //! Review reads no worktree, and knows a session as something attached to a row.
+//! What a change holds is read in [review's own clones](Clones), which the edge fills too.
 
 mod change;
+mod commits;
 mod contracts;
 mod event;
 mod forge;
@@ -23,7 +25,8 @@ mod stack;
 mod vocabulary;
 
 pub use change::ChangeId;
-pub use contracts::{FeedError, PullRequestFeed, RowSource};
+pub use commits::{ChangeDiff, Commit, CommitRange, HeadToFetch};
+pub use contracts::{Clones, FeedError, FetchError, PullRequestFeed, ReadError, RowSource};
 pub use event::ReviewEvent;
 pub use inbox::{Group, Inbox, Row};
 pub use pull_request::{Checks, Concern, Delivery, FetchSource, ForgeStack, PullRequestSummary};

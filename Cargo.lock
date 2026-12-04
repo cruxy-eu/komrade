@@ -6939,6 +6939,7 @@ dependencies = [
 name = "komrade-git"
 version = "0.1.0"
 dependencies = [
+ "exn",
  "gix",
  "serde",
  "tempfile",
@@ -7338,6 +7339,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "komrade_review_git"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "exn",
+ "komrade-git",
+ "komrade-kernel",
+ "komrade_review",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
 name = "komrade_review_github"
 version = "0.1.0"
 dependencies = [
@@ -7357,6 +7371,7 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "exn",
+ "komrade-kernel",
  "komrade_review",
  "tokio",
 ]

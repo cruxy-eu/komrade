@@ -97,6 +97,33 @@ Review keeps a bare clone of each repository that has a change I looked at, in k
 
 Review reaches its clones through a contract, `Clones`, and `komrade_review_git` fills it through `komrade-git`.
 
+| Review asks | The clones answer |
+|---|---|
+| Fetch this head: its repository, the address and the ref its forge names, its commit, and the branch it merges into. | The commit that the head is compared with: the merge base of the head and that branch. Or why the head is not there. |
+| Read this range, from that commit to the head. | Its commits, the oldest first, and its diff as one patch. |
+
+- **A head that the clone holds is not fetched again.**
+  Asking for it reaches no network, and answers with the same commits.
+- **The clones are in komrade's data directory**, under `review/clones`, each at the host, the owner and the name of its repository: `review/clones/github.com/cruxy-eu/komrade.git`.
+- **A clone keeps what review looked at under refs of its own.**
+  Each head that was fetched is kept under `refs/komrade/heads/<commit>`, so a head that was pushed over stays readable.
+  Each base branch is kept as it was last fetched, under `refs/komrade/bases/<branch>`, with a `/` of its name written as `%2F`.
+  A clone has no remote and no branch, and it never collects garbage by itself.
+- **Git fetches as I do.**
+  A fetch runs the `git` command, with the credentials and the settings of my own git, and it never asks for a password: an address that wants one that git does not have is unreachable.
+- **A fetch brings whole commits.**
+  A clone that left the content of files on its forge would ask for it when a diff is read, and a diff must read without the internet.
+
+A fetch fails in the ways that review says something about:
+
+| Why | Means |
+|---|---|
+| Unreachable | The address did not answer: no network, the forge is down, or it let nobody in. |
+| The ref is not there | The forge no longer has the ref of the head or of the base branch. |
+| The head is not there | The ref holds other commits by now, and the head is not among them: the branch was pushed again. The next delivery names the new head. |
+| No merge base | The head and its base branch share no history. |
+| Failed | The clone could not be made, written or read. |
+
 ## Stack
 
 A change is **stacked on** another one when its base is the branch of that one, in the same repository.

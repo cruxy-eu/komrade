@@ -1,0 +1,24 @@
+[package]
+name = "komrade_review_git"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Review's own clones: a bare clone for each repository, in which every diff is read"
+
+# The modules that hold values and decide, and never wait: `cargo xtask sans-io` holds them to that.
+[package.metadata.komrade]
+sans_io_modules = ["layout"]
+
+[dependencies]
+chrono.workspace = true
+exn.workspace = true
+komrade-git.workspace = true
+komrade-kernel.workspace = true
+komrade_review.workspace = true
+tokio = { workspace = true, features = ["rt"] }
+
+[dev-dependencies]
+tempfile.workspace = true
+tokio = { workspace = true, features = ["macros", "rt"] }

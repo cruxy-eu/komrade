@@ -1,0 +1,29 @@
+//! Review's own clones: one bare clone for each repository, which review alone writes, and in which every diff is
+//! read.
+//!
+//! `docs/specs/domains/changes.md` describes them. [`GitClones`] fills the contract `Clones` of `komrade_review`,
+//! through `komrade-git`:
+//!
+//! - **It fetches a head once**, from the address and the ref that its forge names, with the branch it merges
+//!   into, and keeps it under a ref of the clone. A head that the clone holds needs no network again.
+//! - **It reads the commits and the diff** between the merge base and the head, in the clone.
+//! - **It reads no working tree**, finds no clone of the user and writes into none: it knows the directory it is
+//!   handed, and nothing else on the machine.
+//! - **It knows no forge and no pull request**: an address and a ref are all it is told.
+//!
+//! # The refs of a clone
+//!
+//! | Ref | Holds |
+//! |---|---|
+//! | `refs/komrade/heads/<commit>` | Each head that was fetched, under its own commit, so a head that was pushed over stays readable. |
+//! | `refs/komrade/bases/<branch>` | Each base branch, as it was when it was last fetched. A `/` of its name is written `%2F`. |
+//!
+//! # IO
+//!
+//! This crate is part of the IO edge: it runs `git`, on Tokio's blocking pool, and writes the clones.
+//! Where a clone is and what its refs are called is sans-IO code.
+
+mod clones;
+mod layout;
+
+pub use clones::{GitClones, GitClonesConfiguration};

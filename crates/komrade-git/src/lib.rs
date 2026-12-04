@@ -1,3 +1,4 @@
+mod bare;
 pub mod command;
 mod gitoxide;
 mod repo_url;
@@ -7,6 +8,7 @@ mod mock;
 #[cfg(any(test, feature = "test-support"))]
 pub use mock::MockGitBackend;
 
+pub use bare::{BareClone, BareCloneError, CommitInfo, FetchError, FetchRef};
 pub use gitoxide::GitoxideBackend;
 pub use repo_url::{GitRepoUrl, InvalidGitRepoUrl};
 

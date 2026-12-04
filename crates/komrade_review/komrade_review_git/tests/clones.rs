@@ -1,0 +1,434 @@
+//! Review's clones over repositories in a temporary directory: a repository that plays the forge, and the clones
+//! that fetch from it. Nothing reaches a network.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use komrade_kernel::Repository;
+use komrade_review::{
+    BranchName, Clones, CommitId, CommitRange, FetchError, FetchSource, HeadToFetch, ReadError,
+};
+use komrade_review_git::{GitClones, GitClonesConfiguration};
+use tempfile::TempDir;
+
+/// A repository that plays the forge: it has branches, and keeps the head of each pull request under a ref of its
+/// own, as a forge does.
+struct Forge {
+    directory: TempDir,
+}
+
+impl Forge {
+    /// A forge whose repository has one commit, on `main`.
+    fn new() -> Self {
+        let forge = Self {
+            directory: tempfile::tempdir().expect("a directory"),
+        };
+        forge.git(&["init", "--quiet", "--initial-branch=main"]);
+        forge.commit("README.md", "widgets\n", "start");
+        forge
+    }
+
+    fn path(&self) -> &Path {
+        self.directory.path()
+    }
+
+    fn git(&self, arguments: &[&str]) -> String {
+        let output = Command::new("git")
+            .arg("-C")
+            .arg(self.path())
+            .args(["-c", "user.name=Ada", "-c", "user.email=ada@example.com"])
+            .args(["-c", "commit.gpgsign=false"])
+            .args(arguments)
+            .env("GIT_AUTHOR_DATE", "2026-11-28T09:14:02Z")
+            .env("GIT_COMMITTER_DATE", "2026-11-28T09:14:02Z")
+            .output()
+            .expect("git runs");
+        assert!(
+            output.status.success(),
+            "git {arguments:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8_lossy(&output.stdout).trim().to_owned()
+    }
+
+    /// Writes `content` to `file` on the branch that is checked out, commits it, and returns the commit.
+    fn commit(&self, file: &str, content: &str, title: &str) -> CommitId {
+        std::fs::write(self.path().join(file), content).expect("the file is written");
+        self.git(&["add", "--all"]);
+        self.git(&["commit", "--quiet", "--message", title]);
+        self.head()
+    }
+
+    fn head(&self) -> CommitId {
+        CommitId::new(&self.git(&["rev-parse", "HEAD"])).expect("a commit")
+    }
+
+    /// Starts `branch` from `from`, and checks it out.
+    fn branch(&self, branch: &str, from: &str) {
+        self.git(&["switch", "--quiet", "--create", branch, from]);
+    }
+
+    /// The forge keeps the head of pull request `number` at what is checked out.
+    fn pull_request(&self, number: u64) {
+        self.git(&["update-ref", &head_ref(number), "HEAD"]);
+    }
+
+    /// Every ref of the repository, with its commit.
+    fn refs(&self) -> String {
+        self.git(&["for-each-ref"])
+    }
+
+    /// The head `commit` of pull request `number`, which merges into `base`, as review asks for it.
+    fn wanted(&self, number: u64, commit: &CommitId, base: &str) -> HeadToFetch {
+        HeadToFetch {
+            repository: repository(),
+            source: FetchSource {
+                address: self.path().display().to_string(),
+                head_ref: head_ref(number),
+            },
+            head: commit.clone(),
+            base: BranchName::new(base).expect("a branch"),
+        }
+    }
+}
+
+fn head_ref(number: u64) -> String {
+    format!("refs/pull/{number}/head")
+}
+
+fn repository() -> Repository {
+    "example.com/acme/widgets".parse().expect("a repository")
+}
+
+/// Clones in a directory of their own.
+struct Kept {
+    clones: GitClones,
+    directory: TempDir,
+}
+
+impl Kept {
+    fn new() -> Self {
+        let directory = tempfile::tempdir().expect("a directory");
+        let clones = GitClones::new(GitClonesConfiguration::new(directory.path().join("clones")));
+        Self { clones, directory }
+    }
+
+    fn clone_path(&self) -> PathBuf {
+        self.directory
+            .path()
+            .join("clones/example.com/acme/widgets.git")
+    }
+}
+
+/// The titles of the commits of `range`, and the patch.
+async fn read(clones: &GitClones, range: &CommitRange) -> (Vec<String>, String) {
+    let diff = clones.read(&repository(), range).await.expect("read");
+    let titles = diff
+        .commits
+        .into_iter()
+        .map(|commit| commit.title)
+        .collect();
+    (titles, diff.patch)
+}
+
+#[tokio::test]
+async fn a_head_is_fetched_with_what_it_changes_against_its_base() {
+    let forge = Forge::new();
+    let start = forge.head();
+    forge.branch("feature/one", "main");
+    forge.commit("one.txt", "one\n", "add one");
+    let head = forge.commit("two.txt", "two\n", "add two");
+    forge.pull_request(7);
+    // The base branch moves on after the change left it, and that is no part of the change.
+    forge.git(&["switch", "--quiet", "main"]);
+    forge.commit("README.md", "widgets, and more\n", "say more");
+    let kept = Kept::new();
+
+    let range = kept
+        .clones
+        .fetch(&forge.wanted(7, &head, "main"))
+        .await
+        .expect("fetched");
+    let diff = kept.clones.read(&repository(), &range).await.expect("read");
+
+    assert_eq!(
+        range,
+        CommitRange {
+            base: start,
+            head: head.clone()
+        }
+    );
+    let titles: Vec<&str> = diff
+        .commits
+        .iter()
+        .map(|commit| commit.title.as_str())
+        .collect();
+    assert_eq!(titles, ["add one", "add two"]);
+    assert_eq!(diff.commits[1].id, head);
+    assert_eq!(diff.commits[1].author, "Ada");
+    assert_eq!(
+        diff.commits[1].authored_at.to_rfc3339(),
+        "2026-11-28T09:14:02+00:00"
+    );
+    assert!(
+        diff.patch
+            .starts_with("diff --git a/one.txt b/one.txt\nnew file mode 100644\n"),
+        "{}",
+        diff.patch
+    );
+    assert!(diff.patch.contains("\ndiff --git a/two.txt b/two.txt\n"));
+    assert!(!diff.patch.contains("README.md"), "{}", diff.patch);
+    assert!(kept.clone_path().join("HEAD").is_file());
+}
+
+#[tokio::test]
+async fn a_head_that_was_fetched_is_read_again_with_its_forge_gone() {
+    let forge = Forge::new();
+    forge.branch("feature/one", "main");
+    let head = forge.commit("one.txt", "one\n", "add one");
+    forge.pull_request(7);
+    let wanted = forge.wanted(7, &head, "main");
+    let kept = Kept::new();
+    let first = kept.clones.fetch(&wanted).await.expect("fetched");
+    let before = read(&kept.clones, &first).await;
+
+    drop(forge);
+    let again = kept.clones.fetch(&wanted).await.expect("held already");
+
+    assert_eq!(again, first);
+    assert_eq!(read(&kept.clones, &again).await, before);
+    assert_eq!(before.0, ["add one"]);
+}
+
+#[tokio::test]
+async fn a_head_that_moves_is_fetched_again_and_both_heads_stay_readable() {
+    let forge = Forge::new();
+    forge.branch("feature/one", "main");
+    let first = forge.commit("one.txt", "one\n", "add one");
+    forge.pull_request(7);
+    let kept = Kept::new();
+    let at_first = kept
+        .clones
+        .fetch(&forge.wanted(7, &first, "main"))
+        .await
+        .expect("fetched");
+
+    let second = forge.commit("two.txt", "two\n", "add two");
+    forge.pull_request(7);
+    let at_second = kept
+        .clones
+        .fetch(&forge.wanted(7, &second, "main"))
+        .await
+        .expect("fetched");
+
+    assert_eq!(at_second.base, at_first.base);
+    assert_eq!(read(&kept.clones, &at_first).await.0, ["add one"]);
+    assert_eq!(
+        read(&kept.clones, &at_second).await.0,
+        ["add one", "add two"]
+    );
+}
+
+#[tokio::test]
+async fn a_head_that_was_pushed_over_keeps_its_old_commits_readable() {
+    let forge = Forge::new();
+    forge.branch("feature/one", "main");
+    let first = forge.commit("one.txt", "one\n", "add one");
+    forge.pull_request(7);
+    let kept = Kept::new();
+    let at_first = kept
+        .clones
+        .fetch(&forge.wanted(7, &first, "main"))
+        .await
+        .expect("fetched");
+
+    // The branch is written again from its base: the forge no longer has the first head.
+    forge.git(&["reset", "--quiet", "--hard", "main"]);
+    let second = forge.commit("one.txt", "one, again\n", "add one, again");
+    forge.pull_request(7);
+    forge.git(&["reflog", "expire", "--expire=now", "--all"]);
+    forge.git(&["gc", "--quiet", "--prune=now"]);
+    let at_second = kept
+        .clones
+        .fetch(&forge.wanted(7, &second, "main"))
+        .await
+        .expect("fetched");
+
+    let (old_titles, old_patch) = read(&kept.clones, &at_first).await;
+    let (new_titles, new_patch) = read(&kept.clones, &at_second).await;
+    assert_eq!(old_titles, ["add one"]);
+    assert!(old_patch.contains("\n+one\n"), "{old_patch}");
+    assert_eq!(new_titles, ["add one, again"]);
+    assert!(new_patch.contains("\n+one, again\n"), "{new_patch}");
+    // The first head is gone from its forge, and the clone still has it without asking.
+    drop(forge);
+    assert_eq!(
+        kept.clones
+            .fetch(&HeadToFetch {
+                head: first,
+                ..wanted_without_a_forge()
+            })
+            .await
+            .expect("held already"),
+        at_first
+    );
+}
+
+/// What review asks for when the forge of the repository is gone: an address that nothing answers at.
+fn wanted_without_a_forge() -> HeadToFetch {
+    HeadToFetch {
+        repository: repository(),
+        source: FetchSource {
+            address: "/nowhere/widgets.git".to_owned(),
+            head_ref: head_ref(7),
+        },
+        head: CommitId::new(&"0".repeat(40)).expect("a commit"),
+        base: BranchName::new("main").expect("a branch"),
+    }
+}
+
+#[tokio::test]
+async fn a_change_that_is_stacked_is_compared_with_the_branch_below_it() {
+    let forge = Forge::new();
+    forge.branch("feature/one", "main");
+    let below = forge.commit("one.txt", "one\n", "add one");
+    forge.pull_request(7);
+    forge.branch("feature/two", "feature/one");
+    let head = forge.commit("two.txt", "two\n", "add two");
+    forge.pull_request(8);
+    let kept = Kept::new();
+
+    let range = kept
+        .clones
+        .fetch(&forge.wanted(8, &head, "feature/one"))
+        .await
+        .expect("fetched");
+
+    assert_eq!(range.base, below);
+    assert_eq!(read(&kept.clones, &range).await.0, ["add two"]);
+}
+
+#[tokio::test]
+async fn a_ref_that_is_not_there_says_so() {
+    let forge = Forge::new();
+    forge.branch("feature/one", "main");
+    let head = forge.commit("one.txt", "one\n", "add one");
+    forge.pull_request(7);
+    let kept = Kept::new();
+
+    let no_pull_request = kept
+        .clones
+        .fetch(&forge.wanted(8, &head, "main"))
+        .await
+        .expect_err("no such pull request");
+    let no_base = kept
+        .clones
+        .fetch(&forge.wanted(7, &head, "release"))
+        .await
+        .expect_err("no such base");
+
+    assert_eq!(*no_pull_request, FetchError::RefNotFound);
+    assert_eq!(*no_base, FetchError::RefNotFound);
+}
+
+#[tokio::test]
+async fn an_address_that_nothing_answers_at_is_unreachable() {
+    let kept = Kept::new();
+
+    let error = kept
+        .clones
+        .fetch(&wanted_without_a_forge())
+        .await
+        .expect_err("nothing to fetch from");
+
+    assert_eq!(*error, FetchError::Unreachable);
+}
+
+#[tokio::test]
+async fn a_head_that_its_ref_no_longer_holds_is_not_found() {
+    let forge = Forge::new();
+    forge.branch("feature/one", "main");
+    forge.commit("one.txt", "one\n", "add one");
+    forge.pull_request(7);
+    let kept = Kept::new();
+    let never_pushed = CommitId::new(&"4be1c07f".repeat(5)).expect("a commit");
+
+    let error = kept
+        .clones
+        .fetch(&forge.wanted(7, &never_pushed, "main"))
+        .await
+        .expect_err("another head");
+
+    assert_eq!(*error, FetchError::HeadNotFound);
+}
+
+#[tokio::test]
+async fn a_head_that_shares_no_history_with_its_base_has_nothing_to_be_compared_with() {
+    let forge = Forge::new();
+    forge.git(&["switch", "--quiet", "--orphan", "elsewhere"]);
+    let head = forge.commit("other.txt", "other\n", "another start");
+    forge.pull_request(7);
+    let kept = Kept::new();
+
+    let error = kept
+        .clones
+        .fetch(&forge.wanted(7, &head, "main"))
+        .await
+        .expect_err("no merge base");
+
+    assert_eq!(*error, FetchError::NoMergeBase);
+}
+
+#[tokio::test]
+async fn nothing_is_written_into_the_repository_that_is_fetched_from() {
+    let forge = Forge::new();
+    forge.branch("feature/one", "main");
+    let head = forge.commit("one.txt", "one\n", "add one");
+    forge.pull_request(7);
+    let (refs, status) = (forge.refs(), forge.git(&["status", "--porcelain"]));
+    let kept = Kept::new();
+
+    let range = kept
+        .clones
+        .fetch(&forge.wanted(7, &head, "main"))
+        .await
+        .expect("fetched");
+    read(&kept.clones, &range).await;
+
+    assert_eq!(forge.refs(), refs);
+    assert_eq!(forge.git(&["status", "--porcelain"]), status);
+    assert!(!forge.path().join(".git/FETCH_HEAD").exists());
+}
+
+#[tokio::test]
+async fn commits_that_were_never_fetched_are_not_read_and_leave_no_clone() {
+    let kept = Kept::new();
+    let range = CommitRange {
+        base: CommitId::new(&"0".repeat(40)).expect("a commit"),
+        head: CommitId::new(&"4be1c07f".repeat(5)).expect("a commit"),
+    };
+
+    let no_clone = kept
+        .clones
+        .read(&repository(), &range)
+        .await
+        .expect_err("no clone");
+    assert!(!kept.clone_path().exists());
+
+    let forge = Forge::new();
+    forge.branch("feature/one", "main");
+    let head = forge.commit("one.txt", "one\n", "add one");
+    forge.pull_request(7);
+    kept.clones
+        .fetch(&forge.wanted(7, &head, "main"))
+        .await
+        .expect("fetched");
+    let other_commits = kept
+        .clones
+        .read(&repository(), &range)
+        .await
+        .expect_err("no such commits");
+
+    assert_eq!(*no_clone, ReadError::NotFetched);
+    assert_eq!(*other_commits, ReadError::NotFetched);
+}
