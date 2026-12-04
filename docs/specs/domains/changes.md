@@ -112,7 +112,7 @@ Review reaches its clones through a contract, `Clones`, and `komrade_review_git`
 - **A clone gets in to its forge as it is told to**, for each forge by its host.
   As the user: with my own git configuration as it is, its credential helpers, its rewritten URLs and its ssh, and with nothing that komrade adds.
   That is what a forge gets when nothing else is said.
-  Or as komrade: with a token or an ssh key that komrade holds for itself, and with none of my configuration.
+  Or as komrade: with a token, or with an ssh key and the hosts it knows, that komrade holds for itself, and with none of my configuration, my ssh setup or my agent.
   A forge that komrade is to reach by itself, and was given nothing for, is not fetched from, and says so.
 - **A fetch never asks for a password.**
   An address that wants one that the clone was not given is unreachable.

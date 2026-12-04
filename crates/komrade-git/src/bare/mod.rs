@@ -46,22 +46,28 @@ pub enum Access {
 pub enum OwnAccess {
     /// Nothing: komrade was told to use its own access, and was given none. Every fetch is refused, and says so.
     NotConfigured,
-    /// A token that the forge handed out, for an address over HTTPS. It is the password of `username`.
-    Token { username: String, token: String },
-    /// A private key, for an address over ssh. No other key and no agent is tried.
-    SshKey { key: PathBuf },
+    /// A token that the forge handed out, for an address over HTTPS.
+    Token { token: String },
+    /// A private key, for an address over ssh, and the hosts that komrade knows.
+    /// No other key, no agent, and no ssh configuration of the user is used, and a host that is not among the
+    /// known ones is not spoken to.
+    SshKey { key: PathBuf, known_hosts: PathBuf },
 }
+
+/// The name that a token is the password of: forges take a token under it, whoever the token belongs to.
+const TOKEN_USERNAME: &str = "x-access-token";
 
 /// Writes what kind of access it is, and never the token.
 impl std::fmt::Debug for OwnAccess {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::NotConfigured => f.write_str("NotConfigured"),
-            Self::Token { username, .. } => f
-                .debug_struct("Token")
-                .field("username", username)
-                .finish_non_exhaustive(),
-            Self::SshKey { key } => f.debug_struct("SshKey").field("key", key).finish(),
+            Self::Token { .. } => f.debug_struct("Token").finish_non_exhaustive(),
+            Self::SshKey { key, known_hosts } => f
+                .debug_struct("SshKey")
+                .field("key", key)
+                .field("known_hosts", known_hosts)
+                .finish(),
         }
     }
 }
@@ -154,9 +160,15 @@ impl BareClone {
             path: clone.path.clone(),
         };
         std::fs::create_dir_all(&clone.path).or_raise(not_made)?;
-        gix::init_bare(&clone.path)
-            .map_err(said)
-            .or_raise(not_made)?;
+        // Nobody's configuration has a say in how the clone is made.
+        gix::ThreadSafeRepository::init_opts(
+            &clone.path,
+            gix::create::Kind::Bare,
+            gix::create::Options::default(),
+            gix::open::Options::isolated(),
+        )
+        .map_err(said)
+        .or_raise(not_made)?;
         Ok(clone)
     }
 
@@ -186,9 +198,7 @@ impl BareClone {
             Access::Own(OwnAccess::NotConfigured) => exn::bail!(FetchError::NotConfigured {
                 address: address.to_owned()
             }),
-            Access::Own(OwnAccess::Token { username, token }) => {
-                Some((username.clone(), token.clone()))
-            }
+            Access::Own(OwnAccess::Token { token }) => Some(token.clone()),
             Access::User | Access::Own(OwnAccess::SshKey { .. }) => None,
         };
         // An address that starts with a dash would be read as an option by the program that a transport starts.
@@ -216,10 +226,10 @@ impl BareClone {
             .map_err(said)
             .or_raise(unreachable)?;
         let connection = connection.with_credentials(move |action| match (&token, action) {
-            (Some((username, token)), gix::credentials::helper::Action::Get(context)) => {
+            (Some(token), gix::credentials::helper::Action::Get(context)) => {
                 Ok(Some(gix::credentials::protocol::Outcome {
                     identity: gix::sec::identity::Account {
-                        username: username.clone(),
+                        username: TOKEN_USERNAME.to_owned(),
                         password: token.clone(),
                         oauth_refresh_token: None,
                     },
@@ -380,12 +390,18 @@ impl BareClone {
     fn fetch_options(&self) -> gix::open::Options {
         match &self.access {
             Access::User => gix::open::Options::default().config_overrides([NEVER_ASK]),
-            Access::Own(OwnAccess::SshKey { key }) => {
+            Access::Own(OwnAccess::SshKey { key, known_hosts }) => {
                 let ssh = format!(
-                    "core.sshCommand=ssh -i {} -o IdentitiesOnly=yes -o BatchMode=yes",
-                    key.display()
+                    "core.sshCommand=ssh -F /dev/null -i {} -o IdentitiesOnly=yes -o IdentityAgent=none \
+                     -o BatchMode=yes -o UserKnownHostsFile={} -o StrictHostKeyChecking=yes",
+                    key.display(),
+                    known_hosts.display()
                 );
-                gix::open::Options::isolated().config_overrides([NEVER_ASK.to_owned(), ssh])
+                gix::open::Options::isolated().config_overrides([
+                    NEVER_ASK.to_owned(),
+                    "ssh.variant=ssh".to_owned(),
+                    ssh,
+                ])
             }
             Access::Own(OwnAccess::NotConfigured | OwnAccess::Token { .. }) => {
                 gix::open::Options::isolated().config_overrides([NEVER_ASK])
@@ -625,7 +641,6 @@ mod tests {
 
         // A repository on this machine asks for no token, and the clone reads no configuration but its own.
         let token = OwnAccess::Token {
-            username: "komrade".to_owned(),
             token: "a-secret".to_owned(),
         };
         assert!(!format!("{token:?}").contains("a-secret"));

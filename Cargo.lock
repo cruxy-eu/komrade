@@ -7354,6 +7354,7 @@ dependencies = [
  "komrade-git",
  "komrade-kernel",
  "komrade_review",
+ "komrade_review_diff",
  "tempfile",
  "tokio",
 ]

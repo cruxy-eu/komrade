@@ -53,7 +53,10 @@ impl Forge {
 
     /// Writes `content` to `file` on the branch that is checked out, commits it, and returns the commit.
     fn commit(&self, file: &str, content: &str, title: &str) -> CommitId {
-        std::fs::write(self.path().join(file), content).expect("the file is written");
+        let path = self.path().join(file);
+        std::fs::create_dir_all(path.parent().expect("a file in the repository"))
+            .expect("its directory is made");
+        std::fs::write(path, content).expect("the file is written");
         self.git(&["add", "--all"]);
         self.git(&["commit", "--quiet", "--message", title]);
         self.head()
@@ -179,6 +182,66 @@ async fn a_head_is_fetched_with_what_it_changes_against_its_base() {
     assert!(diff.patch.contains("\ndiff --git a/two.txt b/two.txt\n"));
     assert!(!diff.patch.contains("README.md"), "{}", diff.patch);
     assert!(kept.clone_path().join("HEAD").is_file());
+}
+
+#[tokio::test]
+async fn the_patch_of_a_head_reads_as_the_files_that_it_changes() {
+    use komrade_review_diff::{FileStatus, Patch};
+
+    let forge = Forge::new();
+    forge.commit(
+        "docs/guide.md",
+        &"a line of the guide\n".repeat(8),
+        "write the guide",
+    );
+    forge.commit("old.txt", "to go\n", "add what goes");
+    forge.branch("feature/one", "main");
+    forge.git(&["mv", "docs/guide.md", "docs/manual.md"]);
+    forge.git(&["rm", "--quiet", "old.txt"]);
+    forge.commit(
+        "docs/manual.md",
+        &("a line of the guide\n".repeat(8) + "and one more\n"),
+        "rename",
+    );
+    let head = forge.commit("README.md", "widgets\nand gadgets", "say more");
+    forge.pull_request(7);
+    let kept = Kept::new();
+
+    let range = kept
+        .clones
+        .fetch(&forge.wanted(7, &head, "main"))
+        .await
+        .expect("fetched");
+    let diff = kept.clones.read(&repository(), &range).await.expect("read");
+
+    let patch = Patch::parse(&diff.patch).expect("a patch that review reads");
+    let files: Vec<_> = patch
+        .files()
+        .iter()
+        .map(|file| {
+            (
+                file.path(),
+                file.status().clone(),
+                file.added(),
+                file.removed(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        files,
+        [
+            ("README.md", FileStatus::Modified, 1, 0),
+            (
+                "docs/manual.md",
+                FileStatus::Renamed {
+                    from: "docs/guide.md".to_owned()
+                },
+                1,
+                0
+            ),
+            ("old.txt", FileStatus::Deleted, 0, 1),
+        ]
+    );
 }
 
 #[tokio::test]

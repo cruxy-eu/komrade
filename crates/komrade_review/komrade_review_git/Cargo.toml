@@ -20,5 +20,7 @@ komrade_review.workspace = true
 tokio = { workspace = true, features = ["rt"] }
 
 [dev-dependencies]
+# The patch that the clones write is read as review reads it.
+komrade_review_diff.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "rt"] }
