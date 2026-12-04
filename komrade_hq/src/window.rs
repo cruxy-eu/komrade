@@ -79,8 +79,8 @@ impl HqWindow {
         match feed {
             Feed::Fixtures => {
                 this.take(Input::Review(fixtures::snapshot()), Utc::now(), cx);
-                for (row, files) in fixtures::files() {
-                    this.take(Input::Files { row, files }, Utc::now(), cx);
+                for said in fixtures::changes() {
+                    this.take(said, Utc::now(), cx);
                 }
             }
             Feed::Review {
@@ -259,7 +259,12 @@ impl Render for HqWindow {
                                 view.inbox.strip.as_ref(),
                                 &theme,
                             ))
-                            .child(self.change.change(view.change, &theme, &run_in_the_change))
+                            .child(self.change.change(
+                                view.change,
+                                view.change_connection,
+                                &theme,
+                                &run_in_the_change,
+                            ))
                             .child(parts::hints(&view.hints, &theme)),
                     ),
             )

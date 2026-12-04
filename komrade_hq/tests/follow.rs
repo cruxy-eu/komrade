@@ -12,16 +12,17 @@ use komrade_control_api::RunId;
 use komrade_control_server::{ControlPlane, ControlServer, ControlServerConfiguration};
 use komrade_hq::follow::{self, Arrived, Effects, FollowConfiguration};
 use komrade_hq::hq::{Command, Hq, Input, View};
+use komrade_hq_change::{ChangeView, FetchFailure};
 use komrade_hq_inbox::InboxCommand;
 use komrade_hq_shell::Connection;
 use komrade_kernel::Repository;
 use komrade_review::{
-    Attachment, BranchName, ChangeId, Checks, CommitId, Concern, FetchSource, ForgeHost, GroupId,
-    PullRequestNumber, PullRequestSummary, RowId, RowsStated, SourceId, StatedGroup, StatedRow,
-    Timestamp,
+    Attachment, BranchName, ChangeDiff, ChangeId, Checks, Commit, CommitId, CommitRange, Concern,
+    FetchSource, ForgeHost, GroupId, PullRequestNumber, PullRequestSummary, RowId, RowsStated,
+    SourceId, StatedGroup, StatedRow, Timestamp,
 };
 use komrade_review_client::SourceStatus;
-use komrade_review_memory::{MemoryClones, MemoryFeed, MemoryRows};
+use komrade_review_memory::{MemoryClones, MemoryFeed, MemoryHead, MemoryRows};
 use komrade_review_server::{ReviewContext, ReviewServer, Titled};
 use tempfile::TempDir;
 use tokio::net::UnixListener;
@@ -129,17 +130,51 @@ fn pull_request() -> PullRequestSummary {
     }
 }
 
-/// Serves review over `rows` and `feed` on `socket`, as the run `run` of a daemon.
+/// Serves review over `rows` and `feed` on `socket`, as the run `run` of a daemon, with clones that hold nothing.
 fn serve(socket: &Path, run: u64, rows: &MemoryRows, feed: &MemoryFeed) -> ControlServer {
+    serve_with_clones(socket, run, rows, feed, &MemoryClones::default())
+}
+
+/// Serves review over `rows`, `feed` and `clones` on `socket`, as the run `run` of a daemon.
+fn serve_with_clones(
+    socket: &Path,
+    run: u64,
+    rows: &MemoryRows,
+    feed: &MemoryFeed,
+    clones: &MemoryClones,
+) -> ControlServer {
     let memory = Memory {
         row_sources: BTreeMap::from([(SourceId::new("rows"), Titled::new("Rows", rows.clone()))]),
         forges: BTreeMap::from([(forge(), Titled::new("Example", feed.clone()))]),
-        clones: MemoryClones::default(),
+        clones: clones.clone(),
     };
     let (review, _events) = ReviewServer::start(memory, RunId::from_random_bits(run));
     let mut plane = ControlPlane::new(ControlServerConfiguration::default());
-    plane.mount(review).unwrap();
+    plane.mount(review.clone()).unwrap();
+    plane.mount_subject(review).unwrap();
     ControlServer::start(plane, UnixListener::bind(socket).unwrap())
+}
+
+/// The head of the pull request as the clones hold it: one commit, which adds one file.
+fn held_head() -> MemoryHead {
+    let head = pull_request().head_commit;
+    MemoryHead {
+        repository: widgets(),
+        range: CommitRange {
+            base: CommitId::new(&"0".repeat(40)).unwrap(),
+            head: head.clone(),
+        },
+        diff: ChangeDiff {
+            commits: vec![Commit {
+                id: head,
+                title: "add the notes".to_owned(),
+                author: "Ada".to_owned(),
+                authored_at: nine(),
+            }],
+            patch: "diff --git a/NOTES.md b/NOTES.md\nnew file mode 100644\n--- /dev/null\n+++ b/NOTES.md\n@@ -0,0 +1,2 @@\n+notes\n+and more\n"
+                .to_owned(),
+        },
+    }
 }
 
 /// The state of a window with the tasks that reach review for it, joined as the window joins them.
@@ -320,5 +355,84 @@ async fn the_app_says_so_when_the_daemon_does_not_serve_review() {
     app.until(|view| view.connection == Connection::NotServed)
         .await;
 
+    server.stop().await;
+}
+
+/// Waits until the forge was told to look at `pull_requests` pull requests.
+/// Nothing tells the app when review hears that a stream ended, so the test looks at the forge itself.
+async fn until_the_forge_looks_at(feed: &MemoryFeed, pull_requests: usize) {
+    let looked = async {
+        while feed.looked_at().len() != pull_requests {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    };
+    tokio::time::timeout(PATIENCE, looked)
+        .await
+        .expect("the forge is told in time");
+}
+
+#[tokio::test]
+async fn the_app_follows_the_change_of_the_selected_row_and_lets_go_of_it_when_the_selection_leaves()
+ {
+    let dir = TempDir::new().unwrap();
+    let socket = dir.path().join("daemon.sock");
+    let rows = MemoryRows::new(stated(vec![row_on_the_branch("one"), row("two")]));
+    let feed = MemoryFeed::new(forge(), [pull_request()]);
+    let clones = MemoryClones::new([held_head()]);
+    let server = serve_with_clones(&socket, FIRST_RUN, &rows, &feed, &clones);
+    let mut app = App::open(&socket);
+
+    // The first row is selected when the inbox arrives, and its change is followed without a word of the app.
+    let view = app
+        .until(|view| matches!(view.change, ChangeView::Files(_)))
+        .await;
+
+    let ChangeView::Files(files) = view.change else {
+        unreachable!();
+    };
+    assert_eq!((files.count, files.added, files.removed), (1, 2, 0));
+    assert_eq!(
+        files.diff.as_ref().map(|diff| diff.path.as_str()),
+        Some("NOTES.md")
+    );
+    assert_eq!(view.change_connection, Connection::Live);
+    assert_eq!(selected(&view), Some("one"));
+    until_the_forge_looks_at(&feed, 1).await;
+
+    // The selection leaves the row: its stream ends, which is how review hears that nobody looks.
+    app.take(
+        Input::Command(Command::Inbox(InboxCommand::NextRow)),
+        nine(),
+    );
+    assert_eq!(app.hq.view().change, &ChangeView::NoBranch);
+    until_the_forge_looks_at(&feed, 0).await;
+
+    // Back on the row, the app holds what the change held, and follows it again.
+    app.take(
+        Input::Command(Command::Inbox(InboxCommand::PreviousRow)),
+        nine(),
+    );
+    assert!(matches!(app.hq.view().change, ChangeView::Files(_)));
+    until_the_forge_looks_at(&feed, 1).await;
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn the_app_says_why_the_selected_row_has_no_files_to_show() {
+    let dir = TempDir::new().unwrap();
+    let socket = dir.path().join("daemon.sock");
+    let rows = MemoryRows::new(stated(vec![row_on_the_branch("one")]));
+    let feed = MemoryFeed::new(forge(), []);
+    let server = serve(&socket, FIRST_RUN, &rows, &feed);
+    let mut app = App::open(&socket);
+
+    // No forge delivered a pull request of the branch.
+    app.until(|view| view.change == &ChangeView::NoPullRequest)
+        .await;
+
+    // Its forge delivers one, and the clones hold nothing and have nothing to fetch from.
+    feed.set([pull_request()]);
+    let unreachable = ChangeView::Unavailable(FetchFailure::Unreachable);
+    app.until(|view| view.change == &unreachable).await;
     server.stop().await;
 }

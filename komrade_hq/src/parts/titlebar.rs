@@ -45,7 +45,7 @@ pub(crate) fn titlebar(
             theme.orange,
             theme.orange_soft,
         ),
-        connection @ (Connection::NoDaemon | Connection::NotServed) => {
+        connection @ (Connection::NoDaemon | Connection::NotServed | Connection::NotKnown) => {
             (words::connection(connection), theme.red, theme.red_soft)
         }
     };

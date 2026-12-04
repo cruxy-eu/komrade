@@ -1,6 +1,7 @@
 //! The state of one window that no feature owns.
 
 use crate::keymap::Focus;
+use crate::names::ChangeRef;
 
 /// A moment. Review writes its moments as the same type.
 pub type Timestamp = chrono::DateTime<chrono::Utc>;
@@ -21,6 +22,9 @@ pub enum Screen {
 pub enum Stream {
     /// The inbox of review.
     Inbox,
+    /// The change that the window looks at: the one that the selected row names.
+    /// It is followed for as long as the window looks at that change, and another one after it.
+    Change,
 }
 
 /// Why a live stream did not open.
@@ -30,6 +34,9 @@ pub enum Refusal {
     Unreachable,
     /// A daemon answers, and it serves no such stream that this app reads: the two are of different versions.
     NotServed,
+    /// The daemon serves the stream, and does not know what the app asked to follow.
+    /// Only the stream of a change is refused so, and the app does not try again by itself.
+    NotKnown,
 }
 
 /// How a live stream stands.
@@ -43,10 +50,12 @@ pub enum Connection {
     NoDaemon,
     /// The daemon does not serve the stream as this app reads it.
     NotServed,
+    /// The daemon does not know what the stream is about: the change that the window looks at.
+    NotKnown,
 }
 
 /// What reaches the shell.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ShellInput {
     /// The window is on the screen.
     WindowOpened,
@@ -60,16 +69,22 @@ pub enum ShellInput {
     Ended(Stream),
     /// The keys went to `focus`.
     Focused(Focus),
+    /// The window looks at this change now, or at none: the selection came to a row that names it, or left it.
+    Looked(Option<ChangeRef>),
 }
 
 /// What the app does for the shell.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ShellEffect {
     /// Open a live stream, and try until it opens.
     /// Each try that fails comes back as [`ShellInput::Refused`], and each message as [`ShellInput::Heard`].
     Follow(Stream),
     /// Ask whoever serves a stream to ask its own sources now.
     Refresh(Stream),
+    /// Follow the stream of this change in the place of the one that is followed, or follow none.
+    /// Following is how the daemon learns what the window looks at, and no operation says it.
+    /// A message of that stream comes back as [`ShellInput::Heard`] of [`Stream::Change`].
+    LookAt(Option<ChangeRef>),
 }
 
 /// How one stream stands, and when it last said something.
@@ -85,7 +100,16 @@ pub struct Shell {
     front: Screen,
     focus: Focus,
     inbox: Followed,
+    /// The change that the window looks at, and how its stream stands.
+    looking: Option<ChangeRef>,
+    change: Followed,
 }
+
+/// A stream that is being opened, and brought nothing yet.
+const OPENING: Followed = Followed {
+    connection: Connection::Connecting,
+    heard_at: None,
+};
 
 impl Default for Shell {
     fn default() -> Self {
@@ -99,10 +123,9 @@ impl Shell {
         Self {
             front: Screen::default(),
             focus: Focus::Commands,
-            inbox: Followed {
-                connection: Connection::Connecting,
-                heard_at: None,
-            },
+            inbox: OPENING,
+            looking: None,
+            change: OPENING,
         }
     }
 
@@ -113,7 +136,10 @@ impl Shell {
             ShellInput::WindowActivated => match self.inbox.connection {
                 Connection::Live => vec![ShellEffect::Refresh(Stream::Inbox)],
                 // A stream that opens makes its daemon ask by itself.
-                Connection::Connecting | Connection::NoDaemon | Connection::NotServed => Vec::new(),
+                Connection::Connecting
+                | Connection::NoDaemon
+                | Connection::NotServed
+                | Connection::NotKnown => Vec::new(),
             },
             ShellInput::Heard(stream) => {
                 let followed = self.followed_mut(stream);
@@ -125,16 +151,34 @@ impl Shell {
                 self.followed_mut(stream).connection = match refusal {
                     Refusal::Unreachable => Connection::NoDaemon,
                     Refusal::NotServed => Connection::NotServed,
+                    Refusal::NotKnown => Connection::NotKnown,
                 };
                 Vec::new()
             }
-            ShellInput::Ended(stream) => {
-                self.followed_mut(stream).connection = Connection::Connecting;
-                vec![ShellEffect::Follow(stream)]
+            ShellInput::Ended(Stream::Inbox) => {
+                self.inbox.connection = Connection::Connecting;
+                vec![ShellEffect::Follow(Stream::Inbox)]
+            }
+            ShellInput::Ended(Stream::Change) => {
+                // A stream that ended while the window looks at its change is opened again.
+                // One that ended because the window looks elsewhere is the one of another change.
+                if self.looking.is_none() {
+                    return Vec::new();
+                }
+                self.change.connection = Connection::Connecting;
+                vec![ShellEffect::LookAt(self.looking.clone())]
             }
             ShellInput::Focused(focus) => {
                 self.focus = focus;
                 Vec::new()
+            }
+            ShellInput::Looked(change) => {
+                if change == self.looking {
+                    return Vec::new();
+                }
+                self.looking.clone_from(&change);
+                self.change = OPENING;
+                vec![ShellEffect::LookAt(change)]
             }
         }
     }
@@ -159,15 +203,22 @@ impl Shell {
         self.followed(stream).heard_at
     }
 
+    /// The change that the window looks at, when it looks at one.
+    pub fn looking(&self) -> Option<&ChangeRef> {
+        self.looking.as_ref()
+    }
+
     fn followed(&self, stream: Stream) -> &Followed {
         match stream {
             Stream::Inbox => &self.inbox,
+            Stream::Change => &self.change,
         }
     }
 
     fn followed_mut(&mut self, stream: Stream) -> &mut Followed {
         match stream {
             Stream::Inbox => &mut self.inbox,
+            Stream::Change => &mut self.change,
         }
     }
 }

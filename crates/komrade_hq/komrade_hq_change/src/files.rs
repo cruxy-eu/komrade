@@ -1,25 +1,14 @@
-//! The files of a row: what its change does to each, as the state is told and holds it.
+//! The files of a change: what it does to each, as the state holds it.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use komrade_hq_shell::FilePath;
+use komrade_review_api::ChangedFile;
 use komrade_review_diff::{FilePatch, Layout, Patch};
 
 use crate::generated::is_generated;
 use crate::view::{FileView, TreeRow};
-
-/// What a row changes, as the state is told.
-///
-/// Review will say it on the stream of a change. Until it does, [`crate::fixtures`] says it for the pull requests
-/// of the inbox that the app holds itself, and nothing says it for the rows of a daemon.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ChangedFiles {
-    /// The diff of the change in the unified format, as git writes it.
-    pub patch: String,
-    /// The lines that are new since my last look.
-    pub unseen: Vec<UnseenLines>,
-}
 
 /// A run of lines of one file that are new since my last look, by their numbers in the file after the change.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -58,7 +47,7 @@ impl DiffStyle {
     }
 }
 
-/// What the state holds of what one row changes.
+/// What the state holds of the files of a change at one head.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Files {
     Read(ReadFiles),
@@ -67,10 +56,21 @@ pub(crate) enum Files {
 }
 
 impl Files {
-    pub(crate) fn read(files: ChangedFiles) -> Self {
-        match files.patch.parse() {
-            Ok(patch) => Self::Read(ReadFiles::of(patch, files.unseen)),
+    /// Reads the files of a change as review says them: the patches of its files, one after the other, are its
+    /// diff. `unseen` are its lines that are new since my last look.
+    pub(crate) fn read(files: &[ChangedFile], unseen: Vec<UnseenLines>) -> Self {
+        let diff: String = files.iter().map(|file| file.patch.as_str()).collect();
+        match diff.parse() {
+            Ok(patch) => Self::Read(ReadFiles::of(patch, unseen)),
             Err(_) => Self::Unreadable,
+        }
+    }
+
+    /// The same files, with other lines that are new since my last look.
+    pub(crate) fn with_unseen(self, unseen: Vec<UnseenLines>) -> Self {
+        match self {
+            Self::Read(read) => Self::Read(ReadFiles::of(read.patch, unseen)),
+            Self::Unreadable => Self::Unreadable,
         }
     }
 }

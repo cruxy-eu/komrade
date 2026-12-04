@@ -6,11 +6,12 @@
 //! It decides nothing else: what a feature does with an input is the feature's.
 
 use komrade_hq_change::{
-    ChangeCommand, ChangeEvent, ChangeInput, ChangeState, ChangeView, ChangedFiles, Subject,
+    ChangeCommand, ChangeEvent, ChangeInput, ChangeMessage, ChangeState, ChangeView, Subject,
+    UnseenLines,
 };
 use komrade_hq_inbox::{InboxCommand, InboxEvent, InboxInput, InboxMessage, InboxState, InboxView};
 use komrade_hq_shell::{
-    Connection, Focus, Hint, Refusal, RowId, Shell, ShellEffect, ShellInput, Stream, Timestamp,
+    ChangeRef, Connection, Focus, Hint, Refusal, Shell, ShellEffect, ShellInput, Stream, Timestamp,
     command_for, in_order,
 };
 
@@ -29,8 +30,22 @@ pub enum Input {
     StreamRefused(Refusal),
     /// The stream of review ended after it was open.
     StreamEnded,
-    /// What the row `row` changes was said.
-    Files { row: RowId, files: ChangedFiles },
+    /// The stream of `change` brought a message. A message is far larger than any other input, so it is kept
+    /// apart.
+    Change {
+        change: ChangeRef,
+        message: Box<ChangeMessage>,
+    },
+    /// The stream of `change` did not open. The tasks try again, and say so each time, unless the daemon does not
+    /// know the change or serves no such stream.
+    ChangeRefused { change: ChangeRef, refusal: Refusal },
+    /// The stream of `change` ended after it was open.
+    ChangeEnded { change: ChangeRef },
+    /// The lines of `change` that are new since my last look were said. Only the fixtures say them yet.
+    Unseen {
+        change: ChangeRef,
+        lines: Vec<UnseenLines>,
+    },
     /// The code has room for `columns` columns of its font.
     CodeResized { columns: u32 },
 }
@@ -50,6 +65,10 @@ pub enum Effect {
     Follow,
     /// Ask review to ask its forges now.
     Refresh,
+    /// Follow the stream of this change in the place of the one that is followed, or follow none.
+    /// It is how review learns which change I look at. Each message comes back as [`Input::Change`],
+    /// a try that fails as [`Input::ChangeRefused`], and the end of an open stream as [`Input::ChangeEnded`].
+    LookAt(Option<ChangeRef>),
 }
 
 /// What a feature said happened.
@@ -74,17 +93,22 @@ pub enum Routed {
 pub fn route(event: Event) -> Vec<Routed> {
     match event {
         Event::Inbox(InboxEvent::Selected(selected)) => {
+            let looked = selected.as_ref().and_then(|row| row.change.clone());
             let subject = match selected {
                 None => Subject::Nothing,
-                Some(selected) => match selected.pull_request {
-                    Some(pull_request) => Subject::PullRequest {
+                Some(selected) => match selected.change {
+                    Some(change) => Subject::Change {
                         row: selected.row,
-                        pull_request,
+                        change,
                     },
                     None => Subject::Row { row: selected.row },
                 },
             };
-            vec![Routed::Change(ChangeInput::Show(subject))]
+            // The change shows what it holds of the row, and the window looks at the change that the row names.
+            vec![
+                Routed::Change(ChangeInput::Show(subject)),
+                Routed::Shell(ShellInput::Looked(looked)),
+            ]
         }
         Event::Inbox(InboxEvent::SearchEntered) => {
             vec![Routed::Shell(ShellInput::Focused(Focus::Text))]
@@ -108,6 +132,8 @@ pub struct View<'a> {
     pub inbox: &'a InboxView,
     /// What the selected row changes.
     pub change: &'a ChangeView,
+    /// How the stream of the change that the selected row names stands.
+    pub change_connection: Connection,
     /// The keys that work now.
     pub hints: Vec<Hint>,
 }
@@ -146,7 +172,35 @@ impl Hq {
                 refusal,
             })],
             Input::StreamEnded => vec![Routed::Shell(ShellInput::Ended(Stream::Inbox))],
-            Input::Files { row, files } => vec![Routed::Change(ChangeInput::Files { row, files })],
+            Input::Change { change, message } => {
+                // The change holds what every change said. The stream that stands is the one of the change that
+                // the window looks at: a message of one it looked at before says nothing of that.
+                let heard = self
+                    .looks_at(&change)
+                    .then_some(ShellInput::Heard(Stream::Change));
+                let content = Routed::Change(ChangeInput::Content { change, message });
+                heard
+                    .map(Routed::Shell)
+                    .into_iter()
+                    .chain([content])
+                    .collect()
+            }
+            Input::ChangeRefused { change, refusal } => self
+                .looks_at(&change)
+                .then_some(Routed::Shell(ShellInput::Refused {
+                    stream: Stream::Change,
+                    refusal,
+                }))
+                .into_iter()
+                .collect(),
+            Input::ChangeEnded { change } => self
+                .looks_at(&change)
+                .then_some(Routed::Shell(ShellInput::Ended(Stream::Change)))
+                .into_iter()
+                .collect(),
+            Input::Unseen { change, lines } => {
+                vec![Routed::Change(ChangeInput::Unseen { change, lines })]
+            }
             Input::CodeResized { columns } => {
                 vec![Routed::Change(ChangeInput::CodeResized { columns })]
             }
@@ -169,7 +223,12 @@ impl Hq {
                 let asked = self.shell.handle(input, now);
                 effects.extend(asked.into_iter().map(|effect| match effect {
                     ShellEffect::Follow(Stream::Inbox) => Effect::Follow,
-                    ShellEffect::Refresh(Stream::Inbox) => Effect::Refresh,
+                    ShellEffect::Follow(Stream::Change) => {
+                        Effect::LookAt(self.shell.looking().cloned())
+                    }
+                    // Review asks its forges for the inbox and for every followed change with one operation.
+                    ShellEffect::Refresh(Stream::Inbox | Stream::Change) => Effect::Refresh,
+                    ShellEffect::LookAt(change) => Effect::LookAt(change),
                 }));
                 Vec::new()
             }
@@ -184,6 +243,11 @@ impl Hq {
         }
     }
 
+    /// Whether `change` is the one that the window looks at.
+    fn looks_at(&self, change: &ChangeRef) -> bool {
+        self.shell.looking() == Some(change)
+    }
+
     /// What the window shows now.
     pub fn view(&self) -> View<'_> {
         View {
@@ -192,6 +256,7 @@ impl Hq {
             focus: self.shell.focus(),
             inbox: self.inbox.view(),
             change: self.change.view(),
+            change_connection: self.shell.connection(Stream::Change),
             hints: self.hints(),
         }
     }
@@ -219,30 +284,42 @@ impl Hq {
     }
 }
 
-/// What the app shows without a daemon: the inbox that the inbox holds itself, and what the pull requests of its
-/// rows change, as the change holds it.
+/// What the app shows without a daemon: the inbox that the inbox holds itself, and what the changes that its
+/// rows name hold, as the change holds it.
 pub mod fixtures {
-    use komrade_hq_change::ChangedFiles;
     use komrade_hq_inbox::InboxMessage;
-    use komrade_hq_shell::RowId;
+
+    use super::Input;
 
     /// The inbox as the first message of a stream.
     pub fn snapshot() -> InboxMessage {
         komrade_hq_inbox::fixtures::snapshot()
     }
 
-    /// What the pull requests of the inbox change, each with its row: both features name a pull request by the
-    /// same value.
-    pub fn files() -> Vec<(RowId, ChangedFiles)> {
-        let changes = komrade_hq_change::fixtures::changes();
-        komrade_hq_inbox::fixtures::pull_requests()
-            .into_iter()
-            .filter_map(|listed| {
-                let change = changes
-                    .iter()
-                    .find(|change| change.pull_request == listed.pull_request)?;
-                Some((listed.row, change.files.clone()))
+    /// What the changes of the inbox hold, as the streams of those changes would bring it: both features name a
+    /// change by the same value, so what the change holds of one is shown under the row that names it.
+    /// A row that names a change that the change holds nothing of has no pull request, and its stream says so.
+    pub fn changes() -> Vec<Input> {
+        let held = komrade_hq_change::fixtures::changes();
+        let named = komrade_hq_inbox::fixtures::changes().into_iter();
+        let without_pull_request = named
+            .filter(|row| held.iter().all(|fixture| fixture.change != row.change))
+            .map(|row| Input::Change {
+                change: row.change,
+                message: Box::new(komrade_hq_change::fixtures::without_pull_request()),
             })
-            .collect()
+            .collect::<Vec<_>>();
+        let said = held.into_iter().flat_map(|fixture| {
+            let content = Input::Change {
+                change: fixture.change.clone(),
+                message: Box::new(fixture.message),
+            };
+            let unseen = Input::Unseen {
+                change: fixture.change,
+                lines: fixture.unseen,
+            };
+            [content, unseen]
+        });
+        said.chain(without_pull_request).collect()
     }
 }

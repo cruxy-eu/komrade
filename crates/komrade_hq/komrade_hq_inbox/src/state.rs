@@ -1,7 +1,7 @@
 //! The state of the inbox: what review said, where the selection is, and what is listed.
 
 use komrade_control_api::{Revision, RunId, StreamMessage};
-use komrade_hq_shell::{Focus, Hint, PullRequestRef, RowId};
+use komrade_hq_shell::{ChangeRef, Focus, Hint, RowId};
 use komrade_review_api::{Inbox, InboxChange};
 
 use crate::arrange::{self, Filter};
@@ -44,7 +44,7 @@ pub enum InboxCommand {
 /// What happened in the inbox that the rest of the app may care about.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InboxEvent {
-    /// The selection came to another row, or to none, or the selected row got or lost its pull request.
+    /// The selection came to another row, or to none, or the selected row names another change than it did.
     Selected(Option<SelectedRow>),
     /// The keys went into the search field.
     SearchEntered,
@@ -56,11 +56,9 @@ pub enum InboxEvent {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SelectedRow {
     pub row: RowId,
-    /// Its pull request, when it has one.
-    ///
-    /// A pull request hangs off the branch that its row names, and that branch says which repository it is in.
-    /// Review states no pull request on a row without its branch, and such a row has none here.
-    pub pull_request: Option<PullRequestRef>,
+    /// The change it names, when a branch is attached to it: the repository and the branch, as review states them.
+    /// What review knows of that change, its pull request among it, is what the stream of the change says.
+    pub change: Option<ChangeRef>,
 }
 
 /// Which state of review the inbox holds: a revision means something in one run of the daemon.

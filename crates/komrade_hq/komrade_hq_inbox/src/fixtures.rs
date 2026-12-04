@@ -5,11 +5,11 @@
 //! of each attached and its stack under it, so the pull requests are here on the rows of the worktrees that hold
 //! them: a stack of four, one of two, checks that passed, run and failed, drafts, and worktrees with no pull request.
 //!
-//! [`pull_requests`] names the pull request of each row, so that whoever holds what a pull request changes can say
-//! it of the row.
+//! [`changes`] names the change of each row that has one, so that whoever holds what a change holds can say it
+//! of the row.
 
 use komrade_control_api::{Revision, RunId, Snapshot, StreamMessage};
-use komrade_hq_shell::{PullRequestRef, RowId};
+use komrade_hq_shell::{ChangeRef, RowId};
 use komrade_kernel::{Repository, SessionId};
 use komrade_review_api::{
     Attachment, Checks, Concern, Group, Inbox, PullRequest, Row, Source, SourceStatus, Timestamp,
@@ -60,21 +60,21 @@ pub fn snapshot() -> InboxMessage {
     })
 }
 
-/// A row of the fixtures that has a pull request.
+/// A row of the fixtures that names a change.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct FixturePullRequest {
+pub struct FixtureChange {
     pub row: RowId,
-    pub pull_request: PullRequestRef,
+    pub change: ChangeRef,
 }
 
-/// The rows of the inbox that have a pull request, in the order of the inbox.
-pub fn pull_requests() -> Vec<FixturePullRequest> {
+/// The rows of the inbox that name a change, in the order of the inbox.
+pub fn changes() -> Vec<FixtureChange> {
     let inbox = inbox();
     arrange::every_row(&inbox)
         .filter_map(|row| {
-            Some(FixturePullRequest {
+            Some(FixtureChange {
                 row: RowId::new(&row.id),
-                pull_request: row.pull_request_ref()?,
+                change: row.change_ref()?,
             })
         })
         .collect()

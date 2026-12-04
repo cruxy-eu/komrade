@@ -1,14 +1,19 @@
 //! The files of the shown row and the diff of the file I am at, driven as the app drives the state.
 
-use komrade_hq_change::{
-    ChangeCommand, ChangeEvent, ChangeInput, ChangeState, ChangeView, ChangedFiles, CodeCell,
-    CodeRow, DiffStyle, DiffView, FileStatus, FileView, FilesView, Fold, HIGHLIGHTED_UP_TO_LINES,
-    KEYMAP, Layout, LineKind, LineRange, SPLIT_FROM_COLUMNS, Subject, Syntax, TreeRow, UnseenLines,
-    fixtures,
-};
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
 
-use komrade_hq_shell::{FilePath, Focus, Hint, HintKind, PullRequestRef, RowId, command_for};
+use komrade_control_api::{Change, Revision, RunId, Snapshot, StreamMessage};
+use komrade_hq_change::{
+    ChangeCommand, ChangeEvent, ChangeInput, ChangeMessage, ChangeState, ChangeView, CodeCell,
+    CodeRow, DiffStyle, DiffView, FetchFailure, FileStatus, FileView, FilesView, Fold,
+    HIGHLIGHTED_UP_TO_LINES, KEYMAP, Layout, LineKind, LineRange, SPLIT_FROM_COLUMNS, Subject,
+    Syntax, TreeRow, UnseenLines, fixtures,
+};
+use komrade_hq_shell::{ChangeRef, FilePath, Focus, Hint, HintKind, RowId, command_for};
+use komrade_review_api::{
+    ChangeContent, ChangeFiles, ChangeSummary, ChangedFile, ContentChange, FilesAtHead,
+};
 
 const GREETING_ROW: &str = "worktree:/work/acme/widgets/greeting";
 const FAREWELL_ROW: &str = "worktree:/work/acme/widgets/farewell";
@@ -72,19 +77,80 @@ const END_LINE: &str = "}";
 /// A width at which nothing is wide: one column short of where a diff splits.
 const NARROW: u32 = SPLIT_FROM_COLUMNS - 1;
 
-/// The number of the one pull request these tests speak of. The state shows a row, and that it has a pull request
-/// is what says that the row names a change.
-const NUMBER: u64 = 7;
-
-/// A row with a pull request, as the rest of the app names it.
-fn pull_request(row: &str) -> Subject {
-    Subject::PullRequest {
-        row: RowId::new(row),
-        pull_request: PullRequestRef {
-            repository: "example.com/acme/widgets".parse().unwrap(),
-            number: NUMBER,
-        },
+/// The change that the row `row` names. These tests name a change after its row, so each row has its own.
+fn change_of(row: &str) -> ChangeRef {
+    ChangeRef {
+        repository: "example.com/acme/widgets".parse().unwrap(),
+        branch: row.to_owned(),
     }
+}
+
+/// A row that names a change, as the rest of the app names it.
+fn naming_a_change(row: &str) -> Subject {
+    Subject::Change {
+        row: RowId::new(row),
+        change: change_of(row),
+    }
+}
+
+/// What a test says a change does to its files: its diff, and its lines that are new since my last look.
+struct ChangedFiles {
+    patch: String,
+    unseen: Vec<UnseenLines>,
+}
+
+/// The run of the daemon of every message.
+fn run() -> RunId {
+    RunId::from_random_bits(7)
+}
+
+/// The files of a change whose diff is `patch`, as review says them: at a head that is this diff's alone.
+/// The whole diff travels as the patch of one file, which reads as its files do one after the other.
+fn ready(patch: &str) -> ChangeFiles {
+    let mut hasher = DefaultHasher::new();
+    patch.hash(&mut hasher);
+    ChangeFiles::Ready(FilesAtHead {
+        head: format!("{:040x}", hasher.finish()),
+        base: "0".repeat(40),
+        commits: Vec::new(),
+        files: vec![ChangedFile {
+            path: "the whole diff".to_owned(),
+            old_path: None,
+            status: komrade_review_api::FileStatus::Modified,
+            binary: false,
+            added: 0,
+            removed: 0,
+            patch: patch.to_owned(),
+        }],
+    })
+}
+
+/// The first message of the stream of a change whose files stand as `files`.
+fn snapshot(files: ChangeFiles) -> ChangeMessage {
+    StreamMessage::Snapshot(Snapshot {
+        run: run(),
+        revision: Revision::new(1),
+        state: ChangeContent {
+            summary: ChangeSummary::default(),
+            files,
+        },
+    })
+}
+
+/// A later message of the stream of a change: what one part of it is now.
+fn changed_at(revision: u64, change: ContentChange) -> ChangeMessage {
+    StreamMessage::Change(Change {
+        revision: Revision::new(revision),
+        change,
+    })
+}
+
+/// The stream of the change of `row` brought `message`.
+fn heard(change: &mut ChangeState, row: &str, message: ChangeMessage) -> Vec<ChangeEvent> {
+    change.handle(ChangeInput::Content {
+        change: change_of(row),
+        message: Box::new(message),
+    })
 }
 
 /// A window that shows `subject`, and was told nothing of any row.
@@ -105,19 +171,41 @@ fn changed(patch: &str) -> ChangedFiles {
     }
 }
 
+/// A window that shows a row that names the change of `fixture`, with what the fixture says of it taken in.
+fn showing_the_fixture(fixture: fixtures::FixtureChange) -> ChangeState {
+    let mut change = showing(Subject::Change {
+        row: RowId::new(fixture.change.to_string()),
+        change: fixture.change.clone(),
+    });
+    change.handle(ChangeInput::Content {
+        change: fixture.change.clone(),
+        message: Box::new(fixture.message),
+    });
+    change.handle(ChangeInput::Unseen {
+        change: fixture.change,
+        lines: fixture.unseen,
+    });
+    change
+}
+
 /// A window that shows the greeting, with its four files said, and those of the farewell.
 fn at_the_greeting() -> ChangeState {
-    let mut change = showing(pull_request(GREETING_ROW));
+    let mut change = showing(naming_a_change(GREETING_ROW));
     said(&mut change, GREETING_ROW, changed(GREETING_PATCH));
     said(&mut change, FAREWELL_ROW, changed(FAREWELL_PATCH));
     change
 }
 
+/// Review said what the change of `row` does to its files, in the first message of its stream.
 fn said(change: &mut ChangeState, row: &str, files: ChangedFiles) -> Vec<ChangeEvent> {
-    change.handle(ChangeInput::Files {
-        row: RowId::new(row),
-        files,
-    })
+    let mut events = heard(change, row, snapshot(ready(&files.patch)));
+    if !files.unseen.is_empty() {
+        events.extend(change.handle(ChangeInput::Unseen {
+            change: change_of(row),
+            lines: files.unseen,
+        }));
+    }
+    events
 }
 
 fn command(change: &mut ChangeState, command: ChangeCommand) -> Vec<ChangeEvent> {
@@ -185,24 +273,121 @@ fn a_window_with_no_row_selected_shows_no_change() {
 }
 
 #[test]
-fn a_row_with_no_pull_request_names_no_change() {
+fn a_row_that_names_no_branch_names_no_change() {
     let change = showing(Subject::Row {
         row: RowId::new(SCRATCH_ROW),
     });
 
+    assert_eq!(*change.view(), ChangeView::NoBranch);
+}
+
+#[test]
+fn a_change_says_how_its_files_stand_until_they_are_there() {
+    let mut change = showing(naming_a_change(GREETING_ROW));
+    let head = || "1".repeat(40);
+
+    heard(
+        &mut change,
+        GREETING_ROW,
+        snapshot(ChangeFiles::NoPullRequest),
+    );
     assert_eq!(*change.view(), ChangeView::NoPullRequest);
+
+    let fetching = ContentChange::FilesChanged(ChangeFiles::Fetching { head: head() });
+    heard(&mut change, GREETING_ROW, changed_at(2, fetching));
+    assert_eq!(*change.view(), ChangeView::Fetching);
+
+    let unreachable = ContentChange::FilesChanged(ChangeFiles::Unavailable {
+        head: head(),
+        reason: FetchFailure::Unreachable,
+    });
+    heard(&mut change, GREETING_ROW, changed_at(3, unreachable));
+    assert_eq!(
+        *change.view(),
+        ChangeView::Unavailable(FetchFailure::Unreachable)
+    );
+
+    let there = ContentChange::FilesChanged(ready(GREETING_PATCH));
+    heard(&mut change, GREETING_ROW, changed_at(4, there));
+    assert_eq!(files(&change).count, 4);
+}
+
+#[test]
+fn a_message_that_is_not_later_than_what_is_held_is_left_out_and_so_is_one_before_any_snapshot() {
+    let mut change = showing(naming_a_change(GREETING_ROW));
+    let fetching = || {
+        ContentChange::FilesChanged(ChangeFiles::Fetching {
+            head: "1".repeat(40),
+        })
+    };
+
+    heard(&mut change, GREETING_ROW, changed_at(5, fetching()));
+    assert_eq!(*change.view(), ChangeView::Waiting);
+
+    heard(&mut change, GREETING_ROW, snapshot(ready(GREETING_PATCH)));
+    heard(&mut change, GREETING_ROW, changed_at(1, fetching()));
+    assert_eq!(files(&change).count, 4);
+
+    // What the inbox says of the change is no part of its files.
+    let summary = ContentChange::PullRequestChanged(Box::default());
+    heard(&mut change, GREETING_ROW, changed_at(2, summary));
+    assert_eq!(files(&change).count, 4);
+}
+
+#[test]
+fn a_change_that_left_holds_nothing_until_its_stream_says_it_again() {
+    let mut change = at_the_greeting();
+
+    heard(
+        &mut change,
+        GREETING_ROW,
+        changed_at(2, ContentChange::Left),
+    );
+    assert_eq!(*change.view(), ChangeView::Waiting);
+
+    let back = ContentChange::FilesChanged(ready(GREETING_PATCH));
+    heard(&mut change, GREETING_ROW, changed_at(3, back));
+    assert_eq!(files(&change).count, 4);
+}
+
+#[test]
+fn the_files_of_a_head_that_is_held_are_not_read_again_when_its_stream_opens_again() {
+    let mut change = at_the_greeting();
+    command(&mut change, ChangeCommand::NextFile);
+    let before = diff(&change);
+
+    // The window looked elsewhere and came back: the stream of the change starts over, with the same head.
+    let events = heard(&mut change, GREETING_ROW, snapshot(ready(GREETING_PATCH)));
+
+    assert_eq!(events, []);
+    assert_eq!(
+        diff(&change),
+        before,
+        "the diff that is drawn is the same one"
+    );
+}
+
+#[test]
+fn what_a_change_holds_stays_while_another_row_is_shown_and_is_there_at_once_after() {
+    let mut change = at_the_greeting();
+
+    show(&mut change, naming_a_change(FAREWELL_ROW));
+    assert_eq!(files(&change).count, 1);
+    show(&mut change, naming_a_change(GREETING_ROW));
+
+    assert_eq!(files(&change).count, 4);
 }
 
 #[test]
 fn a_row_whose_files_nothing_said_yet_is_waiting() {
-    let change = showing(pull_request(GREETING_ROW));
+    let change = showing(naming_a_change(GREETING_ROW));
 
     assert_eq!(*change.view(), ChangeView::Waiting);
 }
 
 #[test]
 fn what_is_no_patch_is_unreadable() {
-    let mut change = showing(pull_request(GREETING_ROW));
+    let mut change = showing(naming_a_change(GREETING_ROW));
 
     said(
         &mut change,
@@ -215,7 +400,7 @@ fn what_is_no_patch_is_unreadable() {
 
 #[test]
 fn what_is_said_of_another_row_does_not_show_under_the_shown_one() {
-    let mut change = showing(pull_request(GREETING_ROW));
+    let mut change = showing(naming_a_change(GREETING_ROW));
 
     said(&mut change, FAREWELL_ROW, changed(FAREWELL_PATCH));
 
@@ -308,7 +493,7 @@ fn a_file_is_listed_with_its_name_its_status_and_the_lines_it_gains_and_loses() 
 
 #[test]
 fn a_change_with_no_file_has_no_diff() {
-    let mut change = showing(pull_request(GREETING_ROW));
+    let mut change = showing(naming_a_change(GREETING_ROW));
 
     said(&mut change, GREETING_ROW, changed(""));
 
@@ -363,7 +548,7 @@ fn the_keys_n_and_p_run_next_and_previous_file_in_the_window_and_are_text_in_a_f
 
 #[test]
 fn the_hints_name_n_and_p_while_the_shown_row_has_files_and_the_keys_are_in_the_window() {
-    let mut change = showing(pull_request(GREETING_ROW));
+    let mut change = showing(naming_a_change(GREETING_ROW));
     assert_eq!(change.hints(Focus::Commands), []);
 
     said(&mut change, GREETING_ROW, changed(GREETING_PATCH));
@@ -381,7 +566,7 @@ fn coming_to_a_file_is_said_once_with_its_row() {
         row: RowId::new(row),
         path: FilePath::new(path),
     };
-    let mut change = showing(pull_request(GREETING_ROW));
+    let mut change = showing(naming_a_change(GREETING_ROW));
 
     assert_eq!(
         said(&mut change, GREETING_ROW, changed(GREETING_PATCH)),
@@ -395,12 +580,12 @@ fn coming_to_a_file_is_said_once_with_its_row() {
         [opened(GREETING_ROW, GREETING)]
     );
     assert_eq!(
-        show(&mut change, pull_request(FAREWELL_ROW)),
+        show(&mut change, naming_a_change(FAREWELL_ROW)),
         [opened(FAREWELL_ROW, FAREWELL)]
     );
     assert_eq!(show(&mut change, Subject::Nothing), []);
     assert_eq!(
-        show(&mut change, pull_request(FAREWELL_ROW)),
+        show(&mut change, naming_a_change(FAREWELL_ROW)),
         [opened(FAREWELL_ROW, FAREWELL)]
     );
 }
@@ -417,14 +602,15 @@ fn the_tree_of_a_change_is_worked_out_when_its_files_arrive_and_not_when_i_move(
             style: DiffStyle::Split,
         },
     );
-    show(&mut change, pull_request(FAREWELL_ROW));
-    show(&mut change, pull_request(GREETING_ROW));
+    show(&mut change, naming_a_change(FAREWELL_ROW));
+    show(&mut change, naming_a_change(GREETING_ROW));
     assert!(Arc::ptr_eq(&files(&change).tree, &arrived));
 
+    // The files of the same head are the same files, and the ones of another head are read.
     said(&mut change, GREETING_ROW, changed(GREETING_PATCH));
-    let said_again = files(&change).tree;
-    assert!(!Arc::ptr_eq(&said_again, &arrived));
-    assert_eq!(said_again, arrived);
+    assert!(Arc::ptr_eq(&files(&change).tree, &arrived));
+    said(&mut change, GREETING_ROW, changed(FAREWELL_PATCH));
+    assert!(!Arc::ptr_eq(&files(&change).tree, &arrived));
 }
 
 #[test]
@@ -441,7 +627,7 @@ fn a_diff_keeps_its_key_until_it_is_laid_out_again() {
             path: FilePath::new(README),
         },
     );
-    show(&mut change, pull_request(GREETING_ROW));
+    show(&mut change, naming_a_change(GREETING_ROW));
     said(&mut change, FAREWELL_ROW, changed(FAREWELL_PATCH));
     assert_eq!(key(&change), first, "nothing of this changes the diff");
 
@@ -498,10 +684,10 @@ fn another_row_opens_on_its_own_first_file_and_so_does_the_first_one_again() {
     command(&mut change, ChangeCommand::NextFile);
     assert_eq!(at(&change), GREETING);
 
-    show(&mut change, pull_request(FAREWELL_ROW));
+    show(&mut change, naming_a_change(FAREWELL_ROW));
     assert_eq!(at(&change), FAREWELL);
 
-    show(&mut change, pull_request(GREETING_ROW));
+    show(&mut change, naming_a_change(GREETING_ROW));
     assert_eq!(at(&change), README);
 }
 
@@ -631,7 +817,7 @@ fn the_diff_of_a_file_in_two_columns_has_a_removed_line_next_to_the_line_that_re
 
 #[test]
 fn the_lines_that_are_new_since_my_last_look_are_marked_and_so_is_their_file() {
-    let mut change = showing(pull_request(GREETING_ROW));
+    let mut change = showing(naming_a_change(GREETING_ROW));
     said(
         &mut change,
         GREETING_ROW,
@@ -673,27 +859,24 @@ fn the_lines_that_are_new_since_my_last_look_are_marked_and_so_is_their_file() {
 #[test]
 fn every_change_of_the_fixtures_has_files_that_read() {
     for fixture in fixtures::changes() {
-        let row = fixture.pull_request.to_string();
-        let mut change = showing(pull_request(&row));
+        let name = fixture.change.to_string();
 
-        said(&mut change, &row, fixture.files);
+        let change = showing_the_fixture(fixture);
 
-        assert!(files(&change).count > 0, "`{row}` changes a file");
+        assert!(files(&change).count > 0, "`{name}` changes a file");
     }
 }
 
 #[test]
 fn every_line_that_the_fixtures_call_new_is_a_line_that_its_change_adds() {
     for fixture in fixtures::changes() {
-        let row = fixture.pull_request.to_string();
+        let row = fixture.change.to_string();
         let told: u32 = fixture
-            .files
             .unseen
             .iter()
             .map(|lines| lines.last - lines.first + 1)
             .sum();
-        let mut change = showing(pull_request(&row));
-        said(&mut change, &row, fixture.files);
+        let mut change = showing_the_fixture(fixture);
 
         let mut marked = 0;
         for _ in 0..files(&change).count {
@@ -749,7 +932,7 @@ const COLLAPSE: Hint = Hint {
 
 /// A window that shows the greeting row, whose change is the one of a lockfile and its manifest.
 fn at_the_lockfile() -> ChangeState {
-    let mut change = showing(pull_request(GREETING_ROW));
+    let mut change = showing(naming_a_change(GREETING_ROW));
     said(&mut change, GREETING_ROW, changed(LOCKED_PATCH));
     change
 }
@@ -833,8 +1016,8 @@ fn a_file_stays_as_i_folded_it_while_i_am_elsewhere_and_when_its_change_is_said_
     command(&mut change, ChangeCommand::PreviousFile);
     assert_eq!(diff(&change).fold, Fold::Expanded, "after another file");
 
-    show(&mut change, pull_request(FAREWELL_ROW));
-    show(&mut change, pull_request(GREETING_ROW));
+    show(&mut change, naming_a_change(FAREWELL_ROW));
+    show(&mut change, naming_a_change(GREETING_ROW));
     assert_eq!(diff(&change).fold, Fold::Expanded, "after another row");
 
     said(&mut change, GREETING_ROW, changed(LOCKED_PATCH));
@@ -845,7 +1028,7 @@ fn a_file_stays_as_i_folded_it_while_i_am_elsewhere_and_when_its_change_is_said_
     );
 
     said(&mut change, FAREWELL_ROW, changed(LOCKED_PATCH));
-    show(&mut change, pull_request(FAREWELL_ROW));
+    show(&mut change, naming_a_change(FAREWELL_ROW));
     assert_eq!(
         diff(&change).fold,
         Fold::Collapsed,
@@ -881,8 +1064,7 @@ fn the_lockfile_of_the_fixtures_starts_collapsed() {
     let lockfiles: Vec<String> = fixtures::changes()
         .into_iter()
         .filter_map(|fixture| {
-            let mut change = showing(pull_request("row"));
-            said(&mut change, "row", fixture.files);
+            let change = showing_the_fixture(fixture);
             let diff = diff(&change);
             (diff.fold == Fold::Collapsed).then(|| diff.path.to_string())
         })
@@ -904,7 +1086,7 @@ fn a_new_file_of(lines: usize) -> ChangedFiles {
 
 #[test]
 fn a_diff_is_read_for_its_colours_up_to_a_number_of_lines_and_is_plain_beyond() {
-    let mut change = showing(pull_request(GREETING_ROW));
+    let mut change = showing(naming_a_change(GREETING_ROW));
 
     said(
         &mut change,

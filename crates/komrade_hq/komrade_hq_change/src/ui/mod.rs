@@ -11,7 +11,7 @@ mod files;
 use std::rc::Rc;
 
 use gpui::{App, IntoElement, ScrollStrategy, UniformListScrollHandle, Window, div, prelude::*};
-use komrade_hq_shell::{FilePath, RowId};
+use komrade_hq_shell::{Connection, FilePath, RowId};
 use komrade_hq_theme::Theme;
 use komrade_hq_theme::bits::nothing;
 
@@ -69,9 +69,11 @@ impl ChangePane {
     }
 
     /// What `view` shows: the files beside the diff, or a line that says why there are none.
+    /// `stream` is how the stream of the shown change stands.
     pub fn change(
         &mut self,
         view: &ChangeView,
+        stream: Connection,
         theme: &Theme,
         run: &Run,
     ) -> impl IntoElement + use<> {
@@ -88,7 +90,7 @@ impl ChangePane {
                     run,
                 )),
             other => {
-                let (line, under) = words::no_files(other).unwrap_or_default();
+                let (line, under) = words::no_files(other, stream).unwrap_or_default();
                 part.child(nothing(line, under, theme))
             }
         }
@@ -99,8 +101,11 @@ impl ChangePane {
         let diff = match view {
             ChangeView::Files(files) => files.diff.as_ref(),
             ChangeView::NoSelection
-            | ChangeView::NoPullRequest
+            | ChangeView::NoBranch
             | ChangeView::Waiting
+            | ChangeView::NoPullRequest
+            | ChangeView::Fetching
+            | ChangeView::Unavailable(_)
             | ChangeView::Unreadable => None,
         };
         let painted = self.painted.take().zip(diff);
