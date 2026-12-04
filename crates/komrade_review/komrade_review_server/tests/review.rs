@@ -648,6 +648,33 @@ mod changes {
     }
 
     #[tokio::test]
+    async fn following_a_change_that_review_does_not_know_asks_no_forge() {
+        let rows = MemoryRows::silent();
+        let feed = MemoryFeed::new(forge(), [pull_request(HEAD)]);
+        let served = Served::start(Memory::of(&rows, &feed)).await;
+        let mut inbox = Follower::follow(&served.client).await;
+        let delivered_at = |inbox: &wire::Inbox| match &inbox.sources[1].status {
+            wire::SourceStatus::Current { at } => Some(*at),
+            _ => None,
+        };
+        inbox.until(|inbox| delivered_at(inbox).is_some()).await;
+        let first_delivery = delivered_at(&inbox.inbox);
+
+        // The forge has a pull request of the branch, and no row names it: there is no such change.
+        let mut stream = served.client.follow_change(&change()).await.unwrap();
+        let error = stream.next().await.expect_err("the stream ended");
+        assert_eq!(*error, SubjectStreamError::NotKnown);
+
+        // Review takes what happens in turn, so once the row is in the inbox, the follower that came and went
+        // was taken in too. The forge was told to look at nothing, and delivered nothing more.
+        rows.state(stated(0, vec![worktree()]));
+        inbox.until(|inbox| head_commit(inbox) == Some(HEAD)).await;
+        assert_eq!(feed.looked_at(), []);
+        assert_eq!(delivered_at(&inbox.inbox), first_delivery);
+        served.server.stop().await;
+    }
+
+    #[tokio::test]
     async fn a_change_whose_row_goes_says_that_it_left_and_one_that_comes_back_is_whole_again() {
         let rows = MemoryRows::silent();
         let feed = MemoryFeed::new(forge(), [pull_request(HEAD)]);

@@ -382,6 +382,7 @@ GET /api/review/subjects/change/stream?repository=github.com%2Fcruxy-eu%2Fkomrad
   Nothing comes on it until a row names the branch again, and then each part comes whole.
   A client that opens the stream of a change that is not known gets no snapshot: the stream [ends and says so](#a-subject-stream-over-a-websocket).
 - **A change counts its own revisions**, and goes on counting when it leaves and comes back.
+  Its revision moves when its followers are told something, and a snapshot names the revision of what they were last told, so a follower drops from its backlog what its snapshot holds already, and a stream that opens later never takes a change of an earlier one for news.
 - **Review hands each forge the pull requests that someone follows**, the whole set each time it changes.
   A change with no pull request is in no set.
 

@@ -291,15 +291,28 @@ fn a_change_that_no_row_names_any_more_says_that_it_left_and_comes_back_whole() 
 }
 
 #[test]
-fn following_a_change_that_review_does_not_know_says_nothing() {
+fn following_a_change_that_review_does_not_know_does_nothing_also_when_its_branch_has_a_pull_request()
+ {
     let scene = Scene::new();
     let widgets = scene.widgets();
     let mut review = review_with_two_worktrees(&scene);
+    // A forge delivers a pull request of a branch that no row names: it makes no row, and no change.
+    review.handle(
+        Input::Delivered(scene.delivery(vec![scene.pull_request(
+            &widgets,
+            3,
+            "feature/none",
+            "main",
+        )])),
+        scene.at(1),
+    );
     let unknown = scene.change(&widgets, "feature/none");
 
-    let followed = review.handle(follow(&unknown, 1), scene.at(1));
-    let left = review.handle(follow(&unknown, 0), scene.at(1));
+    // Its stream ends before a snapshot, so review hears of one follower, and that it is gone again.
+    let followed = review.handle(follow(&unknown, 1), scene.at(2));
+    let left = review.handle(follow(&unknown, 0), scene.at(2));
 
+    // Nothing at all follows: no forge is told to look, so none is asked, and nothing is published.
     assert_eq!(followed, []);
     assert_eq!(left, []);
     assert_eq!(review.content(&unknown), None);
