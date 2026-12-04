@@ -1,7 +1,7 @@
 # HQ
 
 HQ is the desktop app: where I oversee the fleet, its sessions and what they changed.
-Its crates are `komrade_hq` and `komrade_hq_state`.
+Its crates are `komrade_hq`, its features `komrade_hq_inbox` and `komrade_hq_change`, and what those share: `komrade_hq_shell` and `komrade_hq_theme`.
 It is how I look at review.
 It is a native window, in the dark and dense look of Linear, and every part of it answers to a key.
 The chosen design is the mockup [`pr-review-v2.html`](../pr-review-v2.html).
@@ -30,6 +30,23 @@ It holds what I look at, and this document describes that: the concepts of the a
 | **Overview** | The description, the stack and the timeline. It slides over the code and goes away again. |
 | **Hints** | The keys that work right now. |
 
+## The window as an image
+
+`komrade_hq --screenshot <file>` draws the window into an image file and quits.
+It is how the window is compared with the mockup, and one version of the window with the next.
+It is built with the cargo feature `screenshot`, which is no part of the app that is installed, and `just hq-screenshot` runs it.
+
+- **Nothing shows on the screen.**
+  No window is opened: the app runs on the platform that gpui has for its tests, whose windows are values in memory.
+  Nothing is shown, nothing takes the keys, and the Dock holds no icon, so it can run while I work, and from a script.
+- **The image is what a window would show.**
+  Two parts are the real ones: the text is shaped by the text system of the machine, and each frame is rendered through Metal, into a texture and never onto a display.
+  The image has two pixels for each point, as on a Retina display.
+- **It shows the state it is asked for.**
+  `--fixtures` shows the inbox that the app holds itself, `--keys` presses keys before the window is drawn, `--size` sets its size in points, and `--diff unified` or `--diff split` lays the diff out.
+  Over a daemon, it waits two seconds for the inbox first.
+- **The same state draws the same image**, pixel for pixel, so two images that differ show a change.
+
 ## Selection
 
 The selection is the one change the window is about, and the file and the line I am at inside it.
@@ -43,6 +60,29 @@ The selection is the one change the window is about, and the file and the line I
   A [setting](#settings) can open it on all files, or on the overview.
 - **`N` and `P` go to the next and the previous file.**
   `2 of 3 new` in the strip says where I am.
+
+## Files
+
+The file tree lists the files of the selected change under their folders, and the code shows the diff of the file I am at.
+
+- **A lockfile or a generated file starts collapsed**, as on a forge.
+  A collapsed file shows its header, with what it gains and loses, and none of its lines.
+  `X` shows its lines, and so does a click where they would be; `X` again hides them.
+- **Any file can be collapsed**, with the same key.
+  A file stays as I left it while I look at other files and other changes, and when its change moves on.
+  It is not kept when the app quits.
+- **A tool wrote a file when its path says so.**
+  The rule is data of `komrade_hq_change`, `GENERATED`: the name of a lockfile in any folder, such as `Cargo.lock`, `package-lock.json`, `yarn.lock`, `pnpm-lock.yaml` and `go.sum`, and the end of a name that a tool emits, such as `.min.js`, `.js.map` and `.pb.go`.
+  A repository can say more with `linguist-generated` in its `.gitattributes`.
+  The app reads no repository yet, so it goes by the path alone.
+- **A long diff is drawn in one colour.**
+  Reading code for the colours of its syntax takes longer the more code there is, and the window waits for it.
+  The diff of one file is read up to 5000 lines, `HIGHLIGHTED_UP_TO_LINES`, and its head says so when it is longer.
+  The number is a constant until the settings exist, and a [setting](#settings) from then on.
+- **The window does no more work than what I look at asks for.**
+  What a change does to its files is worked out once, when the files arrive: the tree, and what each file and the whole change gain and lose.
+  Going to another file lays out the diff of that file and nothing else, and a collapsed file is not laid out at all.
+  The file tree and the code draw the rows that are in sight.
 
 ## The inbox list
 
@@ -118,6 +158,7 @@ The bindings are fixed in the first version.
 |---|---|
 | `J` / `K` | Next and previous change |
 | `N` / `P` | Next and previous file |
+| `X` | Expand or collapse the file I am at |
 | `/` | Search the inbox |
 | `⌘K` | Command palette |
 | `⌘P` | Go to a file |
@@ -151,7 +192,7 @@ Undo reverses what I set, and never what happened.
 | Later, in a draft: adding, changing or deleting a comment, resolving or reopening a thread. | A refresh, and anything komrade did by itself. | I did not set it. |
 
 - **The history is the window's, in memory.**
-  `komrade_hq_state` holds it.
+  `komrade_hq_shell` holds it, because a step may be about any feature.
   It is lost when the app quits, and nothing of it is kept or sent anywhere.
 - **It holds as many steps as `undo_depth` says**, 100 until someone sets it.
   The oldest step goes when a new one would be one too many.
@@ -190,6 +231,7 @@ The app keeps the settings in a file of its own, `hq.toml`, in komrade's configu
 | Opening a change marks it read | Yes, or only once every file is viewed or I marked it seen | Yes |
 | Recently opened | How many changes are listed on top | 5 |
 | `undo_depth` | How many steps the undo history holds | 100 |
+| Colours of the syntax | Up to how many lines the diff of one file is read for them | 5000 |
 
 Settings are the app's own.
 Review knows none of them: the app turns "opening marks it read" into the operation that [sets a read mark](reviewing.md#read-mark).
@@ -221,15 +263,38 @@ The app follows two kinds of live stream of its [home](fleet.md#mesh) daemon.
   It keeps what it held and says how old that is.
 - **A stream that opens again starts with a snapshot**, and the selection stays where it was.
 
-## The app as state
+## The app as features
 
 All of the above is state and rules, and none of it needs a window.
-The crate `komrade_hq_state` holds it: the selection, the panels, focus mode, the search, the palette, the keymap, the undo history, the settings and the state of the connection.
+The app holds it as features, each a crate of its own that has its state and the view that draws it.
 
-It takes two kinds of input: a command that I gave, and a message that a live stream or an answer brought.
-It returns what the window shows now, and which operations to send.
-A test drives it with plain function calls, and the gpui code around it only draws and listens.
-See [the crate layout](../architecture/crates.md#the-app-is-state-and-a-shell).
+| Feature | Crate | Holds |
+|---|---|---|
+| **The inbox** | `komrade_hq_inbox` | The rows of review as a list, the selection, the search and the filter, and the strip of the selected row. |
+| **The change** | `komrade_hq_change` | What the selected row changes: its files as a tree, the file I am at, and the diff of that file in one column or two. |
+
+What belongs to no feature is the shell, `komrade_hq_shell`: which screen is in front, where the keys are, and the state of the connection of each stream.
+The panels, focus mode, the palette, the undo history and the settings join it as they are built.
+
+- **A feature takes two kinds of input**: a command that I gave, and what a live stream or another feature brought.
+  It returns its events, and what the window shows of it is a value that it holds and renews when an input changes it.
+  A test drives it with plain function calls, and the view around it only draws and listens.
+- **Features never name each other.**
+  What one says happened is an event, and `komrade_hq` routes it: when the inbox says that the selection came to another row, the change is told to show that row.
+  Both know the row by the name review gives it, a `RowId`, and its pull request by its repository and its number, a `PullRequestRef`: the shell holds those names, and no event carries a bare text or number.
+  A pull request hangs off the branch that its row names, which says which repository it is in, so a row that names no branch has no pull request for the rest of the app.
+- **A feature holds its own keys and its own hints**, in the words of the shell.
+  The window asks each feature in turn what a key runs where the keys are, and no key is bound by two of them in one place.
+  The hints name the keys that move before the keys that act.
+- **The keys are in one place at a time**, and the shell knows where: in the window, where a key is a command, or in a text field, where a key is text.
+  The one text field today is the search of the inbox, which says when the keys go into it and when they leave.
+- **Which screen is in front is the shell's.**
+  There is one screen today.
+  Where I was before, and where back and forward lead, is kept there once there is a second.
+
+What the views share to look alike is no feature either: `komrade_hq_theme` holds every colour of the mockup as a named token, its fonts, its icons and its small elements.
+
+See [the crate layout](../architecture/crates.md#the-app-is-features-and-a-root).
 
 ## Aggregates
 
@@ -237,10 +302,10 @@ The app holds one aggregate, and it is all in memory.
 
 | | |
 |---|---|
-| **Root** | `Hq`, in `komrade_hq_state`: the state of one window. |
+| **Root** | `Hq`, in `komrade_hq`: the state of one window. It is the shell and every feature side by side: `Shell`, `InboxState` and `ChangeState`, each of its own crate. |
 | **Identifier** | The window. There is one. |
 | **Entities** | None. |
-| **Value objects** | The selection (a `ChangeId`, a file, a line), the panels that are shown, focus mode, the search, the state of the palette, the keymap, the state of the connection, the [undo history](#undo-and-redo), and what review last sent, as the wire types hold it. |
+| **Value objects** | In the shell: the screen in front, where the keys are, the state of the connection, and later the panels that are shown, focus mode, the state of the palette, the [undo history](#undo-and-redo). In the inbox: the selection, the search, the filter, and what review last sent, as the wire types hold it. In the change: the row it shows, what each row changes, the file I am at and how I want a diff laid out. |
 | **Store** | None. It is live state, and a window that opens again starts from what the stream brings. |
 
 Two small things outlive the window, and each is a root of its own:
@@ -254,7 +319,8 @@ They are the app's own files, and no stores of the [workspace](reviewing.md#the-
 
 Invariants:
 
-- The selection names a change of the inbox, or nothing.
+- The selection names a row of the inbox that is listed, or nothing.
+- The change shows the row that the inbox has selected.
 - Recently opened holds a change once, and no more of them than its setting says.
 - A step of the undo history names an operation and its inverse, and both name the same change.
 

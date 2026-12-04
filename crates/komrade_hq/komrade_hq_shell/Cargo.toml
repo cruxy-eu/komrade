@@ -1,0 +1,12 @@
+[package]
+name = "komrade_hq_shell"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "What every feature of komrade HQ shares: where the keys are, how each stream stands, and the words for both"
+
+[dependencies]
+chrono.workspace = true
+komrade-kernel.workspace = true

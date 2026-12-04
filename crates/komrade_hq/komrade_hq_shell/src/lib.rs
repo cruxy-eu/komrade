@@ -1,0 +1,38 @@
+//! What every feature of komrade HQ shares, and the state that belongs to none of them.
+//!
+//! `docs/specs/domains/hq.md` describes the app. A feature of it, such as the inbox, is a crate that holds its own
+//! state and its own view. This crate is what stands between them: it knows no feature.
+//! A feature names the words of this crate to say where its keys work and what its hints are, and the app,
+//! `komrade_hq`, hands the [`Shell`] what happens to the window and to its streams.
+//!
+//! | Type | Is |
+//! |---|---|
+//! | [`Shell`] | The state of one window that no feature owns: which screen is in front, where the keys are, and how each stream stands. |
+//! | [`ShellInput`], [`ShellEffect`] | What reaches that state, and what the app does for it. |
+//! | [`Screen`] | A screen of the app. There is one. |
+//! | [`Stream`], [`Connection`], [`Refusal`] | A live stream that the app follows, how it stands, and why it did not open. |
+//! | [`RowId`], [`PullRequestRef`], [`FilePath`] | What names a row, a pull request and a file of a change, for whatever one feature tells another. |
+//! | [`Focus`] | Where the keys go. |
+//! | [`Binding`], [`command_for`] | One key of a feature's keymap, and the command a key runs in one. |
+//! | [`Hint`], [`HintKind`], [`in_order`] | Keys that work right now, and the order the window names them in. |
+//! | [`words`] | What the window says of a stream, and how it writes a moment. |
+//!
+//! ```
+//! use komrade_hq_shell::{Connection, Shell, ShellEffect, ShellInput, Stream};
+//!
+//! let now = "2026-01-01T09:00:00Z".parse().expect("a moment");
+//! let mut shell = Shell::new();
+//! let effects = shell.handle(ShellInput::WindowOpened, now);
+//!
+//! assert_eq!(effects, [ShellEffect::Follow(Stream::Inbox)]);
+//! assert_eq!(shell.connection(Stream::Inbox), Connection::Connecting);
+//! ```
+
+mod keymap;
+mod names;
+mod shell;
+pub mod words;
+
+pub use keymap::{Binding, Focus, Hint, HintKind, command_for, in_order};
+pub use names::{FilePath, PullRequestRef, RowId};
+pub use shell::{Connection, Refusal, Screen, Shell, ShellEffect, ShellInput, Stream, Timestamp};

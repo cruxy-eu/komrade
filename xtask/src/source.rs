@@ -7,12 +7,14 @@
 //! The checks read what is written, and not what a macro expands to:
 //! a type or a function that a macro writes stays unseen.
 //! Code under `#[cfg(test)]` or `#[test]` is test code, and the checks pass over it.
+//! Code that a cargo feature adds is told by its `#[cfg(feature = "…")]`: see [`needs_a_feature`].
 
 use std::io;
 use std::path::{Path, PathBuf};
 
 use exn::{Exn, Result, ResultExt};
-use syn::{Attribute, Item};
+use syn::punctuated::Punctuated;
+use syn::{Attribute, Expr, ExprLit, Item, Lit, Meta, Token};
 
 use crate::workspace::Member;
 
@@ -124,6 +126,55 @@ pub fn is_test(attributes: &[Attribute]) -> bool {
     })
 }
 
+/// Whether attributes say that code is built only with one of `features`: `#[cfg(feature = "ui")]`, also as one
+/// condition among the ones that `all(…)` asks for. Code under `any(…)` or `not(…)` is built without the feature too.
+pub fn needs_a_feature(attributes: &[Attribute], features: &[String]) -> bool {
+    attributes.iter().any(|attribute| {
+        attribute.path().is_ident("cfg")
+            && attribute
+                .parse_args::<Meta>()
+                .is_ok_and(|condition| asks_for_a_feature(&condition, features))
+    })
+}
+
+fn asks_for_a_feature(condition: &Meta, features: &[String]) -> bool {
+    match condition {
+        Meta::NameValue(pair) if pair.path.is_ident("feature") => match &pair.value {
+            Expr::Lit(ExprLit {
+                lit: Lit::Str(feature),
+                ..
+            }) => features.contains(&feature.value()),
+            _ => false,
+        },
+        Meta::List(list) if list.path.is_ident("all") => list
+            .parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated)
+            .is_ok_and(|conditions| {
+                conditions
+                    .iter()
+                    .any(|condition| asks_for_a_feature(condition, features))
+            }),
+        _ => false,
+    }
+}
+
+/// The modules that a crate builds only with one of `features`: each `mod` at the top of a file whose attributes
+/// say so, as a path from the crate root. The files of such a module, and of the modules below it, are its code.
+pub fn modules_behind(files: &[SourceFile], features: &[String]) -> Vec<Vec<String>> {
+    let mut modules = Vec::new();
+    for file in files {
+        for item in &file.syntax.items {
+            if let Item::Mod(module) = item
+                && needs_a_feature(&module.attrs, features)
+            {
+                let mut path = file.module.clone();
+                path.push(module.ident.to_string());
+                modules.push(path);
+            }
+        }
+    }
+    modules
+}
+
 /// The attributes of an item.
 pub fn attributes(item: &Item) -> &[Attribute] {
     match item {
@@ -185,6 +236,43 @@ mod tests {
         assert_eq!(file("logic/mod.rs", "").module, ["logic"]);
         assert_eq!(file("logic/cluster.rs", "").module, ["logic", "cluster"]);
         assert_eq!(file("logic/lib.rs", "").module, ["logic", "lib"]);
+    }
+
+    #[test]
+    fn code_is_behind_a_feature_when_its_cfg_asks_for_it_alone_or_among_all() {
+        let ui = ["ui".to_owned()];
+        let behind = |text: &str| {
+            let file = file("lib.rs", text);
+            needs_a_feature(attributes(&file.syntax.items[0]), &ui)
+        };
+
+        assert!(behind("#[cfg(feature = \"ui\")] mod ui;"));
+        assert!(behind(
+            "#[cfg(all(feature = \"ui\", target_os = \"macos\"))] mod ui;"
+        ));
+        assert!(!behind("#[cfg(feature = \"serde\")] mod wire;"));
+        assert!(!behind(
+            "#[cfg(any(feature = \"ui\", test))] mod sometimes;"
+        ));
+        assert!(!behind("#[cfg(not(feature = \"ui\"))] mod plain;"));
+        assert!(!behind("mod state;"));
+    }
+
+    #[test]
+    fn a_module_behind_a_feature_is_named_from_the_crate_root() {
+        let ui = ["ui".to_owned()];
+        let files = [
+            file("lib.rs", "mod state; #[cfg(feature = \"ui\")] pub mod ui;"),
+            file("state.rs", "#[cfg(feature = \"ui\")] mod drawn { }"),
+        ];
+
+        assert_eq!(
+            modules_behind(&files, &ui),
+            [
+                vec!["ui".to_owned()],
+                vec!["state".to_owned(), "drawn".to_owned()]
+            ]
+        );
     }
 
     #[test]

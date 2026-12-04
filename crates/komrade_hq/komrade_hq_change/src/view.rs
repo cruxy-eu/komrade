@@ -1,0 +1,242 @@
+//! What the window shows of a change: the files of the shown row, and the diff of the file I am at.
+
+use std::sync::Arc;
+
+use komrade_hq_shell::{FilePath, RowId};
+use komrade_review_diff::{Cell, FileStatus, Hunk, Layout, LineKind, LineRange};
+
+use crate::files::{ListedFile, UnseenLines};
+
+/// What the window shows of what the shown row changes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ChangeView {
+    /// No row is selected.
+    NoSelection,
+    /// The shown row has no pull request, so it names no change.
+    NoPullRequest,
+    /// Nothing said yet what the shown row changes.
+    Waiting,
+    /// What was said of the shown row is no patch.
+    Unreadable,
+    Files(FilesView),
+}
+
+/// The files of the shown row.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FilesView {
+    /// The row whose change this is.
+    pub row: RowId,
+    /// How many files the change has.
+    pub count: usize,
+    /// How many lines the change adds, over all its files.
+    pub added: u32,
+    /// How many lines the change removes, over all its files.
+    pub removed: u32,
+    /// The folders and their files, in the order they are drawn. It is one value for as long as nothing says
+    /// again what the row changes.
+    pub tree: Arc<[TreeRow]>,
+    /// Where the file I am at is in the tree. A change with no file has none.
+    pub at: Option<usize>,
+    /// The diff of the file I am at. A change with no file has none.
+    pub diff: Option<DiffView>,
+}
+
+/// One row of the file tree.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TreeRow {
+    /// A folder, by its whole path. The files after it, up to the next folder, are in it.
+    Folder {
+        path: String,
+    },
+    File(FileView),
+}
+
+/// One file of the tree.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileView {
+    pub path: FilePath,
+    /// Its name in its folder.
+    pub name: String,
+    /// Whether it is listed under the row of a folder. A file at the root is not.
+    pub in_folder: bool,
+    pub status: FileStatus,
+    pub added: u32,
+    pub removed: u32,
+    /// Whether it has a line that is new since my last look.
+    pub unseen: bool,
+    /// Whether a tool wrote it, as its path tells. The diff of such a file starts collapsed.
+    pub generated: bool,
+}
+
+/// The diff of one file, laid out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DiffView {
+    /// What tells this diff from any other that the same state laid out.
+    pub key: DiffKey,
+    pub path: FilePath,
+    pub status: FileStatus,
+    pub added: u32,
+    pub removed: u32,
+    /// Whether the file is no text. It has no hunks then.
+    pub binary: bool,
+    /// Whether a tool wrote the file, as its path tells.
+    pub generated: bool,
+    /// Whether its lines are shown.
+    pub fold: Fold,
+    /// Whether its code is read for the colours of its syntax.
+    pub syntax: Syntax,
+    /// How its hunks are laid out.
+    pub layout: Layout,
+    /// Its hunks, laid out. A collapsed file has none: its lines are laid out when they are shown.
+    pub hunks: Vec<HunkView>,
+}
+
+/// Whether the lines of a file are shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Fold {
+    /// Its header, and its lines under it.
+    Expanded,
+    /// Its header alone, with what it gains and loses.
+    Collapsed,
+}
+
+impl Fold {
+    /// The other one.
+    pub(crate) fn toggled(self) -> Self {
+        match self {
+            Self::Expanded => Self::Collapsed,
+            Self::Collapsed => Self::Expanded,
+        }
+    }
+}
+
+/// Whether the code of a diff is read for the colours of its syntax.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Syntax {
+    Coloured,
+    /// The diff has more lines than [`HIGHLIGHTED_UP_TO_LINES`], and is drawn in one colour.
+    Plain,
+}
+
+/// How many lines the diff of one file may have and still be read for the colours of its syntax.
+///
+/// Reading code takes the longer the more of it there is, and the window waits for it.
+/// It is a constant until the settings exist, and a setting from then on.
+pub const HIGHLIGHTED_UP_TO_LINES: usize = 5_000;
+
+/// What tells one diff from another: the state gives each diff that it lays out a key of its own.
+///
+/// Two diffs of one state that have the same key are the same diff, so whoever draws a diff need not compare its
+/// lines to know whether it is the one it drew before.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct DiffKey(pub(crate) u64);
+
+/// One hunk of a diff, laid out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HunkView {
+    /// The lines of the old file that it covers.
+    pub old: LineRange,
+    /// The lines of the new file that it covers.
+    pub new: LineRange,
+    /// What git found it to be in, such as the function around it. Empty when it found nothing.
+    pub section: String,
+    pub rows: Vec<CodeRow>,
+}
+
+/// One row of a hunk: what it shows of the old file, and of the new one.
+///
+/// In one column, a row has both for a line that did not change, and one of them for a line that did.
+/// In two columns, a row has a removed line and the added line that replaced it, or one of them next to nothing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CodeRow {
+    pub old: Option<CodeCell>,
+    pub new: Option<CodeCell>,
+}
+
+/// One line on one side of a row.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CodeCell {
+    /// The number of the line in the file of its side.
+    pub number: u32,
+    pub kind: LineKind,
+    /// Whether the line is new since my last look.
+    pub unseen: bool,
+    pub text: Arc<str>,
+}
+
+/// The diff of `file` in `layout`, under `key`, with its lines shown or not as `fold` says.
+pub(crate) fn diff_view<'a>(
+    file: ListedFile<'_>,
+    unseen: impl Iterator<Item = &'a UnseenLines>,
+    layout: Layout,
+    fold: Fold,
+    key: DiffKey,
+) -> DiffView {
+    let unseen: Vec<&UnseenLines> = unseen.collect();
+    let lines: usize = file
+        .patch
+        .hunks()
+        .iter()
+        .map(|hunk| hunk.lines().len())
+        .sum();
+    let hunks = match fold {
+        Fold::Collapsed => Vec::new(),
+        Fold::Expanded => file
+            .patch
+            .hunks()
+            .iter()
+            .map(|hunk| hunk_view(hunk, layout, &unseen))
+            .collect(),
+    };
+    DiffView {
+        key,
+        path: file.view.path.clone(),
+        status: file.view.status.clone(),
+        added: file.view.added,
+        removed: file.view.removed,
+        binary: file.patch.is_binary(),
+        generated: file.view.generated,
+        fold,
+        syntax: if lines > HIGHLIGHTED_UP_TO_LINES {
+            Syntax::Plain
+        } else {
+            Syntax::Coloured
+        },
+        layout,
+        hunks,
+    }
+}
+
+fn hunk_view(hunk: &Hunk, layout: Layout, unseen: &[&UnseenLines]) -> HunkView {
+    let seen = |cell: Cell<'_>| code_cell(cell, false);
+    // What is new since my last look is told by the lines of the new file, so a line of the old one is never new.
+    let perhaps_unseen = |cell: Cell<'_>| {
+        let added = cell.kind == LineKind::Added;
+        let unseen = unseen
+            .iter()
+            .any(|lines| (lines.first..=lines.last).contains(&cell.number));
+        code_cell(cell, added && unseen)
+    };
+    HunkView {
+        old: hunk.old_lines(),
+        new: hunk.new_lines(),
+        section: hunk.section().to_owned(),
+        rows: hunk
+            .laid_out(layout)
+            .into_iter()
+            .map(|row| CodeRow {
+                old: row.old.map(seen),
+                new: row.new.map(perhaps_unseen),
+            })
+            .collect(),
+    }
+}
+
+fn code_cell(cell: Cell<'_>, unseen: bool) -> CodeCell {
+    CodeCell {
+        number: cell.number,
+        kind: cell.kind,
+        unseen,
+        text: cell.text.into(),
+    }
+}

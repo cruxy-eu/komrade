@@ -25,7 +25,7 @@ mod mac {
         #[arg(long)]
         fixtures: bool,
 
-        /// Draw the window into this image file, and quit
+        /// Draw the window into this image file, with nothing on the screen, and quit
         #[cfg(feature = "screenshot")]
         #[arg(long, value_name = "FILE")]
         screenshot: Option<PathBuf>,
@@ -38,7 +38,7 @@ mod mac {
         /// How the diff is laid out before the window is drawn: `unified` or `split`
         #[cfg(feature = "screenshot")]
         #[arg(long, value_name = "LAYOUT", requires = "screenshot", value_parser = style)]
-        diff: Option<komrade_hq_state::DiffStyle>,
+        diff: Option<komrade_hq_change::DiffStyle>,
 
         /// The keys to press before the window is drawn, as gpui writes them: `j`, `/`, `escape`
         #[cfg(feature = "screenshot")]
@@ -53,10 +53,10 @@ mod mac {
     }
 
     #[cfg(feature = "screenshot")]
-    fn style(written: &str) -> Result<komrade_hq_state::DiffStyle, String> {
+    fn style(written: &str) -> Result<komrade_hq_change::DiffStyle, String> {
         match written {
-            "unified" => Ok(komrade_hq_state::DiffStyle::Unified),
-            "split" => Ok(komrade_hq_state::DiffStyle::Split),
+            "unified" => Ok(komrade_hq_change::DiffStyle::Unified),
+            "split" => Ok(komrade_hq_change::DiffStyle::Split),
             _ => Err(format!(
                 "`{written}` is no layout, as `unified` and `split` are"
             )),
@@ -88,13 +88,16 @@ mod mac {
             },
         };
         #[cfg(feature = "screenshot")]
-        let ran = match args.screenshot {
-            Some(into) => komrade_hq::draw(source, args.size, args.diff, args.keys, into),
-            None => komrade_hq::run(source),
-        };
-        #[cfg(not(feature = "screenshot"))]
-        let ran = komrade_hq::run(source);
-        match ran {
+        if let Some(into) = args.screenshot {
+            return match komrade_hq::draw(source, args.size, args.diff, args.keys, into) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!("komrade_hq: {error:?}");
+                    ExitCode::FAILURE
+                }
+            };
+        }
+        match komrade_hq::run(source) {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
                 eprintln!("komrade_hq: {error:?}");

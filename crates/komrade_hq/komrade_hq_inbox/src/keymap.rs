@@ -1,0 +1,86 @@
+//! The keys of the inbox: which key runs which of its commands, and the hints that name them.
+
+use komrade_hq_shell::{Binding, Focus, Hint, HintKind};
+
+use crate::state::InboxCommand;
+
+/// Every key of the inbox. The bindings are fixed.
+///
+/// The one text field of the app is the search of the inbox, so the keys that leave a field are its own.
+pub const KEYMAP: [Binding<InboxCommand>; 7] = [
+    Binding {
+        key: "j",
+        focus: Focus::Commands,
+        command: InboxCommand::NextRow,
+    },
+    Binding {
+        key: "k",
+        focus: Focus::Commands,
+        command: InboxCommand::PreviousRow,
+    },
+    Binding {
+        key: "/",
+        focus: Focus::Commands,
+        command: InboxCommand::OpenSearch,
+    },
+    Binding {
+        key: "escape",
+        focus: Focus::Commands,
+        command: InboxCommand::CloseSearch,
+    },
+    Binding {
+        key: "enter",
+        focus: Focus::Text,
+        command: InboxCommand::KeepSearch,
+    },
+    Binding {
+        key: "down",
+        focus: Focus::Text,
+        command: InboxCommand::KeepSearch,
+    },
+    Binding {
+        key: "escape",
+        focus: Focus::Text,
+        command: InboxCommand::CloseSearch,
+    },
+];
+
+const NEXT_AND_PREVIOUS: Hint = Hint {
+    keys: &["J", "K"],
+    does: "next/prev",
+    kind: HintKind::Moves,
+};
+
+const SEARCH: Hint = Hint {
+    keys: &["/"],
+    does: "search",
+    kind: HintKind::Acts,
+};
+
+const CLEAR_SEARCH: Hint = Hint {
+    keys: &["esc"],
+    does: "clear search",
+    kind: HintKind::Acts,
+};
+
+const KEEP_SEARCH: Hint = Hint {
+    keys: &["↵"],
+    does: "to the rows",
+    kind: HintKind::Acts,
+};
+
+/// Whether the inbox holds a search.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Searching {
+    Held,
+    NotHeld,
+}
+
+/// The hints of the inbox while the keys are at `focus`.
+pub(crate) fn hints(focus: Focus, searching: Searching) -> Vec<Hint> {
+    match (focus, searching) {
+        (Focus::Text, _) => vec![KEEP_SEARCH, CLEAR_SEARCH],
+        (Focus::Commands, Searching::Held) => vec![NEXT_AND_PREVIOUS, SEARCH, CLEAR_SEARCH],
+        (Focus::Commands, Searching::NotHeld) => vec![NEXT_AND_PREVIOUS, SEARCH],
+    }
+}

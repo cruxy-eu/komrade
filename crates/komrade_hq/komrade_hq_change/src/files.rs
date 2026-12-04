@@ -1,0 +1,228 @@
+//! The files of a row: what its change does to each, as the state is told and holds it.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+
+use komrade_hq_shell::FilePath;
+use komrade_review_diff::{FilePatch, Layout, Patch};
+
+use crate::generated::is_generated;
+use crate::view::{FileView, TreeRow};
+
+/// What a row changes, as the state is told.
+///
+/// Review will say it on the stream of a change. Until it does, [`crate::fixtures`] says it for the pull requests
+/// of the inbox that the app holds itself, and nothing says it for the rows of a daemon.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChangedFiles {
+    /// The diff of the change in the unified format, as git writes it.
+    pub patch: String,
+    /// The lines that are new since my last look.
+    pub unseen: Vec<UnseenLines>,
+}
+
+/// A run of lines of one file that are new since my last look, by their numbers in the file after the change.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnseenLines {
+    pub path: FilePath,
+    pub first: u32,
+    pub last: u32,
+}
+
+/// How I want a diff laid out.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum DiffStyle {
+    /// Old and new in one column.
+    Unified,
+    /// Old on the left and new on the right.
+    Split,
+    /// In two columns when the code is as wide as [`SPLIT_FROM_COLUMNS`], and in one when it is not.
+    #[default]
+    SplitWhenWide,
+}
+
+/// How many columns of its font the code needs before [`DiffStyle::SplitWhenWide`] lays a diff out in two:
+/// room for 80 columns of code on each side, next to the numbers and the sign of its lines.
+pub const SPLIT_FROM_COLUMNS: u32 = 180;
+
+impl DiffStyle {
+    /// The layout this style comes to in code that has room for `columns` columns of its font.
+    /// Code whose width nobody said yet is not wide.
+    pub(crate) fn layout(self, columns: Option<u32>) -> Layout {
+        let wide = columns.is_some_and(|columns| columns >= SPLIT_FROM_COLUMNS);
+        match self {
+            Self::Split => Layout::Split,
+            Self::SplitWhenWide if wide => Layout::Split,
+            Self::Unified | Self::SplitWhenWide => Layout::Unified,
+        }
+    }
+}
+
+/// What the state holds of what one row changes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Files {
+    Read(ReadFiles),
+    /// What was said is no patch.
+    Unreadable,
+}
+
+impl Files {
+    pub(crate) fn read(files: ChangedFiles) -> Self {
+        match files.patch.parse() {
+            Ok(patch) => Self::Read(ReadFiles::of(patch, files.unseen)),
+            Err(_) => Self::Unreadable,
+        }
+    }
+}
+
+/// A change that was read, with everything about its files that stays the same until it is said again: it is
+/// worked out once, when the files arrive.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ReadFiles {
+    patch: Patch,
+    unseen: Vec<UnseenLines>,
+    /// How many lines the change adds, over all its files.
+    added: u32,
+    /// How many lines the change removes, over all its files.
+    removed: u32,
+    /// The folders and their files, in the order they are drawn.
+    tree: Arc<[TreeRow]>,
+    /// The files in the order they are listed.
+    listed: Vec<Listed>,
+    /// Where each path is in `listed`.
+    by_path: BTreeMap<FilePath, usize>,
+}
+
+/// One file as it is listed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Listed {
+    /// Where it is among the files of the patch.
+    file: usize,
+    /// Where its row is in the tree.
+    row: usize,
+}
+
+impl ReadFiles {
+    fn of(patch: Patch, unseen: Vec<UnseenLines>) -> Self {
+        let with_unseen: BTreeSet<&str> = unseen.iter().map(|lines| lines.path.as_str()).collect();
+        let mut tree = Vec::new();
+        let mut listed = Vec::new();
+        let mut by_path = BTreeMap::new();
+        let (mut added, mut removed) = (0, 0);
+        for (folder, files) in in_folders(&patch) {
+            if !folder.is_empty() {
+                tree.push(TreeRow::Folder {
+                    path: folder.to_owned(),
+                });
+            }
+            for at in files {
+                let file = &patch.files()[at];
+                let view = file_view(file, with_unseen.contains(file.path()));
+                added += view.added;
+                removed += view.removed;
+                by_path.entry(view.path.clone()).or_insert(listed.len());
+                listed.push(Listed {
+                    file: at,
+                    row: tree.len(),
+                });
+                tree.push(TreeRow::File(view));
+            }
+        }
+        Self {
+            patch,
+            unseen,
+            added,
+            removed,
+            tree: tree.into(),
+            listed,
+            by_path,
+        }
+    }
+
+    /// How many files the change has.
+    pub(crate) fn count(&self) -> usize {
+        self.listed.len()
+    }
+
+    pub(crate) fn added(&self) -> u32 {
+        self.added
+    }
+
+    pub(crate) fn removed(&self) -> u32 {
+        self.removed
+    }
+
+    pub(crate) fn tree(&self) -> Arc<[TreeRow]> {
+        Arc::clone(&self.tree)
+    }
+
+    /// Where the file at `path` is among the listed files.
+    pub(crate) fn position_of(&self, path: &FilePath) -> Option<usize> {
+        self.by_path.get(path).copied()
+    }
+
+    /// The file at `position` among the listed files.
+    pub(crate) fn file(&self, position: usize) -> Option<ListedFile<'_>> {
+        let listed = self.listed.get(position)?;
+        let TreeRow::File(view) = &self.tree[listed.row] else {
+            return None;
+        };
+        Some(ListedFile {
+            patch: &self.patch.files()[listed.file],
+            view,
+            row: listed.row,
+        })
+    }
+
+    /// The lines of the file at `path` that are new since my last look.
+    pub(crate) fn unseen_in<'a>(
+        &'a self,
+        path: &'a FilePath,
+    ) -> impl Iterator<Item = &'a UnseenLines> {
+        self.unseen.iter().filter(move |lines| lines.path == *path)
+    }
+}
+
+/// One listed file: what the change does to it, how the tree lists it, and where its row is in the tree.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct ListedFile<'a> {
+    pub(crate) patch: &'a FilePatch,
+    pub(crate) view: &'a FileView,
+    pub(crate) row: usize,
+}
+
+fn file_view(file: &FilePatch, unseen: bool) -> FileView {
+    let (folder, name) = folder_and_name(file.path());
+    FileView {
+        path: FilePath::new(file.path()),
+        name: name.to_owned(),
+        in_folder: !folder.is_empty(),
+        status: file.status().clone(),
+        added: file.added(),
+        removed: file.removed(),
+        unseen,
+        generated: is_generated(file.path()),
+    }
+}
+
+/// The folder a path is in, and the name of its file: `src/lib.rs` is `lib.rs` in `src`.
+/// A file at the root is in the folder with no name.
+fn folder_and_name(path: &str) -> (&str, &str) {
+    path.rsplit_once('/').unwrap_or(("", path))
+}
+
+/// The files of a patch by their folder: the folders in the order the patch first names them, and under each its
+/// files in the order of the patch, each by where it is among the files of the patch.
+fn in_folders(patch: &Patch) -> Vec<(&str, Vec<usize>)> {
+    let mut folders: Vec<(&str, Vec<usize>)> = Vec::new();
+    let mut known: BTreeMap<&str, usize> = BTreeMap::new();
+    for (at, file) in patch.files().iter().enumerate() {
+        let (folder, _) = folder_and_name(file.path());
+        let index = *known.entry(folder).or_insert_with(|| {
+            folders.push((folder, Vec::new()));
+            folders.len() - 1
+        });
+        folders[index].1.push(at);
+    }
+    folders
+}

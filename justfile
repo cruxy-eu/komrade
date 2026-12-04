@@ -1,5 +1,8 @@
 console_bundle := justfile_directory() / "target/dx/komrade-console/debug/web/public"
 
+# komrade HQ and its features, each with its view
+hq_with_views := "--package komrade_hq --package komrade_hq_inbox --package komrade_hq_change --features komrade_hq_inbox/ui,komrade_hq_change/ui"
+
 default:
     @just --list
 
@@ -33,14 +36,15 @@ checks *names:
 hq *args:
     cargo run --package komrade_hq -- {{args}}
 
-# Draw the window of komrade HQ into an image, with no display: `just hq-screenshot /tmp/hq.png --fixtures --keys j j /`
+# Draw the window of komrade HQ into an image, headless: no window opens, and nothing shows on the screen or takes the keys.
+# `just hq-screenshot /tmp/hq.png --fixtures --keys j j /`
 hq-screenshot file *args:
     cargo run --package komrade_hq --features screenshot -- --screenshot {{file}} {{args}}
 
-# Lint and test komrade HQ, whose window builds on macOS alone; CI runs it there
+# Lint and test komrade HQ with the views of its features, which build on macOS alone; CI runs it there
 hq-checks:
-    cargo clippy --package komrade_hq --all-targets
-    cargo test --package komrade_hq
+    cargo clippy {{hq_with_views}} --package komrade_hq_theme --all-targets
+    cargo test {{hq_with_views}}
 
 # Install komrade with the release console embedded
 install: console-release

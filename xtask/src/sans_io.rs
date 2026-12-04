@@ -11,6 +11,18 @@
 //!
 //! `schedule` is then `src/schedule.rs` or `src/schedule/mod.rs`, with every file below `src/schedule/`.
 //!
+//! A sans-IO crate may hold code that does IO behind a cargo feature, such as the view of its state.
+//! It declares that feature, and is sans-IO with the feature off, which is how the check reads it:
+//!
+//! ```toml
+//! [package.metadata.komrade]
+//! io_features = ["ui"]
+//! ```
+//!
+//! What only such a feature builds is not the sans-IO crate: a dependency that is optional and that no other
+//! feature turns on, and code under `#[cfg(feature = "ui")]`, with the files of a module that is declared under it.
+//! Such a feature is never on by default.
+//!
 //! The check reads the dependencies of a sans-IO crate, and the source of all sans-IO code.
 //!
 //! - A sans-IO crate depends on no crate that does IO, and on no package that is async or does IO.
@@ -49,6 +61,8 @@ use syn::{
     Block, Expr, ExprAsync, ExprAwait, ExprClosure, ImplItemFn, Item, ItemFn, ItemImpl, ItemMod,
     ItemUse, Macro, Signature, Stmt, TraitItemFn, UseTree, Visibility,
 };
+
+use std::collections::BTreeSet;
 
 use crate::crate_layout::{self, CrateLayout, DOES_IO};
 use crate::crate_names;
@@ -206,6 +220,7 @@ pub fn violations(
         let Some(does_io) = does_io(layout, &member.name) else {
             continue;
         };
+        violations.extend(feature_violations(member, does_io));
         if !does_io {
             violations.extend(dependency_violations(member, layout));
         }
@@ -238,11 +253,95 @@ fn planned_violations(layout: &CrateLayout, workspace: &Workspace) -> Vec<SansIo
     violations
 }
 
+/// What is wrong with the features that a crate declares as the ones that do IO.
+/// `does_io` says whether the crate does IO as a whole, which leaves such a feature without a use.
+fn feature_violations(member: &Member, does_io: bool) -> Vec<SansIoViolation> {
+    let name = &member.name;
+    if does_io {
+        let declares = !member.io_features.is_empty();
+        return declares
+            .then(|| SansIoViolation::DeclaresFeatures { name: name.clone() })
+            .into_iter()
+            .collect();
+    }
+    let on_by_default = on_by_default(member);
+    let mut violations = Vec::new();
+    for feature in &member.io_features {
+        if !member.features.contains_key(feature) {
+            violations.push(SansIoViolation::NoSuchFeature {
+                name: name.clone(),
+                feature: feature.clone(),
+            });
+        } else if on_by_default.contains(feature.as_str()) {
+            violations.push(SansIoViolation::IoFeatureByDefault {
+                name: name.clone(),
+                feature: feature.clone(),
+            });
+        }
+    }
+    violations
+}
+
+/// The feature of a crate that is on when nobody asks for one.
+const DEFAULT: &str = "default";
+
+/// The features of a crate that are on by default: what `default` turns on, and what those turn on in turn.
+fn on_by_default(member: &Member) -> BTreeSet<&str> {
+    let mut on = BTreeSet::new();
+    let mut to_follow = vec![DEFAULT];
+    while let Some(feature) = to_follow.pop() {
+        let Some(turns_on) = member.features.get(feature) else {
+            continue;
+        };
+        for entry in turns_on {
+            if member.features.contains_key(entry) && on.insert(entry.as_str()) {
+                to_follow.push(entry);
+            }
+        }
+    }
+    on
+}
+
+/// The dependencies of a crate that only its IO features build, by the names of their packages: each is optional,
+/// and every feature that turns it on is one that the crate declares as doing IO.
+fn behind_io_features(member: &Member) -> BTreeSet<&str> {
+    member
+        .optional_dependencies
+        .iter()
+        .filter(|(_, key)| {
+            let mut turned_on_by = member
+                .features
+                .iter()
+                .filter(|(_, turns_on)| {
+                    turns_on.iter().any(|entry| turns_on_dependency(entry, key))
+                })
+                .map(|(feature, _)| feature)
+                .peekable();
+            turned_on_by.peek().is_some()
+                && turned_on_by.all(|feature| member.io_features.contains(feature))
+        })
+        .map(|(package, _)| package.as_str())
+        .collect()
+}
+
+/// Whether an entry of a feature turns on the dependency that the manifest calls `key`: `dep:gpui`, `gpui`, or
+/// `gpui/metal`, which asks for a feature of it. `gpui?/metal` asks for that only where something else turns
+/// `gpui` on.
+fn turns_on_dependency(entry: &str, key: &str) -> bool {
+    let entry = entry.strip_prefix("dep:").unwrap_or(entry);
+    match entry.split_once('/') {
+        Some((dependency, _)) => dependency == key,
+        None => entry == key,
+    }
+}
+
 /// The dependencies of a sans-IO crate that are async or do IO.
 fn dependency_violations(member: &Member, layout: &CrateLayout) -> Vec<SansIoViolation> {
+    let behind_io_features = behind_io_features(member);
     let crates = member
         .dependencies
         .iter()
+        .filter(|dependency| !behind_io_features.contains(dependency.as_str()))
         .filter(|dependency| does_io(layout, dependency) == Some(true))
         .map(|dependency| SansIoViolation::DependsOnIoCrate {
             name: member.name.clone(),
@@ -251,6 +350,7 @@ fn dependency_violations(member: &Member, layout: &CrateLayout) -> Vec<SansIoVio
     let packages = member
         .outside_dependencies
         .iter()
+        .filter(|package| !behind_io_features.contains(package.as_str()))
         .filter(|package| is_io_package(package))
         .map(|package| SansIoViolation::DependsOnIoPackage {
             name: member.name.clone(),
@@ -269,8 +369,14 @@ fn source_violations(member: &Member, does_io: bool, files: &[SourceFile]) -> Ve
             violations.push(SansIoViolation::DeclaresModules { name: name.clone() });
         }
         let code = Code::Crate { name: name.clone() };
-        for file in files {
-            let found = read(file, None);
+        let behind_io_features = source::modules_behind(files, &member.io_features);
+        let sans_io_files = files.iter().filter(|file| {
+            !behind_io_features
+                .iter()
+                .any(|module| file.module.starts_with(module))
+        });
+        for file in sans_io_files {
+            let found = read(file, None, &member.io_features);
             violations.extend(
                 found
                     .into_iter()
@@ -304,7 +410,7 @@ fn source_violations(member: &Member, does_io: bool, files: &[SourceFile]) -> Ve
             name: name.clone(),
             module: module.join("::"),
         };
-        let found = read(file, Some(&modules));
+        let found = read(file, Some(&modules), &[]);
         violations.extend(
             found
                 .into_iter()
@@ -325,12 +431,18 @@ fn in_source(file: &SourceFile, line: usize, code: &Code, found: Found) -> SansI
 
 /// What one file holds that sans-IO code does not, each with its line.
 /// `sans_io_modules` are the sans-IO modules of a crate that does IO, or `None` for a crate that is sans-IO as a whole.
-fn read(file: &SourceFile, sans_io_modules: Option<&[Vec<String>]>) -> Vec<(usize, Found)> {
-    if file.is_test() {
+/// `io_features` are the features that such a crate declares as doing IO: the code that only they build is passed over.
+fn read(
+    file: &SourceFile,
+    sans_io_modules: Option<&[Vec<String>]>,
+    io_features: &[String],
+) -> Vec<(usize, Found)> {
+    if file.is_test() || source::needs_a_feature(&file.syntax.attrs, io_features) {
         return Vec::new();
     }
     let mut reader = Reader {
         sans_io_modules,
+        io_features,
         module: file.module.clone(),
         implements_a_trait: false,
         reads_a_trait_method: false,
@@ -346,6 +458,7 @@ fn read(file: &SourceFile, sans_io_modules: Option<&[Vec<String>]>) -> Vec<(usiz
 /// Walks one file, and notes what it finds.
 struct Reader<'a> {
     sans_io_modules: Option<&'a [Vec<String>]>,
+    io_features: &'a [String],
     /// The module that the walk is in.
     module: Vec<String>,
     /// Whether the walk is in an `impl` of a trait, whose methods are the ones that the trait declares.
@@ -459,7 +572,8 @@ impl Reader<'_> {
 
 impl<'ast> Visit<'ast> for Reader<'_> {
     fn visit_item(&mut self, item: &'ast Item) {
-        if !source::is_test(source::attributes(item)) {
+        let attributes = source::attributes(item);
+        if !source::is_test(attributes) && !source::needs_a_feature(attributes, self.io_features) {
             visit::visit_item(self, item);
         }
     }
@@ -488,7 +602,9 @@ impl<'ast> Visit<'ast> for Reader<'_> {
     }
 
     fn visit_impl_item_fn(&mut self, function: &'ast ImplItemFn) {
-        if source::is_test(&function.attrs) {
+        if source::is_test(&function.attrs)
+            || source::needs_a_feature(&function.attrs, self.io_features)
+        {
             return;
         }
         if let Some(asyncness) = &function.sig.asyncness {
@@ -707,6 +823,12 @@ pub enum SansIoViolation {
     DeclaresModules { name: String },
     /// A crate declares a sans-IO module that it does not hold.
     NoSuchModule { name: String, module: String },
+    /// A crate that does IO declares features that do IO, which only a sans-IO crate has a use for.
+    DeclaresFeatures { name: String },
+    /// A crate declares a feature that does IO, and has no such feature.
+    NoSuchFeature { name: String, feature: String },
+    /// A sans-IO crate has a feature that does IO on by default, so nobody gets the crate without it.
+    IoFeatureByDefault { name: String, feature: String },
     /// Sans-IO code is async, or it names something that does IO.
     InSource {
         path: PathBuf,
@@ -738,6 +860,19 @@ impl fmt::Display for SansIoViolation {
             Self::NoSuchModule { name, module } => write!(
                 f,
                 "`{name}` declares the sans-IO module `{module}`, and has no file for it in `src/`"
+            ),
+            Self::DeclaresFeatures { name } => write!(
+                f,
+                "`{name}` declares `io_features`, and it does IO as a whole: \
+                 its row in {tables} says \"{DOES_IO}\""
+            ),
+            Self::NoSuchFeature { name, feature } => write!(
+                f,
+                "`{name}` declares the feature `{feature}` as one that does IO, and has no such feature"
+            ),
+            Self::IoFeatureByDefault { name, feature } => write!(
+                f,
+                "`{name}` is sans-IO, and its feature `{feature}`, which does IO, is on by default"
             ),
             Self::InSource {
                 path,
@@ -787,7 +922,7 @@ mod tests {
 
     /// What the check finds in one file of a sans-IO crate.
     fn found_in(text: &str) -> Vec<(usize, Found)> {
-        read(&file(&sans_io_crate(), "lib.rs", text), None)
+        read(&file(&sans_io_crate(), "lib.rs", text), None, &[])
     }
 
     /// What the check finds in `src/schedule/next.rs` of a crate whose module `schedule` is sans-IO.
@@ -795,6 +930,7 @@ mod tests {
         read(
             &file(&io_crate(), "schedule/next.rs", text),
             Some(&[vec!["schedule".to_owned()]]),
+            &[],
         )
     }
 
@@ -1292,6 +1428,165 @@ mod tests {
                 "futures-core",
                 "tokio",
                 "tokio-util"
+            ]
+        );
+    }
+
+    /// A sans-IO crate whose view is behind its feature `ui`, with gpui and a crate that does IO.
+    fn crate_with_a_view() -> Member {
+        let owned = |names: &[&str]| names.iter().map(|&name| name.to_owned()).collect();
+        let optional = |pairs: &[(&str, &str)]| {
+            pairs
+                .iter()
+                .map(|&(package, key)| (package.to_owned(), key.to_owned()))
+                .collect()
+        };
+        Member {
+            dependencies: owned(&["komrade_review_diff", "komrade_review_server"]),
+            outside_dependencies: owned(&["gpui-pre", "serde"]),
+            io_features: vec!["ui".to_owned()],
+            features: [(
+                "ui".to_owned(),
+                vec![
+                    "dep:gpui".to_owned(),
+                    "dep:komrade_review_server".to_owned(),
+                ],
+            )]
+            .into(),
+            optional_dependencies: optional(&[
+                ("gpui-pre", "gpui"),
+                ("komrade_review_server", "komrade_review_server"),
+            ]),
+            ..sans_io_crate()
+        }
+    }
+
+    #[test]
+    fn what_only_an_io_feature_builds_is_no_dependency_of_the_sans_io_crate() {
+        let layout = CrateLayout::parse(TABLES).unwrap();
+
+        assert_eq!(dependency_violations(&crate_with_a_view(), &layout), []);
+        assert_eq!(feature_violations(&crate_with_a_view(), false), []);
+    }
+
+    #[test]
+    fn a_dependency_that_another_feature_turns_on_too_is_one_of_the_sans_io_crate() {
+        let layout = CrateLayout::parse(TABLES).unwrap();
+        let mut member = crate_with_a_view();
+        member
+            .features
+            .insert("draw".to_owned(), vec!["gpui/metal".to_owned()]);
+        member.features.insert(
+            "wire".to_owned(),
+            vec!["komrade_review_server?/json".to_owned()],
+        );
+
+        assert_eq!(
+            dependency_violations(&member, &layout),
+            [SansIoViolation::DependsOnIoPackage {
+                name: "komrade_review".to_owned(),
+                package: "gpui-pre".to_owned(),
+            }]
+        );
+    }
+
+    #[test]
+    fn an_optional_dependency_that_no_declared_feature_turns_on_is_one_of_the_sans_io_crate() {
+        let layout = CrateLayout::parse(TABLES).unwrap();
+        let member = Member {
+            io_features: Vec::new(),
+            ..crate_with_a_view()
+        };
+
+        assert_eq!(dependency_violations(&member, &layout).len(), 2);
+    }
+
+    #[test]
+    fn an_io_feature_is_one_that_the_crate_has_and_that_is_off_by_default() {
+        let mut by_default = crate_with_a_view();
+        by_default
+            .features
+            .insert("default".to_owned(), vec!["window".to_owned()]);
+        by_default
+            .features
+            .insert("window".to_owned(), vec!["ui".to_owned()]);
+        let missing = Member {
+            io_features: vec!["ui".to_owned(), "draw".to_owned()],
+            ..crate_with_a_view()
+        };
+
+        assert_eq!(
+            feature_violations(&by_default, false),
+            [SansIoViolation::IoFeatureByDefault {
+                name: "komrade_review".to_owned(),
+                feature: "ui".to_owned(),
+            }]
+        );
+        assert_eq!(
+            feature_violations(&missing, false),
+            [SansIoViolation::NoSuchFeature {
+                name: "komrade_review".to_owned(),
+                feature: "draw".to_owned(),
+            }]
+        );
+    }
+
+    #[test]
+    fn a_crate_that_does_io_has_no_use_for_io_features() {
+        let member = Member {
+            io_features: vec!["ui".to_owned()],
+            ..io_crate()
+        };
+
+        assert_eq!(
+            feature_violations(&member, true),
+            [SansIoViolation::DeclaresFeatures {
+                name: "komrade_review_feed_poll".to_owned(),
+            }]
+        );
+        assert_eq!(feature_violations(&io_crate(), true), []);
+    }
+
+    #[test]
+    fn the_code_that_only_an_io_feature_builds_is_passed_over() {
+        let member = crate_with_a_view();
+        let files = [
+            file(
+                &member,
+                "lib.rs",
+                "mod state;
+                 #[cfg(all(feature = \"ui\", target_os = \"macos\"))]
+                 pub mod ui;
+                 #[cfg(feature = \"ui\")]
+                 pub fn draw() { gpui::div(); }",
+            ),
+            file(&member, "state.rs", "pub struct State;"),
+            file(&member, "ui/mod.rs", "mod list; use gpui::div;"),
+            file(&member, "ui/list.rs", "use gpui::uniform_list;"),
+        ];
+
+        assert_eq!(source_violations(&member, false, &files), []);
+    }
+
+    #[test]
+    fn code_behind_a_feature_that_is_not_declared_is_read() {
+        let member = Member {
+            io_features: Vec::new(),
+            ..crate_with_a_view()
+        };
+        let files = [
+            file(&member, "lib.rs", "#[cfg(feature = \"ui\")]\npub mod ui;"),
+            file(&member, "ui.rs", "use gpui::div;"),
+        ];
+
+        let violations = source_violations(&member, false, &files);
+
+        let lines: Vec<String> = violations.iter().map(ToString::to_string).collect();
+        assert_eq!(
+            lines,
+            [
+                "crates/komrade_review/src/ui.rs:1: `komrade_review` is sans-IO, \
+                 and names `gpui::div`, which belongs to a package that is async or does IO"
             ]
         );
     }

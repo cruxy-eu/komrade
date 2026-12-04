@@ -1,0 +1,116 @@
+//! The window drawn into an image, with nothing on the screen: how the window is compared with the mockup.
+//!
+//! No window is opened. The app runs on the platform that gpui has for its tests, whose windows are values in
+//! memory: nothing is shown, nothing takes the keys, and the Dock holds no icon. Two parts are the real ones, so
+//! that the image is what a window would show: the text is shaped by the system, and each frame is rendered through
+//! Metal, into a texture and never onto a display.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+use exn::{Exn, ResultExt};
+use gpui::{AnyWindowHandle, AppContext, HeadlessAppContext, Keystroke, px, size};
+use gpui_component::Root;
+use komrade_hq_change::{ChangeCommand, DiffStyle};
+use komrade_hq_theme::{icons, theme};
+
+use crate::Source;
+use crate::app::{HEIGHT, WIDTH, feed};
+use crate::hq::Command;
+use crate::window::{Feed, HqWindow};
+
+/// How long a window that follows a daemon waits for its inbox before it is drawn.
+const SETTLES_IN: Duration = Duration::from_secs(2);
+
+/// Why the window was not drawn into an image.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum DrawError {
+    /// The tasks that reach the daemon did not start.
+    #[error("the app cannot reach out to a daemon on this system")]
+    Unreachable,
+    /// The system gave no renderer, or the window did not open or take what was asked of it.
+    #[error("the window was not drawn")]
+    NotDrawn,
+    #[error("the image was not written to {}", .into.display())]
+    NotWritten { into: PathBuf },
+}
+
+/// Draws the window over `source` into the image file `into`, at `size` when there is one, after laying its diff out
+/// in `style` when there is one and pressing `keys`. Nothing shows on the screen.
+///
+/// # Errors
+///
+/// A [`DrawError`] when the tasks that reach the daemon cannot start, when the window cannot be drawn, and when the
+/// image cannot be written.
+pub fn draw(
+    source: Source,
+    size_in_points: Option<(f32, f32)>,
+    style: Option<DiffStyle>,
+    keys: Vec<Keystroke>,
+    into: PathBuf,
+) -> exn::Result<(), DrawError> {
+    let feed = feed(source).or_raise(|| DrawError::Unreachable)?;
+    let follows_a_daemon = matches!(feed, Feed::Review { .. });
+    // The platform is asked for its text system alone: it opens no window and starts no application.
+    let text_system = gpui_platform::current_platform(true).text_system();
+    let mut cx = HeadlessAppContext::with_platform(
+        text_system,
+        Arc::new(icons::Assets),
+        gpui_platform::current_headless_renderer,
+    );
+    cx.update(|cx| {
+        gpui_component::init(cx);
+        theme::init(cx);
+    });
+
+    let (width, height) = size_in_points.unwrap_or((WIDTH, HEIGHT));
+    let mut opened = None;
+    let window = cx
+        .open_window(size(px(width), px(height)), |window, cx| {
+            let view = cx.new(|cx| HqWindow::new(feed, window, cx));
+            opened = Some(view.clone());
+            cx.new(|cx| Root::new(view, window, cx))
+        })
+        .map_err(not_drawn)?;
+    let window = AnyWindowHandle::from(window);
+    let hq = opened.ok_or_else(|| Exn::from(DrawError::NotDrawn))?;
+
+    if follows_a_daemon {
+        // What the daemon says arrives from another thread, and this one takes it in when it looks.
+        std::thread::sleep(SETTLES_IN);
+    }
+    cx.run_until_parked();
+
+    if let Some(style) = style {
+        let lay_out = Command::Change(ChangeCommand::LayOut { style });
+        cx.update_window(window, |_, window, cx| {
+            hq.update(cx, |hq, cx| hq.command(lay_out, window, cx));
+        })
+        .map_err(not_drawn)?;
+    }
+    // One update for each key: what a key sets off is done when its update ends, and the frame after it says
+    // where the next key goes.
+    for key in keys {
+        cx.update_window(window, |_, window, cx| {
+            window.draw(cx).clear(cx);
+            window.dispatch_keystroke(key, cx);
+        })
+        .map_err(not_drawn)?;
+        cx.run_until_parked();
+    }
+    cx.update_window(window, |_, window, cx| window.draw(cx).clear(cx))
+        .map_err(not_drawn)?;
+    let image = cx.capture_screenshot(window).map_err(not_drawn)?;
+    image
+        .save(&into)
+        .or_raise(|| DrawError::NotWritten { into: into.clone() })?;
+    tracing::info!("the window is drawn into {}", into.display());
+    Ok(())
+}
+
+/// What gpui says went wrong is no error that can be carried along, so it is logged where it happened.
+fn not_drawn(error: impl std::fmt::Display) -> Exn<DrawError> {
+    tracing::error!("the window was not drawn: {error:#}");
+    Exn::from(DrawError::NotDrawn)
+}

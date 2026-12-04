@@ -65,7 +65,7 @@ CI runs each check as a job of its own, so a pull request names the check that f
 
 | Check | Fails when |
 |---|---|
-| `sans-io` | [Sans-IO code](#sans-io-code) is async, or it names a runtime, a socket, the file system, a process, a thread, the system clock, the environment or global randomness. |
+| `sans-io` | [Sans-IO code](#sans-io-code) is async, or it names a runtime, a socket, the file system, a process, a thread, the system clock, the environment or global randomness, or a feature that does IO is on by default. |
 | `dependencies` | A crate depends on a workspace crate that its row in this document does not list, or its row lists one that it does not depend on. A listed crate that does not exist yet is a plan, and passes. |
 | `workspace-rules` | A crate builds with another edition than 2024, names a dependency without `workspace = true`, or depends on `async-trait`, or a directory under `crates/` holds a crate that is no member of the workspace. |
 | `crate-names` | A crate's name does not start with `komrade_`, is not in snake case, or is not the name of its directory. The only crates it lets pass are the 31 hyphenated ones that exist today, which it holds as a fixed list. A name on the list that is no crate any more fails too, so the list only shrinks. |
@@ -99,6 +99,18 @@ sans_io_modules = ["schedule"]
 The check then reads `src/schedule.rs`, or `src/schedule/mod.rs` and every file below `src/schedule/`, as it reads a sans-IO crate.
 A sans-IO module names nothing of its own crate outside the sans-IO modules.
 
+A sans-IO crate may hold code that does IO behind a cargo feature, and declares that feature:
+
+```toml
+[package.metadata.komrade]
+io_features = ["ui"]
+```
+
+The crate is sans-IO with the feature off, and the check reads it so.
+What only such a feature builds is not read: a dependency that is optional and that no other feature turns on, and code under `#[cfg(feature = "ui")]`, with the files of a module that is declared under it.
+Such a feature is never on by default, so whoever depends on the crate gets it sans-IO, and its tests build without the feature.
+[A feature of the app](#the-app-is-features-and-a-root) holds its view that way.
+
 A trait of a sans-IO crate may declare an async method, because a declaration runs nothing.
 `komrade_review` declares [its contracts](#the-contracts-of-review) that way.
 Nothing else in sans-IO code names a future, and no sans-IO code has an async block.
@@ -114,8 +126,8 @@ flowchart BT
   CA["Control plane, types<br/>komrade_control_api"]
   L["Logic<br/>komrade_review · komrade_review_diff · komrade_workspace · komrade_sessions (later)"]
   A["Feature APIs<br/>komrade_review_api · komrade_sessions_api (later)"]
-  S["App state<br/>komrade_hq_state"]
-  IO["IO edge<br/>komrade_control_server · komrade_control_client<br/>komrade_review_server · komrade_review_client<br/>komrade_review_git · komrade_review_github · komrade_review_forgejo (later)<br/>komrade_workspace_sqlite · komrade_review_memory · komrade_events<br/>komrade-github · komrade-git"]
+  S["App state<br/>komrade_hq_shell · komrade_hq_inbox · komrade_hq_change"]
+  IO["IO edge<br/>komrade_control_server · komrade_control_client<br/>komrade_review_server · komrade_review_client<br/>komrade_review_git · komrade_review_github · komrade_review_forgejo (later)<br/>komrade_workspace_sqlite · komrade_review_memory · komrade_events<br/>komrade_hq_theme · komrade-github · komrade-git"]
   H["Host<br/>komrade-daemon"]
   B["Applications<br/>komrade · komrade-dev · komrade_hq"]
 
@@ -137,6 +149,7 @@ flowchart BT
 An arrow means "depends on".
 Every crate below the IO edge is sans-IO.
 Of the logic, the app state names `komrade_review_diff` alone.
+The view of a feature of the app is in the crate of that feature, behind its feature `ui`: with it, the crate is part of the IO edge.
 
 ## New crates
 
@@ -191,8 +204,11 @@ Review has two kinds of source, and each adapter has one way to what it reads:
 
 | Crate | Holds | Depends on |
 |---|---|---|
-| `komrade_hq_state` | [The app as state](../domains/hq.md#the-app-as-state): the selection, the arrangement of the inbox with its groups, its recently opened and its search, the files of the selected change and the layout of its diff, the panels, focus mode, the command palette, the commands and the keymap, the [undo history](../domains/hq.md#undo-and-redo), the settings, and the state of the connection. It takes a command or a message of review, and returns what the window shows and which operations to send. It also holds changes and content to show without a daemon, as values of the wire types. | `komrade_review_api`, `komrade_review_diff`, `komrade_control_api`, `komrade-kernel` |
-| `komrade_hq` | The binary `komrade_hq`, on macOS alone for now: the window on `gpui` and `gpui-component`, its elements, its theme, the colours of the syntax of code, and the dispatch of keys to commands. It runs the tasks that send operations and follow the live stream, and hands what arrives to the state. It reads and writes the settings and the recently opened, at the paths of `komrade-dirs`. It decides nothing that the state can decide. This crate does IO. | `komrade_hq_state`, `komrade_review_client`, `komrade_control_client`, `komrade-dirs`, `komrade-logging` |
+| `komrade_hq_shell` | What every feature of the app shares, and the state that belongs to none of them: which screen is in front, where the keys are, and how each live stream stands. It holds the words of a keymap, a binding and a hint, that each feature writes its own keys in, and what the window says of a stream. Later the panels, focus mode, the command palette, the [undo history](../domains/hq.md#undo-and-redo) and the settings. It also holds what names the things that more than one feature speaks of: a row, a pull request, a file of a change. It knows no feature. | `komrade-kernel` |
+| `komrade_hq_inbox` | The inbox as [a feature of the app](../domains/hq.md#the-app-as-features), whole: the rows of review as a list with its groups and its trees, the selection, the search and the filter, its commands and its keys, the events it states, and an inbox to show without a daemon, as values of the wire types. Its view, the list and the strip of the selected row, is drawn with gpui behind the feature `ui`, on macOS alone for now. Without that feature it is sans-IO. | `komrade_hq_shell`, `komrade_hq_theme`, `komrade_review_api`, `komrade_control_api`, `komrade-kernel` |
+| `komrade_hq_change` | What a row changes as a feature of the app, whole: the files of the shown row as a tree, the file I am at, the diff of that file laid out in one column or two, its commands and its keys, the events it states, and what the pull requests of the fixtures change. Its view, the file tree and the code with the colours of its syntax, is drawn with gpui behind the feature `ui`, on macOS alone for now. Without that feature it is sans-IO. | `komrade_hq_shell`, `komrade_hq_theme`, `komrade_review_diff` |
+| `komrade_hq_theme` | The look that every view of the app shares: every colour of the mockup as a named token, its fonts, its icons and its small elements. On macOS alone for now. This crate does IO. | — |
+| `komrade_hq` | The binary `komrade_hq`, on macOS alone for now, and the composition root of the app: it holds the shell and every feature side by side as one state, routes what a feature says happened to the inputs of the others, and opens the window that draws their views on `gpui` and `gpui-component`, with its title bar and its hints. It runs the tasks that send operations and follow the live stream, and hands what arrives to the state. It reads and writes the settings and the recently opened, at the paths of `komrade-dirs`. It decides nothing that a feature can decide. This crate does IO. | `komrade_hq_shell`, `komrade_hq_inbox`, `komrade_hq_change`, `komrade_hq_theme`, `komrade_review_client`, `komrade_control_client`, `komrade-dirs`, `komrade-logging` |
 
 ### Sessions, later
 
@@ -331,7 +347,7 @@ The sketch shows the shape of the interface, not its final names.
   A test hands in deliveries and followers, and compares the inbox, the changes and the events that come out.
 
 `komrade_review_diff` is plain functions and holds no state.
-`komrade_hq_state` has the same shape as review: [the app is state and a shell](#the-app-is-state-and-a-shell).
+Each feature of the app has the same shape as review: [the app is features and a root](#the-app-is-features-and-a-root).
 
 ## The contracts of review
 
@@ -447,6 +463,8 @@ The crates that do IO are async, and run on Tokio.
 | `komrade_review_git` | Review's clones, and `git fetch`, through `komrade-git`. No timer. |
 | `komrade_review_memory` | None outside its process: it awaits its own channels. |
 | `komrade-github` | GitHub. How it reaches it is its own matter: today the `gh` process. |
+| `komrade_hq_theme` | None outside its process: it names gpui. |
+| `komrade_hq_inbox` and `komrade_hq_change`, with their feature `ui` | None outside their process: they draw with gpui. |
 | `komrade_hq` | The window, the keys, timers, and files of its own. |
 
 - **The edge waits, and a sans-IO crate decides.**
@@ -459,41 +477,91 @@ The crates that do IO are async, and run on Tokio.
 - **The edge exists once.**
   A sans-IO crate has no blocking or async side, so it needs no second variant.
 
-## The app is state and a shell
+## The app is features and a root
 
-`komrade_hq_state` is to the app what `komrade_review` is to the daemon.
+The app is built as the daemon is: from features that never name each other, and a composition root that routes what they say.
 
-```rust
-impl Hq {
-    pub fn handle(&mut self, input: Input, now: Timestamp) -> Vec<Effect>;
-    pub fn view(&self) -> View;
-}
+```mermaid
+flowchart BT
+  SH["komrade_hq_shell<br/>what every feature shares"]
+  TH["komrade_hq_theme<br/>the look"]
+  IN["komrade_hq_inbox<br/>state · view (ui)"]
+  CH["komrade_hq_change<br/>state · view (ui)"]
+  HQ["komrade_hq<br/>the composition root, and the window"]
+  IN --> SH
+  CH --> SH
+  IN -.->|ui| TH
+  CH -.->|ui| TH
+  HQ --> IN
+  HQ --> CH
+  HQ --> SH
+  HQ --> TH
 ```
 
-| Input | Comes from |
+- **A feature is one crate, whole.**
+  `komrade_hq_inbox` holds the state of the inbox and the view that draws it, and `komrade_hq_change` does so for what a row changes.
+  Whoever works on a feature works in one crate.
+- **The state of a feature is to the app what `komrade_review` is to the daemon.**
+  It takes an input and returns its events, and what the window shows of it is a value that it holds:
+
+  ```rust
+  impl InboxState {
+      pub fn handle(&mut self, input: InboxInput) -> Vec<InboxEvent>;
+      pub fn view(&self) -> &InboxView;
+      pub fn hints(&self, focus: Focus) -> Vec<Hint>;
+  }
+  ```
+
+  A feature that decides by the time takes the time as an argument too, as the shell does.
+- **The view of a feature is behind its cargo feature `ui`.**
+  Without it the crate is sans-IO, builds on any system and tests in a moment, and [the `sans-io` check](#sans-io-code) holds it to that.
+  With it, the crate has a module `ui` that draws the view with gpui: a pane that holds what a view keeps between two frames, such as how far a list is scrolled.
+  A view decides nothing: a click runs a command of its feature, through a function that the root hands it.
+- **Features never name each other.**
+  What one tells the others is an event, a closed enum of its crate: `InboxEvent`, `ChangeEvent`.
+  They speak of the same things by names that both know, which the shell holds: a `RowId`, as review states it, a `PullRequestRef`, which is a `Repository` and the number of the pull request there, and a `FilePath`.
+  A feature turns what it was handed into such a name at its edge, as the inbox does with the rows of the wire, so no event carries a bare text or number.
+- **The root routes.**
+  `komrade_hq` holds the shell and every feature side by side as one state, `Hq`, in its sans-IO module `hq`.
+  One function there takes every event and says which input of which feature it becomes, as the daemon's does:
+
+  ```rust
+  pub fn route(event: Event) -> Vec<Routed>;
+  ```
+
+  It is an exhaustive `match`, so a new event does not compile until the root says what becomes of it.
+  A row that the inbox selects becomes the row that the change shows, and the search field that takes the keys becomes the focus of the shell.
+- **The shell knows no feature.**
+  `komrade_hq_shell` holds what belongs to none of them: which screen is in front, where the keys are, and how each stream stands.
+  It also holds the words that every feature writes its keys in, so a feature holds its own keymap, and the root asks each in turn what a key runs where the keys are.
+- **The look is shared, and it is no feature.**
+  `komrade_hq_theme` holds the tokens, the icons and the small elements of the mockup, so no view names another to look the same.
+
+`Hq` is what the window drives.
+
+| Input | Comes from | Goes to |
+|---|---|---|
+| A command | A key, a click or an entry of the palette. | The feature whose command it is. |
+| A message of review | The live stream. | The shell, which notes that the stream is live, and the inbox. |
+| What a row changes | The live stream of a change, later. The fixtures, today. | The change. |
+| An answer or an error | An operation that the app sent. None yet: `refresh` answers nothing that the state decides on. | |
+| The stream did not open, or it ended | The task that follows the stream. | The shell. |
+| The window opened, or came to the front | The window. | The shell. |
+
+| Effect | The app does |
 |---|---|
-| A command | A key, a click or an entry of the palette. |
-| A message of review | The live stream. |
-| An answer or an error | An operation that the app sent. None yet: `refresh` answers nothing that the state decides on. |
-| The stream did not open, or it ended | The task that follows the stream. |
-| The window opened, or came to the front | The window. |
+| Refresh | Sends `refresh` through `komrade_review_client`. |
+| Follow the stream | Opens the stream, with a wait between two tries until it opens, and says each try that failed. The shell asks again when an open stream ends. |
+| Store the settings or the recently opened, later | Writes the file. |
+| Open a page, later | Opens a pull request on its forge in the browser. |
 
-| Effect | The shell does |
-|---|---|
-| Send an operation | Sends it through `komrade_review_client`, and hands the answer back. |
-| Follow the stream | Opens the stream, with a wait between two tries until it opens, and says each try that failed. The state asks again when an open stream ends. |
-| Store the settings or the recently opened | Writes the file. |
-| Open a page | Opens a pull request on its forge in the browser. |
-
-`view` is what the window shows now: the rows of the inbox with their indent and their icons, the strip, the files, the lines of the diff in the layout that was asked for, the entries of the palette, the hints.
-`komrade_hq` draws it with gpui and holds nothing else worth testing.
-
-- **A key becomes a command in the shell, and a command becomes a change in the state.**
-  The keymap is data of the state, so a test asks what `J` does in focus mode.
-- **The state names the wire types of review.**
+- **A key becomes a command in the window, and a command becomes a change in a feature.**
+  A keymap is data of its feature, so a test asks what `J` does while the keys are in a text field.
+- **The inbox names the wire types of review.**
   It depends on `komrade_review_api` for them, and not on `komrade_review_client`, which does IO.
 - **The app works without a daemon.**
-  `komrade_hq --fixtures` hands the state the changes it holds itself, as if a stream had brought them.
+  `komrade_hq --fixtures` hands the state the inbox that the inbox holds itself and what the change says its pull requests change, as if a stream had brought them.
+  The root joins the two by the `PullRequestRef` of each pull request, the same value that the inbox says of a selected row.
 
 ## The Cargo workspace
 
@@ -523,7 +591,10 @@ crates/
 │   └── komrade_workspace_sqlite/
 ├── komrade_events/
 ├── komrade_hq/
-│   └── komrade_hq_state/
+│   ├── komrade_hq_shell/
+│   ├── komrade_hq_inbox/
+│   ├── komrade_hq_change/
+│   └── komrade_hq_theme/
 ├── komrade_sessions/                 # later
 │   ├── komrade_sessions/
 │   ├── komrade_sessions_api/
@@ -540,7 +611,7 @@ The plan asked for a check that `crates/*` skips a group directory; it does not,
 `workspace-rules` fails when a directory under `crates/`, or a directory of a group below it, holds a `Cargo.toml` and is no member of the workspace, so a forgotten glob is caught instead of leaving its crates out without a word.
 
 `komrade_events` is no group: it is one crate, and its directory is its name.
-`komrade_hq_state` is in the group `komrade_hq`, under `crates/` because it is a library.
+The features of the app, with what they share, are in the group `komrade_hq`, under `crates/` because they are libraries.
 The app itself, the binary `komrade_hq`, is at the top level, as every deliverable is.
 
 ## Where this differs from the epic
@@ -561,8 +632,8 @@ The sans-IO rule, the fleet and what Tom decided since change it in these places
 | No crate for the diff. | `komrade_review_diff`. | Review and the app both need it, and neither should hold the other's logic. |
 | — | `komrade_review_memory` holds the contracts of review in memory. | They have async bodies, so they cannot be in the sans-IO `komrade_review`, and no check makes an exception. |
 | Nothing is kept. | `komrade_workspace` defines the stores of every feature as one context, and `komrade_workspace_sqlite` keeps them in SQLite: marks, what the forges last said, reviews. | Tom: "Should we have a shared workspace context which defines all the stores, just like gaslightmq? … it can be stored in a sqlite for now." |
-| `komrade_desktop` is the app. | It is `komrade_hq`, and `komrade_hq_state` holds what it decides. | Tom named it, and what the app decides is tested without a window. |
-| The app depends on `komrade_review_client` alone. | `komrade_hq_state` depends on `komrade_review_api`. | A sans-IO crate cannot depend on a crate that does IO. `komrade_hq` still reaches the daemon through the client alone. |
+| `komrade_desktop` is the app. | It is `komrade_hq`, and each feature of it is a crate that holds what the feature decides and its view: `komrade_hq_inbox`, `komrade_hq_change`. | Tom named it, and: "a crate like the review view should own its feature in full". What a feature decides is tested without a window. |
+| The app depends on `komrade_review_client` alone. | `komrade_hq_inbox` depends on `komrade_review_api`. | A sans-IO crate cannot depend on a crate that does IO. `komrade_hq` still reaches the daemon through the client alone. |
 | `komrade_sessions_api`, `_server`, `_client`. | Also `komrade_sessions`, for the fleet view. | Merging the reports of several machines is logic. |
 | Today's `komrade-api-*` move onto the control plane as `komrade_sessions_*`. | The sessions feature stands next to `komrade-api-*`, which stay. | The session picker and its sources are not changed. |
 | `komrade-github` serves the feed. | It does, for the pull requests that concern its login, and it keeps its lookup per worktree and its cache for the overview. | The session picker and its sources are not changed. |

@@ -1,0 +1,29 @@
+[package]
+name = "komrade_hq_inbox"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "The inbox of komrade HQ: the rows of review as a list, the selection, the search and the filter, and their view"
+
+# The feature that adds code that does IO: `cargo xtask sans-io` holds the crate to sans-IO without it.
+[package.metadata.komrade]
+io_features = ["ui"]
+
+[features]
+# The view of the inbox, drawn with gpui. Without it the crate is sans-IO, and builds on any system.
+ui = ["dep:gpui", "dep:gpui-component", "dep:komrade_hq_theme"]
+
+[dependencies]
+chrono.workspace = true
+komrade_control_api.workspace = true
+komrade_hq_shell.workspace = true
+komrade-kernel.workspace = true
+komrade_review_api.workspace = true
+
+# The view is macOS first, as the window of `komrade_hq` is: on another system the feature `ui` adds nothing.
+[target.'cfg(target_os = "macos")'.dependencies]
+gpui = { workspace = true, optional = true }
+gpui-component = { workspace = true, optional = true }
+komrade_hq_theme = { workspace = true, optional = true }

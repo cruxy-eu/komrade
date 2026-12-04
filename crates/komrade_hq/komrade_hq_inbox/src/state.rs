@@ -1,0 +1,273 @@
+//! The state of the inbox: what review said, where the selection is, and what is listed.
+
+use komrade_control_api::{Revision, RunId, StreamMessage};
+use komrade_hq_shell::{Focus, Hint, PullRequestRef, RowId};
+use komrade_review_api::{Inbox, InboxChange};
+
+use crate::arrange::{self, Filter};
+use crate::keymap::{self, Searching};
+use crate::view::{self, InboxView};
+
+/// A message of the live stream of review.
+pub type InboxMessage = StreamMessage<Inbox, InboxChange>;
+
+/// What reaches the inbox.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum InboxInput {
+    /// The stream of review brought a message.
+    Review(InboxMessage),
+    /// Something I did, by a key or a click.
+    Command(InboxCommand),
+}
+
+/// Something I did in the inbox.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum InboxCommand {
+    /// Select the row after the selected one.
+    NextRow,
+    /// Select the row before the selected one.
+    PreviousRow,
+    /// Select the row that `row` names.
+    SelectRow { row: RowId },
+    /// Put the keys in the search field.
+    OpenSearch,
+    /// List the rows that have every word of `query`.
+    Search { query: String },
+    /// Put the keys back in the list, and keep what the search lists.
+    KeepSearch,
+    /// End the search, and list every row again.
+    CloseSearch,
+    /// List the items that `filter` keeps.
+    Show { filter: Filter },
+}
+
+/// What happened in the inbox that the rest of the app may care about.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum InboxEvent {
+    /// The selection came to another row, or to none, or the selected row got or lost its pull request.
+    Selected(Option<SelectedRow>),
+    /// The keys went into the search field.
+    SearchEntered,
+    /// The keys left the search field.
+    SearchLeft,
+}
+
+/// The selected row, as the rest of the app knows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SelectedRow {
+    pub row: RowId,
+    /// Its pull request, when it has one.
+    ///
+    /// A pull request hangs off the branch that its row names, and that branch says which repository it is in.
+    /// Review states no pull request on a row without its branch, and such a row has none here.
+    pub pull_request: Option<PullRequestRef>,
+}
+
+/// Which state of review the inbox holds: a revision means something in one run of the daemon.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Held {
+    run: RunId,
+    revision: Revision,
+}
+
+/// The state of the inbox of one window.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InboxState {
+    inbox: Inbox,
+    held: Option<Held>,
+    /// The name of the selected row.
+    selected: Option<String>,
+    filter: Filter,
+    /// The words of the search as I wrote them, while there is one.
+    search: Option<String>,
+    /// What the window shows, as of the last input.
+    view: InboxView,
+    /// The selected row as the last event said it.
+    said: Option<SelectedRow>,
+}
+
+impl Default for InboxState {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl InboxState {
+    /// An inbox that holds nothing yet.
+    pub fn new() -> Self {
+        let mut inbox = Self {
+            inbox: Inbox::default(),
+            held: None,
+            selected: None,
+            filter: Filter::All,
+            search: None,
+            view: InboxView::default(),
+            said: None,
+        };
+        (inbox.view, _) = view::of(&inbox);
+        inbox
+    }
+
+    /// Takes in one input, and returns what happened that the rest of the app may care about.
+    pub fn handle(&mut self, input: InboxInput) -> Vec<InboxEvent> {
+        let mut events = Vec::new();
+        match input {
+            InboxInput::Review(message) => self.keeping_the_selection(|inbox| inbox.take(message)),
+            InboxInput::Command(command) => self.run(command, &mut events),
+        }
+        let (view, selected) = view::of(self);
+        self.view = view;
+        if selected != self.said {
+            self.said.clone_from(&selected);
+            events.push(InboxEvent::Selected(selected));
+        }
+        events
+    }
+
+    /// What the window shows of the inbox now.
+    pub fn view(&self) -> &InboxView {
+        &self.view
+    }
+
+    /// The keys of the inbox that work while the keys are at `focus`.
+    pub fn hints(&self, focus: Focus) -> Vec<Hint> {
+        let searching = match self.search {
+            Some(_) => Searching::Held,
+            None => Searching::NotHeld,
+        };
+        keymap::hints(focus, searching)
+    }
+
+    pub(crate) fn inbox(&self) -> &Inbox {
+        &self.inbox
+    }
+
+    pub(crate) fn selected(&self) -> Option<&str> {
+        self.selected.as_deref()
+    }
+
+    pub(crate) fn filter(&self) -> Filter {
+        self.filter
+    }
+
+    pub(crate) fn search(&self) -> Option<&str> {
+        self.search.as_deref()
+    }
+
+    /// The words of the search, or none without a search.
+    pub(crate) fn words(&self) -> Vec<String> {
+        self.search
+            .as_deref()
+            .map(arrange::words)
+            .unwrap_or_default()
+    }
+
+    fn listed_rows(&self) -> Vec<String> {
+        arrange::listed_rows(&self.inbox, self.filter, &self.words())
+    }
+
+    /// Takes in a message of review. A change that is not later than what the inbox holds is left out,
+    /// and so is one that comes before any snapshot.
+    fn take(&mut self, message: InboxMessage) {
+        match message {
+            StreamMessage::Snapshot(snapshot) | StreamMessage::Resync(snapshot) => {
+                self.inbox = snapshot.state;
+                self.held = Some(Held {
+                    run: snapshot.run,
+                    revision: snapshot.revision,
+                });
+            }
+            StreamMessage::Change(change) => {
+                let Some(held) = &mut self.held else {
+                    return;
+                };
+                if change.revision > held.revision {
+                    self.inbox.apply(change.change);
+                    held.revision = change.revision;
+                }
+            }
+        }
+    }
+
+    fn run(&mut self, command: InboxCommand, events: &mut Vec<InboxEvent>) {
+        match command {
+            InboxCommand::NextRow => self.step(1),
+            InboxCommand::PreviousRow => self.step(-1),
+            InboxCommand::SelectRow { row } => {
+                let listed = self.listed_rows();
+                if listed.iter().any(|listed| listed == row.as_str()) {
+                    self.selected = Some(row.as_str().to_owned());
+                }
+            }
+            InboxCommand::OpenSearch => {
+                self.search.get_or_insert_default();
+                events.push(InboxEvent::SearchEntered);
+            }
+            InboxCommand::Search { query } => {
+                // A search that starts with its words was typed into the field, so the keys are there.
+                if self.search.is_none() {
+                    events.push(InboxEvent::SearchEntered);
+                }
+                self.keeping_the_selection(|inbox| inbox.search = Some(query));
+            }
+            InboxCommand::KeepSearch => {
+                if let Some(query) = &self.search {
+                    if arrange::words(query).is_empty() {
+                        self.search = None;
+                    }
+                    events.push(InboxEvent::SearchLeft);
+                }
+            }
+            InboxCommand::CloseSearch => {
+                self.keeping_the_selection(|inbox| inbox.search = None);
+                events.push(InboxEvent::SearchLeft);
+            }
+            InboxCommand::Show { filter } => {
+                self.keeping_the_selection(|inbox| inbox.filter = filter);
+            }
+        }
+    }
+
+    /// Moves the selection by `by` rows of the list, and stops at its ends. With nothing selected, it selects the
+    /// first row.
+    fn step(&mut self, by: isize) {
+        let rows = self.listed_rows();
+        let Some(last) = rows.len().checked_sub(1) else {
+            return;
+        };
+        let at = self
+            .selected
+            .as_ref()
+            .and_then(|selected| rows.iter().position(|row| row == selected));
+        let next = match at {
+            Some(at) => at.saturating_add_signed(by).min(last),
+            None => 0,
+        };
+        self.selected = Some(rows[next].clone());
+    }
+
+    /// Changes what is listed, and keeps the selection on its row.
+    /// When that row is not listed any more, the selection goes to the row that took its place, and to the last row
+    /// when it was the last. With nothing selected, the first row is.
+    fn keeping_the_selection(&mut self, change: impl FnOnce(&mut Self)) {
+        let before = self.listed_rows();
+        let was_at = self
+            .selected
+            .as_ref()
+            .and_then(|selected| before.iter().position(|row| row == selected));
+        change(self);
+        let rows = self.listed_rows();
+        let still_listed = self
+            .selected
+            .as_ref()
+            .is_some_and(|selected| rows.contains(selected));
+        if still_listed {
+            return;
+        }
+        let Some(last) = rows.len().checked_sub(1) else {
+            self.selected = None;
+            return;
+        };
+        self.selected = Some(rows[was_at.unwrap_or(0).min(last)].clone());
+    }
+}

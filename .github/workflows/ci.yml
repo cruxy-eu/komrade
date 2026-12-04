@@ -103,8 +103,9 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install --yes tmux
       - run: just test
 
-  # The window of komrade HQ builds on macOS alone: on another system `komrade_hq` holds none of it,
-  # so the jobs above lint and test the rest of that crate, and this one the window.
+  # The window of komrade HQ and the views of its features build on macOS alone: on another system `komrade_hq`
+  # and the feature `ui` of its feature crates hold none of it, so the jobs above lint and test the rest of
+  # those crates, and this one the window and the views.
   hq:
     runs-on: macos-latest
     steps:

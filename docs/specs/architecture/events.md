@@ -51,7 +51,7 @@ flowchart LR
 - **A reaction is an input.**
   What a feature does about another feature's event goes through its own `handle`, like everything else it does.
 - **The app has a root too.**
-  `komrade_hq` wires what the live streams of the daemon bring to the inputs of `komrade_hq_state`, the same way.
+  `komrade_hq` holds the features of the app side by side, hands what the live streams of the daemon bring to their inputs, and routes their events the same way: see [the app is features and a root](crates.md#the-app-is-features-and-a-root).
 
 The bus of the daemon carries one enum, `FeatureEvent`, with a variant for each feature that holds that feature's events.
 Review is the one feature that states events today, so the bus carries review's and no other.
