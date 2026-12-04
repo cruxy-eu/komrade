@@ -15,6 +15,7 @@
 //! | [`Row`], [`Attachment`] | A row of the inbox, and what can be attached to one. A row needs nothing attached. |
 //! | [`Change`], [`ChangeName`] | One change, as a subject that a client follows while it looks at it, and what names it. |
 //! | [`ChangeContent`], [`ContentChange`] | The live state of a change, and what one part of it is now. |
+//! | [`ChangeFiles`], [`FilesAtHead`], [`ChangedFile`] | The commits and the files of a change at its head, each file with its patch, or why they are not there. |
 //!
 //! ```
 //! use komrade_control_api::OperationRequest;
@@ -32,7 +33,10 @@ mod change;
 mod inbox;
 mod operation;
 
-pub use change::{Change, ChangeContent, ChangeName, ChangeSummary, ContentChange, StackPlace};
+pub use change::{
+    Change, ChangeContent, ChangeFiles, ChangeName, ChangeSummary, ChangedFile, Commit,
+    ContentChange, FetchFailure, FileStatus, FilesAtHead, StackPlace,
+};
 
 pub use inbox::{
     Attachment, Checks, Concern, ForgeError, Group, Inbox, InboxChange, PullRequest, Row, Source,

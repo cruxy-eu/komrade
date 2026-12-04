@@ -145,7 +145,7 @@ mod tests {
         Attachment, BranchName, ChangeId, ForgeHost, RowId, RowsStated, SourceId, StatedRow,
     };
     use komrade_review_client::{ChangeName, ReviewClient};
-    use komrade_review_memory::{MemoryFeed, MemoryRows};
+    use komrade_review_memory::{MemoryClones, MemoryFeed, MemoryRows};
     use komrade_review_server::Titled;
     use tokio::net::UnixListener;
 
@@ -159,11 +159,17 @@ mod tests {
     struct Memory {
         row_sources: BTreeMap<SourceId, Titled<MemoryRows>>,
         forges: BTreeMap<ForgeHost, Titled<MemoryFeed>>,
+        clones: MemoryClones,
     }
 
     impl ReviewContext for Memory {
         type Rows = MemoryRows;
         type Forge = MemoryFeed;
+        type Clones = MemoryClones;
+
+        fn clones(&self) -> &MemoryClones {
+            &self.clones
+        }
 
         fn row_sources(&self) -> &BTreeMap<SourceId, Titled<MemoryRows>> {
             &self.row_sources
@@ -209,6 +215,7 @@ mod tests {
                 Titled::new("Sessions", rows),
             )]),
             forges: BTreeMap::new(),
+            clones: MemoryClones::default(),
         };
         let bus = MemoryBus::default();
         let mut heard = bus.subscribe().await.unwrap();

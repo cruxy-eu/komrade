@@ -18,6 +18,7 @@ komrade_control_server.workspace = true
 komrade-daemon.workspace = true
 komrade_events.workspace = true
 komrade_review.workspace = true
+komrade_review_git.workspace = true
 komrade_review_github.workspace = true
 komrade_review_server.workspace = true
 komrade-dirs.workspace = true

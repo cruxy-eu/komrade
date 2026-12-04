@@ -13,11 +13,16 @@ use komrade_review::{
     Review, SourceStatus, StackPlace,
 };
 
-/// What review said became of followed changes, among what it returned, in order.
+/// What review said became of followed changes, among what it returned, in order: what the inbox says of each,
+/// and that one left. How their files stand is another set of scenarios.
 fn updates(outputs: &[Output]) -> Vec<(ChangeId, ChangeUpdate)> {
     outputs
         .iter()
         .filter_map(|output| match output {
+            Output::PublishChange {
+                update: ChangeUpdate::Files(_),
+                ..
+            } => None,
             Output::PublishChange { change, update } => Some((change.clone(), update.clone())),
             _ => None,
         })
@@ -334,16 +339,14 @@ fn a_forge_is_handed_the_pull_requests_that_someone_follows_each_time_that_set_c
     );
 
     let first = review.handle(follow(&one, 1), scene.at(2));
-    assert_eq!(
-        first,
-        [Output::LookAt {
-            host: Scene::host(),
-            pull_requests: vec![PullRequestId {
-                repository: widgets.clone(),
-                number: PullRequestNumber::new(1).unwrap(),
-            }],
-        }]
-    );
+    assert!(first.contains(&Output::LookAt {
+        host: Scene::host(),
+        pull_requests: vec![PullRequestId {
+            repository: widgets.clone(),
+            number: PullRequestNumber::new(1).unwrap(),
+        }],
+    }));
+    assert_eq!(looks(&first), [vec![1]]);
     // A second follower of the same change looks at nothing new.
     assert_eq!(
         looks(&review.handle(follow(&one, 2), scene.at(2))),

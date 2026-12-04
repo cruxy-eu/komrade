@@ -8,6 +8,9 @@
 //! of someone else that asks for my review. Next to them are a fix whose checks still run, and a draft.
 //! `gadgets` has a worktree with no pull request, and a pull request with no row: that one is not listed.
 //! Two rows have nothing attached at all.
+//!
+//! The clones are in memory too: they hold the head of each pull request of `widgets`, with a commit or two
+//! and a patch that is written out in `seeds/`, so every one of them shows a diff and nothing is fetched.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -15,11 +18,11 @@ use std::path::PathBuf;
 use chrono::TimeZone;
 use komrade_kernel::{Repository, SessionId};
 use komrade_review::{
-    Attachment, BranchName, ChangeId, Checks, CommitId, Concern, FetchSource, ForgeHost, GroupId,
-    PullRequestNumber, PullRequestSummary, RowId, RowsStated, SourceId, StatedGroup, StatedRow,
-    Timestamp,
+    Attachment, BranchName, ChangeDiff, ChangeId, Checks, Commit, CommitId, CommitRange, Concern,
+    FetchSource, ForgeHost, GroupId, PullRequestNumber, PullRequestSummary, RowId, RowsStated,
+    SourceId, StatedGroup, StatedRow, Timestamp,
 };
-use komrade_review_memory::{MemoryFeed, MemoryRows};
+use komrade_review_memory::{MemoryClones, MemoryFeed, MemoryHead, MemoryRows};
 use komrade_review_server::{ReviewContext, Titled};
 
 /// The host of the seeded forge.
@@ -35,11 +38,17 @@ const SOMEONE_ELSE: &str = "robin";
 pub struct DevReview {
     row_sources: BTreeMap<SourceId, Titled<MemoryRows>>,
     forges: BTreeMap<ForgeHost, Titled<MemoryFeed>>,
+    clones: MemoryClones,
 }
 
 impl ReviewContext for DevReview {
     type Rows = MemoryRows;
     type Forge = MemoryFeed;
+    type Clones = MemoryClones;
+
+    fn clones(&self) -> &MemoryClones {
+        &self.clones
+    }
 
     fn row_sources(&self) -> &BTreeMap<SourceId, Titled<MemoryRows>> {
         &self.row_sources
@@ -190,7 +199,20 @@ struct Seed {
     /// The digit that its head commit is made of.
     head_commit: char,
     checks: Checks,
+    /// What it changes, as the clones hold it. A pull request without it has a head that cannot be fetched.
+    diff: Option<SeededDiff>,
 }
+
+/// What a seeded pull request changes.
+struct SeededDiff {
+    /// The first line of the message of each of its commits, the oldest first.
+    commits: &'static [&'static str],
+    /// Its diff, as git would write it.
+    patch: &'static str,
+}
+
+/// The digit that the commit every seeded head is compared with is made of.
+const MERGE_BASE: char = '0';
 
 const ALL_PASSED: Checks = Checks {
     passed: 4,
@@ -209,6 +231,10 @@ const SEEDS: [Seed; 6] = [
         base: "main",
         head_commit: 'd',
         checks: ALL_PASSED,
+        diff: Some(SeededDiff {
+            commits: &["Add the auth middleware", "Ask for a session on /widgets"],
+            patch: include_str!("../seeds/auth.patch"),
+        }),
     },
     Seed {
         repository: WIDGETS,
@@ -220,6 +246,10 @@ const SEEDS: [Seed; 6] = [
         base: "feat/auth",
         head_commit: 'a',
         checks: ALL_PASSED,
+        diff: Some(SeededDiff {
+            commits: &["Add the login form"],
+            patch: include_str!("../seeds/login.patch"),
+        }),
     },
     Seed {
         repository: WIDGETS,
@@ -235,6 +265,10 @@ const SEEDS: [Seed; 6] = [
             failed: 1,
             running: 0,
         },
+        diff: Some(SeededDiff {
+            commits: &["Let a session last a month", "Add the checkbox"],
+            patch: include_str!("../seeds/remember-me.patch"),
+        }),
     },
     Seed {
         repository: WIDGETS,
@@ -250,6 +284,10 @@ const SEEDS: [Seed; 6] = [
             failed: 0,
             running: 1,
         },
+        diff: Some(SeededDiff {
+            commits: &["Give up on a request that takes too long"],
+            patch: include_str!("../seeds/api-timeout.patch"),
+        }),
     },
     Seed {
         repository: WIDGETS,
@@ -265,6 +303,10 @@ const SEEDS: [Seed; 6] = [
             failed: 0,
             running: 0,
         },
+        diff: Some(SeededDiff {
+            commits: &["Remove the first importer"],
+            patch: include_str!("../seeds/cleanup.patch"),
+        }),
     },
     Seed {
         repository: GADGETS,
@@ -276,6 +318,7 @@ const SEEDS: [Seed; 6] = [
         base: "main",
         head_commit: 'f',
         checks: ALL_PASSED,
+        diff: None,
     },
 ];
 
@@ -291,8 +334,41 @@ impl DevReview {
         Self {
             row_sources: BTreeMap::from([(SourceId::new("seeds"), Titled::new("Seeds", seeds))]),
             forges: BTreeMap::from([(forge, Titled::new("GitHub, seeded", feed))]),
+            clones: MemoryClones::new(SEEDS.iter().filter_map(head)),
         }
     }
+}
+
+/// The commit that is made of `digit`.
+fn commit(digit: char) -> CommitId {
+    CommitId::new(&digit.to_string().repeat(40)).expect("a commit")
+}
+
+/// The head of a seeded pull request as the clones hold it, when the seed says what it changes.
+fn head(seed: &Seed) -> Option<MemoryHead> {
+    let diff = seed.diff.as_ref()?;
+    let commits = diff.commits.iter().enumerate().map(|(at, title)| Commit {
+        // The last commit is the head, and the ones before it have a name that is theirs alone.
+        id: if at + 1 == diff.commits.len() {
+            commit(seed.head_commit)
+        } else {
+            CommitId::new(&format!("{at:0>39}{}", seed.head_commit)).expect("a commit")
+        },
+        title: (*title).to_owned(),
+        author: seed.author.to_owned(),
+        authored_at: seeded_at(),
+    });
+    Some(MemoryHead {
+        repository: seed.repository.parse().expect("a repository"),
+        range: CommitRange {
+            base: commit(MERGE_BASE),
+            head: commit(seed.head_commit),
+        },
+        diff: ChangeDiff {
+            commits: commits.collect(),
+            patch: diff.patch.to_owned(),
+        },
+    })
 }
 
 /// The summary of a seeded pull request. One that I did not open asks for my review.
@@ -305,7 +381,7 @@ fn pull_request(seed: &Seed) -> PullRequestSummary {
         author: seed.author.to_owned(),
         draft: seed.draft,
         head: BranchName::new(seed.head).expect("a branch name"),
-        head_commit: CommitId::new(&seed.head_commit.to_string().repeat(40)).expect("a commit"),
+        head_commit: commit(seed.head_commit),
         base: BranchName::new(seed.base).expect("a branch name"),
         from_fork: false,
         checks: seed.checks,
@@ -334,9 +410,88 @@ fn seeded_at() -> Timestamp {
 
 #[cfg(test)]
 mod tests {
-    use komrade_review::{Delivery, Input, Review, ReviewConfig, Row};
+    use komrade_review::{
+        ChangeFiles, Clones, Delivery, HeadToFetch, Input, Review, ReviewConfig, Row,
+    };
 
     use super::*;
+
+    #[tokio::test]
+    async fn every_pull_request_of_a_seeded_row_has_files_that_review_reads() {
+        let seeded = DevReview::seeded();
+        let seeds = SourceId::new("seeds");
+        let forge = ForgeHost::new(FORGE).unwrap();
+        let mut review = Review::new(ReviewConfig::new(
+            [(seeds.clone(), "Seeds".to_owned())],
+            [(forge.clone(), "GitHub, seeded".to_owned())],
+        ));
+        let stated = RowsStated {
+            as_of: seeded_at(),
+            rows: rows(),
+        };
+        review.handle(
+            Input::RowsStated {
+                source: seeds,
+                stated,
+            },
+            seeded_at(),
+        );
+        review.handle(
+            Input::Delivered(Delivery {
+                host: forge,
+                pull_requests: SEEDS.iter().map(pull_request).collect(),
+            }),
+            seeded_at(),
+        );
+
+        let mut read = Vec::new();
+        for seed in SEEDS.iter().filter(|seed| seed.repository == WIDGETS) {
+            let summary = pull_request(seed);
+            let change = ChangeId {
+                repository: summary.repository.clone(),
+                branch: summary.head.clone(),
+            };
+            let followers = Input::ChangeFollowersChanged {
+                change: change.clone(),
+                followers: 1,
+            };
+            review.handle(followers, seeded_at());
+            let wanted = HeadToFetch {
+                repository: summary.repository.clone(),
+                source: summary.fetch.clone(),
+                head: summary.head_commit.clone(),
+                base: summary.base.clone(),
+            };
+            let range = seeded
+                .clones
+                .fetch(&wanted)
+                .await
+                .expect("the head is held");
+            let diff = seeded
+                .clones
+                .read(&summary.repository, &range)
+                .await
+                .expect("the head is read");
+            review.handle(
+                Input::Fetched {
+                    change: change.clone(),
+                    range,
+                    diff,
+                },
+                seeded_at(),
+            );
+            let ChangeFiles::Ready(files) = &review.content(&change).expect("a row names it").files
+            else {
+                panic!("the patch of #{} is no diff", seed.number);
+            };
+            read.push((seed.number, files.commits.len(), files.files.len()));
+        }
+
+        assert_eq!(
+            read,
+            [(11, 2, 2), (12, 1, 2), (14, 2, 2), (9, 1, 2), (15, 1, 2)]
+        );
+    }
 
     fn titles(rows: &[Row]) -> Vec<&str> {
         rows.iter().map(|row| row.title.as_str()).collect()

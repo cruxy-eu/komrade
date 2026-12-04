@@ -98,14 +98,29 @@ impl Patch {
     /// A [`PatchError`] when a hunk has no file, a header that cannot be read, or other lines than its header
     /// counts, and when nothing says which file a header is about.
     pub fn parse(text: &str) -> Result<Self, PatchError> {
+        let files = Self::split(text)?.into_iter().map(|(file, _)| file);
+        Ok(Self {
+            files: files.collect(),
+        })
+    }
+
+    /// Reads `text` as a patch, and returns each of its files with the part of `text` that is about it:
+    /// the patch of that file alone, which reads by itself.
+    ///
+    /// The parts are in the order of the patch. What stands before the first file is in none of them.
+    ///
+    /// # Errors
+    ///
+    /// As [`parse`](Self::parse).
+    pub fn split(text: &str) -> Result<Vec<(FilePatch, &str)>, PatchError> {
         let lines: Vec<&str> = text.lines().collect();
-        let mut files = Vec::new();
+        let mut files: Vec<(FilePatch, usize, usize)> = Vec::new();
         let mut open: Option<Draft> = None;
         let mut at = 0;
         while let Some(&line) = lines.get(at) {
             let number = at + 1;
             if let Some(sides) = line.strip_prefix(GIT_HEADER) {
-                close(open.take(), &mut files)?;
+                close(open.take(), at, &mut files)?;
                 open = Some(Draft {
                     named: path::of_both_sides(sides),
                     ..Draft::at(number)
@@ -115,7 +130,7 @@ impl Patch {
                 // Git names the sides of a file once, before its hunks. In a patch of another tool nothing else
                 // starts a file, so sides that come after hunks start the next one.
                 if open.as_ref().is_none_or(|file| !file.hunks.is_empty()) {
-                    close(open.take(), &mut files)?;
+                    close(open.take(), at, &mut files)?;
                 }
                 let file = open.get_or_insert_with(|| Draft::at(number));
                 file.old = Some(old);
@@ -130,7 +145,7 @@ impl Patch {
                 file.last_hunk = number;
                 at = after;
             } else if line == SIGNATURE {
-                close(open.take(), &mut files)?;
+                close(open.take(), at, &mut files)?;
                 at += 1;
             } else {
                 if let Some(file) = &mut open {
@@ -139,8 +154,21 @@ impl Patch {
                 at += 1;
             }
         }
-        close(open, &mut files)?;
-        Ok(Self { files })
+        close(open, lines.len(), &mut files)?;
+        // Where each line starts in `text`, and where the text ends: a part is cut out of the text as it is.
+        let starts: Vec<usize> = text
+            .split_inclusive('\n')
+            .scan(0, |start, line| {
+                let at = *start;
+                *start += line.len();
+                Some(at)
+            })
+            .chain([text.len()])
+            .collect();
+        Ok(files
+            .into_iter()
+            .map(|(file, first, end)| (file, &text[starts[first]..starts[end]]))
+            .collect())
     }
 
     pub fn files(&self) -> &[FilePatch] {
@@ -323,9 +351,15 @@ impl Draft {
     }
 }
 
-fn close(open: Option<Draft>, files: &mut Vec<FilePatch>) -> Result<(), PatchError> {
+/// Closes the file that is open, when one is: its lines end before the line `end`, counted from 0.
+fn close(
+    open: Option<Draft>,
+    end: usize,
+    files: &mut Vec<(FilePatch, usize, usize)>,
+) -> Result<(), PatchError> {
     if let Some(file) = open {
-        files.push(file.close()?);
+        let first = file.line - 1;
+        files.push((file.close()?, first, end));
     }
     Ok(())
 }

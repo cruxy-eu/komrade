@@ -1,5 +1,6 @@
 //! What one change is now, for whoever has it open: the live state of a change.
 
+use crate::files::ChangeFiles;
 use crate::pull_request::PullRequestSummary;
 use crate::row::StackPlace;
 use crate::source::Source;
@@ -11,6 +12,8 @@ use crate::vocabulary::BranchName;
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ChangeContent {
     pub summary: ChangeSummary,
+    /// Its commits and its files, or why they are not there.
+    pub files: ChangeFiles,
 }
 
 /// What the inbox says of a change, for the one who has it open: its base, the pull request of its branch,
@@ -30,8 +33,10 @@ pub struct ChangeSummary {
 /// What became of a change that someone follows: one part of its live state, whole, or that it left.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ChangeUpdate {
-    /// What the inbox says of it now. It is by far the larger of the two, so it is kept apart.
+    /// What the inbox says of it now. It is by far the largest of them, so it is kept apart.
     Summary(Box<ChangeSummary>),
+    /// How its commits and its files stand now.
+    Files(ChangeFiles),
     /// No row of the inbox names its branch any more.
     Left,
 }

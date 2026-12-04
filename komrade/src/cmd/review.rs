@@ -1,7 +1,7 @@
 //! Review's parts, as `komrade daemon` builds them and mounts review over them.
 
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use komrade_control_server::ControlServerConfiguration;
 use komrade_daemon::{CheckoutReporter, Control};
@@ -9,6 +9,7 @@ use komrade_events::MemoryBus;
 use komrade_github::{GitHubClient, GitHubClientConfig};
 use komrade_machine::prelude::*;
 use komrade_review::{ForgeHost, SourceId};
+use komrade_review_git::{GitClones, GitClonesConfiguration};
 use komrade_review_github::{GitHubFeed, GitHubFeedConfig};
 use komrade_review_server::{ReviewContext, Titled};
 use serde::Deserialize;
@@ -21,16 +22,23 @@ const SESSIONS: (&str, &str) = ("sessions", "Sessions");
 /// What the inbox calls GitHub.
 const GITHUB: &str = "GitHub";
 
-/// The sources of review on this machine: its worktrees and sessions for the rows,
-/// and GitHub alone for the pull requests, until another kind of forge has an adapter.
+/// The parts of review on this machine: its worktrees and sessions for the rows,
+/// GitHub alone for the pull requests, until another kind of forge has an adapter,
+/// and review's own clones on disk for the commits and the diffs.
 struct Sources {
     row_sources: BTreeMap<SourceId, Titled<CheckoutReporter>>,
     forges: BTreeMap<ForgeHost, Titled<GitHubFeed>>,
+    clones: GitClones,
 }
 
 impl ReviewContext for Sources {
     type Rows = CheckoutReporter;
     type Forge = GitHubFeed;
+    type Clones = GitClones;
+
+    fn clones(&self) -> &GitClones {
+        &self.clones
+    }
 
     fn row_sources(&self) -> &BTreeMap<SourceId, Titled<CheckoutReporter>> {
         &self.row_sources
@@ -81,15 +89,24 @@ impl ReviewSettings {
 }
 
 /// The control plane of the daemon, with review mounted over the worktrees and sessions of this machine,
-/// which `checkouts` states, and over GitHub's feed.
+/// which `checkouts` states, over GitHub's feed, and over review's own clones in the directory `clones`.
 ///
-/// Nothing reaches GitHub here: the feed asks once someone follows review.
+/// Nothing reaches GitHub here: the feed asks once someone follows review, and a head is fetched once someone
+/// follows its change. Git then fetches from GitHub with the login of `gh`, as the feed asks with it.
 /// Without an HTTP client review has no forge, and its rows have no pull request.
-pub async fn control(config_file: &Path, checkouts: CheckoutReporter) -> Result<Control, CmdError> {
+pub async fn control(
+    config_file: &Path,
+    clones: PathBuf,
+    checkouts: CheckoutReporter,
+) -> Result<Control, CmdError> {
     let settings = ReviewSettings::load(config_file)?;
     let github = GitHubClientConfig::default();
     let host = ForgeHost::new(&github.host)
         .or_raise(|| CmdError::failed("GitHub's host is no host of a forge"))?;
+    let clones = GitClones::new(GitClonesConfiguration {
+        git_options: github.git_credentials(),
+        ..GitClonesConfiguration::new(clones)
+    });
     let mut forges = BTreeMap::new();
     match GitHubClient::new(github) {
         Ok(github) => {
@@ -106,6 +123,7 @@ pub async fn control(config_file: &Path, checkouts: CheckoutReporter) -> Result<
     let sources = Sources {
         row_sources: BTreeMap::from([(SourceId::new(id), Titled::new(title, checkouts))]),
         forges,
+        clones,
     };
     Control::with_review(
         ControlServerConfiguration::default(),

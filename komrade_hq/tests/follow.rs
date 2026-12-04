@@ -21,7 +21,7 @@ use komrade_review::{
     Timestamp,
 };
 use komrade_review_client::SourceStatus;
-use komrade_review_memory::{MemoryFeed, MemoryRows};
+use komrade_review_memory::{MemoryClones, MemoryFeed, MemoryRows};
 use komrade_review_server::{ReviewContext, ReviewServer, Titled};
 use tempfile::TempDir;
 use tokio::net::UnixListener;
@@ -40,11 +40,17 @@ const PATIENCE: Duration = Duration::from_secs(30);
 struct Memory {
     row_sources: BTreeMap<SourceId, Titled<MemoryRows>>,
     forges: BTreeMap<ForgeHost, Titled<MemoryFeed>>,
+    clones: MemoryClones,
 }
 
 impl ReviewContext for Memory {
     type Rows = MemoryRows;
     type Forge = MemoryFeed;
+    type Clones = MemoryClones;
+
+    fn clones(&self) -> &MemoryClones {
+        &self.clones
+    }
 
     fn row_sources(&self) -> &BTreeMap<SourceId, Titled<MemoryRows>> {
         &self.row_sources
@@ -128,6 +134,7 @@ fn serve(socket: &Path, run: u64, rows: &MemoryRows, feed: &MemoryFeed) -> Contr
     let memory = Memory {
         row_sources: BTreeMap::from([(SourceId::new("rows"), Titled::new("Rows", rows.clone()))]),
         forges: BTreeMap::from([(forge(), Titled::new("Example", feed.clone()))]),
+        clones: MemoryClones::default(),
     };
     let (review, _events) = ReviewServer::start(memory, RunId::from_random_bits(run));
     let mut plane = ControlPlane::new(ControlServerConfiguration::default());

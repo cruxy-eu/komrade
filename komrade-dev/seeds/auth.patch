@@ -1,0 +1,40 @@
+diff --git a/src/auth/middleware.rs b/src/auth/middleware.rs
+new file mode 100644
+index 0000000..3b1c2d4
+--- /dev/null
++++ b/src/auth/middleware.rs
+@@ -0,0 +1,13 @@
++//! Lets a request through when it carries a session.
++
++use crate::auth::session::Session;
++use crate::http::{Request, Response, Status};
++
++/// Answers `401` to a request that carries no session.
++pub fn require_session(request: &Request) -> Result<Session, Response> {
++    let token = request
++        .header("authorization")
++        .and_then(|value| value.strip_prefix("Bearer "))
++        .ok_or_else(|| Response::status(Status::Unauthorized))?;
++    Session::find(token).ok_or_else(|| Response::status(Status::Unauthorized))
++}
+diff --git a/src/server.rs b/src/server.rs
+index 7a8b9c0..1d2e3f4 100644
+--- a/src/server.rs
++++ b/src/server.rs
+@@ -1,5 +1,6 @@
+ //! The routes of the API.
+ 
++use crate::auth::middleware::require_session;
+ use crate::http::{Request, Response};
+ 
+ pub fn route(request: &Request) -> Response {
+@@ -12,5 +13,8 @@ pub fn route(request: &Request) -> Response {
+     match request.path() {
+         "/health" => Response::ok("up"),
+-        "/widgets" => widgets::list(),
++        "/widgets" => match require_session(request) {
++            Ok(session) => widgets::list(&session),
++            Err(refused) => refused,
++        },
+         _ => Response::not_found(),
+     }

@@ -24,9 +24,10 @@ use komrade_control_client::{
 };
 
 pub use komrade_review_api::{
-    Attachment, Change, ChangeContent, ChangeName, ChangeSummary, Checks, Concern, ContentChange,
-    ForgeError, Group, Inbox, InboxChange, PullRequest, Refresh, RefreshError, Review, Row, Source,
-    SourceStatus, StackPlace, Timestamp,
+    Attachment, Change, ChangeContent, ChangeFiles, ChangeName, ChangeSummary, ChangedFile, Checks,
+    Commit, Concern, ContentChange, FetchFailure, FileStatus, FilesAtHead, ForgeError, Group,
+    Inbox, InboxChange, PullRequest, Refresh, RefreshError, Review, Row, Source, SourceStatus,
+    StackPlace, Timestamp,
 };
 
 /// The live stream of review: a snapshot of the inbox, then what its sources and each of its groups are now.
