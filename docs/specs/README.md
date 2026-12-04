@@ -96,7 +96,7 @@ The specs describe the target.
 
 | Milestone | What it brings |
 |---|---|
-| 1. What my sessions changed | The inbox of the pull requests that concern me, with their stacks, each one's diff from git, the overview, and what is new since my last look. |
+| 1. What my sessions changed | The inbox of my sessions and worktrees, each with its pull request and its stack, the diff of each from git, the overview, and what is new since my last look. |
 | 2. Reviews | Comments, suggestions, threads and verdicts, kept by komrade, and handed to the session that wrote the code. |
 | 3. The fleet | Sessions on other machines, and their diffs. |
 | Later | Forgejo, which tells komrade what changes. |

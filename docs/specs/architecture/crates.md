@@ -181,7 +181,7 @@ The view of a feature of the app is in the crate of that feature, behind its fea
 | `komrade_review_github` | GitHub as a [forge](../domains/changes.md#forges) of review. It fills the contracts of a forge for `github.com`: the [feed](../domains/changes.md#githubs-feed), the forge's part of the [content](../domains/reviewing.md#content) of a pull request, and later merging. GitHub cannot tell komrade anything without a webhook, so its feed asks, with one GraphQL query, when review says that someone looks: when it starts to work, when a pull request is opened on a review screen, and when it is asked to. It has no timer. It asks in rounds, one at a time: the two lists of what concerns me, each pull request whole, page after page up to `review.pull_request_limit`, and it holds nothing between two rounds. It reaches GitHub through `komrade-github` alone: it runs no `gh` and opens no connection. It turns what GitHub says into review's words, and what GitHub refuses into the errors of the contracts. It takes no review: no contract hands it one. Which requests an event leads to, and what an answer changes in the set it holds, is sans-IO code. This crate does IO. | `komrade_review`, `komrade-github`, `komrade-kernel` |
 | `komrade_review_forgejo` | Later. Forgejo as a forge of review: the same contracts for each Forgejo host of `[review.forges]`, over Forgejo's API, with the token the configuration names. Its [feed](../domains/changes.md#forgejos-feed) is told: it asks once when it starts to work, and applies the webhooks that the daemon hands it after that. It hands the daemon the route that takes them. This crate does IO. | `komrade_review`, `komrade-kernel` |
 
-`komrade_review` depends on `komrade_review_diff` from [the step that brings it the files of a change](../plan.md#12-the-diff-from-git).
+`komrade_review` depends on `komrade_review_diff` from [the step that brings it the files of a change](../plan.md#14-the-files-of-a-change-from-git).
 Until then its row does not list it: the [`dependencies` check](#checks) holds a row to what its crate builds with.
 
 Review has two kinds of source, and each adapter has one way to what it reads:
@@ -259,7 +259,7 @@ The last column says what komrade HQ changes in them; "nothing" means that no st
 `komrade-daemon` depends on `komrade_control_api`, `komrade_control_server`, `komrade_review`, `komrade_review_server` and `komrade_events`.
 `komrade` adds `komrade_review_github`, `komrade_review_server` for the context it writes, `komrade_control_server` for its configuration and `komrade_events` for the bus it builds.
 With their steps it adds `komrade_review_git`, `komrade_workspace` and `komrade_workspace_sqlite`, and later `komrade_review_forgejo`.
-`komrade-dev` adds `komrade_review_memory`, `komrade_review_server` for the context it writes, `komrade_control_server` for its configuration and `komrade_events` for the bus it builds, and `komrade_workspace` from step 13.
+`komrade-dev` adds `komrade_review_memory`, `komrade_review_server` for the context it writes, `komrade_control_server` for its configuration and `komrade_events` for the bus it builds, and `komrade_workspace` from step 16.
 
 - **The picker's path is not touched.**
   `komrade-session-picker`, the overview in `komrade-daemon`, the workspace in `komrade-machine`, the cache in `komrade-github` and the menu bar item's switch for polling GitHub stay exactly as they are.

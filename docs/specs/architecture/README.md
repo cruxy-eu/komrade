@@ -243,7 +243,7 @@ The design holds for more, because of where each fact lives.
 - **Review is followed where I sit.**
   The app follows the review of its home daemon, and that daemon asks the forges and keeps the clones.
 - **A session on another machine is a label.**
-  Once [the fleet is in the inbox](../plan.md#19-the-fleet-in-the-inbox), the fleet says which session works on which branch, on whichever machine, and review shows it next to the change.
+  Once [the fleet is in the inbox](../plan.md#27-the-fleet-in-the-inbox), the fleet says which session works on which branch, on whichever machine, and review shows it next to the change.
 - **A daemon has one workspace.**
   My reviews and my marks are kept by the daemon the app talks to, in its [workspace](../domains/reviewing.md#the-workspace).
   The daemon of the machine that a [factory](../domains/factory.md) names, later, keeps that factory's issues in its own.
@@ -257,7 +257,7 @@ The design holds for more, because of where each fact lives.
   Its home reaches the fleet for it.
 
 Actions on a session of another machine, such as opening it or sending it my review, go to the fleet, not to review.
-They wait for the fleet's own work: see [the plan](../plan.md#19-the-fleet-in-the-inbox).
+They wait for the fleet's own work: see [the plan](../plan.md#27-the-fleet-in-the-inbox).
 
 ## What is kept
 

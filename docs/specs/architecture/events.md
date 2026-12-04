@@ -57,7 +57,7 @@ The bus of the daemon carries one enum, `FeatureEvent`, with a variant for each 
 Review is the one feature that states events today, so the bus carries review's and no other.
 What review shows does not come over the bus: a source of rows and the feed of a forge are [contracts of review](crates.md#the-contracts-of-review), streams that the edge follows.
 `komrade-daemon` fills the first with the worktrees and sessions that its overview knows, as its `CheckoutReporter`.
-With [the sessions feature](../plan.md#16-the-sessions-feature), the fleet states its own events, and the root's `match` maps them into the inputs of whoever they concern, so no feature names another.
+With [the sessions feature](../plan.md#24-the-sessions-feature), the fleet states its own events, and the root's `match` maps them into the inputs of whoever they concern, so no feature names another.
 
 Whatever states something states the whole of it, with its moment.
 Whoever takes it holds the newest: the same set twice changes nothing, and an older one that arrives after a newer one is left out.

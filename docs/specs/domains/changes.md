@@ -263,7 +263,7 @@ Review speaks to a forge through two contracts, and knows nothing of what is beh
   What I say about a change is [komrade's own](reviewing.md#reviews), and stays there.
 - **Merging is the one thing review asks a forge to do**, and only because the forge is where a pull request merges.
   It is a third contract, `PullRequestMerge`, that an adapter may leave out.
-  It comes [late](../plan.md#18-merging-through-a-forge), and nothing else needs it.
+  It comes [late](../plan.md#26-merging-through-a-forge), and nothing else needs it.
 - **With no forge, the rows have no pull request.**
   A forge that cannot be reached leaves what it last said, and every diff that was fetched.
 
@@ -313,7 +313,7 @@ It asks through `komrade-github`, with the login that crate has, and with one Gr
 |---|---|
 | The inbox gets its first follower: HQ opens | Which open pull requests I opened, and which ask for my review. |
 | The window of HQ comes to the front | The same. The app sends `refresh` for it. |
-| A change gets its first follower: its review screen opens | That pull request, and the checks of its head. |
+| A change gets its first follower: its review screen opens | The same, unless a round runs: a round brings that pull request with every other one. |
 | I press refresh | Everything above, for what is followed. |
 
 Asking for the pull requests that concern me is one **round**, and a round ends with one delivery of the whole set.
@@ -354,8 +354,9 @@ sequenceDiagram
   A->>R: Delivered, the whole set
   Q->>R: follows the change of pull request 104
   R->>A: look at pull request 104
-  A->>G: pull request 104, and its checks?
-  G-->>A: pull request 104, as it is now
+  A->>G: the same query
+  G-->>A: both lists, with pull request 104 as it is now
+  A->>R: Delivered, the whole set
   Q->>R: closes its window
   R->>A: rest
 ```
@@ -380,7 +381,7 @@ Two things can replace this adapter later, behind the same contract, and nothing
 ### Forgejo's feed
 
 A Forgejo on the home network reaches the daemon, so it tells.
-Its adapter comes [later](../plan.md#20-forgejo).
+Its adapter comes [later](../plan.md#28-forgejo).
 
 - **The daemon takes its webhooks** on a listener that the home network reaches, checks the signature of each, and hands it to the adapter.
 - **The adapter asks once when it starts to work**, and applies each delivery to the set it holds after that.

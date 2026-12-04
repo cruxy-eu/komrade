@@ -55,6 +55,7 @@ May review fetch the heads of unread pull requests before I open them?
 **Recommendation: yes, for as many as `review.fetch_ahead` says, 10, while the inbox is followed.**
 It is what makes a diff open at once, and what makes a pull request I did not open yet readable without the internet.
 Without it nothing is fetched until a review screen opens.
+It is due with [step 19](plan.md#19-fetching-ahead).
 
 #### Review's own clones
 
@@ -64,12 +65,43 @@ May review keep a bare clone of its own for each repository, in komrade's data d
 **Recommendation: yes.**
 It costs disk once for each repository, and one fetch for each new head.
 The other way is to fetch into the clones I work in: that writes refs into them, and komrade would have to find them, which is the scanning that is ruled out.
+It is due with [step 12](plan.md#12-reviews-clones), which builds those clones.
+
+#### A branch with no pull request
+
+The review screen is about the [change](domains/changes.md#change) that the selected row names, and its diff is read at the head of its pull request.
+A row can name a branch that has no pull request: a session that pushed nothing yet, a worktree I made by hand, and every branch of a repository that no forge knows.
+What does the screen show for it?
+
+**Recommendation: its diff, read from the commits that the clone on this machine has, when I open the row.**
+The source of the row knows the clone of its worktree already, and says where git finds the branch there, as a pull request says where its forge keeps its head.
+Review fetches that branch into its own clone when the row is opened and when I refresh, and reads the diff there, against the base that the row states.
+It needs no forge and no network, and it is the only way a repository with no forge shows a diff at all.
+[Step 22](plan.md#22-a-branch-with-no-pull-request) builds it, and no other step waits for it.
+
+This revises what was settled, so it wants a decision: "nothing reads the git state of a worktree", and "what is not pushed is not seen".
+It reads less than those sentences ruled out.
+It reads the commits of a branch, in the git directory of its clone, at the moment I look.
+It reads no working tree, so an edit that is not committed stays unseen, and it writes nothing into a clone of mine.
+Nothing watches a clone and nothing runs by the clock: the screen says how old what it shows is.
+
+Two things follow from the recommendation:
+
+- **A pull request takes over.**
+  Once a branch has a pull request, its change shows the head that its forge keeps, and a commit that was not pushed is not seen until it is.
+  A change then has one head, and a row never shows two diffs.
+- **Such a change is never unread.**
+  Nobody tells review that a branch of a clone moved, so its head is known as of my last look.
+
+The other way is to leave such a row without a diff: the screen says that no forge knows a pull request of it.
+That is what the steps before step 22 build.
+It is enough for as long as every agent opens a draft at once, in a repository that a forge knows.
 
 #### The session of a pull request
 
 Settled: the sessions are attached to the row of their worktree.
 The daemon states the worktrees and sessions that its overview knows as [rows](domains/changes.md#what-the-sessions-state), and review follows that source.
-With [the sessions feature](plan.md#16-the-sessions-feature) the fleet states them, and `T` opens the session.
+With [the sessions feature](plan.md#24-the-sessions-feature) the fleet states them, and `T` opens the session.
 Nothing reads the git state of a worktree for it.
 
 #### Where the convention for agents is written
@@ -144,7 +176,7 @@ What does that do: bring the terminal with its tmux session to the front, open a
 **Recommendation: ask the fleet to switch my tmux client to the session, as the picker does, and no terminal in the app.**
 The session is a tmux session, and tmux is where I work with it.
 A session on another machine opens as `komrade attach` will open it.
-The decision is due with [step 17](plan.md#17-sessions-in-the-app).
+The decision is due with [step 25](plan.md#25-sessions-in-the-app).
 
 #### How a session gets a review
 
@@ -251,7 +283,7 @@ A laptop sleeps and leaves the house, and a delivery sent then is lost.
 
 **Recommendation: straight to the daemon, healed by asking when HQ starts to follow and when I press refresh.**
 A small receiver at home that is always on would lose none, and is worth building only if this bites.
-It is due with [step 20](plan.md#20-forgejo).
+It is due with [step 28](plan.md#28-forgejo).
 
 ## Settled
 
@@ -298,7 +330,7 @@ These were put to Tom while the specs were written, or came from him.
 | The mesh stays exactly as it is. | Tom's relay already runs on his home network, so the fleet at home needs no internet today. The specs had proposed to move the relay and add local discovery. | [Without the internet](architecture/fleet.md#without-the-internet) |
 | Reviews, and later issues, belong to the machine the factory runs on; for now that is the daemon the app talks to. With several factories this is [open again](#where-reviews-live-with-several-factories). One workspace context defines all the stores, as in gaslightmq, and the first implementation is SQLite. No store is copied between daemons. | Tom: "factories/orchestrators will run on a certain machine, so reviews/issues belong there I think? Should we have a shared workspace context which defines all the stores, just like gaslightmq? For now it does not matter much yet; it can be stored in a sqlite for now." The specs had proposed that every daemon keeps the whole review store and syncs it. | [The workspace](domains/reviewing.md#the-workspace) |
 | There is one workspace context for all stores. When the factory comes back, its stores of issues and counters become stores of `WorkspaceContext`, and `komrade-store-sqlite` is folded into `komrade_workspace_sqlite`: one SQLite database and one crate. Until then review does not build on `komrade-store-sqlite`. | That crate stands on `komrade-issue`, `komrade-workflow`, `komrade-counter` and kibernetika, which stay out of review's path, and issues and reviews belong on the same machine. No step of the plan does it, since the factory is out of scope. | [The workspace context](architecture/crates.md#the-workspace-context) |
-| Merging is an optional action of a forge, in step 18. | Approved as proposed. | [Forges](domains/changes.md#forges) |
+| Merging is an optional action of a forge, in step 26. | Approved as proposed. | [Forges](domains/changes.md#forges) |
 | The fleet is declared: factories, with the machine each runs on, and sessions, with where they run, are declared once for the whole fleet and never in a file on a machine. A factory names its machine and its sessions run there; my own sessions can be placed on any machine. | Tom: "I do want to say: this factory runs on this machine, so its sessions go there. But my own sessions can get spread across machines. Sort of like Kubernetes." "I don't want the factory config to live on the daemon machine." | [The declared fleet, a sketch](architecture/fleet.md#the-declared-fleet-a-sketch) |
 | tmux stays the runtime: every session is a tmux session in a real worktree that I can attach to. Containers, sandboxes and a Kubernetes cluster are no goals. | Tom: "I want to keep my tmux." | [The declared fleet, a sketch](architecture/fleet.md#the-declared-fleet-a-sketch) |
 | The fleet model is recorded as a sketch and not designed in full; the work now is the control plane with reviews. | Tom: "okay, I guess we can stop here now and just focus on the control plane with the reviews." | [The declared fleet, a sketch](architecture/fleet.md#the-declared-fleet-a-sketch) |
@@ -320,7 +352,8 @@ The spec gives the reason.
 | HQ says which review is open by following the live stream of that change, and the content of a change arrives on it. | [Subject streams](architecture/control-plane.md#subject-streams) |
 | A diff is read in a bare clone that review keeps itself, and never in a clone I work in. | [Review's own clone](domains/changes.md#reviews-own-clone) |
 | The inbox groups by repository, under the name of the project. | [Groups](domains/changes.md#groups) |
-| Marks are review's own. The seen mark keeps the diff I saw, so "new since my last look" needs no forge and no old commits. | [Marks](domains/reviewing.md#marks) |
+| Marks are review's own, and are kept under the change: a repository and a branch, and never a row, a worktree or a pull request. The seen mark names the commits I saw, which review's clone keeps, so "new since my last look" needs no forge, and no diff is kept for a mark. | [Marks](domains/reviewing.md#marks) |
+| The review screen is about the change that the selected row names. A row that names no branch shows itself, and nothing is followed, fetched or marked for it. | [The review screen](plan.md#the-review-screen-from-step-11-on) |
 | New commits make a change unread. | [Read mark](domains/reviewing.md#read-mark) |
 | A thread is placed on a new diff by the text of its lines, and is outdated when they are gone. | [Where a thread sits](domains/reviewing.md#where-a-thread-sits) |
 | Review hears nothing of sessions in milestone 1. The session of a change comes back in milestone 2, as an event of the fleet that the daemon routes. | [Events](architecture/events.md) |

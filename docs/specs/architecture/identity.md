@@ -120,7 +120,7 @@ Two commits can have one state, after a rebase that changed nothing.
 
 | Named by a commit | Named by a state |
 |---|---|
-| The read mark: new commits make a change unread. | The seen mark, a review and a thread's anchor: what I saw is a diff, and a rebase gives the same diff another commit. |
+| The read mark: new commits make a change unread. The seen mark: the head I looked at and the commit it was compared with, which review's clone keeps, so the diff I saw is read again and none is kept for a mark. | A review and a thread's anchor: what I wrote about is a diff, and a rebase gives the same diff another commit. |
 
 ### Pull request number
 

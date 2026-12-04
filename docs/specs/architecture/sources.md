@@ -34,7 +34,7 @@ The other specs are written as it says; where one still says otherwise, this doc
 | [What runs when](#3-work-only-while-someone-looks) | Nothing while HQ is closed. The list of pull requests for the inbox, and the whole of one pull request for its review screen, which HQ says is open by following a stream of that change. |
 | [Where a diff comes from](#4-where-a-diff-comes-from) | Git, in a clone that review keeps itself: it fetches `pull/N/head` once for each new head, and every diff after that needs no network. |
 | [What changes in what is merged](#5-what-changes-in-what-is-merged) | Reading the git state of a worktree goes, and so do the checkouts inside review. The inbox becomes generic, a source of rows is a contract next to the feed, and the control plane gains a stream for one subject. |
-| [The plan](#6-the-plan) | Steps 10 to 14 are new, and milestone 1 ends with step 14. |
+| [The plan](#6-the-plan) | Steps 10 to 22 are new, and milestone 1 ends with step 22. |
 
 ```mermaid
 flowchart LR
@@ -260,7 +260,7 @@ A question goes to GitHub at these moments, and at no other:
 |---|---|
 | The inbox gets its first follower: HQ opens | Which open pull requests I opened, and which ask for my review. |
 | The window of HQ comes to the front | The same. The app sends `refresh` for it. |
-| A review screen opens: a change gets its first follower | That pull request, the checks of its head, and its description and timeline. |
+| A review screen opens: a change gets its first follower | The same, unless a round runs, so that pull request arrives with every other one. Then its description, its checks one by one and its timeline. |
 | I press refresh | Everything above, for what is followed. |
 
 Asking for the pull requests that concern me is one **round**, which ends with one delivery.
@@ -316,7 +316,7 @@ The points are spent each time, and they are far from the limit.
 ### Forgejo tells
 
 A Forgejo on the home network reaches the daemon, so it pushes.
-Its adapter, [later](../plan.md#20-forgejo), is the same contract filled the other way.
+Its adapter, [later](../plan.md#28-forgejo), is the same contract filled the other way.
 
 - **The daemon serves one route for webhooks**, on a listener of its own that the home network reaches.
   It checks the signature of each delivery against the secret of its hook, and hands it to the adapter of its forge.
@@ -386,7 +386,10 @@ A subject stream has the same messages, the same backlog and the same count of f
 It fills a contract of review, `Clones`.
 
 Every diff is now between two commits that a clone keeps.
-The seen mark could therefore name commits instead of keeping a diff of its own, and [step 13](../plan.md#13-read-unread-and-since-my-last-look) decides whether it does.
+The [seen mark](../domains/reviewing.md#seen-mark) therefore names commits, and keeps no diff of its own: [step 18](../plan.md#18-new-since-my-last-look) builds it so.
+
+This section is about a branch that has a pull request.
+Whether a branch with none shows a diff too, fetched into the same clone from the clone on the machine that its row names, is [a question for Tom](../open-questions.md#a-branch-with-no-pull-request), and [step 22](../plan.md#22-a-branch-with-no-pull-request) of the plan.
 
 ## 5. What changes in what is merged
 
@@ -430,7 +433,8 @@ What goes is reading the git state of a worktree, and what changes is shape.
 | The specs | `review.checkout_interval`, `review.local_change_interval`, `review.poll_interval`. | All three are gone. Review has no interval. |
 
 [Step 10](../plan.md#10-pull-requests-from-github) makes these changes, but for what a followed change needs.
-`look_at`, `Input::ChangeFollowersChanged`, `Output::LookAt`, the change as a subject and the subject streams of the control plane arrive together, with [step 11](../plan.md#11-the-review-screen-as-a-stream).
+The subject streams of the control plane arrive with [step 11](../plan.md#11-subject-streams-on-the-control-plane).
+`look_at`, `Input::ChangeFollowersChanged`, `Output::LookAt` and the change as a subject arrive together, with [step 13](../plan.md#13-the-change-as-a-subject-of-review).
 Until then `PullRequestFeed` is `work`, `rest`, `ask_now()` and `next`.
 
 How a summary says that it concerns me has one more case than the table shows: `concern` is empty for a pull request that a feed brings without it concerning me.
@@ -464,14 +468,15 @@ Steps 1 to 9 do not change.
 | Step | Delivers | Was |
 |---|---|---|
 | 10 | Pull requests from GitHub: a generic inbox that sources fill, the sessions and worktrees as its rows, and GitHub asked when I look. Reading the git state of a worktree leaves the merged code. | 12. What 10 was is gone. |
-| 11 | The review screen as a stream: subject streams on the control plane, and the stream of a change that says which review is open. | New |
-| 12 | The diff from git: review's clones, and the commits and files of the open change. | Part of 10 and of 13 |
-| 13 | Read, unread and since my last look, and the workspace. | 11 |
-| 14 | The overview of a pull request: description, checks, timeline. Milestone 1 is reached. | 13 |
+| 11 to 15 | The review screen as a stream: subject streams on the control plane, review's clones, the change as a subject, its commits and files from git, and the app that follows the change I look at. | New, and part of 10 and of 13 |
+| 16 to 20 | The workspace and what the forges last said, read and unread, what is new since my last look, fetching ahead, and undo. | 11 |
+| 21 | The overview of a pull request: description, checks, timeline. | 13 |
+| 22 | A branch with no pull request: its diff, from the clone on the machine. A proposal. Milestone 1 is reached. | New |
 
-Each of these steps follows the one before it.
-Reviews and what follows move up by one number: reviews are step 15.
-Forgejo is [step 20](../plan.md#20-forgejo), and can be built at any moment after step 11.
+The plan says which of these steps wait for which.
+The steps were four, 11 to 14, when this document was written, and were written again as these twelve once the inbox was generic and the app was a crate for each feature.
+Reviews are step 23.
+Forgejo is [step 28](../plan.md#28-forgejo), and can be built once steps 13 and 21 are.
 The step that read the diff of a worktree on another machine is gone, and so is the step for GitHub's webhooks.
 
 ## Where a clock is involved
