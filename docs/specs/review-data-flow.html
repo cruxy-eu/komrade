@@ -1,0 +1,1088 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>komrade HQ · how the review screen gets its data</title>
+<script>
+(function(){
+  var h = location.hash, m = window.matchMedia && matchMedia('(prefers-color-scheme: light)');
+  var t = /light/.test(h) ? 'light' : /dark/.test(h) ? 'dark' : (m && m.matches) ? 'light' : 'dark';
+  document.documentElement.dataset.theme = t;
+})();
+</script>
+<style>
+:root{
+  --bg:#0e0e10; --page:#08080a; --panel:#121214; --panel-2:#17171a; --raised:#1c1c20; --select:#24252b;
+  --hover:rgba(255,255,255,.045);
+  --line:#232428; --line-2:#2c2d33; --line-3:rgba(255,255,255,.26);
+  --text:#e6e6e9; --text-2:#b4b5bb; --muted:#8a8c94; --faint:#5f6169;
+  --sans:#8f99ec; --sans-bg:rgba(110,121,214,.13); --sans-bd:rgba(110,121,214,.5);
+  --io:#f2994a;   --io-bg:rgba(242,153,74,.09);   --io-bd:rgba(242,153,74,.45);
+  --old-bd:rgba(255,255,255,.2);
+  --green:#4cb782; --yellow:#f2c94c; --yellow-bg:rgba(242,201,76,.08); --yellow-bd:rgba(242,201,76,.45);
+  --red:#eb5757; --purple:#b18af5; --grey:#8a8c94;
+  --prop-bg:rgba(255,255,255,.028);
+  --topbar:rgba(8,8,10,.88);
+  --mono:"JetBrains Mono","SF Mono",ui-monospace,Menlo,monospace;
+}
+:root[data-theme=light]{
+  --bg:#f4f4f6; --page:#ececf0; --panel:#ffffff; --panel-2:#f8f8fa; --raised:#f0f0f4; --select:#e4e5ee;
+  --hover:rgba(0,0,0,.045);
+  --line:#dedfe5; --line-2:#cdced7; --line-3:rgba(0,0,0,.38);
+  --text:#15161a; --text-2:#3a3c45; --muted:#636671; --faint:#8b8e99;
+  --sans:#4450c4; --sans-bg:rgba(68,80,196,.08); --sans-bd:rgba(68,80,196,.5);
+  --io:#b0570a;   --io-bg:rgba(176,87,10,.07);  --io-bd:rgba(176,87,10,.5);
+  --old-bd:rgba(0,0,0,.3);
+  --green:#17804e; --yellow:#8f6a00; --yellow-bg:rgba(184,134,0,.09); --yellow-bd:rgba(143,106,0,.5);
+  --red:#c23535; --purple:#6f3cc9; --grey:#6c6f7a;
+  --prop-bg:rgba(0,0,0,.03);
+  --topbar:rgba(236,236,240,.9);
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html{background:var(--page);scroll-behavior:smooth;scroll-padding-top:110px}
+body{color:var(--text-2);font:13.5px/1.5 Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;-webkit-font-smoothing:antialiased}
+code,.mono{font-family:var(--mono);font-size:.86em}
+code{color:var(--text);background:var(--hover);padding:1px 4px;border-radius:4px;white-space:nowrap}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+a{color:inherit;text-decoration:none}
+
+.top{position:sticky;top:0;z-index:20;display:flex;align-items:center;gap:16px;min-height:48px;padding:6px 22px;background:var(--topbar);backdrop-filter:blur(10px);border-bottom:1px solid var(--line);flex-wrap:wrap}
+.logo{width:18px;height:18px;border-radius:5px;background:linear-gradient(135deg,#6e79d6,#a26ef0 55%,#f2994a);flex:none}
+.top b{color:var(--text);font-weight:600}
+.top small{color:var(--muted);margin-left:6px;font-size:12px}
+.nav{display:flex;gap:2px}
+.nav a{height:28px;padding:0 10px;border-radius:6px;color:var(--muted);display:flex;align-items:center;font-size:12.5px}
+.nav a:hover{background:var(--hover);color:var(--text)}
+.sp{flex:1}
+.seg{display:inline-flex;border:1px solid var(--line-2);border-radius:7px;overflow:hidden;background:var(--panel)}
+.seg button{height:28px;padding:0 11px;font-size:12.5px;color:var(--muted)}
+.seg button+button{border-left:1px solid var(--line-2)}
+.seg button.on{background:var(--sans-bg);color:var(--text)}
+.seg button:hover{color:var(--text)}
+
+main{max-width:1720px;margin:0 auto;padding:6px 22px 90px}
+section{padding-top:34px}
+h1{color:var(--text);font-size:20px;font-weight:650;letter-spacing:-.015em;margin-top:22px}
+h2{color:var(--text);font-size:16px;font-weight:600;letter-spacing:-.01em}
+h3{color:var(--text);font-size:14px;font-weight:600}
+.lead{color:var(--muted);max-width:980px;margin:4px 0 14px}
+.lead b{color:var(--text-2);font-weight:550}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:10px}
+
+.honest{margin-top:14px;display:flex;gap:18px;align-items:center;flex-wrap:wrap;padding:11px 14px;border:1px solid var(--yellow-bd);background:var(--yellow-bg);border-radius:10px;color:var(--text-2)}
+.honest b{color:var(--text)}
+.keyrow{display:flex;gap:16px;flex-wrap:wrap;align-items:center;color:var(--muted);font-size:12.5px}
+.keyrow span{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.g-b,.g-p,.g-c{font-weight:700}
+.g-b{color:var(--text)} .g-p{color:var(--muted)} .g-c{color:var(--yellow)}
+.ln{display:inline-block;width:30px;height:0;border-top:2.4px solid}
+.ln.stream{border-color:var(--green)} .ln.hq{border-color:var(--sans);border-top-width:1.8px}
+.ln.call{border-color:var(--grey);border-top-width:1.3px}
+.ln.graphql{border-color:var(--io);border-top-style:dashed;border-top-width:1.8px}
+.ln.git{border-color:var(--purple);border-top-style:dashed;border-top-width:1.8px}
+.sw{width:11px;height:11px;border-radius:3px;border:1.4px solid;display:inline-block}
+.sw.sans{background:var(--sans-bg);border-color:var(--sans)}
+.sw.io{background:var(--io-bg);border-color:var(--io)}
+.sw.ext{border-color:var(--line-3);border-style:dashed}
+
+/* moment picker */
+.picker{position:sticky;top:49px;z-index:15;margin:14px -22px 0;padding:9px 22px;background:var(--topbar);backdrop-filter:blur(10px);border-bottom:1px solid var(--line);display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.picker .lbl{color:var(--faint);font-size:11px;text-transform:uppercase;letter-spacing:.06em;margin-right:6px}
+.chipb{height:30px;padding:0 11px;border-radius:7px;border:1px solid var(--line-2);background:var(--panel);color:var(--text-2);font-size:12.5px;display:inline-flex;align-items:center;gap:7px;white-space:nowrap}
+.chipb i{font-style:normal;color:var(--faint);font:600 11px var(--mono)}
+.chipb:hover{border-color:var(--sans-bd);color:var(--text)}
+.chipb.on{background:var(--sans-bg);border-color:var(--sans);color:var(--text)}
+.chipb.on i{color:var(--sans)}
+
+.scroll{overflow-x:auto;padding:12px 14px}
+svg{display:block;font-family:Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+#map svg{width:100%;min-width:1340px;height:auto}
+#seq svg{width:100%;min-width:1240px;height:auto}
+
+/* svg: shared */
+.t-title{fill:var(--text);font-weight:600;font-size:12.5px}
+.t-sub{fill:var(--muted);font-size:10.6px}
+.t-tag{fill:var(--muted);font-size:9.8px;font-weight:600;letter-spacing:.02em}
+.t-tag.c{fill:var(--yellow)}
+.t-cap{fill:var(--faint);font-size:10.5px;text-transform:uppercase;letter-spacing:.07em;font-weight:600}
+.t-lbl{fill:var(--text-2);font-size:10.8px;paint-order:stroke;stroke:var(--panel);stroke-width:4px;stroke-linejoin:round}
+.t-lbl .gp{fill:var(--muted);font-weight:700} .t-lbl .gc{fill:var(--yellow);font-weight:700}
+.box{fill:var(--panel-2);stroke:var(--line-2);stroke-width:1.2}
+.box.io{stroke:var(--io-bd);fill:var(--io-bg)}
+.box.sans{stroke:var(--sans-bd);fill:var(--sans-bg)}
+.box.old{stroke:var(--old-bd)}
+.box.ext{stroke:var(--line-3);stroke-dasharray:4 3;fill:none}
+.box.prop{stroke-dasharray:6 3}
+.box.later{stroke-dasharray:2 3}
+.wrap{fill:none;stroke:var(--line-2);stroke-width:1.2}
+.wrap.daemon{stroke:var(--io-bd)}
+.wrap.app{stroke:var(--sans-bd)}
+.wrapfill{fill:var(--panel)}
+.sock{stroke:var(--line-3);stroke-dasharray:3 4;stroke-width:1}
+.k-stream{color:var(--green)} .k-hq{color:var(--sans)} .k-call{color:var(--grey)}
+.k-graphql{color:var(--io)} .k-git{color:var(--purple)}
+.edge path,.edge line{stroke:currentColor;fill:none;stroke-width:1.4}
+.k-stream path,.k-stream line{stroke-width:2.6}
+.k-hq path,.k-hq line{stroke-width:1.8}
+.k-graphql path,.k-graphql line,.k-git path,.k-git line{stroke-width:1.8;stroke-dasharray:6 4}
+.later-e{opacity:.5}
+.mn,.me{transition:opacity .18s}
+.map.focus .mn:not(.on),.map.focus .me:not(.on){opacity:.3}
+.me.hot path,.me.hot line{stroke-width:4}
+.mn.off{opacity:.3}
+.map.focus .mn.off{opacity:.2}
+
+/* sequence */
+.life{stroke:var(--line-2);stroke-width:1}
+.life.off{stroke-dasharray:2 5}
+.row-p{fill:var(--prop-bg)} .row-c{fill:var(--yellow-bg)}
+.row-hot{fill:var(--hover)}
+.badge circle{fill:var(--panel);stroke:currentColor;stroke-width:1.4}
+.badge text{fill:var(--text);font:600 10px var(--mono)}
+.s-lbl{fill:var(--text);font-size:12px;paint-order:stroke;stroke:var(--panel);stroke-width:5px;stroke-linejoin:round}
+.s-lbl .gp{fill:var(--muted);font-weight:700} .s-lbl .gc{fill:var(--yellow);font-weight:700}
+.note rect{fill:var(--panel-2);stroke:currentColor;stroke-width:1.1}
+.note text{fill:var(--text);font-size:11.8px}
+.note .gp{fill:var(--muted);font-weight:700} .note .gc{fill:var(--yellow);font-weight:700}
+.sstep{cursor:default}
+.sstep.hot .s-lbl,.sstep.hot .note text{font-weight:650}
+.via{fill:currentColor}
+
+.mhead{display:flex;gap:18px;align-items:flex-start;flex-wrap:wrap;padding:16px 18px 4px}
+.mhead h3{font-size:15.5px}
+.mhead p{color:var(--muted);max-width:780px;margin-top:3px}
+.tiles{display:flex;gap:8px;margin-left:auto;flex-wrap:wrap}
+.tile{min-width:170px;max-width:250px;padding:8px 11px;border:1px solid var(--line-2);border-radius:8px;background:var(--panel-2)}
+.tile small{display:block;color:var(--faint);font-size:10.5px;text-transform:uppercase;letter-spacing:.06em}
+.tile b{display:block;color:var(--text);font-weight:600;font-size:13px}
+.tile span{display:block;color:var(--muted);font-size:11.5px}
+.tile.gq{border-color:var(--io-bd)} .tile.gf{border-color:var(--sans-bd)} .tile.tm{border-color:var(--line-2)}
+.tile.gf{border-color:color-mix(in srgb,var(--purple) 55%,transparent)}
+.today{margin:8px 18px 0;padding:8px 11px;border-radius:8px;border:1px dashed var(--line-3);color:var(--text-2);font-size:12.5px}
+.today b{color:var(--text)}
+
+ol.steps{list-style:none;padding:4px 18px 16px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:2px 26px}
+ol.steps li{display:flex;gap:10px;padding:7px 8px;border-radius:8px;border:1px solid transparent}
+ol.steps li.hot{background:var(--hover);border-color:var(--line-2)}
+ol.steps li.p{background:var(--prop-bg)} ol.steps li.c{background:var(--yellow-bg)}
+.num{flex:none;width:22px;height:22px;border-radius:50%;border:1.4px solid currentColor;display:flex;align-items:center;justify-content:center;font:600 10.5px var(--mono);margin-top:1px}
+.num b{color:var(--text);font-weight:600}
+ol.steps h4{color:var(--text);font-size:13px;font-weight:600;display:flex;gap:7px;align-items:center;flex-wrap:wrap}
+ol.steps p{color:var(--muted);font-size:12.5px;margin-top:1px}
+.chip{display:inline-flex;align-items:center;height:17px;padding:0 6px;border-radius:4px;font:500 10px var(--mono);border:1px solid currentColor;white-space:nowrap;font-weight:500}
+.chip.b{color:var(--muted)} .chip.p{color:var(--muted);border-style:dashed} .chip.c{color:var(--yellow)}
+a.chip.c:hover{background:var(--yellow-bg)}
+
+.notes{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-top:10px}
+.note-c{padding:12px 14px}
+.note-c b{display:block;color:var(--text);font-weight:600;margin-bottom:2px}
+.note-c p{color:var(--muted);font-size:12.8px}
+
+table.facts{width:100%;border-collapse:collapse}
+table.facts td,table.facts th{text-align:left;vertical-align:top;padding:8px 12px;border-top:1px solid var(--line);font-size:12.8px}
+table.facts th{color:var(--faint);font-weight:600;font-size:10.8px;text-transform:uppercase;letter-spacing:.06em;border-top:0}
+table.facts td:first-child{color:var(--text);font-weight:550}
+table.facts tr.p td{background:var(--prop-bg)}
+table.facts tr.c td{background:var(--yellow-bg)}
+.st{white-space:nowrap}
+
+/* choices */
+.choice{margin-top:14px;padding:16px 18px 18px}
+.choice-h{display:flex;gap:12px;align-items:baseline;flex-wrap:wrap}
+.letter{flex:none;width:26px;height:26px;border-radius:7px;border:1.4px solid var(--yellow);color:var(--yellow);display:inline-flex;align-items:center;justify-content:center;font:700 13px var(--mono);align-self:center}
+.choice-h h3{font-size:15px}
+.choice-h .where{color:var(--muted);font-size:12.3px}
+.choice>p{color:var(--muted);max-width:1040px;margin:6px 0 12px}
+.opts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.opts.two{grid-template-columns:repeat(2,minmax(0,1fr))}
+.opt{border:1px solid var(--line-2);border-radius:9px;background:var(--panel-2);padding:12px 14px}
+.opt.rec{border-color:var(--sans);background:var(--sans-bg)}
+.opt h4{color:var(--text);font-size:13.5px;font-weight:600;display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:6px}
+.opt h4 em{font-style:normal;color:var(--faint);font:600 11px var(--mono)}
+.rectag{color:var(--sans);border:1px solid var(--sans);border-radius:4px;padding:0 6px;font:600 10px var(--mono);height:17px;display:inline-flex;align-items:center}
+.builttag{color:var(--muted);border:1px solid var(--line-3);border-radius:4px;padding:0 6px;font:600 10px var(--mono);height:17px;display:inline-flex;align-items:center}
+.opt dl{display:grid;grid-template-columns:74px 1fr;gap:5px 10px;font-size:12.6px}
+.opt dt{color:var(--faint);font-size:10.6px;text-transform:uppercase;letter-spacing:.05em;padding-top:2px}
+.opt dd{color:var(--text-2)}
+.why{margin-top:10px;color:var(--text-2);font-size:12.8px}
+.why b{color:var(--sans)}
+
+.err{display:none;margin:14px 0;padding:10px 14px;border:1px solid var(--red);border-radius:8px;color:var(--red);font-family:var(--mono);font-size:12px}
+@media (max-width:1100px){ol.steps,.notes,.opts,.opts.two{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<div class="top">
+  <div class="logo"></div>
+  <div><b>komrade HQ</b><small>how the review screen gets its data</small></div>
+  <div class="nav">
+    <a href="#parts">Parts and moments</a>
+    <a href="#pieces">Each piece of data</a>
+    <a href="#dev">Over komrade-dev</a>
+    <a href="#choices">The choices</a>
+    <a href="#clock">Clocks</a>
+  </div>
+  <div class="sp"></div>
+  <div class="seg" id="modeSeg" title="Which sources feed review">
+    <button data-mode="real" class="on">komrade daemon</button><button data-mode="dev">komrade-dev</button>
+  </div>
+  <div class="seg" id="themeSeg">
+    <button data-theme-set="dark">Dark</button><button data-theme-set="light">Light</button>
+  </div>
+</div>
+
+<main>
+<div class="err" id="err"></div>
+
+<h1>How the review screen gets its data</h1>
+<p class="lead">Where each piece comes from, who asks for it, when, and how it reaches the window.
+The whole picture on one page. <b>Tom approved it on 2026-12-04</b>, so its choices are decided.</p>
+
+<div class="honest">
+  <div><b>Decided on 2026-12-04, as recommended: A1, B1, C2, D1, E2, F1, G1 for <span class="mono">pull_request_limit</span>, H no, I me, J keep the last delivery, K commits.</b>
+  One thing stays open: where <span class="mono">fetch_ahead</span> is set (<a href="#G" style="text-decoration:underline">G</a>). Decided is not built: the plan builds it in steps 11 to 22.</div>
+  <div class="keyrow">
+    <span><span class="g-b">■</span> built, in main</span>
+    <span><span class="g-p">○</span> planned, not built yet</span>
+    <span><span class="g-c">◆</span> rests on a choice Tom made, with its letter</span>
+  </div>
+</div>
+
+<section id="parts">
+  <h2>1 · The parts, and the moments</h2>
+  <p class="lead">Pick a moment. The map shows its path through the parts, and the sequence below shows who says what, in order.
+  <b>HQ never fetches</b>: it follows streams and sends an operation for a gesture. Everything left of the socket is the daemon's.</p>
+
+  <div class="picker" id="picker"></div>
+
+  <div class="keyrow" style="margin-top:12px">
+    <span><i class="ln stream"></i> a stream: the left side tells</span>
+    <span><i class="ln hq"></i> HQ to the daemon: opens a stream, or one operation</span>
+    <span><i class="ln call"></i> a call inside one process</span>
+    <span><i class="ln graphql"></i> a question to GitHub's API (GraphQL)</span>
+    <span><i class="ln git"></i> <span class="mono">git fetch</span></span>
+    <span><i class="sw sans"></i> sans-IO: logic, no sockets or clocks</span>
+    <span><i class="sw io"></i> IO: an adapter around it</span>
+    <span><i class="sw ext"></i> outside komrade</span>
+  </div>
+
+  <div class="panel" style="margin-top:10px"><div class="scroll" id="map"></div></div>
+
+  <div class="panel" style="margin-top:10px" id="moment">
+    <div class="mhead" id="mhead"></div>
+    <div class="today" id="today"></div>
+    <div class="scroll" id="seq"></div>
+    <ol class="steps" id="steps"></ol>
+  </div>
+
+  <div class="notes">
+    <div class="panel note-c"><b>HQ never fetches, and knows no source</b>
+      <p>HQ reaches the daemon in two ways only: it follows a stream, and it sends an operation for something I did.
+      It knows no GitHub, no git and no session. It draws what arrives, in the wire types of <code>komrade_review_api</code>.
+      Swap every source and HQ does not change: that is what <span class="mono">komrade-dev</span> does.</p></div>
+    <div class="panel note-c"><b>Review asks nobody: it is told</b>
+      <p>Each source is a stream that review follows. A source hands over the whole of what it has, with the moment it is as of.
+      The same set twice changes nothing, and an older one is left out. How a source knows is its own matter: GitHub's is asked, a Forgejo's would be told.</p></div>
+    <div class="panel note-c"><b>No timer asks anything</b>
+      <p>GitHub is asked when an event says that I look: HQ opens, its window comes to the front, I refresh.
+      In between, what the window shows goes stale, and the inbox says as of when: <span class="mono">GitHub · as of 14:02</span>.
+      <a href="#clock" style="text-decoration:underline">Where a clock is involved</a> lists the few timers that exist, and what they do.</p></div>
+  </div>
+</section>
+
+<section id="pieces">
+  <h2>2 · Each piece of data</h2>
+  <p class="lead">One line for everything the review screen shows: where it comes from, who asks, when, and which stream carries it to the window.</p>
+  <div class="panel" style="overflow-x:auto">
+  <table class="facts">
+    <tr><th>What the window shows</th><th>Comes from</th><th>Who asks, or who tells</th><th>When</th><th>Reaches the window on</th><th>Stands</th></tr>
+    <tr><td>The rows: my sessions and worktrees, under their projects</td>
+      <td>The daemon's overview: the workspace cache and the session registry. No new scan.</td>
+      <td>Nobody asks. <code>CheckoutReporter</code> states the whole set.</td>
+      <td>When review first follows it, and each time the overview says its data changed.</td>
+      <td>Inbox stream: <code>group-changed</code></td><td class="st"><span class="g-b">■</span> built</td></tr>
+    <tr><td>The pull request of a row: number, title, draft, head, base, checks counted, place in its stack</td>
+      <td>GitHub's GraphQL API: one query for a page of both lists.</td>
+      <td><code>GitHubFeed</code> asks, when review tells it to work or to ask now.</td>
+      <td>HQ opens. Its window comes to the front. I refresh. <span class="g-p">○</span> A row with a pull request is selected (<a href="#B" class="chip c">◆ B</a>).</td>
+      <td>Inbox stream: attached to the row that names its branch</td><td class="st"><span class="g-b">■</span> built</td></tr>
+    <tr><td>How current each source is: <span class="mono">Sessions · as of 14:02</span>, <span class="mono">GitHub · not signed in</span></td>
+      <td>Review, from the moment of each set, delivery or failure.</td>
+      <td>Nobody.</td><td>With every set, delivery and failure.</td>
+      <td>Inbox stream: <code>sources-changed</code></td><td class="st"><span class="g-b">■</span> built</td></tr>
+    <tr class="c"><td>Which row I look at</td>
+      <td>My selection in HQ.</td>
+      <td>HQ tells, by following the stream of that change. No operation says it.</td>
+      <td>The selection lands on a row that names a branch, and leaves it.</td>
+      <td>Upstream: a second WebSocket, open while I look</td><td class="st"><a href="#A" class="chip c">◆ A</a> steps 11, 13, 15</td></tr>
+    <tr class="c"><td>The commits and the files of the selected row, with their patches</td>
+      <td>git, in a clone on this machine: the head the forge keeps under <span class="mono">refs/pull/N/head</span>, against its merge base.</td>
+      <td>Review tells its clones to fetch. One <span class="mono">git fetch</span> for each new head.</td>
+      <td>A change is followed whose head the clone does not have. Its head moves while it is followed. Ahead of time (<a href="#C" class="chip c">◆ C</a>).</td>
+      <td>Change stream: <code>files-changed</code>, once for each head</td><td class="st"><a href="#D" class="chip c">◆ D</a> steps 12, 14</td></tr>
+    <tr class="p"><td>The description, the checks one by one, and the timeline of a pull request</td>
+      <td>GitHub's GraphQL API, for that one pull request.</td>
+      <td>Review, through the forge's adapter.</td>
+      <td>The change gets its first follower. Its head moves while followed. I refresh while it is followed.</td>
+      <td>Change stream: <code>pull-request-changed</code></td><td class="st"><span class="g-p">○</span> step 21</td></tr>
+    <tr class="p"><td>Unread, and how many commits are new</td>
+      <td>Review's own marks, next to the head a forge delivered. No forge's notifications.</td>
+      <td>Nobody.</td><td>A delivery moves a head, or I set a mark.</td>
+      <td>Inbox stream: one more attachment on the row</td><td class="st"><span class="g-p">○</span> step 17</td></tr>
+    <tr class="p"><td>What is new since my last look, and which files I viewed</td>
+      <td>Review's marks, and two diffs read in the clone. No forge.</td>
+      <td>Nobody.</td><td>The files arrive, or I set a mark.</td>
+      <td>Change stream, with the files</td><td class="st"><span class="g-p">○</span> step 18</td></tr>
+    <tr class="c"><td>The diff of a branch that has no pull request</td>
+      <td>git: the commits my own clone has, fetched into review's clone. No network.</td>
+      <td>Review tells its clones.</td><td>The change gets its first follower, and when I refresh.</td>
+      <td>Change stream: <code>files-changed</code>, with the moment it is as of</td><td class="st"><a href="#E" class="chip c">◆ E</a> step 22</td></tr>
+    <tr><td>The colours of the code, one column or two</td>
+      <td>HQ itself: the highlighter, and <code>komrade_review_diff</code> for the layout.</td>
+      <td>Nobody.</td><td>When it draws.</td><td>Nothing: it is drawing</td><td class="st"><span class="g-b">■</span> built</td></tr>
+  </table>
+  </div>
+</section>
+
+<section id="dev">
+  <h2>3 · The same flows over komrade-dev</h2>
+  <p class="lead">Switch the page to <b>komrade-dev</b> at the top right: the map and every sequence are drawn again with the sources in memory.
+  The contracts stay, so review, the control plane, the socket and HQ run the same code. Nothing reaches the network.</p>
+  <div class="panel" style="overflow-x:auto">
+  <table class="facts">
+    <tr><th>Contract of review</th><th><span class="mono">komrade daemon</span></th><th><span class="mono">komrade-dev</span></th><th>Stands</th></tr>
+    <tr><td><code>RowSource</code>: rows, as <code>RowsStated</code></td>
+      <td><code>CheckoutReporter</code>, over what the overview knows of this machine.</td>
+      <td><code>MemoryRows</code>: seeded rows from <span class="mono">komrade-dev/src/review.rs</span>, stated once. No session and no worktree is behind them, and two have nothing attached.</td>
+      <td class="st"><span class="g-b">■</span> built</td></tr>
+    <tr><td><code>PullRequestFeed</code>: a forge, as <code>Delivered</code></td>
+      <td><code>GitHubFeed</code>, over <code>GitHubClient</code>: GraphQL, with the token of <span class="mono">gh</span>.</td>
+      <td><code>MemoryFeed</code>: a seeded list. It delivers the whole list when told to work and when asked now. The seeds do not change while it runs, so <span class="mono">refresh</span> delivers the same set again.</td>
+      <td class="st"><span class="g-b">■</span> built</td></tr>
+    <tr class="p"><td><code>Clones</code>: commits and patches</td>
+      <td><code>komrade_review_git</code>: bare clones on disk, <span class="mono">git fetch</span> from the forge.</td>
+      <td>Clones in memory, with seeded commits and patches. Nothing is fetched.</td>
+      <td class="st"><span class="g-p">○</span> steps 12, 14</td></tr>
+    <tr class="p"><td>The content of a pull request</td>
+      <td>GitHub, for one pull request.</td><td>Seeded content, in memory.</td>
+      <td class="st"><span class="g-p">○</span> step 21</td></tr>
+    <tr class="p"><td>The stores: the last delivery, the marks</td>
+      <td><span class="mono">workspace.db</span>, SQLite.</td><td>Stores in memory: gone when it stops.</td>
+      <td class="st"><span class="g-p">○</span> steps 16, 17</td></tr>
+    <tr><td>Review, its server task, the control plane, the event bus, HQ</td>
+      <td colspan="2">The same code in both. <span class="mono">komrade-dev</span> listens on a socket of its own, <span class="mono">komrade-dev.sock</span>, and HQ is pointed at it with <span class="mono">--socket</span>, so both daemons can run side by side.</td>
+      <td class="st"><span class="g-b">■</span> built</td></tr>
+  </table>
+  </div>
+  <p class="lead" style="margin-top:10px">There is a third way, with no daemon at all: <span class="mono">komrade_hq --fixtures</span> shows an inbox and patches that HQ holds itself.
+  It follows no stream. Today it is the only way HQ shows a diff: over either daemon no row has one yet.</p>
+</section>
+
+<section id="choices">
+  <h2>4 · The choices, as Tom decided them</h2>
+  <p class="lead">Seven choices shape the flows above, and four smaller ones follow. Each shows what an option means in the flow.
+  <b>The marked option is the one Tom chose</b>, on 2026-12-04. One part of G stays open: where <span class="mono">fetch_ahead</span> is set.
+  <span class="mono">open-questions.md</span> records them, under "By Tom".</p>
+
+  <div class="panel choice" id="A">
+    <div class="choice-h"><span class="letter">A</span><h3>How HQ says which row it looks at</h3>
+      <span class="where">Shapes: selecting a row, new commits, HQ closed · plan steps 11, 13, 15 · not built</span></div>
+    <p>Review should work on one pull request only while I look at it. So it has to learn which one, and when I stop. Today HQ tells the daemon nothing about the selection.</p>
+    <div class="opts">
+      <div class="opt rec"><h4><em>A1</em> A stream for each change I look at <span class="rectag">decided</span></h4>
+        <dl><dt>In the flow</dt><dd>HQ follows a second WebSocket, named by repository and branch. Following is the signal. The files and the overview arrive on that same stream.</dd>
+        <dt>When I stop</dt><dd>The stream ends: selection moved, HQ quit, HQ crashed. All three look the same to the daemon.</dd>
+        <dt>Costs</dt><dd>The control plane gains streams per subject (step 11): a follower count, a backlog and revisions for each.</dd></dl></div>
+      <div class="opt"><h4><em>A2</em> Two operations: <span class="mono">open</span> and <span class="mono">close</span></h4>
+        <dl><dt>In the flow</dt><dd>HQ sends <span class="mono">open</span> when the selection lands and <span class="mono">close</span> when it leaves. The content then needs its own way to HQ: an operation that fetches it, or the inbox stream.</dd>
+        <dt>When I stop</dt><dd>An HQ that crashes never sends <span class="mono">close</span>. Review would have to tie "open" to a connection, which an operation does not have.</dd>
+        <dt>Costs</dt><dd>No new plumbing. Content loaded by an operation is the ad hoc loading the streams were meant to replace.</dd></dl></div>
+      <div class="opt"><h4><em>A3</em> A message on the inbox stream</h4>
+        <dl><dt>In the flow</dt><dd>HQ writes "I look at this change" on the stream it already follows, and the content comes back on it.</dd>
+        <dt>When I stop</dt><dd>The stream ends, or HQ writes that it looks at another one.</dd>
+        <dt>Costs</dt><dd>A live stream goes one way today. It would go both ways, and review would keep state for each client.</dd></dl></div>
+    </div>
+    <p class="why"><b>Why A1:</b> nothing can stay open by mistake, and it is the only option in which content is never asked for.</p>
+  </div>
+
+  <div class="panel choice" id="B">
+    <div class="choice-h"><span class="letter">B</span><h3>When a row counts as looked at, and whether that asks GitHub</h3>
+      <span class="where">Shapes: selecting a row with a pull request · plan steps 13, 15 · not built</span></div>
+    <p>The plan has one screen about the selected row, so moving with <span class="mono">J</span> and <span class="mono">K</span> looks at one row after the other. Each look can cost a question to GitHub and a <span class="mono">git fetch</span>.</p>
+    <div class="opts">
+      <div class="opt rec"><h4><em>B1</em> Selecting is looking, and it asks GitHub <span class="rectag">decided</span></h4>
+        <dl><dt>In the flow</dt><dd>The selection lands: the change is followed, GitHub is asked one round, and the head is fetched if the clone lacks it.</dd>
+        <dt>Bounded by</dt><dd>A round that runs is not asked twice. A head the clone has is not fetched again. What was read stays when I move on.</dd>
+        <dt>Costs</dt><dd>Moving through ten rows can ask GitHub several times: a point of the 5,000 an hour each.</dd></dl></div>
+      <div class="opt"><h4><em>B2</em> Selecting is looking, and asks GitHub nothing</h4>
+        <dl><dt>In the flow</dt><dd>The change is followed and shown at the head that the last delivery named. A head the clone has opens with no network at all.</dd>
+        <dt>Bounded by</dt><dd>Only HQ opening, its window coming to the front and refresh ask GitHub.</dd>
+        <dt>Costs</dt><dd>A push since the last delivery is not seen when I open the row, only at the next refresh.</dd></dl></div>
+      <div class="opt"><h4><em>B3</em> A key opens the row</h4>
+        <dl><dt>In the flow</dt><dd>Selecting shows what the inbox holds of the row. <span class="mono">Enter</span> follows the change, asks and fetches.</dd>
+        <dt>Bounded by</dt><dd>Nothing happens while I only move.</dd>
+        <dt>Costs</dt><dd>One more key for every diff, and a second state of the right side: selected, and open.</dd></dl></div>
+    </div>
+    <p class="why"><b>Why B1:</b> what I open is as GitHub has it at that moment, and the two bounds keep the cost small. B2 is the fallback if it feels noisy: the same streams, with one question less.</p>
+  </div>
+
+  <div class="panel choice" id="C">
+    <div class="choice-h"><span class="letter">C</span><h3>Does review fetch ahead?</h3>
+      <span class="where">Shapes: HQ opens, new commits land · plan step 19 · not built</span></div>
+    <p>A head has to be in a clone before its diff can be read. The question is whether review fetches the heads of pull requests I have not selected yet.</p>
+    <div class="opts">
+      <div class="opt"><h4><em>C1</em> No: fetch when I select</h4>
+        <dl><dt>In the flow</dt><dd>A delivery fetches nothing. The first time I select a row with a new head, the screen says "commits are on their way" for a moment.</dd>
+        <dt>Offline</dt><dd>Only what I selected before has a diff.</dd>
+        <dt>Costs</dt><dd>Nothing while I do not select.</dd></dl></div>
+      <div class="opt rec"><h4><em>C2</em> Yes, a few unread ones <span class="rectag">decided</span></h4>
+        <dl><dt>In the flow</dt><dd>On each delivery, while the inbox is followed: the heads of unread changes that the clone lacks are fetched, the one that changed last first, up to <span class="mono">fetch_ahead</span> (10). Where that number is set is the open part of G.</dd>
+        <dt>Offline</dt><dd>The unread ones open at once, also on a train.</dd>
+        <dt>Costs</dt><dd>Up to 10 fetches after a delivery. It needs the read marks (step 17) to know what is unread.</dd></dl></div>
+      <div class="opt"><h4><em>C3</em> Yes, everything delivered</h4>
+        <dl><dt>In the flow</dt><dd>Every head of every delivered pull request is fetched, up to the limit of 200.</dd>
+        <dt>Offline</dt><dd>Everything has a diff.</dd>
+        <dt>Costs</dt><dd>The first run clones every repository that has a pull request of mine, and fetches up to 200 heads.</dd></dl></div>
+    </div>
+    <p class="why"><b>Why C2:</b> it gives "opens at once" for what I am about to read, at a cost with a number on it. It also lets a row say how many commits are new before I select it.</p>
+  </div>
+
+  <div class="panel choice" id="D">
+    <div class="choice-h"><span class="letter">D</span><h3>Where a diff is read</h3>
+      <span class="where">Shapes: selecting a row, new commits · plan steps 12, 14 · not built</span></div>
+    <p>A diff that works without the internet needs the commits on this machine. The question is in which clone.</p>
+    <div class="opts">
+      <div class="opt rec"><h4><em>D1</em> Review's own bare clones <span class="rectag">decided</span></h4>
+        <dl><dt>In the flow</dt><dd>One bare clone for each repository, in komrade's data directory. Review fetches <span class="mono">refs/pull/N/head</span> and the base, and keeps each head under a ref.</dd>
+        <dt>Touches</dt><dd>Nothing of mine. A pull request in a repository I have no clone of works the same.</dd>
+        <dt>Costs</dt><dd>Disk: the history of each repository a second time. The first fetch of a repository takes as long as a clone.</dd></dl></div>
+      <div class="opt"><h4><em>D2</em> Fetch into the clones I work in</h4>
+        <dl><dt>In the flow</dt><dd>Review fetches the head into my clone of that repository, under refs of komrade's own.</dd>
+        <dt>Touches</dt><dd>My clones: komrade writes refs into them. A repository I have no clone of has no diff. Deleting a clone loses what was fetched.</dd>
+        <dt>Costs</dt><dd>No second copy on disk. Review has to find a clone for each repository.</dd></dl></div>
+      <div class="opt"><h4><em>D3</em> Ask the forge for the diff</h4>
+        <dl><dt>In the flow</dt><dd>No clone and no fetch: the patch comes from GitHub's API each time.</dd>
+        <dt>Touches</dt><dd>Nothing on disk.</dd>
+        <dt>Costs</dt><dd>The internet for every diff. "New since my last look" needs a kept copy of every diff I saw. A list of files stops at 3,000.</dd></dl></div>
+    </div>
+    <p class="why"><b>Why D1:</b> it is the only one that works offline, for any repository, without writing into a clone of mine. Its cost is disk.</p>
+  </div>
+
+  <div class="panel choice" id="E">
+    <div class="choice-h"><span class="letter">E</span><h3>A branch with no pull request</h3>
+      <span class="where">Shapes: selecting a row with only a branch · plan step 22 · not built</span></div>
+    <p>A session that pushed nothing yet, a worktree I made by hand, a repository no forge knows: the row names a branch, and no forge has a head for it.
+    Showing its diff revises two sentences recorded earlier: "nothing reads the git state of a worktree" and "what is not pushed is not seen".</p>
+    <div class="opts two">
+      <div class="opt"><h4><em>E1</em> No diff</h4>
+        <dl><dt>In the flow</dt><dd>The change is followed, and its stream says: no forge knows a pull request of this branch. Nothing is asked and nothing is fetched.</dd>
+        <dt>Enough when</dt><dd>Every agent opens a draft pull request at once, in a repository a forge knows.</dd>
+        <dt>Costs</dt><dd>A repository with no forge never shows a diff.</dd></dl></div>
+      <div class="opt rec"><h4><em>E2</em> Its diff, from the commits my clone has <span class="rectag">decided</span></h4>
+        <dl><dt>In the flow</dt><dd>The sessions source says where git finds the branch: the git directory of its clone, which the overview knows, and the ref. Review fetches it into its own clone when I select the row and when I refresh, and compares it with the base the row states.</dd>
+        <dt>Limits</dt><dd>It reads commits, never a working tree: an edit that is not committed is in no diff. It writes nothing into my clone. Such a row is never unread. A pull request takes over once there is one.</dd>
+        <dt>Costs</dt><dd>One local fetch per look, no network. A source of rows now also says where git finds a branch.</dd></dl></div>
+    </div>
+    <p class="why"><b>Why E2, and last:</b> it is the only way a repository with no forge shows a diff, and nothing else waits for it. E1 is what every step before 22 builds anyway.</p>
+  </div>
+
+  <div class="panel choice" id="F">
+    <div class="choice-h"><span class="letter">F</span><h3>When GitHub is asked while a screen stays open</h3>
+      <span class="where">Shapes: new commits land · F1 is what is built</span></div>
+    <p>GitHub cannot tell komrade anything: no webhook of GitHub is used. So what the window shows is as of the last question.</p>
+    <div class="opts">
+      <div class="opt rec"><h4><em>F1</em> On events only <span class="builttag">built</span> <span class="rectag">decided</span></h4>
+        <dl><dt>In the flow</dt><dd>Asked when HQ opens, when its window comes to the front and when I refresh. No timer.</dd>
+        <dt>I see</dt><dd>What GitHub said at my last look. A push while the window stays in front shows at the next event. The inbox says <span class="mono">GitHub · as of 14:02</span>.</dd>
+        <dt>Costs</dt><dd>Nothing while nothing happens.</dd></dl></div>
+      <div class="opt"><h4><em>F2</em> Every minute, while followed</h4>
+        <dl><dt>In the flow</dt><dd>The same round, also started by a timer while the inbox or a change has a follower.</dd>
+        <dt>I see</dt><dd>A row is at most a minute behind, also while I do nothing.</dd>
+        <dt>Costs</dt><dd>A timer, which is the polling ruled out before. A point a minute while HQ is open.</dd></dl></div>
+      <div class="opt"><h4><em>F3</em> Later: something that tells</h4>
+        <dl><dt>In the flow</dt><dd>A bot that hears GitHub's webhooks, or a Forgejo at home, fills the same feed by being told. Review cannot tell the difference.</dd>
+        <dt>I see</dt><dd>A push within seconds.</dd>
+        <dt>Costs</dt><dd>Something that is always on and that GitHub can reach.</dd></dl></div>
+    </div>
+    <p class="why"><b>Why F1:</b> it is "only while I look", and the staleness has a name on the screen. F2 and F3 fit behind the same contract later, with no change to review or HQ.</p>
+  </div>
+
+  <div class="panel choice" id="G">
+    <div class="choice-h"><span class="letter">G</span><h3>Where the limits live</h3>
+      <span class="where">Shapes: how much each round and each fetch may do · <span class="mono">pull_request_limit</span> is built as G1</span></div>
+    <p>The flows have numbers in them: at most 200 pull requests a round (<span class="mono">review.pull_request_limit</span>, built), 10 heads fetched ahead (<span class="mono">fetch_ahead</span>, planned), how long marks are kept, how much content is kept.</p>
+    <div class="opts">
+      <div class="opt rec"><h4><em>G1</em> In the daemon's <span class="mono">[review]</span> <span class="rectag">decided for pull_request_limit</span></h4>
+        <dl><dt>In the flow</dt><dd>One table in <span class="mono">~/.config/komrade/config.toml</span>. The daemon reads it when it starts and hands each part its number.</dd>
+        <dt>Holds for</dt><dd>Every client of that daemon. HQ does not know the numbers.</dd>
+        <dt>Costs</dt><dd>A change needs the daemon to start again. HQ's settings screen cannot change them.</dd></dl></div>
+      <div class="opt"><h4><em>G2</em> In HQ's settings</h4>
+        <dl><dt>In the flow</dt><dd>HQ keeps the numbers with its own settings and tells review, with an operation.</dd>
+        <dt>Holds for</dt><dd>Whichever client spoke last. The daemon needs a number before any HQ has opened.</dd>
+        <dt>Costs</dt><dd>HQ then steers how review fetches, which is the one thing it is kept out of.</dd></dl></div>
+      <div class="opt"><h4><em>G3</em> With the part each limit belongs to</h4>
+        <dl><dt>In the flow</dt><dd>A forge's limit in the table of that forge, by host, and the fetching ahead with the clones.</dd>
+        <dt>Holds for</dt><dd>Each forge by itself: a Forgejo at home can have another limit than GitHub.</dd>
+        <dt>Costs</dt><dd>Several places to look, before there is a second forge to need it.</dd></dl></div>
+    </div>
+    <p class="why"><b>Why G1:</b> the daemon does the work, so the daemon holds the numbers, in the one place that exists. G3 can come with the second forge.</p>
+    <p class="why" style="padding:9px 12px;border:1px solid var(--yellow-bd);background:var(--yellow-bg);border-radius:8px"><b style="color:var(--yellow)">Still open:</b> where <span class="mono">fetch_ahead</span> is set.
+    G1 puts it in <span class="mono">[review]</span>, next to <span class="mono">pull_request_limit</span>. The other place is with the git clones, as a setting of review's own clones, which Tom leaned to.
+    It only matters at plan step 19, which builds fetching ahead.</p>
+  </div>
+
+  <h3 style="margin-top:26px">Smaller ones, in the same flows</h3>
+  <div class="panel" style="margin-top:8px;overflow-x:auto">
+  <table class="facts">
+    <tr><th></th><th>Choice</th><th>Options</th><th>Decided</th><th>Stands</th></tr>
+    <tr id="H"><td class="st"><span class="g-c">◆ H</span></td><td>Does following the inbox wake the overview?</td>
+      <td>The rows of my sessions are as current as the overview, which rests once nobody has read it for 15 minutes. <b>No</b>: a worktree made while it rests shows at the next read of the overview, and the inbox says <span class="mono">Sessions · as of 14:02</span>. <b>Yes</b>: a follower of the inbox counts as a reader, and the overview's own timers run while HQ is open.</td>
+      <td>No, not now. A session that tells the daemon it started can wake the same stream later.</td><td class="st"><span class="g-b">■</span> built as "no"</td></tr>
+    <tr id="I"><td class="st"><span class="g-c">◆ I</span></td><td>Which pull requests ask for my review?</td>
+      <td><b>The ones that name me.</b> Or also the ones that name a team I am in, which fills the inbox with requests meant for whoever takes them.</td>
+      <td>The ones that name me.</td><td class="st"><span class="g-b">■</span> built as "me"</td></tr>
+    <tr id="J"><td class="st"><span class="g-c">◆ J</span></td><td>What does review know when the daemon starts again?</td>
+      <td><b>Nothing</b>: the inbox has rows and no pull request until GitHub answers. Or <b>the last delivery of each forge</b>, kept in <span class="mono">workspace.db</span>, shown with the moment it is as of, also when GitHub is down.</td>
+      <td>Keep the last delivery (step 16). The rows of a source are not kept: it states them again.</td><td class="st"><span class="g-p">○</span> today: nothing</td></tr>
+    <tr id="K"><td class="st"><span class="g-c">◆ K</span></td><td>What makes a row unread, and who keeps that?</td>
+      <td><b>New commits</b>, against a mark that review keeps. Or also comments and red checks. Or the notifications of a forge, which say nothing of what I did myself, and an agent under my login is me.</td>
+      <td>Commits alone, kept by review, so it works with no forge.</td><td class="st"><span class="g-p">○</span> step 17</td></tr>
+  </table>
+  </div>
+</section>
+
+<section id="clock">
+  <h2>5 · Where a clock is involved</h2>
+  <p class="lead">No timer asks a forge or fetches a commit. These are the timers that exist, and none of them carries a question to a source.</p>
+  <div class="panel" style="overflow-x:auto">
+  <table class="facts">
+    <tr><th>Part</th><th>What it does by the clock</th><th>What starts its real work</th><th>Stands</th></tr>
+    <tr><td>Review, its server task</td><td>Nothing. The task stamps each input with the moment it arrived.</td><td>An input: a set of rows, a delivery, a follower count, a request.</td><td class="st"><span class="g-b">■</span> built</td></tr>
+    <tr><td>GitHub's feed</td><td>Nothing. It remembers until when GitHub asked it to wait, and asks nothing before that.</td><td><code>work</code> after a rest, and <code>ask_now</code>.</td><td class="st"><span class="g-b">■</span> built</td></tr>
+    <tr><td>The sessions source</td><td>Nothing of its own.</td><td>The overview says its data changed.</td><td class="st"><span class="g-b">■</span> built</td></tr>
+    <tr><td>The overview</td><td>Its own refresh, as today, while something reads it. It rests after <span class="mono">[daemon] idle_after</span>, 15 minutes. Review adds no reader (<a href="#H" class="chip c">◆ H</a>).</td><td>A reader: the session picker, for one.</td><td class="st"><span class="g-b">■</span> as today</td></tr>
+    <tr><td>The control plane</td><td>Pings each follower, and drops one that does not answer.</td><td>It is about the connection, and carries no question.</td><td class="st"><span class="g-b">■</span> built</td></tr>
+    <tr><td>HQ</td><td>While the inbox stream does not open, it tries again: after 500 milliseconds, then twice as long each time, up to 5 seconds.</td><td>It is about the connection. A stream that opens makes the daemon ask by itself.</td><td class="st"><span class="g-b">■</span> built</td></tr>
+    <tr class="p"><td>Review's clones</td><td>Nothing.</td><td>Review tells them to fetch.</td><td class="st"><span class="g-p">○</span> planned</td></tr>
+  </table>
+  </div>
+  <p class="lead" style="margin-top:14px">Read from: the code in <span class="mono">main</span> (review, the control plane, the daemon, HQ) for what is built, and <span class="mono">plan.md</span>, steps 11 to 22, for what is planned. The decisions are recorded in <span class="mono">open-questions.md</span>, under "By Tom".</p>
+</section>
+</main>
+
+<script>
+'use strict';
+window.onerror = function (msg, src, line) {
+  var e = document.getElementById('err');
+  e.style.display = 'block';
+  e.textContent = 'This page hit an error and may be incomplete: ' + msg + ' (line ' + line + ')';
+};
+
+const NS = 'http://www.w3.org/2000/svg';
+function S(tag, attrs, kids) {
+  const e = document.createElementNS(NS, tag);
+  for (const k in (attrs || {})) if (attrs[k] != null) e.setAttribute(k, attrs[k]);
+  for (const c of [].concat(kids || [])) if (c != null) e.append(c);
+  return e;
+}
+function H(tag, attrs, html) {
+  const e = document.createElement(tag);
+  for (const k in (attrs || {})) if (attrs[k] != null) e.setAttribute(k, attrs[k]);
+  if (html != null) e.innerHTML = html;
+  return e;
+}
+/* Text with a status glyph in front: ○ planned, ◆X rests on choice X. */
+function label(x, y, text, cls, anchor, st, choice) {
+  const t = S('text', { x: x, y: y, class: cls, 'text-anchor': anchor || 'middle' });
+  if (st === 'p') { const g = S('tspan', { class: 'gp' }); g.textContent = '○ '; t.append(g); }
+  if (st === 'c') { const g = S('tspan', { class: 'gc' }); g.textContent = '◆' + (choice || '') + ' '; t.append(g); }
+  t.append(document.createTextNode(text));
+  return t;
+}
+function arrowHead(x, y, ang) {
+  const L = 9, W = 4.2, c = Math.cos(ang), s = Math.sin(ang), bx = x - L * c, by = y - L * s;
+  const p = [[x, y], [bx - W * s, by + W * c], [bx + W * s, by - W * c]].map(q => q[0].toFixed(1) + ',' + q[1].toFixed(1)).join(' ');
+  return S('polygon', { points: p, fill: 'currentColor', stroke: 'none' });
+}
+
+/* ───────────── the map ───────────── */
+const NODES = {
+  gh_api: { x: 14, y: 226, w: 168, h: 74, c: 'ext', t: 'GitHub · API', s: ['GraphQL', 'cannot tell komrade anything'], dev: { off: true, s: ['not reached'] } },
+  fj:     { x: 14, y: 326, w: 168, h: 52, c: 'ext later', t: 'Forgejo, at home', s: ['later: would tell, by webhook'], tag: 'later', dev: { off: true } },
+  gh_git: { x: 14, y: 408, w: 168, h: 62, c: 'ext', t: 'GitHub · git', s: ['keeps each head under', 'refs/pull/N/head'], dev: { off: true, s: ['not reached'] } },
+  mine:   { x: 14, y: 506, w: 168, h: 60, c: 'ext', t: 'My clones on disk', s: ['the worktrees I work in'], dev: { off: true, s: ['none: the rows are seeds'] } },
+
+  ov:     { x: 306, y: 44, w: 214, h: 56, c: 'old', t: 'Overview, as today', s: ['workspace cache · session registry'], dev: { t: 'Seeds', s: ['komrade-dev/src/review.rs'] } },
+  rows:   { x: 306, y: 126, w: 214, h: 74, c: 'io', t: 'Sessions source', s: ['CheckoutReporter · a RowSource', 'a row per worktree, sessions attached'], dev: { t: 'MemoryRows', s: ['a RowSource in memory', 'seeded, some with nothing attached'] } },
+  feed:   { x: 306, y: 226, w: 214, h: 74, c: 'io', t: 'GitHub feed', s: ['GitHubFeed · a PullRequestFeed', 'asks in rounds, never by the clock'], dev: { t: 'MemoryFeed', s: ['a PullRequestFeed in memory', 'a seeded list, no network'] } },
+  fjfeed: { x: 306, y: 326, w: 214, h: 52, c: 'io later', t: 'Forgejo feed', s: ['later · the same contract, told'], tag: 'later', dev: { off: true } },
+  clones: { x: 306, y: 408, w: 214, h: 82, c: 'io prop', t: "Review's clones", s: ['komrade_review_git · Clones', 'one bare clone per repository,', "in komrade's data directory"], tag: '◆D planned', tagc: true, dev: { t: 'Clones in memory', s: ['Clones, in memory', 'seeded commits and patches', 'nothing is fetched'] } },
+
+  srv:    { x: 658, y: 146, w: 176, h: 76, c: 'io', t: 'komrade_review_server', s: ['the one task that owns review:', 'follows each source,', 'carries out what review returns'] },
+  core:   { x: 658, y: 240, w: 176, h: 246, c: 'sans', t: 'komrade_review', s: ['sans-IO: handle(input, now)', '', 'holds', '· the rows each source stated', '· the pull requests each', '  forge delivered', '· how many follow', '· the inbox it works out', '', '○ planned: which changes', '  are followed, their heads,', '  my marks'] },
+  store:  { x: 646, y: 530, w: 200, h: 54, c: 'io prop', t: 'workspace.db', s: ['the last delivery · my marks'], tag: '○ planned', dev: { t: 'Stores in memory', s: ['gone when it stops'] } },
+
+  ops:      { x: 966, y: 122, w: 176, h: 62, c: 'io', t: 'Operations', s: ['POST /api/review/operations', 'refresh'] },
+  instream: { x: 966, y: 226, w: 176, h: 74, c: 'io', t: 'Inbox stream', s: ['GET /api/review/stream', 'snapshot · change · resync', 'counts its followers'] },
+  chstream: { x: 966, y: 392, w: 176, h: 86, c: 'io prop', t: 'Change stream', s: ['GET …/subjects/change/stream', 'one for each change I look at', 'counts its followers'], tag: '◆A planned', tagc: true },
+
+  hqio:    { x: 1290, y: 110, w: 118, h: 390, c: 'io', t: 'komrade_hq', s: ['the window, and', 'the follow tasks', 'on their own thread', '', 'opens streams', 'sends operations', 'draws', '', 'asks no forge,', 'runs no git'] },
+  shell:   { x: 1442, y: 122, w: 184, h: 62, c: 'sans', t: 'komrade_hq_shell', s: ['the connection · the focus', 'when to follow, when to refresh'] },
+  hinbox:  { x: 1442, y: 226, w: 184, h: 74, c: 'sans', t: 'komrade_hq_inbox', s: ['the inbox as wire types', 'search, filter, the selection'] },
+  hchange: { x: 1442, y: 392, w: 184, h: 86, c: 'sans', t: 'komrade_hq_change', s: ['files, the diff, N and P', '■ built: over fixtures only', '○ planned: the change stream'] },
+};
+/* h: [x1, x2, y] a horizontal arrow; pts: a polyline. a/b: the nodes it joins. */
+const EDGES = {
+  ov_rows:    { k: 'call', st: 'b', a: 'ov', b: 'rows', pts: [[413, 100], [413, 126]], l: 'its data changed', lx: 423, ly: 117, la: 'start', dev: { l: 'stated once' } },
+  rows_rv:    { k: 'stream', st: 'b', a: 'rows', b: 'rv', h: [520, 646, 164], l: 'RowsStated: whole set' },
+  feed_gh:    { k: 'graphql', st: 'b', a: 'feed', b: 'gh_api', h: [306, 182, 264], l: 'one query a round' },
+  feed_rv:    { k: 'stream', st: 'b', a: 'feed', b: 'rv', h: [520, 646, 246], l: 'Delivered: whole set' },
+  rv_feed:    { k: 'call', st: 'b', a: 'rv', b: 'feed', h: [646, 520, 268], l: 'work · rest · ask_now' },
+  rv_look:    { k: 'call', st: 'p', a: 'rv', b: 'feed', h: [646, 520, 290], l: 'look_at' },
+  fj_feed:    { k: 'stream', st: 'l', a: 'fj', b: 'fjfeed', h: [182, 306, 352], l: 'webhook' },
+  fjfeed_rv:  { k: 'stream', st: 'l', a: 'fjfeed', b: 'rv', h: [520, 646, 352], l: 'Delivered' },
+  clones_git: { k: 'git', st: 'c', ch: 'D', a: 'clones', b: 'gh_git', h: [306, 182, 438], l: 'git fetch, per head' },
+  rv_clones:  { k: 'call', st: 'p', a: 'rv', b: 'clones', h: [646, 520, 432], l: 'fetch this head' },
+  clones_rv:  { k: 'stream', st: 'p', a: 'clones', b: 'rv', h: [520, 646, 466], l: 'commits · patches' },
+  mine_clones:{ k: 'git', st: 'c', ch: 'E', a: 'mine', b: 'clones', pts: [[182, 536], [244, 536], [244, 476], [306, 476]], l: 'git fetch, local: no network', lx: 254, ly: 523, la: 'start' },
+  rv_store:   { k: 'call', st: 'p', a: 'rv', b: 'store', pts: [[746, 500], [746, 530]], l: 'keeps, reads', lx: 736, ly: 519, la: 'end' },
+  ops_rv:     { k: 'call', st: 'b', a: 'ops', b: 'rv', h: [966, 846, 156], l: 'Requested(refresh)' },
+  rv_in:      { k: 'stream', st: 'b', a: 'rv', b: 'instream', h: [846, 966, 250], l: 'the inbox' },
+  in_rv:      { k: 'call', st: 'b', a: 'instream', b: 'rv', h: [966, 846, 280], l: 'followers: 0 ⇄ 1' },
+  rv_ch:      { k: 'stream', st: 'p', a: 'rv', b: 'chstream', h: [846, 966, 420], l: 'one change' },
+  ch_rv:      { k: 'call', st: 'p', a: 'chstream', b: 'rv', h: [966, 846, 450], l: 'followers: 0 ⇄ 1' },
+  hq_ops:     { k: 'hq', st: 'b', a: 'hqio', b: 'ops', h: [1290, 1142, 156], l: 'refresh' },
+  hq_in:      { k: 'hq', st: 'b', a: 'hqio', b: 'instream', h: [1290, 1142, 250], l: 'follows: someone looks' },
+  in_hq:      { k: 'stream', st: 'b', a: 'instream', b: 'hqio', h: [1142, 1290, 280], l: 'snapshot, then changes' },
+  hq_ch:      { k: 'hq', st: 'c', ch: 'A', a: 'hqio', b: 'chstream', h: [1290, 1142, 420], l: 'follows: I look at it' },
+  ch_hq:      { k: 'stream', st: 'p', a: 'chstream', b: 'hqio', h: [1142, 1290, 450], l: 'files · pull request' },
+  io_shell:   { k: 'call', st: 'b', a: 'hqio', b: 'shell', h: [1408, 1442, 153], both: true },
+  io_inbox:   { k: 'stream', st: 'b', a: 'hqio', b: 'hinbox', h: [1408, 1442, 263] },
+  io_change:  { k: 'stream', st: 'p', a: 'hqio', b: 'hchange', h: [1408, 1442, 435] },
+  sel:        { k: 'call', st: 'b', a: 'hinbox', b: 'hchange', pts: [[1534, 300], [1534, 392]], l: 'Selected', lx: 1543, ly: 350, la: 'start' },
+};
+const RV_PARTS = ['srv', 'core'];
+
+function nodeOf(id, dev) {
+  const n = NODES[id] || {};
+  return (dev && n.dev) ? Object.assign({}, n, n.dev) : n;
+}
+function drawNode(id, dev) {
+  const n = nodeOf(id, dev);
+  const g = S('g', { class: 'mn' + (n.off ? ' off' : ''), 'data-n': id });
+  g.append(S('rect', { x: n.x, y: n.y, width: n.w, height: n.h, rx: 8, class: 'box ' + n.c }));
+  g.append(label(n.x + 11, n.y + 19, n.t, 't-title', 'start'));
+  (n.s || []).forEach((line, i) => { if (line) g.append(label(n.x + 11, n.y + 34 + i * 14, line, 't-sub', 'start')); });
+  if (n.tag) g.append(label(n.x + n.w - 8, n.y - 5, n.tag, 't-tag' + (n.tagc ? ' c' : ''), 'end'));
+  return g;
+}
+function drawEdge(id, dev) {
+  const e = EDGES[id], d = (dev && e.dev) || {};
+  const g = S('g', { class: 'me edge k-' + e.k + (e.st === 'l' ? ' later-e' : ''), 'data-e': id });
+  let pts = e.pts;
+  if (e.h) pts = [[e.h[0], e.h[2]], [e.h[1], e.h[2]]];
+  const last = pts[pts.length - 1], prev = pts[pts.length - 2];
+  const ang = Math.atan2(last[1] - prev[1], last[0] - prev[0]);
+  const end = [last[0] - 6 * Math.cos(ang), last[1] - 6 * Math.sin(ang)];
+  const start = pts[0].slice();
+  if (e.both) { const a0 = Math.atan2(pts[1][1] - start[1], pts[1][0] - start[0]); start[0] += 6 * Math.cos(a0); start[1] += 6 * Math.sin(a0); }
+  const path = [start].concat(pts.slice(1, -1), [end]).map((p, i) => (i ? 'L' : 'M') + p[0] + ' ' + p[1]).join(' ');
+  g.append(S('path', { d: path }));
+  g.append(arrowHead(last[0], last[1], ang));
+  if (e.both) g.append(arrowHead(pts[0][0], pts[0][1], ang + Math.PI));
+  const text = d.l || e.l;
+  if (text) {
+    const st = e.st === 'l' ? null : e.st;
+    if (e.h) g.append(label((e.h[0] + e.h[1]) / 2, e.h[2] - 6, text, 't-lbl', 'middle', st, e.ch));
+    else g.append(label(e.lx, e.ly, text, 't-lbl', e.la, st, e.ch));
+  }
+  return g;
+}
+function renderMap(dev) {
+  const svg = S('svg', { viewBox: '0 0 1642 612', class: 'map', role: 'img', 'aria-label': 'The parts and what flows between them' });
+  // containers
+  svg.append(S('rect', { x: 290, y: 18, width: 868, height: 584, rx: 12, class: 'wrapfill' }));
+  svg.append(S('rect', { x: 290, y: 18, width: 868, height: 584, rx: 12, class: 'wrap daemon' }));
+  svg.append(label(306, 12, dev ? 'KOMRADE-DEV · ONE PROCESS, SOURCES IN MEMORY' : 'KOMRADE DAEMON · ONE PROCESS', 't-cap', 'start'));
+  svg.append(S('rect', { x: 1274, y: 18, width: 366, height: 584, rx: 12, class: 'wrapfill' }));
+  svg.append(S('rect', { x: 1274, y: 18, width: 366, height: 584, rx: 12, class: 'wrap app' }));
+  svg.append(label(1290, 12, 'KOMRADE HQ · THE DESKTOP APP', 't-cap', 'start'));
+  svg.append(label(14, 12, 'OUTSIDE KOMRADE', 't-cap', 'start'));
+  svg.append(S('line', { x1: 1216, y1: 66, x2: 1216, y2: 600, class: 'sock' }));
+  svg.append(label(1216, 34, dev ? 'komrade-dev.sock' : 'daemon.sock', 't-sub', 'middle'));
+  svg.append(label(1216, 47, 'a Unix socket,', 't-sub', 'middle'));
+  svg.append(label(1216, 60, 'this user only', 't-sub', 'middle'));
+  // column captions
+  svg.append(label(306, 36, 'SOURCES · EACH IS FOLLOWED', 't-cap', 'start'));
+  svg.append(label(646, 100, 'REVIEW', 't-cap', 'start'));
+  svg.append(label(966, 100, 'CONTROL PLANE', 't-cap', 'start'));
+  svg.append(label(1442, 100, 'STATE, SANS-IO', 't-cap', 'start'));
+  // review container (one node for the path: rv)
+  const rv = S('g', { class: 'mn', 'data-n': 'rv' });
+  rv.append(S('rect', { x: 646, y: 110, width: 200, height: 390, rx: 10, class: 'box' }));
+  rv.append(label(658, 132, 'Review, in the daemon', 't-title', 'start'));
+  RV_PARTS.forEach(id => { const g = drawNode(id, dev); g.removeAttribute('data-n'); g.setAttribute('class', ''); rv.append(g); });
+  // edges under nodes
+  const eg = S('g'); Object.keys(EDGES).forEach(id => eg.append(drawEdge(id, dev))); svg.append(eg);
+  svg.append(rv);
+  Object.keys(NODES).filter(id => !RV_PARTS.includes(id)).forEach(id => svg.append(drawNode(id, dev)));
+  const host = document.getElementById('map'); host.replaceChildren(svg);
+}
+
+/* ───────────── the moments ───────────── */
+const ACTORS = [
+  { id: 'me', x: 85, t: 'Me', s: 'keys, the window' },
+  { id: 'hq', x: 255, t: 'HQ', s: 'shell · inbox · change' },
+  { id: 'cp', x: 450, t: 'Control plane', s: 'on the Unix socket' },
+  { id: 'rv', x: 655, t: 'Review', s: 'server task + sans-IO core' },
+  { id: 'rows', x: 860, t: 'Sessions source', s: 'CheckoutReporter', dev: { t: 'MemoryRows', s: 'seeded rows' } },
+  { id: 'feed', x: 1045, t: 'GitHub feed', s: 'GitHubFeed', dev: { t: 'MemoryFeed', s: 'a seeded list' } },
+  { id: 'clones', x: 1235, t: "Review's clones", s: '○ planned', prop: true, dev: { t: 'Clones in memory', s: '○ planned · seeded' } },
+  { id: 'gh', x: 1420, t: 'GitHub', s: 'its API · its git', ext: true, dev: { t: 'GitHub', s: 'not reached', off: true } },
+];
+const KIND = { stream: 'stream', follow: 'opens a stream', op: 'operation', call: 'in-process', ui: 'in HQ', graphql: 'GitHub GraphQL', git: 'git fetch', note: 'in-process', out: 'outside komrade' };
+const KCLS = { stream: 'k-stream', follow: 'k-hq', op: 'k-hq', call: 'k-call', ui: 'k-call', graphql: 'k-graphql', git: 'k-git', note: 'k-call', out: 'k-call' };
+
+/* f/t: actors (t omitted: a note on f). k: kind. s: b built, p planned, c rests on a choice (c: its letter).
+   l: the short label. d: the sentence. e: edges of the map. via: passes through this actor. dev: what komrade-dev does instead. */
+const MOMENTS = [
+  { id: 'open', n: 1, t: 'HQ opens', title: 'HQ opens and follows the inbox',
+    lead: 'Opening the stream is the only thing HQ does. The daemon notices its first follower, and that is what makes GitHub get asked.',
+    gq: ['One round', 'one query for each 100 pull requests of a list, up to 200'], gf: ['None', 'up to 10 from step 19 on: fetching ahead (◆C)'],
+    devgq: ['None', 'MemoryFeed hands over its seeded list'], devgf: ['None', 'the clones are in memory'],
+    steps: [
+      { f: 'rows', t: 'rv', k: 'stream', s: 'b', l: 'RowsStated: every worktree, as of 14:00', e: ['ov_rows', 'rows_rv'],
+        d: 'Earlier, and not because of HQ. The sessions source states its whole set when the daemon starts to follow it, and again each time the overview says its data changed. Review already holds the rows when HQ opens.',
+        dev: { l: 'RowsStated: the seeded rows', d: '<code>MemoryRows</code> states its seeded rows once, when it is first followed. No session and no worktree is behind them.' } },
+      { f: 'me', t: 'hq', k: 'ui', s: 'b', l: 'the window opens', e: ['io_shell'],
+        d: '<code>komrade_hq_shell</code> takes <code>WindowOpened</code> and asks for one thing: follow the inbox.' },
+      { f: 'hq', t: 'cp', k: 'follow', s: 'b', l: 'GET /api/review/stream', e: ['hq_in'],
+        d: 'A WebSocket on the daemon\'s Unix socket. Following is the whole signal: someone looks. HQ sends nothing else.' },
+      { f: 'cp', t: 'hq', k: 'stream', s: 'b', l: 'snapshot: the inbox as review holds it', e: ['in_hq', 'io_inbox'],
+        d: 'The first message, with the run and the revision. It comes from memory, so nothing is asked to build it. Just after the daemon started it has the rows, and each forge still waiting (<a href="#J" class="chip c">◆ J</a>).' },
+      { f: 'cp', t: 'rv', k: 'call', s: 'b', l: 'followers: 0 → 1', e: ['in_rv'],
+        d: 'The control plane counts the followers of the stream and tells review each time the count changes.' },
+      { f: 'rv', t: 'feed', k: 'call', s: 'b', l: 'work', e: ['rv_feed'],
+        d: 'Every feed works while the inbox has a follower, and rests while it has none.' },
+      { f: 'feed', t: 'gh', k: 'graphql', s: 'b', l: 'one round: my open pull requests', e: ['feed_gh'],
+        d: 'One GraphQL query: the pull requests I opened and the ones that ask for my review, each whole, with its head, its base, its checks counted and its stack. One more query for each further page, up to <code>review.pull_request_limit</code>, 200.',
+        dev: { l: 'takes its seeded list', d: '<code>MemoryFeed</code> delivers its whole list when it is told to work. No network.' } },
+      { f: 'feed', t: 'rv', k: 'stream', s: 'b', l: 'Delivered: the whole set of the forge', e: ['feed_rv'],
+        d: 'Everything the forge has for me, in one delivery. Review replaces what it held. A failure arrives the same way: not signed in, asked to wait, cannot be reached. What was known stays.' },
+      { f: 'rv', k: 'note', s: 'b', l: 'joins rows and pull requests by branch', e: [],
+        d: 'Sans-IO. A row that names a branch gets the pull request of that branch, and its stack under it. A pull request that no row names makes no row.' },
+      { f: 'rv', t: 'hq', via: 'cp', k: 'stream', s: 'b', l: 'group-changed · sources-changed', e: ['rv_in', 'in_hq', 'io_inbox'],
+        d: 'Only the groups that differ travel, each whole, each under the next revision. The sources carry their new moment: <span class="mono">GitHub · as of 14:02</span>.' },
+      { f: 'rv', t: 'clones', k: 'call', s: 'c', c: 'C', l: 'fetch ahead: up to 10 unread heads', e: ['rv_clones'],
+        d: 'Fetching ahead, from plan step 19 on. Until then nothing is fetched until I select a row.' },
+      { f: 'clones', t: 'gh', k: 'git', s: 'c', c: 'C', l: 'git fetch refs/pull/N/head, for each', e: ['clones_git'],
+        d: 'One fetch for each head the clone does not have, the pull request that changed last first.',
+        dev: { l: 'nothing to fetch', d: 'The clones in memory hold their seeded commits already.' } },
+    ] },
+
+  { id: 'front', n: 2, t: 'HQ comes to the front', title: 'The window of HQ comes to the front',
+    lead: 'Coming back to the window is the event that says I look again. HQ sends one operation, and what GitHub answers arrives on the stream it already follows.',
+    gq: ['One round', 'none if a round is already asking'], gf: ['None', 'one, if the head of the row I look at moved (○)'],
+    devgq: ['None', 'the same seeded list again'], devgf: ['None', ''],
+    steps: [
+      { f: 'me', t: 'hq', k: 'ui', s: 'b', l: 'the window comes to the front', e: ['io_shell'],
+        d: 'The shell takes <code>WindowActivated</code>. It asks for a refresh only while the inbox stream is live: a stream that is still opening makes the daemon ask by itself.' },
+      { f: 'hq', t: 'cp', k: 'op', s: 'b', l: 'POST { "operation": "refresh" }', e: ['hq_ops'],
+        d: 'One operation, for every forge. A key for refresh would send the same one. That key is not built.' },
+      { f: 'cp', t: 'rv', k: 'call', s: 'b', l: 'Requested(refresh)', e: ['ops_rv'],
+        d: 'The control plane hands the operation to review\'s task.' },
+      { f: 'rv', t: 'hq', via: 'cp', k: 'op', s: 'b', l: '200: asked', e: ['ops_rv', 'hq_ops'],
+        d: 'The answer says that review has asked, and not that GitHub has answered. HQ does nothing with it.' },
+      { f: 'rv', t: 'feed', k: 'call', s: 'b', l: 'ask_now', e: ['rv_feed'],
+        d: 'Once for each forge. No source of rows is asked: each states its rows itself.' },
+      { f: 'feed', t: 'gh', k: 'graphql', s: 'b', l: 'one round', e: ['feed_gh'],
+        d: 'A round that is already asking is not asked twice. If GitHub asked to wait, the feed asks nothing and says so.',
+        dev: { l: 'takes its seeded list', d: 'The seeds do not change while <span class="mono">komrade-dev</span> runs, so this is the same set as before.' } },
+      { f: 'feed', t: 'rv', k: 'stream', s: 'b', l: 'Delivered: the whole set', e: ['feed_rv'],
+        d: 'The same set as before changes nothing in the rows.' },
+      { f: 'rv', t: 'hq', via: 'cp', k: 'stream', s: 'b', l: 'the groups that differ · sources-changed', e: ['rv_in', 'in_hq', 'io_inbox'],
+        d: 'A pull request with new commits changes its group. The sources always carry the new moment: <span class="mono">GitHub · as of 14:31</span>.' },
+      { f: 'rv', t: 'clones', k: 'call', s: 'p', l: 'the head of the row I look at moved: fetch it', e: ['rv_clones', 'clones_git'],
+        d: 'Only if a change is followed and the delivery moved its head. Then its files, and its description, checks and timeline, are read again: see "New commits land".' },
+    ] },
+
+  { id: 'pr', n: 3, t: 'I select a row with a pull request', title: 'I select a row with a pull request',
+    today: '<b>Built today:</b> the selection is routed inside HQ, from the inbox to the change (step 1). Over a daemon the row has no diff yet, and nothing leaves HQ. Steps 2 to 14 are planned: plan steps 11, 13, 14, 15 and 21.',
+    lead: 'The row has the branch <span class="mono">feat/login</span> of <span class="mono">github.com/acme/widgets</span> attached, and pull request #12. HQ says that it looks by following the stream of that change. Review does the asking and the fetching.',
+    gq: ['One round, and one query for #12', 'no round if one already runs'], gf: ['One, if the clone lacks this head', 'none for a head that was fetched before'],
+    devgq: ['None', ''], devgf: ['None', 'seeded patches'],
+    steps: [
+      { f: 'me', t: 'hq', k: 'ui', s: 'b', l: 'J or K: the selection lands on the row', e: ['sel'],
+        d: 'The inbox says <code>Selected</code>, and <code>komrade_hq</code> routes it to the change. The two features of the app do not name each other.' },
+      { f: 'hq', t: 'cp', k: 'follow', s: 'c', c: 'A', l: 'GET …/subjects/change/stream', e: ['hq_ch'],
+        d: 'With <span class="mono">repository=github.com/acme/widgets</span> and <span class="mono">branch=feat/login</span>. No operation says "I opened this".' },
+      { f: 'cp', t: 'hq', k: 'stream', s: 'p', l: 'snapshot: what review holds of the change', e: ['ch_hq', 'io_change'],
+        d: 'At once, from memory: the summary of its pull request, and its files if this head was read before, with how old that is.' },
+      { f: 'cp', t: 'rv', k: 'call', s: 'p', l: 'followers of this change: 0 → 1', e: ['ch_rv'],
+        d: 'Counted for each change by itself, as for the inbox.' },
+      { f: 'rv', t: 'feed', k: 'call', s: 'p', l: 'look_at { acme/widgets#12 }', e: ['rv_look'],
+        d: 'The whole set of pull requests that someone follows, each time that set changes. The same set twice changes nothing.' },
+      { f: 'feed', t: 'gh', k: 'graphql', s: 'c', c: 'B', l: 'one round, unless one runs', e: ['feed_gh'],
+        d: 'So the head and the checks are current before anything is fetched. Tom chose that selecting asks GitHub (B1).',
+        dev: { l: 'takes its seeded list', d: 'No network.' } },
+      { f: 'feed', t: 'rv', k: 'stream', s: 'p', l: 'Delivered: the whole set', e: ['feed_rv', 'rv_in', 'in_hq'],
+        d: 'The inbox and the followed change move together, from one delivery.' },
+      { f: 'rv', t: 'clones', k: 'call', s: 'c', c: 'D', l: 'is head 9f86d08 there? no: fetch it', e: ['rv_clones'],
+        d: 'On the blocking pool, never on review\'s own task. If the clone has the head already, step 9 is skipped and nothing touches the network.' },
+      { f: 'clones', t: 'gh', k: 'git', s: 'c', c: 'D', l: 'git fetch refs/pull/12/head, and the base', e: ['clones_git'],
+        d: 'Once for each new head, from the address and the ref that the feed named with the pull request. The first fetch of a repository also makes its bare clone.',
+        dev: { l: 'holds its seeded commits', d: 'Nothing is fetched.' } },
+      { f: 'clones', t: 'rv', k: 'stream', s: 'p', l: 'the commits · the patches', e: ['clones_rv'],
+        d: 'The diff between the head and its merge base with the base branch, as a forge shows it.' },
+      { f: 'rv', t: 'hq', via: 'cp', k: 'stream', s: 'p', l: 'files-changed', e: ['rv_ch', 'ch_hq', 'io_change'],
+        d: 'Before it, the stream says that the commits are on their way. If the fetch fails it says that they cannot be fetched, and why. A patch travels once for each head.' },
+      { f: 'feed', t: 'gh', k: 'graphql', s: 'p', l: 'the description, checks and timeline of #12', e: ['feed_gh'],
+        d: 'Plan step 21. Read when the change gets its first follower, when its head moves while it is followed, and when I refresh while it is followed.',
+        dev: { l: 'takes its seeded content', d: 'No network.' } },
+      { f: 'rv', t: 'hq', via: 'cp', k: 'stream', s: 'p', l: 'pull-request-changed', e: ['rv_ch', 'ch_hq', 'io_change'],
+        d: 'What the forge says of the pull request, and how old that is.' },
+      { f: 'hq', t: 'cp', k: 'follow', s: 'p', l: 'the selection leaves: the stream ends', e: ['hq_ch', 'ch_rv', 'rv_look'],
+        d: 'HQ ends the stream, and sends no operation. Followers go 1 → 0, review hands the feed an empty set, and the work for this change stops. What was fetched and read stays, so coming back shows it at once, also without the internet.' },
+    ] },
+
+  { id: 'branch', n: 4, t: 'A row with only a branch', title: 'I select a row with only a branch',
+    today: '<b>Built today:</b> HQ shows the row, and nothing leaves HQ. Steps 2 to 5 are planned (plan steps 13, 15). Steps 6 to 9 are what Tom chose with ◆E2, and plan step 22 builds them.',
+    lead: 'The row has the branch <span class="mono">feat/cache</span> attached, and no forge delivered a pull request for it: a session that pushed nothing yet, a worktree made by hand, a repository no forge knows.',
+    gq: ['None', 'there is no pull request to ask about'], gf: ['None', 'one local fetch from step 22 on (◆E2): no network'],
+    devgq: ['None', ''], devgf: ['None', ''],
+    steps: [
+      { f: 'me', t: 'hq', k: 'ui', s: 'b', l: 'the selection lands on the row', e: ['sel'],
+        d: 'The inbox says <code>Selected</code>, with no pull request.' },
+      { f: 'hq', t: 'cp', k: 'follow', s: 'c', c: 'A', l: 'follows the change of that branch', e: ['hq_ch'],
+        d: 'A change is known while a row of the inbox names its branch, so there is one to follow.' },
+      { f: 'cp', t: 'hq', k: 'stream', s: 'p', l: 'snapshot: branch, base, stack; no pull request', e: ['ch_hq', 'io_change'],
+        d: 'The screen says that no forge knows a pull request of this branch.' },
+      { f: 'cp', t: 'rv', k: 'call', s: 'p', l: 'followers of this change: 0 → 1', e: ['ch_rv'], d: 'As for any change.' },
+      { f: 'rv', k: 'note', s: 'p', l: 'nothing to ask a forge', e: [],
+        d: 'The set of followed pull requests did not change, so no feed is told and GitHub is not asked.' },
+      { f: 'rv', t: 'clones', k: 'call', s: 'c', c: 'E', l: 'fetch feat/cache from my clone', e: ['rv_clones'],
+        d: 'The sessions source said where git finds the branch: the git directory of its clone, which the overview knows already, and the ref. Fetched when the change gets its first follower, and when I refresh.' },
+      { f: 'clones', k: 'git', s: 'c', c: 'E', l: 'git fetch from a local path: no network', e: ['mine_clones'],
+        d: 'Into review\'s own clone. It reads the commits of the branch. It reads no working tree, and writes nothing into my clone.',
+        dev: { l: 'holds its seeded commits', d: 'Nothing is fetched.' } },
+      { f: 'clones', t: 'rv', k: 'stream', s: 'c', c: 'E', l: 'the commits · the patches, against the stated base', e: ['clones_rv'],
+        d: 'Compared with the base that the row states. A row that states no base says that there is nothing to compare with.' },
+      { f: 'rv', t: 'hq', via: 'cp', k: 'stream', s: 'c', c: 'E', l: 'files-changed, with the moment it is as of', e: ['rv_ch', 'ch_hq', 'io_change'],
+        d: 'Such a change is never unread: nobody tells review that a branch of a clone moved. Once the branch has a pull request, the pull request takes over.' },
+    ] },
+
+  { id: 'bare', n: 5, t: 'A row with nothing attached', title: 'I select a row with nothing attached',
+    lead: 'A row needs a name and a title, and nothing else. This one names no branch: something a source stated for me to see, a worktree with no branch, or a clone whose remote names no repository.',
+    gq: ['None', ''], gf: ['None', ''], devgq: ['None', 'the seeds have two such rows'], devgf: ['None', ''],
+    steps: [
+      { f: 'me', t: 'hq', k: 'ui', s: 'b', l: 'the selection lands on the row', e: ['sel'],
+        d: 'The inbox says <code>Selected</code>, with no pull request and no branch.' },
+      { f: 'hq', k: 'note', s: 'b', l: 'shows the row itself', e: [],
+        d: 'Its title, its badges and what is attached to it, and that it names no branch, so there is nothing to compare.' },
+      { f: 'hq', k: 'note', s: 'p', l: 'follows nothing, sends nothing', e: [],
+        d: 'No stream opens and no operation is sent. Nothing is followed, fetched or marked for such a row. The daemon does not hear of the selection.' },
+    ] },
+
+  { id: 'push', n: 6, t: 'New commits land', title: 'New commits land on a pull request while HQ is open',
+    lead: 'GitHub cannot tell komrade. So nothing happens until the next event that says I look, and until then the inbox says how old it is.',
+    gq: ['One round, at the next event', 'none in between'], gf: ['One, if I look at that row (○)', 'or if it is within fetching ahead (◆C)'],
+    devgq: ['None', 'the seeds do not change by themselves'], devgf: ['None', ''],
+    steps: [
+      { f: 'gh', k: 'out', s: 'b', l: 'an agent pushes to acme/widgets#12', e: [], left: true,
+        d: 'No webhook of GitHub is used, so komrade hears nothing.',
+        dev: { f: 'feed', k: 'note', l: 'only if a test sets its list', d: 'The seeds of <span class="mono">komrade-dev</span> do not change while it runs, so there this moment does not happen. A test sets the list of a <code>MemoryFeed</code>, and it then delivers at once while it works, as a forge that tells would: steps 2 to 6 are not needed, and step 7 on is the same.' } },
+      { f: 'hq', k: 'note', s: 'b', l: 'the inbox still says: GitHub · as of 14:02', e: [],
+        d: 'With the window in front and nothing pressed, the push and its checks are not seen. That is the price of no timer (<a href="#F" class="chip c">◆ F</a>).' },
+      { f: 'me', t: 'hq', k: 'ui', s: 'b', l: 'the next event that says I look', e: ['io_shell'],
+        d: 'The window comes to the front, or I refresh, or HQ opens again. Planned: or I select a row with a pull request (<a href="#B" class="chip c">◆ B</a>).' },
+      { f: 'hq', t: 'cp', k: 'op', s: 'b', l: 'POST refresh', e: ['hq_ops', 'ops_rv'], d: 'As in "HQ comes to the front".' },
+      { f: 'rv', t: 'feed', k: 'call', s: 'b', l: 'ask_now', e: ['rv_feed'], d: 'Once for each forge.' },
+      { f: 'feed', t: 'gh', k: 'graphql', s: 'b', l: 'one round', e: ['feed_gh'], d: 'The whole set is read again. The feed holds nothing between two rounds.',
+        dev: { l: 'takes its list', d: 'No network.' } },
+      { f: 'feed', t: 'rv', k: 'stream', s: 'b', l: 'Delivered: #12 has a new head', e: ['feed_rv'], d: 'One delivery of the whole set.' },
+      { f: 'rv', k: 'note', s: 'b', l: 'sees that the head moved', e: [],
+        d: 'Review puts <code>ChangeMoved</code> on the daemon\'s event bus, for whoever comes later. Nothing takes it yet.' },
+      { f: 'rv', t: 'hq', via: 'cp', k: 'stream', s: 'b', l: 'group-changed: the new head, its checks', e: ['rv_in', 'in_hq', 'io_inbox'],
+        d: 'Planned, plan step 17: the row also becomes unread, with how many commits are new when the clone has them.' },
+      { f: 'rv', t: 'clones', k: 'call', s: 'p', l: 'I look at #12: fetch the new head', e: ['rv_clones'],
+        d: 'Only if that change is followed. Otherwise nothing is fetched until I select the row, unless review fetches ahead (<a href="#C" class="chip c">◆ C</a>).' },
+      { f: 'clones', t: 'gh', k: 'git', s: 'p', l: 'git fetch refs/pull/12/head', e: ['clones_git'], d: 'One fetch for the new head. The old head stays in the clone.',
+        dev: { l: 'holds its seeded commits', d: 'Nothing is fetched.' } },
+      { f: 'rv', t: 'hq', via: 'cp', k: 'stream', s: 'p', l: 'files-changed: the new head, and what is new', e: ['clones_rv', 'rv_ch', 'ch_hq', 'io_change'],
+        d: 'Plan step 18: what is new since my last look is worked out from two diffs that are both read in the clone, so it needs no forge.' },
+    ] },
+
+  { id: 'closed', n: 7, t: 'HQ closed', title: 'HQ is closed',
+    lead: 'HQ says goodbye to nobody. Its streams end, the follower counts reach zero, and every feed rests. Nothing asks a forge and nothing is fetched until HQ opens again.',
+    gq: ['None', 'a round that was asking is given up'], gf: ['None', ''], devgq: ['None', ''], devgf: ['None', ''],
+    steps: [
+      { f: 'me', t: 'hq', k: 'ui', s: 'b', l: 'I quit HQ, or it crashes', e: [], d: 'Both look the same to the daemon.' },
+      { f: 'hq', t: 'cp', k: 'follow', s: 'b', l: 'its streams end', e: ['hq_in', 'hq_ch'],
+        d: 'With a close frame, or with a ping that gets no answer. No operation is needed, so nothing can stay open by mistake. The stream of a change is planned.' },
+      { f: 'cp', t: 'rv', k: 'call', s: 'b', l: 'followers: 1 → 0', e: ['in_rv', 'ch_rv'], d: 'For the inbox, and (planned) for the change that was followed.' },
+      { f: 'rv', t: 'feed', k: 'call', s: 'b', l: 'rest', e: ['rv_feed', 'rv_look'],
+        d: 'Every feed rests. A round that was asking is given up. Planned: the feed is also handed an empty set of followed pull requests.' },
+      { f: 'feed', k: 'note', s: 'b', l: 'asks nothing until it is told to work', e: [], d: 'It has no timer, so a daemon that nobody follows costs nothing.' },
+      { f: 'clones', k: 'note', s: 'p', l: 'fetch nothing; what was fetched stays on disk', e: [], d: 'So a head I looked at has its diff next time, without the internet.',
+        dev: { l: 'are gone when komrade-dev stops', d: 'They are in memory.' } },
+      { f: 'rows', t: 'rv', k: 'stream', s: 'b', l: 'RowsStated, when the overview changes', e: ['ov_rows', 'rows_rv'],
+        d: 'Still stated while HQ is closed. It reads memory and the session registry, and reaches nobody outside. The overview itself rests once nobody has read it for 15 minutes, and then the rows are as of its last read (<a href="#H" class="chip c">◆ H</a>).',
+        dev: { f: 'rows', t: null, k: 'note', l: 'state nothing more', d: 'The seeded rows were stated once.' } },
+      { f: 'rv', k: 'note', s: 'b', l: 'keeps what it knows, in memory', e: [],
+        d: 'So the next snapshot is there at once. When the daemon stops, it is gone: keeping the last delivery is planned (<a href="#J" class="chip c">◆ J</a>).' },
+    ] },
+];
+
+const state = { mode: /dev/.test(location.hash) ? 'dev' : 'real', moment: 'open' };
+(function () { const m = /m=(\w+)/.exec(location.hash); if (m && MOMENTS.some(x => x.id === m[1])) state.moment = m[1]; if (m && m[1] === 'all') state.moment = null; })();
+
+function stepFor(step, dev) {
+  let s = step;
+  if (dev && step.dev) s = Object.assign({}, step, step.dev);
+  if (dev && s.t === 'gh') s = Object.assign({}, s, { t: null });
+  if (dev && s.f === 'gh') s = Object.assign({}, s, { f: 'feed' });
+  if (dev && (s.k === 'git' || s.k === 'graphql')) s = Object.assign({}, s, { k: 'note' });
+  if (s.t == null && s.k !== 'git' && s.k !== 'graphql') s = Object.assign({}, s, { k: s.k === 'stream' || s.k === 'call' ? 'note' : s.k });
+  if (s.k === 'note' && (s.f === 'hq' || s.f === 'me')) s = Object.assign({}, s, { k: 'ui' });
+  return s;
+}
+function pathEdges(moment, dev) {
+  const set = new Set();
+  moment.steps.forEach(st => (st.e || []).forEach(id => {
+    const e = EDGES[id]; if (!e) return;
+    if (dev && (nodeOf(e.a, true).off || nodeOf(e.b, true).off)) return;
+    set.add(id);
+  }));
+  return set;
+}
+function applyFocus() {
+  const svg = document.querySelector('#map svg'); if (!svg) return;
+  const dev = state.mode === 'dev';
+  const m = MOMENTS.find(x => x.id === state.moment);
+  svg.classList.toggle('focus', !!m);
+  svg.querySelectorAll('.on').forEach(n => n.classList.remove('on'));
+  if (!m) return;
+  const edges = pathEdges(m, dev), nodes = new Set();
+  edges.forEach(id => { nodes.add(EDGES[id].a); nodes.add(EDGES[id].b); });
+  if (edges.has('io_inbox') || edges.has('io_change') || edges.has('sel') || edges.has('io_shell')) nodes.add('hqio');
+  svg.querySelectorAll('[data-e]').forEach(n => n.classList.toggle('on', edges.has(n.dataset.e)));
+  svg.querySelectorAll('[data-n]').forEach(n => n.classList.toggle('on', nodes.has(n.dataset.n)));
+}
+function hot(i, on) {
+  document.querySelectorAll('.hot').forEach(n => n.classList.remove('hot'));
+  if (!on) return;
+  const m = MOMENTS.find(x => x.id === state.moment); if (!m) return;
+  document.querySelectorAll('[data-i="' + i + '"]').forEach(n => n.classList.add('hot'));
+  const dev = state.mode === 'dev', edges = pathEdges({ steps: [m.steps[i]] }, dev);
+  document.querySelectorAll('#map [data-e]').forEach(n => { if (edges.has(n.dataset.e)) n.classList.add('hot'); });
+}
+
+function renderSeq(m, dev) {
+  const W = 1510, top = 96, dy = 42, steps = m.steps.map(s => stepFor(s, dev));
+  const Hh = top + steps.length * dy + 14;
+  const svg = S('svg', { viewBox: '0 0 ' + W + ' ' + Hh, role: 'img', 'aria-label': m.title });
+  const X = {}; ACTORS.forEach(a => X[a.id] = a.x);
+  // the daemon, behind its lifelines
+  svg.append(S('rect', { x: 360, y: 16, width: 965, height: Hh - 22, rx: 10, class: 'wrapfill' }));
+  svg.append(S('rect', { x: 360, y: 16, width: 965, height: Hh - 22, rx: 10, class: 'wrap daemon' }));
+  svg.append(label(372, 11, dev ? 'KOMRADE-DEV' : 'KOMRADE DAEMON', 't-cap', 'start'));
+  // rows that are not built
+  steps.forEach((s, i) => {
+    const y = top + i * dy;
+    const r = S('rect', { x: 0, y: y - dy / 2, width: W, height: dy, class: s.s === 'p' ? 'row-p' : s.s === 'c' ? 'row-c' : '', fill: 'transparent' });
+    svg.append(r);
+  });
+  // lifelines and their heads
+  ACTORS.forEach(a => {
+    const d = (dev && a.dev) ? Object.assign({}, a, a.dev) : a;
+    const g = S('g', { class: d.off ? 'mn off' : '' });
+    g.append(S('line', { x1: a.x, y1: 70, x2: a.x, y2: Hh - 10, class: 'life' + (d.off ? ' off' : '') }));
+    const cls = a.id === 'me' ? 'box ext' : a.ext ? 'box ext' : a.id === 'rv' || a.id === 'hq' ? 'box sans' : 'box io' + (a.prop ? ' prop' : '');
+    g.append(S('rect', { x: a.x - 76, y: 26, width: 152, height: 44, rx: 8, class: 'wrapfill' }));
+    g.append(S('rect', { x: a.x - 76, y: 26, width: 152, height: 44, rx: 8, class: cls }));
+    g.append(label(a.x, 45, d.t, 't-title', 'middle'));
+    g.append(label(a.x, 60, d.s, 't-sub', 'middle'));
+    svg.append(g);
+  });
+  // the steps
+  steps.forEach((s, i) => {
+    const y = top + i * dy, g = S('g', { class: 'sstep ' + KCLS[s.k], 'data-i': i });
+    g.append(S('rect', { x: 0, y: y - dy / 2, width: W, height: dy, fill: 'transparent' }));
+    const xf = X[s.f];
+    if (s.t == null) {
+      const w = Math.min(520, 26 + (s.l.length + (s.s === 'b' ? 0 : 3)) * 6.5);
+      const left = s.left || xf + 16 + w > W - 6;
+      const x0 = left ? xf - 16 - w : xf + 16;
+      const n = S('g', { class: 'note' });
+      n.append(S('rect', { x: x0, y: y - 13, width: w, height: 26, rx: 6 }));
+      n.append(label(x0 + 10, y + 4, s.l, '', 'start', s.s === 'b' ? null : s.s, s.c));
+      g.append(n);
+    } else {
+      const xt = X[s.t], dir = xt > xf ? 1 : -1;
+      g.append(S('g', { class: 'edge' }, [S('line', { x1: xf + dir * 11, y1: y, x2: xt - dir * 6, y2: y }), arrowHead(xt, y, dir > 0 ? 0 : Math.PI)]));
+      if (s.via) g.append(S('circle', { cx: X[s.via], cy: y, r: 3.6, class: 'via' }));
+      g.append(label(xf + dir * 17, y - 7, s.l, 's-lbl', dir > 0 ? 'start' : 'end', s.s === 'b' ? null : s.s, s.c));
+    }
+    const b = S('g', { class: 'badge' });
+    b.append(S('circle', { cx: xf, cy: y, r: 10 }));
+    b.append(label(xf, y + 3.5, String(i + 1), '', 'middle'));
+    g.append(b);
+    g.addEventListener('mouseenter', () => hot(i, true));
+    g.addEventListener('mouseleave', () => hot(i, false));
+    svg.append(g);
+  });
+  document.getElementById('seq').replaceChildren(svg);
+
+  const ol = document.getElementById('steps'); ol.replaceChildren();
+  steps.forEach((s, i) => {
+    const stc = s.s === 'b' ? '<span class="chip b">■ built</span>' : s.s === 'p' ? '<span class="chip p">○ planned</span>' : '<a class="chip c" href="#' + s.c + '">◆ ' + s.c + ' decided, not built</a>';
+    const li = H('li', { class: s.s === 'b' ? '' : s.s, 'data-i': i },
+      '<span class="num ' + KCLS[s.k] + '"><b>' + (i + 1) + '</b></span><div><h4>' + s.l +
+      ' <span class="chip ' + KCLS[s.k] + '">' + KIND[s.k] + '</span>' + stc + '</h4><p>' + s.d + '</p></div>');
+    li.addEventListener('mouseenter', () => hot(i, true));
+    li.addEventListener('mouseleave', () => hot(i, false));
+    ol.append(li);
+  });
+}
+function tile(cls, name, v) {
+  return '<div class="tile ' + cls + '"><small>' + name + '</small><b>' + v[0] + '</b>' + (v[1] ? '<span>' + v[1] + '</span>' : '') + '</div>';
+}
+function renderMoment() {
+  const dev = state.mode === 'dev', m = MOMENTS.find(x => x.id === state.moment);
+  const box = document.getElementById('moment');
+  box.style.display = m ? '' : 'none';
+  if (!m) return;
+  document.getElementById('mhead').innerHTML =
+    '<div><h3>' + m.n + ' · ' + m.title + (dev ? ' <span class="chip b">over komrade-dev</span>' : '') + '</h3><p>' + m.lead + '</p></div>' +
+    '<div class="tiles">' + tile('gq', 'Questions to GitHub', dev ? m.devgq : m.gq) + tile('gf', 'git fetch', dev ? m.devgf : m.gf) +
+    tile('tm', 'Timers', ['None', '']) + '</div>';
+  const today = document.getElementById('today');
+  today.style.display = m.today ? '' : 'none';
+  today.innerHTML = m.today || '';
+  renderSeq(m, dev);
+}
+function renderPicker() {
+  const p = document.getElementById('picker');
+  p.replaceChildren(H('span', { class: 'lbl' }, 'Moment'));
+  MOMENTS.forEach(m => {
+    const b = H('button', { class: 'chipb' + (state.moment === m.id ? ' on' : ''), type: 'button' }, '<i>' + m.n + '</i>' + m.t);
+    b.addEventListener('click', () => { state.moment = m.id; update(); });
+    p.append(b);
+  });
+  const all = H('button', { class: 'chipb' + (state.moment ? '' : ' on'), type: 'button' }, 'All parts');
+  all.addEventListener('click', () => { state.moment = null; update(); });
+  p.append(all);
+}
+function update() {
+  renderPicker(); renderMap(state.mode === 'dev'); applyFocus(); renderMoment();
+  document.querySelectorAll('#modeSeg button').forEach(b => b.classList.toggle('on', b.dataset.mode === state.mode));
+  const t = document.documentElement.dataset.theme;
+  document.querySelectorAll('#themeSeg button').forEach(b => b.classList.toggle('on', b.dataset.themeSet === t));
+}
+document.querySelectorAll('#modeSeg button').forEach(b => b.addEventListener('click', () => { state.mode = b.dataset.mode; update(); }));
+document.querySelectorAll('#themeSeg button').forEach(b => b.addEventListener('click', () => { document.documentElement.dataset.theme = b.dataset.themeSet; update(); }));
+update();
+</script>
+</body>
+</html>
