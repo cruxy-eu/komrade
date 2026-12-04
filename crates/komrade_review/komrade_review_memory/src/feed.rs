@@ -1,15 +1,19 @@
 //! The feed of a forge in memory.
 
+use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use exn::Exn;
-use komrade_review::{Delivery, FeedError, ForgeHost, PullRequestFeed, PullRequestSummary};
+use komrade_review::{
+    Delivery, FeedError, ForgeHost, PullRequestFeed, PullRequestId, PullRequestSummary,
+};
 
 use crate::queue::Queue;
 
 /// The feed of a forge from a list: the open pull requests that concern me there.
 ///
 /// It delivers its whole list when it is told to work after a rest, when it is asked now,
+/// when someone starts to look at one of its pull requests, as a forge that has to be asked,
 /// and when the list changes while it works, as a forge that tells.
 /// A [silent](Self::silent) feed delivers nothing, as a forge that never answers.
 ///
@@ -29,6 +33,8 @@ struct Forge {
     pull_requests: Vec<PullRequestSummary>,
     working: bool,
     silent: bool,
+    /// The pull requests that review last said someone looks at.
+    looked_at: BTreeSet<PullRequestId>,
 }
 
 impl MemoryFeed {
@@ -53,6 +59,7 @@ impl MemoryFeed {
                     pull_requests,
                     working: false,
                     silent,
+                    looked_at: BTreeSet::new(),
                 }),
                 delivered: Queue::new(),
             }),
@@ -66,6 +73,11 @@ impl MemoryFeed {
         if forge.working {
             self.deliver(&forge);
         }
+    }
+
+    /// The pull requests that review last said someone looks at.
+    pub fn looked_at(&self) -> Vec<PullRequestId> {
+        self.forge().looked_at.iter().cloned().collect()
     }
 
     /// The next question to the forge fails with `error`, whatever it asks.
@@ -101,6 +113,16 @@ impl PullRequestFeed for MemoryFeed {
 
     async fn rest(&self) {
         self.forge().working = false;
+    }
+
+    async fn look_at(&self, pull_requests: Vec<PullRequestId>) {
+        let mut forge = self.forge();
+        let looked_at: BTreeSet<PullRequestId> = pull_requests.into_iter().collect();
+        let joined = !looked_at.is_subset(&forge.looked_at);
+        forge.looked_at = looked_at;
+        if joined {
+            self.deliver(&forge);
+        }
     }
 
     async fn ask_now(&self) {
@@ -180,6 +202,28 @@ mod tests {
         feed.ask_now().await;
 
         assert_eq!(feed.next().await.unwrap(), delivery(vec![pull_request(2)]));
+    }
+
+    #[tokio::test]
+    async fn a_pull_request_that_someone_starts_to_look_at_is_delivered_again_and_the_same_set_is_not()
+     {
+        let feed = MemoryFeed::new(host(), [pull_request(1), pull_request(2)]);
+        let (first, second) = (pull_request(1).id(), pull_request(2).id());
+
+        feed.look_at(vec![first.clone()]).await;
+        feed.look_at(vec![first.clone()]).await;
+        feed.look_at(vec![second.clone(), first.clone()]).await;
+        feed.look_at(vec![second.clone()]).await;
+        feed.ask_now().await;
+
+        let whole = delivery(vec![pull_request(1), pull_request(2)]);
+        // One delivery for each pull request that joined, and the last one for being asked.
+        for _ in 0..3 {
+            assert_eq!(feed.next().await.unwrap(), whole);
+        }
+        assert_eq!(feed.looked_at(), [second]);
+        feed.fail(FeedError::NotSignedIn);
+        assert_eq!(*feed.next().await.unwrap_err(), FeedError::NotSignedIn);
     }
 
     #[tokio::test]

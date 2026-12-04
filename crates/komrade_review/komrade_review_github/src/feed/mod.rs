@@ -1,6 +1,7 @@
 //! GitHub's feed as a state machine: which questions an event leads to, and what an answer changes in the set it holds.
 //!
-//! It asks in rounds. A round starts when the feed is told to work or to ask now, and at no other moment.
+//! It asks in rounds. A round starts when the feed is told to work or to ask now, and when someone starts to look
+//! at a pull request, and at no other moment.
 //! It asks GitHub for the two lists of pull requests that concern me, page after page up to its limit,
 //! and ends with one delivery of the whole set.
 //! Nothing here waits or reads a clock: the adapter hands in what happened and when, and asks what it is told to.
@@ -12,7 +13,7 @@ use std::collections::BTreeSet;
 use komrade_github::{
     AskError, Cursor, FoundPullRequests, OpenPullRequest, PAGE_SIZE, Page, Pages,
 };
-use komrade_review::{Concern, Delivery, FeedError, ForgeHost, Timestamp};
+use komrade_review::{Concern, Delivery, FeedError, ForgeHost, PullRequestId, Timestamp};
 
 /// How GitHub's feed is set up.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -50,6 +51,8 @@ pub(crate) enum Event {
     Work,
     /// Nobody follows the inbox.
     Rest,
+    /// These pull requests are open on a review screen, and no other.
+    LookAt(BTreeSet<PullRequestId>),
     /// Review asks to be brought up to date at once.
     AskNow,
     /// GitHub answered the question of that number, or gave no answer.
@@ -70,13 +73,16 @@ pub(crate) enum Effect {
     Fail(FeedError),
 }
 
-/// GitHub's feed: whether it works, until when GitHub asked to wait, and the round that is asking, if any.
+/// GitHub's feed: whether it works, which pull requests someone looks at, until when GitHub asked to wait,
+/// and the round that is asking, if any.
 ///
-/// It holds nothing between two rounds: each round reads the whole set again.
+/// It holds no pull request between two rounds: each round reads the whole set again.
 #[derive(Debug)]
 pub(crate) struct Feed {
     config: GitHubFeedConfig,
     working: bool,
+    /// The pull requests that are open on a review screen.
+    looked_at: BTreeSet<PullRequestId>,
     /// GitHub asked to wait until this moment.
     wait_until: Option<Timestamp>,
     /// How many questions were asked, which numbers the next one.
@@ -98,6 +104,7 @@ impl Feed {
         Self {
             config,
             working: false,
+            looked_at: BTreeSet::new(),
             wait_until: None,
             questions: 0,
             round: None,
@@ -117,6 +124,13 @@ impl Feed {
                 self.working = false;
                 self.round = None;
                 Vec::new()
+            }
+            Event::LookAt(pull_requests) => {
+                // A round brings every pull request, so one round is enough for all that joined, and a round that
+                // is asking brings them too.
+                let joined = !pull_requests.is_subset(&self.looked_at);
+                self.looked_at = pull_requests;
+                if joined { self.begin(now) } else { Vec::new() }
             }
             Event::AskNow => self.begin(now),
             Event::Answered { question, answer } => self.answered(question, answer),

@@ -1,0 +1,37 @@
+//! What one change is now, for whoever has it open: the live state of a change.
+
+use crate::pull_request::PullRequestSummary;
+use crate::row::StackPlace;
+use crate::source::Source;
+use crate::vocabulary::BranchName;
+
+/// Everything review holds of one change that a row of the inbox names: its live state.
+///
+/// It is worked out from what review holds, as the inbox is, so it is the same whoever asks and whenever.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ChangeContent {
+    pub summary: ChangeSummary,
+}
+
+/// What the inbox says of a change, for the one who has it open: its base, the pull request of its branch,
+/// its place in its stack, and how current the forge of its repository is.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ChangeSummary {
+    /// The branch it is compared with: the base of its pull request, and what a row says of it otherwise.
+    pub base: Option<BranchName>,
+    /// What its forge last delivered of its pull request. `None` when no forge delivered one for its branch.
+    pub pull_request: Option<PullRequestSummary>,
+    /// The place of its branch in its stack. A branch that is in no stack has none.
+    pub stack: Option<StackPlace>,
+    /// The forge of its repository, with how current what it said is. `None` when its host has no forge.
+    pub forge: Option<Source>,
+}
+
+/// What became of a change that someone follows: one part of its live state, whole, or that it left.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ChangeUpdate {
+    /// What the inbox says of it now. It is by far the larger of the two, so it is kept apart.
+    Summary(Box<ChangeSummary>),
+    /// No row of the inbox names its branch any more.
+    Left,
+}

@@ -358,6 +358,33 @@ Its live state is its [content](../domains/reviewing.md#content): the summary of
   Review keeps what it read for a bounded number of changes, so the next snapshot is there at once.
 - **A patch travels once for each head**: a `files-changed` for a head the client holds repeats nothing but its name.
 
+A client names a change as the `branch` attachment of a row names it, with the same two keys, so it follows the change of a row without asking anything first.
+The rows of a stack count: a change is known while any row of the inbox names its branch.
+
+```text
+GET /api/review/subjects/change/stream?repository=github.com%2Fcruxy-eu%2Fkomrade&branch=feature%2Freview%2F104-control
+```
+
+```json
+{ "message": "snapshot", "run": "9f86d081884c7d65", "revision": 3, "state": {
+    "base": "main",
+    "pull_request": { "number": 104, "title": "feat(control): operations, errors and live stream", "draft": false, "head_commit": "9f86d081…" },
+    "stack": { "position": 1, "size": 2, "id": null },
+    "forge": { "id": "github.com", "title": "GitHub", "status": { "status": "current", "at": "2026-11-28T09:14:02Z" } } } }
+{ "message": "change", "revision": 4, "change": { "change": "pull-request-changed", "base": "main", "pull_request": null, "stack": null, "forge": { } } }
+{ "message": "change", "revision": 5, "change": { "change": "left" } }
+```
+
+- **Each message says one part, whole.**
+  `pull-request-changed` holds what the inbox says of the change: its pull request as a row carries it, or `null`, the branch it is compared with, its place in its stack, and the forge of its repository as the source of the inbox it is, with how current it is.
+  The state holds the same keys, and one more for each part that a later step brings.
+- **After `left` the stream stays open.**
+  Nothing comes on it until a row names the branch again, and then each part comes whole.
+  A client that opens the stream of a change that is not known gets no snapshot: the stream [ends and says so](#a-subject-stream-over-a-websocket).
+- **A change counts its own revisions**, and goes on counting when it leaves and comes back.
+- **Review hands each forge the pull requests that someone follows**, the whole set each time it changes.
+  A change with no pull request is in no set.
+
 The live stream is not the [event bus](events.md).
 The stream carries review's state to its clients, and the bus carries what happened between features inside the daemon.
 
