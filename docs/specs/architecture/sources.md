@@ -5,7 +5,9 @@ This document says where it learns that from: what makes a row of the inbox, how
 
 Tom decided the frame, and this document designs inside it.
 The other specs are written as it says; where one still says otherwise, this document holds.
-[Questions for Tom](#questions-for-tom) lists what is left for him.
+[The data-flow page](../review-data-flow.html) draws the flows of this document: the parts, each moment as a sequence, and the choices in them.
+Tom approved it on 2026-12-04, so those choices are decided as this document recommended them.
+[Questions for Tom](#questions-for-tom) lists his answers, and what is left for him.
 
 ## What Tom decided
 
@@ -23,6 +25,10 @@ The other specs are written as it says; where one still says otherwise, this doc
 | **A Forgejo at home may push.** | Its webhooks reach the daemon on the home network. It is the push case of the same contract. |
 | **Work only while someone looks.** | A forge is asked about the inbox while the inbox is followed, and about one pull request while its review screen is open. Otherwise nothing runs. |
 | **Diffs work without the internet.** | The commits of a pull request are fetched into a clone on the machine, once, and read there. |
+| **Review keeps its own clones, and fetches ahead.** | One bare clone for each repository, in komrade's data directory, and nothing is written into a clone of mine. The heads of a few unread changes are fetched before I select them. |
+| **A branch with no pull request shows its diff.** | From the commits that the clone on this machine has, fetched into review's clone when I look. Review reads commits, and never a working tree. |
+| **HQ says what it looks at by following a stream.** | The app follows the live stream of the change that the selected row names, and its content arrives there. No operation says that a review opened or closed. |
+| **GitHub is asked on events alone.** | When HQ opens, when its window comes to the front, when a change gets its first follower and when I refresh. No timer, and the inbox says as of when. |
 | **The session picker stays as it is, and the fleet is set aside.** | `komrade-session-picker`, the overview, the workspace of `komrade-machine` and the cache of `komrade-github` are not changed. The workspace and the session registry are read, as the overview reads them. One machine. |
 
 ## The design in short
@@ -199,8 +205,9 @@ The convention is the agent's, written where the agent reads its instructions, s
 
 What this gives up, plainly:
 
-- Work that is not pushed is not seen: an uncommitted edit, and a commit that stayed on the machine.
-  The row is there, and it shows no diff of them: nothing reads the git state of a worktree.
+- An edit that is not committed is not seen: nothing reads a working tree.
+- A commit that stayed on the machine is not seen once its branch has a pull request: the change then shows what was pushed.
+  A branch with [no pull request](#a-branch-with-no-pull-request) shows the commits that its clone has.
 - An agent that does not follow the convention has a row with no pull request until it opens one.
 - Every push of a draft may start the checks of the repository, where they run on drafts.
 
@@ -249,7 +256,7 @@ What is left to choose is when the adapter asks while a screen stays open.
 | **On events** | When something says that I look: see the table below. Never by the clock. | What GitHub said at my last look. The inbox says `GitHub · as of 14:02`. While a screen stays open and I do nothing, it goes stale: a push or a check that finishes shows at the next event. | Nothing while nothing happens. |
 | At an interval, while followed | Every minute or so, with conditional requests, while the inbox or a review screen is followed. | A row is at most one interval behind, also while I do nothing. | A timer, which is the polling Tom ruled out. It wakes komrade once a minute while HQ is open, for answers that are nearly all `304`. |
 
-**Recommendation: on events, with no timer.**
+**Tom decided: on events, with no timer.**
 It is what "only when I am looking" asks for, and the staleness has a name on the screen.
 The second option fits behind the same contract, and so does a bot that listens to GitHub's webhooks: either can replace this adapter later, and nothing in review changes.
 Nothing is designed for them now.
@@ -332,11 +339,12 @@ Its adapter, [later](../plan.md#28-forgejo), is the same contract filled the oth
 |---|---|
 | HQ is closed | No forge is asked, and nothing is fetched. What was known is kept in the workspace. The sessions still state their rows when the overview's data changes: that reads memory and the session registry, and reaches nobody. |
 | The inbox is followed | The feeds work: which pull requests there are, with their titles, their heads and how their checks stand. GitHub's is asked when HQ opens, when its window comes to the front and when I refresh. Forgejo's is told. |
-| A review screen opens | For that one pull request: its forge is asked for it, its description, checks and timeline are read, and its head is fetched into review's clone when the clone does not have it. |
+| A review screen opens | For that one pull request: its forge is asked for it, its description, checks and timeline are read, and its head is fetched into review's clone when the clone does not have it. For a branch with no pull request: no forge is asked, and the branch is fetched from the clone on the machine that its row names. |
 | A review screen stays open | A forge that tells keeps it current. GitHub is asked again when the window comes to the front and when I refresh. |
 | A review screen closes | Nothing more is done for that pull request. What was read stays, so it opens at once next time, and without the internet. |
 
 HQ follows the inbox while it has a window on the screen.
+There is one review screen, and it is about the selected row, so it opens when the selection comes to a row and closes when the selection leaves it.
 
 ### How HQ says which review is open
 
@@ -346,7 +354,7 @@ HQ follows the inbox while it has a window on the screen.
 | A message on the inbox stream | The app writes "I look at this change" on the stream it follows. | A live stream carries messages one way today. Review would keep state for each client. |
 | **A stream for each open change** | The app follows a second live stream, the one of that change. Following is the signal, and the end of the stream is the end of looking. | The control plane gains a stream that is named by a subject. |
 
-**Recommendation: a stream for each open change.**
+**Tom decided: a stream for each open change.**
 
 - **Following is looking.**
   The control plane counts the followers of each change, as it counts the followers of the inbox.
@@ -367,7 +375,7 @@ A subject stream has the same messages, the same backlog and the same count of f
 | **Git, in a clone that review keeps** | Every diff, of any size, between any two commits that were fetched, with no network. | A clone on disk for each repository, and one fetch for each new head. |
 | Git, in the clones I work in | No second clone. | komrade would write refs into my clones, and would have to find them, which is the scanning that is ruled out. |
 
-**Recommendation: git, in a clone that review keeps.**
+**Tom decided: git, in a clone that review keeps.**
 
 - **Review keeps one bare clone for each repository** that has a pull request I opened a screen of, in komrade's data directory.
   Review alone writes it, and it writes into no clone of mine.
@@ -377,7 +385,8 @@ A subject stream has the same messages, the same backlog and the same count of f
   Review fetches that ref and the base branch, and keeps each head it fetched under a ref of the clone, so it stays.
 - **A diff is read between the merge base and the head**, as a forge shows it.
 - **A fetch happens when someone looks**: when a review screen opens on a head the clone does not have, and when that head moves while the screen is open.
-  For the unread pull requests of the inbox, review fetches ahead, as many as `review.fetch_ahead` says, so they open at once and work on a train.
+  For the unread pull requests of the inbox, review fetches ahead, as many as `fetch_ahead` says, so they open at once and work on a train.
+  [Where that setting is set](../open-questions.md#where-fetch_ahead-is-set) is open.
 - **Without the internet**, every head that was fetched has its diff, and what is new since my last look.
   A head that was never fetched says so.
 - **A pull request from a fork has its head in the same place**, so its diff is read the same way.
@@ -388,8 +397,20 @@ It fills a contract of review, `Clones`.
 Every diff is now between two commits that a clone keeps.
 The [seen mark](../domains/reviewing.md#seen-mark) therefore names commits, and keeps no diff of its own: [step 18](../plan.md#18-new-since-my-last-look) builds it so.
 
-This section is about a branch that has a pull request.
-Whether a branch with none shows a diff too, fetched into the same clone from the clone on the machine that its row names, is [a question for Tom](../open-questions.md#a-branch-with-no-pull-request), and [step 22](../plan.md#22-a-branch-with-no-pull-request) of the plan.
+### A branch with no pull request
+
+A row can name a branch that no forge knows a pull request of: a session that pushed nothing yet, a worktree made by hand, a repository with no forge.
+Tom decided that it shows its diff too.
+
+- **The source of the row says where git finds the branch**: the git directory of its clone, which the overview knows already, and the ref.
+- **Review fetches it into its own clone** when the change gets its first follower, and when I refresh while it is followed.
+  That needs no network.
+- **Its diff is against the base that its row states.**
+- **It reads commits, and no working tree**, and it writes nothing into a clone of mine.
+- **Such a change is never unread**, and a pull request takes over once there is one.
+
+This revises "nothing reads the git state of a worktree", for commits alone.
+[Changes](../domains/changes.md#a-branch-with-no-pull-request) has it in full, and [step 22](../plan.md#22-a-branch-with-no-pull-request) of the plan builds it.
 
 ## 5. What changes in what is merged
 
@@ -401,7 +422,7 @@ What goes is reading the git state of a worktree, and what changes is shape.
 
 | Where | What | Why |
 |---|---|---|
-| `komrade_review` | The contract `LocalChanges` and `LocalChangesError`. | Nothing reads the git state of a worktree. Diffs are a later step, from review's own clones. |
+| `komrade_review` | The contract `LocalChanges` and `LocalChangesError`. | Nothing reads a working tree. Diffs are a later step, from review's own clones. |
 | `komrade_review` | `Checkout`, `CheckoutId`, `CheckoutState`, `WatchedCheckout`, `LocalChange`, `ProjectLabel`. | Review knows no worktree: a source states rows. |
 | `komrade_review` | `Input::CheckoutsChanged`, `Input::LocalChangesChanged`, `Input::LocalChangesFailed`, `Output::WatchCheckouts`. | The same. |
 | `komrade_review` | `Change` with its two sides, `Entry`, a group for each repository, and `Reason`. | The inbox is rows in groups that a source names. |
@@ -471,7 +492,7 @@ Steps 1 to 9 do not change.
 | 11 to 15 | The review screen as a stream: subject streams on the control plane, review's clones, the change as a subject, its commits and files from git, and the app that follows the change I look at. | New, and part of 10 and of 13 |
 | 16 to 20 | The workspace and what the forges last said, read and unread, what is new since my last look, fetching ahead, and undo. | 11 |
 | 21 | The overview of a pull request: description, checks, timeline. | 13 |
-| 22 | A branch with no pull request: its diff, from the clone on the machine. A proposal. Milestone 1 is reached. | New |
+| 22 | A branch with no pull request: its diff, from the clone on the machine. Milestone 1 is reached. | New |
 
 The plan says which of these steps wait for which.
 The steps were four, 11 to 14, when this document was written, and were written again as these twelve once the inbox was generic and the app was a crate for each feature.
@@ -488,51 +509,43 @@ Nowhere in review.
 | The sessions, as a source of rows | When the overview says that its data changed, and once when it is first followed. The overview keeps the timers it has for the session picker, and review adds none. |
 | GitHub's adapter | On an event that says that I look. It has no timer, and what it holds is as of the last event. |
 | Forgejo's adapter | When its forge tells it, and once when it starts to work. |
-| Review's clones | When a review screen opens on a head they do not have, and ahead of time for a few unread ones, on a delivery. |
+| Review's clones | When a review screen opens on a head they do not have, and ahead of time for a few unread ones, on a delivery. For a branch with no pull request: when its review screen opens, and when I refresh while it is open. |
 | The control plane's pings | As today. They are about the connection, and carry no question. |
 
 ## Questions for Tom
 
-Each has a recommendation, and none holds up step 10.
+Tom answered these on [the data-flow page](../review-data-flow.html), on 2026-12-04, each as it was recommended.
+[What he settled](../open-questions.md#by-tom) records them.
 
-1. **Is it right that GitHub goes stale while a screen stays open and I do nothing?**
-   GitHub is asked when HQ opens, when its window comes to the front, when a review screen opens and when I refresh, and the inbox says `as of 14:02`.
-   The other way is to ask every minute while a screen is followed, which is a timer.
-   **Recommendation: yes, on events alone.**
-2. **Which pull requests ask for my review: the ones that name me, or also the ones that name a team I am in?**
-   **Recommendation: the ones that name me.**
-3. **May review fetch the commits of unread pull requests before I open them?**
-   It is what makes a diff open at once, and work without the internet for a pull request I did not open yet.
-   It costs a fetch for each new head of up to `review.fetch_ahead` pull requests, while the inbox is followed.
-   **Recommendation: yes, 10 of them.**
-4. **Should following the inbox wake the overview?**
-   The rows of the sessions are as current as the overview, which refreshes while something reads it and rests when the daemon is idle.
-   A worktree made while it rests reaches review with the next read of the overview, and the inbox says how old they are.
-   Tom accepted that, since the source is a stream: a session that tells the daemon that it started can wake it later.
-   The other way is to count a follower of the inbox as a reader of the overview, which runs the overview's timers while HQ is open.
-   **Recommendation: no, not now.**
-5. **Where is the convention for agents written: open a draft at once, push as you go?**
+| Question | Answer |
+|---|---|
+| Is it right that GitHub goes stale while a screen stays open and I do nothing? | Yes. GitHub is asked on events alone, and the inbox says `as of 14:02`. |
+| Which pull requests ask for my review: the ones that name me, or also the ones that name a team I am in? | The ones that name me. |
+| May review fetch the commits of unread pull requests before I open them? | Yes, 10 of them. [Where that number is set](../open-questions.md#where-fetch_ahead-is-set) is open. |
+| Should following the inbox wake the overview? | No, not now. |
+| May review keep its own bare clone of a repository, for its diffs? | Yes. |
+| How does HQ say which review is open? | By following the stream of that change. |
+| Does a branch with no pull request show a diff? | Yes, from the commits that the clone on this machine has. |
+
+These are left, each with its recommendation:
+
+1. **Where is the convention for agents written: open a draft at once, push as you go?**
    **Recommendation: in the instructions each repository gives its agents, and nowhere in komrade's code.**
-6. **May review keep its own bare clone of a repository, for its diffs?**
-   It costs disk, once for each repository, and one fetch for each new head.
-   The other way is to fetch into the clones I work in, which writes refs there and means finding them.
-   **Recommendation: yes, review's own clone.**
-7. **Is a webhook from the Forgejo straight to the laptop good enough?**
+2. **Is a webhook from the Forgejo straight to the laptop good enough?**
    A delivery is lost while the laptop sleeps or is elsewhere, and it is healed when HQ starts to follow and when I press refresh.
    A small receiver that is always on would lose none.
    **Recommendation: yes, straight to the daemon, and the receiver only if it bites.**
-
-8. **Is the row of `main` wanted?**
+3. **Is the row of `main` wanted?**
    The worktree of `main` is a row, as the session picker lists it, and nothing hangs under it.
    The filter for rows with a pull request hides it, once the app has that filter.
    **Recommendation: yes, it is a row.**
-9. **May the remote of a clone be read to name its repository?**
+4. **May the remote of a clone be read to name its repository?**
    The overview knows a clone by its directory, and a pull request names its repository on the forge.
    The remote `origin` is read once for each clone, when it is first seen.
    **Recommendation: yes. There is no other way to join the two.**
-10. **Is one row for a worktree right, with its sessions attached?**
-    The other way is a row for each session, and a worktree with two sessions twice.
-    **Recommendation: one row for a worktree.**
+5. **Is one row for a worktree right, with its sessions attached?**
+   The other way is a row for each session, and a worktree with two sessions twice.
+   **Recommendation: one row for a worktree.**
 
 ## Sources
 

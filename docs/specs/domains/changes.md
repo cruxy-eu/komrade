@@ -31,8 +31,9 @@ Every operation and every message names it that way.
 - **What a forge said is kept.**
   Review keeps the last answer of every forge in the [workspace](reviewing.md#the-workspace).
   When the forge cannot be asked, the change keeps what was last known, and the inbox says how old that is.
-- **What is not pushed is not seen.**
-  An uncommitted edit and a commit that stayed on a machine are in no pull request, and review reads no worktree for them.
+- **Review reads commits, and never a working tree.**
+  An edit that is not committed is in no diff.
+  A branch that has a pull request shows what was pushed, and one that has none shows [the commits that its clone on this machine has](#a-branch-with-no-pull-request).
 
 ### Pull request
 
@@ -77,7 +78,8 @@ A diff comes from git, always, in a clone that review keeps itself.
 | The head of the change | Its diff | Without the internet |
 |---|---|---|
 | Was fetched | Git reads it in [review's own clone](#reviews-own-clone), between the merge base of the base branch and the head commit. | It works. |
-| Was not fetched yet | Review fetches it when I open the change, and before that for the unread changes it [fetches ahead](reviewing.md#content). | It says that its commits are not on the machine. |
+| Was not fetched yet | Review fetches it when I select the row of the change, and before that for the unread changes it [fetches ahead](reviewing.md#content). | It says that its commits are not on the machine. |
+| Is a branch with [no pull request](#a-branch-with-no-pull-request) | Git reads it in review's own clone too, fetched from the clone on this machine that its row names, against the base that its row states. | It works: that fetch needs no network. |
 
 A diff is text in the unified format, and nothing after this table knows where its commits came from.
 
@@ -86,16 +88,40 @@ A diff is text in the unified format, and nothing after this table knows where i
 Review keeps a bare clone of each repository that has a change I looked at, in komrade's data directory.
 
 - **Review alone writes it**, and review writes into no clone of mine.
-  It finds no clone of mine either: nothing scans for one.
+  It searches for no clone of mine either: nothing scans for one.
+  Where a row says where git finds its branch, review fetches from there, and writes nothing there.
 - **A head is fetched once.**
   The summary of a pull request says where git finds it: `refs/pull/104/head` on GitHub, and the same on a Forgejo.
   Review fetches that ref and the base branch, and keeps each head it fetched under a ref of the clone, so an older head stays readable.
 - **A fetch happens when someone looks.**
-  It happens when a review screen opens on a head the clone does not have, when that head moves while the screen is open, and ahead of time for a bounded number of unread changes.
+  It happens when I select a row whose change has a head the clone does not have, when that head moves while the row is selected, and ahead of time for a bounded number of unread changes.
 - **A pull request from a fork is fetched the same way**: its forge keeps its head in the repository it merges into.
 - **Every head that was fetched has its diff without the internet**, and what is new since my last look.
 
 Review reaches its clones through a contract, `Clones`, and `komrade_review_git` fills it through `komrade-git`.
+
+### A branch with no pull request
+
+A row can name a branch that no forge delivered a pull request for: a session that pushed nothing yet, a worktree I made by hand, and every branch of a repository that no forge knows.
+Its change shows its diff all the same, from the commits that the clone on this machine has.
+
+- **The source of the row says where git finds the branch**: the git directory of its clone, which the daemon's overview knows already, and the ref of the branch.
+  It says so in the words a pull request says where its forge keeps its head.
+- **Review fetches that branch into its own clone** when the change gets its first follower, and when I refresh while it is followed.
+  That fetch is from one directory of the machine into another, and needs no network.
+- **Its diff is against the base that its row states.**
+  A row that states no base says that there is nothing to compare its branch with.
+- **Review reads commits, and no working tree.**
+  An edit that is not committed is in no diff, and nothing is written into a clone of mine.
+- **Such a change is never unread.**
+  Nobody tells review that a branch of a clone moved, so its head is known as of my last look, and the screen says as of when.
+- **A pull request takes over.**
+  Once the branch has a pull request, its change shows the head that its forge keeps, and a commit that was not pushed is not seen until it is.
+  A change has one head, and a row never shows two diffs.
+- **A branch on another machine has no diff here** until the fleet can carry git between machines.
+
+[Step 22](../plan.md#22-a-branch-with-no-pull-request) builds it.
+Until then such a change says that no forge knows a pull request of it.
 
 ## Stack
 
@@ -190,6 +216,8 @@ cruxy/komrade                                              a project: a group
 - **A worktree with no branch, or of a clone whose remote names no repository, is a row with no branch attached.**
 - **It is stated when the data of the daemon's overview changed**, and once when it is first followed.
   Nothing is searched for it, and nothing runs by the clock for it.
+- **It says where git finds the branch of a row**, once [a branch with no pull request](#a-branch-with-no-pull-request) shows its diff: the git directory of its clone, and the ref.
+  It reads nothing new for that.
 
 ### What review hangs on a row
 
@@ -238,6 +266,7 @@ Each source has a **status**:
 
 - **A source of rows is current as of the moment its rows were stated for.**
   For the sessions that is as current as the overview of the daemon, which rests while nothing reads it.
+  Following the inbox does not wake the overview: a worktree made while it rests shows with its next read.
 - **A forge that never answered still says why**: `GitHub · not signed in` stands over an inbox whose rows have no pull request.
 
 ## Forges
@@ -313,7 +342,7 @@ It asks through `komrade-github`, with the login that crate has, and with one Gr
 |---|---|
 | The inbox gets its first follower: HQ opens | Which open pull requests I opened, and which ask for my review. |
 | The window of HQ comes to the front | The same. The app sends `refresh` for it. |
-| A change gets its first follower: its review screen opens | The same, unless a round runs: a round brings that pull request with every other one. |
+| A change gets its first follower: I select its row | The same, unless a round runs: a round brings that pull request with every other one. |
 | I press refresh | Everything above, for what is followed. |
 
 Asking for the pull requests that concern me is one **round**, and a round ends with one delivery of the whole set.
@@ -375,6 +404,9 @@ sequenceDiagram
 | Setting | Meaning | Default |
 |---|---|---|
 | `review.pull_request_limit` | The most open pull requests read of one forge: the ones I opened first, the one that changed last first. | 200 |
+
+It is set in `[review]` of the global configuration, which the daemon reads when it starts.
+The app does not know it.
 
 Two things can replace this adapter later, behind the same contract, and nothing in review would change: one that asks at an interval while someone looks, and a bot that listens to GitHub's webhooks.
 
@@ -477,28 +509,27 @@ Decided:
 - The inbox lists its sources, each with how current it is, and a group only groups.
 - An agent is followed through its session, and the draft pull request it opens when it starts.
 - Everything reaches review as a stream, and work happens only while someone looks.
-- No webhook of GitHub is used, so GitHub is asked.
+- No webhook of GitHub is used, so GitHub is asked: on events alone, and what it said goes stale in between.
+- The pull requests that ask for my review are the ones that name me.
 - Nothing in review runs by the clock.
 - A Forgejo at home tells, through its webhooks.
-- A diff comes from git, in a clone that review keeps, and works without the internet once its head was fetched.
+- A diff comes from git, in a bare clone that review keeps itself for each repository, and works without the internet once its head was fetched.
+  Review writes into no clone of mine.
+- Review fetches ahead, for a few unread changes.
+- A branch with no pull request shows its diff, from the commits that its clone on this machine has.
+- Following the inbox does not wake the daemon's overview.
 - What a forge last said is kept, and shown as old when the forge cannot be asked.
 - Review is generic over forges: GitHub now, Forgejo later, and a repository's forge follows from its remote.
 - A stack is built from the bases of pull requests, and from the branch a session was started from where there is none, at any depth.
-- What git knows of a worktree, its commits and its uncommitted changes, is not read: diffs come later, from review's own clones.
+- No working tree is read: an edit that is not committed is in no diff.
+  Review reads commits, in its own clones.
 
 Open, and written here as its recommendation says:
 
-- [When GitHub is asked.](../open-questions.md#when-github-is-asked)
-  This document asks on events, and lets what GitHub said go stale in between.
-- [Whether review keeps its own clones.](../open-questions.md#reviews-own-clones)
-  This document keeps one for each repository.
-- [Which pull requests ask for my review.](../open-questions.md#which-pull-requests-ask-for-my-review)
-  This document takes the ones that name me.
-- [Whether review fetches ahead.](../open-questions.md#fetching-ahead)
-  This document does, for the unread changes.
 - [Whether the changes below mine are listed.](../open-questions.md#the-changes-below-mine)
   This document lists them under the row they are below, where a forge delivered their pull request.
 
 Open:
 
 - [Pull requests from forks.](../open-questions.md#pull-requests-from-forks)
+- [Where `fetch_ahead` is set.](../open-questions.md#where-fetch_ahead-is-set)

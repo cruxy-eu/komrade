@@ -243,10 +243,13 @@ The app follows two kinds of live stream of its [home](fleet.md#mesh) daemon.
 | Stream | Followed | Says to review |
 |---|---|---|
 | The inbox | While the app has a window on the screen. | Someone looks: the feeds work. |
-| [One change](../architecture/control-plane.md#the-live-state-of-a-change) | While the review screen of that change is open. | This review is open: read its content, fetch its head, keep its pull request current. |
+| [One change](../architecture/control-plane.md#the-live-state-of-a-change) | While its row is selected: the review screen is about the selected row. | I look at this change: read its content, fetch its head, keep its pull request current. |
 
-- **Opening a review screen is following its change, and closing it ends the stream.**
+- **Selecting a row that names a branch is following its change, and leaving the row ends the stream.**
   The app sends no operation for either.
+  A row that names no branch has no change, and the app follows nothing for it.
+- **The app never fetches.**
+  It asks no forge and runs no git: review does both, and the app draws what its streams bring.
 - **The content of the open change arrives on its stream.**
 - **The app sends `refresh` when its window comes to the front**, and when I press its key.
   A forge that cannot tell komrade anything is asked then, and what it said before is shown with its age.
@@ -331,6 +334,7 @@ Decided:
 - The app is `komrade_hq`, on `gpui` and `gpui-component`, macOS first.
 - The design is version 2 of the mockups, with its command palette.
 - There is no navigation sidebar, only the inbox.
+- Selecting a row is looking at it: the app follows the change that the selected row names, and its content arrives on that stream.
 - Settings decide the defaults, and keys override them.
 - Undo and redo work in memory, in the app, for what I set: marks and settings first, drafts later.
 - The first milestone is for looking: the inbox, the diff, the overview, the stacks and what is new since my last look.

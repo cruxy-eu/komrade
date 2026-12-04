@@ -263,6 +263,10 @@ The screen is about a [change](domains/changes.md#change): a repository and a br
 A row reaches its change by the branch that is attached to it, as it reaches its pull request and its stack.
 There is one screen, and it is about the selected row, so selecting a row opens it.
 
+[The data-flow page](review-data-flow.html) draws how each piece of data reaches that screen: the parts, each moment as a sequence, and the choices behind these steps.
+Tom approved it on 2026-12-04, and [what he settled](open-questions.md#by-tom) holds its choices.
+Open the file in a browser.
+
 | The selected row | The screen shows | Its diff is read |
 |---|---|---|
 | Names no branch: a row with nothing attached, a worktree with no branch, or a worktree of a clone whose remote names no repository. | The row itself: what is attached to it, and that it names no branch, so there is nothing to compare. Nothing is followed, fetched or marked for it. | Nowhere. |
@@ -322,7 +326,7 @@ Delivers:
 
 Nothing asks it for a diff yet.
 
-This step builds what [review's own clones](open-questions.md#reviews-own-clones) recommends, and waits for that answer.
+Tom decided that review keeps its own clones: see [what he settled](open-questions.md#by-tom).
 
 Depends on: 10, where a summary says where git finds its pull request.
 It can be built next to step 11.
@@ -446,14 +450,16 @@ Depends on: 17.
 
 Delivers:
 
-- `review.fetch_ahead`, 10 until someone sets it.
+- The setting `fetch_ahead`, 10 until someone sets it.
+  [Where it is set](open-questions.md#where-fetch_ahead-is-set) is open: in `[review]` of the global configuration, or with review's clones.
+  This step waits for that answer, and for no other.
 - In `komrade_review`: on a delivery, while the inbox is followed, the heads of the unread changes that its clones do not have are fetched, the one that changed last first, as many as the setting says.
 - Its tests hand in deliveries, marks and followers, and compare what is fetched.
 
 An unread change then opens at once, also without the internet.
 Nothing is fetched while nobody follows the inbox.
 
-This step builds what [fetching ahead](open-questions.md#fetching-ahead) recommends, and waits for that answer.
+Tom decided that review fetches ahead: see [what he settled](open-questions.md#by-tom).
 
 Depends on: 17.
 
@@ -488,8 +494,8 @@ Depends on: 4, 15 and 16.
 
 ### 22. A branch with no pull request
 
-This step is a proposal.
-It asks Tom [whether a branch with no pull request shows its diff](open-questions.md#a-branch-with-no-pull-request), and is written as that question recommends.
+Tom decided that [a branch with no pull request](domains/changes.md#a-branch-with-no-pull-request) shows its diff: see [what he settled](open-questions.md#by-tom).
+It revises "nothing reads the git state of a worktree": review reads the commits of a branch, in the git directory of its clone, and never a working tree.
 
 Delivers:
 

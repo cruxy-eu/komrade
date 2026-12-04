@@ -33,6 +33,12 @@ A change is **unread** when it has no read mark, or when its head commit is anot
 - **New commits make it unread, and say how many.**
   Git counts them from the mark to the head.
   After a force-push that count means nothing, and the inbox shows that the branch was pushed again.
+- **Commits alone make it unread.**
+  What others write on a forge does not, and neither does a check that turns red: the row shows that already.
+- **Review keeps the mark itself**, and takes nothing from the notifications of a forge.
+  It works with no forge, and a forge says nothing of what I did myself: an agent that pushes under my login is me.
+- **A change with no pull request is never unread.**
+  Nobody tells review that [a branch of a clone](changes.md#a-branch-with-no-pull-request) moved.
 
 ### Seen mark
 
@@ -75,6 +81,7 @@ The content of a change is everything about it that the inbox leaves out.
 | **Threads** | Each [thread](#threads) of my reviews. | komrade. |
 
 - **Git's parts are there once the head was fetched** into [review's own clone](changes.md#reviews-own-clone), and from then on without the internet.
+  The head of a change with no pull request is its branch, as [the clone on this machine](changes.md#a-branch-with-no-pull-request) has it.
   The forge's parts are there when the forge has been asked, and they say how old they are.
 - **Content belongs to a state.**
   Review keeps it under the change and the state of its diff.
@@ -87,8 +94,9 @@ The content of a change is everything about it that the inbox leaves out.
   The app shows each part as soon as it is there, and waits for none.
   When the screen closes, review stops reading for that change.
 - **Opening is instant when the content is there.**
-  Review fetches the heads of unread changes ahead, the newest first, as many as `review.fetch_ahead` says: 10 until someone sets it.
+  Review fetches the heads of unread changes ahead, the newest first, as many as `fetch_ahead` says: 10 until someone sets it.
   It does so only while someone follows the inbox.
+  [Where that setting is set](../open-questions.md#where-fetch_ahead-is-set) is open.
 - **Review keeps the content of a bounded number of changes**, the ones opened last.
 
 What others wrote on a forge is part of its timeline: review shows it, and never answers it there.
@@ -347,18 +355,14 @@ Decided:
 - A change opens on its files, the ones changed since my last look first.
 - New lines have a yellow edge, also after a force-push.
 - The diff is the one of the pull request: what was pushed, read with git.
+  A branch with no pull request shows the commits that its clone on this machine has.
+- Read and unread are kept by review, and new commits alone make a change unread.
 - komrade is the source of truth for reviews: every review lives in komrade, anchored to commits, and is never posted to a forge.
 - Agents and the factory act on komrade's reviews, not on a forge's.
 - Reviews are kept durably, in the workspace: SQLite for now, behind contracts that one context defines for all stores.
 - Looking at changes comes first, and review feedback after it.
 
-Open, and written here as its recommendation says:
-
-- [Read and unread: kept by review, or taken from the forge's notifications.](../open-questions.md#where-read-and-unread-come-from)
-  This document keeps them in review.
-
 Open:
 
-- [What makes a change unread.](../open-questions.md#what-makes-a-change-unread)
 - [What others wrote on a forge.](../open-questions.md#what-others-wrote-on-a-forge)
 - [Where reviews live with several factories.](../open-questions.md#where-reviews-live-with-several-factories)
