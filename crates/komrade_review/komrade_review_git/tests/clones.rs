@@ -8,7 +8,7 @@ use komrade_kernel::Repository;
 use komrade_review::{
     BranchName, Clones, CommitId, CommitRange, FetchError, FetchSource, HeadToFetch, ReadError,
 };
-use komrade_review_git::{GitClones, GitClonesConfiguration};
+use komrade_review_git::{Access, GitClones, GitClonesConfiguration, OwnAccess};
 use tempfile::TempDir;
 
 /// A repository that plays the forge: it has branches, and keeps the head of each pull request under a ref of its
@@ -342,6 +342,36 @@ async fn an_address_that_nothing_answers_at_is_unreachable() {
         .expect_err("nothing to fetch from");
 
     assert_eq!(*error, FetchError::Unreachable);
+}
+
+#[tokio::test]
+async fn a_forge_that_komrade_is_to_reach_by_itself_and_has_no_access_to_says_so() {
+    let forge = Forge::new();
+    forge.branch("feature/one", "main");
+    let head = forge.commit("one.txt", "one\n", "add one");
+    forge.pull_request(7);
+    let directory = tempfile::tempdir().expect("a directory");
+    let own = Access::Own(OwnAccess::NotConfigured);
+    let host = "example.com".parse().expect("a host");
+    let clones = GitClones::new(GitClonesConfiguration {
+        access: [(host, own)].into(),
+        ..GitClonesConfiguration::new(directory.path().join("clones"))
+    });
+    let elsewhere = HeadToFetch {
+        repository: "elsewhere.example/acme/widgets"
+            .parse()
+            .expect("a repository"),
+        ..forge.wanted(7, &head, "main")
+    };
+
+    let error = clones
+        .fetch(&forge.wanted(7, &head, "main"))
+        .await
+        .expect_err("no access");
+
+    assert_eq!(*error, FetchError::NotConfigured);
+    // A forge that is not named is reached as the user's own git reaches it.
+    clones.fetch(&elsewhere).await.expect("fetched");
 }
 
 #[tokio::test]

@@ -91,6 +91,9 @@ pub enum FetchError {
     /// the branch was pushed again. The next delivery of its forge names the new head.
     #[error("the head is no longer what its ref holds")]
     HeadNotFound,
+    /// The clone is to reach the forge with what komrade holds for itself, and komrade was given nothing.
+    #[error("komrade has no access of its own to the forge")]
+    NotConfigured,
     /// The head and its base branch share no history, so there is no commit to compare the head with.
     #[error("the head and its base branch share no history")]
     NoMergeBase,

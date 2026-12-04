@@ -10,6 +10,8 @@
 //! - **It reads no working tree**, finds no clone of the user and writes into none: it knows the directory it is
 //!   handed, and nothing else on the machine.
 //! - **It knows no forge and no pull request**: an address and a ref are all it is told.
+//! - **It gets in to a forge as it is told to**, for each host: as the user's own git does, with nothing added
+//!   by komrade, or with what komrade holds for itself and nothing of the user's.
 //!
 //! # The refs of a clone
 //!
@@ -20,10 +22,13 @@
 //!
 //! # IO
 //!
-//! This crate is part of the IO edge: it runs `git`, on Tokio's blocking pool, and writes the clones.
+//! This crate is part of the IO edge: it fetches and reads with gitoxide, on Tokio's blocking pool, and writes
+//! the clones.
 //! Where a clone is and what its refs are called is sans-IO code.
 
 mod clones;
 mod layout;
 
 pub use clones::{GitClones, GitClonesConfiguration};
+/// How a fetch gets in to a forge: they are `komrade-git`'s, and a binary names them to set the clones up.
+pub use komrade_git::{Access, OwnAccess};

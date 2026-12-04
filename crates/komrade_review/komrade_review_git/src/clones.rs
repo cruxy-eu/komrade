@@ -5,10 +5,11 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use exn::{OptionExt, ResultExt};
-use komrade_git::{BareClone, CommitInfo, FetchRef};
+use komrade_git::{Access, BareClone, CommitInfo, FetchRef};
 use komrade_kernel::Repository;
 use komrade_review::{
-    ChangeDiff, Clones, Commit, CommitId, CommitRange, FetchError, HeadToFetch, ReadError,
+    ChangeDiff, Clones, Commit, CommitId, CommitRange, FetchError, ForgeHost, HeadToFetch,
+    ReadError,
 };
 
 use crate::layout;
@@ -18,24 +19,32 @@ use crate::layout;
 pub struct GitClonesConfiguration {
     /// The directory that holds the clones, one for each repository. It is made when a head is first fetched.
     pub directory: PathBuf,
-    /// Settings of git that every command of a clone runs with, each a key and its value:
-    /// how git signs in to a forge, for one.
-    pub git_options: Vec<(String, String)>,
+    /// How a fetch gets in to each forge, by its host.
+    /// A forge that is not named is reached as [`Access::User`]: as the user's own git reaches it.
+    pub access: BTreeMap<ForgeHost, Access>,
 }
 
 impl GitClonesConfiguration {
-    /// Clones below `directory`, with git as the user has set it up.
+    /// Clones below `directory`, which reach every forge as the user's own git does.
     pub fn new(directory: impl Into<PathBuf>) -> Self {
         Self {
             directory: directory.into(),
-            git_options: Vec::new(),
+            access: BTreeMap::new(),
         }
+    }
+
+    /// How a fetch gets in to the forge of `repository`.
+    fn access_to(&self, repository: &Repository) -> Access {
+        self.access
+            .get(&ForgeHost::of(repository))
+            .cloned()
+            .unwrap_or_default()
     }
 }
 
 /// Review's own clones on disk: a bare clone for each repository, below one directory.
 ///
-/// It fills the contract [`Clones`]. Every call runs `git` on Tokio's blocking pool, so it holds up no task,
+/// It fills the contract [`Clones`]. Every call runs on Tokio's blocking pool, so it holds up no task,
 /// and one repository is fetched into by one call at a time.
 /// A clone is the same clones.
 #[derive(Debug, Clone)]
@@ -89,8 +98,8 @@ impl Shared {
             .ok_or_raise(failed)?;
         let one_at_a_time = self.fetching_into(&wanted.repository);
         let _fetching = locked(&one_at_a_time);
-        let clone =
-            BareClone::open(path, self.configuration.git_options.clone()).or_raise(failed)?;
+        let access = self.configuration.access_to(&wanted.repository);
+        let clone = BareClone::open(path, access).or_raise(failed)?;
 
         let head_ref = layout::head_ref(&wanted.head);
         let base_ref = layout::base_ref(&wanted.base);
@@ -114,6 +123,9 @@ impl Shared {
                         let reason = match &*error {
                             komrade_git::FetchError::Unreachable { .. } => FetchError::Unreachable,
                             komrade_git::FetchError::RefNotFound { .. } => FetchError::RefNotFound,
+                            komrade_git::FetchError::NotConfigured { .. } => {
+                                FetchError::NotConfigured
+                            }
                             komrade_git::FetchError::Failed { .. } => FetchError::Failed,
                         };
                         error.raise(reason)
@@ -157,8 +169,8 @@ impl Shared {
         if !path.is_dir() {
             exn::bail!(not_fetched());
         }
-        let clone =
-            BareClone::open(path, self.configuration.git_options.clone()).or_raise(failed)?;
+        // Reading reaches no forge, so how the clone gets in to one does not matter here.
+        let clone = BareClone::open(path, Access::default()).or_raise(failed)?;
         let (base, head) = (range.base.as_str(), range.head.as_str());
         for end in [base, head] {
             clone

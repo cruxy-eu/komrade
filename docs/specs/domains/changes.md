@@ -109,10 +109,17 @@ Review reaches its clones through a contract, `Clones`, and `komrade_review_git`
   Each head that was fetched is kept under `refs/komrade/heads/<commit>`, so a head that was pushed over stays readable.
   Each base branch is kept as it was last fetched, under `refs/komrade/bases/<branch>`, with a `/` of its name written as `%2F`.
   A clone has no remote and no branch, and it never collects garbage by itself.
-- **Git fetches as I do.**
-  A fetch runs the `git` command, with the credentials and the settings of my own git, and it never asks for a password: an address that wants one that git does not have is unreachable.
+- **A clone gets in to its forge as it is told to**, for each forge by its host.
+  As the user: with my own git configuration as it is, its credential helpers, its rewritten URLs and its ssh, and with nothing that komrade adds.
+  That is what a forge gets when nothing else is said.
+  Or as komrade: with a token or an ssh key that komrade holds for itself, and with none of my configuration.
+  A forge that komrade is to reach by itself, and was given nothing for, is not fetched from, and says so.
+- **A fetch never asks for a password.**
+  An address that wants one that the clone was not given is unreachable.
 - **A fetch brings whole commits.**
   A clone that left the content of files on its forge would ask for it when a diff is read, and a diff must read without the internet.
+- **gitoxide does it all, in the daemon's own process**: the fetch, the refs, the merge base, the commits, and the diff, which it writes as the patch that `git diff` writes.
+  No `git` command is started for a clone.
 
 A fetch fails in the ways that review says something about:
 
@@ -121,6 +128,7 @@ A fetch fails in the ways that review says something about:
 | Unreachable | The address did not answer: no network, the forge is down, or it let nobody in. |
 | The ref is not there | The forge no longer has the ref of the head or of the base branch. |
 | The head is not there | The ref holds other commits by now, and the head is not among them: the branch was pushed again. The next delivery names the new head. |
+| Not configured | komrade is to reach the forge by itself, and holds nothing to get in with. |
 | No merge base | The head and its base branch share no history. |
 | Failed | The clone could not be made, written or read. |
 
