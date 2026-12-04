@@ -36,21 +36,6 @@ impl Default for GitHubClientConfig {
     }
 }
 
-impl GitHubClientConfig {
-    /// The settings of git that let it fetch from this host with the login of `gh`, each a key and its value,
-    /// in the order git has to be given them: git asks no other helper for this host, and `gh` hands out its token.
-    ///
-    /// It is what `gh auth setup-git` writes into the configuration of a user, for whoever runs git with these
-    /// settings alone.
-    pub fn git_credentials(&self) -> Vec<(String, String)> {
-        let helper = format!("credential.https://{}.helper", self.host);
-        vec![
-            (helper.clone(), String::new()),
-            (helper, "!gh auth git-credential".to_owned()),
-        ]
-    }
-}
-
 /// Why a [`GitHubClient`] was not made.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("the HTTP client for GitHub could not be set up")]
@@ -181,29 +166,5 @@ impl GitHubApi for GitHubClient {
             *self.token.lock().await = None;
         }
         read
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn git_fetches_from_the_host_with_the_login_of_gh_and_asks_no_other_helper() {
-        let settings = GitHubClientConfig::default().git_credentials();
-
-        assert_eq!(
-            settings,
-            [
-                (
-                    "credential.https://github.com.helper".to_owned(),
-                    String::new()
-                ),
-                (
-                    "credential.https://github.com.helper".to_owned(),
-                    "!gh auth git-credential".to_owned()
-                ),
-            ]
-        );
     }
 }

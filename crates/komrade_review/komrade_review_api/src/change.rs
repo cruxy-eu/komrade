@@ -71,6 +71,8 @@ pub enum FetchFailure {
     /// The forge has other commits under the ref by now: the branch was pushed again.
     /// The next delivery of the forge names the new head.
     HeadNotFound,
+    /// Review is to reach the forge with what komrade holds for itself, and komrade was given nothing.
+    NotConfigured,
     /// The head and the branch it merges into share no history.
     NoMergeBase,
     /// Review's clone could not be made, written or read.

@@ -257,6 +257,7 @@ fn the_files_of_a_change_say_how_they_stand_by_their_state_key() {
         (FetchFailure::Unreachable, "unreachable"),
         (FetchFailure::RefNotFound, "ref-not-found"),
         (FetchFailure::HeadNotFound, "head-not-found"),
+        (FetchFailure::NotConfigured, "not-configured"),
         (FetchFailure::NoMergeBase, "no-merge-base"),
         (FetchFailure::Failed, "failed"),
     ];

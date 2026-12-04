@@ -26,6 +26,7 @@ komrade-api-client.workspace = true
 komrade-machine.workspace = true
 komrade-net.workspace = true
 gethostname.workspace = true
+komrade-git.workspace = true
 komrade-github.workspace = true
 komrade-session-picker.workspace = true
 komrade-pty.workspace = true

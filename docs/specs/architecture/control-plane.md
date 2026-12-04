@@ -390,7 +390,7 @@ GET /api/review/subjects/change/stream?repository=github.com%2Fcruxy-eu%2Fkomrad
   | `no-pull-request` | No forge knows a pull request of the change, so nobody names a head to read. | Nothing. |
   | `fetching` | The commits of the head are on their way. | The head. |
   | `ready` | They are there. | The head, the commit it is compared with, each commit, and each file with its path, its old path when it moved, what happened to it, its lines added and removed, and its patch. |
-  | `unavailable` | They are not there. | The head, and why: `unreachable`, `ref-not-found`, `head-not-found`, `no-merge-base` or `failed`. |
+  | `unavailable` | They are not there. | The head, and why: `unreachable`, `ref-not-found`, `head-not-found`, `not-configured`, `no-merge-base` or `failed`. |
 
   The patches of the files, one after the other, are the diff of the change as git writes it.
   Review asks its clones when the change gets its first follower, when its head moves while it is followed, and, for commits that are not there, when I refresh.

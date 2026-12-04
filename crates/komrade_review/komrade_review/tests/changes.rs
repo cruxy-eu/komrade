@@ -317,7 +317,8 @@ fn following_a_change_that_review_does_not_know_does_nothing_also_when_its_branc
     let followed = review.handle(follow(&unknown, 1), scene.at(2));
     let left = review.handle(follow(&unknown, 0), scene.at(2));
 
-    // Nothing at all follows: no forge is told to look, so none is asked, and nothing is published.
+    // Nothing at all follows: no forge is told to look, so none is asked, no head is fetched, and nothing is
+    // published.
     assert_eq!(followed, []);
     assert_eq!(left, []);
     assert_eq!(review.content(&unknown), None);

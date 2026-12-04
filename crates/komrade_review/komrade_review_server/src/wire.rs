@@ -67,6 +67,7 @@ fn files(files: &ChangeFiles) -> api::ChangeFiles {
                 FetchError::Unreachable => api::FetchFailure::Unreachable,
                 FetchError::RefNotFound => api::FetchFailure::RefNotFound,
                 FetchError::HeadNotFound => api::FetchFailure::HeadNotFound,
+                FetchError::NotConfigured => api::FetchFailure::NotConfigured,
                 FetchError::NoMergeBase => api::FetchFailure::NoMergeBase,
                 FetchError::Failed => api::FetchFailure::Failed,
             },

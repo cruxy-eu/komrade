@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use komrade_control_server::ControlServerConfiguration;
 use komrade_daemon::{CheckoutReporter, Control};
 use komrade_events::MemoryBus;
+use komrade_git::GitoxideBackend;
 use komrade_github::{GitHubClient, GitHubClientConfig};
 use komrade_machine::prelude::*;
 use komrade_review::{ForgeHost, SourceId};
@@ -28,15 +29,15 @@ const GITHUB: &str = "GitHub";
 struct Sources {
     row_sources: BTreeMap<SourceId, Titled<CheckoutReporter>>,
     forges: BTreeMap<ForgeHost, Titled<GitHubFeed>>,
-    clones: GitClones,
+    clones: GitClones<GitoxideBackend>,
 }
 
 impl ReviewContext for Sources {
     type Rows = CheckoutReporter;
     type Forge = GitHubFeed;
-    type Clones = GitClones;
+    type Clones = GitClones<GitoxideBackend>;
 
-    fn clones(&self) -> &GitClones {
+    fn clones(&self) -> &GitClones<GitoxideBackend> {
         &self.clones
     }
 
@@ -92,7 +93,8 @@ impl ReviewSettings {
 /// which `checkouts` states, over GitHub's feed, and over review's own clones in the directory `clones`.
 ///
 /// Nothing reaches GitHub here: the feed asks once someone follows review, and a head is fetched once someone
-/// follows its change. Git then fetches from GitHub with the login of `gh`, as the feed asks with it.
+/// follows its change. A fetch gets in to every forge as the user's own git does, with nothing that komrade adds:
+/// no setting says otherwise yet.
 /// Without an HTTP client review has no forge, and its rows have no pull request.
 pub async fn control(
     config_file: &Path,
@@ -103,10 +105,11 @@ pub async fn control(
     let github = GitHubClientConfig::default();
     let host = ForgeHost::new(&github.host)
         .or_raise(|| CmdError::failed("GitHub's host is no host of a forge"))?;
-    let clones = GitClones::new(GitClonesConfiguration {
-        git_options: github.git_credentials(),
-        ..GitClonesConfiguration::new(clones)
-    });
+    // The clones are review's own, so their git backend is in no repository, wherever the daemon was started.
+    let clones = GitClones::new(
+        GitoxideBackend::without_repository(),
+        GitClonesConfiguration::new(clones),
+    );
     let mut forges = BTreeMap::new();
     match GitHubClient::new(github) {
         Ok(github) => {
