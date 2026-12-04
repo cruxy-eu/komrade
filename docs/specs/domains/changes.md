@@ -96,6 +96,7 @@ Review keeps a bare clone of each repository that has a change I looked at, in k
 - **Every head that was fetched has its diff without the internet**, and what is new since my last look.
 
 Review reaches its clones through a contract, `Clones`, and `komrade_review_git` fills it through `komrade-git`.
+`komrade_review_git` is handed a git backend (`GitBackend`), which opens each clone (`GitClone`), so git in memory stands in for it in a test.
 
 | Review asks | The clones answer |
 |---|---|

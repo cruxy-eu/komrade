@@ -1,6 +1,5 @@
-//! A bare clone that komrade keeps for itself: it starts empty, and holds what was fetched into it.
+//! A bare clone on gitoxide: the [`GitClone`] that [`GitoxideBackend`](crate::GitoxideBackend) opens.
 //!
-//! Review reads every diff in such a clone, so it never reads a working tree and writes into no clone of the user.
 //! Everything here is done with gitoxide, in this process: making the clone, fetching into it, keeping a commit
 //! under a ref, finding a merge base, walking commits, and writing a diff as a patch.
 //! This module starts no `git` command.
@@ -19,110 +18,17 @@ use gix::remote::Direction;
 use gix::revision::walk::Sorting;
 use gix::traverse::commit::simple::CommitTimeOrder;
 
-/// A bare clone on disk, which komrade alone writes.
-///
-/// It has no remote and no branch of its own: each [fetch](Self::fetch) names the address it fetches from and the
-/// refs it wants, and what is to stay is [kept](Self::keep) under a ref.
-/// Nothing collects its garbage, so a commit that was fetched stays readable.
+use crate::clone::{Access, CommitInfo, FetchError, FetchRef, GitClone, GitCloneError, OwnAccess};
+
+/// A bare clone on disk, through gitoxide. See [`GitClone`] for what it does.
 #[derive(Debug, Clone)]
-pub struct BareClone {
+pub struct GitoxideClone {
     path: PathBuf,
     access: Access,
 }
 
-/// How a fetch gets in to the repository it fetches from.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub enum Access {
-    /// As the user's own git does: with the git configuration of the user as it is, its credential helpers, its
-    /// rewritten URLs and its ssh. komrade adds nothing to it, and asks nobody for a password.
-    #[default]
-    User,
-    /// With what komrade holds for itself, and with nothing of the user's: no configuration but the clone's own.
-    Own(OwnAccess),
-}
-
-/// What komrade holds for itself to get in to a forge.
-#[derive(Clone, PartialEq, Eq)]
-pub enum OwnAccess {
-    /// Nothing: komrade was told to use its own access, and was given none. Every fetch is refused, and says so.
-    NotConfigured,
-    /// A token that the forge handed out, for an address over HTTPS.
-    Token { token: String },
-    /// A private key, for an address over ssh, and the hosts that komrade knows.
-    /// No other key, no agent, and no ssh configuration of the user is used, and a host that is not among the
-    /// known ones is not spoken to.
-    SshKey { key: PathBuf, known_hosts: PathBuf },
-}
-
 /// The name that a token is the password of: forges take a token under it, whoever the token belongs to.
 const TOKEN_USERNAME: &str = "x-access-token";
-
-/// Writes what kind of access it is, and never the token.
-impl std::fmt::Debug for OwnAccess {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::NotConfigured => f.write_str("NotConfigured"),
-            Self::Token { .. } => f.debug_struct("Token").finish_non_exhaustive(),
-            Self::SshKey { key, known_hosts } => f
-                .debug_struct("SshKey")
-                .field("key", key)
-                .field("known_hosts", known_hosts)
-                .finish(),
-        }
-    }
-}
-
-/// One ref of a remote to fetch.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct FetchRef {
-    /// The ref on the remote, in full: `refs/pull/104/head`.
-    pub remote: String,
-    /// The ref of the clone that follows it, in full, also when the remote rewrote its history.
-    /// `None` fetches the commits and keeps them under no ref.
-    pub local: Option<String>,
-}
-
-/// One commit, as its repository tells of it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CommitInfo {
-    /// The hash of the commit, in full.
-    pub id: String,
-    /// The first line of its message.
-    pub title: String,
-    /// The name of its author.
-    pub author: String,
-    /// When it was written, in seconds since the Unix epoch.
-    pub authored_at: i64,
-}
-
-/// Why a bare clone could not be made or read.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum BareCloneError {
-    /// There is no bare clone at the path, and none could be made there.
-    #[error("no bare clone could be made at `{path}`")]
-    NotMade { path: PathBuf },
-    /// What was asked could not be done in the clone: it lacks a commit that was named, or it could not be read
-    /// or written.
-    #[error("the bare clone at `{path}` could not be read or written")]
-    Failed { path: PathBuf },
-}
-
-/// Why a fetch brought nothing into a bare clone.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum FetchError {
-    /// The address did not answer: there is no network, it names no repository, or it let nobody in.
-    #[error("`{address}` cannot be reached")]
-    Unreachable { address: String },
-    /// The remote answered, and has no such ref.
-    #[error("`{address}` has no ref `{reference}`")]
-    RefNotFound { address: String, reference: String },
-    /// The clone is to get in with what komrade holds for itself, and komrade holds nothing.
-    #[error("komrade has no access of its own to `{address}`")]
-    NotConfigured { address: String },
-    /// The remote answered, and what it sent could not be written into the clone.
-    #[error("the fetch into the bare clone at `{path}` failed")]
-    Failed { path: PathBuf },
-}
 
 /// What gitoxide said when it failed: the cause below an error of this module.
 #[derive(Debug, thiserror::Error)]
@@ -141,34 +47,26 @@ fn said(error: impl std::fmt::Debug) -> Gitoxide {
 /// The settings that every opening of a clone has: gitoxide never asks on a terminal for what it lacks.
 const NEVER_ASK: &str = "gitoxide.credentials.terminalPrompt=false";
 
-impl BareClone {
-    /// Opens the bare clone at `path`, and makes an empty one there when there is none.
-    /// A fetch into it gets in as `access` says.
+impl GitoxideClone {
+    /// The clone at `path`, into which a fetch gets in as `access` says. Nothing is written: the clone is made
+    /// when something is first fetched into it.
     ///
     /// # Errors
     ///
-    /// [`BareCloneError::NotMade`] when there is no clone and none could be made.
-    pub fn open(path: impl Into<PathBuf>, access: Access) -> exn::Result<Self, BareCloneError> {
+    /// [`GitCloneError::Failed`] when the path holds something else than a clone, which komrade must not
+    /// write over.
+    pub(crate) fn open(path: &Path, access: Access) -> exn::Result<Self, GitCloneError> {
         let clone = Self {
-            path: path.into(),
+            path: path.to_owned(),
             access,
         };
-        if clone.path.join("HEAD").is_file() {
-            return Ok(clone);
-        }
-        let not_made = || BareCloneError::NotMade {
-            path: clone.path.clone(),
+        let something_else = match std::fs::read_dir(path) {
+            Ok(mut entries) => !clone.is_made() && entries.next().is_some(),
+            Err(error) => error.kind() != std::io::ErrorKind::NotFound,
         };
-        std::fs::create_dir_all(&clone.path).or_raise(not_made)?;
-        // Nobody's configuration has a say in how the clone is made.
-        gix::ThreadSafeRepository::init_opts(
-            &clone.path,
-            gix::create::Kind::Bare,
-            gix::create::Options::default(),
-            gix::open::Options::isolated(),
-        )
-        .map_err(said)
-        .or_raise(not_made)?;
+        if something_else {
+            exn::bail!(clone.failed());
+        }
         Ok(clone)
     }
 
@@ -176,18 +74,105 @@ impl BareClone {
         &self.path
     }
 
-    /// Fetches `refs` from the repository at `address`, with every commit they reach and no tag.
-    ///
-    /// It never asks for a password: an address that wants one that the access of the clone does not give is
-    /// unreachable.
-    ///
-    /// # Errors
-    ///
-    /// [`FetchError::NotConfigured`] when the clone is to use komrade's own access and there is none,
-    /// [`FetchError::Unreachable`] when the address does not answer,
-    /// [`FetchError::RefNotFound`] when it answers and lacks one of the refs,
-    /// and [`FetchError::Failed`] when the clone could not take what it sent.
-    pub fn fetch(&self, address: &str, refs: &[FetchRef]) -> exn::Result<(), FetchError> {
+    /// Whether the clone is on disk: something was fetched into it before.
+    fn is_made(&self) -> bool {
+        self.path.join("HEAD").is_file()
+    }
+
+    /// Makes the clone on disk when it is not there, with no configuration but its own: nobody's configuration
+    /// has a say in how it is made.
+    fn make(&self) -> exn::Result<(), FetchError> {
+        if self.is_made() {
+            return Ok(());
+        }
+        let failed = || FetchError::Failed {
+            path: self.path.clone(),
+        };
+        std::fs::create_dir_all(&self.path).or_raise(failed)?;
+        gix::ThreadSafeRepository::init_opts(
+            &self.path,
+            gix::create::Kind::Bare,
+            gix::create::Options::default(),
+            gix::open::Options::isolated(),
+        )
+        .map_err(said)
+        .or_raise(failed)?;
+        Ok(())
+    }
+
+    fn failed(&self) -> GitCloneError {
+        GitCloneError::Failed {
+            path: self.path.clone(),
+        }
+    }
+
+    /// The clone, opened to read and to write refs: with its own configuration and no other, so what is read is
+    /// the same whoever runs komrade.
+    fn reading(&self) -> exn::Result<gix::Repository, GitCloneError> {
+        gix::open_opts(&self.path, gix::open::Options::isolated())
+            .map_err(said)
+            .or_raise(|| self.failed())
+    }
+
+    /// How the clone is opened to fetch: with the configuration of the user, or with none but its own and what
+    /// komrade holds.
+    fn fetch_options(&self) -> gix::open::Options {
+        match &self.access {
+            Access::User => gix::open::Options::default().config_overrides([NEVER_ASK]),
+            Access::Own(OwnAccess::SshKey { key, known_hosts }) => {
+                let ssh = format!(
+                    "core.sshCommand=ssh -F /dev/null -i {} -o IdentitiesOnly=yes -o IdentityAgent=none \
+                     -o BatchMode=yes -o UserKnownHostsFile={} -o StrictHostKeyChecking=yes",
+                    key.display(),
+                    known_hosts.display()
+                );
+                gix::open::Options::isolated().config_overrides([
+                    NEVER_ASK.to_owned(),
+                    "ssh.variant=ssh".to_owned(),
+                    ssh,
+                ])
+            }
+            Access::Own(OwnAccess::NotConfigured | OwnAccess::Token { .. }) => {
+                gix::open::Options::isolated().config_overrides([NEVER_ASK])
+            }
+        }
+    }
+
+    /// The commit that `revision` names, when the clone holds it: a ref in full, or the hash of a commit.
+    fn held(
+        &self,
+        repo: &gix::Repository,
+        revision: &str,
+    ) -> exn::Result<Option<gix::ObjectId>, GitCloneError> {
+        let failed = || self.failed();
+        let id = if revision.starts_with("refs/") {
+            let Some(mut reference) = repo
+                .try_find_reference(revision)
+                .map_err(said)
+                .or_raise(failed)?
+            else {
+                return Ok(None);
+            };
+            reference
+                .peel_to_id()
+                .map_err(said)
+                .or_raise(failed)?
+                .detach()
+        } else {
+            match gix::ObjectId::from_hex(revision.as_bytes()) {
+                Ok(id) => id,
+                Err(_) => return Ok(None),
+            }
+        };
+        let header = repo.try_find_header(id).map_err(said).or_raise(failed)?;
+        Ok(header
+            .is_some_and(|header| header.kind() == gix::object::Kind::Commit)
+            .then_some(id))
+    }
+}
+
+impl GitClone for GitoxideClone {
+    fn fetch(&self, address: &str, refs: &[FetchRef]) -> exn::Result<(), FetchError> {
         let unreachable = || FetchError::Unreachable {
             address: address.to_owned(),
         };
@@ -205,6 +190,7 @@ impl BareClone {
         if address.starts_with('-') || refs.iter().any(|reference| !is_full_ref(reference)) {
             exn::bail!(unreachable());
         }
+        self.make()?;
         let repo = gix::open_opts(&self.path, self.fetch_options())
             .map_err(said)
             .or_raise(failed)?;
@@ -264,12 +250,7 @@ impl BareClone {
         Ok(())
     }
 
-    /// Keeps `commit` under `reference`, a ref of the clone in full, so the commit and its history stay.
-    ///
-    /// # Errors
-    ///
-    /// [`BareCloneError::Failed`] when the clone lacks the commit, or the ref could not be written.
-    pub fn keep(&self, commit: &str, reference: &str) -> exn::Result<(), BareCloneError> {
+    fn keep(&self, commit: &str, reference: &str) -> exn::Result<(), GitCloneError> {
         let failed = || self.failed();
         let repo = self.reading()?;
         let id = self.held(&repo, commit)?.ok_or_raise(failed)?;
@@ -279,28 +260,15 @@ impl BareClone {
         Ok(())
     }
 
-    /// The commit that `revision` names in the clone: a ref in full, or the hash of a commit. `None` when the clone
-    /// has none of that name.
-    ///
-    /// # Errors
-    ///
-    /// [`BareCloneError::Failed`] when the clone could not be read.
-    pub fn commit(&self, revision: &str) -> exn::Result<Option<String>, BareCloneError> {
+    fn commit(&self, revision: &str) -> exn::Result<Option<String>, GitCloneError> {
+        if !self.is_made() {
+            return Ok(None);
+        }
         let repo = self.reading()?;
         Ok(self.held(&repo, revision)?.map(|id| id.to_string()))
     }
 
-    /// The best common ancestor of two commits: where the history of `one` left the history of `other`.
-    /// `None` when they share no history.
-    ///
-    /// # Errors
-    ///
-    /// [`BareCloneError::Failed`] when the clone lacks one of them, or could not be read.
-    pub fn merge_base(
-        &self,
-        one: &str,
-        other: &str,
-    ) -> exn::Result<Option<String>, BareCloneError> {
+    fn merge_base(&self, one: &str, other: &str) -> exn::Result<Option<String>, GitCloneError> {
         let failed = || self.failed();
         let repo = self.reading()?;
         let one = self.held(&repo, one)?.ok_or_raise(failed)?;
@@ -309,16 +277,11 @@ impl BareClone {
         Ok(base.map(|base| base.to_string()))
     }
 
-    /// The commits that `head` has and `base` has not, the oldest first.
-    ///
-    /// # Errors
-    ///
-    /// [`BareCloneError::Failed`] when the clone lacks one of the two, or could not be read.
-    pub fn commits_between(
+    fn commits_between(
         &self,
         base: &str,
         head: &str,
-    ) -> exn::Result<Vec<CommitInfo>, BareCloneError> {
+    ) -> exn::Result<Vec<CommitInfo>, GitCloneError> {
         let failed = || self.failed();
         let repo = self.reading()?;
         let base = self.held(&repo, base)?.ok_or_raise(failed)?;
@@ -353,13 +316,7 @@ impl BareClone {
         Ok(commits)
     }
 
-    /// What changes from `base` to `head`, as one patch in the unified format, as `git diff` writes one, with a
-    /// file that moved as one file. No configuration of the user changes how it looks.
-    ///
-    /// # Errors
-    ///
-    /// [`BareCloneError::Failed`] when the clone lacks one of the two, or could not be read.
-    pub fn diff(&self, base: &str, head: &str) -> exn::Result<String, BareCloneError> {
+    fn diff(&self, base: &str, head: &str) -> exn::Result<String, GitCloneError> {
         let failed = || self.failed();
         let repo = self.reading()?;
         let tree = |commit: &str| {
@@ -369,76 +326,6 @@ impl BareClone {
         };
         let (old, new) = (tree(base)?, tree(head)?);
         patch::between(&repo, &old, &new).or_raise(failed)
-    }
-
-    fn failed(&self) -> BareCloneError {
-        BareCloneError::Failed {
-            path: self.path.clone(),
-        }
-    }
-
-    /// The clone, opened to read and to write refs: with its own configuration and no other, so what is read is
-    /// the same whoever runs komrade.
-    fn reading(&self) -> exn::Result<gix::Repository, BareCloneError> {
-        gix::open_opts(&self.path, gix::open::Options::isolated())
-            .map_err(said)
-            .or_raise(|| self.failed())
-    }
-
-    /// How the clone is opened to fetch: with the configuration of the user, or with none but its own and what
-    /// komrade holds.
-    fn fetch_options(&self) -> gix::open::Options {
-        match &self.access {
-            Access::User => gix::open::Options::default().config_overrides([NEVER_ASK]),
-            Access::Own(OwnAccess::SshKey { key, known_hosts }) => {
-                let ssh = format!(
-                    "core.sshCommand=ssh -F /dev/null -i {} -o IdentitiesOnly=yes -o IdentityAgent=none \
-                     -o BatchMode=yes -o UserKnownHostsFile={} -o StrictHostKeyChecking=yes",
-                    key.display(),
-                    known_hosts.display()
-                );
-                gix::open::Options::isolated().config_overrides([
-                    NEVER_ASK.to_owned(),
-                    "ssh.variant=ssh".to_owned(),
-                    ssh,
-                ])
-            }
-            Access::Own(OwnAccess::NotConfigured | OwnAccess::Token { .. }) => {
-                gix::open::Options::isolated().config_overrides([NEVER_ASK])
-            }
-        }
-    }
-
-    /// The commit that `revision` names, when the clone holds it: a ref in full, or the hash of a commit.
-    fn held(
-        &self,
-        repo: &gix::Repository,
-        revision: &str,
-    ) -> exn::Result<Option<gix::ObjectId>, BareCloneError> {
-        let failed = || self.failed();
-        let id = if revision.starts_with("refs/") {
-            let Some(mut reference) = repo
-                .try_find_reference(revision)
-                .map_err(said)
-                .or_raise(failed)?
-            else {
-                return Ok(None);
-            };
-            reference
-                .peel_to_id()
-                .map_err(said)
-                .or_raise(failed)?
-                .detach()
-        } else {
-            match gix::ObjectId::from_hex(revision.as_bytes()) {
-                Ok(id) => id,
-                Err(_) => return Ok(None),
-            }
-        };
-        let header = repo.try_find_header(id).map_err(said).or_raise(failed)?;
-        Ok(header
-            .is_some_and(|header| header.kind() == gix::object::Kind::Commit)
-            .then_some(id))
     }
 }
 
@@ -455,6 +342,7 @@ mod tests {
     use tempfile::TempDir;
 
     use super::*;
+    use crate::{GitBackend, GitoxideBackend};
 
     fn text(bytes: &[u8]) -> String {
         String::from_utf8_lossy(bytes).trim().to_owned()
@@ -524,8 +412,14 @@ mod tests {
         }
     }
 
-    fn clone_in(directory: &TempDir) -> BareClone {
-        BareClone::open(directory.path().join("widgets.git"), Access::User).expect("a bare clone")
+    fn open(path: &Path, access: Access) -> GitoxideClone {
+        GitoxideBackend::without_repository()
+            .open_clone(path, access)
+            .expect("a bare clone")
+    }
+
+    fn clone_in(directory: &TempDir) -> GitoxideClone {
+        open(&directory.path().join("widgets.git"), Access::User)
     }
 
     fn branch(name: &str, local: Option<&str>) -> FetchRef {
@@ -536,11 +430,13 @@ mod tests {
     }
 
     #[test]
-    fn a_clone_is_made_once_and_opened_after_that() {
+    fn a_clone_is_made_by_its_first_fetch_and_opened_after_that() {
         let directory = tempfile::tempdir().expect("a directory");
         let remote = Remote::new();
         let first = remote.commit("one.txt", "one\n", "first");
         let clone = clone_in(&directory);
+        assert_eq!(clone.commit("refs/komrade/main").expect("asked"), None);
+        assert!(!clone.path().exists(), "opening a clone writes nothing");
         clone
             .fetch(
                 &remote.address(),
@@ -554,6 +450,20 @@ mod tests {
             again.commit("refs/komrade/main").expect("asked"),
             Some(first)
         );
+    }
+
+    #[test]
+    fn a_path_that_holds_something_else_is_not_opened_as_a_clone() {
+        let directory = tempfile::tempdir().expect("a directory");
+        let path = directory.path().join("widgets.git");
+        std::fs::create_dir_all(&path).expect("a directory");
+        std::fs::write(path.join("notes.txt"), "mine\n").expect("a file");
+
+        let refused = GitoxideBackend::without_repository()
+            .open_clone(&path, Access::User)
+            .expect_err("something else is there");
+
+        assert_eq!(*refused, GitCloneError::Failed { path });
     }
 
     #[test]
@@ -628,8 +538,7 @@ mod tests {
         let path = directory.path().join("widgets.git");
         let main = [branch("main", Some("refs/komrade/main"))];
 
-        let unconfigured = BareClone::open(&path, Access::Own(OwnAccess::NotConfigured))
-            .expect("a bare clone")
+        let unconfigured = open(&path, Access::Own(OwnAccess::NotConfigured))
             .fetch(&remote.address(), &main)
             .expect_err("no access");
         assert_eq!(
@@ -644,7 +553,7 @@ mod tests {
             token: "a-secret".to_owned(),
         };
         assert!(!format!("{token:?}").contains("a-secret"));
-        let own = BareClone::open(&path, Access::Own(token)).expect("a bare clone");
+        let own = open(&path, Access::Own(token));
         own.fetch(&remote.address(), &main).expect("fetched");
         assert_eq!(own.commit("refs/komrade/main").expect("asked"), Some(first));
     }
@@ -822,7 +731,7 @@ mod tests {
         let error = clone.diff(&absent, &absent).expect_err("no such commit");
         assert_eq!(
             *error,
-            BareCloneError::Failed {
+            GitCloneError::Failed {
                 path: clone.path().to_owned()
             }
         );

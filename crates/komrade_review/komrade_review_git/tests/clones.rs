@@ -4,6 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use komrade_git::GitoxideBackend;
 use komrade_kernel::Repository;
 use komrade_review::{
     BranchName, Clones, CommitId, CommitRange, FetchError, FetchSource, HeadToFetch, ReadError,
@@ -105,14 +106,17 @@ fn repository() -> Repository {
 
 /// Clones in a directory of their own.
 struct Kept {
-    clones: GitClones,
+    clones: GitClones<GitoxideBackend>,
     directory: TempDir,
 }
 
 impl Kept {
     fn new() -> Self {
         let directory = tempfile::tempdir().expect("a directory");
-        let clones = GitClones::new(GitClonesConfiguration::new(directory.path().join("clones")));
+        let clones = GitClones::new(
+            GitoxideBackend::without_repository(),
+            GitClonesConfiguration::new(directory.path().join("clones")),
+        );
         Self { clones, directory }
     }
 
@@ -124,7 +128,7 @@ impl Kept {
 }
 
 /// The titles of the commits of `range`, and the patch.
-async fn read(clones: &GitClones, range: &CommitRange) -> (Vec<String>, String) {
+async fn read(clones: &GitClones<GitoxideBackend>, range: &CommitRange) -> (Vec<String>, String) {
     let diff = clones.read(&repository(), range).await.expect("read");
     let titles = diff
         .commits
@@ -416,10 +420,13 @@ async fn a_forge_that_komrade_is_to_reach_by_itself_and_has_no_access_to_says_so
     let directory = tempfile::tempdir().expect("a directory");
     let own = Access::Own(OwnAccess::NotConfigured);
     let host = "example.com".parse().expect("a host");
-    let clones = GitClones::new(GitClonesConfiguration {
-        access: [(host, own)].into(),
-        ..GitClonesConfiguration::new(directory.path().join("clones"))
-    });
+    let clones = GitClones::new(
+        GitoxideBackend::without_repository(),
+        GitClonesConfiguration {
+            access: [(host, own)].into(),
+            ..GitClonesConfiguration::new(directory.path().join("clones"))
+        },
+    );
     let elsewhere = HeadToFetch {
         repository: "elsewhere.example/acme/widgets"
             .parse()
