@@ -1,14 +1,19 @@
 //! The client: it sends operations and follows live streams, over the daemon's Unix socket.
 
 use exn::{Exn, ResultExt};
-use komrade_control_api::{Feature, Operation};
+use komrade_control_api::{Feature, Operation, Subject};
 use tokio::net::UnixStream;
+use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite;
 
-use crate::exchange::{self, JSON, NOT_SERVED};
-use crate::{ControlClientConfiguration, ControlClientError, LiveStream, SendError, StreamError};
+use crate::exchange::{self, JSON, NOT_SERVED, StreamEnd};
+use crate::{
+    ControlClientConfiguration, ControlClientError, LiveStream, SendError, StreamError,
+    SubjectStream, SubjectStreamError,
+};
 
-/// A client of the control plane of one daemon: it sends operations to any feature, and follows live streams.
+/// A client of the control plane of one daemon: it sends operations to any feature, and follows the live streams of
+/// features and of their subjects.
 ///
 /// A clone shares the connections of the client, so every part of a program can hold one.
 #[derive(Debug, Clone)]
@@ -86,30 +91,68 @@ impl ControlClient {
     /// [`StreamError::NotServed`] when it does not mount the feature,
     /// and [`StreamError::Unreadable`] when something else than a control plane answered.
     pub async fn follow<F: Feature>(&self) -> exn::Result<LiveStream<F>, StreamError> {
+        let not_served = StreamError::NotServed { feature: F::NAME };
+        let socket = self.open(exchange::stream_url(F::NAME), not_served).await?;
+        Ok(LiveStream::new(socket))
+    }
+
+    /// Opens the stream of the subject of the kind `S` that `name` names, and returns once the daemon took it.
+    ///
+    /// Following is how a client says that it looks at the subject: the feature works on it for as long as the
+    /// stream is open. The [snapshot](komrade_control_api::StreamMessage::Snapshot) is the first message that the
+    /// stream [hands over](SubjectStream::next), unless the feature does not know the subject: the stream then ends
+    /// with [`SubjectStreamError::NotKnown`] instead.
+    ///
+    /// # Errors
+    ///
+    /// [`SubjectStreamError::Unreachable`] when the daemon did not take the stream within the
+    /// [request timeout](ControlClientConfiguration::request_timeout),
+    /// [`SubjectStreamError::NotServed`] when it serves no stream for that kind of subject,
+    /// and [`SubjectStreamError::Unreadable`] when it could not read the name, or something else than a control
+    /// plane answered.
+    pub async fn follow_subject<S: Subject>(
+        &self,
+        name: &S::Name,
+    ) -> exn::Result<SubjectStream<S>, SubjectStreamError> {
+        let not_served = SubjectStreamError::NotServed {
+            feature: <S::Feature as Feature>::NAME,
+            kind: S::KIND,
+        };
+        let socket = self
+            .open(exchange::subject_stream_url::<S>(name), not_served)
+            .await?;
+        Ok(SubjectStream::new(socket))
+    }
+
+    /// Opens the WebSocket at `url`. A daemon that does not serve it refuses with `not_served`.
+    async fn open<E: StreamEnd>(
+        &self,
+        url: String,
+        not_served: E,
+    ) -> exn::Result<WebSocketStream<UnixStream>, E> {
         let opening = async {
             let connection = UnixStream::connect(&self.configuration.socket)
                 .await
-                .or_raise(|| StreamError::Unreachable)?;
-            let (socket, _) =
-                tokio_tungstenite::client_async(exchange::stream_url(F::NAME), connection)
-                    .await
-                    .map_err(|error| refused::<F>(error))?;
-            Ok(LiveStream::new(socket))
+                .or_raise(E::unreachable)?;
+            let (socket, _) = tokio_tungstenite::client_async(url, connection)
+                .await
+                .map_err(|error| refused(error, not_served))?;
+            Ok(socket)
         };
         tokio::time::timeout(self.configuration.request_timeout, opening)
             .await
-            .or_raise(|| StreamError::Unreachable)?
+            .or_raise(E::unreachable)?
     }
 }
 
-/// Why the daemon did not take a live stream of `F`.
-fn refused<F: Feature>(error: tungstenite::Error) -> Exn<StreamError> {
+/// Why the daemon did not take a live stream. One that it does not serve is `not_served`.
+fn refused<E: StreamEnd>(error: tungstenite::Error, not_served: E) -> Exn<E> {
     let refusal = match &error {
         tungstenite::Error::Http(response) if response.status().as_u16() == NOT_SERVED => {
-            StreamError::NotServed { feature: F::NAME }
+            not_served
         }
-        tungstenite::Error::Http(_) => StreamError::Unreadable,
-        _ => StreamError::Unreachable,
+        tungstenite::Error::Http(_) => E::unreadable(),
+        _ => E::unreachable(),
     };
     Exn::new(error).raise(refusal)
 }

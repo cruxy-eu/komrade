@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 /// Which state of a feature someone saw.
 ///
 /// A feature has one counter, and every change of its live state takes the next number.
+/// Each of its [subjects](crate::Subject) has a counter of its own.
 /// A revision means something in the [run](RunId) that gave it, and in no other.
 ///
 /// With `serde`, it is its number: `41`.

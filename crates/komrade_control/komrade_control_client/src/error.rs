@@ -1,4 +1,5 @@
-//! Why an operation got no answer of its own, and why a live stream did not open or ended.
+//! Why an operation got no answer of its own, and why a live stream did not open or ended:
+//! the one of a feature, and the one of a subject.
 
 /// Why a [`ControlClient`](crate::ControlClient) was not made.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -37,7 +38,7 @@ pub enum SendError {
     Unavailable { feature: &'static str },
 }
 
-/// Why a live stream did not open, or why it ended.
+/// Why the live stream of a feature did not open, or why it ended.
 ///
 /// A stream that ended does not reconnect: a caller [follows](crate::ControlClient::follow) the feature again,
 /// and the new stream starts with a snapshot.
@@ -58,5 +59,40 @@ pub enum StreamError {
     Closed { reason: String },
     /// The daemon sent a message that the client cannot read: the daemon is newer than the client.
     #[error("the live stream sent what the client cannot read, so the daemon is newer")]
+    Unreadable,
+}
+
+/// Why the stream of a subject did not open, or why it ended.
+///
+/// A stream that ended does not reconnect: a caller [follows](crate::ControlClient::follow_subject) the subject
+/// again, and the new stream starts with a snapshot.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum SubjectStreamError {
+    /// The stream did not open within the [request timeout](crate::ControlClientConfiguration::request_timeout),
+    /// or it broke without a close frame.
+    #[error("the stream of the subject is unreachable")]
+    Unreachable,
+    /// The daemon serves no stream for that kind of subject: it does not mount the feature, or the feature does not
+    /// serve the kind. The daemon is older than the client.
+    #[error(
+        "the daemon serves no stream of a subject of the kind `{kind}` of the feature `{feature}`"
+    )]
+    NotServed {
+        feature: &'static str,
+        kind: &'static str,
+    },
+    /// The feature does not know the subject that the stream was opened for.
+    /// The stream opened, and ended before its snapshot.
+    #[error("the feature does not know the subject")]
+    NotKnown,
+    /// The daemon stops.
+    #[error("the daemon stopped")]
+    Stopped,
+    /// The daemon ended the stream for another reason, which `reason` says: the feature could not give a snapshot.
+    #[error("the daemon closed the stream of the subject: {reason}")]
+    Closed { reason: String },
+    /// The daemon could not read the name of the subject, or it sent a message that the client cannot read:
+    /// the daemon is of another version than the client.
+    #[error("the daemon and the client do not read each other, so they are of different versions")]
     Unreadable,
 }

@@ -7178,6 +7178,7 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+ "serde_urlencoded",
  "thiserror 2.0.17",
 ]
 
@@ -7191,6 +7192,7 @@ dependencies = [
  "reqwest 0.12.28",
  "serde",
  "serde_json",
+ "serde_urlencoded",
  "thiserror 2.0.17",
  "tokio",
  "tokio-tungstenite",
@@ -7207,6 +7209,7 @@ dependencies = [
  "komrade_control_client",
  "serde",
  "serde_json",
+ "serde_urlencoded",
  "tempfile",
  "thiserror 2.0.17",
  "tokio",

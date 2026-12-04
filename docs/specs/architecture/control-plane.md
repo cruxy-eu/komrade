@@ -111,8 +111,23 @@ A subject is one thing of the feature that a client looks at closely: for review
   A feature does the work of a subject while the count is above zero, and stops it at zero.
 - **A subject that the feature does not know ends its stream** with an error that says so, as an operation on it would.
 - **A subject stream is the same plumbing**: the same messages, the same backlog for each client, the same pings.
+- **One subject never holds up another.**
+  A client that falls behind on one subject gets a resync of that subject, and no other stream hears of it.
 
-A feature declares its subjects in its `api` crate, as it declares its operations: a type that names the subject, with the state and the change that its stream carries.
+A feature declares its subjects in its `api` crate, as it declares its operations: a type that names the kind of subject, with what names one subject of it, and the state and the change that its stream carries.
+
+```rust
+pub trait Subject {
+    /// The feature that serves it.
+    type Feature: Feature;
+    /// The kind of subject in a path: `change`.
+    const KIND: &'static str;
+    /// What names one subject of the kind: a repository and a branch.
+    type Name;
+    type State;
+    type Change;
+}
+```
 
 ## Revisions
 
@@ -155,7 +170,7 @@ The daemon's TCP listener has no authentication, and review holds my reviews and
 |---|---|
 | An operation of a feature | `POST /api/<feature>/operations` |
 | The live stream of a feature | `GET /api/<feature>/stream`, which upgrades to a WebSocket |
-| The stream of a subject of a feature | `GET /api/<feature>/subjects/<kind>/stream`, with the subject in the query, which upgrades to a WebSocket |
+| The stream of a subject of a feature | `GET /api/<feature>/subjects/<kind>/stream`, with the name of the subject as the query, which upgrades to a WebSocket |
 
 Today's routes of `komrade-api-server` stay next to them, on both listeners, exactly as they are.
 The control server gives the daemon its routes as one router, which the daemon merges into the router of its Unix socket.
@@ -204,6 +219,26 @@ Every frame is a text frame, from the server to the client, and holds one messag
 - **A feature that is not mounted has no stream.**
   The request is answered with `501` and a `RequestError::NotServed`, and no upgrade.
 
+### A subject stream over a WebSocket
+
+A client opens the stream of one subject with `GET /api/<feature>/subjects/<kind>/stream`, and names the subject in the query.
+The name of a subject is a set of keys that each have a text, so it is written as a query is: one `key=value` for each, percent-encoded.
+
+```text
+GET /api/review/subjects/change/stream?repository=github.com%2Fcruxy-eu%2Fkomrade&branch=feature%2Freview%2F104-control
+```
+
+The frames are the ones of [the live stream of a feature](#the-live-stream-over-a-websocket), with the state and the change of the subject, and they end the same way.
+
+| The request | Is answered with |
+|---|---|
+| Names a kind of subject that the feature does not serve, or a feature that is not mounted | `501` and a `RequestError::NotServed`, which names the kind in its `subject` key when the feature is mounted. No upgrade. |
+| Has a query that is no name of the kind | `400` and a `RequestError::Unreadable`. No upgrade. |
+| Names a subject that the feature does not know | The upgrade, and then a close frame with the code `4404`, one of the codes that the protocol leaves to an application. No snapshot comes. |
+
+The server counts a follower before it asks the feature for the snapshot of its subject.
+A feature therefore hears of one follower of a subject it does not know, and that it is gone again right after.
+
 ### An older daemon
 
 The app and the daemon are installed together, and one can still be older than the other for a while.
@@ -212,6 +247,7 @@ The app and the daemon are installed together, and one can still be older than t
 |---|---|
 | `501` for an operation | It says that the daemon does not serve it yet, and goes on. |
 | `501` for the stream | It says that the daemon does not serve the feature. |
+| `501` for the stream of a subject | It says that the daemon does not serve that kind of subject yet, and shows what the live stream of the feature gives it. |
 | A message or a key it does not know | It ignores the key. A message it cannot read ends the stream with an error that says the daemon is newer. |
 
 ## Mounting a feature
@@ -223,7 +259,7 @@ A feature mounts itself by giving the control server three things:
 | A way to carry out one of its operations | It reads the body of a `POST` as the feature's operations, hands it over, and writes the answer or the error. |
 | A way to follow its live state: a publisher, on which it publishes every change under its revision, and the state now with its revision | It follows the publisher before it takes the state, so no change falls between the two, and drops the changes that the state holds already. It sends the snapshot and the changes to each client, keeps the backlogs, and sends a resync when one overflows. |
 | A way to hear how many followers it has | It counts the streams and says so. |
-| For each kind of subject it serves: the state of a subject now, a publisher for it, and a way to hear how many follow it | The same as for the feature's own state, for each subject by itself. |
+| For each kind of subject it serves: the state of a subject now, one publisher for the kind, on which it publishes every change of a subject under the name of that subject and its next revision, and a way to hear how many follow each subject | The same as for the feature's own state, for each subject by itself: it reads the name from the query, follows the publisher for that one subject, counts its followers, and keeps a backlog for each. A change of a subject that nobody follows goes nowhere. |
 
 The control server never looks into an operation, a state or a change.
 What it decides is small and has no IO in it: when a backlog is full, which revision a client has, and whether a client still answers its pings.

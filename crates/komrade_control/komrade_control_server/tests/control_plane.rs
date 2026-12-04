@@ -1,4 +1,5 @@
-//! A server and a client in one process, over a Unix socket, with a small feature of the tests' own: `notes`.
+//! A server and a client in one process, over a Unix socket, with a small feature of the tests' own: `notes`,
+//! whose subjects are its notes, one at a time.
 //!
 //! Every test speaks to the server through the client, as the desktop app does.
 
@@ -7,12 +8,15 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use komrade_control_api::{
-    AnyOperation, Change, Feature, Operation, Revision, RunId, Snapshot, StreamMessage,
+    AnyOperation, Change, Feature, Operation, Revision, RunId, Snapshot, StreamMessage, Subject,
 };
-use komrade_control_client::{ControlClient, ControlClientConfiguration, SendError, StreamError};
+use komrade_control_client::{
+    ControlClient, ControlClientConfiguration, SendError, StreamError, SubjectStreamError,
+};
 use komrade_control_server::{
     ControlPlane, ControlServer, ControlServerConfiguration, FeatureServer, PingInterval,
-    Publisher, Reply, SnapshotError, StreamBacklog,
+    Publisher, Reply, SnapshotError, StreamBacklog, SubjectPublisher, SubjectServer,
+    SubjectSnapshotError,
 };
 use serde::{Deserialize, Serialize};
 use tempfile::TempDir;
@@ -84,6 +88,61 @@ struct NoteState {
 #[serde(tag = "change", rename_all = "kebab-case")]
 enum NoteChange {
     NoteAdded { name: String, text: String },
+    NoteEdited { name: String, text: String },
+}
+
+/// The subject of the tests: one note, which a client has open.
+struct Note;
+
+impl Subject for Note {
+    type Feature = Notes;
+    const KIND: &'static str = "note";
+    type Name = NoteName;
+    type State = NoteText;
+    type Change = NoteTextChange;
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+struct NoteName {
+    name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+struct NoteText {
+    text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "change", rename_all = "kebab-case")]
+enum NoteTextChange {
+    TextChanged { text: String },
+}
+
+/// A kind of subject of the feature that its server serves no stream of.
+struct Folder;
+
+impl Subject for Folder {
+    type Feature = Notes;
+    const KIND: &'static str = "folder";
+    type Name = NoteName;
+    type State = ();
+    type Change = ();
+}
+
+/// The notes again, as a client that names one by another key than the server reads.
+struct MisnamedNote;
+
+impl Subject for MisnamedNote {
+    type Feature = Notes;
+    const KIND: &'static str = Note::KIND;
+    type Name = NoteTitle;
+    type State = NoteText;
+    type Change = NoteTextChange;
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+struct NoteTitle {
+    title: String,
 }
 
 /// A feature that no test mounts.
@@ -119,6 +178,17 @@ impl Operation for Look {
 #[derive(Debug, PartialEq, thiserror::Error, Serialize, Deserialize)]
 enum LookError {}
 
+/// A subject of the feature that no test mounts.
+struct UnmountedThing;
+
+impl Subject for UnmountedThing {
+    type Feature = Unmounted;
+    const KIND: &'static str = "thing";
+    type Name = NoteName;
+    type State = ();
+    type Change = ();
+}
+
 /// The run of the daemon of every test.
 const RUN: RunId = RunId::from_random_bits(0x9f86_d081_884c_7d65);
 
@@ -131,6 +201,10 @@ struct NotesServer {
     state: Arc<Mutex<(Revision, BTreeMap<String, String>)>>,
     publisher: Publisher<NoteChange>,
     followers: Arc<watch::Sender<usize>>,
+    /// How often each note was edited: the revision of the note as a subject.
+    edits: Arc<Mutex<BTreeMap<String, Revision>>>,
+    note_publisher: SubjectPublisher<Note>,
+    note_followers: Arc<watch::Sender<BTreeMap<String, usize>>>,
 }
 
 impl NotesServer {
@@ -139,7 +213,46 @@ impl NotesServer {
             state: Arc::new(Mutex::new((Revision::INITIAL, BTreeMap::new()))),
             publisher: Publisher::new(),
             followers: Arc::new(watch::Sender::new(0)),
+            edits: Arc::new(Mutex::new(BTreeMap::new())),
+            note_publisher: SubjectPublisher::new(),
+            note_followers: Arc::new(watch::Sender::new(BTreeMap::new())),
         }
+    }
+
+    /// Gives the note `name` another text. The feature publishes it under its next revision,
+    /// and the note under its own.
+    fn edit(&self, name: &str, text: &str) {
+        let mut state = self.state.lock().expect("the state of the notes");
+        let (revision, notes) = &mut *state;
+        let note = notes.get_mut(name).expect("a note of that name");
+        text.clone_into(note);
+        *revision = revision.next();
+        let (name, text) = (name.to_owned(), text.to_owned());
+        self.publisher.publish(
+            *revision,
+            NoteChange::NoteEdited {
+                name: name.clone(),
+                text: text.clone(),
+            },
+        );
+        let mut edits = self.edits.lock().expect("the edits of the notes");
+        let edit = edits.entry(name.clone()).or_default();
+        *edit = edit.next();
+        self.note_publisher.publish(
+            &NoteName { name },
+            *edit,
+            NoteTextChange::TextChanged { text },
+        );
+    }
+
+    /// Waits until the server counted `followers` of the note `name`.
+    async fn wait_for_followers_of(&self, name: &str, followers: usize) {
+        let mut counts = self.note_followers.subscribe();
+        let counted = counts.wait_for(|counts| counts.get(name).copied().unwrap_or(0) == followers);
+        tokio::time::timeout(PATIENCE, counted)
+            .await
+            .expect("the count of followers in time")
+            .expect("the count of followers");
     }
 
     /// Adds a note, and publishes the change under the next revision.
@@ -196,6 +309,40 @@ impl FeatureServer for NotesServer {
     }
 }
 
+impl SubjectServer for NotesServer {
+    type Subject = Note;
+
+    async fn snapshot(
+        &self,
+        note: &NoteName,
+    ) -> exn::Result<Snapshot<NoteText>, SubjectSnapshotError> {
+        let state = self.state.lock().expect("the state of the notes");
+        let Some(text) = state.1.get(&note.name) else {
+            exn::bail!(SubjectSnapshotError::NotKnown);
+        };
+        let edits = self.edits.lock().expect("the edits of the notes");
+        Ok(Snapshot {
+            run: RUN,
+            revision: edits.get(&note.name).copied().unwrap_or_default(),
+            state: NoteText { text: text.clone() },
+        })
+    }
+
+    fn publisher(&self) -> &SubjectPublisher<Note> {
+        &self.note_publisher
+    }
+
+    fn followers_changed(&self, note: &NoteName, followers: usize) {
+        self.note_followers.send_modify(|counts| {
+            if followers == 0 {
+                counts.remove(&note.name);
+            } else {
+                counts.insert(note.name.clone(), followers);
+            }
+        });
+    }
+}
+
 /// A server of the feature of the tests on a socket of its own, and a client of it.
 struct Running {
     server: ControlServer,
@@ -211,6 +358,9 @@ fn start(configuration: ControlServerConfiguration) -> Running {
     let notes = NotesServer::new();
     let mut plane = ControlPlane::new(configuration);
     plane.mount(notes.clone()).expect("the feature mounts");
+    plane
+        .mount_subject(notes.clone())
+        .expect("its subjects mount");
     let server = ControlServer::start(plane, listener);
     let client = ControlClient::new(ControlClientConfiguration::new(socket)).expect("a client");
     Running {
@@ -225,6 +375,12 @@ fn note(name: &str) -> AddNote {
     AddNote {
         name: name.to_owned(),
         text: format!("the text of {name}"),
+    }
+}
+
+fn named(name: &str) -> NoteName {
+    NoteName {
+        name: name.to_owned(),
     }
 }
 
@@ -508,10 +664,344 @@ mod followers {
     }
 }
 
+mod subject_streams {
+    use super::*;
+
+    type NoteMessage = StreamMessage<NoteText, NoteTextChange>;
+
+    fn snapshot(revision: u64, text: &str) -> Snapshot<NoteText> {
+        Snapshot {
+            run: RUN,
+            revision: Revision::new(revision),
+            state: NoteText {
+                text: text.to_owned(),
+            },
+        }
+    }
+
+    fn text_changed(revision: u64, text: &str) -> NoteMessage {
+        StreamMessage::Change(Change {
+            revision: Revision::new(revision),
+            change: NoteTextChange::TextChanged {
+                text: text.to_owned(),
+            },
+        })
+    }
+
+    /// A server that holds the notes `names`, none of them edited yet.
+    fn start_with(configuration: ControlServerConfiguration, names: &[&str]) -> Running {
+        let running = start(configuration);
+        for name in names {
+            running.notes.add(note(name)).expect("added");
+        }
+        running
+    }
+
+    #[tokio::test]
+    async fn the_stream_of_a_subject_starts_with_the_snapshot_of_that_subject() {
+        let running = start_with(ControlServerConfiguration::default(), &["first", "second"]);
+        running.notes.edit("second", "edited");
+
+        let mut stream = running
+            .client
+            .follow_subject::<Note>(&named("second"))
+            .await
+            .expect("a stream");
+
+        // The feature is at its third revision by now, and the note at its first.
+        assert_eq!(
+            stream.next().await.expect("a message"),
+            StreamMessage::Snapshot(snapshot(1, "edited"))
+        );
+    }
+
+    #[tokio::test]
+    async fn two_subjects_are_followed_side_by_side_each_with_its_own_revisions() {
+        let running = start_with(ControlServerConfiguration::default(), &["first", "second"]);
+        let mut first = running
+            .client
+            .follow_subject::<Note>(&named("first"))
+            .await
+            .expect("a stream");
+        let mut second = running
+            .client
+            .follow_subject::<Note>(&named("second"))
+            .await
+            .expect("a stream");
+        first.next().await.expect("the snapshot");
+        second.next().await.expect("the snapshot");
+
+        running.notes.edit("second", "second, edited");
+        running.notes.edit("first", "first, edited");
+        running.notes.edit("first", "first, edited again");
+
+        assert_eq!(
+            first.next().await.expect("a message"),
+            text_changed(1, "first, edited")
+        );
+        assert_eq!(
+            first.next().await.expect("a message"),
+            text_changed(2, "first, edited again")
+        );
+        assert_eq!(
+            second.next().await.expect("a message"),
+            text_changed(1, "second, edited")
+        );
+        // Nothing of the first note reached the second stream: its next message is its own next change.
+        running.notes.edit("second", "second, edited again");
+        assert_eq!(
+            second.next().await.expect("a message"),
+            text_changed(2, "second, edited again")
+        );
+    }
+
+    #[tokio::test]
+    async fn a_subject_is_followed_next_to_its_feature() {
+        let running = start_with(ControlServerConfiguration::default(), &["first"]);
+        let mut feature = running.client.follow::<Notes>().await.expect("a stream");
+        let mut subject = running
+            .client
+            .follow_subject::<Note>(&named("first"))
+            .await
+            .expect("a stream");
+        feature.next().await.expect("the snapshot");
+        subject.next().await.expect("the snapshot");
+
+        running.notes.edit("first", "edited");
+
+        assert_eq!(
+            feature.next().await.expect("a message"),
+            StreamMessage::Change(Change {
+                revision: Revision::new(2),
+                change: NoteChange::NoteEdited {
+                    name: "first".to_owned(),
+                    text: "edited".to_owned(),
+                },
+            })
+        );
+        assert_eq!(
+            subject.next().await.expect("a message"),
+            text_changed(1, "edited")
+        );
+    }
+
+    #[tokio::test]
+    async fn a_resync_of_one_subject_leaves_the_other_alone() {
+        const BACKLOG: usize = 2;
+        let configuration = ControlServerConfiguration {
+            backlog: StreamBacklog::new(BACKLOG).expect("a backlog"),
+            ..ControlServerConfiguration::default()
+        };
+        let running = start_with(configuration, &["first", "second"]);
+        let mut first = running
+            .client
+            .follow_subject::<Note>(&named("first"))
+            .await
+            .expect("a stream");
+        let mut second = running
+            .client
+            .follow_subject::<Note>(&named("second"))
+            .await
+            .expect("a stream");
+        first.next().await.expect("the snapshot");
+        second.next().await.expect("the snapshot");
+
+        // The test runs on one thread, so the server sends nothing until the test waits:
+        // one change more than the backlog holds overflows the backlog of the first note.
+        let texts = ["once", "twice", "thrice"];
+        assert_eq!(texts.len(), BACKLOG + 1);
+        for text in texts {
+            running.notes.edit("first", text);
+        }
+        running.notes.edit("second", "once");
+
+        assert_eq!(
+            first.next().await.expect("a message"),
+            StreamMessage::Resync(snapshot(3, "thrice"))
+        );
+        assert_eq!(
+            second.next().await.expect("a message"),
+            text_changed(1, "once")
+        );
+        running.notes.edit("first", "a fourth time");
+        assert_eq!(
+            first.next().await.expect("a message"),
+            text_changed(4, "a fourth time")
+        );
+    }
+
+    #[tokio::test]
+    async fn the_feature_hears_how_many_follow_each_subject_as_they_come_and_go() {
+        let running = start_with(ControlServerConfiguration::default(), &["first", "second"]);
+
+        let first = running
+            .client
+            .follow_subject::<Note>(&named("first"))
+            .await
+            .expect("a stream");
+        running.notes.wait_for_followers_of("first", 1).await;
+        let also_first = running
+            .client
+            .follow_subject::<Note>(&named("first"))
+            .await
+            .expect("a stream");
+        running.notes.wait_for_followers_of("first", 2).await;
+        let second = running
+            .client
+            .follow_subject::<Note>(&named("second"))
+            .await
+            .expect("a stream");
+        running.notes.wait_for_followers_of("second", 1).await;
+
+        first.close().await;
+        running.notes.wait_for_followers_of("first", 1).await;
+        // A client that crashes sends no close frame: its connection goes away.
+        drop(also_first);
+        running.notes.wait_for_followers_of("first", 0).await;
+        running.notes.wait_for_followers_of("second", 1).await;
+        drop(second);
+        running.notes.wait_for_followers_of("second", 0).await;
+        // The followers of a subject are none of the feature.
+        running.notes.wait_for_followers(0).await;
+    }
+
+    #[tokio::test]
+    async fn a_follower_of_a_subject_that_answers_no_ping_no_longer_counts() {
+        let configuration = ControlServerConfiguration {
+            ping_interval: PingInterval::new(Duration::from_millis(50)).expect("an interval"),
+            ..ControlServerConfiguration::default()
+        };
+        let running = start_with(configuration, &["first"]);
+
+        // A stream answers pings only while its caller reads, and this caller never reads.
+        let _silent = running
+            .client
+            .follow_subject::<Note>(&named("first"))
+            .await
+            .expect("a stream");
+        running.notes.wait_for_followers_of("first", 1).await;
+
+        running.notes.wait_for_followers_of("first", 0).await;
+    }
+
+    #[tokio::test]
+    async fn a_subject_that_the_feature_does_not_know_ends_its_stream_and_says_so() {
+        let running = start_with(ControlServerConfiguration::default(), &["first"]);
+
+        let mut stream = running
+            .client
+            .follow_subject::<Note>(&named("elsewhere"))
+            .await
+            .expect("a stream");
+
+        let error = stream.next().await.expect_err("the stream ended");
+        assert_eq!(*error, SubjectStreamError::NotKnown);
+        running.notes.wait_for_followers_of("elsewhere", 0).await;
+    }
+
+    #[tokio::test]
+    async fn a_kind_of_subject_that_the_feature_does_not_serve_has_no_stream() {
+        let running = start(ControlServerConfiguration::default());
+
+        let error = running
+            .client
+            .follow_subject::<Folder>(&named("first"))
+            .await
+            .err()
+            .expect("no stream");
+
+        assert_eq!(
+            *error,
+            SubjectStreamError::NotServed {
+                feature: Notes::NAME,
+                kind: Folder::KIND
+            }
+        );
+    }
+
+    #[tokio::test]
+    async fn a_subject_of_a_feature_that_is_not_mounted_has_no_stream() {
+        let running = start(ControlServerConfiguration::default());
+
+        let error = running
+            .client
+            .follow_subject::<UnmountedThing>(&named("first"))
+            .await
+            .err()
+            .expect("no stream");
+
+        assert_eq!(
+            *error,
+            SubjectStreamError::NotServed {
+                feature: Unmounted::NAME,
+                kind: UnmountedThing::KIND
+            }
+        );
+    }
+
+    #[tokio::test]
+    async fn a_query_that_names_no_subject_of_the_kind_gets_no_stream() {
+        let running = start_with(ControlServerConfiguration::default(), &["first"]);
+        let title = NoteTitle {
+            title: "first".to_owned(),
+        };
+
+        let error = running
+            .client
+            .follow_subject::<MisnamedNote>(&title)
+            .await
+            .err()
+            .expect("no stream");
+
+        assert_eq!(*error, SubjectStreamError::Unreadable);
+        running.notes.wait_for_followers_of("first", 0).await;
+    }
+
+    #[tokio::test]
+    async fn a_server_that_stops_ends_the_stream_of_every_subject() {
+        let running = start_with(ControlServerConfiguration::default(), &["first"]);
+        let mut stream = running
+            .client
+            .follow_subject::<Note>(&named("first"))
+            .await
+            .expect("a stream");
+        stream.next().await.expect("the snapshot");
+
+        running.server.stop().await;
+
+        let error = stream.next().await.expect_err("the stream ended");
+        assert_eq!(*error, SubjectStreamError::Stopped);
+    }
+}
+
 mod mounting {
-    use komrade_control_server::MountError;
+    use komrade_control_server::{MountError, MountSubjectError};
 
     use super::*;
+
+    #[test]
+    fn a_kind_of_subject_is_mounted_once() {
+        let mut plane = ControlPlane::new(ControlServerConfiguration::default());
+        plane
+            .mount_subject(NotesServer::new())
+            .expect("the subjects mount");
+
+        let error = plane
+            .mount_subject(NotesServer::new())
+            .expect_err("mounted already");
+
+        assert_eq!(
+            error,
+            MountSubjectError::Taken {
+                feature: Notes::NAME,
+                kind: Note::KIND
+            }
+        );
+        assert_eq!(
+            plane.subjects().collect::<Vec<_>>(),
+            [(Notes::NAME, Note::KIND)]
+        );
+    }
 
     #[test]
     fn a_feature_is_mounted_once() {
@@ -630,6 +1120,25 @@ mod beside_another_api {
         let (status, _) = ask(&socket, "POST", "/api/elsewhere/operations").await;
 
         assert_eq!(status, "HTTP/1.1 501 Not Implemented");
+    }
+
+    #[tokio::test]
+    async fn a_kind_of_subject_that_is_not_mounted_is_not_served_and_the_answer_says_which() {
+        let (_client, socket, _directory) = serve_merged();
+
+        let of_a_mounted_feature = ask(&socket, "GET", "/api/notes/subjects/folder/stream").await;
+        let of_no_feature = ask(&socket, "GET", "/api/elsewhere/subjects/folder/stream").await;
+
+        assert_eq!(of_a_mounted_feature.0, "HTTP/1.1 501 Not Implemented");
+        assert_eq!(
+            of_a_mounted_feature.1,
+            r#"{"error":"not-served","feature":"notes","subject":"folder"}"#
+        );
+        assert_eq!(of_no_feature.0, "HTTP/1.1 501 Not Implemented");
+        assert_eq!(
+            of_no_feature.1,
+            r#"{"error":"not-served","feature":"elsewhere"}"#
+        );
     }
 
     #[tokio::test]
