@@ -1,4 +1,5 @@
-//! Why a feature was not mounted, why it gave no snapshot, and why a value of the configuration is not one.
+//! Why a feature or a kind of subject was not mounted, why one gave no snapshot, and why a value of the
+//! configuration is not one.
 
 /// Why a feature was not [mounted](crate::ControlPlane::mount).
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -9,6 +10,39 @@ pub enum MountError {
     /// The name is no segment of a path: it holds more than lowercase letters, digits and `-`, or nothing.
     #[error("a feature name is lowercase letters, digits and `-`, and not `{feature}`")]
     Malformed { feature: &'static str },
+}
+
+/// Why a kind of subject was not [mounted](crate::ControlPlane::mount_subject).
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum MountSubjectError {
+    /// That kind of subject of that feature is mounted already.
+    #[error("the subjects of the kind `{kind}` of the feature `{feature}` are mounted already")]
+    Taken {
+        feature: &'static str,
+        kind: &'static str,
+    },
+    /// The name of the feature or the kind is no segment of a path:
+    /// it holds more than lowercase letters, digits and `-`, or nothing.
+    #[error(
+        "the name of a feature and a kind of subject are lowercase letters, digits and `-`, and not `{feature}` and `{kind}`"
+    )]
+    Malformed {
+        feature: &'static str,
+        kind: &'static str,
+    },
+}
+
+/// Why a feature gave no [snapshot](crate::SubjectServer::snapshot) of the live state of one subject.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum SubjectSnapshotError {
+    /// The feature does not know the subject.
+    /// The server ends the stream with a close frame that says so.
+    #[error("the feature does not know the subject")]
+    NotKnown,
+    /// The feature knows the subject, and cannot say what its state is now.
+    /// The server ends the stream with `1011 Internal Error`, and logs what caused it.
+    #[error("the feature cannot give a snapshot of the live state of the subject")]
+    Unavailable,
 }
 
 /// Why a feature gave no [snapshot](crate::FeatureServer::snapshot) of its live state.

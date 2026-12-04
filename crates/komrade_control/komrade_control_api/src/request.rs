@@ -20,18 +20,21 @@ use serde::{Deserialize, Serialize};
 /// ```
 /// use komrade_control_api::RequestError;
 ///
-/// let error = RequestError::NotServed { feature: "review".to_owned(), operation: None };
+/// let error = RequestError::NotServed { feature: "review".to_owned(), operation: None, subject: None };
 /// assert_eq!(error.to_string(), "the daemon does not serve the feature `review`");
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, Serialize, Deserialize)]
 #[serde(tag = "error", rename_all = "kebab-case")]
 pub enum RequestError {
-    /// The daemon does not mount the feature, and `operation` is `None`,
-    /// or the feature does not serve the operation that `operation` names.
+    /// The daemon does not mount the feature, and `operation` and `subject` are `None`,
+    /// or the feature does not serve the operation that `operation` names,
+    /// or it serves no stream for the kind of [subject](crate::Subject) that `subject` names.
     NotServed {
         feature: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         operation: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        subject: Option<String>,
     },
     /// The body is too large, or it is no operation that the feature knows the shape of.
     /// `reason` says what was wrong with it.
@@ -47,15 +50,25 @@ impl fmt::Display for RequestError {
         match self {
             RequestError::NotServed {
                 feature,
-                operation: None,
-            } => write!(f, "the daemon does not serve the feature `{feature}`"),
-            RequestError::NotServed {
-                feature,
                 operation: Some(operation),
+                ..
             } => write!(
                 f,
                 "the feature `{feature}` does not serve the operation `{operation}`"
             ),
+            RequestError::NotServed {
+                feature,
+                operation: None,
+                subject: Some(subject),
+            } => write!(
+                f,
+                "the feature `{feature}` serves no stream of a subject of the kind `{subject}`"
+            ),
+            RequestError::NotServed {
+                feature,
+                operation: None,
+                subject: None,
+            } => write!(f, "the daemon does not serve the feature `{feature}`"),
             RequestError::Unreadable { reason } => write!(f, "the request was not read: {reason}"),
             RequestError::Unavailable { feature } => {
                 write!(f, "the feature `{feature}` is not running")

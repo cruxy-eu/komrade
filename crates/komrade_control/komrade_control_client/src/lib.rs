@@ -6,10 +6,11 @@
 //!
 //! | Type | Is |
 //! |---|---|
-//! | [`ControlClient`] | The client: [`send`](ControlClient::send) takes an operation, and [`follow`](ControlClient::follow) opens a live stream. |
+//! | [`ControlClient`] | The client: [`send`](ControlClient::send) takes an operation, [`follow`](ControlClient::follow) opens the live stream of a feature, and [`follow_subject`](ControlClient::follow_subject) the one of a subject. |
 //! | [`ControlClientConfiguration`] | The daemon's socket, and how long the client waits for it. |
 //! | [`LiveStream`] | The live stream of one feature. |
-//! | [`SendError`], [`StreamError`], [`ControlClientError`] | Why an operation got no answer of its own, why a stream ended, and why a client was not made. |
+//! | [`SubjectStream`] | The live stream of one subject of a feature, open for as long as the client looks at it. |
+//! | [`SendError`], [`StreamError`], [`SubjectStreamError`], [`ControlClientError`] | Why an operation got no answer of its own, why the stream of a feature or of a subject ended, and why a client was not made. |
 //!
 //! An operation that the daemon answered returns its answer or its own error, each typed by the operation:
 //! `send` returns `Result<Result<O::Answer, O::Error>, SendError>`, and the outer one says whether the daemon
@@ -47,5 +48,5 @@ mod stream;
 
 pub use client::ControlClient;
 pub use configuration::ControlClientConfiguration;
-pub use error::{ControlClientError, SendError, StreamError};
-pub use stream::LiveStream;
+pub use error::{ControlClientError, SendError, StreamError, SubjectStreamError};
+pub use stream::{LiveStream, SubjectStream};
