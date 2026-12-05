@@ -149,6 +149,7 @@ The control server counts them, for the feature and for each subject, and tells 
 Review uses the counts as its signal to work.
 While the inbox has a follower, its [feeds](../domains/changes.md#the-feed) work, and review fetches ahead.
 When a change gets a follower, review reads the content of that pull request, fetches its head, and tells the feed of its forge that someone has it open.
+For a change with no pull request, review fetches its branch from the clone on the machine that its row names.
 With no follower at all, nothing is asked and nothing is fetched.
 The sessions feature can use the counts the same way.
 
@@ -184,7 +185,7 @@ A request is one `POST /api/<feature>/operations`.
 Its body is one object: the operation by its name, with its keys next to it.
 
 ```json
-{ "operation": "mark-read", "repository": "github.com/cruxy-eu/komrade", "number": 104, "commit": "9f86d081" }
+{ "operation": "mark-read", "repository": "github.com/cruxy-eu/komrade", "branch": "feature/review/104-control", "commit": "9f86d081" }
 ```
 
 The status of the response says what its body is.
@@ -280,10 +281,10 @@ For looking at changes, in the first milestone:
 
 | Operation | Does | Answer | Error |
 |---|---|---|---|
-| `refresh` | Asks the forge of one repository, or every forge, now. | Nothing. | The repository is not known. |
+| `refresh` | Asks the forge of one repository, or every forge, now. A followed change with no pull request has its branch fetched again. | Nothing. | The repository is not known. |
 | `mark-read` | Sets the [read mark](../domains/reviewing.md#read-mark) of a change to a commit. | The revision, and the read mark it replaced. | The change is not known. |
 | `mark-unread` | Removes the read mark. | The revision, and the read mark it removed. | The change is not known. |
-| `mark-seen` | Sets the [seen mark](../domains/reviewing.md#seen-mark) to a state whose diff review holds or keeps. | The revision, and the seen mark it replaced. | The change is not known. Review has no diff of that state. |
+| `mark-seen` | Sets the [seen mark](../domains/reviewing.md#seen-mark) to the head that was on the screen, and the commit it was compared with. | The revision, and the seen mark it replaced. | The change is not known. Review's clone does not have that head. |
 | `unmark-seen` | Removes the seen mark. | The revision, and the seen mark it removed. | The change is not known. |
 | `mark-viewed`, `unmark-viewed` | Sets or removes the [viewed mark](../domains/reviewing.md#viewed-mark) of a file. | Whether the file was viewed before. | The change or the file is not known. |
 
@@ -299,7 +300,7 @@ For reviews, in the second milestone:
 | `merge` | Merges the pull request of a change on its forge, with the method the repository prefers. | Nothing. | The change has no pull request. Its forge cannot merge, cannot be reached, or refused, and why. |
 
 Every operation names a change by its repository and its branch.
-"Not known" means that review holds no such change: no forge knows an open pull request for it that concerns me.
+"Not known" means that review holds no such change: no row of the inbox names its branch.
 None names a forge: review finds it from the repository.
 Only `merge` needs a forge to answer, and no operation of a review reaches one.
 
@@ -343,15 +344,17 @@ It is the live state of the change that a client has open.
 
 A change is a [subject](#subject-streams) of review, named by its repository and its branch.
 Its live state is its [content](../domains/reviewing.md#content): the summary of its pull request, its description, its checks and its timeline from its forge, its commits and its files from git, and what is new since my last look.
+A change is known while a row of the inbox names its branch, and it has a pull request or none.
 
 | Message | Says |
 |---|---|
-| `pull-request-changed` | What the forge says of the pull request now: its summary, its description, its checks and its timeline, and how old that is. |
-| `files-changed` | The commits and the files of the change at its head, with their patches and what is new in them. Or that its commits are on their way, or cannot be fetched, and why. |
-| `left` | The change is no longer known: its pull request was merged or closed. |
+| `pull-request-changed` | What the forge says of the pull request now: its summary, its description, its checks and its timeline, and how old that is. Or that the change has no pull request. |
+| `files-changed` | The commits and the files of the change at its head, with their patches and what is new in them. Or that its commits are on their way, or cannot be fetched, and why. For a change with no pull request, also the moment its branch was fetched. |
+| `left` | The change is no longer known: no row of the inbox names its branch any more. |
 
 - **Following a change is what makes review work on it.**
   Review reads the forge's part, fetches the head into [its clone](../domains/changes.md#reviews-own-clone) when it is not there, and tells the feed of its forge that the pull request is open: a forge that has to be asked is asked then.
+  A change with [no pull request](../domains/changes.md#a-branch-with-no-pull-request) asks no forge: its branch is fetched from the clone on the machine that its row names.
 - **The snapshot holds what review has**, at once: what was kept from the last time, marked with how old it is.
   The messages after it bring what was read since.
 - **When the last follower leaves, that work stops.**

@@ -170,7 +170,7 @@ Installing and starting the daemon on a machine is the user's job.
 
 *Target.*
 The fleet has one machine until these exist.
-They are the fleet's own work, and [the plan](../plan.md) lists them only where it waits for them: [step 19](../plan.md#19-the-fleet-in-the-inbox) waits for the first two.
+They are the fleet's own work, and [the plan](../plan.md) lists them only where it waits for them: [step 27](../plan.md#27-the-fleet-in-the-inbox) waits for the first two.
 
 1. **A machine reports.**
    `komrade-protocol` gains the report of a machine: its projects, its worktrees with their branch and their [repository](../domains/fleet.md#repository), and its sessions with whether each is alive.

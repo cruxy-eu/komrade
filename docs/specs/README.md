@@ -47,7 +47,8 @@ The daemon hosts the **Control plane** and mounts review on it as a **Feature**.
 - **The inbox is generic, and a source maps its data into it.**
   It is groups of rows, each with a name, a title and whatever is attached to it, and a row needs nothing attached.
   Today's source states my sessions and worktrees under their projects, from what the daemon's overview knows already, and the pull requests of forges are attached to them.
-  Nothing new scans, watches a file system or installs a git hook, and nothing reads the git state of a worktree.
+  Nothing new scans, watches a file system or installs a git hook, and nothing reads a working tree.
+  Review reads commits, in clones it keeps itself.
 - **Streams inside, and work only while someone looks.**
   A feed hands review what changed, and the control plane streams it to HQ.
   A forge is asked about the inbox when I come to it, and about one pull request when I open its review screen: nothing polls, and nothing runs by the clock.
@@ -96,7 +97,7 @@ The specs describe the target.
 
 | Milestone | What it brings |
 |---|---|
-| 1. What my sessions changed | The inbox of the pull requests that concern me, with their stacks, each one's diff from git, the overview, and what is new since my last look. |
+| 1. What my sessions changed | The inbox of my sessions and worktrees, each with its pull request and its stack, the diff of each from git, the overview, and what is new since my last look. |
 | 2. Reviews | Comments, suggestions, threads and verdicts, kept by komrade, and handed to the session that wrote the code. |
 | 3. The fleet | Sessions on other machines, and their diffs. |
 | Later | Forgejo, which tells komrade what changes. |
@@ -129,6 +130,8 @@ One thing is prepared for them: a factory will act on komrade's own [reviews](do
 - [`pr-review-v2.html`](pr-review-v2.html): the chosen design of the app, as interactive mockups, with the command palette on its last tab.
   Open the file in a browser.
 - [`pr-review-v1.html`](pr-review-v1.html): the first version of the mockups, kept as reference.
+- [`review-data-flow.html`](review-data-flow.html): how the review screen gets its data, as a map of the parts, a sequence for each moment, and the choices Tom made on it.
+  Open the file in a browser.
 - [`architecture/diagram.html`](architecture/diagram.html): an interactive diagram of one change on its way to the screen, the fleet and the crates.
   Open the file in a browser.
 - [`../session-pick.md`](../session-pick.md): the session picker, whose grouping, keys and search the inbox follows.

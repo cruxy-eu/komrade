@@ -17,7 +17,7 @@ Marks are mine: they belong to a person, not to a machine and not to a session.
 | Mark | Remembers | Decides |
 |---|---|---|
 | **Read mark** | The head commit the change had when I last read it. | Whether the inbox shows it as unread. |
-| **Seen mark** | The state of the diff when I last looked it through, with that diff. | What the diff shows as new. |
+| **Seen mark** | The head commit I last looked through, and the commit it was compared with. | What the diff shows as new. |
 | **Viewed mark** | A file I marked as viewed, with the content of its patch at that moment. | Which files are done, and `6 of 14 viewed`. |
 
 ### Read mark
@@ -33,6 +33,12 @@ A change is **unread** when it has no read mark, or when its head commit is anot
 - **New commits make it unread, and say how many.**
   Git counts them from the mark to the head.
   After a force-push that count means nothing, and the inbox shows that the branch was pushed again.
+- **Commits alone make it unread.**
+  What others write on a forge does not, and neither does a check that turns red: the row shows that already.
+- **Review keeps the mark itself**, and takes nothing from the notifications of a forge.
+  It works with no forge, and a forge says nothing of what I did myself: an agent that pushes under my login is me.
+- **A change with no pull request is never unread.**
+  Nobody tells review that [a branch of a clone](changes.md#a-branch-with-no-pull-request) moved.
 
 ### Seen mark
 
@@ -40,9 +46,12 @@ The seen mark is the state up to which I have looked.
 
 - **Saying that I am done sets it**, with `R`, to the state I had on the screen.
   Later, finishing a [review](#reviews) sets it too.
-- **It names the state of the diff, and keeps the diff.**
+- **It names commits: the head I looked at, and the commit it was compared with.**
   A commit can be gone from its forge after a force-push.
-  Review keeps the diff itself, so "new since my last look" needs neither a forge nor the old commits.
+  [Review's own clone](changes.md#reviews-own-clone) keeps every head that a mark names under a ref of its own, so "new since my last look" needs no forge, and reads both diffs with git.
+- **It keeps no diff.**
+  A mark that names a head that its clone lost is as no mark: everything is new.
+  A [review](#reviews) must not be lost that way, so a review keeps its diff.
 - **Without one, everything is new.**
 
 ### Viewed mark
@@ -53,9 +62,10 @@ A file whose patch changed since is not viewed any more, whatever its name is.
 
 ### Where marks are kept
 
-Review keeps the marks, and the diffs of the seen marks, in the [workspace](#the-workspace): one database.
+Review keeps the marks in the [workspace](#the-workspace): one database.
 It writes them when a mark changes, and reads them once when it starts.
-The marks of a change go when its branch has had no open pull request for `review.keep_marks`, 30 days until someone sets it.
+The commits that a mark names stay in review's clone for as long as the mark does.
+The marks of a change go when no row of the inbox has named its branch for `review.keep_marks`, 30 days until someone sets it.
 
 ## Content
 
@@ -71,6 +81,7 @@ The content of a change is everything about it that the inbox leaves out.
 | **Threads** | Each [thread](#threads) of my reviews. | komrade. |
 
 - **Git's parts are there once the head was fetched** into [review's own clone](changes.md#reviews-own-clone), and from then on without the internet.
+  The head of a change with no pull request is its branch, as [the clone on this machine](changes.md#a-branch-with-no-pull-request) has it.
   The forge's parts are there when the forge has been asked, and they say how old they are.
 - **Content belongs to a state.**
   Review keeps it under the change and the state of its diff.
@@ -83,8 +94,9 @@ The content of a change is everything about it that the inbox leaves out.
   The app shows each part as soon as it is there, and waits for none.
   When the screen closes, review stops reading for that change.
 - **Opening is instant when the content is there.**
-  Review fetches the heads of unread changes ahead, the newest first, as many as `review.fetch_ahead` says: 10 until someone sets it.
+  Review fetches the heads of unread changes ahead, the newest first, as many as `fetch_ahead` says: 10 until someone sets it.
   It does so only while someone follows the inbox.
+  [Where that setting is set](../open-questions.md#where-fetch_ahead-is-set) is open.
 - **Review keeps the content of a bounded number of changes**, the ones opened last.
 
 What others wrote on a forge is part of its timeline: review shows it, and never answers it there.
@@ -110,7 +122,7 @@ Both the parsing and the layout are plain functions over text.
 A line is **new** when it was not part of the change at my [seen mark](#seen-mark).
 A file is new when it holds a new line, or when it left the change since.
 
-Review works that out from two diffs: the diff it kept with the seen mark, and the diff as it is now.
+Review works that out from two diffs: the diff at the seen mark, which it reads in its clone again, and the diff as it is now.
 A line that the second adds or removes and the first does not is new.
 It compares what the change holds, not the commits in between.
 A rebase onto a newer base therefore shows nothing as new, and a force-push by an agent shows only what the agent changed.
@@ -121,7 +133,7 @@ A rebase onto a newer base therefore shows nothing as new, and a force-push by a
 | **All** | Every file. New lines keep their yellow edge. |
 | `2 of 3 new` | Where I am among the new files. |
 
-Both diffs are review's own or git's, so this works with no forge and no network.
+Both diffs are read in review's own clone, so this works with no forge and no network.
 
 ## Reviews
 
@@ -216,7 +228,7 @@ For review that is five kinds of thing, each an [aggregate](#aggregates) behind 
 | Store | Keeps one root for | The root holds |
 |---|---|---|
 | `MarkStore` | Each change I marked | Its read mark, its seen mark and its viewed marks. |
-| `DiffStore` | Each diff that a mark or a review names | The patches, under the state that names them. |
+| `DiffStore`, with reviews | Each diff that a review names | The patches, under the state that names them. |
 | `ForgeMemory` | Each forge | Its last delivery: the pull requests that concern me there. |
 | `ContentMemory` | Each pull request I opened | What its forge last said of it in full. |
 | `ReviewStore`, with reviews | Each change I wrote about | Its review log. |
@@ -265,18 +277,19 @@ The rule for all of them is in [changes](changes.md#aggregates): a store works o
 | **Root** | `ChangeMarks` |
 | **Identifier** | The `ChangeId` they are about. |
 | **Entities** | None. |
-| **Value objects** | The read mark (a `CommitId`), the seen mark (a `DiffState`), and the viewed marks (a path and the hash of the file's patch, each). |
+| **Value objects** | The read mark (a `CommitId`), the seen mark (two `CommitId`s: the head, and the commit it was compared with), and the viewed marks (a path and the hash of the file's patch, each). |
 | **Store** | `MarkStore`: load every root, save one root, drop one root. |
 
 Invariants:
 
 - A change has one read mark and one seen mark at most.
 - A file has one viewed mark at most.
-- The seen mark names a diff that is kept.
+- The commit that a seen mark was compared with is an ancestor of its head, so keeping the head keeps both.
 
 ### Kept diff
 
-A diff that something refers to: a seen mark, or a review.
+A diff that a review refers to.
+It comes with [reviews](../plan.md#23-reviews): a mark names commits, and keeps none.
 
 | | |
 |---|---|
@@ -290,10 +303,10 @@ Invariants:
 
 - It never changes: another diff has another state, and is another root.
 - Its identifier is the hash of its patches, so the same diff is kept once, whoever names it.
-- It is dropped when no mark, no review and no content names it.
+- It is dropped when no review names it.
 
 A diff is a root of its own because it is large and shared.
-A mark that held its diff would write megabytes to move one flag, and two reviews of one state would keep it twice.
+A review log that held its diffs would write megabytes to add one comment, and two reviews of one state would keep it twice.
 
 ### Review log
 
@@ -342,18 +355,14 @@ Decided:
 - A change opens on its files, the ones changed since my last look first.
 - New lines have a yellow edge, also after a force-push.
 - The diff is the one of the pull request: what was pushed, read with git.
+  A branch with no pull request shows the commits that its clone on this machine has.
+- Read and unread are kept by review, and new commits alone make a change unread.
 - komrade is the source of truth for reviews: every review lives in komrade, anchored to commits, and is never posted to a forge.
 - Agents and the factory act on komrade's reviews, not on a forge's.
 - Reviews are kept durably, in the workspace: SQLite for now, behind contracts that one context defines for all stores.
 - Looking at changes comes first, and review feedback after it.
 
-Open, and written here as its recommendation says:
-
-- [Read and unread: kept by review, or taken from the forge's notifications.](../open-questions.md#where-read-and-unread-come-from)
-  This document keeps them in review.
-
 Open:
 
-- [What makes a change unread.](../open-questions.md#what-makes-a-change-unread)
 - [What others wrote on a forge.](../open-questions.md#what-others-wrote-on-a-forge)
 - [Where reviews live with several factories.](../open-questions.md#where-reviews-live-with-several-factories)

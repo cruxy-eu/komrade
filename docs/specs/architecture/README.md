@@ -21,6 +21,7 @@ The app talks to one daemon, the one of its own machine, which these documents c
 | [Crate layout](crates.md) | The crates of the workspace, what each one holds, which ones are sans-IO, and how the IO edge drives them. |
 
 The [interactive diagram](diagram.html) shows one change on its way to the screen, where each part runs in a fleet, and every crate with its dependencies.
+[The data-flow page](../review-data-flow.html) shows how the review screen gets its data, moment by moment: who asks, when, and which stream carries it.
 Open the file in a browser.
 
 ## Components
@@ -76,7 +77,8 @@ flowchart LR
   See [the crate layout](crates.md#review-is-a-state-machine).
 - **The inbox is generic, and a source maps its data into it.**
   The daemon states the worktrees and sessions that its overview knows as rows, when that data changed, and the pull requests of forges are attached to the rows that name their branch.
-  Nothing new scans, watches a file system or installs a git hook, and nothing reads the git state of a worktree.
+  Nothing new scans, watches a file system or installs a git hook, and nothing reads a working tree.
+  Review reads commits, in clones it keeps itself.
   An agent is followed through its session, and the draft pull request it opens when it starts.
 - **Everything reaches review as a stream.**
   A feed hands review what changed, and the control plane streams it to the app.
@@ -243,7 +245,7 @@ The design holds for more, because of where each fact lives.
 - **Review is followed where I sit.**
   The app follows the review of its home daemon, and that daemon asks the forges and keeps the clones.
 - **A session on another machine is a label.**
-  Once [the fleet is in the inbox](../plan.md#19-the-fleet-in-the-inbox), the fleet says which session works on which branch, on whichever machine, and review shows it next to the change.
+  Once [the fleet is in the inbox](../plan.md#27-the-fleet-in-the-inbox), the fleet says which session works on which branch, on whichever machine, and review shows it next to the change.
 - **A daemon has one workspace.**
   My reviews and my marks are kept by the daemon the app talks to, in its [workspace](../domains/reviewing.md#the-workspace).
   The daemon of the machine that a [factory](../domains/factory.md) names, later, keeps that factory's issues in its own.
@@ -257,7 +259,7 @@ The design holds for more, because of where each fact lives.
   Its home reaches the fleet for it.
 
 Actions on a session of another machine, such as opening it or sending it my review, go to the fleet, not to review.
-They wait for the fleet's own work: see [the plan](../plan.md#19-the-fleet-in-the-inbox).
+They wait for the fleet's own work: see [the plan](../plan.md#27-the-fleet-in-the-inbox).
 
 ## What is kept
 
@@ -282,7 +284,7 @@ The binary reads the file, and hands each part its own configuration.
 | Setting | Meaning | Default |
 |---|---|---|
 | `review.pull_request_limit` | The most open pull requests read of one forge. | 200 |
-| `review.fetch_ahead` | How many unread changes have their head fetched before I open them, while the inbox is followed. | 10 |
+| `fetch_ahead` | How many unread changes have their head fetched before I open them, while the inbox is followed. [Where it is set](../open-questions.md#where-fetch_ahead-is-set) is open: here, or with review's clones. | 10 |
 | `review.keep_marks` | How long the marks and the reviews of a change are kept once its branch has no open pull request. | 30 days |
 | `review.forges."<host>"` | A forge other than `github.com`, by the host of its remotes: its kind, its token, and the secret of its webhook. In the global configuration alone. | None. `github.com` is built in and has no entry. |
 
