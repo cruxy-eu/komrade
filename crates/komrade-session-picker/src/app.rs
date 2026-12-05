@@ -1,6 +1,6 @@
 use crate::rows::{
     Group, PickerBuildDir, PickerData, PickerPullRequest, PickerPullRequestState, PickerSession,
-    PickerTmuxSession, PickerWorktree, Row, Rows, tilde_path,
+    PickerTmuxSession, PickerWorktree, PickerWorktreeKind, Row, Rows, tilde_path,
 };
 use crate::search::Query;
 use komrade_session::{Session, SessionId};
@@ -44,6 +44,9 @@ pub(crate) enum Action {
         worktree: PickerWorktree,
         force: bool,
     },
+    /// Remove a repository's own clone, the whole directory with its `.git`,
+    /// and its tmux session. Always forced, and asked for by its name.
+    DeleteClone { clone: PickerWorktree },
     /// Merge the pull request of the worktree at `worktree` on GitHub, then
     /// bring the local branch it merges into up to date.
     Merge {
@@ -61,15 +64,23 @@ impl Action {
             Action::Clean { name, .. } => name,
             Action::DeleteSession { session, .. } => session.dir_name().unwrap_or("-"),
             Action::DeleteWorktree { worktree, .. } => worktree.dir_name(),
+            Action::DeleteClone { clone } => clone.dir_name(),
             Action::Merge { name, .. } => name,
         }
+    }
+
+    /// Whether the action runs only once the name of what it works on is
+    /// typed, never with a yes, nor for several rows at once.
+    pub(crate) fn asks_for_its_name(&self) -> bool {
+        matches!(self, Action::DeleteClone { .. })
     }
 
     fn doing(&self) -> &'static str {
         match self {
             Action::Clean { .. } => "cleaning",
             Action::DeleteSession { force: true, .. }
-            | Action::DeleteWorktree { force: true, .. } => "force deleting",
+            | Action::DeleteWorktree { force: true, .. }
+            | Action::DeleteClone { .. } => "force deleting",
             Action::DeleteSession { .. } | Action::DeleteWorktree { .. } => "deleting",
             Action::Merge { .. } => "merging",
         }
@@ -79,7 +90,8 @@ impl Action {
     pub(crate) fn verb(&self) -> &'static str {
         match self {
             Action::DeleteSession { force: true, .. }
-            | Action::DeleteWorktree { force: true, .. } => "force delete",
+            | Action::DeleteWorktree { force: true, .. }
+            | Action::DeleteClone { .. } => "force delete",
             Action::Clean { .. } | Action::DeleteSession { .. } | Action::DeleteWorktree { .. } => {
                 "delete"
             }
@@ -116,6 +128,12 @@ pub(crate) enum Mode {
     Confirm(Action),
     /// Asking before the actions on every marked row run.
     ConfirmAll(Vec<Action>),
+    /// Asking for the name of what `action` works on, `typed` so far,
+    /// before it runs.
+    ConfirmByName {
+        action: Action,
+        typed: String,
+    },
 }
 
 /// Why a row gets no action.
@@ -466,6 +484,10 @@ impl App {
                 self.handle_confirm(key);
                 None
             }
+            Mode::ConfirmByName { .. } => {
+                self.handle_confirm_by_name(key);
+                None
+            }
         }
     }
 
@@ -575,13 +597,20 @@ impl App {
 
     /// Ask before running what `action` makes of the marked rows, or of
     /// the row under the cursor when none is marked. Marked rows the action
-    /// does not apply to are left out.
+    /// does not apply to are left out, and so are those it asks the name
+    /// of: such a row is acted on alone.
     fn open_action(&mut self, action: fn(&Self, Row) -> Result<Action, Refusal>) {
         if self.marked.is_empty() {
             let Some(row) = self.selected_row() else {
                 return;
             };
             match action(self, row) {
+                Ok(action) if action.asks_for_its_name() => {
+                    self.mode = Mode::ConfirmByName {
+                        action,
+                        typed: String::new(),
+                    };
+                }
                 Ok(action) => self.mode = Mode::Confirm(action),
                 Err(Refusal::Status(status)) => self.status = Some(status),
                 Err(Refusal::Notice(notice)) => self.notice = Some(notice),
@@ -589,16 +618,25 @@ impl App {
             }
             return;
         }
-        let actions: Vec<Action> = self
+        let (by_name, actions): (Vec<Action>, Vec<Action>) = self
             .rows
             .rows
             .iter()
             .filter(|row| !self.is_recent(**row) && self.is_marked(**row))
             .filter_map(|row| action(self, *row).ok())
-            .collect();
+            .partition(Action::asks_for_its_name);
+        let left_out = (!by_name.is_empty()).then(|| {
+            let names: Vec<&str> = by_name.iter().map(Action::name).collect();
+            format!(
+                "left out {}: a clone is deleted on its own, by typing its name",
+                names.join(", ")
+            )
+        });
         if actions.is_empty() {
-            self.status = Some("nothing to do for the marked rows".to_string());
+            self.status =
+                Some(left_out.unwrap_or_else(|| "nothing to do for the marked rows".to_string()));
         } else {
+            self.notice = left_out;
             self.mode = Mode::ConfirmAll(actions);
         }
     }
@@ -650,10 +688,22 @@ impl App {
                 session: self.sessions[session].session.clone(),
                 force,
             }),
-            Row::Worktree { worktree, .. } => Ok(Action::DeleteWorktree {
-                worktree: self.worktrees[worktree].clone(),
-                force,
-            }),
+            Row::Worktree { worktree, .. } => {
+                let worktree = &self.worktrees[worktree];
+                match (worktree.kind, force) {
+                    (PickerWorktreeKind::Linked, _) => Ok(Action::DeleteWorktree {
+                        worktree: worktree.clone(),
+                        force,
+                    }),
+                    (PickerWorktreeKind::Clone, true) => Ok(Action::DeleteClone {
+                        clone: worktree.clone(),
+                    }),
+                    (PickerWorktreeKind::Clone, false) => Err(Refusal::Status(format!(
+                        "{} is a clone, not a worktree; D deletes it once you type its name",
+                        worktree.dir_name()
+                    ))),
+                }
+            }
             Row::Group(_) | Row::Tmux { .. } => Err(Refusal::NotApplicable),
         }
     }
@@ -694,6 +744,31 @@ impl App {
                 self.mode = Mode::Normal;
             }
             KeyCode::Char('n') | KeyCode::Esc => self.mode = Mode::Normal,
+            _ => {}
+        }
+    }
+
+    /// Take the name typed to confirm an action: only the exact name of
+    /// what it works on runs it, and esc cancels.
+    fn handle_confirm_by_name(&mut self, key: KeyEvent) {
+        let Mode::ConfirmByName { action, typed } = &mut self.mode else {
+            return;
+        };
+        match key.code {
+            KeyCode::Esc => self.mode = Mode::Normal,
+            KeyCode::Enter if typed.as_str() == action.name() => {
+                let action = action.clone();
+                self.notice = Some(format!("{} {}…", action.doing(), action.name()));
+                self.actions.push(action);
+                self.mode = Mode::Normal;
+            }
+            KeyCode::Enter => {
+                self.status = Some(format!("type {} to {} it", action.name(), action.verb()));
+            }
+            KeyCode::Backspace => {
+                typed.pop();
+            }
+            KeyCode::Char(c) => typed.push(c),
             _ => {}
         }
     }
@@ -841,6 +916,7 @@ mod tests {
     fn worktree(path: &str) -> PickerWorktree {
         PickerWorktree {
             path: PathBuf::from(path),
+            kind: PickerWorktreeKind::Linked,
             branch: Some("main".to_string()),
             live: false,
             build_dirs: None,
@@ -1488,6 +1564,150 @@ mod tests {
         app.handle_key(key(KeyCode::Char('M')));
         assert_eq!(app.marked_count(), 0);
         assert_eq!(app.notice.as_deref(), Some("no merged pull requests shown"));
+    }
+
+    fn clone(path: &str) -> PickerWorktree {
+        PickerWorktree {
+            kind: PickerWorktreeKind::Clone,
+            branch: Some("master".to_string()),
+            ..worktree(path)
+        }
+    }
+
+    fn type_text(app: &mut App, typed: &str) {
+        for c in typed.chars() {
+            app.handle_key(key(KeyCode::Char(c)));
+        }
+    }
+
+    #[test]
+    fn d_on_a_clone_refuses_and_deletes_nothing() {
+        let mut app = app_with(clone("/repos/alpha/gcloud-sdk-rs"));
+        app.handle_key(key(KeyCode::Char('G')));
+
+        app.handle_key(key(KeyCode::Char('d')));
+
+        assert_eq!(app.mode, Mode::Normal);
+        assert_eq!(
+            app.status.as_deref(),
+            Some("gcloud-sdk-rs is a clone, not a worktree; D deletes it once you type its name")
+        );
+        assert!(app.take_actions().is_empty());
+    }
+
+    /// An app with the cursor on the clone `gcloud-sdk-rs`, asking for its
+    /// name.
+    fn asking_for_the_clone_name() -> App {
+        let mut app = app_with(clone("/repos/alpha/gcloud-sdk-rs"));
+        app.handle_key(key(KeyCode::Char('G')));
+        app.handle_key(key(KeyCode::Char('D')));
+        app
+    }
+
+    #[test]
+    fn shift_d_on_a_clone_asks_for_its_name() {
+        let app = asking_for_the_clone_name();
+
+        assert!(matches!(
+            &app.mode,
+            Mode::ConfirmByName { action: Action::DeleteClone { clone }, typed }
+                if clone.dir_name() == "gcloud-sdk-rs" && typed.is_empty()
+        ));
+    }
+
+    #[test]
+    fn a_wrong_name_deletes_nothing_and_keeps_asking() {
+        let mut app = asking_for_the_clone_name();
+
+        type_text(&mut app, "gcloud-sdk");
+        app.handle_key(key(KeyCode::Enter));
+
+        assert!(matches!(&app.mode, Mode::ConfirmByName { typed, .. } if typed == "gcloud-sdk"));
+        assert_eq!(
+            app.status.as_deref(),
+            Some("type gcloud-sdk-rs to force delete it")
+        );
+        assert!(app.take_actions().is_empty());
+    }
+
+    #[test]
+    fn y_is_typed_into_the_name_and_does_not_answer() {
+        let mut app = asking_for_the_clone_name();
+
+        app.handle_key(key(KeyCode::Char('y')));
+        app.handle_key(key(KeyCode::Enter));
+
+        assert!(matches!(&app.mode, Mode::ConfirmByName { typed, .. } if typed == "y"));
+        assert!(app.take_actions().is_empty());
+    }
+
+    #[test]
+    fn backspace_takes_back_the_last_typed_character() {
+        let mut app = asking_for_the_clone_name();
+
+        type_text(&mut app, "gcx");
+        app.handle_key(key(KeyCode::Backspace));
+
+        assert!(matches!(&app.mode, Mode::ConfirmByName { typed, .. } if typed == "gc"));
+    }
+
+    #[test]
+    fn esc_cancels_deleting_the_clone() {
+        let mut app = asking_for_the_clone_name();
+
+        type_text(&mut app, "gcloud-sdk-rs");
+        app.handle_key(key(KeyCode::Esc));
+
+        assert_eq!(app.mode, Mode::Normal);
+        assert!(app.take_actions().is_empty());
+    }
+
+    #[test]
+    fn the_exact_name_force_deletes_the_clone() {
+        let mut app = asking_for_the_clone_name();
+
+        type_text(&mut app, "gcloud-sdk-rs");
+        app.handle_key(key(KeyCode::Enter));
+
+        assert_eq!(app.mode, Mode::Normal);
+        let actions = app.take_actions();
+        assert!(matches!(
+            &actions[..],
+            [Action::DeleteClone { clone }] if clone.path == Path::new("/repos/alpha/gcloud-sdk-rs")
+        ));
+        assert_eq!(app.notice.as_deref(), Some("force deleting gcloud-sdk-rs…"));
+    }
+
+    #[test]
+    fn marked_clones_are_left_out_of_deleting_several_rows() {
+        let mut app = app();
+        let mut fresh = data();
+        fresh.worktrees.push(clone("/repos/alpha/gcloud-sdk-rs"));
+        app.set_data(fresh);
+        app.handle_key(key(KeyCode::Char('g')));
+        app.handle_key(key(KeyCode::Char(' ')));
+        assert_eq!(app.marked_count(), 4);
+
+        app.handle_key(key(KeyCode::Char('D')));
+        let Mode::ConfirmAll(asked) = &app.mode else {
+            panic!("expected one question for the rows that are not clones");
+        };
+        assert_eq!(asked.len(), 3);
+        assert!(!asked.iter().any(Action::asks_for_its_name));
+        assert_eq!(
+            app.notice.as_deref(),
+            Some("left out gcloud-sdk-rs: a clone is deleted on its own, by typing its name")
+        );
+
+        let mut app = app_with(clone("/repos/alpha/gcloud-sdk-rs"));
+        app.handle_key(key(KeyCode::Char('G')));
+        app.handle_key(key(KeyCode::Char(' ')));
+        app.handle_key(key(KeyCode::Char('D')));
+        assert_eq!(app.mode, Mode::Normal);
+        assert_eq!(
+            app.status.as_deref(),
+            Some("left out gcloud-sdk-rs: a clone is deleted on its own, by typing its name")
+        );
     }
 
     #[test]
