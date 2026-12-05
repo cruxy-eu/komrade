@@ -56,7 +56,8 @@ pub struct GitStatus {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Worktree {
     pub path: PathBuf,
-    /// `None` when HEAD is detached or unborn.
+    /// `None` when HEAD is detached; the branch HEAD names when it has no
+    /// commit yet.
     pub branch: Option<String>,
 }
 
