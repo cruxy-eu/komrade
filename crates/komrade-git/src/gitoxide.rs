@@ -1,17 +1,31 @@
 #![allow(clippy::collapsible_if)]
 
 use crate::command::{self, run_git_at};
-use crate::{GitBackend, GitError, GitStatus, Worktree};
+use crate::gitoxide_clone::GitoxideClone;
+use crate::{Access, GitBackend, GitCloneError, GitError, GitStatus, Worktree};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 #[derive(Debug)]
 pub struct GitoxideBackend {
-    repo: gix::ThreadSafeRepository,
+    /// The repository that it was opened in. `None` for a backend that only opens komrade's own clones.
+    repo: Option<gix::ThreadSafeRepository>,
     git_options: HashMap<String, String>,
 }
 
 impl GitoxideBackend {
+    /// A backend that is in no repository: it opens komrade's own clones
+    /// ([`open_clone`](GitBackend::open_clone)), and everything it is asked of a repository fails with
+    /// [`GitError::NotARepository`].
+    ///
+    /// It is for a process that reads no repository of the user, wherever it was started.
+    pub fn without_repository() -> Self {
+        Self {
+            repo: None,
+            git_options: HashMap::new(),
+        }
+    }
+
     #[tracing::instrument(skip_all)]
     pub fn open(
         path: Option<&PathBuf>,
@@ -40,12 +54,23 @@ impl GitoxideBackend {
             }
         };
 
-        Ok(Self { repo, git_options })
+        Ok(Self {
+            repo: Some(repo),
+            git_options,
+        })
+    }
+
+    /// The repository that the backend was opened in.
+    fn repo(&self) -> Result<gix::Repository, GitError> {
+        self.repo
+            .as_ref()
+            .map(gix::ThreadSafeRepository::to_thread_local)
+            .ok_or(GitError::NotARepository)
     }
 
     /// The repository's git directory, shared by all its worktrees.
-    pub fn common_dir(&self) -> PathBuf {
-        Self::canonical(self.repo.to_thread_local().common_dir().to_path_buf())
+    pub fn common_dir(&self) -> Result<PathBuf, GitError> {
+        Ok(Self::canonical(self.repo()?.common_dir().to_path_buf()))
     }
 
     fn canonical(path: PathBuf) -> PathBuf {
@@ -60,7 +85,7 @@ impl GitoxideBackend {
     }
 
     fn repo_path(&self) -> Result<PathBuf, GitError> {
-        let repo = self.repo.to_thread_local();
+        let repo = self.repo()?;
         repo.workdir()
             .ok_or(GitError::NotARepository)?
             .canonicalize()
@@ -88,6 +113,12 @@ impl GitoxideBackend {
 }
 
 impl GitBackend for GitoxideBackend {
+    type Clone = GitoxideClone;
+
+    fn open_clone(&self, path: &Path, access: Access) -> exn::Result<GitoxideClone, GitCloneError> {
+        GitoxideClone::open(path, access)
+    }
+
     #[tracing::instrument(skip_all)]
     fn repo_root(&self) -> Result<PathBuf, GitError> {
         self.repo_path()
@@ -95,7 +126,7 @@ impl GitBackend for GitoxideBackend {
 
     #[tracing::instrument(skip_all)]
     fn list_worktrees(&self) -> Result<Vec<Worktree>, GitError> {
-        let repo = self.repo.to_thread_local();
+        let repo = self.repo()?;
         let mut worktrees = Vec::new();
 
         let main = repo
@@ -130,7 +161,7 @@ impl GitBackend for GitoxideBackend {
 
     #[tracing::instrument(skip_all, fields(name))]
     fn create_branch(&self, name: &str, start_point: Option<&str>) -> Result<(), GitError> {
-        let repo = self.repo.to_thread_local();
+        let repo = self.repo()?;
         let start = match start_point {
             Some(ref_name) => {
                 let mut reference = repo
@@ -171,7 +202,7 @@ impl GitBackend for GitoxideBackend {
 
     #[tracing::instrument(skip_all, fields(name))]
     fn branch_exists(&self, name: &str) -> Result<bool, GitError> {
-        let repo = self.repo.to_thread_local();
+        let repo = self.repo()?;
         let ref_name = format!("refs/heads/{}", name);
         match repo.find_reference(&ref_name) {
             Ok(_) => Ok(true),
@@ -191,7 +222,7 @@ impl GitBackend for GitoxideBackend {
     }
 
     fn current_branch(&self) -> Result<String, GitError> {
-        let repo = self.repo.to_thread_local();
+        let repo = self.repo()?;
         let head = repo
             .head()
             .map_err(|e| GitError::OpenError(e.to_string()))?;
@@ -208,7 +239,7 @@ impl GitBackend for GitoxideBackend {
     }
 
     fn default_branch(&self) -> Result<String, GitError> {
-        let repo = self.repo.to_thread_local();
+        let repo = self.repo()?;
         if let Some(Ok(remote)) = repo.find_default_remote(gix::remote::Direction::Fetch) {
             if let Some(name) = remote.name() {
                 let name_str = name.as_bstr().to_string();
@@ -256,7 +287,7 @@ impl GitBackend for GitoxideBackend {
     }
 
     fn prune_worktrees(&self) -> Result<(), GitError> {
-        let repo = self.repo.to_thread_local();
+        let repo = self.repo()?;
         let worktrees = repo
             .worktrees()
             .map_err(|e| GitError::WorktreeError(e.to_string()))?;
@@ -288,5 +319,20 @@ mod tests {
     fn gitoxide_backend_is_send_and_sync() {
         assert_send::<GitoxideBackend>();
         assert_sync::<GitoxideBackend>();
+    }
+
+    #[test]
+    fn a_backend_in_no_repository_is_asked_nothing_of_one() {
+        let backend = GitoxideBackend::without_repository();
+
+        assert!(matches!(backend.repo_root(), Err(GitError::NotARepository)));
+        assert!(matches!(
+            backend.list_worktrees(),
+            Err(GitError::NotARepository)
+        ));
+        assert!(matches!(
+            backend.common_dir(),
+            Err(GitError::NotARepository)
+        ));
     }
 }

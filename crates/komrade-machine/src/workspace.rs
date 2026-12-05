@@ -612,7 +612,9 @@ impl WorkspaceCache {
         let Ok(worktrees) = git.list_worktrees() else {
             return;
         };
-        let repository = git.common_dir();
+        let Ok(repository) = git.common_dir() else {
+            return;
+        };
         for worktree in worktrees {
             if worktree.path.is_dir() {
                 found.insert(
