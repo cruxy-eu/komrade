@@ -266,9 +266,9 @@ They wait for the fleet's own work: see [the plan](../plan.md#27-the-fleet-in-th
 | What | Where | Lost on a restart |
 |---|---|---|
 | The changes, their stacks, the inbox | The memory of review | Yes, and built again from what forges last said. |
-| What each forge last said: summaries, and the content of opened pull requests | The workspace | No. It is shown as old until the forge answers again. |
+| What each forge last said: summaries, and the content of opened pull requests | The workspace: `workspace.db` in the data directory | No. It is shown as of the moment the forge said it, and as old when the forge does not answer. |
 | The commits of every head that was fetched | Review's clones, in the data directory | No. |
-| Marks, and the diffs of the seen marks | The workspace: `workspace.db` in the data directory | No. |
+| Marks, and the diffs of the seen marks | The same | No. |
 | My reviews, with their threads and the diffs they were made on | The same | No. |
 | Settings of the app | `hq.toml` in the configuration directory | No. |
 | Recently opened | A file of the app in the data directory | No. |
