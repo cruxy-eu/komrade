@@ -7,5 +7,6 @@ pub mod prelude;
 pub mod status;
 pub mod workspace;
 pub mod worktree;
+pub mod worktree_kind;
 
 pub use prelude::*;

@@ -11,7 +11,7 @@ pub use app::Choice;
 pub use recent::{PickerRecent, RecentError, RecentlyOpened};
 pub use rows::{
     PickerBuildDir, PickerData, PickerProject, PickerPullRequest, PickerPullRequestState,
-    PickerSession, PickerTmuxSession, PickerTmuxWindow, PickerWorktree,
+    PickerSession, PickerTmuxSession, PickerTmuxWindow, PickerWorktree, PickerWorktreeKind,
 };
 
 use app::{Action, App, Done};
@@ -48,6 +48,11 @@ pub trait PickerActions: Send + Sync + 'static {
     /// Remove the worktree at `worktree`, one without a session, and its
     /// tmux session. Refuses when work would be lost, unless `force`.
     fn delete_worktree(&self, worktree: &Path, force: bool) -> Result<(), String>;
+
+    /// Remove the clone at `clone`, the whole directory with its `.git`, and
+    /// its tmux session. Nothing is checked first; the picker asks for its
+    /// name before.
+    fn delete_clone(&self, clone: &Path) -> Result<(), String>;
 
     /// Merge `pull_request`, the one of the worktree at `worktree`, on
     /// GitHub, then bring the local branch it merges into up to date.
@@ -207,6 +212,9 @@ impl<S: PickerSource + PickerActions> Picker<S> {
             Action::DeleteWorktree { worktree, force } => actions
                 .delete_worktree(&worktree.path, *force)
                 .map(|()| Done::Deleted),
+            Action::DeleteClone { clone } => {
+                actions.delete_clone(&clone.path).map(|()| Done::Deleted)
+            }
             Action::Merge {
                 worktree,
                 pull_request,

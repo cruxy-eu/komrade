@@ -16,11 +16,12 @@ use komrade_machine::client::{
 };
 use komrade_machine::prelude::*;
 use komrade_machine::workspace::{BuildDirs, Workspace, WorkspaceCache, WorkspaceWorktree};
+use komrade_machine::worktree_kind::WorktreeKind;
 use komrade_pty::PtyName;
 use komrade_session_picker::{
     Choice, Picker, PickerActions, PickerBuildDir, PickerData, PickerProject, PickerPullRequest,
     PickerPullRequestState, PickerRecent, PickerSession, PickerSource, PickerTmuxSession,
-    PickerTmuxWindow, PickerWorktree, RecentlyOpened,
+    PickerTmuxWindow, PickerWorktree, PickerWorktreeKind, RecentlyOpened,
 };
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -279,6 +280,7 @@ impl From<Overview> for MachineOverview {
             worktrees: worktrees
                 .into_iter()
                 .map(|worktree| PickerWorktree {
+                    kind: kind_at(Path::new(&worktree.path)),
                     path: PathBuf::from(worktree.path),
                     branch: worktree.branch,
                     live: worktree.shell_live,
@@ -327,6 +329,7 @@ impl From<Workspace> for MachineOverview {
             .flat_map(|project| project.worktrees)
             .chain(workspace.ungrouped)
             .map(|worktree: WorkspaceWorktree| PickerWorktree {
+                kind: kind_at(&worktree.path),
                 path: worktree.path,
                 branch: worktree.branch,
                 live: worktree.shell_live,
@@ -348,6 +351,15 @@ impl From<Workspace> for MachineOverview {
             live_sessions: HashSet::new(),
             tmux_sessions: Vec::new(),
         }
+    }
+}
+
+/// What the worktree at `path` is, read on this machine, where the picker
+/// and the worktrees it lists are.
+fn kind_at(path: &Path) -> PickerWorktreeKind {
+    match WorktreeKind::at(path) {
+        WorktreeKind::Linked => PickerWorktreeKind::Linked,
+        WorktreeKind::Clone => PickerWorktreeKind::Clone,
     }
 }
 
@@ -508,6 +520,27 @@ impl PickerActions for MachineSource {
         self.refresh_daemon(Vec::new(), Vec::new());
         Ok(())
     }
+
+    fn delete_clone(&self, clone: &Path) -> std::result::Result<(), String> {
+        self.client
+            .remove_clone(clone)
+            .map_err(|err| causes(&err))?;
+        self.refresh_daemon(Vec::new(), Vec::new());
+        Ok(())
+    }
+}
+
+/// `err` followed by what caused it, as one message for the picker:
+/// `Failed to remove the clone: Permission denied (os error 13)`.
+fn causes<E: std::error::Error + Send + Sync + 'static>(err: &Exn<E>) -> String {
+    let mut message = err.to_string();
+    let mut below = err.frame().children().first();
+    while let Some(cause) = below {
+        message.push_str(": ");
+        message.push_str(&cause.error().to_string());
+        below = cause.children().first();
+    }
+    message
 }
 
 /// Remembering what was opened must never keep it from opening.
@@ -607,6 +640,7 @@ mod tests {
             vec![
                 PickerWorktree {
                     path: PathBuf::from("/work/app"),
+                    kind: PickerWorktreeKind::Linked,
                     branch: Some("main".to_string()),
                     live: true,
                     build_dirs: None,
@@ -614,6 +648,7 @@ mod tests {
                 },
                 PickerWorktree {
                     path: PathBuf::from("/work/lib"),
+                    kind: PickerWorktreeKind::Linked,
                     branch: Some("main".to_string()),
                     live: false,
                     build_dirs: None,
@@ -621,6 +656,7 @@ mod tests {
                 },
                 PickerWorktree {
                     path: PathBuf::from("/elsewhere/tool"),
+                    kind: PickerWorktreeKind::Linked,
                     branch: Some("main".to_string()),
                     live: false,
                     build_dirs: None,

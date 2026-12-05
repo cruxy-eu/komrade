@@ -55,10 +55,21 @@ impl PickerPullRequest {
     }
 }
 
+/// What a worktree is on disk, which decides how it may be deleted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PickerWorktreeKind {
+    /// A linked worktree: deleting it leaves its repository.
+    Linked,
+    /// A repository's own clone, `.git` included: deleting it deletes the
+    /// repository, so it is only force deleted, after its name is typed.
+    Clone,
+}
+
 /// A worktree. Listed as its session when it has one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PickerWorktree {
     pub path: PathBuf,
+    pub kind: PickerWorktreeKind,
     /// `None` when HEAD is detached.
     pub branch: Option<String>,
     /// A tmux session for it is running.
@@ -487,6 +498,7 @@ mod tests {
     fn worktree(path: &str, branch: &str) -> PickerWorktree {
         PickerWorktree {
             path: PathBuf::from(path),
+            kind: PickerWorktreeKind::Linked,
             branch: Some(branch.to_string()),
             live: false,
             build_dirs: None,
