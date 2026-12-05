@@ -1,0 +1,11 @@
+[package]
+name = "komrade_workspace"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "The workspace context: the stores of every feature of komrade, as one trait"
+
+[dependencies]
+komrade_review.workspace = true

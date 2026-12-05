@@ -72,6 +72,10 @@ pub enum Input {
         source: SourceId,
         stated: RowsStated,
     },
+    /// What a store kept of the forges in a run before: every root, once, when review starts.
+    /// A root is taken for a forge that has said nothing in this run. A root of a forge that has, and one of a host
+    /// that has no forge here, are left out.
+    ForgeMemoryLoaded { known: Vec<KnownPullRequests> },
     /// A feed brought every open pull request that concerns me on its forge.
     Delivered(Delivery),
     /// The feed of the forge of `host` could not ask it.
@@ -114,6 +118,9 @@ pub enum Output {
     /// Ask review's clones for the commits and the diff of one head of `change`, fetching it when it is not there,
     /// and hand the answer back as [`Input::Fetched`] or [`Input::FetchFailed`].
     Fetch { change: ChangeId, head: HeadToFetch },
+    /// Keep this root in place of the one that is kept of its forge: what the forge last said, whole,
+    /// and how the last question to it ended. The next run starts from it.
+    SaveKnownPullRequests(KnownPullRequests),
     /// Send the inbox, as it is now, to the followers.
     Publish(Inbox),
     /// Send what became of one change to the followers of that change.
@@ -133,6 +140,10 @@ pub enum Output {
 /// Where a row names a branch, review hangs on it what it knows of that branch: its pull request, and its stack.
 /// A pull request that no row names a branch of makes no row of a group.
 /// The inbox is worked out from what review holds, so the same input twice leaves it as it is.
+///
+/// What a forge last said outlives the run: review says when to keep it, each time a forge delivers and each time
+/// the answer to a question changes how current it is, and starts from what was kept.
+/// The rows of a source are not kept: a source states them again.
 ///
 /// A change is known while a row of the inbox names its branch: a row that a source states, or a row of a stack.
 /// A client looks at one by following it, and review says what [became](ChangeUpdate) of each followed change,
@@ -179,7 +190,7 @@ impl Review {
             known: config
                 .forges
                 .keys()
-                .map(|host| (host.clone(), KnownPullRequests::waiting()))
+                .map(|host| (host.clone(), KnownPullRequests::waiting(host.clone())))
                 .collect(),
             config,
             followers: 0,
@@ -205,18 +216,25 @@ impl Review {
                     held.stated(stated);
                 }
             }
+            Input::ForgeMemoryLoaded { known } => {
+                for kept in known {
+                    if let Some(held) = self.known.get_mut(kept.host())
+                        && *held.status() == SourceStatus::Waiting
+                    {
+                        *held = kept;
+                    }
+                }
+            }
             Input::Delivered(Delivery {
                 host,
                 pull_requests,
             }) => {
-                if let Some(known) = self.known.get_mut(&host) {
-                    known.delivered(&host, pull_requests, now);
-                }
+                self.told_by(&host, &mut outputs, |known| {
+                    known.delivered(pull_requests, now);
+                });
             }
             Input::FeedFailed { host, error } => {
-                if let Some(known) = self.known.get_mut(&host) {
-                    known.failed(error, now);
-                }
+                self.told_by(&host, &mut outputs, |known| known.failed(error, now));
             }
             Input::FollowersChanged { followers } => {
                 if (self.followers > 0) != (followers > 0) {
@@ -283,6 +301,24 @@ impl Review {
     /// What `change` is now, or `None` when review does not know it: no row of the inbox names its branch.
     pub fn content(&self, change: &ChangeId) -> Option<&ChangeContent> {
         self.contents.get(change)
+    }
+
+    /// The forge of `host` said something, which `take` takes into what review holds of it.
+    /// What is held is kept when that changed it. A host that has no forge here said nothing.
+    fn told_by(
+        &mut self,
+        host: &ForgeHost,
+        outputs: &mut Vec<Output>,
+        take: impl FnOnce(&mut KnownPullRequests),
+    ) {
+        let Some(known) = self.known.get_mut(host) else {
+            return;
+        };
+        let before = known.clone();
+        take(known);
+        if *known != before {
+            outputs.push(Output::SaveKnownPullRequests(known.clone()));
+        }
     }
 
     /// `change` has `followers` followers now.

@@ -21,6 +21,7 @@ komrade_review.workspace = true
 komrade_review_git.workspace = true
 komrade_review_github.workspace = true
 komrade_review_server.workspace = true
+komrade_workspace_sqlite.workspace = true
 komrade-dirs.workspace = true
 komrade-api-client.workspace = true
 komrade-machine.workspace = true

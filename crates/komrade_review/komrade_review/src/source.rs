@@ -17,7 +17,7 @@ pub struct Source {
 /// How current what a source said is.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SourceStatus {
-    /// The source has said nothing in this run.
+    /// The source has said nothing: not in this run, and nothing of it was kept from a run before.
     Waiting,
     /// What it said last is as of this moment.
     Current { at: Timestamp },

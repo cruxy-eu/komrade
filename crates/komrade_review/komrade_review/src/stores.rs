@@ -1,0 +1,56 @@
+//! What review keeps from one run to the next, as contracts that a store fills and the edge runs.
+//!
+//! A store works on whole aggregate roots: it loads, saves and drops one, and nothing inside one.
+//! It checks nothing: the root keeps its invariants, and a store hands back what it was handed.
+//! Review runs none of these methods: `komrade_review_server` awaits them, hands review what was loaded as an
+//! [`Input`](crate::Input), and saves what review returns as an [`Output`](crate::Output).
+
+use exn::Exn;
+
+use crate::forge::KnownPullRequests;
+use crate::vocabulary::ForgeHost;
+
+/// The stores that review needs, as one type: one store for each kind of root that review keeps.
+///
+/// Whatever keeps the workspace of a daemon implements this once, and names the store of each kind.
+/// Review reaches its stores through it, and names none.
+pub trait ReviewStores: Send + Sync {
+    /// What keeps what each forge last said.
+    type ForgeMemory: ForgeMemory;
+
+    /// The store of what each forge last said.
+    fn forge_memory(&self) -> &Self::ForgeMemory;
+}
+
+/// What each forge last said, kept from one run to the next: a store of [`KnownPullRequests`], one root for
+/// each forge, by its host.
+///
+/// The rows of a source are not kept anywhere: a source states them again when it is followed.
+pub trait ForgeMemory: Send + Sync {
+    /// Every root that is kept, in no order. A store that was never handed one has none.
+    fn load(
+        &self,
+    ) -> impl Future<Output = Result<Vec<KnownPullRequests>, Exn<ForgeMemoryError>>> + Send;
+
+    /// Keeps `known` as the root of its forge, in place of the one that was kept of that forge.
+    fn save(
+        &self,
+        known: &KnownPullRequests,
+    ) -> impl Future<Output = Result<(), Exn<ForgeMemoryError>>> + Send;
+
+    /// Drops the root of the forge of `host`. Dropping one that is not kept changes nothing.
+    fn forget(
+        &self,
+        host: &ForgeHost,
+    ) -> impl Future<Output = Result<(), Exn<ForgeMemoryError>>> + Send;
+}
+
+/// Why what the forges last said was not loaded, saved or dropped.
+///
+/// All three fail in one way for review, which goes on with what it holds in this run.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ForgeMemoryError {
+    /// What keeps the roots could not be read or written.
+    #[error("what the forges last said could not be read or written where it is kept")]
+    Failed,
+}

@@ -111,6 +111,11 @@ impl KomradeDirs {
         self.data.join("review").join("clones")
     }
 
+    /// The workspace of the daemon: the database in which komrade keeps what it must not lose.
+    pub fn workspace_database(&self) -> PathBuf {
+        self.data.join("workspace.db")
+    }
+
     /// The factory database.
     pub fn database(&self) -> PathBuf {
         self.data.join("komrade.db")
@@ -167,6 +172,7 @@ mod tests {
         assert_eq!(dirs.machines(), Path::new("/k/config/machines.toml"));
         assert_eq!(dirs.repo_codes(), Path::new("/k/state/repo-codes"));
         assert_eq!(dirs.review_clones(), Path::new("/k/data/review/clones"));
+        assert_eq!(dirs.workspace_database(), Path::new("/k/data/workspace.db"));
     }
 
     #[test]
