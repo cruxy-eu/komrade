@@ -1,0 +1,30 @@
+diff --git a/src/auth/session.rs b/src/auth/session.rs
+index 4d5e6f7..8a9b0c1 100644
+--- a/src/auth/session.rs
++++ b/src/auth/session.rs
+@@ -8,7 +8,13 @@ pub struct Session {
+ 
+ impl Session {
+     /// How long a session lasts.
+-    pub const LIFETIME: Duration = Duration::from_secs(60 * 60);
++    pub fn lifetime(remembered: bool) -> Duration {
++        if remembered {
++            Duration::from_secs(30 * 24 * 60 * 60)
++        } else {
++            Duration::from_secs(60 * 60)
++        }
++    }
+ 
+     pub fn find(token: &str) -> Option<Self> {
+         STORE.get(token)
+diff --git a/web/login.html b/web/login.html
+index 9a8b7c6..b5c4d3e 100644
+--- a/web/login.html
++++ b/web/login.html
+@@ -3,5 +3,6 @@
+   <label>Password
+     <input name="password" type="password" autocomplete="current-password" />
+   </label>
++  <label><input name="remember" type="checkbox" /> Remember me</label>
+   <button type="submit">Sign in</button>
+ </form>

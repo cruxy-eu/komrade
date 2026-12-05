@@ -9,12 +9,12 @@ use komrade_control_client::{ControlClient, ControlClientConfiguration};
 use komrade_control_server::{ControlPlane, ControlServer, ControlServerConfiguration};
 use komrade_kernel::{Repository, SessionId};
 use komrade_review::{
-    Attachment, BranchName, ChangeId, Checks, CommitId, Concern, FeedError, FetchSource, ForgeHost,
-    GroupId, PullRequestNumber, PullRequestSummary, ReviewEvent, RowId, RowsStated, SourceId,
-    StatedGroup, StatedRow, Timestamp,
+    Attachment, BranchName, ChangeDiff, ChangeId, Checks, Commit, CommitId, CommitRange, Concern,
+    FeedError, FetchSource, ForgeHost, GroupId, PullRequestNumber, PullRequestSummary, ReviewEvent,
+    RowId, RowsStated, SourceId, StatedGroup, StatedRow, Timestamp,
 };
 use komrade_review_client::{self as wire, InboxStream, ReviewClient};
-use komrade_review_memory::{MemoryFeed, MemoryRows};
+use komrade_review_memory::{MemoryClones, MemoryFeed, MemoryHead, MemoryRows};
 use komrade_review_server::{ReviewContext, ReviewEvents, ReviewServer, Titled};
 use tempfile::TempDir;
 use tokio::net::UnixListener;
@@ -37,11 +37,17 @@ const RUN: &str = "9f86d081884c7d65";
 struct Memory {
     row_sources: BTreeMap<SourceId, Titled<MemoryRows>>,
     forges: BTreeMap<ForgeHost, Titled<MemoryFeed>>,
+    clones: MemoryClones,
 }
 
 impl ReviewContext for Memory {
     type Rows = MemoryRows;
     type Forge = MemoryFeed;
+    type Clones = MemoryClones;
+
+    fn clones(&self) -> &MemoryClones {
+        &self.clones
+    }
 
     fn row_sources(&self) -> &BTreeMap<SourceId, Titled<MemoryRows>> {
         &self.row_sources
@@ -61,7 +67,14 @@ impl Memory {
                 Titled::new("Sessions", rows.clone()),
             )]),
             forges: BTreeMap::from([(forge(), Titled::new("Example", feed.clone()))]),
+            clones: MemoryClones::default(),
         }
+    }
+
+    /// The same, over the clones that the test holds.
+    fn with_clones(mut self, clones: &MemoryClones) -> Self {
+        self.clones = clones.clone();
+        self
     }
 }
 
@@ -613,12 +626,15 @@ mod changes {
         let follower = ChangeFollower::follow(&served.client, &change()).await;
 
         assert_eq!(
-            follower.content.summary,
-            wire::ChangeSummary {
-                base: Some(BASE.into()),
-                pull_request: None,
-                stack: None,
-                forge: Some(the_forge(wire::SourceStatus::Waiting)),
+            follower.content,
+            wire::ChangeContent {
+                summary: wire::ChangeSummary {
+                    base: Some(BASE.into()),
+                    pull_request: None,
+                    stack: None,
+                    forge: Some(the_forge(wire::SourceStatus::Waiting)),
+                },
+                files: wire::ChangeFiles::NoPullRequest,
             }
         );
         assert_eq!(follower.revision, Revision::INITIAL);
@@ -690,6 +706,115 @@ mod changes {
             .until(|follower| follower.head_commit() == Some(HEAD))
             .await;
         assert!(!follower.left);
+        served.server.stop().await;
+    }
+
+    /// The commit that every head is compared with.
+    const MERGE_BASE: &str = "0000000000000000000000000000000000000000";
+
+    /// What the head `head` changes: one file, whose only line says which head it is.
+    fn patch(head: &str) -> String {
+        format!(
+            "diff --git a/HEAD.txt b/HEAD.txt\nnew file mode 100644\n--- /dev/null\n+++ b/HEAD.txt\n@@ -0,0 +1 @@\n+{head}\n"
+        )
+    }
+
+    /// The head `head` of `widgets` as the clones hold it: one commit, and its [`patch`].
+    fn held(head: &str) -> MemoryHead {
+        MemoryHead {
+            repository: widgets(),
+            range: CommitRange {
+                base: CommitId::new(MERGE_BASE).unwrap(),
+                head: CommitId::new(head).unwrap(),
+            },
+            diff: ChangeDiff {
+                commits: vec![Commit {
+                    id: CommitId::new(head).unwrap(),
+                    title: "say which head it is".into(),
+                    author: "Ada".into(),
+                    authored_at: at(0),
+                }],
+                patch: patch(head),
+            },
+        }
+    }
+
+    /// The files of the change at `head`, once they are there.
+    fn ready_at<'a>(follower: &'a ChangeFollower, head: &str) -> Option<&'a wire::FilesAtHead> {
+        match &follower.content.files {
+            wire::ChangeFiles::Ready(files) if files.head == head => Some(files),
+            _ => None,
+        }
+    }
+
+    #[tokio::test]
+    async fn the_files_of_a_followed_change_arrive_from_the_clones_and_again_when_its_head_moves() {
+        let rows = MemoryRows::silent();
+        let feed = MemoryFeed::new(forge(), [pull_request(HEAD)]);
+        let clones = MemoryClones::new([held(HEAD), held(NEXT_HEAD)]);
+        let served = Served::start(Memory::of(&rows, &feed).with_clones(&clones)).await;
+        let mut inbox = Follower::follow(&served.client).await;
+        rows.state(stated(0, vec![worktree()]));
+        inbox.until(|inbox| head_commit(inbox) == Some(HEAD)).await;
+
+        let mut follower = ChangeFollower::follow(&served.client, &change()).await;
+        follower
+            .until(|follower| ready_at(follower, HEAD).is_some())
+            .await;
+
+        let files = ready_at(&follower, HEAD).unwrap();
+        assert_eq!(files.base, MERGE_BASE);
+        assert_eq!(files.commits.len(), 1);
+        assert_eq!(files.commits[0].title, "say which head it is");
+        assert_eq!(
+            files.files,
+            [wire::ChangedFile {
+                path: "HEAD.txt".into(),
+                old_path: None,
+                status: wire::FileStatus::Added,
+                binary: false,
+                added: 1,
+                removed: 0,
+                patch: patch(HEAD),
+            }]
+        );
+
+        feed.set([pull_request(NEXT_HEAD)]);
+        follower
+            .until(|follower| ready_at(follower, NEXT_HEAD).is_some())
+            .await;
+        served.server.stop().await;
+    }
+
+    #[tokio::test]
+    async fn a_head_that_the_clones_cannot_fetch_says_why_and_a_refresh_asks_for_it_again() {
+        let rows = MemoryRows::silent();
+        let feed = MemoryFeed::new(forge(), [pull_request(HEAD)]);
+        let clones = MemoryClones::default();
+        let served = Served::start(Memory::of(&rows, &feed).with_clones(&clones)).await;
+        let mut inbox = Follower::follow(&served.client).await;
+        rows.state(stated(0, vec![worktree()]));
+        inbox.until(|inbox| head_commit(inbox) == Some(HEAD)).await;
+        let mut follower = ChangeFollower::follow(&served.client, &change()).await;
+
+        let unreachable = wire::ChangeFiles::Unavailable {
+            head: HEAD.into(),
+            reason: wire::FetchFailure::Unreachable,
+        };
+        follower
+            .until(|follower| follower.content.files == unreachable)
+            .await;
+
+        clones.hold(held(HEAD));
+        served
+            .client
+            .refresh(wire::Refresh::default())
+            .await
+            .unwrap()
+            .unwrap();
+        follower
+            .until(|follower| ready_at(follower, HEAD).is_some())
+            .await;
         served.server.stop().await;
     }
 

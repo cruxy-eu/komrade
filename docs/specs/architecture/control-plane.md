@@ -370,14 +370,32 @@ GET /api/review/subjects/change/stream?repository=github.com%2Fcruxy-eu%2Fkomrad
     "base": "main",
     "pull_request": { "number": 104, "title": "feat(control): operations, errors and live stream", "draft": false, "head_commit": "9f86d081…" },
     "stack": { "position": 1, "size": 2, "id": null },
-    "forge": { "id": "github.com", "title": "GitHub", "status": { "status": "current", "at": "2026-11-28T09:14:02Z" } } } }
-{ "message": "change", "revision": 4, "change": { "change": "pull-request-changed", "base": "main", "pull_request": null, "stack": null, "forge": { } } }
-{ "message": "change", "revision": 5, "change": { "change": "left" } }
+    "forge": { "id": "github.com", "title": "GitHub", "status": { "status": "current", "at": "2026-11-28T09:14:02Z" } },
+    "files": { "state": "fetching", "head": "9f86d081…" } } }
+{ "message": "change", "revision": 4, "change": { "change": "files-changed", "state": "ready", "head": "9f86d081…", "base": "4be1c07f…",
+    "commits": [{ "id": "9f86d081…", "title": "feat(control): the live stream", "author": "Tom", "authored_at": "2026-11-28T09:10:00Z" }],
+    "files": [{ "path": "src/stream.rs", "old_path": null, "status": "modified", "binary": false, "added": 32, "removed": 14, "patch": "diff --git a/src/stream.rs b/src/stream.rs\n…" }] } }
+{ "message": "change", "revision": 5, "change": { "change": "pull-request-changed", "base": "main", "pull_request": null, "stack": null, "forge": { } } }
+{ "message": "change", "revision": 6, "change": { "change": "files-changed", "state": "no-pull-request" } }
+{ "message": "change", "revision": 7, "change": { "change": "left" } }
 ```
 
 - **Each message says one part, whole.**
   `pull-request-changed` holds what the inbox says of the change: its pull request as a row carries it, or `null`, the branch it is compared with, its place in its stack, and the forge of its repository as the source of the inbox it is, with how current it is.
   The state holds the same keys, and one more for each part that a later step brings.
+- **`files-changed` says how the commits and the files stand**, by its `state`.
+
+  | `state` | Means | Carries |
+  |---|---|---|
+  | `no-pull-request` | No forge knows a pull request of the change, so nobody names a head to read. | Nothing. |
+  | `fetching` | The commits of the head are on their way. | The head. |
+  | `ready` | They are there. | The head, the commit it is compared with, each commit, and each file with its path, its old path when it moved, what happened to it, its lines added and removed, and its patch. |
+  | `unavailable` | They are not there. | The head, and why: `unreachable`, `ref-not-found`, `head-not-found`, `not-configured`, `no-merge-base` or `failed`. |
+
+  The patches of the files, one after the other, are the diff of the change as git writes it.
+  Review asks its clones when the change gets its first follower, when its head moves while it is followed, and, for commits that are not there, when I refresh.
+- **A patch travels once on a stream**: with the snapshot when review holds the files already, and with one `files-changed` otherwise.
+  A client that follows the same change again gets it again with its snapshot.
 - **After `left` the stream stays open.**
   Nothing comes on it until a row names the branch again, and then each part comes whole.
   A client that opens the stream of a change that is not known gets no snapshot: the stream [ends and says so](#a-subject-stream-over-a-websocket).

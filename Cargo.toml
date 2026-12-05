@@ -88,6 +88,7 @@ komrade_review = { path = "crates/komrade_review/komrade_review" }
 komrade_review_api = { path = "crates/komrade_review/komrade_review_api" }
 komrade_review_client = { path = "crates/komrade_review/komrade_review_client" }
 komrade_review_diff = { path = "crates/komrade_review/komrade_review_diff" }
+komrade_review_git = { path = "crates/komrade_review/komrade_review_git" }
 komrade_review_github = { path = "crates/komrade_review/komrade_review_github" }
 komrade_review_memory = { path = "crates/komrade_review/komrade_review_memory" }
 komrade_review_server = { path = "crates/komrade_review/komrade_review_server" }

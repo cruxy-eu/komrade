@@ -1,9 +1,9 @@
 //! Review's types as the wire's: what `komrade_review_api` carries of each.
 
 use komrade_review::{
-    Attachment, BranchName, ChangeContent, ChangeId, ChangeSummary, ChangeUpdate, Concern,
-    FeedError, Group, Inbox, PullRequestSummary, RefreshError, Row, Source, SourceStatus,
-    StackPlace,
+    Attachment, BranchName, ChangeContent, ChangeFiles, ChangeId, ChangeSummary, ChangeUpdate,
+    ChangedFile, Commit, Concern, FeedError, FetchError, FileStatus, FilesAtHead, Group, Inbox,
+    PullRequestSummary, RefreshError, Row, Source, SourceStatus, StackPlace,
 };
 use komrade_review_api as api;
 
@@ -40,6 +40,7 @@ pub(crate) fn change_name(change: &ChangeId) -> api::ChangeName {
 pub(crate) fn content(content: &ChangeContent) -> api::ChangeContent {
     api::ChangeContent {
         summary: summary(&content.summary),
+        files: files(&content.files),
     }
 }
 
@@ -48,7 +49,66 @@ pub(crate) fn content_change(update: &ChangeUpdate) -> api::ContentChange {
         ChangeUpdate::Summary(now) => {
             api::ContentChange::PullRequestChanged(Box::new(summary(now)))
         }
+        ChangeUpdate::Files(now) => api::ContentChange::FilesChanged(files(now)),
         ChangeUpdate::Left => api::ContentChange::Left,
+    }
+}
+
+fn files(files: &ChangeFiles) -> api::ChangeFiles {
+    match files {
+        ChangeFiles::NoPullRequest => api::ChangeFiles::NoPullRequest,
+        ChangeFiles::Fetching { head } => api::ChangeFiles::Fetching {
+            head: head.to_string(),
+        },
+        ChangeFiles::Ready(at_head) => api::ChangeFiles::Ready(files_at_head(at_head)),
+        ChangeFiles::Unavailable { head, error } => api::ChangeFiles::Unavailable {
+            head: head.to_string(),
+            reason: match error {
+                FetchError::Unreachable => api::FetchFailure::Unreachable,
+                FetchError::RefNotFound => api::FetchFailure::RefNotFound,
+                FetchError::HeadNotFound => api::FetchFailure::HeadNotFound,
+                FetchError::NotConfigured => api::FetchFailure::NotConfigured,
+                FetchError::NoMergeBase => api::FetchFailure::NoMergeBase,
+                FetchError::Failed => api::FetchFailure::Failed,
+            },
+        },
+    }
+}
+
+fn files_at_head(at_head: &FilesAtHead) -> api::FilesAtHead {
+    api::FilesAtHead {
+        head: at_head.range.head.to_string(),
+        base: at_head.range.base.to_string(),
+        commits: at_head.commits.iter().map(commit).collect(),
+        files: at_head.files.iter().map(changed_file).collect(),
+    }
+}
+
+fn commit(commit: &Commit) -> api::Commit {
+    api::Commit {
+        id: commit.id.to_string(),
+        title: commit.title.clone(),
+        author: commit.author.clone(),
+        authored_at: commit.authored_at,
+    }
+}
+
+fn changed_file(file: &ChangedFile) -> api::ChangedFile {
+    let (status, old_path) = match &file.status {
+        FileStatus::Added => (api::FileStatus::Added, None),
+        FileStatus::Deleted => (api::FileStatus::Deleted, None),
+        FileStatus::Modified => (api::FileStatus::Modified, None),
+        FileStatus::Renamed { from } => (api::FileStatus::Renamed, Some(from.clone())),
+        FileStatus::Copied { from } => (api::FileStatus::Copied, Some(from.clone())),
+    };
+    api::ChangedFile {
+        path: file.path.clone(),
+        old_path,
+        status,
+        binary: file.binary,
+        added: file.added,
+        removed: file.removed,
+        patch: file.patch.clone(),
     }
 }
 

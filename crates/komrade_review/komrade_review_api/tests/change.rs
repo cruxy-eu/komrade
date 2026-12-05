@@ -3,14 +3,29 @@
 use chrono::TimeZone;
 use komrade_control_api::{Revision, RunId, Snapshot, StreamMessage, Subject};
 use komrade_review_api::{
-    Change, ChangeContent, ChangeName, ChangeSummary, Checks, Concern, ContentChange, PullRequest,
-    Review, Source, SourceStatus, StackPlace, Timestamp,
+    Change, ChangeContent, ChangeFiles, ChangeName, ChangeSummary, ChangedFile, Checks, Commit,
+    Concern, ContentChange, FetchFailure, FileStatus, FilesAtHead, PullRequest, Review, Source,
+    SourceStatus, StackPlace, Timestamp,
 };
 use serde_json::{Value, json};
 
 const WIDGETS: &str = "example.com/acme/widgets";
 const BRANCH: &str = "feature/one";
 const HEAD: &str = "1111111111111111111111111111111111111111";
+const MERGE_BASE: &str = "0000000000000000000000000000000000000000";
+
+/// The patch of a file that moved and lost a line.
+const PATCH: &str = "\
+diff --git a/docs/old.md b/docs/new.md
+similarity index 80%
+rename from docs/old.md
+rename to docs/new.md
+--- a/docs/old.md
++++ b/docs/new.md
+@@ -1,2 +1 @@
+ notes
+-to go
+";
 const NINE_O_CLOCK: &str = "2026-11-30T09:00:00Z";
 const RUN: &str = "9f86d081884c7d65";
 
@@ -76,6 +91,52 @@ fn summary_json() -> Value {
     })
 }
 
+/// The commits and the files of the change at [`HEAD`]: one commit, which moved one file.
+fn files() -> ChangeFiles {
+    ChangeFiles::Ready(FilesAtHead {
+        head: HEAD.into(),
+        base: MERGE_BASE.into(),
+        commits: vec![Commit {
+            id: HEAD.into(),
+            title: "move the notes".into(),
+            author: "Ada".into(),
+            authored_at: nine_o_clock(),
+        }],
+        files: vec![ChangedFile {
+            path: "docs/new.md".into(),
+            old_path: Some("docs/old.md".into()),
+            status: FileStatus::Renamed,
+            binary: false,
+            added: 0,
+            removed: 1,
+            patch: PATCH.into(),
+        }],
+    })
+}
+
+fn files_json() -> Value {
+    json!({
+        "state": "ready",
+        "head": HEAD,
+        "base": MERGE_BASE,
+        "commits": [{
+            "id": HEAD,
+            "title": "move the notes",
+            "author": "Ada",
+            "authored_at": NINE_O_CLOCK,
+        }],
+        "files": [{
+            "path": "docs/new.md",
+            "old_path": "docs/old.md",
+            "status": "renamed",
+            "binary": false,
+            "added": 0,
+            "removed": 1,
+            "patch": PATCH,
+        }],
+    })
+}
+
 /// The JSON of `message`, which must read back as itself.
 fn round_trip(message: &ChangeMessage) -> Value {
     let written = serde_json::to_value(message).unwrap();
@@ -133,7 +194,10 @@ fn a_snapshot_holds_what_the_inbox_says_of_the_change_as_keys_of_its_own() {
     let snapshot: ChangeMessage = StreamMessage::Snapshot(Snapshot {
         run: RUN.parse::<RunId>().unwrap(),
         revision: Revision::new(3),
-        state: ChangeContent { summary: summary() },
+        state: ChangeContent {
+            summary: summary(),
+            files: files(),
+        },
     });
 
     assert_eq!(
@@ -142,7 +206,7 @@ fn a_snapshot_holds_what_the_inbox_says_of_the_change_as_keys_of_its_own() {
             "message": "snapshot",
             "run": RUN,
             "revision": 3,
-            "state": summary_json(),
+            "state": with(summary_json(), json!({ "files": files_json() })),
         })
     );
 }
@@ -157,7 +221,89 @@ fn a_change_with_no_pull_request_and_no_forge_says_so_with_nulls() {
 
     assert_eq!(
         round_trip(&snapshot)["state"],
-        json!({ "base": null, "pull_request": null, "stack": null, "forge": null })
+        json!({
+            "base": null,
+            "pull_request": null,
+            "stack": null,
+            "forge": null,
+            "files": { "state": "no-pull-request" },
+        })
+    );
+}
+
+#[test]
+fn the_files_of_a_change_say_how_they_stand_by_their_state_key() {
+    let files_changed = |files: ChangeFiles| {
+        let message: ChangeMessage = StreamMessage::Change(komrade_control_api::Change {
+            revision: Revision::new(4),
+            change: ContentChange::FilesChanged(files),
+        });
+        round_trip(&message)["change"].clone()
+    };
+
+    assert_eq!(
+        files_changed(files()),
+        with(json!({ "change": "files-changed" }), files_json())
+    );
+    assert_eq!(
+        files_changed(ChangeFiles::Fetching { head: HEAD.into() }),
+        json!({ "change": "files-changed", "state": "fetching", "head": HEAD })
+    );
+    assert_eq!(
+        files_changed(ChangeFiles::NoPullRequest),
+        json!({ "change": "files-changed", "state": "no-pull-request" })
+    );
+    let reasons = [
+        (FetchFailure::Unreachable, "unreachable"),
+        (FetchFailure::RefNotFound, "ref-not-found"),
+        (FetchFailure::HeadNotFound, "head-not-found"),
+        (FetchFailure::NotConfigured, "not-configured"),
+        (FetchFailure::NoMergeBase, "no-merge-base"),
+        (FetchFailure::Failed, "failed"),
+    ];
+    for (reason, word) in reasons {
+        assert_eq!(
+            files_changed(ChangeFiles::Unavailable {
+                head: HEAD.into(),
+                reason,
+            }),
+            json!({ "change": "files-changed", "state": "unavailable", "head": HEAD, "reason": word })
+        );
+    }
+}
+
+#[test]
+fn what_became_of_a_file_is_named_in_words_and_only_a_moved_or_copied_one_has_an_old_path() {
+    let words = [
+        (FileStatus::Added, "added"),
+        (FileStatus::Deleted, "deleted"),
+        (FileStatus::Modified, "modified"),
+        (FileStatus::Renamed, "renamed"),
+        (FileStatus::Copied, "copied"),
+    ];
+    for (status, word) in words {
+        assert_eq!(serde_json::to_value(status).unwrap(), json!(word));
+    }
+    let added = ChangedFile {
+        path: "NOTES.md".into(),
+        old_path: None,
+        status: FileStatus::Added,
+        binary: true,
+        added: 0,
+        removed: 0,
+        patch: "diff --git a/NOTES.md b/NOTES.md\n".into(),
+    };
+    assert_eq!(
+        serde_json::to_value(&added).unwrap(),
+        json!({
+            "path": "NOTES.md",
+            "old_path": null,
+            "status": "added",
+            "binary": true,
+            "added": 0,
+            "removed": 0,
+            "patch": "diff --git a/NOTES.md b/NOTES.md\n",
+        })
     );
 }
 
@@ -191,9 +337,15 @@ fn applying_a_change_replaces_its_part_and_a_change_that_left_holds_nothing() {
     let mut content = ChangeContent::default();
 
     content.apply(ContentChange::PullRequestChanged(Box::new(summary())));
-    assert_eq!(content, ChangeContent { summary: summary() });
+    content.apply(ContentChange::FilesChanged(files()));
+    let whole = ChangeContent {
+        summary: summary(),
+        files: files(),
+    };
+    assert_eq!(content, whole);
     content.apply(ContentChange::PullRequestChanged(Box::new(summary())));
-    assert_eq!(content, ChangeContent { summary: summary() });
+    content.apply(ContentChange::FilesChanged(files()));
+    assert_eq!(content, whole);
 
     content.apply(ContentChange::Left);
     assert_eq!(content, ChangeContent::default());

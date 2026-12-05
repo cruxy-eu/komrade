@@ -6746,6 +6746,7 @@ dependencies = [
  "komrade-api-client",
  "komrade-daemon",
  "komrade-dirs",
+ "komrade-git",
  "komrade-github",
  "komrade-logging",
  "komrade-machine",
@@ -6758,6 +6759,7 @@ dependencies = [
  "komrade_control_server",
  "komrade_events",
  "komrade_review",
+ "komrade_review_git",
  "komrade_review_github",
  "komrade_review_server",
  "serde",
@@ -7313,6 +7315,7 @@ dependencies = [
  "chrono",
  "exn",
  "komrade-kernel",
+ "komrade_review_diff",
  "thiserror 2.0.17",
 ]
 

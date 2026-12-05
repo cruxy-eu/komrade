@@ -10,13 +10,16 @@
 //! A client that looks at one change follows it, and gets what that change is [now](ChangeContent):
 //! review tells each forge which pull requests someone looks at.
 //! Review reads no worktree, and knows a session as something attached to a row.
-//! What a change holds is read in [review's own clones](Clones), which the edge fills too.
+//! What a change holds is read in [review's own clones](Clones), which the edge fills too:
+//! review says which head to [fetch](Output::Fetch) while someone follows its change, and holds its
+//! [commits and files](ChangeFiles) once they are read.
 
 mod change;
 mod commits;
 mod content;
 mod contracts;
 mod event;
+mod files;
 mod forge;
 mod inbox;
 mod pull_request;
@@ -32,7 +35,10 @@ pub use commits::{ChangeDiff, Commit, CommitRange, HeadToFetch};
 pub use content::{ChangeContent, ChangeSummary, ChangeUpdate};
 pub use contracts::{Clones, FeedError, FetchError, PullRequestFeed, ReadError, RowSource};
 pub use event::ReviewEvent;
+pub use files::{ChangeFiles, ChangedFile, FilesAtHead};
 pub use inbox::{Group, Inbox, Row};
+/// What happened to a file in a change, in the words of the diff: they are `komrade_review_diff`'s.
+pub use komrade_review_diff::FileStatus;
 pub use pull_request::{
     Checks, Concern, Delivery, FetchSource, ForgeStack, PullRequestId, PullRequestSummary,
 };

@@ -10,8 +10,8 @@ use komrade_control_server::{
     SubjectSnapshotError,
 };
 use komrade_review::{
-    Answer, ChangeId, ForgeHost, Input, Output, PullRequestFeed, Request, RequestId, Review,
-    ReviewConfig, ReviewEvent, RowSource, SourceId,
+    Answer, ChangeId, Clones, FetchError, ForgeHost, HeadToFetch, Input, Output, PullRequestFeed,
+    Request, RequestId, Review, ReviewConfig, ReviewEvent, RowSource, SourceId,
 };
 use komrade_review_api::{
     self as api, ChangeContent, ChangeName, Inbox, InboxChange, Refresh, ReviewOperation,
@@ -115,6 +115,7 @@ impl ReviewServer {
             next_request: 0,
             run,
             change_revisions: BTreeMap::new(),
+            messages: messages.downgrade(),
         };
         tokio::spawn(task.run(inbox));
         (Self { messages, live }, ReviewEvents { events })
@@ -202,6 +203,9 @@ struct Task<C> {
     /// The revision of each change that was ever published: how often its followers were told what became of it.
     /// It stays when the change leaves, so a change that comes back goes on from where it was.
     change_revisions: BTreeMap<ChangeId, Revision>,
+    /// Where what the clones answer comes back to this task. The task holds no handle of its own,
+    /// so it ends when the last handle of review is gone.
+    messages: mpsc::WeakUnboundedSender<Message>,
 }
 
 impl<C: ReviewContext> Task<C> {
@@ -251,6 +255,12 @@ impl<C: ReviewContext> Task<C> {
             } => {
                 if let Some(forge) = context.forges().get(&host) {
                     forge.source.look_at(pull_requests).await;
+                }
+            }
+            Output::Fetch { change, head } => {
+                // The clones fetch and read for as long as it takes, on a task of their own: review goes on.
+                if let Some(messages) = self.messages.upgrade() {
+                    tokio::spawn(fetch(Arc::clone(&self.context), change, head, messages));
                 }
             }
             Output::Publish(inbox) => self.publish(wire::inbox(&inbox)),
@@ -321,6 +331,42 @@ fn reply(answer: Answer) -> Reply {
             Reply::of::<Refresh>(refreshed.map_err(wire::refresh_error))
         }
     }
+}
+
+/// Asks the clones for the head `head` of `change` and for what it changes, and hands review the answer.
+///
+/// Review decides on the error on top. What caused it is logged here, where it stops.
+async fn fetch<C: ReviewContext>(
+    context: Arc<C>,
+    change: ChangeId,
+    head: HeadToFetch,
+    messages: mpsc::UnboundedSender<Message>,
+) {
+    let clones = context.clones();
+    let failed = |error: FetchError| Input::FetchFailed {
+        change: change.clone(),
+        head: head.head.clone(),
+        error,
+    };
+    let input = match clones.fetch(&head).await {
+        Ok(range) => match clones.read(&head.repository, &range).await {
+            Ok(diff) => Input::Fetched {
+                change: change.clone(),
+                range,
+                diff,
+            },
+            Err(error) => {
+                tracing::warn!(%change, head = %head.head, error = ?error, "a head that was fetched could not be read");
+                failed(FetchError::Failed)
+            }
+        },
+        Err(error) => {
+            tracing::warn!(%change, head = %head.head, error = ?error, "a head could not be fetched");
+            failed((*error).clone())
+        }
+    };
+    // Review may be gone by now, and then nobody waits for the answer.
+    let _ = messages.send(Message::Input(input));
 }
 
 /// Hands review what the source of rows `source` states, each time it does, until review is gone.
