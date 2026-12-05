@@ -52,13 +52,21 @@ impl App {
         let items: Vec<ListItem> = self
             .visible
             .iter()
-            .map(|&index| self.list_item(self.rows.rows[index], &columns))
+            .enumerate()
+            .map(|(position, &index)| {
+                let line = self.row_line(self.rows.rows[index], &columns);
+                if position == self.cursor {
+                    ListItem::new(Self::on_highlight(line))
+                } else {
+                    ListItem::new(line)
+                }
+            })
             .collect();
         let list = List::new(items)
             .block(Block::default().borders(Borders::ALL).title(title))
             .highlight_style(
                 Style::default()
-                    .bg(Color::DarkGray)
+                    .bg(Self::HIGHLIGHT)
                     .add_modifier(Modifier::BOLD),
             )
             .highlight_symbol("▌ ");
@@ -98,13 +106,27 @@ impl App {
         }
     }
 
-    fn list_item(&self, row: Row, columns: &Columns) -> ListItem<'_> {
+    /// The background of the selected row.
+    const HIGHLIGHT: Color = Color::DarkGray;
+
+    /// `line` with its dim text lightened, which would vanish on the
+    /// selected row's background otherwise.
+    fn on_highlight(mut line: Line<'_>) -> Line<'_> {
+        for span in &mut line.spans {
+            if span.style.fg == Some(Self::HIGHLIGHT) {
+                span.style.fg = Some(Color::Gray);
+            }
+        }
+        line
+    }
+
+    fn row_line(&self, row: Row, columns: &Columns) -> Line<'_> {
         let label = self.label_of(row);
         let marked = self.is_marked(row);
         match row {
             Row::Group(group) => {
                 let group = &self.rows.groups[group];
-                ListItem::new(Line::from(vec![
+                Line::from(vec![
                     Span::styled(
                         group.label.clone(),
                         Style::default()
@@ -120,7 +142,7 @@ impl App {
                         },
                         Self::dim(),
                     ),
-                ]))
+                ])
             }
             Row::Session { session, .. } => {
                 let entry = &self.sessions[session];
@@ -131,14 +153,14 @@ impl App {
                 } else {
                     Span::styled("○ down", Style::default().fg(Color::Yellow))
                 };
-                ListItem::new(Self::entry_line(
+                Self::entry_line(
                     &label,
                     marked,
                     &entry.session.branch,
                     self.pull_request_at(&entry.session.path),
                     status,
                     columns,
-                ))
+                )
             }
             Row::Tmux { session, .. } => {
                 let entry = &self.tmux_sessions[session];
@@ -151,9 +173,7 @@ impl App {
                     1 => "1 window".to_string(),
                     count => format!("{count} windows"),
                 };
-                ListItem::new(Self::entry_line(
-                    &label, marked, &windows, None, status, columns,
-                ))
+                Self::entry_line(&label, marked, &windows, None, status, columns)
             }
             Row::Worktree { worktree, .. } => {
                 let entry = &self.worktrees[worktree];
@@ -162,14 +182,14 @@ impl App {
                     (false, PickerWorktreeKind::Linked) => Span::styled("worktree", Self::dim()),
                     (false, PickerWorktreeKind::Clone) => Span::styled("clone", Self::dim()),
                 };
-                ListItem::new(Self::entry_line(
+                Self::entry_line(
                     &label,
                     marked,
                     entry.branch.as_deref().unwrap_or("detached"),
                     entry.pull_request.as_ref(),
                     status,
                     columns,
-                ))
+                )
             }
         }
     }
@@ -815,5 +835,33 @@ mod tests {
             terminal.draw(|frame| app.render(frame)).unwrap();
         }
         assert_eq!(app.list_offset.get(), app.cursor);
+    }
+
+    #[test]
+    fn the_selected_row_shows_its_branch_and_status_on_the_highlight() {
+        let mut terminal = Terminal::new(TestBackend::new(100, 12)).unwrap();
+        let mut app = app_with_worktrees(3);
+        press(&mut app, KeyCode::Char('j'));
+        terminal.draw(|frame| app.render(frame)).unwrap();
+
+        let buffer = terminal.backend().buffer();
+        let highlighted: Vec<u16> = (0..buffer.area.height)
+            .filter(|&y| buffer[(2, y)].bg == App::HIGHLIGHT)
+            .collect();
+        assert_eq!(highlighted.len(), 1);
+        let y = highlighted[0];
+        let cells: Vec<_> = (0..buffer.area.width)
+            .map(|x| &buffer[(x, y)])
+            .filter(|cell| cell.bg == App::HIGHLIGHT)
+            .collect();
+        let text: String = cells.iter().map(|cell| cell.symbol()).collect();
+        assert!(text.contains("main"), "{text:?}");
+        assert!(text.contains("worktree"), "{text:?}");
+        assert!(
+            cells
+                .iter()
+                .all(|cell| cell.symbol() == " " || cell.fg != App::HIGHLIGHT),
+            "text drawn in the highlight's colour: {text:?}"
+        );
     }
 }
