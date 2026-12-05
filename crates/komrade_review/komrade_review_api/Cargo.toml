@@ -5,7 +5,7 @@ edition.workspace = true
 authors.workspace = true
 license.workspace = true
 rust-version.workspace = true
-description = "What review says over komrade's control plane: its operations, and the inbox as live state"
+description = "What review says over komrade's control plane: its operations, the inbox as live state, and each change as a subject"
 
 [dependencies]
 chrono.workspace = true
@@ -16,3 +16,4 @@ thiserror.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true
+serde_urlencoded.workspace = true

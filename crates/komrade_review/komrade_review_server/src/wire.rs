@@ -1,8 +1,9 @@
 //! Review's types as the wire's: what `komrade_review_api` carries of each.
 
 use komrade_review::{
-    Attachment, Concern, FeedError, Group, Inbox, PullRequestSummary, RefreshError, Row, Source,
-    SourceStatus,
+    Attachment, BranchName, ChangeContent, ChangeId, ChangeSummary, ChangeUpdate, Concern,
+    FeedError, Group, Inbox, PullRequestSummary, RefreshError, Row, Source, SourceStatus,
+    StackPlace,
 };
 use komrade_review_api as api;
 
@@ -18,6 +19,53 @@ pub(crate) fn refresh_error(error: RefreshError) -> api::RefreshError {
         RefreshError::UnknownRepository { repository } => {
             api::RefreshError::UnknownRepository { repository }
         }
+    }
+}
+
+/// The change that `name` names. `None` for a name whose branch is none that git has, which names no change.
+pub(crate) fn change_id(name: &api::ChangeName) -> Option<ChangeId> {
+    Some(ChangeId {
+        repository: name.repository.clone(),
+        branch: BranchName::new(&name.branch).ok()?,
+    })
+}
+
+pub(crate) fn change_name(change: &ChangeId) -> api::ChangeName {
+    api::ChangeName {
+        repository: change.repository.clone(),
+        branch: change.branch.to_string(),
+    }
+}
+
+pub(crate) fn content(content: &ChangeContent) -> api::ChangeContent {
+    api::ChangeContent {
+        summary: summary(&content.summary),
+    }
+}
+
+pub(crate) fn content_change(update: &ChangeUpdate) -> api::ContentChange {
+    match update {
+        ChangeUpdate::Summary(now) => {
+            api::ContentChange::PullRequestChanged(Box::new(summary(now)))
+        }
+        ChangeUpdate::Left => api::ContentChange::Left,
+    }
+}
+
+fn summary(summary: &ChangeSummary) -> api::ChangeSummary {
+    api::ChangeSummary {
+        base: summary.base.as_ref().map(ToString::to_string),
+        pull_request: summary.pull_request.as_ref().map(pull_request),
+        stack: summary.stack.as_ref().map(stack_place),
+        forge: summary.forge.as_ref().map(source),
+    }
+}
+
+fn stack_place(place: &StackPlace) -> api::StackPlace {
+    api::StackPlace {
+        position: place.position,
+        size: place.size,
+        id: place.id.clone(),
     }
 }
 

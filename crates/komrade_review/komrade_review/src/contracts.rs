@@ -8,7 +8,7 @@ use exn::Exn;
 use komrade_kernel::Repository;
 
 use crate::commits::{ChangeDiff, CommitRange, HeadToFetch};
-use crate::pull_request::Delivery;
+use crate::pull_request::{Delivery, PullRequestId};
 use crate::row::RowsStated;
 use crate::vocabulary::Timestamp;
 
@@ -33,6 +33,11 @@ pub trait PullRequestFeed: Send + Sync {
 
     /// Nobody follows the inbox: do nothing until told to work.
     fn rest(&self) -> impl Future<Output = ()> + Send;
+
+    /// These pull requests of the forge are open on a review screen, and no other: the whole set, each time it
+    /// changes. A feed keeps each of them as current as its forge allows, for as long as it is in the set.
+    /// The same set twice changes nothing.
+    fn look_at(&self, pull_requests: Vec<PullRequestId>) -> impl Future<Output = ()> + Send;
 
     /// Bring the forge up to date at once: I asked for a refresh, or came back to the window.
     fn ask_now(&self) -> impl Future<Output = ()> + Send;
