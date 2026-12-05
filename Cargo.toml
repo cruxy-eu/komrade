@@ -29,7 +29,7 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 futures = "0.3"
 tokio-stream = { version = "0.1", features = ["sync"] }
 clap = { version = "4", features = ["derive", "env"] }
-gix = { version = "0.90", default-features = false, features = ["worktree-mutation", "blocking-network-client", "parallel", "sha1"] }
+gix = { version = "0.90", default-features = false, features = ["worktree-mutation", "blocking-network-client", "blocking-http-transport-reqwest-native-tls", "blob-diff", "revision", "parallel", "sha1"] }
 serde = { version = "1", features = ["derive"] }
 toml = "0.8"
 thiserror = "2"
@@ -88,12 +88,14 @@ komrade_review = { path = "crates/komrade_review/komrade_review" }
 komrade_review_api = { path = "crates/komrade_review/komrade_review_api" }
 komrade_review_client = { path = "crates/komrade_review/komrade_review_client" }
 komrade_review_diff = { path = "crates/komrade_review/komrade_review_diff" }
+komrade_review_git = { path = "crates/komrade_review/komrade_review_git" }
 komrade_review_github = { path = "crates/komrade_review/komrade_review_github" }
 komrade_review_memory = { path = "crates/komrade_review/komrade_review_memory" }
 komrade_review_server = { path = "crates/komrade_review/komrade_review_server" }
 komrade-factory = { path = "crates/komrade-factory" }
 komrade-orchestrator = { path = "crates/komrade-orchestrator" }
 serde_json = "1"
+serde_urlencoded = "0.7"
 serde_yaml = "0.9"
 proptest = "1"
 which = "7"

@@ -196,7 +196,7 @@ pub(crate) fn of(inbox: &InboxState) -> (InboxView, Option<SelectedRow>) {
     };
     let selected = selected.map(|(_, row)| SelectedRow {
         row: RowId::new(&row.id),
-        pull_request: row.pull_request_ref(),
+        change: row.change_ref(),
     });
     (view, selected)
 }

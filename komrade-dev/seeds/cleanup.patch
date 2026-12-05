@@ -1,0 +1,23 @@
+diff --git a/src/legacy.rs b/src/legacy.rs
+deleted file mode 100644
+index 6e5d4c3..0000000
+--- a/src/legacy.rs
++++ /dev/null
+@@ -1,6 +0,0 @@
+-//! The first importer, which nothing calls any more.
+-
+-pub fn import(path: &str) -> Vec<String> {
+-    let text = std::fs::read_to_string(path).unwrap_or_default();
+-    text.lines().map(str::to_owned).collect()
+-}
+diff --git a/src/lib.rs b/src/lib.rs
+index 0a1b2c3..4d5e6f7 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -1,6 +1,5 @@
+ pub mod api;
+ pub mod auth;
+ pub mod http;
+-pub mod legacy;
+ pub mod server;
+ pub mod widgets;

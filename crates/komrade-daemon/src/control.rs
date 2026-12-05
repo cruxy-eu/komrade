@@ -26,7 +26,7 @@ pub enum ControlError {
     /// The event bus gave no subscription, so no event would be routed.
     #[error("the event bus cannot be reached")]
     BusUnreachable,
-    /// A feature could not be mounted on the control plane.
+    /// A feature, or the streams of its subjects, could not be mounted on the control plane.
     #[error("the feature `{feature}` could not be mounted")]
     NotMounted { feature: &'static str },
 }
@@ -53,7 +53,8 @@ impl Control {
         }
     }
 
-    /// A control plane that mounts review over `context`, with its events routed over `bus`.
+    /// A control plane that mounts review over `context`, with the stream of each of its changes,
+    /// and with its events routed over `bus`.
     ///
     /// Review's events go on the bus, and every event of the bus is [routed](route) from the moment this returns.
     ///
@@ -77,10 +78,10 @@ impl Control {
             .or_raise(|| ControlError::BusUnreachable)?;
         let run = RunId::from_random_bits(rand::random());
         let (review, events) = ReviewServer::start(context, run);
+        let not_mounted = || ControlError::NotMounted { feature: "review" };
         let mut plane = ControlPlane::new(configuration);
-        plane
-            .mount(review)
-            .or_raise(|| ControlError::NotMounted { feature: "review" })?;
+        plane.mount(review.clone()).or_raise(not_mounted)?;
+        plane.mount_subject(review).or_raise(not_mounted)?;
         tokio::spawn(put_on_bus(events, Arc::clone(&bus)));
         tokio::spawn(follow_bus(subscription));
         Ok(Self { plane })
@@ -143,8 +144,8 @@ mod tests {
     use komrade_review::{
         Attachment, BranchName, ChangeId, ForgeHost, RowId, RowsStated, SourceId, StatedRow,
     };
-    use komrade_review_client::ReviewClient;
-    use komrade_review_memory::{MemoryFeed, MemoryRows};
+    use komrade_review_client::{ChangeName, ReviewClient};
+    use komrade_review_memory::{MemoryClones, MemoryFeed, MemoryRows};
     use komrade_review_server::Titled;
     use tokio::net::UnixListener;
 
@@ -158,11 +159,17 @@ mod tests {
     struct Memory {
         row_sources: BTreeMap<SourceId, Titled<MemoryRows>>,
         forges: BTreeMap<ForgeHost, Titled<MemoryFeed>>,
+        clones: MemoryClones,
     }
 
     impl ReviewContext for Memory {
         type Rows = MemoryRows;
         type Forge = MemoryFeed;
+        type Clones = MemoryClones;
+
+        fn clones(&self) -> &MemoryClones {
+            &self.clones
+        }
 
         fn row_sources(&self) -> &BTreeMap<SourceId, Titled<MemoryRows>> {
             &self.row_sources
@@ -182,7 +189,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_follower_gets_the_rows_of_the_source_and_review_s_events_go_on_the_bus() {
+    async fn a_follower_gets_the_rows_of_the_source_and_a_change_of_them_and_review_s_events_go_on_the_bus()
+     {
         let dir = tempfile::tempdir().unwrap();
         let socket = dir.path().join("daemon.sock");
         let worktree = StatedRow {
@@ -207,6 +215,7 @@ mod tests {
                 Titled::new("Sessions", rows),
             )]),
             forges: BTreeMap::new(),
+            clones: MemoryClones::default(),
         };
         let bus = MemoryBus::default();
         let mut heard = bus.subscribe().await.unwrap();
@@ -237,5 +246,15 @@ mod tests {
             heard.next().await.unwrap(),
             FeatureEvent::Review(ReviewEvent::ChangeAppeared { change: change() })
         );
+
+        let name = ChangeName {
+            repository: WIDGETS.parse().unwrap(),
+            branch: BRANCH.to_owned(),
+        };
+        let mut of_the_change = client.follow_change(&name).await.unwrap();
+        let StreamMessage::Snapshot(snapshot) = of_the_change.next().await.unwrap() else {
+            panic!("the stream of a change starts with a snapshot");
+        };
+        assert_eq!(snapshot.state.summary.pull_request, None);
     }
 }

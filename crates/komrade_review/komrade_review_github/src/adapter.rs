@@ -7,15 +7,15 @@ use exn::Exn;
 use futures::StreamExt;
 use futures::stream::FuturesUnordered;
 use komrade_github::GitHubApi;
-use komrade_review::{Delivery, FeedError, PullRequestFeed};
+use komrade_review::{Delivery, FeedError, PullRequestFeed, PullRequestId};
 use tokio::sync::{Mutex, mpsc};
 
 use crate::feed::{Effect, Event, Feed, GitHubFeedConfig, Question};
 
 /// GitHub's feed: the open pull requests that I opened and the ones that ask for my review, as GitHub has them.
 ///
-/// It asks GitHub when it is told to work after a rest and when it is asked to, and at no other moment:
-/// it has no timer. Each time, it hands review the whole set, or why GitHub could not be asked.
+/// It asks GitHub when it is told to work after a rest, when someone starts to look at a pull request and when it
+/// is asked to, and at no other moment: it has no timer. Each time, it hands review the whole set, or why GitHub could not be asked.
 /// It rests until it is told to work.
 pub struct GitHubFeed {
     events: mpsc::UnboundedSender<Event>,
@@ -48,6 +48,10 @@ impl PullRequestFeed for GitHubFeed {
 
     async fn rest(&self) {
         self.tell(Event::Rest);
+    }
+
+    async fn look_at(&self, pull_requests: Vec<PullRequestId>) {
+        self.tell(Event::LookAt(pull_requests.into_iter().collect()));
     }
 
     async fn ask_now(&self) {

@@ -14,6 +14,9 @@ pub use remove::{
 mod remove_worktree;
 pub use remove_worktree::{RemoveWorktreeError, RemoveWorktreeOpts};
 
+mod remove_clone;
+pub use remove_clone::RemoveCloneError;
+
 mod prune;
 pub use prune::{PruneSessionsError, PruneSessionsOpts, PruneSessionsOutput};
 
@@ -405,13 +408,25 @@ impl<C: Context> Client<C> {
     /// - [`RemoveWorktreeError::UncommittedChanges`] — Worktree has uncommitted changes (unless forced).
     /// - [`RemoveWorktreeError::UnpushedCommits`] — Worktree has unpushed commits (unless forced).
     /// - [`RemoveWorktreeError::GitRequired`] — No git repository available.
-    /// - [`RemoveWorktreeError::WorktreeFailed`] — Git refused, e.g. for the main worktree.
+    /// - [`RemoveWorktreeError::Clone`] — It is a repository's own clone; see [`Client::remove_clone`].
+    /// - [`RemoveWorktreeError::WorktreeFailed`] — Git refused.
     pub fn remove_worktree(
         &self,
         path: &std::path::Path,
         opts: RemoveWorktreeOpts,
     ) -> Result<(), RemoveWorktreeError> {
         remove_worktree::remove_worktree(&self.context, path, opts)
+    }
+
+    /// Remove the clone at `path`, the whole directory with its `.git`,
+    /// and the shell opened for it. Needs no repository around it.
+    ///
+    /// # Errors
+    ///
+    /// - [`RemoveCloneError::NotAClone`] — Its `.git` is not a directory, e.g. a linked worktree.
+    /// - [`RemoveCloneError::RemoveFailed`] — The directory could not be removed.
+    pub fn remove_clone(&self, path: &std::path::Path) -> Result<(), RemoveCloneError> {
+        remove_clone::remove_clone(&self.context, path)
     }
 }
 

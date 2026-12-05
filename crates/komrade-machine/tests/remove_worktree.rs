@@ -64,15 +64,15 @@ fn force_removes_a_worktree_with_uncommitted_changes() {
 }
 
 #[test]
-fn refuses_the_main_worktree() {
+fn refuses_a_clone_even_when_forced() {
     let repo = TempRepo::new();
     let client = repo.client().build();
 
     let err = client
-        .remove_worktree(&repo.path, RemoveWorktreeOpts::default())
+        .remove_worktree(&repo.path, RemoveWorktreeOpts::default().force(true))
         .unwrap_err();
 
-    assert!(matches!(&*err, RemoveWorktreeError::WorktreeFailed(_)));
+    assert!(matches!(&*err, RemoveWorktreeError::Clone), "{err:?}");
     assert!(repo.path.exists());
 }
 

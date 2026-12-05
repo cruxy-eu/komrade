@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use komrade_hq_shell::{FilePath, RowId};
+use komrade_review_api::FetchFailure;
 use komrade_review_diff::{Cell, FileStatus, Hunk, Layout, LineKind, LineRange};
 
 use crate::files::{ListedFile, UnseenLines};
@@ -12,11 +13,17 @@ use crate::files::{ListedFile, UnseenLines};
 pub enum ChangeView {
     /// No row is selected.
     NoSelection,
-    /// The shown row has no pull request, so it names no change.
-    NoPullRequest,
-    /// Nothing said yet what the shown row changes.
+    /// The shown row names no branch, so it names no change, and there is nothing to compare.
+    NoBranch,
+    /// Review said nothing yet of the change that the shown row names.
     Waiting,
-    /// What was said of the shown row is no patch.
+    /// No forge knows a pull request of the change, so nobody names a head to read.
+    NoPullRequest,
+    /// The commits of the change are on their way.
+    Fetching,
+    /// The commits of the change cannot be fetched, and why.
+    Unavailable(FetchFailure),
+    /// What review said of the change is no patch.
     Unreadable,
     Files(FilesView),
 }

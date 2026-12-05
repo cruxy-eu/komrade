@@ -1,7 +1,8 @@
 //! The shell, driven as the app drives it: what happens to the window and its streams in, effects out.
 
 use komrade_hq_shell::{
-    Connection, Focus, Refusal, Screen, Shell, ShellEffect, ShellInput, Stream, Timestamp,
+    ChangeRef, Connection, Focus, Refusal, Screen, Shell, ShellEffect, ShellInput, Stream,
+    Timestamp,
 };
 
 fn morning() -> Timestamp {
@@ -96,4 +97,86 @@ fn the_keys_are_where_they_were_last_said_to_be() {
 
     shell.handle(ShellInput::Focused(Focus::Commands), morning());
     assert_eq!(shell.focus(), Focus::Commands);
+}
+
+/// The change of `branch` of widgets.
+fn change(branch: &str) -> ChangeRef {
+    ChangeRef {
+        repository: "example.com/acme/widgets".parse().unwrap(),
+        branch: branch.to_owned(),
+    }
+}
+
+#[test]
+fn a_window_follows_the_change_it_looks_at_and_another_one_when_it_looks_elsewhere() {
+    let mut shell = Shell::new();
+    assert_eq!(shell.looking(), None);
+
+    let looked = shell.handle(ShellInput::Looked(Some(change("one"))), morning());
+    assert_eq!(looked, [ShellEffect::LookAt(Some(change("one")))]);
+    assert_eq!(shell.looking(), Some(&change("one")));
+    assert_eq!(shell.connection(Stream::Change), Connection::Connecting);
+
+    // The same change again is the same look.
+    assert_eq!(
+        shell.handle(ShellInput::Looked(Some(change("one"))), morning()),
+        []
+    );
+    shell.handle(ShellInput::Heard(Stream::Change), morning());
+    assert_eq!(shell.connection(Stream::Change), Connection::Live);
+    assert_eq!(shell.heard_at(Stream::Change), Some(morning()));
+
+    let elsewhere = shell.handle(ShellInput::Looked(Some(change("two"))), noon());
+    assert_eq!(elsewhere, [ShellEffect::LookAt(Some(change("two")))]);
+    assert_eq!(shell.connection(Stream::Change), Connection::Connecting);
+    assert_eq!(shell.heard_at(Stream::Change), None);
+
+    let away = shell.handle(ShellInput::Looked(None), noon());
+    assert_eq!(away, [ShellEffect::LookAt(None)]);
+    assert_eq!(shell.looking(), None);
+}
+
+#[test]
+fn the_stream_of_a_change_that_ends_by_itself_is_opened_again_while_the_window_looks_at_it() {
+    let mut shell = Shell::new();
+    shell.handle(ShellInput::Looked(Some(change("one"))), morning());
+    shell.handle(ShellInput::Heard(Stream::Change), morning());
+
+    let ended = shell.handle(ShellInput::Ended(Stream::Change), noon());
+
+    assert_eq!(ended, [ShellEffect::LookAt(Some(change("one")))]);
+    assert_eq!(shell.connection(Stream::Change), Connection::Connecting);
+    // What it brought stays as old as it is.
+    assert_eq!(shell.heard_at(Stream::Change), Some(morning()));
+
+    shell.handle(ShellInput::Looked(None), noon());
+    assert_eq!(shell.handle(ShellInput::Ended(Stream::Change), noon()), []);
+}
+
+#[test]
+fn a_change_that_the_daemon_does_not_know_says_so_and_is_not_tried_again() {
+    let mut shell = Shell::new();
+    shell.handle(ShellInput::Looked(Some(change("one"))), morning());
+    let not_known = ShellInput::Refused {
+        stream: Stream::Change,
+        refusal: Refusal::NotKnown,
+    };
+
+    assert_eq!(shell.handle(not_known, morning()), []);
+
+    assert_eq!(shell.connection(Stream::Change), Connection::NotKnown);
+    // The inbox is another stream, and stands as it did.
+    assert_eq!(shell.connection(Stream::Inbox), Connection::Connecting);
+}
+
+#[test]
+fn coming_to_the_front_asks_once_whichever_streams_are_live() {
+    let mut shell = live();
+    shell.handle(ShellInput::Looked(Some(change("one"))), morning());
+    shell.handle(ShellInput::Heard(Stream::Change), morning());
+
+    assert_eq!(
+        shell.handle(ShellInput::WindowActivated, noon()),
+        [ShellEffect::Refresh(Stream::Inbox)]
+    );
 }

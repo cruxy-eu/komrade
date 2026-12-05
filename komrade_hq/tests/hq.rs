@@ -1,10 +1,11 @@
 //! The app as one state: what one feature says reaches the others, as the window drives it.
 
+use komrade_control_api::{Revision, RunId, Snapshot, StreamMessage};
 use komrade_hq::hq::{Command, Effect, Event, Hq, Input, Routed, fixtures, route};
 use komrade_hq_change::{ChangeCommand, ChangeEvent, ChangeInput, ChangeView, Subject};
 use komrade_hq_inbox::{InboxCommand, InboxEvent, SelectedRow};
 use komrade_hq_shell::{
-    Connection, FilePath, Focus, PullRequestRef, Refusal, RowId, ShellInput, Timestamp,
+    ChangeRef, Connection, FilePath, Focus, Refusal, RowId, ShellInput, Timestamp,
 };
 
 fn morning() -> Timestamp {
@@ -15,23 +16,27 @@ fn noon() -> Timestamp {
     "2026-01-01T12:00:00Z".parse().unwrap()
 }
 
-/// A window over the fixtures: their inbox, and what its pull requests change.
+/// A window over the fixtures: their inbox, and what the changes of its rows hold.
 fn over_the_fixtures() -> Hq {
     let mut hq = Hq::new();
     hq.handle(Input::Review(fixtures::snapshot()), morning());
-    for (row, files) in fixtures::files() {
-        hq.handle(Input::Files { row, files }, morning());
+    for said in fixtures::changes() {
+        hq.handle(said, morning());
     }
     hq
 }
 
-fn in_the_inbox(hq: &mut Hq, command: InboxCommand) {
+/// Runs a command of the inbox, and returns the change that the tasks were told to look at, when they were told.
+fn in_the_inbox(hq: &mut Hq, command: InboxCommand) -> Option<Option<ChangeRef>> {
     let effects = hq.handle(Input::Command(Command::Inbox(command)), morning());
-    assert_eq!(
-        effects,
-        [],
-        "a command of the inbox asks nothing of the tasks"
-    );
+    let mut looked = None;
+    for effect in effects {
+        match effect {
+            Effect::LookAt(change) => looked = Some(change),
+            other => panic!("a command of the inbox asks the tasks to look, and not {other:?}"),
+        }
+    }
+    looked
 }
 
 fn in_the_change(hq: &mut Hq, command: ChangeCommand) {
@@ -67,35 +72,47 @@ fn login() -> RowId {
     RowId::new("worktree:/work/acme/widgets/login")
 }
 
-/// The pull request on the branch of that row.
-fn its_pull_request() -> PullRequestRef {
-    PullRequestRef {
+/// The change that the branch of that row names.
+fn its_change() -> ChangeRef {
+    ChangeRef {
         repository: "example.com/acme/widgets".parse().unwrap(),
-        number: 12,
+        branch: "feature/login".to_owned(),
     }
 }
 
 #[test]
-fn the_selection_of_the_inbox_is_the_row_that_the_change_shows() {
-    let selected = |pull_request| {
+fn the_selection_of_the_inbox_is_the_row_that_the_change_shows_and_the_change_that_the_window_looks_at()
+ {
+    let selected = |change| {
         Event::Inbox(InboxEvent::Selected(Some(SelectedRow {
             row: login(),
-            pull_request,
+            change,
         })))
     };
-    let show = |subject| vec![Routed::Change(ChangeInput::Show(subject))];
+    let shown = |subject, looked| {
+        vec![
+            Routed::Change(ChangeInput::Show(subject)),
+            Routed::Shell(ShellInput::Looked(looked)),
+        ]
+    };
 
     assert_eq!(
-        route(selected(Some(its_pull_request()))),
-        show(Subject::PullRequest {
-            row: login(),
-            pull_request: its_pull_request(),
-        })
+        route(selected(Some(its_change()))),
+        shown(
+            Subject::Change {
+                row: login(),
+                change: its_change(),
+            },
+            Some(its_change())
+        )
     );
-    assert_eq!(route(selected(None)), show(Subject::Row { row: login() }));
+    assert_eq!(
+        route(selected(None)),
+        shown(Subject::Row { row: login() }, None)
+    );
     assert_eq!(
         route(Event::Inbox(InboxEvent::Selected(None))),
-        show(Subject::Nothing)
+        shown(Subject::Nothing, None)
     );
 }
 
@@ -171,12 +188,98 @@ fn every_pull_request_of_the_fixtures_has_files_that_read_and_no_other_row_has()
         in_the_inbox(&mut hq, InboxCommand::SelectRow { row: row.clone() });
         match (hq.view().change, has_pull_request) {
             (ChangeView::Files(files), true) => assert!(files.count > 0, "`{row}` changes a file"),
-            (ChangeView::NoPullRequest, false) => {}
+            (ChangeView::NoPullRequest | ChangeView::NoBranch, false) => {}
             (change, _) => panic!("`{row}` shows {change:?}"),
         }
     }
-    let with_pull_request = rows.iter().filter(|(_, has)| *has).count();
-    assert_eq!(fixtures::files().len(), with_pull_request);
+    assert!(rows.iter().any(|(_, has_pull_request)| !has_pull_request));
+}
+
+#[test]
+fn the_tasks_look_at_the_change_of_the_selected_row_and_at_none_when_no_row_is_selected() {
+    let mut hq = Hq::new();
+    let changes = komrade_hq_inbox::fixtures::changes();
+    let (first, second) = (&changes[0], &changes[1]);
+
+    // The first row of the inbox is selected as soon as there is one.
+    let arrived = hq.handle(Input::Review(fixtures::snapshot()), morning());
+    assert_eq!(arrived, [Effect::LookAt(Some(first.change.clone()))]);
+    assert_eq!(hq.view().change, &ChangeView::Waiting);
+    assert_eq!(hq.view().change_connection, Connection::Connecting);
+
+    let select =
+        |hq: &mut Hq, row: &RowId| in_the_inbox(hq, InboxCommand::SelectRow { row: row.clone() });
+    assert_eq!(
+        select(&mut hq, &first.row),
+        None,
+        "the same row is the same look"
+    );
+    assert_eq!(
+        select(&mut hq, &second.row),
+        Some(Some(second.change.clone()))
+    );
+
+    // An inbox with no row has no selection, and the window looks at no change.
+    let empty = StreamMessage::Resync(Snapshot {
+        run: RunId::from_random_bits(0),
+        revision: Revision::new(2),
+        state: komrade_review_client::Inbox::default(),
+    });
+    assert_eq!(
+        hq.handle(Input::Review(empty), noon()),
+        [Effect::LookAt(None)]
+    );
+    assert_eq!(hq.view().change, &ChangeView::NoSelection);
+}
+
+#[test]
+fn what_the_stream_of_the_looked_at_change_brings_is_shown_and_says_how_that_stream_stands() {
+    let mut hq = Hq::new();
+    hq.handle(Input::Review(fixtures::snapshot()), morning());
+    let said = komrade_hq_change::fixtures::changes().remove(0);
+    let row = komrade_hq_inbox::fixtures::changes()
+        .into_iter()
+        .find(|named| named.change == said.change)
+        .expect("a row of the fixtures names the change")
+        .row;
+    in_the_inbox(&mut hq, InboxCommand::SelectRow { row });
+    let change = said.change.clone();
+
+    // A change that the window looked at before says nothing of the stream that it follows now.
+    let other = komrade_hq_change::fixtures::changes().remove(1);
+    hq.handle(
+        Input::Change {
+            change: other.change,
+            message: Box::new(other.message),
+        },
+        morning(),
+    );
+    assert_eq!(hq.view().change_connection, Connection::Connecting);
+
+    let content = Input::Change {
+        change: change.clone(),
+        message: Box::new(said.message),
+    };
+    assert_eq!(hq.handle(content, noon()), []);
+    let view = hq.view();
+    assert_eq!(view.change_connection, Connection::Live);
+    assert!(matches!(view.change, ChangeView::Files(_)));
+
+    // A stream that ends by itself is opened again, and one of a change that review does not know is not.
+    let ended = Input::ChangeEnded {
+        change: change.clone(),
+    };
+    assert_eq!(
+        hq.handle(ended, noon()),
+        [Effect::LookAt(Some(change.clone()))]
+    );
+    assert_eq!(hq.view().change_connection, Connection::Connecting);
+    let not_known = Input::ChangeRefused {
+        change,
+        refusal: Refusal::NotKnown,
+    };
+    assert_eq!(hq.handle(not_known, noon()), []);
+    assert_eq!(hq.view().change_connection, Connection::NotKnown);
 }
 
 #[test]

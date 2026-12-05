@@ -1,10 +1,12 @@
-//! The live stream of a feature: a snapshot, then every change, and a resync when a client fell behind.
+//! The live stream of a feature or of one of its subjects: a snapshot, then every change, and a resync when a client
+//! fell behind.
 
 use serde::{Deserialize, Serialize};
 
 use crate::{Revision, RunId};
 
-/// One message of the live stream of a feature, from the control plane to a client.
+/// One message of the live stream of a feature, or of one of its [subjects](crate::Subject), from the control plane
+/// to a client.
 ///
 /// | Message | Carries |
 /// |---|---|

@@ -1,4 +1,4 @@
-//! The features that a control server serves, each behind one shape that knows no feature.
+//! The features that a control server serves, and the kinds of subject of each, behind shapes that know no feature.
 
 use std::collections::BTreeMap;
 use std::pin::Pin;
@@ -6,16 +6,19 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use axum::body::Bytes;
 use axum::extract::ws::WebSocket;
-use komrade_control_api::{AnyOperation, Feature, RequestError, RequestedOperation};
+use komrade_control_api::{AnyOperation, Feature, RequestError, RequestedOperation, Subject};
 
 use crate::feature::{Outcome, Reply};
-use crate::stream::{self, StreamContext};
-use crate::{ControlServerConfiguration, FeatureServer, MountError};
+use crate::stream::{self, FeatureStream, StreamContext, SubjectStream};
+use crate::{
+    ControlServerConfiguration, FeatureServer, MountError, MountSubjectError, SubjectServer,
+};
 
 /// The features that a control server serves, and what it is configured with.
 ///
-/// The daemon mounts each feature once, and hands the plane to [`ControlServer::start`](crate::ControlServer::start).
-/// A request to a feature that is not mounted is answered with `501 Not Implemented`.
+/// The daemon mounts each feature once, with each kind of subject that the feature serves a stream of,
+/// and hands the plane to [`ControlServer::start`](crate::ControlServer::start).
+/// A request to a feature or to a kind of subject that is not mounted is answered with `501 Not Implemented`.
 ///
 /// ```
 /// use komrade_control_server::{ControlPlane, ControlServerConfiguration};
@@ -26,6 +29,8 @@ use crate::{ControlServerConfiguration, FeatureServer, MountError};
 pub struct ControlPlane {
     pub(crate) configuration: ControlServerConfiguration,
     pub(crate) features: BTreeMap<&'static str, Arc<dyn Mounted>>,
+    /// The kinds of subject that are mounted, each under the name of its feature and its kind.
+    pub(crate) subjects: BTreeMap<(&'static str, &'static str), Arc<dyn MountedKind>>,
 }
 
 impl ControlPlane {
@@ -34,6 +39,7 @@ impl ControlPlane {
         Self {
             configuration,
             features: BTreeMap::new(),
+            subjects: BTreeMap::new(),
         }
     }
 
@@ -45,11 +51,7 @@ impl ControlPlane {
     /// and [`MountError::Malformed`] when the name is no segment of a path.
     pub fn mount<F: FeatureServer>(&mut self, feature: F) -> Result<(), MountError> {
         let name = <F::Feature as Feature>::NAME;
-        let well_formed = !name.is_empty()
-            && name
-                .bytes()
-                .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-');
-        if !well_formed {
+        if !is_segment(name) {
             return Err(MountError::Malformed { feature: name });
         }
         if self.features.contains_key(name) {
@@ -63,10 +65,52 @@ impl ControlPlane {
         Ok(())
     }
 
+    /// Mounts the streams of one kind of subject, under the name of its feature and its
+    /// [kind](Subject::KIND): `GET /api/<feature>/subjects/<kind>/stream`.
+    ///
+    /// A feature mounts each kind of subject it serves, next to [itself](Self::mount).
+    ///
+    /// # Errors
+    ///
+    /// [`MountSubjectError::Taken`] when that kind of that feature is mounted already,
+    /// and [`MountSubjectError::Malformed`] when the name of the feature or the kind is no segment of a path.
+    pub fn mount_subject<S: SubjectServer>(
+        &mut self,
+        subjects: S,
+    ) -> Result<(), MountSubjectError> {
+        let feature = <<S::Subject as Subject>::Feature as Feature>::NAME;
+        let kind = <S::Subject as Subject>::KIND;
+        if !is_segment(feature) || !is_segment(kind) {
+            return Err(MountSubjectError::Malformed { feature, kind });
+        }
+        if self.subjects.contains_key(&(feature, kind)) {
+            return Err(MountSubjectError::Taken { feature, kind });
+        }
+        let mounted = MountedSubjects {
+            server: subjects,
+            followers: Mutex::new(BTreeMap::new()),
+        };
+        self.subjects.insert((feature, kind), Arc::new(mounted));
+        Ok(())
+    }
+
     /// The names of the features it serves.
     pub fn features(&self) -> impl Iterator<Item = &'static str> + '_ {
         self.features.keys().copied()
     }
+
+    /// The kinds of subject it serves the streams of, each with the name of its feature first.
+    pub fn subjects(&self) -> impl Iterator<Item = (&'static str, &'static str)> + '_ {
+        self.subjects.keys().copied()
+    }
+}
+
+/// Whether `name` is one segment of a path: lowercase letters, digits and `-`, and at least one.
+fn is_segment(name: &str) -> bool {
+    !name.is_empty()
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
 }
 
 /// A boxed future, which a feature of any type returns behind [`Mounted`].
@@ -142,6 +186,7 @@ impl<F: FeatureServer> Mounted for MountedFeature<F> {
                 return Answer::Refused(RequestError::NotServed {
                     feature: feature.to_owned(),
                     operation: Some(requested.operation),
+                    subject: None,
                 });
             }
             match serde_json::from_slice(&body) {
@@ -157,6 +202,84 @@ impl<F: FeatureServer> Mounted for MountedFeature<F> {
     }
 
     fn follow(self: Arc<Self>, socket: WebSocket, context: StreamContext) -> Boxed<'static, ()> {
-        Box::pin(stream::serve(self, socket, context))
+        Box::pin(stream::serve(FeatureStream(self), socket, context))
+    }
+}
+
+/// The stream of one subject, which is served once its request has become a WebSocket.
+pub(crate) type Opening = Box<dyn FnOnce(WebSocket, StreamContext) -> Boxed<'static, ()> + Send>;
+
+/// The mounted streams of one kind of subject, of whichever type.
+pub(crate) trait MountedKind: Send + Sync {
+    /// Reads `query` as the name of a subject of the kind, and returns what serves the stream of one follower of it.
+    fn open(self: Arc<Self>, query: &str) -> Result<Opening, RequestError>;
+}
+
+/// One kind of subject, with the count of the followers of each subject that has any.
+pub(crate) struct MountedSubjects<S: SubjectServer> {
+    pub(crate) server: S,
+    followers: Mutex<BTreeMap<<S::Subject as Subject>::Name, usize>>,
+}
+
+impl<S: SubjectServer> MountedSubjects<S> {
+    /// A follower of `subject` arrived. It counts until the returned guard is dropped.
+    pub(crate) fn arrive(
+        self: &Arc<Self>,
+        subject: &<S::Subject as Subject>::Name,
+    ) -> CountedSubject<S> {
+        self.count(subject, |followers| followers + 1);
+        CountedSubject {
+            mounted: Arc::clone(self),
+            subject: subject.clone(),
+        }
+    }
+
+    /// Changes the count of `subject`, and tells the feature while it holds the counts, so the feature hears in
+    /// order.
+    fn count(&self, subject: &<S::Subject as Subject>::Name, change: impl FnOnce(usize) -> usize) {
+        let mut counts = self
+            .followers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let followers = change(counts.get(subject).copied().unwrap_or(0));
+        if followers == 0 {
+            counts.remove(subject);
+        } else {
+            counts.insert(subject.clone(), followers);
+        }
+        self.server.followers_changed(subject, followers);
+    }
+}
+
+/// One follower of one subject, which counts while it lives.
+pub(crate) struct CountedSubject<S: SubjectServer> {
+    mounted: Arc<MountedSubjects<S>>,
+    subject: <S::Subject as Subject>::Name,
+}
+
+impl<S: SubjectServer> Drop for CountedSubject<S> {
+    fn drop(&mut self) {
+        self.mounted
+            .count(&self.subject, |followers| followers.saturating_sub(1));
+    }
+}
+
+impl<S: SubjectServer> MountedKind for MountedSubjects<S> {
+    fn open(self: Arc<Self>, query: &str) -> Result<Opening, RequestError> {
+        let subject = serde_urlencoded::from_str::<<S::Subject as Subject>::Name>(query).map_err(
+            |error| RequestError::Unreadable {
+                reason: format!(
+                    "the query names no subject of the kind `{}`: {error}",
+                    <S::Subject as Subject>::KIND
+                ),
+            },
+        )?;
+        Ok(Box::new(move |socket, context| {
+            let stream = SubjectStream {
+                mounted: self,
+                subject,
+            };
+            Box::pin(stream::serve(stream, socket, context))
+        }))
     }
 }

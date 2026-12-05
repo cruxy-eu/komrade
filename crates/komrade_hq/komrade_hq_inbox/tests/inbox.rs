@@ -6,7 +6,7 @@ use komrade_hq_inbox::{
     InboxMessage, InboxState, InboxView, KEYMAP, RowIcon, SearchView, SelectedRow, StackView,
     fixtures,
 };
-use komrade_hq_shell::{Focus, PullRequestRef, RowId, command_for};
+use komrade_hq_shell::{ChangeRef, Focus, RowId, command_for};
 use komrade_kernel::SessionId;
 use komrade_review_api::{
     Attachment, Checks, Concern, Group, Inbox, InboxChange, PullRequest, Row, Source, SourceStatus,
@@ -116,19 +116,19 @@ fn command(inbox: &mut InboxState, command: InboxCommand) -> Vec<InboxEvent> {
     inbox.handle(InboxInput::Command(command))
 }
 
-/// What the rest of the app knows of a selected row that has no pull request.
+/// What the rest of the app knows of a selected row that names no branch.
 fn selected_row(row: &str) -> InboxEvent {
     InboxEvent::Selected(Some(SelectedRow {
         row: RowId::new(row),
-        pull_request: None,
+        change: None,
     }))
 }
 
-/// What names the pull request `number` of the repository that every branch of these tests is in.
-fn pull_request_ref(number: u64) -> PullRequestRef {
-    PullRequestRef {
+/// What names the change of `branch` in the repository that every branch of these tests is in.
+fn change_ref(branch: &str) -> ChangeRef {
+    ChangeRef {
         repository: WIDGETS.parse().unwrap(),
-        number,
+        branch: branch.to_owned(),
     }
 }
 
@@ -643,11 +643,11 @@ fn closing_a_search_puts_the_keys_back_in_the_list() {
 }
 
 #[test]
-fn the_selection_that_moves_is_said_once_with_the_pull_request_of_its_row() {
+fn the_selection_that_moves_is_said_once_with_the_change_that_its_row_names() {
     let mut inbox = holding(login_and_scratch());
     let login = InboxEvent::Selected(Some(SelectedRow {
         row: RowId::new(LOGIN),
-        pull_request: Some(pull_request_ref(LOGIN_PULL_REQUEST)),
+        change: Some(change_ref("feat/login")),
     }));
 
     assert_eq!(command(&mut inbox, InboxCommand::PreviousRow), []);
@@ -659,7 +659,7 @@ fn the_selection_that_moves_is_said_once_with_the_pull_request_of_its_row() {
 }
 
 #[test]
-fn a_selected_row_that_gets_a_pull_request_is_said_again_and_so_is_a_selection_that_ends() {
+fn a_selected_row_that_comes_to_name_a_change_is_said_again_and_so_is_a_selection_that_ends() {
     const NUMBER: u64 = 7;
     let on_its_branch = Row {
         attachments: vec![branch("feat/scratch", None)],
@@ -675,23 +675,30 @@ fn a_selected_row_that_gets_a_pull_request_is_said_again_and_so_is_a_selection_t
     let mut inbox = holding(vec![group(
         WIDGETS_GROUP,
         "acme/widgets",
-        vec![on_its_branch],
+        vec![row(SCRATCH)],
     )]);
 
     let events = inbox.handle(InboxInput::Review(group_changed(
         SECOND_REVISION,
-        group(WIDGETS_GROUP, "acme/widgets", vec![with_pull_request]),
+        group(WIDGETS_GROUP, "acme/widgets", vec![on_its_branch]),
     )));
     assert_eq!(
         events,
         [InboxEvent::Selected(Some(SelectedRow {
             row: RowId::new(SCRATCH),
-            pull_request: Some(pull_request_ref(NUMBER)),
+            change: Some(change_ref("feat/scratch")),
         }))]
     );
 
+    // Its pull request is what the stream of its change says: the row names the same change with it.
+    let events = inbox.handle(InboxInput::Review(group_changed(
+        THIRD_REVISION,
+        group(WIDGETS_GROUP, "acme/widgets", vec![with_pull_request]),
+    )));
+    assert_eq!(events, []);
+
     let events = inbox.handle(InboxInput::Review(StreamMessage::Change(Change {
-        revision: Revision::new(THIRD_REVISION),
+        revision: Revision::new(THIRD_REVISION + 1),
         change: InboxChange::GroupRemoved {
             group: WIDGETS_GROUP.to_owned(),
         },

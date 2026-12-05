@@ -28,4 +28,4 @@ komrade_review_client.workspace = true
 komrade-kernel.workspace = true
 komrade_review_memory.workspace = true
 tempfile.workspace = true
-tokio = { workspace = true, features = ["macros", "rt", "net", "sync"] }
+tokio = { workspace = true, features = ["macros", "rt", "net", "sync", "time"] }

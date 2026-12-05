@@ -79,8 +79,8 @@ flowchart LR
   S21 --> S28
 ```
 
-Steps 1 to 3 and 6 to 10 are built.
-Steps 11, 12 and 16 wait for nothing that is not built, and neither do steps 4 and 5, so they can be built side by side.
+Steps 1 to 3 and 6 to 15 are built.
+Steps 16 and 22 wait for nothing that is not built, and neither do steps 4 and 5, so they can be built side by side.
 
 ## Milestone 1: what my sessions changed
 
@@ -267,6 +267,9 @@ There is one screen, and it is about the selected row, so selecting a row opens 
 Tom approved it on 2026-12-04, and [what he settled](open-questions.md#by-tom) holds its choices.
 Open the file in a browser.
 
+Steps 11 to 15 are built: over a daemon, the selected row shows its real diff when its branch has a pull request.
+The page was drawn before that, and still marks them as planned.
+
 | The selected row | The screen shows | Its diff is read |
 |---|---|---|
 | Names no branch: a row with nothing attached, a worktree with no branch, or a worktree of a clone whose remote names no repository. | The row itself: what is attached to it, and that it names no branch, so there is nothing to compare. Nothing is followed, fetched or marked for it. | Nowhere. |
@@ -295,6 +298,8 @@ Every piece reaches the app on a stream of the control plane, and none of them h
 
 ### 11. Subject streams on the control plane
 
+Built, in #113.
+
 Delivers:
 
 - `komrade_control_api`: the `Subject` trait, which ties a subject of a feature to what names it, to its state and to the change that its stream carries.
@@ -310,6 +315,10 @@ Depends on: 6.
 It can be built at any moment.
 
 ### 12. Review's clones
+
+Built, in #114.
+The clones are reached through `GitBackend::open_clone` and `GitClone` of `komrade-git`, over gitoxide.
+A fetch gets in to a forge as its `Access` says, by host: as the user, `User`, unless it is set to komrade's own, `Own`.
 
 Delivers:
 
@@ -333,6 +342,8 @@ It can be built next to step 11.
 
 ### 13. The change as a subject of review
 
+Built, in #115.
+
 Delivers:
 
 - In `komrade_review`: which changes someone follows, and what one change is now, worked out from what review holds: its branch and its base, its pull request when a forge delivered one, its place in its stack, and how current its forge is.
@@ -354,6 +365,8 @@ Depends on: 10 and 11.
 
 ### 14. The files of a change, from git
 
+Built, in #116.
+
 Delivers:
 
 - In `komrade_review`: when a head is fetched.
@@ -372,6 +385,8 @@ A change with no pull request says that no forge knows a pull request of it, unt
 Depends on: 12 and 13.
 
 ### 15. The app shows the change I look at
+
+Built, in #117.
 
 Delivers:
 

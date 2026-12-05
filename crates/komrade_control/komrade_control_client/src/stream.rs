@@ -1,16 +1,17 @@
-//! The live stream of one feature, as one client follows it.
+//! The live streams that one client follows: the one of a feature, and the one of a subject.
 
 use std::marker::PhantomData;
 
 use exn::{Exn, ResultExt};
 use futures::{SinkExt, StreamExt};
-use komrade_control_api::{Feature, StreamMessage};
+use komrade_control_api::{Feature, StreamMessage, Subject};
+use serde::de::DeserializeOwned;
 use tokio::net::UnixStream;
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::Message;
 
-use crate::StreamError;
-use crate::exchange::{closed, read_message};
+use crate::exchange::{StreamEnd, read_message};
+use crate::{StreamError, SubjectStreamError};
 
 /// The live stream of the feature `F`: the snapshot first, then every change, and a resync when the client fell
 /// behind.
@@ -23,17 +24,14 @@ use crate::exchange::{closed, read_message};
 /// The stream answers while its caller waits for its [next message](Self::next).
 /// A caller that stops reading for longer than that interval is taken for gone: the daemon ends the stream.
 pub struct LiveStream<F: Feature> {
-    socket: WebSocketStream<UnixStream>,
-    /// Why the stream ended, which every later call returns.
-    ended: Option<StreamError>,
+    frames: Frames<StreamError>,
     feature: PhantomData<fn() -> F>,
 }
 
 impl<F: Feature> LiveStream<F> {
     pub(crate) fn new(socket: WebSocketStream<UnixStream>) -> Self {
         Self {
-            socket,
-            ended: None,
+            frames: Frames::new(socket),
             feature: PhantomData,
         }
     }
@@ -47,6 +45,75 @@ impl<F: Feature> LiveStream<F> {
     /// and [`StreamError::Unreadable`] when a message is none that the client knows: the daemon is newer.
     /// The stream then ends, and every later call returns the same error.
     pub async fn next(&mut self) -> exn::Result<StreamMessage<F::State, F::Change>, StreamError> {
+        self.frames.next().await
+    }
+
+    /// Ends the stream, and tells the daemon so. Letting go of the stream ends it too, without a word.
+    pub async fn close(self) {
+        self.frames.close().await;
+    }
+}
+
+/// The live stream of one subject of the kind `S`: its snapshot first, then every change of it, and a resync when
+/// the client fell behind.
+///
+/// It carries the messages of a [`LiveStream`], with revisions that count for this one subject, and it ends and
+/// answers pings the same way.
+/// Following it is how a client says that it looks at the subject, and the daemon works on the subject for as long
+/// as someone does: a client that looks elsewhere [closes](Self::close) the stream, or lets go of it.
+pub struct SubjectStream<S: Subject> {
+    frames: Frames<SubjectStreamError>,
+    subject: PhantomData<fn() -> S>,
+}
+
+impl<S: Subject> SubjectStream<S> {
+    pub(crate) fn new(socket: WebSocketStream<UnixStream>) -> Self {
+        Self {
+            frames: Frames::new(socket),
+            subject: PhantomData,
+        }
+    }
+
+    /// The next message. Waits as long as it takes.
+    ///
+    /// # Errors
+    ///
+    /// [`SubjectStreamError::NotKnown`] when the feature does not know the subject,
+    /// [`SubjectStreamError::Unreachable`] when the stream broke,
+    /// [`SubjectStreamError::Stopped`] when the daemon stops,
+    /// [`SubjectStreamError::Closed`] when the daemon closed it for another reason,
+    /// and [`SubjectStreamError::Unreadable`] when a message is none that the client knows: the daemon is newer.
+    /// The stream then ends, and every later call returns the same error.
+    pub async fn next(
+        &mut self,
+    ) -> exn::Result<StreamMessage<S::State, S::Change>, SubjectStreamError> {
+        self.frames.next().await
+    }
+
+    /// Ends the stream, and tells the daemon so. Letting go of the stream ends it too, without a word.
+    pub async fn close(self) {
+        self.frames.close().await;
+    }
+}
+
+/// The frames of one stream, of whichever state, which ends with an `E`.
+struct Frames<E> {
+    socket: WebSocketStream<UnixStream>,
+    /// Why the stream ended, which every later call returns.
+    ended: Option<E>,
+}
+
+impl<E: StreamEnd> Frames<E> {
+    fn new(socket: WebSocketStream<UnixStream>) -> Self {
+        Self {
+            socket,
+            ended: None,
+        }
+    }
+
+    async fn next<State: DeserializeOwned, Change: DeserializeOwned>(
+        &mut self,
+    ) -> exn::Result<StreamMessage<State, Change>, E> {
         if let Some(error) = &self.ended {
             return Err(Exn::new(error.clone()));
         }
@@ -57,26 +124,27 @@ impl<F: Feature> LiveStream<F> {
         message
     }
 
-    async fn receive(&mut self) -> exn::Result<StreamMessage<F::State, F::Change>, StreamError> {
+    async fn receive<State: DeserializeOwned, Change: DeserializeOwned>(
+        &mut self,
+    ) -> exn::Result<StreamMessage<State, Change>, E> {
         loop {
             let Some(frame) = self.socket.next().await else {
-                exn::bail!(StreamError::Unreachable);
+                exn::bail!(E::unreachable());
             };
-            match frame.or_raise(|| StreamError::Unreachable)? {
-                Message::Text(text) => return read_message::<F>(text.as_str()),
-                Message::Binary(_) => exn::bail!(StreamError::Unreadable),
+            match frame.or_raise(E::unreachable)? {
+                Message::Text(text) => return read_message(text.as_str()),
+                Message::Binary(_) => exn::bail!(E::unreadable()),
                 Message::Close(Some(frame)) => {
-                    exn::bail!(closed(frame.code.into(), frame.reason.as_str()))
+                    exn::bail!(E::closed(frame.code.into(), frame.reason.as_str()))
                 }
-                Message::Close(None) => exn::bail!(StreamError::Unreachable),
+                Message::Close(None) => exn::bail!(E::unreachable()),
                 // The WebSocket answers a ping itself.
                 Message::Ping(_) | Message::Pong(_) | Message::Frame(_) => {}
             }
         }
     }
 
-    /// Ends the stream, and tells the daemon so. Letting go of the stream ends it too, without a word.
-    pub async fn close(mut self) {
+    async fn close(mut self) {
         if self.socket.send(Message::Close(None)).await.is_err() {
             return;
         }

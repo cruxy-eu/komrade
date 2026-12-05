@@ -20,7 +20,8 @@ use crate::app::{HEIGHT, WIDTH, feed};
 use crate::hq::Command;
 use crate::window::{Feed, HqWindow};
 
-/// How long a window that follows a daemon waits for its inbox before it is drawn.
+/// How long a window that follows a daemon waits for what the daemon says before it is drawn: for its inbox, and
+/// for the change of the row that the keys selected.
 const SETTLES_IN: Duration = Duration::from_secs(2);
 
 /// Why the window was not drawn into an image.
@@ -91,12 +92,19 @@ pub fn draw(
     }
     // One update for each key: what a key sets off is done when its update ends, and the frame after it says
     // where the next key goes.
+    let pressed_a_key = !keys.is_empty();
     for key in keys {
         cx.update_window(window, |_, window, cx| {
             window.draw(cx).clear(cx);
             window.dispatch_keystroke(key, cx);
         })
         .map_err(not_drawn)?;
+        cx.run_until_parked();
+    }
+    if follows_a_daemon && pressed_a_key {
+        // A key may have brought the selection to another row, and what the daemon says of the change of that row
+        // arrives from another thread, as its inbox did.
+        std::thread::sleep(SETTLES_IN);
         cx.run_until_parked();
     }
     cx.update_window(window, |_, window, cx| window.draw(cx).clear(cx))

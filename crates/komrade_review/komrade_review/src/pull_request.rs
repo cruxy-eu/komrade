@@ -4,6 +4,13 @@ use komrade_kernel::Repository;
 
 use crate::vocabulary::{BranchName, CommitId, ForgeHost, PullRequestNumber, Timestamp};
 
+/// A pull request, by its repository and its number there.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct PullRequestId {
+    pub repository: Repository,
+    pub number: PullRequestNumber,
+}
+
 /// What a forge knows of one open pull request.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PullRequestSummary {
@@ -34,6 +41,16 @@ pub struct PullRequestSummary {
     pub fetch: FetchSource,
     /// Its place in a stack of pull requests, when its forge keeps it in one.
     pub stack: Option<ForgeStack>,
+}
+
+impl PullRequestSummary {
+    /// What names the pull request.
+    pub fn id(&self) -> PullRequestId {
+        PullRequestId {
+            repository: self.repository.clone(),
+            number: self.number,
+        }
+    }
 }
 
 /// The place of a pull request in a stack of pull requests, as its forge keeps one.

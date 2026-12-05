@@ -1,5 +1,6 @@
 //! The JSON of everything that the control plane carries for any feature:
-//! the request envelope, `RequestError` and every message of a live stream.
+//! the request envelope, `RequestError` and every message of a live stream,
+//! and the query that names a subject.
 //!
 //! A small feature of the tests' own stands in for a real one.
 
@@ -7,7 +8,7 @@ use std::collections::BTreeSet;
 
 use komrade_control_api::{
     AnyOperation, Change, Feature, Operation, OperationRequest, RequestError, RequestedOperation,
-    Revision, RunId, Snapshot, StreamMessage,
+    Revision, RunId, SUBJECT_NOT_KNOWN, Snapshot, StreamMessage, Subject,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -79,6 +80,34 @@ enum NoteChange {
 }
 
 type NoteMessage = StreamMessage<NoteState, NoteChange>;
+
+/// One note, as a subject of the feature.
+struct Note;
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+struct NoteName {
+    folder: String,
+    name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+struct NoteText {
+    text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "change", rename_all = "kebab-case")]
+enum NoteTextChange {
+    TextChanged { text: String },
+}
+
+impl Subject for Note {
+    type Feature = Notes;
+    const KIND: &'static str = "note";
+    type Name = NoteName;
+    type State = NoteText;
+    type Change = NoteTextChange;
+}
 
 const RUN: RunId = RunId::from_random_bits(0x9f86_d081_884c_7d65);
 
@@ -212,6 +241,7 @@ mod request_errors {
         let error = RequestError::NotServed {
             feature: Notes::NAME.to_owned(),
             operation: None,
+            subject: None,
         };
 
         let form = json!({ "error": "not-served", "feature": "notes" });
@@ -234,6 +264,7 @@ mod request_errors {
         let error = RequestError::NotServed {
             feature: Notes::NAME.to_owned(),
             operation: Some("remove-note".to_owned()),
+            subject: None,
         };
 
         let form = json!({ "error": "not-served", "feature": "notes", "operation": "remove-note" });
@@ -248,6 +279,29 @@ mod request_errors {
         assert_eq!(
             error.to_string(),
             "the feature `notes` does not serve the operation `remove-note`"
+        );
+    }
+
+    #[test]
+    fn a_kind_of_subject_that_the_feature_serves_no_stream_of_is_named() {
+        let error = RequestError::NotServed {
+            feature: Notes::NAME.to_owned(),
+            operation: None,
+            subject: Some("folder".to_owned()),
+        };
+
+        let form = json!({ "error": "not-served", "feature": "notes", "subject": "folder" });
+        assert_eq!(
+            serde_json::to_value(&error).expect("a request error has a form"),
+            form
+        );
+        assert_eq!(
+            serde_json::from_value::<RequestError>(form).expect("a request error"),
+            error
+        );
+        assert_eq!(
+            error.to_string(),
+            "the feature `notes` serves no stream of a subject of the kind `folder`"
         );
     }
 
@@ -375,5 +429,75 @@ mod stream_messages {
                 .contains("a run ID is 16 lowercase hex digits"),
             "{error}"
         );
+    }
+}
+
+mod subjects {
+    use super::*;
+
+    type NoteTextMessage = StreamMessage<<Note as Subject>::State, <Note as Subject>::Change>;
+
+    fn name() -> NoteName {
+        NoteName {
+            folder: "work/today".to_owned(),
+            name: "first & last".to_owned(),
+        }
+    }
+
+    #[test]
+    fn a_name_travels_as_a_query_with_a_key_for_each_field() {
+        let query = serde_urlencoded::to_string(name()).expect("a name has a query form");
+
+        assert_eq!(query, "folder=work%2Ftoday&name=first+%26+last");
+        assert_eq!(
+            serde_urlencoded::from_str::<NoteName>(&query).expect("a name"),
+            name()
+        );
+    }
+
+    #[test]
+    fn a_query_that_lacks_a_field_is_no_name() {
+        assert!(serde_urlencoded::from_str::<NoteName>("name=first").is_err());
+    }
+
+    #[test]
+    fn the_stream_of_a_subject_carries_the_messages_of_a_live_stream() {
+        let snapshot = json!({
+            "message": "snapshot",
+            "run": "9f86d081884c7d65",
+            "revision": 3,
+            "state": { "text": "some text" },
+        });
+        let change = json!({
+            "message": "change",
+            "revision": 4,
+            "change": { "change": "text-changed", "text": "another text" },
+        });
+
+        assert_eq!(
+            serde_json::from_value::<NoteTextMessage>(snapshot).expect("a message"),
+            StreamMessage::Snapshot(Snapshot {
+                run: RUN,
+                revision: Revision::new(3),
+                state: NoteText {
+                    text: "some text".to_owned()
+                },
+            })
+        );
+        assert_eq!(
+            serde_json::from_value::<NoteTextMessage>(change).expect("a message"),
+            StreamMessage::Change(Change {
+                revision: Revision::new(4),
+                change: NoteTextChange::TextChanged {
+                    text: "another text".to_owned()
+                },
+            })
+        );
+    }
+
+    #[test]
+    fn a_subject_that_is_not_known_closes_with_a_code_of_the_application() {
+        assert_eq!(SUBJECT_NOT_KNOWN, 4404);
+        assert!((4000..5000).contains(&SUBJECT_NOT_KNOWN));
     }
 }

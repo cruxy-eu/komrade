@@ -1,4 +1,5 @@
-//! The live stream of one follower: its snapshot, the changes after it, a resync when it fell behind, and the pings.
+//! The live stream of one follower, of a feature or of one subject: its snapshot, the changes after it, a resync when
+//! it fell behind, and the pings.
 
 use std::convert::Infallible;
 use std::pin::pin;
@@ -8,17 +9,17 @@ use axum::body::Bytes;
 use axum::extract::ws::{CloseFrame, Message, WebSocket, close_code};
 use futures::stream::{SplitSink, SplitStream};
 use futures::{SinkExt, StreamExt};
-use komrade_control_api::{Change, Feature, Snapshot, StreamMessage};
+use komrade_control_api::{Change, Feature, SUBJECT_NOT_KNOWN, Snapshot, StreamMessage, Subject};
 use serde::Serialize;
 use tokio::sync::watch;
 use tokio::time::Instant;
 
 use crate::backlog::Next;
 use crate::liveness::{Liveness, PingDue};
-use crate::plane::MountedFeature;
+use crate::plane::{Counted, CountedSubject, MountedFeature, MountedSubjects};
 use crate::publisher::Following;
 use crate::server::stopped;
-use crate::{FeatureServer, PingInterval, StreamBacklog};
+use crate::{FeatureServer, PingInterval, StreamBacklog, SubjectServer, SubjectSnapshotError};
 
 /// What every stream of one server shares.
 #[derive(Clone)]
@@ -47,7 +48,7 @@ impl Drop for Open {
 }
 
 /// Why a stream ended.
-enum End {
+pub(crate) enum End {
     /// The client closed it, or its connection went away.
     Client,
     /// The client answered no ping, or took no message, for a whole interval.
@@ -56,23 +57,116 @@ enum End {
     Stopping,
     /// The feature gave no snapshot.
     NoSnapshot,
+    /// The feature does not know the subject of the stream.
+    NotKnown,
     /// A message has no JSON form.
     Unwritable,
 }
 
 type Sender = SplitSink<WebSocket, Message>;
 
-/// Serves the live stream of one follower of `mounted` over `socket`, until one side ends it.
-pub(crate) async fn serve<F: FeatureServer>(
-    mounted: Arc<MountedFeature<F>>,
-    socket: WebSocket,
-    context: StreamContext,
-) {
+/// The live state that one stream carries: the one of a feature, or the one of one of its subjects.
+pub(crate) trait Followed: Send + Sync {
+    type State: Serialize + Send;
+    type Change: Serialize + Send + Sync;
+    /// What counts the follower of the stream, for as long as it lives.
+    type Counted: Send;
+
+    /// The name of the feature, for the log.
+    const FEATURE: &'static str;
+    /// The kind of subject of the stream, for the log. `None` for the stream of the feature itself.
+    const SUBJECT: Option<&'static str>;
+
+    /// The follower of this stream arrived.
+    fn arrive(&self) -> Self::Counted;
+
+    /// Follows every change from now on.
+    fn follow(&self, backlog: StreamBacklog) -> Following<Self::Change>;
+
+    /// The whole state now.
+    fn snapshot(&self) -> impl Future<Output = Result<Snapshot<Self::State>, End>> + Send;
+}
+
+/// The stream of the live state of a feature.
+pub(crate) struct FeatureStream<F>(pub(crate) Arc<MountedFeature<F>>);
+
+impl<F: FeatureServer> Followed for FeatureStream<F> {
+    type State = <F::Feature as Feature>::State;
+    type Change = <F::Feature as Feature>::Change;
+    type Counted = Counted<F>;
+
+    const FEATURE: &'static str = <F::Feature as Feature>::NAME;
+    const SUBJECT: Option<&'static str> = None;
+
+    fn arrive(&self) -> Self::Counted {
+        self.0.arrive()
+    }
+
+    fn follow(&self, backlog: StreamBacklog) -> Following<Self::Change> {
+        self.0.feature.publisher().follow(backlog)
+    }
+
+    async fn snapshot(&self) -> Result<Snapshot<Self::State>, End> {
+        self.0.feature.snapshot().await.map_err(|error| {
+            tracing::error!(feature = Self::FEATURE, error = ?error, "no snapshot for a follower");
+            End::NoSnapshot
+        })
+    }
+}
+
+/// The stream of the live state of one subject.
+pub(crate) struct SubjectStream<S: SubjectServer> {
+    pub(crate) mounted: Arc<MountedSubjects<S>>,
+    pub(crate) subject: <S::Subject as Subject>::Name,
+}
+
+impl<S: SubjectServer> Followed for SubjectStream<S> {
+    type State = <S::Subject as Subject>::State;
+    type Change = <S::Subject as Subject>::Change;
+    type Counted = CountedSubject<S>;
+
+    const FEATURE: &'static str = <<S::Subject as Subject>::Feature as Feature>::NAME;
+    const SUBJECT: Option<&'static str> = Some(<S::Subject as Subject>::KIND);
+
+    fn arrive(&self) -> Self::Counted {
+        self.mounted.arrive(&self.subject)
+    }
+
+    fn follow(&self, backlog: StreamBacklog) -> Following<Self::Change> {
+        self.mounted
+            .server
+            .publisher()
+            .follow(&self.subject, backlog)
+    }
+
+    async fn snapshot(&self) -> Result<Snapshot<Self::State>, End> {
+        self.mounted
+            .server
+            .snapshot(&self.subject)
+            .await
+            .map_err(|error| match &*error {
+                SubjectSnapshotError::NotKnown => End::NotKnown,
+                SubjectSnapshotError::Unavailable => {
+                    tracing::error!(
+                        feature = Self::FEATURE,
+                        subject = Self::SUBJECT,
+                        name = ?self.subject,
+                        error = ?error,
+                        "no snapshot for a follower"
+                    );
+                    End::NoSnapshot
+                }
+            })
+    }
+}
+
+/// Serves the stream of one follower of `followed` over `socket`, until one side ends it.
+pub(crate) async fn serve<L: Followed>(followed: L, socket: WebSocket, context: StreamContext) {
     let _open = Open::new(&context.open);
-    let _counted = mounted.arrive();
+    let _counted = followed.arrive();
     let (mut sender, mut receiver) = socket.split();
     let stream = Stream {
-        feature: &mounted.feature,
+        followed: &followed,
         context: &context,
         opened: Instant::now(),
         liveness: Liveness::new(context.ping_interval),
@@ -83,21 +177,21 @@ pub(crate) async fn serve<F: FeatureServer>(
 }
 
 /// The stream of one follower, while it is served.
-struct Stream<'a, F> {
-    feature: &'a F,
+struct Stream<'a, L> {
+    followed: &'a L,
     context: &'a StreamContext,
     opened: Instant,
     liveness: Liveness,
 }
 
-impl<F: FeatureServer> Stream<'_, F> {
+impl<L: Followed> Stream<'_, L> {
     async fn run(
         mut self,
         sender: &mut Sender,
         receiver: &mut SplitStream<WebSocket>,
     ) -> Result<Infallible, End> {
-        // The server follows the feature before it takes the snapshot, so no change falls between the two.
-        let following = self.feature.publisher().follow(self.context.backlog);
+        // The server follows the changes before it takes the snapshot, so no change falls between the two.
+        let following = self.followed.follow(self.context.backlog);
         let snapshot = self.snapshot(&following).await?;
         self.tell(sender, &StreamMessage::<_, ()>::Snapshot(snapshot))
             .await?;
@@ -136,20 +230,10 @@ impl<F: FeatureServer> Stream<'_, F> {
     }
 
     /// The whole state now, after which the follower gets only the changes that the state does not hold.
-    async fn snapshot(
-        &self,
-        following: &Following<<F::Feature as Feature>::Change>,
-    ) -> Result<Snapshot<<F::Feature as Feature>::State>, End> {
-        match self.feature.snapshot().await {
-            Ok(snapshot) => {
-                following.synced(snapshot.revision);
-                Ok(snapshot)
-            }
-            Err(error) => {
-                tracing::error!(feature = <F::Feature as Feature>::NAME, error = ?error, "no snapshot for a follower");
-                Err(End::NoSnapshot)
-            }
-        }
+    async fn snapshot(&self, following: &Following<L::Change>) -> Result<Snapshot<L::State>, End> {
+        let snapshot = self.followed.snapshot().await?;
+        following.synced(snapshot.revision);
+        Ok(snapshot)
     }
 
     /// Sends one message as a text frame.
@@ -159,7 +243,7 @@ impl<F: FeatureServer> Stream<'_, F> {
         message: &StreamMessage<S, C>,
     ) -> Result<(), End> {
         let text = serde_json::to_string(message).map_err(|error| {
-            tracing::error!(feature = <F::Feature as Feature>::NAME, %error, "a message of the live stream has no JSON form");
+            tracing::error!(feature = L::FEATURE, subject = L::SUBJECT, %error, "a message of the live stream has no JSON form");
             End::Unwritable
         })?;
         self.deliver(sender, Message::Text(text.into())).await
@@ -193,6 +277,7 @@ async fn close(mut sender: Sender, end: End) {
             close_code::ERROR,
             "the feature cannot give a snapshot of its live state",
         ),
+        End::NotKnown => frame(SUBJECT_NOT_KNOWN, "the feature does not know the subject"),
         End::Unwritable => frame(
             close_code::ERROR,
             "a message of the live stream has no JSON form",

@@ -1,0 +1,20 @@
+diff --git a/docs/timeouts.md b/docs/api/timeouts.md
+similarity index 100%
+rename from docs/timeouts.md
+rename to docs/api/timeouts.md
+diff --git a/src/api/client.rs b/src/api/client.rs
+index 1f2e3d4..5c6b7a8 100644
+--- a/src/api/client.rs
++++ b/src/api/client.rs
+@@ -14,7 +14,9 @@ impl Client {
+     pub async fn get(&self, path: &str) -> Result<Response, ClientError> {
+         let request = self.http.get(self.url(path));
+-        let response = request.send().await?;
+-        Ok(response)
++        match tokio::time::timeout(self.timeout, request.send()).await {
++            Ok(response) => Ok(response?),
++            Err(_) => Err(ClientError::TimedOut),
++        }
+     }
+ 
+     fn url(&self, path: &str) -> String {

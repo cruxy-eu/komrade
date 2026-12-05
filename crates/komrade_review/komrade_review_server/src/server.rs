@@ -3,13 +3,19 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use exn::OptionExt;
 use komrade_control_api::{Revision, RunId, Snapshot};
-use komrade_control_server::{FeatureServer, Publisher, Reply, SnapshotError};
-use komrade_review::{
-    Answer, ForgeHost, Input, Output, PullRequestFeed, Request, RequestId, Review, ReviewConfig,
-    ReviewEvent, RowSource, SourceId,
+use komrade_control_server::{
+    FeatureServer, Publisher, Reply, SnapshotError, SubjectPublisher, SubjectServer,
+    SubjectSnapshotError,
 };
-use komrade_review_api::{self as api, Inbox, InboxChange, Refresh, ReviewOperation};
+use komrade_review::{
+    Answer, ChangeId, Clones, FetchError, ForgeHost, HeadToFetch, Input, Output, PullRequestFeed,
+    Request, RequestId, Review, ReviewConfig, ReviewEvent, RowSource, SourceId,
+};
+use komrade_review_api::{
+    self as api, ChangeContent, ChangeName, Inbox, InboxChange, Refresh, ReviewOperation,
+};
 use tokio::sync::{mpsc, oneshot};
 
 use crate::ReviewContext;
@@ -17,7 +23,8 @@ use crate::wire;
 
 /// Review inside a daemon: the handle of the task that owns it.
 ///
-/// It is what the control server mounts. A clone reaches the same task.
+/// It is what the control server mounts, as the feature and as its subjects, the changes.
+/// A clone reaches the same task.
 #[derive(Clone)]
 pub struct ReviewServer {
     messages: mpsc::UnboundedSender<Message>,
@@ -42,12 +49,17 @@ impl ReviewEvents {
 enum Message {
     Input(Input),
     Request(Request, oneshot::Sender<Reply>),
+    /// What one change is now, for a follower that starts. `None` is the answer for a change that review does not
+    /// know.
+    ChangeSnapshot(ChangeId, oneshot::Sender<Option<Snapshot<ChangeContent>>>),
 }
 
 /// The live state of review as it travels, under its revision, and where its changes are published.
 struct Live {
     snapshot: Mutex<Snapshot<Inbox>>,
     publisher: Publisher<InboxChange>,
+    /// Where what became of each followed change is published.
+    changes: SubjectPublisher<api::Change>,
 }
 
 impl ReviewServer {
@@ -77,6 +89,7 @@ impl ReviewServer {
                 state: wire::inbox(review.inbox()),
             }),
             publisher: Publisher::new(),
+            changes: SubjectPublisher::new(),
         });
 
         for source in context.row_sources().keys() {
@@ -100,6 +113,9 @@ impl ReviewServer {
             emitted,
             pending: BTreeMap::new(),
             next_request: 0,
+            run,
+            change_revisions: BTreeMap::new(),
+            messages: messages.downgrade(),
         };
         tokio::spawn(task.run(inbox));
         (Self { messages, live }, ReviewEvents { events })
@@ -144,6 +160,37 @@ impl FeatureServer for ReviewServer {
     }
 }
 
+impl SubjectServer for ReviewServer {
+    type Subject = api::Change;
+
+    async fn snapshot(
+        &self,
+        change: &ChangeName,
+    ) -> exn::Result<Snapshot<ChangeContent>, SubjectSnapshotError> {
+        let change = wire::change_id(change).ok_or_raise(|| SubjectSnapshotError::NotKnown)?;
+        let (answer, answered) = oneshot::channel();
+        let asked = self.messages.send(Message::ChangeSnapshot(change, answer));
+        let Ok(snapshot) = asked.map_err(drop).and(answered.await.map_err(drop)) else {
+            exn::bail!(SubjectSnapshotError::Unavailable);
+        };
+        snapshot.ok_or_raise(|| SubjectSnapshotError::NotKnown)
+    }
+
+    fn publisher(&self) -> &SubjectPublisher<api::Change> {
+        &self.live.changes
+    }
+
+    fn followers_changed(&self, change: &ChangeName, followers: usize) {
+        // A name that names no change has no followers that review could work for.
+        if let Some(change) = wire::change_id(change) {
+            self.send(Input::ChangeFollowersChanged {
+                change,
+                followers: u32::try_from(followers).unwrap_or(u32::MAX),
+            });
+        }
+    }
+}
+
 /// The task that owns review: it hands review one input at a time, and carries out what review returns.
 struct Task<C> {
     context: Arc<C>,
@@ -152,6 +199,13 @@ struct Task<C> {
     emitted: mpsc::UnboundedSender<ReviewEvent>,
     pending: BTreeMap<RequestId, oneshot::Sender<Reply>>,
     next_request: u64,
+    run: RunId,
+    /// The revision of each change that was ever published: how often its followers were told what became of it.
+    /// It stays when the change leaves, so a change that comes back goes on from where it was.
+    change_revisions: BTreeMap<ChangeId, Revision>,
+    /// Where what the clones answer comes back to this task. The task holds no handle of its own,
+    /// so it ends when the last handle of review is gone.
+    messages: mpsc::WeakUnboundedSender<Message>,
 }
 
 impl<C: ReviewContext> Task<C> {
@@ -164,6 +218,11 @@ impl<C: ReviewContext> Task<C> {
                     self.next_request += 1;
                     self.pending.insert(id, answer);
                     Input::Requested { id, request }
+                }
+                Message::ChangeSnapshot(change, answer) => {
+                    // A follower that went away takes no snapshot.
+                    let _ = answer.send(self.change_snapshot(&change));
+                    continue;
                 }
             };
             for output in self.review.handle(input, chrono::Utc::now()) {
@@ -190,7 +249,30 @@ impl<C: ReviewContext> Task<C> {
                     forge.source.rest().await;
                 }
             }
+            Output::LookAt {
+                host,
+                pull_requests,
+            } => {
+                if let Some(forge) = context.forges().get(&host) {
+                    forge.source.look_at(pull_requests).await;
+                }
+            }
+            Output::Fetch { change, head } => {
+                // The clones fetch and read for as long as it takes, on a task of their own: review goes on.
+                if let Some(messages) = self.messages.upgrade() {
+                    tokio::spawn(fetch(Arc::clone(&self.context), change, head, messages));
+                }
+            }
             Output::Publish(inbox) => self.publish(wire::inbox(&inbox)),
+            Output::PublishChange { change, update } => {
+                let revision = self.change_revisions.entry(change.clone()).or_default();
+                *revision = revision.next();
+                self.live.changes.publish(
+                    &wire::change_name(&change),
+                    *revision,
+                    wire::content_change(&update),
+                );
+            }
             Output::Emit(event) => {
                 let _ = self.emitted.send(event);
             }
@@ -201,6 +283,24 @@ impl<C: ReviewContext> Task<C> {
                 }
             }
         }
+    }
+
+    /// What `change` is now, under the revision of what its followers were last told.
+    /// `None` when review does not know the change.
+    ///
+    /// Review holds what a change is before it says what became of it, and this task carries that out before it
+    /// takes the next message: a snapshot holds every change of the revision it names.
+    fn change_snapshot(&self, change: &ChangeId) -> Option<Snapshot<ChangeContent>> {
+        let content = self.review.content(change)?;
+        Some(Snapshot {
+            run: self.run,
+            revision: self
+                .change_revisions
+                .get(change)
+                .copied()
+                .unwrap_or_default(),
+            state: wire::content(content),
+        })
     }
 
     /// Takes in the inbox as it is now, and publishes each part of it that changed under the next revision.
@@ -231,6 +331,42 @@ fn reply(answer: Answer) -> Reply {
             Reply::of::<Refresh>(refreshed.map_err(wire::refresh_error))
         }
     }
+}
+
+/// Asks the clones for the head `head` of `change` and for what it changes, and hands review the answer.
+///
+/// Review decides on the error on top. What caused it is logged here, where it stops.
+async fn fetch<C: ReviewContext>(
+    context: Arc<C>,
+    change: ChangeId,
+    head: HeadToFetch,
+    messages: mpsc::UnboundedSender<Message>,
+) {
+    let clones = context.clones();
+    let failed = |error: FetchError| Input::FetchFailed {
+        change: change.clone(),
+        head: head.head.clone(),
+        error,
+    };
+    let input = match clones.fetch(&head).await {
+        Ok(range) => match clones.read(&head.repository, &range).await {
+            Ok(diff) => Input::Fetched {
+                change: change.clone(),
+                range,
+                diff,
+            },
+            Err(error) => {
+                tracing::warn!(%change, head = %head.head, error = ?error, "a head that was fetched could not be read");
+                failed(FetchError::Failed)
+            }
+        },
+        Err(error) => {
+            tracing::warn!(%change, head = %head.head, error = ?error, "a head could not be fetched");
+            failed((*error).clone())
+        }
+    };
+    // Review may be gone by now, and then nobody waits for the answer.
+    let _ = messages.send(Message::Input(input));
 }
 
 /// Hands review what the source of rows `source` states, each time it does, until review is gone.
@@ -289,7 +425,7 @@ mod tests {
     use super::*;
 
     #[tokio::test]
-    async fn an_operation_to_review_whose_task_is_gone_is_answered_as_unavailable() {
+    async fn review_whose_task_is_gone_answers_an_operation_and_a_follower_as_unavailable() {
         let (messages, task) = mpsc::unbounded_channel();
         drop(task);
         let review = ReviewServer {
@@ -301,13 +437,23 @@ mod tests {
                     state: Inbox::default(),
                 }),
                 publisher: Publisher::new(),
+                changes: SubjectPublisher::new(),
             }),
         };
 
         let reply = review
             .carry_out(ReviewOperation::Refresh(Refresh::default()))
             .await;
+        let change = ChangeName {
+            repository: "example.com/acme/widgets".parse().expect("a repository"),
+            branch: "feature/one".to_owned(),
+        };
+        let snapshot = SubjectServer::snapshot(&review, &change).await;
 
         assert_eq!(reply, Reply::unavailable());
+        assert_eq!(
+            *snapshot.expect_err("no task to ask"),
+            SubjectSnapshotError::Unavailable
+        );
     }
 }

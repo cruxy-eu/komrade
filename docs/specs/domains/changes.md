@@ -99,6 +99,42 @@ Review keeps a bare clone of each repository that has a change I looked at, in k
 - **Every head that was fetched has its diff without the internet**, and what is new since my last look.
 
 Review reaches its clones through a contract, `Clones`, and `komrade_review_git` fills it through `komrade-git`.
+`komrade_review_git` is handed a git backend (`GitBackend`), which opens each clone (`GitClone`), so git in memory stands in for it in a test.
+
+| Review asks | The clones answer |
+|---|---|
+| Fetch this head: its repository, the address and the ref its forge names, its commit, and the branch it merges into. | The commit that the head is compared with: the merge base of the head and that branch. Or why the head is not there. |
+| Read this range, from that commit to the head. | Its commits, the oldest first, and its diff as one patch. |
+
+- **A head that the clone holds is not fetched again.**
+  Asking for it reaches no network, and answers with the same commits.
+- **The clones are in komrade's data directory**, under `review/clones`, each at the host, the owner and the name of its repository: `review/clones/github.com/cruxy-eu/komrade.git`.
+- **A clone keeps what review looked at under refs of its own.**
+  Each head that was fetched is kept under `refs/komrade/heads/<commit>`, so a head that was pushed over stays readable.
+  Each base branch is kept as it was last fetched, under `refs/komrade/bases/<branch>`, with a `/` of its name written as `%2F`.
+  A clone has no remote and no branch, and it never collects garbage by itself.
+- **A clone gets in to its forge as it is told to**, for each forge by its host.
+  As the user: with my own git configuration as it is, its credential helpers, its rewritten URLs and its ssh, and with nothing that komrade adds.
+  That is what a forge gets when nothing else is said.
+  Or as komrade: with a token, or with an ssh key and the hosts it knows, that komrade holds for itself, and with none of my configuration, my ssh setup or my agent.
+  A forge that komrade is to reach by itself, and was given nothing for, is not fetched from, and says so.
+- **A fetch never asks for a password.**
+  An address that wants one that the clone was not given is unreachable.
+- **A fetch brings whole commits.**
+  A clone that left the content of files on its forge would ask for it when a diff is read, and a diff must read without the internet.
+- **gitoxide does it all, in the daemon's own process**: the fetch, the refs, the merge base, the commits, and the diff, which it writes as the patch that `git diff` writes.
+  No `git` command is started for a clone.
+
+A fetch fails in the ways that review says something about:
+
+| Why | Means |
+|---|---|
+| Unreachable | The address did not answer: no network, the forge is down, or it let nobody in. |
+| The ref is not there | The forge no longer has the ref of the head or of the base branch. |
+| The head is not there | The ref holds other commits by now, and the head is not among them: the branch was pushed again. The next delivery names the new head. |
+| Not configured | komrade is to reach the forge by itself, and holds nothing to get in with. |
+| No merge base | The head and its base branch share no history. |
+| Failed | The clone could not be made, written or read. |
 
 ### A branch with no pull request
 

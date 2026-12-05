@@ -1,5 +1,7 @@
 use crate::app::{Action, App, Mode};
-use crate::rows::{PickerPullRequest, PickerPullRequestState, Row};
+use crate::rows::{
+    PickerPullRequest, PickerPullRequestState, PickerWorktree, PickerWorktreeKind, Row,
+};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Flex, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
@@ -32,6 +34,9 @@ impl App {
         match &self.mode {
             Mode::Confirm(action) => self.render_confirm(frame, action),
             Mode::ConfirmAll(actions) => self.render_confirm_all(frame, actions),
+            Mode::ConfirmByName { action, typed } => {
+                self.render_confirm_by_name(frame, action, typed);
+            }
             _ => {}
         }
     }
@@ -152,10 +157,10 @@ impl App {
             }
             Row::Worktree { worktree, .. } => {
                 let entry = &self.worktrees[worktree];
-                let status = if entry.live {
-                    Span::styled("● live", Style::default().fg(Color::Green))
-                } else {
-                    Span::styled("worktree", Self::dim())
+                let status = match (entry.live, entry.kind) {
+                    (true, _) => Span::styled("● live", Style::default().fg(Color::Green)),
+                    (false, PickerWorktreeKind::Linked) => Span::styled("worktree", Self::dim()),
+                    (false, PickerWorktreeKind::Clone) => Span::styled("clone", Self::dim()),
                 };
                 ListItem::new(Self::entry_line(
                     &label,
@@ -434,6 +439,9 @@ impl App {
                 } => &[("enter", "create"), ("esc", "quit")],
                 Mode::Create { .. } => &[("enter", "create"), ("esc", "cancel")],
                 Mode::Confirm(_) | Mode::ConfirmAll(_) => &[("y", "yes"), ("n", "no")],
+                Mode::ConfirmByName { .. } => {
+                    &[("type", "its name"), ("enter", "delete"), ("esc", "cancel")]
+                }
             };
             let mut spans = Vec::new();
             if self.marked_count() > 0 {
@@ -538,6 +546,10 @@ impl App {
                 }
                 (format!(" {} the worktree {name}? ", action.verb()), lines)
             }
+            Action::DeleteClone { clone } => (
+                format!(" {} the clone {name}? ", action.verb()),
+                Self::clone_lines(clone),
+            ),
             Action::Merge { pull_request, .. } => (
                 format!(
                     " merge #{} into {}? ",
@@ -576,7 +588,9 @@ impl App {
             Action::Clean { .. } => {
                 format!(" delete the build directories of {count} worktrees? ")
             }
-            Action::DeleteSession { .. } | Action::DeleteWorktree { .. } => {
+            Action::DeleteSession { .. }
+            | Action::DeleteWorktree { .. }
+            | Action::DeleteClone { .. } => {
                 format!(" {} {count} sessions and worktrees? ", first.verb())
             }
             Action::Merge { .. } => format!(" merge {count} pull requests? "),
@@ -594,6 +608,7 @@ impl App {
                     },
                     Action::DeleteSession { session, .. } => session.path.display().to_string(),
                     Action::DeleteWorktree { worktree, .. } => worktree.path.display().to_string(),
+                    Action::DeleteClone { clone } => clone.path.display().to_string(),
                     Action::Merge { pull_request, .. } => {
                         format!("#{} into {}", pull_request.number, pull_request.base)
                     }
@@ -617,6 +632,53 @@ impl App {
             lines.push(Self::force_warning());
         }
         self.render_confirm_box(frame, title, lines, first.verb());
+    }
+
+    /// Ask for the name of what `action` works on, `typed` so far.
+    fn render_confirm_by_name(&self, frame: &mut Frame, action: &Action, typed: &str) {
+        let name = action.name();
+        let mut lines = match action {
+            Action::DeleteClone { clone } => Self::clone_lines(clone),
+            _ => Vec::new(),
+        };
+        lines.push(Line::default());
+        lines.push(Line::from(vec![
+            Span::raw(" type "),
+            Span::styled(
+                name.to_string(),
+                Style::default().add_modifier(Modifier::BOLD),
+            ),
+            Span::raw(format!(" to {} it, esc cancels", action.verb())),
+        ]));
+        lines.push(Line::from(vec![
+            Span::styled(" name> ", Style::default().fg(Color::Red)),
+            Span::raw(format!("{typed}▏")),
+        ]));
+        self.render_box(
+            frame,
+            format!(" {} the clone {name}? ", action.verb()),
+            lines,
+        );
+    }
+
+    /// What deleting the clone `clone` takes with it.
+    fn clone_lines(clone: &PickerWorktree) -> Vec<Line<'static>> {
+        vec![
+            Line::from(format!(" {}", clone.path.display())),
+            Line::from(format!(
+                " {}",
+                clone.branch.as_deref().unwrap_or("detached")
+            )),
+            Line::from(Span::styled(
+                " a clone, not a worktree: the whole directory goes, .git included,",
+                Self::dim(),
+            )),
+            Line::from(Span::styled(" and its tmux session", Self::dim())),
+            Line::from(Span::styled(
+                " every branch, stash and unpushed commit in it is lost",
+                Style::default().fg(Color::Red).add_modifier(Modifier::BOLD),
+            )),
+        ]
     }
 
     /// What a forced deletion says on top of the plain one.
@@ -643,7 +705,11 @@ impl App {
             Span::styled(" n ", Style::default().add_modifier(Modifier::BOLD)),
             Span::styled("cancel", Self::dim()),
         ]));
+        self.render_box(frame, title, lines);
+    }
 
+    /// A dialog in red: `lines` under `title`.
+    fn render_box(&self, frame: &mut Frame, title: String, lines: Vec<Line>) {
         let width = 64.min(frame.area().width.saturating_sub(4));
         let height = (lines.len() as u16 + 2).min(frame.area().height);
         let [area] = Layout::horizontal([Constraint::Length(width)])
@@ -701,7 +767,7 @@ mod tests {
     use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
     use crate::app::App;
-    use crate::rows::{PickerData, PickerWorktree};
+    use crate::rows::{PickerData, PickerWorktree, PickerWorktreeKind};
 
     fn app_with_worktrees(count: usize) -> App {
         let mut app = App::new(None, 0);
@@ -710,6 +776,7 @@ mod tests {
             worktrees: (0..count)
                 .map(|number| PickerWorktree {
                     path: PathBuf::from(format!("/repos/alpha/wt-{number:02}")),
+                    kind: PickerWorktreeKind::Linked,
                     branch: Some("main".to_string()),
                     live: false,
                     build_dirs: None,

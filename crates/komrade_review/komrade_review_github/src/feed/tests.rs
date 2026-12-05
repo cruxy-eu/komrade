@@ -510,3 +510,97 @@ fn a_feed_whose_limit_is_none_asks_nothing_and_delivers_nothing() {
         })]
     );
 }
+
+/// The pull requests of widgets with these numbers, as the set that someone looks at.
+fn looking_at(github: &GitHub, numbers: &[u64]) -> Event {
+    Event::LookAt(
+        numbers
+            .iter()
+            .map(|number| {
+                github
+                    .summary(&github.widgets(), *number, Concern::OpenedByMe)
+                    .id()
+            })
+            .collect(),
+    )
+}
+
+#[test]
+fn a_pull_request_that_someone_starts_to_look_at_starts_a_round_unless_one_is_asking() {
+    let github = GitHub::new();
+    let mut feed = Feed::new(GitHubFeedConfig::new(github.host()));
+    let nothing = || FoundPullRequests {
+        opened: the_whole_list(Vec::new()),
+        asking_review: the_whole_list(Vec::new()),
+    };
+    assert_eq!(feed.handle(Event::Work, github.at(0)), [first_question(1)]);
+
+    assert_eq!(
+        feed.handle(looking_at(&github, &[4]), github.at(0)),
+        [],
+        "the round that is asking brings that pull request with every other one"
+    );
+    feed.handle(
+        Event::Answered {
+            question: 1,
+            answer: Ok(nothing()),
+        },
+        github.at(0),
+    );
+
+    assert_eq!(
+        feed.handle(looking_at(&github, &[4, 5]), github.at(1)),
+        [first_question(2)]
+    );
+    feed.handle(
+        Event::Answered {
+            question: 2,
+            answer: Ok(nothing()),
+        },
+        github.at(1),
+    );
+    assert_eq!(
+        feed.handle(looking_at(&github, &[4, 5]), github.at(2)),
+        [],
+        "the same set twice changes nothing"
+    );
+    assert_eq!(
+        feed.handle(looking_at(&github, &[5]), github.at(2)),
+        [],
+        "nobody starts to look at anything when a pull request leaves the set"
+    );
+    assert_eq!(feed.handle(looking_at(&github, &[]), github.at(2)), []);
+    assert_eq!(
+        feed.handle(looking_at(&github, &[5]), github.at(3)),
+        [first_question(3)],
+        "a pull request that someone looks at again joins again"
+    );
+}
+
+#[test]
+fn a_review_screen_asks_github_also_while_the_feed_rests_and_not_while_github_asked_to_wait() {
+    let github = GitHub::new();
+    let mut feed = Feed::new(GitHubFeedConfig::new(github.host()));
+
+    assert_eq!(
+        feed.handle(looking_at(&github, &[4]), github.at(0)),
+        [first_question(1)]
+    );
+    let until = github.at(10);
+    feed.handle(
+        Event::Answered {
+            question: 1,
+            answer: Err(AskError::AskedToWait { until }),
+        },
+        github.at(0),
+    );
+
+    assert_eq!(
+        feed.handle(looking_at(&github, &[4, 5]), github.at(5)),
+        [Effect::Fail(FeedError::AskedToWait { until })]
+    );
+    assert_eq!(
+        feed.handle(looking_at(&github, &[4, 5, 6]), github.at(10)),
+        [first_question(2)]
+    );
+}

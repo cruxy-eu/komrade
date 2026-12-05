@@ -111,8 +111,23 @@ A subject is one thing of the feature that a client looks at closely: for review
   A feature does the work of a subject while the count is above zero, and stops it at zero.
 - **A subject that the feature does not know ends its stream** with an error that says so, as an operation on it would.
 - **A subject stream is the same plumbing**: the same messages, the same backlog for each client, the same pings.
+- **One subject never holds up another.**
+  A client that falls behind on one subject gets a resync of that subject, and no other stream hears of it.
 
-A feature declares its subjects in its `api` crate, as it declares its operations: a type that names the subject, with the state and the change that its stream carries.
+A feature declares its subjects in its `api` crate, as it declares its operations: a type that names the kind of subject, with what names one subject of it, and the state and the change that its stream carries.
+
+```rust
+pub trait Subject {
+    /// The feature that serves it.
+    type Feature: Feature;
+    /// The kind of subject in a path: `change`.
+    const KIND: &'static str;
+    /// What names one subject of the kind: a repository and a branch.
+    type Name;
+    type State;
+    type Change;
+}
+```
 
 ## Revisions
 
@@ -156,7 +171,7 @@ The daemon's TCP listener has no authentication, and review holds my reviews and
 |---|---|
 | An operation of a feature | `POST /api/<feature>/operations` |
 | The live stream of a feature | `GET /api/<feature>/stream`, which upgrades to a WebSocket |
-| The stream of a subject of a feature | `GET /api/<feature>/subjects/<kind>/stream`, with the subject in the query, which upgrades to a WebSocket |
+| The stream of a subject of a feature | `GET /api/<feature>/subjects/<kind>/stream`, with the name of the subject as the query, which upgrades to a WebSocket |
 
 Today's routes of `komrade-api-server` stay next to them, on both listeners, exactly as they are.
 The control server gives the daemon its routes as one router, which the daemon merges into the router of its Unix socket.
@@ -205,6 +220,26 @@ Every frame is a text frame, from the server to the client, and holds one messag
 - **A feature that is not mounted has no stream.**
   The request is answered with `501` and a `RequestError::NotServed`, and no upgrade.
 
+### A subject stream over a WebSocket
+
+A client opens the stream of one subject with `GET /api/<feature>/subjects/<kind>/stream`, and names the subject in the query.
+The name of a subject is a set of keys that each have a text, so it is written as a query is: one `key=value` for each, percent-encoded.
+
+```text
+GET /api/review/subjects/change/stream?repository=github.com%2Fcruxy-eu%2Fkomrade&branch=feature%2Freview%2F104-control
+```
+
+The frames are the ones of [the live stream of a feature](#the-live-stream-over-a-websocket), with the state and the change of the subject, and they end the same way.
+
+| The request | Is answered with |
+|---|---|
+| Names a kind of subject that the feature does not serve, or a feature that is not mounted | `501` and a `RequestError::NotServed`, which names the kind in its `subject` key when the feature is mounted. No upgrade. |
+| Has a query that is no name of the kind | `400` and a `RequestError::Unreadable`. No upgrade. |
+| Names a subject that the feature does not know | The upgrade, and then a close frame with the code `4404`, one of the codes that the protocol leaves to an application. No snapshot comes. |
+
+The server counts a follower before it asks the feature for the snapshot of its subject.
+A feature therefore hears of one follower of a subject it does not know, and that it is gone again right after.
+
 ### An older daemon
 
 The app and the daemon are installed together, and one can still be older than the other for a while.
@@ -213,6 +248,7 @@ The app and the daemon are installed together, and one can still be older than t
 |---|---|
 | `501` for an operation | It says that the daemon does not serve it yet, and goes on. |
 | `501` for the stream | It says that the daemon does not serve the feature. |
+| `501` for the stream of a subject | It says that the daemon does not serve that kind of subject yet, and shows what the live stream of the feature gives it. |
 | A message or a key it does not know | It ignores the key. A message it cannot read ends the stream with an error that says the daemon is newer. |
 
 ## Mounting a feature
@@ -224,7 +260,7 @@ A feature mounts itself by giving the control server three things:
 | A way to carry out one of its operations | It reads the body of a `POST` as the feature's operations, hands it over, and writes the answer or the error. |
 | A way to follow its live state: a publisher, on which it publishes every change under its revision, and the state now with its revision | It follows the publisher before it takes the state, so no change falls between the two, and drops the changes that the state holds already. It sends the snapshot and the changes to each client, keeps the backlogs, and sends a resync when one overflows. |
 | A way to hear how many followers it has | It counts the streams and says so. |
-| For each kind of subject it serves: the state of a subject now, a publisher for it, and a way to hear how many follow it | The same as for the feature's own state, for each subject by itself. |
+| For each kind of subject it serves: the state of a subject now, one publisher for the kind, on which it publishes every change of a subject under the name of that subject and its next revision, and a way to hear how many follow each subject | The same as for the feature's own state, for each subject by itself: it reads the name from the query, follows the publisher for that one subject, counts its followers, and keeps a backlog for each. A change of a subject that nobody follows goes nowhere. |
 
 The control server never looks into an operation, a state or a change.
 What it decides is small and has no IO in it: when a backlog is full, which revision a client has, and whether a client still answers its pings.
@@ -324,6 +360,52 @@ A change is known while a row of the inbox names its branch, and it has a pull r
 - **When the last follower leaves, that work stops.**
   Review keeps what it read for a bounded number of changes, so the next snapshot is there at once.
 - **A patch travels once for each head**: a `files-changed` for a head the client holds repeats nothing but its name.
+
+A client names a change as the `branch` attachment of a row names it, with the same two keys, so it follows the change of a row without asking anything first.
+The rows of a stack count: a change is known while any row of the inbox names its branch.
+
+```text
+GET /api/review/subjects/change/stream?repository=github.com%2Fcruxy-eu%2Fkomrade&branch=feature%2Freview%2F104-control
+```
+
+```json
+{ "message": "snapshot", "run": "9f86d081884c7d65", "revision": 3, "state": {
+    "base": "main",
+    "pull_request": { "number": 104, "title": "feat(control): operations, errors and live stream", "draft": false, "head_commit": "9f86d081…" },
+    "stack": { "position": 1, "size": 2, "id": null },
+    "forge": { "id": "github.com", "title": "GitHub", "status": { "status": "current", "at": "2026-11-28T09:14:02Z" } },
+    "files": { "state": "fetching", "head": "9f86d081…" } } }
+{ "message": "change", "revision": 4, "change": { "change": "files-changed", "state": "ready", "head": "9f86d081…", "base": "4be1c07f…",
+    "commits": [{ "id": "9f86d081…", "title": "feat(control): the live stream", "author": "Tom", "authored_at": "2026-11-28T09:10:00Z" }],
+    "files": [{ "path": "src/stream.rs", "old_path": null, "status": "modified", "binary": false, "added": 32, "removed": 14, "patch": "diff --git a/src/stream.rs b/src/stream.rs\n…" }] } }
+{ "message": "change", "revision": 5, "change": { "change": "pull-request-changed", "base": "main", "pull_request": null, "stack": null, "forge": { } } }
+{ "message": "change", "revision": 6, "change": { "change": "files-changed", "state": "no-pull-request" } }
+{ "message": "change", "revision": 7, "change": { "change": "left" } }
+```
+
+- **Each message says one part, whole.**
+  `pull-request-changed` holds what the inbox says of the change: its pull request as a row carries it, or `null`, the branch it is compared with, its place in its stack, and the forge of its repository as the source of the inbox it is, with how current it is.
+  The state holds the same keys, and one more for each part that a later step brings.
+- **`files-changed` says how the commits and the files stand**, by its `state`.
+
+  | `state` | Means | Carries |
+  |---|---|---|
+  | `no-pull-request` | No forge knows a pull request of the change, so nobody names a head to read. | Nothing. |
+  | `fetching` | The commits of the head are on their way. | The head. |
+  | `ready` | They are there. | The head, the commit it is compared with, each commit, and each file with its path, its old path when it moved, what happened to it, its lines added and removed, and its patch. |
+  | `unavailable` | They are not there. | The head, and why: `unreachable`, `ref-not-found`, `head-not-found`, `not-configured`, `no-merge-base` or `failed`. |
+
+  The patches of the files, one after the other, are the diff of the change as git writes it.
+  Review asks its clones when the change gets its first follower, when its head moves while it is followed, and, for commits that are not there, when I refresh.
+- **A patch travels once on a stream**: with the snapshot when review holds the files already, and with one `files-changed` otherwise.
+  A client that follows the same change again gets it again with its snapshot.
+- **After `left` the stream stays open.**
+  Nothing comes on it until a row names the branch again, and then each part comes whole.
+  A client that opens the stream of a change that is not known gets no snapshot: the stream [ends and says so](#a-subject-stream-over-a-websocket).
+- **A change counts its own revisions**, and goes on counting when it leaves and comes back.
+  Its revision moves when its followers are told something, and a snapshot names the revision of what they were last told, so a follower drops from its backlog what its snapshot holds already, and a stream that opens later never takes a change of an earlier one for news.
+- **Review hands each forge the pull requests that someone follows**, the whole set each time it changes.
+  A change with no pull request is in no set.
 
 The live stream is not the [event bus](events.md).
 The stream carries review's state to its clients, and the bus carries what happened between features inside the daemon.

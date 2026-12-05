@@ -1,29 +1,38 @@
 //! Review as one state machine: everything that happens goes in through [`Review::handle`], and what follows comes out.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::sync::Arc;
 
 use komrade_kernel::Repository;
 
 use crate::change::ChangeId;
-use crate::contracts::FeedError;
+use crate::commits::{ChangeDiff, CommitRange, HeadToFetch};
+use crate::content::{ChangeContent, ChangeSummary, ChangeUpdate};
+use crate::contracts::{FeedError, FetchError};
 use crate::event::ReviewEvent;
+use crate::files::{ChangeFiles, FilesAtHead};
 use crate::forge::KnownPullRequests;
-use crate::inbox::Inbox;
-use crate::pull_request::{Delivery, PullRequestSummary};
+use crate::inbox::{Inbox, Row};
+use crate::pull_request::{Delivery, PullRequestId, PullRequestSummary};
 use crate::request::{Answer, RefreshError, Request, RequestId};
-use crate::row::{RowsStated, StatedRows};
+use crate::row::{Attachment, RowsStated, StatedRows};
 use crate::source::{Source, SourceStatus};
 use crate::stack::Branches;
-use crate::vocabulary::{ForgeHost, SourceId, Timestamp};
+use crate::vocabulary::{CommitId, ForgeHost, SourceId, Timestamp};
 
-/// What review is set up with: its sources, each with what it is called.
-#[derive(Debug, Clone, Default)]
+/// What review is set up with: its sources, each with what it is called, and how much it keeps.
+#[derive(Debug, Clone)]
 pub struct ReviewConfig {
     row_sources: BTreeMap<SourceId, String>,
     forges: BTreeMap<ForgeHost, String>,
+    kept_changes: usize,
 }
 
 impl ReviewConfig {
+    /// Of how many changes review keeps the commits and the files after their last follower left,
+    /// until someone sets it.
+    pub const KEPT_CHANGES: usize = 16;
+
     /// Review with these sources of rows, and a forge for each of these hosts, each under its title.
     pub fn new(
         row_sources: impl IntoIterator<Item = (SourceId, String)>,
@@ -32,7 +41,23 @@ impl ReviewConfig {
         Self {
             row_sources: row_sources.into_iter().collect(),
             forges: forges.into_iter().collect(),
+            kept_changes: Self::KEPT_CHANGES,
         }
+    }
+
+    /// The same, keeping the commits and the files of `changes` changes that nobody follows any more:
+    /// the ones that were looked at last. A change that is looked at again is then there at once.
+    #[must_use]
+    pub fn keeping(mut self, changes: usize) -> Self {
+        self.kept_changes = changes;
+        self
+    }
+}
+
+/// Review with no source, which keeps as much as [`ReviewConfig::KEPT_CHANGES`] says.
+impl Default for ReviewConfig {
+    fn default() -> Self {
+        Self::new([], [])
     }
 }
 
@@ -53,6 +78,20 @@ pub enum Input {
     FeedFailed { host: ForgeHost, error: FeedError },
     /// How many follow the live stream of review now.
     FollowersChanged { followers: u32 },
+    /// How many follow the stream of one change now: the clients that look at it.
+    ChangeFollowersChanged { change: ChangeId, followers: u32 },
+    /// Review's clones have a head that review asked for, and read it: the commits of `range` and what they change.
+    Fetched {
+        change: ChangeId,
+        range: CommitRange,
+        diff: ChangeDiff,
+    },
+    /// Review's clones do not have the head `head` that review asked for, and why.
+    FetchFailed {
+        change: ChangeId,
+        head: CommitId,
+        error: FetchError,
+    },
     /// A client asks something, under a number that its answer names.
     Requested { id: RequestId, request: Request },
 }
@@ -66,8 +105,22 @@ pub enum Output {
     FeedsWork,
     /// Nobody follows review: every feed rests.
     FeedsRest,
+    /// Hand the feed of the forge of `host` the pull requests of that forge that someone looks at:
+    /// the whole set, which replaces the one it was handed before.
+    LookAt {
+        host: ForgeHost,
+        pull_requests: Vec<PullRequestId>,
+    },
+    /// Ask review's clones for the commits and the diff of one head of `change`, fetching it when it is not there,
+    /// and hand the answer back as [`Input::Fetched`] or [`Input::FetchFailed`].
+    Fetch { change: ChangeId, head: HeadToFetch },
     /// Send the inbox, as it is now, to the followers.
     Publish(Inbox),
+    /// Send what became of one change to the followers of that change.
+    PublishChange {
+        change: ChangeId,
+        update: ChangeUpdate,
+    },
     /// Hand on an event.
     Emit(ReviewEvent),
     /// Answer the request of that number.
@@ -81,6 +134,13 @@ pub enum Output {
 /// A pull request that no row names a branch of makes no row of a group.
 /// The inbox is worked out from what review holds, so the same input twice leaves it as it is.
 ///
+/// A change is known while a row of the inbox names its branch: a row that a source states, or a row of a stack.
+/// A client looks at one by following it, and review says what [became](ChangeUpdate) of each followed change,
+/// and tells each forge which of its pull requests someone looks at.
+/// While a change with a pull request is followed, review asks its clones for the head of that pull request:
+/// when the change gets its first follower, and when its head moves.
+/// It keeps what they read after the last follower left, for as many changes as its configuration says.
+///
 /// It reads no clock, sets no timer and asks nobody: the edge hands it what happened at `now`,
 /// and carries out what [`handle`](Self::handle) returns.
 #[derive(Debug, Clone)]
@@ -91,8 +151,19 @@ pub struct Review {
     /// What each forge last said, by its host. A host has a forge when it has a key here.
     known: BTreeMap<ForgeHost, KnownPullRequests>,
     followers: u32,
-    /// The changes that a row names, each with its pull request: what review's events are about.
+    /// How many follow each change that anyone follows.
+    change_followers: BTreeMap<ChangeId, u32>,
+    /// The pull requests that the feed of each forge was last told someone looks at.
+    looked_at: BTreeMap<ForgeHost, BTreeSet<PullRequestId>>,
+    /// The changes that a stated row names, each with its pull request: what review's events are about.
     changes: BTreeMap<ChangeId, Option<PullRequestSummary>>,
+    /// What each change is now that a row of the inbox names, the rows of a stack among them.
+    contents: BTreeMap<ChangeId, ChangeContent>,
+    /// How the commits and the files stand of each change that review asked its clones about.
+    /// A change that is not here has none: nobody followed it while it had a pull request.
+    files: BTreeMap<ChangeId, ChangeFiles>,
+    /// The changes whose files are held and that nobody follows any more, the one that was let go last at the end.
+    let_go: VecDeque<ChangeId>,
     inbox: Inbox,
 }
 
@@ -112,10 +183,16 @@ impl Review {
                 .collect(),
             config,
             followers: 0,
+            change_followers: BTreeMap::new(),
+            looked_at: BTreeMap::new(),
             changes: BTreeMap::new(),
+            contents: BTreeMap::new(),
+            files: BTreeMap::new(),
+            let_go: VecDeque::new(),
             inbox: Inbox::default(),
         };
         (review.inbox, review.changes) = review.build();
+        review.contents = review.contents_of(&review.inbox);
         review
     }
 
@@ -151,10 +228,44 @@ impl Review {
                 }
                 self.followers = followers;
             }
+            Input::ChangeFollowersChanged { change, followers } => {
+                self.followed_by(change, followers);
+            }
+            Input::Fetched {
+                change,
+                range,
+                diff,
+            } => {
+                let head = range.head.clone();
+                let files = match FilesAtHead::read(range, diff) {
+                    Some(files) => ChangeFiles::Ready(Arc::new(files)),
+                    // What the clone wrote is no diff that review reads.
+                    None => ChangeFiles::Unavailable {
+                        head: head.clone(),
+                        error: FetchError::Failed,
+                    },
+                };
+                self.fetched(&change, &head, files);
+            }
+            Input::FetchFailed {
+                change,
+                head,
+                error,
+            } => {
+                let files = ChangeFiles::Unavailable {
+                    head: head.clone(),
+                    error,
+                };
+                self.fetched(&change, &head, files);
+            }
             Input::Requested { id, request } => {
                 let answer = match request {
                     Request::Refresh { repository } => {
-                        Answer::Refreshed(self.refresh(repository, &mut outputs))
+                        let refreshed = self.refresh(repository.clone(), &mut outputs);
+                        if refreshed.is_ok() {
+                            self.ask_again_for_missing_files(repository.as_ref());
+                        }
+                        Answer::Refreshed(refreshed)
                     }
                 };
                 outputs.push(Output::Answer { id, answer });
@@ -167,6 +278,53 @@ impl Review {
     /// The inbox as it is now.
     pub fn inbox(&self) -> &Inbox {
         &self.inbox
+    }
+
+    /// What `change` is now, or `None` when review does not know it: no row of the inbox names its branch.
+    pub fn content(&self, change: &ChangeId) -> Option<&ChangeContent> {
+        self.contents.get(change)
+    }
+
+    /// `change` has `followers` followers now.
+    ///
+    /// Someone who starts to look at a change whose commits were not there has them asked for again.
+    /// A change that nobody follows any more keeps its files, until too many others were let go after it.
+    fn followed_by(&mut self, change: ChangeId, followers: u32) {
+        let was_followed = self.change_followers.contains_key(&change);
+        if followers > 0 {
+            if !was_followed {
+                self.let_go.retain(|held| *held != change);
+                if matches!(
+                    self.files.get(&change),
+                    Some(ChangeFiles::Unavailable { .. })
+                ) {
+                    self.files.remove(&change);
+                }
+            }
+            self.change_followers.insert(change, followers);
+            return;
+        }
+        self.change_followers.remove(&change);
+        if was_followed && self.files.contains_key(&change) {
+            self.let_go.push_back(change);
+            while self.let_go.len() > self.config.kept_changes {
+                if let Some(oldest) = self.let_go.pop_front() {
+                    self.files.remove(&oldest);
+                }
+            }
+        }
+    }
+
+    /// The clones answered about the head `head` of `change`.
+    /// An answer about another head than the one review waits for came too late, and is left out.
+    fn fetched(&mut self, change: &ChangeId, head: &CommitId, files: ChangeFiles) {
+        let waited_for = matches!(
+            self.files.get(change),
+            Some(ChangeFiles::Fetching { head: asked }) if asked == head
+        );
+        if waited_for {
+            self.files.insert(change.clone(), files);
+        }
     }
 
     /// The forge of the repository, or every forge, is asked now.
@@ -198,6 +356,16 @@ impl Review {
         Ok(())
     }
 
+    /// The files that are not there of the followed changes of `repository`, or of every one, are asked for again.
+    fn ask_again_for_missing_files(&mut self, repository: Option<&Repository>) {
+        let followers = &self.change_followers;
+        self.files.retain(|change, files| {
+            let asked = repository.is_none_or(|repository| change.repository == *repository);
+            let missing = matches!(files, ChangeFiles::Unavailable { .. });
+            !(asked && missing && followers.contains_key(change))
+        });
+    }
+
     fn follow_up(&mut self, outputs: &mut Vec<Output>) {
         let (inbox, changes) = self.build();
         let before = std::mem::replace(&mut self.changes, changes);
@@ -205,8 +373,142 @@ impl Review {
             self.inbox = inbox;
             outputs.push(Output::Publish(self.inbox.clone()));
         }
+        self.follow_up_changes(outputs);
+        self.follow_up_looks(outputs);
         let events = events(&before, &self.changes);
         outputs.extend(events.into_iter().map(Output::Emit));
+    }
+
+    /// Asks for the head of each followed change that review does not hold, says what became of each change that
+    /// someone follows, part by part, and holds what every change is now.
+    fn follow_up_changes(&mut self, outputs: &mut Vec<Output>) {
+        let mut contents = self.contents_of(&self.inbox);
+        for change in self.change_followers.keys() {
+            let Some(content) = contents.get_mut(change) else {
+                continue;
+            };
+            let Some(wanted) = head_to_fetch(change, &content.summary) else {
+                // Without a pull request no forge names a head, and what was read of one is of no use.
+                self.files.remove(change);
+                content.files = ChangeFiles::NoPullRequest;
+                continue;
+            };
+            if content.files.head() != Some(&wanted.head) {
+                content.files = ChangeFiles::Fetching {
+                    head: wanted.head.clone(),
+                };
+                self.files.insert(change.clone(), content.files.clone());
+                outputs.push(Output::Fetch {
+                    change: change.clone(),
+                    head: wanted,
+                });
+            }
+        }
+        let before = std::mem::replace(&mut self.contents, contents);
+        for change in self.change_followers.keys() {
+            let (was, now) = (before.get(change), self.contents.get(change));
+            let mut say = |update| {
+                outputs.push(Output::PublishChange {
+                    change: change.clone(),
+                    update,
+                });
+            };
+            match now {
+                Some(now) => {
+                    if was.map(|was| &was.summary) != Some(&now.summary) {
+                        say(ChangeUpdate::Summary(Box::new(now.summary.clone())));
+                    }
+                    if was.map(|was| &was.files) != Some(&now.files) {
+                        say(ChangeUpdate::Files(now.files.clone()));
+                    }
+                }
+                None if was.is_some() => say(ChangeUpdate::Left),
+                None => {}
+            }
+        }
+    }
+
+    /// Hands each forge the pull requests of the followed changes, when they are not the ones it was handed last.
+    fn follow_up_looks(&mut self, outputs: &mut Vec<Output>) {
+        for host in self.known.keys() {
+            let followed: BTreeSet<PullRequestId> = self
+                .change_followers
+                .keys()
+                .filter(|change| ForgeHost::of(&change.repository) == *host)
+                .filter_map(|change| self.contents.get(change)?.summary.pull_request.as_ref())
+                .map(PullRequestSummary::id)
+                .collect();
+            let held = self.looked_at.entry(host.clone()).or_default();
+            if *held == followed {
+                continue;
+            }
+            outputs.push(Output::LookAt {
+                host: host.clone(),
+                pull_requests: followed.iter().cloned().collect(),
+            });
+            *held = followed;
+        }
+    }
+
+    /// What each change is now that a row of `inbox` names: what is attached to the first row that names it.
+    fn contents_of(&self, inbox: &Inbox) -> BTreeMap<ChangeId, ChangeContent> {
+        let mut contents = BTreeMap::new();
+        for row in inbox.rows() {
+            let Some((change, summary)) = self.summary_of(row) else {
+                continue;
+            };
+            let files = self.files.get(&change).cloned().unwrap_or_default();
+            contents
+                .entry(change)
+                .or_insert(ChangeContent { summary, files });
+        }
+        contents
+    }
+
+    /// The change that a row of the inbox names, with what the row says of it.
+    fn summary_of(&self, row: &Row) -> Option<(ChangeId, ChangeSummary)> {
+        let (change, base) = row
+            .attachments
+            .iter()
+            .find_map(|attachment| match attachment {
+                Attachment::Branch { change, base } => Some((change, base)),
+                _ => None,
+            })?;
+        let pull_request = row
+            .attachments
+            .iter()
+            .find_map(|attachment| match attachment {
+                Attachment::PullRequest(pull_request) => Some((**pull_request).clone()),
+                _ => None,
+            });
+        let stack = row
+            .attachments
+            .iter()
+            .find_map(|attachment| match attachment {
+                Attachment::Stack(place) => Some(place.clone()),
+                _ => None,
+            });
+        let host = ForgeHost::of(&change.repository);
+        let forge = self
+            .known
+            .get(&host)
+            .map(|known| self.forge_source(&host, known));
+        let summary = ChangeSummary {
+            base: base.clone(),
+            pull_request,
+            stack,
+            forge,
+        };
+        Some((change.clone(), summary))
+    }
+
+    /// The forge of `host` as a source of the inbox.
+    fn forge_source(&self, host: &ForgeHost, known: &KnownPullRequests) -> Source {
+        Source {
+            id: SourceId::new(host.as_str()),
+            title: self.config.forges.get(host).cloned().unwrap_or_default(),
+            status: known.status().clone(),
+        }
     }
 
     /// The inbox that what review holds makes, and the changes that its rows name.
@@ -219,11 +521,10 @@ impl Review {
                 None => SourceStatus::Waiting,
             },
         });
-        let forges = self.known.iter().map(|(host, known)| Source {
-            id: SourceId::new(host.as_str()),
-            title: self.config.forges.get(host).cloned().unwrap_or_default(),
-            status: known.status().clone(),
-        });
+        let forges = self
+            .known
+            .iter()
+            .map(|(host, known)| self.forge_source(host, known));
         let sources = of_rows.chain(forges).collect();
 
         let stated = || self.stated.values().flat_map(StatedRows::iter);
@@ -239,6 +540,18 @@ impl Review {
             .collect();
         (Inbox::build(sources, stated(), &branches), changes)
     }
+}
+
+/// The head that review's clones are asked for of `change`: the one of its pull request, with where git finds it
+/// and the branch it merges into. `None` for a change with no pull request.
+fn head_to_fetch(change: &ChangeId, summary: &ChangeSummary) -> Option<HeadToFetch> {
+    let pull_request = summary.pull_request.as_ref()?;
+    Some(HeadToFetch {
+        repository: change.repository.clone(),
+        source: pull_request.fetch.clone(),
+        head: pull_request.head_commit.clone(),
+        base: pull_request.base.clone(),
+    })
 }
 
 /// What changed between the changes that rows named before and the ones they name now.

@@ -247,10 +247,14 @@ The app follows two kinds of live stream of its [home](fleet.md#mesh) daemon.
 
 - **Selecting a row that names a branch is following its change, and leaving the row ends the stream.**
   The app sends no operation for either.
-  A row that names no branch has no change, and the app follows nothing for it.
+  The screen is about the selected row, so the app follows the change that the selected row names, by the repository and the branch that are attached to it, and lets go of it when the selection leaves that row.
+  A row that names no branch has no change, and nothing is followed for it.
 - **The app never fetches.**
   It asks no forge and runs no git: review does both, and the app draws what its streams bring.
 - **The content of the open change arrives on its stream.**
+  The app holds what each change said, so a change that I come back to is there at once, while its stream opens again.
+- **A stream of a change that ends by itself is opened again**, as the stream of the inbox is.
+  A change that review does not know is not asked for again until I select its row anew.
 - **The app sends `refresh` when its window comes to the front**, and when I press its key.
   A forge that cannot tell komrade anything is asked then, and what it said before is shown with its age.
 - **The app asks for nothing by the clock.**
@@ -261,6 +265,17 @@ The app follows two kinds of live stream of its [home](fleet.md#mesh) daemon.
 | Connecting | What it held last, marked as old, while it tries again. |
 | No daemon | That no daemon answers, and how to start one. |
 | Not served | That the daemon is older than the app and does not serve review. |
+| Not known | For the stream of a change alone: that review does not know a change of that branch. |
+
+Where the files of the selected row would be, the window says why there are none:
+
+| The selected row | The window says |
+|---|---|
+| Names no branch | That it names no branch, so there is nothing to compare. |
+| Names a change that review said nothing of yet | That it waits for review, or how the stream of that change stands when it is not open. |
+| Names a change with no pull request | That no forge knows a pull request of its branch. |
+| Names a change whose commits are on their way | That they are being fetched. |
+| Names a change whose commits cannot be fetched | Why: its forge cannot be reached, its ref or its head is gone, komrade has no access of its own, it shares no history with its base, or review's clone failed. |
 
 - **The app never shows an empty inbox for a broken connection.**
   It keeps what it held and says how old that is.
@@ -284,8 +299,9 @@ The panels, focus mode, the palette, the undo history and the settings join it a
   A test drives it with plain function calls, and the view around it only draws and listens.
 - **Features never name each other.**
   What one says happened is an event, and `komrade_hq` routes it: when the inbox says that the selection came to another row, the change is told to show that row.
-  Both know the row by the name review gives it, a `RowId`, and its pull request by its repository and its number, a `PullRequestRef`: the shell holds those names, and no event carries a bare text or number.
-  A pull request hangs off the branch that its row names, which says which repository it is in, so a row that names no branch has no pull request for the rest of the app.
+  The shell is told which change the window looks at then, and asks for the stream of that change.
+  Both know the row by the name review gives it, a `RowId`, and its change by its repository and its branch, a `ChangeRef`: the shell holds those names, and no event carries a bare text or number.
+  The pull request of a change is no part of its name: it is what the stream of the change says, so a row that names a branch has a change whether a forge knows a pull request of it or not.
 - **A feature holds its own keys and its own hints**, in the words of the shell.
   The window asks each feature in turn what a key runs where the keys are, and no key is bound by two of them in one place.
   The hints name the keys that move before the keys that act.

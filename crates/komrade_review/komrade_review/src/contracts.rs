@@ -5,8 +5,10 @@
 //! A failure reaches review as the error on top, a value; the edge logs the tree below it.
 
 use exn::Exn;
+use komrade_kernel::Repository;
 
-use crate::pull_request::Delivery;
+use crate::commits::{ChangeDiff, CommitRange, HeadToFetch};
+use crate::pull_request::{Delivery, PullRequestId};
 use crate::row::RowsStated;
 use crate::vocabulary::Timestamp;
 
@@ -32,6 +34,11 @@ pub trait PullRequestFeed: Send + Sync {
     /// Nobody follows the inbox: do nothing until told to work.
     fn rest(&self) -> impl Future<Output = ()> + Send;
 
+    /// These pull requests of the forge are open on a review screen, and no other: the whole set, each time it
+    /// changes. A feed keeps each of them as current as its forge allows, for as long as it is in the set.
+    /// The same set twice changes nothing.
+    fn look_at(&self, pull_requests: Vec<PullRequestId>) -> impl Future<Output = ()> + Send;
+
     /// Bring the forge up to date at once: I asked for a refresh, or came back to the window.
     fn ask_now(&self) -> impl Future<Output = ()> + Send;
 
@@ -48,4 +55,65 @@ pub enum FeedError {
     AskedToWait { until: Timestamp },
     #[error("the forge cannot be reached: {reason}")]
     Unreachable { reason: String },
+}
+
+/// Review's own clones: one for each repository, which review alone writes, and in which every diff is read.
+///
+/// Review reads no working tree and writes into no clone of mine: it [fetches](Self::fetch) the head of a change
+/// from where its forge keeps it, once, and [reads](Self::read) its commits and its diff there after that,
+/// with no network.
+pub trait Clones: Send + Sync {
+    /// Has the head in the clone of its repository, and says which commits make its change.
+    ///
+    /// A head that the clone holds already is not fetched again, and needs no network.
+    /// Otherwise the head and its base branch are fetched from the address and the ref that `head` names,
+    /// and the head is kept, so it stays readable when its forge moves on.
+    fn fetch(
+        &self,
+        head: &HeadToFetch,
+    ) -> impl Future<Output = Result<CommitRange, Exn<FetchError>>> + Send;
+
+    /// The commits and the diff of `range`, both ends of which the clone of `repository` holds.
+    /// It reaches no network.
+    fn read(
+        &self,
+        repository: &Repository,
+        range: &CommitRange,
+    ) -> impl Future<Output = Result<ChangeDiff, Exn<ReadError>>> + Send;
+}
+
+/// Why a head is not in review's clone. What the clone held stays as it was.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum FetchError {
+    /// The address did not answer: there is no network, the forge is down, or it let nobody in.
+    #[error("the repository cannot be reached to fetch from")]
+    Unreachable,
+    /// The forge answered, and no longer has the ref of the head or the base branch:
+    /// the pull request or its base is gone.
+    #[error("the ref to fetch is not there")]
+    RefNotFound,
+    /// The forge has other commits under the ref by now, and the head that was asked for is not among them:
+    /// the branch was pushed again. The next delivery of its forge names the new head.
+    #[error("the head is no longer what its ref holds")]
+    HeadNotFound,
+    /// The clone is to reach the forge with what komrade holds for itself, and komrade was given nothing.
+    #[error("komrade has no access of its own to the forge")]
+    NotConfigured,
+    /// The head and its base branch share no history, so there is no commit to compare the head with.
+    #[error("the head and its base branch share no history")]
+    NoMergeBase,
+    /// The clone could not be made, written or read.
+    #[error("review's clone of the repository could not be used")]
+    Failed,
+}
+
+/// Why the commits and the diff of a range could not be read in review's clone.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ReadError {
+    /// The clone does not hold both ends of the range: the head was never fetched, or it was let go.
+    #[error("the commits are not in review's clone")]
+    NotFetched,
+    /// The clone holds them, and could not be read.
+    #[error("review's clone of the repository could not be read")]
+    Failed,
 }

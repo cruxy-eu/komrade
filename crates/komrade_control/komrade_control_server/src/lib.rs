@@ -11,6 +11,7 @@
 //! | [`ControlStreams`] | What ends the live streams of that router. |
 //! | [`ControlServer`] | A server of the control plane alone on a socket of its own, for tests. |
 //! | [`FeatureServer`], [`Reply`], [`Publisher`] | What a feature gives to be mounted: how it carries out an operation, its live state, and its count of followers. |
+//! | [`SubjectServer`], [`SubjectPublisher`] | What a feature gives to have the streams of one kind of [subject](komrade_control_api::Subject) served: the live state of each subject, and the count of its followers. |
 //! | [`ControlServerConfiguration`], [`StreamBacklog`], [`RequestSizeLimit`], [`PingInterval`] | What the server is configured with. |
 //!
 //! # What the server does
@@ -19,7 +20,8 @@
 //! |---|---|
 //! | `POST /api/<feature>/operations` | `200` with the answer of the operation, `422` with its error, `400` with a `RequestError::Unreadable` for a body that is too large or no operation the feature knows the shape of, `501` with a `RequestError::NotServed` for an operation that the feature does not serve, and `503` with a `RequestError::Unavailable` when the feature replies [`Reply::unavailable`]. |
 //! | `GET /api/<feature>/stream`, a WebSocket | The snapshot, then every change, and a resync when the follower fell behind its [backlog](ControlServerConfiguration::backlog). |
-//! | Either, for a feature that is not mounted | `501` with a `RequestError::NotServed`, and no upgrade. |
+//! | `GET /api/<feature>/subjects/<kind>/stream?<name>`, a WebSocket | The same, for the one subject that the query names: its snapshot, then every change of it, and a resync. `400` with a `RequestError::Unreadable` and no upgrade for a query that is no name of the kind, and a close frame with the code `SUBJECT_NOT_KNOWN` for a subject that the feature does not know. |
+//! | Any of them, for a feature or a kind of subject that is not mounted | `501` with a `RequestError::NotServed`, and no upgrade. |
 //!
 //! - **The snapshot comes first.** The server follows the feature's [`Publisher`] before it takes the snapshot,
 //!   so no change falls between the two, and drops every change that the snapshot holds already.
@@ -29,6 +31,9 @@
 //!   configuration. A follower that answers no ping, or takes no message for as long, is gone, and the server ends
 //!   its stream.
 //! - **The server counts the followers of each feature**, and tells the feature whenever the count changes.
+//! - **A subject is followed by itself.** Each subject has its own followers, its own count of them and its own
+//!   revisions, and each of its followers a backlog: a follower of one subject that falls behind gets a resync of
+//!   that subject, and no other stream hears of it.
 //! - **The server ends a stream with a close frame**: `1001 Going Away` when it stops, and `1011 Internal Error`
 //!   when the feature cannot give a snapshot.
 //!
@@ -36,8 +41,8 @@
 //!
 //! | What fails | Error |
 //! |---|---|
-//! | [`ControlPlane::mount`] | [`MountError`] |
-//! | [`FeatureServer::snapshot`] | [`SnapshotError`] |
+//! | [`ControlPlane::mount`], [`ControlPlane::mount_subject`] | [`MountError`], [`MountSubjectError`] |
+//! | [`FeatureServer::snapshot`], [`SubjectServer::snapshot`] | [`SnapshotError`], [`SubjectSnapshotError`] |
 //! | [`StreamBacklog::new`], [`RequestSizeLimit::new`], [`PingInterval::new`] | [`StreamBacklogError`], [`RequestSizeLimitError`], [`PingIntervalError`] |
 //!
 //! # IO
@@ -55,14 +60,17 @@ mod plane;
 mod publisher;
 mod server;
 mod stream;
+mod subject;
 
 pub use configuration::{
     ControlServerConfiguration, PingInterval, RequestSizeLimit, StreamBacklog,
 };
 pub use error::{
-    MountError, PingIntervalError, RequestSizeLimitError, SnapshotError, StreamBacklogError,
+    MountError, MountSubjectError, PingIntervalError, RequestSizeLimitError, SnapshotError,
+    StreamBacklogError, SubjectSnapshotError,
 };
 pub use feature::{FeatureServer, Reply};
 pub use plane::ControlPlane;
-pub use publisher::Publisher;
+pub use publisher::{Publisher, SubjectPublisher};
 pub use server::{ControlServer, ControlStreams};
+pub use subject::SubjectServer;

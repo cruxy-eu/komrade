@@ -106,6 +106,11 @@ impl KomradeDirs {
         self.state.join("repo-codes")
     }
 
+    /// Review's own clones: a bare clone for each repository, which review alone writes.
+    pub fn review_clones(&self) -> PathBuf {
+        self.data.join("review").join("clones")
+    }
+
     /// The factory database.
     pub fn database(&self) -> PathBuf {
         self.data.join("komrade.db")
@@ -161,6 +166,7 @@ mod tests {
         assert_eq!(dirs.secret_key(), Path::new("/k/data/secret.key"));
         assert_eq!(dirs.machines(), Path::new("/k/config/machines.toml"));
         assert_eq!(dirs.repo_codes(), Path::new("/k/state/repo-codes"));
+        assert_eq!(dirs.review_clones(), Path::new("/k/data/review/clones"));
     }
 
     #[test]

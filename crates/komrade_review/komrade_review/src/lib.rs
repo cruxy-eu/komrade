@@ -7,11 +7,19 @@
 //! A [`RowSource`] states rows, in whatever shape it has them, and a [`PullRequestFeed`] delivers pull requests;
 //! the edge fills and runs both.
 //! Where a row names a branch, a [change](ChangeId), review hangs its pull request and its stack on it.
+//! A client that looks at one change follows it, and gets what that change is [now](ChangeContent):
+//! review tells each forge which pull requests someone looks at.
 //! Review reads no worktree, and knows a session as something attached to a row.
+//! What a change holds is read in [review's own clones](Clones), which the edge fills too:
+//! review says which head to [fetch](Output::Fetch) while someone follows its change, and holds its
+//! [commits and files](ChangeFiles) once they are read.
 
 mod change;
+mod commits;
+mod content;
 mod contracts;
 mod event;
+mod files;
 mod forge;
 mod inbox;
 mod pull_request;
@@ -23,10 +31,17 @@ mod stack;
 mod vocabulary;
 
 pub use change::ChangeId;
-pub use contracts::{FeedError, PullRequestFeed, RowSource};
+pub use commits::{ChangeDiff, Commit, CommitRange, HeadToFetch};
+pub use content::{ChangeContent, ChangeSummary, ChangeUpdate};
+pub use contracts::{Clones, FeedError, FetchError, PullRequestFeed, ReadError, RowSource};
 pub use event::ReviewEvent;
+pub use files::{ChangeFiles, ChangedFile, FilesAtHead};
 pub use inbox::{Group, Inbox, Row};
-pub use pull_request::{Checks, Concern, Delivery, FetchSource, ForgeStack, PullRequestSummary};
+/// What happened to a file in a change, in the words of the diff: they are `komrade_review_diff`'s.
+pub use komrade_review_diff::FileStatus;
+pub use pull_request::{
+    Checks, Concern, Delivery, FetchSource, ForgeStack, PullRequestId, PullRequestSummary,
+};
 pub use request::{Answer, RefreshError, Request, RequestId};
 pub use review::{Input, Output, Review, ReviewConfig};
 pub use row::{Attachment, RowsStated, StackPlace, StatedGroup, StatedRow};

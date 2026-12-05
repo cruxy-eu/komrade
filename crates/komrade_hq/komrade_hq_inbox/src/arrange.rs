@@ -3,7 +3,7 @@
 //! An item is a row of a group, with everything under it: a worktree with its stack.
 //! A filter and a search keep an item whole or leave it out whole, so a stack is never torn.
 
-use komrade_hq_shell::PullRequestRef;
+use komrade_hq_shell::ChangeRef;
 use komrade_kernel::SessionId;
 use komrade_review_api::{Attachment, Group, Inbox, PullRequest, Row};
 
@@ -20,9 +20,9 @@ pub enum Filter {
 /// What a row has attached, by kind. A row may have none of them.
 pub(crate) trait Attached {
     fn pull_request(&self) -> Option<&PullRequest>;
-    /// What names its pull request anywhere: the repository of the branch it names, and the number of the pull
-    /// request. A row that names no branch has none.
-    fn pull_request_ref(&self) -> Option<PullRequestRef>;
+    /// The change it names: the repository and the branch that are attached to it. A row that names no branch
+    /// names no change.
+    fn change_ref(&self) -> Option<ChangeRef>;
     fn session(&self) -> Option<&SessionId>;
     fn worktree(&self) -> Option<&str>;
     /// The branch it names, and the branch that one is compared with.
@@ -41,18 +41,18 @@ impl Attached for Row {
             })
     }
 
-    fn pull_request_ref(&self) -> Option<PullRequestRef> {
-        let repository = self
-            .attachments
+    fn change_ref(&self) -> Option<ChangeRef> {
+        self.attachments
             .iter()
             .find_map(|attachment| match attachment {
-                Attachment::Branch { repository, .. } => Some(repository),
+                Attachment::Branch {
+                    repository, branch, ..
+                } => Some(ChangeRef {
+                    repository: repository.clone(),
+                    branch: branch.clone(),
+                }),
                 _ => None,
-            })?;
-        Some(PullRequestRef {
-            repository: repository.clone(),
-            number: self.pull_request()?.number,
-        })
+            })
     }
 
     fn session(&self) -> Option<&SessionId> {

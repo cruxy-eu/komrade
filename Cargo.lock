@@ -4397,13 +4397,16 @@ version = "0.52.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "241465fc73530f41d0a1c18320c5e291365b7c2c2a3dfd07afe2a5d6265085c8"
 dependencies = [
+ "bitflags 2.13.2",
  "bstr",
  "gix-commitgraph",
  "gix-date",
  "gix-error",
  "gix-hash",
+ "gix-hashtable",
  "gix-object",
  "gix-revwalk",
+ "gix-trace",
  "nonempty",
 ]
 
@@ -4514,8 +4517,10 @@ version = "0.62.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cdcd9cdfd8745aa38f926a4a380c13d76b200d7338de57fc492982cd5a6652ba"
 dependencies = [
+ "base64 0.22.1",
  "bstr",
  "gix-command",
+ "gix-credentials",
  "gix-error",
  "gix-packetline",
  "gix-path",
@@ -4524,6 +4529,8 @@ dependencies = [
  "gix-trace",
  "gix-url",
  "gix-utils",
+ "parking_lot",
+ "reqwest 0.13.5",
 ]
 
 [[package]]
@@ -6739,6 +6746,7 @@ dependencies = [
  "komrade-api-client",
  "komrade-daemon",
  "komrade-dirs",
+ "komrade-git",
  "komrade-github",
  "komrade-logging",
  "komrade-machine",
@@ -6751,6 +6759,7 @@ dependencies = [
  "komrade_control_server",
  "komrade_events",
  "komrade_review",
+ "komrade_review_git",
  "komrade_review_github",
  "komrade_review_server",
  "serde",
@@ -6939,6 +6948,7 @@ dependencies = [
 name = "komrade-git"
 version = "0.1.0"
 dependencies = [
+ "exn",
  "gix",
  "serde",
  "tempfile",
@@ -7178,6 +7188,7 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+ "serde_urlencoded",
  "thiserror 2.0.17",
 ]
 
@@ -7191,6 +7202,7 @@ dependencies = [
  "reqwest 0.12.28",
  "serde",
  "serde_json",
+ "serde_urlencoded",
  "thiserror 2.0.17",
  "tokio",
  "tokio-tungstenite",
@@ -7207,6 +7219,7 @@ dependencies = [
  "komrade_control_client",
  "serde",
  "serde_json",
+ "serde_urlencoded",
  "tempfile",
  "thiserror 2.0.17",
  "tokio",
@@ -7260,8 +7273,10 @@ version = "0.1.0"
 dependencies = [
  "gpui-component",
  "gpui-pre",
+ "komrade_control_api",
  "komrade_hq_shell",
  "komrade_hq_theme",
+ "komrade_review_api",
  "komrade_review_diff",
 ]
 
@@ -7302,6 +7317,7 @@ dependencies = [
  "chrono",
  "exn",
  "komrade-kernel",
+ "komrade_review_diff",
  "thiserror 2.0.17",
 ]
 
@@ -7314,6 +7330,7 @@ dependencies = [
  "komrade_control_api",
  "serde",
  "serde_json",
+ "serde_urlencoded",
  "thiserror 2.0.17",
 ]
 
@@ -7332,6 +7349,20 @@ name = "komrade_review_diff"
 version = "0.1.0"
 dependencies = [
  "thiserror 2.0.17",
+]
+
+[[package]]
+name = "komrade_review_git"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "exn",
+ "komrade-git",
+ "komrade-kernel",
+ "komrade_review",
+ "komrade_review_diff",
+ "tempfile",
+ "tokio",
 ]
 
 [[package]]
@@ -7354,6 +7385,7 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "exn",
+ "komrade-kernel",
  "komrade_review",
  "tokio",
 ]
@@ -10729,16 +10761,22 @@ checksum = "16a1cfa75cc186dd73d5818e510e042e40927bccc9c236b061cea97e1eb08029"
 dependencies = [
  "base64 0.23.1",
  "bytes",
+ "encoding_rs",
+ "futures-channel",
  "futures-core",
  "futures-util",
+ "h2",
  "http",
  "http-body",
  "http-body-util",
  "hyper",
  "hyper-rustls",
+ "hyper-tls",
  "hyper-util",
  "js-sys",
  "log",
+ "mime",
+ "native-tls",
  "percent-encoding",
  "pin-project-lite",
  "rustls",
@@ -10748,6 +10786,7 @@ dependencies = [
  "serde_json",
  "sync_wrapper",
  "tokio",
+ "tokio-native-tls",
  "tokio-rustls",
  "tokio-util",
  "tower",

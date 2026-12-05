@@ -578,3 +578,75 @@ similarity index 100%
 
     assert_eq!(patch, Err(PatchError::FileWithoutPath { line: 7 }));
 }
+
+mod split {
+    use super::*;
+
+    /// A file that is new, after [`GREETING`], as one patch of two files.
+    const NOTES: &str = "\
+diff --git a/NOTES.md b/NOTES.md
+new file mode 100644
+index 0000000..3e75765
+--- /dev/null
++++ b/NOTES.md
+@@ -0,0 +1 @@
++notes
+";
+
+    #[test]
+    fn each_file_comes_with_the_part_of_the_text_that_is_about_it() {
+        let text = format!("{GREETING}{NOTES}");
+
+        let files = Patch::split(&text).expect("a patch");
+
+        let parts: Vec<(&str, &str)> = files
+            .iter()
+            .map(|(file, part)| (file.path(), *part))
+            .collect();
+        assert_eq!(parts, [("src/greeting.rs", GREETING), ("NOTES.md", NOTES)]);
+        let whole = Patch::parse(&text).expect("a patch");
+        let split: Vec<_> = files.into_iter().map(|(file, _)| file).collect();
+        assert_eq!(whole.files(), split);
+    }
+
+    #[test]
+    fn the_part_of_a_file_reads_by_itself_as_that_file() {
+        let text = format!("{GREETING}{NOTES}");
+
+        for (file, part) in Patch::split(&text).expect("a patch") {
+            let alone = Patch::parse(part).expect("a patch");
+            assert_eq!(alone.files(), [file]);
+        }
+    }
+
+    #[test]
+    fn what_stands_before_the_first_file_and_after_a_signature_is_in_no_part() {
+        let text = format!("From: someone\nSubject: a change\n\n{GREETING}-- \n2.54.0\n");
+
+        let files = Patch::split(&text).expect("a patch");
+
+        let parts: Vec<&str> = files.iter().map(|(_, part)| *part).collect();
+        assert_eq!(parts, [GREETING]);
+    }
+
+    #[test]
+    fn a_part_keeps_the_ends_of_its_lines_and_a_last_line_without_one() {
+        let windows = GREETING.replace('\n', "\r\n");
+        let unended = NOTES.trim_end();
+        let text = format!("{windows}{unended}");
+
+        let files = Patch::split(&text).expect("a patch");
+
+        let parts: Vec<&str> = files.iter().map(|(_, part)| *part).collect();
+        assert_eq!(parts, [windows.as_str(), unended]);
+    }
+
+    #[test]
+    fn a_text_that_is_no_patch_has_no_parts() {
+        assert_eq!(Patch::split("no patch at all\n"), Ok(Vec::new()));
+        assert_eq!(
+            Patch::split("@@ -1 +1 @@\n-one\n+two\n"),
+            Err(PatchError::HunkWithoutFile { line: 1 })
+        );
+    }
+}

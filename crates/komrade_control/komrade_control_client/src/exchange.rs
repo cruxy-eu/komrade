@@ -3,9 +3,12 @@
 //! The transport moves text, and this module says what the text is.
 
 use exn::{Exn, ResultExt};
-use komrade_control_api::{Feature, Operation, OperationRequest, RequestError, StreamMessage};
+use komrade_control_api::{
+    Feature, Operation, OperationRequest, RequestError, SUBJECT_NOT_KNOWN, StreamMessage, Subject,
+};
+use serde::de::DeserializeOwned;
 
-use crate::error::{SendError, StreamError};
+use crate::error::{SendError, StreamError, SubjectStreamError};
 
 /// The host of every URL. The client reaches the daemon over its socket, and resolves no name.
 const HOST: &str = "komrade";
@@ -18,6 +21,18 @@ pub(crate) fn operations_url(feature: &str) -> String {
 /// The URL of the live stream of `feature`, which a `GET` upgrades to a WebSocket.
 pub(crate) fn stream_url(feature: &str) -> String {
     format!("ws://{HOST}/api/{feature}/stream")
+}
+
+/// The URL of the stream of the subject of the kind `S` that `name` names, which a `GET` upgrades to a WebSocket.
+/// The name is the query.
+pub(crate) fn subject_stream_url<S: Subject>(name: &S::Name) -> String {
+    let query =
+        serde_urlencoded::to_string(name).expect("every name of a subject has a query form");
+    format!(
+        "ws://{HOST}/api/{feature}/subjects/{kind}/stream?{query}",
+        feature = <S::Feature as Feature>::NAME,
+        kind = S::KIND,
+    )
 }
 
 /// The content type of every request and every answer.
@@ -81,23 +96,63 @@ pub(crate) fn read_reply<O: Operation>(
     }
 }
 
-/// Reads one message of the live stream of `F`.
-pub(crate) fn read_message<F: Feature>(
-    text: &str,
-) -> exn::Result<StreamMessage<F::State, F::Change>, StreamError> {
-    serde_json::from_str(text).or_raise(|| StreamError::Unreadable)
+/// Why a stream ended, in the words of its kind: the stream of a feature, or the one of a subject.
+pub(crate) trait StreamEnd: std::error::Error + Clone + Send + Sync + 'static {
+    /// The stream did not open in time, or it broke without a close frame.
+    fn unreachable() -> Self;
+    /// The daemon and the client do not read each other.
+    fn unreadable() -> Self;
+    /// The daemon closed the stream with `code`, and said why in `reason`.
+    fn closed(code: u16, reason: &str) -> Self;
 }
 
-/// The daemon closed the live stream with `code`, and said why in `reason`.
-pub(crate) fn closed(code: u16, reason: &str) -> StreamError {
-    /// The code of a daemon that stops.
-    const GOING_AWAY: u16 = 1001;
-    match code {
-        GOING_AWAY => StreamError::Stopped,
-        _ => StreamError::Closed {
-            reason: reason.to_owned(),
-        },
+/// The code of the close frame of a daemon that stops.
+const GOING_AWAY: u16 = 1001;
+
+impl StreamEnd for StreamError {
+    fn unreachable() -> Self {
+        Self::Unreachable
     }
+
+    fn unreadable() -> Self {
+        Self::Unreadable
+    }
+
+    fn closed(code: u16, reason: &str) -> Self {
+        match code {
+            GOING_AWAY => Self::Stopped,
+            _ => Self::Closed {
+                reason: reason.to_owned(),
+            },
+        }
+    }
+}
+
+impl StreamEnd for SubjectStreamError {
+    fn unreachable() -> Self {
+        Self::Unreachable
+    }
+
+    fn unreadable() -> Self {
+        Self::Unreadable
+    }
+
+    fn closed(code: u16, reason: &str) -> Self {
+        match code {
+            GOING_AWAY => Self::Stopped,
+            SUBJECT_NOT_KNOWN => Self::NotKnown,
+            _ => Self::Closed {
+                reason: reason.to_owned(),
+            },
+        }
+    }
+}
+
+/// Reads one message of a live stream, of a feature or of a subject.
+pub(crate) fn read_message<State: DeserializeOwned, Change: DeserializeOwned, E: StreamEnd>(
+    text: &str,
+) -> exn::Result<StreamMessage<State, Change>, E> {
+    serde_json::from_str(text).or_raise(E::unreadable)
 }
 
 #[cfg(test)]
@@ -222,11 +277,41 @@ mod tests {
 
     #[test]
     fn a_stream_that_the_daemon_closes_as_it_stops_says_so() {
-        assert_eq!(closed(1001, "the daemon stops"), StreamError::Stopped);
         assert_eq!(
-            closed(1011, "no snapshot"),
+            StreamError::closed(1001, "the daemon stops"),
+            StreamError::Stopped
+        );
+        assert_eq!(
+            StreamError::closed(1011, "no snapshot"),
             StreamError::Closed {
                 reason: "no snapshot".to_owned()
+            }
+        );
+        assert_eq!(
+            SubjectStreamError::closed(1001, "the daemon stops"),
+            SubjectStreamError::Stopped
+        );
+        assert_eq!(
+            SubjectStreamError::closed(1011, "no snapshot"),
+            SubjectStreamError::Closed {
+                reason: "no snapshot".to_owned()
+            }
+        );
+    }
+
+    #[test]
+    fn a_stream_of_a_subject_that_the_feature_does_not_know_says_so() {
+        let reason = "the feature does not know the subject";
+
+        assert_eq!(
+            SubjectStreamError::closed(SUBJECT_NOT_KNOWN, reason),
+            SubjectStreamError::NotKnown
+        );
+        // The stream of a feature has no subject, so the code means nothing there.
+        assert_eq!(
+            StreamError::closed(SUBJECT_NOT_KNOWN, reason),
+            StreamError::Closed {
+                reason: reason.to_owned()
             }
         );
     }
@@ -238,5 +323,35 @@ mod tests {
             "http://komrade/api/notes/operations"
         );
         assert_eq!(stream_url(Notes::NAME), "ws://komrade/api/notes/stream");
+    }
+
+    /// One note, as a subject of the feature.
+    struct Note;
+
+    #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+    struct NoteName {
+        folder: String,
+        name: String,
+    }
+
+    impl Subject for Note {
+        type Feature = Notes;
+        const KIND: &'static str = "note";
+        type Name = NoteName;
+        type State = String;
+        type Change = String;
+    }
+
+    #[test]
+    fn the_url_of_a_subject_names_its_kind_and_carries_its_name_as_the_query() {
+        let name = NoteName {
+            folder: "work/today".to_owned(),
+            name: "first & last".to_owned(),
+        };
+
+        assert_eq!(
+            subject_stream_url::<Note>(&name),
+            "ws://komrade/api/notes/subjects/note/stream?folder=work%2Ftoday&name=first+%26+last"
+        );
     }
 }
