@@ -200,7 +200,9 @@ fn search(pane: &InboxPane, focus: Focus, theme: &Theme, run: &Run) -> impl Into
 fn notice(notice: String, connection: Connection, theme: &Theme) -> impl IntoElement {
     let (colour, soft) = match connection {
         Connection::Live | Connection::Connecting => (theme.orange, theme.orange_soft),
-        Connection::NoDaemon | Connection::NotServed => (theme.red, theme.red_soft),
+        Connection::NoDaemon | Connection::NotServed | Connection::NotKnown => {
+            (theme.red, theme.red_soft)
+        }
     };
     div()
         .flex_none()

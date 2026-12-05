@@ -13,6 +13,7 @@ pub fn connection(connection: Connection) -> &'static str {
         Connection::Connecting => "Connecting",
         Connection::NoDaemon => "No daemon",
         Connection::NotServed => "Not served",
+        Connection::NotKnown => "Not known",
     }
 }
 
@@ -29,6 +30,9 @@ pub fn notice(connection: Connection, as_of: Option<&str>, socket: &str) -> Opti
         Connection::NotServed => {
             "The daemon does not serve review as this app reads it: the two are of different versions."
                 .to_owned()
+        }
+        Connection::NotKnown => {
+            "The daemon does not know what the app asked to follow.".to_owned()
         }
     };
     Some(match as_of {

@@ -1,4 +1,5 @@
-//! The tasks that do what the state asks of review: they follow its live stream and send its operations.
+//! The tasks that do what the state asks of review: they follow its live stream and the stream of the change that
+//! the window looks at, and send its operations.
 //!
 //! They run on a Tokio runtime of their own thread, because the control plane's client speaks on Tokio and the
 //! window runs on gpui. Two channels join the two: effects go in, and inputs come out, each with its moment.
@@ -10,11 +11,14 @@ use backon::{ExponentialBuilder, Retryable};
 use exn::{Exn, ResultExt};
 use futures::channel::mpsc as to_the_window;
 use komrade_control_client::{
-    ControlClient, ControlClientConfiguration, ControlClientError, StreamError,
+    ControlClient, ControlClientConfiguration, ControlClientError, StreamError, SubjectStreamError,
 };
+use komrade_hq_change::ChangeMessage;
 use komrade_hq_inbox::InboxMessage;
-use komrade_hq_shell::Refusal;
-use komrade_review_client::{InboxStream, Refresh, ReviewClient, Timestamp};
+use komrade_hq_shell::{ChangeRef, Refusal};
+use komrade_review_client::{
+    ChangeName, ChangeStream, InboxStream, Refresh, ReviewClient, Timestamp,
+};
 use tokio::sync::mpsc as from_the_window;
 use tokio::task::JoinHandle;
 
@@ -101,7 +105,8 @@ fn client(configuration: &FollowConfiguration) -> exn::Result<ReviewClient, Cont
     Ok(ReviewClient::new(control))
 }
 
-/// Does every effect that comes in, until the window lets go of its end. One stream is followed at a time.
+/// Does every effect that comes in, until the window lets go of its end.
+/// The inbox is followed by one stream at a time, and so is the change that the window looks at.
 async fn serve(
     review: ReviewClient,
     configuration: FollowConfiguration,
@@ -109,8 +114,23 @@ async fn serve(
     arrived: to_the_window::UnboundedSender<Arrived>,
 ) {
     let mut following: Option<JoinHandle<()>> = None;
+    let mut looking: Option<JoinHandle<()>> = None;
     while let Some(effect) = asked.recv().await {
         match effect {
+            Effect::LookAt(change) => {
+                // Letting go of the stream ends it: that is how review learns that the window looks elsewhere.
+                if let Some(stream) = looking.take() {
+                    stream.abort();
+                }
+                looking = change.map(|change| {
+                    tokio::spawn(follow_change(
+                        review.clone(),
+                        configuration.clone(),
+                        change,
+                        arrived.clone(),
+                    ))
+                });
+            }
             Effect::Follow => {
                 if let Some(stream) = following.take() {
                     stream.abort();
@@ -133,8 +153,97 @@ async fn serve(
             }
         }
     }
-    if let Some(stream) = following {
+    for stream in following.into_iter().chain(looking) {
         stream.abort();
+    }
+}
+
+/// Opens the stream of `change`, trying until it brings its first message, and hands on every message until it
+/// ends. A daemon that does not know the change, or serves no stream of one, is not asked again: the window says
+/// so, and asks again when it looks at a change anew.
+async fn follow_change(
+    review: ReviewClient,
+    configuration: FollowConfiguration,
+    change: ChangeRef,
+    arrived: to_the_window::UnboundedSender<Arrived>,
+) {
+    let say = |input: Input| {
+        // A window that is gone needs no input.
+        let _ = arrived.unbounded_send((input, chrono::Utc::now()));
+    };
+    let refused = |error: &SubjectStreamError| Input::ChangeRefused {
+        change: change.clone(),
+        refusal: change_refusal(error),
+    };
+    let name = ChangeName {
+        repository: change.repository.clone(),
+        branch: change.branch.clone(),
+    };
+    let waits = ExponentialBuilder::default()
+        .with_min_delay(configuration.first_wait)
+        .with_max_delay(configuration.longest_wait)
+        .without_max_times();
+    let opened = (|| open_change(&review, &name))
+        .retry(waits)
+        .when(|error: &Exn<SubjectStreamError>| change_refusal(error) == Refusal::Unreachable)
+        .notify(|error: &Exn<SubjectStreamError>, _| {
+            tracing::debug!(%change, "the stream of a change did not open: {error:?}");
+            say(refused(error));
+        })
+        .await;
+    let (mut stream, first) = match opened {
+        Ok(opened) => opened,
+        Err(error) => {
+            tracing::info!(%change, "the stream of a change is not followed: {error:?}");
+            say(refused(&error));
+            return;
+        }
+    };
+    let said = |message: ChangeMessage| Input::Change {
+        change: change.clone(),
+        message: Box::new(message),
+    };
+    say(said(first));
+    loop {
+        match stream.next().await {
+            Ok(message) => say(said(message)),
+            Err(error) => {
+                tracing::info!(%change, "the stream of a change ended: {error:?}");
+                // A change that left and is asked for its whole state again is no longer known:
+                // opening its stream again would end the same way.
+                say(match &*error {
+                    SubjectStreamError::NotKnown | SubjectStreamError::NotServed { .. } => {
+                        refused(&error)
+                    }
+                    _ => Input::ChangeEnded {
+                        change: change.clone(),
+                    },
+                });
+                return;
+            }
+        }
+    }
+}
+
+/// The stream of a change that is open, with its first message: a change that review does not know opens, and
+/// ends before it says anything.
+async fn open_change(
+    review: &ReviewClient,
+    change: &ChangeName,
+) -> exn::Result<(ChangeStream, ChangeMessage), SubjectStreamError> {
+    let mut stream = review.follow_change(change).await?;
+    let first = stream.next().await?;
+    Ok((stream, first))
+}
+
+/// Why the stream of a change did not open, as the state reads it.
+fn change_refusal(error: &SubjectStreamError) -> Refusal {
+    match error {
+        SubjectStreamError::Unreachable | SubjectStreamError::Stopped => Refusal::Unreachable,
+        SubjectStreamError::NotKnown => Refusal::NotKnown,
+        SubjectStreamError::NotServed { .. }
+        | SubjectStreamError::Closed { .. }
+        | SubjectStreamError::Unreadable => Refusal::NotServed,
     }
 }
 
@@ -209,6 +318,32 @@ mod tests {
             refusal(&StreamError::Closed {
                 reason: "no snapshot".to_owned(),
             }),
+            Refusal::NotServed
+        );
+    }
+
+    #[test]
+    fn a_change_that_review_does_not_know_is_not_known_and_its_stream_is_refused_as_the_inbox_s_is()
+    {
+        assert_eq!(
+            change_refusal(&SubjectStreamError::NotKnown),
+            Refusal::NotKnown
+        );
+        assert_eq!(
+            change_refusal(&SubjectStreamError::Unreachable),
+            Refusal::Unreachable
+        );
+        assert_eq!(
+            change_refusal(&SubjectStreamError::Stopped),
+            Refusal::Unreachable
+        );
+        let not_served = SubjectStreamError::NotServed {
+            feature: "review",
+            kind: "change",
+        };
+        assert_eq!(change_refusal(&not_served), Refusal::NotServed);
+        assert_eq!(
+            change_refusal(&SubjectStreamError::Unreadable),
             Refusal::NotServed
         );
     }

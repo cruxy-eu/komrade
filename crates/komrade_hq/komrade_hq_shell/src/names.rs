@@ -1,4 +1,4 @@
-//! What names the things that more than one feature speaks of: a row, a pull request, a file of a change.
+//! What names the things that more than one feature speaks of: a row, a change, a pull request, a file of a change.
 //!
 //! A feature tells another of a thing by its name here, so that an event says what it carries, and two features
 //! that name the same thing hold the same value.
@@ -38,6 +38,21 @@ pub struct PullRequestRef {
 impl fmt::Display for PullRequestRef {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}#{}", self.repository, self.number)
+    }
+}
+
+/// What names a change anywhere: its repository and its branch, as the row that names it says them.
+///
+/// The pull request of a change is no part of its name: a change has one or none, and stays the same change.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ChangeRef {
+    pub repository: Repository,
+    pub branch: String,
+}
+
+impl fmt::Display for ChangeRef {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} {}", self.repository, self.branch)
     }
 }
 

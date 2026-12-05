@@ -1,24 +1,69 @@
 //! What the view of a change says in words: why it shows no files, how many it has, and what a diff is headed by.
 
+use komrade_hq_shell::Connection;
+use komrade_review_api::FetchFailure;
 use komrade_review_diff::{FileStatus, LineRange};
 
 use crate::view::{ChangeView, DiffView, HIGHLIGHTED_UP_TO_LINES, HunkView, Syntax};
 
 /// What the window says where the files of the shown row would be, when it has none to show: a line, and a
 /// quieter one under it. Nothing while it shows files.
-pub fn no_files(change: &ChangeView) -> Option<(&'static str, &'static str)> {
+///
+/// `stream` is how the stream of the shown change stands: while review said nothing of the change, that is why.
+pub fn no_files(change: &ChangeView, stream: Connection) -> Option<(&'static str, &'static str)> {
     match change {
         ChangeView::Files(_) => None,
         ChangeView::NoSelection => Some(("Nothing selected", "J and K move through the inbox.")),
+        ChangeView::NoBranch => Some((
+            "No branch",
+            "This row names no branch, so there is nothing to compare.",
+        )),
+        ChangeView::Waiting => Some(match stream {
+            Connection::Live | Connection::Connecting => (
+                "No diff yet",
+                "Waiting for review to say what this change does to its files.",
+            ),
+            Connection::NoDaemon => (
+                "No daemon",
+                "No daemon answers, so nothing says what this change does.",
+            ),
+            Connection::NotServed => (
+                "Not served",
+                "The daemon does not serve the files of a change as this app reads them.",
+            ),
+            Connection::NotKnown => ("Not known", "Review does not know a change of this branch."),
+        }),
         ChangeView::NoPullRequest => Some((
             "No pull request",
-            "This row has no pull request, so there is no change to show.",
+            "No forge knows a pull request of this branch, so there is no head to compare.",
         )),
-        ChangeView::Waiting => Some((
-            "No diff yet",
-            "Review does not say yet what a change does to its files.",
-        )),
+        ChangeView::Fetching => Some(("Fetching", "The commits of this change are on their way.")),
+        ChangeView::Unavailable(why) => Some(("No diff", unavailable(*why))),
         ChangeView::Unreadable => Some(("No diff", "What review said of this change is no patch.")),
+    }
+}
+
+/// Why the commits of a change cannot be fetched, as a sentence.
+fn unavailable(why: FetchFailure) -> &'static str {
+    match why {
+        FetchFailure::Unreachable => {
+            "Its commits cannot be fetched: its forge cannot be reached. A refresh tries again."
+        }
+        FetchFailure::RefNotFound => {
+            "Its commits cannot be fetched: its forge no longer has its pull request, or the branch it merges into."
+        }
+        FetchFailure::HeadNotFound => {
+            "Its commits cannot be fetched: its branch was pushed again. A refresh brings its new head."
+        }
+        FetchFailure::NotConfigured => {
+            "Its commits cannot be fetched: komrade has no access of its own to this forge."
+        }
+        FetchFailure::NoMergeBase => {
+            "Its commits cannot be compared: it shares no history with the branch it merges into."
+        }
+        FetchFailure::Failed => {
+            "Its commits cannot be read: review's clone of its repository failed."
+        }
     }
 }
 
@@ -169,20 +214,57 @@ mod tests {
     fn the_window_says_why_it_shows_no_files() {
         let said = [
             ChangeView::NoSelection,
-            ChangeView::NoPullRequest,
+            ChangeView::NoBranch,
             ChangeView::Waiting,
+            ChangeView::NoPullRequest,
+            ChangeView::Fetching,
+            ChangeView::Unavailable(FetchFailure::Unreachable),
             ChangeView::Unreadable,
         ]
-        .map(|change| no_files(&change).map(|(line, _)| line));
+        .map(|change| no_files(&change, Connection::Live).map(|(line, _)| line));
 
         assert_eq!(
             said,
             [
                 Some("Nothing selected"),
-                Some("No pull request"),
+                Some("No branch"),
                 Some("No diff yet"),
+                Some("No pull request"),
+                Some("Fetching"),
+                Some("No diff"),
                 Some("No diff"),
             ]
         );
+    }
+
+    #[test]
+    fn a_change_that_review_said_nothing_of_says_how_its_stream_stands() {
+        let waiting = |stream| no_files(&ChangeView::Waiting, stream).map(|(line, _)| line);
+
+        assert_eq!(waiting(Connection::Connecting), Some("No diff yet"));
+        assert_eq!(waiting(Connection::NoDaemon), Some("No daemon"));
+        assert_eq!(waiting(Connection::NotServed), Some("Not served"));
+        assert_eq!(waiting(Connection::NotKnown), Some("Not known"));
+        // A change whose files are said shows them, however its stream stands since.
+        assert_eq!(
+            no_files(&ChangeView::Fetching, Connection::NoDaemon).map(|(line, _)| line),
+            Some("Fetching")
+        );
+    }
+
+    #[test]
+    fn commits_that_cannot_be_fetched_say_why_each_in_its_own_words() {
+        let reasons = [
+            FetchFailure::Unreachable,
+            FetchFailure::RefNotFound,
+            FetchFailure::HeadNotFound,
+            FetchFailure::NotConfigured,
+            FetchFailure::NoMergeBase,
+            FetchFailure::Failed,
+        ];
+
+        let said: std::collections::BTreeSet<&str> = reasons.into_iter().map(unavailable).collect();
+
+        assert_eq!(said.len(), reasons.len());
     }
 }
