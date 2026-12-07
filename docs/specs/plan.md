@@ -508,7 +508,8 @@ Delivers:
   An item names no head.
 - The inbox as a [subject](architecture/control-plane.md#the-live-state-of-the-inbox) of review, named by the head that counts: `unread=pushed` or `unread=local`.
   The read state of every item is worked out against that head, and against the other one where a change has only that.
-  The stream of a change is followed with the same choice, and its live state names both heads and the one that counts.
+  The stream of a change is followed with the same choice.
+  Its live state names both heads, and says `state` and `new` directly on it, as an item does.
 - `review.keep_marks`: the marks of a change go when the change has been gone for that long, counted from `ChangeLeft`.
 - In the app: the dots, the count of new commits, `Unread` and `All`, marking a change read when I open it, and "Unread counts" in [Display options](domains/hq.md#display-options), which starts on what is pushed.
   The app follows the inbox for the head of that option, and follows the other one when the option changes.

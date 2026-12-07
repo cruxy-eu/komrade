@@ -587,7 +587,7 @@ flowchart BT
 | Refresh | Sends `refresh` through `komrade_review_client`. |
 | Follow the stream | Opens the stream of the inbox for the head that "Unread counts" names, with a wait between two tries until it opens, and says each try that failed. The shell asks again when an open stream ends, and when that option changes: the app then lets go of the stream it has. |
 | Look at a change, or at none | Lets go of the stream of the change it followed, which ends it, and follows the one of this change through `komrade_review_client`, with the same choice of head, trying as for the inbox. A change that review does not know is not tried again. |
-| Mark a change read, from [step 17](../plan.md#17-read-and-unread) | Sends `mark-read` with the head that the stream of the change says counts. |
+| Mark a change read, from [step 17](../plan.md#17-read-and-unread) | Sends `mark-read` with the commit of the head it follows the change with, or of the one head the change has. |
 | Store the settings or the recently opened, later | Writes the file. |
 | Open a page, later | Opens a pull request on its forge in the browser. |
 

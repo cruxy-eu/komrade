@@ -125,7 +125,7 @@ acme/gadgets
 - **A dot marks an unread item**, with the number of `new` beside it when the item has one.
   The app knows nothing of heads: it shows what the item says.
 - **Opening an item marks its change read**, when the [setting](#settings) says so.
-  The app sends `mark-read` with the head that the stream of the change says is the one that counts.
+  The app sends `mark-read` with the commit of the head it follows the change with, or of the one head the change has.
 - **`/` searches by words in any order**, over the number, the title, the branch, the author, and the name of the group and its aliases.
   Groups stay visible while one of their rows matches.
   It is the rule of the session picker.

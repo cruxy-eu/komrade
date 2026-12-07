@@ -429,7 +429,7 @@ A change is known while a checkout has its branch, or a forge has an open pull r
 |---|---|
 | `pull-request-changed` | What the forge says of the pull request now: its summary, its description, its checks and its timeline, and how old that is. Or that the change has no pull request. |
 | `files-changed` | The commits and the files of the change at its head, with their patches and what is new in them. Or that its commits are on their way, or cannot be fetched, and why. For a change with no pull request, also the moment its branch was fetched. |
-| `heads-changed` | What the [heads](../domains/changes.md#heads) of the change are now, the local one and the pushed one, each with its commit and when, which of them this stream counts, and how I stand with that one: read, or unread with the count of new commits when it is known, and that the branch was pushed again when my read mark is no ancestor of it. From [step 17](../plan.md#17-read-and-unread). |
+| `heads-changed` | What the [heads](../domains/changes.md#heads) of the change are now, the local one and the pushed one, each with its commit and when. Beside them, and not among them, how I stand with the change for the head that the stream was followed with: `state`, and `new` when it is known, as a row of the inbox says them, and that the branch was pushed again when my read mark is no ancestor of that head. From [step 17](../plan.md#17-read-and-unread). |
 | `left` | The change is no longer known: no checkout has its branch, and no forge has an open pull request of it any more. |
 
 - **Following a change is what makes review work on it.**
@@ -438,8 +438,12 @@ A change is known while a checkout has its branch, or a forge has an open pull r
 - **The stream shows the head it is followed with.**
   `unread=pushed` shows what the forge has, and `unread=local` the commits of my clone, the ones not pushed among them.
   A change that has only the other head shows that one, and a follow that names no head counts the pushed one.
-  The state names the commit of the head that counts, and that is the commit `mark-read` is sent with, so what I read is what the dot of the inbox counted.
   Until [step 22](../plan.md#22-a-branch-with-no-pull-request) the files are the ones of the pushed head.
+- **The read state is directly on the state of the change**, as `state` and `new`, beside `base`, `heads` and `pull_request`, exactly as [a row of the inbox](#the-live-state-of-the-inbox) says them.
+  No object wraps it, and `heads` holds the heads alone: a change may know its heads, and a row may not.
+- **The state does not say which head counts.**
+  The query says it already, and the client knows what it asked for.
+  `mark-read` is sent with the commit of the head that the client followed with, or of the one head there is, so what I read is what the dot of the inbox counted.
 - **The snapshot holds what review has**, at once: what was kept from the last time, marked with how old it is.
   The messages after it bring what was read since.
 - **When the last follower leaves, that work stops.**
@@ -456,8 +460,8 @@ GET /api/review/subjects/change/stream?repository=github.com%2Fcruxy-eu%2Fkomrad
 ```json
 { "message": "snapshot", "run": "9f86d081884c7d65", "revision": 3, "state": {
     "base": "main",
-    "heads": { "local": { "commit": "4be1c07f…", "at": "2026-11-28T08:51:40Z" }, "pushed": { "commit": "9f86d081…", "at": "2026-11-28T09:14:02Z" },
-               "counts": "pushed", "state": "unread", "new": 2 },
+    "state": "unread", "new": 2,
+    "heads": { "local": { "commit": "4be1c07f…", "at": "2026-11-28T08:51:40Z" }, "pushed": { "commit": "9f86d081…", "at": "2026-11-28T09:14:02Z" } },
     "pull_request": { "number": 104, "title": "feat(control): operations, errors and live stream", "draft": false, "head_commit": "9f86d081…" },
     "stack": { "position": 1, "size": 2, "id": null },
     "forge": { "id": "github.com", "title": "GitHub", "status": { "status": "current", "at": "2026-11-28T09:14:02Z" } },
