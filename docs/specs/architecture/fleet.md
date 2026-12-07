@@ -95,6 +95,8 @@ It never names tmux itself.
 
 A machine's worktrees are found in its [projects](../domains/fleet.md#project): `[projects.<name>]` in `config.toml`, with `paths` and `aliases`.
 `komrade-machine` searches them, and keeps what it found in a cache, so nobody who reads waits for the search.
+What it found is a `Workspace`: the projects, each with its name and aliases, the worktrees of every directory that a project's paths matched, and the worktrees in none.
+Such a directory only names its project, so the session picker, the overview and review each work out what they call it.
 
 The **overview** is everything on one machine in one read: its projects, each worktree with its branch, its sessions, its build directories and the pull request of its branch, and the tmux sessions komrade did not start.
 The daemon serves it at `GET /api/overview`.

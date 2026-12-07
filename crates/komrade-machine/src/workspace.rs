@@ -13,15 +13,48 @@ use komrade_tmux::TmuxSession;
 use crate::config::{Config, ProjectsConfig};
 use crate::worktree::expand_path;
 
-/// A directory a project's paths match, with the names it goes by.
+/// The name I chose for a project: the `<name>` of `[projects.<name>]`.
+/// It is what a project is known by, so it is also what points at one.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ProjectName(String);
+
+impl ProjectName {
+    pub fn new(name: impl Into<String>) -> Self {
+        Self(name.into())
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// A project, as it is configured under `[projects.<name>]`: its name and
+/// the other names it is found by.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Project {
+    pub name: ProjectName,
+    pub aliases: Vec<String>,
+}
+
+impl Project {
+    /// `projects`, each under its own name.
+    pub fn by_name(projects: impl IntoIterator<Item = Project>) -> BTreeMap<ProjectName, Project> {
+        projects
+            .into_iter()
+            .map(|project| (project.name.clone(), project))
+            .collect()
+    }
+}
+
+/// A directory that one of a project's `paths` matches.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProjectDir {
+    /// The project whose pattern matched it.
+    pub project: ProjectName,
     pub path: PathBuf,
-    /// The project's name, followed by the path that a `*` matched below
-    /// it, if any: `gmq`, `cruxy/komrade`.
-    pub name: String,
-    /// The project's aliases, each followed by that path the same way.
-    pub aliases: Vec<String>,
+    /// What a `*` of that pattern matched: `komrade` for `~/git/cruxy/*`,
+    /// and nothing for a pattern without a `*`.
+    pub below: PathBuf,
 }
 
 /// A short name for a project's repository, such as `kp` in `kp#12`: the
@@ -40,21 +73,45 @@ impl ProjectDir {
             .max_by_key(|dir| dir.path.components().count())
     }
 
+    /// What this directory is called: its project's name, followed by what
+    /// a `*` matched, if any: `gmq`, `cruxy/komrade`.
+    pub fn name(&self) -> String {
+        self.called(self.project.as_str())
+    }
+
     /// What `path`, inside this directory, is called: the directory's name
     /// followed by the path below it, such as `gmq/main`.
     pub fn name_of(&self, path: &Path) -> String {
         match path.strip_prefix(&self.path) {
-            Ok(below) if below.as_os_str().is_empty() => self.name.clone(),
-            Ok(below) => format!("{}/{}", self.name, below.display()),
+            Ok(below) if below.as_os_str().is_empty() => self.name(),
+            Ok(below) => format!("{}/{}", self.name(), below.display()),
             Err(_) => path.display().to_string(),
+        }
+    }
+
+    /// This directory under `name`, its project's name or one of its
+    /// aliases: `cx/komrade`.
+    fn called(&self, name: &str) -> String {
+        if self.below.as_os_str().is_empty() {
+            name.to_string()
+        } else {
+            format!("{name}/{}", self.below.display())
         }
     }
 }
 
 impl ProjectsConfig {
+    /// The projects, each under its name.
+    pub fn projects(&self) -> BTreeMap<ProjectName, Project> {
+        Project::by_name(self.0.iter().map(|(name, project)| Project {
+            name: ProjectName::new(name),
+            aliases: project.aliases.clone(),
+        }))
+    }
+
     /// Every directory a project's paths match, sorted, each listed once:
-    /// named after the most specific pattern matching it, the one whose
-    /// part before any `*` is the longest.
+    /// it is a directory of the project with the most specific pattern
+    /// matching it, the one whose part before any `*` is the longest.
     pub fn dirs(&self) -> Vec<ProjectDir> {
         let mut found: BTreeMap<PathBuf, (usize, ProjectDir)> = BTreeMap::new();
         for (name, project) in &self.0 {
@@ -62,17 +119,9 @@ impl ProjectsConfig {
                 let (base, matches) = Self::matching_dirs(pattern);
                 let specificity = base.components().count();
                 for path in matches {
-                    let below = path.strip_prefix(&base).unwrap_or(Path::new(""));
-                    let named = |name: &str| {
-                        if below.as_os_str().is_empty() {
-                            name.to_string()
-                        } else {
-                            format!("{name}/{}", below.display())
-                        }
-                    };
                     let dir = ProjectDir {
-                        name: named(name),
-                        aliases: project.aliases.iter().map(|alias| named(alias)).collect(),
+                        project: ProjectName::new(name),
+                        below: path.strip_prefix(&base).unwrap_or(Path::new("")).into(),
                         path: path.clone(),
                     };
                     if found
@@ -392,9 +441,9 @@ impl BuildDirs {
     }
 }
 
-/// A project's directory and the worktrees in it.
+/// The worktrees in one directory of a project.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Project {
+pub struct WorktreeGroup {
     pub dir: ProjectDir,
     /// Sorted by path, never empty.
     pub worktrees: Vec<WorkspaceWorktree>,
@@ -403,13 +452,27 @@ pub struct Project {
 /// The machine's worktrees, each listed once.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Workspace {
-    /// Sorted by path.
-    pub projects: Vec<Project>,
+    /// The configured projects, each under its name.
+    pub projects: BTreeMap<ProjectName, Project>,
+    /// The worktrees that are in a project, by its directory. Sorted by
+    /// path.
+    pub groups: Vec<WorktreeGroup>,
     /// The worktrees in no project, sorted by path.
     pub ungrouped: Vec<WorkspaceWorktree>,
 }
 
 impl Workspace {
+    /// What `dir` is called under each alias of its project, such as
+    /// `cx/komrade`.
+    pub fn aliases_of(&self, dir: &ProjectDir) -> Vec<String> {
+        self.projects
+            .get(&dir.project)
+            .into_iter()
+            .flat_map(|project| &project.aliases)
+            .map(|alias| dir.called(alias))
+            .collect()
+    }
+
     /// The tmux sessions among `all` that are not komrade's: neither a
     /// komrade session, named in `session_names`, nor the shell that
     /// belongs to one of this workspace's worktrees.
@@ -419,9 +482,9 @@ impl Workspace {
         session_names: &[PtyName],
     ) -> Vec<TmuxSession> {
         let shell_names: Vec<String> = self
-            .projects
+            .groups
             .iter()
-            .flat_map(|project| &project.worktrees)
+            .flat_map(|group| &group.worktrees)
             .chain(&self.ungrouped)
             .filter_map(|worktree| TmuxSession::of(&all, &worktree.path))
             .map(|shell| shell.name.clone())
@@ -437,9 +500,13 @@ impl Workspace {
             .collect()
     }
 
-    /// Put every worktree in the deepest project directory containing it.
+    /// Put every worktree in the deepest of `project_dirs` containing it.
     /// Project directories without worktrees are left out.
-    fn arrange(project_dirs: &[ProjectDir], mut worktrees: Vec<WorkspaceWorktree>) -> Self {
+    fn arrange(
+        projects: BTreeMap<ProjectName, Project>,
+        project_dirs: &[ProjectDir],
+        mut worktrees: Vec<WorkspaceWorktree>,
+    ) -> Self {
         worktrees.sort_by(|a, b| a.path.cmp(&b.path));
         let mut grouped: BTreeMap<&PathBuf, (&ProjectDir, Vec<WorkspaceWorktree>)> =
             BTreeMap::new();
@@ -455,9 +522,10 @@ impl Workspace {
             }
         }
         Self {
-            projects: grouped
+            projects,
+            groups: grouped
                 .into_values()
-                .map(|(dir, worktrees)| Project {
+                .map(|(dir, worktrees)| WorktreeGroup {
                     dir: dir.clone(),
                     worktrees,
                 })
@@ -507,7 +575,7 @@ impl WorkspaceCache {
                 worktrees.push(worktree);
             }
         }
-        Workspace::arrange(&scan.project_dirs, worktrees)
+        Workspace::arrange(self.config.projects(), &scan.project_dirs, worktrees)
     }
 
     /// Search the projects again, and the repositories at `also`, and re-read
@@ -703,11 +771,20 @@ mod tests {
         })
     }
 
-    fn dir(path: PathBuf, name: &str) -> ProjectDir {
+    fn project(name: &str, aliases: &[&str]) -> Project {
+        Project {
+            name: ProjectName::new(name),
+            aliases: aliases.iter().map(|alias| alias.to_string()).collect(),
+        }
+    }
+
+    /// The directory at `path` of the project `project`, where a `*`
+    /// matched `below`.
+    fn dir(project: &str, path: PathBuf, below: &str) -> ProjectDir {
         ProjectDir {
+            project: ProjectName::new(project),
             path,
-            name: name.to_string(),
-            aliases: Vec::new(),
+            below: PathBuf::from(below),
         }
     }
 
@@ -765,8 +842,8 @@ mod tests {
     /// `workspace` without the repositories, which sit in temporary
     /// directories.
     fn plain(mut workspace: Workspace) -> Workspace {
-        let projects = workspace.projects.iter_mut().flat_map(|p| &mut p.worktrees);
-        for worktree in projects.chain(&mut workspace.ungrouped) {
+        let grouped = workspace.groups.iter_mut().flat_map(|g| &mut g.worktrees);
+        for worktree in grouped.chain(&mut workspace.ungrouped) {
             worktree.repository = None;
         }
         workspace
@@ -795,10 +872,12 @@ mod tests {
         assert_eq!(
             config.dirs(),
             vec![
-                dir(root.join("kp/0.19"), "kp/0.19"),
-                dir(root.join("kp/0.20"), "kp/0.20")
+                dir("kp", root.join("kp/0.19"), "0.19"),
+                dir("kp", root.join("kp/0.20"), "0.20")
             ]
         );
+        let names: Vec<String> = config.dirs().iter().map(ProjectDir::name).collect();
+        assert_eq!(names, ["kp/0.19", "kp/0.20"]);
     }
 
     #[test]
@@ -822,8 +901,9 @@ mod tests {
         assert_eq!(
             workspace,
             Workspace {
-                projects: vec![Project {
-                    dir: dir(root.join("clones"), "code"),
+                projects: Project::by_name([project("code", &[])]),
+                groups: vec![WorktreeGroup {
+                    dir: dir("code", root.join("clones"), ""),
                     worktrees: vec![
                         worktree(root.join("clones/alpha"), "main"),
                         worktree(root.join("clones/beta"), "main"),
@@ -844,14 +924,14 @@ mod tests {
 
         let before = refreshed(&cache);
         assert_eq!(
-            before.projects,
+            before.groups,
             vec![
-                Project {
-                    dir: dir(root.join("kp"), "code"),
+                WorktreeGroup {
+                    dir: dir("code", root.join("kp"), ""),
                     worktrees: vec![worktree(root.join("kp/main"), "main")],
                 },
-                Project {
-                    dir: dir(root.join("kp/0.19"), "code/0.19"),
+                WorktreeGroup {
+                    dir: dir("code", root.join("kp/0.19"), "0.19"),
                     worktrees: vec![worktree(root.join("kp/0.19/fix"), "fix")],
                 },
             ]
@@ -860,9 +940,9 @@ mod tests {
         linked_worktree(&root.join("kp/main"), &root.join("kp/0.20/feat"), "feat");
         let after = refreshed(&cache);
         assert_eq!(
-            after.projects[2],
-            Project {
-                dir: dir(root.join("kp/0.20"), "code/0.20"),
+            after.groups[2],
+            WorktreeGroup {
+                dir: dir("code", root.join("kp/0.20"), "0.20"),
                 worktrees: vec![worktree(root.join("kp/0.20/feat"), "feat")],
             }
         );
@@ -881,9 +961,9 @@ mod tests {
         ]));
 
         assert_eq!(
-            workspace.projects,
-            vec![Project {
-                dir: dir(root.join("clones"), "code"),
+            workspace.groups,
+            vec![WorktreeGroup {
+                dir: dir("code", root.join("clones"), ""),
                 worktrees: vec![worktree(root.join("clones/alpha"), "main")],
             }]
         );
@@ -949,7 +1029,7 @@ mod tests {
         let workspace = plain(cache.workspace(vec![gone.clone(), stray.clone(), duplicate]));
 
         assert_eq!(
-            workspace.projects[0].worktrees,
+            workspace.groups[0].worktrees,
             vec![worktree(root.join("clones/alpha"), "main"), gone]
         );
         assert_eq!(workspace.ungrouped, vec![stray]);
@@ -965,7 +1045,7 @@ mod tests {
         let cache = cache(vec![pattern(&root.join("clones"))]);
         cache.refresh_worktrees(None::<&MockPtyBackend>, &[]);
 
-        let worktrees = &cache.workspace(Vec::new()).projects[0].worktrees;
+        let worktrees = &cache.workspace(Vec::new()).groups[0].worktrees;
 
         assert_eq!(
             worktrees[0].repository,
@@ -1021,26 +1101,58 @@ mod tests {
             ),
         ]);
 
+        let dirs = config.dirs();
         assert_eq!(
-            config.dirs(),
+            dirs,
             vec![
-                ProjectDir {
-                    path: root.join("cruxy/gaslightmq"),
-                    name: "gmq".to_string(),
-                    aliases: vec!["gaslight".to_string()],
-                },
-                ProjectDir {
-                    path: root.join("cruxy/komrade"),
-                    name: "cruxy/komrade".to_string(),
-                    aliases: vec!["cx/komrade".to_string()],
-                },
+                dir("gmq", root.join("cruxy/gaslightmq"), ""),
+                dir("cruxy", root.join("cruxy/komrade"), "komrade"),
             ]
         );
+        let names: Vec<String> = dirs.iter().map(ProjectDir::name).collect();
+        assert_eq!(names, ["gmq", "cruxy/komrade"]);
+        let workspace = Workspace {
+            projects: config.projects(),
+            ..Workspace::default()
+        };
+        assert_eq!(workspace.aliases_of(&dirs[0]), ["gaslight"]);
+        assert_eq!(workspace.aliases_of(&dirs[1]), ["cx/komrade"]);
         assert_eq!(
             config.name_of(&root.join("cruxy/gaslightmq/main")),
             Some("gmq/main".to_string())
         );
         assert_eq!(config.name_of(&root.join("elsewhere/main")), None);
+    }
+
+    #[test]
+    fn a_project_owns_its_aliases_and_a_directory_only_names_its_project() {
+        let config = projects(&[("cruxy", Vec::new(), &["cx"]), ("gmq", Vec::new(), &[])]);
+        let workspace = Workspace {
+            projects: config.projects(),
+            ..Workspace::default()
+        };
+
+        assert_eq!(
+            workspace.projects,
+            Project::by_name([project("cruxy", &["cx"]), project("gmq", &[])])
+        );
+        assert_eq!(
+            workspace.aliases_of(&dir(
+                "cruxy",
+                PathBuf::from("/git/cruxy/komrade"),
+                "komrade"
+            )),
+            ["cx/komrade"]
+        );
+        assert_eq!(
+            workspace.aliases_of(&dir("cruxy", PathBuf::from("/git/cruxy"), "")),
+            ["cx"]
+        );
+        assert!(
+            workspace
+                .aliases_of(&dir("gmq", PathBuf::from("/git/gmq"), ""))
+                .is_empty()
+        );
     }
 
     #[test]
@@ -1073,8 +1185,9 @@ mod tests {
     #[test]
     fn tmux_sessions_that_belong_to_a_worktree_are_not_other_sessions() {
         let workspace = Workspace {
-            projects: vec![Project {
-                dir: dir(PathBuf::from("/work"), "work"),
+            projects: Project::by_name([project("work", &[])]),
+            groups: vec![WorktreeGroup {
+                dir: dir("work", PathBuf::from("/work"), ""),
                 worktrees: vec![
                     worktree(PathBuf::from("/work/komrade/main"), "main"),
                     worktree(PathBuf::from("/work/herdr/main"), "main"),
@@ -1115,12 +1228,12 @@ mod tests {
         let pty = MockPtyBackend::new().with_alive_at(root.join("my.app"), name.clone());
 
         assert!(cache.refresh_worktrees(Some(&pty), &[]));
-        assert!(cache.workspace(Vec::new()).projects[0].worktrees[0].shell_live);
+        assert!(cache.workspace(Vec::new()).groups[0].worktrees[0].shell_live);
         assert!(!cache.refresh_worktrees(Some(&pty), &[]));
 
         pty.mark_dead(&name);
         assert!(cache.refresh_worktrees(Some(&pty), &[]));
-        assert!(!cache.workspace(Vec::new()).projects[0].worktrees[0].shell_live);
+        assert!(!cache.workspace(Vec::new()).groups[0].worktrees[0].shell_live);
     }
 
     #[test]
@@ -1221,7 +1334,7 @@ mod tests {
         assert!(cache.refresh_build_dirs_of(&[dir.clone()]));
 
         assert_eq!(
-            cache.workspace(Vec::new()).projects[0].worktrees[0].build_dirs,
+            cache.workspace(Vec::new()).groups[0].worktrees[0].build_dirs,
             Some(BuildDirs::default())
         );
     }
@@ -1243,7 +1356,7 @@ mod tests {
         cache.refresh_worktrees(None::<&MockPtyBackend>, &[]);
 
         assert_eq!(
-            cache.workspace(Vec::new()).projects[0].worktrees[0].build_dirs,
+            cache.workspace(Vec::new()).groups[0].worktrees[0].build_dirs,
             Some(BuildDirs::new(vec![BuildDir {
                 path: PathBuf::from("node_modules"),
                 bytes: 7,

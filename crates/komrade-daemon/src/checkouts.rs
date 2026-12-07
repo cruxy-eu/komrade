@@ -201,11 +201,11 @@ fn repository_of(clone: &Path) -> Option<Repository> {
 fn worktrees(
     workspace: &Workspace,
 ) -> impl Iterator<Item = (Option<&ProjectDir>, &WorkspaceWorktree)> {
-    let in_projects = workspace.projects.iter().flat_map(|project| {
-        project
+    let in_projects = workspace.groups.iter().flat_map(|group| {
+        group
             .worktrees
             .iter()
-            .map(|worktree| (Some(&project.dir), worktree))
+            .map(|worktree| (Some(&group.dir), worktree))
     });
     let ungrouped = workspace.ungrouped.iter().map(|worktree| (None, worktree));
     in_projects.chain(ungrouped)
@@ -251,16 +251,21 @@ fn rows(
             }));
             attachments.extend(branch(worktree, &living, repositories));
             let (group, title) = match project {
-                Some(dir) => (
-                    StatedGroup {
-                        id: GroupId::new(&format!("project:{}", dir.name)),
-                        title: Some(dir.name.clone()),
-                    },
-                    match path.strip_prefix(&dir.path) {
-                        Ok(below) if !below.as_os_str().is_empty() => below.display().to_string(),
-                        _ => dir.name.clone(),
-                    },
-                ),
+                Some(dir) => {
+                    let name = dir.name();
+                    (
+                        StatedGroup {
+                            id: GroupId::new(&format!("project:{name}")),
+                            title: Some(name.clone()),
+                        },
+                        match path.strip_prefix(&dir.path) {
+                            Ok(below) if !below.as_os_str().is_empty() => {
+                                below.display().to_string()
+                            }
+                            _ => name,
+                        },
+                    )
+                }
                 None => {
                     let directory = path.parent().unwrap_or(path).display().to_string();
                     (
@@ -311,7 +316,7 @@ fn branch(
 
 #[cfg(test)]
 mod tests {
-    use komrade_machine::workspace::Project;
+    use komrade_machine::workspace::{Project, ProjectName, WorktreeGroup};
 
     use super::*;
 
@@ -331,15 +336,22 @@ mod tests {
         }
     }
 
-    /// The project `acme/widgets` at `/work/widgets`, with `worktrees`.
-    fn project(worktrees: Vec<WorkspaceWorktree>) -> Project {
-        Project {
-            dir: ProjectDir {
-                path: PathBuf::from("/work/widgets"),
-                name: "acme/widgets".to_owned(),
+    /// A workspace whose project `acme` holds `worktrees` in its directory `acme/widgets`, at `/work/widgets`.
+    fn in_widgets(worktrees: Vec<WorkspaceWorktree>) -> Workspace {
+        Workspace {
+            projects: Project::by_name([Project {
+                name: ProjectName::new("acme"),
                 aliases: Vec::new(),
-            },
-            worktrees,
+            }]),
+            groups: vec![WorktreeGroup {
+                dir: ProjectDir {
+                    project: ProjectName::new("acme"),
+                    path: PathBuf::from("/work/widgets"),
+                    below: PathBuf::from("widgets"),
+                },
+                worktrees,
+            }],
+            ungrouped: Vec::new(),
         }
     }
 
@@ -382,11 +394,11 @@ mod tests {
     #[test]
     fn a_worktree_is_a_row_of_its_project_with_its_sessions_and_its_branch_attached() {
         let workspace = Workspace {
-            projects: vec![project(vec![
+            ungrouped: vec![worktree("/elsewhere/widgets", Some("feature/two"))],
+            ..in_widgets(vec![
                 worktree("/work/widgets/main", Some("main")),
                 worktree("/work/widgets/one", Some("feature/one")),
-            ])],
-            ungrouped: vec![worktree("/elsewhere/widgets", Some("feature/two"))],
+            ])
         };
 
         let rows = rows(
@@ -446,8 +458,8 @@ mod tests {
             ..worktree("/work/local", Some("main"))
         };
         let workspace = Workspace {
-            projects: Vec::new(),
             ungrouped: vec![worktree("/work/detached", None), of_another_clone],
+            ..Workspace::default()
         };
 
         let rows = rows(&workspace, &[], &known());
@@ -469,14 +481,11 @@ mod tests {
 
     #[test]
     fn a_worktree_is_listed_under_the_one_of_the_session_that_started_its_session() {
-        let workspace = Workspace {
-            projects: vec![project(vec![
-                worktree("/work/widgets/agent", Some("feature/two")),
-                worktree("/work/widgets/main", Some("main")),
-                worktree("/work/widgets/one", Some("feature/one")),
-            ])],
-            ungrouped: Vec::new(),
-        };
+        let workspace = in_widgets(vec![
+            worktree("/work/widgets/agent", Some("feature/two")),
+            worktree("/work/widgets/main", Some("main")),
+            worktree("/work/widgets/one", Some("feature/one")),
+        ]);
         let started_in_a_session = LivingSession {
             branch: "feature/two".to_owned(),
             started_from: Some("feature/one".to_owned()),
@@ -508,8 +517,8 @@ mod tests {
     #[test]
     fn a_session_says_where_a_branch_started_only_while_its_worktree_is_on_its_branch() {
         let workspace = Workspace {
-            projects: Vec::new(),
             ungrouped: vec![worktree("/work/widgets/one", Some("feature/other"))],
+            ..Workspace::default()
         };
 
         let rows = rows(
@@ -534,13 +543,10 @@ mod tests {
 
     #[test]
     fn a_clone_that_is_known_keeps_its_repository_and_one_that_is_gone_is_forgotten() {
-        let workspace = Workspace {
-            projects: vec![project(vec![
-                worktree("/work/widgets/main", Some("main")),
-                worktree("/work/widgets/one", Some("feature/one")),
-            ])],
-            ungrouped: Vec::new(),
-        };
+        let workspace = in_widgets(vec![
+            worktree("/work/widgets/main", Some("main")),
+            worktree("/work/widgets/one", Some("feature/one")),
+        ]);
         let mut with_one_that_is_gone = known();
         with_one_that_is_gone.insert(
             PathBuf::from("/work/gadgets/.git"),

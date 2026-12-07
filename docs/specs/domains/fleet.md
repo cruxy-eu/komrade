@@ -115,6 +115,8 @@ A session knows the branch it was started on, so the fleet can say which change 
 A project is a set of directories on one machine, under a name I chose: `[projects.<name>]` in the configuration of that machine, with `paths` and `aliases`.
 A worktree in such a directory is called by the project's name and its path below it: `cruxy/komrade/control-api`, `gmq/main`.
 
+- **The name and the aliases are the project's.**
+  A directory has no name of its own: it is called by its project's name, or by one of its aliases, and what a `*` matched.
 - **A project is local to its machine.**
   Two machines can name the same repository differently, or not at all.
 - **A project is not a repository.**

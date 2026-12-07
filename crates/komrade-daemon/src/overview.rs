@@ -140,9 +140,9 @@ impl CoreOverview {
     ) -> bool {
         let mut changed = false;
         let worktrees = workspace
-            .projects
+            .groups
             .iter()
-            .flat_map(|project| &project.worktrees)
+            .flat_map(|group| &group.worktrees)
             .chain(&workspace.ungrouped);
         for worktree in worktrees {
             let asked = paths
@@ -201,21 +201,21 @@ impl CoreOverview {
     }
 
     fn overview(
-        workspace: Workspace,
+        mut workspace: Workspace,
         mut sessions: SessionsByPath,
         pull_requests: &PullRequests,
         tmux_sessions: Vec<TmuxSession>,
     ) -> Overview {
+        let groups = std::mem::take(&mut workspace.groups);
         Overview {
             tmux_sessions: tmux_sessions.into_iter().map(Self::tmux_session).collect(),
-            projects: workspace
-                .projects
+            projects: groups
                 .into_iter()
-                .map(|project| OverviewProject {
-                    path: project.dir.path.to_string_lossy().into_owned(),
-                    name: project.dir.name,
-                    aliases: project.dir.aliases,
-                    worktrees: project
+                .map(|group| OverviewProject {
+                    path: group.dir.path.to_string_lossy().into_owned(),
+                    name: group.dir.name(),
+                    aliases: workspace.aliases_of(&group.dir),
+                    worktrees: group
                         .worktrees
                         .into_iter()
                         .map(|worktree| Self::worktree(worktree, &mut sessions, pull_requests))
@@ -385,9 +385,9 @@ impl OverviewRefresher {
     /// `main` or `master`.
     fn repositories(workspace: &Workspace) -> BTreeMap<PathBuf, PathBuf> {
         workspace
-            .projects
+            .groups
             .iter()
-            .flat_map(|project| &project.worktrees)
+            .flat_map(|group| &group.worktrees)
             .chain(&workspace.ungrouped)
             .filter(|worktree| {
                 worktree
@@ -485,7 +485,9 @@ impl OverviewRefresher {
 mod tests {
     use super::*;
     use komrade_api_spec::SessionId;
-    use komrade_machine::workspace::{BuildDir, BuildDirs, Project, ProjectDir};
+    use komrade_machine::workspace::{
+        BuildDir, BuildDirs, Project, ProjectDir, ProjectName, WorktreeGroup,
+    };
 
     fn worktree(path: &str) -> WorkspaceWorktree {
         WorkspaceWorktree {
@@ -494,6 +496,25 @@ mod tests {
             shell_live: false,
             build_dirs: None,
             repository: None,
+        }
+    }
+
+    /// A workspace whose project `work`, at `/work`, holds `worktrees`.
+    fn in_work(worktrees: Vec<WorkspaceWorktree>) -> Workspace {
+        Workspace {
+            projects: Project::by_name([Project {
+                name: ProjectName::new("work"),
+                aliases: Vec::new(),
+            }]),
+            groups: vec![WorktreeGroup {
+                dir: ProjectDir {
+                    project: ProjectName::new("work"),
+                    path: PathBuf::from("/work"),
+                    below: PathBuf::new(),
+                },
+                worktrees,
+            }],
+            ungrouped: Vec::new(),
         }
     }
 
@@ -553,15 +574,8 @@ mod tests {
     #[test]
     fn sessions_land_in_their_worktree_grouped_or_not() {
         let workspace = Workspace {
-            projects: vec![Project {
-                dir: ProjectDir {
-                    path: PathBuf::from("/work"),
-                    name: "work".to_string(),
-                    aliases: Vec::new(),
-                },
-                worktrees: vec![worktree("/work/app"), worktree("/work/lib")],
-            }],
             ungrouped: vec![worktree("/elsewhere/tool")],
+            ..in_work(vec![worktree("/work/app"), worktree("/work/lib")])
         };
         let sessions = SessionsByPath::from([
             (
@@ -589,6 +603,36 @@ mod tests {
         );
         assert!(overview.projects[0].worktrees[1].sessions.is_empty());
         assert_eq!(overview.ungrouped[0].sessions, vec![session("c3")]);
+    }
+
+    #[test]
+    fn a_project_directory_goes_by_the_names_of_its_project_on_the_wire() {
+        let workspace = Workspace {
+            projects: Project::by_name([Project {
+                name: ProjectName::new("acme"),
+                aliases: vec!["ac".to_string()],
+            }]),
+            groups: vec![WorktreeGroup {
+                dir: ProjectDir {
+                    project: ProjectName::new("acme"),
+                    path: PathBuf::from("/work/acme/webshop"),
+                    below: PathBuf::from("webshop"),
+                },
+                worktrees: vec![worktree("/work/acme/webshop/main")],
+            }],
+            ungrouped: Vec::new(),
+        };
+
+        let overview = CoreOverview::overview(
+            workspace,
+            SessionsByPath::new(),
+            &PullRequests::default(),
+            Vec::new(),
+        );
+
+        assert_eq!(overview.projects[0].path, "/work/acme/webshop");
+        assert_eq!(overview.projects[0].name, "acme/webshop");
+        assert_eq!(overview.projects[0].aliases, vec!["ac/webshop"]);
     }
 
     struct OnePullRequest;
@@ -621,19 +665,12 @@ mod tests {
     #[test]
     fn only_repositories_with_a_branch_besides_the_default_are_asked() {
         let workspace = Workspace {
-            projects: vec![Project {
-                dir: ProjectDir {
-                    path: PathBuf::from("/work"),
-                    name: "work".to_string(),
-                    aliases: Vec::new(),
-                },
-                worktrees: vec![
-                    in_repository("/work/app", "main", "/work/app/.git"),
-                    in_repository("/work/app-login", "feat/login", "/work/app/.git"),
-                    in_repository("/work/lib", "master", "/work/lib/.git"),
-                ],
-            }],
             ungrouped: vec![worktree("/elsewhere/tool")],
+            ..in_work(vec![
+                in_repository("/work/app", "main", "/work/app/.git"),
+                in_repository("/work/app-login", "feat/login", "/work/app/.git"),
+                in_repository("/work/lib", "master", "/work/lib/.git"),
+            ])
         };
 
         assert_eq!(
@@ -649,8 +686,8 @@ mod tests {
     fn a_worktree_carries_the_pull_request_of_its_branch() {
         let login = in_repository("/work/app-login", "feat/login", "/work/app/.git");
         let workspace = Workspace {
-            projects: Vec::new(),
             ungrouped: vec![login.clone()],
+            ..Workspace::default()
         };
         let pull_requests = PullRequests::default();
 
@@ -673,12 +710,12 @@ mod tests {
             })
         );
         let asked_again = Workspace {
-            projects: Vec::new(),
             ungrouped: vec![in_repository(
                 "/work/app-login",
                 "feat/login",
                 "/work/app/.git",
             )],
+            ..Workspace::default()
         };
         assert!(!CoreOverview::refresh_pull_requests_of(
             &asked_again,
