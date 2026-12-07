@@ -107,7 +107,7 @@ impl KnownPullRequestsStore for MemoryKnownPullRequestsStore {
         Ok(())
     }
 
-    async fn forget(&self, host: &ForgeHost) -> exn::Result<(), KnownPullRequestsStoreError> {
+    async fn remove(&self, host: &ForgeHost) -> exn::Result<(), KnownPullRequestsStoreError> {
         self.available()?.remove(host);
         Ok(())
     }
@@ -136,7 +136,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_store_keeps_the_last_root_of_each_forge_until_it_is_dropped() {
+    async fn a_store_keeps_the_last_root_of_each_forge_until_it_is_removed() {
         let stores = MemoryStores::new();
         let store = stores.known_pull_requests();
         let (first, last) = (known(FORGE, 2), known(FORGE, 5));
@@ -144,8 +144,8 @@ mod tests {
         store.save(&first).await.unwrap();
         store.save(&known(ANOTHER_FORGE, 3)).await.unwrap();
         store.save(&last).await.unwrap();
-        store.forget(&forge(ANOTHER_FORGE)).await.unwrap();
-        store.forget(&forge(ANOTHER_FORGE)).await.unwrap();
+        store.remove(&forge(ANOTHER_FORGE)).await.unwrap();
+        store.remove(&forge(ANOTHER_FORGE)).await.unwrap();
 
         let loaded = store.load().await.unwrap();
         assert_eq!(loaded, stores.clone().known_pull_requests().kept());
@@ -159,7 +159,7 @@ mod tests {
 
         let loaded = store.load().await;
         let saved = store.save(&known(FORGE, 2)).await;
-        let forgotten = store.forget(&forge(FORGE)).await;
+        let removed = store.remove(&forge(FORGE)).await;
 
         assert_eq!(
             loaded.err().as_deref(),
@@ -170,7 +170,7 @@ mod tests {
             Some(&KnownPullRequestsStoreError::Failed)
         );
         assert_eq!(
-            forgotten.err().as_deref(),
+            removed.err().as_deref(),
             Some(&KnownPullRequestsStoreError::Failed)
         );
     }

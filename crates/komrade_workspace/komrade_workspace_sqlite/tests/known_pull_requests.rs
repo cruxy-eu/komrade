@@ -194,7 +194,7 @@ async fn how_the_last_question_ended_is_kept_with_what_was_delivered() {
 }
 
 #[tokio::test]
-async fn a_forge_that_is_forgotten_is_not_loaded_and_one_that_is_not_kept_is_forgotten_too() {
+async fn a_root_that_is_removed_is_not_loaded_and_removing_one_that_is_not_kept_changes_nothing() {
     let (_directory, database) = new_database();
     let workspace = open(&database).await;
     let store = workspace.known_pull_requests();
@@ -205,11 +205,11 @@ async fn a_forge_that_is_forgotten_is_not_loaded_and_one_that_is_not_kept_is_for
         .await
         .expect("the root is saved");
 
-    store.forget(&forge(FORGE)).await.expect("it is dropped");
+    store.remove(&forge(FORGE)).await.expect("it is removed");
     store
-        .forget(&forge(FORGE))
+        .remove(&forge(FORGE))
         .await
-        .expect("nothing to drop is no failure");
+        .expect("nothing to remove is no failure");
 
     assert_eq!(kept(&workspace).await, [stays]);
 }

@@ -68,7 +68,7 @@ impl KnownPullRequestsStore for SqliteKnownPullRequestsStore {
         Ok(())
     }
 
-    async fn forget(&self, host: &ForgeHost) -> Result<(), KnownPullRequestsStoreError> {
+    async fn remove(&self, host: &ForgeHost) -> Result<(), KnownPullRequestsStoreError> {
         let failed = || KnownPullRequestsStoreError::Failed;
         let connection = self.database.connect().or_raise(failed)?;
         connection

@@ -360,16 +360,16 @@ Each feature of the app has the same shape as review: [the app is features and a
 | `PullRequestContent` | The forge's part of the content of a pull request: its description, its checks and its timeline. | The adapter of each forge. |
 | `Clones` | Fetch this head, from this address and this ref, with the branch it merges into, and say which commit it is compared with. The commits and the diff between this base and this head. | `komrade_review_git`. `komrade_review_memory`, from the heads it is told to hold. |
 | `PullRequestMerge`, later | Merge this pull request. | The adapter of a forge that can. An adapter may leave it out. |
-| `MarkStore` | Load the marks of every change. Save the marks of this change. Drop them. | `komrade_workspace_sqlite`. |
-| `DiffStore` | Load the diff of this state. Save this diff. Drop it. | `komrade_workspace_sqlite`. |
-| `KnownPullRequestsStore` | Load what every forge last said. Save what this one said. Drop it. | `komrade_workspace_sqlite`. `komrade_review_memory`, for as long as it lives. |
-| `KnownContentStore` | Load what a forge last said of this pull request. Save it. Drop it. | `komrade_workspace_sqlite`. |
-| `ReviewStore`, later | Load the review log of this change. Save it. Drop it. | `komrade_workspace_sqlite`. |
+| `MarkStore` | Load the marks of every change. Save the marks of this change. Remove them. | `komrade_workspace_sqlite`. |
+| `DiffStore` | Load the diff of this state. Save this diff. Remove it. | `komrade_workspace_sqlite`. |
+| `KnownPullRequestsStore` | Load what every forge last said. Save what this one said. Remove it. | `komrade_workspace_sqlite`. `komrade_review_memory`, for as long as it lives. |
+| `KnownContentStore` | Load what a forge last said of this pull request. Save it. Remove it. | `komrade_workspace_sqlite`. |
+| `ReviewStore`, later | Load the review log of this change. Save it. Remove it. | `komrade_workspace_sqlite`. |
 
 `LocalChanges`, which step 7 built to read the git state of each worktree, is not in this table: [step 10](../plan.md#10-pull-requests-from-github) removed it.
 
 - **A store works on an aggregate root, and on nothing inside one.**
-  The last five are stores, and each loads, saves and drops whole roots of one [aggregate](../domains/reviewing.md#aggregates): the marks of a change, a kept diff, the known pull requests of a forge, the known content of a pull request, the review log of a change.
+  The last five are stores, and each loads, saves and removes whole roots of one [aggregate](../domains/reviewing.md#aggregates): the marks of a change, a kept diff, the known pull requests of a forge, the known content of a pull request, the review log of a change.
   No store has a method for a single mark, a single comment or a single pull request.
   Review changes a root in its own state, where the invariants are checked, and hands the store the root as it is then.
 - **A contract is a signature without logic.**
@@ -422,7 +422,7 @@ It follows the workspace context of gaslightmq.
 
 | Part | Where | Says |
 |---|---|---|
-| A store contract | The sans-IO crate of the feature that needs it: `MarkStore`, `DiffStore`, `KnownPullRequestsStore`, `KnownContentStore` and `ReviewStore` in `komrade_review`. | What the feature asks of one store, and the errors of that. Each works on one [aggregate root](../domains/changes.md#aggregates): it loads, saves and drops whole roots. |
+| A store contract | The sans-IO crate of the feature that needs it: `MarkStore`, `DiffStore`, `KnownPullRequestsStore`, `KnownContentStore` and `ReviewStore` in `komrade_review`. | What the feature asks of one store, and the errors of that. Each works on one [aggregate root](../domains/changes.md#aggregates): it loads, saves and removes whole roots. |
 | The stores of one feature | The same crate: `ReviewStores`, one trait with an associated type for each store of review. | Everything review keeps. Review reaches its stores through it, and names no store. |
 | The workspace context | `komrade_workspace`: `WorkspaceContext`, one trait that requires the stores trait of every feature. | Everything a komrade keeps. A context that lacks a store does not compile. |
 | An implementation | `komrade_workspace_sqlite` for a database, `komrade_review_memory` for memory. | How a store keeps what it is handed. |

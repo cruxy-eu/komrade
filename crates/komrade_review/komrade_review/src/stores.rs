@@ -1,6 +1,6 @@
 //! What review keeps from one run to the next, as contracts that a store fills and the edge runs.
 //!
-//! A store works on whole aggregate roots: it loads, saves and drops one, and nothing inside one.
+//! A store works on whole aggregate roots: it loads, saves and removes one, and nothing inside one.
 //! It checks nothing: the root keeps its invariants, and a store hands back what it was handed.
 //! Review runs none of these methods: `komrade_review_server` awaits them, hands review what was loaded as an
 //! [`Input`](crate::Input), and saves what review returns as an [`Output`](crate::Output).
@@ -38,14 +38,14 @@ pub trait KnownPullRequestsStore: Send + Sync {
         known: &KnownPullRequests,
     ) -> impl Future<Output = Result<(), Exn<KnownPullRequestsStoreError>>> + Send;
 
-    /// Drops the root of the forge of `host`. Dropping one that is not kept changes nothing.
-    fn forget(
+    /// Removes the root of the forge of `host`. Removing one that is not kept changes nothing.
+    fn remove(
         &self,
         host: &ForgeHost,
     ) -> impl Future<Output = Result<(), Exn<KnownPullRequestsStoreError>>> + Send;
 }
 
-/// Why what the forges last said was not loaded, saved or dropped.
+/// Why what the forges last said was not loaded, saved or removed.
 ///
 /// All three fail in one way for review, which goes on with what it holds in this run.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]

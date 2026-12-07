@@ -434,7 +434,7 @@ What the build settled:
   A row that this build cannot read is left out and logged: its forge says it again, and that delivery replaces the row.
 - **A daemon whose workspace cannot be opened does not start**, and says which file it is.
   One process has the database open at a time.
-- **Nothing drops a root yet.**
+- **Nothing removes a root yet.**
   `KnownPullRequestsStore` can, and the set of forges of this build is GitHub alone, so no forge leaves it.
 
 Depends on: 10.
