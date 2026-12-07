@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use crate::client::Context;
 use crate::prelude::*;
-use komrade_pty::{Pty, PtyBackend, PtyName};
+use komrade_pty::{Pty, PtyBackend, PtyName, SpawnOpts};
 
 #[derive(thiserror::Error, Debug)]
 pub enum StartSessionError {
@@ -157,8 +157,9 @@ fn try_spawn_pty<C: Context>(
 ) -> Result<<C::Pty as PtyBackend>::Pty, SpawnPtyError> {
     let pty_backend = ctx.pty().ok_or_raise(|| SpawnPtyError::Unavailable)?;
     let name = free_pty_name(pty_backend, &session.default_pty_name());
+    let opts = SpawnOpts::default().color(ctx.config().projects.color_of(&session.path));
     pty_backend
-        .spawn_shell(&name, &session.path)
+        .spawn_shell(&name, &session.path, opts)
         .or_raise(|| SpawnPtyError::SpawnFailed)
 }
 

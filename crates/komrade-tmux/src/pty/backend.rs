@@ -2,7 +2,7 @@ use std::fmt;
 use std::path::Path;
 use std::sync::Arc;
 
-use komrade_pty::{ConnectError, PtyBackend, PtyName, SpawnError};
+use komrade_pty::{ConnectError, PtyBackend, PtyColor, PtyName, SpawnError, SpawnOpts};
 
 use crate::Context;
 use crate::client::{Client, Execute, Operations};
@@ -40,6 +40,21 @@ impl<C: Context> TmuxPtyBackend<C> {
             tracing::debug!(%name, %error, "could not mark a tmux session with its directory");
         }
     }
+
+    /// Have the session called `name` say that it is shown in `color`, for
+    /// the user's tmux configuration to read. It styles nothing itself, and
+    /// a session that could not be made to say so works all the same.
+    fn shown_in(&self, name: &PtyName, color: &PtyColor) {
+        let said = self
+            .client()
+            .set_option(TmuxSession::COLOR)
+            .target(&format!("{}:", exact(name)))
+            .value(color.as_str())
+            .execute();
+        if let Err(error) = said {
+            tracing::debug!(%name, %error, "could not give a tmux session its colour");
+        }
+    }
 }
 
 impl<C: Context> fmt::Debug for TmuxPtyBackend<C> {
@@ -51,7 +66,13 @@ impl<C: Context> fmt::Debug for TmuxPtyBackend<C> {
 impl<C: Context + 'static> PtyBackend for TmuxPtyBackend<C> {
     type Pty = TmuxPty<C>;
 
-    fn spawn(&self, cmd: &str, name: &PtyName, cwd: &Path) -> exn::Result<TmuxPty<C>, SpawnError> {
+    fn spawn(
+        &self,
+        cmd: &str,
+        name: &PtyName,
+        cwd: &Path,
+        opts: SpawnOpts,
+    ) -> exn::Result<TmuxPty<C>, SpawnError> {
         self.client()
             .new_session()
             .detached()
@@ -61,13 +82,21 @@ impl<C: Context + 'static> PtyBackend for TmuxPtyBackend<C> {
             .execute()
             .or_raise(|| SpawnError::Failed(cmd.to_string()))?;
         self.belongs_to(name, cwd);
+        if let Some(color) = &opts.color {
+            self.shown_in(name, color);
+        }
 
         Ok(TmuxPty::new(name.clone(), Arc::clone(&self.ctx)))
     }
 
     /// No command is passed, so tmux starts its own `default-command` (or
     /// `default-shell`), like a session the user creates by hand.
-    fn spawn_shell(&self, name: &PtyName, cwd: &Path) -> exn::Result<TmuxPty<C>, SpawnError> {
+    fn spawn_shell(
+        &self,
+        name: &PtyName,
+        cwd: &Path,
+        opts: SpawnOpts,
+    ) -> exn::Result<TmuxPty<C>, SpawnError> {
         self.client()
             .new_session()
             .detached()
@@ -76,6 +105,9 @@ impl<C: Context + 'static> PtyBackend for TmuxPtyBackend<C> {
             .execute()
             .or_raise(|| SpawnError::ShellFailed(name.clone()))?;
         self.belongs_to(name, cwd);
+        if let Some(color) = &opts.color {
+            self.shown_in(name, color);
+        }
 
         Ok(TmuxPty::new(name.clone(), Arc::clone(&self.ctx)))
     }
@@ -137,6 +169,7 @@ mod tests {
                 "bash",
                 &PtyName::new("fix-login"),
                 Path::new("/work/fix-login"),
+                SpawnOpts::default(),
             )
             .unwrap();
         assert_eq!(pty.name(), &PtyName::new("fix-login"));
@@ -155,7 +188,11 @@ mod tests {
     fn spawn_shell_passes_no_command_so_tmux_uses_its_default() {
         let pty_backend = mock_backend(MockBackend::new().with_stdout(""));
         let pty = pty_backend
-            .spawn_shell(&PtyName::new("fix-login"), Path::new("/work/fix-login"))
+            .spawn_shell(
+                &PtyName::new("fix-login"),
+                Path::new("/work/fix-login"),
+                SpawnOpts::default(),
+            )
             .unwrap();
         assert_eq!(pty.name(), &PtyName::new("fix-login"));
 
@@ -177,7 +214,11 @@ mod tests {
     fn a_started_session_says_which_directory_it_belongs_to() {
         let pty_backend = mock_backend(MockBackend::new().with_stdout(""));
         pty_backend
-            .spawn_shell(&PtyName::new("main"), Path::new("/git/komrade/main"))
+            .spawn_shell(
+                &PtyName::new("main"),
+                Path::new("/git/komrade/main"),
+                SpawnOpts::default(),
+            )
             .unwrap();
 
         assert_eq!(
@@ -189,6 +230,39 @@ mod tests {
                 "@komrade_worktree",
                 "/git/komrade/main"
             ]
+        );
+    }
+
+    #[test]
+    fn a_session_started_with_a_colour_says_it_and_one_without_says_none() {
+        let colored = mock_backend(MockBackend::new().with_stdout(""));
+        colored
+            .spawn_shell(
+                &PtyName::new("main"),
+                Path::new("/git/komrade/main"),
+                SpawnOpts::default().color("#2aa198".parse::<PtyColor>().unwrap()),
+            )
+            .unwrap();
+        let plain = mock_backend(MockBackend::new().with_stdout(""));
+        plain
+            .spawn_shell(
+                &PtyName::new("main"),
+                Path::new("/git/komrade/main"),
+                SpawnOpts::default(),
+            )
+            .unwrap();
+
+        assert_eq!(
+            colored.ctx.backend().last_args(),
+            vec!["set-option", "-t", "=main:", "@komrade_color", "#2aa198"]
+        );
+        assert!(
+            plain
+                .ctx
+                .backend()
+                .all_args()
+                .iter()
+                .all(|args| !args.contains(&"@komrade_color".to_string()))
         );
     }
 

@@ -1,7 +1,7 @@
 //! Test helpers for integration tests.
 
 use komrade_git::GitoxideBackend;
-use komrade_machine::config::{BranchConfig, WorktreeConfig};
+use komrade_machine::config::{BranchConfig, ProjectConfig, ProjectsConfig, WorktreeConfig};
 use komrade_machine::prelude::*;
 use komrade_machine::worktree::WorktreeManager;
 use komrade_pty::MockPtyBackend;
@@ -191,6 +191,7 @@ pub struct TestClientBuilder<'a> {
     repo: &'a TempRepo,
     branch_config: BranchConfig,
     pty: bool,
+    projects: ProjectsConfig,
 }
 
 impl<'a> TestClientBuilder<'a> {
@@ -199,11 +200,25 @@ impl<'a> TestClientBuilder<'a> {
             repo,
             branch_config: BranchConfig::default(),
             pty: true,
+            projects: ProjectsConfig::default(),
         }
     }
 
     pub fn branch_config(mut self, config: BranchConfig) -> Self {
         self.branch_config = config;
+        self
+    }
+
+    /// Make the directory holding the repository and its worktrees a
+    /// project, `work`, of the colour `color`.
+    pub fn project_color(mut self, color: &str) -> Self {
+        let base = self.repo.path.parent().expect("the temporary directory");
+        let project = ProjectConfig {
+            paths: vec![base.to_string_lossy().into_owned()],
+            color: Some(color.parse().expect("a colour")),
+            ..ProjectConfig::default()
+        };
+        self.projects = ProjectsConfig([("work".to_string(), project)].into());
         self
     }
 
@@ -217,6 +232,7 @@ impl<'a> TestClientBuilder<'a> {
             branch: self.branch_config,
             worktree: WorktreeConfig::new()
                 .with_default_target(self.repo.worktrees_dir.to_string_lossy().to_string()),
+            projects: self.projects,
             ..Config::default()
         };
 

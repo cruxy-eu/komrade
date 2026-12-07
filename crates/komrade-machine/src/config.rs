@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use komrade_dirs::{KomradeDirs, RepoDir};
 use komrade_git::GitRepoUrl;
+use komrade_pty::PtyColor;
 use thiserror::Error;
 
 // Re-export TmuxConfig from komrade-tmux
@@ -102,6 +103,11 @@ pub const DEFAULT_CONFIG: &str = r#"# Komrade configuration
 # # it, as in "gmq#12"; the daemon writes them to
 # # ~/.local/state/komrade/repo-codes.
 # repo = "https://github.com/cruxy/gaslightmq"
+# # The colour of the project's tmux sessions: a name such as "teal",
+# # "colour33" or #2aa198 (quoted). komrade sets it as the session option
+# # @komrade_color, for status-style and the like in your tmux.conf to read
+# # as #{@komrade_color}.
+# color = "teal"
 #
 # [projects.work]
 # paths = ["~/git/work", "~/git/work/*"]
@@ -231,6 +237,9 @@ pub struct ProjectConfig {
     /// `kp#12`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub repo: Option<GitRepoUrl>,
+    /// The colour the project's tmux sessions say they are shown in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<PtyColor>,
 }
 
 /// How the daemon behaves.
@@ -627,10 +636,31 @@ paths = ["/srv/code/*"]
                 paths: vec!["~/git/cymo/kp".to_string(), "~/git/cymo/kp/*".to_string()],
                 aliases: vec!["kannika-platform".to_string()],
                 repo: None,
+                color: None,
             }
         );
         assert_eq!(config.projects.0["code"].paths, vec!["/srv/code/*"]);
         assert!(config.projects.0["code"].aliases.is_empty());
+    }
+
+    #[test]
+    fn a_project_may_have_a_colour_tmux_reads() {
+        let config: Config = toml::from_str(
+            "[projects.gmq]\npaths = [\"~/git/gmq\"]\ncolor = \"#2aa198\"\n\n[projects.kp]\npaths = [\"~/git/kp\"]\n",
+        )
+        .unwrap();
+
+        assert_eq!(
+            config.projects.0["gmq"].color,
+            Some("#2aa198".parse().unwrap())
+        );
+        assert_eq!(config.projects.0["kp"].color, None);
+        assert!(
+            toml::from_str::<Config>(
+                "[projects.gmq]\npaths = [\"~/git/gmq\"]\ncolor = \"#{session_name}\"\n"
+            )
+            .is_err()
+        );
     }
 
     #[test]
@@ -642,6 +672,7 @@ paths = ["/srv/code/*"]
                     paths: vec![pattern.to_string()],
                     aliases: Vec::new(),
                     repo: None,
+                    color: None,
                 },
             )]))
         };

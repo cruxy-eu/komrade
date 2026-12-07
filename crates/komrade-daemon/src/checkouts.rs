@@ -338,6 +338,7 @@ mod tests {
                 path: PathBuf::from("/work/widgets"),
                 name: "acme/widgets".to_owned(),
                 aliases: Vec::new(),
+                color: None,
             },
             worktrees,
         }

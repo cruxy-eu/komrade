@@ -15,7 +15,9 @@ use komrade_machine::client::{
     StartSessionOpts,
 };
 use komrade_machine::prelude::*;
-use komrade_machine::workspace::{BuildDirs, Workspace, WorkspaceCache, WorkspaceWorktree};
+use komrade_machine::workspace::{
+    BuildDirs, ProjectDir, Workspace, WorkspaceCache, WorkspaceWorktree,
+};
 use komrade_machine::worktree_kind::WorktreeKind;
 use komrade_pty::PtyName;
 use komrade_session_picker::{
@@ -101,8 +103,9 @@ pub async fn pick(args: PickArgs) -> Result<(), CmdError> {
                 .pty()
                 .ok_or_raise(|| CmdError::failed("No PTY backend available"))?;
             recent.remember(PickerRecent::Worktree(worktree.path.clone()));
-            let name = client.config().projects.name_of(&worktree.path);
-            let pty = WorkspaceWorktree::open_shell(backend, &worktree.path, name.as_deref())
+            let projects = client.config().projects.dirs();
+            let project = ProjectDir::containing(&projects, &worktree.path);
+            let pty = WorkspaceWorktree::open_shell(backend, &worktree.path, project)
                 .or_raise(|| CmdError::failed("Failed to start a tmux session"))?;
             match mode {
                 OpenMode::Switch => pty.switch_to(),

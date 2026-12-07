@@ -1,6 +1,6 @@
 use crate::{
     AliveError, AttachError, ConnectError, KillError, Pty, PtyBackend, PtyName, PtyWindow,
-    SpawnError, WindowError, WindowState,
+    SpawnError, SpawnOpts, WindowError, WindowState,
 };
 use exn::{Result, bail};
 use std::collections::{HashMap, HashSet};
@@ -14,10 +14,12 @@ pub enum MockPtyCall {
         cmd: String,
         name: PtyName,
         cwd: PathBuf,
+        opts: SpawnOpts,
     },
     SpawnShell {
         name: PtyName,
         cwd: PathBuf,
+        opts: SpawnOpts,
     },
     Connect {
         name: PtyName,
@@ -211,12 +213,19 @@ impl MockPtyBackend {
 impl PtyBackend for MockPtyBackend {
     type Pty = MockPty;
 
-    fn spawn(&self, cmd: &str, name: &PtyName, cwd: &Path) -> Result<MockPty, SpawnError> {
+    fn spawn(
+        &self,
+        cmd: &str,
+        name: &PtyName,
+        cwd: &Path,
+        opts: SpawnOpts,
+    ) -> Result<MockPty, SpawnError> {
         let mut inner = self.inner.lock().unwrap();
         inner.calls.push(MockPtyCall::Spawn {
             cmd: cmd.to_string(),
             name: name.clone(),
             cwd: cwd.to_path_buf(),
+            opts,
         });
         if inner.spawn_errors.contains(name) {
             bail!(SpawnError::Failed(cmd.to_string()));
@@ -227,11 +236,17 @@ impl PtyBackend for MockPtyBackend {
         Ok(self.handle(name))
     }
 
-    fn spawn_shell(&self, name: &PtyName, cwd: &Path) -> Result<MockPty, SpawnError> {
+    fn spawn_shell(
+        &self,
+        name: &PtyName,
+        cwd: &Path,
+        opts: SpawnOpts,
+    ) -> Result<MockPty, SpawnError> {
         let mut inner = self.inner.lock().unwrap();
         inner.calls.push(MockPtyCall::SpawnShell {
             name: name.clone(),
             cwd: cwd.to_path_buf(),
+            opts,
         });
         if inner.spawn_errors.contains(name) {
             bail!(SpawnError::ShellFailed(name.clone()));
@@ -390,7 +405,12 @@ mod tests {
     fn spawn_records_call_and_marks_alive() {
         let mock = MockPtyBackend::new();
         let pty = mock
-            .spawn("echo hello", &PtyName::new("test"), Path::new("/tmp"))
+            .spawn(
+                "echo hello",
+                &PtyName::new("test"),
+                Path::new("/tmp"),
+                SpawnOpts::default(),
+            )
             .unwrap();
         assert!(pty.is_alive().unwrap());
         assert_eq!(mock.spawns(), vec![PtyName::new("test")]);
@@ -400,7 +420,12 @@ mod tests {
     fn kill_marks_dead() {
         let mock = MockPtyBackend::new();
         let pty = mock
-            .spawn("echo hello", &PtyName::new("test"), Path::new("/tmp"))
+            .spawn(
+                "echo hello",
+                &PtyName::new("test"),
+                Path::new("/tmp"),
+                SpawnOpts::default(),
+            )
             .unwrap();
         pty.kill().unwrap();
         assert!(!pty.is_alive().unwrap());
@@ -410,8 +435,12 @@ mod tests {
     #[test]
     fn a_session_is_found_by_the_directory_it_was_started_in() {
         let mock = MockPtyBackend::new();
-        mock.spawn_shell(&PtyName::new("main"), Path::new("/git/komrade/main"))
-            .unwrap();
+        mock.spawn_shell(
+            &PtyName::new("main"),
+            Path::new("/git/komrade/main"),
+            SpawnOpts::default(),
+        )
+        .unwrap();
 
         let found = mock.connect_at(Path::new("/git/komrade/main")).unwrap();
 
@@ -431,7 +460,9 @@ mod tests {
     fn windows_run_exit_rename_and_die() {
         let mock = MockPtyBackend::new();
         let name = PtyName::new("test");
-        let pty = mock.spawn("sh", &name, Path::new("/tmp")).unwrap();
+        let pty = mock
+            .spawn("sh", &name, Path::new("/tmp"), SpawnOpts::default())
+            .unwrap();
 
         pty.run_window("testing", "cargo test", Path::new("/tmp"))
             .unwrap();
@@ -453,7 +484,12 @@ mod tests {
     fn handle_calls_are_recorded_on_the_backend() {
         let mock = MockPtyBackend::new();
         let pty = mock
-            .spawn("echo hello", &PtyName::new("test"), Path::new("/tmp"))
+            .spawn(
+                "echo hello",
+                &PtyName::new("test"),
+                Path::new("/tmp"),
+                SpawnOpts::default(),
+            )
             .unwrap();
         pty.switch_to().unwrap();
         pty.attach().unwrap();

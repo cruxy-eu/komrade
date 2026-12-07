@@ -7,7 +7,7 @@ use std::sync::RwLock;
 
 use globset::Glob;
 use komrade_git::{GitBackend, GitRepoUrl, GitoxideBackend};
-use komrade_pty::{PtyBackend, PtyName, SpawnError};
+use komrade_pty::{PtyBackend, PtyColor, PtyName, SpawnError, SpawnOpts};
 use komrade_tmux::TmuxSession;
 
 use crate::config::{Config, ProjectsConfig};
@@ -22,6 +22,8 @@ pub struct ProjectDir {
     pub name: String,
     /// The project's aliases, each followed by that path the same way.
     pub aliases: Vec<String>,
+    /// The colour of the project's tmux sessions, if it has one.
+    pub color: Option<PtyColor>,
 }
 
 /// A short name for a project's repository, such as `kp` in `kp#12`: the
@@ -73,6 +75,7 @@ impl ProjectsConfig {
                     let dir = ProjectDir {
                         name: named(name),
                         aliases: project.aliases.iter().map(|alias| named(alias)).collect(),
+                        color: project.color.clone(),
                         path: path.clone(),
                     };
                     if found
@@ -118,6 +121,13 @@ impl ProjectsConfig {
     pub fn name_of(&self, path: &Path) -> Option<String> {
         let dirs = self.dirs();
         ProjectDir::containing(&dirs, path).map(|dir| dir.name_of(path))
+    }
+
+    /// The colour of the tmux sessions of `path`: that of the project
+    /// containing it, if it has one.
+    pub fn color_of(&self, path: &Path) -> Option<PtyColor> {
+        let dirs = self.dirs();
+        ProjectDir::containing(&dirs, path).and_then(|dir| dir.color.clone())
     }
 
     /// The part of `pattern` before any `*`, and the directories it
@@ -200,17 +210,24 @@ pub struct WorkspaceWorktree {
 
 impl WorkspaceWorktree {
     /// The shell of the worktree at `path`: the tmux session that belongs
-    /// to it, started when there is none. `name` is what the worktree is
-    /// called in its project, such as `gmq/main`, when one contains it.
+    /// to it, started when there is none. `project` is the directory of the
+    /// project containing it, if any: a new shell is named after what the
+    /// worktree is called there, such as `gmq/main`, in its colour.
     pub fn open_shell<B: PtyBackend>(
         backend: &B,
         path: &Path,
-        name: Option<&str>,
+        project: Option<&ProjectDir>,
     ) -> exn::Result<B::Pty, SpawnError> {
         if let Ok(shell) = backend.connect_at(path) {
             return Ok(shell);
         }
-        backend.spawn_shell(&Self::free_pty_name(backend, path, name), path)
+        let name = project.map(|dir| dir.name_of(path));
+        let opts = SpawnOpts::default().color(project.and_then(|dir| dir.color.clone()));
+        backend.spawn_shell(
+            &Self::free_pty_name(backend, path, name.as_deref()),
+            path,
+            opts,
+        )
     }
 
     /// What a new tmux session for the worktree at `path` is called: after
@@ -655,6 +672,7 @@ mod tests {
                         paths: paths.clone(),
                         aliases: aliases.iter().map(|alias| alias.to_string()).collect(),
                         repo: None,
+                        color: None,
                     };
                     (name.to_string(), project)
                 })
@@ -671,6 +689,7 @@ mod tests {
             paths: Vec::new(),
             aliases: aliases.iter().map(|alias| alias.to_string()).collect(),
             repo: repo.cloned(),
+            color: None,
         };
         let config = ProjectsConfig(BTreeMap::from([
             (
@@ -708,6 +727,7 @@ mod tests {
             path,
             name: name.to_string(),
             aliases: Vec::new(),
+            color: None,
         }
     }
 
@@ -1028,11 +1048,13 @@ mod tests {
                     path: root.join("cruxy/gaslightmq"),
                     name: "gmq".to_string(),
                     aliases: vec!["gaslight".to_string()],
+                    color: None,
                 },
                 ProjectDir {
                     path: root.join("cruxy/komrade"),
                     name: "cruxy/komrade".to_string(),
                     aliases: vec!["cx/komrade".to_string()],
+                    color: None,
                 },
             ]
         );

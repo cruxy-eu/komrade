@@ -5,7 +5,7 @@
 
 use crate::client::Context;
 use crate::prelude::*;
-use komrade_pty::{Pty, PtyBackend, PtyWindow};
+use komrade_pty::{Pty, PtyBackend, PtyWindow, SpawnOpts};
 
 #[derive(thiserror::Error, Debug)]
 pub enum SessionWindowError {
@@ -45,7 +45,11 @@ pub(in crate::client) fn run<C: Context>(
     let pty = match backend.connect(&session.pty_name()) {
         Ok(pty) => pty,
         Err(_) => backend
-            .spawn_shell(&session.pty_name(), &session.path)
+            .spawn_shell(
+                &session.pty_name(),
+                &session.path,
+                SpawnOpts::default().color(ctx.config().projects.color_of(&session.path)),
+            )
             .or_raise(|| SessionWindowError::RestartFailed)?,
     };
     pty.run_window(window, cmd, &session.path)

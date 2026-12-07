@@ -558,6 +558,7 @@ mod tests {
                     path: PathBuf::from("/work"),
                     name: "work".to_string(),
                     aliases: Vec::new(),
+                    color: None,
                 },
                 worktrees: vec![worktree("/work/app"), worktree("/work/lib")],
             }],
@@ -626,6 +627,7 @@ mod tests {
                     path: PathBuf::from("/work"),
                     name: "work".to_string(),
                     aliases: Vec::new(),
+                    color: None,
                 },
                 worktrees: vec![
                     in_repository("/work/app", "main", "/work/app/.git"),

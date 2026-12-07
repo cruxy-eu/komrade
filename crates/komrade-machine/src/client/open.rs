@@ -2,7 +2,7 @@
 
 use crate::client::Context;
 use crate::prelude::*;
-use komrade_pty::{Pty, PtyBackend};
+use komrade_pty::{Pty, PtyBackend, SpawnOpts};
 
 /// How to show the session.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -93,8 +93,9 @@ fn respawn_pty<C: Context>(
     backend: &C::Pty,
     session: &mut Session,
 ) -> Result<<C::Pty as PtyBackend>::Pty, OpenSessionError> {
+    let opts = SpawnOpts::default().color(ctx.config().projects.color_of(&session.path));
     let pty = backend
-        .spawn_shell(&session.pty_name(), &session.path)
+        .spawn_shell(&session.pty_name(), &session.path, opts)
         .or_raise(|| OpenSessionError::RespawnPtyFailed)?;
     session.pty_name = Some(pty.name().clone());
     ctx.sessions()

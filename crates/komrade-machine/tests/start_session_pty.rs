@@ -6,6 +6,7 @@ use common::TempRepo;
 use komrade_machine::StartSessionOpts;
 use komrade_machine::client::Context;
 use komrade_machine::prelude::*;
+use komrade_pty::{MockPtyCall, PtyColor, SpawnOpts};
 
 #[test]
 fn start_spawns_a_pty_named_after_the_worktree() {
@@ -58,5 +59,27 @@ fn start_switches_only_when_asked() {
     assert_eq!(
         client.pty().unwrap().switches(),
         vec![result.session.pty_name()]
+    );
+}
+
+#[test]
+fn start_in_a_coloured_project_spawns_the_session_in_its_colour() {
+    let repo = TempRepo::new();
+    let client = repo.client().project_color("teal").build();
+
+    let result = client
+        .start_session("coloured session", StartSessionOpts::default())
+        .expect("Failed to start session");
+
+    assert!(
+        client
+            .pty()
+            .unwrap()
+            .calls()
+            .contains(&MockPtyCall::SpawnShell {
+                name: result.session.default_pty_name(),
+                cwd: result.session.path.clone(),
+                opts: SpawnOpts::default().color("teal".parse::<PtyColor>().unwrap()),
+            })
     );
 }

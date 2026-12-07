@@ -36,6 +36,10 @@ impl TmuxSession {
     /// The session option that says which directory a session belongs to.
     pub(super) const BELONGS_TO: &str = "@komrade_worktree";
 
+    /// The session option that says which colour a session is shown in,
+    /// for the user's tmux configuration to read as `#{@komrade_color}`.
+    pub(super) const COLOR: &str = "@komrade_color";
+
     const FORMAT: &str = "#{session_name}\t#{session_attached}\t#{session_path}\t#{@komrade_worktree}\t#{session_activity}\t#{window_index}\t#{window_name}\t#{window_active}";
 
     /// The session among `sessions` that belongs to the directory `dir`:

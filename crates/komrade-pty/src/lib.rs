@@ -1,3 +1,4 @@
+mod color;
 mod name;
 
 #[cfg(any(test, feature = "test-support"))]
@@ -5,6 +6,7 @@ mod mock;
 #[cfg(any(test, feature = "test-support"))]
 pub use mock::{MockPty, MockPtyBackend, MockPtyCall};
 
+pub use color::{PtyColor, PtyColorError};
 pub use name::PtyName;
 
 use exn::Result;
@@ -78,16 +80,42 @@ pub enum WindowState {
     Exited(i32),
 }
 
+/// How a PTY session is started, beyond its command, name and directory.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SpawnOpts {
+    /// The colour the session says it is shown in. None by default.
+    pub color: Option<PtyColor>,
+}
+
+impl SpawnOpts {
+    pub fn color(mut self, color: impl Into<Option<PtyColor>>) -> Self {
+        self.color = color.into();
+        self
+    }
+}
+
 /// Factory for creating and reconnecting to PTY sessions.
 pub trait PtyBackend: Debug + Send + Sync {
     type Pty: Pty;
 
-    /// Spawn a command in a detached PTY session called `name`, returning a handle.
-    fn spawn(&self, cmd: &str, name: &PtyName, cwd: &Path) -> Result<Self::Pty, SpawnError>;
+    /// Spawn a command in a detached PTY session called `name`, returning a
+    /// handle.
+    fn spawn(
+        &self,
+        cmd: &str,
+        name: &PtyName,
+        cwd: &Path,
+        opts: SpawnOpts,
+    ) -> Result<Self::Pty, SpawnError>;
 
     /// Spawn the user's shell in a detached PTY session called `name`,
     /// returning a handle. The backend decides which shell that is.
-    fn spawn_shell(&self, name: &PtyName, cwd: &Path) -> Result<Self::Pty, SpawnError>;
+    fn spawn_shell(
+        &self,
+        name: &PtyName,
+        cwd: &Path,
+        opts: SpawnOpts,
+    ) -> Result<Self::Pty, SpawnError>;
 
     /// Reconnect to an existing PTY session by name.
     fn connect(&self, name: &PtyName) -> Result<Self::Pty, ConnectError>;
