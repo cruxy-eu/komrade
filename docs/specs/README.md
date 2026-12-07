@@ -132,6 +132,8 @@ One thing is prepared for them: a factory will act on komrade's own [reviews](do
 - [`pr-review-v1.html`](pr-review-v1.html): the first version of the mockups, kept as reference.
 - [`review-data-flow.html`](review-data-flow.html): how the review screen gets its data, as a map of the parts, a sequence for each moment, and the choices Tom made on it.
   Open the file in a browser.
+- [`changes-and-items.html`](changes-and-items.html): review and the inbox taken apart, the two heads of a change, every event of review, and the order of the list, with the choices Tom approved on 2026-12-07.
+  Open the file in a browser.
 - [`architecture/diagram.html`](architecture/diagram.html): an interactive diagram of one change on its way to the screen, the fleet and the crates.
   Open the file in a browser.
 - [`../session-pick.md`](../session-pick.md): the session picker, whose grouping, keys and search the inbox follows.

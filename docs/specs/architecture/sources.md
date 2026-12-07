@@ -5,6 +5,15 @@ This document says where it learns that from: what makes a row of the inbox, how
 
 Tom decided the frame, and this document designs inside it.
 The other specs are written as it says; where one still says otherwise, this document holds.
+
+Tom revised three things in it on 2026-12-07, on [the page on changes and items](../changes-and-items.html), and there the other specs hold:
+
+- **Review knows changes, and no rows.**
+  A source of rows is a contract of the inbox, which is a crate of its own, and review hears the branches of what a source states: see [the inbox](../domains/changes.md#inbox).
+- **A pull request with no worktree of mine has an item**, in the group of its repository: see [a change with no checkout](../domains/changes.md#a-change-with-no-checkout).
+- **A branch with no pull request can be unread**, and a pull request does not take over: a change has a local head and a pushed head, and the source states the head commit of each branch: see [heads](../domains/changes.md#heads).
+
+The sections below are as they were written, and name what they are revised by where it matters.
 [The data-flow page](../review-data-flow.html) draws the flows of this document: the parts, each moment as a sequence, and the choices in them.
 Tom approved it on 2026-12-04, so those choices are decided as this document recommended them.
 [Questions for Tom](#questions-for-tom) lists his answers, and what is left for him.
@@ -171,7 +180,8 @@ Review joins on one thing: the branch that is attached to a row.
 - **A row that names a branch gets the pull request of that branch**, when a forge delivered one.
 - **A row of a group that names a branch gets its stack under it**: the branches below it, the nearest first, and the ones stacked on it, each under the one it is stacked on.
   They come from the bases of the pull requests, and from the base a source states where there is no pull request.
-  A pull request with no worktree of mine is listed there, and makes no row of a group.
+  A pull request with no worktree of mine is listed there.
+  As decided then it made no row of a group; since 2026-12-07 one that is in no such stack has [an item of its own](../domains/changes.md#a-change-with-no-checkout).
 - **A row that is stated under another, and names a branch of that stack, is listed under that branch.**
   So the worktree of an agent is under the branch it works on, under the session that started it.
 - **Nothing is stacked on a branch whose base nobody knows.**
@@ -407,7 +417,8 @@ Tom decided that it shows its diff too.
   That needs no network.
 - **Its diff is against the base that its row states.**
 - **It reads commits, and no working tree**, and it writes nothing into a clone of mine.
-- **Such a change is never unread**, and a pull request takes over once there is one.
+- **As decided then, such a change was never unread**, and a pull request took over once there was one.
+  Since 2026-12-07 it is unread like any other, because its source states its head, and with a pull request the screen shows the [head](../domains/changes.md#heads) that HQ follows with.
 
 This revises "nothing reads the git state of a worktree", for commits alone.
 [Changes](../domains/changes.md#a-branch-with-no-pull-request) has it in full, and [step 22](../plan.md#22-a-branch-with-no-pull-request) of the plan builds it.

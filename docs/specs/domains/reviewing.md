@@ -16,29 +16,52 @@ Marks are mine: they belong to a person, not to a machine and not to a session.
 
 | Mark | Remembers | Decides |
 |---|---|---|
-| **Read mark** | The head commit the change had when I last read it. | Whether the inbox shows it as unread. |
+| **Read mark** | The commit I read the change up to: the head I had on the screen. | Whether each [head](changes.md#heads) of the change is unread, and so whether the inbox shows it as unread. |
 | **Seen mark** | The head commit I last looked through, and the commit it was compared with. | What the diff shows as new. |
 | **Viewed mark** | A file I marked as viewed, with the content of its patch at that moment. | Which files are done, and `6 of 14 viewed`. |
 
 ### Read mark
 
-A change is **unread** when it has no read mark, or when its head commit is another one than its read mark names.
+The read mark is on the change, and names the commit I read up to: the head I had on the screen.
+A change has one, or none, whatever heads it has.
 
-- **Reading sets the mark to the head commit.**
+A [head](changes.md#heads) of a change is **unread** when it holds commits that the read mark does not, or when the change has no read mark.
+Review works that out for the local head and for the pushed head, each by itself, and keeps none of it.
+
+| For one head of a change | It is | The count of new commits |
+|---|---|---|
+| It holds no commit past my read mark: it is the commit of the mark, or one before it. | Read. | — |
+| It holds commits past my read mark, and review's clone has them. | Unread. | Git counts them, from the mark to the head. |
+| It is another commit than my read mark, and review's clone does not have it yet. | Unread. | Not known. |
+| I never read the change: there is no mark to count from. | Unread. | Not known. |
+| The branch was pushed again, or rebased: my read mark is no ancestor of the head. | Unread. | It means nothing, so there is none. That it was pushed again is said where the change is shown, on the stream of the change. |
+
+- **Reading sets the mark to the head I had on the screen.**
   Opening a change reads it, when the [setting](hq.md#settings) says so.
   Otherwise viewing its last file or marking it as seen does.
-  The app sends the operation in each case, so the setting stays a matter of the app.
+  The app sends `mark-read` in each case, so the setting stays a matter of the app.
+  Review saves the marks, and says `ChangeRead`, with the change and that head.
 - **I can mark a change unread again.**
-  That removes its read mark.
-- **New commits make it unread, and say how many.**
-  Git counts them from the mark to the head.
-  After a force-push that count means nothing, and the inbox shows that the branch was pushed again.
+  `mark-unread` removes its read mark, and review says `ChangeMarkedUnread`.
+  Every head of the change is unread again.
+- **A head that moves past my mark makes the change unread.**
+  That has no event of its own: it is `ChangeMoved`.
+  Unread is worked out when a head moves, when a head is fetched and when a mark is set, and it is kept nowhere.
+- **A branch with no pull request is unread like any other.**
+  Its source states its local head, so it is unread until I read it, and again with each commit of an agent.
+- **The count needs the commits in review's clone.**
+  Review asks its clones for a head that moved: at once when the change is followed, and [ahead](#content) for the unread ones.
+  A local head is fetched from the git directory of my clone, with no network.
+  When the clone has the head, review says `HeadFetched`, and counts.
+- **The inbox shows one state for each item.**
+  Whoever follows the inbox says which head counts, and each item says `read` or `unread` for that head, with the count when it is known: see [read state](changes.md#read-state).
+  An item names no head.
+- **The screen shows the head that the dot counted.**
+  The app follows a change with the same choice of head, so what I read is what the inbox counted, and one mark is enough.
 - **Commits alone make it unread.**
   What others write on a forge does not, and neither does a check that turns red: the row shows that already.
 - **Review keeps the mark itself**, and takes nothing from the notifications of a forge.
   It works with no forge, and a forge says nothing of what I did myself: an agent that pushes under my login is me.
-- **A change with no pull request is never unread.**
-  Nobody tells review that [a branch of a clone](changes.md#a-branch-with-no-pull-request) moved.
 
 ### Seen mark
 
@@ -46,6 +69,8 @@ The seen mark is the state up to which I have looked.
 
 - **Saying that I am done sets it**, with `R`, to the state I had on the screen.
   Later, finishing a [review](#reviews) sets it too.
+  Review says `ChangeSeen`, with the change, the head and the commit it was compared with.
+- **Taking it back removes it**, and review says `ChangeMarkedUnseen`.
 - **It names commits: the head I looked at, and the commit it was compared with.**
   A commit can be gone from its forge after a force-push.
   [Review's own clone](changes.md#reviews-own-clone) keeps every head that a mark names under a ref of its own, so "new since my last look" needs no forge, and reads both diffs with git.
@@ -59,13 +84,27 @@ The seen mark is the state up to which I have looked.
 A file is viewed when I said so, with `V`.
 The mark keeps a hash of the file's patch at that moment.
 A file whose patch changed since is not viewed any more, whatever its name is.
+Review says `FileViewed` when I set it, and `FileMarkedUnviewed` when I take it back.
+
+Each mark has an event for setting it and one for taking it back, in one pattern.
+Undo sends the operation that takes a mark back, and an event for one half of a pair would be a trap.
 
 ### Where marks are kept
 
 Review keeps the marks in the [workspace](#the-workspace): one database.
-It writes them when a mark changes, and reads them once when it starts.
+It writes them when a mark changes, in the same step that says the event, and reads them once when it starts.
+A store is no listener: a mark that was said and not saved would be wrong after a restart, so saving is review's own duty.
 The commits that a mark names stay in review's clone for as long as the mark does.
-The marks of a change go when no row of the inbox has named its branch for `review.keep_marks`, 30 days until someone sets it.
+
+The marks of a change go when the change has been gone for `review.keep_marks`, 30 days until someone sets it.
+
+- **The days count from `ChangeLeft`**: the moment that no checkout had its branch and no forge an open pull request of it any more.
+  Review notes that moment with the marks, and takes it away when the change is known again.
+- **Marks of a change that left while no daemon ran count from the first statement of a source of checkouts in the next run**, unless they hold an earlier moment.
+  By then review holds what each forge last said too, so a change that is not known then is gone.
+- **Review looks at the time when it handles an input**, and sets no timer for it.
+
+No head and no unread is kept: both are worked out.
 
 ## Content
 
@@ -81,7 +120,7 @@ The content of a change is everything about it that the inbox leaves out.
 | **Threads** | Each [thread](#threads) of my reviews. | komrade. |
 
 - **Git's parts are there once the head was fetched** into [review's own clone](changes.md#reviews-own-clone), and from then on without the internet.
-  The head of a change with no pull request is its branch, as [the clone on this machine](changes.md#a-branch-with-no-pull-request) has it.
+  A [local head](changes.md#heads) is the branch of a checkout, as [the clone on this machine](changes.md#a-branch-with-no-pull-request) has it.
   The forge's parts are there when the forge has been asked, and they say how old they are.
 - **Content belongs to a state.**
   Review keeps it under the change and the state of its diff.
@@ -95,6 +134,7 @@ The content of a change is everything about it that the inbox leaves out.
   When the screen closes, review stops reading for that change.
 - **Opening is instant when the content is there.**
   Review fetches the heads of unread changes ahead, the newest first, as many as `fetch_ahead` says: 10 until someone sets it.
+  A local head costs no network, and does not count against that number.
   It does so only while someone follows the inbox.
   [Where that setting is set](../open-questions.md#where-fetch_ahead-is-set) is open.
 - **Review keeps the content of a bounded number of changes**, the ones opened last.
@@ -152,7 +192,7 @@ A review is what I say about a change at one moment: comments on lines, a text, 
   It names the head commit I had on the screen, and the state of the diff, and it keeps that diff.
 - **Agents act on komrade's reviews.**
   A review is handed to the [session](fleet.md#session) that wrote the code, as text.
-  Later the [factory](factory.md) hears the verdict of each review as an event, and moves work on what it says.
+  Later the [factory](factory.md) hears each finished review as one event, `ChangeReviewed`, with its verdict, and moves work on what it says.
   A review is quality control for the factory, and it needs no factory: it is about a change, and never names an issue.
   Nothing reads a forge to learn what I decided.
 - **A review needs nothing but komrade.**
@@ -161,6 +201,9 @@ A review is what I say about a change at one moment: comments on lines, a text, 
 - **A change can have several**, one after the other, as I review it again.
   Its threads carry over from one to the next until I resolve them.
 - **My last verdict shows on the row**, with how many commits came after it.
+  The inbox hears `ChangeReviewed` for that, and a finished review is [activity](changes.md#the-last-activity-of-an-item) of its item.
+- **Only a finished review is an event.**
+  A draft and a single comment say nothing outside review.
 
 ### Draft review
 
@@ -227,7 +270,7 @@ For review that is five kinds of thing, each an [aggregate](#aggregates) behind 
 
 | Store | Keeps one root for | The root holds |
 |---|---|---|
-| `MarkStore` | Each change I marked | Its read mark, its seen mark and its viewed marks. |
+| `ChangeMarksStore` | Each change I marked | Its read mark, its seen mark and its viewed marks. |
 | `DiffStore`, with reviews | Each diff that a review names | The patches, under the state that names them. |
 | `KnownPullRequestsStore` | Each forge | Its last delivery: the pull requests that concern me there. |
 | `KnownContentStore` | Each pull request I opened | What its forge last said of it in full. |
@@ -277,12 +320,15 @@ The rule for all of them is in [changes](changes.md#aggregates): a store works o
 | **Root** | `ChangeMarks` |
 | **Identifier** | The `ChangeId` they are about. |
 | **Entities** | None. |
-| **Value objects** | The read mark (a `CommitId`), the seen mark (two `CommitId`s: the head, and the commit it was compared with), and the viewed marks (a path and the hash of the file's patch, each). |
-| **Store** | `MarkStore`: load every root, save one root, remove one root. |
+| **Value objects** | The read mark (a `CommitId`), the seen mark (two `CommitId`s: the head, and the commit it was compared with), the viewed marks (a path and the hash of the file's patch, each), and the moment since which the change is gone, while it is. |
+| **Store** | `ChangeMarksStore`: load every root, save one root, remove one root. |
+
+A store is named after the root it keeps, as `KnownPullRequestsStore` is.
 
 Invariants:
 
-- A change has one read mark and one seen mark at most.
+- A change has one read mark and one seen mark at most, whatever heads it has.
+- It holds no head and no unread: both are worked out from the mark and the heads that the sources and the forges state.
 - A file has one viewed mark at most.
 - The commit that a seen mark was compared with is an ancestor of its head, so keeping the head keeps both.
 
@@ -356,7 +402,10 @@ Decided:
 - New lines have a yellow edge, also after a force-push.
 - The diff is the one of the pull request: what was pushed, read with git.
   A branch with no pull request shows the commits that its clone on this machine has.
-- Read and unread are kept by review, and new commits alone make a change unread.
+- Read marks are kept by review, on the change, and new commits alone make a change unread.
+  Unread is worked out for each head of a change, and never kept.
+  A branch with no pull request can be unread.
+- Each mark has an event for setting it and one for taking it back, and a finished review is one event, `ChangeReviewed`.
 - komrade is the source of truth for reviews: every review lives in komrade, anchored to commits, and is never posted to a forge.
 - Agents and the factory act on komrade's reviews, not on a forge's.
 - Reviews are kept durably, in the workspace: SQLite for now, behind contracts that one context defines for all stores.
