@@ -91,8 +91,8 @@ pub const DEFAULT_CONFIG: &str = r#"# Komrade configuration
 
 # Projects: the directories that group the machine's worktrees, by name.
 # `*` matches one directory level, so "~/git/work/*" keeps picking up new
-# directories, each a project named after its own directory: "work/api".
-# A match that is itself a worktree is not a project.
+# directories, each called after the project and its own directory:
+# "work/api". A match that is itself a worktree groups nothing.
 # The name is shown instead of the path; aliases are found by search too.
 # Read from the user config only.
 # [projects.gmq]
@@ -220,8 +220,8 @@ pub struct ProjectsConfig(pub BTreeMap<String, ProjectConfig>);
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct ProjectConfig {
     /// Directory patterns, `~/...` or absolute. `*` matches within one
-    /// directory level. Every matching directory is a project, unless it
-    /// is itself a worktree.
+    /// directory level. Every matching directory is one of the project's,
+    /// unless it is itself a worktree.
     pub paths: Vec<String>,
     /// More names the project is found by.
     #[serde(default)]

@@ -315,18 +315,18 @@ impl From<Overview> for MachineOverview {
 impl From<Workspace> for MachineOverview {
     fn from(workspace: Workspace) -> Self {
         let projects = workspace
-            .projects
+            .groups
             .iter()
-            .map(|project| PickerProject {
-                path: project.dir.path.clone(),
-                name: project.dir.name.clone(),
-                aliases: project.dir.aliases.clone(),
+            .map(|group| PickerProject {
+                path: group.dir.path.clone(),
+                name: group.dir.name(),
+                aliases: workspace.aliases_of(&group.dir),
             })
             .collect();
         let worktrees = workspace
-            .projects
+            .groups
             .into_iter()
-            .flat_map(|project| project.worktrees)
+            .flat_map(|group| group.worktrees)
             .chain(workspace.ungrouped)
             .map(|worktree: WorkspaceWorktree| PickerWorktree {
                 kind: kind_at(&worktree.path),
@@ -574,6 +574,7 @@ mod tests {
     use komrade_api_client::{
         OverviewProject, OverviewSession, OverviewTmuxSession, OverviewTmuxWindow,
     };
+    use komrade_machine::workspace::{Project, ProjectDir, WorktreeGroup};
 
     fn session(id: &str, live: bool) -> OverviewSession {
         OverviewSession {
@@ -595,6 +596,53 @@ mod tests {
             pull_request: None,
             sessions,
         }
+    }
+
+    #[test]
+    fn a_scanned_workspace_gives_each_project_directory_under_the_names_of_its_project() {
+        let workspace = Workspace {
+            projects: vec![Project {
+                name: "acme".to_string(),
+                aliases: vec!["ac".to_string()],
+            }],
+            groups: vec![WorktreeGroup {
+                dir: ProjectDir {
+                    project: "acme".to_string(),
+                    path: PathBuf::from("/work/acme/webshop"),
+                    below: PathBuf::from("webshop"),
+                },
+                worktrees: vec![WorkspaceWorktree {
+                    path: PathBuf::from("/work/acme/webshop/main"),
+                    branch: Some("main".to_string()),
+                    shell_live: false,
+                    build_dirs: None,
+                    repository: None,
+                }],
+            }],
+            ungrouped: Vec::new(),
+        };
+
+        let machine = MachineOverview::from(workspace);
+
+        assert_eq!(
+            machine.projects,
+            vec![PickerProject {
+                path: PathBuf::from("/work/acme/webshop"),
+                name: "acme/webshop".to_string(),
+                aliases: vec!["ac/webshop".to_string()],
+            }]
+        );
+        assert_eq!(
+            machine.worktrees,
+            vec![PickerWorktree {
+                path: PathBuf::from("/work/acme/webshop/main"),
+                kind: PickerWorktreeKind::Linked,
+                branch: Some("main".to_string()),
+                live: false,
+                build_dirs: None,
+                pull_request: None,
+            }]
+        );
     }
 
     #[test]
