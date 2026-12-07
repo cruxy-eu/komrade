@@ -6,7 +6,7 @@
 //! | [`MemoryRows`] | `RowSource` | The rows it is told to state, each set in turn. |
 //! | [`MemoryClones`] | `Clones` | The heads it is told to hold, each with its commits and its patch. It fetches nothing. |
 //! | [`MemoryStores`] | `ReviewStores` | A store in memory for each kind of root that review keeps. |
-//! | [`MemoryForgeMemory`] | `ForgeMemory` | What each forge last said, for as long as the store lives. |
+//! | [`MemoryKnownPullRequestsStore`] | `KnownPullRequestsStore` | What each forge last said, for as long as the store lives. |
 //!
 //! It hands over what it was given at once, when review asks for it, and again when a test changes it.
 //! It touches nothing outside its process, and awaits its own channels alone.
@@ -20,4 +20,4 @@ mod stores;
 pub use clones::{MemoryClones, MemoryHead};
 pub use feed::MemoryFeed;
 pub use rows::MemoryRows;
-pub use stores::{MemoryForgeMemory, MemoryStores};
+pub use stores::{MemoryKnownPullRequestsStore, MemoryStores};

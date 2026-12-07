@@ -26,22 +26,22 @@ use komrade_review::ReviewStores;
 /// A feature takes it by its own stores trait, and cannot tell which stores it works with.
 ///
 /// ```
-/// use komrade_review::{ForgeMemory, ReviewStores};
+/// use komrade_review::{KnownPullRequestsStore, ReviewStores};
 /// use komrade_workspace::WorkspaceContext;
 ///
 /// /// The context of a daemon: the stores it was started with.
-/// struct Started<M> {
-///     forge_memory: M,
+/// struct Started<S> {
+///     known_pull_requests: S,
 /// }
 ///
-/// impl<M: ForgeMemory> ReviewStores for Started<M> {
-///     type ForgeMemory = M;
+/// impl<S: KnownPullRequestsStore> ReviewStores for Started<S> {
+///     type KnownPullRequestsStore = S;
 ///
-///     fn forge_memory(&self) -> &M {
-///         &self.forge_memory
+///     fn known_pull_requests(&self) -> &S {
+///         &self.known_pull_requests
 ///     }
 /// }
 ///
-/// impl<M: ForgeMemory> WorkspaceContext for Started<M> {}
+/// impl<S: KnownPullRequestsStore> WorkspaceContext for Started<S> {}
 /// ```
 pub trait WorkspaceContext: ReviewStores {}

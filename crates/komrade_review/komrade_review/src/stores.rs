@@ -16,40 +16,40 @@ use crate::vocabulary::ForgeHost;
 /// Review reaches its stores through it, and names none.
 pub trait ReviewStores: Send + Sync {
     /// What keeps what each forge last said.
-    type ForgeMemory: ForgeMemory;
+    type KnownPullRequestsStore: KnownPullRequestsStore;
 
     /// The store of what each forge last said.
-    fn forge_memory(&self) -> &Self::ForgeMemory;
+    fn known_pull_requests(&self) -> &Self::KnownPullRequestsStore;
 }
 
 /// What each forge last said, kept from one run to the next: a store of [`KnownPullRequests`], one root for
 /// each forge, by its host.
 ///
 /// The rows of a source are not kept anywhere: a source states them again when it is followed.
-pub trait ForgeMemory: Send + Sync {
+pub trait KnownPullRequestsStore: Send + Sync {
     /// Every root that is kept, in no order. A store that was never handed one has none.
     fn load(
         &self,
-    ) -> impl Future<Output = Result<Vec<KnownPullRequests>, Exn<ForgeMemoryError>>> + Send;
+    ) -> impl Future<Output = Result<Vec<KnownPullRequests>, Exn<KnownPullRequestsStoreError>>> + Send;
 
     /// Keeps `known` as the root of its forge, in place of the one that was kept of that forge.
     fn save(
         &self,
         known: &KnownPullRequests,
-    ) -> impl Future<Output = Result<(), Exn<ForgeMemoryError>>> + Send;
+    ) -> impl Future<Output = Result<(), Exn<KnownPullRequestsStoreError>>> + Send;
 
     /// Drops the root of the forge of `host`. Dropping one that is not kept changes nothing.
     fn forget(
         &self,
         host: &ForgeHost,
-    ) -> impl Future<Output = Result<(), Exn<ForgeMemoryError>>> + Send;
+    ) -> impl Future<Output = Result<(), Exn<KnownPullRequestsStoreError>>> + Send;
 }
 
 /// Why what the forges last said was not loaded, saved or dropped.
 ///
 /// All three fail in one way for review, which goes on with what it holds in this run.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum ForgeMemoryError {
+pub enum KnownPullRequestsStoreError {
     /// What keeps the roots could not be read or written.
     #[error("what the forges last said could not be read or written where it is kept")]
     Failed,

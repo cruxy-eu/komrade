@@ -11,7 +11,7 @@ use crate::vocabulary::{ForgeHost, PullRequestNumber, Timestamp};
 
 /// What one forge last said of the pull requests that concern me, and how the last question to it ended.
 ///
-/// It is an aggregate root, named by the host of its forge, and [`ForgeMemory`](crate::ForgeMemory) keeps it whole
+/// It is an aggregate root, named by the host of its forge, and [`KnownPullRequestsStore`](crate::KnownPullRequestsStore) keeps it whole
 /// from one run to the next: review starts from the root that was kept, so a forge that cannot be asked
 /// still shows what it last said, as of the moment it said it.
 ///

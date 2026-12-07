@@ -308,7 +308,7 @@ The sketch shows the shape of the interface, not its final names.
 | `FollowersChanged` | The control server: how many follow the inbox. |
 | `ChangeFollowersChanged` | The control server: how many follow one change. |
 | `Fetched`, `FetchFailed` | Review's clones: the commits and the patches of one head, or why they are not there. |
-| `MarksLoaded`, `ForgeMemoryLoaded`, `DiffLoaded`, later `ReviewLogLoaded` | The stores: every root once at the start, and a diff or a review log when it is asked for. |
+| `MarksLoaded`, `KnownPullRequestsLoaded`, `DiffLoaded`, later `ReviewLogLoaded` | The stores: every root once at the start, and a diff or a review log when it is asked for. |
 | `ContentArrived`, `ContentFailed` | The forge's part of the content of one pull request. |
 | `SessionsChanged`, later | The fleet's event, which the daemon routes: which session works on which branch. |
 | An operation | A client, through the control plane. |
@@ -362,8 +362,8 @@ Each feature of the app has the same shape as review: [the app is features and a
 | `PullRequestMerge`, later | Merge this pull request. | The adapter of a forge that can. An adapter may leave it out. |
 | `MarkStore` | Load the marks of every change. Save the marks of this change. Drop them. | `komrade_workspace_sqlite`. |
 | `DiffStore` | Load the diff of this state. Save this diff. Drop it. | `komrade_workspace_sqlite`. |
-| `ForgeMemory` | Load what every forge last said. Save what this one said. Drop it. | `komrade_workspace_sqlite`. `komrade_review_memory`, for as long as it lives. |
-| `ContentMemory` | Load what a forge last said of this pull request. Save it. Drop it. | `komrade_workspace_sqlite`. |
+| `KnownPullRequestsStore` | Load what every forge last said. Save what this one said. Drop it. | `komrade_workspace_sqlite`. `komrade_review_memory`, for as long as it lives. |
+| `KnownContentStore` | Load what a forge last said of this pull request. Save it. Drop it. | `komrade_workspace_sqlite`. |
 | `ReviewStore`, later | Load the review log of this change. Save it. Drop it. | `komrade_workspace_sqlite`. |
 
 `LocalChanges`, which step 7 built to read the git state of each worktree, is not in this table: [step 10](../plan.md#10-pull-requests-from-github) removed it.
@@ -422,7 +422,7 @@ It follows the workspace context of gaslightmq.
 
 | Part | Where | Says |
 |---|---|---|
-| A store contract | The sans-IO crate of the feature that needs it: `MarkStore`, `DiffStore`, `ForgeMemory`, `ContentMemory` and `ReviewStore` in `komrade_review`. | What the feature asks of one store, and the errors of that. Each works on one [aggregate root](../domains/changes.md#aggregates): it loads, saves and drops whole roots. |
+| A store contract | The sans-IO crate of the feature that needs it: `MarkStore`, `DiffStore`, `KnownPullRequestsStore`, `KnownContentStore` and `ReviewStore` in `komrade_review`. | What the feature asks of one store, and the errors of that. Each works on one [aggregate root](../domains/changes.md#aggregates): it loads, saves and drops whole roots. |
 | The stores of one feature | The same crate: `ReviewStores`, one trait with an associated type for each store of review. | Everything review keeps. Review reaches its stores through it, and names no store. |
 | The workspace context | `komrade_workspace`: `WorkspaceContext`, one trait that requires the stores trait of every feature. | Everything a komrade keeps. A context that lacks a store does not compile. |
 | An implementation | `komrade_workspace_sqlite` for a database, `komrade_review_memory` for memory. | How a store keeps what it is handed. |

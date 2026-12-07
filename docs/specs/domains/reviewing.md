@@ -229,8 +229,8 @@ For review that is five kinds of thing, each an [aggregate](#aggregates) behind 
 |---|---|---|
 | `MarkStore` | Each change I marked | Its read mark, its seen mark and its viewed marks. |
 | `DiffStore`, with reviews | Each diff that a review names | The patches, under the state that names them. |
-| `ForgeMemory` | Each forge | Its last delivery: the pull requests that concern me there. |
-| `ContentMemory` | Each pull request I opened | What its forge last said of it in full. |
+| `KnownPullRequestsStore` | Each forge | Its last delivery: the pull requests that concern me there. |
+| `KnownContentStore` | Each pull request I opened | What its forge last said of it in full. |
 | `ReviewStore`, with reviews | Each change I wrote about | Its review log. |
 
 - **A store works on a whole root.**

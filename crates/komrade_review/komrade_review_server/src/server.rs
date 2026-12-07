@@ -10,8 +10,8 @@ use komrade_control_server::{
     SubjectSnapshotError,
 };
 use komrade_review::{
-    Answer, ChangeId, Clones, FetchError, ForgeHost, ForgeMemory, HeadToFetch, Input, Output,
-    PullRequestFeed, Request, RequestId, Review, ReviewConfig, ReviewEvent, ReviewStores,
+    Answer, ChangeId, Clones, FetchError, ForgeHost, HeadToFetch, Input, KnownPullRequestsStore,
+    Output, PullRequestFeed, Request, RequestId, Review, ReviewConfig, ReviewEvent, ReviewStores,
     RowSource, SourceId,
 };
 use komrade_review_api::{
@@ -243,14 +243,14 @@ impl<C: ReviewContext> Task<C> {
     /// Hands review what the stores kept of each forge in a run before.
     /// With stores that cannot be read, review starts from nothing, and holds what its forges say in this run.
     async fn start_from_what_was_kept(&mut self) {
-        let known = match self.context.stores().forge_memory().load().await {
+        let known = match self.context.stores().known_pull_requests().load().await {
             Ok(known) => known,
             Err(error) => {
                 tracing::warn!(error = ?error, "what the forges last said could not be loaded");
                 return;
             }
         };
-        self.handle(Input::ForgeMemoryLoaded { known }).await;
+        self.handle(Input::KnownPullRequestsLoaded { known }).await;
     }
 
     async fn carry_out(&mut self, output: Output) {
@@ -287,7 +287,7 @@ impl<C: ReviewContext> Task<C> {
             }
             Output::SaveKnownPullRequests(known) => {
                 // Saved here, and not on a task of its own: a root is never overtaken by one that was said before it.
-                if let Err(error) = context.stores().forge_memory().save(&known).await {
+                if let Err(error) = context.stores().known_pull_requests().save(&known).await {
                     tracing::warn!(host = %known.host(), error = ?error, "what a forge last said could not be kept");
                 }
             }

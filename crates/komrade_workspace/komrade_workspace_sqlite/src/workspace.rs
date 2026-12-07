@@ -7,7 +7,7 @@ use komrade_review::ReviewStores;
 use komrade_workspace::WorkspaceContext;
 use turso::Builder;
 
-use crate::forge_memory::{self, SqliteForgeMemory};
+use crate::known_pull_requests::{self, SqliteKnownPullRequestsStore};
 
 /// The workspace of a daemon in one SQLite database: the stores of every feature, over one file.
 ///
@@ -18,7 +18,7 @@ use crate::forge_memory::{self, SqliteForgeMemory};
 /// One process has the file open at a time. A clone is the same workspace.
 #[derive(Clone)]
 pub struct SqliteWorkspace {
-    forge_memory: SqliteForgeMemory,
+    known_pull_requests: SqliteKnownPullRequestsStore,
 }
 
 /// Why the database of a workspace was not opened.
@@ -61,20 +61,20 @@ impl SqliteWorkspace {
             .connect()
             .or_raise(|| OpenWorkspaceError::Unusable)?;
         connection
-            .execute(forge_memory::SCHEMA, ())
+            .execute(known_pull_requests::SCHEMA, ())
             .await
             .or_raise(|| OpenWorkspaceError::NotLaidOut)?;
         Ok(Self {
-            forge_memory: SqliteForgeMemory::new(database),
+            known_pull_requests: SqliteKnownPullRequestsStore::new(database),
         })
     }
 }
 
 impl ReviewStores for SqliteWorkspace {
-    type ForgeMemory = SqliteForgeMemory;
+    type KnownPullRequestsStore = SqliteKnownPullRequestsStore;
 
-    fn forge_memory(&self) -> &SqliteForgeMemory {
-        &self.forge_memory
+    fn known_pull_requests(&self) -> &SqliteKnownPullRequestsStore {
+        &self.known_pull_requests
     }
 }
 

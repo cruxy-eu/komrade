@@ -13,9 +13,9 @@
 //! What a change holds is read in [review's own clones](Clones), which the edge fills too:
 //! review says which head to [fetch](Output::Fetch) while someone follows its change, and holds its
 //! [commits and files](ChangeFiles) once they are read.
-//! What each forge last said is an aggregate root, [`KnownPullRequests`], which a [store](ForgeMemory) keeps
+//! What each forge last said is an aggregate root, [`KnownPullRequests`], which a [store](KnownPullRequestsStore) keeps
 //! from one run to the next: review says when to [save](Output::SaveKnownPullRequests) one, and starts from
-//! the roots that were [loaded](Input::ForgeMemoryLoaded). [`ReviewStores`] is every store of review as one type.
+//! the roots that were [loaded](Input::KnownPullRequestsLoaded). [`ReviewStores`] is every store of review as one type.
 
 mod change;
 mod commits;
@@ -51,7 +51,7 @@ pub use request::{Answer, RefreshError, Request, RequestId};
 pub use review::{Input, Output, Review, ReviewConfig};
 pub use row::{Attachment, RowsStated, StackPlace, StatedGroup, StatedRow};
 pub use source::{Source, SourceStatus};
-pub use stores::{ForgeMemory, ForgeMemoryError, ReviewStores};
+pub use stores::{KnownPullRequestsStore, KnownPullRequestsStoreError, ReviewStores};
 pub use vocabulary::{
     BranchName, BranchNameError, CommitId, CommitIdError, DiffState, DiffStateError, ForgeHost,
     ForgeHostError, GroupId, PullRequestNumber, PullRequestNumberError, RowId, SourceId, Timestamp,

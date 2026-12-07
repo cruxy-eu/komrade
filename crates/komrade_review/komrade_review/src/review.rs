@@ -75,7 +75,7 @@ pub enum Input {
     /// What a store kept of the forges in a run before: every root, once, when review starts.
     /// A root is taken for a forge that has said nothing in this run. A root of a forge that has, and one of a host
     /// that has no forge here, are left out.
-    ForgeMemoryLoaded { known: Vec<KnownPullRequests> },
+    KnownPullRequestsLoaded { known: Vec<KnownPullRequests> },
     /// A feed brought every open pull request that concerns me on its forge.
     Delivered(Delivery),
     /// The feed of the forge of `host` could not ask it.
@@ -216,7 +216,7 @@ impl Review {
                     held.stated(stated);
                 }
             }
-            Input::ForgeMemoryLoaded { known } => {
+            Input::KnownPullRequestsLoaded { known } => {
                 for kept in known {
                     if let Some(held) = self.known.get_mut(kept.host())
                         && *held.status() == SourceStatus::Waiting

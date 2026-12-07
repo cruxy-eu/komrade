@@ -1,7 +1,9 @@
 //! What each forge last said, in the table `review_known_pull_requests`: one row for each root.
 
 use exn::{OptionExt, Result, ResultExt};
-use komrade_review::{ForgeHost, ForgeMemory, ForgeMemoryError, KnownPullRequests};
+use komrade_review::{
+    ForgeHost, KnownPullRequests, KnownPullRequestsStore, KnownPullRequestsStoreError,
+};
 use turso::{Database, Row};
 
 use crate::kept;
@@ -12,26 +14,26 @@ pub(crate) const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS review_known_pull_re
     root TEXT NOT NULL
 )";
 
-/// [`ForgeMemory`] in the database of a workspace: what each forge last said, one row for each forge.
+/// [`KnownPullRequestsStore`] in the database of a workspace: what each forge last said, one row for each forge.
 ///
 /// A root is one row, so a save replaces it whole in one statement.
 /// A clone is the same store.
 #[derive(Clone)]
-pub struct SqliteForgeMemory {
+pub struct SqliteKnownPullRequestsStore {
     database: Database,
 }
 
-impl SqliteForgeMemory {
+impl SqliteKnownPullRequestsStore {
     pub(crate) fn new(database: Database) -> Self {
         Self { database }
     }
 }
 
-impl ForgeMemory for SqliteForgeMemory {
+impl KnownPullRequestsStore for SqliteKnownPullRequestsStore {
     /// A row that is no root that this build reads is left out, and logged: its forge says it again,
     /// and the delivery replaces the row.
-    async fn load(&self) -> Result<Vec<KnownPullRequests>, ForgeMemoryError> {
-        let failed = || ForgeMemoryError::Failed;
+    async fn load(&self) -> Result<Vec<KnownPullRequests>, KnownPullRequestsStoreError> {
+        let failed = || KnownPullRequestsStoreError::Failed;
         let connection = self.database.connect().or_raise(failed)?;
         let mut rows = connection
             .query("SELECT host, root FROM review_known_pull_requests", ())
@@ -51,8 +53,8 @@ impl ForgeMemory for SqliteForgeMemory {
         Ok(known)
     }
 
-    async fn save(&self, known: &KnownPullRequests) -> Result<(), ForgeMemoryError> {
-        let failed = || ForgeMemoryError::Failed;
+    async fn save(&self, known: &KnownPullRequests) -> Result<(), KnownPullRequestsStoreError> {
+        let failed = || KnownPullRequestsStoreError::Failed;
         let root = kept::write(known).or_raise(failed)?;
         let connection = self.database.connect().or_raise(failed)?;
         connection
@@ -66,8 +68,8 @@ impl ForgeMemory for SqliteForgeMemory {
         Ok(())
     }
 
-    async fn forget(&self, host: &ForgeHost) -> Result<(), ForgeMemoryError> {
-        let failed = || ForgeMemoryError::Failed;
+    async fn forget(&self, host: &ForgeHost) -> Result<(), KnownPullRequestsStoreError> {
+        let failed = || KnownPullRequestsStoreError::Failed;
         let connection = self.database.connect().or_raise(failed)?;
         connection
             .execute(
@@ -81,12 +83,14 @@ impl ForgeMemory for SqliteForgeMemory {
 }
 
 /// The text in the column `index` of `row`.
-fn text(row: &Row, index: usize) -> Result<String, ForgeMemoryError> {
-    let value = row.get_value(index).or_raise(|| ForgeMemoryError::Failed)?;
+fn text(row: &Row, index: usize) -> Result<String, KnownPullRequestsStoreError> {
+    let value = row
+        .get_value(index)
+        .or_raise(|| KnownPullRequestsStoreError::Failed)?;
     value
         .as_text()
         .cloned()
-        .ok_or_raise(|| ForgeMemoryError::Failed)
+        .ok_or_raise(|| KnownPullRequestsStoreError::Failed)
 }
 
 #[cfg(test)]
@@ -119,9 +123,9 @@ mod tests {
         let workspace = SqliteWorkspace::open(directory.path().join("workspace.db"))
             .await
             .expect("the workspace opens");
-        let memory = workspace.forge_memory();
-        memory.save(&known(FORGE)).await.expect("the root is saved");
-        memory
+        let store = workspace.known_pull_requests();
+        store.save(&known(FORGE)).await.expect("the root is saved");
+        store
             .database
             .connect()
             .expect("a connection")
@@ -132,12 +136,12 @@ mod tests {
             .await
             .expect("the row is written");
 
-        let with_the_damaged_row = memory.load().await.expect("the roots load");
-        memory
+        let with_the_damaged_row = store.load().await.expect("the roots load");
+        store
             .save(&known(FORGE_WITH_A_DAMAGED_ROW))
             .await
             .expect("the root is saved");
-        let mut saved_again = memory.load().await.expect("the roots load");
+        let mut saved_again = store.load().await.expect("the roots load");
         saved_again.sort_by(|one, other| one.host().cmp(other.host()));
 
         assert_eq!(with_the_damaged_row, [known(FORGE)]);

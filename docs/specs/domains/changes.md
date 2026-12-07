@@ -511,7 +511,7 @@ What a forge last said about the pull requests that concern me.
 | **Identifier** | A `ForgeHost`: the host of the forge, in lowercase. |
 | **Entities** | None. |
 | **Value objects** | `PullRequestSummary` for every open pull request, the instant of the delivery, and how the last question ended. |
-| **Store** | `ForgeMemory`: load every root, save one root, drop one root. |
+| **Store** | `KnownPullRequestsStore`: load every root, save one root, drop one root. |
 
 Invariants:
 
@@ -533,7 +533,7 @@ What a forge last said about one pull request, in full.
 | **Identifier** | The `Repository` and the `PullRequestNumber`. |
 | **Entities** | None. |
 | **Value objects** | The description, each check, the timeline, the head commit it was read at, and the instant it was read. |
-| **Store** | `ContentMemory`: load one root, save one root, drop one root. |
+| **Store** | `KnownContentStore`: load one root, save one root, drop one root. |
 
 Invariants:
 

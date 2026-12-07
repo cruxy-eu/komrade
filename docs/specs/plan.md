@@ -409,13 +409,13 @@ Depends on: 3, 9 and 14.
 
 ### 16. The workspace, and what the forges last said
 
-Built.
+Built, in #121.
 
 Delivers:
 
 - `komrade_workspace`: [the workspace context](architecture/crates.md#the-workspace-context), which defines the stores of every feature.
 - `komrade_workspace_sqlite`: the stores in one SQLite database, `workspace.db`, with its place in `komrade-dirs`.
-- In `komrade_review`: the aggregate `KnownPullRequests` and its contract `ForgeMemory`, which works on whole roots, and the stores that review needs as one trait, `ReviewStores`.
+- In `komrade_review`: the aggregate `KnownPullRequests` and its contract `KnownPullRequestsStore`, which works on whole roots, and the stores that review needs as one trait, `ReviewStores`.
   The last delivery of each forge is kept, and the next run starts from it.
 - `komrade_review_memory` gains the stores in memory.
 - `komrade daemon` writes the context over SQLite, and `komrade-dev` writes it over memory.
@@ -435,7 +435,7 @@ What the build settled:
 - **A daemon whose workspace cannot be opened does not start**, and says which file it is.
   One process has the database open at a time.
 - **Nothing drops a root yet.**
-  `ForgeMemory` can, and the set of forges of this build is GitHub alone, so no forge leaves it.
+  `KnownPullRequestsStore` can, and the set of forges of this build is GitHub alone, so no forge leaves it.
 
 Depends on: 10.
 It can be built next to steps 11 to 15.
@@ -511,7 +511,7 @@ Delivers:
 - In `komrade_review`: the contract `PullRequestContent`, with its errors, and the forge's part of the [content](domains/reviewing.md#content) in the live state of a change, with how old it is.
   It is read when a change with a pull request gets its first follower, when its head moves while it is followed, and when I refresh while it is followed.
 - `komrade_review_github` fills `PullRequestContent`.
-- The aggregate `KnownContent` and its contract `ContentMemory`, filled by `komrade_workspace_sqlite` and `komrade_review_memory`.
+- The aggregate `KnownContent` and its contract `KnownContentStore`, filled by `komrade_workspace_sqlite` and `komrade_review_memory`.
   The content of the pull requests I opened last is kept, as many as a setting of `[review]` says.
 - In the app: the real overview, with the description, the stack, the checks and the timeline, and what it says while the forge's part is on its way, old or missing.
 

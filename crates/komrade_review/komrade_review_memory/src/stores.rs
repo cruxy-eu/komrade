@@ -1,10 +1,12 @@
-//! The stores of review in memory.
+//! The stores of review in store.
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use exn::Exn;
-use komrade_review::{ForgeHost, ForgeMemory, ForgeMemoryError, KnownPullRequests, ReviewStores};
+use komrade_review::{
+    ForgeHost, KnownPullRequests, KnownPullRequestsStore, KnownPullRequestsStoreError, ReviewStores,
+};
 
 /// The stores of review in memory: everything they hold is gone when they are.
 ///
@@ -12,7 +14,7 @@ use komrade_review::{ForgeHost, ForgeMemory, ForgeMemoryError, KnownPullRequests
 /// and a review that is started over a clone starts from what the one before it kept.
 #[derive(Clone, Default)]
 pub struct MemoryStores {
-    forge_memory: MemoryForgeMemory,
+    known_pull_requests: MemoryKnownPullRequestsStore,
 }
 
 impl MemoryStores {
@@ -24,22 +26,22 @@ impl MemoryStores {
     /// Stores that cannot be read or written, as a database that is gone.
     pub fn unavailable() -> Self {
         Self {
-            forge_memory: MemoryForgeMemory::unavailable(),
+            known_pull_requests: MemoryKnownPullRequestsStore::unavailable(),
         }
     }
 }
 
 impl ReviewStores for MemoryStores {
-    type ForgeMemory = MemoryForgeMemory;
+    type KnownPullRequestsStore = MemoryKnownPullRequestsStore;
 
-    fn forge_memory(&self) -> &MemoryForgeMemory {
-        &self.forge_memory
+    fn known_pull_requests(&self) -> &MemoryKnownPullRequestsStore {
+        &self.known_pull_requests
     }
 }
 
-/// What each forge last said, in memory. A clone is the same store.
+/// What each forge last said, in store. A clone is the same store.
 #[derive(Clone, Default)]
-pub struct MemoryForgeMemory {
+pub struct MemoryKnownPullRequestsStore {
     shared: Arc<Shared>,
 }
 
@@ -49,7 +51,7 @@ struct Shared {
     unavailable: bool,
 }
 
-impl MemoryForgeMemory {
+impl MemoryKnownPullRequestsStore {
     /// A store that holds nothing.
     pub fn new() -> Self {
         Self::default()
@@ -73,9 +75,12 @@ impl MemoryForgeMemory {
     /// What is kept, when the store can be used.
     fn available(
         &self,
-    ) -> exn::Result<MutexGuard<'_, BTreeMap<ForgeHost, KnownPullRequests>>, ForgeMemoryError> {
+    ) -> exn::Result<
+        MutexGuard<'_, BTreeMap<ForgeHost, KnownPullRequests>>,
+        KnownPullRequestsStoreError,
+    > {
         if self.shared.unavailable {
-            return Err(Exn::new(ForgeMemoryError::Failed));
+            return Err(Exn::new(KnownPullRequestsStoreError::Failed));
         }
         Ok(self.known())
     }
@@ -88,18 +93,21 @@ impl MemoryForgeMemory {
     }
 }
 
-impl ForgeMemory for MemoryForgeMemory {
-    async fn load(&self) -> exn::Result<Vec<KnownPullRequests>, ForgeMemoryError> {
+impl KnownPullRequestsStore for MemoryKnownPullRequestsStore {
+    async fn load(&self) -> exn::Result<Vec<KnownPullRequests>, KnownPullRequestsStoreError> {
         Ok(self.available()?.values().cloned().collect())
     }
 
-    async fn save(&self, known: &KnownPullRequests) -> exn::Result<(), ForgeMemoryError> {
+    async fn save(
+        &self,
+        known: &KnownPullRequests,
+    ) -> exn::Result<(), KnownPullRequestsStoreError> {
         self.available()?
             .insert(known.host().clone(), known.clone());
         Ok(())
     }
 
-    async fn forget(&self, host: &ForgeHost) -> exn::Result<(), ForgeMemoryError> {
+    async fn forget(&self, host: &ForgeHost) -> exn::Result<(), KnownPullRequestsStoreError> {
         self.available()?.remove(host);
         Ok(())
     }
@@ -130,31 +138,40 @@ mod tests {
     #[tokio::test]
     async fn a_store_keeps_the_last_root_of_each_forge_until_it_is_dropped() {
         let stores = MemoryStores::new();
-        let memory = stores.forge_memory();
+        let store = stores.known_pull_requests();
         let (first, last) = (known(FORGE, 2), known(FORGE, 5));
 
-        memory.save(&first).await.unwrap();
-        memory.save(&known(ANOTHER_FORGE, 3)).await.unwrap();
-        memory.save(&last).await.unwrap();
-        memory.forget(&forge(ANOTHER_FORGE)).await.unwrap();
-        memory.forget(&forge(ANOTHER_FORGE)).await.unwrap();
+        store.save(&first).await.unwrap();
+        store.save(&known(ANOTHER_FORGE, 3)).await.unwrap();
+        store.save(&last).await.unwrap();
+        store.forget(&forge(ANOTHER_FORGE)).await.unwrap();
+        store.forget(&forge(ANOTHER_FORGE)).await.unwrap();
 
-        let loaded = memory.load().await.unwrap();
-        assert_eq!(loaded, stores.clone().forge_memory().kept());
+        let loaded = store.load().await.unwrap();
+        assert_eq!(loaded, stores.clone().known_pull_requests().kept());
         assert_eq!(loaded, [last]);
     }
 
     #[tokio::test]
     async fn a_store_that_is_unavailable_fails_whatever_it_is_asked() {
         let stores = MemoryStores::unavailable();
-        let memory = stores.forge_memory();
+        let store = stores.known_pull_requests();
 
-        let loaded = memory.load().await;
-        let saved = memory.save(&known(FORGE, 2)).await;
-        let forgotten = memory.forget(&forge(FORGE)).await;
+        let loaded = store.load().await;
+        let saved = store.save(&known(FORGE, 2)).await;
+        let forgotten = store.forget(&forge(FORGE)).await;
 
-        assert_eq!(loaded.err().as_deref(), Some(&ForgeMemoryError::Failed));
-        assert_eq!(saved.err().as_deref(), Some(&ForgeMemoryError::Failed));
-        assert_eq!(forgotten.err().as_deref(), Some(&ForgeMemoryError::Failed));
+        assert_eq!(
+            loaded.err().as_deref(),
+            Some(&KnownPullRequestsStoreError::Failed)
+        );
+        assert_eq!(
+            saved.err().as_deref(),
+            Some(&KnownPullRequestsStoreError::Failed)
+        );
+        assert_eq!(
+            forgotten.err().as_deref(),
+            Some(&KnownPullRequestsStoreError::Failed)
+        );
     }
 }

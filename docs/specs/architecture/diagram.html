@@ -367,7 +367,7 @@ table.facts td:first-child{color:var(--text)}
           <div class="feed"><b>PullRequestContent</b><code><u>←</u> ReadContent</code><code><em>→</em> ContentArrived</code><small>the adapter of each forge. Description, checks, timeline: never a diff.</small></div>
           <div class="feed"><b>PullRequestMerge</b><code><u>←</u> Merge, later</code><code>&nbsp;</code><small>the one thing a forge is asked to do</small></div>
           <div class="feed"><b>MarkStore · DiffStore</b><code><u>←</u> SaveMarks · SaveDiff</code><code><em>→</em> MarksLoaded · DiffLoaded</code><small>stores of the workspace. Each saves one aggregate root, whole.</small></div>
-          <div class="feed"><b>ForgeMemory · ContentMemory</b><code><u>←</u> SaveKnownPullRequests</code><code><em>→</em> ForgeMemoryLoaded</code><small>stores of the workspace. What a forge last said, shown as old.</small></div>
+          <div class="feed"><b>KnownPullRequestsStore · KnownContentStore</b><code><u>←</u> SaveKnownPullRequests</code><code><em>→</em> KnownPullRequestsLoaded</code><small>stores of the workspace. What a forge last said, shown as old.</small></div>
           <div class="feed"><b>ReviewStore</b><code><u>←</u> SaveReviewLog, later</code><code><em>→</em> ReviewLogLoaded</code><small>a store of the workspace: the review log of a change. No forge ever.</small></div>
           <div class="feed" style="border-style:solid;border-color:var(--line-2);background:none"><b>Not a contract</b><code><em>→</em> SessionsChanged, later</code><code>&nbsp;</code><small>an event of the fleet, routed by the daemon: the session of a change, as a label</small></div>
         </div>

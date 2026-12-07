@@ -5,7 +5,7 @@
 //!
 //! | Store | Fills | Keeps | In the table |
 //! |---|---|---|---|
-//! | [`SqliteForgeMemory`] | `komrade_review::ForgeMemory` | What each forge last said: one root for each forge, by its host. | `review_known_pull_requests` |
+//! | [`SqliteKnownPullRequestsStore`] | `komrade_review::KnownPullRequestsStore` | What each forge last said: one root for each forge, by its host. | `review_known_pull_requests` |
 //!
 //! A store works on whole roots. A root is one row, written as one JSON document that is this crate's own,
 //! so a save is one statement and a root is never kept in part.
@@ -21,9 +21,9 @@
 //! This crate is part of the IO edge: it reads and writes one database file.
 //! What a root is as a document, and how one is read back, is sans-IO code, in `kept`.
 
-mod forge_memory;
 mod kept;
+mod known_pull_requests;
 mod workspace;
 
-pub use forge_memory::SqliteForgeMemory;
+pub use known_pull_requests::SqliteKnownPullRequestsStore;
 pub use workspace::{OpenWorkspaceError, SqliteWorkspace};

@@ -4,8 +4,8 @@ use std::path::{Path, PathBuf};
 
 use chrono::{TimeDelta, TimeZone};
 use komrade_review::{
-    BranchName, Checks, CommitId, Concern, FeedError, FetchSource, ForgeHost, ForgeMemory,
-    ForgeStack, KnownPullRequests, PullRequestNumber, PullRequestSummary, ReviewStores,
+    BranchName, Checks, CommitId, Concern, FeedError, FetchSource, ForgeHost, ForgeStack,
+    KnownPullRequests, KnownPullRequestsStore, PullRequestNumber, PullRequestSummary, ReviewStores,
     SourceStatus, Timestamp,
 };
 use komrade_workspace_sqlite::{OpenWorkspaceError, SqliteWorkspace};
@@ -96,7 +96,7 @@ async fn open(database: &Path) -> SqliteWorkspace {
 /// Every root that the workspace keeps, by the host of its forge.
 async fn kept(workspace: &SqliteWorkspace) -> Vec<KnownPullRequests> {
     let mut known = workspace
-        .forge_memory()
+        .known_pull_requests()
         .load()
         .await
         .expect("the roots load");
@@ -117,7 +117,7 @@ async fn what_a_forge_last_said_is_there_when_the_workspace_is_opened_again() {
     {
         let workspace = open(&database).await;
         workspace
-            .forge_memory()
+            .known_pull_requests()
             .save(&said)
             .await
             .expect("the root is saved");
@@ -143,14 +143,14 @@ async fn a_new_workspace_is_made_with_its_directory_and_holds_nothing() {
 async fn a_save_replaces_the_root_of_its_forge_whole_and_leaves_the_root_of_another_forge() {
     let (_directory, database) = new_database();
     let workspace = open(&database).await;
-    let memory = workspace.forge_memory();
+    let store = workspace.known_pull_requests();
     let elsewhere = delivered(ANOTHER_FORGE, vec![pull_request(ANOTHER_FORGE, 7)]);
     let before = delivered(FORGE, vec![pull_request(FORGE, 1), pull_request(FORGE, 2)]);
     let after = delivered(FORGE, vec![pull_request(FORGE, 3)]);
-    memory.save(&elsewhere).await.expect("the root is saved");
-    memory.save(&before).await.expect("the root is saved");
+    store.save(&elsewhere).await.expect("the root is saved");
+    store.save(&before).await.expect("the root is saved");
 
-    memory.save(&after).await.expect("the root is saved");
+    store.save(&after).await.expect("the root is saved");
 
     assert_eq!(kept(&workspace).await, [elsewhere, after]);
 }
@@ -184,7 +184,7 @@ async fn how_the_last_question_ended_is_kept_with_what_was_delivered() {
     for ending in endings {
         let known = KnownPullRequests::new(forge(FORGE), [pull_request(FORGE, 1)], ending);
         workspace
-            .forge_memory()
+            .known_pull_requests()
             .save(&known)
             .await
             .expect("the root is saved");
@@ -197,16 +197,16 @@ async fn how_the_last_question_ended_is_kept_with_what_was_delivered() {
 async fn a_forge_that_is_forgotten_is_not_loaded_and_one_that_is_not_kept_is_forgotten_too() {
     let (_directory, database) = new_database();
     let workspace = open(&database).await;
-    let memory = workspace.forge_memory();
+    let store = workspace.known_pull_requests();
     let stays = delivered(ANOTHER_FORGE, vec![pull_request(ANOTHER_FORGE, 7)]);
-    memory.save(&stays).await.expect("the root is saved");
-    memory
+    store.save(&stays).await.expect("the root is saved");
+    store
         .save(&delivered(FORGE, vec![pull_request(FORGE, 1)]))
         .await
         .expect("the root is saved");
 
-    memory.forget(&forge(FORGE)).await.expect("it is dropped");
-    memory
+    store.forget(&forge(FORGE)).await.expect("it is dropped");
+    store
         .forget(&forge(FORGE))
         .await
         .expect("nothing to drop is no failure");

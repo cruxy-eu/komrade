@@ -131,7 +131,7 @@ fn a_run_starts_from_what_was_kept_as_of_the_moment_the_forge_said_it() {
     let mut review = run_with_a_worktree(&scene, NEXT_RUN);
 
     let outputs = review.handle(
-        Input::ForgeMemoryLoaded { known: vec![kept] },
+        Input::KnownPullRequestsLoaded { known: vec![kept] },
         scene.at(NEXT_RUN),
     );
 
@@ -153,7 +153,7 @@ fn with_its_forge_down_a_run_shows_what_the_forge_last_said() {
     let kept = kept_after_a_delivery(&scene);
     let mut review = run_with_a_worktree(&scene, NEXT_RUN);
     review.handle(
-        Input::ForgeMemoryLoaded { known: vec![kept] },
+        Input::KnownPullRequestsLoaded { known: vec![kept] },
         scene.at(NEXT_RUN),
     );
 
@@ -192,7 +192,10 @@ fn a_forge_that_was_down_when_the_last_run_ended_is_old_since_then() {
     let kept = saved(first_run.handle(failed.clone(), scene.at(FAILED)));
     let mut review = run_with_a_worktree(&scene, NEXT_RUN);
 
-    review.handle(Input::ForgeMemoryLoaded { known: kept }, scene.at(NEXT_RUN));
+    review.handle(
+        Input::KnownPullRequestsLoaded { known: kept },
+        scene.at(NEXT_RUN),
+    );
     review.handle(failed, scene.at(NEXT_RUN + 1));
 
     assert_eq!(
@@ -218,7 +221,7 @@ fn what_was_kept_replaces_nothing_that_a_forge_said_in_this_run() {
     let said_in_this_run = review.inbox().clone();
 
     review.handle(
-        Input::ForgeMemoryLoaded { known: vec![kept] },
+        Input::KnownPullRequestsLoaded { known: vec![kept] },
         scene.at(NEXT_RUN + 2),
     );
 
@@ -237,7 +240,7 @@ fn what_was_kept_of_a_host_that_has_no_forge_here_is_left_out() {
     let before = review.inbox().clone();
 
     let outputs = review.handle(
-        Input::ForgeMemoryLoaded { known: vec![kept] },
+        Input::KnownPullRequestsLoaded { known: vec![kept] },
         scene.at(NEXT_RUN),
     );
 
