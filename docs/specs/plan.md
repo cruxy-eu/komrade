@@ -79,8 +79,8 @@ flowchart LR
   S21 --> S28
 ```
 
-Steps 1 to 3 and 6 to 15 are built.
-Steps 16 and 22 wait for nothing that is not built, and neither do steps 4 and 5, so they can be built side by side.
+Steps 1 to 3 and 6 to 16 are built.
+Steps 17 and 22 wait for nothing that is not built, and neither do steps 4 and 5, so they can be built side by side.
 
 ## Milestone 1: what my sessions changed
 
@@ -267,7 +267,7 @@ There is one screen, and it is about the selected row, so selecting a row opens 
 Tom approved it on 2026-12-04, and [what he settled](open-questions.md#by-tom) holds its choices.
 Open the file in a browser.
 
-Steps 11 to 15 are built: over a daemon, the selected row shows its real diff when its branch has a pull request.
+Steps 11 to 16 are built: over a daemon, the selected row shows its real diff when its branch has a pull request, and the inbox opens with what each forge last delivered.
 The page was drawn before that, and still marks them as planned.
 
 | The selected row | The screen shows | Its diff is read |
@@ -409,11 +409,13 @@ Depends on: 3, 9 and 14.
 
 ### 16. The workspace, and what the forges last said
 
+Built, in #121.
+
 Delivers:
 
 - `komrade_workspace`: [the workspace context](architecture/crates.md#the-workspace-context), which defines the stores of every feature.
 - `komrade_workspace_sqlite`: the stores in one SQLite database, `workspace.db`, with its place in `komrade-dirs`.
-- In `komrade_review`: the aggregate `KnownPullRequests` and its contract `ForgeMemory`, which works on whole roots, and the stores that review needs as one trait, `ReviewStores`.
+- In `komrade_review`: the aggregate `KnownPullRequests` and its contract `KnownPullRequestsStore`, which works on whole roots, and the stores that review needs as one trait, `ReviewStores`.
   The last delivery of each forge is kept, and the next run starts from it.
 - `komrade_review_memory` gains the stores in memory.
 - `komrade daemon` writes the context over SQLite, and `komrade-dev` writes it over memory.
@@ -422,6 +424,18 @@ Delivers:
 
 With GitHub down, the inbox is what GitHub last said.
 The rows of a source are not kept: a source states them again when it is followed.
+
+What the build settled:
+
+- **A root is kept whole, with how the last question ended.**
+  Review says to save the root of a forge each time a delivery or a failure changes it, so a forge that was down when the daemon stopped is old since then in the next run, and not since that run started.
+- **Review loads every root once, before it takes anything else**, and a root replaces nothing that its forge said in this run.
+- **A root is one row of `workspace.db`**, written as one JSON document that is `komrade_workspace_sqlite`'s own, so a save is one statement.
+  A row that this build cannot read is left out and logged: its forge says it again, and that delivery replaces the row.
+- **A daemon whose workspace cannot be opened does not start**, and says which file it is.
+  One process has the database open at a time.
+- **Nothing removes a root yet.**
+  `KnownPullRequestsStore` can, and the set of forges of this build is GitHub alone, so no forge leaves it.
 
 Depends on: 10.
 It can be built next to steps 11 to 15.
@@ -497,7 +511,7 @@ Delivers:
 - In `komrade_review`: the contract `PullRequestContent`, with its errors, and the forge's part of the [content](domains/reviewing.md#content) in the live state of a change, with how old it is.
   It is read when a change with a pull request gets its first follower, when its head moves while it is followed, and when I refresh while it is followed.
 - `komrade_review_github` fills `PullRequestContent`.
-- The aggregate `KnownContent` and its contract `ContentMemory`, filled by `komrade_workspace_sqlite` and `komrade_review_memory`.
+- The aggregate `KnownContent` and its contract `KnownContentStore`, filled by `komrade_workspace_sqlite` and `komrade_review_memory`.
   The content of the pull requests I opened last is kept, as many as a setting of `[review]` says.
 - In the app: the real overview, with the description, the stack, the checks and the timeline, and what it says while the forge's part is on its way, old or missing.
 

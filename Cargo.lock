@@ -6762,6 +6762,7 @@ dependencies = [
  "komrade_review_git",
  "komrade_review_github",
  "komrade_review_server",
+ "komrade_workspace_sqlite",
  "serde",
  "serde_json",
  "tempfile",
@@ -6889,6 +6890,7 @@ dependencies = [
  "komrade_review_client",
  "komrade_review_memory",
  "komrade_review_server",
+ "komrade_workspace_sqlite",
  "rand 0.10.3",
  "rust-embed",
  "serde",
@@ -6918,6 +6920,7 @@ dependencies = [
  "komrade_review",
  "komrade_review_memory",
  "komrade_review_server",
+ "komrade_workspace",
  "tokio",
  "tracing",
 ]
@@ -7407,6 +7410,31 @@ dependencies = [
  "tempfile",
  "tokio",
  "tracing",
+]
+
+[[package]]
+name = "komrade_workspace"
+version = "0.1.0"
+dependencies = [
+ "komrade_review",
+]
+
+[[package]]
+name = "komrade_workspace_sqlite"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "exn",
+ "komrade-kernel",
+ "komrade_review",
+ "komrade_workspace",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.17",
+ "tokio",
+ "tracing",
+ "turso",
 ]
 
 [[package]]

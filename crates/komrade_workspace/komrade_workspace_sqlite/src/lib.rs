@@ -1,0 +1,29 @@
+//! The stores of a workspace in one SQLite database, `workspace.db`.
+//!
+//! [`SqliteWorkspace::open`] opens the database at the path it is handed, and is the workspace context of a
+//! daemon over it: a store for each kind of aggregate root that a feature keeps.
+//!
+//! | Store | Fills | Keeps | In the table |
+//! |---|---|---|---|
+//! | [`SqliteKnownPullRequestsStore`] | `komrade_review::KnownPullRequestsStore` | What each forge last said: one root for each forge, by its host. | `review_known_pull_requests` |
+//!
+//! A store works on whole roots. A root is one row, written as one JSON document that is this crate's own,
+//! so a save is one statement and a root is never kept in part.
+//! A store checks nothing: it hands back what it was handed.
+//! An implementation returns only the errors of its contract, and no error here names the database behind it:
+//! what the database said travels below the error, as its cause.
+//!
+//! It does not build on `komrade-store-sqlite`, the factory's database of issues and counters:
+//! the two stand side by side, and neither depends on the other.
+//!
+//! # IO
+//!
+//! This crate is part of the IO edge: it reads and writes one database file.
+//! What a root is as a document, and how one is read back, is sans-IO code, in `kept`.
+
+mod kept;
+mod known_pull_requests;
+mod workspace;
+
+pub use known_pull_requests::SqliteKnownPullRequestsStore;
+pub use workspace::{OpenWorkspaceError, SqliteWorkspace};

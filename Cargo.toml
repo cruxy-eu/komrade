@@ -12,6 +12,7 @@ members = [
     "crates/komrade_events",
     "crates/komrade_hq/*",
     "crates/komrade_review/*",
+    "crates/komrade_workspace/*",
     "xtask",
 ]
 resolver = "2"
@@ -92,6 +93,8 @@ komrade_review_git = { path = "crates/komrade_review/komrade_review_git" }
 komrade_review_github = { path = "crates/komrade_review/komrade_review_github" }
 komrade_review_memory = { path = "crates/komrade_review/komrade_review_memory" }
 komrade_review_server = { path = "crates/komrade_review/komrade_review_server" }
+komrade_workspace = { path = "crates/komrade_workspace/komrade_workspace" }
+komrade_workspace_sqlite = { path = "crates/komrade_workspace/komrade_workspace_sqlite" }
 komrade-factory = { path = "crates/komrade-factory" }
 komrade-orchestrator = { path = "crates/komrade-orchestrator" }
 serde_json = "1"

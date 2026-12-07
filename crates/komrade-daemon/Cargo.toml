@@ -52,5 +52,7 @@ rust-embed = { workspace = true, optional = true }
 komrade_control_client.workspace = true
 komrade_review_client.workspace = true
 komrade_review_memory.workspace = true
+# The workspace in a database, for the daemon that starts again over what it kept.
+komrade_workspace_sqlite.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }

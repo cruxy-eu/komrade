@@ -10,8 +10,9 @@ use komrade_control_server::{
     SubjectSnapshotError,
 };
 use komrade_review::{
-    Answer, ChangeId, Clones, FetchError, ForgeHost, HeadToFetch, Input, Output, PullRequestFeed,
-    Request, RequestId, Review, ReviewConfig, ReviewEvent, RowSource, SourceId,
+    Answer, ChangeId, Clones, FetchError, ForgeHost, HeadToFetch, Input, KnownPullRequestsStore,
+    Output, PullRequestFeed, Request, RequestId, Review, ReviewConfig, ReviewEvent, ReviewStores,
+    RowSource, SourceId,
 };
 use komrade_review_api::{
     self as api, ChangeContent, ChangeName, Inbox, InboxChange, Refresh, ReviewOperation,
@@ -65,6 +66,9 @@ struct Live {
 impl ReviewServer {
     /// Starts the task that owns review over `context`, on the runtime that the caller runs on,
     /// with the sources of the context and nobody following, so every feed rests.
+    ///
+    /// The task first loads what the stores of the context kept of each forge, and takes nothing else before
+    /// review has it: the inbox starts from what the forges last said, as of the moment they said it.
     ///
     /// The snapshots of its live state name `run`, the run of the daemon.
     /// Its events come out of the [`ReviewEvents`] it returns.
@@ -210,6 +214,7 @@ struct Task<C> {
 
 impl<C: ReviewContext> Task<C> {
     async fn run(mut self, mut messages: mpsc::UnboundedReceiver<Message>) {
+        self.start_from_what_was_kept().await;
         while let Some(message) = messages.recv().await {
             let input = match message {
                 Message::Input(input) => input,
@@ -225,10 +230,27 @@ impl<C: ReviewContext> Task<C> {
                     continue;
                 }
             };
-            for output in self.review.handle(input, chrono::Utc::now()) {
-                self.carry_out(output).await;
-            }
+            self.handle(input).await;
         }
+    }
+
+    async fn handle(&mut self, input: Input) {
+        for output in self.review.handle(input, chrono::Utc::now()) {
+            self.carry_out(output).await;
+        }
+    }
+
+    /// Hands review what the stores kept of each forge in a run before.
+    /// With stores that cannot be read, review starts from nothing, and holds what its forges say in this run.
+    async fn start_from_what_was_kept(&mut self) {
+        let known = match self.context.stores().known_pull_requests().load().await {
+            Ok(known) => known,
+            Err(error) => {
+                tracing::warn!(error = ?error, "what the forges last said could not be loaded");
+                return;
+            }
+        };
+        self.handle(Input::KnownPullRequestsLoaded { known }).await;
     }
 
     async fn carry_out(&mut self, output: Output) {
@@ -261,6 +283,12 @@ impl<C: ReviewContext> Task<C> {
                 // The clones fetch and read for as long as it takes, on a task of their own: review goes on.
                 if let Some(messages) = self.messages.upgrade() {
                     tokio::spawn(fetch(Arc::clone(&self.context), change, head, messages));
+                }
+            }
+            Output::SaveKnownPullRequests(known) => {
+                // Saved here, and not on a task of its own: a root is never overtaken by one that was said before it.
+                if let Err(error) = context.stores().known_pull_requests().save(&known).await {
+                    tracing::warn!(host = %known.host(), error = ?error, "what a forge last said could not be kept");
                 }
             }
             Output::Publish(inbox) => self.publish(wire::inbox(&inbox)),

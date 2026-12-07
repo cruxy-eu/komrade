@@ -8,10 +8,12 @@
 //! gives a follower what the change is now, and publishes what became of it under the next revision of that change.
 //! When review asks for a head, it asks the clones of the context on a task of its own, which fetches and reads
 //! for as long as it takes, and hands review the answer as one more input.
+//! It loads what the stores of the context kept of each forge before it takes anything else,
+//! and saves each root that review says to keep, in the order in which review said so.
 //!
 //! | Type | Is |
 //! |---|---|
-//! | [`ReviewContext`] | The parts review is handed: the sources of rows and the forges, each as [`Titled`], and its clones. |
+//! | [`ReviewContext`] | The parts review is handed: the sources of rows and the forges, each as [`Titled`], its clones and its stores. |
 //! | [`ReviewServer`] | The handle of the task: what the control server mounts, as the feature and as its changes. |
 //! | [`ReviewEvents`] | What review tells without being asked, for the daemon to put on its bus. |
 //!

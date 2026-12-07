@@ -1,0 +1,28 @@
+[package]
+name = "komrade_workspace_sqlite"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "The stores of a workspace in one SQLite database, `workspace.db`"
+
+# The modules that hold values and decide, and never wait: `cargo xtask sans-io` holds them to that.
+[package.metadata.komrade]
+sans_io_modules = ["kept"]
+
+[dependencies]
+chrono.workspace = true
+exn.workspace = true
+komrade-kernel.workspace = true
+komrade_review.workspace = true
+komrade_workspace.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+turso.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+tokio = { workspace = true, features = ["macros", "rt"] }

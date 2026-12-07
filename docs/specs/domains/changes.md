@@ -296,9 +296,12 @@ Each source has a **status**:
 
 | Status | Meaning |
 |---|---|
-| Waiting | The source has said nothing in this run. |
+| Waiting | The source has said nothing: not in this run, and nothing of it was kept from a run before. |
 | Current | What it said last is as of a moment: `GitHub · as of 14:02`. |
 | Old | A forge cannot be reached, or refuses. The status says why, and since the first failure after the last answer, and the rows keep what was last known. |
+
+- **The status of a forge outlives the run.**
+  It is kept with what the forge last delivered, so a run starts with the forge current as of its last delivery, or old since the failure that the run before it saw.
 
 - **A source of rows is current as of the moment its rows were stated for.**
   For the sessions that is as current as the overview of the daemon, which rests while nothing reads it.
@@ -508,13 +511,17 @@ What a forge last said about the pull requests that concern me.
 | **Identifier** | A `ForgeHost`: the host of the forge, in lowercase. |
 | **Entities** | None. |
 | **Value objects** | `PullRequestSummary` for every open pull request, the instant of the delivery, and how the last question ended. |
-| **Store** | `ForgeMemory`: load every root, save one root, drop one root. |
+| **Store** | `KnownPullRequestsStore`: load every root, save one root, remove one root. |
 
 Invariants:
 
 - It holds one delivery, whole: a delivery replaces everything it held.
 - A pull request number is there once for each repository.
 - Every summary is of a repository of this forge.
+
+The instant and how the last question ended are one value, the [status](#the-sources-of-the-inbox) of the forge: current as of the delivery, or old since the first failure after it, with the reason.
+Review says to save the root each time a delivery or a failure changes it, and loads every root once when it starts.
+A root that was loaded replaces nothing that its forge said in this run, and the root of a host that has no forge on this machine is left out.
 
 ### Known content
 
@@ -526,7 +533,7 @@ What a forge last said about one pull request, in full.
 | **Identifier** | The `Repository` and the `PullRequestNumber`. |
 | **Entities** | None. |
 | **Value objects** | The description, each check, the timeline, the head commit it was read at, and the instant it was read. |
-| **Store** | `ContentMemory`: load one root, save one root, drop one root. |
+| **Store** | `KnownContentStore`: load one root, save one root, remove one root. |
 
 Invariants:
 

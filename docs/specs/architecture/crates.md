@@ -198,7 +198,7 @@ Review has two kinds of source, and each adapter has one way to what it reads:
 | Crate | Holds | Depends on |
 |---|---|---|
 | `komrade_workspace` | [The workspace context](#the-workspace-context): one trait that defines the stores of every feature, by requiring the stores trait of each. Review's is the first, and the factory's joins it later. It holds no store, no logic and no implementation: it is the one place that says what a komrade keeps. | `komrade_review` |
-| `komrade_workspace_sqlite` | The stores of a workspace in one SQLite database, `workspace.db`, at the path it is handed: the marks of each change, the kept diffs, what each forge last said of a repository and of a pull request, and later the review log of each change. It implements the store contracts of each feature, one aggregate root at a time, and the tables of one feature know nothing of another's. It does not build on `komrade-store-sqlite`: that crate is the factory's SQLite, for issues and counters, and stands on `komrade-issue`, `komrade-workflow`, `komrade-counter` and the kibernetika crates, which review must not pull in. This crate does IO. | `komrade_workspace`, `komrade_review`, `komrade-kernel` |
+| `komrade_workspace_sqlite` | The stores of a workspace in one SQLite database, `workspace.db`, at the path it is handed: the marks of each change, the kept diffs, what each forge last said of a repository and of a pull request, and later the review log of each change. It implements the store contracts of each feature, one aggregate root at a time, and the tables of one feature know nothing of another's. Its `SqliteWorkspace` is the workspace context over that database: it has every store, and a feature takes it as its own stores. It does not build on `komrade-store-sqlite`: that crate is the factory's SQLite, for issues and counters, and stands on `komrade-issue`, `komrade-workflow`, `komrade-counter` and the kibernetika crates, which review must not pull in. This crate does IO. | `komrade_workspace`, `komrade_review`, `komrade-kernel` |
 
 ### HQ
 
@@ -258,8 +258,8 @@ The last column says what komrade HQ changes in them; "nothing" means that no st
 
 `komrade-daemon` depends on `komrade_control_api`, `komrade_control_server`, `komrade_review`, `komrade_review_server` and `komrade_events`.
 `komrade` adds `komrade_review_github`, `komrade_review_server` for the context it writes, `komrade_control_server` for its configuration and `komrade_events` for the bus it builds.
-With their steps it adds `komrade_review_git`, `komrade_workspace` and `komrade_workspace_sqlite`, and later `komrade_review_forgejo`.
-`komrade-dev` adds `komrade_review_memory`, `komrade_review_server` for the context it writes, `komrade_control_server` for its configuration and `komrade_events` for the bus it builds, and `komrade_workspace` from step 16.
+With their steps it adds `komrade_review_git` and `komrade_workspace_sqlite`, whose `SqliteWorkspace` is the workspace context it builds, and later `komrade_review_forgejo`.
+`komrade-dev` adds `komrade_review_memory`, `komrade_review_server` for the context it writes, `komrade_control_server` for its configuration and `komrade_events` for the bus it builds, and `komrade_workspace` for the workspace context it writes over memory.
 
 - **The picker's path is not touched.**
   `komrade-session-picker`, the overview in `komrade-daemon`, the workspace in `komrade-machine`, the cache in `komrade-github` and the menu bar item's switch for polling GitHub stay exactly as they are.
@@ -308,7 +308,7 @@ The sketch shows the shape of the interface, not its final names.
 | `FollowersChanged` | The control server: how many follow the inbox. |
 | `ChangeFollowersChanged` | The control server: how many follow one change. |
 | `Fetched`, `FetchFailed` | Review's clones: the commits and the patches of one head, or why they are not there. |
-| `MarksLoaded`, `ForgeMemoryLoaded`, `DiffLoaded`, later `ReviewLogLoaded` | The stores: every root once at the start, and a diff or a review log when it is asked for. |
+| `MarksLoaded`, `KnownPullRequestsLoaded`, `DiffLoaded`, later `ReviewLogLoaded` | The stores: every root once at the start, and a diff or a review log when it is asked for. |
 | `ContentArrived`, `ContentFailed` | The forge's part of the content of one pull request. |
 | `SessionsChanged`, later | The fleet's event, which the daemon routes: which session works on which branch. |
 | An operation | A client, through the control plane. |
@@ -360,16 +360,16 @@ Each feature of the app has the same shape as review: [the app is features and a
 | `PullRequestContent` | The forge's part of the content of a pull request: its description, its checks and its timeline. | The adapter of each forge. |
 | `Clones` | Fetch this head, from this address and this ref, with the branch it merges into, and say which commit it is compared with. The commits and the diff between this base and this head. | `komrade_review_git`. `komrade_review_memory`, from the heads it is told to hold. |
 | `PullRequestMerge`, later | Merge this pull request. | The adapter of a forge that can. An adapter may leave it out. |
-| `MarkStore` | Load the marks of every change. Save the marks of this change. Drop them. | `komrade_workspace_sqlite`. |
-| `DiffStore` | Load the diff of this state. Save this diff. Drop it. | `komrade_workspace_sqlite`. |
-| `ForgeMemory` | Load what the forges last said of every repository. Save what was said of this one. Drop it. | `komrade_workspace_sqlite`. |
-| `ContentMemory` | Load what a forge last said of this pull request. Save it. Drop it. | `komrade_workspace_sqlite`. |
-| `ReviewStore`, later | Load the review log of this change. Save it. Drop it. | `komrade_workspace_sqlite`. |
+| `MarkStore` | Load the marks of every change. Save the marks of this change. Remove them. | `komrade_workspace_sqlite`. |
+| `DiffStore` | Load the diff of this state. Save this diff. Remove it. | `komrade_workspace_sqlite`. |
+| `KnownPullRequestsStore` | Load what every forge last said. Save what this one said. Remove it. | `komrade_workspace_sqlite`. `komrade_review_memory`, for as long as it lives. |
+| `KnownContentStore` | Load what a forge last said of this pull request. Save it. Remove it. | `komrade_workspace_sqlite`. |
+| `ReviewStore`, later | Load the review log of this change. Save it. Remove it. | `komrade_workspace_sqlite`. |
 
 `LocalChanges`, which step 7 built to read the git state of each worktree, is not in this table: [step 10](../plan.md#10-pull-requests-from-github) removed it.
 
 - **A store works on an aggregate root, and on nothing inside one.**
-  The last five are stores, and each loads, saves and drops whole roots of one [aggregate](../domains/reviewing.md#aggregates): the marks of a change, a kept diff, the known pull requests of a repository, the known content of a pull request, the review log of a change.
+  The last five are stores, and each loads, saves and removes whole roots of one [aggregate](../domains/reviewing.md#aggregates): the marks of a change, a kept diff, the known pull requests of a forge, the known content of a pull request, the review log of a change.
   No store has a method for a single mark, a single comment or a single pull request.
   Review changes a root in its own state, where the invariants are checked, and hands the store the root as it is then.
 - **A contract is a signature without logic.**
@@ -422,15 +422,20 @@ It follows the workspace context of gaslightmq.
 
 | Part | Where | Says |
 |---|---|---|
-| A store contract | The sans-IO crate of the feature that needs it: `MarkStore`, `DiffStore`, `ForgeMemory`, `ContentMemory` and `ReviewStore` in `komrade_review`. | What the feature asks of one store, and the errors of that. Each works on one [aggregate root](../domains/changes.md#aggregates): it loads, saves and drops whole roots. |
+| A store contract | The sans-IO crate of the feature that needs it: `MarkStore`, `DiffStore`, `KnownPullRequestsStore`, `KnownContentStore` and `ReviewStore` in `komrade_review`. | What the feature asks of one store, and the errors of that. Each works on one [aggregate root](../domains/changes.md#aggregates): it loads, saves and removes whole roots. |
 | The stores of one feature | The same crate: `ReviewStores`, one trait with an associated type for each store of review. | Everything review keeps. Review reaches its stores through it, and names no store. |
 | The workspace context | `komrade_workspace`: `WorkspaceContext`, one trait that requires the stores trait of every feature. | Everything a komrade keeps. A context that lacks a store does not compile. |
 | An implementation | `komrade_workspace_sqlite` for a database, `komrade_review_memory` for memory. | How a store keeps what it is handed. |
-| The choice | The binary. | Which implementation is behind each store: `komrade daemon` writes a context over SQLite, and `komrade-dev` and tests write one over memory. |
+| The choice | The binary. | Which implementation is behind each store: `komrade daemon` opens `SqliteWorkspace`, the context over one database, and `komrade-dev` writes its own, `DevWorkspace`, over the stores in memory. A test takes the stores in memory as review's stores. |
 
 - **A feature sees its own stores, and no other feature's.**
   `komrade_review_server` is handed the context as review's `ReviewStores`, and does not depend on `komrade_workspace`.
   The factory will get the same context as its own stores trait, for its issues.
+- **The context requires, and holds nothing.**
+  gaslightmq's context has one set of stores, which it hands out.
+  komrade's has the stores trait of each feature as a supertrait, because each feature takes the context as its own stores: `WorkspaceContext: ReviewStores`, with no method of its own.
+  Whoever owns a type that has every store says that it is a context, in one line.
+  `komrade_review_memory` cannot: it does not know the context, and has review's stores alone.
 - **A contract is a signature.**
   The traits are async, because a store waits for a disk or for a service somewhere else.
   A declaration runs nothing, so the crates that hold one stay sans-IO.
@@ -438,6 +443,7 @@ It follows the workspace context of gaslightmq.
 - **A store checks nothing.**
   The invariants of an aggregate are kept by its root, in the sans-IO crate.
   A store is handed a root that is right, and hands back what it was given.
+  A root is made again from what was kept through the constructor of the root, so what a database holds cannot break an invariant.
 - **There is one workspace context for all stores.**
   When factories come, their stores of issues and of counters become stores of `WorkspaceContext`.
   `komrade-store-sqlite` is then folded into `komrade_workspace_sqlite`: one crate, and one SQLite database for each daemon.

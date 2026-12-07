@@ -13,6 +13,7 @@ use komrade_review::{ForgeHost, SourceId};
 use komrade_review_git::{GitClones, GitClonesConfiguration};
 use komrade_review_github::{GitHubFeed, GitHubFeedConfig};
 use komrade_review_server::{ReviewContext, Titled};
+use komrade_workspace_sqlite::SqliteWorkspace;
 use serde::Deserialize;
 
 use crate::cmd::CmdError;
@@ -25,20 +26,28 @@ const GITHUB: &str = "GitHub";
 
 /// The parts of review on this machine: its worktrees and sessions for the rows,
 /// GitHub alone for the pull requests, until another kind of forge has an adapter,
-/// and review's own clones on disk for the commits and the diffs.
+/// review's own clones on disk for the commits and the diffs,
+/// and the workspace of this daemon, in its database, for what review keeps.
 struct Sources {
     row_sources: BTreeMap<SourceId, Titled<CheckoutReporter>>,
     forges: BTreeMap<ForgeHost, Titled<GitHubFeed>>,
     clones: GitClones<GitoxideBackend>,
+    workspace: SqliteWorkspace,
 }
 
 impl ReviewContext for Sources {
     type Rows = CheckoutReporter;
     type Forge = GitHubFeed;
     type Clones = GitClones<GitoxideBackend>;
+    /// The workspace context of the daemon, of which review sees its own stores.
+    type Stores = SqliteWorkspace;
 
     fn clones(&self) -> &GitClones<GitoxideBackend> {
         &self.clones
+    }
+
+    fn stores(&self) -> &SqliteWorkspace {
+        &self.workspace
     }
 
     fn row_sources(&self) -> &BTreeMap<SourceId, Titled<CheckoutReporter>> {
@@ -90,7 +99,12 @@ impl ReviewSettings {
 }
 
 /// The control plane of the daemon, with review mounted over the worktrees and sessions of this machine,
-/// which `checkouts` states, over GitHub's feed, and over review's own clones in the directory `clones`.
+/// which `checkouts` states, over GitHub's feed, over review's own clones in the directory `clones`,
+/// and over the workspace in the database file `workspace`.
+///
+/// Review starts from what the workspace kept of each forge, so the inbox opens with the pull requests that
+/// GitHub last delivered, as of that moment, also while GitHub cannot be reached.
+/// A workspace that cannot be opened is an error: the daemon does not run with nowhere to keep what it must not lose.
 ///
 /// Nothing reaches GitHub here: the feed asks once someone follows review, and a head is fetched once someone
 /// follows its change. A fetch gets in to every forge as the user's own git does, with nothing that komrade adds:
@@ -99,9 +113,16 @@ impl ReviewSettings {
 pub async fn control(
     config_file: &Path,
     clones: PathBuf,
+    workspace: &Path,
     checkouts: CheckoutReporter,
 ) -> Result<Control, CmdError> {
     let settings = ReviewSettings::load(config_file)?;
+    let workspace = SqliteWorkspace::open(workspace).await.or_raise(|| {
+        CmdError::failed(format!(
+            "The workspace at {} cannot be opened",
+            workspace.display()
+        ))
+    })?;
     let github = GitHubClientConfig::default();
     let host = ForgeHost::new(&github.host)
         .or_raise(|| CmdError::failed("GitHub's host is no host of a forge"))?;
@@ -127,6 +148,7 @@ pub async fn control(
         row_sources: BTreeMap::from([(SourceId::new(id), Titled::new(title, checkouts))]),
         forges,
         clones,
+        workspace,
     };
     Control::with_review(
         ControlServerConfiguration::default(),

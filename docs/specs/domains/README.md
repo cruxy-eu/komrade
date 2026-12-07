@@ -90,7 +90,7 @@ The composition root and the mount belong to the [architecture](../architecture/
 | **Stack** | A tree of changes, each stacked on the one whose branch is its base. It exists with or without pull requests. |
 | **State** | A hash of what a diff holds, which names that diff. |
 | **Subject** | One thing of a feature that a client looks at closely, with a live stream of its own: for review, one change. Following it is how the app says that its review screen is open. |
-| **Store** | Something that keeps the roots of one aggregate for a feature, behind a contract of that feature: it loads, saves and drops whole roots. |
+| **Store** | Something that keeps the roots of one aggregate for a feature, behind a contract of that feature: it loads, saves and removes whole roots. |
 | **Strip** | The one line above the code with everything about the change that is not code. |
 | **Suggestion** | The lines a comment would put in place of the ones it is on. |
 | **Summary** | What review holds of every open pull request that concerns me. |

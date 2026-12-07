@@ -14,7 +14,7 @@ use komrade_review::{
     RowId, RowsStated, SourceId, StatedGroup, StatedRow, Timestamp,
 };
 use komrade_review_client::{self as wire, InboxStream, ReviewClient};
-use komrade_review_memory::{MemoryClones, MemoryFeed, MemoryHead, MemoryRows};
+use komrade_review_memory::{MemoryClones, MemoryFeed, MemoryHead, MemoryRows, MemoryStores};
 use komrade_review_server::{ReviewContext, ReviewEvents, ReviewServer, Titled};
 use tempfile::TempDir;
 use tokio::net::UnixListener;
@@ -38,15 +38,21 @@ struct Memory {
     row_sources: BTreeMap<SourceId, Titled<MemoryRows>>,
     forges: BTreeMap<ForgeHost, Titled<MemoryFeed>>,
     clones: MemoryClones,
+    stores: MemoryStores,
 }
 
 impl ReviewContext for Memory {
     type Rows = MemoryRows;
     type Forge = MemoryFeed;
     type Clones = MemoryClones;
+    type Stores = MemoryStores;
 
     fn clones(&self) -> &MemoryClones {
         &self.clones
+    }
+
+    fn stores(&self) -> &MemoryStores {
+        &self.stores
     }
 
     fn row_sources(&self) -> &BTreeMap<SourceId, Titled<MemoryRows>> {
@@ -68,7 +74,15 @@ impl Memory {
             )]),
             forges: BTreeMap::from([(forge(), Titled::new("Example", feed.clone()))]),
             clones: MemoryClones::default(),
+            stores: MemoryStores::new(),
         }
+    }
+
+    /// The same, over the stores that the test holds: a review that is started over them again
+    /// starts from what the one before it kept.
+    fn with_stores(mut self, stores: &MemoryStores) -> Self {
+        self.stores = stores.clone();
+        self
     }
 
     /// The same, over the clones that the test holds.
@@ -456,6 +470,90 @@ async fn a_forge_that_fails_keeps_its_pull_requests_and_the_inbox_says_why_it_is
         .await;
 
     assert_eq!(head_commit(&follower.inbox), Some(HEAD));
+    served.server.stop().await;
+}
+
+/// A run of review over `stores` in which the forge delivered the pull request of the row [`ROW`], at [`HEAD`].
+/// It is over when this returns, and the forge is returned as the inbox listed it last.
+async fn a_run_that_was_told_of_the_pull_request(stores: &MemoryStores) -> wire::Source {
+    let rows = MemoryRows::new(stated(0, vec![worktree()]));
+    let feed = MemoryFeed::new(forge(), [pull_request(HEAD)]);
+    let served = Served::start(Memory::of(&rows, &feed).with_stores(stores)).await;
+    let mut follower = Follower::follow(&served.client).await;
+    follower
+        .until(|inbox| head_commit(inbox) == Some(HEAD))
+        .await;
+    served.server.stop().await;
+    follower.inbox.sources[1].clone()
+}
+
+#[tokio::test]
+async fn review_that_starts_again_opens_with_what_its_forge_last_delivered_as_of_that_moment() {
+    let stores = MemoryStores::new();
+    let forge_in_the_run_before = a_run_that_was_told_of_the_pull_request(&stores).await;
+    let rows = MemoryRows::new(stated(0, vec![worktree()]));
+    let a_forge_that_does_not_answer = MemoryFeed::silent(forge());
+
+    let served =
+        Served::start(Memory::of(&rows, &a_forge_that_does_not_answer).with_stores(&stores)).await;
+    let mut follower = Follower::follow(&served.client).await;
+    follower
+        .until(|inbox| head_commit(inbox) == Some(HEAD))
+        .await;
+
+    assert!(matches!(
+        forge_in_the_run_before.status,
+        wire::SourceStatus::Current { .. }
+    ));
+    assert_eq!(follower.inbox.sources[1], forge_in_the_run_before);
+    served.server.stop().await;
+}
+
+#[tokio::test]
+async fn with_its_forge_down_review_that_starts_again_shows_what_the_forge_last_said() {
+    let stores = MemoryStores::new();
+    a_run_that_was_told_of_the_pull_request(&stores).await;
+    let rows = MemoryRows::new(stated(0, vec![worktree()]));
+    let a_forge_that_is_down = MemoryFeed::silent(forge());
+    let refused = "connection refused";
+    a_forge_that_is_down.fail(FeedError::Unreachable {
+        reason: refused.to_owned(),
+    });
+
+    let served = Served::start(Memory::of(&rows, &a_forge_that_is_down).with_stores(&stores)).await;
+    let mut follower = Follower::follow(&served.client).await;
+    follower
+        .until(|inbox| {
+            head_commit(inbox) == Some(HEAD)
+                && matches!(
+                    &inbox.sources[1].status,
+                    wire::SourceStatus::Old {
+                        error: wire::ForgeError::Unreachable { reason },
+                        ..
+                    } if reason == refused
+                )
+        })
+        .await;
+
+    served.server.stop().await;
+}
+
+#[tokio::test]
+async fn review_whose_stores_cannot_be_used_shows_what_its_forge_says_in_this_run() {
+    let rows = MemoryRows::new(stated(0, vec![worktree()]));
+    let feed = MemoryFeed::new(forge(), [pull_request(HEAD)]);
+    let stores = MemoryStores::unavailable();
+
+    let served = Served::start(Memory::of(&rows, &feed).with_stores(&stores)).await;
+    let mut follower = Follower::follow(&served.client).await;
+    follower
+        .until(|inbox| head_commit(inbox) == Some(HEAD))
+        .await;
+
+    feed.set([pull_request(NEXT_HEAD)]);
+    follower
+        .until(|inbox| head_commit(inbox) == Some(NEXT_HEAD))
+        .await;
     served.server.stop().await;
 }
 

@@ -229,12 +229,12 @@ For review that is five kinds of thing, each an [aggregate](#aggregates) behind 
 |---|---|---|
 | `MarkStore` | Each change I marked | Its read mark, its seen mark and its viewed marks. |
 | `DiffStore`, with reviews | Each diff that a review names | The patches, under the state that names them. |
-| `ForgeMemory` | Each forge | Its last delivery: the pull requests that concern me there. |
-| `ContentMemory` | Each pull request I opened | What its forge last said of it in full. |
+| `KnownPullRequestsStore` | Each forge | Its last delivery: the pull requests that concern me there. |
+| `KnownContentStore` | Each pull request I opened | What its forge last said of it in full. |
 | `ReviewStore`, with reviews | Each change I wrote about | Its review log. |
 
 - **A store works on a whole root.**
-  It loads one, saves one and drops one, and never a part of one.
+  It loads one, saves one and removes one, and never a part of one.
 
 - **One context defines all the stores.**
   The workspace has a context that names every store of every feature: review's five now, and the factory's later, for its issues.
@@ -278,7 +278,7 @@ The rule for all of them is in [changes](changes.md#aggregates): a store works o
 | **Identifier** | The `ChangeId` they are about. |
 | **Entities** | None. |
 | **Value objects** | The read mark (a `CommitId`), the seen mark (two `CommitId`s: the head, and the commit it was compared with), and the viewed marks (a path and the hash of the file's patch, each). |
-| **Store** | `MarkStore`: load every root, save one root, drop one root. |
+| **Store** | `MarkStore`: load every root, save one root, remove one root. |
 
 Invariants:
 
@@ -297,7 +297,7 @@ It comes with [reviews](../plan.md#23-reviews): a mark names commits, and keeps 
 | **Identifier** | Its `DiffState`: the hash of what it holds. |
 | **Entities** | None. |
 | **Value objects** | The patches of its files. |
-| **Store** | `DiffStore`: load one root, save one root, drop one root. |
+| **Store** | `DiffStore`: load one root, save one root, remove one root. |
 
 Invariants:
 
@@ -318,7 +318,7 @@ Everything I wrote about one change.
 | **Identifier** | The `ChangeId` it is about. |
 | **Entities** | `Review`, `Thread` and `Comment`, each identified by its number within the log: `ReviewId`, `ThreadId`, `CommentId`. |
 | **Value objects** | `Verdict`, the state a review was made on (a `CommitId` and a `DiffState`), `Anchor` (file, side, lines and their text), `Suggestion`, the text of a comment, and when each was written. |
-| **Store** | `ReviewStore`: load one root, save one root, drop one root. |
+| **Store** | `ReviewStore`: load one root, save one root, remove one root. |
 
 Invariants:
 

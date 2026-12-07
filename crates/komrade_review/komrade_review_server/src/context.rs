@@ -1,13 +1,14 @@
-//! The parts review is handed: the sources of its inbox, and its clones.
+//! The parts review is handed: the sources of its inbox, its clones, and its stores.
 
 use std::collections::BTreeMap;
 
-use komrade_review::{Clones, ForgeHost, PullRequestFeed, RowSource, SourceId};
+use komrade_review::{Clones, ForgeHost, PullRequestFeed, ReviewStores, RowSource, SourceId};
 
 /// What review reaches outside its daemon through, as one context that a binary writes.
 ///
-/// The binary picks each part: the sessions of its machine, the adapter of each forge and the clones on its disk
-/// for `komrade daemon`, and `komrade_review_memory` for `komrade-dev` and the tests.
+/// The binary picks each part: the sessions of its machine, the adapter of each forge, the clones on its disk
+/// and the workspace in its database for `komrade daemon`, and `komrade_review_memory` for `komrade-dev`
+/// and the tests.
 pub trait ReviewContext: Send + Sync + 'static {
     /// A source of rows: the closed set of the ones that the binary's build knows, which may be one type.
     type Rows: RowSource + 'static;
@@ -18,6 +19,10 @@ pub trait ReviewContext: Send + Sync + 'static {
     /// Review's own clones, in which the commits and the diff of every change are read.
     type Clones: Clones + 'static;
 
+    /// The stores of review: what it keeps from one run to the next.
+    /// A daemon hands review its workspace context here, of which review sees its own stores.
+    type Stores: ReviewStores + 'static;
+
     /// The sources of rows, each by the name it has in the inbox. There may be none.
     fn row_sources(&self) -> &BTreeMap<SourceId, Titled<Self::Rows>>;
 
@@ -26,6 +31,9 @@ pub trait ReviewContext: Send + Sync + 'static {
 
     /// Review's own clones.
     fn clones(&self) -> &Self::Clones;
+
+    /// The stores of review.
+    fn stores(&self) -> &Self::Stores;
 }
 
 /// A source with what the inbox calls it, as `Sessions` or `GitHub`.

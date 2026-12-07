@@ -135,40 +135,52 @@ async fn follow_bus<S: Subscription<Event = FeatureEvent>>(mut subscription: S) 
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
 
     use chrono::TimeZone;
     use komrade_control_api::StreamMessage;
     use komrade_control_client::{ControlClient, ControlClientConfiguration};
     use komrade_events::MemoryBus;
     use komrade_review::{
-        Attachment, BranchName, ChangeId, ForgeHost, RowId, RowsStated, SourceId, StatedRow,
+        Attachment, BranchName, ChangeId, Checks, CommitId, FetchSource, ForgeHost,
+        PullRequestNumber, PullRequestSummary, ReviewStores, RowId, RowsStated, SourceId,
+        StatedRow, Timestamp,
     };
-    use komrade_review_client::{ChangeName, ReviewClient};
-    use komrade_review_memory::{MemoryClones, MemoryFeed, MemoryRows};
+    use komrade_review_client::{self as wire, ChangeName, ReviewClient};
+    use komrade_review_memory::{MemoryClones, MemoryFeed, MemoryRows, MemoryStores};
     use komrade_review_server::Titled;
+    use komrade_workspace_sqlite::SqliteWorkspace;
     use tokio::net::UnixListener;
 
     use super::*;
 
+    const FORGE: &str = "example.com";
     const WIDGETS: &str = "example.com/acme/widgets";
     const BRANCH: &str = "feature/one";
     const ROW: &str = "worktree:/work/widgets/one";
+    const NUMBER: u64 = 1;
+    const HEAD: &str = "1111111111111111111111111111111111111111";
 
-    /// One source of rows and no forge, in memory.
-    struct Memory {
+    /// One source of rows, the forges of the test and clones, in memory, over the stores `S`.
+    struct Memory<S> {
         row_sources: BTreeMap<SourceId, Titled<MemoryRows>>,
         forges: BTreeMap<ForgeHost, Titled<MemoryFeed>>,
         clones: MemoryClones,
+        stores: S,
     }
 
-    impl ReviewContext for Memory {
+    impl<S: ReviewStores + 'static> ReviewContext for Memory<S> {
         type Rows = MemoryRows;
         type Forge = MemoryFeed;
         type Clones = MemoryClones;
+        type Stores = S;
 
         fn clones(&self) -> &MemoryClones {
             &self.clones
+        }
+
+        fn stores(&self) -> &S {
+            &self.stores
         }
 
         fn row_sources(&self) -> &BTreeMap<SourceId, Titled<MemoryRows>> {
@@ -180,6 +192,48 @@ mod tests {
         }
     }
 
+    impl<S> Memory<S> {
+        /// The worktree of [`BRANCH`] as the one row of the source `sessions`, and these forges, over `stores`.
+        fn with_the_worktree(forges: impl IntoIterator<Item = MemoryFeed>, stores: S) -> Self {
+            let worktree = StatedRow {
+                attachments: vec![
+                    Attachment::Worktree {
+                        path: PathBuf::from("/work/widgets/one"),
+                    },
+                    Attachment::Branch {
+                        change: change(),
+                        base: None,
+                    },
+                ],
+                ..StatedRow::new(RowId::new(ROW), "one")
+            };
+            let rows = MemoryRows::new(RowsStated {
+                as_of: nine(),
+                rows: vec![worktree],
+            });
+            Self {
+                row_sources: BTreeMap::from([(
+                    SourceId::new("sessions"),
+                    Titled::new("Sessions", rows),
+                )]),
+                forges: forges
+                    .into_iter()
+                    .map(|feed| (forge(), Titled::new("Example", feed)))
+                    .collect(),
+                clones: MemoryClones::default(),
+                stores,
+            }
+        }
+    }
+
+    fn nine() -> Timestamp {
+        chrono::Utc.with_ymd_and_hms(2026, 11, 30, 9, 0, 0).unwrap()
+    }
+
+    fn forge() -> ForgeHost {
+        ForgeHost::new(FORGE).unwrap()
+    }
+
     /// The change of [`BRANCH`] of `widgets`.
     fn change() -> ChangeId {
         ChangeId {
@@ -188,58 +242,97 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn a_follower_gets_the_rows_of_the_source_and_a_change_of_them_and_review_s_events_go_on_the_bus()
-     {
-        let dir = tempfile::tempdir().unwrap();
-        let socket = dir.path().join("daemon.sock");
-        let worktree = StatedRow {
-            attachments: vec![
-                Attachment::Worktree {
-                    path: PathBuf::from("/work/widgets/one"),
-                },
-                Attachment::Branch {
-                    change: change(),
-                    base: None,
-                },
-            ],
-            ..StatedRow::new(RowId::new(ROW), "one")
-        };
-        let rows = MemoryRows::new(RowsStated {
-            as_of: chrono::Utc.with_ymd_and_hms(2026, 11, 30, 9, 0, 0).unwrap(),
-            rows: vec![worktree],
-        });
-        let memory = Memory {
-            row_sources: BTreeMap::from([(
-                SourceId::new("sessions"),
-                Titled::new("Sessions", rows),
-            )]),
-            forges: BTreeMap::new(),
-            clones: MemoryClones::default(),
-        };
-        let bus = MemoryBus::default();
-        let mut heard = bus.subscribe().await.unwrap();
-        let control =
-            Control::with_review(ControlServerConfiguration::default(), memory, bus.clone())
-                .await
-                .unwrap();
-        let (router, _streams) = control.into_router();
-        let listener = UnixListener::bind(&socket).unwrap();
-        tokio::spawn(async move { axum::serve(listener, router).await });
-        let client =
-            ReviewClient::new(ControlClient::new(ControlClientConfiguration::new(socket)).unwrap());
+    /// The open pull request [`NUMBER`] of [`BRANCH`], at [`HEAD`].
+    fn pull_request() -> PullRequestSummary {
+        PullRequestSummary {
+            repository: WIDGETS.parse().unwrap(),
+            number: PullRequestNumber::new(NUMBER).unwrap(),
+            title: format!("change {NUMBER}"),
+            author: "someone".to_owned(),
+            draft: false,
+            head: BranchName::new(BRANCH).unwrap(),
+            head_commit: CommitId::new(HEAD).unwrap(),
+            base: BranchName::new("main").unwrap(),
+            from_fork: false,
+            checks: Checks::default(),
+            updated_at: nine(),
+            url: format!("https://{WIDGETS}/pull/{NUMBER}"),
+            concern: None,
+            fetch: FetchSource {
+                address: format!("https://{WIDGETS}.git"),
+                head_ref: format!("refs/pull/{NUMBER}/head"),
+            },
+            stack: None,
+        }
+    }
 
+    /// A control plane that is served on a socket, and a client of review on it.
+    struct Served {
+        client: ReviewClient,
+        /// The live streams end when this goes.
+        _streams: ControlStreams,
+    }
+
+    /// The control plane that mounts review over `memory`, served on `socket`, with its events on `bus`.
+    async fn served<S: ReviewStores + 'static>(
+        memory: Memory<S>,
+        bus: MemoryBus<FeatureEvent>,
+        socket: &Path,
+    ) -> Served {
+        let control = Control::with_review(ControlServerConfiguration::default(), memory, bus)
+            .await
+            .unwrap();
+        let (router, streams) = control.into_router();
+        let listener = UnixListener::bind(socket).unwrap();
+        tokio::spawn(async move { axum::serve(listener, router).await });
+        let control =
+            ControlClient::new(ControlClientConfiguration::new(socket.to_path_buf())).unwrap();
+        Served {
+            client: ReviewClient::new(control),
+            _streams: streams,
+        }
+    }
+
+    /// The inbox as a follower of `client` holds it once it is `done`.
+    async fn inbox_once(client: &ReviewClient, done: impl Fn(&wire::Inbox) -> bool) -> wire::Inbox {
         let mut stream = client.follow().await.unwrap();
         let StreamMessage::Snapshot(snapshot) = stream.next().await.unwrap() else {
             panic!("the stream starts with a snapshot");
         };
         let mut inbox = snapshot.state;
-        while inbox.groups.is_empty() {
+        while !done(&inbox) {
             let StreamMessage::Change(change) = stream.next().await.unwrap() else {
                 panic!("only changes follow the snapshot");
             };
             inbox.apply(change.change);
         }
+        inbox
+    }
+
+    /// Whether the row [`ROW`] of `inbox` has the pull request [`NUMBER`] attached.
+    fn has_the_pull_request(inbox: &wire::Inbox) -> bool {
+        let rows = inbox.groups.iter().flat_map(|group| &group.rows);
+        rows.flat_map(|row| &row.attachments).any(|attachment| {
+            matches!(attachment, wire::Attachment::PullRequest(pull_request) if pull_request.number == NUMBER)
+        })
+    }
+
+    /// The forge as `inbox` lists it: the second of its sources, after the source of rows.
+    fn the_forge(inbox: &wire::Inbox) -> &wire::Source {
+        &inbox.sources[1]
+    }
+
+    #[tokio::test]
+    async fn a_follower_gets_the_rows_of_the_source_and_a_change_of_them_and_review_s_events_go_on_the_bus()
+     {
+        let dir = tempfile::tempdir().unwrap();
+        let memory = Memory::with_the_worktree([], MemoryStores::new());
+        let bus = MemoryBus::default();
+        let mut heard = bus.subscribe().await.unwrap();
+        let served = served(memory, bus.clone(), &dir.path().join("daemon.sock")).await;
+        let client = &served.client;
+
+        let inbox = inbox_once(client, |inbox| !inbox.groups.is_empty()).await;
 
         assert_eq!(inbox.groups[0].rows[0].id, ROW);
         assert_eq!(
@@ -256,5 +349,45 @@ mod tests {
             panic!("the stream of a change starts with a snapshot");
         };
         assert_eq!(snapshot.state.summary.pull_request, None);
+    }
+
+    #[tokio::test]
+    async fn a_run_over_the_workspace_of_the_run_before_opens_the_inbox_with_what_its_forge_last_delivered()
+     {
+        let dir = tempfile::tempdir().unwrap();
+        // One process has the database open once, and the tasks of the first run do not end inside this test:
+        // the next run is handed the same open workspace. That a file opened again holds what was saved
+        // is a test of `komrade_workspace_sqlite`.
+        let workspace = SqliteWorkspace::open(dir.path().join("workspace.db"))
+            .await
+            .unwrap();
+        let first_run = Memory::with_the_worktree(
+            [MemoryFeed::new(forge(), [pull_request()])],
+            workspace.clone(),
+        );
+        let first = served(
+            first_run,
+            MemoryBus::default(),
+            &dir.path().join("first.sock"),
+        )
+        .await;
+        let told = inbox_once(&first.client, has_the_pull_request).await;
+        drop(first);
+        let a_forge_that_does_not_answer = MemoryFeed::silent(forge());
+
+        let next_run = Memory::with_the_worktree([a_forge_that_does_not_answer], workspace);
+        let next = served(
+            next_run,
+            MemoryBus::default(),
+            &dir.path().join("next.sock"),
+        )
+        .await;
+        let opened = inbox_once(&next.client, has_the_pull_request).await;
+
+        assert!(matches!(
+            the_forge(&told).status,
+            wire::SourceStatus::Current { .. }
+        ));
+        assert_eq!(the_forge(&opened), the_forge(&told));
     }
 }

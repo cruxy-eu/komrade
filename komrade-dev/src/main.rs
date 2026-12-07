@@ -10,6 +10,7 @@ use komrade_events::MemoryBus;
 
 mod dev;
 mod review;
+mod workspace;
 
 use dev::{DevServer, seed_issues};
 use review::DevReview;

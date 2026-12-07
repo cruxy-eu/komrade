@@ -225,7 +225,13 @@ pub async fn daemon(args: DaemonArgs) -> Result<(), CmdError> {
         console: args.console,
         assets: args.assets,
     };
-    let control = review::control(&dirs.config_file(), dirs.review_clones(), checkouts).await?;
+    let control = review::control(
+        &dirs.config_file(),
+        dirs.review_clones(),
+        &dirs.workspace_database(),
+        checkouts,
+    )
+    .await?;
     // Joined once this daemon is the one listening, so a second daemon
     // never takes the first one's place on the relay, and while it already
     // serves, so nothing waits for it.
