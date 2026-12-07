@@ -574,7 +574,7 @@ mod tests {
     use komrade_api_client::{
         OverviewProject, OverviewSession, OverviewTmuxSession, OverviewTmuxWindow,
     };
-    use komrade_machine::workspace::{Project, ProjectDir, WorktreeGroup};
+    use komrade_machine::workspace::{Project, ProjectDir, ProjectName, WorktreeGroup};
 
     fn session(id: &str, live: bool) -> OverviewSession {
         OverviewSession {
@@ -601,13 +601,13 @@ mod tests {
     #[test]
     fn a_scanned_workspace_gives_each_project_directory_under_the_names_of_its_project() {
         let workspace = Workspace {
-            projects: vec![Project {
-                name: "acme".to_string(),
+            projects: Project::by_name([Project {
+                name: ProjectName::new("acme"),
                 aliases: vec!["ac".to_string()],
-            }],
+            }]),
             groups: vec![WorktreeGroup {
                 dir: ProjectDir {
-                    project: "acme".to_string(),
+                    project: ProjectName::new("acme"),
                     path: PathBuf::from("/work/acme/webshop"),
                     below: PathBuf::from("webshop"),
                 },

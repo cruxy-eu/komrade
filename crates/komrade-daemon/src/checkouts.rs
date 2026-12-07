@@ -316,7 +316,7 @@ fn branch(
 
 #[cfg(test)]
 mod tests {
-    use komrade_machine::workspace::{Project, WorktreeGroup};
+    use komrade_machine::workspace::{Project, ProjectName, WorktreeGroup};
 
     use super::*;
 
@@ -339,13 +339,13 @@ mod tests {
     /// A workspace whose project `acme` holds `worktrees` in its directory `acme/widgets`, at `/work/widgets`.
     fn in_widgets(worktrees: Vec<WorkspaceWorktree>) -> Workspace {
         Workspace {
-            projects: vec![Project {
-                name: "acme".to_owned(),
+            projects: Project::by_name([Project {
+                name: ProjectName::new("acme"),
                 aliases: Vec::new(),
-            }],
+            }]),
             groups: vec![WorktreeGroup {
                 dir: ProjectDir {
-                    project: "acme".to_owned(),
+                    project: ProjectName::new("acme"),
                     path: PathBuf::from("/work/widgets"),
                     below: PathBuf::from("widgets"),
                 },

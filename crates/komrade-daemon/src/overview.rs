@@ -485,7 +485,9 @@ impl OverviewRefresher {
 mod tests {
     use super::*;
     use komrade_api_spec::SessionId;
-    use komrade_machine::workspace::{BuildDir, BuildDirs, Project, ProjectDir, WorktreeGroup};
+    use komrade_machine::workspace::{
+        BuildDir, BuildDirs, Project, ProjectDir, ProjectName, WorktreeGroup,
+    };
 
     fn worktree(path: &str) -> WorkspaceWorktree {
         WorkspaceWorktree {
@@ -500,13 +502,13 @@ mod tests {
     /// A workspace whose project `work`, at `/work`, holds `worktrees`.
     fn in_work(worktrees: Vec<WorkspaceWorktree>) -> Workspace {
         Workspace {
-            projects: vec![Project {
-                name: "work".to_string(),
+            projects: Project::by_name([Project {
+                name: ProjectName::new("work"),
                 aliases: Vec::new(),
-            }],
+            }]),
             groups: vec![WorktreeGroup {
                 dir: ProjectDir {
-                    project: "work".to_string(),
+                    project: ProjectName::new("work"),
                     path: PathBuf::from("/work"),
                     below: PathBuf::new(),
                 },
@@ -606,13 +608,13 @@ mod tests {
     #[test]
     fn a_project_directory_goes_by_the_names_of_its_project_on_the_wire() {
         let workspace = Workspace {
-            projects: vec![Project {
-                name: "acme".to_string(),
+            projects: Project::by_name([Project {
+                name: ProjectName::new("acme"),
                 aliases: vec!["ac".to_string()],
-            }],
+            }]),
             groups: vec![WorktreeGroup {
                 dir: ProjectDir {
-                    project: "acme".to_string(),
+                    project: ProjectName::new("acme"),
                     path: PathBuf::from("/work/acme/webshop"),
                     below: PathBuf::from("webshop"),
                 },

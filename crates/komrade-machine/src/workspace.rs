@@ -13,19 +13,44 @@ use komrade_tmux::TmuxSession;
 use crate::config::{Config, ProjectsConfig};
 use crate::worktree::expand_path;
 
-/// A project, as it is configured under `[projects.<name>]`: the name I
-/// chose for it and the other names it is found by.
+/// The name I chose for a project: the `<name>` of `[projects.<name>]`.
+/// It is what a project is known by, so it is also what points at one.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ProjectName(String);
+
+impl ProjectName {
+    pub fn new(name: impl Into<String>) -> Self {
+        Self(name.into())
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// A project, as it is configured under `[projects.<name>]`: its name and
+/// the other names it is found by.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Project {
-    pub name: String,
+    pub name: ProjectName,
     pub aliases: Vec<String>,
+}
+
+impl Project {
+    /// `projects`, each under its own name.
+    pub fn by_name(projects: impl IntoIterator<Item = Project>) -> BTreeMap<ProjectName, Project> {
+        projects
+            .into_iter()
+            .map(|project| (project.name.clone(), project))
+            .collect()
+    }
 }
 
 /// A directory that one of a project's `paths` matches.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProjectDir {
-    /// The name of the project whose pattern matched it.
-    pub project: String,
+    /// The project whose pattern matched it.
+    pub project: ProjectName,
     pub path: PathBuf,
     /// What a `*` of that pattern matched: `komrade` for `~/git/cruxy/*`,
     /// and nothing for a pattern without a `*`.
@@ -51,17 +76,7 @@ impl ProjectDir {
     /// What this directory is called: its project's name, followed by what
     /// a `*` matched, if any: `gmq`, `cruxy/komrade`.
     pub fn name(&self) -> String {
-        self.called(&self.project)
-    }
-
-    /// What this directory is called under each alias of `project`, the
-    /// project it is a directory of: `cx/komrade`.
-    pub fn aliases(&self, project: &Project) -> Vec<String> {
-        project
-            .aliases
-            .iter()
-            .map(|alias| self.called(alias))
-            .collect()
+        self.called(self.project.as_str())
     }
 
     /// What `path`, inside this directory, is called: the directory's name
@@ -74,7 +89,8 @@ impl ProjectDir {
         }
     }
 
-    /// This directory under `name`, one of its project's names.
+    /// This directory under `name`, its project's name or one of its
+    /// aliases: `cx/komrade`.
     fn called(&self, name: &str) -> String {
         if self.below.as_os_str().is_empty() {
             name.to_string()
@@ -85,15 +101,12 @@ impl ProjectDir {
 }
 
 impl ProjectsConfig {
-    /// The projects, sorted by name.
-    pub fn projects(&self) -> Vec<Project> {
-        self.0
-            .iter()
-            .map(|(name, project)| Project {
-                name: name.clone(),
-                aliases: project.aliases.clone(),
-            })
-            .collect()
+    /// The projects, each under its name.
+    pub fn projects(&self) -> BTreeMap<ProjectName, Project> {
+        Project::by_name(self.0.iter().map(|(name, project)| Project {
+            name: ProjectName::new(name),
+            aliases: project.aliases.clone(),
+        }))
     }
 
     /// Every directory a project's paths match, sorted, each listed once:
@@ -107,7 +120,7 @@ impl ProjectsConfig {
                 let specificity = base.components().count();
                 for path in matches {
                     let dir = ProjectDir {
-                        project: name.clone(),
+                        project: ProjectName::new(name),
                         below: path.strip_prefix(&base).unwrap_or(Path::new("")).into(),
                         path: path.clone(),
                     };
@@ -439,8 +452,8 @@ pub struct WorktreeGroup {
 /// The machine's worktrees, each listed once.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Workspace {
-    /// The configured projects, sorted by name.
-    pub projects: Vec<Project>,
+    /// The configured projects, each under its name.
+    pub projects: BTreeMap<ProjectName, Project>,
     /// The worktrees that are in a project, by its directory. Sorted by
     /// path.
     pub groups: Vec<WorktreeGroup>,
@@ -449,18 +462,15 @@ pub struct Workspace {
 }
 
 impl Workspace {
-    /// The project that `dir` is a directory of.
-    pub fn project_of(&self, dir: &ProjectDir) -> Option<&Project> {
-        self.projects
-            .iter()
-            .find(|project| project.name == dir.project)
-    }
-
-    /// What `dir` is called under each alias of its project.
+    /// What `dir` is called under each alias of its project, such as
+    /// `cx/komrade`.
     pub fn aliases_of(&self, dir: &ProjectDir) -> Vec<String> {
-        self.project_of(dir)
-            .map(|project| dir.aliases(project))
-            .unwrap_or_default()
+        self.projects
+            .get(&dir.project)
+            .into_iter()
+            .flat_map(|project| &project.aliases)
+            .map(|alias| dir.called(alias))
+            .collect()
     }
 
     /// The tmux sessions among `all` that are not komrade's: neither a
@@ -493,7 +503,7 @@ impl Workspace {
     /// Put every worktree in the deepest of `project_dirs` containing it.
     /// Project directories without worktrees are left out.
     fn arrange(
-        projects: Vec<Project>,
+        projects: BTreeMap<ProjectName, Project>,
         project_dirs: &[ProjectDir],
         mut worktrees: Vec<WorkspaceWorktree>,
     ) -> Self {
@@ -761,11 +771,10 @@ mod tests {
         })
     }
 
-    /// The project `name`, with no alias.
-    fn project(name: &str) -> Project {
+    fn project(name: &str, aliases: &[&str]) -> Project {
         Project {
-            name: name.to_string(),
-            aliases: Vec::new(),
+            name: ProjectName::new(name),
+            aliases: aliases.iter().map(|alias| alias.to_string()).collect(),
         }
     }
 
@@ -773,7 +782,7 @@ mod tests {
     /// matched `below`.
     fn dir(project: &str, path: PathBuf, below: &str) -> ProjectDir {
         ProjectDir {
-            project: project.to_string(),
+            project: ProjectName::new(project),
             path,
             below: PathBuf::from(below),
         }
@@ -892,7 +901,7 @@ mod tests {
         assert_eq!(
             workspace,
             Workspace {
-                projects: vec![project("code")],
+                projects: Project::by_name([project("code", &[])]),
                 groups: vec![WorktreeGroup {
                     dir: dir("code", root.join("clones"), ""),
                     worktrees: vec![
@@ -1118,21 +1127,31 @@ mod tests {
     #[test]
     fn a_project_owns_its_aliases_and_a_directory_only_names_its_project() {
         let config = projects(&[("cruxy", Vec::new(), &["cx"]), ("gmq", Vec::new(), &[])]);
-        let cruxy = Project {
-            name: "cruxy".to_string(),
-            aliases: vec!["cx".to_string()],
-        };
         let workspace = Workspace {
             projects: config.projects(),
             ..Workspace::default()
         };
-        let komrade = dir("cruxy", PathBuf::from("/git/cruxy/komrade"), "komrade");
 
-        assert_eq!(workspace.projects, vec![cruxy.clone(), project("gmq")]);
-        assert_eq!(workspace.project_of(&komrade), Some(&cruxy));
         assert_eq!(
-            workspace.project_of(&dir("gone", PathBuf::from("/git/gone"), "")),
-            None
+            workspace.projects,
+            Project::by_name([project("cruxy", &["cx"]), project("gmq", &[])])
+        );
+        assert_eq!(
+            workspace.aliases_of(&dir(
+                "cruxy",
+                PathBuf::from("/git/cruxy/komrade"),
+                "komrade"
+            )),
+            ["cx/komrade"]
+        );
+        assert_eq!(
+            workspace.aliases_of(&dir("cruxy", PathBuf::from("/git/cruxy"), "")),
+            ["cx"]
+        );
+        assert!(
+            workspace
+                .aliases_of(&dir("gmq", PathBuf::from("/git/gmq"), ""))
+                .is_empty()
         );
     }
 
@@ -1166,7 +1185,7 @@ mod tests {
     #[test]
     fn tmux_sessions_that_belong_to_a_worktree_are_not_other_sessions() {
         let workspace = Workspace {
-            projects: vec![project("work")],
+            projects: Project::by_name([project("work", &[])]),
             groups: vec![WorktreeGroup {
                 dir: dir("work", PathBuf::from("/work"), ""),
                 worktrees: vec![
