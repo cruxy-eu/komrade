@@ -80,7 +80,8 @@ impl GitoxideBackend {
     fn branch_name(repo: &gix::Repository) -> Option<String> {
         match repo.head().ok()?.kind {
             gix::head::Kind::Symbolic(reference) => Some(reference.name.shorten().to_string()),
-            gix::head::Kind::Detached { .. } | gix::head::Kind::Unborn(_) => None,
+            gix::head::Kind::Unborn(name) => Some(name.shorten().to_string()),
+            gix::head::Kind::Detached { .. } => None,
         }
     }
 

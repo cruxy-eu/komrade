@@ -79,3 +79,19 @@ fn a_bare_repository_lists_only_linked_worktrees() {
         ]
     );
 }
+
+#[test]
+fn a_repository_without_commits_is_on_the_branch_its_head_names() {
+    let root = tempfile::tempdir().unwrap();
+    git(root.path(), &["init", "-q", "-b", "main"]);
+
+    let backend = GitoxideBackend::open(Some(&root.path().to_path_buf()), HashMap::new()).unwrap();
+
+    assert_eq!(
+        backend.list_worktrees().unwrap(),
+        vec![Worktree {
+            path: root.path().canonicalize().unwrap(),
+            branch: Some("main".to_string()),
+        }]
+    );
+}
