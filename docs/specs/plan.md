@@ -87,8 +87,8 @@ flowchart LR
   S21 --> S28
 ```
 
-Steps 1 to 3 and 6 to 16 are built.
-Step 29 waits for nothing that is not built, and neither do steps 4 and 5, so they can be built side by side.
+Steps 1 to 3, 6 to 16 and 29 are built.
+Step 17 waits for nothing that is not built, and neither do steps 4 and 5, so they can be built side by side.
 Steps 29, 17 and 30 are built in that order, and they stand in this document where they are built: 29 before 17, and 30 after it.
 
 ## Milestone 1: what my sessions changed
@@ -459,6 +459,8 @@ It can be built next to steps 11 to 15.
 
 ### 29. Changes without rows
 
+Built.
+
 It has the number 29 and stands here, before step 17, because it is built here: the numbers of the other steps stay as [the page on changes and items](changes-and-items.html) names them.
 
 Delivers:
@@ -485,6 +487,24 @@ Delivers:
   New ones: such a pull request says `ChangeAppeared` and can be followed, and a checkout that goes while its pull request stays says nothing.
 
 The wire does not change, and neither does the app: the inbox is the same generic state, with more items in it.
+
+What the build settled:
+
+- **The inbox kept current is `InboxProjection`**, and what it shows is still `Inbox`.
+  It takes what a source stated and each event of review, and is worked out again, whole, once after the outputs of one input: a change can sit on an item, in the stacks of several, or be an item itself.
+  It hears an event with one exhaustive `match`, so a new event does not compile until the inbox says whether it shows anything of it.
+- **The view of review that only reads is `Changes`**, which `Review::changes` hands out: every known change, what review knows of one, the changes below it and stacked on it, and each forge with how current it is.
+- **Review takes the branches of any source.**
+  Which sources of rows there are, and what each is called, is the inbox's to know, and review's configuration names the forges alone.
+  What names a source, `SourceId`, stays review's.
+- **`PullRequestChanged` says no moment for a pull request that went**, and `BaseChanged` says no base for a change that is compared with nothing any more.
+- **Every delivery says `ForgeStatusChanged`**, because the moment that the forge is current as of moved, also when no pull request did.
+- **A change with no checkout has a row named `change:<repository>:<branch>`**, and the group that the inbox makes for a repository with no checkout is named `repository:<repository>` and called by its owner and its name.
+  The rows of its stack are named after it, as the rows of the stack of any item are.
+- **A checkout that gets the branch of such a change takes its place in two messages**, one for the group of the checkout and one for the group that goes.
+  A follower holds both for the moment between them.
+- **The tests of the inbox moved with it**, to `komrade_review_inbox`, and hand review and the inbox what happens as review's server does.
+  Review's own tests compare its events and what it knows of each change.
 
 Depends on: 15 and 16.
 
