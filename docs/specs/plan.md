@@ -541,6 +541,20 @@ A row that names no branch has no change, and nothing to read.
 Until [step 22](#22-a-branch-with-no-pull-request) the files on the screen are the ones of the pushed head, also when the option says what is here.
 The mark is set to the head that counts all the same, so reading a change turns its dot off.
 
+It is built in three parts: the read mark in the back end, against the pushed head; then the local heads; then the app.
+
+What the build of the first part settled:
+
+- **The count comes with the fetch.**
+  `Output::Fetch` carries the read mark to count from, `count_from`, and the server counts with `Clones::count` once the head is fetched, so `Input::Fetched` brings the count and `HeadFetched` is the event behind `new`.
+  When the mark moves while the files of the head are held, review asks for the same head again, only for the count: a held head needs no network.
+- **Git counts nothing past a mark that is ahead of the head.**
+  `CommitsSince::Counted(0)` when the head is the mark or a commit before it, `NotAnAncestor` when the two went apart.
+- **`unread=local` is followed already**, and counts the pushed head until the second part states local heads: a change that has only the other head uses that one.
+- **A change is gone once a source of checkouts stated something and does not have it**, and is not known through a forge: the marks note that moment, keep it while the change stays gone, and drop it when it is known again.
+- **The inbox is worked out once with no read state**, as review's live state, and once more for each head that someone follows the inbox with.
+- **The answer of a mark that names no branch or no commit is `unknown-change`**, as for a change that review does not know.
+
 Depends on: 29.
 
 ### 30. The order of the list
