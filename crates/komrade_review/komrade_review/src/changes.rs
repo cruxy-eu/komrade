@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use crate::change::ChangeId;
-use crate::checkout::StatedBranch;
+use crate::checkout::{LocalHead, StatedBranch};
 use crate::pull_request::PullRequestSummary;
 use crate::vocabulary::BranchName;
 
@@ -28,6 +28,8 @@ pub(crate) struct Known {
     /// The branch it is compared with: the base of its pull request, and what a checkout says of it otherwise.
     pub(crate) base: Option<BranchName>,
     pub(crate) pull_request: Option<PullRequestSummary>,
+    /// The commit that a checkout has its branch at, when a source said so.
+    pub(crate) local: Option<LocalHead>,
 }
 
 /// The changes review knows, each with its pull request and its base, and which is stacked on which.
@@ -50,7 +52,7 @@ impl KnownChanges {
     /// of two from one branch, into two bases, the one with the lowest number is the change's.
     /// A pull request from a fork has its head branch in another repository, and does not count.
     /// Neither does one whose base is its own head branch.
-    /// Of the bases that checkouts state for one branch, the first one counts.
+    /// Of the bases and the heads that checkouts state for one branch, the first one of each counts.
     pub(crate) fn new<'a>(
         pull_requests: impl IntoIterator<Item = &'a PullRequestSummary>,
         stated: impl IntoIterator<Item = &'a StatedBranch>,
@@ -67,12 +69,16 @@ impl KnownChanges {
             known.entry(change).or_insert_with(|| Known {
                 base: Some(pull_request.base.clone()),
                 pull_request: Some(pull_request.clone()),
+                local: None,
             });
         }
-        for StatedBranch { change, base } in stated {
+        for StatedBranch { change, base, head } in stated {
             let branch = known.entry(change.clone()).or_default();
             if branch.base.is_none() {
                 branch.base = base.clone().filter(|base| *base != change.branch);
+            }
+            if branch.local.is_none() {
+                branch.local = head.clone();
             }
         }
         let parents = parents(&known);

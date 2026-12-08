@@ -108,6 +108,7 @@ impl Served {
         let (review, events) = ReviewServer::start(memory, RUN.parse::<RunId>().unwrap());
         let mut plane = ControlPlane::new(ControlServerConfiguration::default());
         plane.mount(review.clone()).unwrap();
+        plane.mount_subject(review.inboxes()).unwrap();
         plane.mount_subject(review).unwrap();
         let server = ControlServer::start(plane, UnixListener::bind(&socket).unwrap());
         let control = ControlClient::new(ControlClientConfiguration::new(socket)).unwrap();
@@ -310,6 +311,7 @@ async fn a_source_states_a_row_and_following_makes_the_forge_attach_its_pull_req
             rows: vec![wire::Row {
                 id: ROW.into(),
                 title: "one".into(),
+                state: None,
                 badges: Vec::new(),
                 attachments: vec![
                     wire::Attachment::Worktree {
@@ -336,6 +338,8 @@ async fn a_source_states_a_row_and_following_makes_the_forge_attach_its_pull_req
                     }),
                 ],
                 children: Vec::new(),
+
+                changed_at: Some(at(0)),
             }],
         }]
     );
@@ -361,9 +365,12 @@ async fn a_row_with_nothing_attached_reaches_the_follower_as_it_was_stated() {
             rows: vec![wire::Row {
                 id: "note:1".into(),
                 title: "read me".into(),
+                state: None,
                 badges: Vec::new(),
                 attachments: Vec::new(),
                 children: Vec::new(),
+
+                changed_at: None,
             }],
         }]
     );
@@ -386,6 +393,7 @@ async fn a_pull_request_with_no_checkout_has_an_item_in_a_group_named_after_its_
             rows: vec![wire::Row {
                 id: format!("change:{WIDGETS}:{BRANCH}"),
                 title: format!("change {NUMBER}"),
+                state: None,
                 badges: Vec::new(),
                 attachments: vec![
                     wire::Attachment::Branch {
@@ -406,6 +414,8 @@ async fn a_pull_request_with_no_checkout_has_an_item_in_a_group_named_after_its_
                     }),
                 ],
                 children: Vec::new(),
+
+                changed_at: Some(at(0)),
             }],
         }]
     );
@@ -663,6 +673,7 @@ mod changes {
         wire::ChangeName {
             repository: widgets(),
             branch: BRANCH.into(),
+            unread: wire::Unread::Pushed,
         }
     }
 
@@ -772,6 +783,8 @@ mod changes {
                     stack: None,
                     forge: Some(the_forge(wire::SourceStatus::Waiting)),
                 },
+                heads: wire::Heads::default(),
+                state: None,
                 files: wire::ChangeFiles::NoPullRequest,
             }
         );
@@ -787,10 +800,12 @@ mod changes {
         let nobody_has_it = wire::ChangeName {
             repository: widgets(),
             branch: "feature/none".into(),
+            unread: wire::Unread::Pushed,
         };
         let no_branch_at_all = wire::ChangeName {
             repository: widgets(),
             branch: "two words".into(),
+            unread: wire::Unread::Pushed,
         };
 
         for unknown in [nobody_has_it, no_branch_at_all] {
@@ -829,6 +844,7 @@ mod changes {
         let nobody_has_it = wire::ChangeName {
             repository: widgets(),
             branch: "feature/none".into(),
+            unread: wire::Unread::Pushed,
         };
 
         // No checkout has the branch, and the forge has no pull request of it: there is no such change.
@@ -1018,6 +1034,288 @@ mod changes {
         tokio::time::timeout(PATIENCE, looked_away)
             .await
             .expect("the forge is told in time");
+        served.server.stop().await;
+    }
+}
+
+/// How I stand with each change: the inbox for the head that counts, the read state of a change, and the marks
+/// that are kept from one run to the next.
+mod read {
+    use komrade_review::ReviewStores;
+    use komrade_review_client::{CountedInboxStream, MarkRead, MarkUnread};
+
+    use super::*;
+
+    /// A follower of the inbox for the pushed head, with the inbox that its stream brought so far.
+    struct CountedFollower {
+        stream: CountedInboxStream,
+        inbox: wire::Inbox,
+        revision: Revision,
+    }
+
+    impl CountedFollower {
+        async fn follow(client: &ReviewClient) -> Self {
+            let mut stream = client.follow_inbox(wire::Unread::Pushed).await.unwrap();
+            let StreamMessage::Snapshot(snapshot) = stream.next().await.unwrap() else {
+                panic!("the stream starts with a snapshot");
+            };
+            Self {
+                stream,
+                inbox: snapshot.state,
+                revision: snapshot.revision,
+            }
+        }
+
+        async fn until(&mut self, done: impl Fn(&wire::Inbox) -> bool) {
+            while !done(&self.inbox) {
+                match self.stream.next().await.unwrap() {
+                    StreamMessage::Change(change) => {
+                        assert!(change.revision > self.revision);
+                        self.revision = change.revision;
+                        self.inbox.apply(change.change);
+                    }
+                    message => panic!("only changes follow the snapshot: {message:?}"),
+                }
+            }
+        }
+    }
+
+    /// How I stand with the row [`ROW`], once it has the pull request at [`HEAD`].
+    fn read_at_head(inbox: &wire::Inbox) -> Option<Option<wire::ReadState>> {
+        (head_commit(inbox) == Some(HEAD)).then(|| row(inbox).and_then(|row| row.state))
+    }
+
+    fn mark_read(head: &str) -> MarkRead {
+        MarkRead {
+            repository: widgets(),
+            branch: BRANCH.into(),
+            head: head.into(),
+        }
+    }
+
+    #[tokio::test]
+    async fn the_inbox_for_the_pushed_head_says_a_row_is_unread_until_it_is_marked_read() {
+        let rows = MemoryRows::silent();
+        let feed = MemoryFeed::new(forge(), [pull_request(HEAD)]);
+        let served = Served::start(Memory::of(&rows, &feed)).await;
+        let mut counted = CountedFollower::follow(&served.client).await;
+        let mut live = Follower::follow(&served.client).await;
+        rows.state(stated(0, vec![worktree()]));
+        counted
+            .until(|inbox| read_at_head(inbox) == Some(Some(wire::ReadState::Unread { new: None })))
+            .await;
+
+        let first = served.client.mark_read(mark_read(HEAD)).await.unwrap();
+        counted
+            .until(|inbox| read_at_head(inbox) == Some(Some(wire::ReadState::Read)))
+            .await;
+        let again = served.client.mark_read(mark_read(HEAD)).await.unwrap();
+        live.until(|inbox| head_commit(inbox) == Some(HEAD)).await;
+
+        assert_eq!(first, Ok(None));
+        assert_eq!(again, Ok(Some(HEAD.to_owned())));
+        assert_eq!(
+            row(&live.inbox).expect("the row is there").state,
+            None,
+            "the live state of review counts no head"
+        );
+        served.server.stop().await;
+    }
+
+    #[tokio::test]
+    async fn a_change_that_review_does_not_know_is_not_marked() {
+        let served = Served::start(Memory::of(
+            &MemoryRows::silent(),
+            &MemoryFeed::silent(forge()),
+        ))
+        .await;
+        let refused = wire::MarkError::UnknownChange {
+            repository: widgets(),
+            branch: BRANCH.into(),
+        };
+
+        let read = served.client.mark_read(mark_read(HEAD)).await.unwrap();
+        let unread = served
+            .client
+            .mark_unread(MarkUnread {
+                repository: widgets(),
+                branch: BRANCH.into(),
+            })
+            .await
+            .unwrap();
+        let no_commit = served
+            .client
+            .mark_read(mark_read("not a commit"))
+            .await
+            .unwrap();
+
+        assert_eq!(read, Err(refused.clone()));
+        assert_eq!(unread, Err(refused.clone()));
+        assert_eq!(no_commit, Err(refused));
+        served.server.stop().await;
+    }
+
+    #[tokio::test]
+    async fn the_marks_are_kept_and_a_review_that_starts_again_reads_them() {
+        let stores = MemoryStores::new();
+        let rows = MemoryRows::silent();
+        let feed = MemoryFeed::new(forge(), [pull_request(HEAD)]);
+        let served = Served::start(Memory::of(&rows, &feed).with_stores(&stores)).await;
+        let mut counted = CountedFollower::follow(&served.client).await;
+        rows.state(stated(0, vec![worktree()]));
+        counted.until(|inbox| read_at_head(inbox).is_some()).await;
+        served
+            .client
+            .mark_read(mark_read(HEAD))
+            .await
+            .unwrap()
+            .unwrap();
+        counted
+            .until(|inbox| read_at_head(inbox) == Some(Some(wire::ReadState::Read)))
+            .await;
+        served.server.stop().await;
+
+        let rows = MemoryRows::silent();
+        let again = Served::start(Memory::of(&rows, &feed).with_stores(&stores)).await;
+        let mut counted = CountedFollower::follow(&again.client).await;
+        rows.state(stated(1, vec![worktree()]));
+
+        counted
+            .until(|inbox| read_at_head(inbox) == Some(Some(wire::ReadState::Read)))
+            .await;
+        assert_eq!(stores.change_marks().kept().len(), 1);
+        again.server.stop().await;
+    }
+
+    #[tokio::test]
+    async fn the_stream_of_a_change_says_its_heads_and_how_i_stand_with_it() {
+        let rows = MemoryRows::silent();
+        let feed = MemoryFeed::new(forge(), [pull_request(HEAD)]);
+        let served = Served::start(Memory::of(&rows, &feed)).await;
+        let mut inbox = Follower::follow(&served.client).await;
+        rows.state(stated(0, vec![worktree()]));
+        inbox.until(|inbox| head_commit(inbox) == Some(HEAD)).await;
+        let name = wire::ChangeName {
+            repository: widgets(),
+            branch: BRANCH.into(),
+            unread: wire::Unread::Pushed,
+        };
+        let mut stream = served.client.follow_change(&name).await.unwrap();
+        let StreamMessage::Snapshot(snapshot) = stream.next().await.unwrap() else {
+            panic!("the stream starts with a snapshot");
+        };
+
+        served
+            .client
+            .mark_read(mark_read(HEAD))
+            .await
+            .unwrap()
+            .unwrap();
+        let heads_now = loop {
+            match stream.next().await.unwrap() {
+                StreamMessage::Change(change) => {
+                    if let wire::ContentChange::HeadsChanged(now) = change.change {
+                        break now;
+                    }
+                }
+                message => panic!("only changes follow the snapshot: {message:?}"),
+            }
+        };
+
+        let pushed = wire::HeadAt {
+            commit: HEAD.into(),
+            at: at(0),
+        };
+        assert_eq!(snapshot.state.heads.pushed, Some(pushed.clone()));
+        assert_eq!(snapshot.state.heads.local, None);
+        assert_eq!(
+            snapshot.state.state,
+            Some(wire::ReadState::Unread { new: None })
+        );
+        assert_eq!(heads_now.heads.pushed, Some(pushed));
+        assert_eq!(heads_now.state, Some(wire::ReadState::Read));
+        served.server.stop().await;
+    }
+
+    /// The commit that the checkout has [`BRANCH`] at, [`LOCAL_COMMITS`] past [`HEAD`], which is not pushed.
+    const LOCAL_HEAD: &str = "3333333333333333333333333333333333333333";
+    const LOCAL_COMMITS: u32 = 1;
+
+    #[tokio::test]
+    async fn the_inbox_for_the_local_head_counts_the_commits_of_the_checkout_once_its_change_is_followed()
+     {
+        let rows = MemoryRows::silent();
+        let feed = MemoryFeed::new(forge(), [pull_request(HEAD)]);
+        let clones = MemoryClones::new([MemoryHead {
+            repository: widgets(),
+            range: CommitRange {
+                base: CommitId::new(HEAD).unwrap(),
+                head: CommitId::new(LOCAL_HEAD).unwrap(),
+            },
+            diff: ChangeDiff {
+                commits: vec![Commit {
+                    id: CommitId::new(LOCAL_HEAD).unwrap(),
+                    title: "a step that is not pushed".into(),
+                    author: "Ada".into(),
+                    authored_at: at(2),
+                }],
+                patch: String::new(),
+            },
+        }]);
+        let served = Served::start(Memory::of(&rows, &feed).with_clones(&clones)).await;
+        let mut local = {
+            let mut stream = served
+                .client
+                .follow_inbox(wire::Unread::Local)
+                .await
+                .unwrap();
+            let StreamMessage::Snapshot(snapshot) = stream.next().await.unwrap() else {
+                panic!("the stream starts with a snapshot");
+            };
+            CountedFollower {
+                stream,
+                inbox: snapshot.state,
+                revision: snapshot.revision,
+            }
+        };
+        let at_local_head = StatedRow {
+            head: Some(komrade_review::LocalHead {
+                commit: CommitId::new(LOCAL_HEAD).unwrap(),
+                at: at(2),
+                source: FetchSource {
+                    address: "/work/widgets/.git".into(),
+                    head_ref: format!("refs/heads/{BRANCH}"),
+                },
+            }),
+            ..worktree()
+        };
+        rows.state(stated(2, vec![at_local_head]));
+        local.until(|inbox| read_at_head(inbox).is_some()).await;
+        served
+            .client
+            .mark_read(mark_read(HEAD))
+            .await
+            .unwrap()
+            .unwrap();
+        local
+            .until(|inbox| read_at_head(inbox) == Some(Some(wire::ReadState::Unread { new: None })))
+            .await;
+
+        let name = wire::ChangeName {
+            repository: widgets(),
+            branch: BRANCH.into(),
+            unread: wire::Unread::Local,
+        };
+        let _looking = served.client.follow_change(&name).await.unwrap();
+
+        local
+            .until(|inbox| {
+                read_at_head(inbox)
+                    == Some(Some(wire::ReadState::Unread {
+                        new: Some(LOCAL_COMMITS),
+                    }))
+            })
+            .await;
         served.server.stop().await;
     }
 }

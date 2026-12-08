@@ -11,12 +11,13 @@ use komrade_control_server::{
     SubjectSnapshotError,
 };
 use komrade_review::{
-    Answer, ChangeId, Clones, FetchError, ForgeHost, HeadToFetch, Input, KnownPullRequestsStore,
-    Output, PullRequestFeed, Request, RequestId, Review, ReviewConfig, ReviewEvent, ReviewStores,
-    SourceId,
+    Answer, ChangeHead, ChangeId, ChangeMarksStore, Clones, CommitId, FetchError, ForgeHost,
+    HeadToFetch, Input, KnownPullRequestsStore, MarkError, Output, PullRequestFeed, Request,
+    RequestId, Review, ReviewConfig, ReviewEvent, ReviewStores, SinceMark, SourceId,
 };
 use komrade_review_api::{
-    self as api, ChangeContent, ChangeName, Inbox, InboxChange, Refresh, ReviewOperation,
+    self as api, ChangeContent, ChangeName, Inbox, InboxChange, InboxName, MarkRead, MarkUnread,
+    Refresh, ReviewOperation,
 };
 use komrade_review_inbox::{InboxProjection, RowSource, RowsStated};
 use tokio::sync::{mpsc, oneshot};
@@ -26,7 +27,8 @@ use crate::wire;
 
 /// Review inside a daemon: the handle of the task that owns it.
 ///
-/// It is what the control server mounts, as the feature and as its subjects, the changes.
+/// It is what the control server mounts, as the feature and as one kind of its subjects, the changes.
+/// [`inboxes`](Self::inboxes) is the other kind, the inbox for each head that counts.
 /// A clone reaches the same task.
 #[derive(Clone)]
 pub struct ReviewServer {
@@ -54,9 +56,19 @@ enum Message {
     /// What a source of rows states: review is handed its branches, and then the inbox its rows.
     Stated(SourceId, RowsStated),
     Request(Request, oneshot::Sender<Reply>),
-    /// What one change is now, for a follower that starts. `None` is the answer for a change that review does not
-    /// know.
-    ChangeSnapshot(ChangeId, oneshot::Sender<Option<Snapshot<ChangeContent>>>),
+    /// How many follow the live state of review now.
+    Followers(u32),
+    /// How many follow the inbox for one head that counts now.
+    InboxFollowers(ChangeHead, u32),
+    /// What one change is now, for a follower that starts, with the head that counts for it. `None` is the answer
+    /// for a change that review does not know.
+    ChangeSnapshot(
+        ChangeId,
+        ChangeHead,
+        oneshot::Sender<Option<Snapshot<ChangeContent>>>,
+    ),
+    /// What the inbox is now for the head that counts, for a follower that starts.
+    InboxSnapshot(ChangeHead, oneshot::Sender<Snapshot<Inbox>>),
 }
 
 /// The live state of review as it travels, under its revision, and where its changes are published.
@@ -65,6 +77,8 @@ struct Live {
     publisher: Publisher<InboxChange>,
     /// Where what became of each followed change is published.
     changes: SubjectPublisher<api::Change>,
+    /// Where what became of the inbox for each head that counts is published.
+    inboxes: SubjectPublisher<api::CountedInbox>,
 }
 
 impl ReviewServer {
@@ -77,12 +91,14 @@ impl ReviewServer {
     /// The snapshots of its live state name `run`, the run of the daemon.
     /// Its events come out of the [`ReviewEvents`] it returns.
     pub fn start<C: ReviewContext>(context: C, run: RunId) -> (Self, ReviewEvents) {
-        let review = Review::new(ReviewConfig::new(
+        let config = ReviewConfig::new(
             context
                 .forges()
                 .iter()
                 .map(|(host, forge)| (host.clone(), forge.title.clone())),
-        ));
+        )
+        .keeping_marks_for(context.keep_marks());
+        let review = Review::new(config);
         let shown = InboxProjection::new(
             context
                 .row_sources()
@@ -101,6 +117,7 @@ impl ReviewServer {
             }),
             publisher: Publisher::new(),
             changes: SubjectPublisher::new(),
+            inboxes: SubjectPublisher::new(),
         });
 
         for source in context.row_sources().keys() {
@@ -127,25 +144,29 @@ impl ReviewServer {
             next_request: 0,
             run,
             change_revisions: BTreeMap::new(),
+            counted: BTreeMap::new(),
+            followers: 0,
+            inbox_followers: BTreeMap::new(),
             messages: messages.downgrade(),
         };
         tokio::spawn(task.run(inbox));
         (Self { messages, live }, ReviewEvents { events })
     }
 
-    fn send(&self, input: Input) {
-        // The task runs while a handle lives, so the channel is open.
-        let _ = self.messages.send(Message::Input(input));
+    /// The inbox for each head that counts, as a kind of subject that the control server mounts.
+    pub fn inboxes(&self) -> ReviewInboxes {
+        ReviewInboxes {
+            review: self.clone(),
+        }
     }
-}
 
-impl FeatureServer for ReviewServer {
-    type Feature = api::Review;
+    fn send(&self, message: Message) {
+        // The task runs while a handle lives, so the channel is open.
+        let _ = self.messages.send(message);
+    }
 
-    async fn carry_out(&self, operation: ReviewOperation) -> Reply {
-        let request = match operation {
-            ReviewOperation::Refresh(Refresh { repository }) => Request::Refresh { repository },
-        };
+    /// Asks the task, and waits for its answer.
+    async fn ask(&self, request: Request) -> Reply {
         let (answer, answered) = oneshot::channel();
         if self
             .messages
@@ -155,6 +176,68 @@ impl FeatureServer for ReviewServer {
             return Reply::unavailable();
         }
         answered.await.unwrap_or_else(|_| Reply::unavailable())
+    }
+}
+
+/// The inbox of review for each head that counts as unread, as subjects of review: the handle of the same task.
+#[derive(Clone)]
+pub struct ReviewInboxes {
+    review: ReviewServer,
+}
+
+impl SubjectServer for ReviewInboxes {
+    type Subject = api::CountedInbox;
+
+    async fn snapshot(
+        &self,
+        name: &InboxName,
+    ) -> exn::Result<Snapshot<Inbox>, SubjectSnapshotError> {
+        let (answer, answered) = oneshot::channel();
+        let asked = self
+            .review
+            .messages
+            .send(Message::InboxSnapshot(wire::head(name.unread), answer));
+        let Ok(snapshot) = asked.map_err(drop).and(answered.await.map_err(drop)) else {
+            exn::bail!(SubjectSnapshotError::Unavailable);
+        };
+        Ok(snapshot)
+    }
+
+    fn publisher(&self) -> &SubjectPublisher<api::CountedInbox> {
+        &self.review.live.inboxes
+    }
+
+    fn followers_changed(&self, name: &InboxName, followers: usize) {
+        self.review.send(Message::InboxFollowers(
+            wire::head(name.unread),
+            u32::try_from(followers).unwrap_or(u32::MAX),
+        ));
+    }
+}
+
+impl FeatureServer for ReviewServer {
+    type Feature = api::Review;
+
+    async fn carry_out(&self, operation: ReviewOperation) -> Reply {
+        match operation {
+            ReviewOperation::Refresh(Refresh { repository }) => {
+                self.ask(Request::Refresh { repository }).await
+            }
+            ReviewOperation::MarkRead(mark) => match wire::marked_read(&mark) {
+                Some((change, head)) => self.ask(Request::MarkRead { change, head }).await,
+                None => Reply::of::<MarkRead>(Err(api::MarkError::UnknownChange {
+                    repository: mark.repository,
+                    branch: mark.branch,
+                })),
+            },
+            ReviewOperation::MarkUnread(mark) => match wire::marked_unread(&mark) {
+                Some(change) => self.ask(Request::MarkUnread { change }).await,
+                None => Reply::of::<MarkUnread>(Err(api::MarkError::UnknownChange {
+                    repository: mark.repository,
+                    branch: mark.branch,
+                })),
+            },
+        }
     }
 
     async fn snapshot(&self) -> exn::Result<Snapshot<Inbox>, SnapshotError> {
@@ -166,9 +249,9 @@ impl FeatureServer for ReviewServer {
     }
 
     fn followers_changed(&self, followers: usize) {
-        self.send(Input::FollowersChanged {
-            followers: u32::try_from(followers).unwrap_or(u32::MAX),
-        });
+        self.send(Message::Followers(
+            u32::try_from(followers).unwrap_or(u32::MAX),
+        ));
     }
 }
 
@@ -179,9 +262,12 @@ impl SubjectServer for ReviewServer {
         &self,
         change: &ChangeName,
     ) -> exn::Result<Snapshot<ChangeContent>, SubjectSnapshotError> {
-        let change = wire::change_id(change).ok_or_raise(|| SubjectSnapshotError::NotKnown)?;
+        let (change, unread) =
+            wire::change_id(change).ok_or_raise(|| SubjectSnapshotError::NotKnown)?;
         let (answer, answered) = oneshot::channel();
-        let asked = self.messages.send(Message::ChangeSnapshot(change, answer));
+        let asked = self
+            .messages
+            .send(Message::ChangeSnapshot(change, unread, answer));
         let Ok(snapshot) = asked.map_err(drop).and(answered.await.map_err(drop)) else {
             exn::bail!(SubjectSnapshotError::Unavailable);
         };
@@ -194,11 +280,12 @@ impl SubjectServer for ReviewServer {
 
     fn followers_changed(&self, change: &ChangeName, followers: usize) {
         // A name that names no change has no followers that review could work for.
-        if let Some(change) = wire::change_id(change) {
-            self.send(Input::ChangeFollowersChanged {
+        if let Some((change, unread)) = wire::change_id(change) {
+            self.send(Message::Input(Input::ChangeFollowersChanged {
                 change,
+                unread,
                 followers: u32::try_from(followers).unwrap_or(u32::MAX),
-            });
+            }));
         }
     }
 }
@@ -216,9 +303,17 @@ struct Task<C> {
     pending: BTreeMap<RequestId, oneshot::Sender<Reply>>,
     next_request: u64,
     run: RunId,
-    /// The revision of each change that was ever published: how often its followers were told what became of it.
-    /// It stays when the change leaves, so a change that comes back goes on from where it was.
-    change_revisions: BTreeMap<ChangeId, Revision>,
+    /// The revision of each change that was ever published, for each head that counts: how often its followers were
+    /// told what became of it. It stays when the change leaves, so a change that comes back goes on from where it
+    /// was.
+    change_revisions: BTreeMap<(ChangeId, ChangeHead), Revision>,
+    /// The inbox for each head that counts, as its followers were last told it, under its revision.
+    /// It stays when nobody counts that head any more, so its revisions go on from where they were.
+    counted: BTreeMap<ChangeHead, Snapshot<Inbox>>,
+    /// How many follow the live state of review.
+    followers: u32,
+    /// How many follow the inbox for each head that counts.
+    inbox_followers: BTreeMap<ChangeHead, u32>,
     /// Where what the clones answer comes back to this task. The task holds no handle of its own,
     /// so it ends when the last handle of review is gone.
     messages: mpsc::WeakUnboundedSender<Message>,
@@ -249,9 +344,25 @@ impl<C: ReviewContext> Task<C> {
                     self.pending.insert(id, answer);
                     Input::Requested { id, request }
                 }
-                Message::ChangeSnapshot(change, answer) => {
+                Message::Followers(followers) => {
+                    self.followers = followers;
+                    self.feeds_followed().await;
+                    continue;
+                }
+                Message::InboxFollowers(unread, followers) => {
+                    self.inbox_followed(unread, followers);
+                    self.feeds_followed().await;
+                    continue;
+                }
+                Message::ChangeSnapshot(change, unread, answer) => {
                     // A follower that went away takes no snapshot.
-                    let _ = answer.send(self.change_snapshot(&change));
+                    let _ = answer.send(self.change_snapshot(&change, unread));
+                    continue;
+                }
+                Message::InboxSnapshot(unread, answer) => {
+                    let snapshot = self.inbox_snapshot(unread);
+                    // A follower that went away takes no snapshot.
+                    let _ = answer.send(snapshot);
                     continue;
                 }
             };
@@ -273,25 +384,100 @@ impl<C: ReviewContext> Task<C> {
         }
     }
 
-    /// Works the inbox out again when it heard something, and publishes it when it is another one.
+    /// Works the inbox out again when it heard something, and publishes each one that is another one.
     fn publish_the_inbox(&mut self) {
-        if let Some(inbox) = self.shown.settle(self.review.changes()) {
-            let inbox = wire::inbox(inbox);
+        let settled = self.shown.settle(self.review.changes());
+        let inbox = settled.inbox.map(wire::inbox);
+        let counted: Vec<(ChangeHead, Inbox)> = settled
+            .counted
+            .into_iter()
+            .map(|(unread, inbox)| (unread, wire::inbox(inbox)))
+            .collect();
+        if let Some(inbox) = inbox {
             self.publish(inbox);
+        }
+        for (unread, inbox) in counted {
+            self.publish_counted(unread, inbox);
         }
     }
 
-    /// Hands review what the stores kept of each forge in a run before.
-    /// With stores that cannot be read, review starts from nothing, and holds what its forges say in this run.
+    /// Tells review whether anyone follows it: the live state, or the inbox for either head.
+    async fn feeds_followed(&mut self) {
+        let followers = self
+            .inbox_followers
+            .values()
+            .fold(self.followers, |all, followers| {
+                all.saturating_add(*followers)
+            });
+        self.handle(Input::FollowersChanged { followers }).await;
+    }
+
+    /// `followers` follow the inbox for the head `unread` now: the inbox is worked out for that head while anyone
+    /// does.
+    fn inbox_followed(&mut self, unread: ChangeHead, followers: u32) {
+        if followers == 0 {
+            self.inbox_followers.remove(&unread);
+            self.shown.stop_counting(unread);
+            return;
+        }
+        if self.inbox_followers.insert(unread, followers).is_none() {
+            let inbox = wire::inbox(self.shown.count(unread, self.review.changes()));
+            self.publish_counted(unread, inbox);
+        }
+    }
+
+    /// What the inbox is for the head `unread`, under the revision of what its followers were last told.
+    fn inbox_snapshot(&mut self, unread: ChangeHead) -> Snapshot<Inbox> {
+        if self.shown.counted(unread).is_none() {
+            // A follower that is not counted yet: its count arrives on its own, and the snapshot is right already.
+            let inbox = wire::inbox(self.shown.count(unread, self.review.changes()));
+            self.publish_counted(unread, inbox);
+        }
+        self.counted
+            .get(&unread)
+            .cloned()
+            .unwrap_or_else(|| Snapshot {
+                run: self.run,
+                revision: Revision::INITIAL,
+                state: Inbox::default(),
+            })
+    }
+
+    /// Takes in the inbox for the head `unread` as it is now, and publishes each part of it that changed under the
+    /// next revision.
+    fn publish_counted(&mut self, unread: ChangeHead, next: Inbox) {
+        let run = self.run;
+        let held = self.counted.entry(unread).or_insert_with(|| Snapshot {
+            run,
+            revision: Revision::INITIAL,
+            state: Inbox::default(),
+        });
+        let changes = held.state.changes_to(&next);
+        held.state = next;
+        let name = InboxName {
+            unread: wire::unread(unread),
+        };
+        for change in changes {
+            held.revision = held.revision.next();
+            self.live.inboxes.publish(&name, held.revision, change);
+        }
+    }
+
+    /// Hands review what the stores kept of each forge and of the marks of each change in a run before.
+    /// With stores that cannot be read, review starts from nothing, and holds what it is told in this run.
     async fn start_from_what_was_kept(&mut self) {
-        let known = match self.context.stores().known_pull_requests().load().await {
-            Ok(known) => known,
+        match self.context.stores().known_pull_requests().load().await {
+            Ok(known) => self.handle(Input::KnownPullRequestsLoaded { known }).await,
             Err(error) => {
                 tracing::warn!(error = ?error, "what the forges last said could not be loaded");
-                return;
             }
-        };
-        self.handle(Input::KnownPullRequestsLoaded { known }).await;
+        }
+        match self.context.stores().change_marks().load().await {
+            Ok(marks) => self.handle(Input::ChangeMarksLoaded { marks }).await,
+            Err(error) => {
+                tracing::warn!(error = ?error, "the marks of the changes could not be loaded");
+            }
+        }
     }
 
     async fn carry_out(&mut self, output: Output) {
@@ -320,10 +506,19 @@ impl<C: ReviewContext> Task<C> {
                     forge.source.look_at(pull_requests).await;
                 }
             }
-            Output::Fetch { change, head } => {
+            Output::Fetch {
+                change,
+                head,
+                count_from,
+            } => {
                 // The clones fetch and read for as long as it takes, on a task of their own: review goes on.
                 if let Some(messages) = self.messages.upgrade() {
-                    tokio::spawn(fetch(Arc::clone(&self.context), change, head, messages));
+                    let asked = Fetch {
+                        change,
+                        head,
+                        count_from,
+                    };
+                    tokio::spawn(fetch(Arc::clone(&self.context), asked, messages));
                 }
             }
             Output::SaveKnownPullRequests(known) => {
@@ -332,14 +527,28 @@ impl<C: ReviewContext> Task<C> {
                     tracing::warn!(host = %known.host(), error = ?error, "what a forge last said could not be kept");
                 }
             }
-            Output::PublishChange { change, update } => {
-                let revision = self.change_revisions.entry(change.clone()).or_default();
+            Output::SaveChangeMarks(marks) => {
+                // Saved here, as a root of a forge is: in the order in which review said so.
+                if let Err(error) = context.stores().change_marks().save(&marks).await {
+                    tracing::warn!(change = %marks.change(), error = ?error, "the marks of a change could not be kept");
+                }
+            }
+            Output::RemoveChangeMarks(change) => {
+                if let Err(error) = context.stores().change_marks().remove(&change).await {
+                    tracing::warn!(%change, error = ?error, "the marks of a change could not be removed");
+                }
+            }
+            Output::PublishChange {
+                change,
+                unread,
+                update,
+            } => {
+                let name = wire::change_name(&change, unread);
+                let revision = self.change_revisions.entry((change, unread)).or_default();
                 *revision = revision.next();
-                self.live.changes.publish(
-                    &wire::change_name(&change),
-                    *revision,
-                    wire::content_change(&update),
-                );
+                self.live
+                    .changes
+                    .publish(&name, *revision, wire::content_change(&update));
             }
             Output::Emit(event) => {
                 // The inbox first, and then whoever the daemon routes it to.
@@ -360,16 +569,20 @@ impl<C: ReviewContext> Task<C> {
     ///
     /// Review holds what a change is before it says what became of it, and this task carries that out before it
     /// takes the next message: a snapshot holds every change of the revision it names.
-    fn change_snapshot(&self, change: &ChangeId) -> Option<Snapshot<ChangeContent>> {
-        let content = self.review.content(change)?;
+    fn change_snapshot(
+        &self,
+        change: &ChangeId,
+        unread: ChangeHead,
+    ) -> Option<Snapshot<ChangeContent>> {
+        let content = self.review.content(change, unread)?;
         Some(Snapshot {
             run: self.run,
             revision: self
                 .change_revisions
-                .get(change)
+                .get(&(change.clone(), unread))
                 .copied()
                 .unwrap_or_default(),
-            state: wire::content(content),
+            state: wire::content(&content),
         })
     }
 
@@ -396,22 +609,40 @@ impl<C: ReviewContext> Task<C> {
 }
 
 fn reply(answer: Answer) -> Reply {
+    let mark = |mark: Result<Option<CommitId>, MarkError>| {
+        mark.map(|mark| mark.map(|commit| commit.to_string()))
+            .map_err(wire::mark_error)
+    };
     match answer {
         Answer::Refreshed(refreshed) => {
             Reply::of::<Refresh>(refreshed.map_err(wire::refresh_error))
         }
+        Answer::MarkedRead(marked) => Reply::of::<MarkRead>(mark(marked)),
+        Answer::MarkedUnread(marked) => Reply::of::<MarkUnread>(mark(marked)),
     }
 }
 
-/// Asks the clones for the head `head` of `change` and for what it changes, and hands review the answer.
+/// A head that review asked its clones for, and the read mark to count its commits from, when there is one.
+struct Fetch {
+    change: ChangeId,
+    head: HeadToFetch,
+    count_from: Option<CommitId>,
+}
+
+/// Asks the clones for a head of a change, for what it changes and for its commits past the read mark,
+/// and hands review the answer. A count that fails leaves the count out, and the head stays fetched.
 ///
 /// Review decides on the error on top. What caused it is logged here, where it stops.
 async fn fetch<C: ReviewContext>(
     context: Arc<C>,
-    change: ChangeId,
-    head: HeadToFetch,
+    asked: Fetch,
     messages: mpsc::UnboundedSender<Message>,
 ) {
+    let Fetch {
+        change,
+        head,
+        count_from,
+    } = asked;
     let clones = context.clones();
     let failed = |error: FetchError| Input::FetchFailed {
         change: change.clone(),
@@ -420,11 +651,24 @@ async fn fetch<C: ReviewContext>(
     };
     let input = match clones.fetch(&head).await {
         Ok(range) => match clones.read(&head.repository, &range).await {
-            Ok(diff) => Input::Fetched {
-                change: change.clone(),
-                range,
-                diff,
-            },
+            Ok(diff) => {
+                let counted = match count_from {
+                    Some(mark) => match clones.count(&head.repository, &mark, &range.head).await {
+                        Ok(commits) => Some(SinceMark { mark, commits }),
+                        Err(error) => {
+                            tracing::warn!(%change, head = %head.head, error = ?error, "the commits past a read mark could not be counted");
+                            None
+                        }
+                    },
+                    None => None,
+                };
+                Input::Fetched {
+                    change: change.clone(),
+                    range,
+                    diff,
+                    counted,
+                }
+            }
             Err(error) => {
                 tracing::warn!(%change, head = %head.head, error = ?error, "a head that was fetched could not be read");
                 failed(FetchError::Failed)
@@ -508,6 +752,7 @@ mod tests {
                 }),
                 publisher: Publisher::new(),
                 changes: SubjectPublisher::new(),
+                inboxes: SubjectPublisher::new(),
             }),
         };
 
@@ -517,6 +762,7 @@ mod tests {
         let change = ChangeName {
             repository: "example.com/acme/widgets".parse().expect("a repository"),
             branch: "feature/one".to_owned(),
+            unread: api::Unread::Pushed,
         };
         let snapshot = SubjectServer::snapshot(&review, &change).await;
 

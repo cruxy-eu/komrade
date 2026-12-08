@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use komrade_control_server::ControlServerConfiguration;
 use komrade_daemon::{CheckoutReporter, Control};
@@ -9,7 +10,7 @@ use komrade_events::MemoryBus;
 use komrade_git::GitoxideBackend;
 use komrade_github::{GitHubClient, GitHubClientConfig};
 use komrade_machine::prelude::*;
-use komrade_review::{ForgeHost, SourceId};
+use komrade_review::{ForgeHost, ReviewConfig, SourceId};
 use komrade_review_git::{GitClones, GitClonesConfiguration};
 use komrade_review_github::{GitHubFeed, GitHubFeedConfig};
 use komrade_review_server::{ReviewContext, Titled};
@@ -33,6 +34,7 @@ struct Sources {
     forges: BTreeMap<ForgeHost, Titled<GitHubFeed>>,
     clones: GitClones<GitoxideBackend>,
     workspace: SqliteWorkspace,
+    keep_marks: chrono::TimeDelta,
 }
 
 impl ReviewContext for Sources {
@@ -57,6 +59,10 @@ impl ReviewContext for Sources {
     fn forges(&self) -> &BTreeMap<ForgeHost, Titled<GitHubFeed>> {
         &self.forges
     }
+
+    fn keep_marks(&self) -> chrono::TimeDelta {
+        self.keep_marks
+    }
 }
 
 /// `[review]` in the user's `config.toml`. No repository's `.komrade.toml` is read for it.
@@ -65,15 +71,23 @@ impl ReviewContext for Sources {
 struct ReviewSettings {
     /// The most open pull requests read of one forge.
     pull_request_limit: u32,
+    /// For how long the marks of a change are kept once it is gone, as `"30d"`.
+    #[serde(with = "humantime_serde")]
+    keep_marks: Duration,
 }
 
 impl Default for ReviewSettings {
     fn default() -> Self {
         Self {
             pull_request_limit: GitHubFeedConfig::PULL_REQUEST_LIMIT,
+            keep_marks: Duration::from_secs(
+                ReviewConfig::KEEP_MARKS_DAYS.unsigned_abs() * SECONDS_A_DAY,
+            ),
         }
     }
 }
+
+const SECONDS_A_DAY: u64 = 24 * 60 * 60;
 
 impl ReviewSettings {
     /// The settings in the file at `config_file`. A file that is not there, or has no `[review]`, has the defaults.
@@ -144,11 +158,14 @@ pub async fn control(
         Err(error) => tracing::warn!(?error, "review runs without GitHub"),
     }
     let (id, title) = SESSIONS;
+    let keep_marks = chrono::TimeDelta::from_std(settings.keep_marks)
+        .or_raise(|| CmdError::failed("`review.keep_marks` in the config is too long"))?;
     let sources = Sources {
         row_sources: BTreeMap::from([(SourceId::new(id), Titled::new(title, checkouts))]),
         forges,
         clones,
         workspace,
+        keep_marks,
     };
     Control::with_review(
         ControlServerConfiguration::default(),
@@ -164,6 +181,7 @@ mod tests {
     use super::*;
 
     const LIMIT: u32 = 50;
+    const A_WEEK: u64 = 7;
 
     #[test]
     fn review_has_its_defaults_without_a_config_and_without_its_table() {
@@ -195,8 +213,26 @@ mod tests {
         assert_eq!(
             ReviewSettings::load(&config_file).unwrap(),
             ReviewSettings {
-                pull_request_limit: LIMIT
+                pull_request_limit: LIMIT,
+                ..ReviewSettings::default()
             }
+        );
+    }
+
+    #[test]
+    fn review_reads_for_how_long_it_keeps_marks_from_its_table() {
+        let dir = tempfile::tempdir().unwrap();
+        let config_file = dir.path().join("config.toml");
+        std::fs::write(
+            &config_file,
+            format!("[review]\nkeep_marks = \"{A_WEEK}d\"\n"),
+        )
+        .unwrap();
+        let a_week = Duration::from_secs(A_WEEK * SECONDS_A_DAY);
+
+        assert_eq!(
+            ReviewSettings::load(&config_file).unwrap().keep_marks,
+            a_week
         );
     }
 

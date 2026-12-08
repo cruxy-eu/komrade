@@ -4,19 +4,23 @@
 //! under its project, with its sessions and the branch it has checked out attached.
 //! It searches nothing itself: it reads the workspace cache and the session registry, as the overview does,
 //! when it is first followed and again each time the overview says that what it knows changed.
+//! With each branch it states the commit that the branch is at and the date of that commit, read with gitoxide in
+//! the git directory of its clone, once for each clone: it reads no worktree.
 
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use komrade_api_spec::Event;
+use komrade_git::{GitBackend, GitoxideBackend};
 use komrade_kernel::{Repository, SessionId};
 use komrade_machine::workspace::{ProjectDir, Workspace, WorkspaceCache, WorkspaceWorktree};
 use komrade_machine::{Client, DefaultContext, ListSessionsOpts, SessionEntry};
-use komrade_review::{BranchName, ChangeId};
+use komrade_review::{BranchName, ChangeId, CommitId, FetchSource, LocalHead, Timestamp};
 use komrade_review_inbox::{
     Attachment, GroupId, RowId, RowSource, RowsStated, StatedGroup, StatedRow,
 };
+use komrade_tmux::TmuxSession;
 use tokio::sync::Mutex;
 use tokio::sync::broadcast;
 use tokio::sync::broadcast::error::RecvError;
@@ -57,6 +61,8 @@ struct LivingSession {
     started_from: Option<String>,
     /// The directory it was started in.
     started_in: Option<PathBuf>,
+    /// When it was started, as the registry says.
+    started_at: Timestamp,
 }
 
 impl CheckoutReporter {
@@ -93,12 +99,19 @@ impl CheckoutReporter {
             }
         };
         let cache = Arc::clone(&self.cache);
+        let client = Arc::clone(&self.client);
         let known = std::mem::take(&mut watch.repositories);
         let read = tokio::task::spawn_blocking(move || {
             let workspace = cache.workspace(Vec::new());
             let sessions: Vec<LivingSession> = entries.iter().filter_map(living).collect();
             let repositories = repositories(&workspace, known);
-            let rows = rows(&workspace, &sessions, &repositories);
+            let heads = heads(&repositories);
+            // Without a tmux server no session did anything.
+            let tmux = client
+                .pty()
+                .and_then(|backend| backend.sessions().ok())
+                .unwrap_or_default();
+            let rows = rows(&workspace, &sessions, &repositories, &heads, &tmux);
             (repositories, rows)
         })
         .await;
@@ -170,6 +183,7 @@ fn living(entry: &SessionEntry) -> Option<LivingSession> {
             .source_path
             .as_ref()
             .and_then(|path| path.canonicalize().ok()),
+        started_at: session.created_at,
     })
 }
 
@@ -187,6 +201,45 @@ fn repositories(
         .filter_map(|clone| {
             let repository = known.remove(clone).or_else(|| repository_of(clone))?;
             Some((clone.clone(), repository))
+        })
+        .collect()
+}
+
+/// The commit that a branch of a clone is at, and when that commit was made.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct BranchHead {
+    commit: CommitId,
+    at: Timestamp,
+}
+
+/// The head of each branch of each clone in `repositories`, by the clone's git directory and the branch's name,
+/// read with gitoxide. A clone whose branches cannot be read has none.
+fn heads(
+    repositories: &HashMap<PathBuf, Repository>,
+) -> HashMap<PathBuf, HashMap<String, BranchHead>> {
+    repositories
+        .keys()
+        .filter_map(|clone| {
+            let git = GitoxideBackend::open(Some(clone), HashMap::new()).ok()?;
+            Some((clone.clone(), branch_heads(&git)))
+        })
+        .collect()
+}
+
+/// The head of each local branch that `git` reads, by the branch's name.
+/// A branch at what is no commit, or at a moment that is none, is left out.
+fn branch_heads(git: &impl GitBackend) -> HashMap<String, BranchHead> {
+    let Ok(heads) = git.branch_heads() else {
+        return HashMap::new();
+    };
+    heads
+        .into_iter()
+        .filter_map(|head| {
+            let read = BranchHead {
+                commit: CommitId::new(&head.commit).ok()?,
+                at: chrono::DateTime::from_timestamp(head.committed_at, 0)?,
+            };
+            Some((head.branch, read))
         })
         .collect()
 }
@@ -230,6 +283,8 @@ fn rows(
     workspace: &Workspace,
     sessions: &[LivingSession],
     repositories: &HashMap<PathBuf, Repository>,
+    heads: &HashMap<PathBuf, HashMap<String, BranchHead>>,
+    tmux: &[TmuxSession],
 ) -> Vec<StatedRow> {
     let lives_in = |path: &Path| sessions.iter().any(|session| session.worktree == path);
     let started_by = |started_in: &Path, own: &Path| {
@@ -288,10 +343,40 @@ fn rows(
                     .filter_map(|session| session.started_in.as_deref())
                     .find_map(|started_in| started_by(started_in, path)),
                 attachments,
+                head: local_head(worktree, heads),
+                started_at: living.iter().map(|session| session.started_at).max(),
+                active_at: TmuxSession::of(tmux, path).and_then(active_at),
                 ..StatedRow::new(row_id(path), &title)
             }
         })
         .collect()
+}
+
+/// When something last happened in the tmux session `session`, when tmux says.
+fn active_at(session: &TmuxSession) -> Option<Timestamp> {
+    let seconds = i64::try_from(session.activity)
+        .ok()
+        .filter(|seconds| *seconds > 0)?;
+    chrono::DateTime::from_timestamp(seconds, 0)
+}
+
+/// The commit that the branch `worktree` has checked out is at, with where git finds it: the git directory of its
+/// clone, and the ref of the branch.
+fn local_head(
+    worktree: &WorkspaceWorktree,
+    heads: &HashMap<PathBuf, HashMap<String, BranchHead>>,
+) -> Option<LocalHead> {
+    let name = worktree.branch.as_deref()?;
+    let clone = worktree.repository.as_ref()?;
+    let BranchHead { commit, at } = heads.get(clone)?.get(name)?.clone();
+    Some(LocalHead {
+        commit,
+        at,
+        source: FetchSource {
+            address: clone.display().to_string(),
+            head_ref: format!("refs/heads/{name}"),
+        },
+    })
 }
 
 /// The branch that `worktree` has checked out, as something attached to its row.
@@ -317,6 +402,7 @@ fn branch(
 
 #[cfg(test)]
 mod tests {
+    use chrono::TimeZone;
     use komrade_machine::workspace::{Project, ProjectName, WorktreeGroup};
 
     use super::*;
@@ -370,7 +456,13 @@ mod tests {
             branch: "feature/one".to_owned(),
             started_from: Some("main".to_owned()),
             started_in: Some(PathBuf::from("/work/widgets/main")),
+            started_at: started(),
         }
+    }
+
+    /// When the sessions of these tests were started.
+    fn started() -> Timestamp {
+        chrono::Utc.with_ymd_and_hms(2026, 11, 30, 8, 0, 0).unwrap()
     }
 
     /// The group of the project `acme/widgets`.
@@ -406,6 +498,8 @@ mod tests {
             &workspace,
             &[session(SESSION, "/work/widgets/one")],
             &known(),
+            &HashMap::new(),
+            &[],
         );
 
         assert_eq!(
@@ -432,6 +526,7 @@ mod tests {
                         },
                         attached_branch("feature/one", Some("main")),
                     ],
+                    started_at: Some(started()),
                     ..StatedRow::new(RowId::new("worktree:/work/widgets/one"), "one")
                 },
                 StatedRow {
@@ -451,6 +546,90 @@ mod tests {
         );
     }
 
+    /// The commit that `feature/one` of the clone at [`CLONE`] is at.
+    const COMMIT: &str = "1111111111111111111111111111111111111111";
+
+    #[test]
+    fn the_heads_of_the_branches_of_a_clone_are_what_git_reads_with_their_commit_dates() {
+        let committed_at = chrono::Utc.with_ymd_and_hms(2026, 11, 30, 9, 2, 0).unwrap();
+        let git = komrade_git::MockGitBackend::new(PathBuf::from(CLONE))
+            .with_branch_head("feature/one", COMMIT, committed_at.timestamp())
+            .with_branch_head("main", "not-a-commit", committed_at.timestamp());
+
+        let heads = branch_heads(&git);
+
+        assert_eq!(
+            heads,
+            HashMap::from([(
+                "feature/one".to_owned(),
+                BranchHead {
+                    commit: CommitId::new(COMMIT).unwrap(),
+                    at: committed_at,
+                },
+            )])
+        );
+    }
+
+    #[test]
+    fn a_worktree_states_the_commit_its_branch_is_at_with_where_git_finds_it() {
+        let workspace = in_widgets(vec![
+            worktree("/work/widgets/one", Some("feature/one")),
+            worktree("/work/widgets/main", Some("main")),
+        ]);
+        let at = chrono::Utc.with_ymd_and_hms(2026, 11, 30, 9, 2, 0).unwrap();
+        let commit = CommitId::new(COMMIT).unwrap();
+        let heads = HashMap::from([(
+            PathBuf::from(CLONE),
+            HashMap::from([(
+                "feature/one".to_owned(),
+                BranchHead {
+                    commit: commit.clone(),
+                    at,
+                },
+            )]),
+        )]);
+
+        let rows = rows(&workspace, &[], &known(), &heads, &[]);
+
+        let stated: Vec<Option<&LocalHead>> = rows.iter().map(|row| row.head.as_ref()).collect();
+        assert_eq!(
+            stated,
+            [
+                Some(&LocalHead {
+                    commit,
+                    at,
+                    source: FetchSource {
+                        address: CLONE.to_owned(),
+                        head_ref: "refs/heads/feature/one".to_owned(),
+                    },
+                }),
+                None,
+            ],
+            "a branch that git did not list has no head"
+        );
+    }
+
+    #[test]
+    fn a_worktree_states_when_something_last_happened_in_its_tmux_session() {
+        let workspace = in_widgets(vec![
+            worktree("/work/widgets/one", Some("feature/one")),
+            worktree("/work/widgets/main", Some("main")),
+        ]);
+        let active = chrono::Utc.with_ymd_and_hms(2026, 11, 30, 9, 2, 0).unwrap();
+        let tmux = [TmuxSession {
+            name: "one".to_owned(),
+            path: PathBuf::from("/work/widgets/one"),
+            belongs_to: Some(PathBuf::from("/work/widgets/one")),
+            activity: u64::try_from(active.timestamp()).unwrap(),
+            ..TmuxSession::default()
+        }];
+
+        let rows = rows(&workspace, &[], &known(), &HashMap::new(), &tmux);
+
+        let activity: Vec<Option<Timestamp>> = rows.iter().map(|row| row.active_at).collect();
+        assert_eq!(activity, [Some(active), None]);
+    }
+
     #[test]
     fn a_worktree_without_a_branch_or_of_a_clone_that_names_no_repository_is_a_row_with_no_branch()
     {
@@ -463,7 +642,7 @@ mod tests {
             ..Workspace::default()
         };
 
-        let rows = rows(&workspace, &[], &known());
+        let rows = rows(&workspace, &[], &known(), &HashMap::new(), &[]);
 
         let attached: Vec<&[Attachment]> =
             rows.iter().map(|row| row.attachments.as_slice()).collect();
@@ -498,6 +677,8 @@ mod tests {
             &workspace,
             &[session(SESSION, "/work/widgets/one"), started_in_a_session],
             &known(),
+            &HashMap::new(),
+            &[],
         );
 
         let parents: Vec<(&str, Option<&str>)> = rows
@@ -526,6 +707,8 @@ mod tests {
             &workspace,
             &[session(SESSION, "/work/widgets/one")],
             &known(),
+            &HashMap::new(),
+            &[],
         );
 
         assert_eq!(

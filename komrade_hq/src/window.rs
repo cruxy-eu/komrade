@@ -19,8 +19,9 @@ use komrade_hq_theme::Theme;
 use komrade_review_client::Timestamp;
 
 use crate::follow::{Arrived, Effects};
-use crate::hq::{Command, Hq, Input, fixtures};
+use crate::hq::{Command, Effect, Hq, Input, fixtures};
 use crate::parts;
+use crate::settings::Settings;
 
 /// What the view of a feature runs its commands `C` through.
 type Run<C> = Rc<dyn Fn(C, &mut Window, &mut App)>;
@@ -37,9 +38,65 @@ pub(crate) enum Feed {
     Fixtures,
 }
 
+/// Where the window keeps its settings.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum KeptIn {
+    /// In this file, `hq.toml`: read when the window opens, and written when a setting changes.
+    File(PathBuf),
+    /// Nowhere: the window starts on the defaults, and forgets what changes, as a window that is drawn into an
+    /// image does.
+    Nowhere,
+}
+
+impl KeptIn {
+    /// The settings that are kept: the defaults when there are none, or when they cannot be read.
+    fn read(&self) -> Settings {
+        let KeptIn::File(file) = self else {
+            return Settings::default();
+        };
+        let text = match std::fs::read_to_string(file) {
+            Ok(text) => text,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Settings::default();
+            }
+            Err(error) => {
+                tracing::warn!(file = %file.display(), "the settings cannot be read: {error}");
+                return Settings::default();
+            }
+        };
+        Settings::read(&text).unwrap_or_else(|error| {
+            tracing::warn!(file = %file.display(), "the settings are left as they start: {error:?}");
+            Settings::default()
+        })
+    }
+
+    /// Keeps `settings`, in the place of the ones that were kept.
+    fn keep(&self, settings: Settings) {
+        let KeptIn::File(file) = self else {
+            return;
+        };
+        let text = match settings.write() {
+            Ok(text) => text,
+            Err(error) => {
+                tracing::warn!("the settings cannot be written: {error:?}");
+                return;
+            }
+        };
+        let written = file
+            .parent()
+            .map_or(Ok(()), std::fs::create_dir_all)
+            .and_then(|()| std::fs::write(file, text));
+        if let Err(error) = written {
+            tracing::warn!(file = %file.display(), "the settings are not kept: {error}");
+        }
+    }
+}
+
 /// The one window of the app.
 pub struct HqWindow {
     hq: Hq,
+    /// Where its settings are kept.
+    kept: KeptIn,
     /// The socket of the daemon whose review the window follows, or none over fixtures.
     socket: Option<PathBuf>,
     /// Where the effects of the state go. A window over fixtures has nobody to ask.
@@ -54,7 +111,12 @@ pub struct HqWindow {
 }
 
 impl HqWindow {
-    pub(crate) fn new(feed: Feed, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub(crate) fn new(
+        feed: Feed,
+        kept: KeptIn,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let inbox = InboxPane::new(window, cx);
         let subscriptions = vec![
             cx.subscribe_in(inbox.search_field(), window, Self::search_changed),
@@ -66,7 +128,8 @@ impl HqWindow {
             cx.observe_window_bounds(window, Self::measure),
         ];
         let mut this = Self {
-            hq: Hq::new(),
+            hq: Hq::with_settings(kept.read()),
+            kept,
             socket: None,
             effects: None,
             inbox,
@@ -78,7 +141,8 @@ impl HqWindow {
         };
         match feed {
             Feed::Fixtures => {
-                this.take(Input::Review(fixtures::snapshot()), Utc::now(), cx);
+                let now = Utc::now();
+                this.take(Input::Review(fixtures::snapshot_at(now)), now, cx);
                 for said in fixtures::changes() {
                     this.take(said, Utc::now(), cx);
                 }
@@ -127,9 +191,15 @@ impl HqWindow {
 
     /// Hands one input to the state, and does what it asks.
     fn take(&mut self, input: Input, at: Timestamp, cx: &mut Context<Self>) {
-        let effects = self.hq.handle(input, at);
-        if let Some(run) = &self.effects {
-            effects.into_iter().for_each(|effect| run.run(effect));
+        for effect in self.hq.handle(input, at) {
+            match effect {
+                Effect::Keep(settings) => self.kept.keep(settings),
+                effect => {
+                    if let Some(run) = &self.effects {
+                        run.run(effect);
+                    }
+                }
+            }
         }
         cx.notify();
     }

@@ -9,8 +9,8 @@ mod common;
 
 use common::{NEXT_HEAD, Scene};
 use komrade_review::{
-    ChangeId, ChangeUpdate, CommitId, FeedError, Input, Output, PullRequestId, PullRequestNumber,
-    Review, SourceStatus, StackPlace,
+    ChangeHead, ChangeId, ChangeUpdate, CommitId, FeedError, Input, Output, PullRequestId,
+    PullRequestNumber, Review, SourceStatus, StackPlace,
 };
 
 /// What review said became of followed changes, among what it returned, in order: what the inbox says of each,
@@ -20,10 +20,10 @@ fn updates(outputs: &[Output]) -> Vec<(ChangeId, ChangeUpdate)> {
         .iter()
         .filter_map(|output| match output {
             Output::PublishChange {
-                update: ChangeUpdate::Files(_),
+                update: ChangeUpdate::Files(_) | ChangeUpdate::Heads { .. },
                 ..
             } => None,
-            Output::PublishChange { change, update } => Some((change.clone(), update.clone())),
+            Output::PublishChange { change, update, .. } => Some((change.clone(), update.clone())),
             _ => None,
         })
         .collect()
@@ -49,6 +49,7 @@ fn looks(outputs: &[Output]) -> Vec<Vec<u64>> {
 fn follow(change: &ChangeId, followers: u32) -> Input {
     Input::ChangeFollowersChanged {
         change: change.clone(),
+        unread: ChangeHead::Pushed,
         followers,
     }
 }
@@ -83,7 +84,7 @@ fn a_change_is_known_while_a_checkout_has_its_branch_or_a_forge_has_its_pull_req
     let one = scene.change(&widgets, "feature/one");
 
     let before = review
-        .content(&two)
+        .content(&two, ChangeHead::Pushed)
         .expect("a checkout has its branch")
         .clone();
     assert_eq!(before.summary.pull_request, None);
@@ -92,7 +93,7 @@ fn a_change_is_known_while_a_checkout_has_its_branch_or_a_forge_has_its_pull_req
         before.summary.forge.as_ref().map(|forge| &forge.status),
         Some(&SourceStatus::Waiting)
     );
-    assert_eq!(review.content(&one), None);
+    assert_eq!(review.content(&one, ChangeHead::Pushed), None);
 
     review.handle(
         Input::Delivered(scene.delivery(vec![
@@ -103,7 +104,7 @@ fn a_change_is_known_while_a_checkout_has_its_branch_or_a_forge_has_its_pull_req
     );
 
     let stacked = &review
-        .content(&two)
+        .content(&two, ChangeHead::Pushed)
         .expect("a checkout has its branch")
         .summary;
     assert_eq!(
@@ -130,14 +131,17 @@ fn a_change_is_known_while_a_checkout_has_its_branch_or_a_forge_has_its_pull_req
     assert_eq!(forge.status, SourceStatus::Current { at: scene.at(1) });
     // The change below it has no checkout, and its forge has its pull request.
     let below = &review
-        .content(&one)
+        .content(&one, ChangeHead::Pushed)
         .expect("a forge has its pull request")
         .summary;
     assert_eq!(
         below.pull_request.as_ref().map(|pr| pr.number.get()),
         Some(1)
     );
-    assert_eq!(review.content(&scene.change(&widgets, "main")), None);
+    assert_eq!(
+        review.content(&scene.change(&widgets, "main"), ChangeHead::Pushed),
+        None
+    );
 }
 
 #[test]
@@ -152,7 +156,7 @@ fn a_change_on_a_host_with_no_forge_has_none() {
     );
 
     let content = review
-        .content(&scene.change(&elsewhere, "feature/one"))
+        .content(&scene.change(&elsewhere, "feature/one"), ChangeHead::Pushed)
         .expect("a checkout has its branch");
     assert_eq!(content.summary.forge, None);
 }
@@ -188,8 +192,10 @@ fn a_followed_change_says_what_became_of_it_and_one_that_nobody_follows_says_not
         Some(&SourceStatus::Current { at: scene.at(2) })
     );
     assert_eq!(
-        review.content(&one).map(|content| &content.summary),
-        Some(&**summary)
+        review
+            .content(&one, ChangeHead::Pushed)
+            .map(|content| content.summary),
+        Some((**summary).clone())
     );
 }
 
@@ -235,7 +241,7 @@ fn what_changes_nothing_of_a_followed_change_says_nothing_and_a_push_and_a_failu
         panic!("one summary: {said:?}");
     };
     assert_eq!(summary.pull_request, Some(pushed));
-    assert!(review.content(&two).is_some());
+    assert!(review.content(&two, ChangeHead::Pushed).is_some());
 
     let unreachable = FeedError::Unreachable {
         reason: "the network is down".to_owned(),
@@ -272,7 +278,7 @@ fn a_change_that_is_not_known_any_more_says_that_it_left_and_comes_back_whole() 
     let gone = review.handle(only_two, scene.at(2));
 
     assert_eq!(updates(&gone), [(one.clone(), ChangeUpdate::Left)]);
-    assert_eq!(review.content(&one), None);
+    assert_eq!(review.content(&one, ChangeHead::Pushed), None);
 
     let back = review.handle(
         scene.stated(3, vec![scene.checkout(&widgets, "feature/one")]),
@@ -283,7 +289,10 @@ fn a_change_that_is_not_known_any_more_says_that_it_left_and_comes_back_whole() 
         panic!("one summary: {said:?}");
     };
     assert_eq!(*change, one);
-    assert_eq!(**summary, review.content(&one).unwrap().summary);
+    assert_eq!(
+        **summary,
+        review.content(&one, ChangeHead::Pushed).unwrap().summary
+    );
 }
 
 #[test]
@@ -300,7 +309,9 @@ fn a_pull_request_with_no_checkout_is_a_change_that_can_be_followed() {
     );
     let followed = review.handle(follow(&theirs, 1), scene.at(2));
 
-    let content = review.content(&theirs).expect("its forge has it");
+    let content = review
+        .content(&theirs, ChangeHead::Pushed)
+        .expect("its forge has it");
     assert_eq!(content.summary.pull_request, Some(asks_my_review));
     assert_eq!(looks(&followed), [vec![3]]);
     assert!(
@@ -326,7 +337,7 @@ fn following_a_change_that_review_does_not_know_does_nothing() {
     // published.
     assert_eq!(followed, []);
     assert_eq!(left, []);
-    assert_eq!(review.content(&unknown), None);
+    assert_eq!(review.content(&unknown, ChangeHead::Pushed), None);
 }
 
 #[test]

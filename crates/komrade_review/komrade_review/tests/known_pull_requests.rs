@@ -1,11 +1,15 @@
 //! Scenarios about what review keeps of its forges from one run to the next:
 //! when it says to save a root, and what a run that starts from the kept roots knows.
 
+#[expect(
+    dead_code,
+    reason = "the scene is shared, and these scenarios use a part of it"
+)]
 mod common;
 
 use common::{DEFAULT_BRANCH, NEXT_HEAD, Scene};
 use komrade_review::{
-    ChangeSummary, CommitId, FeedError, ForgeHost, Input, KnownPullRequests, Output,
+    ChangeHead, ChangeSummary, CommitId, FeedError, ForgeHost, Input, KnownPullRequests, Output,
     PullRequestNumber, PullRequestSummary, Review, ReviewConfig, ReviewEvent, SourceStatus,
 };
 
@@ -48,7 +52,10 @@ fn known_of_feature_one(
         forge,
         ..
     } = &review
-        .content(&scene.change(&scene.widgets(), "feature/one"))
+        .content(
+            &scene.change(&scene.widgets(), "feature/one"),
+            ChangeHead::Pushed,
+        )
         .expect("a checkout has its branch")
         .summary;
     (

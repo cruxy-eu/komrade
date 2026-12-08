@@ -54,8 +54,8 @@ impl Control {
         }
     }
 
-    /// A control plane that mounts review over `context`, with the stream of each of its changes,
-    /// and with its events routed over `bus`.
+    /// A control plane that mounts review over `context`, with the stream of the inbox for each head that counts
+    /// and of each of its changes, and with its events routed over `bus`.
     ///
     /// Review's events go on the bus, and every event of the bus is [routed](route) from the moment this returns.
     ///
@@ -82,6 +82,9 @@ impl Control {
         let not_mounted = || ControlError::NotMounted { feature: "review" };
         let mut plane = ControlPlane::new(configuration);
         plane.mount(review.clone()).or_raise(not_mounted)?;
+        plane
+            .mount_subject(review.inboxes())
+            .or_raise(not_mounted)?;
         plane.mount_subject(review).or_raise(not_mounted)?;
         tokio::spawn(put_on_bus(events, Arc::clone(&bus)));
         tokio::spawn(follow_bus(subscription));
@@ -106,7 +109,10 @@ fn route(event: FeatureEvent) {
             | ReviewEvent::PullRequestChanged { .. }
             | ReviewEvent::BaseChanged { .. }
             | ReviewEvent::ChangeLeft { .. }
-            | ReviewEvent::ForgeStatusChanged { .. },
+            | ReviewEvent::ForgeStatusChanged { .. }
+            | ReviewEvent::HeadFetched { .. }
+            | ReviewEvent::ChangeRead { .. }
+            | ReviewEvent::ChangeMarkedUnread { .. },
         ) => {}
     }
 }
@@ -346,6 +352,7 @@ mod tests {
         let name = ChangeName {
             repository: WIDGETS.parse().unwrap(),
             branch: BRANCH.to_owned(),
+            unread: wire::Unread::Pushed,
         };
         let mut of_the_change = client.follow_change(&name).await.unwrap();
         let StreamMessage::Snapshot(snapshot) = of_the_change.next().await.unwrap() else {

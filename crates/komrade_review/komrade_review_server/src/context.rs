@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use komrade_review::{Clones, ForgeHost, PullRequestFeed, ReviewStores, SourceId};
+use komrade_review::{Clones, ForgeHost, PullRequestFeed, ReviewConfig, ReviewStores, SourceId};
 use komrade_review_inbox::RowSource;
 
 /// What review reaches outside its daemon through, as one context that a binary writes.
@@ -36,6 +36,12 @@ pub trait ReviewContext: Send + Sync + 'static {
 
     /// The stores of review.
     fn stores(&self) -> &Self::Stores;
+
+    /// For how long review keeps the marks of a change that is gone: `review.keep_marks` of the user's
+    /// configuration, and [`ReviewConfig::KEEP_MARKS_DAYS`] when nobody set it.
+    fn keep_marks(&self) -> chrono::TimeDelta {
+        chrono::TimeDelta::days(ReviewConfig::KEEP_MARKS_DAYS)
+    }
 }
 
 /// A source with what the inbox calls it, as `Sessions` or `GitHub`.

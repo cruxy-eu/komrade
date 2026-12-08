@@ -9,7 +9,7 @@ description = "The stores of a workspace in one SQLite database, `workspace.db`"
 
 # The modules that hold values and decide, and never wait: `cargo xtask sans-io` holds them to that.
 [package.metadata.komrade]
-sans_io_modules = ["kept"]
+sans_io_modules = ["kept", "kept_marks"]
 
 [dependencies]
 chrono.workspace = true

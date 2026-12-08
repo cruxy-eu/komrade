@@ -6,7 +6,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use komrade_kernel::Repository;
-use komrade_review::{ChangeId, Changes, PullRequestSummary, Source};
+use komrade_review::{
+    ChangeHead, ChangeId, Changes, PullRequestSummary, ReadState, Source, Timestamp,
+};
 
 use crate::names::{GroupId, RowId};
 use crate::row::{Attachment, StatedRow};
@@ -16,12 +18,18 @@ use crate::row::{Attachment, StatedRow};
 pub struct Row {
     pub id: RowId,
     pub title: String,
+    /// How I stand with the change of its branch, for the head that counts.
+    /// `None` when the row names no branch, the change has no head to read, or no head counts.
+    pub state: Option<ReadState>,
     /// Short words that are shown next to the title.
     pub badges: Vec<String>,
     /// What the row is about. There may be nothing.
     pub attachments: Vec<Attachment>,
     /// The rows under it.
     pub children: Vec<Row>,
+    /// On a row of a group, an item: the newest moment that counts of the item and everything under it.
+    /// `None` on a row under another, and on an item of which nothing is known.
+    pub changed_at: Option<Timestamp>,
 }
 
 /// Rows that are listed together, as the ones of one project. A row of a group, with everything under it, is an item.
@@ -59,11 +67,19 @@ impl Inbox {
     ///   and in a group named after its repository when there is none.
     ///   Of several such changes in one stack, the one nearest to the root gets the row.
     ///
+    /// - With a head that counts as unread, each row that names a branch says how I stand with its change, for that
+    ///   head. Without one, no row says it.
+    ///
+    /// - Each item says when it last changed: the newest of the moments that count of it and every row under it.
+    ///   A commit here, what a forge says of a pull request, and a session that starts or does something count.
+    ///   My reading does not.
+    ///
     /// Of two rows with one name, the one stated first is the row.
     pub(crate) fn build<'a>(
         sources: Vec<Source>,
         stated: impl IntoIterator<Item = &'a StatedRow>,
         changes: Changes<'_>,
+        unread: Option<ChangeHead>,
     ) -> Self {
         let mut by_id: BTreeMap<&RowId, &StatedRow> = BTreeMap::new();
         let mut rows: Vec<&StatedRow> = Vec::new();
@@ -82,7 +98,11 @@ impl Inbox {
                 None => items.push(row),
             }
         }
-        let arranged = Arranged { under, changes };
+        let arranged = Arranged {
+            under,
+            changes,
+            unread,
+        };
         for item in items {
             let (id, title) = match &item.group {
                 Some(group) => (group.id.clone(), group.title.clone()),
@@ -96,6 +116,22 @@ impl Inbox {
             group.rows.push(arranged.item(item));
         }
         arranged.list_the_changes_with_no_checkout(&mut groups);
+        for group in groups.values_mut() {
+            for item in &mut group.rows {
+                item.changed_at = with_the_rows_under([&*item])
+                    .flat_map(|row| {
+                        let stated = by_id
+                            .get(&row.id)
+                            .into_iter()
+                            .flat_map(|stated| [stated.started_at, stated.active_at]);
+                        let of_its_change =
+                            named(row).and_then(|change| last_moved(change, changes));
+                        stated.chain([of_its_change])
+                    })
+                    .flatten()
+                    .max();
+            }
+        }
         Self {
             sources,
             groups: groups.into_values().collect(),
@@ -119,6 +155,19 @@ fn with_the_rows_under<'a>(
         pending.extend(row.children.iter().rev());
         Some(row)
     })
+}
+
+/// When `change` last moved: a commit here, or what its forge last said of its pull request.
+fn last_moved(change: &ChangeId, changes: Changes<'_>) -> Option<Timestamp> {
+    let heads = changes.heads(change)?;
+    let pushed = changes
+        .summary(change)
+        .and_then(|summary| summary.pull_request.as_ref())
+        .map(|pull_request| pull_request.updated_at);
+    [heads.local.as_ref().map(|local| local.at), pushed]
+        .into_iter()
+        .flatten()
+        .max()
 }
 
 /// The change that a row names: the first branch attached to it.
@@ -160,6 +209,7 @@ enum Side {
 struct Arranged<'a, 'r> {
     under: BTreeMap<&'a RowId, Vec<&'a StatedRow>>,
     changes: Changes<'r>,
+    unread: Option<ChangeHead>,
 }
 
 impl Arranged<'_, '_> {
@@ -176,10 +226,17 @@ impl Arranged<'_, '_> {
         Row {
             id: stated.id.clone(),
             title: stated.title.clone(),
+            state: self.state_of(stated.branch().map(|(change, _)| change)),
             badges: stated.badges.clone(),
             attachments: self.attachments(stated),
             children,
+            changed_at: None,
         }
+    }
+
+    /// How I stand with `change`, for the head that counts, when one does.
+    fn state_of(&self, change: Option<&ChangeId>) -> Option<ReadState> {
+        self.changes.read_state(change?, self.unread?)
     }
 
     /// The stack of the change of the item `item`, as rows: the changes below it, the nearest first,
@@ -226,9 +283,11 @@ impl Arranged<'_, '_> {
         Row {
             id: RowId::new(&format!("{item}/{}", change.branch)),
             title: self.title_of(change),
+            state: self.state_of(Some(change)),
             badges: Vec::new(),
             attachments: self.of_the_change(change),
             children,
+            changed_at: None,
         }
     }
 
@@ -238,9 +297,11 @@ impl Arranged<'_, '_> {
         Row {
             id: stated.id.clone(),
             title: stated.title.clone(),
+            state: self.state_of(stated.branch().map(|(change, _)| change)),
             badges: stated.badges.clone(),
             attachments: self.attachments(stated),
             children: under.iter().map(|row| self.stated_under(row)).collect(),
+            changed_at: None,
         }
     }
 
@@ -363,9 +424,11 @@ impl Arranged<'_, '_> {
         Row {
             id,
             title: self.title_of(change),
+            state: self.state_of(Some(change)),
             badges: Vec::new(),
             attachments: self.of_the_change(change),
             children,
+            changed_at: None,
         }
     }
 }

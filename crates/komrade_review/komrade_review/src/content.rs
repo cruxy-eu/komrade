@@ -1,10 +1,12 @@
 //! What one change is now, for whoever has it open: the live state of a change.
 
 use crate::changes::StackPlace;
+use crate::event::ChangeHead;
 use crate::files::ChangeFiles;
+use crate::marks::ReadState;
 use crate::pull_request::PullRequestSummary;
 use crate::source::Source;
-use crate::vocabulary::BranchName;
+use crate::vocabulary::{BranchName, CommitId, Timestamp};
 
 /// Everything review holds of one change that it knows: its live state.
 ///
@@ -12,6 +14,11 @@ use crate::vocabulary::BranchName;
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ChangeContent {
     pub summary: ChangeSummary,
+    /// The heads of the change: the commit that each place it is at says.
+    pub heads: ChangeHeads,
+    /// How I stand with the change, for the head that its follower counts.
+    /// `None` when the change has no head to read.
+    pub state: Option<ReadState>,
     /// Its commits and its files, or why they are not there.
     pub files: ChangeFiles,
 }
@@ -35,8 +42,45 @@ pub struct ChangeSummary {
 pub enum ChangeUpdate {
     /// What review knows of it now. It is by far the largest of them, so it is kept apart.
     Summary(Box<ChangeSummary>),
+    /// What its heads are now, and how I stand with it for the head that its follower counts.
+    Heads {
+        heads: ChangeHeads,
+        state: Option<ReadState>,
+    },
     /// How its commits and its files stand now.
     Files(ChangeFiles),
     /// The change is no longer known: no checkout has its branch, and no forge an open pull request of it.
     Left,
+}
+
+/// One head of a change: the commit it is at, and since when.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HeadAt {
+    pub commit: CommitId,
+    /// When it moved there: the date of the commit for a local head, and what the forge says for a pushed one.
+    pub at: Timestamp,
+}
+
+/// The heads of a change: a local one, a pushed one, or both.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ChangeHeads {
+    /// The commit that a checkout on this machine has the branch at.
+    pub local: Option<HeadAt>,
+    /// The head commit of its pull request, as its forge has it.
+    pub pushed: Option<HeadAt>,
+}
+
+impl ChangeHeads {
+    /// The head of that kind, when the change has one.
+    pub fn get(&self, head: ChangeHead) -> Option<&HeadAt> {
+        match head {
+            ChangeHead::Local => self.local.as_ref(),
+            ChangeHead::Pushed => self.pushed.as_ref(),
+        }
+    }
+
+    /// The head that counts as unread when `unread` does: that one, or the other one when the change has only that.
+    pub fn counted(&self, unread: ChangeHead) -> Option<&HeadAt> {
+        self.get(unread).or_else(|| self.get(unread.other()))
+    }
 }

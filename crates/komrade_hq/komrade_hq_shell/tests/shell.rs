@@ -2,7 +2,7 @@
 
 use komrade_hq_shell::{
     ChangeRef, Connection, Focus, Refusal, Screen, Shell, ShellEffect, ShellInput, Stream,
-    Timestamp,
+    Timestamp, UnreadCounts,
 };
 
 fn morning() -> Timestamp {
@@ -178,5 +178,38 @@ fn coming_to_the_front_asks_once_whichever_streams_are_live() {
     assert_eq!(
         shell.handle(ShellInput::WindowActivated, noon()),
         [ShellEffect::Refresh(Stream::Inbox)]
+    );
+}
+
+#[test]
+fn counting_another_head_follows_the_inbox_and_the_change_again_and_the_same_head_changes_nothing()
+{
+    let mut shell = live();
+    let looked = change("feature/one");
+    shell.handle(ShellInput::Looked(Some(looked.clone())), morning());
+    shell.handle(ShellInput::Heard(Stream::Change), morning());
+
+    let same = shell.handle(ShellInput::Counted(UnreadCounts::Pushed), noon());
+    let here = shell.handle(ShellInput::Counted(UnreadCounts::Here), noon());
+
+    assert_eq!(same, []);
+    assert_eq!(
+        here,
+        [
+            ShellEffect::Follow(Stream::Inbox),
+            ShellEffect::LookAt(Some(looked)),
+        ]
+    );
+    assert_eq!(shell.unread_counts(), UnreadCounts::Here);
+    assert_eq!(shell.connection(Stream::Inbox), Connection::Connecting);
+    assert_eq!(shell.connection(Stream::Change), Connection::Connecting);
+}
+
+#[test]
+fn a_window_starts_on_the_head_its_settings_count() {
+    assert_eq!(Shell::new().unread_counts(), UnreadCounts::Pushed);
+    assert_eq!(
+        Shell::counting(UnreadCounts::Here).unread_counts(),
+        UnreadCounts::Here
     );
 }

@@ -33,12 +33,12 @@ const TOKEN_USERNAME: &str = "x-access-token";
 /// What gitoxide said when it failed: the cause below an error of this module.
 #[derive(Debug, thiserror::Error)]
 #[error("{report}")]
-struct Gitoxide {
+pub(crate) struct Gitoxide {
     report: String,
 }
 
 /// What gitoxide said, as a cause. Its errors are of many types, and each writes what went wrong.
-fn said(error: impl std::fmt::Debug) -> Gitoxide {
+pub(crate) fn said(error: impl std::fmt::Debug) -> Gitoxide {
     Gitoxide {
         report: format!("{error:?}"),
     }

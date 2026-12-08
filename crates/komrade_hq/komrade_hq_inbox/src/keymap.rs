@@ -7,7 +7,7 @@ use crate::state::InboxCommand;
 /// Every key of the inbox. The bindings are fixed.
 ///
 /// The one text field of the app is the search of the inbox, so the keys that leave a field are its own.
-pub const KEYMAP: [Binding<InboxCommand>; 7] = [
+pub const KEYMAP: [Binding<InboxCommand>; 8] = [
     Binding {
         key: "j",
         focus: Focus::Commands,
@@ -22,6 +22,11 @@ pub const KEYMAP: [Binding<InboxCommand>; 7] = [
         key: "/",
         focus: Focus::Commands,
         command: InboxCommand::OpenSearch,
+    },
+    Binding {
+        key: "enter",
+        focus: Focus::Commands,
+        command: InboxCommand::OpenSelected,
     },
     Binding {
         key: "escape",

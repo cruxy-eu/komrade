@@ -6743,6 +6743,7 @@ dependencies = [
  "chrono",
  "clap",
  "gethostname",
+ "humantime-serde",
  "komrade-api-client",
  "komrade-daemon",
  "komrade-dirs",
@@ -7267,9 +7268,11 @@ dependencies = [
  "komrade_review_inbox",
  "komrade_review_memory",
  "komrade_review_server",
+ "serde",
  "tempfile",
  "thiserror 2.0.17",
  "tokio",
+ "toml 0.8.23",
  "tracing",
 ]
 

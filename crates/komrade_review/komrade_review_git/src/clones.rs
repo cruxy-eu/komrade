@@ -8,8 +8,8 @@ use exn::{OptionExt, ResultExt};
 use komrade_git::{Access, CommitInfo, FetchRef, GitBackend, GitClone};
 use komrade_kernel::Repository;
 use komrade_review::{
-    ChangeDiff, Clones, Commit, CommitId, CommitRange, FetchError, ForgeHost, HeadToFetch,
-    ReadError,
+    ChangeDiff, Clones, Commit, CommitId, CommitRange, CommitsSince, FetchError, ForgeHost,
+    HeadToFetch, ReadError,
 };
 
 use crate::layout;
@@ -104,6 +104,23 @@ impl<G: GitBackend + Send + Sync + 'static> Clones for GitClones<G> {
             .await
             .or_raise(|| ReadError::Failed)?
     }
+
+    async fn count(
+        &self,
+        repository: &Repository,
+        from: &CommitId,
+        to: &CommitId,
+    ) -> exn::Result<CommitsSince, ReadError> {
+        let (shared, repository, from, to) = (
+            Arc::clone(&self.shared),
+            repository.clone(),
+            from.clone(),
+            to.clone(),
+        );
+        tokio::task::spawn_blocking(move || shared.count(&repository, &from, &to))
+            .await
+            .or_raise(|| ReadError::Failed)?
+    }
 }
 
 impl<G: GitBackend> Shared<G> {
@@ -177,22 +194,8 @@ impl<G: GitBackend> Shared<G> {
         range: &CommitRange,
     ) -> exn::Result<ChangeDiff, ReadError> {
         let failed = || ReadError::Failed;
-        let not_fetched = || ReadError::NotFetched;
-        let path = layout::clone_path(&self.configuration.directory, repository)
-            .ok_or_raise(not_fetched)?;
-        // Reading reaches no forge, so how the clone gets in to one does not matter here.
-        // Opening a clone writes nothing, so reading leaves no trace of a repository that was never fetched.
-        let clone = self
-            .git
-            .open_clone(&path, Access::default())
-            .or_raise(failed)?;
         let (base, head) = (range.base.as_str(), range.head.as_str());
-        for end in [base, head] {
-            clone
-                .commit(end)
-                .or_raise(failed)?
-                .ok_or_raise(not_fetched)?;
-        }
+        let clone = self.holding(repository, [base, head])?;
         let commits = clone
             .commits_between(base, head)
             .or_raise(failed)?
@@ -201,6 +204,57 @@ impl<G: GitBackend> Shared<G> {
             .collect::<exn::Result<_, _>>()?;
         let patch = clone.diff(base, head).or_raise(failed)?;
         Ok(ChangeDiff { commits, patch })
+    }
+
+    /// How many commits `to` has past `from` in the clone of `repository`, none when `to` is `from` or comes before
+    /// it, or that `from` is no ancestor of it.
+    fn count(
+        &self,
+        repository: &Repository,
+        from: &CommitId,
+        to: &CommitId,
+    ) -> exn::Result<CommitsSince, ReadError> {
+        let failed = || ReadError::Failed;
+        let (from, to) = (from.as_str(), to.as_str());
+        let clone = self.holding(repository, [from, to])?;
+        let merge_base = clone.merge_base(from, to).or_raise(failed)?;
+        if merge_base.as_deref() == Some(to) {
+            // The head is the mark, or a commit before it: it holds nothing past it.
+            return Ok(CommitsSince::Counted(0));
+        }
+        if merge_base.as_deref() != Some(from) {
+            return Ok(CommitsSince::NotAnAncestor);
+        }
+        let past = clone.commits_between(from, to).or_raise(failed)?.len();
+        Ok(CommitsSince::Counted(
+            u32::try_from(past).unwrap_or(u32::MAX),
+        ))
+    }
+
+    /// The clone of `repository`, once it is known to hold each of `commits`.
+    ///
+    /// Reading reaches no forge, so how the clone gets in to one does not matter here.
+    /// Opening a clone writes nothing, so reading leaves no trace of a repository that was never fetched.
+    fn holding<const N: usize>(
+        &self,
+        repository: &Repository,
+        commits: [&str; N],
+    ) -> exn::Result<G::Clone, ReadError> {
+        let failed = || ReadError::Failed;
+        let not_fetched = || ReadError::NotFetched;
+        let path = layout::clone_path(&self.configuration.directory, repository)
+            .ok_or_raise(not_fetched)?;
+        let clone = self
+            .git
+            .open_clone(&path, Access::default())
+            .or_raise(failed)?;
+        for commit in commits {
+            clone
+                .commit(commit)
+                .or_raise(failed)?
+                .ok_or_raise(not_fetched)?;
+        }
+        Ok(clone)
     }
 
     /// What a fetch into the clone of `repository` holds while it runs, so two never write one clone at once.

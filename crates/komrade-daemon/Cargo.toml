@@ -50,6 +50,8 @@ dirs.workspace = true
 rust-embed = { workspace = true, optional = true }
 
 [dev-dependencies]
+# The git backend in memory, for the branches a clone reads.
+komrade-git = { workspace = true, features = ["test-support"] }
 komrade_control_client.workspace = true
 komrade_review_client.workspace = true
 komrade_review_memory.workspace = true

@@ -9,9 +9,9 @@ mod common;
 
 use common::{HEAD, NEXT_HEAD, Scene};
 use komrade_review::{
-    Answer, ChangeDiff, ChangeFiles, ChangeId, ChangeUpdate, Commit, CommitId, CommitRange,
-    FetchError, FileStatus, HeadToFetch, Input, Output, PullRequestSummary, Request, RequestId,
-    Review, ReviewConfig,
+    Answer, ChangeDiff, ChangeFiles, ChangeHead, ChangeId, ChangeUpdate, Commit, CommitId,
+    CommitRange, FetchError, FileStatus, HeadToFetch, Input, Output, PullRequestSummary, Request,
+    RequestId, Review, ReviewConfig,
 };
 
 /// The commit that every head is compared with.
@@ -44,7 +44,7 @@ fn fetches(outputs: &[Output]) -> Vec<(ChangeId, HeadToFetch)> {
     outputs
         .iter()
         .filter_map(|output| match output {
-            Output::Fetch { change, head } => Some((change.clone(), head.clone())),
+            Output::Fetch { change, head, .. } => Some((change.clone(), head.clone())),
             _ => None,
         })
         .collect()
@@ -58,6 +58,7 @@ fn files_said(outputs: &[Output]) -> Vec<(ChangeId, ChangeFiles)> {
             Output::PublishChange {
                 change,
                 update: ChangeUpdate::Files(files),
+                ..
             } => Some((change.clone(), files.clone())),
             _ => None,
         })
@@ -67,6 +68,7 @@ fn files_said(outputs: &[Output]) -> Vec<(ChangeId, ChangeFiles)> {
 fn follow(change: &ChangeId, followers: u32) -> Input {
     Input::ChangeFollowersChanged {
         change: change.clone(),
+        unread: ChangeHead::Pushed,
         followers,
     }
 }
@@ -88,6 +90,7 @@ fn fetched(scene: &Scene, change: &ChangeId, head: &str) -> Input {
             }],
             patch: PATCH.to_owned(),
         },
+        counted: None,
     }
 }
 
@@ -146,7 +149,7 @@ impl Stage {
 
     fn files(&self, change: &ChangeId) -> ChangeFiles {
         self.review
-            .content(change)
+            .content(change, ChangeHead::Pushed)
             .expect("a checkout has its branch")
             .files
             .clone()
@@ -368,6 +371,7 @@ fn a_diff_that_is_no_patch_is_not_there() {
                 commits: Vec::new(),
                 patch: "@@ -1 +1 @@\n-a hunk of no file\n+at all\n".to_owned(),
             },
+            counted: None,
         },
     );
 

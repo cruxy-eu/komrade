@@ -1,14 +1,28 @@
-//! What a source of checkouts states: the branches that its checkouts have.
+//! What a source of checkouts states: the branches that its checkouts have, and the commit each is at.
 
 use crate::change::ChangeId;
-use crate::vocabulary::{BranchName, Timestamp};
+use crate::pull_request::FetchSource;
+use crate::vocabulary::{BranchName, CommitId, Timestamp};
 
 /// A branch that a checkout has: the change that the checkout works on,
-/// and the branch it is compared with, when its source knows one.
+/// the branch it is compared with, when its source knows one, and the commit the checkout has it at.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StatedBranch {
     pub change: ChangeId,
     pub base: Option<BranchName>,
+    /// The local head of the change, when the source read it.
+    pub head: Option<LocalHead>,
+}
+
+/// The commit that a checkout on this machine has its branch at: the local head of its change.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LocalHead {
+    pub commit: CommitId,
+    /// The date of the commit.
+    pub at: Timestamp,
+    /// Where git finds it: the git directory of the clone of the checkout, and the ref of its branch.
+    /// Fetching from there needs no network.
+    pub source: FetchSource,
 }
 
 /// Every branch that the checkouts of one source have, as they were at one moment.

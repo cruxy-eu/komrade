@@ -6,9 +6,9 @@ use std::path::PathBuf;
 use chrono::{SecondsFormat, TimeDelta, TimeZone};
 use komrade_kernel::Repository;
 use komrade_review::{
-    BranchName, ChangeId, Checks, CommitId, Concern, Delivery, FetchSource, ForgeHost, Input,
-    Output, PullRequestNumber, PullRequestSummary, Review, ReviewConfig, ReviewEvent, SourceId,
-    SourceStatus, Timestamp,
+    BranchName, ChangeHead, ChangeId, Checks, CommitId, Concern, Delivery, FetchSource, ForgeHost,
+    Input, Output, PullRequestNumber, PullRequestSummary, ReadState, Review, ReviewConfig,
+    ReviewEvent, SourceId, SourceStatus, Timestamp,
 };
 use komrade_review_inbox::{
     Attachment, GroupId, Inbox, InboxProjection, Row, RowId, RowsStated, StatedGroup, StatedRow,
@@ -185,6 +185,18 @@ impl Desk {
         self.inbox.inbox()
     }
 
+    /// Someone counts `unread` as the head that makes a change unread from now on.
+    pub fn count(&mut self, unread: ChangeHead) {
+        self.inbox.count(unread, self.review.changes());
+    }
+
+    /// The inbox for the head `unread`, as it is now.
+    pub fn counted(&self, unread: ChangeHead) -> &Inbox {
+        self.inbox
+            .counted(unread)
+            .expect("someone counts that head")
+    }
+
     /// Review takes `input`, and the inbox hears each event that review says.
     fn hear(&mut self, input: Input, now: Timestamp) -> Vec<ReviewEvent> {
         let events: Vec<ReviewEvent> = self
@@ -244,6 +256,12 @@ impl fmt::Display for Outline<'_> {
 fn write_row(f: &mut fmt::Formatter<'_>, row: &Row, depth: usize) -> fmt::Result {
     let indent = depth * 2;
     write!(f, "{:indent$}{}", "", row.title)?;
+    match row.state {
+        None => {}
+        Some(ReadState::Read) => f.write_str(" (read)")?,
+        Some(ReadState::Unread { new: None }) => f.write_str(" (unread)")?,
+        Some(ReadState::Unread { new: Some(new) }) => write!(f, " (unread, {new} new)")?,
+    }
     for badge in &row.badges {
         write!(f, " [{badge}]")?;
     }

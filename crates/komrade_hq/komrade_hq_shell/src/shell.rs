@@ -54,6 +54,19 @@ pub enum Connection {
     NotKnown,
 }
 
+/// Which head of a change counts as unread: the option "Unread counts" of Display options.
+///
+/// It travels with the follow of the inbox and of the change I look at, so the dots and the diff are about the same
+/// head. An item and a change of the inbox name no head.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum UnreadCounts {
+    /// What is pushed: the head commit of the pull request of a change.
+    #[default]
+    Pushed,
+    /// What is here: the commit that a checkout on the daemon's machine has the branch at.
+    Here,
+}
+
 /// What reaches the shell.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ShellInput {
@@ -71,6 +84,8 @@ pub enum ShellInput {
     Focused(Focus),
     /// The window looks at this change now, or at none: the selection came to a row that names it, or left it.
     Looked(Option<ChangeRef>),
+    /// This head counts as unread from now on. The inbox and the change I look at are followed again with it.
+    Counted(UnreadCounts),
 }
 
 /// What the app does for the shell.
@@ -103,6 +118,8 @@ pub struct Shell {
     /// The change that the window looks at, and how its stream stands.
     looking: Option<ChangeRef>,
     change: Followed,
+    /// The head that the streams are followed with.
+    counting: UnreadCounts,
 }
 
 /// A stream that is being opened, and brought nothing yet.
@@ -126,6 +143,15 @@ impl Shell {
             inbox: OPENING,
             looking: None,
             change: OPENING,
+            counting: UnreadCounts::default(),
+        }
+    }
+
+    /// A window as [`new`](Self::new) is, whose streams are followed with `counting` as the head that counts.
+    pub fn counting(counting: UnreadCounts) -> Self {
+        Self {
+            counting,
+            ..Self::new()
         }
     }
 
@@ -180,7 +206,26 @@ impl Shell {
                 self.change = OPENING;
                 vec![ShellEffect::LookAt(change)]
             }
+            ShellInput::Counted(counting) => {
+                if counting == self.counting {
+                    return Vec::new();
+                }
+                // Following the other head is following another stream, which starts with a snapshot.
+                self.counting = counting;
+                self.inbox.connection = Connection::Connecting;
+                let mut effects = vec![ShellEffect::Follow(Stream::Inbox)];
+                if self.looking.is_some() {
+                    self.change = OPENING;
+                    effects.push(ShellEffect::LookAt(self.looking.clone()));
+                }
+                effects
+            }
         }
+    }
+
+    /// The head that counts as unread, which the streams are followed with.
+    pub fn unread_counts(&self) -> UnreadCounts {
+        self.counting
     }
 
     /// The screen that fills the window.

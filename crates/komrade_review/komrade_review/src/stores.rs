@@ -7,7 +7,9 @@
 
 use exn::Exn;
 
+use crate::change::ChangeId;
 use crate::forge::KnownPullRequests;
+use crate::marks::ChangeMarks;
 use crate::vocabulary::ForgeHost;
 
 /// The stores that review needs, as one type: one store for each kind of root that review keeps.
@@ -18,8 +20,14 @@ pub trait ReviewStores: Send + Sync {
     /// What keeps what each forge last said.
     type KnownPullRequestsStore: KnownPullRequestsStore;
 
+    /// What keeps the marks of each change.
+    type ChangeMarksStore: ChangeMarksStore;
+
     /// The store of what each forge last said.
     fn known_pull_requests(&self) -> &Self::KnownPullRequestsStore;
+
+    /// The store of the marks of each change.
+    fn change_marks(&self) -> &Self::ChangeMarksStore;
 }
 
 /// What each forge last said, kept from one run to the next: a store of [`KnownPullRequests`], one root for
@@ -52,5 +60,36 @@ pub trait KnownPullRequestsStore: Send + Sync {
 pub enum KnownPullRequestsStoreError {
     /// What keeps the roots could not be read or written.
     #[error("what the forges last said could not be read or written where it is kept")]
+    Failed,
+}
+
+/// The marks of each change, kept from one run to the next: a store of [`ChangeMarks`], one root for each change
+/// that has any.
+pub trait ChangeMarksStore: Send + Sync {
+    /// Every root that is kept, in no order. A store that was never handed one has none.
+    fn load(
+        &self,
+    ) -> impl Future<Output = Result<Vec<ChangeMarks>, Exn<ChangeMarksStoreError>>> + Send;
+
+    /// Keeps `marks` as the root of its change, in place of the one that was kept of that change.
+    fn save(
+        &self,
+        marks: &ChangeMarks,
+    ) -> impl Future<Output = Result<(), Exn<ChangeMarksStoreError>>> + Send;
+
+    /// Removes the root of `change`. Removing one that is not kept changes nothing.
+    fn remove(
+        &self,
+        change: &ChangeId,
+    ) -> impl Future<Output = Result<(), Exn<ChangeMarksStoreError>>> + Send;
+}
+
+/// Why the marks of the changes were not loaded, saved or removed.
+///
+/// All three fail in one way for review, which goes on with what it holds in this run.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ChangeMarksStoreError {
+    /// What keeps the roots could not be read or written.
+    #[error("the marks of the changes could not be read or written where they are kept")]
     Failed,
 }
