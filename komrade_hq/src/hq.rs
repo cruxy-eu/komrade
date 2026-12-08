@@ -272,7 +272,7 @@ impl Hq {
                 Vec::new()
             }
             Routed::Inbox(input) => {
-                let events = self.inbox.handle(input);
+                let events = self.inbox.handle(input, now);
                 events.into_iter().map(Event::Inbox).collect()
             }
             Routed::Change(input) => {
@@ -333,6 +333,11 @@ pub mod fixtures {
     /// The inbox as the first message of a stream.
     pub fn snapshot() -> InboxMessage {
         komrade_hq_inbox::fixtures::snapshot()
+    }
+
+    /// The same, with the last activity of each item counted back from `now`.
+    pub fn snapshot_at(now: komrade_hq_shell::Timestamp) -> InboxMessage {
+        komrade_hq_inbox::fixtures::snapshot_at(now)
     }
 
     /// What the changes of the inbox hold, as the streams of those changes would bring it: both features name a

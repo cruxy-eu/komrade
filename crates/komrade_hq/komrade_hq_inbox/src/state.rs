@@ -1,10 +1,10 @@
 //! The state of the inbox: what review said, where the selection is, and what is listed.
 
 use komrade_control_api::{Revision, RunId, StreamMessage};
-use komrade_hq_shell::{ChangeRef, Focus, Hint, RowId, UnreadCounts};
+use komrade_hq_shell::{ChangeRef, Focus, Hint, RowId, Timestamp, UnreadCounts};
 use komrade_review_api::{Inbox, InboxChange};
 
-use crate::arrange::{self, DisplayOptions, Filter, Listing, Show};
+use crate::arrange::{self, ChangedIn, DisplayOptions, Filter, Listing, Show};
 use crate::keymap::{self, Searching};
 use crate::view::{self, InboxView};
 
@@ -45,7 +45,16 @@ pub enum InboxCommand {
     CountUnread { counts: UnreadCounts },
     /// List the items that `show` keeps, whatever the filter.
     ShowItems { show: Show },
+    /// List the items that changed in this window of time.
+    ChangeIn { changed_in: ChangedIn },
+    /// Do what the selected line does: the last line of the list widens the window of time one step.
+    /// A row does nothing yet.
+    OpenSelected,
 }
+
+/// What names the last line of the list, which says what the time filter leaves out. It is selected as a row is,
+/// and no row has its name: a source names its rows with a kind before a colon.
+pub const LEFT_OUT: &str = "left-out";
 
 /// What happened in the inbox that the rest of the app may care about.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -98,6 +107,8 @@ pub struct InboxState {
     menu: Menu,
     /// The words of the search as I wrote them, while there is one.
     search: Option<String>,
+    /// The moment of the last input, which the age of an item is judged at.
+    now: Timestamp,
     /// What the window shows, as of the last input.
     view: InboxView,
     /// The selected row as the last event said it.
@@ -125,6 +136,7 @@ impl InboxState {
             filter: Filter::default(),
             display,
             menu: Menu::default(),
+            now: Timestamp::default(),
             search: None,
             view: InboxView::default(),
             said: None,
@@ -133,9 +145,11 @@ impl InboxState {
         inbox
     }
 
-    /// Takes in one input, and returns what happened that the rest of the app may care about.
-    pub fn handle(&mut self, input: InboxInput) -> Vec<InboxEvent> {
+    /// Takes in one input at the moment `now`, and returns what happened that the rest of the app may care about.
+    /// The age of each item is judged at `now`: an item drops out of the window of time with the input after.
+    pub fn handle(&mut self, input: InboxInput, now: Timestamp) -> Vec<InboxEvent> {
         let mut events = Vec::new();
+        self.keeping_the_selection(|inbox| inbox.now = now);
         match input {
             InboxInput::Review(message) => self.keeping_the_selection(|inbox| inbox.take(message)),
             InboxInput::Command(command) => self.run(command, &mut events),
@@ -196,8 +210,14 @@ impl InboxState {
             .unwrap_or_default()
     }
 
+    /// The names of the listed rows, in the order of the list, and the last line when it is there.
     fn listed_rows(&self) -> Vec<String> {
-        arrange::listed_rows(&self.inbox, self.listing(&self.words()))
+        let words = self.words();
+        let mut rows = arrange::listed_rows(&self.inbox, self.listing(&words));
+        if arrange::left_out(&self.inbox, self.listing(&words)).0 > 0 {
+            rows.push(LEFT_OUT.to_owned());
+        }
+        rows
     }
 
     /// What decides which items are listed now, with `words` as the words of the search.
@@ -205,8 +225,10 @@ impl InboxState {
         Listing {
             filter: self.filter,
             show: self.display.show,
+            changed_in: self.display.changed_in,
             words,
             selected: self.selected.as_deref(),
+            now: self.now,
         }
     }
 
@@ -281,12 +303,29 @@ impl InboxState {
                     events.push(InboxEvent::DisplayOptionsChanged(self.display));
                 }
             }
+            InboxCommand::ChangeIn { changed_in } => self.change_in(changed_in, events),
+            InboxCommand::OpenSelected => {
+                let on_the_last_line = self.selected.as_deref() == Some(LEFT_OUT);
+                if let Some(wider) = self.display.changed_in.wider()
+                    && on_the_last_line
+                {
+                    self.change_in(wider, events);
+                }
+            }
             InboxCommand::ShowItems { show } => {
                 if show != self.display.show {
                     self.keeping_the_selection(|inbox| inbox.display.show = show);
                     events.push(InboxEvent::DisplayOptionsChanged(self.display));
                 }
             }
+        }
+    }
+
+    /// Lists the items that changed in `changed_in`, and says so when that is another window.
+    fn change_in(&mut self, changed_in: ChangedIn, events: &mut Vec<InboxEvent>) {
+        if changed_in != self.display.changed_in {
+            self.keeping_the_selection(|inbox| inbox.display.changed_in = changed_in);
+            events.push(InboxEvent::DisplayOptionsChanged(self.display));
         }
     }
 

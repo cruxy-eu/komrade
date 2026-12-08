@@ -13,7 +13,7 @@ use komrade_control_server::{ControlPlane, ControlServer, ControlServerConfigura
 use komrade_hq::follow::{self, Arrived, Effects, FollowConfiguration};
 use komrade_hq::hq::{Command, Hq, Input, View};
 use komrade_hq_change::{ChangeView, FetchFailure};
-use komrade_hq_inbox::{Filter, InboxCommand};
+use komrade_hq_inbox::{ChangedIn, Filter, InboxCommand};
 use komrade_hq_shell::Connection;
 use komrade_kernel::Repository;
 use komrade_review::{
@@ -207,11 +207,15 @@ impl App {
             inputs,
         };
         app.take(Input::WindowOpened, nine());
-        // The scenarios are about rows whatever I read of them.
+        // The scenarios are about rows whatever I read of them, and however old they are.
         let all = Command::Inbox(InboxCommand::Show {
             filter: Filter::All,
         });
         app.take(Input::Command(all), nine());
+        let any_time = Command::Inbox(InboxCommand::ChangeIn {
+            changed_in: ChangedIn::AnyTime,
+        });
+        app.take(Input::Command(any_time), nine());
         app
     }
 
@@ -349,8 +353,9 @@ async fn the_app_keeps_its_inbox_and_its_selection_while_the_daemon_is_gone_and_
     let rows = MemoryRows::new(stated(vec![row("zero"), row("one"), row("two")]));
     let server = serve(&socket, SECOND_RUN, &rows, &MemoryFeed::silent(forge()));
 
+    // Items of which nothing is known are listed by their title.
     let view = app
-        .until(|view| titles(view) == ["zero", "one", "two"])
+        .until(|view| titles(view) == ["one", "two", "zero"])
         .await;
     assert_eq!(view.connection, Connection::Live);
     assert_eq!(selected(&view), Some("two"));

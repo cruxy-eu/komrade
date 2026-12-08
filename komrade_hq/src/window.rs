@@ -141,7 +141,8 @@ impl HqWindow {
         };
         match feed {
             Feed::Fixtures => {
-                this.take(Input::Review(fixtures::snapshot()), Utc::now(), cx);
+                let now = Utc::now();
+                this.take(Input::Review(fixtures::snapshot_at(now)), now, cx);
                 for said in fixtures::changes() {
                     this.take(said, Utc::now(), cx);
                 }

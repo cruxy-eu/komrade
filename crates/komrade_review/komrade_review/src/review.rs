@@ -245,6 +245,14 @@ impl<'a> Changes<'a> {
         self.review.changes.stacked_on(change)
     }
 
+    /// The heads of `change`, each with when it moved there. `None` for a change that review does not know.
+    pub fn heads(self, change: &ChangeId) -> Option<&'a ChangeHeads> {
+        self.review
+            .contents
+            .get(change)
+            .map(|content| &content.heads)
+    }
+
     /// How I stand with `change`, for the head `unread`, or the other one when the change has only that.
     /// `None` for a change that review does not know, or that has no head to read.
     pub fn read_state(self, change: &ChangeId, unread: ChangeHead) -> Option<ReadState> {

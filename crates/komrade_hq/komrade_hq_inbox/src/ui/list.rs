@@ -15,9 +15,11 @@ use komrade_hq_theme::{Icon, Theme};
 use super::{Around, InboxPane, Run};
 use crate::keymap::KEYMAP;
 use crate::state::InboxCommand;
+use crate::state::LEFT_OUT;
+use crate::view::LeftOut;
 use crate::view::{ChecksMark, DisplayView, Empty, GroupView, Guide, InboxView, RowIcon, RowView};
 use crate::words;
-use crate::{Filter, Show};
+use crate::{ChangedIn, Filter, Show};
 
 /// The width of the inbox of the mockup.
 pub const WIDTH: f32 = 330.;
@@ -62,7 +64,12 @@ pub(super) fn list(
                 .iter()
                 .map(|row| self::row(row, theme, run).into_any_element());
             header.into_iter().chain(rows).collect::<Vec<AnyElement>>()
-        }));
+        }))
+        .children(
+            inbox
+                .left_out
+                .map(|left_out| last_line(left_out, theme, run)),
+        );
     div()
         .relative()
         .w(px(WIDTH))
@@ -85,12 +92,21 @@ pub(super) fn list(
             Some(Empty::NoRows) => {
                 nothing("Nothing in the inbox", "Its sources say why.", theme).into_any_element()
             }
-            Some(Empty::NoneKept) => nothing(
-                "No row is listed",
-                "The search and the view keep none.",
-                theme,
-            )
-            .into_any_element(),
+            Some(Empty::NoneKept) => div()
+                .flex_1()
+                .flex()
+                .flex_col()
+                .child(nothing(
+                    "No row is listed",
+                    "The search and the view keep none.",
+                    theme,
+                ))
+                .children(
+                    inbox
+                        .left_out
+                        .map(|left_out| last_line(left_out, theme, run)),
+                )
+                .into_any_element(),
         })
         .child(sources(inbox, theme, around.now, around.zone))
         .children(
@@ -159,6 +175,40 @@ fn head(inbox: &InboxView, theme: &Theme, run: &Run) -> impl IntoElement + use<>
         )
 }
 
+/// The last line of the list: what the time filter leaves out. Selecting it and pressing Enter, or clicking it,
+/// widens the window one step.
+fn last_line(left_out: LeftOut, theme: &Theme, run: &Run) -> Stateful<Div> {
+    let run = Rc::clone(run);
+    div()
+        .id(LEFT_OUT)
+        .h(px(ROW_HEIGHT))
+        .flex_none()
+        .flex()
+        .items_center()
+        .px(px(12.))
+        .text_size(theme.small_size)
+        .text_color(theme.muted)
+        .cursor_pointer()
+        .map(|line| {
+            if left_out.selected {
+                line.bg(theme.select).text_color(theme.text)
+            } else {
+                line.hover(|style| style.bg(theme.hover))
+            }
+        })
+        .on_click(move |_, window, cx| {
+            run(
+                InboxCommand::SelectRow {
+                    row: komrade_hq_shell::RowId::new(LEFT_OUT),
+                },
+                window,
+                cx,
+            );
+            run(InboxCommand::OpenSelected, window, cx);
+        })
+        .child(words::left_out(left_out))
+}
+
 /// A button of the header of the list, with its icon, lit while what it does is in effect.
 fn header_button(id: &'static str, icon: Icon, lit: bool, theme: &Theme) -> Stateful<Div> {
     div()
@@ -195,7 +245,28 @@ fn display_options(display: DisplayView, theme: &Theme, run: &Run) -> impl IntoE
             run(InboxCommand::ShowItems { show }, window, cx);
         }
     };
+    let changed_in = |changed_in: ChangedIn| {
+        let run = Rc::clone(run);
+        move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+            run(InboxCommand::ChangeIn { changed_in }, window, cx);
+        }
+    };
     let options = display.options;
+    let window_choices = [
+        ("changed-in-last-day", ChangedIn::LastDay),
+        ("changed-in-last-week", ChangedIn::LastWeek),
+        ("changed-in-last-month", ChangedIn::LastMonth),
+        ("changed-in-any-time", ChangedIn::AnyTime),
+    ]
+    .map(|(id, value)| {
+        menu_choice(
+            id,
+            words::changed_in(value),
+            options.changed_in == value,
+            theme,
+        )
+        .on_click(changed_in(value))
+    });
     div()
         .absolute()
         .top(px(40.))
@@ -210,6 +281,8 @@ fn display_options(display: DisplayView, theme: &Theme, run: &Run) -> impl IntoE
         .border_color(theme.line_2)
         .bg(theme.panel_2)
         .text_size(theme.small_size)
+        .child(menu_title("Changed in", theme))
+        .children(window_choices)
         .child(menu_title("Unread counts", theme))
         .child(
             menu_choice(
@@ -448,6 +521,13 @@ fn row(row: &RowView, theme: &Theme, run: &Run) -> Stateful<Div> {
                 .text_size(theme.fine_size)
                 .text_color(theme.accent)
                 .child(words::new_commits(new))
+        }))
+        .children(row.outside.then(|| {
+            div()
+                .flex_none()
+                .text_size(theme.fine_size)
+                .text_color(theme.faint)
+                .child("older")
         }))
         .children(row.badges.iter().map(|badge| {
             div()

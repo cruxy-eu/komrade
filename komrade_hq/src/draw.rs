@@ -12,8 +12,6 @@ use std::time::Duration;
 use exn::{Exn, ResultExt};
 use gpui::{AnyWindowHandle, AppContext, HeadlessAppContext, Keystroke, px, size};
 use gpui_component::Root;
-use komrade_hq_change::{ChangeCommand, DiffStyle};
-use komrade_hq_inbox::{Filter, InboxCommand};
 use komrade_hq_theme::{icons, theme};
 
 use crate::Source;
@@ -38,9 +36,9 @@ pub enum DrawError {
     NotWritten { into: PathBuf },
 }
 
-/// Draws the window over `source` into the image file `into`, at `size` when there is one, after showing the items
-/// that `filter` keeps and laying its diff out in `style`, each when there is one, and pressing `keys`.
-/// Nothing shows on the screen. The window starts on the settings as they start, and keeps none.
+/// Draws the window over `source` into the image file `into`, at `size` when there is one, after running `commands`,
+/// as a click would, and pressing `keys`. Nothing shows on the screen. The window starts on the settings as they
+/// start, and keeps none.
 ///
 /// # Errors
 ///
@@ -49,8 +47,7 @@ pub enum DrawError {
 pub fn draw(
     source: Source,
     size_in_points: Option<(f32, f32)>,
-    style: Option<DiffStyle>,
-    filter: Option<Filter>,
+    commands: Vec<Command>,
     keys: Vec<Keystroke>,
     into: PathBuf,
 ) -> exn::Result<(), DrawError> {
@@ -86,9 +83,7 @@ pub fn draw(
     }
     cx.run_until_parked();
 
-    let shown = filter.map(|filter| Command::Inbox(InboxCommand::Show { filter }));
-    let laid_out = style.map(|style| Command::Change(ChangeCommand::LayOut { style }));
-    for command in shown.into_iter().chain(laid_out) {
+    for command in commands {
         cx.update_window(window, |_, window, cx| {
             hq.update(cx, |hq, cx| hq.command(command, window, cx));
         })

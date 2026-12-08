@@ -45,6 +45,11 @@ mod mac {
         #[arg(long, value_name = "ITEMS", requires = "screenshot", value_parser = filter)]
         inbox: Option<komrade_hq_inbox::Filter>,
 
+        /// Open the menu of Display options before the window is drawn
+        #[cfg(feature = "screenshot")]
+        #[arg(long, requires = "screenshot")]
+        display_options: bool,
+
         /// The keys to press before the window is drawn, as gpui writes them: `j`, `/`, `escape`
         #[cfg(feature = "screenshot")]
         #[arg(long, value_name = "KEY", num_args = 1.., requires = "screenshot", value_parser = key)]
@@ -104,8 +109,20 @@ mod mac {
         };
         #[cfg(feature = "screenshot")]
         if let Some(into) = args.screenshot {
-            return match komrade_hq::draw(source, args.size, args.diff, args.inbox, args.keys, into)
-            {
+            use komrade_hq::hq::Command;
+            use komrade_hq_change::ChangeCommand;
+            use komrade_hq_inbox::InboxCommand;
+            let shown = args
+                .inbox
+                .map(|filter| Command::Inbox(InboxCommand::Show { filter }));
+            let laid_out = args
+                .diff
+                .map(|style| Command::Change(ChangeCommand::LayOut { style }));
+            let menu = args
+                .display_options
+                .then_some(Command::Inbox(InboxCommand::ToggleDisplayOptions));
+            let commands = shown.into_iter().chain(laid_out).chain(menu).collect();
+            return match komrade_hq::draw(source, args.size, commands, args.keys, into) {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(error) => {
                     eprintln!("komrade_hq: {error:?}");

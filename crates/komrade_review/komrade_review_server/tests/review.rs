@@ -338,6 +338,8 @@ async fn a_source_states_a_row_and_following_makes_the_forge_attach_its_pull_req
                     }),
                 ],
                 children: Vec::new(),
+
+                changed_at: Some(at(0)),
             }],
         }]
     );
@@ -367,6 +369,8 @@ async fn a_row_with_nothing_attached_reaches_the_follower_as_it_was_stated() {
                 badges: Vec::new(),
                 attachments: Vec::new(),
                 children: Vec::new(),
+
+                changed_at: None,
             }],
         }]
     );
@@ -410,6 +414,8 @@ async fn a_pull_request_with_no_checkout_has_an_item_in_a_group_named_after_its_
                     }),
                 ],
                 children: Vec::new(),
+
+                changed_at: Some(at(0)),
             }],
         }]
     );

@@ -11,7 +11,7 @@
 //! | [`InboxState`] | The inbox of one window. |
 //! | [`InboxInput`], [`InboxCommand`] | What reaches it: a message of review, and what I did. |
 //! | [`InboxEvent`], [`SelectedRow`] | What happened in it: the selection came to another row, the keys went into the search field or left it, a line of Display options changed. |
-//! | [`Filter`], [`DisplayOptions`], [`Show`] | `Unread` or `All`, and the lines of Display options, which the app keeps. |
+//! | [`Filter`], [`DisplayOptions`], [`Show`], [`ChangedIn`] | `Unread` or `All`, and the lines of Display options, which the app keeps. |
 //! | [`InboxView`] | What the window shows: the inbox as groups of rows, the strip of the selected row, where the selection is. |
 //! | [`KEYMAP`] | Which key runs which command of the inbox, and where. |
 //! | [`words`] | What the view says in words. |
@@ -25,8 +25,8 @@
 //! use komrade_hq_inbox::{InboxCommand, InboxInput, InboxState, fixtures};
 //!
 //! let mut inbox = InboxState::new();
-//! inbox.handle(InboxInput::Review(fixtures::snapshot()));
-//! inbox.handle(InboxInput::Command(InboxCommand::NextRow));
+//! inbox.handle(InboxInput::Review(fixtures::snapshot()), fixtures::as_of());
+//! inbox.handle(InboxInput::Command(InboxCommand::NextRow), fixtures::as_of());
 //!
 //! let view = inbox.view();
 //! let mut rows = view.groups.iter().flat_map(|group| &group.rows);
@@ -50,10 +50,12 @@ pub mod words;
 #[cfg(all(feature = "ui", target_os = "macos"))]
 pub mod ui;
 
-pub use arrange::{DisplayOptions, Filter, Show};
+pub use arrange::{ChangedIn, DisplayOptions, Filter, Show};
 pub use keymap::KEYMAP;
-pub use state::{InboxCommand, InboxEvent, InboxInput, InboxMessage, InboxState, SelectedRow};
+pub use state::{
+    InboxCommand, InboxEvent, InboxInput, InboxMessage, InboxState, LEFT_OUT, SelectedRow,
+};
 pub use view::{
     BranchView, ChecksMark, ChecksView, DisplayView, Dot, Empty, GroupView, Guide, InboxView,
-    RowIcon, RowView, SearchView, StackView, Strip,
+    LeftOut, RowIcon, RowView, SearchView, StackView, Strip,
 };
