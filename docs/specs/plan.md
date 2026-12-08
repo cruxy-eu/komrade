@@ -558,7 +558,7 @@ What the build of the first part settled:
 What the build of the second part, the local heads, settled:
 
 - **A stated row carries the head of its branch**, `StatedRow::head`, which review hears in `StatedBranch::head` and no row shows.
-  `CheckoutReporter` lists the branches of each clone once, with `git for-each-ref` in its git directory, and states the commit and its committer date.
+  `CheckoutReporter` reads the branches of each clone once, with gitoxide in its git directory, through `GitBackend::branch_heads` of `komrade-git`, and states the commit and its committer date.
 - **`ChangeMoved` for the local head is said when a change that review knew gets another local commit**, also when it had none, and not when its checkout goes.
 - **A local head is fetched for its count alone**, while its change is followed, when its commits past the read mark are not counted, and when it is not the pushed head: the files stay the pushed head's until step 22.
   It is fetched with the branch the change is compared with, so a change with no base gets no count.

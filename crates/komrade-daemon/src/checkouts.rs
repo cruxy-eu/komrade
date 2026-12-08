@@ -4,14 +4,15 @@
 //! under its project, with its sessions and the branch it has checked out attached.
 //! It searches nothing itself: it reads the workspace cache and the session registry, as the overview does,
 //! when it is first followed and again each time the overview says that what it knows changed.
-//! With each branch it states the commit that the branch is at and the date of that commit, read in the git
-//! directory of its clone, once for each clone: it reads no worktree.
+//! With each branch it states the commit that the branch is at and the date of that commit, read with gitoxide in
+//! the git directory of its clone, once for each clone: it reads no worktree.
 
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use komrade_api_spec::Event;
+use komrade_git::{GitBackend, GitoxideBackend};
 use komrade_kernel::{Repository, SessionId};
 use komrade_machine::workspace::{ProjectDir, Workspace, WorkspaceCache, WorkspaceWorktree};
 use komrade_machine::{Client, DefaultContext, ListSessionsOpts, SessionEntry};
@@ -201,43 +202,34 @@ struct BranchHead {
     at: Timestamp,
 }
 
-/// The head of each branch of each clone in `repositories`, by the clone's git directory and the branch's name.
-/// A clone whose branches cannot be listed has none.
+/// The head of each branch of each clone in `repositories`, by the clone's git directory and the branch's name,
+/// read with gitoxide. A clone whose branches cannot be read has none.
 fn heads(
     repositories: &HashMap<PathBuf, Repository>,
 ) -> HashMap<PathBuf, HashMap<String, BranchHead>> {
     repositories
         .keys()
         .filter_map(|clone| {
-            let listing = komrade_git::command::run_git_at(
-                clone,
-                &[
-                    "for-each-ref",
-                    "--format=%(refname:lstrip=2) %(objectname) %(committerdate:iso-strict)",
-                    "refs/heads",
-                ],
-            )
-            .ok()?;
-            Some((clone.clone(), branch_heads(&listing)))
+            let git = GitoxideBackend::open(Some(clone), HashMap::new()).ok()?;
+            Some((clone.clone(), branch_heads(&git)))
         })
         .collect()
 }
 
-/// The head of each branch in what `git for-each-ref` listed: a line for each branch, with its name, its commit
-/// and the date of that commit. A line that is none of those is left out.
-fn branch_heads(listing: &str) -> HashMap<String, BranchHead> {
-    listing
-        .lines()
-        .filter_map(|line| {
-            let mut words = line.split(' ');
-            let (name, commit, at) = (words.next()?, words.next()?, words.next()?);
-            let head = BranchHead {
-                commit: CommitId::new(commit).ok()?,
-                at: chrono::DateTime::parse_from_rfc3339(at)
-                    .ok()?
-                    .with_timezone(&chrono::Utc),
+/// The head of each local branch that `git` reads, by the branch's name.
+/// A branch at what is no commit, or at a moment that is none, is left out.
+fn branch_heads(git: &impl GitBackend) -> HashMap<String, BranchHead> {
+    let Ok(heads) = git.branch_heads() else {
+        return HashMap::new();
+    };
+    heads
+        .into_iter()
+        .filter_map(|head| {
+            let read = BranchHead {
+                commit: CommitId::new(&head.commit).ok()?,
+                at: chrono::DateTime::from_timestamp(head.committed_at, 0)?,
             };
-            Some((name.to_owned(), head))
+            Some((head.branch, read))
         })
         .collect()
 }
@@ -529,12 +521,13 @@ mod tests {
     const COMMIT: &str = "1111111111111111111111111111111111111111";
 
     #[test]
-    fn the_heads_of_the_branches_of_a_clone_are_read_from_what_git_lists() {
-        let listing = format!(
-            "feature/one {COMMIT} 2026-11-30T10:02:00+01:00\nmain not-a-commit 2026-11-30T09:00:00Z\n"
-        );
+    fn the_heads_of_the_branches_of_a_clone_are_what_git_reads_with_their_commit_dates() {
+        let committed_at = chrono::Utc.with_ymd_and_hms(2026, 11, 30, 9, 2, 0).unwrap();
+        let git = komrade_git::MockGitBackend::new(PathBuf::from(CLONE))
+            .with_branch_head("feature/one", COMMIT, committed_at.timestamp())
+            .with_branch_head("main", "not-a-commit", committed_at.timestamp());
 
-        let heads = branch_heads(&listing);
+        let heads = branch_heads(&git);
 
         assert_eq!(
             heads,
@@ -542,7 +535,7 @@ mod tests {
                 "feature/one".to_owned(),
                 BranchHead {
                     commit: CommitId::new(COMMIT).unwrap(),
-                    at: chrono::Utc.with_ymd_and_hms(2026, 11, 30, 9, 2, 0).unwrap(),
+                    at: committed_at,
                 },
             )])
         );
