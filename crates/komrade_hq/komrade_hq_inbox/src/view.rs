@@ -4,8 +4,8 @@ use komrade_hq_shell::RowId;
 use komrade_kernel::SessionId;
 use komrade_review_api::{Checks, Concern, Group, ReadState, Row, Source};
 
-use crate::arrange::{self, Attached, DisplayOptions, Filter, Listing, Show};
-use crate::state::{InboxState, Menu, SelectedRow};
+use crate::arrange::{self, Attached, ChangedIn, DisplayOptions, Filter, Listing, Show};
+use crate::state::{InboxState, LEFT_OUT, Menu, SelectedRow};
 
 /// The inbox as the window shows it: the list, and the selected row above the code.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -21,6 +21,8 @@ pub struct InboxView {
     pub all: usize,
     /// The button of Display options, and its menu while it is open.
     pub display: DisplayView,
+    /// The last line of the list, while the time filter leaves an item out.
+    pub left_out: Option<LeftOut>,
     /// The search, while there is one.
     pub search: Option<SearchView>,
     /// The groups that have a row to list, in the order of review.
@@ -39,6 +41,18 @@ pub struct DisplayView {
     pub open: bool,
     /// Whether the button is lit: Display options leave an item out.
     pub lit: bool,
+}
+
+/// The last line of the list: what the time filter leaves out, which Enter on it widens one step.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LeftOut {
+    /// How many items are not shown.
+    pub items: usize,
+    /// How many of them are unread.
+    pub unread: usize,
+    /// The window of time they are older than.
+    pub changed_in: ChangedIn,
+    pub selected: bool,
 }
 
 /// The dot of an unread item, with how many things are new when review knows it.
@@ -87,6 +101,8 @@ pub struct RowView {
     /// The title of its pull request, when the row is not called by it.
     pub detail: Option<String>,
     pub badges: Vec<String>,
+    /// Whether a search found it outside the window of time, which lists it all the same.
+    pub outside: bool,
     pub session: Option<SessionId>,
     /// How the checks of its pull request stand, when it has checks.
     pub checks: Option<ChecksMark>,
@@ -181,7 +197,9 @@ pub struct Strip {
 pub(crate) fn of(inbox: &InboxState) -> (InboxView, Option<SelectedRow>) {
     let words = inbox.words();
     let display = inbox.display();
-    let listed = arrange::listed(inbox.inbox(), inbox.listing(&words));
+    let listing = inbox.listing(&words);
+    let listed = arrange::listed(inbox.inbox(), listing);
+    let (items_left_out, unread_left_out) = arrange::left_out(inbox.inbox(), listing);
     let items_under = |filter: Filter| {
         let listing = Listing {
             filter,
@@ -194,7 +212,7 @@ pub(crate) fn of(inbox: &InboxState) -> (InboxView, Option<SelectedRow>) {
     };
     let groups: Vec<GroupView> = listed
         .iter()
-        .map(|(group, items)| group_view(group, items, inbox.selected()))
+        .map(|(group, items)| group_view(group, items, listing))
         .collect();
     let rows_in_the_inbox = arrange::every_row(inbox.inbox()).count();
     let empty = match (rows_in_the_inbox, groups.is_empty()) {
@@ -220,8 +238,14 @@ pub(crate) fn of(inbox: &InboxState) -> (InboxView, Option<SelectedRow>) {
         display: DisplayView {
             options: display,
             open: inbox.menu() == Menu::Open,
-            lit: display.show != Show::Everything,
+            lit: display.show != Show::Everything || items_left_out > 0,
         },
+        left_out: (items_left_out > 0).then(|| LeftOut {
+            items: items_left_out,
+            unread: unread_left_out,
+            changed_in: display.changed_in,
+            selected: inbox.selected() == Some(LEFT_OUT),
+        }),
         search: inbox.search().map(|query| SearchView {
             query: query.to_owned(),
         }),
@@ -248,10 +272,12 @@ fn crumbs(selected: Option<(&Group, &Row)>) -> Vec<String> {
     crumbs
 }
 
-fn group_view(group: &Group, items: &[&Row], selected: Option<&str>) -> GroupView {
+fn group_view(group: &Group, items: &[&Row], listing: Listing<'_>) -> GroupView {
     let mut rows = Vec::new();
     for item in items {
-        draw(item, &[], selected, &mut rows);
+        let first = rows.len();
+        draw(item, &[], listing.selected, &mut rows);
+        rows[first].outside = listing.found_outside(item);
     }
     GroupView {
         id: group.id.clone(),
@@ -278,6 +304,7 @@ fn draw(row: &Row, guides: &[Guide], selected: Option<&str>, rows: &mut Vec<RowV
             .filter(|pull_request| pull_request.title != row.title)
             .map(|pull_request| pull_request.title.clone()),
         badges: row.badges.clone(),
+        outside: false,
         session: row.session().cloned(),
         checks: pull_request
             .and_then(|pull_request| checks(pull_request.checks).map(|checks| checks.mark)),

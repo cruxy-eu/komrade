@@ -3,7 +3,7 @@
 use komrade_control_api::{Revision, RunId, Snapshot, StreamMessage};
 use komrade_hq::hq::{Command, Effect, Event, Hq, Input, Routed, fixtures, route};
 use komrade_hq_change::{ChangeCommand, ChangeEvent, ChangeInput, ChangeView, Subject};
-use komrade_hq_inbox::{DisplayOptions, Filter, InboxCommand, InboxEvent, SelectedRow, Show};
+use komrade_hq_inbox::{DisplayOptions, Filter, InboxCommand, InboxEvent, SelectedRow};
 use komrade_hq_shell::{
     ChangeRef, Connection, FilePath, Focus, Refusal, RowId, ShellInput, Timestamp, UnreadCounts,
 };
@@ -219,9 +219,15 @@ fn every_pull_request_of_the_fixtures_has_files_that_read_and_no_other_row_has()
 fn the_tasks_look_at_the_change_of_the_selected_row_and_at_none_when_no_row_is_selected() {
     let mut hq = listing_all();
     let changes = komrade_hq_inbox::fixtures::changes();
-    let (first, second) = (&changes[0], &changes[1]);
+    let named = |branch: &str| {
+        changes
+            .iter()
+            .find(|named| named.change.branch == branch)
+            .expect("a row of the fixtures names the branch")
+    };
+    let (first, second) = (named("feature/api/operations"), named("main"));
 
-    // The first row of the inbox is selected as soon as there is one.
+    // The first row of the inbox, the item that changed last, is selected as soon as there is one.
     let arrived = hq.handle(Input::Review(fixtures::snapshot()), morning());
     assert_eq!(
         arrived,
@@ -375,11 +381,13 @@ fn no_key_is_bound_by_two_features_where_the_keys_are() {
 #[test]
 fn the_hints_name_the_keys_that_move_before_the_keys_that_act() {
     let mut hq = over_the_fixtures();
-    assert_eq!(
-        caps(&hq),
-        ["J", "K", "/"],
-        "the first row has no pull request"
-    );
+    let main = komrade_hq_inbox::fixtures::changes()
+        .into_iter()
+        .find(|named| named.change.branch == "main")
+        .expect("a row of the fixtures is on main")
+        .row;
+    in_the_inbox(&mut hq, InboxCommand::SelectRow { row: main });
+    assert_eq!(caps(&hq), ["J", "K", "/"], "its row has no pull request");
 
     in_the_inbox(&mut hq, InboxCommand::NextRow);
     assert_eq!(caps(&hq), ["J", "K", "N", "P", "/", "X"]);
@@ -484,12 +492,12 @@ fn counting_what_is_here_follows_both_streams_again_with_it_and_keeps_the_settin
             Effect::Follow { unread: UnreadCounts::Here },
             Effect::LookAt { change: Some(_), unread: UnreadCounts::Here },
             Effect::Keep(kept),
-        ] if kept.display == DisplayOptions { unread_counts: here, show: Show::Everything }
+        ] if kept.display == DisplayOptions { unread_counts: here, ..DisplayOptions::default() }
     ));
     let settings = komrade_hq::settings::Settings {
         display: DisplayOptions {
             unread_counts: here,
-            show: Show::Everything,
+            ..DisplayOptions::default()
         },
     };
     let started = Hq::with_settings(settings);

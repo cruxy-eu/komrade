@@ -3,6 +3,7 @@
 //!
 //! ```toml
 //! [display]
+//! changed_in = "last-month"
 //! unread_counts = "here"
 //! show = "with-pull-request"
 //! ```
@@ -10,7 +11,7 @@
 //! A line that is missing has its default, so a file of an earlier build reads.
 
 use exn::ResultExt;
-use komrade_hq_inbox::{DisplayOptions, Show};
+use komrade_hq_inbox::{ChangedIn, DisplayOptions, Show};
 use komrade_hq_shell::UnreadCounts;
 use serde::{Deserialize, Serialize};
 
@@ -42,6 +43,12 @@ impl Settings {
         let kept: Kept = toml::from_str(text).or_raise(|| SettingsError::Unreadable)?;
         Ok(Self {
             display: DisplayOptions {
+                changed_in: match kept.display.changed_in {
+                    KeptChangedIn::LastDay => ChangedIn::LastDay,
+                    KeptChangedIn::LastWeek => ChangedIn::LastWeek,
+                    KeptChangedIn::LastMonth => ChangedIn::LastMonth,
+                    KeptChangedIn::AnyTime => ChangedIn::AnyTime,
+                },
                 unread_counts: match kept.display.unread_counts {
                     KeptUnreadCounts::Pushed => UnreadCounts::Pushed,
                     KeptUnreadCounts::Here => UnreadCounts::Here,
@@ -62,6 +69,12 @@ impl Settings {
     pub fn write(&self) -> exn::Result<String, SettingsError> {
         let kept = Kept {
             display: KeptDisplay {
+                changed_in: match self.display.changed_in {
+                    ChangedIn::LastDay => KeptChangedIn::LastDay,
+                    ChangedIn::LastWeek => KeptChangedIn::LastWeek,
+                    ChangedIn::LastMonth => KeptChangedIn::LastMonth,
+                    ChangedIn::AnyTime => KeptChangedIn::AnyTime,
+                },
                 unread_counts: match self.display.unread_counts {
                     UnreadCounts::Pushed => KeptUnreadCounts::Pushed,
                     UnreadCounts::Here => KeptUnreadCounts::Here,
@@ -85,8 +98,19 @@ struct Kept {
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
 struct KeptDisplay {
+    changed_in: KeptChangedIn,
     unread_counts: KeptUnreadCounts,
     show: KeptShow,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum KeptChangedIn {
+    LastDay,
+    #[default]
+    LastWeek,
+    LastMonth,
+    AnyTime,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -112,6 +136,7 @@ mod tests {
     fn here_with_pull_requests() -> Settings {
         Settings {
             display: DisplayOptions {
+                changed_in: ChangedIn::LastMonth,
                 unread_counts: UnreadCounts::Here,
                 show: Show::WithPullRequest,
             },
@@ -126,7 +151,7 @@ mod tests {
 
         assert_eq!(
             text,
-            "[display]\nunread_counts = \"here\"\nshow = \"with-pull-request\"\n"
+            "[display]\nchanged_in = \"last-month\"\nunread_counts = \"here\"\nshow = \"with-pull-request\"\n"
         );
         assert_eq!(Settings::read(&text).unwrap(), settings);
     }
