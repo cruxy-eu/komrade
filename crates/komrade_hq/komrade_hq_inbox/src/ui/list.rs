@@ -8,16 +8,16 @@ use gpui::{
     Stateful, StyledText, Svg, Window, div, prelude::*, px,
 };
 use gpui_component::input::{Enter, Escape, Input, MoveDown};
-use komrade_hq_shell::{Connection, Focus, Timestamp, command_for};
+use komrade_hq_shell::{Connection, Focus, Timestamp, UnreadCounts, command_for};
 use komrade_hq_theme::bits::{Choice, chip, nothing};
 use komrade_hq_theme::{Icon, Theme};
 
 use super::{Around, InboxPane, Run};
-use crate::Filter;
 use crate::keymap::KEYMAP;
 use crate::state::InboxCommand;
-use crate::view::{ChecksMark, Empty, GroupView, Guide, InboxView, RowIcon, RowView};
+use crate::view::{ChecksMark, DisplayView, Empty, GroupView, Guide, InboxView, RowIcon, RowView};
 use crate::words;
+use crate::{Filter, Show};
 
 /// The width of the inbox of the mockup.
 pub const WIDTH: f32 = 330.;
@@ -64,6 +64,7 @@ pub(super) fn list(
             header.into_iter().chain(rows).collect::<Vec<AnyElement>>()
         }));
     div()
+        .relative()
         .w(px(WIDTH))
         .flex_none()
         .flex()
@@ -92,6 +93,12 @@ pub(super) fn list(
             .into_any_element(),
         })
         .child(sources(inbox, theme, around.now, around.zone))
+        .children(
+            inbox
+                .display
+                .open
+                .then(|| display_options(inbox.display, theme, run)),
+        )
 }
 
 /// The head of the list: its name, its two views, and the search.
@@ -115,46 +122,163 @@ fn head(inbox: &InboxView, theme: &Theme, run: &Run) -> impl IntoElement + use<>
         .border_color(theme.line)
         .child(div().font_weight(FontWeight::SEMIBOLD).child("Inbox"))
         .child(
+            chip(
+                format!("Unread {}", inbox.unread),
+                choice(Filter::Unread),
+                theme,
+            )
+            .id("show-unread")
+            .cursor_pointer()
+            .on_click(show(Filter::Unread, run)),
+        )
+        .child(
             chip(format!("All {}", inbox.all), choice(Filter::All), theme)
                 .id("show-all")
                 .cursor_pointer()
                 .on_click(show(Filter::All, run)),
         )
         .child(
-            chip(
-                format!("Pull requests {}", inbox.with_pull_request),
-                choice(Filter::PullRequests),
-                theme,
-            )
-            .id("show-pull-requests")
-            .cursor_pointer()
-            .on_click(show(Filter::PullRequests, run)),
-        )
-        .child(
-            div()
-                .id("search-the-inbox")
+            header_button("search-the-inbox", Icon::Search, searching, theme)
                 .ml_auto()
-                .w(px(26.))
-                .h(px(24.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(5.))
-                .border_1()
-                .cursor_pointer()
-                .map(|button| {
-                    if searching {
-                        button.bg(theme.select).border_color(theme.line_2)
-                    } else {
-                        button.border_color(gpui::transparent_black())
-                    }
-                })
-                .child(Icon::Search.in_colour(if searching { theme.text } else { theme.muted }))
                 .on_click({
                     let run = Rc::clone(run);
                     move |_, window, cx| run(InboxCommand::OpenSearch, window, cx)
                 }),
         )
+        .child(
+            header_button(
+                "display-options",
+                Icon::Filter,
+                inbox.display.open || inbox.display.lit,
+                theme,
+            )
+            .on_click({
+                let run = Rc::clone(run);
+                move |_, window, cx| run(InboxCommand::ToggleDisplayOptions, window, cx)
+            }),
+        )
+}
+
+/// A button of the header of the list, with its icon, lit while what it does is in effect.
+fn header_button(id: &'static str, icon: Icon, lit: bool, theme: &Theme) -> Stateful<Div> {
+    div()
+        .id(id)
+        .w(px(26.))
+        .h(px(24.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(5.))
+        .border_1()
+        .cursor_pointer()
+        .map(|button| {
+            if lit {
+                button.bg(theme.select).border_color(theme.line_2)
+            } else {
+                button.border_color(gpui::transparent_black())
+            }
+        })
+        .child(icon.in_colour(if lit { theme.text } else { theme.muted }))
+}
+
+/// The menu of Display options, under the button that opens it: each line a setting of the app, with its values.
+fn display_options(display: DisplayView, theme: &Theme, run: &Run) -> impl IntoElement + use<> {
+    let counts = |counts: UnreadCounts| {
+        let run = Rc::clone(run);
+        move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+            run(InboxCommand::CountUnread { counts }, window, cx);
+        }
+    };
+    let show = |show: Show| {
+        let run = Rc::clone(run);
+        move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+            run(InboxCommand::ShowItems { show }, window, cx);
+        }
+    };
+    let options = display.options;
+    div()
+        .absolute()
+        .top(px(40.))
+        .right(px(8.))
+        .w(px(250.))
+        .flex()
+        .flex_col()
+        .gap(px(2.))
+        .p(px(8.))
+        .rounded(px(7.))
+        .border_1()
+        .border_color(theme.line_2)
+        .bg(theme.panel_2)
+        .text_size(theme.small_size)
+        .child(menu_title("Unread counts", theme))
+        .child(
+            menu_choice(
+                "unread-counts-pushed",
+                words::unread_counts(UnreadCounts::Pushed),
+                options.unread_counts == UnreadCounts::Pushed,
+                theme,
+            )
+            .on_click(counts(UnreadCounts::Pushed)),
+        )
+        .child(
+            menu_choice(
+                "unread-counts-here",
+                words::unread_counts(UnreadCounts::Here),
+                options.unread_counts == UnreadCounts::Here,
+                theme,
+            )
+            .on_click(counts(UnreadCounts::Here)),
+        )
+        .child(menu_title("Show", theme))
+        .child(
+            menu_choice(
+                "show-everything",
+                words::show(Show::Everything),
+                options.show == Show::Everything,
+                theme,
+            )
+            .on_click(show(Show::Everything)),
+        )
+        .child(
+            menu_choice(
+                "show-with-pull-request",
+                words::show(Show::WithPullRequest),
+                options.show == Show::WithPullRequest,
+                theme,
+            )
+            .on_click(show(Show::WithPullRequest)),
+        )
+}
+
+fn menu_title(title: &str, theme: &Theme) -> Div {
+    div()
+        .px(px(6.))
+        .pt(px(4.))
+        .text_size(theme.fine_size)
+        .text_color(theme.faint)
+        .child(title.to_owned())
+}
+
+/// One value of a line of the menu, marked while it is the one in effect.
+fn menu_choice(id: &'static str, label: &str, chosen: bool, theme: &Theme) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .px(px(6.))
+        .py(px(3.))
+        .rounded(px(5.))
+        .cursor_pointer()
+        .hover(|style| style.bg(theme.hover))
+        .text_color(if chosen { theme.text } else { theme.text_2 })
+        .child(
+            div()
+                .w(px(12.))
+                .flex_none()
+                .children(chosen.then(|| Icon::Check.in_colour(theme.accent))),
+        )
+        .child(label.to_owned())
 }
 
 /// What a click on the view `filter` does.
@@ -249,7 +373,7 @@ fn group_header(group: &GroupView, title: &str, theme: &Theme) -> impl IntoEleme
 
 fn row(row: &RowView, theme: &Theme, run: &Run) -> Stateful<Div> {
     let name = row.id.clone();
-    let title_colour = if row.selected {
+    let title_colour = if row.selected || row.dot.is_some() {
         theme.text
     } else {
         theme.text_2
@@ -285,6 +409,12 @@ fn row(row: &RowView, theme: &Theme, run: &Run) -> Stateful<Div> {
             let run = Rc::clone(run);
             move |_, window, cx| run(InboxCommand::SelectRow { row: name.clone() }, window, cx)
         })
+        .child(
+            div().w(px(6.)).flex_none().children(
+                row.dot
+                    .map(|_| div().size(px(6.)).rounded_full().bg(theme.accent)),
+            ),
+        )
         .children(row.guides.iter().map(|guide| self::guide(*guide, theme)))
         .child(
             div()
@@ -307,8 +437,18 @@ fn row(row: &RowView, theme: &Theme, run: &Run) -> Stateful<Div> {
                 .min_w_0()
                 .truncate()
                 .text_color(title_colour)
+                .when(row.dot.is_some(), |title| {
+                    title.font_weight(FontWeight::MEDIUM)
+                })
                 .child(title(row, theme)),
         )
+        .children(row.dot.and_then(|dot| dot.new).map(|new| {
+            div()
+                .flex_none()
+                .text_size(theme.fine_size)
+                .text_color(theme.accent)
+                .child(words::new_commits(new))
+        }))
         .children(row.badges.iter().map(|badge| {
             div()
                 .flex_none()

@@ -12,8 +12,10 @@ use komrade_hq_change::{
 use komrade_hq_inbox::{InboxCommand, InboxEvent, InboxInput, InboxMessage, InboxState, InboxView};
 use komrade_hq_shell::{
     ChangeRef, Connection, Focus, Hint, Refusal, Shell, ShellEffect, ShellInput, Stream, Timestamp,
-    command_for, in_order,
+    UnreadCounts, command_for, in_order,
 };
+
+use crate::settings::Settings;
 
 /// What reaches the app.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -60,15 +62,22 @@ pub enum Command {
 /// What the tasks of the app do for its state.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Effect {
-    /// Open the live stream of review, and try until it opens.
-    /// Each try that fails comes back as [`Input::StreamRefused`], and each message as [`Input::Review`].
-    Follow,
+    /// Open the stream of the inbox for the head `unread`, in the place of the one that is followed, and try until
+    /// it opens. Each try that fails comes back as [`Input::StreamRefused`], and each message as [`Input::Review`].
+    Follow { unread: UnreadCounts },
     /// Ask review to ask its forges now.
     Refresh,
-    /// Follow the stream of this change in the place of the one that is followed, or follow none.
-    /// It is how review learns which change I look at. Each message comes back as [`Input::Change`],
+    /// Follow the stream of this change, with the head `unread`, in the place of the one that is followed, or
+    /// follow none. It is how review learns which change I look at. Each message comes back as [`Input::Change`],
     /// a try that fails as [`Input::ChangeRefused`], and the end of an open stream as [`Input::ChangeEnded`].
-    LookAt(Option<ChangeRef>),
+    LookAt {
+        change: Option<ChangeRef>,
+        unread: UnreadCounts,
+    },
+    /// Set the read mark of `change` to `head`.
+    MarkRead { change: ChangeRef, head: String },
+    /// Keep these settings in `hq.toml`, in the place of the ones that are kept.
+    Keep(Settings),
 }
 
 /// What a feature said happened.
@@ -78,12 +87,13 @@ pub enum Event {
     Change(ChangeEvent),
 }
 
-/// An input of the shell or of one feature.
+/// An input of the shell or of one feature, or what the tasks of the app do.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Routed {
     Shell(ShellInput),
     Inbox(InboxInput),
     Change(ChangeInput),
+    Task(Effect),
 }
 
 /// What an event becomes: the inputs of the shell and of the features that it concerns.
@@ -116,7 +126,18 @@ pub fn route(event: Event) -> Vec<Routed> {
         Event::Inbox(InboxEvent::SearchLeft) => {
             vec![Routed::Shell(ShellInput::Focused(Focus::Commands))]
         }
+        Event::Inbox(InboxEvent::DisplayOptionsChanged(display)) => {
+            // The streams are followed with the head that counts, and the change reads the one it was opened at.
+            vec![
+                Routed::Shell(ShellInput::Counted(display.unread_counts)),
+                Routed::Change(ChangeInput::Counted(display.unread_counts)),
+                Routed::Task(Effect::Keep(Settings { display })),
+            ]
+        }
         Event::Change(ChangeEvent::FileOpened { .. }) => Vec::new(),
+        Event::Change(ChangeEvent::Read { change, head }) => {
+            vec![Routed::Task(Effect::MarkRead { change, head })]
+        }
     }
 }
 
@@ -150,6 +171,18 @@ impl Hq {
     /// A window that holds nothing yet, and whose stream is not open.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// A window as [`new`](Self::new) is, with the settings that the app kept.
+    pub fn with_settings(settings: Settings) -> Self {
+        let counting = settings.display.unread_counts;
+        let mut change = ChangeState::new();
+        change.handle(ChangeInput::Counted(counting));
+        Self {
+            shell: Shell::counting(counting),
+            inbox: InboxState::with_display(settings.display),
+            change,
+        }
     }
 
     /// Takes in one input at the moment `now`, and returns what the tasks of the app have to do.
@@ -221,15 +254,21 @@ impl Hq {
         match routed {
             Routed::Shell(input) => {
                 let asked = self.shell.handle(input, now);
+                let unread = self.shell.unread_counts();
                 effects.extend(asked.into_iter().map(|effect| match effect {
-                    ShellEffect::Follow(Stream::Inbox) => Effect::Follow,
-                    ShellEffect::Follow(Stream::Change) => {
-                        Effect::LookAt(self.shell.looking().cloned())
-                    }
+                    ShellEffect::Follow(Stream::Inbox) => Effect::Follow { unread },
+                    ShellEffect::Follow(Stream::Change) => Effect::LookAt {
+                        change: self.shell.looking().cloned(),
+                        unread,
+                    },
                     // Review asks its forges for the inbox and for every followed change with one operation.
                     ShellEffect::Refresh(Stream::Inbox | Stream::Change) => Effect::Refresh,
-                    ShellEffect::LookAt(change) => Effect::LookAt(change),
+                    ShellEffect::LookAt(change) => Effect::LookAt { change, unread },
                 }));
+                Vec::new()
+            }
+            Routed::Task(effect) => {
+                effects.push(effect);
                 Vec::new()
             }
             Routed::Inbox(input) => {

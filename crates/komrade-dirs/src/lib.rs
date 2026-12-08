@@ -111,6 +111,11 @@ impl KomradeDirs {
         self.data.join("review").join("clones")
     }
 
+    /// The settings of komrade HQ, the desktop app: its Display options among them.
+    pub fn hq_settings(&self) -> PathBuf {
+        self.config.join("hq.toml")
+    }
+
     /// The workspace of the daemon: the database in which komrade keeps what it must not lose.
     pub fn workspace_database(&self) -> PathBuf {
         self.data.join("workspace.db")
@@ -173,6 +178,7 @@ mod tests {
         assert_eq!(dirs.repo_codes(), Path::new("/k/state/repo-codes"));
         assert_eq!(dirs.review_clones(), Path::new("/k/data/review/clones"));
         assert_eq!(dirs.workspace_database(), Path::new("/k/data/workspace.db"));
+        assert_eq!(dirs.hq_settings(), Path::new("/k/config/hq.toml"));
     }
 
     #[test]

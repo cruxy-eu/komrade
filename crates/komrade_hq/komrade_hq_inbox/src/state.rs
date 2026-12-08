@@ -1,10 +1,10 @@
 //! The state of the inbox: what review said, where the selection is, and what is listed.
 
 use komrade_control_api::{Revision, RunId, StreamMessage};
-use komrade_hq_shell::{ChangeRef, Focus, Hint, RowId};
+use komrade_hq_shell::{ChangeRef, Focus, Hint, RowId, UnreadCounts};
 use komrade_review_api::{Inbox, InboxChange};
 
-use crate::arrange::{self, Filter};
+use crate::arrange::{self, DisplayOptions, Filter, Listing, Show};
 use crate::keymap::{self, Searching};
 use crate::view::{self, InboxView};
 
@@ -39,6 +39,12 @@ pub enum InboxCommand {
     CloseSearch,
     /// List the items that `filter` keeps.
     Show { filter: Filter },
+    /// Open the menu of Display options, or close it.
+    ToggleDisplayOptions,
+    /// Work out the read state of each item against this head.
+    CountUnread { counts: UnreadCounts },
+    /// List the items that `show` keeps, whatever the filter.
+    ShowItems { show: Show },
 }
 
 /// What happened in the inbox that the rest of the app may care about.
@@ -50,6 +56,9 @@ pub enum InboxEvent {
     SearchEntered,
     /// The keys left the search field.
     SearchLeft,
+    /// A line of Display options is another value: the app keeps them, and follows review with the head that
+    /// counts.
+    DisplayOptionsChanged(DisplayOptions),
 }
 
 /// The selected row, as the rest of the app knows it.
@@ -68,6 +77,14 @@ struct Held {
     revision: Revision,
 }
 
+/// Whether the menu of Display options is open.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum Menu {
+    #[default]
+    Closed,
+    Open,
+}
+
 /// The state of the inbox of one window.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InboxState {
@@ -76,6 +93,9 @@ pub struct InboxState {
     /// The name of the selected row.
     selected: Option<String>,
     filter: Filter,
+    display: DisplayOptions,
+    /// Whether the menu of Display options is open.
+    menu: Menu,
     /// The words of the search as I wrote them, while there is one.
     search: Option<String>,
     /// What the window shows, as of the last input.
@@ -91,13 +111,20 @@ impl Default for InboxState {
 }
 
 impl InboxState {
-    /// An inbox that holds nothing yet.
+    /// An inbox that holds nothing yet, with Display options as they start.
     pub fn new() -> Self {
+        Self::with_display(DisplayOptions::default())
+    }
+
+    /// An inbox that holds nothing yet, with Display options as the app kept them.
+    pub fn with_display(display: DisplayOptions) -> Self {
         let mut inbox = Self {
             inbox: Inbox::default(),
             held: None,
             selected: None,
-            filter: Filter::All,
+            filter: Filter::default(),
+            display,
+            menu: Menu::default(),
             search: None,
             view: InboxView::default(),
             said: None,
@@ -148,6 +175,15 @@ impl InboxState {
         self.filter
     }
 
+    /// Display options, as they are now.
+    pub fn display(&self) -> DisplayOptions {
+        self.display
+    }
+
+    pub(crate) fn menu(&self) -> Menu {
+        self.menu
+    }
+
     pub(crate) fn search(&self) -> Option<&str> {
         self.search.as_deref()
     }
@@ -161,7 +197,17 @@ impl InboxState {
     }
 
     fn listed_rows(&self) -> Vec<String> {
-        arrange::listed_rows(&self.inbox, self.filter, &self.words())
+        arrange::listed_rows(&self.inbox, self.listing(&self.words()))
+    }
+
+    /// What decides which items are listed now, with `words` as the words of the search.
+    pub(crate) fn listing<'a>(&'a self, words: &'a [String]) -> Listing<'a> {
+        Listing {
+            filter: self.filter,
+            show: self.display.show,
+            words,
+            selected: self.selected.as_deref(),
+        }
     }
 
     /// Takes in a message of review. A change that is not later than what the inbox holds is left out,
@@ -222,6 +268,24 @@ impl InboxState {
             }
             InboxCommand::Show { filter } => {
                 self.keeping_the_selection(|inbox| inbox.filter = filter);
+            }
+            InboxCommand::ToggleDisplayOptions => {
+                self.menu = match self.menu {
+                    Menu::Closed => Menu::Open,
+                    Menu::Open => Menu::Closed,
+                };
+            }
+            InboxCommand::CountUnread { counts } => {
+                if counts != self.display.unread_counts {
+                    self.display.unread_counts = counts;
+                    events.push(InboxEvent::DisplayOptionsChanged(self.display));
+                }
+            }
+            InboxCommand::ShowItems { show } => {
+                if show != self.display.show {
+                    self.keeping_the_selection(|inbox| inbox.display.show = show);
+                    events.push(InboxEvent::DisplayOptionsChanged(self.display));
+                }
             }
         }
     }

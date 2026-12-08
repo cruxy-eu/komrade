@@ -12,7 +12,8 @@ use komrade_control_api::{Revision, RunId, Snapshot, StreamMessage};
 use komrade_hq_shell::{ChangeRef, RowId};
 use komrade_kernel::{Repository, SessionId};
 use komrade_review_api::{
-    Attachment, Checks, Concern, Group, Inbox, PullRequest, Row, Source, SourceStatus, Timestamp,
+    Attachment, Checks, Concern, Group, Inbox, PullRequest, ReadState, Row, Source, SourceStatus,
+    Timestamp,
 };
 
 use crate::InboxMessage;
@@ -129,12 +130,14 @@ fn gadgets() -> Group {
         branch: "feature/orders/parcels",
         base: "feature/api/operations",
         checks: RUNNING,
+        state: ReadState::Unread { new: None },
         ..Change::of(GADGETS)
     };
     let operations = Change {
         number: 104,
         title: "feat(api): operations, errors and a live stream",
         branch: "feature/api/operations",
+        state: ReadState::Unread { new: Some(2) },
         ..Change::of(GADGETS)
     };
     let selection = Change {
@@ -142,6 +145,7 @@ fn gadgets() -> Group {
         title: "fix(list): keep the selection when a row disappears",
         branch: "fix/list/selection",
         checks: NO_CHECKS,
+        state: ReadState::Unread { new: Some(1) },
         ..Change::of(GADGETS)
     };
     let deps = Change {
@@ -184,6 +188,7 @@ fn gizmos() -> Group {
         number: 412,
         title: "feat(fetch): fail a fetch after N records",
         branch: "feature/fetch/fail",
+        state: ReadState::Unread { new: Some(3) },
         ..Change::of(GIZMOS)
     };
     let revision = Change {
@@ -214,6 +219,7 @@ fn widgets() -> Group {
         title: "fix(backup): resume from the last committed offset",
         branch: "fix/backup/resume",
         checks: FAILED,
+        state: ReadState::Unread { new: None },
         ..Change::of(WIDGETS)
     };
     let notes = Change {
@@ -221,6 +227,7 @@ fn widgets() -> Group {
         title: "docs: the release notes of 0.19.4",
         branch: "docs/release-notes",
         checks: NO_CHECKS,
+        state: ReadState::Unread { new: Some(1) },
         ..Change::of(WIDGETS)
     };
     project(
@@ -252,6 +259,8 @@ struct Change {
     draft: bool,
     checks: Checks,
     concern: Concern,
+    /// How I stand with it, as review would say it for the head that counts.
+    state: ReadState,
 }
 
 impl Change {
@@ -268,6 +277,7 @@ impl Change {
             draft: false,
             checks: PASSED,
             concern: Concern::OpenedByMe,
+            state: ReadState::Read,
         }
     }
 
@@ -310,7 +320,7 @@ impl Change {
         Row {
             id: format!("worktree:{path}"),
             title: name.to_owned(),
-            state: None,
+            state: Some(self.state),
             badges: Vec::new(),
             attachments,
             children: Vec::new(),
@@ -334,7 +344,7 @@ impl Change {
         Row {
             id: format!("branch:{}:{}", self.repository, self.branch),
             title: self.title.to_owned(),
-            state: None,
+            state: Some(self.state),
             badges: Vec::new(),
             attachments: self.attachments(stack),
             children: Vec::new(),
@@ -348,7 +358,7 @@ fn worktree(repository: &str, name: &str, branch: &str) -> Row {
     Row {
         id: format!("worktree:{path}"),
         title: name.to_owned(),
-        state: None,
+        state: Some(ReadState::Read),
         badges: Vec::new(),
         attachments: vec![
             Attachment::Worktree { path },

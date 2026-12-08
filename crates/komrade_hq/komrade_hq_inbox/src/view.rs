@@ -2,10 +2,10 @@
 
 use komrade_hq_shell::RowId;
 use komrade_kernel::SessionId;
-use komrade_review_api::{Checks, Concern, Group, Row, Source};
+use komrade_review_api::{Checks, Concern, Group, ReadState, Row, Source};
 
-use crate::arrange::{self, Attached, Filter};
-use crate::state::{InboxState, SelectedRow};
+use crate::arrange::{self, Attached, DisplayOptions, Filter, Listing, Show};
+use crate::state::{InboxState, Menu, SelectedRow};
 
 /// The inbox as the window shows it: the list, and the selected row above the code.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -15,10 +15,12 @@ pub struct InboxView {
     /// The selected row on one line, or nothing while no row is selected.
     pub strip: Option<Strip>,
     pub filter: Filter,
-    /// How many rows the inbox has.
+    /// How many items `Unread` lists, with the search and Display options as they are.
+    pub unread: usize,
+    /// How many items `All` lists, with the search and Display options as they are.
     pub all: usize,
-    /// How many of them have a pull request.
-    pub with_pull_request: usize,
+    /// The button of Display options, and its menu while it is open.
+    pub display: DisplayView,
     /// The search, while there is one.
     pub search: Option<SearchView>,
     /// The groups that have a row to list, in the order of review.
@@ -27,6 +29,22 @@ pub struct InboxView {
     pub empty: Option<Empty>,
     /// Where the inbox was learned from, each with how current it is.
     pub sources: Vec<Source>,
+}
+
+/// The button of Display options at the right of the header of the list, and the menu it opens.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct DisplayView {
+    pub options: DisplayOptions,
+    /// Whether the menu is open.
+    pub open: bool,
+    /// Whether the button is lit: Display options leave an item out.
+    pub lit: bool,
+}
+
+/// The dot of an unread item, with how many things are new when review knows it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Dot {
+    pub new: Option<u32>,
 }
 
 /// The search of the inbox.
@@ -63,6 +81,9 @@ pub struct RowView {
     /// The number of its pull request.
     pub number: Option<u64>,
     pub title: String,
+    /// The dot of a row that is unread, for the head that counts. A row that is read, or has nothing to read,
+    /// has none.
+    pub dot: Option<Dot>,
     /// The title of its pull request, when the row is not called by it.
     pub detail: Option<String>,
     pub badges: Vec<String>,
@@ -159,13 +180,24 @@ pub struct Strip {
 /// What the window shows of `inbox`, and its selected row as the rest of the app knows it.
 pub(crate) fn of(inbox: &InboxState) -> (InboxView, Option<SelectedRow>) {
     let words = inbox.words();
-    let listed = arrange::listed(inbox.inbox(), inbox.filter(), &words);
+    let display = inbox.display();
+    let listed = arrange::listed(inbox.inbox(), inbox.listing(&words));
+    let items_under = |filter: Filter| {
+        let listing = Listing {
+            filter,
+            ..inbox.listing(&words)
+        };
+        arrange::listed(inbox.inbox(), listing)
+            .iter()
+            .map(|(_, items)| items.len())
+            .sum()
+    };
     let groups: Vec<GroupView> = listed
         .iter()
         .map(|(group, items)| group_view(group, items, inbox.selected()))
         .collect();
-    let all = arrange::every_row(inbox.inbox()).count();
-    let empty = match (all, groups.is_empty()) {
+    let rows_in_the_inbox = arrange::every_row(inbox.inbox()).count();
+    let empty = match (rows_in_the_inbox, groups.is_empty()) {
         (0, _) => Some(Empty::NoRows),
         (_, true) => Some(Empty::NoneKept),
         (_, false) => None,
@@ -183,10 +215,13 @@ pub(crate) fn of(inbox: &InboxState) -> (InboxView, Option<SelectedRow>) {
         crumbs: crumbs(selected),
         strip: selected.map(|(_, row)| strip(row)),
         filter: inbox.filter(),
-        all,
-        with_pull_request: arrange::every_row(inbox.inbox())
-            .filter(|row| row.pull_request().is_some())
-            .count(),
+        unread: items_under(Filter::Unread),
+        all: items_under(Filter::All),
+        display: DisplayView {
+            options: display,
+            open: inbox.menu() == Menu::Open,
+            lit: display.show != Show::Everything,
+        },
         search: inbox.search().map(|query| SearchView {
             query: query.to_owned(),
         }),
@@ -235,6 +270,10 @@ fn draw(row: &Row, guides: &[Guide], selected: Option<&str>, rows: &mut Vec<RowV
         icon: icon(row),
         number: pull_request.map(|pull_request| pull_request.number),
         title: row.title.clone(),
+        dot: match row.state {
+            Some(ReadState::Unread { new }) => Some(Dot { new }),
+            Some(ReadState::Read) | None => None,
+        },
         detail: pull_request
             .filter(|pull_request| pull_request.title != row.title)
             .map(|pull_request| pull_request.title.clone()),

@@ -13,7 +13,7 @@ use komrade_control_server::{ControlPlane, ControlServer, ControlServerConfigura
 use komrade_hq::follow::{self, Arrived, Effects, FollowConfiguration};
 use komrade_hq::hq::{Command, Hq, Input, View};
 use komrade_hq_change::{ChangeView, FetchFailure};
-use komrade_hq_inbox::InboxCommand;
+use komrade_hq_inbox::{Filter, InboxCommand};
 use komrade_hq_shell::Connection;
 use komrade_kernel::Repository;
 use komrade_review::{
@@ -158,6 +158,7 @@ fn serve_with_clones(
     let (review, _events) = ReviewServer::start(memory, RunId::from_random_bits(run));
     let mut plane = ControlPlane::new(ControlServerConfiguration::default());
     plane.mount(review.clone()).unwrap();
+    plane.mount_subject(review.inboxes()).unwrap();
     plane.mount_subject(review).unwrap();
     ControlServer::start(plane, UnixListener::bind(socket).unwrap())
 }
@@ -206,6 +207,11 @@ impl App {
             inputs,
         };
         app.take(Input::WindowOpened, nine());
+        // The scenarios are about rows whatever I read of them.
+        let all = Command::Inbox(InboxCommand::Show {
+            filter: Filter::All,
+        });
+        app.take(Input::Command(all), nine());
         app
     }
 

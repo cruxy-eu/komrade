@@ -3,8 +3,10 @@
 use std::collections::BTreeMap;
 
 use komrade_control_api::{Revision, RunId, StreamMessage};
-use komrade_hq_shell::{ChangeRef, FilePath, Focus, Hint, RowId};
-use komrade_review_api::{ChangeContent, ChangeFiles, ContentChange, FetchFailure};
+use komrade_hq_shell::{ChangeRef, FilePath, Focus, Hint, RowId, UnreadCounts};
+use komrade_review_api::{
+    ChangeContent, ChangeFiles, ContentChange, FetchFailure, Heads, HeadsNow, ReadState,
+};
 use komrade_review_diff::Layout;
 
 use crate::files::{DiffStyle, Files, ReadFiles, UnseenLines};
@@ -63,6 +65,8 @@ pub enum ChangeInput {
     },
     /// The code has room for `columns` columns of its font.
     CodeResized { columns: u32 },
+    /// This head counts as unread from now on: the streams of the changes are followed with it.
+    Counted(UnreadCounts),
     /// Something I did, by a key or a click.
     Command(ChangeCommand),
 }
@@ -87,6 +91,9 @@ pub enum ChangeCommand {
 pub enum ChangeEvent {
     /// I came to the file at `path` of the row `row`: its diff is what the window shows.
     FileOpened { row: RowId, path: FilePath },
+    /// I opened `change`, which was unread, so I read it up to `head`: the commit of the head that counts, or of the
+    /// one head it has.
+    Read { change: ChangeRef, head: String },
 }
 
 /// What the state holds of one change: which state of it review said, and its files as they were read.
@@ -97,6 +104,8 @@ struct Held {
     files: HeldFiles,
     /// The lines that are new since my last look.
     unseen: Vec<UnseenLines>,
+    /// Its heads, and how I stand with it for the head that counts, as its stream last said them.
+    heads: HeadsNow,
 }
 
 /// How the files of a change stand, with the ones that are there read once.
@@ -123,6 +132,10 @@ impl Held {
         match message {
             StreamMessage::Snapshot(snapshot) | StreamMessage::Resync(snapshot) => {
                 self.said = Some((snapshot.run, snapshot.revision));
+                self.heads = HeadsNow {
+                    heads: snapshot.state.heads,
+                    state: snapshot.state.state,
+                };
                 self.take_files(snapshot.state.files)
             }
             StreamMessage::Change(change) => {
@@ -135,12 +148,17 @@ impl Held {
                 *revision = change.revision;
                 match change.change {
                     ContentChange::FilesChanged(files) => self.take_files(files),
-                    // What the inbox says of the change is drawn from the inbox, and so is how I stand with it.
-                    ContentChange::PullRequestChanged(_) | ContentChange::HeadsChanged(_) => false,
+                    // What the inbox says of the change is drawn from the inbox.
+                    ContentChange::PullRequestChanged(_) => false,
+                    ContentChange::HeadsChanged(heads) => {
+                        self.heads = heads;
+                        false
+                    }
                     // No row names the change any more. Should one name it again, its stream says each part
                     // of it again, so nothing is held of it until then.
                     ContentChange::Left => {
                         self.unseen.clear();
+                        self.heads = HeadsNow::default();
                         std::mem::take(&mut self.files) != HeldFiles::NotSaid
                     }
                 }
@@ -204,6 +222,11 @@ pub struct ChangeState {
     laid_out: u64,
     /// The row and the file that the last event said I came to.
     said: Option<(RowId, FilePath)>,
+    /// The head that counts as unread.
+    counting: UnreadCounts,
+    /// The change I opened and did not read yet: opening a change reads it once its stream says which head it
+    /// is at.
+    opening: Option<ChangeRef>,
 }
 
 impl Default for ChangeState {
@@ -225,6 +248,8 @@ impl ChangeState {
             view: ChangeView::NoSelection,
             laid_out: 0,
             said: None,
+            counting: UnreadCounts::default(),
+            opening: None,
         }
     }
 
@@ -232,6 +257,9 @@ impl ChangeState {
     pub fn handle(&mut self, input: ChangeInput) -> Vec<ChangeEvent> {
         match input {
             ChangeInput::Show(subject) => {
+                if subject.change() != self.subject.change() {
+                    self.opening = subject.change().cloned();
+                }
                 if subject != self.subject {
                     // A row opens on its first file.
                     if subject.row() != self.subject.row() {
@@ -258,16 +286,33 @@ impl ChangeState {
             ChangeInput::CodeResized { columns } => {
                 self.keeping_the_layout(|change| change.code_columns = Some(columns));
             }
+            ChangeInput::Counted(counting) => self.counting = counting,
             ChangeInput::Command(command) => self.run(command),
         }
+        let mut events: Vec<ChangeEvent> = self.read_on_opening().into_iter().collect();
         let at = self.at();
-        if at == self.said {
-            return Vec::new();
+        if at != self.said {
+            self.said.clone_from(&at);
+            events.extend(at.map(|(row, path)| ChangeEvent::FileOpened { row, path }));
         }
-        self.said.clone_from(&at);
-        at.map(|(row, path)| ChangeEvent::FileOpened { row, path })
-            .into_iter()
-            .collect()
+        events
+    }
+
+    /// The change I opened, read up to its head, once its stream says how I stand with it.
+    /// A change that is read already, or has no head to read, is read by opening it too: nothing is said then.
+    fn read_on_opening(&mut self) -> Option<ChangeEvent> {
+        let change = self.opening.as_ref()?;
+        let held = self.held.get(change)?;
+        held.said?;
+        let opened = self.opening.take()?;
+        if !matches!(held.heads.state, Some(ReadState::Unread { .. })) {
+            return None;
+        }
+        let head = counted(&held.heads.heads, self.counting)?;
+        Some(ChangeEvent::Read {
+            change: opened,
+            head,
+        })
     }
 
     /// What the window shows of the change now.
@@ -432,4 +477,17 @@ impl ChangeState {
         self.file = Some(file.view.path.clone());
         self.renew_the_diff();
     }
+}
+
+/// The commit of the head that counts as unread when `counting` does, or of the other one when the change has only
+/// that.
+fn counted(heads: &Heads, counting: UnreadCounts) -> Option<String> {
+    let (first, second) = match counting {
+        UnreadCounts::Pushed => (&heads.pushed, &heads.local),
+        UnreadCounts::Here => (&heads.local, &heads.pushed),
+    };
+    first
+        .as_ref()
+        .or(second.as_ref())
+        .map(|head| head.commit.clone())
 }

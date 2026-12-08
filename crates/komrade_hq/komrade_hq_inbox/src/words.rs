@@ -1,13 +1,14 @@
-//! What the view of the inbox says in words: how current each source is, the checks and the stack of a row, and
-//! why a pull request concerns me.
+//! What the view of the inbox says in words: how current each source is, the checks and the stack of a row,
+//! why a pull request concerns me, what is new on an unread row, and the values of Display options.
 //!
 //! A moment is written in the zone of the offset that is handed in: the window knows the zone, and this does not.
 
 use chrono::FixedOffset;
-use komrade_hq_shell::Timestamp;
 use komrade_hq_shell::words::moment;
+use komrade_hq_shell::{Timestamp, UnreadCounts};
 use komrade_review_api::{Concern, ForgeError, Source, SourceStatus};
 
+use crate::arrange::Show;
 use crate::view::{ChecksView, StackView};
 
 /// One source of the inbox with how current it is: `GitHub · as of 14:02`.
@@ -53,6 +54,27 @@ pub fn concern(concern: Concern) -> &'static str {
         Concern::OpenedByMe => "opened by me",
         Concern::AsksMyReview => "asks my review",
     }
+}
+
+/// A value of the line "Unread counts" of Display options.
+pub fn unread_counts(counts: UnreadCounts) -> &'static str {
+    match counts {
+        UnreadCounts::Pushed => "What is pushed",
+        UnreadCounts::Here => "What is here",
+    }
+}
+
+/// A value of the line "Show" of Display options.
+pub fn show(show: Show) -> &'static str {
+    match show {
+        Show::Everything => "Everything",
+        Show::WithPullRequest => "Only with a pull request",
+    }
+}
+
+/// How many commits are new since I read a change, beside its dot.
+pub fn new_commits(new: u32) -> String {
+    format!("{new} new")
 }
 
 #[cfg(test)]

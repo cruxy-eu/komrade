@@ -2,15 +2,15 @@
 
 use komrade_control_api::{Change, Revision, RunId, Snapshot, StreamMessage};
 use komrade_hq_inbox::{
-    BranchView, ChecksMark, ChecksView, Empty, Filter, Guide, InboxCommand, InboxEvent, InboxInput,
-    InboxMessage, InboxState, InboxView, KEYMAP, RowIcon, SearchView, SelectedRow, StackView,
-    fixtures,
+    BranchView, ChecksMark, ChecksView, DisplayOptions, Dot, Empty, Filter, Guide, InboxCommand,
+    InboxEvent, InboxInput, InboxMessage, InboxState, InboxView, KEYMAP, RowIcon, RowView,
+    SearchView, SelectedRow, Show, StackView, fixtures,
 };
-use komrade_hq_shell::{ChangeRef, Focus, RowId, command_for};
+use komrade_hq_shell::{ChangeRef, Focus, RowId, UnreadCounts, command_for};
 use komrade_kernel::SessionId;
 use komrade_review_api::{
-    Attachment, Checks, Concern, Group, Inbox, InboxChange, PullRequest, Row, Source, SourceStatus,
-    Timestamp,
+    Attachment, Checks, Concern, Group, Inbox, InboxChange, PullRequest, ReadState, Row, Source,
+    SourceStatus, Timestamp,
 };
 
 const WIDGETS: &str = "github.com/acme/widgets";
@@ -24,6 +24,9 @@ const SCRATCH: &str = "scratch";
 
 /// The number of the pull request on the branch of [`LOGIN`].
 const LOGIN_PULL_REQUEST: u64 = 12;
+
+/// How many commits an unread row has past my read mark.
+const NEW_COMMITS: u32 = 2;
 
 const FIRST_REVISION: u64 = 1;
 const SECOND_REVISION: u64 = 2;
@@ -107,8 +110,17 @@ fn group_changed(revision: u64, group: Group) -> InboxMessage {
 }
 
 /// An inbox that holds `groups`, as the first snapshot of a stream brought them.
-fn holding(groups: Vec<Group>) -> InboxState {
+/// An inbox that holds nothing yet, listing `All`: most scenarios are about rows that have nothing to read.
+fn listing_all() -> InboxState {
     let mut inbox = InboxState::new();
+    inbox.handle(InboxInput::Command(InboxCommand::Show {
+        filter: Filter::All,
+    }));
+    inbox
+}
+
+fn holding(groups: Vec<Group>) -> InboxState {
+    let mut inbox = listing_all();
     inbox.handle(InboxInput::Review(snapshot(groups)));
     inbox
 }
@@ -142,6 +154,10 @@ fn listed(view: &InboxView) -> Vec<&str> {
         .collect()
 }
 
+fn rows(view: &InboxView) -> impl Iterator<Item = &RowView> {
+    view.groups.iter().flat_map(|group| &group.rows)
+}
+
 fn selected(view: &InboxView) -> Option<&str> {
     view.groups
         .iter()
@@ -152,7 +168,7 @@ fn selected(view: &InboxView) -> Option<&str> {
 
 #[test]
 fn an_inbox_that_heard_nothing_yet_has_no_row_and_no_selection() {
-    let inbox = InboxState::new();
+    let inbox = listing_all();
 
     let view = inbox.view();
     assert_eq!(view.empty, Some(Empty::NoRows));
@@ -162,7 +178,7 @@ fn an_inbox_that_heard_nothing_yet_has_no_row_and_no_selection() {
 
 #[test]
 fn a_snapshot_selects_its_first_row_and_says_so() {
-    let mut inbox = InboxState::new();
+    let mut inbox = listing_all();
 
     let events = inbox.handle(InboxInput::Review(snapshot(vec![
         group(GADGETS_GROUP, "acme/gadgets", vec![row("one")]),
@@ -423,7 +439,7 @@ fn a_change_of_another_run_counts_from_the_snapshot_of_that_run() {
 
 #[test]
 fn a_change_before_any_snapshot_is_left_out() {
-    let mut inbox = InboxState::new();
+    let mut inbox = listing_all();
 
     inbox.handle(InboxInput::Review(group_changed(
         FIRST_REVISION,
@@ -508,7 +524,7 @@ fn a_search_that_keeps_nothing_says_so_and_closing_it_lists_everything_again() {
     let view = inbox.view();
     assert_eq!(view.empty, Some(Empty::NoneKept));
     assert_eq!(view.strip, None);
-    assert_eq!(view.all, 3, "the inbox still has its rows");
+    assert_eq!(view.all, 0, "the numbers count what is listed");
 
     command(&mut inbox, InboxCommand::CloseSearch);
     let view = inbox.view();
@@ -713,7 +729,7 @@ fn a_pull_request_on_a_row_that_names_no_branch_is_in_no_repository_that_the_row
         attachments: vec![Attachment::PullRequest(pull_request(7, "Scratch", "robin"))],
         ..row(SCRATCH)
     };
-    let mut inbox = InboxState::new();
+    let mut inbox = listing_all();
 
     let events = inbox.handle(InboxInput::Review(snapshot(vec![group(
         WIDGETS_GROUP,
@@ -730,7 +746,67 @@ fn a_pull_request_on_a_row_that_names_no_branch_is_in_no_repository_that_the_row
 }
 
 #[test]
-fn the_filter_of_pull_requests_keeps_an_item_with_one_on_any_of_its_rows() {
+fn unread_keeps_an_item_that_is_unread_or_has_an_unread_row_under_it_and_all_keeps_every_one() {
+    let unread_under = Row {
+        state: Some(ReadState::Unread { new: None }),
+        ..row("unread under")
+    };
+    let item = Row {
+        state: Some(ReadState::Read),
+        children: vec![unread_under],
+        ..row("read with an unread one under it")
+    };
+    let unread = Row {
+        state: Some(ReadState::Unread {
+            new: Some(NEW_COMMITS),
+        }),
+        ..row("unread")
+    };
+    let mut inbox = InboxState::new();
+    inbox.handle(InboxInput::Review(snapshot(vec![group(
+        WIDGETS_GROUP,
+        "acme/widgets",
+        vec![row("nothing to read"), item, unread],
+    )])));
+
+    let view = inbox.view();
+    assert_eq!(view.filter, Filter::Unread);
+    assert_eq!(
+        listed(view),
+        ["read with an unread one under it", "unread under", "unread"]
+    );
+    assert_eq!((view.unread, view.all), (2, 3), "the items each view lists");
+    let dots: Vec<Option<Dot>> = rows(view).map(|row| row.dot).collect();
+    assert_eq!(
+        dots,
+        [
+            None,
+            Some(Dot { new: None }),
+            Some(Dot {
+                new: Some(NEW_COMMITS)
+            })
+        ]
+    );
+
+    command(
+        &mut inbox,
+        InboxCommand::Show {
+            filter: Filter::All,
+        },
+    );
+    assert_eq!(
+        listed(inbox.view()),
+        [
+            "nothing to read",
+            "read with an unread one under it",
+            "unread under",
+            "unread"
+        ]
+    );
+}
+
+#[test]
+fn display_options_show_only_the_items_with_a_pull_request_and_say_what_changed() {
     let under = Row {
         attachments: vec![Attachment::PullRequest(pull_request(7, "Below", "robin"))],
         ..row("has one")
@@ -744,32 +820,57 @@ fn the_filter_of_pull_requests_keeps_an_item_with_one_on_any_of_its_rows() {
         "acme/widgets",
         vec![row("has none"), item],
     )]);
-    let view = inbox.view();
-    assert_eq!((view.all, view.with_pull_request), (3, 1));
-    assert_eq!(view.filter, Filter::All);
+    assert!(!inbox.view().display.lit);
 
-    command(
+    let opened = command(&mut inbox, InboxCommand::ToggleDisplayOptions);
+    let shown = command(
         &mut inbox,
-        InboxCommand::Show {
-            filter: Filter::PullRequests,
+        InboxCommand::ShowItems {
+            show: Show::WithPullRequest,
+        },
+    );
+    let again = command(
+        &mut inbox,
+        InboxCommand::ShowItems {
+            show: Show::WithPullRequest,
+        },
+    );
+    let counted = command(
+        &mut inbox,
+        InboxCommand::CountUnread {
+            counts: UnreadCounts::Here,
         },
     );
 
     let view = inbox.view();
+    assert_eq!(opened, []);
+    assert!(view.display.open && view.display.lit);
     assert_eq!(listed(view), ["has one under it", "has one"]);
-    assert_eq!(selected(view), Some("has one under it"));
-    assert_eq!((view.all, view.with_pull_request), (3, 1));
-
-    command(
-        &mut inbox,
-        InboxCommand::Show {
-            filter: Filter::All,
-        },
-    );
+    assert_eq!(view.all, 1);
+    let with_pull_requests = DisplayOptions {
+        unread_counts: UnreadCounts::Pushed,
+        show: Show::WithPullRequest,
+    };
     assert_eq!(
-        listed(inbox.view()),
-        ["has none", "has one under it", "has one"]
+        shown,
+        [
+            InboxEvent::DisplayOptionsChanged(with_pull_requests),
+            InboxEvent::Selected(Some(SelectedRow {
+                row: RowId::new("has one under it"),
+                change: None,
+            })),
+        ]
     );
+    assert_eq!(again, [], "the same value changes nothing");
+    assert_eq!(
+        counted,
+        [InboxEvent::DisplayOptionsChanged(DisplayOptions {
+            unread_counts: UnreadCounts::Here,
+            ..with_pull_requests
+        })]
+    );
+    let kept = InboxState::with_display(inbox.display());
+    assert_eq!(kept.display(), inbox.display());
 }
 
 #[test]
@@ -1044,7 +1145,7 @@ fn the_fixtures_are_an_inbox_as_review_states_one() {
     sorted.sort_unstable();
     assert_eq!(groups, sorted, "review lists its groups by their name");
 
-    let mut inbox = InboxState::new();
+    let mut inbox = listing_all();
     inbox.handle(InboxInput::Review(fixtures::snapshot()));
     let view = inbox.view();
     let mut names: Vec<&str> = view
@@ -1053,8 +1154,8 @@ fn the_fixtures_are_an_inbox_as_review_states_one() {
         .flat_map(|group| &group.rows)
         .map(|row| row.id.as_str())
         .collect();
-    assert_eq!(names.len(), view.all);
+    let rows = names.len();
     names.sort_unstable();
     names.dedup();
-    assert_eq!(names.len(), view.all, "no two rows have one name");
+    assert_eq!(names.len(), rows, "no two rows have one name");
 }
