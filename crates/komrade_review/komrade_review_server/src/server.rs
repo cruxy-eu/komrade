@@ -1,4 +1,5 @@
-//! The one task that owns review, and the handle through which the control server and the daemon reach it.
+//! The one task that owns review and the inbox, and the handle through which the control server and the daemon
+//! reach it.
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -12,11 +13,12 @@ use komrade_control_server::{
 use komrade_review::{
     Answer, ChangeId, Clones, FetchError, ForgeHost, HeadToFetch, Input, KnownPullRequestsStore,
     Output, PullRequestFeed, Request, RequestId, Review, ReviewConfig, ReviewEvent, ReviewStores,
-    RowSource, SourceId,
+    SourceId,
 };
 use komrade_review_api::{
     self as api, ChangeContent, ChangeName, Inbox, InboxChange, Refresh, ReviewOperation,
 };
+use komrade_review_inbox::{InboxProjection, RowSource, RowsStated};
 use tokio::sync::{mpsc, oneshot};
 
 use crate::ReviewContext;
@@ -49,6 +51,8 @@ impl ReviewEvents {
 /// What the task of review takes, one at a time.
 enum Message {
     Input(Input),
+    /// What a source of rows states: review is handed its branches, and then the inbox its rows.
+    Stated(SourceId, RowsStated),
     Request(Request, oneshot::Sender<Reply>),
     /// What one change is now, for a follower that starts. `None` is the answer for a change that review does not
     /// know.
@@ -75,14 +79,17 @@ impl ReviewServer {
     pub fn start<C: ReviewContext>(context: C, run: RunId) -> (Self, ReviewEvents) {
         let review = Review::new(ReviewConfig::new(
             context
-                .row_sources()
-                .iter()
-                .map(|(id, rows)| (id.clone(), rows.title.clone())),
-            context
                 .forges()
                 .iter()
                 .map(|(host, forge)| (host.clone(), forge.title.clone())),
         ));
+        let shown = InboxProjection::new(
+            context
+                .row_sources()
+                .iter()
+                .map(|(id, rows)| (id.clone(), rows.title.clone())),
+            review.changes(),
+        );
         let context = Arc::new(context);
         let (messages, inbox) = mpsc::unbounded_channel();
         let (emitted, events) = mpsc::unbounded_channel();
@@ -90,7 +97,7 @@ impl ReviewServer {
             snapshot: Mutex::new(Snapshot {
                 run,
                 revision: Revision::INITIAL,
-                state: wire::inbox(review.inbox()),
+                state: wire::inbox(shown.inbox()),
             }),
             publisher: Publisher::new(),
             changes: SubjectPublisher::new(),
@@ -113,6 +120,7 @@ impl ReviewServer {
         let task = Task {
             context,
             review,
+            shown,
             live: Arc::clone(&live),
             emitted,
             pending: BTreeMap::new(),
@@ -195,10 +203,14 @@ impl SubjectServer for ReviewServer {
     }
 }
 
-/// The task that owns review: it hands review one input at a time, and carries out what review returns.
+/// The task that owns review and the inbox: it hands review one input at a time, carries out what review returns,
+/// hands the inbox what a source of rows states and each event of review, and publishes the inbox when that
+/// made it another one.
 struct Task<C> {
     context: Arc<C>,
     review: Review,
+    /// The inbox. It hears review here, in the order in which review said things, and misses nothing.
+    shown: InboxProjection,
     live: Arc<Live>,
     emitted: mpsc::UnboundedSender<ReviewEvent>,
     pending: BTreeMap<RequestId, oneshot::Sender<Reply>>,
@@ -218,6 +230,19 @@ impl<C: ReviewContext> Task<C> {
         while let Some(message) = messages.recv().await {
             let input = match message {
                 Message::Input(input) => input,
+                Message::Stated(source, stated) => {
+                    // The inbox is published once, when it has the rows too: with the branches alone it would
+                    // show a pull request of one of them as a change that no checkout has.
+                    let branches = stated.branches();
+                    self.take(Input::BranchesStated {
+                        source: source.clone(),
+                        stated: branches,
+                    })
+                    .await;
+                    self.shown.stated(&source, stated);
+                    self.publish_the_inbox();
+                    continue;
+                }
                 Message::Request(request, answer) => {
                     let id = RequestId::new(self.next_request);
                     self.next_request += 1;
@@ -234,9 +259,25 @@ impl<C: ReviewContext> Task<C> {
         }
     }
 
+    /// Hands review `input`, carries out what it returns, and publishes the inbox when what review said
+    /// made it another one.
     async fn handle(&mut self, input: Input) {
+        self.take(input).await;
+        self.publish_the_inbox();
+    }
+
+    /// Hands review `input`, and carries out what it returns. The inbox hears each event among it.
+    async fn take(&mut self, input: Input) {
         for output in self.review.handle(input, chrono::Utc::now()) {
             self.carry_out(output).await;
+        }
+    }
+
+    /// Works the inbox out again when it heard something, and publishes it when it is another one.
+    fn publish_the_inbox(&mut self) {
+        if let Some(inbox) = self.shown.settle(self.review.changes()) {
+            let inbox = wire::inbox(inbox);
+            self.publish(inbox);
         }
     }
 
@@ -291,7 +332,6 @@ impl<C: ReviewContext> Task<C> {
                     tracing::warn!(host = %known.host(), error = ?error, "what a forge last said could not be kept");
                 }
             }
-            Output::Publish(inbox) => self.publish(wire::inbox(&inbox)),
             Output::PublishChange { change, update } => {
                 let revision = self.change_revisions.entry(change.clone()).or_default();
                 *revision = revision.next();
@@ -302,6 +342,8 @@ impl<C: ReviewContext> Task<C> {
                 );
             }
             Output::Emit(event) => {
+                // The inbox first, and then whoever the daemon routes it to.
+                self.shown.heard(&event);
                 let _ = self.emitted.send(event);
             }
             Output::Answer { id, answer } => {
@@ -397,7 +439,7 @@ async fn fetch<C: ReviewContext>(
     let _ = messages.send(Message::Input(input));
 }
 
-/// Hands review what the source of rows `source` states, each time it does, until review is gone.
+/// Hands the task what the source of rows `source` states, each time it does, until review is gone.
 async fn follow_rows<C: ReviewContext>(
     context: Arc<C>,
     source: SourceId,
@@ -407,11 +449,11 @@ async fn follow_rows<C: ReviewContext>(
         return;
     };
     loop {
-        let input = Input::RowsStated {
-            source: source.clone(),
-            stated: rows.source.next().await,
-        };
-        if messages.send(Message::Input(input)).is_err() {
+        let stated = rows.source.next().await;
+        if messages
+            .send(Message::Stated(source.clone(), stated))
+            .is_err()
+        {
             return;
         }
     }

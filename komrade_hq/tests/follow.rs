@@ -17,11 +17,11 @@ use komrade_hq_inbox::InboxCommand;
 use komrade_hq_shell::Connection;
 use komrade_kernel::Repository;
 use komrade_review::{
-    Attachment, BranchName, ChangeDiff, ChangeId, Checks, Commit, CommitId, CommitRange, Concern,
-    FetchSource, ForgeHost, GroupId, PullRequestNumber, PullRequestSummary, RowId, RowsStated,
-    SourceId, StatedGroup, StatedRow, Timestamp,
+    BranchName, ChangeDiff, ChangeId, Checks, Commit, CommitId, CommitRange, Concern, FetchSource,
+    ForgeHost, PullRequestNumber, PullRequestSummary, SourceId, Timestamp,
 };
 use komrade_review_client::SourceStatus;
+use komrade_review_inbox::{Attachment, GroupId, RowId, RowsStated, StatedGroup, StatedRow};
 use komrade_review_memory::{MemoryClones, MemoryFeed, MemoryHead, MemoryRows, MemoryStores};
 use komrade_review_server::{ReviewContext, ReviewServer, Titled};
 use tempfile::TempDir;

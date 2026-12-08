@@ -1,9 +1,13 @@
 //! The edge of review inside a daemon.
 //!
-//! One task owns review's state machine, `komrade_review::Review`: it hands it one input at a time,
-//! with the time, and carries out what it returns.
-//! It follows each source of rows and the feed of each forge, binds the operations of `komrade_review_api` to inputs,
-//! maps review's inbox to the wire's, and publishes each change under the next revision.
+//! One task owns review's state machine, `komrade_review::Review`, and the inbox,
+//! `komrade_review_inbox::InboxProjection`: it hands review one input at a time, with the time,
+//! and carries out what it returns.
+//! It follows each source of rows and the feed of each forge. What a source of rows states is read twice:
+//! review is handed its branches, and then the inbox its rows.
+//! Each event of review goes to the inbox first, and then out, so the inbox misses none.
+//! It binds the operations of `komrade_review_api` to inputs, maps the inbox to the wire's,
+//! and publishes each change of it under the next revision.
 //! It serves the stream of each change that someone follows: it tells review how many follow each,
 //! gives a follower what the change is now, and publishes what became of it under the next revision of that change.
 //! When review asks for a head, it asks the clones of the context on a task of its own, which fetches and reads
@@ -18,6 +22,7 @@
 //! | [`ReviewEvents`] | What review tells without being asked, for the daemon to put on its bus. |
 //!
 //! It names no bus and no other feature: the daemon routes review's events.
+//! Review never hears what the inbox shows.
 //!
 //! # IO
 //!

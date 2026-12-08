@@ -1,4 +1,4 @@
-//! The contracts of review in memory, for tests and for `komrade-dev`.
+//! The contracts of review and of its inbox in memory, for tests and for `komrade-dev`.
 //!
 //! | Type | Fills | With |
 //! |---|---|---|

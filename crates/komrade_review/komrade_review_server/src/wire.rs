@@ -1,11 +1,12 @@
-//! Review's types as the wire's: what `komrade_review_api` carries of each.
+//! The types of review and of the inbox as the wire's: what `komrade_review_api` carries of each.
 
 use komrade_review::{
-    Attachment, BranchName, ChangeContent, ChangeFiles, ChangeId, ChangeSummary, ChangeUpdate,
-    ChangedFile, Commit, Concern, FeedError, FetchError, FileStatus, FilesAtHead, Group, Inbox,
-    PullRequestSummary, RefreshError, Row, Source, SourceStatus, StackPlace,
+    BranchName, ChangeContent, ChangeFiles, ChangeId, ChangeSummary, ChangeUpdate, ChangedFile,
+    Commit, Concern, FeedError, FetchError, FileStatus, FilesAtHead, PullRequestSummary,
+    RefreshError, Source, SourceStatus, StackPlace,
 };
 use komrade_review_api as api;
+use komrade_review_inbox::{Attachment, Group, Inbox, Row};
 
 pub(crate) fn inbox(inbox: &Inbox) -> api::Inbox {
     api::Inbox {

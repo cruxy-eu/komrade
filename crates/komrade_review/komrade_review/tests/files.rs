@@ -91,8 +91,8 @@ fn fetched(scene: &Scene, change: &ChangeId, head: &str) -> Input {
     }
 }
 
-/// The scene of every scenario: a worktree on `feature/one` and one on `feature/two` of widgets,
-/// and what review holds once their rows were stated.
+/// The scene of every scenario: a checkout on `feature/one` and one on `feature/two` of widgets,
+/// and what review holds once their branches were stated.
 struct Stage {
     scene: Scene,
     review: Review,
@@ -106,16 +106,13 @@ impl Stage {
         let widgets = scene.widgets();
         let mut review = Review::new(config);
         review.handle(
-            Input::RowsStated {
-                source: Scene::sessions(),
-                stated: scene.rows(
-                    0,
-                    vec![
-                        scene.worktree(&widgets, "feature/one"),
-                        scene.worktree(&widgets, "feature/two"),
-                    ],
-                ),
-            },
+            scene.stated(
+                0,
+                vec![
+                    scene.checkout(&widgets, "feature/one"),
+                    scene.checkout(&widgets, "feature/two"),
+                ],
+            ),
             scene.at(0),
         );
         Self {
@@ -150,7 +147,7 @@ impl Stage {
     fn files(&self, change: &ChangeId) -> ChangeFiles {
         self.review
             .content(change)
-            .expect("a row names it")
+            .expect("a checkout has its branch")
             .files
             .clone()
     }

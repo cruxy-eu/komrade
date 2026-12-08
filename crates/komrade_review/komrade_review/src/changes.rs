@@ -1,42 +1,59 @@
-//! What review knows of the branches of every repository, and how they are stacked.
+//! The changes review knows, and how they are stacked.
 
 use std::collections::BTreeMap;
 
 use crate::change::ChangeId;
+use crate::checkout::StatedBranch;
 use crate::pull_request::PullRequestSummary;
-use crate::row::StackPlace;
 use crate::vocabulary::BranchName;
 
-/// A branch that review knows: one that a row names, or the head of a delivered pull request.
-#[derive(Debug, Clone, Default)]
-struct Known {
-    /// The branch it is compared with: the base of its pull request, and what a row says of it otherwise.
-    base: Option<BranchName>,
-    pull_request: Option<PullRequestSummary>,
+/// The place of a change in its stack: the changes that are stacked on each other, from a trunk up.
+///
+/// It is what the forge says of the pull request of the change, when the forge keeps stacks.
+/// Otherwise review counts it from the bases of the changes it knows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StackPlace {
+    /// The place in the stack, where 1 is the nearest to the trunk.
+    /// Review counts from the root of the stack down, each change before the ones stacked on it.
+    pub position: u32,
+    /// How many changes the stack has.
+    pub size: u32,
+    /// What names the stack on its forge, when the forge keeps it as one.
+    pub id: Option<String>,
 }
 
-/// The branches review knows, each with its pull request and its base, and which is stacked on which.
+/// What makes a change known, and what it is compared with.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Known {
+    /// The branch it is compared with: the base of its pull request, and what a checkout says of it otherwise.
+    pub(crate) base: Option<BranchName>,
+    pub(crate) pull_request: Option<PullRequestSummary>,
+}
+
+/// The changes review knows, each with its pull request and its base, and which is stacked on which.
 ///
-/// A branch is stacked on its base when that one is known and has a base itself.
-/// A branch whose base is not known is a trunk as far as review can tell, as `main` is:
+/// A change is known while a checkout has its branch, or a forge has an open pull request of it.
+/// A change is stacked on its base when that one is known and has a base itself.
+/// A change whose base is not known is a trunk as far as review can tell, as `main` is:
 /// nothing is stacked on it, or every branch of a repository would hang under its `main`.
-/// A cycle is cut: of the branches whose bases name each other, the one that sorts first is stacked on nothing.
+/// A cycle is cut: of the changes whose bases name each other, the one that sorts first is stacked on nothing.
 #[derive(Debug, Clone, Default)]
-pub(crate) struct Branches {
+pub(crate) struct KnownChanges {
     known: BTreeMap<ChangeId, Known>,
     parents: BTreeMap<ChangeId, ChangeId>,
 }
 
-impl Branches {
-    /// What the pull requests of the forges and the branches that rows name make known.
+impl KnownChanges {
+    /// What the pull requests of the forges and the branches that checkouts have make known.
     ///
     /// `pull_requests` are in the order of their numbers within a repository:
-    /// of two from one branch, into two bases, the one with the lowest number is the branch's.
+    /// of two from one branch, into two bases, the one with the lowest number is the change's.
     /// A pull request from a fork has its head branch in another repository, and does not count.
     /// Neither does one whose base is its own head branch.
+    /// Of the bases that checkouts state for one branch, the first one counts.
     pub(crate) fn new<'a>(
         pull_requests: impl IntoIterator<Item = &'a PullRequestSummary>,
-        named: impl IntoIterator<Item = (&'a ChangeId, Option<&'a BranchName>)>,
+        stated: impl IntoIterator<Item = &'a StatedBranch>,
     ) -> Self {
         let mut known: BTreeMap<ChangeId, Known> = BTreeMap::new();
         for pull_request in pull_requests {
@@ -52,32 +69,36 @@ impl Branches {
                 pull_request: Some(pull_request.clone()),
             });
         }
-        for (change, base) in named {
+        for StatedBranch { change, base } in stated {
             let branch = known.entry(change.clone()).or_default();
             if branch.base.is_none() {
-                branch.base = base.filter(|base| **base != change.branch).cloned();
+                branch.base = base.clone().filter(|base| *base != change.branch);
             }
         }
         let parents = parents(&known);
         Self { known, parents }
     }
 
-    /// The pull request of a branch, as the forge of its repository last delivered it.
+    /// Every change, by its repository and then by its branch, with what makes it known.
+    pub(crate) fn iter(&self) -> impl Iterator<Item = (&ChangeId, &Known)> {
+        self.known.iter()
+    }
+
+    pub(crate) fn get(&self, change: &ChangeId) -> Option<&Known> {
+        self.known.get(change)
+    }
+
+    /// The pull request of a change, as the forge of its repository last delivered it.
     pub(crate) fn pull_request(&self, change: &ChangeId) -> Option<&PullRequestSummary> {
         self.known.get(change)?.pull_request.as_ref()
     }
 
-    /// The branch that a branch is compared with, when it is known.
-    pub(crate) fn base(&self, change: &ChangeId) -> Option<&BranchName> {
-        self.known.get(change)?.base.as_ref()
-    }
-
-    /// The branches that `change` is stacked on, the nearest first.
+    /// The changes that `change` is stacked on, the nearest first.
     pub(crate) fn below(&self, change: &ChangeId) -> Vec<&ChangeId> {
         std::iter::successors(self.parents.get(change), |below| self.parents.get(*below)).collect()
     }
 
-    /// The branches that are stacked on `change` itself:
+    /// The changes that are stacked on `change` itself:
     /// by the number of their pull request, and the ones without after them, by branch.
     pub(crate) fn stacked_on(&self, change: &ChangeId) -> Vec<&ChangeId> {
         let mut stacked: Vec<&ChangeId> = self
@@ -93,11 +114,11 @@ impl Branches {
         stacked
     }
 
-    /// The place of `change` in its stack, or `None` for a branch that is stacked on nothing and has nothing
+    /// The place of `change` in its stack, or `None` for a change that is stacked on nothing and has nothing
     /// stacked on it.
     ///
-    /// It is the forge's, when the forge keeps the pull request of the branch in a stack.
-    /// Otherwise it is counted over the tree of the bases, from its root down, each branch before the ones
+    /// It is the forge's, when the forge keeps the pull request of the change in a stack.
+    /// Otherwise it is counted over the tree of the bases, from its root down, each change before the ones
     /// stacked on it.
     pub(crate) fn place(&self, change: &ChangeId) -> Option<StackPlace> {
         let kept = self
@@ -121,7 +142,7 @@ impl Branches {
         })
     }
 
-    /// `change` and every branch that is stacked on it, at any depth: each before the ones stacked on it.
+    /// `change` and every change that is stacked on it, at any depth: each before the ones stacked on it.
     fn with_the_stacked<'a>(&'a self, change: &'a ChangeId) -> Vec<&'a ChangeId> {
         let mut stack = vec![change];
         for stacked in self.stacked_on(change) {

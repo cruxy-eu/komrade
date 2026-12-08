@@ -3,14 +3,16 @@
 use std::path::PathBuf;
 
 use komrade_kernel::SessionId;
+use komrade_review::{
+    BranchName, BranchesStated, ChangeId, PullRequestSummary, StackPlace, StatedBranch, Timestamp,
+};
 
-use crate::change::ChangeId;
-use crate::pull_request::PullRequestSummary;
-use crate::vocabulary::{BranchName, GroupId, RowId, Timestamp};
+use crate::names::{GroupId, RowId};
 
 /// Something a row is about. A row needs none, and may have several, of any kind.
 ///
 /// The set is open: a new kind of thing is a new variant, and a row without it stays what it was.
+/// An attachment is a thing, and never how I stand with one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Attachment {
     /// A session that works on what the row shows.
@@ -27,21 +29,6 @@ pub enum Attachment {
     PullRequest(Box<PullRequestSummary>),
     /// The place of the row's branch in its stack. A branch that is in no stack has none.
     Stack(StackPlace),
-}
-
-/// The place of a branch in its stack: the branches that are stacked on each other, from a trunk up.
-///
-/// It is what the forge says of the pull request of the branch, when the forge keeps stacks.
-/// Otherwise review counts it from the bases of the branches it knows.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct StackPlace {
-    /// The place in the stack, where 1 is the nearest to the trunk.
-    /// Review counts from the root of the stack down, each branch before the ones stacked on it.
-    pub position: u32,
-    /// How many branches the stack has.
-    pub size: u32,
-    /// What names the stack on its forge, when the forge keeps it as one.
-    pub id: Option<String>,
 }
 
 /// The group a source puts a row in: a name that stays, and what to call it.
@@ -96,6 +83,25 @@ pub struct RowsStated {
     pub rows: Vec<StatedRow>,
 }
 
+impl RowsStated {
+    /// The branches that the rows of the set are about, for review: each with the base its source knows,
+    /// as of the same moment. Review hears these, and never a row.
+    pub fn branches(&self) -> BranchesStated {
+        BranchesStated {
+            as_of: self.as_of,
+            branches: self
+                .rows
+                .iter()
+                .filter_map(StatedRow::branch)
+                .map(|(change, base)| StatedBranch {
+                    change: change.clone(),
+                    base: base.cloned(),
+                })
+                .collect(),
+        }
+    }
+}
+
 /// The rows of one source as they were last stated, and the moment they were stated for.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct StatedRows {
@@ -124,5 +130,70 @@ impl StatedRows {
     /// Every row, in the order its source stated them.
     pub(crate) fn iter(&self) -> impl Iterator<Item = &StatedRow> {
         self.rows.iter()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::str::FromStr;
+
+    use chrono::TimeZone;
+    use komrade_kernel::Repository;
+
+    use super::*;
+
+    const WIDGETS: &str = "example.com/acme/widgets";
+
+    fn branch(name: &str, base: Option<&str>) -> Attachment {
+        Attachment::Branch {
+            change: ChangeId {
+                repository: Repository::from_str(WIDGETS).unwrap(),
+                branch: BranchName::new(name).unwrap(),
+            },
+            base: base.map(|base| BranchName::new(base).unwrap()),
+        }
+    }
+
+    #[test]
+    fn the_branches_of_a_set_are_the_first_one_of_each_row_with_its_base_as_of_the_same_moment() {
+        let as_of = chrono::Utc.with_ymd_and_hms(2026, 11, 30, 9, 0, 0).unwrap();
+        let on_a_branch = StatedRow {
+            attachments: vec![
+                Attachment::Worktree {
+                    path: PathBuf::from("/work/widgets/one"),
+                },
+                branch("feature/one", Some("main")),
+                branch("feature/other", None),
+            ],
+            ..StatedRow::new(RowId::new("worktree:/work/widgets/one"), "one")
+        };
+        let under_it = StatedRow {
+            parent: Some(on_a_branch.id.clone()),
+            attachments: vec![branch("feature/two", None)],
+            ..StatedRow::new(RowId::new("worktree:/work/widgets/two"), "two")
+        };
+        let with_nothing = StatedRow::new(RowId::new("note:1"), "a note");
+        let stated = RowsStated {
+            as_of,
+            rows: vec![on_a_branch, with_nothing, under_it],
+        };
+
+        let branches = stated.branches();
+
+        let named: Vec<(&str, Option<&str>)> = branches
+            .branches
+            .iter()
+            .map(|branch| {
+                (
+                    branch.change.branch.as_str(),
+                    branch.base.as_ref().map(BranchName::as_str),
+                )
+            })
+            .collect();
+        assert_eq!(branches.as_of, as_of);
+        assert_eq!(
+            named,
+            [("feature/one", Some("main")), ("feature/two", None)]
+        );
     }
 }

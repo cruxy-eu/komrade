@@ -25,7 +25,7 @@ pub trait ReviewStores: Send + Sync {
 /// What each forge last said, kept from one run to the next: a store of [`KnownPullRequests`], one root for
 /// each forge, by its host.
 ///
-/// The rows of a source are not kept anywhere: a source states them again when it is followed.
+/// What a source of checkouts states is not kept anywhere: a source states it again when it is followed.
 pub trait KnownPullRequestsStore: Send + Sync {
     /// Every root that is kept, in no order. A store that was never handed one has none.
     fn load(

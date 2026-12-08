@@ -1,12 +1,12 @@
 //! Scenarios about what review keeps of its forges from one run to the next:
-//! when it says to save a root, and what a run that starts from the kept roots shows.
+//! when it says to save a root, and what a run that starts from the kept roots knows.
 
 mod common;
 
-use common::{DEFAULT_BRANCH, NEXT_HEAD, Outline, Scene};
+use common::{DEFAULT_BRANCH, NEXT_HEAD, Scene};
 use komrade_review::{
-    CommitId, FeedError, ForgeHost, Input, KnownPullRequests, Output, PullRequestSummary, Review,
-    ReviewConfig, SourceStatus,
+    ChangeSummary, CommitId, FeedError, ForgeHost, Input, KnownPullRequests, Output,
+    PullRequestNumber, PullRequestSummary, Review, ReviewConfig, ReviewEvent, SourceStatus,
 };
 
 /// When the first run is told what its forge has, in minutes after the scenario started.
@@ -38,17 +38,35 @@ fn unreachable() -> FeedError {
     }
 }
 
-/// A run in which the worktree of `feature/one` is stated, at `minutes`.
-fn run_with_a_worktree(scene: &Scene, minutes: i64) -> Review {
+/// What review knows of the change of `feature/one`: its pull request, by its number, and how current its forge is.
+fn known_of_feature_one(
+    review: &Review,
+    scene: &Scene,
+) -> (Option<PullRequestNumber>, SourceStatus) {
+    let ChangeSummary {
+        pull_request,
+        forge,
+        ..
+    } = &review
+        .content(&scene.change(&scene.widgets(), "feature/one"))
+        .expect("a checkout has its branch")
+        .summary;
+    (
+        pull_request
+            .as_ref()
+            .map(|pull_request| pull_request.number),
+        forge.as_ref().expect("its host has a forge").status.clone(),
+    )
+}
+
+/// A run in which a checkout of `feature/one` is stated, at `minutes`.
+fn run_with_a_checkout(scene: &Scene, minutes: i64) -> Review {
     let mut review = Review::new(Scene::config());
     review.handle(
-        Input::RowsStated {
-            source: Scene::sessions(),
-            stated: scene.rows(
-                minutes,
-                vec![scene.worktree(&scene.widgets(), "feature/one")],
-            ),
-        },
+        scene.stated(
+            minutes,
+            vec![scene.checkout(&scene.widgets(), "feature/one")],
+        ),
         scene.at(minutes),
     );
     review
@@ -56,7 +74,7 @@ fn run_with_a_worktree(scene: &Scene, minutes: i64) -> Review {
 
 /// What a run keeps of the forge after it delivered the pull request of `feature/one`.
 fn kept_after_a_delivery(scene: &Scene) -> KnownPullRequests {
-    let mut review = run_with_a_worktree(scene, 0);
+    let mut review = run_with_a_checkout(scene, 0);
     let pull_request = scene.pull_request(&scene.widgets(), 1, "feature/one", DEFAULT_BRANCH);
     let delivered = Input::Delivered(scene.delivery(vec![pull_request]));
     saved(review.handle(delivered, scene.at(DELIVERED)))
@@ -73,7 +91,7 @@ fn a_delivery_is_kept_whole_with_its_moment_and_a_failure_once_with_what_was_del
         head_commit: CommitId::new(NEXT_HEAD).unwrap(),
         ..of_widgets.clone()
     };
-    let mut review = run_with_a_worktree(&scene, 0);
+    let mut review = run_with_a_checkout(&scene, 0);
 
     let delivered = review.handle(
         Input::Delivered(scene.delivery(vec![of_widgets.clone(), of_gadgets.clone()])),
@@ -128,21 +146,26 @@ fn a_delivery_is_kept_whole_with_its_moment_and_a_failure_once_with_what_was_del
 fn a_run_starts_from_what_was_kept_as_of_the_moment_the_forge_said_it() {
     let scene = Scene::new();
     let kept = kept_after_a_delivery(&scene);
-    let mut review = run_with_a_worktree(&scene, NEXT_RUN);
+    let mut review = run_with_a_checkout(&scene, NEXT_RUN);
 
     let outputs = review.handle(
         Input::KnownPullRequestsLoaded { known: vec![kept] },
         scene.at(NEXT_RUN),
     );
 
+    let as_of_the_delivery = SourceStatus::Current {
+        at: scene.at(DELIVERED),
+    };
     assert_eq!(
-        Outline(review.inbox()).to_string(),
-        "\
-Sessions: current at 2026-12-01T09:00:00Z
-Example: current at 2026-11-30T09:02:00Z
-acme/widgets (project:widgets)
-  feature/one | worktree /work/widgets/feature/one | branch feature/one onto main | pr #1
-"
+        known_of_feature_one(&review, &scene),
+        (PullRequestNumber::new(1).ok(), as_of_the_delivery.clone())
+    );
+    assert!(
+        outputs.contains(&Output::Emit(ReviewEvent::ForgeStatusChanged {
+            host: Scene::host(),
+            status: as_of_the_delivery,
+        })),
+        "whoever lists the forge hears how current it is: {outputs:?}"
     );
     assert_eq!(saved(outputs), [], "what was loaded is kept already");
 }
@@ -151,7 +174,7 @@ acme/widgets (project:widgets)
 fn with_its_forge_down_a_run_shows_what_the_forge_last_said() {
     let scene = Scene::new();
     let kept = kept_after_a_delivery(&scene);
-    let mut review = run_with_a_worktree(&scene, NEXT_RUN);
+    let mut review = run_with_a_checkout(&scene, NEXT_RUN);
     review.handle(
         Input::KnownPullRequestsLoaded { known: vec![kept] },
         scene.at(NEXT_RUN),
@@ -166,20 +189,21 @@ fn with_its_forge_down_a_run_shows_what_the_forge_last_said() {
     );
 
     assert_eq!(
-        Outline(review.inbox()).to_string(),
-        "\
-Sessions: current at 2026-12-01T09:00:00Z
-Example: old since 2026-12-01T09:01:00Z: the forge cannot be reached: connection refused
-acme/widgets (project:widgets)
-  feature/one | worktree /work/widgets/feature/one | branch feature/one onto main | pr #1
-"
+        known_of_feature_one(&review, &scene),
+        (
+            PullRequestNumber::new(1).ok(),
+            SourceStatus::Old {
+                since: scene.at(NEXT_RUN + 1),
+                error: unreachable(),
+            }
+        )
     );
 }
 
 #[test]
 fn a_forge_that_was_down_when_the_last_run_ended_is_old_since_then() {
     let scene = Scene::new();
-    let mut first_run = run_with_a_worktree(&scene, 0);
+    let mut first_run = run_with_a_checkout(&scene, 0);
     let pull_request = scene.pull_request(&scene.widgets(), 1, "feature/one", DEFAULT_BRANCH);
     first_run.handle(
         Input::Delivered(scene.delivery(vec![pull_request])),
@@ -190,7 +214,7 @@ fn a_forge_that_was_down_when_the_last_run_ended_is_old_since_then() {
         error: unreachable(),
     };
     let kept = saved(first_run.handle(failed.clone(), scene.at(FAILED)));
-    let mut review = run_with_a_worktree(&scene, NEXT_RUN);
+    let mut review = run_with_a_checkout(&scene, NEXT_RUN);
 
     review.handle(
         Input::KnownPullRequestsLoaded { known: kept },
@@ -199,13 +223,14 @@ fn a_forge_that_was_down_when_the_last_run_ended_is_old_since_then() {
     review.handle(failed, scene.at(NEXT_RUN + 1));
 
     assert_eq!(
-        Outline(review.inbox()).to_string(),
-        "\
-Sessions: current at 2026-12-01T09:00:00Z
-Example: old since 2026-11-30T09:03:00Z: the forge cannot be reached: connection refused
-acme/widgets (project:widgets)
-  feature/one | worktree /work/widgets/feature/one | branch feature/one onto main | pr #1
-"
+        known_of_feature_one(&review, &scene),
+        (
+            PullRequestNumber::new(1).ok(),
+            SourceStatus::Old {
+                since: scene.at(FAILED),
+                error: unreachable(),
+            }
+        )
     );
 }
 
@@ -213,19 +238,19 @@ acme/widgets (project:widgets)
 fn what_was_kept_replaces_nothing_that_a_forge_said_in_this_run() {
     let scene = Scene::new();
     let kept = kept_after_a_delivery(&scene);
-    let mut review = run_with_a_worktree(&scene, NEXT_RUN);
+    let mut review = run_with_a_checkout(&scene, NEXT_RUN);
     review.handle(
         Input::Delivered(scene.delivery(Vec::new())),
         scene.at(NEXT_RUN + 1),
     );
-    let said_in_this_run = review.inbox().clone();
+    let said_in_this_run = known_of_feature_one(&review, &scene);
 
     review.handle(
         Input::KnownPullRequestsLoaded { known: vec![kept] },
         scene.at(NEXT_RUN + 2),
     );
 
-    assert_eq!(review.inbox(), &said_in_this_run);
+    assert_eq!(known_of_feature_one(&review, &scene), said_in_this_run);
 }
 
 #[test]
@@ -233,17 +258,13 @@ fn what_was_kept_of_a_host_that_has_no_forge_here_is_left_out() {
     let scene = Scene::new();
     let kept = kept_after_a_delivery(&scene);
     let another_forge = ForgeHost::new("elsewhere.example").unwrap();
-    let mut review = Review::new(ReviewConfig::new(
-        [(Scene::sessions(), "Sessions".to_owned())],
-        [(another_forge, "Elsewhere".to_owned())],
-    ));
-    let before = review.inbox().clone();
+    let mut review = Review::new(ReviewConfig::new([(another_forge, "Elsewhere".to_owned())]));
 
     let outputs = review.handle(
         Input::KnownPullRequestsLoaded { known: vec![kept] },
         scene.at(NEXT_RUN),
     );
 
-    assert_eq!(review.inbox(), &before);
     assert_eq!(outputs, []);
+    assert_eq!(review.changes().ids().count(), 0);
 }

@@ -14,7 +14,8 @@ use komrade_review_server::{ReviewContext, ReviewEvents, ReviewServer};
 /// Every event that the daemon's bus carries: what each feature states, under the feature's name.
 ///
 /// Review is the one feature that states any today.
-/// What review shows comes to it through its own contracts, a source of rows and the feeds of forges, and not over the bus.
+/// What review knows comes to it through contracts, a source of rows and the feeds of forges, and not over the bus.
+/// The inbox hears review's events before they are put on the bus, in review's own task: the bus may drop one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FeatureEvent {
     Review(ReviewEvent),
@@ -103,7 +104,9 @@ fn route(event: FeatureEvent) {
             ReviewEvent::ChangeAppeared { .. }
             | ReviewEvent::ChangeMoved { .. }
             | ReviewEvent::PullRequestChanged { .. }
-            | ReviewEvent::ChangeLeft { .. },
+            | ReviewEvent::BaseChanged { .. }
+            | ReviewEvent::ChangeLeft { .. }
+            | ReviewEvent::ForgeStatusChanged { .. },
         ) => {}
     }
 }
@@ -142,11 +145,11 @@ mod tests {
     use komrade_control_client::{ControlClient, ControlClientConfiguration};
     use komrade_events::MemoryBus;
     use komrade_review::{
-        Attachment, BranchName, ChangeId, Checks, CommitId, FetchSource, ForgeHost,
-        PullRequestNumber, PullRequestSummary, ReviewStores, RowId, RowsStated, SourceId,
-        StatedRow, Timestamp,
+        BranchName, ChangeId, Checks, CommitId, FetchSource, ForgeHost, PullRequestNumber,
+        PullRequestSummary, ReviewStores, SourceId, Timestamp,
     };
     use komrade_review_client::{self as wire, ChangeName, ReviewClient};
+    use komrade_review_inbox::{Attachment, RowId, RowsStated, StatedRow};
     use komrade_review_memory::{MemoryClones, MemoryFeed, MemoryRows, MemoryStores};
     use komrade_review_server::Titled;
     use komrade_workspace_sqlite::SqliteWorkspace;

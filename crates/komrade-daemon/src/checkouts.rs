@@ -13,8 +13,9 @@ use komrade_api_spec::Event;
 use komrade_kernel::{Repository, SessionId};
 use komrade_machine::workspace::{ProjectDir, Workspace, WorkspaceCache, WorkspaceWorktree};
 use komrade_machine::{Client, DefaultContext, ListSessionsOpts, SessionEntry};
-use komrade_review::{
-    Attachment, BranchName, ChangeId, GroupId, RowId, RowSource, RowsStated, StatedGroup, StatedRow,
+use komrade_review::{BranchName, ChangeId};
+use komrade_review_inbox::{
+    Attachment, GroupId, RowId, RowSource, RowsStated, StatedGroup, StatedRow,
 };
 use tokio::sync::Mutex;
 use tokio::sync::broadcast;

@@ -32,6 +32,7 @@ komrade_control_server.workspace = true
 komrade_events.workspace = true
 komrade-kernel.workspace = true
 komrade_review.workspace = true
+komrade_review_inbox.workspace = true
 komrade_review_server.workspace = true
 rand.workspace = true
 futures.workspace = true

@@ -38,6 +38,7 @@ komrade_control_api.workspace = true
 komrade_control_server.workspace = true
 komrade-kernel.workspace = true
 komrade_review.workspace = true
+komrade_review_inbox.workspace = true
 komrade_review_memory.workspace = true
 komrade_review_server.workspace = true
 tempfile.workspace = true

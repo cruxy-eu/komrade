@@ -9,11 +9,12 @@ use komrade_control_client::{ControlClient, ControlClientConfiguration};
 use komrade_control_server::{ControlPlane, ControlServer, ControlServerConfiguration};
 use komrade_kernel::{Repository, SessionId};
 use komrade_review::{
-    Attachment, BranchName, ChangeDiff, ChangeId, Checks, Commit, CommitId, CommitRange, Concern,
-    FeedError, FetchSource, ForgeHost, GroupId, PullRequestNumber, PullRequestSummary, ReviewEvent,
-    RowId, RowsStated, SourceId, StatedGroup, StatedRow, Timestamp,
+    BranchName, ChangeDiff, ChangeId, Checks, Commit, CommitId, CommitRange, Concern, FeedError,
+    FetchSource, ForgeHost, PullRequestNumber, PullRequestSummary, ReviewEvent, SourceId,
+    Timestamp,
 };
 use komrade_review_client::{self as wire, InboxStream, ReviewClient};
+use komrade_review_inbox::{Attachment, GroupId, RowId, RowsStated, StatedGroup, StatedRow};
 use komrade_review_memory::{MemoryClones, MemoryFeed, MemoryHead, MemoryRows, MemoryStores};
 use komrade_review_server::{ReviewContext, ReviewEvents, ReviewServer, Titled};
 use tempfile::TempDir;
@@ -296,8 +297,9 @@ async fn a_source_states_a_row_and_following_makes_the_forge_attach_its_pull_req
     let mut follower = Follower::follow(&served.client).await;
 
     rows.state(stated(0, vec![worktree()]));
+    // The pull request may arrive first, and then it has an item of its own until the worktree is stated.
     follower
-        .until(|inbox| head_commit(inbox) == Some(HEAD))
+        .until(|inbox| head_commit(inbox) == Some(HEAD) && inbox.groups.len() == 1)
         .await;
 
     assert_eq!(
@@ -369,16 +371,54 @@ async fn a_row_with_nothing_attached_reaches_the_follower_as_it_was_stated() {
 }
 
 #[tokio::test]
-async fn a_pull_request_that_no_row_names_the_branch_of_makes_no_row() {
+async fn a_pull_request_with_no_checkout_has_an_item_in_a_group_named_after_its_repository() {
     let feed = MemoryFeed::new(forge(), [pull_request(HEAD)]);
-    let served = Served::start(Memory::of(&MemoryRows::silent(), &feed)).await;
+    let mut served = Served::start(Memory::of(&MemoryRows::silent(), &feed)).await;
     let mut follower = Follower::follow(&served.client).await;
 
-    follower
-        .until(|inbox| matches!(inbox.sources[1].status, wire::SourceStatus::Current { .. }))
-        .await;
+    follower.until(|inbox| !inbox.groups.is_empty()).await;
 
-    assert_eq!(follower.inbox.groups, []);
+    assert_eq!(
+        follower.inbox.groups,
+        vec![wire::Group {
+            id: format!("repository:{WIDGETS}"),
+            title: Some("acme/widgets".into()),
+            rows: vec![wire::Row {
+                id: format!("change:{WIDGETS}:{BRANCH}"),
+                title: format!("change {NUMBER}"),
+                badges: Vec::new(),
+                attachments: vec![
+                    wire::Attachment::Branch {
+                        repository: widgets(),
+                        branch: BRANCH.into(),
+                        base: Some(BASE.into()),
+                    },
+                    wire::Attachment::PullRequest(wire::PullRequest {
+                        number: NUMBER,
+                        title: format!("change {NUMBER}"),
+                        author: "someone".into(),
+                        draft: false,
+                        head_commit: HEAD.into(),
+                        checks: wire::Checks::default(),
+                        updated_at: at(0),
+                        url: format!("https://{WIDGETS}/pull/{NUMBER}"),
+                        concern: Some(wire::Concern::OpenedByMe),
+                    }),
+                ],
+                children: Vec::new(),
+            }],
+        }]
+    );
+    assert_eq!(
+        served.events.next().await,
+        Some(ReviewEvent::ChangeAppeared {
+            change: ChangeId {
+                repository: widgets(),
+                branch: BranchName::new(BRANCH).unwrap(),
+            }
+        }),
+        "its forge made the change known, with no checkout"
+    );
     served.server.stop().await;
 }
 
@@ -575,7 +615,7 @@ async fn review_tells_that_a_change_appeared() {
 }
 
 #[tokio::test]
-async fn refresh_answers_for_a_repository_that_a_row_names_and_refuses_another() {
+async fn refresh_answers_for_a_repository_that_review_knows_a_change_of_and_refuses_another() {
     let rows = MemoryRows::new(stated(0, vec![worktree()]));
     let feed = MemoryFeed::new(forge(), [pull_request(HEAD)]);
     let served = Served::start(Memory::of(&rows, &feed)).await;
@@ -744,7 +784,7 @@ mod changes {
         let rows = MemoryRows::silent();
         let feed = MemoryFeed::new(forge(), [pull_request(HEAD)]);
         let (served, _inbox) = served_with_a_pull_request(&rows, &feed).await;
-        let no_row_names_it = wire::ChangeName {
+        let nobody_has_it = wire::ChangeName {
             repository: widgets(),
             branch: "feature/none".into(),
         };
@@ -753,11 +793,24 @@ mod changes {
             branch: "two words".into(),
         };
 
-        for unknown in [no_row_names_it, no_branch_at_all] {
+        for unknown in [nobody_has_it, no_branch_at_all] {
             let mut stream = served.client.follow_change(&unknown).await.unwrap();
             let error = stream.next().await.expect_err("the stream ended");
             assert_eq!(*error, SubjectStreamError::NotKnown, "{unknown:?}");
         }
+        served.server.stop().await;
+    }
+
+    #[tokio::test]
+    async fn a_pull_request_with_no_checkout_is_a_change_that_can_be_followed() {
+        let feed = MemoryFeed::new(forge(), [pull_request(HEAD)]);
+        let served = Served::start(Memory::of(&MemoryRows::silent(), &feed)).await;
+        let mut inbox = Follower::follow(&served.client).await;
+        inbox.until(|inbox| !inbox.groups.is_empty()).await;
+
+        let follower = ChangeFollower::follow(&served.client, &change()).await;
+
+        assert_eq!(follower.head_commit(), Some(HEAD));
         served.server.stop().await;
     }
 
@@ -773,9 +826,13 @@ mod changes {
         };
         inbox.until(|inbox| delivered_at(inbox).is_some()).await;
         let first_delivery = delivered_at(&inbox.inbox);
+        let nobody_has_it = wire::ChangeName {
+            repository: widgets(),
+            branch: "feature/none".into(),
+        };
 
-        // The forge has a pull request of the branch, and no row names it: there is no such change.
-        let mut stream = served.client.follow_change(&change()).await.unwrap();
+        // No checkout has the branch, and the forge has no pull request of it: there is no such change.
+        let mut stream = served.client.follow_change(&nobody_has_it).await.unwrap();
         let error = stream.next().await.expect_err("the stream ended");
         assert_eq!(*error, SubjectStreamError::NotKnown);
 
@@ -789,17 +846,38 @@ mod changes {
     }
 
     #[tokio::test]
-    async fn a_change_whose_row_goes_says_that_it_left_and_one_that_comes_back_is_whole_again() {
+    async fn a_change_whose_checkout_goes_stays_while_its_forge_has_its_pull_request() {
+        let rows = MemoryRows::silent();
+        let feed = MemoryFeed::new(forge(), [pull_request(HEAD)]);
+        let (served, mut inbox) = served_with_a_pull_request(&rows, &feed).await;
+        let mut follower = ChangeFollower::follow(&served.client, &change()).await;
+
+        rows.state(stated(1, Vec::new()));
+        inbox.until(|inbox| row(inbox).is_none()).await;
+        // What the forge says of it next reaches the follower: the change never left.
+        feed.set([pull_request(NEXT_HEAD)]);
+        follower
+            .until(|follower| follower.head_commit() == Some(NEXT_HEAD))
+            .await;
+
+        assert!(!follower.left);
+        served.server.stop().await;
+    }
+
+    #[tokio::test]
+    async fn a_change_with_no_checkout_and_no_pull_request_left_and_one_that_comes_back_is_whole_again()
+     {
         let rows = MemoryRows::silent();
         let feed = MemoryFeed::new(forge(), [pull_request(HEAD)]);
         let (served, _inbox) = served_with_a_pull_request(&rows, &feed).await;
         let mut follower = ChangeFollower::follow(&served.client, &change()).await;
 
         rows.state(stated(1, Vec::new()));
+        feed.set([]);
         follower.until(|follower| follower.left).await;
         assert_eq!(follower.content, wire::ChangeContent::default());
 
-        rows.state(stated(2, vec![worktree()]));
+        feed.set([pull_request(HEAD)]);
         follower
             .until(|follower| follower.head_commit() == Some(HEAD))
             .await;
