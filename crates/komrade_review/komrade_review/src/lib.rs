@@ -35,7 +35,7 @@ mod vocabulary;
 
 pub use change::ChangeId;
 pub use changes::StackPlace;
-pub use checkout::{BranchesStated, StatedBranch};
+pub use checkout::{BranchesStated, LocalHead, StatedBranch};
 pub use commits::{ChangeDiff, Commit, CommitRange, HeadToFetch};
 pub use content::{ChangeContent, ChangeHeads, ChangeSummary, ChangeUpdate, HeadAt};
 pub use contracts::{Clones, FeedError, FetchError, PullRequestFeed, ReadError};

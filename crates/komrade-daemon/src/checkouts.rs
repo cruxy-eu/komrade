@@ -4,6 +4,8 @@
 //! under its project, with its sessions and the branch it has checked out attached.
 //! It searches nothing itself: it reads the workspace cache and the session registry, as the overview does,
 //! when it is first followed and again each time the overview says that what it knows changed.
+//! With each branch it states the commit that the branch is at and the date of that commit, read in the git
+//! directory of its clone, once for each clone: it reads no worktree.
 
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
@@ -13,7 +15,7 @@ use komrade_api_spec::Event;
 use komrade_kernel::{Repository, SessionId};
 use komrade_machine::workspace::{ProjectDir, Workspace, WorkspaceCache, WorkspaceWorktree};
 use komrade_machine::{Client, DefaultContext, ListSessionsOpts, SessionEntry};
-use komrade_review::{BranchName, ChangeId};
+use komrade_review::{BranchName, ChangeId, CommitId, FetchSource, LocalHead, Timestamp};
 use komrade_review_inbox::{
     Attachment, GroupId, RowId, RowSource, RowsStated, StatedGroup, StatedRow,
 };
@@ -98,7 +100,8 @@ impl CheckoutReporter {
             let workspace = cache.workspace(Vec::new());
             let sessions: Vec<LivingSession> = entries.iter().filter_map(living).collect();
             let repositories = repositories(&workspace, known);
-            let rows = rows(&workspace, &sessions, &repositories);
+            let heads = heads(&repositories);
+            let rows = rows(&workspace, &sessions, &repositories, &heads);
             (repositories, rows)
         })
         .await;
@@ -191,6 +194,54 @@ fn repositories(
         .collect()
 }
 
+/// The commit that a branch of a clone is at, and when that commit was made.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct BranchHead {
+    commit: CommitId,
+    at: Timestamp,
+}
+
+/// The head of each branch of each clone in `repositories`, by the clone's git directory and the branch's name.
+/// A clone whose branches cannot be listed has none.
+fn heads(
+    repositories: &HashMap<PathBuf, Repository>,
+) -> HashMap<PathBuf, HashMap<String, BranchHead>> {
+    repositories
+        .keys()
+        .filter_map(|clone| {
+            let listing = komrade_git::command::run_git_at(
+                clone,
+                &[
+                    "for-each-ref",
+                    "--format=%(refname:lstrip=2) %(objectname) %(committerdate:iso-strict)",
+                    "refs/heads",
+                ],
+            )
+            .ok()?;
+            Some((clone.clone(), branch_heads(&listing)))
+        })
+        .collect()
+}
+
+/// The head of each branch in what `git for-each-ref` listed: a line for each branch, with its name, its commit
+/// and the date of that commit. A line that is none of those is left out.
+fn branch_heads(listing: &str) -> HashMap<String, BranchHead> {
+    listing
+        .lines()
+        .filter_map(|line| {
+            let mut words = line.split(' ');
+            let (name, commit, at) = (words.next()?, words.next()?, words.next()?);
+            let head = BranchHead {
+                commit: CommitId::new(commit).ok()?,
+                at: chrono::DateTime::parse_from_rfc3339(at)
+                    .ok()?
+                    .with_timezone(&chrono::Utc),
+            };
+            Some((name.to_owned(), head))
+        })
+        .collect()
+}
+
 /// The repository that the `origin` of the clone with the git directory `clone` names.
 fn repository_of(clone: &Path) -> Option<Repository> {
     let url =
@@ -230,6 +281,7 @@ fn rows(
     workspace: &Workspace,
     sessions: &[LivingSession],
     repositories: &HashMap<PathBuf, Repository>,
+    heads: &HashMap<PathBuf, HashMap<String, BranchHead>>,
 ) -> Vec<StatedRow> {
     let lives_in = |path: &Path| sessions.iter().any(|session| session.worktree == path);
     let started_by = |started_in: &Path, own: &Path| {
@@ -288,10 +340,30 @@ fn rows(
                     .filter_map(|session| session.started_in.as_deref())
                     .find_map(|started_in| started_by(started_in, path)),
                 attachments,
+                head: local_head(worktree, heads),
                 ..StatedRow::new(row_id(path), &title)
             }
         })
         .collect()
+}
+
+/// The commit that the branch `worktree` has checked out is at, with where git finds it: the git directory of its
+/// clone, and the ref of the branch.
+fn local_head(
+    worktree: &WorkspaceWorktree,
+    heads: &HashMap<PathBuf, HashMap<String, BranchHead>>,
+) -> Option<LocalHead> {
+    let name = worktree.branch.as_deref()?;
+    let clone = worktree.repository.as_ref()?;
+    let BranchHead { commit, at } = heads.get(clone)?.get(name)?.clone();
+    Some(LocalHead {
+        commit,
+        at,
+        source: FetchSource {
+            address: clone.display().to_string(),
+            head_ref: format!("refs/heads/{name}"),
+        },
+    })
 }
 
 /// The branch that `worktree` has checked out, as something attached to its row.
@@ -317,6 +389,7 @@ fn branch(
 
 #[cfg(test)]
 mod tests {
+    use chrono::TimeZone;
     use komrade_machine::workspace::{Project, ProjectName, WorktreeGroup};
 
     use super::*;
@@ -406,6 +479,7 @@ mod tests {
             &workspace,
             &[session(SESSION, "/work/widgets/one")],
             &known(),
+            &HashMap::new(),
         );
 
         assert_eq!(
@@ -451,6 +525,68 @@ mod tests {
         );
     }
 
+    /// The commit that `feature/one` of the clone at [`CLONE`] is at.
+    const COMMIT: &str = "1111111111111111111111111111111111111111";
+
+    #[test]
+    fn the_heads_of_the_branches_of_a_clone_are_read_from_what_git_lists() {
+        let listing = format!(
+            "feature/one {COMMIT} 2026-11-30T10:02:00+01:00\nmain not-a-commit 2026-11-30T09:00:00Z\n"
+        );
+
+        let heads = branch_heads(&listing);
+
+        assert_eq!(
+            heads,
+            HashMap::from([(
+                "feature/one".to_owned(),
+                BranchHead {
+                    commit: CommitId::new(COMMIT).unwrap(),
+                    at: chrono::Utc.with_ymd_and_hms(2026, 11, 30, 9, 2, 0).unwrap(),
+                },
+            )])
+        );
+    }
+
+    #[test]
+    fn a_worktree_states_the_commit_its_branch_is_at_with_where_git_finds_it() {
+        let workspace = in_widgets(vec![
+            worktree("/work/widgets/one", Some("feature/one")),
+            worktree("/work/widgets/main", Some("main")),
+        ]);
+        let at = chrono::Utc.with_ymd_and_hms(2026, 11, 30, 9, 2, 0).unwrap();
+        let commit = CommitId::new(COMMIT).unwrap();
+        let heads = HashMap::from([(
+            PathBuf::from(CLONE),
+            HashMap::from([(
+                "feature/one".to_owned(),
+                BranchHead {
+                    commit: commit.clone(),
+                    at,
+                },
+            )]),
+        )]);
+
+        let rows = rows(&workspace, &[], &known(), &heads);
+
+        let stated: Vec<Option<&LocalHead>> = rows.iter().map(|row| row.head.as_ref()).collect();
+        assert_eq!(
+            stated,
+            [
+                Some(&LocalHead {
+                    commit,
+                    at,
+                    source: FetchSource {
+                        address: CLONE.to_owned(),
+                        head_ref: "refs/heads/feature/one".to_owned(),
+                    },
+                }),
+                None,
+            ],
+            "a branch that git did not list has no head"
+        );
+    }
+
     #[test]
     fn a_worktree_without_a_branch_or_of_a_clone_that_names_no_repository_is_a_row_with_no_branch()
     {
@@ -463,7 +599,7 @@ mod tests {
             ..Workspace::default()
         };
 
-        let rows = rows(&workspace, &[], &known());
+        let rows = rows(&workspace, &[], &known(), &HashMap::new());
 
         let attached: Vec<&[Attachment]> =
             rows.iter().map(|row| row.attachments.as_slice()).collect();
@@ -498,6 +634,7 @@ mod tests {
             &workspace,
             &[session(SESSION, "/work/widgets/one"), started_in_a_session],
             &known(),
+            &HashMap::new(),
         );
 
         let parents: Vec<(&str, Option<&str>)> = rows
@@ -526,6 +663,7 @@ mod tests {
             &workspace,
             &[session(SESSION, "/work/widgets/one")],
             &known(),
+            &HashMap::new(),
         );
 
         assert_eq!(

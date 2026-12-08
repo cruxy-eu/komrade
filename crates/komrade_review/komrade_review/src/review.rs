@@ -683,31 +683,16 @@ impl Review {
             let Some(content) = contents.get_mut(&change) else {
                 continue;
             };
-            let Some(wanted) = head_to_fetch(&change, &content.summary) else {
-                // Without a pull request no forge names a head, and what was read of one is of no use.
-                self.files.remove(&change);
-                content.files = ChangeFiles::NoPullRequest;
-                continue;
-            };
-            let count_from = self.count_from(&change, &wanted.head);
-            if content.files.head() != Some(&wanted.head) {
-                content.files = ChangeFiles::Fetching {
-                    head: wanted.head.clone(),
-                };
-                self.files.insert(change.clone(), content.files.clone());
-            } else if count_from.is_none() {
-                continue;
-            }
-            outputs.push(Output::Fetch {
-                change: change.clone(),
-                head: wanted,
-                count_from,
-            });
+            self.ask_for_the_pushed_head(&change, content, outputs);
+            self.ask_for_the_local_head(&change, &content.summary, outputs);
         }
         self.contents = contents;
         self.counted.retain(|(change, head), _| {
             self.contents.get(change).is_some_and(|content| {
-                content.heads.pushed.as_ref().map(|at| &at.commit) == Some(head)
+                [&content.heads.pushed, &content.heads.local]
+                    .into_iter()
+                    .flatten()
+                    .any(|at| at.commit == *head)
             })
         });
         let followers: Vec<(ChangeId, ChangeHead)> =
@@ -745,6 +730,77 @@ impl Review {
                 None => self.told.remove(&key),
             };
         }
+    }
+
+    /// Asks for the head of the pull request of the followed `change` when its files are not held, with what it has
+    /// past the read mark, and for it again only for the count when the mark moved since.
+    fn ask_for_the_pushed_head(
+        &mut self,
+        change: &ChangeId,
+        content: &mut ChangeContent,
+        outputs: &mut Vec<Output>,
+    ) {
+        let Some(wanted) = head_to_fetch(change, &content.summary) else {
+            // Without a pull request no forge names a head, and what was read of one is of no use.
+            self.files.remove(change);
+            content.files = ChangeFiles::NoPullRequest;
+            return;
+        };
+        let count_from = self.count_from(change, &wanted.head);
+        if content.files.head() != Some(&wanted.head) {
+            content.files = ChangeFiles::Fetching {
+                head: wanted.head.clone(),
+            };
+            self.files.insert(change.clone(), content.files.clone());
+        } else if count_from.is_none() {
+            return;
+        }
+        outputs.push(Output::Fetch {
+            change: change.clone(),
+            head: wanted,
+            count_from,
+        });
+    }
+
+    /// Asks for the local head of the followed `change` from the git directory of its checkout, with no network,
+    /// when its commits past the read mark are not counted yet: until a branch with no pull request shows its
+    /// own diff, a local head is fetched for its count alone.
+    /// A change that is compared with no branch is not fetched: git fetches a head with the branch it is compared
+    /// with.
+    fn ask_for_the_local_head(
+        &mut self,
+        change: &ChangeId,
+        summary: &ChangeSummary,
+        outputs: &mut Vec<Output>,
+    ) {
+        let Some(local) = self
+            .changes
+            .get(change)
+            .and_then(|known| known.local.clone())
+        else {
+            return;
+        };
+        let Some(base) = summary.base.clone() else {
+            return;
+        };
+        let pushed = summary.pull_request.as_ref().map(|pr| &pr.head_commit);
+        if pushed == Some(&local.commit) {
+            // The pushed head is the same commit, and its fetch counts for both.
+            return;
+        }
+        let Some(count_from) = self.count_from(change, &local.commit) else {
+            return;
+        };
+        outputs.push(Output::Fetch {
+            change: change.clone(),
+            head: HeadToFetch {
+                repository: change.repository.clone(),
+                source: local.source,
+                head: local.commit,
+                base,
+            },
+            count_from: Some(count_from),
+        });
     }
 
     /// The read mark to count the commits of the head `head` of `change` from, when they are not counted from it yet
@@ -800,7 +856,10 @@ impl Review {
                     .get(&host)
                     .map(|known| self.forge_source(&host, known));
                 let heads = ChangeHeads {
-                    local: None,
+                    local: known.local.as_ref().map(|local| HeadAt {
+                        commit: local.commit.clone(),
+                        at: local.at,
+                    }),
                     pushed: known.pull_request.as_ref().map(|pull_request| HeadAt {
                         commit: pull_request.head_commit.clone(),
                         at: pull_request.updated_at,
@@ -854,6 +913,16 @@ fn events(before: &KnownChanges, after: &KnownChanges) -> Vec<ReviewEvent> {
             events.push(ReviewEvent::ChangeAppeared { change: id.clone() });
             continue;
         };
+        if let Some(local) = &now.local
+            && was.local.as_ref().map(|was| &was.commit) != Some(&local.commit)
+        {
+            events.push(ReviewEvent::ChangeMoved {
+                change: id.clone(),
+                head: ChangeHead::Local,
+                commit: local.commit.clone(),
+                at: local.at,
+            });
+        }
         if let (Some(was), Some(now)) = (&was.pull_request, &now.pull_request)
             && was.head_commit != now.head_commit
         {

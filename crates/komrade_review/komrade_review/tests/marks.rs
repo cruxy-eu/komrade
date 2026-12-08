@@ -21,6 +21,12 @@ const MERGE_BASE: &str = "0000000000000000000000000000000000000000";
 /// How many commits the push to [`NEXT_HEAD`] adds past [`HEAD`].
 const PUSHED_COMMITS: u32 = 2;
 
+/// The commit that the checkout has `feature/one` at, which is not pushed yet.
+const LOCAL_HEAD: &str = "3333333333333333333333333333333333333333";
+
+/// How many commits [`LOCAL_HEAD`] has past [`HEAD`].
+const LOCAL_COMMITS: u32 = 1;
+
 fn commit(id: &str) -> CommitId {
     CommitId::new(id).unwrap()
 }
@@ -436,5 +442,146 @@ fn marks_that_were_kept_of_a_change_that_is_known_read_it() {
     assert_eq!(
         review.changes().read_state(&one, ChangeHead::Pushed),
         Some(ReadState::Read)
+    );
+}
+
+impl Stage {
+    /// The checkout has `feature/one` at `commit`, committed at `minutes`, stated at `minutes`.
+    fn checkout_at(&mut self, minutes: i64, commit: &str) -> Vec<Output> {
+        let widgets = self.scene.widgets();
+        let branch = self
+            .scene
+            .checkout_at(&widgets, "feature/one", "main", commit, minutes);
+        let stated = self.scene.stated(minutes, vec![branch]);
+        self.handle(minutes, stated)
+    }
+
+    fn follow_with(&mut self, minutes: i64, unread: ChangeHead) -> Vec<Output> {
+        let change = self.one.clone();
+        self.handle(
+            minutes,
+            Input::ChangeFollowersChanged {
+                change,
+                unread,
+                followers: 1,
+            },
+        )
+    }
+}
+
+#[test]
+fn a_checkout_that_moves_its_branch_says_that_the_local_head_moved_when_it_was_committed() {
+    let mut stage = Stage::new();
+    stage.checkout_at(1, HEAD);
+
+    let moved = stage.checkout_at(5, LOCAL_HEAD);
+    let again = stage.checkout_at(6, LOCAL_HEAD);
+
+    let local_moves = |outputs: &[Output]| -> Vec<ReviewEvent> {
+        outputs
+            .iter()
+            .filter_map(|output| match output {
+                Output::Emit(
+                    event @ ReviewEvent::ChangeMoved {
+                        head: ChangeHead::Local,
+                        ..
+                    },
+                ) => Some(event.clone()),
+                _ => None,
+            })
+            .collect()
+    };
+    assert_eq!(
+        local_moves(&moved),
+        [ReviewEvent::ChangeMoved {
+            change: stage.one.clone(),
+            head: ChangeHead::Local,
+            commit: commit(LOCAL_HEAD),
+            at: stage.scene.at(5),
+        }]
+    );
+    assert_eq!(local_moves(&again), []);
+    let content = stage
+        .review
+        .content(&stage.one, ChangeHead::Local)
+        .expect("known");
+    assert_eq!(
+        content.heads.local.map(|local| local.commit),
+        Some(commit(LOCAL_HEAD))
+    );
+}
+
+#[test]
+fn the_head_that_counts_is_the_local_one_or_the_pushed_one_as_the_follower_says() {
+    let mut stage = Stage::new();
+    stage.checkout_at(1, LOCAL_HEAD);
+    stage.mark_read(2, HEAD);
+
+    let pushed = stage
+        .review
+        .changes()
+        .read_state(&stage.one, ChangeHead::Pushed);
+    let local = stage
+        .review
+        .changes()
+        .read_state(&stage.one, ChangeHead::Local);
+
+    assert_eq!(pushed, Some(ReadState::Read));
+    assert_eq!(local, Some(ReadState::Unread { new: None }));
+}
+
+#[test]
+fn the_local_head_of_a_followed_change_is_fetched_from_its_checkout_and_counted() {
+    let mut stage = Stage::new();
+    stage.checkout_at(1, LOCAL_HEAD);
+    stage.mark_read(2, HEAD);
+
+    let followed = stage.follow_with(3, ChangeHead::Local);
+    let fetched = stage.fetched(
+        4,
+        LOCAL_HEAD,
+        Some(SinceMark {
+            mark: commit(HEAD),
+            commits: CommitsSince::Counted(LOCAL_COMMITS),
+        }),
+    );
+
+    let local_fetches: Vec<(String, Option<CommitId>)> = followed
+        .iter()
+        .filter_map(|output| match output {
+            Output::Fetch {
+                head, count_from, ..
+            } if head.head == commit(LOCAL_HEAD) => {
+                Some((head.source.address.clone(), count_from.clone()))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        local_fetches,
+        [("/work/widgets/.git".to_owned(), Some(commit(HEAD)))]
+    );
+    assert!(
+        about_marks(&fetched).contains(&Output::Emit(ReviewEvent::HeadFetched {
+            change: stage.one.clone(),
+            head: commit(LOCAL_HEAD),
+        }))
+    );
+    assert_eq!(
+        stage
+            .review
+            .changes()
+            .read_state(&stage.one, ChangeHead::Local),
+        Some(ReadState::Unread {
+            new: Some(LOCAL_COMMITS)
+        })
+    );
+    assert_eq!(
+        stage
+            .review
+            .changes()
+            .read_state(&stage.one, ChangeHead::Pushed),
+        Some(ReadState::Read),
+        "the pushed head is the mark"
     );
 }

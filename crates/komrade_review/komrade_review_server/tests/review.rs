@@ -1230,4 +1230,86 @@ mod read {
         assert_eq!(heads_now.state, Some(wire::ReadState::Read));
         served.server.stop().await;
     }
+
+    /// The commit that the checkout has [`BRANCH`] at, [`LOCAL_COMMITS`] past [`HEAD`], which is not pushed.
+    const LOCAL_HEAD: &str = "3333333333333333333333333333333333333333";
+    const LOCAL_COMMITS: u32 = 1;
+
+    #[tokio::test]
+    async fn the_inbox_for_the_local_head_counts_the_commits_of_the_checkout_once_its_change_is_followed()
+     {
+        let rows = MemoryRows::silent();
+        let feed = MemoryFeed::new(forge(), [pull_request(HEAD)]);
+        let clones = MemoryClones::new([MemoryHead {
+            repository: widgets(),
+            range: CommitRange {
+                base: CommitId::new(HEAD).unwrap(),
+                head: CommitId::new(LOCAL_HEAD).unwrap(),
+            },
+            diff: ChangeDiff {
+                commits: vec![Commit {
+                    id: CommitId::new(LOCAL_HEAD).unwrap(),
+                    title: "a step that is not pushed".into(),
+                    author: "Ada".into(),
+                    authored_at: at(2),
+                }],
+                patch: String::new(),
+            },
+        }]);
+        let served = Served::start(Memory::of(&rows, &feed).with_clones(&clones)).await;
+        let mut local = {
+            let mut stream = served
+                .client
+                .follow_inbox(wire::Unread::Local)
+                .await
+                .unwrap();
+            let StreamMessage::Snapshot(snapshot) = stream.next().await.unwrap() else {
+                panic!("the stream starts with a snapshot");
+            };
+            CountedFollower {
+                stream,
+                inbox: snapshot.state,
+                revision: snapshot.revision,
+            }
+        };
+        let at_local_head = StatedRow {
+            head: Some(komrade_review::LocalHead {
+                commit: CommitId::new(LOCAL_HEAD).unwrap(),
+                at: at(2),
+                source: FetchSource {
+                    address: "/work/widgets/.git".into(),
+                    head_ref: format!("refs/heads/{BRANCH}"),
+                },
+            }),
+            ..worktree()
+        };
+        rows.state(stated(2, vec![at_local_head]));
+        local.until(|inbox| read_at_head(inbox).is_some()).await;
+        served
+            .client
+            .mark_read(mark_read(HEAD))
+            .await
+            .unwrap()
+            .unwrap();
+        local
+            .until(|inbox| read_at_head(inbox) == Some(Some(wire::ReadState::Unread { new: None })))
+            .await;
+
+        let name = wire::ChangeName {
+            repository: widgets(),
+            branch: BRANCH.into(),
+            unread: wire::Unread::Local,
+        };
+        let _looking = served.client.follow_change(&name).await.unwrap();
+
+        local
+            .until(|inbox| {
+                read_at_head(inbox)
+                    == Some(Some(wire::ReadState::Unread {
+                        new: Some(LOCAL_COMMITS),
+                    }))
+            })
+            .await;
+        served.server.stop().await;
+    }
 }

@@ -1,6 +1,10 @@
 //! Scenarios that hand review the branches of checkouts and the deliveries of forges,
 //! and compare the events that come out, and what review asks of its forges.
 
+#[expect(
+    dead_code,
+    reason = "the scene is shared, and these scenarios use a part of it"
+)]
 mod common;
 
 use common::{DEFAULT_BRANCH, NEXT_HEAD, Scene};
