@@ -466,6 +466,15 @@ impl App {
             .and_then(|worktree| worktree.build_dirs.as_deref())
     }
 
+    /// What the build directories of the worktree at `path` take
+    /// together, when it has any and they are measured.
+    pub(crate) fn build_size_at(&self, path: &Path) -> Option<u64> {
+        self.worktrees
+            .iter()
+            .find(|worktree| worktree.path == path)
+            .and_then(PickerWorktree::build_size)
+    }
+
     pub(crate) fn handle_key(&mut self, key: KeyEvent) -> Option<Choice> {
         self.new_in = None;
         self.status = None;
