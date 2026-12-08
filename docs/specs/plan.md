@@ -563,6 +563,17 @@ What the build of the second part, the local heads, settled:
 - **A local head is fetched for its count alone**, while its change is followed, when its commits past the read mark are not counted, and when it is not the pushed head: the files stay the pushed head's until step 22.
   It is fetched with the branch the change is compared with, so a change with no base gets no count.
 
+What the build of the third part, the app, settled:
+
+- **`Unread` is the view the list starts on**, as the mockup shows it, and the numbers on `Unread` and `All` count the items each lists.
+  The selected item stays under `Unread` while it is selected, so opening a change, which reads it, does not take it from under me.
+- **The chip "Pull requests" left the header**: it is the line "Show" of Display options now, beside "Unread counts", and both are kept in `hq.toml` under `[display]`.
+  "Changed in" comes with step 30.
+- **Opening a change reads it once**, when its stream says that it is unread, at the head that counts or the one head it has.
+  The setting that could say otherwise is not built: opening always reads.
+- **An unread row has a dot at its left, a title in the colour of the text, and `N new` at its right** when review counted the commits.
+- **A screenshot lists `Unread` or `All` with `--inbox`**, as `--diff` lays out its diff: the keymap has no key for either.
+
 Depends on: 29.
 
 ### 30. The order of the list
