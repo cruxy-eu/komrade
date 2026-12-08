@@ -112,6 +112,10 @@ pub struct Row {
     pub attachments: Vec<Attachment>,
     /// The rows under it.
     pub children: Vec<Row>,
+    /// On a row of a group, an item: the moment of the last activity of the item and everything under it.
+    /// Missing on a row under another, and on an item of which nothing is known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub changed_at: Option<Timestamp>,
 }
 
 /// How I stand with what is behind a row, or with a change: read, or unread with how much is new when that is known.

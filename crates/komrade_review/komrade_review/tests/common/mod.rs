@@ -4,8 +4,8 @@ use chrono::{TimeDelta, TimeZone};
 use komrade_kernel::Repository;
 use komrade_review::{
     BranchName, BranchesStated, ChangeId, Checks, CommitId, Concern, Delivery, FetchSource,
-    ForgeHost, Input, PullRequestNumber, PullRequestSummary, ReviewConfig, SourceId, StatedBranch,
-    Timestamp,
+    ForgeHost, Input, LocalHead, PullRequestNumber, PullRequestSummary, ReviewConfig, SourceId,
+    StatedBranch, Timestamp,
 };
 
 pub const DEFAULT_BRANCH: &str = "main";
@@ -56,11 +56,36 @@ impl Scene {
         self.start + TimeDelta::minutes(minutes)
     }
 
-    /// A checkout that has `branch` of `repository`, with no base that its source knows.
+    /// A checkout that has `branch` of `repository`, with no base and no head that its source knows.
     pub fn checkout(&self, repository: &Repository, branch: &str) -> StatedBranch {
         StatedBranch {
             change: self.change(repository, branch),
             base: None,
+            head: None,
+        }
+    }
+
+    /// A checkout that has `branch` of `repository` at `commit`, committed at `minutes`, compared with `base`,
+    /// in the clone at `/work/<name>/.git`.
+    pub fn checkout_at(
+        &self,
+        repository: &Repository,
+        branch: &str,
+        base: &str,
+        commit: &str,
+        minutes: i64,
+    ) -> StatedBranch {
+        StatedBranch {
+            base: Some(BranchName::new(base).unwrap()),
+            head: Some(LocalHead {
+                commit: CommitId::new(commit).unwrap(),
+                at: self.at(minutes),
+                source: FetchSource {
+                    address: format!("/work/{}/.git", repository.name()),
+                    head_ref: format!("refs/heads/{branch}"),
+                },
+            }),
+            ..self.checkout(repository, branch)
         }
     }
 

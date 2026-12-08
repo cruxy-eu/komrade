@@ -2,7 +2,11 @@
 
 use crate::command::{self, run_git_at};
 use crate::gitoxide_clone::GitoxideClone;
-use crate::{Access, GitBackend, GitCloneError, GitError, GitStatus, Worktree};
+use crate::gitoxide_clone::said;
+use crate::{
+    Access, BranchHead, BranchHeadsError, GitBackend, GitCloneError, GitError, GitStatus, Worktree,
+};
+use exn::ResultExt;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -306,6 +310,26 @@ impl GitBackend for GitoxideBackend {
 
     fn ignored(&self, worktree_path: &Path, paths: &[PathBuf]) -> Result<Vec<PathBuf>, GitError> {
         command::ignored(worktree_path, paths)
+    }
+
+    fn branch_heads(&self) -> exn::Result<Vec<BranchHead>, BranchHeadsError> {
+        let failed = || BranchHeadsError::Failed;
+        let repo = self.repo().or_raise(failed)?;
+        let references = repo.references().map_err(said).or_raise(failed)?;
+        let mut heads = Vec::new();
+        for reference in references.local_branches().map_err(said).or_raise(failed)? {
+            let mut reference = reference.map_err(said).or_raise(failed)?;
+            let branch = reference.name().shorten().to_string();
+            let commit = reference.peel_to_commit().map_err(said).or_raise(failed)?;
+            let committer = commit.committer().map_err(said).or_raise(failed)?;
+            let committed_at = committer.time().map_err(said).or_raise(failed)?.seconds;
+            heads.push(BranchHead {
+                branch,
+                commit: commit.id.to_string(),
+                committed_at,
+            });
+        }
+        Ok(heads)
     }
 }
 

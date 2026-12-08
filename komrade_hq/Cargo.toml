@@ -9,7 +9,7 @@ description = "komrade HQ: the desktop app that shows what my sessions changed"
 
 # The modules that hold values and decide, and never wait: `cargo xtask sans-io` holds them to that.
 [package.metadata.komrade]
-sans_io_modules = ["hq"]
+sans_io_modules = ["hq", "settings"]
 
 [features]
 # `komrade_hq --screenshot <file>` draws the window into an image and quits, to compare it with the mockup,
@@ -28,8 +28,10 @@ komrade_hq_change.workspace = true
 komrade_hq_inbox.workspace = true
 komrade_hq_shell.workspace = true
 komrade_review_client.workspace = true
+serde.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["rt", "sync", "time"] }
+toml.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]

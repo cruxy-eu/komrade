@@ -10,7 +10,8 @@
 //! |---|---|
 //! | [`InboxState`] | The inbox of one window. |
 //! | [`InboxInput`], [`InboxCommand`] | What reaches it: a message of review, and what I did. |
-//! | [`InboxEvent`], [`SelectedRow`] | What happened in it: the selection came to another row, the keys went into the search field or left it. |
+//! | [`InboxEvent`], [`SelectedRow`] | What happened in it: the selection came to another row, the keys went into the search field or left it, a line of Display options changed. |
+//! | [`Filter`], [`DisplayOptions`], [`Show`], [`ChangedIn`] | `Unread` or `All`, and the lines of Display options, which the app keeps. |
 //! | [`InboxView`] | What the window shows: the inbox as groups of rows, the strip of the selected row, where the selection is. |
 //! | [`KEYMAP`] | Which key runs which command of the inbox, and where. |
 //! | [`words`] | What the view says in words. |
@@ -24,14 +25,15 @@
 //! use komrade_hq_inbox::{InboxCommand, InboxInput, InboxState, fixtures};
 //!
 //! let mut inbox = InboxState::new();
-//! inbox.handle(InboxInput::Review(fixtures::snapshot()));
-//! inbox.handle(InboxInput::Command(InboxCommand::NextRow));
+//! inbox.handle(InboxInput::Review(fixtures::snapshot()), fixtures::as_of());
+//! inbox.handle(InboxInput::Command(InboxCommand::NextRow), fixtures::as_of());
 //!
 //! let view = inbox.view();
 //! let mut rows = view.groups.iter().flat_map(|group| &group.rows);
 //! let selected = rows.find(|row| row.selected).expect("a row is selected");
-//! assert_eq!(selected.title, "operations");
-//! assert_eq!(selected.number, Some(104));
+//! // `Unread` lists the unread items, whole: the first is selected, and the next row is the one stacked on it.
+//! assert_eq!(selected.title, "feat(orders): orders, parcels and the feed port");
+//! assert_eq!(selected.number, Some(105));
 //! ```
 //!
 //! # IO
@@ -48,10 +50,12 @@ pub mod words;
 #[cfg(all(feature = "ui", target_os = "macos"))]
 pub mod ui;
 
-pub use arrange::Filter;
+pub use arrange::{ChangedIn, DisplayOptions, Filter, Show};
 pub use keymap::KEYMAP;
-pub use state::{InboxCommand, InboxEvent, InboxInput, InboxMessage, InboxState, SelectedRow};
+pub use state::{
+    InboxCommand, InboxEvent, InboxInput, InboxMessage, InboxState, LEFT_OUT, SelectedRow,
+};
 pub use view::{
-    BranchView, ChecksMark, ChecksView, Empty, GroupView, Guide, InboxView, RowIcon, RowView,
-    SearchView, StackView, Strip,
+    BranchView, ChecksMark, ChecksView, DisplayView, Dot, Empty, GroupView, Guide, InboxView,
+    LeftOut, RowIcon, RowView, SearchView, StackView, Strip,
 };

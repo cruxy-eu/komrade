@@ -4,7 +4,8 @@ use std::path::PathBuf;
 
 use komrade_kernel::SessionId;
 use komrade_review::{
-    BranchName, BranchesStated, ChangeId, PullRequestSummary, StackPlace, StatedBranch, Timestamp,
+    BranchName, BranchesStated, ChangeId, LocalHead, PullRequestSummary, StackPlace, StatedBranch,
+    Timestamp,
 };
 
 use crate::names::{GroupId, RowId};
@@ -50,6 +51,13 @@ pub struct StatedRow {
     /// Short words that are shown next to the title.
     pub badges: Vec<String>,
     pub attachments: Vec<Attachment>,
+    /// When a session of the row was started, when there is one.
+    pub started_at: Option<Timestamp>,
+    /// When something last happened in a session of the row: its terminal printed or took a key.
+    pub active_at: Option<Timestamp>,
+    /// The commit that the checkout of the row has its branch at, when its source read it.
+    /// It is for review, which knows the local head of the change by it: no row shows a head.
+    pub head: Option<LocalHead>,
 }
 
 impl StatedRow {
@@ -62,6 +70,9 @@ impl StatedRow {
             title: title.into(),
             badges: Vec::new(),
             attachments: Vec::new(),
+            started_at: None,
+            active_at: None,
+            head: None,
         }
     }
 
@@ -84,18 +95,19 @@ pub struct RowsStated {
 }
 
 impl RowsStated {
-    /// The branches that the rows of the set are about, for review: each with the base its source knows,
-    /// as of the same moment. Review hears these, and never a row.
+    /// The branches that the rows of the set are about, for review: each with the base its source knows and the
+    /// commit its checkout has it at, as of the same moment. Review hears these, and never a row.
     pub fn branches(&self) -> BranchesStated {
         BranchesStated {
             as_of: self.as_of,
             branches: self
                 .rows
                 .iter()
-                .filter_map(StatedRow::branch)
-                .map(|(change, base)| StatedBranch {
+                .filter_map(|row| Some((row.branch()?, row.head.clone())))
+                .map(|((change, base), head)| StatedBranch {
                     change: change.clone(),
                     base: base.cloned(),
+                    head,
                 })
                 .collect(),
         }
@@ -155,8 +167,17 @@ mod tests {
     }
 
     #[test]
-    fn the_branches_of_a_set_are_the_first_one_of_each_row_with_its_base_as_of_the_same_moment() {
+    fn the_branches_of_a_set_are_the_first_one_of_each_row_with_its_base_and_head_as_of_the_same_moment()
+     {
         let as_of = chrono::Utc.with_ymd_and_hms(2026, 11, 30, 9, 0, 0).unwrap();
+        let head = LocalHead {
+            commit: komrade_review::CommitId::new(&"1".repeat(40)).unwrap(),
+            at: as_of,
+            source: komrade_review::FetchSource {
+                address: "/work/widgets/.git".to_owned(),
+                head_ref: "refs/heads/feature/one".to_owned(),
+            },
+        };
         let on_a_branch = StatedRow {
             attachments: vec![
                 Attachment::Worktree {
@@ -165,6 +186,7 @@ mod tests {
                 branch("feature/one", Some("main")),
                 branch("feature/other", None),
             ],
+            head: Some(head.clone()),
             ..StatedRow::new(RowId::new("worktree:/work/widgets/one"), "one")
         };
         let under_it = StatedRow {
@@ -190,6 +212,12 @@ mod tests {
                 )
             })
             .collect();
+        let heads: Vec<Option<&LocalHead>> = branches
+            .branches
+            .iter()
+            .map(|branch| branch.head.as_ref())
+            .collect();
+        assert_eq!(heads, [Some(&head), None]);
         assert_eq!(branches.as_of, as_of);
         assert_eq!(
             named,

@@ -9,8 +9,8 @@ mod mac {
 
     use clap::Parser;
     use komrade_dirs::KomradeDirs;
-    use komrade_hq::Source;
     use komrade_hq::follow::FollowConfiguration;
+    use komrade_hq::{KeptIn, Source};
 
     #[derive(Parser)]
     #[command(name = "komrade_hq")]
@@ -40,6 +40,16 @@ mod mac {
         #[arg(long, value_name = "LAYOUT", requires = "screenshot", value_parser = style)]
         diff: Option<komrade_hq_change::DiffStyle>,
 
+        /// Which items the inbox lists before the window is drawn: `unread` or `all`
+        #[cfg(feature = "screenshot")]
+        #[arg(long, value_name = "ITEMS", requires = "screenshot", value_parser = filter)]
+        inbox: Option<komrade_hq_inbox::Filter>,
+
+        /// Open the menu of Display options before the window is drawn
+        #[cfg(feature = "screenshot")]
+        #[arg(long, requires = "screenshot")]
+        display_options: bool,
+
         /// The keys to press before the window is drawn, as gpui writes them: `j`, `/`, `escape`
         #[cfg(feature = "screenshot")]
         #[arg(long, value_name = "KEY", num_args = 1.., requires = "screenshot", value_parser = key)]
@@ -64,6 +74,15 @@ mod mac {
     }
 
     #[cfg(feature = "screenshot")]
+    fn filter(written: &str) -> Result<komrade_hq_inbox::Filter, String> {
+        match written {
+            "unread" => Ok(komrade_hq_inbox::Filter::Unread),
+            "all" => Ok(komrade_hq_inbox::Filter::All),
+            _ => Err(format!("`{written}` is no view, as `unread` and `all` are")),
+        }
+    }
+
+    #[cfg(feature = "screenshot")]
     fn size(written: &str) -> Result<(f32, f32), String> {
         let no_size = || format!("`{written}` is no size, as `900x400` is");
         let (width, height) = written.split_once('x').ok_or_else(no_size)?;
@@ -76,20 +95,34 @@ mod mac {
     pub fn main() -> ExitCode {
         let args = Args::parse();
         komrade_logging::init();
+        let dirs = match KomradeDirs::from_env() {
+            Ok(dirs) => dirs,
+            Err(error) => {
+                eprintln!("komrade_hq: {error}");
+                return ExitCode::FAILURE;
+            }
+        };
         let source = match (args.fixtures, args.socket) {
             (true, _) => Source::Fixtures,
             (false, Some(socket)) => Source::Daemon(FollowConfiguration::new(socket)),
-            (false, None) => match KomradeDirs::from_env() {
-                Ok(dirs) => Source::Daemon(FollowConfiguration::new(dirs.socket("daemon"))),
-                Err(error) => {
-                    eprintln!("komrade_hq: {error}");
-                    return ExitCode::FAILURE;
-                }
-            },
+            (false, None) => Source::Daemon(FollowConfiguration::new(dirs.socket("daemon"))),
         };
         #[cfg(feature = "screenshot")]
         if let Some(into) = args.screenshot {
-            return match komrade_hq::draw(source, args.size, args.diff, args.keys, into) {
+            use komrade_hq::hq::Command;
+            use komrade_hq_change::ChangeCommand;
+            use komrade_hq_inbox::InboxCommand;
+            let shown = args
+                .inbox
+                .map(|filter| Command::Inbox(InboxCommand::Show { filter }));
+            let laid_out = args
+                .diff
+                .map(|style| Command::Change(ChangeCommand::LayOut { style }));
+            let menu = args
+                .display_options
+                .then_some(Command::Inbox(InboxCommand::ToggleDisplayOptions));
+            let commands = shown.into_iter().chain(laid_out).chain(menu).collect();
+            return match komrade_hq::draw(source, args.size, commands, args.keys, into) {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(error) => {
                     eprintln!("komrade_hq: {error:?}");
@@ -97,7 +130,7 @@ mod mac {
                 }
             };
         }
-        match komrade_hq::run(source) {
+        match komrade_hq::run(source, KeptIn::File(dirs.hq_settings())) {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
                 eprintln!("komrade_hq: {error:?}");

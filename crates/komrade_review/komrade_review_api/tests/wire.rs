@@ -149,7 +149,9 @@ fn widgets() -> Group {
                     },
                 ],
                 children: Vec::new(),
+                changed_at: None,
             }],
+            changed_at: Some(nine_o_clock()),
         }],
     }
 }
@@ -192,6 +194,7 @@ fn widgets_json() -> Value {
                 ],
                 "children": [],
             }],
+            "changed_at": NINE_O_CLOCK,
         }],
     })
 }
@@ -214,6 +217,7 @@ fn notes() -> Group {
             badges: Vec::new(),
             attachments: Vec::new(),
             children: Vec::new(),
+            changed_at: None,
         }],
     }
 }
