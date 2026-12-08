@@ -6743,6 +6743,7 @@ dependencies = [
  "chrono",
  "clap",
  "gethostname",
+ "humantime-serde",
  "komrade-api-client",
  "komrade-daemon",
  "komrade-dirs",

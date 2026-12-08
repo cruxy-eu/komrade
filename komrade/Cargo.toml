@@ -12,6 +12,8 @@ description = "komrade: the CLI and the komrade daemon"
 embed-console = ["komrade-daemon/embed-console"]
 
 [dependencies]
+chrono.workspace = true
+humantime-serde.workspace = true
 komrade-tmux.workspace = true
 komrade-tmux-layout.workspace = true
 komrade_control_server.workspace = true
@@ -43,5 +45,4 @@ toml.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
-chrono.workspace = true
 tempfile.workspace = true
