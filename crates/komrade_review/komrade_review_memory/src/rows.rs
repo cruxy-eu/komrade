@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use komrade_review::{RowSource, RowsStated};
+use komrade_review_inbox::{RowSource, RowsStated};
 
 use crate::queue::Queue;
 
@@ -45,7 +45,7 @@ impl RowSource for MemoryRows {
 #[cfg(test)]
 mod tests {
     use chrono::TimeZone;
-    use komrade_review::{RowId, StatedRow};
+    use komrade_review_inbox::{RowId, StatedRow};
 
     use super::*;
 

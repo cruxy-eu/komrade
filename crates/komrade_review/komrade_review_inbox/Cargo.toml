@@ -1,0 +1,15 @@
+[package]
+name = "komrade_review_inbox"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "The inbox: the changes of review and the checkouts of a source as items, in groups, with the sources they were learned from"
+
+[dependencies]
+komrade-kernel.workspace = true
+komrade_review.workspace = true
+
+[dev-dependencies]
+chrono.workspace = true

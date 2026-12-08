@@ -9,8 +9,8 @@ mod common;
 
 use common::{NEXT_HEAD, Scene};
 use komrade_review::{
-    ChangeId, ChangeUpdate, CommitId, FeedError, Input, Output, PullRequestId, PullRequestNumber,
-    Review, SourceStatus, StackPlace,
+    ChangeHead, ChangeId, ChangeUpdate, CommitId, FeedError, Input, Output, PullRequestId,
+    PullRequestNumber, Review, SourceStatus, StackPlace,
 };
 
 /// What review said became of followed changes, among what it returned, in order: what the inbox says of each,
@@ -20,10 +20,10 @@ fn updates(outputs: &[Output]) -> Vec<(ChangeId, ChangeUpdate)> {
         .iter()
         .filter_map(|output| match output {
             Output::PublishChange {
-                update: ChangeUpdate::Files(_),
+                update: ChangeUpdate::Files(_) | ChangeUpdate::Heads { .. },
                 ..
             } => None,
-            Output::PublishChange { change, update } => Some((change.clone(), update.clone())),
+            Output::PublishChange { change, update, .. } => Some((change.clone(), update.clone())),
             _ => None,
         })
         .collect()
@@ -49,53 +49,51 @@ fn looks(outputs: &[Output]) -> Vec<Vec<u64>> {
 fn follow(change: &ChangeId, followers: u32) -> Input {
     Input::ChangeFollowersChanged {
         change: change.clone(),
+        unread: ChangeHead::Pushed,
         followers,
     }
 }
 
-/// Review with a worktree on `feature/one` and one on `feature/two` of widgets, and no pull request yet.
-fn review_with_two_worktrees(scene: &Scene) -> Review {
+/// Review with a checkout on `feature/one` and one on `feature/two` of widgets, and no pull request yet.
+fn review_with_two_checkouts(scene: &Scene) -> Review {
     let widgets = scene.widgets();
     let mut review = Review::new(Scene::config());
     review.handle(
-        Input::RowsStated {
-            source: Scene::sessions(),
-            stated: scene.rows(
-                0,
-                vec![
-                    scene.worktree(&widgets, "feature/one"),
-                    scene.worktree(&widgets, "feature/two"),
-                ],
-            ),
-        },
+        scene.stated(
+            0,
+            vec![
+                scene.checkout(&widgets, "feature/one"),
+                scene.checkout(&widgets, "feature/two"),
+            ],
+        ),
         scene.at(0),
     );
     review
 }
 
 #[test]
-fn a_change_is_known_while_a_row_names_its_branch_and_a_row_of_a_stack_is_one() {
+fn a_change_is_known_while_a_checkout_has_its_branch_or_a_forge_has_its_pull_request() {
     let scene = Scene::new();
     let widgets = scene.widgets();
     let mut review = Review::new(Scene::config());
     review.handle(
-        Input::RowsStated {
-            source: Scene::sessions(),
-            stated: scene.rows(0, vec![scene.worktree(&widgets, "feature/two")]),
-        },
+        scene.stated(0, vec![scene.checkout(&widgets, "feature/two")]),
         scene.at(0),
     );
     let two = scene.change(&widgets, "feature/two");
     let one = scene.change(&widgets, "feature/one");
 
-    let before = review.content(&two).expect("a row names it").clone();
+    let before = review
+        .content(&two, ChangeHead::Pushed)
+        .expect("a checkout has its branch")
+        .clone();
     assert_eq!(before.summary.pull_request, None);
     assert_eq!(before.summary.base, None);
     assert_eq!(
         before.summary.forge.as_ref().map(|forge| &forge.status),
         Some(&SourceStatus::Waiting)
     );
-    assert_eq!(review.content(&one), None);
+    assert_eq!(review.content(&one, ChangeHead::Pushed), None);
 
     review.handle(
         Input::Delivered(scene.delivery(vec![
@@ -105,7 +103,10 @@ fn a_change_is_known_while_a_row_names_its_branch_and_a_row_of_a_stack_is_one() 
         scene.at(1),
     );
 
-    let stacked = &review.content(&two).expect("a row names it").summary;
+    let stacked = &review
+        .content(&two, ChangeHead::Pushed)
+        .expect("a checkout has its branch")
+        .summary;
     assert_eq!(
         stacked.pull_request,
         Some(scene.pull_request(&widgets, 2, "feature/two", "feature/one"))
@@ -128,16 +129,19 @@ fn a_change_is_known_while_a_row_names_its_branch_and_a_row_of_a_stack_is_one() 
         ("example.com", "Example")
     );
     assert_eq!(forge.status, SourceStatus::Current { at: scene.at(1) });
-    // The branch below it has no row that a source states, and the row of the stack names it.
+    // The change below it has no checkout, and its forge has its pull request.
     let below = &review
-        .content(&one)
-        .expect("a row of the stack names it")
+        .content(&one, ChangeHead::Pushed)
+        .expect("a forge has its pull request")
         .summary;
     assert_eq!(
         below.pull_request.as_ref().map(|pr| pr.number.get()),
         Some(1)
     );
-    assert_eq!(review.content(&scene.change(&widgets, "main")), None);
+    assert_eq!(
+        review.content(&scene.change(&widgets, "main"), ChangeHead::Pushed),
+        None
+    );
 }
 
 #[test]
@@ -147,16 +151,13 @@ fn a_change_on_a_host_with_no_forge_has_none() {
     let mut review = Review::new(Scene::config());
 
     review.handle(
-        Input::RowsStated {
-            source: Scene::sessions(),
-            stated: scene.rows(0, vec![scene.worktree(&elsewhere, "feature/one")]),
-        },
+        scene.stated(0, vec![scene.checkout(&elsewhere, "feature/one")]),
         scene.at(0),
     );
 
     let content = review
-        .content(&scene.change(&elsewhere, "feature/one"))
-        .expect("a row names it");
+        .content(&scene.change(&elsewhere, "feature/one"), ChangeHead::Pushed)
+        .expect("a checkout has its branch");
     assert_eq!(content.summary.forge, None);
 }
 
@@ -164,7 +165,7 @@ fn a_change_on_a_host_with_no_forge_has_none() {
 fn a_followed_change_says_what_became_of_it_and_one_that_nobody_follows_says_nothing() {
     let scene = Scene::new();
     let widgets = scene.widgets();
-    let mut review = review_with_two_worktrees(&scene);
+    let mut review = review_with_two_checkouts(&scene);
     let one = scene.change(&widgets, "feature/one");
 
     // Following says nothing by itself: the follower gets what the change is with its snapshot.
@@ -191,8 +192,10 @@ fn a_followed_change_says_what_became_of_it_and_one_that_nobody_follows_says_not
         Some(&SourceStatus::Current { at: scene.at(2) })
     );
     assert_eq!(
-        review.content(&one).map(|content| &content.summary),
-        Some(&**summary)
+        review
+            .content(&one, ChangeHead::Pushed)
+            .map(|content| content.summary),
+        Some((**summary).clone())
     );
 }
 
@@ -200,7 +203,7 @@ fn a_followed_change_says_what_became_of_it_and_one_that_nobody_follows_says_not
 fn what_changes_nothing_of_a_followed_change_says_nothing_and_a_push_and_a_failure_do() {
     let scene = Scene::new();
     let widgets = scene.widgets();
-    let mut review = review_with_two_worktrees(&scene);
+    let mut review = review_with_two_checkouts(&scene);
     let one = scene.change(&widgets, "feature/one");
     let two = scene.change(&widgets, "feature/two");
     review.handle(follow(&one, 1), scene.at(1));
@@ -238,7 +241,7 @@ fn what_changes_nothing_of_a_followed_change_says_nothing_and_a_push_and_a_failu
         panic!("one summary: {said:?}");
     };
     assert_eq!(summary.pull_request, Some(pushed));
-    assert!(review.content(&two).is_some());
+    assert!(review.content(&two, ChangeHead::Pushed).is_some());
 
     let unreachable = FeedError::Unreachable {
         reason: "the network is down".to_owned(),
@@ -264,27 +267,21 @@ fn what_changes_nothing_of_a_followed_change_says_nothing_and_a_push_and_a_failu
 }
 
 #[test]
-fn a_change_that_no_row_names_any_more_says_that_it_left_and_comes_back_whole() {
+fn a_change_that_is_not_known_any_more_says_that_it_left_and_comes_back_whole() {
     let scene = Scene::new();
     let widgets = scene.widgets();
-    let mut review = review_with_two_worktrees(&scene);
+    let mut review = review_with_two_checkouts(&scene);
     let one = scene.change(&widgets, "feature/one");
     review.handle(follow(&one, 1), scene.at(1));
-    let only_two = Input::RowsStated {
-        source: Scene::sessions(),
-        stated: scene.rows(2, vec![scene.worktree(&widgets, "feature/two")]),
-    };
+    let only_two = scene.stated(2, vec![scene.checkout(&widgets, "feature/two")]);
 
     let gone = review.handle(only_two, scene.at(2));
 
     assert_eq!(updates(&gone), [(one.clone(), ChangeUpdate::Left)]);
-    assert_eq!(review.content(&one), None);
+    assert_eq!(review.content(&one, ChangeHead::Pushed), None);
 
     let back = review.handle(
-        Input::RowsStated {
-            source: Scene::sessions(),
-            stated: scene.rows(3, vec![scene.worktree(&widgets, "feature/one")]),
-        },
+        scene.stated(3, vec![scene.checkout(&widgets, "feature/one")]),
         scene.at(3),
     );
     let said = updates(&back);
@@ -292,25 +289,44 @@ fn a_change_that_no_row_names_any_more_says_that_it_left_and_comes_back_whole() 
         panic!("one summary: {said:?}");
     };
     assert_eq!(*change, one);
-    assert_eq!(**summary, review.content(&one).unwrap().summary);
+    assert_eq!(
+        **summary,
+        review.content(&one, ChangeHead::Pushed).unwrap().summary
+    );
 }
 
 #[test]
-fn following_a_change_that_review_does_not_know_does_nothing_also_when_its_branch_has_a_pull_request()
- {
+fn a_pull_request_with_no_checkout_is_a_change_that_can_be_followed() {
     let scene = Scene::new();
     let widgets = scene.widgets();
-    let mut review = review_with_two_worktrees(&scene);
-    // A forge delivers a pull request of a branch that no row names: it makes no row, and no change.
+    let mut review = Review::new(Scene::config());
+    let asks_my_review = scene.pull_request(&widgets, 3, "feature/theirs", "main");
+    let theirs = scene.change(&widgets, "feature/theirs");
+
     review.handle(
-        Input::Delivered(scene.delivery(vec![scene.pull_request(
-            &widgets,
-            3,
-            "feature/none",
-            "main",
-        )])),
+        Input::Delivered(scene.delivery(vec![asks_my_review.clone()])),
         scene.at(1),
     );
+    let followed = review.handle(follow(&theirs, 1), scene.at(2));
+
+    let content = review
+        .content(&theirs, ChangeHead::Pushed)
+        .expect("its forge has it");
+    assert_eq!(content.summary.pull_request, Some(asks_my_review));
+    assert_eq!(looks(&followed), [vec![3]]);
+    assert!(
+        followed
+            .iter()
+            .any(|output| matches!(output, Output::Fetch { change, .. } if *change == theirs)),
+        "its head is asked for, as the head of any followed change: {followed:?}"
+    );
+}
+
+#[test]
+fn following_a_change_that_review_does_not_know_does_nothing() {
+    let scene = Scene::new();
+    let widgets = scene.widgets();
+    let mut review = review_with_two_checkouts(&scene);
     let unknown = scene.change(&widgets, "feature/none");
 
     // Its stream ends before a snapshot, so review hears of one follower, and that it is gone again.
@@ -321,14 +337,14 @@ fn following_a_change_that_review_does_not_know_does_nothing_also_when_its_branc
     // published.
     assert_eq!(followed, []);
     assert_eq!(left, []);
-    assert_eq!(review.content(&unknown), None);
+    assert_eq!(review.content(&unknown, ChangeHead::Pushed), None);
 }
 
 #[test]
 fn a_forge_is_handed_the_pull_requests_that_someone_follows_each_time_that_set_changes() {
     let scene = Scene::new();
     let widgets = scene.widgets();
-    let mut review = review_with_two_worktrees(&scene);
+    let mut review = review_with_two_checkouts(&scene);
     let one = scene.change(&widgets, "feature/one");
     let two = scene.change(&widgets, "feature/two");
     review.handle(
@@ -375,7 +391,7 @@ fn a_forge_is_handed_the_pull_requests_that_someone_follows_each_time_that_set_c
 fn a_followed_change_joins_the_set_when_its_pull_request_comes_and_leaves_it_when_it_goes() {
     let scene = Scene::new();
     let widgets = scene.widgets();
-    let mut review = review_with_two_worktrees(&scene);
+    let mut review = review_with_two_checkouts(&scene);
     let one = scene.change(&widgets, "feature/one");
 
     // It has no pull request yet, so there is none to look at.

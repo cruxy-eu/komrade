@@ -5,7 +5,7 @@ edition.workspace = true
 authors.workspace = true
 license.workspace = true
 rust-version.workspace = true
-description = "Review as a state machine: a generic inbox of rows that sources state, with the pull request and the stack of each row's branch"
+description = "Review as a state machine: the changes it knows, each with the pull request and the stack of its branch"
 
 [dependencies]
 chrono.workspace = true

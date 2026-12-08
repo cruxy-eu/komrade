@@ -22,7 +22,8 @@ The app talks to one daemon, the one of its own machine, which these documents c
 
 The [interactive diagram](diagram.html) shows one change on its way to the screen, where each part runs in a fleet, and every crate with its dependencies.
 [The data-flow page](../review-data-flow.html) shows how the review screen gets its data, moment by moment: who asks, when, and which stream carries it.
-Open the file in a browser.
+[The page on changes and items](../changes-and-items.html) shows review and the inbox as two parts, the heads of a change, and every event of review with who listens.
+Open the files in a browser.
 
 ## Components
 
@@ -151,7 +152,7 @@ flowchart TB
   Every event of every feature has an arm that says which inputs it becomes.
   See [who wires them](events.md#who-wires-them).
 - **Review reads nothing of the machine.**
-  It asks no session, no worktree and no overview for anything: it follows a source of rows, which the daemon fills from what its overview knows.
+  It asks no session, no worktree and no overview for anything: it hears the branches that a source of rows states, and the daemon is that source, from what its overview knows.
   What the session picker reads, and when the overview asks GitHub, stay as they are.
 - **Every daemon mounts review.**
   It costs nothing where nobody follows it: a daemon on a headless devbox never asks a forge, and needs no login to one.

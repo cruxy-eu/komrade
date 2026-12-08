@@ -3,8 +3,38 @@
 //! It is what a screen is built from, and it says nothing of where a row comes from:
 //! a row has a name, a title, badges, whatever is attached to it, and the rows under it.
 
+use komrade_control_api::Subject;
 use komrade_kernel::{Repository, SessionId};
 use serde::{Deserialize, Serialize};
+
+use crate::Review;
+
+/// The inbox as a subject of review, named by the head that counts as unread:
+/// `/api/review/subjects/inbox/stream?unread=pushed`.
+///
+/// Its state and its changes are the ones of the live state of review, and each row that has something to read
+/// says how I stand with it, for that head. It is how a client follows the inbox, and changing which head counts is
+/// following the other one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CountedInbox;
+
+impl Subject for CountedInbox {
+    type Feature = Review;
+    const KIND: &'static str = "inbox";
+    type Name = InboxName;
+    type State = Inbox;
+    type Change = InboxChange;
+}
+
+/// What names the inbox as a subject: the head that counts as unread. As a query: `?unread=local`.
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
+pub struct InboxName {
+    /// A query that names none counts the pushed head.
+    #[serde(default)]
+    pub unread: Unread,
+}
 
 /// A moment, in UTC. With `serde`, it is RFC 3339: `"2026-11-30T09:00:00Z"`.
 pub type Timestamp = chrono::DateTime<chrono::Utc>;
@@ -72,12 +102,51 @@ pub struct Row {
     /// What names it, which stays the same. No two rows of the inbox have the same.
     pub id: String,
     pub title: String,
+    /// How I stand with what is behind the row, as `state` and `new` beside its `id`:
+    /// there on [the inbox that counts a head](crate::CountedInbox) for a row that has something to read.
+    #[serde(flatten, default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<ReadState>,
     /// Short words that are shown next to the title.
     pub badges: Vec<String>,
     /// What the row is about. There may be nothing.
     pub attachments: Vec<Attachment>,
     /// The rows under it.
     pub children: Vec<Row>,
+    /// On a row of a group, an item: the moment of the last activity of the item and everything under it.
+    /// Missing on a row under another, and on an item of which nothing is known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub changed_at: Option<Timestamp>,
+}
+
+/// How I stand with what is behind a row, or with a change: read, or unread with how much is new when that is known.
+///
+/// With `serde` it is two keys of the row or the change it is on: `"state": "unread", "new": 2`,
+/// `"state": "read"`, or `"state": "unread"` alone when how much is new is not known.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "kebab-case")]
+pub enum ReadState {
+    /// Nothing is new since I read it.
+    Read,
+    /// Something is new since I read it, or I never read it.
+    Unread {
+        /// How many things are new: for a change, its commits past my read mark. There only when it is known.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        new: Option<u32>,
+    },
+}
+
+/// Which head of a change counts as unread, as the query of the inbox and of a change names it:
+/// `unread=pushed` or `unread=local`. A query that names none counts the pushed head.
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
+#[serde(rename_all = "kebab-case")]
+pub enum Unread {
+    /// The head commit of its pull request, as its forge has it.
+    #[default]
+    Pushed,
+    /// The commit that a checkout on the daemon's machine has its branch at.
+    Local,
 }
 
 /// Something a row is about. A row needs none, and may have several, of any kind.

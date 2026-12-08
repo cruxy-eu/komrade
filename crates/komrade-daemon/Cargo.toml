@@ -32,6 +32,7 @@ komrade_control_server.workspace = true
 komrade_events.workspace = true
 komrade-kernel.workspace = true
 komrade_review.workspace = true
+komrade_review_inbox.workspace = true
 komrade_review_server.workspace = true
 rand.workspace = true
 futures.workspace = true
@@ -49,6 +50,8 @@ dirs.workspace = true
 rust-embed = { workspace = true, optional = true }
 
 [dev-dependencies]
+# The git backend in memory, for the branches a clone reads.
+komrade-git = { workspace = true, features = ["test-support"] }
 komrade_control_client.workspace = true
 komrade_review_client.workspace = true
 komrade_review_memory.workspace = true

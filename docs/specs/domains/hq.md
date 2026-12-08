@@ -86,24 +86,100 @@ The file tree lists the files of the selected change under their folders, and th
 
 ## The inbox list
 
-The app arranges what review hands it.
+The app arranges what the inbox hands it: it orders the items, and leaves out the ones a filter does not keep.
+An item is a row of a group, with everything under it, and it is judged whole.
 
-- **Groups come in the order I worked.**
-  The group of the change I opened last is first, and the other groups follow in the order review lists them.
+```text
+Inbox   Unread 3   All 4                          ⌕  ≡     ≡ is Display options. It is lit while it leaves something out.
+
+acme/widgets                                               the group with the newest item comes first
+  one · session a1b2 · #12                    ● 2    3 min   the agent just committed
+      #11 the branch below it                 1/2            its stack moves with it, whole
+  two · #14 draft                             ●      2 h
+  #15 asks for my review                      ●      yesterday   a change with no checkout
+
+acme/gadgets
+  scratch                                            4 days   read, so only under All
+
+17 not shown: no change in the last week · 4 unread        the last line. I can select it: Enter widens to the last month.
+```
+
+- **The newest comes first.**
+  In a group, the item that moved last is on top: the one with the newest [`changed_at`](changes.md#the-last-activity-of-an-item).
+  Two that moved at the same moment are listed by their title, and an item with no moment comes last.
+  The group with the newest item is first.
+  This takes the place of "groups come in the order I worked".
+- **Under an item nothing is ordered by time.**
+  A stack is in the order of its branches, as the inbox hands it over.
+- **The list moves when a message arrives, and never under a key.**
+  The selection stays on its item.
+- **My reading moves nothing.**
+  Opening an item is no activity, so the list does not move while I go through it.
 - **Recently opened comes on top.**
   The changes I opened last are listed once more above the groups, as many as a setting says.
   The app remembers them in a file of its own.
 - **`Unread` and `All` are two views of the same list.**
-  Unread keeps a stack whole when one change of it is unread.
+  An item is unread when its [`state`](changes.md#read-state) is `unread`.
+  `Unread` keeps an item when it is unread, or a row under it is, so a stack stays whole.
+  The numbers on `Unread` and `All` count what is listed.
+- **A dot marks an unread item**, with the number of `new` beside it when the item has one.
+  The app knows nothing of heads: it shows what the item says.
+- **Opening an item marks its change read**, when the [setting](#settings) says so.
+  The app sends `mark-read` with the commit of the head it follows the change with, or of the one head the change has.
 - **`/` searches by words in any order**, over the number, the title, the branch, the author, and the name of the group and its aliases.
   Groups stay visible while one of their rows matches.
   It is the rule of the session picker.
+  A search looks past the time filter of [Display options](#display-options), and marks what it found outside the window: I search for one thing by its name.
 - **A stack is drawn as a tree**, each change indented under the one it is stacked on.
 - **A draft is a row like any other**, marked as a draft.
   An agent's work is in the inbox from the draft it opens when it starts.
+- **A pull request with no worktree here is an item like any other**, in the group of its repository.
 - **The inbox says how current each of its sources is**: the sessions, and each forge, `GitHub · as of 14:02`, or why it cannot be asked.
   An empty inbox says why it is empty there.
   See [the sources of the inbox](changes.md#the-sources-of-the-inbox).
+
+## Display options
+
+Display options is one menu, opened from the header of the list: a button at the right, next to the search button, with the filter icon.
+It is where version 1 of the mockup had its `Display` chip.
+Version 2 dropped the chip and still defines the icon, and neither draws the menu.
+
+Each line is a [setting](#settings) of the app, kept in `hq.toml`, so it is the same the next time I open the app.
+
+| In the menu | Values | Starts on | Means |
+|---|---|---|---|
+| Changed in | The last day, the last week, the last month, any time | The last week | An item is listed when its `changed_at` is that recent: 24 hours, 7 days or 30 days back from now. "Any time" leaves nothing out. |
+| Unread counts | What is pushed, what is here | What is pushed | Which [head](changes.md#heads) the read state of each item is worked out against. |
+| Show | Everything, only with a pull request | Everything | Whether an item with no pull request is listed. |
+
+- **"Changed in" stays in the app.**
+  The back end sends every item with its moment, and the app leaves out what is older than the window.
+  A window needs only a clock, and the back end has none: an item gets old with no event.
+  The app is handed the time with every key and every message, and judges the age then, so an item drops out a little late, and nothing ticks.
+- **"Unread counts" travels to the back end.**
+  The app follows [the inbox](../architecture/control-plane.md#the-live-state-of-the-inbox) for the head of this option, and the back end answers with one state for each item, worked out against that head.
+  When I change the option, the app lets go of the inbox it follows and follows the one for the other choice, which starts with a snapshot.
+  The stream of the change I look at is followed with the same choice, so the diff is of the head that the dot counted.
+- **Why it starts on what is pushed**: a checkout of mine that is behind its pull request would otherwise hide what was pushed, and a branch with no pull request uses its local head either way.
+- **Why a week to start on**: it is what I work on now, with a weekend in it.
+  A day empties the list every Monday, and a month keeps most of what I want gone.
+
+What the time filter leaves out, and how the list says so:
+
+| Rule | The app does |
+|---|---|
+| What is left out | An item whose last activity is older than "Changed in" says, and an item with no moment. |
+| A stack | Listed whole or left out whole, by the newest moment of anything in it. |
+| A group with nothing left | Not listed, as with every filter. |
+| Unread | The time filter narrows `Unread` as it narrows `All`: an unread item is left out like any other. |
+| The item I am on | Never left out while it is selected. |
+| A search | Looks past the time filter, and marks what it found outside the window. |
+| How I see that items are left out | The button of Display options is lit, and the last line of the list says how many are not shown, why, and how many of them are unread: `17 not shown: no change in the last week · 4 unread`. |
+| The last line | I can select it, and Enter on it widens the window one step: from the last day to the last week, to the last month, to any time. |
+
+One filter means one thing.
+An item is unread because it moved, and a move is activity, so an unread item is in the window until I leave it for as long as the window is.
+The last line says that it is still there.
 
 ## Panels
 
@@ -230,11 +306,16 @@ The app keeps the settings in a file of its own, `hq.toml`, in komrade's configu
 | Overview | Slides over the code, replaces it | Slides over the code |
 | Opening a change marks it read | Yes, or only once every file is viewed or I marked it seen | Yes |
 | Recently opened | How many changes are listed on top | 5 |
+| Changed in | The last day, the last week, the last month, any time | The last week |
+| Unread counts | What is pushed, what is here | What is pushed |
+| Show | Everything, only with a pull request | Everything |
 | `undo_depth` | How many steps the undo history holds | 100 |
 | Colours of the syntax | Up to how many lines the diff of one file is read for them | 5000 |
 
 Settings are the app's own.
 Review knows none of them: the app turns "opening marks it read" into the operation that [sets a read mark](reviewing.md#read-mark).
+The last three are the lines of [Display options](#display-options).
+Review keeps none of them either: it hears which head counts with each follow, and never hears of the window of time.
 
 ## Connection
 
@@ -242,13 +323,18 @@ The app follows two kinds of live stream of its [home](fleet.md#mesh) daemon.
 
 | Stream | Followed | Says to review |
 |---|---|---|
-| The inbox | While the app has a window on the screen. | Someone looks: the feeds work. |
-| [One change](../architecture/control-plane.md#the-live-state-of-a-change) | While its row is selected: the review screen is about the selected row. | I look at this change: read its content, fetch its head, keep its pull request current. |
+| [The inbox](../architecture/control-plane.md#the-live-state-of-the-inbox), for the head that "Unread counts" names | While the app has a window on the screen. | Someone looks: the feeds work. This head counts as unread. |
+| [One change](../architecture/control-plane.md#the-live-state-of-a-change), with the same choice of head | While its row is selected: the review screen is about the selected row. | I look at this change: read its content, fetch its head, keep its pull request current. |
 
 - **Selecting a row that names a branch is following its change, and leaving the row ends the stream.**
   The app sends no operation for either.
   The screen is about the selected row, so the app follows the change that the selected row names, by the repository and the branch that are attached to it, and lets go of it when the selection leaves that row.
   A row that names no branch has no change, and nothing is followed for it.
+- **Changing "Unread counts" is following another inbox.**
+  The app lets go of the stream it has, and follows the one for the other head.
+  It sends no operation for it, and review keeps no such choice: two windows with two choices each get their own.
+- **The app listens to no event of the daemon.**
+  It follows streams, which carry state.
 - **The app never fetches.**
   It asks no forge and runs no git: review does both, and the app draws what its streams bring.
 - **The content of the open change arrives on its stream.**
@@ -288,7 +374,7 @@ The app holds it as features, each a crate of its own that has its state and the
 
 | Feature | Crate | Holds |
 |---|---|---|
-| **The inbox** | `komrade_hq_inbox` | The rows of review as a list, the selection, the search and the filter, and the strip of the selected row. |
+| **The inbox** | `komrade_hq_inbox` | The rows of the inbox as a list in the order of their last activity, the selection, the search, `Unread` and `All`, the filters of Display options with what they leave out, and the strip of the selected row. |
 | **The change** | `komrade_hq_change` | What the selected row changes: its files as a tree, the file I am at, and the diff of that file in one column or two. |
 
 What belongs to no feature is the shell, `komrade_hq_shell`: which screen is in front, where the keys are, and the state of the connection of each stream.
@@ -300,7 +386,8 @@ The panels, focus mode, the palette, the undo history and the settings join it a
 - **Features never name each other.**
   What one says happened is an event, and `komrade_hq` routes it: when the inbox says that the selection came to another row, the change is told to show that row.
   The shell is told which change the window looks at then, and asks for the stream of that change.
-  Both know the row by the name review gives it, a `RowId`, and its change by its repository and its branch, a `ChangeRef`: the shell holds those names, and no event carries a bare text or number.
+  Both know the row by the name the inbox gives it, a `RowId`, and its change by its repository and its branch, a `ChangeRef`: the shell holds those names, and no event carries a bare text or number.
+  The change keeps naming the row whose change it shows: it also shows a row that has no change, and it is the app's own state.
   The pull request of a change is no part of its name: it is what the stream of the change says, so a row that names a branch has a change whether a forge knows a pull request of it or not.
 - **A feature holds its own keys and its own hints**, in the words of the shell.
   The window asks each feature in turn what a key runs where the keys are, and no key is bound by two of them in one place.
@@ -324,14 +411,14 @@ The app holds one aggregate, and it is all in memory.
 | **Root** | `Hq`, in `komrade_hq`: the state of one window. It is the shell and every feature side by side: `Shell`, `InboxState` and `ChangeState`, each of its own crate. |
 | **Identifier** | The window. There is one. |
 | **Entities** | None. |
-| **Value objects** | In the shell: the screen in front, where the keys are, the state of the connection, and later the panels that are shown, focus mode, the state of the palette, the [undo history](#undo-and-redo). In the inbox: the selection, the search, the filter, and what review last sent, as the wire types hold it. In the change: the row it shows, what each row changes, the file I am at and how I want a diff laid out. |
+| **Value objects** | In the shell: the screen in front, where the keys are, the state of the connection, and later the panels that are shown, focus mode, the state of the palette, the [undo history](#undo-and-redo). In the inbox: the selection, the search, `Unread` or `All`, the window of time, whether only items with a pull request are shown, and what the inbox last sent, as the wire types hold it. In the change: the row it shows, what each row changes, the file I am at and how I want a diff laid out. |
 | **Store** | None. It is live state, and a window that opens again starts from what the stream brings. |
 
 Two small things outlive the window, and each is a root of its own:
 
 | Root | Holds | Kept by |
 |---|---|---|
-| `Settings` | The value of each setting. | `komrade_hq`, in `hq.toml`. It is read whole and written whole. |
+| `Settings` | The value of each setting, the lines of Display options among them. | `komrade_hq`, in `hq.toml`. It is read whole and written whole. |
 | `RecentlyOpened` | The changes I opened last, in order. | `komrade_hq`, in a file in the data directory, whole. |
 
 They are the app's own files, and no stores of the [workspace](reviewing.md#the-workspace): the workspace belongs to a daemon, and the app reaches a daemon only through the control plane.
@@ -352,6 +439,9 @@ Decided:
 - There is no navigation sidebar, only the inbox.
 - Selecting a row is looking at it: the app follows the change that the selected row names, and its content arrives on that stream.
 - Settings decide the defaults, and keys override them.
+- The list is ordered by last activity, the newest first, and my reading is no activity.
+- Display options holds a time filter, "Changed in", which the app applies itself, which head counts as unread, which travels with the follow of the inbox, and the filter on pull requests.
+- The time filter narrows `Unread` and `All` alike, the last line of the list says what it leaves out, and a search looks past it.
 - Undo and redo work in memory, in the app, for what I set: marks and settings first, drafts later.
 - The first milestone is for looking: the inbox, the diff, the overview, the stacks and what is new since my last look.
   The keys of review feedback come with the second.

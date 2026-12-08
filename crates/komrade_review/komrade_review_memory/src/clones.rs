@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use exn::OptionExt;
 use komrade_kernel::Repository;
 use komrade_review::{
-    ChangeDiff, Clones, CommitId, CommitRange, FetchError, HeadToFetch, ReadError,
+    ChangeDiff, Clones, CommitId, CommitRange, CommitsSince, FetchError, HeadToFetch, ReadError,
 };
 
 /// One head that the clones in memory hold: the commits that make its change, and what they change.
@@ -74,6 +74,31 @@ impl Clones for MemoryClones {
             .filter(|held| held.range == *range)
             .ok_or_raise(|| ReadError::NotFetched)?;
         Ok(held.diff)
+    }
+
+    /// Counts in the commits of the held head `to`: from its base, from one of its commits, or from itself.
+    /// Any other commit is no ancestor of it, as far as the clones know.
+    async fn count(
+        &self,
+        repository: &Repository,
+        from: &CommitId,
+        to: &CommitId,
+    ) -> exn::Result<CommitsSince, ReadError> {
+        let held = self
+            .held(repository, to)
+            .ok_or_raise(|| ReadError::NotFetched)?;
+        let commits = &held.diff.commits;
+        let counted = |past: usize| CommitsSince::Counted(u32::try_from(past).unwrap_or(u32::MAX));
+        if *from == held.range.base {
+            return Ok(counted(commits.len()));
+        }
+        if from == to {
+            return Ok(counted(0));
+        }
+        Ok(match commits.iter().position(|commit| commit.id == *from) {
+            Some(at) => counted(commits.len() - at - 1),
+            None => CommitsSince::NotAnAncestor,
+        })
     }
 }
 
@@ -159,5 +184,34 @@ mod tests {
             .expect_err("not held");
 
         assert_eq!(*error, ReadError::NotFetched);
+    }
+
+    #[tokio::test]
+    async fn the_commits_of_a_held_head_are_counted_from_its_base_one_of_them_or_itself() {
+        let commit_of = |id: CommitId| komrade_review::Commit {
+            id,
+            title: "a step".to_owned(),
+            author: "Ada".to_owned(),
+            authored_at: chrono::DateTime::UNIX_EPOCH,
+        };
+        let mut held = head();
+        held.diff.commits = vec![commit_of(commit("d")), commit_of(commit("b"))];
+        let clones = MemoryClones::new([held]);
+        let count = async |from: &str| {
+            clones
+                .count(&repository(), &commit(from), &commit("b"))
+                .await
+                .expect("held")
+        };
+
+        assert_eq!(count("a").await, CommitsSince::Counted(2));
+        assert_eq!(count("d").await, CommitsSince::Counted(1));
+        assert_eq!(count("b").await, CommitsSince::Counted(0));
+        assert_eq!(count("e").await, CommitsSince::NotAnAncestor);
+        let not_held = clones
+            .count(&repository(), &commit("a"), &commit("e"))
+            .await
+            .expect_err("not held");
+        assert_eq!(*not_held, ReadError::NotFetched);
     }
 }

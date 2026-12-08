@@ -1,3 +1,4 @@
+mod branches;
 mod clone;
 pub mod command;
 mod gitoxide;
@@ -13,6 +14,7 @@ pub use mock::MockGitBackend;
 #[cfg(any(test, feature = "test-support"))]
 pub use mock_clone::{MockFetch, MockGitClone};
 
+pub use branches::{BranchHead, BranchHeadsError};
 pub use clone::{Access, CommitInfo, FetchError, FetchRef, GitClone, GitCloneError, OwnAccess};
 pub use gitoxide::GitoxideBackend;
 pub use gitoxide_clone::GitoxideClone;
@@ -110,6 +112,14 @@ pub trait GitBackend: Debug {
 
     /// The subset of `paths` that git ignores in the worktree at `worktree_path`.
     fn ignored(&self, worktree_path: &Path, paths: &[PathBuf]) -> Result<Vec<PathBuf>, GitError>;
+
+    /// Every local branch of the repository, by name, with the commit it is at and when that was committed.
+    /// It reads refs and commits alone, and no worktree.
+    ///
+    /// # Errors
+    ///
+    /// [`BranchHeadsError::Failed`] when the backend is in no repository, or its branches could not be read.
+    fn branch_heads(&self) -> exn::Result<Vec<BranchHead>, BranchHeadsError>;
 }
 
 impl<T: GitBackend> GitBackend for &T {
@@ -169,5 +179,9 @@ impl<T: GitBackend> GitBackend for &T {
 
     fn ignored(&self, worktree_path: &Path, paths: &[PathBuf]) -> Result<Vec<PathBuf>, GitError> {
         (**self).ignored(worktree_path, paths)
+    }
+
+    fn branch_heads(&self) -> exn::Result<Vec<BranchHead>, BranchHeadsError> {
+        (**self).branch_heads()
     }
 }

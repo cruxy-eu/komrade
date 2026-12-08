@@ -26,22 +26,28 @@ use komrade_review::ReviewStores;
 /// A feature takes it by its own stores trait, and cannot tell which stores it works with.
 ///
 /// ```
-/// use komrade_review::{KnownPullRequestsStore, ReviewStores};
+/// use komrade_review::{ChangeMarksStore, KnownPullRequestsStore, ReviewStores};
 /// use komrade_workspace::WorkspaceContext;
 ///
 /// /// The context of a daemon: the stores it was started with.
-/// struct Started<S> {
-///     known_pull_requests: S,
+/// struct Started<K, M> {
+///     known_pull_requests: K,
+///     change_marks: M,
 /// }
 ///
-/// impl<S: KnownPullRequestsStore> ReviewStores for Started<S> {
-///     type KnownPullRequestsStore = S;
+/// impl<K: KnownPullRequestsStore, M: ChangeMarksStore> ReviewStores for Started<K, M> {
+///     type KnownPullRequestsStore = K;
+///     type ChangeMarksStore = M;
 ///
-///     fn known_pull_requests(&self) -> &S {
+///     fn known_pull_requests(&self) -> &K {
 ///         &self.known_pull_requests
+///     }
+///
+///     fn change_marks(&self) -> &M {
+///         &self.change_marks
 ///     }
 /// }
 ///
-/// impl<S: KnownPullRequestsStore> WorkspaceContext for Started<S> {}
+/// impl<K: KnownPullRequestsStore, M: ChangeMarksStore> WorkspaceContext for Started<K, M> {}
 /// ```
 pub trait WorkspaceContext: ReviewStores {}

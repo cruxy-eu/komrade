@@ -93,7 +93,7 @@ They are on the map so that their contracts with the others are settled now, and
 ### Review is downstream of the forges
 
 A forge tells review which pull requests concern me, through the [feed](../domains/changes.md#the-feed) that the adapter of that forge fills, and review follows that feed as a stream.
-A pull request makes no row of a group: it is attached to the rows that name its repository and its branch, and listed in the stacks under them.
+A pull request makes a change known: it is attached to the rows that name its repository and its branch, listed in the stacks under them, and has an item of its own when no checkout has its branch.
 
 An agent is followed through its session, and the draft pull request it opens when it starts.
 That is a convention of the agent, and review only shows the draft.

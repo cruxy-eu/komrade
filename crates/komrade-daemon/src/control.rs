@@ -14,7 +14,8 @@ use komrade_review_server::{ReviewContext, ReviewEvents, ReviewServer};
 /// Every event that the daemon's bus carries: what each feature states, under the feature's name.
 ///
 /// Review is the one feature that states any today.
-/// What review shows comes to it through its own contracts, a source of rows and the feeds of forges, and not over the bus.
+/// What review knows comes to it through contracts, a source of rows and the feeds of forges, and not over the bus.
+/// The inbox hears review's events before they are put on the bus, in review's own task: the bus may drop one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FeatureEvent {
     Review(ReviewEvent),
@@ -53,8 +54,8 @@ impl Control {
         }
     }
 
-    /// A control plane that mounts review over `context`, with the stream of each of its changes,
-    /// and with its events routed over `bus`.
+    /// A control plane that mounts review over `context`, with the stream of the inbox for each head that counts
+    /// and of each of its changes, and with its events routed over `bus`.
     ///
     /// Review's events go on the bus, and every event of the bus is [routed](route) from the moment this returns.
     ///
@@ -81,6 +82,9 @@ impl Control {
         let not_mounted = || ControlError::NotMounted { feature: "review" };
         let mut plane = ControlPlane::new(configuration);
         plane.mount(review.clone()).or_raise(not_mounted)?;
+        plane
+            .mount_subject(review.inboxes())
+            .or_raise(not_mounted)?;
         plane.mount_subject(review).or_raise(not_mounted)?;
         tokio::spawn(put_on_bus(events, Arc::clone(&bus)));
         tokio::spawn(follow_bus(subscription));
@@ -103,7 +107,12 @@ fn route(event: FeatureEvent) {
             ReviewEvent::ChangeAppeared { .. }
             | ReviewEvent::ChangeMoved { .. }
             | ReviewEvent::PullRequestChanged { .. }
-            | ReviewEvent::ChangeLeft { .. },
+            | ReviewEvent::BaseChanged { .. }
+            | ReviewEvent::ChangeLeft { .. }
+            | ReviewEvent::ForgeStatusChanged { .. }
+            | ReviewEvent::HeadFetched { .. }
+            | ReviewEvent::ChangeRead { .. }
+            | ReviewEvent::ChangeMarkedUnread { .. },
         ) => {}
     }
 }
@@ -142,11 +151,11 @@ mod tests {
     use komrade_control_client::{ControlClient, ControlClientConfiguration};
     use komrade_events::MemoryBus;
     use komrade_review::{
-        Attachment, BranchName, ChangeId, Checks, CommitId, FetchSource, ForgeHost,
-        PullRequestNumber, PullRequestSummary, ReviewStores, RowId, RowsStated, SourceId,
-        StatedRow, Timestamp,
+        BranchName, ChangeId, Checks, CommitId, FetchSource, ForgeHost, PullRequestNumber,
+        PullRequestSummary, ReviewStores, SourceId, Timestamp,
     };
     use komrade_review_client::{self as wire, ChangeName, ReviewClient};
+    use komrade_review_inbox::{Attachment, RowId, RowsStated, StatedRow};
     use komrade_review_memory::{MemoryClones, MemoryFeed, MemoryRows, MemoryStores};
     use komrade_review_server::Titled;
     use komrade_workspace_sqlite::SqliteWorkspace;
@@ -343,6 +352,7 @@ mod tests {
         let name = ChangeName {
             repository: WIDGETS.parse().unwrap(),
             branch: BRANCH.to_owned(),
+            unread: wire::Unread::Pushed,
         };
         let mut of_the_change = client.follow_change(&name).await.unwrap();
         let StreamMessage::Snapshot(snapshot) = of_the_change.next().await.unwrap() else {

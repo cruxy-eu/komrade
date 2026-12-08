@@ -11,18 +11,20 @@
 //! |---|---|
 //! | [`hq`] | The app as one state: the shell and every feature, and the one place that routes their events. |
 //! | [`follow`] | The tasks that follow the live stream of review and send its operations. |
+//! | [`settings`] | The settings of the app, as it keeps them in `hq.toml`. |
 //! | `window`, `parts` | The window, its title bar and its hints, on macOS. |
 //! | `draw` | The window drawn into an image with nothing on the screen, on macOS, behind the feature `screenshot`. |
 //!
 //! # IO
 //!
 //! This crate is part of the IO edge: it opens a window, and reaches the daemon's Unix socket on a Tokio runtime
-//! of its own thread. [`hq`] is sans-IO.
+//! of its own thread. [`hq`] and [`settings`] are sans-IO.
 
 #[cfg(all(target_os = "macos", feature = "screenshot"))]
 mod draw;
 pub mod follow;
 pub mod hq;
+pub mod settings;
 
 #[cfg(target_os = "macos")]
 mod parts;
@@ -33,6 +35,8 @@ mod window;
 pub use app::{Source, run};
 #[cfg(all(target_os = "macos", feature = "screenshot"))]
 pub use draw::{DrawError, draw};
+#[cfg(target_os = "macos")]
+pub use window::KeptIn;
 
 #[cfg(target_os = "macos")]
 mod app {
@@ -44,7 +48,7 @@ mod app {
     use komrade_hq_theme::{icons, theme};
 
     use crate::follow::{self, FollowConfiguration, FollowError};
-    use crate::window::{Feed, HqWindow};
+    use crate::window::{Feed, HqWindow, KeptIn};
 
     /// Where the window gets its inbox from.
     #[derive(Debug, Clone, PartialEq, Eq)]
@@ -63,12 +67,12 @@ mod app {
     const SMALLEST_WIDTH: f32 = 720.;
     const SMALLEST_HEIGHT: f32 = 400.;
 
-    /// Opens the window over `source`, and returns when the app quits.
+    /// Opens the window over `source`, with its settings kept in `kept`, and returns when the app quits.
     ///
     /// # Errors
     ///
     /// [`FollowError::Unavailable`] when the tasks that reach the daemon cannot start. No window opens then.
-    pub fn run(source: Source) -> exn::Result<(), FollowError> {
+    pub fn run(source: Source, kept: KeptIn) -> exn::Result<(), FollowError> {
         let feed = feed(source)?;
         gpui_platform::application()
             .with_assets(icons::Assets)
@@ -76,7 +80,7 @@ mod app {
                 gpui_component::init(cx);
                 theme::init(cx);
                 cx.on_window_closed(|cx, _| cx.quit()).detach();
-                match open(feed, cx) {
+                match open(feed, kept, cx) {
                     Some(_) => cx.activate(true),
                     None => cx.quit(),
                 }
@@ -100,7 +104,7 @@ mod app {
         }
     }
 
-    fn open(feed: Feed, cx: &mut App) -> Option<WindowHandle<Root>> {
+    fn open(feed: Feed, kept: KeptIn, cx: &mut App) -> Option<WindowHandle<Root>> {
         let bounds = Bounds::centered(None, size(px(WIDTH), px(HEIGHT)), cx);
         let mut options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -112,7 +116,7 @@ mod app {
             titlebar.traffic_light_position = Some(point(px(14.), px(12.)));
         }
         let opened = cx.open_window(options, |window, cx| {
-            let view = cx.new(|cx| HqWindow::new(feed, window, cx));
+            let view = cx.new(|cx| HqWindow::new(feed, kept, window, cx));
             cx.new(|cx| Root::new(view, window, cx))
         });
         opened

@@ -1,0 +1,1657 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>komrade · changes, the inbox, every event, and the order of the list</title>
+<script>
+(function(){
+  var h = location.hash, m = window.matchMedia && matchMedia('(prefers-color-scheme: light)');
+  var t = /light/.test(h) ? 'light' : /dark/.test(h) ? 'dark' : (m && m.matches) ? 'light' : 'dark';
+  document.documentElement.dataset.theme = t;
+})();
+</script>
+<style>
+:root{
+  --bg:#0e0e10; --page:#08080a; --panel:#121214; --panel-2:#17171a; --raised:#1c1c20; --select:#24252b;
+  --hover:rgba(255,255,255,.045);
+  --line:#232428; --line-2:#2c2d33; --line-3:rgba(255,255,255,.26);
+  --text:#e6e6e9; --text-2:#b4b5bb; --muted:#8a8c94; --faint:#5f6169;
+  --sans:#8f99ec; --sans-bg:rgba(110,121,214,.13); --sans-bd:rgba(110,121,214,.5);
+  --io:#f2994a;   --io-bg:rgba(242,153,74,.09);   --io-bd:rgba(242,153,74,.45);
+  --old-bd:rgba(255,255,255,.2);
+  --green:#4cb782; --yellow:#f2c94c; --yellow-bg:rgba(242,201,76,.08); --yellow-bd:rgba(242,201,76,.45);
+  --red:#eb5757; --purple:#b18af5; --grey:#8a8c94;
+  --prop-bg:rgba(255,255,255,.028); --new-bg:rgba(110,121,214,.07);
+  --topbar:rgba(8,8,10,.88);
+  --mono:"JetBrains Mono","SF Mono",ui-monospace,Menlo,monospace;
+}
+:root[data-theme=light]{
+  --bg:#f4f4f6; --page:#ececf0; --panel:#ffffff; --panel-2:#f8f8fa; --raised:#f0f0f4; --select:#e4e5ee;
+  --hover:rgba(0,0,0,.045);
+  --line:#dedfe5; --line-2:#cdced7; --line-3:rgba(0,0,0,.38);
+  --text:#15161a; --text-2:#3a3c45; --muted:#636671; --faint:#8b8e99;
+  --sans:#4450c4; --sans-bg:rgba(68,80,196,.08); --sans-bd:rgba(68,80,196,.5);
+  --io:#b0570a;   --io-bg:rgba(176,87,10,.07);  --io-bd:rgba(176,87,10,.5);
+  --old-bd:rgba(0,0,0,.3);
+  --green:#17804e; --yellow:#8f6a00; --yellow-bg:rgba(184,134,0,.09); --yellow-bd:rgba(143,106,0,.5);
+  --red:#c23535; --purple:#6f3cc9; --grey:#6c6f7a;
+  --prop-bg:rgba(0,0,0,.03); --new-bg:rgba(68,80,196,.05);
+  --topbar:rgba(236,236,240,.9);
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html{background:var(--page);scroll-behavior:smooth;scroll-padding-top:70px}
+body{color:var(--text-2);font:13.5px/1.5 Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;-webkit-font-smoothing:antialiased}
+code,.mono{font-family:var(--mono);font-size:.86em}
+code{color:var(--text);background:var(--hover);padding:1px 4px;border-radius:4px;white-space:nowrap}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+a{color:inherit;text-decoration:none}
+
+.top{position:sticky;top:0;z-index:20;display:flex;align-items:center;gap:16px;min-height:48px;padding:6px 22px;background:var(--topbar);backdrop-filter:blur(10px);border-bottom:1px solid var(--line);flex-wrap:wrap}
+.logo{width:18px;height:18px;border-radius:5px;background:linear-gradient(135deg,#6e79d6,#a26ef0 55%,#f2994a);flex:none}
+.top b{color:var(--text);font-weight:600}
+.top small{color:var(--muted);margin-left:6px;font-size:12px}
+.nav{display:flex;gap:2px}
+.nav a{height:28px;padding:0 10px;border-radius:6px;color:var(--muted);display:flex;align-items:center;font-size:12.5px}
+.nav a:hover{background:var(--hover);color:var(--text)}
+.sp{flex:1}
+.seg{display:inline-flex;border:1px solid var(--line-2);border-radius:7px;overflow:hidden;background:var(--panel)}
+.seg button{height:28px;padding:0 11px;font-size:12.5px;color:var(--muted)}
+.seg button+button{border-left:1px solid var(--line-2)}
+.seg button.on{background:var(--sans-bg);color:var(--text)}
+.seg button:hover{color:var(--text)}
+
+main{max-width:1720px;margin:0 auto;padding:6px 22px 90px}
+section{padding-top:34px}
+h1{color:var(--text);font-size:20px;font-weight:650;letter-spacing:-.015em;margin-top:22px}
+h2{color:var(--text);font-size:16px;font-weight:600;letter-spacing:-.01em}
+h3{color:var(--text);font-size:14px;font-weight:600}
+.lead{color:var(--muted);max-width:1040px;margin:4px 0 14px}
+.lead b{color:var(--text-2);font-weight:550}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:10px}
+
+.honest{margin-top:14px;display:flex;gap:18px;align-items:center;flex-wrap:wrap;padding:11px 14px;border:1px solid var(--yellow-bd);background:var(--yellow-bg);border-radius:10px;color:var(--text-2)}
+.honest b{color:var(--text)}
+.keyrow{display:flex;gap:16px;flex-wrap:wrap;align-items:center;color:var(--muted);font-size:12.5px}
+.keyrow span{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.g-b,.g-p,.g-c,.g-n{font-weight:700}
+.g-b{color:var(--text)} .g-p{color:var(--muted)} .g-c{color:var(--yellow)} .g-n{color:var(--sans)}
+.ln{display:inline-block;width:30px;height:0;border-top:2.4px solid}
+.ln.stream{border-color:var(--green)} .ln.ev{border-color:var(--sans);border-top-width:1.8px}
+.ln.call{border-color:var(--grey);border-top-width:1.3px}
+.ln.bad{border-color:var(--red)}
+.ln.later{border-color:var(--grey);border-top-style:dashed;border-top-width:1.6px}
+.sw{width:11px;height:11px;border-radius:3px;border:1.4px solid;display:inline-block}
+.sw.sans{background:var(--sans-bg);border-color:var(--sans)}
+.sw.io{background:var(--io-bg);border-color:var(--io)}
+.sw.ext{border-color:var(--line-3);border-style:dashed}
+
+.scroll{overflow-x:auto;padding:12px 14px}
+svg{display:block;font-family:Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+#today svg,#prop svg{width:100%;min-width:640px;height:auto}
+#evmap svg{width:100%;min-width:1300px;height:auto}
+
+/* svg: shared */
+.t-title{fill:var(--text);font-weight:600;font-size:12.5px}
+.t-sub{fill:var(--muted);font-size:10.6px}
+.t-cap{fill:var(--faint);font-size:10.5px;text-transform:uppercase;letter-spacing:.07em;font-weight:600}
+.t-lbl{fill:var(--text-2);font-size:10.8px;paint-order:stroke;stroke:var(--panel);stroke-width:4px;stroke-linejoin:round}
+.t-ev{fill:var(--text);font:500 11.5px var(--mono)}
+.gb{fill:var(--text);font-weight:700} .gp{fill:var(--muted);font-weight:700}
+.gn{fill:var(--sans);font-weight:700} .gc{fill:var(--yellow);font-weight:700}
+.box{fill:var(--panel-2);stroke:var(--line-2);stroke-width:1.2}
+.box.io{stroke:var(--io-bd);fill:var(--io-bg)}
+.box.sans{stroke:var(--sans-bd);fill:var(--sans-bg)}
+.box.ext{stroke:var(--line-3);stroke-dasharray:4 3;fill:none}
+.box.prop{stroke-dasharray:6 3}
+.box.later{stroke-dasharray:2 3}
+.wrap{fill:none;stroke:var(--line-2);stroke-width:1.2}
+.wrap.sansw{stroke:var(--sans-bd)}
+.pill{fill:var(--panel-2);stroke:var(--line-2);stroke-width:1.2}
+.pill.n{stroke:var(--sans-bd);stroke-dasharray:6 3}
+.pill.p{stroke-dasharray:2 3}
+.sock{stroke:var(--line-3);stroke-dasharray:3 4;stroke-width:1}
+.k-stream{color:var(--green)} .k-ev{color:var(--sans)} .k-call{color:var(--grey)} .k-bad{color:var(--red)}
+.edge path,.edge line{stroke:currentColor;fill:none;stroke-width:1.4}
+.k-stream path,.k-stream line{stroke-width:2.6}
+.k-ev path,.k-ev line{stroke-width:1.8}
+.k-bad path{stroke-width:2.6}
+.later-e path,.later-e line{stroke-dasharray:5 4}
+.later-e{opacity:.75}
+.via{fill:currentColor}
+.ev{transition:opacity .15s;cursor:default}
+.evmap.focus .ev:not(.hot){opacity:.16}
+.ev.hot .edge path{stroke-width:2.8}
+.ev.hot .pill{stroke:var(--sans);stroke-dasharray:none}
+
+.cmp{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.cmp h3{padding:14px 16px 0;font-size:15px}
+.cmp .tagline{padding:2px 16px 0;color:var(--muted);font-size:12.6px}
+.cmp ul{list-style:none;padding:2px 16px 14px}
+.cmp li{color:var(--text-2);font-size:12.8px;padding:3px 0 3px 14px;position:relative}
+.cmp li:before{content:"";position:absolute;left:0;top:11px;width:5px;height:5px;border-radius:50%;background:var(--line-3)}
+
+ol.steps{list-style:none;padding:8px 18px 16px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:2px 26px}
+ol.steps li{display:flex;gap:10px;padding:7px 8px;border-radius:8px;border:1px solid transparent}
+ol.steps li.p{background:var(--prop-bg)} ol.steps li.n{background:var(--new-bg)}
+.num{flex:none;width:22px;height:22px;border-radius:50%;border:1.4px solid currentColor;display:flex;align-items:center;justify-content:center;font:600 10.5px var(--mono);margin-top:1px;color:var(--muted)}
+ol.steps h4{color:var(--text);font-size:13px;font-weight:600;display:flex;gap:7px;align-items:center;flex-wrap:wrap}
+ol.steps p{color:var(--muted);font-size:12.5px;margin-top:1px}
+.chip{display:inline-flex;align-items:center;height:17px;padding:0 6px;border-radius:4px;font:500 10px var(--mono);border:1px solid currentColor;white-space:nowrap;font-weight:500}
+.chip.b{color:var(--muted)} .chip.p{color:var(--muted);border-style:dashed} .chip.c{color:var(--yellow)}
+.chip.s{color:var(--green)} .chip.e{color:var(--sans)}
+a.chip.c:hover{background:var(--yellow-bg)}
+.walk-h{padding:14px 18px 0}
+.walk-h p{color:var(--muted);max-width:900px;margin-top:2px}
+
+.notes{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-top:10px}
+.note-c{padding:12px 14px}
+.note-c b{display:block;color:var(--text);font-weight:600;margin-bottom:2px}
+.note-c p{color:var(--muted);font-size:12.8px}
+
+table.facts{width:100%;border-collapse:collapse}
+table.facts td,table.facts th{text-align:left;vertical-align:top;padding:8px 12px;border-top:1px solid var(--line);font-size:12.8px}
+table.facts th{color:var(--faint);font-weight:600;font-size:10.8px;text-transform:uppercase;letter-spacing:.06em;border-top:0}
+table.facts td:first-child{color:var(--text);font-weight:550}
+table.facts tr.p td{background:var(--prop-bg)}
+table.facts tr.c td{background:var(--yellow-bg)}
+table.facts tr.n td{background:var(--new-bg)}
+table.facts td b{color:var(--text);font-weight:600}
+.st{white-space:nowrap}
+.was{color:var(--muted)}
+
+.choice{margin-top:14px;padding:16px 18px 18px}
+.choice-h{display:flex;gap:12px;align-items:baseline;flex-wrap:wrap}
+.letter{flex:none;width:26px;height:26px;border-radius:7px;border:1.4px solid var(--yellow);color:var(--yellow);display:inline-flex;align-items:center;justify-content:center;font:700 13px var(--mono);align-self:center}
+.choice-h h3{font-size:15px}
+.choice-h .where{color:var(--muted);font-size:12.3px}
+.choice>p{color:var(--muted);max-width:1040px;margin:6px 0 12px}
+.opts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.opt{border:1px solid var(--line-2);border-radius:9px;background:var(--panel-2);padding:12px 14px}
+.opt.rec{border-color:var(--sans);background:var(--sans-bg)}
+.opt h4{color:var(--text);font-size:13.5px;font-weight:600;display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:6px}
+.opt h4 em{font-style:normal;color:var(--faint);font:600 11px var(--mono)}
+.rectag{color:var(--sans);border:1px solid var(--sans);border-radius:4px;padding:0 6px;font:600 10px var(--mono);height:17px;display:inline-flex;align-items:center}
+.opt dl{display:grid;grid-template-columns:78px 1fr;gap:5px 10px;font-size:12.6px}
+.opt dt{color:var(--faint);font-size:10.6px;text-transform:uppercase;letter-spacing:.05em;padding-top:2px}
+.opt dd{color:var(--text-2)}
+.why{margin-top:10px;color:var(--text-2);font-size:12.8px}
+.why b{color:var(--sans)}
+
+#headmap svg{width:100%;min-width:980px;height:auto}
+.mock{font:12px/1.75 var(--mono);color:var(--text-2);padding:14px 18px;overflow-x:auto;white-space:pre}
+.mock .d{color:var(--faint)} .mock .u{color:var(--sans);font-weight:700} .mock .t{color:var(--text);font-weight:600} .mock .m{color:var(--muted)}
+.tagd{color:var(--green);border:1px solid var(--green);border-radius:4px;padding:0 6px;font:600 10px var(--mono);height:17px;display:inline-flex;align-items:center;white-space:nowrap}
+.g-d{color:var(--green);font-weight:700}
+.opts.two{grid-template-columns:repeat(2,minmax(0,1fr))}
+ol.dec{margin:8px 0 0 18px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:3px 28px}
+ol.dec li{color:var(--text-2);font-size:12.8px}
+table.facts tr.d td{background:rgba(76,183,130,.07)}
+.err{display:none;margin:14px 0;padding:10px 14px;border:1px solid var(--red);border-radius:8px;color:var(--red);font-family:var(--mono);font-size:12px}
+@media (max-width:1100px){ol.steps,.notes,.opts,.opts.two,.cmp,ol.dec{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<div class="top">
+  <div class="logo"></div>
+  <div><b>komrade</b><small>changes, the inbox, every event, and the order of the list</small></div>
+  <div class="nav">
+    <a href="#now">Today and proposed</a>
+    <a href="#heads">Heads and unread</a>
+    <a href="#modules">The modules</a>
+    <a href="#events">Every event</a>
+    <a href="#order">Order and time filter</a>
+    <a href="#changes">What changes</a>
+    <a href="#choices">The choices</a>
+  </div>
+  <div class="sp"></div>
+  <div class="seg" id="themeSeg">
+    <button data-theme-set="dark">Dark</button><button data-theme-set="light">Light</button>
+  </div>
+</div>
+
+<main>
+<div class="err" id="err"></div>
+
+<h1>Changes, the inbox, every event, and the order of the list</h1>
+<p class="lead">Review is about changes.
+The inbox is one way to show them, next to my checkouts.
+This page takes the two apart, lists every event, and proposes an order for the list that puts what I work on now on top.</p>
+
+<div class="honest">
+  <div style="flex:1;min-width:520px"><b>Tom decided these seven. The page is drawn again with them, and none is a choice any more.</b>
+  <ol class="dec">
+    <li>Review knows changes, and no rows. The inbox maps changes and checkouts to items. A checkout is still mapped to an item by its source.</li>
+    <li>The read mark is on the change, and decides read and unread.</li>
+    <li>A change has a local head, a pushed head, or both. So a branch with no pull request can be unread.</li>
+    <li>Each item has one read state, with a count of what is new when it is known, and knows nothing of heads. HQ says which head counts, here or pushed, as a parameter of its follow of the inbox, and review works the state out against it.</li>
+    <li>Read state belongs to what is behind an item, so a later kind of item brings its own. On the wire it is one field of the item, and no attachment: an attachment is a thing.</li>
+    <li>The events are <code>ChangeRead</code>, <code>ChangeMarkedUnread</code>, and <code>ChangeMoved</code> for a head that moves on, the local one too.</li>
+    <li>Hiding what is stale is a time-based filter under HQ's Display options. It is a preference of the view, as local or pushed is, and no rule of review or of the inbox.</li>
+  </ol>
+  <div style="margin-top:8px">Nothing on this page is built, and no spec is changed.</div></div>
+  <div class="keyrow">
+    <span><span class="g-b">■</span> built, in main</span>
+    <span><span class="g-p">○</span> in the plan, not built</span>
+    <span><span class="g-d">✓</span> decided by Tom</span>
+    <span><span class="g-n">✚</span> proposed on this page</span>
+    <span><span class="g-c">◆</span> rests on a choice, with its letter</span>
+  </div>
+</div>
+
+<section id="now">
+  <h2>1 · Today, and proposed</h2>
+  <p class="lead">Today the changes come out of the inbox: a change exists because a row names its branch.
+  Proposed, the inbox comes out of the changes and the checkouts.
+  <b>The arrow between the two turns around.</b>
+  A checkout is a worktree with its sessions. An item is a row of a group, with everything under it.</p>
+
+  <div class="keyrow" style="margin-bottom:10px">
+    <span><i class="ln call"></i> a statement, a delivery, a call</span>
+    <span><i class="ln bad"></i> the coupling Tom asked about</span>
+    <span><i class="ln ev"></i> an event</span>
+    <span><i class="ln stream"></i> a live stream to HQ</span>
+    <span><i class="sw sans"></i> sans-IO: logic, no sockets or clocks</span>
+    <span><i class="sw io"></i> IO: an adapter</span>
+  </div>
+
+  <div class="cmp">
+    <div class="panel">
+      <h3><span class="g-b">■</span> Today</h3>
+      <p class="tagline">A change is known while a row of the inbox names its branch.</p>
+      <div class="scroll" id="today"></div>
+      <ul>
+        <li>Review takes rows as an input, builds the inbox, and then reads the changes back out of the inbox.</li>
+        <li><code>ChangeAppeared</code> means "a row names its branch now", and <code>ChangeLeft</code> means "no row names its branch any more".</li>
+        <li>Review holds three sets that each mean "known": the branches of the stacks, the changes of the events, and the changes one can follow.</li>
+        <li>A change has one head: the one of its pull request. A commit that is not pushed is seen by nobody.</li>
+      </ul>
+    </div>
+    <div class="panel">
+      <h3><span class="g-d">✓</span> Decided, and drawn here</h3>
+      <p class="tagline">A change is known while a checkout has its branch, or a forge has an open pull request of it.</p>
+      <div class="scroll" id="prop"></div>
+      <ul>
+        <li>Review holds one set of changes, each with its heads and its read mark, and says what happened to each as an event.</li>
+        <li>The inbox maps changes and checkouts to items. It hears review's events, and takes the items of the checkouts from their source.</li>
+        <li>Rows, groups and <code>RowId</code> are words of the inbox alone. Review has no type for them, so no event and no mark can name one.</li>
+        <li>Nothing goes back: review never hears what the inbox shows.</li>
+      </ul>
+    </div>
+  </div>
+
+  <h3 style="margin-top:22px">The same cases, today and decided</h3>
+  <p class="lead">The repository is <span class="mono">acme/widgets</span>.
+  The coloured lines are where the two differ.</p>
+  <div class="panel" style="overflow-x:auto">
+  <table class="facts">
+    <tr><th>The case</th><th>Today</th><th>Decided</th></tr>
+    <tr><td>A checkout on <span class="mono">feature/one</span>, with a pull request</td>
+      <td>A change, because its row names the branch. Its head is the one of the pull request.</td>
+      <td>The same change, with two heads: the local one that the checkout states, and the pushed one that the forge delivers.</td></tr>
+    <tr class="d"><td>A checkout on a branch with no pull request</td>
+      <td>A change with no head. The plan says it is never unread.</td>
+      <td>A change with a local head. It is unread until I read it, and again with each new commit.</td></tr>
+    <tr class="d"><td>An agent commits in its checkout, and pushes nothing</td>
+      <td>Nothing happens. Nobody tells review.</td>
+      <td>The source states the new head. Review says <code>ChangeMoved</code>, for the local head. The item is unread, with the count.</td></tr>
+    <tr><td>A session in a directory with no branch</td>
+      <td>A row with no change.</td>
+      <td>An item with no change. It has nothing to mark, and review never hears of it.</td></tr>
+    <tr class="d"><td>A pull request from <span class="mono">feature/two</span> asks for my review. I have no checkout of it, and it is in no stack of mine.</td>
+      <td>No change. No event says that it came. Following it answers "not known". It can have no mark.</td>
+      <td>A change like any other, with a pushed head. It gets an item, and where is the one thing left of <a href="#C" class="chip c">◆ C</a>.</td></tr>
+    <tr class="d"><td>A pull request in the stack under my item, with no checkout of its own</td>
+      <td>Half a change. It can be followed, because a row of the stack names it. No event is about it.</td>
+      <td>A change like any other. It is listed in that stack, and not a second time.</td></tr>
+    <tr class="d"><td>I delete the checkout of <span class="mono">feature/one</span>. Its pull request stays open.</td>
+      <td><code>ChangeLeft</code>.</td>
+      <td>The change stays, and loses its local head. The item of the checkout goes, and the change is listed as one with no checkout.</td></tr>
+    <tr><td>The pull request merges, and the checkout stays</td>
+      <td><code>PullRequestChanged</code>, with no number. The change stays.</td>
+      <td>The same. The change keeps its local head.</td></tr>
+    <tr><td>The checkout and the pull request are both gone</td>
+      <td><code>ChangeLeft</code>.</td><td><code>ChangeLeft</code>. The days of <span class="mono">review.keep_marks</span> count from it.</td></tr>
+    <tr><td>A pull request from a fork</td>
+      <td>No change: its head branch is in another repository. The specs leave forks open.</td>
+      <td>The same, and still open.</td></tr>
+  </table>
+  </div>
+</section>
+
+<section id="heads">
+  <h2>2 · Heads, read and unread</h2>
+  <p class="lead">What Tom decided about heads and marks, as one picture.
+  <b>Unread is never kept.</b>
+  Review works it out from the read mark and each head. The inbox gives each item one state, for the head that HQ asked for.</p>
+  <div class="panel"><div class="scroll" id="headmap"></div></div>
+
+  <div class="panel" style="margin-top:10px;overflow-x:auto">
+  <table class="facts">
+    <tr><th>Head</th><th>Is</th><th>Who says it</th><th>Review hears it</th><th>A change has none when</th></tr>
+    <tr><td>Local</td>
+      <td>The commit that a checkout on this machine has its branch at.</td>
+      <td>The source of checkouts. It adds the head commit of the branch to what it states, with the date of that commit.</td>
+      <td>When the daemon's overview says its data changed.</td>
+      <td>No checkout has its branch: a pull request I only review.</td></tr>
+    <tr><td>Pushed</td>
+      <td>The head commit of its pull request.</td>
+      <td>Its forge, in a delivery.</td>
+      <td>When the forge delivers: HQ opens, its window comes to the front, I refresh, or I open the change.</td>
+      <td>No forge has a pull request of its branch: an agent's new worktree.</td></tr>
+  </table>
+  </div>
+
+  <div class="notes">
+    <div class="panel note-c"><b>One read mark, on the change <span class="tagd">✓ decided</span></b>
+      <p>The mark names the commit I read up to: the head I had on the screen.
+      <code>mark-read</code> sets it, and review says <code>ChangeRead { change, head }</code>.
+      <code>mark-unread</code> takes it away, and review says <code>ChangeMarkedUnread { change }</code>.
+      A checkout with no branch has no change, and nothing to mark.</p></div>
+    <div class="panel note-c"><b>Unread, for each head <span class="tagd">✓ decided</span></b>
+      <p>A head is unread when it holds commits that my read mark does not.
+      Git counts them, from the mark to the head, once review's clone has that head.
+      Until then a head that is another commit than the mark is unread, with no count.
+      With no mark, the head is unread.
+      A mark that is no ancestor of the head means that the branch was pushed again: unread, and a count means nothing.</p></div>
+    <div class="panel note-c"><b>HQ says which head, when it follows <span class="tagd">✓ decided</span></b>
+      <p>Display options has "Unread counts": here, or pushed.
+      HQ sends that choice with its follow of the inbox, and the back end answers with one state for each item, worked out against that head.
+      An item whose change has only the other head uses that one.
+      The choice is kept in <span class="mono">hq.toml</span>, and review keeps none: it hears it with each follow.</p></div>
+  </div>
+
+  <h3 style="margin-top:22px">On the wire <span class="tagd">✓ decided: one state, directly on the item</span></h3>
+  <p class="lead">Tom: "unread is not a kind. Keep branch, pull request, worktree as kind, but put the seen and unseen state separately."
+  And: one state for each item, and no pair.
+  So the attachments stay things, and the read state is directly on the item, as <span class="mono">state</span>, beside its <span class="mono">id</span>, its <span class="mono">title</span> and its <span class="mono">attachments</span>. No object wraps it.
+  <b>An item knows nothing of local, pushed or heads.</b>
+  Those words are in the query that HQ sends, and inside review, where the state is worked out.</p>
+  <div class="panel"><pre class="mock"><span class="d">the query: HQ follows the inbox, and says what counts as unread. It is the one place on the wire that names a head (<a href="#J">◆ J</a>).</span>
+<span class="t">GET /api/review/subjects/inbox/stream?unread=pushed</span>           <span class="d">or unread=local</span>
+
+<span class="d">an item of that inbox</span>
+{ "id": "worktree:/work/widgets/one", "title": "one",
+  <span class="t">"state": "unread", "new": 2,</span>                                 <span class="d">unread, and two things are new since I read it</span>
+  "attachments": [                                             <span class="d">things, as today</span>
+    { "kind": "worktree", "path": "/work/widgets/one" },
+    { "kind": "branch", "repository": "example.com/acme/widgets", "branch": "feature/one", "base": "main" },
+    { "kind": "pull-request", "number": 12, "title": "…" }
+  ] }
+
+<span class="d">the same item, read</span>
+{ "id": "worktree:/work/widgets/one", "title": "one", <span class="t">"state": "read"</span>, "attachments": [ … ] }
+
+<span class="d">unread, and how much is new is not known: there is no "new"</span>
+{ "id": "worktree:/work/widgets/one", "title": "one", <span class="t">"state": "unread"</span>, "attachments": [ … ] }
+
+<span class="d">an item with nothing to read has no "state" at all</span>
+{ "id": "worktree:/work/notes", "title": "notes", "attachments": [ { "kind": "worktree", "path": "/work/notes" } ] }</pre></div>
+
+  <div class="panel" style="margin-top:10px;overflow-x:auto">
+  <table class="facts">
+    <tr><th>On the item</th><th>Holds</th><th>Means, for any kind of item</th></tr>
+    <tr><td><span class="mono">state</span></td>
+      <td><span class="mono">read</span> or <span class="mono">unread</span>. Missing when the item has nothing to read.</td>
+      <td>How I stand with what is behind the item. The domain of that thing works it out: review for a change, and later another domain for an issue or an agent's message.</td></tr>
+    <tr><td><span class="mono">state</span>: <span class="mono">read</span></td>
+      <td>Nothing else.</td>
+      <td>Nothing is new since I read it.</td></tr>
+    <tr><td><span class="mono">state</span>: <span class="mono">unread</span></td>
+      <td>With <span class="mono">new</span> when it is known.</td>
+      <td>Something is new since I read it, or I never read it.</td></tr>
+    <tr><td><span class="mono">new</span></td>
+      <td>How many things are new. There only when the item is unread and the number is known.</td>
+      <td>For a change: the commits since I read it.</td></tr>
+  </table>
+  </div>
+
+  <div class="panel" style="margin-top:10px;overflow-x:auto">
+  <table class="facts">
+    <tr><th>Inside review, for the item of a change</th><th>The item says</th></tr>
+    <tr><td>The head that the query names holds no commit past my read mark.</td>
+      <td><span class="mono">"state": "read"</span></td></tr>
+    <tr><td>It holds commits past my read mark, and review's clone has them: git counts two.</td>
+      <td><span class="mono">"state": "unread", "new": 2</span></td></tr>
+    <tr><td>It is another commit than my read mark, and review's clone does not have it yet.</td>
+      <td><span class="mono">"state": "unread"</span></td></tr>
+    <tr><td>I never read the change: there is no mark to count from.</td>
+      <td><span class="mono">"state": "unread"</span></td></tr>
+    <tr><td>The branch was pushed again, or rebased: my read mark is no ancestor of the head, and a count means nothing.</td>
+      <td><span class="mono">"state": "unread"</span>. That it was pushed again is said where the change is shown, on the stream of the change.</td></tr>
+    <tr><td>The change has only the other head than the query names.</td>
+      <td>The state against that head.</td></tr>
+  </table>
+  </div>
+
+  <div class="notes">
+    <div class="panel note-c"><b>How HQ reads it</b>
+      <p>An item is unread when its <span class="mono">state</span> is <span class="mono">unread</span>.
+      <span class="mono">Unread</span> keeps an item when it is unread, or a row under it is.
+      HQ knows nothing of heads either: it shows the dot, and <span class="mono">new</span> when the item has one.</p></div>
+    <div class="panel note-c"><b>Changing the option</b>
+      <p>HQ lets go of the inbox it follows, and follows the one for the other choice.
+      It gets a snapshot with every state worked out again.
+      Review does the work only for a choice that someone follows.
+      Two windows with two choices each get their own.</p></div>
+    <div class="panel note-c"><b>The same for when an item moved</b>
+      <p>By the same rule, a moment is no attachment either.
+      The order of <a href="#order">section 5</a> gets one more field of the item, <span class="mono">changed_at</span>: the one moment of its last activity (<a href="#K" class="chip c">◆ K</a>).</p></div>
+  </div>
+
+  <div class="panel" style="margin-top:10px;overflow-x:auto">
+  <table class="facts">
+    <tr><th>What follows from the decisions</th><th>It means</th><th>Stands</th></tr>
+    <tr><td>The source of checkouts reads something new.</td>
+      <td>The head commit of each branch that a checkout has, and its date. It reads them in the git directory of the clone, when the overview says its data changed. It reads no working tree.</td>
+      <td class="st"><span class="g-d">✓</span> decided</td></tr>
+    <tr><td>A local head is only as current as the overview.</td>
+      <td>An agent's commit does not wake the overview. It shows with the overview's next refresh, and the overview rests while nothing reads it. Following the inbox does not wake it: Tom decided that on the data-flow page, before a local head meant anything.</td>
+      <td class="st">worth asking again</td></tr>
+    <tr><td>The count for a local head needs its commits in review's clone.</td>
+      <td>That is the fetch of step 22, from the git directory of my clone, with no network. For the dots it has to come with step 17, or a local head is unread with no count.</td>
+      <td class="st"><span class="g-n">✚</span> part of step 22 moves up</td></tr>
+    <tr><td>"A change has one head, and a row never shows two diffs."</td>
+      <td><span class="mono">changes.md</span> says so, and "a pull request takes over". With two heads, the screen has to pick one when they differ.</td>
+      <td class="st"><a href="#H" class="chip c">◆ H</a></td></tr>
+    <tr><td>"A change with no pull request is never unread."</td>
+      <td>Dropped, in <span class="mono">reviewing.md</span>, <span class="mono">changes.md</span> and plan steps 17 and 22.</td>
+      <td class="st"><span class="g-d">✓</span> decided</td></tr>
+  </table>
+  </div>
+</section>
+
+<section id="modules">
+  <h2>3 · The modules</h2>
+  <p class="lead">Each part, the crate it is in, the words it speaks, and what changes in it.
+  <b>Two parts change shape</b>: review loses the rows, and the inbox becomes a part of its own.
+  The source of checkouts states a little more.</p>
+  <div class="panel" style="overflow-x:auto">
+  <table class="facts">
+    <tr><th>Part</th><th>Crate</th><th>Its words</th><th>Today</th><th>With the decisions</th><th>Stands</th></tr>
+    <tr class="d"><td>A source of checkouts</td>
+      <td><code>komrade-daemon</code>: <code>CheckoutReporter</code>, in <span class="mono">checkouts.rs</span>. In memory: <code>MemoryRows</code>.</td>
+      <td>Worktree, session, project. It maps them to items.</td>
+      <td>It fills <code>RowSource</code>, a contract of review. It states every row it has, with the moment, when the overview says its data changed.</td>
+      <td>It still maps its checkouts to items, for the inbox. It adds the head commit of each branch, and for the order the moments it knows (<a href="#order">section 5</a>). Review hears only the branches (<a href="#B" class="chip c">◆ B</a>).</td>
+      <td class="st"><span class="g-b">■</span> built<br><span class="g-d">✓</span> states more</td></tr>
+    <tr><td>A forge</td>
+      <td><code>komrade_review_github</code>: <code>GitHubFeed</code>, over <code>komrade-github</code>.</td>
+      <td>Pull request, delivery, round.</td>
+      <td>It fills <code>PullRequestFeed</code>: it is told to work, to rest, what to look at and to ask now, and it delivers the whole forge.</td>
+      <td>Unchanged. A delivery makes a change known by itself, and names its pushed head.</td>
+      <td class="st"><span class="g-b">■</span> built, unchanged</td></tr>
+    <tr class="d"><td>Review: the changes</td>
+      <td><code>komrade_review</code>, sans-IO.</td>
+      <td>Change, local head, pushed head, base, pull request, stack, mark, review.</td>
+      <td>It holds the stated rows, the pull requests, the inbox, the changes that rows name, and their files. It states <code>ReviewEvent</code>.</td>
+      <td>It holds the changes, each with its heads. With them the stacks, the files, the marks and later my reviews. It works out unread for each head. It has no row.</td>
+      <td class="st"><span class="g-d">✓</span> changes shape</td></tr>
+    <tr class="d"><td>The inbox</td>
+      <td><span class="g-n">✚</span> <code>komrade_review_inbox</code>, sans-IO (<a href="#A" class="chip c">◆ A</a>). Today a module of <code>komrade_review</code>.</td>
+      <td>Source, group, item, row, attachment, <code>RowId</code>, <code>GroupId</code>.</td>
+      <td>A function inside review: <code>Inbox::build</code>, called after every input.</td>
+      <td>It maps changes and checkouts to items. It holds what the sources stated, hears review's events, and attaches to each item what review knows of its change: its pull request and its stack. In two fields of the item it says how I stand with it, for the head that the follower asked for, and when it last moved.</td>
+      <td class="st"><span class="g-d">✓</span> its own part</td></tr>
+    <tr><td>Review's server</td>
+      <td><code>komrade_review_server</code>, IO.</td>
+      <td>Task, input, output.</td>
+      <td>One task owns <code>Review</code>. It follows the sources and the feeds, carries out the outputs, and publishes the inbox and each followed change.</td>
+      <td>The same task owns review and the inbox. It hands each event of review to the inbox, and then on to the daemon. It publishes as before.</td>
+      <td class="st"><span class="g-b">■</span> built, small change</td></tr>
+    <tr><td>Review's clones</td>
+      <td><code>komrade_review_git</code>, IO. It fills <code>Clones</code>.</td>
+      <td>Head, commit, range, diff.</td>
+      <td>It fetches a head from its forge, and reads its diff.</td>
+      <td>It also fetches a local head, from the git directory of my clone, and counts the commits between two commits.</td>
+      <td class="st"><span class="g-b">■</span> built · <span class="g-p">○</span> steps 17, 22</td></tr>
+    <tr><td>The workspace stores</td>
+      <td><code>komrade_workspace</code>, <code>komrade_workspace_sqlite</code>.</td>
+      <td>Aggregate root, store.</td>
+      <td><code>KnownPullRequestsStore</code> keeps what each forge last said.</td>
+      <td>From step 17 <code>MarkStore</code> keeps <code>ChangeMarks</code> under the change. No head and no unread is kept. A store is no listener: review says what to save in the same step.</td>
+      <td class="st"><span class="g-b">■</span> built · <span class="g-p">○</span> step 17</td></tr>
+    <tr><td>The wire</td>
+      <td><code>komrade_review_api</code>.</td>
+      <td>The inbox as live state. The change as a subject. Operations.</td>
+      <td><code>sources-changed</code>, <code>group-changed</code>, <code>group-removed</code>. For a change: <code>pull-request-changed</code>, <code>files-changed</code>, <code>left</code>.</td>
+      <td>The same messages, and the same kinds of attachment: things. An item gains <span class="mono">state</span> and <span class="mono">new</span> beside them, and <span class="mono">changed_at</span> (<a href="#K" class="chip c">◆ K</a>). The inbox is followed with a choice of head (<a href="#J" class="chip c">◆ J</a>).</td>
+      <td class="st"><span class="g-b">■</span> built<br><span class="g-n">✚</span> three fields, one parameter</td></tr>
+    <tr><td>HQ</td>
+      <td><code>komrade_hq_inbox</code>, <code>komrade_hq_change</code>, <code>komrade_hq_shell</code>, and the root <code>komrade_hq</code>. They replaced <code>komrade_hq_state</code>.</td>
+      <td>Item and selection in the inbox. <code>ChangeRef</code> in the change.</td>
+      <td>Already split this way. It keeps the order of the wire, and filters by <span class="mono">All</span> and <span class="mono">PullRequests</span>.</td>
+      <td>It gains Display options. Which head counts as unread goes with its follow of the inbox, and the back end answers. The order of the list and the time filter it does itself. It listens to no event of the daemon: it follows streams.</td>
+      <td class="st"><span class="g-b">■</span> built<br><span class="g-n">✚</span> view options</td></tr>
+    <tr><td>The composition root, and the bus</td>
+      <td><code>komrade-daemon</code>: <code>FeatureEvent</code> and <code>route</code>, in <span class="mono">control.rs</span>. <code>komrade_events</code>: <code>Bus</code>.</td>
+      <td>Feature, event, route.</td>
+      <td>Every event of review goes on the bus. <code>route</code> names the four and sends them nowhere.</td>
+      <td>The same. <code>route</code> names the new ones too. Nothing listens until a second feature exists.</td>
+      <td class="st"><span class="g-b">■</span> built, unchanged</td></tr>
+    <tr class="p"><td>The sessions feature</td>
+      <td><code>komrade_sessions</code> and its three, step 24.</td>
+      <td>Machine, session, worktree.</td>
+      <td>Not there. The daemon is the source of checkouts itself.</td>
+      <td>It states the fleet's event, with every session, its branch and its head. The root hands it to review as stated branches, and to the inbox as items. <code>CheckoutReporter</code> then goes.</td>
+      <td class="st"><span class="g-p">○</span> step 24</td></tr>
+    <tr class="p"><td>The factory</td>
+      <td>Kept in the repository, out of scope.</td>
+      <td>Issue, workflow.</td>
+      <td>Not wired to review.</td>
+      <td>The first listener on the bus for a verdict: <code>ChangeReviewed</code>. An issue would later be an item with its own read state.</td>
+      <td class="st"><span class="g-p">○</span> later</td></tr>
+  </table>
+  </div>
+</section>
+
+<section id="events">
+  <h2>4 · Every event</h2>
+  <p class="lead">First the six ways one part tells another, because only two of them are events.
+  Then the map, and then one line for each event.</p>
+
+  <h3>Which is which</h3>
+  <div class="panel" style="margin-top:8px;overflow-x:auto">
+  <table class="facts">
+    <tr><th>The way</th><th>Between</th><th>Carried by</th><th>Can one get lost?</th><th>For example</th></tr>
+    <tr><td>An event on the bus</td>
+      <td>Two features.</td>
+      <td><code>FeatureEvent</code>, on the <code>Bus</code> of <code>komrade_events</code>. <code>route</code> in <code>komrade-daemon</code> turns it into an input of another feature.</td>
+      <td>Yes. The bus in memory drops the oldest for a listener that falls behind.</td>
+      <td>Every <code>ReviewEvent</code>. Nothing listens today.</td></tr>
+    <tr class="n"><td><span class="g-n">✚</span> An event inside a feature</td>
+      <td>Review's changes and the inbox.</td>
+      <td>The server task hands each event to the inbox, in order, before it puts it on the bus. It is the same value.</td>
+      <td>No. It is one task, one event after the other.</td>
+      <td>How the inbox hears that a change moved.</td></tr>
+    <tr><td>An input</td>
+      <td>The edge, into a state machine.</td>
+      <td><code>Review::handle(input, now)</code>.</td>
+      <td>No.</td>
+      <td><code>Delivered</code>, <code>BranchesStated</code>, <code>Fetched</code>, an operation.</td></tr>
+    <tr><td>An output</td>
+      <td>A state machine, out to the edge.</td>
+      <td>What <code>handle</code> returns. The server carries it out, mostly by calling a contract.</td>
+      <td>No.</td>
+      <td><code>Fetch</code>, <code>AskNow</code>, <code>LookAt</code>, <code>SaveMarks</code>, <code>Emit</code>.</td></tr>
+    <tr><td>A live stream</td>
+      <td>The daemon, to HQ.</td>
+      <td>The control plane: a snapshot, then changes under revisions. It carries state, and no event.</td>
+      <td>It heals: a follower that falls behind gets a resync.</td>
+      <td><code>group-changed</code>, <code>files-changed</code>.</td></tr>
+    <tr><td>An operation</td>
+      <td>HQ, to the daemon.</td>
+      <td><code>POST /api/review/operations</code>, with an answer or an error.</td>
+      <td>It fails where I see it.</td>
+      <td><code>refresh</code>, <code>mark-read</code>.</td></tr>
+  </table>
+  </div>
+
+  <h3 style="margin-top:24px">The map: what happens, what review says, who listens</h3>
+  <p class="lead">Point at an event to see its path alone.
+  Every event starts at review, because review is the one feature that states any.</p>
+  <div class="keyrow" style="margin-bottom:10px">
+    <span><i class="ln call"></i> an input leads to this event</span>
+    <span><i class="ln ev"></i> the inbox hears it, in review's own task</span>
+    <span><i class="ln later"></i> over the bus, once someone listens</span>
+    <span><i class="ln stream"></i> a live stream to HQ</span>
+    <span><span class="g-b">■</span> built</span>
+    <span><span class="g-p">○</span> in the plan</span>
+    <span><span class="g-n">✚</span> proposed on this page</span>
+  </div>
+  <div class="panel"><div class="scroll" id="evmap"></div></div>
+
+  <h3 style="margin-top:24px">Every event, one line each</h3>
+  <p class="lead">All of them are variants of <code>ReviewEvent</code>, in <code>komrade_review</code>.
+  Review returns each as <code>Output::Emit</code>.
+  "In the same step" is what review does itself with the same input: that is an output, and no listener.
+  "When" is the moment it happened in the world, and never the moment review heard of it.</p>
+  <div class="panel" style="overflow-x:auto">
+  <table class="facts">
+    <tr><th>Event</th><th>Carries</th><th>Says</th><th>Review says it when</th><th>Who listens, and what each does</th><th>Stands</th></tr>
+    <tr><td><code>ChangeAppeared</code></td>
+      <td><span class="mono">change</span></td>
+      <td>The change is known now. <span class="was">Today: a row names its branch now.</span></td>
+      <td>A source states a checkout on its branch, a forge delivers a pull request of it, or the workspace kept one, and review did not know it.</td>
+      <td><b>The inbox</b> puts it on the item of its checkout, in the stacks it is part of, or gives it an item of its own.
+        <b>The bus</b>: <code>route</code> sends it nowhere. Later a notification: "this asks for your review".</td>
+      <td class="st"><span class="g-b">■</span> built<br><span class="g-d">✓</span> new meaning</td></tr>
+    <tr class="d"><td><code>ChangeMoved</code></td>
+      <td><span class="mono">change</span>, which head, its commit, when</td>
+      <td>One of its heads is another commit.</td>
+      <td><b>Local:</b> a source states another head commit for its branch. <b>Pushed:</b> a delivery names another head for its pull request.</td>
+      <td><b>The inbox</b> writes the read state of its item again, in each inbox that is followed for that head, and when it moved.
+        <b>In the same step</b> review works out unread for that head, and asks its clones for the commit: at once when the change is followed, and ahead from step 19.
+        <b>The bus</b>: nowhere today.</td>
+      <td class="st"><span class="g-b">■</span> built, pushed<br><span class="g-d">✓</span> local too <a href="#I" class="chip c">◆ I</a></td></tr>
+    <tr><td><code>PullRequestChanged</code></td>
+      <td><span class="mono">change</span>, the number or none, when</td>
+      <td>What its forge says of its pull request changed: one came, it went, it is another one, or its title, checks or base changed.</td>
+      <td>A delivery. "When" is what the forge says: <span class="mono">updated_at</span>.</td>
+      <td><b>The inbox</b> attaches it again, with its checks.
+        <b>In the same step</b> review tells the followers of the change, and hands the feed the set to look at.
+        <b>The bus</b>: nowhere today.</td>
+      <td class="st"><span class="g-b">■</span> built</td></tr>
+    <tr><td><code>ChangeLeft</code></td>
+      <td><span class="mono">change</span></td>
+      <td>The change is not known any more: no checkout has its branch, and no forge has an open pull request of it. <span class="was">Today: no row names its branch any more.</span></td>
+      <td>A statement or a delivery that no longer holds it.</td>
+      <td><b>The inbox</b> takes its item, and takes it out of the stacks.
+        <b>In the same step</b> review tells its followers <code>left</code>, and notes the moment: <span class="mono">review.keep_marks</span> counts from it.</td>
+      <td class="st"><span class="g-b">■</span> built<br><span class="g-d">✓</span> new meaning</td></tr>
+    <tr class="n"><td><code>BaseChanged</code></td>
+      <td><span class="mono">change</span>, <span class="mono">base</span></td>
+      <td>It is compared with another branch now, so a stack may have moved.</td>
+      <td>A forge points a pull request at another base, as it does when the one below merges. Or a source states another base.</td>
+      <td><b>The inbox</b> hangs the stacks again.</td>
+      <td class="st"><span class="g-n">✚</span> proposed <a href="#E" class="chip c">◆ E</a></td></tr>
+    <tr class="n"><td><code>ForgeStatusChanged</code></td>
+      <td><span class="mono">host</span>, <span class="mono">status</span></td>
+      <td>How current a forge is changed: it delivered, or it could not be asked, and why.</td>
+      <td>A delivery, a failure of the feed, or what the workspace kept.</td>
+      <td><b>The inbox</b> writes its list of sources again: <span class="mono">GitHub · as of 14:02</span>.</td>
+      <td class="st"><span class="g-n">✚</span> proposed <a href="#E" class="chip c">◆ E</a></td></tr>
+    <tr class="n"><td><code>HeadFetched</code></td>
+      <td><span class="mono">change</span>, <span class="mono">head</span></td>
+      <td>Review's clone has this commit now: from its forge, or from my clone on this machine.</td>
+      <td>Its clones answer a fetch.</td>
+      <td><b>The inbox</b> writes <span class="mono">new</span> on its item. <b>In the same step</b> review counts the new commits, from the read mark.</td>
+      <td class="st"><span class="g-n">✚</span> proposed, step 17 <a href="#E" class="chip c">◆ E</a></td></tr>
+    <tr class="d"><td><code>ChangeRead</code></td>
+      <td><span class="mono">change</span>, <span class="mono">head</span></td>
+      <td>I read the change, up to this commit.</td>
+      <td>HQ sends <code>mark-read</code>, with the head I had on the screen.</td>
+      <td><b>The inbox</b> writes the read state of its item again.
+        <b>In the same step</b> review saves <code>ChangeMarks</code>, works out unread for both heads, and answers with the mark it replaced.</td>
+      <td class="st"><span class="g-d">✓</span> decided<br><span class="g-p">○</span> step 17</td></tr>
+    <tr class="d"><td><code>ChangeMarkedUnread</code></td>
+      <td><span class="mono">change</span></td>
+      <td>I took the read mark away.</td>
+      <td>HQ sends <code>mark-unread</code>.</td>
+      <td><b>The inbox</b>: every head of it is unread again.</td>
+      <td class="st"><span class="g-d">✓</span> decided<br><span class="g-p">○</span> step 17</td></tr>
+    <tr class="d"><td>A head moves past my read mark</td>
+      <td colspan="3">No event of its own: it is <code>ChangeMoved</code>. Unread is worked out from the mark and each head, when a head moves, when a head is fetched and when a mark is set. It is kept nowhere.</td>
+      <td><b>The inbox</b>, on <code>ChangeMoved</code> and <code>HeadFetched</code>.</td>
+      <td class="st"><span class="g-d">✓</span> decided</td></tr>
+    <tr class="p"><td><code>ChangeSeen</code></td>
+      <td><span class="mono">change</span>, <span class="mono">head</span>, the commit it was compared with</td>
+      <td>I looked through it up to this head.</td>
+      <td>HQ sends <code>mark-seen</code>. Later also when I finish a review.</td>
+      <td>Nobody outside review yet.
+        <b>In the same step</b> review saves the marks, tells its clones to keep that head, and tells the followers of the change what is new now.</td>
+      <td class="st"><span class="g-p">○</span> step 18<br>name approved</td></tr>
+    <tr class="p"><td><code>FileViewed</code></td>
+      <td><span class="mono">change</span>, <span class="mono">path</span></td>
+      <td>I marked a file as viewed.</td>
+      <td>HQ sends <code>mark-viewed</code>.</td>
+      <td>Nobody outside review yet.
+        <b>In the same step</b> the followers of the change get <span class="mono">6 of 14 viewed</span>.</td>
+      <td class="st"><span class="g-p">○</span> step 18<br>name approved</td></tr>
+    <tr class="n"><td><code>ChangeMarkedUnseen</code>, <code>FileMarkedUnviewed</code></td>
+      <td>As the two above</td>
+      <td>I took that mark back.</td>
+      <td>HQ sends <code>unmark-seen</code> or <code>unmark-viewed</code>. Undo sends them too.</td>
+      <td>As the two above.</td>
+      <td class="st"><span class="g-n">✚</span> proposed names <a href="#D" class="chip c">◆ D</a></td></tr>
+    <tr class="p"><td><code>ChangeReviewed</code></td>
+      <td><span class="mono">change</span>, <span class="mono">head</span>, <span class="mono">verdict</span>, when</td>
+      <td>I finished a review of it.</td>
+      <td>HQ sends <code>finish-review</code>. Never for a draft or a single comment.</td>
+      <td><b>The inbox</b> shows my last verdict on the item.
+        <b>The bus</b>, once they exist: the sessions feature hands the review to the session that wrote the code, and the factory of the change moves work on the verdict.</td>
+      <td class="st"><span class="g-p">○</span> step 23 <a href="#F" class="chip c">◆ F</a></td></tr>
+    <tr class="p"><td><code>SessionsChanged</code>, the fleet's</td>
+      <td>Every session, with the branch it works on and its head</td>
+      <td>What the machines run now.</td>
+      <td>The sessions feature says it, not review.</td>
+      <td><b>The root</b> hands it to review as stated branches, and to the inbox as items. It takes the place of <code>CheckoutReporter</code>.</td>
+      <td class="st"><span class="g-p">○</span> step 24<br>as <span class="mono">events.md</span> has it</td></tr>
+  </table>
+  </div>
+
+  <div class="notes">
+    <div class="panel note-c"><b>Today no event has a listener</b>
+      <p><code>route</code> in <span class="mono">komrade-daemon/src/control.rs</span> names all four events, and each ends in an empty arm.
+      The inbox would be the first part that hears one.</p></div>
+    <div class="panel note-c"><b>The inbox does not listen on the bus</b>
+      <p>The bus in memory drops events for a listener that falls behind, and says so with <code>Missed</code>.
+      A projection that misses one event shows a wrong item until the next one.
+      So the inbox hears review in review's own task, where nothing is dropped.</p></div>
+    <div class="panel note-c"><b>An event says that, and the listener asks what</b>
+      <p><span class="mono">events.md</span> has it so: <code>ChangeMoved</code> carries the change and its head, and whoever wants more asks.
+      The inbox asks review, through a view that only reads: the pull request of a change, its base, its place in its stack, what is unread of each head.</p></div>
+  </div>
+
+  <h3 style="margin-top:24px">Asked today, and told instead?</h3>
+  <p class="lead">"Event-driven" could mean turning more of what is asked into events.
+  This is each place where one part asks or orders another, and what I would do with it.
+  Most of it is told already, and I would leave it.</p>
+  <div class="panel" style="overflow-x:auto">
+  <table class="facts">
+    <tr><th>Today</th><th>What kind it is</th><th>Proposed</th><th>Why</th></tr>
+    <tr class="d"><td>The inbox is built by reading review's maps after every input.</td>
+      <td>A read, inside one type.</td>
+      <td><span class="g-d">✓</span> The inbox hears <code>ReviewEvent</code>, and reads the change that the event names.</td>
+      <td>It is the decoupling itself. It needs three more events (<a href="#E" class="chip c">◆ E</a>).</td></tr>
+    <tr class="d"><td>Nobody tells review that a local branch moved.</td>
+      <td>Nothing, today.</td>
+      <td><span class="g-d">✓</span> The source of checkouts states the head of each branch, and review says <code>ChangeMoved</code>.</td>
+      <td>Decided. The source hears of it when the overview says its data changed, so it is as current as the overview.</td></tr>
+    <tr><td>The control server tells review how many follow: <code>FollowersChanged</code>, <code>ChangeFollowersChanged</code>.</td>
+      <td>Told already. The control server calls when the number changes. Nothing polls.</td>
+      <td>Leave it an input.</td>
+      <td>It is a count of connections, and no fact of the domain.</td></tr>
+    <tr><td>Review orders a feed: <code>work</code>, <code>rest</code>, <code>look_at</code>, <code>ask_now</code>.</td>
+      <td>Orders from review to its own adapter. They are outputs that the server carries out.</td>
+      <td>Leave them. <span class="g-n">✚</span> Later, if a second feature wants to know what I look at: <code>ChangeOpened</code> and <code>ChangeClosed</code> on the bus.</td>
+      <td><span class="mono">events.md</span>: what asks and gets an answer stays a contract. <code>look_at</code> hands over the whole set, so twice is harmless, and an event that is lost would not be.</td></tr>
+    <tr><td>Review orders its clones: <code>Fetch</code>. The answer comes back as <code>Fetched</code> or <code>FetchFailed</code>.</td>
+      <td>An order and its answer, through <code>Clones</code>.</td>
+      <td>Leave the contract. <span class="g-n">✚</span> Add the fact that follows: <code>HeadFetched</code>.</td>
+      <td>The count of new commits needs it, for a local head as for a pushed one.</td></tr>
+    <tr><td>Review orders a store: <code>SaveKnownPullRequests</code>, later <code>SaveMarks</code>.</td>
+      <td>An order to a store.</td>
+      <td>Leave it. A store does not listen for <code>ChangeRead</code>.</td>
+      <td>A mark that was said and not saved would be wrong after a restart. Saving is review's own duty, in the same step.</td></tr>
+    <tr><td><code>CheckoutReporter</code> waits for <code>OverviewChanged</code> on the daemon's older event bus.</td>
+      <td>Told already.</td>
+      <td>Leave it until step 24. Then the fleet states <code>SessionsChanged</code> on the new bus.</td>
+      <td>The overview is not to be changed.</td></tr>
+    <tr><td>HQ sends <code>refresh</code> when its window comes to the front, and says which change it looks at by following its stream.</td>
+      <td>An operation for something I did, and a stream.</td>
+      <td>Leave both.</td>
+      <td>Decided on the data-flow page.</td></tr>
+  </table>
+  </div>
+
+  <h3 style="margin-top:24px">Two moments, step by step</h3>
+  <div class="panel" style="margin-top:8px">
+    <div class="walk-h"><h3>An agent commits in a new worktree, and I read it <span class="tagd">✓ decided</span></h3>
+      <p>The branch has no pull request. Today nothing of this happens.</p></div>
+    <ol class="steps">
+      <li><span class="num">1</span><div><h4>The agent commits</h4>
+        <p>Nothing tells komrade yet. The overview hears of it with its next refresh.</p></div></li>
+      <li class="n"><span class="num">2</span><div><h4>The source states its checkouts again <span class="chip b">input</span></h4>
+        <p>The item of the worktree, as before. With it the branch, its head commit and the date of that commit.</p></div></li>
+      <li class="n"><span class="num">3</span><div><h4>Review sees that the local head moved <span class="chip e">event</span></h4>
+        <p>It says <code>ChangeMoved</code>, for the local head. The head is another commit than the read mark: unread.</p></div></li>
+      <li class="n"><span class="num">4</span><div><h4>Review asks its clones for that commit <span class="chip b">output</span></h4>
+        <p>They fetch it from the git directory of my clone, with no network. Then <code>HeadFetched</code>: two commits are new.</p></div></li>
+      <li class="n"><span class="num">5</span><div><h4>The inbox hears both events <span class="chip e">event</span></h4>
+        <p>It reads the change from review. The item of that worktree now says <span class="mono">unread · 2 new</span>, and when it moved. It has no pushed head, so both choices of head show the same.</p></div></li>
+      <li><span class="num">6</span><div><h4><span class="mono">group-changed</span> reaches HQ <span class="chip s">live stream</span></h4>
+        <p>The dot, the count, and the item at the top of its group (<a href="#order">section 5</a>).</p></div></li>
+      <li class="p"><span class="num">7</span><div><h4>I open it, and HQ sends <span class="mono">mark-read</span> <span class="chip b">operation</span></h4>
+        <p>With the change, and the head I had on the screen. Review saves the mark, and says <code>ChangeRead</code>.</p></div></li>
+      <li class="n"><span class="num">8</span><div><h4>The inbox hears <span class="mono">ChangeRead</span> <span class="chip e">event</span></h4>
+        <p>Nothing of the change is unread now. The dot is off, until the next commit.</p></div></li>
+    </ol>
+  </div>
+  <div class="panel" style="margin-top:10px">
+    <div class="walk-h"><h3>A pull request arrives that asks for my review, and I have no checkout of it <span class="tagd">✓ decided</span></h3>
+      <p>This is the case that no row covers today.</p></div>
+    <ol class="steps">
+      <li><span class="num">1</span><div><h4>GitHub's feed delivers <span class="chip b">input</span></h4>
+        <p>The whole set, with a pull request from <span class="mono">feature/two</span> of <span class="mono">acme/widgets</span> in it.</p></div></li>
+      <li class="n"><span class="num">2</span><div><h4>Review knows a new change <span class="chip e">event</span></h4>
+        <p>It says <code>ChangeAppeared</code>. The change has a pushed head and no mark, so it is unread.</p></div></li>
+      <li class="n"><span class="num">3</span><div><h4>The inbox gives it an item <a href="#C" class="chip c">◆ C</a></h4>
+        <p>No checkout has its branch, and it is in no stack. As recommended, it is listed in the group of its repository.</p></div></li>
+      <li class="n"><span class="num">4</span><div><h4>The change can be followed</h4>
+        <p>Its stream opens by its repository and its branch, and brings its files. Today that answers "not known".</p></div></li>
+      <li><span class="num">5</span><div><h4>The event goes on the bus <span class="chip e">bus</span></h4>
+        <p>Nowhere today. It is what a notification would listen for.</p></div></li>
+    </ol>
+  </div>
+</section>
+
+<section id="order">
+  <h2>5 · The order of the list, and the time filter</h2>
+  <p class="lead">Tom: "can we make the list order smarter? I have a lot of old checkouts and pull requests in there right now.
+  The ones I am working on right now should be more on the top. I want to hide the ones that haven't changed recently."
+  And since: "I guess I should have a time based filter under Display options."
+  <b>That last one is decided. How it works, and the order, are proposals.</b></p>
+
+  <h3>The order today</h3>
+  <div class="panel" style="margin-top:8px;overflow-x:auto">
+  <table class="facts">
+    <tr><th>Where</th><th>What it orders</th><th>By</th></tr>
+    <tr><td><code>CheckoutReporter</code>, in <code>komrade-daemon</code></td>
+      <td>The checkouts, as it states them.</td>
+      <td>"The overview's order": the directories of the projects, and then the rest, each sorted by path.</td></tr>
+    <tr><td><code>Inbox::build</code>, in <code>komrade_review</code></td>
+      <td>The groups.</td>
+      <td>By the name of the group, as text. So every <span class="mono">directory:…</span> comes before every <span class="mono">project:…</span>.</td></tr>
+    <tr><td></td>
+      <td>The items of a group.</td>
+      <td>The order their source stated them: by path.</td></tr>
+    <tr><td></td>
+      <td>What is under an item.</td>
+      <td>Its stack first: the branches below it, the nearest first, and then the ones stacked on it, by the number of their pull request. Then the rows stated under it.</td></tr>
+    <tr><td><code>arrange::listed</code>, in <code>komrade_hq_inbox</code></td>
+      <td>Nothing. It keeps the order of the wire.</td>
+      <td>Its filter, <span class="mono">All</span> or <span class="mono">PullRequests</span>, and the search leave an item out whole. A group with no item left is not listed.</td></tr>
+    <tr><td>The wire</td>
+      <td colspan="2">One moment at most reaches HQ for an item: <span class="mono">updated_at</span> of its pull request. A checkout brings none.</td></tr>
+    <tr class="p"><td><span class="mono">hq.md</span>, not built</td>
+      <td>The groups, and a list on top.</td>
+      <td>"Groups come in the order I worked": the group of the change I opened last is first. "Recently opened comes on top." Both are by what I opened, and not by what moved.</td></tr>
+    <tr class="p"><td>The mockups</td>
+      <td>Where a menu for this would be.</td>
+      <td>Version 1 has a <span class="mono">Display</span> chip at the right of the list's header, with the filter icon. Version 2 has only the search button there, and still defines that icon. Neither draws the menu, and <span class="mono">hq.md</span> names none.</td></tr>
+  </table>
+  </div>
+  <p class="lead" style="margin-top:10px"><b>So the list is in the order of the alphabet, and nothing in it knows what is recent.</b></p>
+
+  <h3 style="margin-top:22px">The last activity of an item</h3>
+  <p class="lead">An item has moments, each from the domain that knows it.
+  Its last activity is the newest of the ones that count.
+  <b>An item is judged whole</b>: with its stack and every row under it, so a stack is never torn.
+  Each moment is when it happened in the world, so a daemon that starts again and hears everything anew moves nothing up.</p>
+  <div class="panel" style="overflow-x:auto">
+  <table class="facts">
+    <tr><th>Moment</th><th>Means</th><th>Who knows it</th><th>What has to be stated, and how it travels</th><th>Counts?</th><th>Stands</th></tr>
+    <tr><td>A commit here</td>
+      <td>The branch of a checkout got a commit on this machine.</td>
+      <td>Git, in the clone. The source of checkouts reads the head commit, and its date is in the same object.</td>
+      <td>The source states the head with its date. Review says <code>ChangeMoved</code>, local, with that date.</td>
+      <td>Yes.</td>
+      <td class="st"><span class="g-d">✓</span> the head<br><span class="g-n">✚</span> its date</td></tr>
+    <tr><td>A push, or anything on the pull request</td>
+      <td>The forge changed the pull request: a push, a comment, a check, a new title.</td>
+      <td>The forge: <span class="mono">updated_at</span>, which every summary holds already.</td>
+      <td>Nothing new. Review says <code>ChangeMoved</code>, pushed, or <code>PullRequestChanged</code>, with that moment.</td>
+      <td>Yes.</td>
+      <td class="st"><span class="g-b">■</span> delivered today</td></tr>
+    <tr><td>Something happened in its session</td>
+      <td>The terminal of a session printed or took a key.</td>
+      <td>tmux. <code>komrade-tmux</code> reads it for every session already, as <span class="mono">activity</span>. The source of checkouts does not state it.</td>
+      <td>The source states it on the item. It is the inbox's own: review knows no session, so no event of review carries it. It is as current as the overview.</td>
+      <td>Yes.</td>
+      <td class="st"><span class="g-n">✚</span> the source states it</td></tr>
+    <tr><td>A session started</td>
+      <td>When a session of the checkout was made.</td>
+      <td>The session registry: <span class="mono">created_at</span>.</td>
+      <td>The source states it on the item.</td>
+      <td>Yes. A new worktree with no commit yet is on top.</td>
+      <td class="st"><span class="g-n">✚</span> the source states it</td></tr>
+    <tr><td>I reviewed it</td>
+      <td>I wrote a comment, or finished a review.</td>
+      <td>Review.</td>
+      <td><code>ChangeReviewed</code>, and later an event for a comment, each with the moment.</td>
+      <td>Yes.</td>
+      <td class="st"><span class="g-p">○</span> step 23</td></tr>
+    <tr class="c"><td>I read it</td>
+      <td>I opened it, and HQ marked it read.</td>
+      <td>Review: <code>ChangeRead</code>.</td>
+      <td>The moment review took the operation.</td>
+      <td>No (<a href="#M" class="chip c">◆ M</a>). The list would move under me while I go through it, and a look at an old item would bring it back.</td>
+      <td class="st"><span class="g-p">○</span> step 17</td></tr>
+    <tr><td>None of these</td>
+      <td colspan="3">A worktree with no branch and no session, of which nothing is known. It counts as old.</td>
+      <td>—</td><td class="st"></td></tr>
+  </table>
+  </div>
+
+  <h3 style="margin-top:22px">Who does what</h3>
+  <div class="notes">
+    <div class="panel note-c"><b>The sources and review state moments</b>
+      <p>Each says when its own thing happened: the commit, the push, the session.
+      None of them knows what "recent" is.</p></div>
+    <div class="panel note-c"><b>The inbox writes one moment on the item <a href="#K" class="chip c">◆ K</a></b>
+      <p>One more field of the item, next to <span class="mono">state</span>: <span class="mono">"changed_at": "2026-12-07T09:14:02Z"</span>.
+      It is the newest of the moments that count, of the item whole, so an item of a later kind brings its own.
+      An item of which nothing is known has no such field.</p></div>
+    <div class="panel note-c"><b>HQ orders and filters <span class="tagd">✓ decided</span> <a href="#P" class="chip c">◆ P</a></b>
+      <p>What is left out is a filter of the view, under Display options.
+      "The last week" depends on the time, and the daemon has no timer.
+      HQ is handed the time with every key and every message, and judges the age then: an item drops out a little late, and nothing ticks.</p></div>
+  </div>
+
+  <h3 style="margin-top:22px">Display options <span class="tagd">✓ decided: a time filter there</span> <span class="chip p">✚ the rest is proposed</span></h3>
+  <p class="lead">One menu, opened from the header of the list, where version 1 of the mockup had its <span class="mono">Display</span> chip: at the right, next to the search button, with the filter icon that version 2 still defines.
+  Each line is a setting of HQ, kept in <span class="mono">hq.toml</span>, so it is the same the next time I open the app.
+  One of them travels to the back end with the follow, and the others stay in HQ.</p>
+  <div class="panel" style="overflow-x:auto">
+  <table class="facts">
+    <tr><th>In the menu</th><th>Values</th><th>Starts on</th><th>Means</th></tr>
+    <tr class="d"><td>Changed in</td>
+      <td>The last day · the last week · the last month · any time</td>
+      <td>The last week</td>
+      <td>An item is listed when its <span class="mono">changed_at</span> is that recent: 24 hours, 7 days or 30 days back from now. "Any time" leaves nothing out. HQ does this itself, and the back end sends every item (<a href="#P" class="chip c">◆ P</a>).</td></tr>
+    <tr class="d"><td>Unread counts</td>
+      <td>What is pushed · what is here</td>
+      <td>What is pushed (<a href="#H" class="chip c">◆ H</a>)</td>
+      <td>Which head the read state of each item is worked out against. HQ sends it with its follow of the inbox, and the back end answers: decision 4.</td></tr>
+    <tr><td>Show</td>
+      <td>Everything · only with a pull request</td>
+      <td>Everything</td>
+      <td>The filter <code>PullRequests</code> that HQ has today. It has no place in the mockup, and belongs here.</td></tr>
+  </table>
+  </div>
+  <p class="lead" style="margin-top:10px"><b>Why a week to start on:</b> it is what I work on now, with a weekend in it.
+  A day empties the list every Monday. A month keeps most of what Tom wants gone.
+  The list says what it leaves out, so a wider window is one step away.</p>
+
+  <h3 style="margin-top:22px">What I would see</h3>
+  <div class="panel"><pre class="mock"><span class="t">Inbox</span>   <span class="t">Unread 3</span>   All 4                          <span class="m">⌕</span>  <span class="u">≡</span>     <span class="d">≡ is Display options. It is lit while it leaves something out.</span>
+
+<span class="t">acme/widgets</span>                                               <span class="d">the group with the newest item comes first</span>
+  one · session a1b2 · #12                    <span class="u">● 2</span>    <span class="m">3 min</span>   <span class="d">the agent just committed</span>
+      #11 the branch below it                 <span class="m">1/2</span>            <span class="d">its stack moves with it, whole</span>
+  two · #14 draft                             <span class="u">●</span>      <span class="m">2 h</span>
+  #15 asks for my review                      <span class="u">●</span>      <span class="m">yesterday</span>   <span class="d">a change with no checkout</span>
+
+<span class="t">acme/gadgets</span>
+  scratch                                            <span class="m">4 days</span>   <span class="d">read, so only under All</span>
+
+<span class="d">17 not shown: no change in the last week · 4 unread</span>        <span class="d">the last line. I can select it: Enter widens to the last month.</span></pre></div>
+
+  <div class="panel" style="margin-top:10px;overflow-x:auto">
+  <table class="facts">
+    <tr><th>Rule</th><th>Proposed</th><th>Choice</th></tr>
+    <tr><td>The order in a group</td>
+      <td>The newest last activity first. Two that are the same: by title.</td><td class="st"><a href="#L" class="chip c">◆ L</a></td></tr>
+    <tr><td>The order of the groups</td>
+      <td>By their newest item.</td><td class="st"><a href="#L" class="chip c">◆ L</a></td></tr>
+    <tr><td>Under an item</td>
+      <td>As today: a stack is in the order of its branches, and never by time.</td><td class="st"></td></tr>
+    <tr class="d"><td>What is left out</td>
+      <td>An item whose last activity is older than "Changed in" says. Review and the inbox know no such window: every item is on the wire, with its moment.</td><td class="st"><span class="g-d">✓</span> decided</td></tr>
+    <tr><td>A stack</td>
+      <td>Listed whole or left out whole, by the newest moment of anything in it.</td><td class="st"></td></tr>
+    <tr><td>A group with nothing left</td>
+      <td>Not listed, as with every filter today.</td><td class="st"></td></tr>
+    <tr><td>Unread</td>
+      <td>The time filter narrows <span class="mono">Unread</span> as it narrows <span class="mono">All</span>, and an unread item is left out like any other. The last line counts the unread that are left out. The numbers on <span class="mono">Unread</span> and <span class="mono">All</span> count what is listed.</td><td class="st"><a href="#N" class="chip c">◆ N</a></td></tr>
+    <tr><td>How I see that items are left out</td>
+      <td>The button of Display options is lit. The last line of the list says how many, why, and how many of them are unread. Enter on it widens the window one step.</td><td class="st"><a href="#O" class="chip c">◆ O</a></td></tr>
+    <tr><td>The item I am on</td>
+      <td>Never left out while it is selected.</td><td class="st"></td></tr>
+    <tr><td>A search</td>
+      <td><span class="mono">/</span> looks past the time filter, and marks what it found outside the window. I search for one thing by its name. Today a search stays inside the filter: say so if it should here too.</td><td class="st"></td></tr>
+    <tr><td>When the list moves</td>
+      <td>When a message arrives, and never under a key. The selection stays on its item, as it does today.</td><td class="st"></td></tr>
+  </table>
+  </div>
+</section>
+
+<section id="changes">
+  <h2>6 · What changes</h2>
+  <p class="lead">A list of what the decisions and the proposals would change, in the specs and in the code.
+  <b>None of it is edited.</b></p>
+
+  <h3>In the plan</h3>
+  <div class="panel" style="margin-top:8px;overflow-x:auto">
+  <table class="facts">
+    <tr><th>Step</th><th>It says today</th><th>It would say</th></tr>
+    <tr class="n"><td><span class="g-n">✚</span> A new step, before 17</td>
+      <td>—</td>
+      <td>"Changes without rows." Review holds the changes, and the inbox maps changes and checkouts to items and hears review's events.
+        The tests of the inbox stay, but for one: a pull request with no checkout now has an item.
+        New tests: such a pull request says <code>ChangeAppeared</code> and can be followed, and a checkout that goes while its pull request stays says nothing.</td></tr>
+    <tr><td>10 · built</td>
+      <td>"Where a row names a branch, review attaches the pull request of that branch, and hangs its stack under it: a pull request makes no row of a group."</td>
+      <td>A change is known when a checkout has its branch or a forge delivers its pull request.
+        The inbox maps changes and checkouts to items.
+        Where a change with no checkout is listed: <a href="#C" class="chip c">◆ C</a>.</td></tr>
+    <tr><td>13 · built</td>
+      <td>"A change is known while a row of the inbox names its branch."</td>
+      <td>While a checkout has its branch or a forge has an open pull request of it.</td></tr>
+    <tr class="d"><td>17 · read and unread</td>
+      <td>Unread is "a new kind of attachment that review hangs on every row that names a branch". Tom: unread is not a kind.
+        "Its head is the head of its pull request, so a change with no pull request is never unread."
+        The marks go "when no row has named its branch" for <span class="mono">review.keep_marks</span>.</td>
+      <td>The source of checkouts states the head commit of each branch.
+        A change has a local head, a pushed head, or both, and review works out unread and the count for each.
+        HQ follows the inbox with the head that counts, and each item has one read state for it.
+        <code>ChangeRead</code>, <code>ChangeMarkedUnread</code>, and <code>ChangeMoved</code> for either head.
+        The inbox writes <span class="mono">state</span> on each item, and <span class="mono">new</span> when it is known. "Unread counts" in Display options.
+        The marks go when the change has been gone for that long, counted from <code>ChangeLeft</code>.
+        Fetching a local head comes here from step 22, for the count.</td></tr>
+    <tr class="p"><td>18 · new since my last look</td>
+      <td>No row in it.</td>
+      <td>It gains its events: <code>ChangeSeen</code>, <code>FileViewed</code>, and the two that take a mark back (<a href="#D" class="chip c">◆ D</a>).</td></tr>
+    <tr class="p"><td>19 · fetching ahead</td>
+      <td>"The heads of the unread changes."</td>
+      <td>Local heads too. They cost no network, so they need not count against the ten.</td></tr>
+    <tr class="d"><td>22 · a branch with no pull request</td>
+      <td>"It is never unread: nobody tells review that its branch moved." "A pull request takes over once there is one."</td>
+      <td>The first sentence goes: the source tells.
+        What is left of the step is its diff on the screen.
+        Whether a pull request takes over when both heads are there: <a href="#H" class="chip c">◆ H</a>.</td></tr>
+    <tr class="n"><td><span class="g-n">✚</span> A new step, after 17</td>
+      <td>—</td>
+      <td>"The order of the list." The source of checkouts states the date of each head and the moments of its sessions.
+        The inbox writes the field <span class="mono">changed_at</span> of each item.
+        HQ orders by it, and Display options gets "Changed in".</td></tr>
+    <tr class="p"><td>23 · reviews</td>
+      <td>The verdict events <code>ChangeApproved</code>, <code>ChangesRequested</code>, <code>ChangeCommented</code>.</td>
+      <td>One event, <code>ChangeReviewed</code>, with the verdict in it (<a href="#F" class="chip c">◆ F</a>).</td></tr>
+    <tr class="p"><td>24 · the sessions feature</td>
+      <td>"The session of a change, as a label that review joins by repository and branch."</td>
+      <td>Review holds no session. The root hands the fleet's event to review as stated branches with their heads, and to the inbox as items.</td></tr>
+  </table>
+  </div>
+
+  <h3 style="margin-top:22px">In the other specs</h3>
+  <div class="panel" style="margin-top:8px;overflow-x:auto">
+  <table class="facts">
+    <tr><th>Document</th><th>Where</th><th>It would say</th></tr>
+    <tr><td><span class="mono">domains/reviewing.md</span></td>
+      <td>"Read mark." "Where marks are kept."</td>
+      <td>Unread for each head, and the count against each.
+        "A change with no pull request is never unread" goes.
+        "The marks of a change go when no row of the inbox has named its branch" becomes: when the change has been gone for <span class="mono">review.keep_marks</span>.
+        The events of the marks, next to each mark.</td></tr>
+    <tr><td><span class="mono">domains/changes.md</span></td>
+      <td>"Change." "A branch with no pull request." "What the sessions state." "What review hangs on a row." "Aggregates."</td>
+      <td>When a change is known, and its two heads.
+        "Such a change is never unread" goes, and "a change has one head" with it.
+        The source states the head commit of a branch.
+        "What the inbox hangs on an item."
+        The line that review's events "are about the changes that rows name" goes.
+        <code>StatedRows</code> is the inbox's.</td></tr>
+    <tr><td><span class="mono">domains/hq.md</span></td>
+      <td>"The inbox list." "Settings."</td>
+      <td>Display options, and what it holds: "Changed in", and which head counts as unread.
+        The order by last activity, in place of "groups come in the order I worked".
+        The last line that says what is left out.
+        The mockup gets the button back that version 1 had.</td></tr>
+    <tr><td><span class="mono">architecture/events.md</span></td>
+      <td>The table of events. "What review shows does not come over the bus." "What it replaces."</td>
+      <td>The events in their new meaning, and the new ones.
+        A short section on an event inside a feature: the inbox hears review before the bus does.
+        The sections that nine links point at, and that the file does not have: the verdicts, the bus, verdicts on another machine.</td></tr>
+    <tr><td><span class="mono">architecture/crates.md</span></td>
+      <td>The row of <code>komrade_review</code>. "Review is a state machine." "The contracts of review."</td>
+      <td>Review's row loses the inbox and the rows.
+        A row for <code>komrade_review_inbox</code>.
+        The input for what a source states, <code>BranchesStated</code>: its table of inputs has none today, though the code has <code>RowsStated</code>.
+        <code>Clones</code> counts the commits between two commits.</td></tr>
+    <tr><td><span class="mono">architecture/control-plane.md</span></td>
+      <td>The operations of review. The live state of review, and of a change.</td>
+      <td>"Not known means … no row of the inbox names its branch", and <code>left</code>, in the words of a change.
+        The fields <span class="mono">state</span>, <span class="mono">new</span> and <span class="mono">changed_at</span> of an item, beside its attachments.
+        The inbox as something that is followed with a choice of head.
+        The live state of a change names both heads.</td></tr>
+    <tr><td><span class="mono">architecture/sources.md</span>, <span class="mono">AGENTS.md</span></td>
+      <td>What the sessions state. The entries of review.</td>
+      <td>The head commit and the moments. The new crate, and review without rows.</td></tr>
+  </table>
+  </div>
+
+  <h3 style="margin-top:22px">In the code</h3>
+  <div class="panel" style="margin-top:8px;overflow-x:auto">
+  <table class="facts">
+    <tr><th>Today</th><th>Where</th><th>It would be</th></tr>
+    <tr><td><code>ReviewEvent</code>: "something that happened to a change that a row of the inbox names"</td>
+      <td><span class="mono">komrade_review/src/event.rs</span></td>
+      <td>The four names stay, and their docs lose the row. <code>ChangeMoved</code> says which head (<a href="#I" class="chip c">◆ I</a>). New variants with their steps.</td></tr>
+    <tr><td>Three sets of what is known: <code>Branches</code>, <code>Review.changes</code>, <code>Review.contents</code></td>
+      <td><span class="mono">review.rs</span>, <span class="mono">stack.rs</span></td>
+      <td>One set: what <code>Branches</code> holds today, as the changes, each with its local and its pushed head. <code>contents_of(&amp;Inbox)</code> goes.</td></tr>
+    <tr><td><code>Input::RowsStated</code></td>
+      <td><span class="mono">review.rs</span></td>
+      <td>Review takes <code>Input::BranchesStated</code>: a source, a moment, and each branch with its base, its head commit and the date of that commit. The items go to the inbox.</td></tr>
+    <tr><td><code>Attachment::Branch { change, base }</code> on a stated row</td>
+      <td><span class="mono">row.rs</span>, <span class="mono">checkouts.rs</span></td>
+      <td>It gains the head. <code>CheckoutReporter</code> reads it in the git directory of the clone.</td></tr>
+    <tr><td><code>Output::Publish(Inbox)</code>, <code>Review::inbox()</code>, <code>Review.stated</code></td>
+      <td><span class="mono">review.rs</span></td>
+      <td>They move to the inbox.</td></tr>
+    <tr><td><code>Inbox</code>, <code>Group</code>, <code>Row</code>, <code>Attachment</code>, <code>StatedRow</code>, <code>StatedGroup</code>, <code>RowsStated</code>, <code>RowId</code>, <code>GroupId</code>, <code>RowSource</code></td>
+      <td><span class="mono">inbox.rs</span>, <span class="mono">row.rs</span>, <span class="mono">vocabulary.rs</span>, <span class="mono">contracts.rs</span></td>
+      <td>They move to <code>komrade_review_inbox</code>. <code>StackPlace</code> stays with the stacks, in review.</td></tr>
+    <tr><td><code>ChangeUpdate::Left</code>, <code>ChangeSummary</code>, <code>refresh</code></td>
+      <td><span class="mono">content.rs</span>, <span class="mono">review.rs</span></td>
+      <td>Their words: a change that is no longer known, what review knows of a change, a repository of which review knows a change.</td></tr>
+    <tr><td><code>follow_rows</code></td>
+      <td><span class="mono">komrade_review_server/src/server.rs</span></td>
+      <td>It hands the branches of a set to review, and then its items to the inbox. Each event of review goes to the inbox, and then out.</td></tr>
+    <tr><td><code>route</code></td>
+      <td><span class="mono">komrade-daemon/src/control.rs</span></td>
+      <td>It names each new event. All still end in an empty arm.</td></tr>
+    <tr><td><code>Row</code>, on the wire</td>
+      <td><span class="mono">komrade_review_api/src/inbox.rs</span></td>
+      <td>Three more fields: <span class="mono">state</span>, <span class="mono">new</span> and <span class="mono">changed_at</span>. <code>Attachment</code> stays as it is. The inbox becomes a subject, named by the head that counts (<a href="#J" class="chip c">◆ J</a>).</td></tr>
+    <tr><td>HQ follows one stream of the inbox, with no parameter</td>
+      <td><span class="mono">komrade_hq/src/follow.rs</span>, <span class="mono">komrade_hq_shell</span></td>
+      <td>It follows the inbox for the head of its setting, and follows the other one when the setting changes.</td></tr>
+    <tr><td><code>Filter</code>, <code>arrange::listed</code></td>
+      <td><span class="mono">komrade_hq_inbox/src/arrange.rs</span></td>
+      <td><code>Unread</code> next to <code>All</code>, and a window of time next to both. It orders the items and the groups, counts what it leaves out, and is handed the time.</td></tr>
+  </table>
+  </div>
+
+  <h3 style="margin-top:22px">Found on the way</h3>
+  <div class="panel" style="margin-top:8px;overflow-x:auto">
+  <table class="facts">
+    <tr><th>What</th><th>Where</th><th>It means</th></tr>
+    <tr><td>I read decision 1 as: a change with no checkout gets an item too.</td>
+      <td>This page, <a href="#C" class="chip c">◆ C</a></td>
+      <td>It revises "a pull request makes no row of a group", which Tom settled at step 10. If he meant only the changes of checkouts, nothing else on this page moves.</td></tr>
+    <tr><td>Following the inbox does not wake the overview.</td>
+      <td><span class="mono">open-questions.md</span>, "By Tom"</td>
+      <td>Local heads and the order now hang on the overview. With HQ open and no session picker, an agent's commit shows late. Worth asking again.</td></tr>
+    <tr><td>The source of checkouts reads more.</td>
+      <td><span class="mono">komrade-daemon/src/checkouts.rs</span></td>
+      <td>A ref and a commit for each checkout, and the sessions of tmux. The workspace of <code>komrade-machine</code> lists tmux already, and is not to be changed, so the reporter reads tmux itself.</td></tr>
+    <tr><td>The specs name three verdict events. The decision names one, <code>ChangeReviewed</code>.</td>
+      <td><span class="mono">events.md</span>, plan step 23</td>
+      <td><a href="#F" class="chip c">◆ F</a>.</td></tr>
+    <tr><td>The bus in memory can drop an event.</td>
+      <td><span class="mono">komrade_events/src/memory.rs</span></td>
+      <td>Fine for a notification. Not for the inbox, and not for a verdict.</td></tr>
+    <tr><td><span class="mono">events.md</span> has three sections. Nine links point at three others.</td>
+      <td><span class="mono">plan.md</span>, <span class="mono">open-questions.md</span>, <span class="mono">crates.md</span>, <span class="mono">reviewing.md</span></td>
+      <td>Missing text, whatever is decided here.</td></tr>
+    <tr><td><span class="mono">hq.md</span> orders the list by what I opened: "groups come in the order I worked", and "recently opened" on top.</td>
+      <td><span class="mono">hq.md</span>, plan step 4</td>
+      <td>Not built. <a href="#L" class="chip c">◆ L</a> orders by what moved instead, and my reading does not count (<a href="#M" class="chip c">◆ M</a>). The two cannot both hold for the groups.</td></tr>
+    <tr><td>Neither mockup draws a Display options menu.</td>
+      <td><span class="mono">pr-review-v1.html</span>, <span class="mono">pr-review-v2.html</span></td>
+      <td>Version 1 has the chip, version 2 dropped it. The menu itself is still to be drawn.</td></tr>
+  </table>
+  </div>
+</section>
+
+<section id="choices">
+  <h2>7 · The choices</h2>
+  <p class="lead">What the seven decisions did to the choices, then the ones that are left, and then the new ones for the order.
+  <b>The marked option is the one I recommend.</b></p>
+
+  <div class="panel" style="overflow-x:auto">
+  <table class="facts">
+    <tr><th></th><th>Was about</th><th>Now</th></tr>
+    <tr><td class="st"><span class="g-c">◆ A</span></td><td>Where the inbox lives.</td><td>Open, as it was.</td></tr>
+    <tr><td class="st"><span class="g-c">◆ B</span></td><td>How review hears that a source states a branch.</td><td>Open. <b>Changed</b>: a stated branch now carries its head commit, and its date.</td></tr>
+    <tr class="d"><td class="st"><span class="g-c">◆ C</span></td><td>Whether a pull request with no worktree gets a row.</td><td><b>Settled by decision 1, as I read it: yes.</b> What is left is where it is listed.</td></tr>
+    <tr><td class="st"><span class="g-c">◆ D</span></td><td>Events for taking a mark back.</td><td>Open, as it was.</td></tr>
+    <tr class="d"><td class="st"><span class="g-c">◆ E</span></td><td>How much the inbox may read from review.</td><td><b>Half settled by decision 4</b>: review works out unread for both heads, and the inbox writes one state for the head that was asked for. What is left: the three more events, and now the moments.</td></tr>
+    <tr><td class="st"><span class="g-c">◆ F</span></td><td>One verdict event, or three.</td><td>Open, as it was.</td></tr>
+    <tr><td class="st"><span class="g-c">◆ G</span></td><td>The row in HQ's change feature.</td><td>Open, as it was.</td></tr>
+    <tr class="n"><td class="st"><span class="g-c">◆ H I</span></td><td>—</td><td><b>New</b>, from decisions 3 to 6: which head the screen shows, and how <code>ChangeMoved</code> names a head. <b>H changed</b>: the choice is a parameter of a follow now, so the follow of a change can carry it too.</td></tr>
+    <tr class="d"><td class="st"><span class="g-c">◆ J</span></td><td>Where unread sits on the wire.</td><td><b>Settled by Tom</b>: one read state, directly on the item as <span class="mono">state</span>, with no object around it and no attachment. <b>Reframed</b>: how HQ's follow carries the choice of head.</td></tr>
+    <tr class="d"><td class="st"><span class="g-c">◆ K</span></td><td>Who works out the last activity, and who orders and hides.</td><td><b>Half settled by decision 7</b>: HQ hides. "The inbox orders and hides" is dropped. What is left: how a moment reaches HQ. <b>Changed</b>: one moment, directly on the item, as <span class="mono">state</span> is.</td></tr>
+    <tr><td class="st"><span class="g-c">◆ L M</span></td><td>The order. Which moments count.</td><td>Open, as they were. L now names the order that <span class="mono">hq.md</span> has.</td></tr>
+    <tr class="d"><td class="st"><span class="g-c">◆ N</span></td><td>What is hidden, and whether unread keeps an item in sight.</td><td><b>Reframed by decision 7</b>: what is hidden is the time filter. What is left: how the filter and unread go together. My recommendation changed: the filter narrows <span class="mono">Unread</span> too.</td></tr>
+    <tr class="d"><td class="st"><span class="g-c">◆ O</span></td><td>How HQ shows that some are hidden.</td><td><b>Reframed</b>: a filter narrows the whole list, so one last line, and no line for each group.</td></tr>
+    <tr class="n"><td class="st"><span class="g-c">◆ P</span></td><td>—</td><td><b>New</b>: whether "Changed in" is a parameter of the follow too, as the head is.</td></tr>
+  </table>
+  </div>
+
+  <div class="panel choice" id="A">
+    <div class="choice-h"><span class="letter">A</span><h3>Where the inbox lives</h3>
+      <span class="where">Shapes: the crates, and how the inbox hears an event · unchanged</span></div>
+    <p>The inbox must not be able to leak a row into review. How hard that rule is depends on where the inbox is.</p>
+    <div class="opts">
+      <div class="opt"><h4><em>A1</em> A module of <span class="mono">komrade_review</span></h4>
+        <dl><dt>In the flow</dt><dd><code>Review::handle</code> works on the changes, and hands its own events to its module <span class="mono">inbox</span>. One crate, one state machine.</dd>
+        <dt>Kept apart by</dt><dd>Care. <code>RowId</code> is still a type of review, so an event could name one, and nothing would stop it.</dd>
+        <dt>Costs</dt><dd>The least: code moves between modules.</dd></dl></div>
+      <div class="opt rec"><h4><em>A2</em> Its own sans-IO crate, <span class="mono">komrade_review_inbox</span> <span class="rectag">recommended</span></h4>
+        <dl><dt>In the flow</dt><dd>Review's server task owns both. It hands each event of review to the inbox, and then to the bus. The same stream, and the same HQ.</dd>
+        <dt>Kept apart by</dt><dd>The compiler. The inbox depends on review, and review cannot depend on the inbox. Review has no type for a row.</dd>
+        <dt>Costs</dt><dd>One crate in review's group. The server does a little routing. Three crates import <code>RowSource</code> from another place.</dd></dl></div>
+      <div class="opt"><h4><em>A3</em> Its own feature: <span class="mono">komrade_inbox</span>, with its api, server and client</h4>
+        <dl><dt>In the flow</dt><dd>The inbox hears review over the bus, routed by the daemon. HQ follows a stream of the inbox feature.</dd>
+        <dt>Kept apart by</dt><dd>Everything. It is where an issue or an agent's message would become an item, each with its own unread.</dd>
+        <dt>Costs</dt><dd>Four crates, a wire that moves, and a change in HQ. The bus may drop an event, so the inbox needs a way to read everything again.</dd></dl></div>
+    </div>
+    <p class="why"><b>Why A2:</b> the rule is held by the compiler, and HQ reads the same stream.
+    Decision 5 points at A3 in the end: an item of another domain needs an inbox that is no part of review.
+    A2 does not stand in its way, and A3 can wait for that second domain.</p>
+  </div>
+
+  <div class="panel choice" id="B">
+    <div class="choice-h"><span class="letter">B</span><h3>How review hears that a source states a branch</h3>
+      <span class="where">Shapes: the source of checkouts, the server · until step 24 · changed: the branch carries its head</span></div>
+    <p>A source maps its checkouts to items, as today, and an item may have a branch attached, now with its head commit. Review must hear the branches without hearing of items.</p>
+    <div class="opts">
+      <div class="opt rec"><h4><em>B1</em> One statement, read twice <span class="rectag">recommended</span></h4>
+        <dl><dt>In the flow</dt><dd>A source states items, as today. The inbox's crate reads the branches out of a set, each with its base and its head. The server hands review the branches first, and then the inbox the items.</dd>
+        <dt>Holds</dt><dd>One moment for both, so no item ever points at a change that review has not heard of.</dd>
+        <dt>Costs</dt><dd>Little for <code>CheckoutReporter</code>, <code>MemoryRows</code> and <span class="mono">komrade-dev</span>: one more field. A branch still travels on an item until it reaches the server.</dd></dl></div>
+      <div class="opt"><h4><em>B2</em> Two contracts</h4>
+        <dl><dt>In the flow</dt><dd>Review gets a contract of its own for stated branches, next to <code>RowSource</code> of the inbox. <code>CheckoutReporter</code> fills both from one read.</dd>
+        <dt>Holds</dt><dd>Review is fed with no help from the inbox's crate.</dd>
+        <dt>Costs</dt><dd>Two streams and two moments: for one step an item can point at a change that is not known yet. Every source fills two contracts.</dd></dl></div>
+      <div class="opt"><h4><em>B3</em> An event on the bus, now</h4>
+        <dl><dt>In the flow</dt><dd>The daemon states what its machine runs as an event. The root hands it to review and to the inbox. It is step 24, brought forward.</dd>
+        <dt>Holds</dt><dd>The shape that the specs want in the end.</dd>
+        <dt>Costs</dt><dd>A part of the sessions feature before its design. The bus may drop a set, and the next one heals it.</dd></dl></div>
+    </div>
+    <p class="why"><b>Why B1:</b> it is "still mapped to items by their source, as today", and review still hears only branches.
+    Step 24 replaces the source with B3 anyway, so B2 would be built to be removed.</p>
+  </div>
+
+  <div class="panel choice" id="C">
+    <div class="choice-h"><span class="letter">C</span><h3>Where a change with no checkout is listed</h3>
+      <span class="where">Shapes: what I see · changed: "whether" is settled, "where" is left</span></div>
+    <p>The inbox maps changes to items too. A pull request that asks for my review, or one of mine with no worktree here, has no checkout to sit on, and the groups are the projects of my checkouts.
+    One that is in the stack of an item is listed there, and nowhere else.</p>
+    <div class="opts two">
+      <div class="opt rec"><h4><em>C2</em> In the group of its repository <span class="rectag">recommended</span></h4>
+        <dl><dt>I see</dt><dd>Under <span class="mono">acme/widgets</span> its checkouts, and the pull requests of that repository that have none.</dd>
+        <dt>How</dt><dd>The inbox puts it in the group that holds a checkout of the same repository. With no such checkout, in a group named after the repository.</dd>
+        <dt>Costs</dt><dd>A project's group grows. The time filter of section 5 is what keeps that small: an old one is left out.</dd></dl></div>
+      <div class="opt"><h4><em>C3</em> In a group of their own</h4>
+        <dl><dt>I see</dt><dd>My projects as today, and one more group: pull requests with no checkout.</dd>
+        <dt>How</dt><dd>One group that no source states, made by the inbox.</dd>
+        <dt>Costs</dt><dd>The work on one repository is in two places. A group that is no project needs a place in the order.</dd></dl></div>
+    </div>
+    <p class="why"><b>Why C2:</b> I look for work by its project, and a pull request is work on that project whether I have a worktree of it or not.
+    <span class="dropped" style="text-decoration:none;color:var(--muted)">C1, "no row, as today", is dropped: decision 1 settles it.</span></p>
+  </div>
+
+  <div class="panel choice" id="H">
+    <div class="choice-h"><span class="letter">H</span><h3>Which head the screen shows, when a change has both and they differ</h3>
+      <span class="where">Shapes: the diff, what <span class="mono">mark-read</span> names · changed: the choice is a parameter of a follow · plan steps 17 and 22</span></div>
+    <p>The read mark is the head I had on the screen. The dot of an item is worked out against the head that HQ followed the inbox with.
+    If the screen shows another head than the dot counts, reading a change does not turn its dot off.
+    Today the plan says that a pull request takes over: the screen shows the pushed head.</p>
+    <div class="opts">
+      <div class="opt rec"><h4><em>H1</em> The follow of a change carries the same choice <span class="rectag">recommended</span></h4>
+        <dl><dt>In the flow</dt><dd>HQ follows a change with the head of its setting, as it follows the inbox. On "here" the screen shows the commits of my clone, the ones not pushed among them. On "pushed", what the forge has.</dd>
+        <dt>Holds</dt><dd>What I read is what the dot counted. One mark is enough.</dd>
+        <dt>Costs</dt><dd>A change is named by its repository, its branch and the head that counts, and review reads either head. It revises "a pull request takes over".</dd></dl></div>
+      <div class="opt"><h4><em>H2</em> Always the pushed head, when there is one</h4>
+        <dl><dt>In the flow</dt><dd>As the plan has it. A local head is shown only for a branch with no pull request.</dd>
+        <dt>Holds</dt><dd>What is reviewed is what was pushed.</dd>
+        <dt>Costs</dt><dd>With the option on "here", a change with commits that are not pushed stays unread until they are. The dot then means "not pushed yet".</dd></dl></div>
+      <div class="opt"><h4><em>H3</em> Always the newer of the two</h4>
+        <dl><dt>In the flow</dt><dd>The screen shows the head that holds the other. Reading it reads past both.</dd>
+        <dt>Holds</dt><dd>One read turns the dot off under either choice.</dd>
+        <dt>Costs</dt><dd>Two heads that went apart have no newer one. And the option then changes the dots, and not what I read.</dd></dl></div>
+    </div>
+    <p class="why"><b>Why H1:</b> the option is then one thing, said the same way twice: which head I follow, for the dots, the filter and the diff.
+    I would start it on pushed: a checkout of mine that is behind its pull request would otherwise hide what was pushed, and a branch with no pull request uses its local head either way.</p>
+  </div>
+
+  <h3 style="margin-top:26px">Smaller ones</h3>
+  <div class="panel" style="margin-top:8px;overflow-x:auto">
+  <table class="facts">
+    <tr><th></th><th>Choice</th><th>Options</th><th>Recommended</th><th>Matters at</th></tr>
+    <tr id="D"><td class="st"><span class="g-c">◆ D</span></td><td>Events for taking a mark back</td>
+      <td><code>ChangeMarkedUnread</code> is decided. <b>The same pattern</b> for the other two: <code>ChangeMarkedUnseen</code>, <code>FileMarkedUnviewed</code>. Or none, since nobody outside review listens to them yet.</td>
+      <td>The same pattern. Undo sends each of these operations, and an event for one half of a pair is a trap.</td><td class="st"><span class="g-p">○</span> step 18</td></tr>
+    <tr id="E"><td class="st"><span class="g-c">◆ E</span></td><td>What the inbox needs to hear <span class="chip b">changed</span></td>
+      <td><b>An event says that, and the inbox reads the rest</b> through a view of review that only reads. That needs three more events, so that nothing an item shows changes without one: <code>BaseChanged</code>, <code>ForgeStatusChanged</code>, <code>HeadFetched</code>. And the events that move an item up carry when. Or each event carries all that an item shows.</td>
+      <td>The first. The second is only needed with <a href="#A" class="chip c">◆ A</a>3.</td><td class="st"><span class="g-n">✚</span> the new step</td></tr>
+    <tr id="F"><td class="st"><span class="g-c">◆ F</span></td><td>One verdict event, or three</td>
+      <td><b>One</b>: <code>ChangeReviewed</code>, with the verdict in it. Or the three of the specs: <code>ChangeApproved</code>, <code>ChangesRequested</code>, <code>ChangeCommented</code>.</td>
+      <td>One. A finished review is one fact, and the root can match on its verdict.</td><td class="st"><span class="g-p">○</span> step 23</td></tr>
+    <tr id="G"><td class="st"><span class="g-c">◆ G</span></td><td>The row in HQ's change feature</td>
+      <td><code>komrade_hq_change</code> names the row whose change it shows. <b>Leave it</b>: it also shows an item that has no change. Or key it by <code>ChangeRef</code> alone, and let the root keep the row.</td>
+      <td>Leave it for now. It is the app's own state, and no event of the daemon.</td><td class="st"><span class="g-b">■</span> built as it is</td></tr>
+    <tr id="I" class="n"><td class="st"><span class="g-c">◆ I</span></td><td>How <code>ChangeMoved</code> says which head <span class="chip b">new</span></td>
+      <td><b>A field</b>: <code>ChangeMoved { change, head: Local or Pushed, commit, at }</code>. Or an event for each kind: <code>ChangeMoved</code> for the pushed head, and one more for the local one.</td>
+      <td>A field. It is the one event Tom named, a listener that does not care matches once, and a third kind of head, on another machine, is a value and no new event.</td><td class="st"><span class="g-p">○</span> step 17</td></tr>
+    <tr id="J" class="d"><td class="st"><span class="g-c">◆ J</span></td><td>How HQ's follow of the inbox carries the choice of head <span class="chip b">reframed</span></td>
+      <td>One read state on the item, and the choice as a parameter of the follow, are decided. <b>The inbox as a subject of review</b>, named by the head that counts: the subject streams of step 11, as they are built, with a follower count and revisions for each choice. Or a parameter on the live stream of a feature, which the control plane does not have: it holds one state for a feature. Or an operation that sets the choice, which an HQ that crashes never takes back.</td>
+      <td>A subject. Nothing new in the control plane, review works only for a choice that someone follows, and two windows can differ. The feeds work while either is followed. The live stream of the feature itself then carries nothing that HQ needs.</td><td class="st"><span class="g-p">○</span> step 17</td></tr>
+  </table>
+  </div>
+
+  <h3 style="margin-top:30px">For the order, and the time filter</h3>
+
+  <div class="panel choice" id="K">
+    <div class="choice-h"><span class="letter">K</span><h3>How the last activity reaches HQ</h3>
+      <span class="where">Shapes: the wire, the inbox · changed: one moment, as one read state</span></div>
+    <p>The moments come from three domains: git, a forge, tmux. HQ needs the last activity of an item, to order and to filter.</p>
+    <div class="opts">
+      <div class="opt rec"><h4><em>K1</em> One moment on the item, <span class="mono">changed_at</span> <span class="rectag">recommended</span></h4>
+        <dl><dt>In the flow</dt><dd>The inbox takes the newest of the moments that count, of the item and everything under it, and writes it on the item. HQ compares it with the time.</dd>
+        <dt>Holds</dt><dd>The shape Tom gave the read state: one answer for each item, worked out by the back end. An item of a later kind brings its own.</dd>
+        <dt>Costs</dt><dd>One more field. Which moments count (<a href="#M" class="chip c">◆ M</a>) is then a rule of the inbox, and no setting of HQ.</dd></dl></div>
+      <div class="opt"><h4><em>K2</em> A moment for each thing that moved</h4>
+        <dl><dt>In the flow</dt><dd>The item says when its last commit, its last push and its session's last activity were. HQ takes the newest of the ones it counts.</dd>
+        <dt>Holds</dt><dd>HQ can say "committed 3 min ago", and could let me choose what counts.</dd>
+        <dt>Costs</dt><dd>It is the pair again that Tom took out of the read state.</dd></dl></div>
+      <div class="opt"><h4><em>K3</em> HQ finds the moments itself</h4>
+        <dl><dt>In the flow</dt><dd>Each attachment carries its own moment, as the pull request does today. HQ knows which fields of which kinds are moments.</dd>
+        <dt>Holds</dt><dd>No new field.</dd>
+        <dt>Costs</dt><dd>HQ has to learn each kind. An item of a kind it does not know has no age, and drops out of every window.</dd></dl></div>
+    </div>
+    <p class="why"><b>Why K1:</b> one item, one read state, one moment. The back end works out, and HQ shows.
+    <span style="color:var(--muted)">"The inbox orders and hides" is dropped: decision 7 settles it.</span></p>
+  </div>
+
+  <div class="panel choice" id="L">
+    <div class="choice-h"><span class="letter">L</span><h3>The order</h3>
+      <span class="where">Shapes: the list · new</span></div>
+    <p>"The ones I am working on right now should be more on the top."</p>
+    <div class="opts">
+      <div class="opt rec"><h4><em>L1</em> The newest first <span class="rectag">recommended</span></h4>
+        <dl><dt>I see</dt><dd>In a group, the item that moved last on top. The group with the newest item first.</dd>
+        <dt>Holds</dt><dd>It is what was asked, and it needs no explaining.</dd>
+        <dt>Costs</dt><dd>The list moves when an agent commits. The selection stays on its item, and the list never moves under a key. It takes the place of "groups come in the order I worked" in <span class="mono">hq.md</span>.</dd></dl></div>
+      <div class="opt"><h4><em>L2</em> Unread first, then the newest</h4>
+        <dl><dt>I see</dt><dd>Everything I have not read on top of its group.</dd>
+        <dt>Holds</dt><dd>What waits for me is first.</dd>
+        <dt>Costs</dt><dd>An old pull request that I never read sits on top for ever. The dot and <span class="mono">Unread</span> say the same already.</dd></dl></div>
+      <div class="opt"><h4><em>L3</em> In bands</h4>
+        <dl><dt>I see</dt><dd>Today, this week, older. In a band the order of the alphabet, and the groups as today.</dd>
+        <dt>Holds</dt><dd>A calm list: an item moves only when it changes band.</dd>
+        <dt>Costs</dt><dd>In a band, what I work on now is not on top. A project I work on stays where the alphabet puts it.</dd></dl></div>
+    </div>
+    <p class="why"><b>Why L1:</b> the plain answer to the question. If the list turns out too restless with many agents, L3 is the same data with another sort.</p>
+  </div>
+
+  <div class="panel choice" id="N">
+    <div class="choice-h"><span class="letter">N</span><h3>How the time filter and unread go together</h3>
+      <span class="where">Shapes: <span class="mono">Unread</span>, <span class="mono">All</span>, Display options · reframed, and my recommendation changed</span></div>
+    <p>The list opens on <span class="mono">Unread</span>. With decision 3, every old branch that I never read is unread.
+    So this choice decides whether the view I open on gets any shorter.</p>
+    <div class="opts">
+      <div class="opt rec"><h4><em>N1</em> The filter narrows every view <span class="rectag">recommended</span></h4>
+        <dl><dt>I see</dt><dd>Under <span class="mono">Unread</span> and under <span class="mono">All</span>, only what changed in the window. The last line counts the unread that are left out.</dd>
+        <dt>Holds</dt><dd>One filter means one thing. An item is unread because it moved, and a move is activity, so an unread item is in the window until I leave it for a week.</dd>
+        <dt>Costs</dt><dd>An unread item that I left that long is out of sight, and stays unread. The last line says that it is there.</dd></dl></div>
+      <div class="opt"><h4><em>N2</em> Unread is never left out</h4>
+        <dl><dt>I see</dt><dd>Everything I have not read, however old, and what changed in the window.</dd>
+        <dt>Holds</dt><dd>Nothing unread is ever out of sight.</dd>
+        <dt>Costs</dt><dd>The old checkouts that I never opened are the ones that fill the list today. They would all stay.</dd></dl></div>
+      <div class="opt"><h4><em>N3</em> The filter narrows <span class="mono">All</span> alone</h4>
+        <dl><dt>I see</dt><dd><span class="mono">Unread</span> lists every unread item of any age. The window only shortens <span class="mono">All</span>.</dd>
+        <dt>Holds</dt><dd><span class="mono">Unread</span> is complete.</dd>
+        <dt>Costs</dt><dd>The same as N2, in the view the list opens on. It is what I drew before, and decision 3 with a list that opens on <span class="mono">Unread</span> speaks against it.</dd></dl></div>
+    </div>
+    <p class="why"><b>Why N1:</b> N2 and N3 leave the stale items where Tom sees them first.
+    What they protect is in the last line: "4 unread" among the ones not shown.</p>
+  </div>
+
+  <h3 style="margin-top:26px">Smaller ones, for the order</h3>
+  <div class="panel" style="margin-top:8px;overflow-x:auto">
+  <table class="facts">
+    <tr><th></th><th>Choice</th><th>Options</th><th>Recommended</th><th>Matters at</th></tr>
+    <tr id="M" class="n"><td class="st"><span class="g-c">◆ M</span></td><td>Which moments count as activity</td>
+      <td><b>Commits here, pushes and what the forge says of a pull request, what happens in a session, and my reviews.</b> Or my reading too. Or commits and pushes alone, which needs nothing of tmux.</td>
+      <td>The first. My reading must not count: the list would move while I go through it, and a look at an old item would bring it back into the window. It is a rule of the inbox, which writes the one moment.</td><td class="st"><span class="g-n">✚</span> the new step</td></tr>
+    <tr id="O" class="n"><td class="st"><span class="g-c">◆ O</span></td><td>How HQ says that items are left out <span class="chip b">reframed</span></td>
+      <td><b>The button of Display options is lit, and one last line of the list</b> says how many are not shown, why, and how many of them are unread. I can select it, and Enter widens the window one step. Or a dim line at the end of each group, with its own count. Or the lit button alone.</td>
+      <td>The button and one last line. A filter narrows the whole list, and a group with nothing left is not listed today either. The lit button alone would leave out items with nothing in the list to say so.</td><td class="st"><span class="g-n">✚</span> the new step</td></tr>
+    <tr id="P" class="n"><td class="st"><span class="g-c">◆ P</span></td><td>Is "Changed in" a parameter of the follow too? <span class="chip b">new</span></td>
+      <td><b>No: it stays in HQ.</b> The back end sends every item with its <span class="mono">changed_at</span>, and HQ leaves out what is older than the window. Or yes, as the head is: HQ follows the inbox with the window, and the back end sends only what is inside it.</td>
+      <td>It stays in HQ. The head needs the back end: the marks and the commits are there. A window needs only a clock, and the back end has none: an item gets old with no event, so the back end would need a timer to take it out, and nothing in review runs by the clock. In HQ, widening the window is instant, the last line can count what is left out and how many of those are unread, and a search can look past the window. A few hundred items are no load on the stream.</td><td class="st"><span class="g-n">✚</span> the new step</td></tr>
+  </table>
+  </div>
+
+  <p class="lead" style="margin-top:14px">Read from: the code of <span class="mono">komrade_review</span>, <span class="mono">komrade_review_server</span>, <span class="mono">komrade-daemon</span>, <span class="mono">komrade-tmux</span> and the HQ crates as they are in <span class="mono">main</span>, and <span class="mono">events.md</span>, <span class="mono">crates.md</span>, <span class="mono">control-plane.md</span>, <span class="mono">changes.md</span>, <span class="mono">reviewing.md</span>, <span class="mono">hq.md</span>, <span class="mono">plan.md</span> and <span class="mono">open-questions.md</span>.</p>
+</section>
+</main>
+
+<script>
+'use strict';
+window.onerror = function (msg, src, line) {
+  var e = document.getElementById('err');
+  e.style.display = 'block';
+  e.textContent = 'This page hit an error and may be incomplete: ' + msg + ' (line ' + line + ')';
+};
+
+const NS = 'http://www.w3.org/2000/svg';
+function S(tag, attrs, kids) {
+  const e = document.createElementNS(NS, tag);
+  for (const k in (attrs || {})) if (attrs[k] != null) e.setAttribute(k, attrs[k]);
+  for (const c of [].concat(kids || [])) if (c != null) e.append(c);
+  return e;
+}
+const GLYPH = { b: ['gb', '■ '], p: ['gp', '○ '], n: ['gn', '✚ '], c: ['gc', '◆ '] };
+/* Text, with a status glyph in front when `st` names one. */
+function T(x, y, text, cls, anchor, st) {
+  const t = S('text', { x: x, y: y, class: cls, 'text-anchor': anchor || 'start' });
+  if (st && GLYPH[st]) { const g = S('tspan', { class: GLYPH[st][0] }); g.textContent = GLYPH[st][1]; t.append(g); }
+  t.append(document.createTextNode(text));
+  return t;
+}
+function box(b) {
+  const g = S('g');
+  g.append(S('rect', { x: b.x, y: b.y, width: b.w, height: b.h, rx: 7, class: 'box ' + (b.cls || '') }));
+  g.append(T(b.x + 10, b.y + 19, b.title, 't-title', null, b.st));
+  if (b.sub) g.append(T(b.x + 10, b.y + 34, b.sub, 't-sub'));
+  if (b.sub2) g.append(T(b.x + 10, b.y + 48, b.sub2, 't-sub'));
+  return g;
+}
+/* An arrowhead whose tip is at (x, y), pointing right, left, up or down. */
+function head(x, y, dir) {
+  const s = 4.5, l = 8;
+  const p = {
+    r: [[x, y], [x - l, y - s], [x - l, y + s]], l: [[x, y], [x + l, y - s], [x + l, y + s]],
+    u: [[x, y], [x - s, y + l], [x + s, y + l]], d: [[x, y], [x - s, y - l], [x + s, y - l]]
+  }[dir];
+  return S('polygon', { points: p.map(q => q.join(',')).join(' '), class: 'via' });
+}
+/* A curve from (x1, y1) to (x2, y2) that leaves and arrives level (`h`) or upright (`v`). */
+function edge(a) {
+  const g = S('g', { class: 'edge ' + (a.cls || 'k-call') });
+  let d, hd;
+  if (a.dir === 'v') {
+    const down = a.y2 > a.y1, ye = a.y2 + (down ? -6 : 6), my = (a.y1 + ye) / 2;
+    d = 'M' + a.x1 + ',' + a.y1 + ' C' + a.x1 + ',' + my + ' ' + a.x2 + ',' + my + ' ' + a.x2 + ',' + ye;
+    hd = down ? 'd' : 'u';
+  } else {
+    const right = a.x2 > a.x1, xe = a.x2 + (right ? -6 : 6), mx = (a.x1 + xe) / 2;
+    d = 'M' + a.x1 + ',' + a.y1 + ' C' + mx + ',' + a.y1 + ' ' + mx + ',' + a.y2 + ' ' + xe + ',' + a.y2;
+    hd = right ? 'r' : 'l';
+  }
+  g.append(S('path', { d: d }));
+  if (!a.nohead) g.append(head(a.x2, a.y2, hd));
+  if (a.label) g.append(T(a.lx, a.ly, a.label, 't-lbl', a.la || 'middle'));
+  return g;
+}
+
+/* 1 · Today: the changes come out of the inbox. */
+function drawToday(el) {
+  const svg = S('svg', { viewBox: '0 0 800 300', role: 'img', 'aria-label': 'Today: rows and pull requests make the inbox, and the changes are read out of the inbox.' });
+  svg.append(S('rect', { x: 216, y: 14, width: 388, height: 272, rx: 10, class: 'wrap sansw' }));
+  svg.append(T(230, 36, 'Review · komrade_review', 't-cap'));
+  svg.append(edge({ x1: 160, y1: 85, x2: 232, y2: 85, dir: 'h', label: 'RowsStated', lx: 196, ly: 76 }));
+  svg.append(edge({ x1: 160, y1: 221, x2: 232, y2: 221, dir: 'h', label: 'Delivered', lx: 196, ly: 212 }));
+  svg.append(edge({ x1: 368, y1: 85, x2: 440, y2: 85, dir: 'h' }));
+  svg.append(edge({ x1: 368, y1: 212, x2: 440, y2: 98, dir: 'h' }));
+  svg.append(edge({ x1: 514, y1: 110, x2: 514, y2: 196, dir: 'v', cls: 'k-bad', label: 'a row names a branch', lx: 514, ly: 158 }));
+  svg.append(edge({ x1: 588, y1: 85, x2: 640, y2: 85, dir: 'h', cls: 'k-stream' }));
+  svg.append(edge({ x1: 588, y1: 221, x2: 640, y2: 221, dir: 'h' }));
+  [
+    { x: 10, y: 60, w: 150, h: 50, title: 'CheckoutReporter', sub: 'komrade-daemon', cls: 'io' },
+    { x: 10, y: 196, w: 150, h: 50, title: 'GitHub’s feed', sub: 'komrade_review_github', cls: 'io' },
+    { x: 232, y: 60, w: 136, h: 50, title: 'Stated rows', sub: 'what each source said', cls: 'sans' },
+    { x: 232, y: 196, w: 136, h: 50, title: 'Pull requests', sub: 'what each forge said', cls: 'sans' },
+    { x: 440, y: 60, w: 148, h: 50, title: 'The inbox', sub: 'groups · rows', cls: 'sans' },
+    { x: 440, y: 196, w: 148, h: 50, title: 'Changes', sub: 'what its rows name', cls: 'sans' },
+    { x: 640, y: 60, w: 150, h: 50, title: 'HQ', sub: 'follows the inbox' },
+    { x: 640, y: 196, w: 150, h: 64, title: 'Events', sub: 'the stream of a change', sub2: 'marks, from step 17' }
+  ].forEach(b => svg.append(box(b)));
+  el.append(svg);
+}
+
+/* 1 · Proposed: the inbox comes out of the changes. */
+function drawProposed(el) {
+  const svg = S('svg', { viewBox: '0 0 800 300', role: 'img', 'aria-label': 'Decided: checkouts and forges make the changes, review states events, and the inbox maps changes and checkouts to items.' });
+  svg.append(S('rect', { x: 424, y: 14, width: 180, height: 110, rx: 10, class: 'wrap sansw' }));
+  svg.append(T(436, 36, 'komrade_review_inbox', 't-cap'));
+  svg.append(S('rect', { x: 216, y: 164, width: 388, height: 122, rx: 10, class: 'wrap sansw' }));
+  svg.append(T(592, 186, 'Review · komrade_review', 't-cap', 'end'));
+  svg.append(edge({ x1: 160, y1: 78, x2: 440, y2: 78, dir: 'h', label: 'its checkouts, as items', lx: 296, ly: 70 }));
+  svg.append(edge({ x1: 160, y1: 98, x2: 232, y2: 222, dir: 'h', label: 'their branches and heads', lx: 184, ly: 150, la: 'end' }));
+  svg.append(edge({ x1: 160, y1: 240, x2: 232, y2: 240, dir: 'h', label: 'Delivered', lx: 196, ly: 262 }));
+  svg.append(edge({ x1: 312, y1: 206, x2: 500, y2: 110, dir: 'v', cls: 'k-ev', label: 'ReviewEvent', lx: 400, ly: 150 }));
+  svg.append(edge({ x1: 588, y1: 85, x2: 640, y2: 85, dir: 'h', cls: 'k-stream' }));
+  svg.append(edge({ x1: 588, y1: 231, x2: 640, y2: 231, dir: 'h' }));
+  [
+    { x: 10, y: 60, w: 150, h: 50, title: 'CheckoutReporter', sub: 'komrade-daemon', cls: 'io' },
+    { x: 10, y: 206, w: 150, h: 50, title: 'GitHub’s feed', sub: 'komrade_review_github', cls: 'io' },
+    { x: 440, y: 60, w: 148, h: 50, title: 'The inbox', sub: 'groups · items', cls: 'sans prop' },
+    { x: 232, y: 206, w: 160, h: 50, title: 'Changes', sub: 'each with its heads', cls: 'sans' },
+    { x: 440, y: 206, w: 148, h: 50, title: 'Marks · unread', sub: 'under the change', cls: 'sans' },
+    { x: 640, y: 60, w: 150, h: 50, title: 'HQ', sub: 'follows the inbox' },
+    { x: 640, y: 206, w: 150, h: 64, title: 'Events', sub: 'the stream of a change', sub2: 'and on to the bus' }
+  ].forEach(b => svg.append(box(b)));
+  el.append(svg);
+}
+
+/* 2 · Heads, the read mark, and unread. */
+function drawHeads(el) {
+  const svg = S('svg', { viewBox: '0 0 1190 250', role: 'img', 'aria-label': 'A source of checkouts states the local head, a forge the pushed head. Review works out unread for each against the read mark, HQ follows the inbox with its choice of head, and the inbox writes one read state on each item for it.' });
+  svg.append(S('rect', { x: 270, y: 10, width: 450, height: 230, rx: 10, class: 'wrap sansw' }));
+  svg.append(T(706, 232, 'Review · komrade_review', 't-cap', 'end'));
+  svg.append(edge({ x1: 230, y1: 62, x2: 286, y2: 62, dir: 'h' }));
+  svg.append(edge({ x1: 230, y1: 170, x2: 286, y2: 170, dir: 'h' }));
+  svg.append(edge({ x1: 446, y1: 62, x2: 510, y2: 158, dir: 'h' }));
+  svg.append(edge({ x1: 446, y1: 170, x2: 510, y2: 174, dir: 'h' }));
+  svg.append(edge({ x1: 608, y1: 94, x2: 608, y2: 140, dir: 'v' }));
+  svg.append(edge({ x1: 706, y1: 172, x2: 780, y2: 137, dir: 'h', cls: 'k-ev' }));
+  svg.append(edge({ x1: 960, y1: 137, x2: 1010, y2: 137, dir: 'h', cls: 'k-stream' }));
+  [
+    { x: 10, y: 30, w: 220, h: 64, title: 'A source of checkouts', sub: 'CheckoutReporter', sub2: 'the head commit of each branch', cls: 'io' },
+    { x: 10, y: 138, w: 220, h: 64, title: 'A forge', sub: 'GitHubFeed', sub2: 'the head of each pull request', cls: 'io' },
+    { x: 286, y: 37, w: 160, h: 50, title: 'Local head', sub: 'a commit, and its date', cls: 'sans' },
+    { x: 286, y: 145, w: 160, h: 50, title: 'Pushed head', sub: 'a commit, and when', cls: 'sans' },
+    { x: 510, y: 30, w: 196, h: 64, title: 'Read mark', sub: 'the head I had on the screen', sub2: 'set by mark-read · kept', cls: 'sans' },
+    { x: 510, y: 140, w: 196, h: 64, title: 'Unread, for each head', sub: 'and how many commits are new', sub2: 'worked out · never kept', cls: 'sans' },
+    { x: 780, y: 105, w: 180, h: 64, title: 'The inbox', sub: 'one read state on each item,', sub2: 'which names no head', cls: 'sans prop' },
+    { x: 1010, y: 105, w: 170, h: 64, title: 'HQ', sub: 'follows the inbox with', sub2: 'its choice: here, or pushed' }
+  ].forEach(b => svg.append(box(b)));
+  el.append(svg);
+}
+
+/* 3 · The map of events. */
+const CAUSES = {
+  rows:   { y: 70,  title: 'A source states its checkouts', sub: 'CheckoutReporter · komrade-daemon', sub2: 'BranchesStated, each with its head', cls: 'io' },
+  forge:  { y: 146, title: 'A forge delivers, or fails', sub: 'GitHubFeed · komrade_review_github', sub2: 'Delivered · FeedFailed', cls: 'io' },
+  kept:   { y: 222, title: 'The workspace, at the start', sub: 'komrade_workspace_sqlite', sub2: 'KnownPullRequestsLoaded', cls: 'io' },
+  clones: { y: 298, title: 'Review’s clones answer', sub: 'komrade_review_git', sub2: 'Fetched', cls: 'io' },
+  ops:    { y: 404, title: 'I do something in HQ', sub: 'an operation · komrade_review_api', sub2: 'mark-read · mark-seen · finish-review' }
+};
+const LISTENERS = {
+  inbox:    { y: 70,  h: 64, title: 'The inbox', sub: 'komrade_review_inbox', sub2: 'draws the items of that change again', cls: 'sans prop' },
+  notify:   { y: 250, h: 52, title: 'A notification', sub: 'later · no step yet', cls: 'later' },
+  sessions: { y: 440, h: 52, title: 'The sessions feature', sub: 'step 24 · hands the review to its session', cls: 'later' },
+  factory:  { y: 508, h: 52, title: 'The factory of the change', sub: 'later · moves work on the verdict', cls: 'later' }
+};
+const EVENTS = [
+  { cap: 'What happened to a change' },
+  { id: 'appeared', name: 'ChangeAppeared', carries: 'change', st: 'b', from: ['rows', 'forge', 'kept'], to: ['inbox'], later: ['notify'] },
+  { id: 'moved', name: 'ChangeMoved', carries: 'change · which head · when', st: 'b', from: ['rows', 'forge'], to: ['inbox'], later: ['notify'] },
+  { id: 'pr', name: 'PullRequestChanged', carries: 'change · number · when', st: 'b', from: ['forge'], to: ['inbox'] },
+  { id: 'left', name: 'ChangeLeft', carries: 'change', st: 'b', from: ['rows', 'forge'], to: ['inbox'] },
+  { id: 'base', name: 'BaseChanged', carries: 'change · base', st: 'n', from: ['rows', 'forge'], to: ['inbox'] },
+  { id: 'status', name: 'ForgeStatusChanged', carries: 'host · status', st: 'n', from: ['forge', 'kept'], to: ['inbox'] },
+  { id: 'fetched', name: 'HeadFetched', carries: 'change · head', st: 'n', from: ['clones'], to: ['inbox'] },
+  { cap: 'What I marked' },
+  { id: 'read', name: 'ChangeRead', carries: 'change · head', st: 'p', from: ['ops'], to: ['inbox'] },
+  { id: 'unread', name: 'ChangeMarkedUnread', carries: 'change', st: 'p', from: ['ops'], to: ['inbox'] },
+  { id: 'seen', name: 'ChangeSeen', carries: 'change · head', st: 'p', from: ['ops'], to: [] },
+  { id: 'viewed', name: 'FileViewed', carries: 'change · path', st: 'p', from: ['ops'], to: [] },
+  { cap: 'What I decided' },
+  { id: 'reviewed', name: 'ChangeReviewed', carries: 'change · verdict · when', st: 'p', from: ['ops'], to: ['inbox'], later: ['sessions', 'factory'] }
+];
+function drawEvents(el) {
+  const CX = 16, CW = 224, CH = 58;      /* what happens */
+  const BX = 300, BW = 110;              /* review */
+  const PX = 460, PW = 300, PH = 26;     /* the event */
+  const LX = 880, LW = 260;              /* who listens */
+  const QX = 1220, QW = 244;             /* HQ */
+  const TOP = 56;
+  const svg = S('svg', { viewBox: '0 0 1480 730', class: 'evmap', role: 'img', 'aria-label': 'Each event of review: the input that leads to it, and who listens to it.' });
+  svg.append(T(CX, 36, 'What happens: an input', 't-cap'));
+  svg.append(T(BX, 36, 'Review', 't-cap'));
+  svg.append(T(PX, 36, 'The event, and what it carries', 't-cap'));
+  svg.append(T(LX, 36, 'Who listens', 't-cap'));
+  svg.append(T(QX, 36, 'What HQ gets', 't-cap'));
+
+  /* Lay the events out from the top. */
+  let y = TOP;
+  const rows = [];
+  EVENTS.forEach(e => {
+    if (e.cap) { rows.push({ cap: e.cap, y: y + 16 }); y += 26; }
+    else { rows.push(Object.assign({ cy: y + 18 }, e)); y += 36; }
+  });
+  const bottom = y;
+
+  const band = S('g');
+  band.append(S('rect', { x: BX, y: TOP, width: BW, height: bottom - TOP, rx: 8, class: 'box sans' }));
+  band.append(T(BX + 10, TOP + 18, 'Review', 't-title'));
+  band.append(T(BX + 10, TOP + 32, 'komrade_review', 't-sub'));
+  svg.append(band);
+
+  /* Where the lines of the inbox arrive, spread over its left side. */
+  const heard = rows.filter(r => r.to && r.to.indexOf('inbox') >= 0);
+  rows.forEach(r => {
+    if (r.cap) { svg.append(T(PX, r.y, r.cap, 't-cap')); return; }
+    const g = S('g', { class: 'ev', 'data-id': r.id });
+    r.from.forEach(c => {
+      const cause = CAUSES[c];
+      g.append(edge({ x1: CX + CW, y1: cause.y + CH / 2, x2: BX, y2: r.cy, dir: 'h', nohead: true }));
+    });
+    g.append(S('line', { x1: BX, y1: r.cy, x2: BX + BW, y2: r.cy, class: 'sock' }));
+    g.append(edge({ x1: BX + BW, y1: r.cy, x2: PX, y2: r.cy, dir: 'h' }));
+    g.append(S('rect', { x: PX, y: r.cy - PH / 2, width: PW, height: PH, rx: 13, class: 'pill ' + r.st }));
+    g.append(T(PX + 12, r.cy + 4, r.name, 't-ev', null, r.st));
+    g.append(T(PX + PW - 12, r.cy + 4, r.carries, 't-sub', 'end'));
+    (r.to || []).forEach(l => {
+      const at = LISTENERS[l], i = heard.indexOf(r);
+      const ly = at.y + 8 + i * ((at.h - 16) / Math.max(1, heard.length - 1));
+      g.append(edge({ x1: PX + PW, y1: r.cy, x2: LX, y2: ly, dir: 'h', cls: 'k-ev' }));
+    });
+    (r.later || []).forEach((l, i) => {
+      const at = LISTENERS[l];
+      g.append(edge({ x1: PX + PW, y1: r.cy, x2: LX, y2: at.y + at.h / 2 + (r.id === 'moved' ? 10 : i === 0 ? -6 : 0), dir: 'h', cls: 'k-call later-e' }));
+    });
+    g.addEventListener('mouseenter', () => { svg.classList.add('focus'); g.classList.add('hot'); });
+    g.addEventListener('mouseleave', () => { svg.classList.remove('focus'); g.classList.remove('hot'); });
+    svg.append(g);
+  });
+
+  Object.keys(CAUSES).forEach(k => {
+    const c = CAUSES[k];
+    svg.append(box({ x: CX, y: c.y, w: CW, h: CH, title: c.title, sub: c.sub, sub2: c.sub2, cls: c.cls }));
+  });
+  Object.keys(LISTENERS).forEach(k => {
+    const l = LISTENERS[k];
+    svg.append(box({ x: LX, y: l.y, w: LW, h: l.h, title: l.title, sub: l.sub, sub2: l.sub2, cls: l.cls, st: l.st }));
+  });
+
+  /* The inbox, to HQ. */
+  svg.append(edge({ x1: LX + LW, y1: 102, x2: QX, y2: 102, dir: 'h', cls: 'k-stream' }));
+  svg.append(box({ x: QX, y: 70, w: QW, h: 64, title: 'HQ · the list', sub: 'komrade_hq_inbox', sub2: 'orders, and filters by time' }));
+  svg.append(T(QX + QW, 152, 'sources-changed · group-changed', 't-sub', 'end'));
+
+  /* The bus. */
+  const busY = bottom + 24;
+  svg.append(edge({ x1: PX + PW / 2, y1: bottom - 5, x2: PX + PW / 2, y2: busY, dir: 'v', cls: 'k-ev' }));
+  svg.append(T(PX + PW / 2 + 12, busY - 8, 'every event, after the inbox heard it', 't-lbl', 'start'));
+  svg.append(box({ x: PX, y: busY, w: PW, h: 52, title: 'The bus', sub: 'komrade_events · FeatureEvent::Review(event)' }));
+  svg.append(edge({ x1: PX + PW, y1: busY + 26, x2: LX, y2: busY + 26, dir: 'h', cls: 'k-ev' }));
+  svg.append(box({ x: LX, y: busY, w: LW, h: 52, title: 'route', sub: 'komrade-daemon/src/control.rs', cls: 'io' }));
+  svg.append(edge({ x1: LX + LW, y1: busY + 26, x2: QX, y2: busY + 26, dir: 'h', cls: 'k-call later-e' }));
+  svg.append(box({ x: QX, y: busY, w: QW, h: 52, title: 'Today: nobody', sub: 'each event ends in an empty arm', cls: 'ext' }));
+
+  /* The stream of one change: an output of the same step. */
+  const laneY = busY + 96;
+  const lane = S('g', { class: 'edge k-stream' });
+  lane.append(S('path', { d: 'M' + (BX + BW / 2) + ',' + bottom + ' L' + (BX + BW / 2) + ',' + laneY + ' L' + (QX - 6) + ',' + laneY }));
+  lane.append(head(QX, laneY, 'r'));
+  svg.append(lane);
+  svg.append(T(PX, laneY - 8, 'The stream of one change: pull-request-changed · files-changed · left', 't-lbl', 'start'));
+  svg.append(T(PX, laneY + 18, 'Review says it in the same step. It is an output, and no event.', 't-sub', 'start'));
+  svg.append(box({ x: QX, y: laneY - 32, w: QW, h: 64, title: 'HQ · the diff', sub: 'komrade_hq_change', sub2: 'follows the stream of one change' }));
+  el.append(svg);
+}
+
+drawToday(document.getElementById('today'));
+drawProposed(document.getElementById('prop'));
+drawHeads(document.getElementById('headmap'));
+drawEvents(document.getElementById('evmap'));
+
+function update() {
+  const t = document.documentElement.dataset.theme;
+  document.querySelectorAll('#themeSeg button').forEach(b => b.classList.toggle('on', b.dataset.themeSet === t));
+}
+document.querySelectorAll('#themeSeg button').forEach(b => b.addEventListener('click', () => { document.documentElement.dataset.theme = b.dataset.themeSet; update(); }));
+update();
+</script>
+</body>
+</html>

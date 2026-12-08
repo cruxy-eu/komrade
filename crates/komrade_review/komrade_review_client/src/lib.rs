@@ -25,9 +25,10 @@ use komrade_control_client::{
 
 pub use komrade_review_api::{
     Attachment, Change, ChangeContent, ChangeFiles, ChangeName, ChangeSummary, ChangedFile, Checks,
-    Commit, Concern, ContentChange, FetchFailure, FileStatus, FilesAtHead, ForgeError, Group,
-    Inbox, InboxChange, PullRequest, Refresh, RefreshError, Review, Row, Source, SourceStatus,
-    StackPlace, Timestamp,
+    Commit, Concern, ContentChange, CountedInbox, FetchFailure, FileStatus, FilesAtHead,
+    ForgeError, Group, HeadAt, Heads, HeadsNow, Inbox, InboxChange, InboxName, MarkError, MarkRead,
+    MarkUnread, PullRequest, ReadState, Refresh, RefreshError, Review, Row, Source, SourceStatus,
+    StackPlace, Timestamp, Unread,
 };
 
 /// The live stream of review: a snapshot of the inbox, then what its sources and each of its groups are now.
@@ -35,6 +36,10 @@ pub type InboxStream = LiveStream<Review>;
 
 /// A message of the live stream of review.
 pub type InboxMessage = komrade_control_api::StreamMessage<Inbox, InboxChange>;
+
+/// The stream of the inbox for one head that counts: a snapshot of the inbox, in which each row says how I stand
+/// with it, then what its sources and each of its groups are now.
+pub type CountedInboxStream = SubjectStream<CountedInbox>;
 
 /// The stream of one change: a snapshot of what it is, then each part of it that changed.
 pub type ChangeStream = SubjectStream<Change>;
@@ -65,7 +70,48 @@ impl ReviewClient {
         self.control.send(refresh).await
     }
 
-    /// Opens the live stream of the inbox, which starts with a snapshot.
+    /// Sets the read mark of a change to the head that was on the screen.
+    /// The answer is the read mark it replaced.
+    ///
+    /// # Errors
+    ///
+    /// The outer error when the daemon gave no answer of its own, as [`ControlClient::send`] says.
+    pub async fn mark_read(
+        &self,
+        mark: MarkRead,
+    ) -> exn::Result<Result<Option<String>, MarkError>, SendError> {
+        self.control.send(mark).await
+    }
+
+    /// Removes the read mark of a change. The answer is the read mark it removed.
+    ///
+    /// # Errors
+    ///
+    /// The outer error when the daemon gave no answer of its own, as [`ControlClient::send`] says.
+    pub async fn mark_unread(
+        &self,
+        mark: MarkUnread,
+    ) -> exn::Result<Result<Option<String>, MarkError>, SendError> {
+        self.control.send(mark).await
+    }
+
+    /// Opens the stream of the inbox for the head that counts as unread, which starts with a snapshot.
+    /// Following the other head is opening the other stream.
+    ///
+    /// # Errors
+    ///
+    /// As [`ControlClient::follow_subject`] says: `SubjectStreamError::NotServed` when the daemon serves no inbox
+    /// as a subject.
+    pub async fn follow_inbox(
+        &self,
+        unread: Unread,
+    ) -> exn::Result<CountedInboxStream, SubjectStreamError> {
+        self.control
+            .follow_subject::<CountedInbox>(&InboxName { unread })
+            .await
+    }
+
+    /// Opens the live stream of the inbox, which starts with a snapshot. It says no read state.
     ///
     /// # Errors
     ///
@@ -74,7 +120,8 @@ impl ReviewClient {
         self.control.follow::<Review>().await
     }
 
-    /// Opens the stream of `change`, which starts with a snapshot of what the change is.
+    /// Opens the stream of `change`, which starts with a snapshot of what the change is, with how I stand with it
+    /// for the head that its name counts.
     ///
     /// Following is how review learns that someone looks at the change: it works on it for as long as the stream is
     /// open, and no operation says so.
