@@ -6,9 +6,11 @@ use crate::vocabulary::{BranchName, CommitId, ForgeHost, PullRequestNumber, Time
 
 /// Which head of a change: a change has one for each place that says which commit it is at.
 ///
-/// The pushed head is the one there is until review hears which commit a checkout has its branch at.
+/// Whoever follows the inbox or a change says which one counts as unread.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum ChangeHead {
+    /// The commit that a checkout on this machine has its branch at.
+    Local,
     /// The head commit of its pull request, as its forge has it.
     Pushed,
 }
@@ -48,4 +50,20 @@ pub enum ReviewEvent {
         host: ForgeHost,
         status: SourceStatus,
     },
+    /// Review's clone has the head `head` of the change now, and review counted its commits past my read mark.
+    HeadFetched { change: ChangeId, head: CommitId },
+    /// I read the change, up to the head `head`: the one I had on the screen.
+    ChangeRead { change: ChangeId, head: CommitId },
+    /// I took the read mark of the change away: every head of it is unread again.
+    ChangeMarkedUnread { change: ChangeId },
+}
+
+impl ChangeHead {
+    /// The other head.
+    pub fn other(self) -> Self {
+        match self {
+            Self::Local => Self::Pushed,
+            Self::Pushed => Self::Local,
+        }
+    }
 }

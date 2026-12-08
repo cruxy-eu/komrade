@@ -5,7 +5,7 @@ mod common;
 
 use common::{DEFAULT_BRANCH, NEXT_HEAD, Scene};
 use komrade_review::{
-    ChangeSummary, CommitId, FeedError, ForgeHost, Input, KnownPullRequests, Output,
+    ChangeHead, ChangeSummary, CommitId, FeedError, ForgeHost, Input, KnownPullRequests, Output,
     PullRequestNumber, PullRequestSummary, Review, ReviewConfig, ReviewEvent, SourceStatus,
 };
 
@@ -48,7 +48,10 @@ fn known_of_feature_one(
         forge,
         ..
     } = &review
-        .content(&scene.change(&scene.widgets(), "feature/one"))
+        .content(
+            &scene.change(&scene.widgets(), "feature/one"),
+            ChangeHead::Pushed,
+        )
         .expect("a checkout has its branch")
         .summary;
     (

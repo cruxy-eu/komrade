@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use komrade_review::{Changes, ReviewEvent, Source, SourceId, SourceStatus};
+use komrade_review::{ChangeHead, Changes, ReviewEvent, Source, SourceId, SourceStatus};
 
 use crate::inbox::Inbox;
 use crate::row::{RowsStated, StatedRows};
@@ -12,7 +12,12 @@ use crate::row::{RowsStated, StatedRows};
 /// It takes two things: what a source of rows [stated](Self::stated), and an event of review that it
 /// [heard](Self::heard). Either may make the inbox another one, and [`settle`](Self::settle) works that out,
 /// reading what review knows of its changes through a view that only reads.
-/// It holds no change, no pull request and no stack: it reads them from review each time, so the two never differ.
+/// It holds no change, no pull request, no stack and no mark: it reads them from review each time, so the two never
+/// differ.
+///
+/// It is worked out once with no read state, as the live state of review, and once more for each head that
+/// [counts](Self::count) as unread for someone, with how I stand with each row for that head.
+/// It works out nothing for a head that counts for nobody.
 ///
 /// Nothing goes back: review never hears what the inbox shows.
 /// The inbox is worked out again only after a statement or an event, so whatever an item shows of a change
@@ -25,7 +30,19 @@ pub struct InboxProjection {
     stated: BTreeMap<SourceId, StatedRows>,
     /// Whether something was stated or heard since the inbox was last worked out.
     stale: bool,
+    /// The inbox with no read state.
     inbox: Inbox,
+    /// The inbox for each head that counts as unread for someone.
+    counted: BTreeMap<ChangeHead, Inbox>,
+}
+
+/// What [`settle`](InboxProjection::settle) found to be another inbox than it was.
+#[derive(Debug, Default)]
+pub struct Settled<'a> {
+    /// The inbox with no read state, when it is another one.
+    pub inbox: Option<&'a Inbox>,
+    /// The inbox for each head that counts, which is another one.
+    pub counted: Vec<(ChangeHead, &'a Inbox)>,
 }
 
 impl InboxProjection {
@@ -44,8 +61,9 @@ impl InboxProjection {
             titles,
             stale: false,
             inbox: Inbox::default(),
+            counted: BTreeMap::new(),
         };
-        projection.inbox = projection.work_out(changes);
+        projection.inbox = projection.work_out(changes, None);
         projection
     }
 
@@ -75,29 +93,66 @@ impl InboxProjection {
             | ReviewEvent::BaseChanged { .. }
             | ReviewEvent::ChangeLeft { .. }
             | ReviewEvent::ForgeStatusChanged { .. } => self.stale = true,
+            // How I stand with a change is on each row that names its branch, wherever that is.
+            ReviewEvent::HeadFetched { .. }
+            | ReviewEvent::ChangeRead { .. }
+            | ReviewEvent::ChangeMarkedUnread { .. } => self.stale = true,
         }
+    }
+
+    /// Someone counts `unread` as the head that makes a change unread: the inbox is worked out for that head too,
+    /// from now on, and is returned as it is now.
+    pub fn count(&mut self, unread: ChangeHead, changes: Changes<'_>) -> &Inbox {
+        if !self.counted.contains_key(&unread) {
+            let inbox = self.work_out(changes, Some(unread));
+            self.counted.insert(unread, inbox);
+        }
+        &self.counted[&unread]
+    }
+
+    /// Nobody counts `unread` any more: the inbox for that head is not worked out until someone does again.
+    pub fn stop_counting(&mut self, unread: ChangeHead) {
+        self.counted.remove(&unread);
     }
 
     /// Works the inbox out again when something was stated or heard since the last time,
-    /// and returns it when it is another one than it was.
-    pub fn settle(&mut self, changes: Changes<'_>) -> Option<&Inbox> {
+    /// and returns each one that is another one than it was.
+    pub fn settle(&mut self, changes: Changes<'_>) -> Settled<'_> {
         if !std::mem::take(&mut self.stale) {
-            return None;
+            return Settled::default();
         }
-        let inbox = self.work_out(changes);
-        if inbox == self.inbox {
-            return None;
-        }
+        let inbox = self.work_out(changes, None);
+        let changed = inbox != self.inbox;
         self.inbox = inbox;
-        Some(&self.inbox)
+        let heads: Vec<ChangeHead> = self.counted.keys().copied().collect();
+        let mut counted_changed = Vec::new();
+        for unread in heads {
+            let inbox = self.work_out(changes, Some(unread));
+            if self.counted.get(&unread) != Some(&inbox) {
+                counted_changed.push(unread);
+                self.counted.insert(unread, inbox);
+            }
+        }
+        Settled {
+            inbox: changed.then_some(&self.inbox),
+            counted: counted_changed
+                .into_iter()
+                .map(|unread| (unread, &self.counted[&unread]))
+                .collect(),
+        }
     }
 
-    /// The inbox as it was last worked out.
+    /// The inbox with no read state, as it was last worked out.
     pub fn inbox(&self) -> &Inbox {
         &self.inbox
     }
 
-    fn work_out(&self, changes: Changes<'_>) -> Inbox {
+    /// The inbox for the head `unread`, as it was last worked out, while someone counts that head.
+    pub fn counted(&self, unread: ChangeHead) -> Option<&Inbox> {
+        self.counted.get(&unread)
+    }
+
+    fn work_out(&self, changes: Changes<'_>, unread: Option<ChangeHead>) -> Inbox {
         let of_rows = self.stated.iter().map(|(id, stated)| Source {
             id: id.clone(),
             title: self.titles.get(id).cloned().unwrap_or_default(),
@@ -108,6 +163,6 @@ impl InboxProjection {
         });
         let sources = of_rows.chain(changes.forges()).collect();
         let stated = self.stated.values().flat_map(StatedRows::iter);
-        Inbox::build(sources, stated, changes)
+        Inbox::build(sources, stated, changes, unread)
     }
 }

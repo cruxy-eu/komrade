@@ -22,10 +22,12 @@ impl Feature for Review {
 #[serde(tag = "operation", rename_all = "kebab-case")]
 pub enum ReviewOperation {
     Refresh(Refresh),
+    MarkRead(MarkRead),
+    MarkUnread(MarkUnread),
 }
 
 impl AnyOperation for ReviewOperation {
-    const NAMES: &'static [&'static str] = &[Refresh::NAME];
+    const NAMES: &'static [&'static str] = &[Refresh::NAME, MarkRead::NAME, MarkUnread::NAME];
 }
 
 /// `refresh`: ask the forge of `repository` now.
@@ -58,4 +60,55 @@ pub enum RefreshError {
     /// Review holds no change of the repository, so it knows no forge to ask for it.
     #[error("review knows no repository `{repository}`")]
     UnknownRepository { repository: Repository },
+}
+
+/// `mark-read`: set the read mark of a change to `head`, the head commit that was on the screen.
+///
+/// `{ "operation": "mark-read", "repository": "github.com/acme/widgets", "branch": "feature/one", "head": "9f86d081…" }`
+///
+/// It answers with the read mark it replaced, or `null`. The read state of the change on the inbox and on the stream
+/// of the change follows from it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MarkRead {
+    pub repository: Repository,
+    pub branch: String,
+    pub head: String,
+}
+
+impl Operation for MarkRead {
+    type Feature = Review;
+    const NAME: &'static str = "mark-read";
+    type Answer = Option<String>;
+    type Error = MarkError;
+}
+
+/// `mark-unread`: remove the read mark of a change, so every head of it is unread again.
+///
+/// It answers with the read mark it removed, or `null`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MarkUnread {
+    pub repository: Repository,
+    pub branch: String,
+}
+
+impl Operation for MarkUnread {
+    type Feature = Review;
+    const NAME: &'static str = "mark-unread";
+    type Answer = Option<String>;
+    type Error = MarkError;
+}
+
+/// Why review set no mark.
+///
+/// With `serde`: `{ "error": "unknown-change", "repository": "github.com/acme/widgets", "branch": "feature/one" }`.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, Serialize, Deserialize)]
+#[serde(tag = "error", rename_all = "kebab-case")]
+pub enum MarkError {
+    /// Review holds no such change: no checkout has its branch, and no forge an open pull request of it.
+    /// Or what names it is no branch or no commit.
+    #[error("review knows no change `{branch}` of `{repository}`")]
+    UnknownChange {
+        repository: Repository,
+        branch: String,
+    },
 }

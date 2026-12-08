@@ -8,8 +8,9 @@ use exn::Exn;
 use komrade_kernel::Repository;
 
 use crate::commits::{ChangeDiff, CommitRange, HeadToFetch};
+use crate::marks::CommitsSince;
 use crate::pull_request::{Delivery, PullRequestId};
-use crate::vocabulary::Timestamp;
+use crate::vocabulary::{CommitId, Timestamp};
 
 /// The feed of one forge: the open pull requests that concern me there, wherever on the forge they are.
 ///
@@ -69,6 +70,15 @@ pub trait Clones: Send + Sync {
         repository: &Repository,
         range: &CommitRange,
     ) -> impl Future<Output = Result<ChangeDiff, Exn<ReadError>>> + Send;
+
+    /// How many commits `to` has past `from`, both of which the clone of `repository` holds: none when `to` is
+    /// `from` or a commit before it. Or that the two went apart. It reaches no network.
+    fn count(
+        &self,
+        repository: &Repository,
+        from: &CommitId,
+        to: &CommitId,
+    ) -> impl Future<Output = Result<CommitsSince, Exn<ReadError>>> + Send;
 }
 
 /// Why a head is not in review's clone. What the clone held stays as it was.

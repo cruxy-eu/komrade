@@ -1,9 +1,10 @@
 //! The types of review and of the inbox as the wire's: what `komrade_review_api` carries of each.
 
 use komrade_review::{
-    BranchName, ChangeContent, ChangeFiles, ChangeId, ChangeSummary, ChangeUpdate, ChangedFile,
-    Commit, Concern, FeedError, FetchError, FileStatus, FilesAtHead, PullRequestSummary,
-    RefreshError, Source, SourceStatus, StackPlace,
+    BranchName, ChangeContent, ChangeFiles, ChangeHead, ChangeHeads, ChangeId, ChangeSummary,
+    ChangeUpdate, ChangedFile, Commit, CommitId, Concern, FeedError, FetchError, FileStatus,
+    FilesAtHead, HeadAt, MarkError, PullRequestSummary, ReadState, RefreshError, Source,
+    SourceStatus, StackPlace,
 };
 use komrade_review_api as api;
 use komrade_review_inbox::{Attachment, Group, Inbox, Row};
@@ -23,25 +24,89 @@ pub(crate) fn refresh_error(error: RefreshError) -> api::RefreshError {
     }
 }
 
-/// The change that `name` names. `None` for a name whose branch is none that git has, which names no change.
-pub(crate) fn change_id(name: &api::ChangeName) -> Option<ChangeId> {
-    Some(ChangeId {
+pub(crate) fn mark_error(error: MarkError) -> api::MarkError {
+    match error {
+        MarkError::UnknownChange { change } => api::MarkError::UnknownChange {
+            repository: change.repository,
+            branch: change.branch.to_string(),
+        },
+    }
+}
+
+/// The change that `name` names, and the head that counts for its follower.
+/// `None` for a name whose branch is none that git has, which names no change.
+pub(crate) fn change_id(name: &api::ChangeName) -> Option<(ChangeId, ChangeHead)> {
+    let change = ChangeId {
         repository: name.repository.clone(),
         branch: BranchName::new(&name.branch).ok()?,
+    };
+    Some((change, head(name.unread)))
+}
+
+/// The change that `mark-read` names, and the head it was read up to.
+/// `None` when what names them is no branch or no commit.
+pub(crate) fn marked_read(mark: &api::MarkRead) -> Option<(ChangeId, CommitId)> {
+    let change = ChangeId {
+        repository: mark.repository.clone(),
+        branch: BranchName::new(&mark.branch).ok()?,
+    };
+    Some((change, CommitId::new(&mark.head).ok()?))
+}
+
+/// The change that `mark-unread` names. `None` when its branch is none that git has.
+pub(crate) fn marked_unread(mark: &api::MarkUnread) -> Option<ChangeId> {
+    Some(ChangeId {
+        repository: mark.repository.clone(),
+        branch: BranchName::new(&mark.branch).ok()?,
     })
 }
 
-pub(crate) fn change_name(change: &ChangeId) -> api::ChangeName {
+pub(crate) fn head(unread: api::Unread) -> ChangeHead {
+    match unread {
+        api::Unread::Pushed => ChangeHead::Pushed,
+        api::Unread::Local => ChangeHead::Local,
+    }
+}
+
+pub(crate) fn unread(head: ChangeHead) -> api::Unread {
+    match head {
+        ChangeHead::Pushed => api::Unread::Pushed,
+        ChangeHead::Local => api::Unread::Local,
+    }
+}
+
+pub(crate) fn change_name(change: &ChangeId, unread: ChangeHead) -> api::ChangeName {
     api::ChangeName {
         repository: change.repository.clone(),
         branch: change.branch.to_string(),
+        unread: self::unread(unread),
     }
 }
 
 pub(crate) fn content(content: &ChangeContent) -> api::ChangeContent {
     api::ChangeContent {
         summary: summary(&content.summary),
+        heads: heads(&content.heads),
+        read: content.state.map(read_state),
         files: files(&content.files),
+    }
+}
+
+fn heads(heads: &ChangeHeads) -> api::Heads {
+    let at = |head: &HeadAt| api::HeadAt {
+        commit: head.commit.to_string(),
+        at: head.at,
+    };
+    api::Heads {
+        local: heads.local.as_ref().map(at),
+        pushed: heads.pushed.as_ref().map(at),
+    }
+}
+
+fn read_state(state: ReadState) -> api::ReadState {
+    match state {
+        ReadState::Read => api::ReadState::Read,
+        ReadState::Unread { new } => api::ReadState::Unread { new },
     }
 }
 
@@ -51,6 +116,10 @@ pub(crate) fn content_change(update: &ChangeUpdate) -> api::ContentChange {
             api::ContentChange::PullRequestChanged(Box::new(summary(now)))
         }
         ChangeUpdate::Files(now) => api::ContentChange::FilesChanged(files(now)),
+        ChangeUpdate::Heads { heads, state } => api::ContentChange::HeadsChanged(api::HeadsNow {
+            heads: self::heads(heads),
+            read: state.map(read_state),
+        }),
         ChangeUpdate::Left => api::ContentChange::Left,
     }
 }
@@ -171,6 +240,7 @@ fn row(row: &Row) -> api::Row {
     api::Row {
         id: row.id.to_string(),
         title: row.title.clone(),
+        read: row.state.map(read_state),
         badges: row.badges.clone(),
         attachments: row.attachments.iter().map(attachment).collect(),
         children: row.children.iter().map(self::row).collect(),

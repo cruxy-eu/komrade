@@ -135,8 +135,8 @@ impl Held {
                 *revision = change.revision;
                 match change.change {
                     ContentChange::FilesChanged(files) => self.take_files(files),
-                    // What the inbox says of the change is drawn from the inbox.
-                    ContentChange::PullRequestChanged(_) => false,
+                    // What the inbox says of the change is drawn from the inbox, and so is how I stand with it.
+                    ContentChange::PullRequestChanged(_) | ContentChange::HeadsChanged(_) => false,
                     // No row names the change any more. Should one name it again, its stream says each part
                     // of it again, so nothing is held of it until then.
                     ContentChange::Left => {

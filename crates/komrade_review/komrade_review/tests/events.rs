@@ -120,7 +120,10 @@ fn a_checkout_that_goes_while_its_pull_request_stays_says_nothing_and_the_change
 
     let without_the_checkout = review.handle(scene.stated(2, Vec::new()), scene.at(2));
     assert_eq!(without_the_checkout, []);
-    assert!(review.content(&one).is_some(), "its forge still has it");
+    assert!(
+        review.content(&one, ChangeHead::Pushed).is_some(),
+        "its forge still has it"
+    );
 
     let merged = review.handle(Input::Delivered(scene.delivery(Vec::new())), scene.at(3));
     assert_eq!(
@@ -132,7 +135,7 @@ fn a_checkout_that_goes_while_its_pull_request_stays_says_nothing_and_the_change
             current_as_of(&scene, 3),
         ]
     );
-    assert_eq!(review.content(&one), None);
+    assert_eq!(review.content(&one, ChangeHead::Pushed), None);
 }
 
 #[test]
@@ -188,7 +191,7 @@ fn a_pull_request_that_is_opened_and_then_merged_comes_and_goes_and_its_change_s
         ]
     );
     assert!(
-        review.content(&one).is_some(),
+        review.content(&one, ChangeHead::Pushed).is_some(),
         "a checkout still has its branch"
     );
 }
@@ -333,7 +336,10 @@ fn a_host_without_a_forge_delivers_nothing() {
     );
 
     assert_eq!(from_no_forge, []);
-    assert_eq!(review.content(&scene.change(&tools, "feature/tool")), None);
+    assert_eq!(
+        review.content(&scene.change(&tools, "feature/tool"), ChangeHead::Pushed),
+        None
+    );
 }
 
 #[test]

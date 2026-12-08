@@ -19,6 +19,7 @@
 //! |---|---|
 //! | [`ReviewContext`] | The parts review is handed: the sources of rows and the forges, each as [`Titled`], its clones and its stores. |
 //! | [`ReviewServer`] | The handle of the task: what the control server mounts, as the feature and as its changes. |
+//! | [`ReviewInboxes`] | The inbox for each head that counts as unread, as subjects that the control server mounts. |
 //! | [`ReviewEvents`] | What review tells without being asked, for the daemon to put on its bus. |
 //!
 //! It names no bus and no other feature: the daemon routes review's events.
@@ -34,4 +35,4 @@ mod server;
 mod wire;
 
 pub use context::{ReviewContext, Titled};
-pub use server::{ReviewEvents, ReviewServer};
+pub use server::{ReviewEvents, ReviewInboxes, ReviewServer};

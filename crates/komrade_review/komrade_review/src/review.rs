@@ -9,13 +9,14 @@ use crate::change::ChangeId;
 use crate::changes::KnownChanges;
 use crate::checkout::{BranchesStated, StatedBranches};
 use crate::commits::{ChangeDiff, CommitRange, HeadToFetch};
-use crate::content::{ChangeContent, ChangeSummary, ChangeUpdate};
+use crate::content::{ChangeContent, ChangeHeads, ChangeSummary, ChangeUpdate, HeadAt};
 use crate::contracts::{FeedError, FetchError};
 use crate::event::{ChangeHead, ReviewEvent};
 use crate::files::{ChangeFiles, FilesAtHead};
 use crate::forge::KnownPullRequests;
+use crate::marks::{ChangeMarks, CommitsSince, ReadState, SinceMark};
 use crate::pull_request::{Delivery, PullRequestId, PullRequestSummary};
-use crate::request::{Answer, RefreshError, Request, RequestId};
+use crate::request::{Answer, MarkError, RefreshError, Request, RequestId};
 use crate::source::{Source, SourceStatus};
 use crate::vocabulary::{CommitId, ForgeHost, SourceId, Timestamp};
 
@@ -24,6 +25,7 @@ use crate::vocabulary::{CommitId, ForgeHost, SourceId, Timestamp};
 pub struct ReviewConfig {
     forges: BTreeMap<ForgeHost, String>,
     kept_changes: usize,
+    keep_marks: chrono::TimeDelta,
 }
 
 impl ReviewConfig {
@@ -31,11 +33,15 @@ impl ReviewConfig {
     /// until someone sets it.
     pub const KEPT_CHANGES: usize = 16;
 
+    /// For how many days review keeps the marks of a change that is gone, until someone sets it.
+    pub const KEEP_MARKS_DAYS: i64 = 30;
+
     /// Review with a forge for each of these hosts, each under its title.
     pub fn new(forges: impl IntoIterator<Item = (ForgeHost, String)>) -> Self {
         Self {
             forges: forges.into_iter().collect(),
             kept_changes: Self::KEPT_CHANGES,
+            keep_marks: chrono::TimeDelta::days(Self::KEEP_MARKS_DAYS),
         }
     }
 
@@ -44,6 +50,13 @@ impl ReviewConfig {
     #[must_use]
     pub fn keeping(mut self, changes: usize) -> Self {
         self.kept_changes = changes;
+        self
+    }
+
+    /// The same, keeping the marks of a change for `period` after it went: after that, they go too.
+    #[must_use]
+    pub fn keeping_marks_for(mut self, period: chrono::TimeDelta) -> Self {
+        self.keep_marks = period;
         self
     }
 }
@@ -70,19 +83,29 @@ pub enum Input {
     /// A root is taken for a forge that has said nothing in this run. A root of a forge that has, and one of a host
     /// that has no forge here, are left out.
     KnownPullRequestsLoaded { known: Vec<KnownPullRequests> },
+    /// What a store kept of the marks of the changes: every root, once, when review starts.
+    /// A root is taken for a change whose marks were not set in this run.
+    ChangeMarksLoaded { marks: Vec<ChangeMarks> },
     /// A feed brought every open pull request that concerns me on its forge.
     Delivered(Delivery),
     /// The feed of the forge of `host` could not ask it.
     FeedFailed { host: ForgeHost, error: FeedError },
     /// How many follow the live stream of review now.
     FollowersChanged { followers: u32 },
-    /// How many follow the stream of one change now: the clients that look at it.
-    ChangeFollowersChanged { change: ChangeId, followers: u32 },
-    /// Review's clones have a head that review asked for, and read it: the commits of `range` and what they change.
+    /// How many follow the stream of one change now, with `unread` as the head that counts: the clients that look
+    /// at it.
+    ChangeFollowersChanged {
+        change: ChangeId,
+        unread: ChangeHead,
+        followers: u32,
+    },
+    /// Review's clones have a head that review asked for, and read it: the commits of `range` and what they change,
+    /// and what they counted from the read mark they were handed, when they could.
     Fetched {
         change: ChangeId,
         range: CommitRange,
         diff: ChangeDiff,
+        counted: Option<SinceMark>,
     },
     /// Review's clones do not have the head `head` that review asked for, and why.
     FetchFailed {
@@ -110,14 +133,24 @@ pub enum Output {
         pull_requests: Vec<PullRequestId>,
     },
     /// Ask review's clones for the commits and the diff of one head of `change`, fetching it when it is not there,
+    /// and for how many commits it has past `count_from`, the read mark, when there is one to count from,
     /// and hand the answer back as [`Input::Fetched`] or [`Input::FetchFailed`].
-    Fetch { change: ChangeId, head: HeadToFetch },
+    Fetch {
+        change: ChangeId,
+        head: HeadToFetch,
+        count_from: Option<CommitId>,
+    },
     /// Keep this root in place of the one that is kept of its forge: what the forge last said, whole,
     /// and how the last question to it ended. The next run starts from it.
     SaveKnownPullRequests(KnownPullRequests),
-    /// Send what became of one change to the followers of that change.
+    /// Keep these marks in place of the ones that are kept of their change.
+    SaveChangeMarks(ChangeMarks),
+    /// The change has no marks any more: remove the ones that are kept of it.
+    RemoveChangeMarks(ChangeId),
+    /// Send what became of one change to the ones that follow it with `unread` as the head that counts.
     PublishChange {
         change: ChangeId,
+        unread: ChangeHead,
         update: ChangeUpdate,
     },
     /// Hand on an event, to whoever hears review.
@@ -156,13 +189,20 @@ pub struct Review {
     /// How current each forge is, as the last event about it said.
     statuses: BTreeMap<ForgeHost, SourceStatus>,
     followers: u32,
-    /// How many follow each change that anyone follows.
-    change_followers: BTreeMap<ChangeId, u32>,
+    /// How many follow each change that anyone follows, by the head that counts for them.
+    change_followers: BTreeMap<(ChangeId, ChangeHead), u32>,
+    /// What the followers of each change were last told it is, by the head that counts for them.
+    told: BTreeMap<(ChangeId, ChangeHead), ChangeContent>,
+    /// The marks of each change that has any.
+    marks: BTreeMap<ChangeId, ChangeMarks>,
+    /// What the clones counted from a read mark to a head, by the change and the head: the mark it was counted
+    /// from, and what they said, or `None` while they were asked or when they could not count.
+    counted: BTreeMap<(ChangeId, CommitId), (CommitId, Option<CommitsSince>)>,
     /// The pull requests that the feed of each forge was last told someone looks at.
     looked_at: BTreeMap<ForgeHost, BTreeSet<PullRequestId>>,
     /// The changes review knows: what its events are about.
     changes: KnownChanges,
-    /// What each known change is now.
+    /// What each known change is now, with no head that counts, so with no read state.
     contents: BTreeMap<ChangeId, ChangeContent>,
     /// How the commits and the files stand of each change that review asked its clones about.
     /// A change that is not here has none: nobody followed it while it had a pull request.
@@ -205,6 +245,13 @@ impl<'a> Changes<'a> {
         self.review.changes.stacked_on(change)
     }
 
+    /// How I stand with `change`, for the head `unread`, or the other one when the change has only that.
+    /// `None` for a change that review does not know, or that has no head to read.
+    pub fn read_state(self, change: &ChangeId, unread: ChangeHead) -> Option<ReadState> {
+        let content = self.review.contents.get(change)?;
+        self.review.read_state(change, &content.heads, unread)
+    }
+
     /// Each forge, by its host, with how current what it said is.
     pub fn forges(self) -> impl Iterator<Item = Source> + 'a {
         let review = self.review;
@@ -234,6 +281,9 @@ impl Review {
             config,
             followers: 0,
             change_followers: BTreeMap::new(),
+            told: BTreeMap::new(),
+            marks: BTreeMap::new(),
+            counted: BTreeMap::new(),
             looked_at: BTreeMap::new(),
             changes: KnownChanges::default(),
             contents: BTreeMap::new(),
@@ -258,6 +308,11 @@ impl Review {
                     }
                 }
             }
+            Input::ChangeMarksLoaded { marks } => {
+                for kept in marks {
+                    self.marks.entry(kept.change().clone()).or_insert(kept);
+                }
+            }
             Input::Delivered(Delivery {
                 host,
                 pull_requests,
@@ -279,15 +334,33 @@ impl Review {
                 }
                 self.followers = followers;
             }
-            Input::ChangeFollowersChanged { change, followers } => {
-                self.followed_by(change, followers);
+            Input::ChangeFollowersChanged {
+                change,
+                unread,
+                followers,
+            } => {
+                self.followed_by(change, unread, followers);
             }
             Input::Fetched {
                 change,
                 range,
                 diff,
+                counted,
             } => {
                 let head = range.head.clone();
+                if let Some(SinceMark { mark, commits }) = counted
+                    && let Some((asked_from, since)) =
+                        self.counted.get_mut(&(change.clone(), head.clone()))
+                    && *asked_from == mark
+                {
+                    *since = Some(commits);
+                }
+                if self.changes.get(&change).is_some() {
+                    outputs.push(Output::Emit(ReviewEvent::HeadFetched {
+                        change: change.clone(),
+                        head: head.clone(),
+                    }));
+                }
                 let files = match FilesAtHead::read(range, diff) {
                     Some(files) => ChangeFiles::Ready(Arc::new(files)),
                     // What the clone wrote is no diff that review reads.
@@ -318,11 +391,17 @@ impl Review {
                         }
                         Answer::Refreshed(refreshed)
                     }
+                    Request::MarkRead { change, head } => {
+                        Answer::MarkedRead(self.mark_read(change, head, &mut outputs))
+                    }
+                    Request::MarkUnread { change } => {
+                        Answer::MarkedUnread(self.mark_unread(change, &mut outputs))
+                    }
                 };
                 outputs.push(Output::Answer { id, answer });
             }
         }
-        self.follow_up(&mut outputs);
+        self.follow_up(now, &mut outputs);
         outputs
     }
 
@@ -331,10 +410,78 @@ impl Review {
         Changes { review: self }
     }
 
-    /// What `change` is now, or `None` when review does not know it:
-    /// no checkout has its branch, and no forge an open pull request of it.
-    pub fn content(&self, change: &ChangeId) -> Option<&ChangeContent> {
-        self.contents.get(change)
+    /// What `change` is now, with how I stand with it for the head `unread`, or `None` when review does not know
+    /// it: no checkout has its branch, and no forge an open pull request of it.
+    pub fn content(&self, change: &ChangeId, unread: ChangeHead) -> Option<ChangeContent> {
+        let content = self.contents.get(change)?;
+        Some(ChangeContent {
+            state: self.read_state(change, &content.heads, unread),
+            ..content.clone()
+        })
+    }
+
+    /// How I stand with `change` for the head `unread` of `heads`, or the other one when it has only that.
+    fn read_state(
+        &self,
+        change: &ChangeId,
+        heads: &ChangeHeads,
+        unread: ChangeHead,
+    ) -> Option<ReadState> {
+        let head = &heads.counted(unread)?.commit;
+        let mark = self.marks.get(change).and_then(ChangeMarks::read);
+        let counted = self
+            .counted
+            .get(&(change.clone(), head.clone()))
+            .filter(|(from, _)| Some(from) == mark)
+            .and_then(|(_, since)| *since);
+        Some(ReadState::of(head, mark, counted))
+    }
+
+    /// Sets the read mark of `change` to `head`, and returns the one it replaced.
+    fn mark_read(
+        &mut self,
+        change: ChangeId,
+        head: CommitId,
+        outputs: &mut Vec<Output>,
+    ) -> Result<Option<CommitId>, MarkError> {
+        if self.changes.get(&change).is_none() {
+            return Err(MarkError::UnknownChange { change });
+        }
+        let marks = self
+            .marks
+            .entry(change.clone())
+            .or_insert_with(|| ChangeMarks::new(change.clone(), None, None));
+        let replaced = marks.mark_read(head.clone());
+        if replaced.as_ref() != Some(&head) {
+            outputs.push(Output::SaveChangeMarks(marks.clone()));
+            outputs.push(Output::Emit(ReviewEvent::ChangeRead { change, head }));
+        }
+        Ok(replaced)
+    }
+
+    /// Removes the read mark of `change`, and returns it.
+    fn mark_unread(
+        &mut self,
+        change: ChangeId,
+        outputs: &mut Vec<Output>,
+    ) -> Result<Option<CommitId>, MarkError> {
+        if self.changes.get(&change).is_none() {
+            return Err(MarkError::UnknownChange { change });
+        }
+        let Some(marks) = self.marks.get_mut(&change) else {
+            return Ok(None);
+        };
+        let removed = marks.mark_unread();
+        if removed.is_some() {
+            if marks.is_empty() {
+                self.marks.remove(&change);
+                outputs.push(Output::RemoveChangeMarks(change.clone()));
+            } else {
+                outputs.push(Output::SaveChangeMarks(marks.clone()));
+            }
+            outputs.push(Output::Emit(ReviewEvent::ChangeMarkedUnread { change }));
+        }
+        Ok(removed)
     }
 
     /// The forge of `host` said something, which `take` takes into what review holds of it.
@@ -359,8 +506,9 @@ impl Review {
     ///
     /// Someone who starts to look at a change whose commits were not there has them asked for again.
     /// A change that nobody follows any more keeps its files, until too many others were let go after it.
-    fn followed_by(&mut self, change: ChangeId, followers: u32) {
-        let was_followed = self.change_followers.contains_key(&change);
+    fn followed_by(&mut self, change: ChangeId, unread: ChangeHead, followers: u32) {
+        let was_followed = self.is_followed(&change);
+        let key = (change.clone(), unread);
         if followers > 0 {
             if !was_followed {
                 self.let_go.retain(|held| *held != change);
@@ -370,12 +518,21 @@ impl Review {
                 ) {
                     self.files.remove(&change);
                 }
+                self.counted
+                    .retain(|(counted, _), (_, since)| *counted != change || since.is_some());
             }
-            self.change_followers.insert(change, followers);
+            if !self.change_followers.contains_key(&key)
+                && let Some(content) = self.content(&change, unread)
+            {
+                // A follower that starts gets what the change is now as its snapshot.
+                self.told.insert(key.clone(), content);
+            }
+            self.change_followers.insert(key, followers);
             return;
         }
-        self.change_followers.remove(&change);
-        if was_followed && self.files.contains_key(&change) {
+        self.change_followers.remove(&key);
+        self.told.remove(&key);
+        if was_followed && !self.is_followed(&change) && self.files.contains_key(&change) {
             self.let_go.push_back(change);
             while self.let_go.len() > self.config.kept_changes {
                 if let Some(oldest) = self.let_go.pop_front() {
@@ -428,17 +585,36 @@ impl Review {
 
     /// The files that are not there of the followed changes of `repository`, or of every one, are asked for again.
     fn ask_again_for_missing_files(&mut self, repository: Option<&Repository>) {
-        let followers = &self.change_followers;
+        let followed = self.followed();
+        let asked = |change: &ChangeId| {
+            followed.contains(change)
+                && repository.is_none_or(|repository| change.repository == *repository)
+        };
         self.files.retain(|change, files| {
-            let asked = repository.is_none_or(|repository| change.repository == *repository);
-            let missing = matches!(files, ChangeFiles::Unavailable { .. });
-            !(asked && missing && followers.contains_key(change))
+            !(asked(change) && matches!(files, ChangeFiles::Unavailable { .. }))
         });
+        self.counted
+            .retain(|(change, _), (_, since)| !(asked(change) && since.is_none()));
+    }
+
+    /// Whether anyone follows `change`, whichever head counts for them.
+    fn is_followed(&self, change: &ChangeId) -> bool {
+        self.change_followers
+            .keys()
+            .any(|(followed, _)| followed == change)
+    }
+
+    /// Every change that anyone follows.
+    fn followed(&self) -> BTreeSet<ChangeId> {
+        self.change_followers
+            .keys()
+            .map(|(change, _)| change.clone())
+            .collect()
     }
 
     /// Works out the changes that are known now, says what became of the followed ones,
-    /// and says what happened as events.
-    fn follow_up(&mut self, outputs: &mut Vec<Output>) {
+    /// notes which marks are of a change that is gone, and says what happened as events.
+    fn follow_up(&mut self, now: Timestamp, outputs: &mut Vec<Output>) {
         let changes = KnownChanges::new(
             self.known
                 .values()
@@ -448,9 +624,40 @@ impl Review {
         let before = std::mem::replace(&mut self.changes, changes);
         self.follow_up_changes(outputs);
         self.follow_up_looks(outputs);
+        self.follow_up_marks(now, outputs);
         let mut events = events(&before, &self.changes);
         events.extend(self.forge_status_events());
         outputs.extend(events.into_iter().map(Output::Emit));
+    }
+
+    /// Notes since when the change of each mark is gone, takes that away from one that is known again,
+    /// and lets go of the marks of a change that has been gone for longer than review keeps them.
+    ///
+    /// A change is gone once a source of checkouts stated something and the change is not known:
+    /// what review loaded of the forges came before, so a change that is not known then is gone,
+    /// also when it went while no daemon ran.
+    fn follow_up_marks(&mut self, now: Timestamp, outputs: &mut Vec<Output>) {
+        let anything_stated = !self.stated.is_empty();
+        let keep = self.config.keep_marks;
+        let mut expired = Vec::new();
+        for (change, marks) in &mut self.marks {
+            let before = marks.clone();
+            if self.changes.get(change).is_some() {
+                marks.back();
+            } else if anything_stated {
+                marks.gone(now);
+            }
+            if marks.gone_since().is_some_and(|since| since + keep <= now) {
+                expired.push(change.clone());
+            } else if *marks != before {
+                outputs.push(Output::SaveChangeMarks(marks.clone()));
+            }
+        }
+        for change in expired {
+            self.marks.remove(&change);
+            self.counted.retain(|(counted, _), _| *counted != change);
+            outputs.push(Output::RemoveChangeMarks(change));
+        }
     }
 
     /// An event for each forge that is not as current as the last event about it said, and holds what they say.
@@ -468,78 +675,121 @@ impl Review {
         events
     }
 
-    /// Asks for the head of each followed change that review does not hold, says what became of each change that
-    /// someone follows, part by part, and holds what every change is now.
+    /// Asks for the head of each followed change that review does not hold, with what it has past the read mark,
+    /// says what became of each change to the ones that follow it, part by part, and holds what every change is now.
     fn follow_up_changes(&mut self, outputs: &mut Vec<Output>) {
         let mut contents = self.contents();
-        for change in self.change_followers.keys() {
-            let Some(content) = contents.get_mut(change) else {
+        for change in self.followed() {
+            let Some(content) = contents.get_mut(&change) else {
                 continue;
             };
-            let Some(wanted) = head_to_fetch(change, &content.summary) else {
+            let Some(wanted) = head_to_fetch(&change, &content.summary) else {
                 // Without a pull request no forge names a head, and what was read of one is of no use.
-                self.files.remove(change);
+                self.files.remove(&change);
                 content.files = ChangeFiles::NoPullRequest;
                 continue;
             };
+            let count_from = self.count_from(&change, &wanted.head);
             if content.files.head() != Some(&wanted.head) {
                 content.files = ChangeFiles::Fetching {
                     head: wanted.head.clone(),
                 };
                 self.files.insert(change.clone(), content.files.clone());
-                outputs.push(Output::Fetch {
-                    change: change.clone(),
-                    head: wanted,
-                });
+            } else if count_from.is_none() {
+                continue;
             }
+            outputs.push(Output::Fetch {
+                change: change.clone(),
+                head: wanted,
+                count_from,
+            });
         }
-        let before = std::mem::replace(&mut self.contents, contents);
-        for change in self.change_followers.keys() {
-            let (was, now) = (before.get(change), self.contents.get(change));
-            let mut say = |update| {
-                outputs.push(Output::PublishChange {
-                    change: change.clone(),
-                    update,
-                });
-            };
-            match now {
+        self.contents = contents;
+        self.counted.retain(|(change, head), _| {
+            self.contents.get(change).is_some_and(|content| {
+                content.heads.pushed.as_ref().map(|at| &at.commit) == Some(head)
+            })
+        });
+        let followers: Vec<(ChangeId, ChangeHead)> =
+            self.change_followers.keys().cloned().collect();
+        for (change, unread) in followers {
+            let now = self.content(&change, unread);
+            let key = (change.clone(), unread);
+            let was = self.told.get(&key);
+            let mut updates = Vec::new();
+            match &now {
                 Some(now) => {
                     if was.map(|was| &was.summary) != Some(&now.summary) {
-                        say(ChangeUpdate::Summary(Box::new(now.summary.clone())));
+                        updates.push(ChangeUpdate::Summary(Box::new(now.summary.clone())));
+                    }
+                    if was.map(|was| (&was.heads, was.state)) != Some((&now.heads, now.state)) {
+                        updates.push(ChangeUpdate::Heads {
+                            heads: now.heads.clone(),
+                            state: now.state,
+                        });
                     }
                     if was.map(|was| &was.files) != Some(&now.files) {
-                        say(ChangeUpdate::Files(now.files.clone()));
+                        updates.push(ChangeUpdate::Files(now.files.clone()));
                     }
                 }
-                None if was.is_some() => say(ChangeUpdate::Left),
+                None if was.is_some() => updates.push(ChangeUpdate::Left),
                 None => {}
             }
+            outputs.extend(updates.into_iter().map(|update| Output::PublishChange {
+                change: change.clone(),
+                unread,
+                update,
+            }));
+            match now {
+                Some(now) => self.told.insert(key, now),
+                None => self.told.remove(&key),
+            };
         }
+    }
+
+    /// The read mark to count the commits of the head `head` of `change` from, when they are not counted from it yet
+    /// and nobody was asked to: a change with no read mark, or with the head as its mark, has nothing to count.
+    /// It notes that the clones are asked.
+    fn count_from(&mut self, change: &ChangeId, head: &CommitId) -> Option<CommitId> {
+        let mark = self.marks.get(change)?.read()?.clone();
+        if mark == *head {
+            return None;
+        }
+        let key = (change.clone(), head.clone());
+        if self
+            .counted
+            .get(&key)
+            .is_some_and(|(from, _)| *from == mark)
+        {
+            return None;
+        }
+        self.counted.insert(key, (mark.clone(), None));
+        Some(mark)
     }
 
     /// Hands each forge the pull requests of the followed changes, when they are not the ones it was handed last.
     fn follow_up_looks(&mut self, outputs: &mut Vec<Output>) {
+        let followed = self.followed();
         for host in self.known.keys() {
-            let followed: BTreeSet<PullRequestId> = self
-                .change_followers
-                .keys()
+            let looked_at: BTreeSet<PullRequestId> = followed
+                .iter()
                 .filter(|change| ForgeHost::of(&change.repository) == *host)
                 .filter_map(|change| self.contents.get(change)?.summary.pull_request.as_ref())
                 .map(PullRequestSummary::id)
                 .collect();
             let held = self.looked_at.entry(host.clone()).or_default();
-            if *held == followed {
+            if *held == looked_at {
                 continue;
             }
             outputs.push(Output::LookAt {
                 host: host.clone(),
-                pull_requests: followed.iter().cloned().collect(),
+                pull_requests: looked_at.iter().cloned().collect(),
             });
-            *held = followed;
+            *held = looked_at;
         }
     }
 
-    /// What each known change is now.
+    /// What each known change is now, with no head that counts, so with no read state.
     fn contents(&self) -> BTreeMap<ChangeId, ChangeContent> {
         self.changes
             .iter()
@@ -549,6 +799,13 @@ impl Review {
                     .known
                     .get(&host)
                     .map(|known| self.forge_source(&host, known));
+                let heads = ChangeHeads {
+                    local: None,
+                    pushed: known.pull_request.as_ref().map(|pull_request| HeadAt {
+                        commit: pull_request.head_commit.clone(),
+                        at: pull_request.updated_at,
+                    }),
+                };
                 let summary = ChangeSummary {
                     base: known.base.clone(),
                     pull_request: known.pull_request.clone(),
@@ -556,7 +813,13 @@ impl Review {
                     forge,
                 };
                 let files = self.files.get(change).cloned().unwrap_or_default();
-                (change.clone(), ChangeContent { summary, files })
+                let content = ChangeContent {
+                    summary,
+                    heads,
+                    state: None,
+                    files,
+                };
+                (change.clone(), content)
             })
             .collect()
     }

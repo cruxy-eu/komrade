@@ -6,7 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use komrade_kernel::Repository;
-use komrade_review::{ChangeId, Changes, PullRequestSummary, Source};
+use komrade_review::{ChangeHead, ChangeId, Changes, PullRequestSummary, ReadState, Source};
 
 use crate::names::{GroupId, RowId};
 use crate::row::{Attachment, StatedRow};
@@ -16,6 +16,9 @@ use crate::row::{Attachment, StatedRow};
 pub struct Row {
     pub id: RowId,
     pub title: String,
+    /// How I stand with the change of its branch, for the head that counts.
+    /// `None` when the row names no branch, the change has no head to read, or no head counts.
+    pub state: Option<ReadState>,
     /// Short words that are shown next to the title.
     pub badges: Vec<String>,
     /// What the row is about. There may be nothing.
@@ -59,11 +62,15 @@ impl Inbox {
     ///   and in a group named after its repository when there is none.
     ///   Of several such changes in one stack, the one nearest to the root gets the row.
     ///
+    /// - With a head that counts as unread, each row that names a branch says how I stand with its change, for that
+    ///   head. Without one, no row says it.
+    ///
     /// Of two rows with one name, the one stated first is the row.
     pub(crate) fn build<'a>(
         sources: Vec<Source>,
         stated: impl IntoIterator<Item = &'a StatedRow>,
         changes: Changes<'_>,
+        unread: Option<ChangeHead>,
     ) -> Self {
         let mut by_id: BTreeMap<&RowId, &StatedRow> = BTreeMap::new();
         let mut rows: Vec<&StatedRow> = Vec::new();
@@ -82,7 +89,11 @@ impl Inbox {
                 None => items.push(row),
             }
         }
-        let arranged = Arranged { under, changes };
+        let arranged = Arranged {
+            under,
+            changes,
+            unread,
+        };
         for item in items {
             let (id, title) = match &item.group {
                 Some(group) => (group.id.clone(), group.title.clone()),
@@ -160,6 +171,7 @@ enum Side {
 struct Arranged<'a, 'r> {
     under: BTreeMap<&'a RowId, Vec<&'a StatedRow>>,
     changes: Changes<'r>,
+    unread: Option<ChangeHead>,
 }
 
 impl Arranged<'_, '_> {
@@ -176,10 +188,16 @@ impl Arranged<'_, '_> {
         Row {
             id: stated.id.clone(),
             title: stated.title.clone(),
+            state: self.state_of(stated.branch().map(|(change, _)| change)),
             badges: stated.badges.clone(),
             attachments: self.attachments(stated),
             children,
         }
+    }
+
+    /// How I stand with `change`, for the head that counts, when one does.
+    fn state_of(&self, change: Option<&ChangeId>) -> Option<ReadState> {
+        self.changes.read_state(change?, self.unread?)
     }
 
     /// The stack of the change of the item `item`, as rows: the changes below it, the nearest first,
@@ -226,6 +244,7 @@ impl Arranged<'_, '_> {
         Row {
             id: RowId::new(&format!("{item}/{}", change.branch)),
             title: self.title_of(change),
+            state: self.state_of(Some(change)),
             badges: Vec::new(),
             attachments: self.of_the_change(change),
             children,
@@ -238,6 +257,7 @@ impl Arranged<'_, '_> {
         Row {
             id: stated.id.clone(),
             title: stated.title.clone(),
+            state: self.state_of(stated.branch().map(|(change, _)| change)),
             badges: stated.badges.clone(),
             attachments: self.attachments(stated),
             children: under.iter().map(|row| self.stated_under(row)).collect(),
@@ -363,6 +383,7 @@ impl Arranged<'_, '_> {
         Row {
             id,
             title: self.title_of(change),
+            state: self.state_of(Some(change)),
             badges: Vec::new(),
             attachments: self.of_the_change(change),
             children,

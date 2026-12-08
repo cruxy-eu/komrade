@@ -6,6 +6,7 @@
 //! | Store | Fills | Keeps | In the table |
 //! |---|---|---|---|
 //! | [`SqliteKnownPullRequestsStore`] | `komrade_review::KnownPullRequestsStore` | What each forge last said: one root for each forge, by its host. | `review_known_pull_requests` |
+//! | [`SqliteChangeMarksStore`] | `komrade_review::ChangeMarksStore` | The marks of each change: one root for each change, by its repository and its branch. | `review_change_marks` |
 //!
 //! A store works on whole roots. A root is one row, written as one JSON document that is this crate's own,
 //! so a save is one statement and a root is never kept in part.
@@ -19,11 +20,14 @@
 //! # IO
 //!
 //! This crate is part of the IO edge: it reads and writes one database file.
-//! What a root is as a document, and how one is read back, is sans-IO code, in `kept`.
+//! What a root is as a document, and how one is read back, is sans-IO code, in `kept` and `kept_marks`.
 
+mod change_marks;
 mod kept;
+mod kept_marks;
 mod known_pull_requests;
 mod workspace;
 
+pub use change_marks::SqliteChangeMarksStore;
 pub use known_pull_requests::SqliteKnownPullRequestsStore;
 pub use workspace::{OpenWorkspaceError, SqliteWorkspace};

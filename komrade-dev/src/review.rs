@@ -425,7 +425,7 @@ fn seeded_at() -> Timestamp {
 #[cfg(test)]
 mod tests {
     use komrade_review::{
-        ChangeFiles, Clones, Delivery, HeadToFetch, Input, Output, Review, ReviewConfig,
+        ChangeFiles, ChangeHead, Clones, Delivery, HeadToFetch, Input, Output, Review, ReviewConfig,
     };
     use komrade_review_inbox::{InboxProjection, Row};
 
@@ -482,6 +482,7 @@ mod tests {
             };
             let followers = Input::ChangeFollowersChanged {
                 change: change.clone(),
+                unread: ChangeHead::Pushed,
                 followers: 1,
             };
             review.handle(followers, seeded_at());
@@ -506,11 +507,14 @@ mod tests {
                     change: change.clone(),
                     range,
                     diff,
+                    counted: None,
                 },
                 seeded_at(),
             );
-            let ChangeFiles::Ready(files) =
-                &review.content(&change).expect("its forge has it").files
+            let ChangeFiles::Ready(files) = &review
+                .content(&change, ChangeHead::Pushed)
+                .expect("its forge has it")
+                .files
             else {
                 panic!("the patch of #{} is no diff", seed.number);
             };

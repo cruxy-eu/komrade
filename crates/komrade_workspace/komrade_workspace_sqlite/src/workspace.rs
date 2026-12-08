@@ -7,6 +7,7 @@ use komrade_review::ReviewStores;
 use komrade_workspace::WorkspaceContext;
 use turso::Builder;
 
+use crate::change_marks::{self, SqliteChangeMarksStore};
 use crate::known_pull_requests::{self, SqliteKnownPullRequestsStore};
 
 /// The workspace of a daemon in one SQLite database: the stores of every feature, over one file.
@@ -19,6 +20,7 @@ use crate::known_pull_requests::{self, SqliteKnownPullRequestsStore};
 #[derive(Clone)]
 pub struct SqliteWorkspace {
     known_pull_requests: SqliteKnownPullRequestsStore,
+    change_marks: SqliteChangeMarksStore,
 }
 
 /// Why the database of a workspace was not opened.
@@ -60,21 +62,29 @@ impl SqliteWorkspace {
         let connection = database
             .connect()
             .or_raise(|| OpenWorkspaceError::Unusable)?;
-        connection
-            .execute(known_pull_requests::SCHEMA, ())
-            .await
-            .or_raise(|| OpenWorkspaceError::NotLaidOut)?;
+        for schema in [known_pull_requests::SCHEMA, change_marks::SCHEMA] {
+            connection
+                .execute(schema, ())
+                .await
+                .or_raise(|| OpenWorkspaceError::NotLaidOut)?;
+        }
         Ok(Self {
-            known_pull_requests: SqliteKnownPullRequestsStore::new(database),
+            known_pull_requests: SqliteKnownPullRequestsStore::new(database.clone()),
+            change_marks: SqliteChangeMarksStore::new(database),
         })
     }
 }
 
 impl ReviewStores for SqliteWorkspace {
     type KnownPullRequestsStore = SqliteKnownPullRequestsStore;
+    type ChangeMarksStore = SqliteChangeMarksStore;
 
     fn known_pull_requests(&self) -> &SqliteKnownPullRequestsStore {
         &self.known_pull_requests
+    }
+
+    fn change_marks(&self) -> &SqliteChangeMarksStore {
+        &self.change_marks
     }
 }
 

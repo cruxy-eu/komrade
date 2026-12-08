@@ -7,7 +7,7 @@ use komrade_control_api::Subject;
 use komrade_kernel::Repository;
 use serde::{Deserialize, Serialize};
 
-use crate::{PullRequest, Review, Source, Timestamp};
+use crate::{PullRequest, ReadState, Review, Source, Timestamp, Unread};
 
 /// A change of review, as a subject of the control plane: `/api/review/subjects/change/stream`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -21,14 +21,18 @@ impl Subject for Change {
     type Change = ContentChange;
 }
 
-/// What names a change: its repository and its branch, as the `branch` attachment of a row says them.
+/// What names a change: its repository and its branch, as the `branch` attachment of a row says them,
+/// with the head that counts as unread for the one who follows it.
 ///
-/// A change is known while a row of the inbox names its branch.
-/// As the query of its stream: `?repository=github.com%2Facme%2Fwidgets&branch=feature%2Fone`.
+/// A change is known while a checkout has its branch, or a forge an open pull request of it.
+/// As the query of its stream: `?repository=github.com%2Facme%2Fwidgets&branch=feature%2Fone&unread=pushed`.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct ChangeName {
     pub repository: Repository,
     pub branch: String,
+    /// The head that counts as unread. A query that names none counts the pushed head.
+    #[serde(default)]
+    pub unread: Unread,
 }
 
 /// The live state of a change: everything review holds of it, for the one who has it open.
@@ -37,8 +41,40 @@ pub struct ChangeContent {
     /// What the inbox says of it. Its keys are keys of the content itself.
     #[serde(flatten)]
     pub summary: ChangeSummary,
+    /// Its heads: the local one and the pushed one, each when it has one.
+    pub heads: Heads,
+    /// How I stand with it, for the head that its stream was followed with, as `state` and `new`, as a row of the
+    /// inbox says them. Neither is there when the change has no head to read.
+    #[serde(flatten, default, skip_serializing_if = "Option::is_none")]
+    pub read: Option<ReadState>,
     /// Its commits and its files, or why they are not there.
     pub files: ChangeFiles,
+}
+
+/// The heads of a change: each place that says which commit it is at.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Heads {
+    /// The commit that a checkout on the daemon's machine has its branch at. `null` when none has it.
+    pub local: Option<HeadAt>,
+    /// The head commit of its pull request, as its forge has it. `null` when it has no pull request.
+    pub pushed: Option<HeadAt>,
+}
+
+/// One head of a change: its commit, and when it moved there.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HeadAt {
+    pub commit: String,
+    /// The date of the commit for a local head, and when its forge says the pull request last changed for a
+    /// pushed one.
+    pub at: Timestamp,
+}
+
+/// What the heads of a change are now, and how I stand with it for the head that its stream was followed with.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HeadsNow {
+    pub heads: Heads,
+    #[serde(flatten, default, skip_serializing_if = "Option::is_none")]
+    pub read: Option<ReadState>,
 }
 
 /// How the commits and the files of a change stand.
@@ -175,8 +211,10 @@ pub enum ContentChange {
     /// How the commits and the files of the change stand now: the files at its head, each with its patch,
     /// or that its commits are on their way, or not there, and why.
     FilesChanged(ChangeFiles),
-    /// No row of the inbox names its branch any more.
-    /// Nothing comes after it until a row names the branch again, and then each part comes whole.
+    /// What the heads of the change are now, and how I stand with it, beside them and not among them.
+    HeadsChanged(HeadsNow),
+    /// The change is not known any more: no checkout has its branch, and no forge an open pull request of it.
+    /// Nothing comes after it until it is known again, and then each part comes whole.
     Left,
 }
 
@@ -186,6 +224,10 @@ impl ChangeContent {
         match change {
             ContentChange::PullRequestChanged(summary) => self.summary = *summary,
             ContentChange::FilesChanged(files) => self.files = files,
+            ContentChange::HeadsChanged(HeadsNow { heads, read }) => {
+                self.heads = heads;
+                self.read = read;
+            }
             ContentChange::Left => *self = Self::default(),
         }
     }

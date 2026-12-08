@@ -17,7 +17,7 @@ use komrade_hq_change::ChangeMessage;
 use komrade_hq_inbox::InboxMessage;
 use komrade_hq_shell::{ChangeRef, Refusal};
 use komrade_review_client::{
-    ChangeName, ChangeStream, InboxStream, Refresh, ReviewClient, Timestamp,
+    ChangeName, ChangeStream, InboxStream, Refresh, ReviewClient, Timestamp, Unread,
 };
 use tokio::sync::mpsc as from_the_window;
 use tokio::task::JoinHandle;
@@ -178,6 +178,8 @@ async fn follow_change(
     let name = ChangeName {
         repository: change.repository.clone(),
         branch: change.branch.clone(),
+        // What is pushed counts, until the app lets me choose.
+        unread: Unread::Pushed,
     };
     let waits = ExponentialBuilder::default()
         .with_min_delay(configuration.first_wait)

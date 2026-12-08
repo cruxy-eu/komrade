@@ -25,6 +25,7 @@ mod contracts;
 mod event;
 mod files;
 mod forge;
+mod marks;
 mod pull_request;
 mod request;
 mod review;
@@ -36,20 +37,24 @@ pub use change::ChangeId;
 pub use changes::StackPlace;
 pub use checkout::{BranchesStated, StatedBranch};
 pub use commits::{ChangeDiff, Commit, CommitRange, HeadToFetch};
-pub use content::{ChangeContent, ChangeSummary, ChangeUpdate};
+pub use content::{ChangeContent, ChangeHeads, ChangeSummary, ChangeUpdate, HeadAt};
 pub use contracts::{Clones, FeedError, FetchError, PullRequestFeed, ReadError};
 pub use event::{ChangeHead, ReviewEvent};
 pub use files::{ChangeFiles, ChangedFile, FilesAtHead};
 pub use forge::KnownPullRequests;
 /// What happened to a file in a change, in the words of the diff: they are `komrade_review_diff`'s.
 pub use komrade_review_diff::FileStatus;
+pub use marks::{ChangeMarks, CommitsSince, ReadState, SinceMark};
 pub use pull_request::{
     Checks, Concern, Delivery, FetchSource, ForgeStack, PullRequestId, PullRequestSummary,
 };
-pub use request::{Answer, RefreshError, Request, RequestId};
+pub use request::{Answer, MarkError, RefreshError, Request, RequestId};
 pub use review::{Changes, Input, Output, Review, ReviewConfig};
 pub use source::{Source, SourceStatus};
-pub use stores::{KnownPullRequestsStore, KnownPullRequestsStoreError, ReviewStores};
+pub use stores::{
+    ChangeMarksStore, ChangeMarksStoreError, KnownPullRequestsStore, KnownPullRequestsStoreError,
+    ReviewStores,
+};
 pub use vocabulary::{
     BranchName, BranchNameError, CommitId, CommitIdError, DiffState, DiffStateError, ForgeHost,
     ForgeHostError, PullRequestNumber, PullRequestNumberError, SourceId, Timestamp,

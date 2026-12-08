@@ -1,6 +1,10 @@
 //! Scenarios that hand review and the inbox the rows of a source and the deliveries of forges,
 //! as review's server does, and compare the inbox.
 
+#[expect(
+    dead_code,
+    reason = "the scene is shared, and these scenarios use a part of it"
+)]
 mod common;
 
 use common::{DEFAULT_BRANCH, Desk, Outline, Scene};
@@ -750,20 +754,24 @@ fn the_inbox_is_another_one_only_when_what_it_heard_changes_what_it_shows() {
         [(Scene::sessions(), "Sessions".to_owned())],
         review.changes(),
     );
-    assert_eq!(inbox.settle(review.changes()), None, "nothing was said");
+    assert_eq!(
+        inbox.settle(review.changes()).inbox,
+        None,
+        "nothing was said"
+    );
 
     inbox.stated(
         &Scene::sessions(),
         scene.rows(0, vec![scene.worktree(&widgets, "feature/one")]),
     );
-    let stated = inbox.settle(review.changes()).cloned();
+    let stated = inbox.settle(review.changes()).inbox.cloned();
     assert_eq!(stated.as_ref(), Some(inbox.inbox()));
 
     inbox.heard(&ReviewEvent::ChangeAppeared {
         change: scene.change(&widgets, "feature/elsewhere"),
     });
     assert_eq!(
-        inbox.settle(review.changes()),
+        inbox.settle(review.changes()).inbox,
         None,
         "review holds no such change, so no item shows anything of it"
     );
