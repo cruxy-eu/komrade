@@ -51,6 +51,10 @@ pub struct StatedRow {
     /// Short words that are shown next to the title.
     pub badges: Vec<String>,
     pub attachments: Vec<Attachment>,
+    /// When a session of the row was started, when there is one.
+    pub started_at: Option<Timestamp>,
+    /// When something last happened in a session of the row: its terminal printed or took a key.
+    pub active_at: Option<Timestamp>,
     /// The commit that the checkout of the row has its branch at, when its source read it.
     /// It is for review, which knows the local head of the change by it: no row shows a head.
     pub head: Option<LocalHead>,
@@ -66,6 +70,8 @@ impl StatedRow {
             title: title.into(),
             badges: Vec::new(),
             attachments: Vec::new(),
+            started_at: None,
+            active_at: None,
             head: None,
         }
     }

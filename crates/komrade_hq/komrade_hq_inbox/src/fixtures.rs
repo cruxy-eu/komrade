@@ -12,7 +12,8 @@ use komrade_control_api::{Revision, RunId, Snapshot, StreamMessage};
 use komrade_hq_shell::{ChangeRef, RowId};
 use komrade_kernel::{Repository, SessionId};
 use komrade_review_api::{
-    Attachment, Checks, Concern, Group, Inbox, PullRequest, Row, Source, SourceStatus, Timestamp,
+    Attachment, Checks, Concern, Group, Inbox, PullRequest, ReadState, Row, Source, SourceStatus,
+    Timestamp,
 };
 
 use crate::InboxMessage;
@@ -51,14 +52,36 @@ pub fn as_of() -> Timestamp {
     "2026-11-30T14:02:00Z".parse().expect("a moment")
 }
 
-/// The inbox as the first message of a stream, of a run that no daemon has.
+/// The inbox as the first message of a stream, of a run that no daemon has, as of [`as_of`].
 pub fn snapshot() -> InboxMessage {
+    snapshot_at(as_of())
+}
+
+/// The same, with the last activity of each item counted back from `now`, as a window that is drawn now shows it.
+pub fn snapshot_at(now: Timestamp) -> InboxMessage {
     StreamMessage::Snapshot(Snapshot {
         run: RunId::from_random_bits(0),
         revision: Revision::new(1),
-        state: inbox(),
+        state: inbox_at(now),
     })
 }
+
+/// How long ago each item last changed, by its title, in minutes. An item that is not here has no moment.
+/// Three are older than a week, and one of them is unread.
+const AGES: [(&str, i64); 9] = [
+    ("main", 3 * DAY),
+    ("operations", 3),
+    ("keep-selection", 2 * HOUR),
+    ("deps", 12 * DAY),
+    ("fail-fetch", 40),
+    ("revision-counter", 20 * DAY),
+    ("scratch", 45 * DAY),
+    ("backup-resume", DAY + 2 * HOUR),
+    ("release-notes", 5 * DAY),
+];
+
+const HOUR: i64 = 60;
+const DAY: i64 = 24 * HOUR;
 
 /// A row of the fixtures that names a change.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -85,9 +108,14 @@ fn url(repository: &str, number: u64) -> String {
     format!("https://{repository}/pull/{number}")
 }
 
-/// The inbox: three projects, their worktrees and sessions, and the stacks under them.
+/// The inbox: three projects, their worktrees and sessions, and the stacks under them, as of [`as_of`].
 pub fn inbox() -> Inbox {
-    Inbox {
+    inbox_at(as_of())
+}
+
+/// The inbox, with the last activity of each item counted back from `now`.
+pub fn inbox_at(now: Timestamp) -> Inbox {
+    let mut inbox = Inbox {
         sources: vec![
             Source {
                 id: "sessions".to_owned(),
@@ -101,7 +129,14 @@ pub fn inbox() -> Inbox {
             },
         ],
         groups: vec![gadgets(), gizmos(), widgets()],
+    };
+    for item in inbox.groups.iter_mut().flat_map(|group| &mut group.rows) {
+        item.changed_at = AGES
+            .iter()
+            .find(|(title, _)| *title == item.title)
+            .map(|(_, minutes)| now - chrono::TimeDelta::minutes(*minutes));
     }
+    inbox
 }
 
 fn gadgets() -> Group {
@@ -129,12 +164,14 @@ fn gadgets() -> Group {
         branch: "feature/orders/parcels",
         base: "feature/api/operations",
         checks: RUNNING,
+        state: ReadState::Unread { new: None },
         ..Change::of(GADGETS)
     };
     let operations = Change {
         number: 104,
         title: "feat(api): operations, errors and a live stream",
         branch: "feature/api/operations",
+        state: ReadState::Unread { new: Some(2) },
         ..Change::of(GADGETS)
     };
     let selection = Change {
@@ -142,6 +179,7 @@ fn gadgets() -> Group {
         title: "fix(list): keep the selection when a row disappears",
         branch: "fix/list/selection",
         checks: NO_CHECKS,
+        state: ReadState::Unread { new: Some(1) },
         ..Change::of(GADGETS)
     };
     let deps = Change {
@@ -184,6 +222,7 @@ fn gizmos() -> Group {
         number: 412,
         title: "feat(fetch): fail a fetch after N records",
         branch: "feature/fetch/fail",
+        state: ReadState::Unread { new: Some(3) },
         ..Change::of(GIZMOS)
     };
     let revision = Change {
@@ -192,6 +231,7 @@ fn gizmos() -> Group {
         branch: "refactor/api/revision",
         author: A_COLLEAGUE,
         concern: Concern::AsksMyReview,
+        state: ReadState::Unread { new: None },
         ..Change::of(GIZMOS)
     };
     let two = |position| Some((position, 2));
@@ -214,6 +254,7 @@ fn widgets() -> Group {
         title: "fix(backup): resume from the last committed offset",
         branch: "fix/backup/resume",
         checks: FAILED,
+        state: ReadState::Unread { new: None },
         ..Change::of(WIDGETS)
     };
     let notes = Change {
@@ -221,6 +262,7 @@ fn widgets() -> Group {
         title: "docs: the release notes of 0.19.4",
         branch: "docs/release-notes",
         checks: NO_CHECKS,
+        state: ReadState::Unread { new: Some(1) },
         ..Change::of(WIDGETS)
     };
     project(
@@ -252,6 +294,8 @@ struct Change {
     draft: bool,
     checks: Checks,
     concern: Concern,
+    /// How I stand with it, as review would say it for the head that counts.
+    state: ReadState,
 }
 
 impl Change {
@@ -268,6 +312,7 @@ impl Change {
             draft: false,
             checks: PASSED,
             concern: Concern::OpenedByMe,
+            state: ReadState::Read,
         }
     }
 
@@ -310,10 +355,11 @@ impl Change {
         Row {
             id: format!("worktree:{path}"),
             title: name.to_owned(),
-            state: None,
+            state: Some(self.state),
             badges: Vec::new(),
             attachments,
             children: Vec::new(),
+            changed_at: None,
         }
     }
 
@@ -334,10 +380,11 @@ impl Change {
         Row {
             id: format!("branch:{}:{}", self.repository, self.branch),
             title: self.title.to_owned(),
-            state: None,
+            state: Some(self.state),
             badges: Vec::new(),
             attachments: self.attachments(stack),
             children: Vec::new(),
+            changed_at: None,
         }
     }
 }
@@ -348,7 +395,7 @@ fn worktree(repository: &str, name: &str, branch: &str) -> Row {
     Row {
         id: format!("worktree:{path}"),
         title: name.to_owned(),
-        state: None,
+        state: Some(ReadState::Read),
         badges: Vec::new(),
         attachments: vec![
             Attachment::Worktree { path },
@@ -359,6 +406,7 @@ fn worktree(repository: &str, name: &str, branch: &str) -> Row {
             },
         ],
         children: Vec::new(),
+        changed_at: None,
     }
 }
 

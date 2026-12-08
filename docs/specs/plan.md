@@ -87,8 +87,8 @@ flowchart LR
   S21 --> S28
 ```
 
-Steps 1 to 3, 6 to 16 and 29 are built.
-Step 17 waits for nothing that is not built, and neither do steps 4 and 5, so they can be built side by side.
+Steps 1 to 3, 6 to 17, 29 and 30 are built.
+Steps 4, 5 and 18 wait for nothing that is not built, so they can be built side by side.
 Steps 29, 17 and 30 are built in that order, and they stand in this document where they are built: 29 before 17, and 30 after it.
 
 ## Milestone 1: what my sessions changed
@@ -510,6 +510,8 @@ Depends on: 15 and 16.
 
 ### 17. Read and unread
 
+Built.
+
 Delivers:
 
 - The [read mark](domains/reviewing.md#read-mark) in `komrade_review`, the aggregate `ChangeMarks`, and its contract `ChangeMarksStore`, which `komrade_workspace_sqlite` and `komrade_review_memory` fill.
@@ -563,9 +565,22 @@ What the build of the second part, the local heads, settled:
 - **A local head is fetched for its count alone**, while its change is followed, when its commits past the read mark are not counted, and when it is not the pushed head: the files stay the pushed head's until step 22.
   It is fetched with the branch the change is compared with, so a change with no base gets no count.
 
+What the build of the third part, the app, settled:
+
+- **`Unread` is the view the list starts on**, as the mockup shows it, and the numbers on `Unread` and `All` count the items each lists.
+  The selected item stays under `Unread` while it is selected, so opening a change, which reads it, does not take it from under me.
+- **The chip "Pull requests" left the header**: it is the line "Show" of Display options now, beside "Unread counts", and both are kept in `hq.toml` under `[display]`.
+  "Changed in" comes with step 30.
+- **Opening a change reads it once**, when its stream says that it is unread, at the head that counts or the one head it has.
+  The setting that could say otherwise is not built: opening always reads.
+- **An unread row has a dot at its left, a title in the colour of the text, and `N new` at its right** when review counted the commits.
+- **A screenshot lists `Unread` or `All` with `--inbox`**, as `--diff` lays out its diff: the keymap has no key for either.
+
 Depends on: 29.
 
 ### 30. The order of the list
+
+Built.
 
 It has the number 30 and stands here, after step 17, because it is built here.
 
@@ -584,6 +599,16 @@ Delivers:
 
 The back end sends every item with its moment, and knows no window of time: nothing in review runs by the clock.
 The app is handed the time with every key and every message, and judges the age then.
+
+What the build settled:
+
+- **A stated row says two moments of its own**: `started_at`, the newest start of a session of it from the registry, and `active_at`, when tmux says something last happened in the tmux session of its worktree (`TmuxSession::of`).
+- **The moments of a change are read through `Changes::heads` and its summary**: the date of the commit of its local head, and `updated_at` of its pull request.
+  `changed_at` is on an item alone; a row under another has none.
+- **The app is handed the time with every input of the inbox** (`InboxState::handle(input, now)`), and judges the age of an item then.
+- **The last line is selected as a row is**, under a name of its own, `left-out`, and `Enter` on it, or a click, widens the window: `Enter` runs `OpenSelected`, which does nothing on a row yet.
+- **What a search finds outside the window is marked `older`.**
+- **The fixtures count the moments of their items back from the moment the window is drawn**, so a screenshot shows the window of time at work.
 
 Depends on: 17.
 

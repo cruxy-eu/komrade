@@ -244,6 +244,7 @@ fn row(row: &Row) -> api::Row {
         badges: row.badges.clone(),
         attachments: row.attachments.iter().map(attachment).collect(),
         children: row.children.iter().map(self::row).collect(),
+        changed_at: row.changed_at,
     }
 }
 

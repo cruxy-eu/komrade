@@ -20,6 +20,7 @@ use komrade_review::{BranchName, ChangeId, CommitId, FetchSource, LocalHead, Tim
 use komrade_review_inbox::{
     Attachment, GroupId, RowId, RowSource, RowsStated, StatedGroup, StatedRow,
 };
+use komrade_tmux::TmuxSession;
 use tokio::sync::Mutex;
 use tokio::sync::broadcast;
 use tokio::sync::broadcast::error::RecvError;
@@ -60,6 +61,8 @@ struct LivingSession {
     started_from: Option<String>,
     /// The directory it was started in.
     started_in: Option<PathBuf>,
+    /// When it was started, as the registry says.
+    started_at: Timestamp,
 }
 
 impl CheckoutReporter {
@@ -96,13 +99,19 @@ impl CheckoutReporter {
             }
         };
         let cache = Arc::clone(&self.cache);
+        let client = Arc::clone(&self.client);
         let known = std::mem::take(&mut watch.repositories);
         let read = tokio::task::spawn_blocking(move || {
             let workspace = cache.workspace(Vec::new());
             let sessions: Vec<LivingSession> = entries.iter().filter_map(living).collect();
             let repositories = repositories(&workspace, known);
             let heads = heads(&repositories);
-            let rows = rows(&workspace, &sessions, &repositories, &heads);
+            // Without a tmux server no session did anything.
+            let tmux = client
+                .pty()
+                .and_then(|backend| backend.sessions().ok())
+                .unwrap_or_default();
+            let rows = rows(&workspace, &sessions, &repositories, &heads, &tmux);
             (repositories, rows)
         })
         .await;
@@ -174,6 +183,7 @@ fn living(entry: &SessionEntry) -> Option<LivingSession> {
             .source_path
             .as_ref()
             .and_then(|path| path.canonicalize().ok()),
+        started_at: session.created_at,
     })
 }
 
@@ -274,6 +284,7 @@ fn rows(
     sessions: &[LivingSession],
     repositories: &HashMap<PathBuf, Repository>,
     heads: &HashMap<PathBuf, HashMap<String, BranchHead>>,
+    tmux: &[TmuxSession],
 ) -> Vec<StatedRow> {
     let lives_in = |path: &Path| sessions.iter().any(|session| session.worktree == path);
     let started_by = |started_in: &Path, own: &Path| {
@@ -333,10 +344,20 @@ fn rows(
                     .find_map(|started_in| started_by(started_in, path)),
                 attachments,
                 head: local_head(worktree, heads),
+                started_at: living.iter().map(|session| session.started_at).max(),
+                active_at: TmuxSession::of(tmux, path).and_then(active_at),
                 ..StatedRow::new(row_id(path), &title)
             }
         })
         .collect()
+}
+
+/// When something last happened in the tmux session `session`, when tmux says.
+fn active_at(session: &TmuxSession) -> Option<Timestamp> {
+    let seconds = i64::try_from(session.activity)
+        .ok()
+        .filter(|seconds| *seconds > 0)?;
+    chrono::DateTime::from_timestamp(seconds, 0)
 }
 
 /// The commit that the branch `worktree` has checked out is at, with where git finds it: the git directory of its
@@ -435,7 +456,13 @@ mod tests {
             branch: "feature/one".to_owned(),
             started_from: Some("main".to_owned()),
             started_in: Some(PathBuf::from("/work/widgets/main")),
+            started_at: started(),
         }
+    }
+
+    /// When the sessions of these tests were started.
+    fn started() -> Timestamp {
+        chrono::Utc.with_ymd_and_hms(2026, 11, 30, 8, 0, 0).unwrap()
     }
 
     /// The group of the project `acme/widgets`.
@@ -472,6 +499,7 @@ mod tests {
             &[session(SESSION, "/work/widgets/one")],
             &known(),
             &HashMap::new(),
+            &[],
         );
 
         assert_eq!(
@@ -498,6 +526,7 @@ mod tests {
                         },
                         attached_branch("feature/one", Some("main")),
                     ],
+                    started_at: Some(started()),
                     ..StatedRow::new(RowId::new("worktree:/work/widgets/one"), "one")
                 },
                 StatedRow {
@@ -560,7 +589,7 @@ mod tests {
             )]),
         )]);
 
-        let rows = rows(&workspace, &[], &known(), &heads);
+        let rows = rows(&workspace, &[], &known(), &heads, &[]);
 
         let stated: Vec<Option<&LocalHead>> = rows.iter().map(|row| row.head.as_ref()).collect();
         assert_eq!(
@@ -581,6 +610,27 @@ mod tests {
     }
 
     #[test]
+    fn a_worktree_states_when_something_last_happened_in_its_tmux_session() {
+        let workspace = in_widgets(vec![
+            worktree("/work/widgets/one", Some("feature/one")),
+            worktree("/work/widgets/main", Some("main")),
+        ]);
+        let active = chrono::Utc.with_ymd_and_hms(2026, 11, 30, 9, 2, 0).unwrap();
+        let tmux = [TmuxSession {
+            name: "one".to_owned(),
+            path: PathBuf::from("/work/widgets/one"),
+            belongs_to: Some(PathBuf::from("/work/widgets/one")),
+            activity: u64::try_from(active.timestamp()).unwrap(),
+            ..TmuxSession::default()
+        }];
+
+        let rows = rows(&workspace, &[], &known(), &HashMap::new(), &tmux);
+
+        let activity: Vec<Option<Timestamp>> = rows.iter().map(|row| row.active_at).collect();
+        assert_eq!(activity, [Some(active), None]);
+    }
+
+    #[test]
     fn a_worktree_without_a_branch_or_of_a_clone_that_names_no_repository_is_a_row_with_no_branch()
     {
         let of_another_clone = WorkspaceWorktree {
@@ -592,7 +642,7 @@ mod tests {
             ..Workspace::default()
         };
 
-        let rows = rows(&workspace, &[], &known(), &HashMap::new());
+        let rows = rows(&workspace, &[], &known(), &HashMap::new(), &[]);
 
         let attached: Vec<&[Attachment]> =
             rows.iter().map(|row| row.attachments.as_slice()).collect();
@@ -628,6 +678,7 @@ mod tests {
             &[session(SESSION, "/work/widgets/one"), started_in_a_session],
             &known(),
             &HashMap::new(),
+            &[],
         );
 
         let parents: Vec<(&str, Option<&str>)> = rows
@@ -657,6 +708,7 @@ mod tests {
             &[session(SESSION, "/work/widgets/one")],
             &known(),
             &HashMap::new(),
+            &[],
         );
 
         assert_eq!(
