@@ -1,8 +1,9 @@
-//! The parts review is handed: the sources of its inbox, its clones, and its stores.
+//! The parts review is handed: the sources of rows of its inbox, its forges, its clones, and its stores.
 
 use std::collections::BTreeMap;
 
-use komrade_review::{Clones, ForgeHost, PullRequestFeed, ReviewStores, RowSource, SourceId};
+use komrade_review::{Clones, ForgeHost, PullRequestFeed, ReviewConfig, ReviewStores, SourceId};
+use komrade_review_inbox::RowSource;
 
 /// What review reaches outside its daemon through, as one context that a binary writes.
 ///
@@ -10,7 +11,8 @@ use komrade_review::{Clones, ForgeHost, PullRequestFeed, ReviewStores, RowSource
 /// and the workspace in its database for `komrade daemon`, and `komrade_review_memory` for `komrade-dev`
 /// and the tests.
 pub trait ReviewContext: Send + Sync + 'static {
-    /// A source of rows: the closed set of the ones that the binary's build knows, which may be one type.
+    /// A source of rows of the inbox: the closed set of the ones that the binary's build knows, which may be one
+    /// type. Review hears the branches of what it states, and the inbox its rows.
     type Rows: RowSource + 'static;
 
     /// A forge: the closed set of the forges that the binary's build knows, which may be one type.
@@ -34,6 +36,12 @@ pub trait ReviewContext: Send + Sync + 'static {
 
     /// The stores of review.
     fn stores(&self) -> &Self::Stores;
+
+    /// For how long review keeps the marks of a change that is gone: `review.keep_marks` of the user's
+    /// configuration, and [`ReviewConfig::KEEP_MARKS_DAYS`] when nobody set it.
+    fn keep_marks(&self) -> chrono::TimeDelta {
+        chrono::TimeDelta::days(ReviewConfig::KEEP_MARKS_DAYS)
+    }
 }
 
 /// A source with what the inbox calls it, as `Sessions` or `GitHub`.

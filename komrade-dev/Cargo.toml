@@ -14,6 +14,7 @@ komrade-daemon.workspace = true
 komrade_events.workspace = true
 komrade-kernel.workspace = true
 komrade_review.workspace = true
+komrade_review_inbox.workspace = true
 komrade_review_memory.workspace = true
 komrade_review_server.workspace = true
 komrade_workspace.workspace = true

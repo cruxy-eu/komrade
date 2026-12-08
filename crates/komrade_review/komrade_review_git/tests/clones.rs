@@ -7,7 +7,8 @@ use std::process::Command;
 use komrade_git::GitoxideBackend;
 use komrade_kernel::Repository;
 use komrade_review::{
-    BranchName, Clones, CommitId, CommitRange, FetchError, FetchSource, HeadToFetch, ReadError,
+    BranchName, Clones, CommitId, CommitRange, CommitsSince, FetchError, FetchSource, HeadToFetch,
+    ReadError,
 };
 use komrade_review_git::{Access, GitClones, GitClonesConfiguration, OwnAccess};
 use tempfile::TempDir;
@@ -339,6 +340,54 @@ async fn a_head_that_was_pushed_over_keeps_its_old_commits_readable() {
             .expect("held already"),
         at_first
     );
+}
+
+#[tokio::test]
+async fn the_commits_past_a_read_mark_are_counted_and_a_mark_that_was_pushed_over_is_no_ancestor() {
+    let forge = Forge::new();
+    forge.branch("feature/one", "main");
+    let read_up_to = forge.commit("one.txt", "one\n", "add one");
+    forge.pull_request(7);
+    let kept = Kept::new();
+    kept.clones
+        .fetch(&forge.wanted(7, &read_up_to, "main"))
+        .await
+        .expect("fetched");
+    forge.commit("two.txt", "two\n", "add two");
+    let pushed = forge.commit("three.txt", "three\n", "add three");
+    forge.pull_request(7);
+    kept.clones
+        .fetch(&forge.wanted(7, &pushed, "main"))
+        .await
+        .expect("fetched");
+    forge.git(&["reset", "--quiet", "--hard", "main"]);
+    let rewritten = forge.commit("one.txt", "one, again\n", "add one, again");
+    forge.pull_request(7);
+    kept.clones
+        .fetch(&forge.wanted(7, &rewritten, "main"))
+        .await
+        .expect("fetched");
+    let count = async |from: &CommitId, to: &CommitId| {
+        kept.clones
+            .count(&repository(), from, to)
+            .await
+            .expect("counted")
+    };
+
+    assert_eq!(count(&read_up_to, &pushed).await, CommitsSince::Counted(2));
+    assert_eq!(count(&pushed, &pushed).await, CommitsSince::Counted(0));
+    assert_eq!(count(&pushed, &read_up_to).await, CommitsSince::Counted(0));
+    assert_eq!(
+        count(&read_up_to, &rewritten).await,
+        CommitsSince::NotAnAncestor
+    );
+    let never_fetched = CommitId::new(&"9".repeat(40)).expect("a commit");
+    let error = kept
+        .clones
+        .count(&repository(), &read_up_to, &never_fetched)
+        .await
+        .expect_err("not in the clone");
+    assert_eq!(*error, ReadError::NotFetched);
 }
 
 /// What review asks for when the forge of the repository is gone: an address that nothing answers at.

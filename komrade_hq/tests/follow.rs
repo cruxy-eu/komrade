@@ -13,15 +13,15 @@ use komrade_control_server::{ControlPlane, ControlServer, ControlServerConfigura
 use komrade_hq::follow::{self, Arrived, Effects, FollowConfiguration};
 use komrade_hq::hq::{Command, Hq, Input, View};
 use komrade_hq_change::{ChangeView, FetchFailure};
-use komrade_hq_inbox::InboxCommand;
+use komrade_hq_inbox::{ChangedIn, Filter, InboxCommand};
 use komrade_hq_shell::Connection;
 use komrade_kernel::Repository;
 use komrade_review::{
-    Attachment, BranchName, ChangeDiff, ChangeId, Checks, Commit, CommitId, CommitRange, Concern,
-    FetchSource, ForgeHost, GroupId, PullRequestNumber, PullRequestSummary, RowId, RowsStated,
-    SourceId, StatedGroup, StatedRow, Timestamp,
+    BranchName, ChangeDiff, ChangeId, Checks, Commit, CommitId, CommitRange, Concern, FetchSource,
+    ForgeHost, PullRequestNumber, PullRequestSummary, SourceId, Timestamp,
 };
 use komrade_review_client::SourceStatus;
+use komrade_review_inbox::{Attachment, GroupId, RowId, RowsStated, StatedGroup, StatedRow};
 use komrade_review_memory::{MemoryClones, MemoryFeed, MemoryHead, MemoryRows, MemoryStores};
 use komrade_review_server::{ReviewContext, ReviewServer, Titled};
 use tempfile::TempDir;
@@ -158,6 +158,7 @@ fn serve_with_clones(
     let (review, _events) = ReviewServer::start(memory, RunId::from_random_bits(run));
     let mut plane = ControlPlane::new(ControlServerConfiguration::default());
     plane.mount(review.clone()).unwrap();
+    plane.mount_subject(review.inboxes()).unwrap();
     plane.mount_subject(review).unwrap();
     ControlServer::start(plane, UnixListener::bind(socket).unwrap())
 }
@@ -206,6 +207,15 @@ impl App {
             inputs,
         };
         app.take(Input::WindowOpened, nine());
+        // The scenarios are about rows whatever I read of them, and however old they are.
+        let all = Command::Inbox(InboxCommand::Show {
+            filter: Filter::All,
+        });
+        app.take(Input::Command(all), nine());
+        let any_time = Command::Inbox(InboxCommand::ChangeIn {
+            changed_in: ChangedIn::AnyTime,
+        });
+        app.take(Input::Command(any_time), nine());
         app
     }
 
@@ -343,8 +353,9 @@ async fn the_app_keeps_its_inbox_and_its_selection_while_the_daemon_is_gone_and_
     let rows = MemoryRows::new(stated(vec![row("zero"), row("one"), row("two")]));
     let server = serve(&socket, SECOND_RUN, &rows, &MemoryFeed::silent(forge()));
 
+    // Items of which nothing is known are listed by their title.
     let view = app
-        .until(|view| titles(view) == ["zero", "one", "two"])
+        .until(|view| titles(view) == ["one", "two", "zero"])
         .await;
     assert_eq!(view.connection, Connection::Live);
     assert_eq!(selected(&view), Some("two"));

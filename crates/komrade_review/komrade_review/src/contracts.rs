@@ -8,19 +8,9 @@ use exn::Exn;
 use komrade_kernel::Repository;
 
 use crate::commits::{ChangeDiff, CommitRange, HeadToFetch};
+use crate::marks::CommitsSince;
 use crate::pull_request::{Delivery, PullRequestId};
-use crate::row::RowsStated;
-use crate::vocabulary::Timestamp;
-
-/// A source of rows: something that has rows to show, as the sessions of a machine have.
-///
-/// It is a stream: review follows [`next`](Self::next), and never asks it for a value.
-/// It hands over the whole of what it has each time, with the moment that is as of,
-/// so what makes it say something, and how often, is its own matter.
-pub trait RowSource: Send + Sync {
-    /// The rows as they are now, the first time, and after that the next time the source has something to say.
-    fn next(&self) -> impl Future<Output = RowsStated> + Send;
-}
+use crate::vocabulary::{CommitId, Timestamp};
 
 /// The feed of one forge: the open pull requests that concern me there, wherever on the forge they are.
 ///
@@ -28,10 +18,10 @@ pub trait RowSource: Send + Sync {
 /// A feed rests until it is told to work.
 /// How it knows, by asking its forge or by being told, is its own matter: it hands over its whole forge either way.
 pub trait PullRequestFeed: Send + Sync {
-    /// Someone follows the inbox: bring the forge up to date at once, and keep it as current as the forge allows.
+    /// Someone looks: bring the forge up to date at once, and keep it as current as the forge allows.
     fn work(&self) -> impl Future<Output = ()> + Send;
 
-    /// Nobody follows the inbox: do nothing until told to work.
+    /// Nobody looks: do nothing until told to work.
     fn rest(&self) -> impl Future<Output = ()> + Send;
 
     /// These pull requests of the forge are open on a review screen, and no other: the whole set, each time it
@@ -80,6 +70,15 @@ pub trait Clones: Send + Sync {
         repository: &Repository,
         range: &CommitRange,
     ) -> impl Future<Output = Result<ChangeDiff, Exn<ReadError>>> + Send;
+
+    /// How many commits `to` has past `from`, both of which the clone of `repository` holds: none when `to` is
+    /// `from` or a commit before it. Or that the two went apart. It reaches no network.
+    fn count(
+        &self,
+        repository: &Repository,
+        from: &CommitId,
+        to: &CommitId,
+    ) -> impl Future<Output = Result<CommitsSince, Exn<ReadError>>> + Send;
 }
 
 /// Why a head is not in review's clone. What the clone held stays as it was.

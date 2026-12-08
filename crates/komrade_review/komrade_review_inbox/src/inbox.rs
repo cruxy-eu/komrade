@@ -1,0 +1,434 @@
+//! The inbox: groups of rows, and the sources they were learned from.
+//!
+//! It is what a screen is built from, and it says nothing of where a row comes from:
+//! a row has a name, a title, badges, whatever is attached to it, and the rows under it.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use komrade_kernel::Repository;
+use komrade_review::{
+    ChangeHead, ChangeId, Changes, PullRequestSummary, ReadState, Source, Timestamp,
+};
+
+use crate::names::{GroupId, RowId};
+use crate::row::{Attachment, StatedRow};
+
+/// One row of the inbox. Its name and its title are all it needs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Row {
+    pub id: RowId,
+    pub title: String,
+    /// How I stand with the change of its branch, for the head that counts.
+    /// `None` when the row names no branch, the change has no head to read, or no head counts.
+    pub state: Option<ReadState>,
+    /// Short words that are shown next to the title.
+    pub badges: Vec<String>,
+    /// What the row is about. There may be nothing.
+    pub attachments: Vec<Attachment>,
+    /// The rows under it.
+    pub children: Vec<Row>,
+    /// On a row of a group, an item: the newest moment that counts of the item and everything under it.
+    /// `None` on a row under another, and on an item of which nothing is known.
+    pub changed_at: Option<Timestamp>,
+}
+
+/// Rows that are listed together, as the ones of one project. A row of a group, with everything under it, is an item.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Group {
+    /// What names it, which stays the same while its title may change.
+    pub id: GroupId,
+    pub title: Option<String>,
+    /// The rows that sources stated, in the order they stated them, and after them the changes that no checkout has.
+    pub rows: Vec<Row>,
+}
+
+/// What the inbox shows: the groups, by their name, and the sources they were learned from,
+/// each with how current it is.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Inbox {
+    /// The sources of rows first, and then each forge, by their names.
+    pub sources: Vec<Source>,
+    pub groups: Vec<Group>,
+}
+
+impl Inbox {
+    /// Arranges what the sources stated, hangs on each row what review knows of its change,
+    /// and gives each change that no checkout has an item.
+    ///
+    /// - A row is listed under the row it names as its parent, and in its group otherwise.
+    ///   A parent that nobody states, or that leads back to the row, is none.
+    /// - A row that names a branch gets the pull request of that change, and the place of that change in its stack.
+    /// - A row of a group that names a branch gets its stack as rows under it:
+    ///   the changes below it, the nearest first, and the ones stacked on it, each under the one it is stacked on.
+    ///   A row under it that names a branch of that stack is listed under that branch.
+    ///   Which of them is below and which is stacked on it, their places say.
+    /// - A change with a pull request that none of those rows names gets a row of a group of its own,
+    ///   with its stack under it: in the first group, by name, that holds a row of its repository,
+    ///   and in a group named after its repository when there is none.
+    ///   Of several such changes in one stack, the one nearest to the root gets the row.
+    ///
+    /// - With a head that counts as unread, each row that names a branch says how I stand with its change, for that
+    ///   head. Without one, no row says it.
+    ///
+    /// - Each item says when it last changed: the newest of the moments that count of it and every row under it.
+    ///   A commit here, what a forge says of a pull request, and a session that starts or does something count.
+    ///   My reading does not.
+    ///
+    /// Of two rows with one name, the one stated first is the row.
+    pub(crate) fn build<'a>(
+        sources: Vec<Source>,
+        stated: impl IntoIterator<Item = &'a StatedRow>,
+        changes: Changes<'_>,
+        unread: Option<ChangeHead>,
+    ) -> Self {
+        let mut by_id: BTreeMap<&RowId, &StatedRow> = BTreeMap::new();
+        let mut rows: Vec<&StatedRow> = Vec::new();
+        for row in stated {
+            if !by_id.contains_key(&row.id) {
+                by_id.insert(&row.id, row);
+                rows.push(row);
+            }
+        }
+        let mut under: BTreeMap<&RowId, Vec<&StatedRow>> = BTreeMap::new();
+        let mut groups: BTreeMap<GroupId, Group> = BTreeMap::new();
+        let mut items: Vec<&StatedRow> = Vec::new();
+        for row in &rows {
+            match parent(row, &by_id) {
+                Some(parent) => under.entry(parent).or_default().push(row),
+                None => items.push(row),
+            }
+        }
+        let arranged = Arranged {
+            under,
+            changes,
+            unread,
+        };
+        for item in items {
+            let (id, title) = match &item.group {
+                Some(group) => (group.id.clone(), group.title.clone()),
+                None => (GroupId::new(""), None),
+            };
+            let group = groups.entry(id.clone()).or_insert(Group {
+                id,
+                title,
+                rows: Vec::new(),
+            });
+            group.rows.push(arranged.item(item));
+        }
+        arranged.list_the_changes_with_no_checkout(&mut groups);
+        for group in groups.values_mut() {
+            for item in &mut group.rows {
+                item.changed_at = with_the_rows_under([&*item])
+                    .flat_map(|row| {
+                        let stated = by_id
+                            .get(&row.id)
+                            .into_iter()
+                            .flat_map(|stated| [stated.started_at, stated.active_at]);
+                        let of_its_change =
+                            named(row).and_then(|change| last_moved(change, changes));
+                        stated.chain([of_its_change])
+                    })
+                    .flatten()
+                    .max();
+            }
+        }
+        Self {
+            sources,
+            groups: groups.into_values().collect(),
+        }
+    }
+
+    /// Every row, each before the rows under it.
+    pub fn rows(&self) -> impl Iterator<Item = &Row> {
+        with_the_rows_under(self.groups.iter().flat_map(|group| &group.rows))
+    }
+}
+
+/// Each of `rows` before the rows under it, at any depth.
+fn with_the_rows_under<'a>(
+    rows: impl IntoIterator<Item = &'a Row>,
+) -> impl Iterator<Item = &'a Row> {
+    let mut pending: Vec<&Row> = rows.into_iter().collect();
+    pending.reverse();
+    std::iter::from_fn(move || {
+        let row = pending.pop()?;
+        pending.extend(row.children.iter().rev());
+        Some(row)
+    })
+}
+
+/// When `change` last moved: a commit here, or what its forge last said of its pull request.
+fn last_moved(change: &ChangeId, changes: Changes<'_>) -> Option<Timestamp> {
+    let heads = changes.heads(change)?;
+    let pushed = changes
+        .summary(change)
+        .and_then(|summary| summary.pull_request.as_ref())
+        .map(|pull_request| pull_request.updated_at);
+    [heads.local.as_ref().map(|local| local.at), pushed]
+        .into_iter()
+        .flatten()
+        .max()
+}
+
+/// The change that a row names: the first branch attached to it.
+fn named(row: &Row) -> Option<&ChangeId> {
+    row.attachments
+        .iter()
+        .find_map(|attachment| match attachment {
+            Attachment::Branch { change, .. } => Some(change),
+            _ => None,
+        })
+}
+
+/// The row that `row` is listed under: the one it names, when someone states it and it does not lead back to `row`.
+fn parent<'a>(row: &'a StatedRow, by_id: &BTreeMap<&'a RowId, &'a StatedRow>) -> Option<&'a RowId> {
+    let named = row.parent.as_ref()?;
+    let mut seen = BTreeSet::from([&row.id]);
+    let mut at = by_id.get(named)?;
+    loop {
+        if !seen.insert(&at.id) {
+            return None;
+        }
+        match at.parent.as_ref().and_then(|above| by_id.get(above)) {
+            Some(above) => at = above,
+            None => return Some(named),
+        }
+    }
+}
+
+/// Where a change of the stack of an item is, seen from the item.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Side {
+    /// The item's change is stacked on it.
+    Below,
+    /// It is stacked on the item's change.
+    Stacked,
+}
+
+/// The stated rows by the row each is listed under, and what review knows of the changes.
+struct Arranged<'a, 'r> {
+    under: BTreeMap<&'a RowId, Vec<&'a StatedRow>>,
+    changes: Changes<'r>,
+    unread: Option<ChangeHead>,
+}
+
+impl Arranged<'_, '_> {
+    /// A row of a group that a source stated: with the stack of its change, and the rows that are stated under it.
+    fn item(&self, stated: &StatedRow) -> Row {
+        let under = self.under.get(&stated.id).map_or(&[][..], Vec::as_slice);
+        let mut placed = BTreeSet::new();
+        let mut children = match stated.branch() {
+            Some((change, _)) => self.stack_of(&stated.id, change, under, &mut placed),
+            None => Vec::new(),
+        };
+        let others = under.iter().filter(|row| !placed.contains(&row.id));
+        children.extend(others.map(|row| self.stated_under(row)));
+        Row {
+            id: stated.id.clone(),
+            title: stated.title.clone(),
+            state: self.state_of(stated.branch().map(|(change, _)| change)),
+            badges: stated.badges.clone(),
+            attachments: self.attachments(stated),
+            children,
+            changed_at: None,
+        }
+    }
+
+    /// How I stand with `change`, for the head that counts, when one does.
+    fn state_of(&self, change: Option<&ChangeId>) -> Option<ReadState> {
+        self.changes.read_state(change?, self.unread?)
+    }
+
+    /// The stack of the change of the item `item`, as rows: the changes below it, the nearest first,
+    /// and then the ones stacked on it.
+    fn stack_of(
+        &self,
+        item: &RowId,
+        change: &ChangeId,
+        under: &[&StatedRow],
+        placed: &mut BTreeSet<RowId>,
+    ) -> Vec<Row> {
+        let below = self.changes.below(change).into_iter();
+        let stacked = self.changes.stacked_on(change).into_iter();
+        below
+            .map(|below| (below, Side::Below))
+            .chain(stacked.map(|stacked| (stacked, Side::Stacked)))
+            .map(|(of_the_stack, side)| self.of_the_stack(item, of_the_stack, side, under, placed))
+            .collect()
+    }
+
+    /// The row of a change of the stack of the item `item`: named after the item and the branch,
+    /// with the rows stated under the item that name that branch, and, for a change stacked on the item's,
+    /// the changes stacked on it.
+    fn of_the_stack(
+        &self,
+        item: &RowId,
+        change: &ChangeId,
+        side: Side,
+        under: &[&StatedRow],
+        placed: &mut BTreeSet<RowId>,
+    ) -> Row {
+        let mut children = Vec::new();
+        if side == Side::Stacked {
+            for stacked in self.changes.stacked_on(change) {
+                children.push(self.of_the_stack(item, stacked, Side::Stacked, under, placed));
+            }
+        }
+        for row in under {
+            let names_it = row.branch().is_some_and(|(named, _)| named == change);
+            if names_it && placed.insert(row.id.clone()) {
+                children.push(self.stated_under(row));
+            }
+        }
+        Row {
+            id: RowId::new(&format!("{item}/{}", change.branch)),
+            title: self.title_of(change),
+            state: self.state_of(Some(change)),
+            badges: Vec::new(),
+            attachments: self.of_the_change(change),
+            children,
+            changed_at: None,
+        }
+    }
+
+    /// A row that is stated under another: with the rows stated under it, and no stack of its own.
+    fn stated_under(&self, stated: &StatedRow) -> Row {
+        let under = self.under.get(&stated.id).map_or(&[][..], Vec::as_slice);
+        Row {
+            id: stated.id.clone(),
+            title: stated.title.clone(),
+            state: self.state_of(stated.branch().map(|(change, _)| change)),
+            badges: stated.badges.clone(),
+            attachments: self.attachments(stated),
+            children: under.iter().map(|row| self.stated_under(row)).collect(),
+            changed_at: None,
+        }
+    }
+
+    /// What is attached to a stated row, with what review knows of its change:
+    /// the base of that change, its pull request, and its place in its stack.
+    /// A branch that review does not know keeps the base that was stated.
+    fn attachments(&self, stated: &StatedRow) -> Vec<Attachment> {
+        let mut attachments: Vec<Attachment> = stated
+            .attachments
+            .iter()
+            .map(|attachment| match attachment {
+                Attachment::Branch { change, base } => Attachment::Branch {
+                    change: change.clone(),
+                    base: match self.changes.summary(change) {
+                        Some(summary) => summary.base.clone(),
+                        None => base.clone(),
+                    },
+                },
+                other => other.clone(),
+            })
+            .collect();
+        if let Some((change, _)) = stated.branch() {
+            attachments.extend(self.hung_on(change));
+        }
+        attachments
+    }
+
+    /// What is attached to a row of `change` that no source stated:
+    /// its branch with its base, and what review knows of it.
+    fn of_the_change(&self, change: &ChangeId) -> Vec<Attachment> {
+        let base = self
+            .changes
+            .summary(change)
+            .and_then(|summary| summary.base.clone());
+        let mut attachments = vec![Attachment::Branch {
+            change: change.clone(),
+            base,
+        }];
+        attachments.extend(self.hung_on(change));
+        attachments
+    }
+
+    /// What review knows of `change` that is a thing of its own: its pull request, and its place in its stack.
+    fn hung_on(&self, change: &ChangeId) -> Vec<Attachment> {
+        let pull_request = self
+            .pull_request(change)
+            .cloned()
+            .map(Box::new)
+            .map(Attachment::PullRequest);
+        let place = self
+            .changes
+            .summary(change)
+            .and_then(|summary| summary.stack.clone())
+            .map(Attachment::Stack);
+        pull_request.into_iter().chain(place).collect()
+    }
+
+    fn pull_request(&self, change: &ChangeId) -> Option<&PullRequestSummary> {
+        self.changes.summary(change)?.pull_request.as_ref()
+    }
+
+    /// What a row that no source stated is called: the title of the pull request of its change, or its branch.
+    fn title_of(&self, change: &ChangeId) -> String {
+        self.pull_request(change)
+            .map_or_else(|| change.branch.to_string(), |pr| pr.title.clone())
+    }
+
+    /// Gives each change with a pull request that no row of `groups` names a row of a group, with its stack under it.
+    ///
+    /// The ones nearest to the root of their stack come first, so a change that such a row lists in its stack
+    /// gets no row of its own.
+    fn list_the_changes_with_no_checkout(&self, groups: &mut BTreeMap<GroupId, Group>) {
+        let mut homes: BTreeMap<Repository, GroupId> = BTreeMap::new();
+        let mut listed: BTreeSet<ChangeId> = BTreeSet::new();
+        for group in groups.values() {
+            for change in with_the_rows_under(&group.rows).filter_map(named) {
+                homes
+                    .entry(change.repository.clone())
+                    .or_insert_with(|| group.id.clone());
+                listed.insert(change.clone());
+            }
+        }
+        let mut with_no_checkout: Vec<(usize, &PullRequestSummary, &ChangeId)> = self
+            .changes
+            .ids()
+            .filter(|change| !listed.contains(*change))
+            .filter_map(|change| {
+                let depth = self.changes.below(change).len();
+                Some((depth, self.pull_request(change)?, change))
+            })
+            .collect();
+        with_no_checkout.sort_by_key(|(depth, pull_request, change)| {
+            (*depth, &change.repository, pull_request.number)
+        });
+        for (_, _, change) in with_no_checkout {
+            if listed.contains(change) {
+                continue;
+            }
+            let row = self.of_no_checkout(change);
+            listed.extend(with_the_rows_under([&row]).filter_map(named).cloned());
+            let repository = &change.repository;
+            let home = homes
+                .get(repository)
+                .cloned()
+                .unwrap_or_else(|| GroupId::new(&format!("repository:{repository}")));
+            let group = groups.entry(home.clone()).or_insert_with(|| Group {
+                id: home,
+                title: Some(format!("{}/{}", repository.owner(), repository.name())),
+                rows: Vec::new(),
+            });
+            group.rows.push(row);
+        }
+    }
+
+    /// The row of a group of a change that no checkout has: named after the change,
+    /// called by the title of its pull request, with its stack under it.
+    fn of_no_checkout(&self, change: &ChangeId) -> Row {
+        let id = RowId::new(&format!("change:{}:{}", change.repository, change.branch));
+        let children = self.stack_of(&id, change, &[], &mut BTreeSet::new());
+        Row {
+            id,
+            title: self.title_of(change),
+            state: self.state_of(Some(change)),
+            badges: Vec::new(),
+            attachments: self.of_the_change(change),
+            children,
+            changed_at: None,
+        }
+    }
+}

@@ -1,5 +1,8 @@
 use crate::mock_clone::{MockClones, MockFetch, MockGitClone};
-use crate::{Access, CommitInfo, GitBackend, GitCloneError, GitError, GitStatus, Worktree};
+use crate::{
+    Access, BranchHead, BranchHeadsError, CommitInfo, GitBackend, GitCloneError, GitError,
+    GitStatus, Worktree,
+};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -19,6 +22,7 @@ pub struct MockGitBackend {
     status_map: Mutex<HashMap<PathBuf, GitStatus>>,
     ignored: Mutex<HashSet<PathBuf>>,
     clones: Arc<Mutex<MockClones>>,
+    branch_heads: Mutex<Vec<BranchHead>>,
 }
 
 /// What a mutex holds. A test that panicked while it held it left nothing that the next one reads.
@@ -41,6 +45,7 @@ impl MockGitBackend {
             status_map: Mutex::new(HashMap::new()),
             ignored: Mutex::new(HashSet::new()),
             clones: Arc::default(),
+            branch_heads: Mutex::default(),
         }
     }
 
@@ -87,6 +92,17 @@ impl MockGitBackend {
 
     pub fn with_default_branch(mut self, branch: &str) -> Self {
         self.default_branch = branch.to_string();
+        self
+    }
+
+    /// A local branch at `commit`, which was committed at `committed_at`, in seconds since the Unix epoch:
+    /// what [`branch_heads`](GitBackend::branch_heads) lists.
+    pub fn with_branch_head(self, branch: &str, commit: &str, committed_at: i64) -> Self {
+        locked(&self.branch_heads).push(BranchHead {
+            branch: branch.to_owned(),
+            commit: commit.to_owned(),
+            committed_at,
+        });
         self
     }
 
@@ -231,6 +247,10 @@ impl GitBackend for MockGitBackend {
             .filter(|path| ignored.contains(*path))
             .cloned()
             .collect())
+    }
+
+    fn branch_heads(&self) -> exn::Result<Vec<BranchHead>, BranchHeadsError> {
+        Ok(locked(&self.branch_heads).clone())
     }
 }
 

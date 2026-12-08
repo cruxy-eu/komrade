@@ -8,7 +8,7 @@
 use komrade_control_api::{Revision, RunId, Snapshot, StreamMessage};
 use komrade_hq_shell::{ChangeRef, FilePath};
 use komrade_review_api::{
-    ChangeContent, ChangeFiles, ChangeSummary, ChangedFile, FileStatus as WireStatus, FilesAtHead,
+    ChangeContent, ChangeFiles, ChangedFile, FileStatus as WireStatus, FilesAtHead,
 };
 use komrade_review_diff::{FileStatus, Patch};
 
@@ -199,8 +199,8 @@ fn said(files: ChangeFiles) -> ChangeMessage {
         run: RunId::from_random_bits(0),
         revision: Revision::new(1),
         state: ChangeContent {
-            summary: ChangeSummary::default(),
             files,
+            ..ChangeContent::default()
         },
     })
 }

@@ -11,9 +11,7 @@ use komrade_hq_change::{
     Syntax, TreeRow, UnseenLines, fixtures,
 };
 use komrade_hq_shell::{ChangeRef, FilePath, Focus, Hint, HintKind, RowId, command_for};
-use komrade_review_api::{
-    ChangeContent, ChangeFiles, ChangeSummary, ChangedFile, ContentChange, FilesAtHead,
-};
+use komrade_review_api::{ChangeContent, ChangeFiles, ChangedFile, ContentChange, FilesAtHead};
 
 const GREETING_ROW: &str = "worktree:/work/acme/widgets/greeting";
 const FAREWELL_ROW: &str = "worktree:/work/acme/widgets/farewell";
@@ -131,8 +129,8 @@ fn snapshot(files: ChangeFiles) -> ChangeMessage {
         run: run(),
         revision: Revision::new(1),
         state: ChangeContent {
-            summary: ChangeSummary::default(),
             files,
+            ..ChangeContent::default()
         },
     })
 }

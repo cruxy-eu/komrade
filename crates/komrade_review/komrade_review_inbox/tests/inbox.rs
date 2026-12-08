@@ -1,0 +1,953 @@
+//! Scenarios that hand review and the inbox the rows of a source and the deliveries of forges,
+//! as review's server does, and compare the inbox.
+
+#[expect(
+    dead_code,
+    reason = "the scene is shared, and these scenarios use a part of it"
+)]
+mod common;
+
+use common::{DEFAULT_BRANCH, Desk, Outline, Scene};
+use komrade_kernel::{Repository, SessionId};
+use komrade_review::{
+    BranchName, Concern, Delivery, FeedError, ForgeHost, ForgeStack, Input, PullRequestSummary,
+    Review, ReviewConfig, ReviewEvent, SourceId, SourceStatus,
+};
+use komrade_review_inbox::{Attachment, GroupId, InboxProjection, RowId, StatedGroup, StatedRow};
+
+#[test]
+fn before_anything_is_said_the_inbox_is_empty_and_names_its_sources() {
+    let desk = Scene::desk();
+
+    assert_eq!(
+        Outline(desk.inbox()).to_string(),
+        "\
+Sessions: waiting
+Example: waiting
+"
+    );
+}
+
+#[test]
+fn a_row_needs_a_name_and_a_title_and_nothing_else() {
+    let scene = Scene::new();
+    let mut desk = Scene::desk();
+    let in_a_group = StatedRow {
+        group: Some(StatedGroup {
+            id: GroupId::new("notes"),
+            title: Some("Notes".to_owned()),
+        }),
+        badges: vec!["new".to_owned()],
+        ..StatedRow::new(RowId::new("note:2"), "call the plumber")
+    };
+
+    desk.state(
+        &Scene::sessions(),
+        scene.rows(
+            0,
+            vec![StatedRow::new(RowId::new("note:1"), "read me"), in_a_group],
+        ),
+        scene.at(0),
+    );
+
+    assert_eq!(
+        Outline(desk.inbox()).to_string(),
+        "\
+Sessions: current at 2026-11-30T09:00:00Z
+Example: waiting
+no title ()
+  read me
+Notes (notes)
+  call the plumber [new]
+"
+    );
+}
+
+#[test]
+fn a_row_that_names_a_branch_gets_its_pull_request_and_a_pull_request_with_no_checkout_an_item() {
+    let scene = Scene::new();
+    let widgets = scene.widgets();
+    let gadgets = scene.gadgets();
+    let mut desk = Scene::desk();
+    let asks_my_review = PullRequestSummary {
+        concern: Some(Concern::AsksMyReview),
+        ..scene.pull_request(&gadgets, 7, "feature/theirs", DEFAULT_BRANCH)
+    };
+    let a_draft = PullRequestSummary {
+        draft: true,
+        ..scene.pull_request(&widgets, 1, "feature/one", DEFAULT_BRANCH)
+    };
+
+    desk.state(
+        &Scene::sessions(),
+        scene.rows(
+            0,
+            vec![
+                scene.worktree(&widgets, DEFAULT_BRANCH),
+                scene.worktree(&widgets, "feature/one"),
+            ],
+        ),
+        scene.at(0),
+    );
+    desk.handle(
+        Input::Delivered(scene.delivery(vec![
+            a_draft,
+            scene.pull_request(&widgets, 2, "feature/elsewhere", DEFAULT_BRANCH),
+            asks_my_review,
+        ])),
+        scene.at(1),
+    );
+
+    assert_eq!(
+        Outline(desk.inbox()).to_string(),
+        "\
+Sessions: current at 2026-11-30T09:00:00Z
+Example: current at 2026-11-30T09:01:00Z
+acme/widgets (project:widgets)
+  main | worktree /work/widgets/main | branch main
+  feature/one | worktree /work/widgets/feature/one | branch feature/one onto main | pr #1 draft
+  change 2 | branch feature/elsewhere onto main | pr #2
+acme/gadgets (repository:example.com/acme/gadgets)
+  change 7 | branch feature/theirs onto main | pr #7
+",
+        "one is in the group that holds a checkout of its repository, and one in a group named after its repository"
+    );
+}
+
+#[test]
+fn a_pull_request_is_attached_to_its_row_whichever_of_the_two_is_said_first() {
+    let scene = Scene::new();
+    let widgets = scene.widgets();
+    let stated = || scene.rows(0, vec![scene.worktree(&widgets, "feature/one")]);
+    let delivered = || {
+        Input::Delivered(scene.delivery(vec![scene.pull_request(
+            &widgets,
+            1,
+            "feature/one",
+            DEFAULT_BRANCH,
+        )]))
+    };
+
+    let mut row_first = Scene::desk();
+    row_first.state(&Scene::sessions(), stated(), scene.at(1));
+    row_first.handle(delivered(), scene.at(1));
+    let mut pull_request_first = Scene::desk();
+    pull_request_first.handle(delivered(), scene.at(1));
+    assert_eq!(
+        Outline(pull_request_first.inbox()).to_string(),
+        "\
+Sessions: waiting
+Example: current at 2026-11-30T09:01:00Z
+acme/widgets (repository:example.com/acme/widgets)
+  change 1 | branch feature/one onto main | pr #1
+",
+        "until a checkout has its branch, the pull request has an item of its own"
+    );
+    pull_request_first.state(&Scene::sessions(), stated(), scene.at(1));
+
+    assert_eq!(row_first.inbox(), pull_request_first.inbox());
+    assert_eq!(
+        Outline(row_first.inbox()).to_string(),
+        "\
+Sessions: current at 2026-11-30T09:00:00Z
+Example: current at 2026-11-30T09:01:00Z
+acme/widgets (project:widgets)
+  feature/one | worktree /work/widgets/feature/one | branch feature/one onto main | pr #1
+"
+    );
+}
+
+#[test]
+fn the_same_rows_twice_change_nothing_and_an_older_set_is_left_out() {
+    let scene = Scene::new();
+    let widgets = scene.widgets();
+    let mut desk = Scene::desk();
+    let stated = || scene.rows(5, vec![scene.worktree(&widgets, "feature/one")]);
+
+    desk.state(&Scene::sessions(), stated(), scene.at(5));
+    let first = desk.inbox().clone();
+    desk.state(&Scene::sessions(), stated(), scene.at(6));
+    desk.state(&Scene::sessions(), scene.rows(4, Vec::new()), scene.at(7));
+    assert_eq!(*desk.inbox(), first);
+
+    desk.state(&Scene::sessions(), scene.rows(8, Vec::new()), scene.at(9));
+    assert_eq!(
+        Outline(desk.inbox()).to_string(),
+        "\
+Sessions: current at 2026-11-30T09:08:00Z
+Example: waiting
+"
+    );
+}
+
+#[test]
+fn each_source_states_its_own_rows_and_one_that_the_inbox_does_not_have_states_none() {
+    let scene = Scene::new();
+    let notes = SourceId::new("notes");
+    let mut desk = Desk::new(
+        [
+            (Scene::sessions(), "Sessions".to_owned()),
+            (notes.clone(), "Notes".to_owned()),
+        ],
+        [],
+    );
+    desk.state(
+        &Scene::sessions(),
+        scene.rows(
+            0,
+            vec![StatedRow::new(RowId::new("session:1"), "a session")],
+        ),
+        scene.at(0),
+    );
+    desk.state(
+        &notes.clone(),
+        scene.rows(1, vec![StatedRow::new(RowId::new("note:1"), "a note")]),
+        scene.at(1),
+    );
+
+    let before = desk.inbox().clone();
+    desk.state(
+        &SourceId::new("nobody"),
+        scene.rows(2, vec![StatedRow::new(RowId::new("stray"), "a stray")]),
+        scene.at(2),
+    );
+    assert_eq!(*desk.inbox(), before);
+    desk.state(&notes, scene.rows(3, Vec::new()), scene.at(3));
+
+    assert_eq!(
+        Outline(desk.inbox()).to_string(),
+        "\
+Notes: current at 2026-11-30T09:03:00Z
+Sessions: current at 2026-11-30T09:00:00Z
+no title ()
+  a session
+"
+    );
+}
+
+#[test]
+fn the_stack_of_a_row_s_branch_hangs_under_it_and_a_change_outside_it_has_an_item_of_its_own() {
+    let scene = Scene::new();
+    let widgets = scene.widgets();
+    let mut desk = Scene::desk();
+
+    desk.state(
+        &Scene::sessions(),
+        scene.rows(0, vec![scene.worktree(&widgets, "feature/two")]),
+        scene.at(0),
+    );
+    desk.handle(
+        Input::Delivered(scene.delivery(vec![
+            scene.pull_request(&widgets, 1, "feature/one", DEFAULT_BRANCH),
+            scene.pull_request(&widgets, 2, "feature/two", "feature/one"),
+            scene.pull_request(&widgets, 3, "feature/three", "feature/two"),
+            scene.pull_request(&widgets, 4, "feature/four", "feature/three"),
+            scene.pull_request(&widgets, 5, "feature/beside", "feature/two"),
+            scene.pull_request(&widgets, 6, "feature/elsewhere", DEFAULT_BRANCH),
+        ])),
+        scene.at(0),
+    );
+
+    assert_eq!(
+        Outline(desk.inbox()).to_string(),
+        "\
+Sessions: current at 2026-11-30T09:00:00Z
+Example: current at 2026-11-30T09:00:00Z
+acme/widgets (project:widgets)
+  feature/two | worktree /work/widgets/feature/two | branch feature/two onto feature/one | pr #2 | stack 2/5
+    change 1 | branch feature/one onto main | pr #1 | stack 1/5
+    change 3 | branch feature/three onto feature/two | pr #3 | stack 3/5
+      change 4 | branch feature/four onto feature/three | pr #4 | stack 4/5
+    change 5 | branch feature/beside onto feature/two | pr #5 | stack 5/5
+  change 6 | branch feature/elsewhere onto main | pr #6
+"
+    );
+}
+
+#[test]
+fn a_row_under_another_is_listed_under_the_branch_of_the_stack_that_it_names() {
+    let scene = Scene::new();
+    let widgets = scene.widgets();
+    let mut desk = Scene::desk();
+    let of_a_session = StatedRow {
+        attachments: [
+            vec![Attachment::Session {
+                id: SessionId::from("a1b2c3d4"),
+            }],
+            scene.worktree(&widgets, "feature/one").attachments,
+        ]
+        .concat(),
+        ..scene.worktree(&widgets, "feature/one")
+    };
+    let started_by_it = StatedRow {
+        parent: Some(of_a_session.id.clone()),
+        attachments: vec![Attachment::Branch {
+            change: scene.change(&widgets, "feature/two"),
+            base: Some(BranchName::new("feature/one").unwrap()),
+        }],
+        ..StatedRow::new(RowId::new("worktree:agent"), "an agent")
+    };
+    let a_note = StatedRow {
+        parent: Some(of_a_session.id.clone()),
+        ..StatedRow::new(RowId::new("note:1"), "a note")
+    };
+
+    desk.state(
+        &Scene::sessions(),
+        scene.rows(0, vec![a_note, started_by_it, of_a_session]),
+        scene.at(0),
+    );
+    desk.handle(
+        Input::Delivered(scene.delivery(vec![scene.pull_request(
+            &widgets,
+            1,
+            "feature/one",
+            DEFAULT_BRANCH,
+        )])),
+        scene.at(0),
+    );
+
+    assert_eq!(
+        Outline(desk.inbox()).to_string(),
+        "\
+Sessions: current at 2026-11-30T09:00:00Z
+Example: current at 2026-11-30T09:00:00Z
+acme/widgets (project:widgets)
+  feature/one | session a1b2c3d4 | worktree /work/widgets/feature/one | branch feature/one onto main | pr #1 | stack 1/2
+    feature/two | branch feature/two onto feature/one | stack 2/2
+      an agent | branch feature/two onto feature/one | stack 2/2
+    a note
+"
+    );
+}
+
+#[test]
+fn the_place_in_a_stack_is_the_forge_s_where_the_forge_keeps_the_stack() {
+    let scene = Scene::new();
+    let widgets = scene.widgets();
+    let mut desk = Scene::desk();
+    let kept = |position| {
+        Some(ForgeStack {
+            id: "stack-7".to_owned(),
+            position,
+            size: 3,
+        })
+    };
+    let first_of_three = PullRequestSummary {
+        stack: kept(1),
+        ..scene.pull_request(&widgets, 1, "feature/one", DEFAULT_BRANCH)
+    };
+    let second_of_three = PullRequestSummary {
+        stack: kept(2),
+        ..scene.pull_request(&widgets, 2, "feature/two", "feature/one")
+    };
+
+    desk.state(
+        &Scene::sessions(),
+        scene.rows(0, vec![scene.worktree(&widgets, "feature/one")]),
+        scene.at(0),
+    );
+    desk.handle(
+        Input::Delivered(scene.delivery(vec![first_of_three, second_of_three])),
+        scene.at(0),
+    );
+
+    assert_eq!(
+        Outline(desk.inbox()).to_string(),
+        "\
+Sessions: current at 2026-11-30T09:00:00Z
+Example: current at 2026-11-30T09:00:00Z
+acme/widgets (project:widgets)
+  feature/one | worktree /work/widgets/feature/one | branch feature/one onto main | pr #1 | stack 1/3 of stack-7
+    change 2 | branch feature/two onto feature/one | pr #2 | stack 2/3 of stack-7
+",
+        "the third of the stack concerns nobody here, and the forge still counts it"
+    );
+}
+
+#[test]
+fn a_branch_that_is_in_no_stack_has_no_place_in_one() {
+    let scene = Scene::new();
+    let widgets = scene.widgets();
+    let mut desk = Scene::desk();
+
+    desk.state(
+        &Scene::sessions(),
+        scene.rows(
+            0,
+            vec![
+                scene.worktree(&widgets, DEFAULT_BRANCH),
+                scene.worktree(&widgets, "feature/one"),
+            ],
+        ),
+        scene.at(0),
+    );
+    desk.handle(
+        Input::Delivered(scene.delivery(vec![scene.pull_request(
+            &widgets,
+            1,
+            "feature/one",
+            DEFAULT_BRANCH,
+        )])),
+        scene.at(0),
+    );
+
+    let places = desk
+        .inbox()
+        .rows()
+        .flat_map(|row| &row.attachments)
+        .filter(|attachment| matches!(attachment, Attachment::Stack(_)))
+        .count();
+    assert_eq!(places, 0);
+}
+
+#[test]
+fn nothing_is_stacked_on_a_branch_whose_base_is_not_known() {
+    let scene = Scene::new();
+    let widgets = scene.widgets();
+    let mut desk = Scene::desk();
+    let mut started_from_scratch = scene.worktree(&widgets, "feature/on-scratch");
+    started_from_scratch.attachments[1] = Attachment::Branch {
+        change: scene.change(&widgets, "feature/on-scratch"),
+        base: Some(BranchName::new("scratch").unwrap()),
+    };
+
+    desk.state(
+        &Scene::sessions(),
+        scene.rows(
+            0,
+            vec![
+                scene.worktree(&widgets, DEFAULT_BRANCH),
+                scene.worktree(&widgets, "feature/one"),
+                scene.worktree(&widgets, "scratch"),
+                started_from_scratch,
+            ],
+        ),
+        scene.at(0),
+    );
+    desk.handle(
+        Input::Delivered(scene.delivery(vec![scene.pull_request(
+            &widgets,
+            1,
+            "feature/one",
+            DEFAULT_BRANCH,
+        )])),
+        scene.at(0),
+    );
+
+    assert_eq!(
+        Outline(desk.inbox()).to_string(),
+        "\
+Sessions: current at 2026-11-30T09:00:00Z
+Example: current at 2026-11-30T09:00:00Z
+acme/widgets (project:widgets)
+  main | worktree /work/widgets/main | branch main
+  feature/one | worktree /work/widgets/feature/one | branch feature/one onto main | pr #1
+  scratch | worktree /work/widgets/scratch | branch scratch
+  feature/on-scratch | worktree /work/widgets/feature/on-scratch | branch feature/on-scratch onto scratch
+"
+    );
+}
+
+#[test]
+fn a_row_whose_parent_nobody_states_or_leads_back_to_it_is_listed_in_its_group() {
+    let scene = Scene::new();
+    let mut desk = Scene::desk();
+    let under = |id: &str, parent: &str| StatedRow {
+        parent: Some(RowId::new(parent)),
+        ..StatedRow::new(RowId::new(id), id)
+    };
+
+    desk.state(
+        &Scene::sessions(),
+        scene.rows(
+            0,
+            vec![
+                under("one", "two"),
+                under("two", "one"),
+                under("orphan", "nobody"),
+                under("child", "orphan"),
+            ],
+        ),
+        scene.at(0),
+    );
+
+    assert_eq!(
+        Outline(desk.inbox()).to_string(),
+        "\
+Sessions: current at 2026-11-30T09:00:00Z
+Example: waiting
+no title ()
+  one
+  two
+  orphan
+    child
+"
+    );
+}
+
+#[test]
+fn of_two_rows_with_one_name_the_one_stated_first_is_the_row() {
+    let scene = Scene::new();
+    let mut desk = Scene::desk();
+
+    desk.state(
+        &Scene::sessions(),
+        scene.rows(
+            0,
+            vec![
+                StatedRow::new(RowId::new("note:1"), "the first"),
+                StatedRow::new(RowId::new("note:1"), "the second"),
+            ],
+        ),
+        scene.at(0),
+    );
+
+    let titles: Vec<&str> = desk.inbox().rows().map(|row| row.title.as_str()).collect();
+    assert_eq!(titles, ["the first"]);
+}
+
+#[test]
+fn a_pull_request_from_a_fork_is_not_attached_and_of_two_from_one_branch_the_lowest_number_is() {
+    let scene = Scene::new();
+    let widgets = scene.widgets();
+    let mut desk = Scene::desk();
+    let same_branch_in_a_fork = PullRequestSummary {
+        from_fork: true,
+        concern: Some(Concern::AsksMyReview),
+        ..scene.pull_request(&widgets, 2, "feature/one", DEFAULT_BRANCH)
+    };
+    desk.state(
+        &Scene::sessions(),
+        scene.rows(0, vec![scene.worktree(&widgets, "feature/one")]),
+        scene.at(0),
+    );
+
+    desk.handle(
+        Input::Delivered(scene.delivery(vec![
+            same_branch_in_a_fork,
+            scene.pull_request(&widgets, 8, "feature/one", "release"),
+            scene.pull_request(&widgets, 4, "feature/one", DEFAULT_BRANCH),
+        ])),
+        scene.at(0),
+    );
+
+    assert_eq!(
+        Outline(desk.inbox()).to_string(),
+        "\
+Sessions: current at 2026-11-30T09:00:00Z
+Example: current at 2026-11-30T09:00:00Z
+acme/widgets (project:widgets)
+  feature/one | worktree /work/widgets/feature/one | branch feature/one onto main | pr #4
+"
+    );
+}
+
+#[test]
+fn a_cycle_of_branches_is_cut_at_the_one_that_sorts_first() {
+    let scene = Scene::new();
+    let widgets = scene.widgets();
+    let mut desk = Scene::desk();
+    desk.state(
+        &Scene::sessions(),
+        scene.rows(0, vec![scene.worktree(&widgets, "feature/a")]),
+        scene.at(0),
+    );
+
+    desk.handle(
+        Input::Delivered(scene.delivery(vec![
+            scene.pull_request(&widgets, 2, "feature/b", "feature/a"),
+            scene.pull_request(&widgets, 1, "feature/a", "feature/c"),
+            scene.pull_request(&widgets, 3, "feature/c", "feature/b"),
+        ])),
+        scene.at(0),
+    );
+
+    assert_eq!(
+        Outline(desk.inbox()).to_string(),
+        "\
+Sessions: current at 2026-11-30T09:00:00Z
+Example: current at 2026-11-30T09:00:00Z
+acme/widgets (project:widgets)
+  feature/a | worktree /work/widgets/feature/a | branch feature/a onto feature/c | pr #1 | stack 1/3
+    change 2 | branch feature/b onto feature/a | pr #2 | stack 2/3
+      change 3 | branch feature/c onto feature/b | pr #3 | stack 3/3
+"
+    );
+}
+
+#[test]
+fn a_checkout_that_goes_while_its_pull_request_stays_leaves_its_change_in_the_stack_of_another() {
+    let scene = Scene::new();
+    let widgets = scene.widgets();
+    let mut desk = Scene::desk();
+    desk.state(
+        &Scene::sessions(),
+        scene.rows(
+            0,
+            vec![
+                scene.worktree(&widgets, "feature/one"),
+                scene.worktree(&widgets, "feature/two"),
+            ],
+        ),
+        scene.at(0),
+    );
+    desk.handle(
+        Input::Delivered(scene.delivery(vec![
+            scene.pull_request(&widgets, 1, "feature/one", DEFAULT_BRANCH),
+            scene.pull_request(&widgets, 2, "feature/two", "feature/one"),
+        ])),
+        scene.at(0),
+    );
+
+    let removed = desk.state(
+        &Scene::sessions(),
+        scene.rows(1, vec![scene.worktree(&widgets, "feature/two")]),
+        scene.at(1),
+    );
+
+    assert_eq!(removed, [], "the change is still known: its forge has it");
+    assert_eq!(
+        Outline(desk.inbox()).to_string(),
+        "\
+Sessions: current at 2026-11-30T09:01:00Z
+Example: current at 2026-11-30T09:00:00Z
+acme/widgets (project:widgets)
+  feature/two | worktree /work/widgets/feature/two | branch feature/two onto feature/one | pr #2 | stack 2/2
+    change 1 | branch feature/one onto main | pr #1 | stack 1/2
+"
+    );
+}
+
+#[test]
+fn of_the_changes_with_no_checkout_in_one_stack_the_one_nearest_to_the_root_gets_the_item() {
+    let scene = Scene::new();
+    let widgets = scene.widgets();
+    let mut desk = Scene::desk();
+
+    desk.handle(
+        Input::Delivered(scene.delivery(vec![
+            scene.pull_request(&widgets, 3, "feature/three", "feature/one"),
+            scene.pull_request(&widgets, 2, "feature/two", "feature/one"),
+            scene.pull_request(&widgets, 1, "feature/one", DEFAULT_BRANCH),
+        ])),
+        scene.at(0),
+    );
+
+    assert_eq!(
+        Outline(desk.inbox()).to_string(),
+        "\
+Sessions: waiting
+Example: current at 2026-11-30T09:00:00Z
+acme/widgets (repository:example.com/acme/widgets)
+  change 1 | branch feature/one onto main | pr #1 | stack 1/3
+    change 2 | branch feature/two onto feature/one | pr #2 | stack 2/3
+    change 3 | branch feature/three onto feature/one | pr #3 | stack 3/3
+"
+    );
+}
+
+#[test]
+fn a_change_in_the_stack_of_an_item_gets_no_item_and_one_beside_that_stack_does() {
+    let scene = Scene::new();
+    let widgets = scene.widgets();
+    let mut desk = Scene::desk();
+    desk.state(
+        &Scene::sessions(),
+        scene.rows(0, vec![scene.worktree(&widgets, "feature/two")]),
+        scene.at(0),
+    );
+
+    desk.handle(
+        Input::Delivered(scene.delivery(vec![
+            scene.pull_request(&widgets, 1, "feature/one", DEFAULT_BRANCH),
+            scene.pull_request(&widgets, 2, "feature/two", "feature/one"),
+            scene.pull_request(&widgets, 3, "feature/three", "feature/one"),
+        ])),
+        scene.at(0),
+    );
+
+    assert_eq!(
+        Outline(desk.inbox()).to_string(),
+        "\
+Sessions: current at 2026-11-30T09:00:00Z
+Example: current at 2026-11-30T09:00:00Z
+acme/widgets (project:widgets)
+  feature/two | worktree /work/widgets/feature/two | branch feature/two onto feature/one | pr #2 | stack 2/3
+    change 1 | branch feature/one onto main | pr #1 | stack 1/3
+  change 3 | branch feature/three onto feature/one | pr #3 | stack 3/3
+    change 1 | branch feature/one onto main | pr #1 | stack 1/3
+",
+        "the change below both is listed in the stack of each, and has no item"
+    );
+}
+
+#[test]
+fn no_two_rows_have_one_name_also_where_a_change_is_listed_in_two_stacks() {
+    let scene = Scene::new();
+    let widgets = scene.widgets();
+    let mut desk = Scene::desk();
+    desk.state(
+        &Scene::sessions(),
+        scene.rows(0, vec![scene.worktree(&widgets, "feature/two")]),
+        scene.at(0),
+    );
+    desk.handle(
+        Input::Delivered(scene.delivery(vec![
+            scene.pull_request(&widgets, 1, "feature/one", DEFAULT_BRANCH),
+            scene.pull_request(&widgets, 2, "feature/two", "feature/one"),
+            scene.pull_request(&widgets, 3, "feature/three", "feature/one"),
+        ])),
+        scene.at(0),
+    );
+
+    let names: Vec<&str> = desk.inbox().rows().map(|row| row.id.as_str()).collect();
+
+    assert_eq!(
+        names,
+        [
+            "worktree:/work/widgets/feature/two",
+            "worktree:/work/widgets/feature/two/feature/one",
+            "change:example.com/acme/widgets:feature/three",
+            "change:example.com/acme/widgets:feature/three/feature/one",
+        ]
+    );
+}
+
+#[test]
+fn a_pull_request_that_is_merged_leaves_its_row_and_one_with_no_checkout_takes_its_item() {
+    let scene = Scene::new();
+    let widgets = scene.widgets();
+    let mut desk = Scene::desk();
+    desk.state(
+        &Scene::sessions(),
+        scene.rows(0, vec![scene.worktree(&widgets, "feature/one")]),
+        scene.at(0),
+    );
+    desk.handle(
+        Input::Delivered(scene.delivery(vec![
+            scene.pull_request(&widgets, 1, "feature/one", DEFAULT_BRANCH),
+            scene.pull_request(&widgets, 2, "feature/two", DEFAULT_BRANCH),
+        ])),
+        scene.at(1),
+    );
+
+    desk.handle(Input::Delivered(scene.delivery(Vec::new())), scene.at(2));
+
+    assert_eq!(
+        Outline(desk.inbox()).to_string(),
+        "\
+Sessions: current at 2026-11-30T09:00:00Z
+Example: current at 2026-11-30T09:02:00Z
+acme/widgets (project:widgets)
+  feature/one | worktree /work/widgets/feature/one | branch feature/one
+"
+    );
+}
+
+#[test]
+fn the_inbox_is_another_one_only_when_what_it_heard_changes_what_it_shows() {
+    let scene = Scene::new();
+    let widgets = scene.widgets();
+    let review = Review::new(ReviewConfig::new([(Scene::host(), "Example".to_owned())]));
+    let mut inbox = InboxProjection::new(
+        [(Scene::sessions(), "Sessions".to_owned())],
+        review.changes(),
+    );
+    assert_eq!(
+        inbox.settle(review.changes()).inbox,
+        None,
+        "nothing was said"
+    );
+
+    inbox.stated(
+        &Scene::sessions(),
+        scene.rows(0, vec![scene.worktree(&widgets, "feature/one")]),
+    );
+    let stated = inbox.settle(review.changes()).inbox.cloned();
+    assert_eq!(stated.as_ref(), Some(inbox.inbox()));
+
+    inbox.heard(&ReviewEvent::ChangeAppeared {
+        change: scene.change(&widgets, "feature/elsewhere"),
+    });
+    assert_eq!(
+        inbox.settle(review.changes()).inbox,
+        None,
+        "review holds no such change, so no item shows anything of it"
+    );
+}
+
+#[test]
+fn a_forge_that_stops_answering_says_why_and_keeps_what_it_said_last() {
+    let scene = Scene::new();
+    let widgets = scene.widgets();
+    let mut desk = Scene::desk();
+    let delivery = scene.delivery(vec![scene.pull_request(
+        &widgets,
+        1,
+        "feature/one",
+        DEFAULT_BRANCH,
+    )]);
+    desk.state(
+        &Scene::sessions(),
+        scene.rows(0, vec![scene.worktree(&widgets, "feature/one")]),
+        scene.at(0),
+    );
+    desk.handle(Input::Delivered(delivery.clone()), scene.at(2));
+
+    let unreachable = Input::FeedFailed {
+        host: Scene::host(),
+        error: FeedError::Unreachable {
+            reason: "connection refused".into(),
+        },
+    };
+    desk.handle(unreachable.clone(), scene.at(3));
+    desk.handle(unreachable, scene.at(4));
+    assert_eq!(
+        Outline(desk.inbox()).to_string(),
+        "\
+Sessions: current at 2026-11-30T09:00:00Z
+Example: old since 2026-11-30T09:03:00Z: the forge cannot be reached: connection refused
+acme/widgets (project:widgets)
+  feature/one | worktree /work/widgets/feature/one | branch feature/one onto main | pr #1
+"
+    );
+
+    desk.handle(Input::Delivered(delivery), scene.at(5));
+    assert_eq!(
+        desk.inbox().sources[1].status,
+        SourceStatus::Current { at: scene.at(5) }
+    );
+}
+
+#[test]
+fn a_forge_that_fails_before_it_ever_answered_says_why_on_an_empty_inbox() {
+    let scene = Scene::new();
+    let mut desk = Scene::desk();
+
+    desk.handle(
+        Input::FeedFailed {
+            host: Scene::host(),
+            error: FeedError::NotSignedIn,
+        },
+        scene.at(1),
+    );
+
+    assert_eq!(
+        Outline(desk.inbox()).to_string(),
+        "\
+Sessions: waiting
+Example: old since 2026-11-30T09:01:00Z: not signed in to the forge
+"
+    );
+}
+
+#[test]
+fn a_delivery_replaces_the_whole_of_its_forge_and_leaves_another_forge_alone() {
+    let scene = Scene::new();
+    let widgets = scene.widgets();
+    let gadgets = scene.gadgets();
+    let tools: Repository = "elsewhere.org/acme/tools".parse().unwrap();
+    let elsewhere = ForgeHost::of(&tools);
+    let mut desk = Desk::new(
+        [(Scene::sessions(), "Sessions".to_owned())],
+        [
+            (Scene::host(), "Example".to_owned()),
+            (elsewhere.clone(), "Elsewhere".to_owned()),
+        ],
+    );
+    desk.state(
+        &Scene::sessions(),
+        scene.rows(
+            0,
+            vec![
+                scene.worktree(&widgets, "feature/widget"),
+                scene.worktree(&gadgets, "feature/gadget"),
+                scene.worktree(&tools, "feature/tool"),
+            ],
+        ),
+        scene.at(0),
+    );
+    desk.handle(
+        Input::Delivered(scene.delivery(vec![
+            scene.pull_request(&widgets, 1, "feature/widget", DEFAULT_BRANCH),
+            scene.pull_request(&gadgets, 1, "feature/gadget", DEFAULT_BRANCH),
+        ])),
+        scene.at(0),
+    );
+    desk.handle(
+        Input::Delivered(Delivery {
+            host: elsewhere,
+            pull_requests: vec![scene.pull_request(&tools, 1, "feature/tool", DEFAULT_BRANCH)],
+        }),
+        scene.at(1),
+    );
+
+    desk.handle(
+        Input::Delivered(scene.delivery(vec![scene.pull_request(
+            &widgets,
+            1,
+            "feature/widget",
+            DEFAULT_BRANCH,
+        )])),
+        scene.at(2),
+    );
+
+    assert_eq!(
+        Outline(desk.inbox()).to_string(),
+        "\
+Sessions: current at 2026-11-30T09:00:00Z
+Elsewhere: current at 2026-11-30T09:01:00Z
+Example: current at 2026-11-30T09:02:00Z
+acme/gadgets (project:gadgets)
+  feature/gadget | worktree /work/gadgets/feature/gadget | branch feature/gadget
+acme/tools (project:tools)
+  feature/tool | worktree /work/tools/feature/tool | branch feature/tool onto main | pr #1
+acme/widgets (project:widgets)
+  feature/widget | worktree /work/widgets/feature/widget | branch feature/widget onto main | pr #1
+"
+    );
+}
+
+#[test]
+fn a_forge_delivers_its_own_repositories_and_a_host_without_a_forge_delivers_nothing() {
+    let scene = Scene::new();
+    let widgets = scene.widgets();
+    let tools: Repository = "elsewhere.org/acme/tools".parse().unwrap();
+    let mut desk = Scene::desk();
+    desk.state(
+        &Scene::sessions(),
+        scene.rows(0, vec![scene.worktree(&tools, "feature/tool")]),
+        scene.at(0),
+    );
+
+    let before = desk.inbox().clone();
+    desk.handle(
+        Input::Delivered(Delivery {
+            host: ForgeHost::of(&tools),
+            pull_requests: vec![scene.pull_request(&tools, 1, "feature/tool", DEFAULT_BRANCH)],
+        }),
+        scene.at(0),
+    );
+    assert_eq!(*desk.inbox(), before);
+
+    desk.handle(
+        Input::Delivered(scene.delivery(vec![
+            scene.pull_request(&widgets, 1, "feature/widget", DEFAULT_BRANCH),
+            scene.pull_request(&tools, 1, "feature/tool", DEFAULT_BRANCH),
+        ])),
+        scene.at(1),
+    );
+    assert_eq!(
+        Outline(desk.inbox()).to_string(),
+        "\
+Sessions: current at 2026-11-30T09:00:00Z
+Example: current at 2026-11-30T09:01:00Z
+acme/tools (project:tools)
+  feature/tool | worktree /work/tools/feature/tool | branch feature/tool
+acme/widgets (repository:example.com/acme/widgets)
+  change 1 | branch feature/widget onto main | pr #1
+",
+        "the pull request of a repository on another host is none of this forge's"
+    );
+}

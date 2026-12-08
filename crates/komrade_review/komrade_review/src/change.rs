@@ -8,7 +8,7 @@ use crate::vocabulary::BranchName;
 
 /// A change, by its repository and its branch. It is the same on every machine.
 ///
-/// It is what a pull request, a diff, a mark and a review hang off, and what joins a row of the inbox to them.
+/// It is what a pull request, a diff, a mark and a review hang off.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ChangeId {
     pub repository: Repository,

@@ -4,8 +4,8 @@ use chrono::TimeZone;
 use komrade_control_api::{Revision, RunId, Snapshot, StreamMessage, Subject};
 use komrade_review_api::{
     Change, ChangeContent, ChangeFiles, ChangeName, ChangeSummary, ChangedFile, Checks, Commit,
-    Concern, ContentChange, FetchFailure, FileStatus, FilesAtHead, PullRequest, Review, Source,
-    SourceStatus, StackPlace, Timestamp,
+    Concern, ContentChange, FetchFailure, FileStatus, FilesAtHead, HeadAt, Heads, HeadsNow,
+    PullRequest, ReadState, Review, Source, SourceStatus, StackPlace, Timestamp, Unread,
 };
 use serde_json::{Value, json};
 
@@ -28,6 +28,7 @@ rename to docs/new.md
 ";
 const NINE_O_CLOCK: &str = "2026-11-30T09:00:00Z";
 const RUN: &str = "9f86d081884c7d65";
+const NEW_COMMITS: u32 = 2;
 
 type ChangeMessage = StreamMessage<ChangeContent, ContentChange>;
 
@@ -89,6 +90,21 @@ fn summary_json() -> Value {
             "status": { "status": "current", "at": NINE_O_CLOCK },
         },
     })
+}
+
+/// The heads of `feature/one`: its pull request at [`HEAD`], as its forge said at nine, and no checkout.
+fn heads() -> Heads {
+    Heads {
+        local: None,
+        pushed: Some(HeadAt {
+            commit: HEAD.into(),
+            at: nine_o_clock(),
+        }),
+    }
+}
+
+fn heads_json() -> Value {
+    json!({ "local": null, "pushed": { "commit": HEAD, "at": NINE_O_CLOCK } })
 }
 
 /// The commits and the files of the change at [`HEAD`]: one commit, which moved one file.
@@ -157,10 +173,11 @@ fn with(mut value: Value, more: Value) -> Value {
 }
 
 #[test]
-fn a_change_is_a_subject_of_review_named_by_its_repository_and_its_branch() {
+fn a_change_is_a_subject_of_review_named_by_its_repository_its_branch_and_the_head_that_counts() {
     let name = ChangeName {
         repository: WIDGETS.parse().unwrap(),
         branch: BRANCH.into(),
+        unread: Unread::Local,
     };
 
     let query = serde_urlencoded::to_string(&name).unwrap();
@@ -172,11 +189,20 @@ fn a_change_is_a_subject_of_review_named_by_its_repository_and_its_branch() {
     );
     assert_eq!(
         query,
-        "repository=example.com%2Facme%2Fwidgets&branch=feature%2Fone"
+        "repository=example.com%2Facme%2Fwidgets&branch=feature%2Fone&unread=local"
     );
     assert_eq!(
         serde_urlencoded::from_str::<ChangeName>(&query).unwrap(),
         name
+    );
+    assert_eq!(
+        serde_urlencoded::from_str::<ChangeName>(
+            "repository=example.com%2Facme%2Fwidgets&branch=feature%2Fone"
+        )
+        .unwrap()
+        .unread,
+        Unread::Pushed,
+        "a query that names no head counts the pushed one"
     );
 }
 
@@ -196,6 +222,10 @@ fn a_snapshot_holds_what_the_inbox_says_of_the_change_as_keys_of_its_own() {
         revision: Revision::new(3),
         state: ChangeContent {
             summary: summary(),
+            heads: heads(),
+            state: Some(ReadState::Unread {
+                new: Some(NEW_COMMITS),
+            }),
             files: files(),
         },
     });
@@ -206,7 +236,15 @@ fn a_snapshot_holds_what_the_inbox_says_of_the_change_as_keys_of_its_own() {
             "message": "snapshot",
             "run": RUN,
             "revision": 3,
-            "state": with(summary_json(), json!({ "files": files_json() })),
+            "state": with(
+                summary_json(),
+                json!({
+                    "heads": heads_json(),
+                    "state": "unread",
+                    "new": NEW_COMMITS,
+                    "files": files_json(),
+                })
+            ),
         })
     );
 }
@@ -226,6 +264,7 @@ fn a_change_with_no_pull_request_and_no_forge_says_so_with_nulls() {
             "pull_request": null,
             "stack": null,
             "forge": null,
+            "heads": { "local": null, "pushed": null },
             "files": { "state": "no-pull-request" },
         })
     );
@@ -317,6 +356,13 @@ fn a_change_of_the_stream_says_what_one_part_is_now_or_that_the_change_left() {
         revision: Revision::new(5),
         change: ContentChange::Left,
     });
+    let heads_changed: ChangeMessage = StreamMessage::Change(komrade_control_api::Change {
+        revision: Revision::new(6),
+        change: ContentChange::HeadsChanged(HeadsNow {
+            heads: heads(),
+            state: Some(ReadState::Read),
+        }),
+    });
 
     assert_eq!(
         round_trip(&pull_request_changed),
@@ -330,6 +376,14 @@ fn a_change_of_the_stream_says_what_one_part_is_now_or_that_the_change_left() {
         round_trip(&left),
         json!({ "message": "change", "revision": 5, "change": { "change": "left" } })
     );
+    assert_eq!(
+        round_trip(&heads_changed),
+        json!({
+            "message": "change",
+            "revision": 6,
+            "change": { "change": "heads-changed", "heads": heads_json(), "state": "read" },
+        })
+    );
 }
 
 #[test]
@@ -338,8 +392,14 @@ fn applying_a_change_replaces_its_part_and_a_change_that_left_holds_nothing() {
 
     content.apply(ContentChange::PullRequestChanged(Box::new(summary())));
     content.apply(ContentChange::FilesChanged(files()));
+    content.apply(ContentChange::HeadsChanged(HeadsNow {
+        heads: heads(),
+        state: Some(ReadState::Read),
+    }));
     let whole = ChangeContent {
         summary: summary(),
+        heads: heads(),
+        state: Some(ReadState::Read),
         files: files(),
     };
     assert_eq!(content, whole);
