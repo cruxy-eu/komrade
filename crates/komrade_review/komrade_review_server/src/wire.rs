@@ -87,7 +87,7 @@ pub(crate) fn content(content: &ChangeContent) -> api::ChangeContent {
     api::ChangeContent {
         summary: summary(&content.summary),
         heads: heads(&content.heads),
-        read: content.state.map(read_state),
+        state: content.state.map(read_state),
         files: files(&content.files),
     }
 }
@@ -118,7 +118,7 @@ pub(crate) fn content_change(update: &ChangeUpdate) -> api::ContentChange {
         ChangeUpdate::Files(now) => api::ContentChange::FilesChanged(files(now)),
         ChangeUpdate::Heads { heads, state } => api::ContentChange::HeadsChanged(api::HeadsNow {
             heads: self::heads(heads),
-            read: state.map(read_state),
+            state: state.map(read_state),
         }),
         ChangeUpdate::Left => api::ContentChange::Left,
     }
@@ -240,7 +240,7 @@ fn row(row: &Row) -> api::Row {
     api::Row {
         id: row.id.to_string(),
         title: row.title.clone(),
-        read: row.state.map(read_state),
+        state: row.state.map(read_state),
         badges: row.badges.clone(),
         attachments: row.attachments.iter().map(attachment).collect(),
         children: row.children.iter().map(self::row).collect(),

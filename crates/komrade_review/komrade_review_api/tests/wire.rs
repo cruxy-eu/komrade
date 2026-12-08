@@ -108,7 +108,7 @@ fn widgets() -> Group {
         rows: vec![Row {
             id: "worktree:/work/widgets/one".into(),
             title: "one".into(),
-            read: Some(ReadState::Unread {
+            state: Some(ReadState::Unread {
                 new: Some(NEW_COMMITS),
             }),
             badges: Vec::new(),
@@ -134,7 +134,7 @@ fn widgets() -> Group {
             children: vec![Row {
                 id: "worktree:/work/widgets/one/feature/two".into(),
                 title: "feature/two".into(),
-                read: Some(ReadState::Read),
+                state: Some(ReadState::Read),
                 badges: vec!["new".into()],
                 attachments: vec![
                     Attachment::Branch {
@@ -210,7 +210,7 @@ fn notes() -> Group {
         rows: vec![Row {
             id: "note:1".into(),
             title: "read me".into(),
-            read: None,
+            state: None,
             badges: Vec::new(),
             attachments: Vec::new(),
             children: Vec::new(),
@@ -368,9 +368,9 @@ fn the_inbox_is_a_subject_named_by_the_head_that_counts_and_the_pushed_one_when_
 fn a_row_with_nothing_to_read_says_no_state_and_an_unread_one_whose_count_is_not_known_no_new() {
     let mut row = widgets().rows.remove(0);
     row.children.clear();
-    row.read = None;
+    row.state = None;
     let mut unread = row.clone();
-    unread.read = Some(ReadState::Unread { new: None });
+    unread.state = Some(ReadState::Unread { new: None });
 
     let nothing = round_trip(&row);
     let not_counted = round_trip(&unread);

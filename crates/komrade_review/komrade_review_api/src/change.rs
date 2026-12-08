@@ -46,7 +46,7 @@ pub struct ChangeContent {
     /// How I stand with it, for the head that its stream was followed with, as `state` and `new`, as a row of the
     /// inbox says them. Neither is there when the change has no head to read.
     #[serde(flatten, default, skip_serializing_if = "Option::is_none")]
-    pub read: Option<ReadState>,
+    pub state: Option<ReadState>,
     /// Its commits and its files, or why they are not there.
     pub files: ChangeFiles,
 }
@@ -74,7 +74,7 @@ pub struct HeadAt {
 pub struct HeadsNow {
     pub heads: Heads,
     #[serde(flatten, default, skip_serializing_if = "Option::is_none")]
-    pub read: Option<ReadState>,
+    pub state: Option<ReadState>,
 }
 
 /// How the commits and the files of a change stand.
@@ -224,9 +224,9 @@ impl ChangeContent {
         match change {
             ContentChange::PullRequestChanged(summary) => self.summary = *summary,
             ContentChange::FilesChanged(files) => self.files = files,
-            ContentChange::HeadsChanged(HeadsNow { heads, read }) => {
+            ContentChange::HeadsChanged(HeadsNow { heads, state }) => {
                 self.heads = heads;
-                self.read = read;
+                self.state = state;
             }
             ContentChange::Left => *self = Self::default(),
         }

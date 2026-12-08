@@ -46,7 +46,7 @@ fn row(id: &str) -> Row {
     Row {
         id: id.to_owned(),
         title: id.to_owned(),
-        read: None,
+        state: None,
         badges: Vec::new(),
         attachments: Vec::new(),
         children: Vec::new(),

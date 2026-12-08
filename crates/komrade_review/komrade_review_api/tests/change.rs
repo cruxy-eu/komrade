@@ -223,7 +223,7 @@ fn a_snapshot_holds_what_the_inbox_says_of_the_change_as_keys_of_its_own() {
         state: ChangeContent {
             summary: summary(),
             heads: heads(),
-            read: Some(ReadState::Unread {
+            state: Some(ReadState::Unread {
                 new: Some(NEW_COMMITS),
             }),
             files: files(),
@@ -360,7 +360,7 @@ fn a_change_of_the_stream_says_what_one_part_is_now_or_that_the_change_left() {
         revision: Revision::new(6),
         change: ContentChange::HeadsChanged(HeadsNow {
             heads: heads(),
-            read: Some(ReadState::Read),
+            state: Some(ReadState::Read),
         }),
     });
 
@@ -394,12 +394,12 @@ fn applying_a_change_replaces_its_part_and_a_change_that_left_holds_nothing() {
     content.apply(ContentChange::FilesChanged(files()));
     content.apply(ContentChange::HeadsChanged(HeadsNow {
         heads: heads(),
-        read: Some(ReadState::Read),
+        state: Some(ReadState::Read),
     }));
     let whole = ChangeContent {
         summary: summary(),
         heads: heads(),
-        read: Some(ReadState::Read),
+        state: Some(ReadState::Read),
         files: files(),
     };
     assert_eq!(content, whole);

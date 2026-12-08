@@ -311,7 +311,7 @@ async fn a_source_states_a_row_and_following_makes_the_forge_attach_its_pull_req
             rows: vec![wire::Row {
                 id: ROW.into(),
                 title: "one".into(),
-                read: None,
+                state: None,
                 badges: Vec::new(),
                 attachments: vec![
                     wire::Attachment::Worktree {
@@ -363,7 +363,7 @@ async fn a_row_with_nothing_attached_reaches_the_follower_as_it_was_stated() {
             rows: vec![wire::Row {
                 id: "note:1".into(),
                 title: "read me".into(),
-                read: None,
+                state: None,
                 badges: Vec::new(),
                 attachments: Vec::new(),
                 children: Vec::new(),
@@ -389,7 +389,7 @@ async fn a_pull_request_with_no_checkout_has_an_item_in_a_group_named_after_its_
             rows: vec![wire::Row {
                 id: format!("change:{WIDGETS}:{BRANCH}"),
                 title: format!("change {NUMBER}"),
-                read: None,
+                state: None,
                 badges: Vec::new(),
                 attachments: vec![
                     wire::Attachment::Branch {
@@ -778,7 +778,7 @@ mod changes {
                     forge: Some(the_forge(wire::SourceStatus::Waiting)),
                 },
                 heads: wire::Heads::default(),
-                read: None,
+                state: None,
                 files: wire::ChangeFiles::NoPullRequest,
             }
         );
@@ -1076,7 +1076,7 @@ mod read {
 
     /// How I stand with the row [`ROW`], once it has the pull request at [`HEAD`].
     fn read_at_head(inbox: &wire::Inbox) -> Option<Option<wire::ReadState>> {
-        (head_commit(inbox) == Some(HEAD)).then(|| row(inbox).and_then(|row| row.read))
+        (head_commit(inbox) == Some(HEAD)).then(|| row(inbox).and_then(|row| row.state))
     }
 
     fn mark_read(head: &str) -> MarkRead {
@@ -1109,7 +1109,7 @@ mod read {
         assert_eq!(first, Ok(None));
         assert_eq!(again, Ok(Some(HEAD.to_owned())));
         assert_eq!(
-            row(&live.inbox).expect("the row is there").read,
+            row(&live.inbox).expect("the row is there").state,
             None,
             "the live state of review counts no head"
         );
@@ -1205,7 +1205,7 @@ mod read {
             .await
             .unwrap()
             .unwrap();
-        let read = loop {
+        let heads_now = loop {
             match stream.next().await.unwrap() {
                 StreamMessage::Change(change) => {
                     if let wire::ContentChange::HeadsChanged(now) = change.change {
@@ -1223,11 +1223,11 @@ mod read {
         assert_eq!(snapshot.state.heads.pushed, Some(pushed.clone()));
         assert_eq!(snapshot.state.heads.local, None);
         assert_eq!(
-            snapshot.state.read,
+            snapshot.state.state,
             Some(wire::ReadState::Unread { new: None })
         );
-        assert_eq!(read.heads.pushed, Some(pushed));
-        assert_eq!(read.read, Some(wire::ReadState::Read));
+        assert_eq!(heads_now.heads.pushed, Some(pushed));
+        assert_eq!(heads_now.state, Some(wire::ReadState::Read));
         served.server.stop().await;
     }
 }

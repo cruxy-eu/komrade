@@ -105,7 +105,7 @@ pub struct Row {
     /// How I stand with what is behind the row, as `state` and `new` beside its `id`:
     /// there on [the inbox that counts a head](crate::CountedInbox) for a row that has something to read.
     #[serde(flatten, default, skip_serializing_if = "Option::is_none")]
-    pub read: Option<ReadState>,
+    pub state: Option<ReadState>,
     /// Short words that are shown next to the title.
     pub badges: Vec<String>,
     /// What the row is about. There may be nothing.
