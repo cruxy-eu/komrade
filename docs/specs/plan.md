@@ -555,6 +555,14 @@ What the build of the first part settled:
 - **The inbox is worked out once with no read state**, as review's live state, and once more for each head that someone follows the inbox with.
 - **The answer of a mark that names no branch or no commit is `unknown-change`**, as for a change that review does not know.
 
+What the build of the second part, the local heads, settled:
+
+- **A stated row carries the head of its branch**, `StatedRow::head`, which review hears in `StatedBranch::head` and no row shows.
+  `CheckoutReporter` lists the branches of each clone once, with `git for-each-ref` in its git directory, and states the commit and its committer date.
+- **`ChangeMoved` for the local head is said when a change that review knew gets another local commit**, also when it had none, and not when its checkout goes.
+- **A local head is fetched for its count alone**, while its change is followed, when its commits past the read mark are not counted, and when it is not the pushed head: the files stay the pushed head's until step 22.
+  It is fetched with the branch the change is compared with, so a change with no base gets no count.
+
 Depends on: 29.
 
 ### 30. The order of the list
