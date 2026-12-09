@@ -42,7 +42,8 @@ pub struct ChangePane {
     painted: Option<Painted>,
     /// The row and the file whose diff the code shows alone.
     reading: Option<(RowId, FilePath)>,
-    /// Where the file I am at is in the tree, as the tree was last scrolled to it.
+    /// Where the file I am at, or the collapsed folder that holds it, is among the rows of the tree in sight, as the
+    /// tree was last scrolled to it.
     in_the_tree: Option<usize>,
     /// What every file painted, and how the code stands with where I am.
     sight: Rc<RefCell<Sight>>,
@@ -78,9 +79,10 @@ impl ChangePane {
             self.sight.borrow_mut().leave();
             return;
         };
-        if self.in_the_tree != files.at {
-            self.in_the_tree = files.at;
-            if let Some(at) = files.at {
+        let in_the_tree = files.at.and_then(|at| files.tree.sight_of(at));
+        if self.in_the_tree != in_the_tree {
+            self.in_the_tree = in_the_tree;
+            if let Some(at) = in_the_tree {
                 self.files.scroll_to_item(at, ScrollStrategy::Nearest);
             }
         }

@@ -9,6 +9,7 @@ use komrade_review_diff::{Cell, FileStatus, Hunk, Layout, LineKind, LineRange};
 
 use crate::files::{ListedFile, UnseenLines};
 use crate::options::ChangeOptions;
+use crate::tree::TreeView;
 use crate::whole::WholeDiff;
 
 /// What the window shows of what the shown row changes.
@@ -42,12 +43,11 @@ pub struct FilesView {
     pub added: u32,
     /// How many lines the change removes, over all its files.
     pub removed: u32,
-    /// The folders and their files, in the order they are drawn. It is one value for as long as nothing says
-    /// again what the row changes.
-    pub tree: Arc<[TreeRow]>,
+    /// The folders and their files, nested, and the ones that no collapsed folder holds.
+    pub tree: TreeView,
     /// Whether the tree is drawn beside the code, and which files the code shows.
     pub options: ChangeOptions,
-    /// Where the file I am at is in the tree. A change with no file has none.
+    /// Where the file I am at is among the rows of the tree. A change with no file has none.
     pub at: Option<usize>,
     /// What the code shows.
     pub code: Code,
@@ -93,24 +93,14 @@ impl Code {
     }
 }
 
-/// One row of the file tree.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum TreeRow {
-    /// A folder, by its whole path. The files after it, up to the next folder, are in it.
-    Folder {
-        path: String,
-    },
-    File(FileView),
-}
-
 /// One file of the tree.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileView {
     pub path: FilePath,
     /// Its name in its folder.
     pub name: String,
-    /// Whether it is listed under the row of a folder. A file at the root is not.
-    pub in_folder: bool,
+    /// How many folders hold it. A file at the root is held by none.
+    pub depth: usize,
     pub status: FileStatus,
     pub added: u32,
     pub removed: u32,

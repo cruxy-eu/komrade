@@ -15,6 +15,7 @@
 //! | [`Subject`] | The row whose change is shown, as the rest of the app names it: none, one that names no branch, or one that names a change. |
 //! | [`ChangeEvent`] | What happened in it: I came to another file, I read a change, I chose other options. |
 //! | [`ChangeView`] | What the window shows: the files as a tree, and what the code shows ([`Code`]): the diff of the file I am at, laid out, or every file one after the other ([`WholeDiff`]); or why there are no files to show. |
+//! | [`TreeView`], [`TreeRow`], [`FolderView`], [`FolderPath`] | The file tree: its folders nested by the parts of their paths, a folder that holds one folder alone as one row with it, and the rows that no collapsed folder holds. |
 //! | [`ChangeOptions`], [`FileTree`], [`DiffScope`] | How I want the files shown: with the file tree or without, one file or every file. The app keeps them. |
 //! | [`WholeDiff`], [`WholeRow`], [`Part`], [`Jump`] | Every file one after the other as rows of one height: which file and which part of it each row is, and where the code scrolls to. A file is laid out when it comes in sight. |
 //! | [`GENERATED`], [`is_generated`] | Which files a tool wrote, by their path: their diff starts collapsed. |
@@ -60,6 +61,7 @@ mod generated;
 mod keymap;
 mod options;
 mod state;
+mod tree;
 mod view;
 mod whole;
 pub mod words;
@@ -72,9 +74,10 @@ pub use generated::{GENERATED, GeneratedPath, is_generated};
 pub use keymap::KEYMAP;
 pub use options::{ChangeOptions, CodeZoom, CodeZoomError, DiffScope, FileTree};
 pub use state::{ChangeCommand, ChangeEvent, ChangeInput, ChangeMessage, ChangeState, Subject};
+pub use tree::{FolderPath, FolderView, TreeRow, TreeView};
 pub use view::{
     ChangeView, Code, CodeCell, CodeRow, DiffKey, DiffView, FileHead, FileView, FilesView, Fold,
-    Gutter, HIGHLIGHTED_UP_TO_LINES, HunkView, Syntax, TreeRow,
+    Gutter, HIGHLIGHTED_UP_TO_LINES, HunkView, Syntax,
 };
 pub use whole::{Jump, Part, WholeDiff, WholeRow};
 

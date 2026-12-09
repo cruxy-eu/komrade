@@ -1,7 +1,6 @@
-//! The file tree: the files of the selected row under their folders, each with the lines it gains and loses.
+//! The file tree: the files of the selected row under their folders, nested, each with the lines it gains and loses.
 
 use std::rc::Rc;
-use std::sync::Arc;
 
 use gpui::{
     AnyElement, Div, IntoElement, SharedString, Stateful, UniformListScrollHandle, div, prelude::*,
@@ -12,14 +11,19 @@ use komrade_review_diff::FileStatus;
 
 use super::Run;
 use crate::state::ChangeCommand;
-use crate::view::{FileView, FilesView, TreeRow};
+use crate::tree::{FolderView, TreeRow};
+use crate::view::{FileView, FilesView, Fold};
 use crate::words;
 
 /// The width of the file tree of the mockup.
 pub const WIDTH: f32 = 232.;
 
-/// How far a file stands in from its folder.
-const IN_FOLDER: f32 = 24.;
+/// How far a row stands in from the start of its own row, as in the mockup.
+const PADDING: f32 = 8.;
+
+/// How far a row stands in from the folder that holds it: a file in a folder at the root stands in 24, as in the
+/// mockup.
+const IN_FOLDER: f32 = 16.;
 
 pub(super) fn files(
     scroll: &UniformListScrollHandle,
@@ -54,29 +58,35 @@ pub(super) fn files(
         .child(tree)
 }
 
-/// The rows of the tree. Only the ones in sight are drawn, and every row is as high as every other.
+/// The rows of the tree that are in sight. Only the ones on the screen are drawn, and every row is as high as every
+/// other.
 fn tree(
     scroll: &UniformListScrollHandle,
     files: &FilesView,
     theme: &Theme,
     run: &Run,
 ) -> impl IntoElement + use<> {
-    let rows = Arc::clone(&files.tree);
-    let at = files.at;
+    let tree = files.tree.clone();
+    let at = files.at.and_then(|at| tree.sight_of(at));
     let drawn_in = Rc::new(theme.clone());
     let run = Rc::clone(run);
-    uniform_list("files", rows.len(), move |range, _, _| {
+    uniform_list("files", tree.shown.len(), move |range, _, _| {
         range
-            .map(|row| match &rows[row] {
-                TreeRow::Folder { path } => folder(path, &drawn_in).into_any_element(),
-                TreeRow::File(file) => {
-                    let selection = if at == Some(row) {
-                        Selection::At
-                    } else {
-                        Selection::Elsewhere
-                    };
-                    self::file(file, selection, &drawn_in, &run).into_any_element()
-                }
+            .filter_map(|sight| {
+                let (row, fold) = tree.in_sight(sight)?;
+                let selection = if at == Some(sight) {
+                    Selection::At
+                } else {
+                    Selection::Elsewhere
+                };
+                Some(match row {
+                    TreeRow::Folder(folder) => {
+                        self::folder(folder, fold, selection, &drawn_in, &run).into_any_element()
+                    }
+                    TreeRow::File(file) => {
+                        self::file(file, selection, &drawn_in, &run).into_any_element()
+                    }
+                })
             })
             .collect::<Vec<AnyElement>>()
     })
@@ -85,7 +95,7 @@ fn tree(
     .min_h_0()
 }
 
-/// Whether a file of the tree is the one I am at.
+/// Whether a row of the tree is the one I am at: the file, or the collapsed folder that holds it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Selection {
     At,
@@ -104,24 +114,56 @@ pub(super) fn lines(added: u32, removed: u32, theme: &Theme) -> Div {
         .children((removed > 0).then(|| div().text_color(theme.red).child(words::removed(removed))))
 }
 
-fn entry() -> Div {
+fn entry(depth: usize, selection: Selection, theme: &Theme) -> Div {
+    let depth = u16::try_from(depth).unwrap_or(u16::MAX);
     div()
         .w_full()
         .flex()
         .flex_none()
         .items_center()
         .gap(px(7.))
-        .px(px(8.))
+        .pl(px(PADDING + IN_FOLDER * f32::from(depth)))
+        .pr(px(PADDING))
         .py(px(4.))
         .rounded(px(5.))
         .whitespace_nowrap()
+        .cursor_pointer()
+        .map(|this| match selection {
+            Selection::At => this.bg(theme.select),
+            Selection::Elsewhere => this.hover(|style| style.bg(theme.hover)),
+        })
 }
 
-fn folder(path: &str, theme: &Theme) -> Div {
-    entry()
-        .text_color(theme.muted)
-        .child(Icon::ChevronDown.in_colour(theme.muted))
-        .child(div().min_w_0().truncate().child(path.to_owned()))
+fn folder(
+    folder: &FolderView,
+    fold: Fold,
+    selection: Selection,
+    theme: &Theme,
+    run: &Run,
+) -> Stateful<Div> {
+    let path = folder.path.clone();
+    let chevron = match fold {
+        Fold::Expanded => Icon::ChevronDown,
+        Fold::Collapsed => Icon::Chevron,
+    };
+    entry(folder.depth, selection, theme)
+        .id(SharedString::from(format!("folder:{}", folder.path)))
+        .text_color(match selection {
+            Selection::At => theme.text,
+            Selection::Elsewhere => theme.muted,
+        })
+        .on_click({
+            let run = Rc::clone(run);
+            move |_, window, cx| {
+                run(
+                    ChangeCommand::ToggleFolder { path: path.clone() },
+                    window,
+                    cx,
+                )
+            }
+        })
+        .child(chevron.in_colour(theme.muted))
+        .child(div().min_w_0().truncate().child(folder.name.clone()))
 }
 
 fn file(file: &FileView, selection: Selection, theme: &Theme, run: &Run) -> Stateful<Div> {
@@ -132,23 +174,11 @@ fn file(file: &FileView, selection: Selection, theme: &Theme, run: &Run) -> Stat
     } else {
         name
     };
-    entry()
+    entry(file.depth, selection, theme)
         .id(SharedString::from(format!("file:{}", file.path)))
-        .cursor_pointer()
-        .map(|this| {
-            if file.in_folder {
-                this.pl(px(IN_FOLDER))
-            } else {
-                this
-            }
-        })
-        .map(|this| {
-            if selection == Selection::At {
-                this.bg(theme.select).text_color(theme.text)
-            } else {
-                this.text_color(theme.text_2)
-                    .hover(|style| style.bg(theme.hover))
-            }
+        .text_color(match selection {
+            Selection::At => theme.text,
+            Selection::Elsewhere => theme.text_2,
         })
         .on_click({
             let run = Rc::clone(run);

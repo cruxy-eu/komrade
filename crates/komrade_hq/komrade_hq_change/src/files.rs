@@ -8,7 +8,8 @@ use komrade_review_api::ChangedFile;
 use komrade_review_diff::{FilePatch, FileStatus, Layout, Patch};
 
 use crate::generated::is_generated;
-use crate::view::{FileView, Gutter, TreeRow};
+use crate::tree::{FolderPath, Tree, TreeRow, TreeView};
+use crate::view::{FileView, Gutter};
 
 /// A run of lines of one file that are new since my last look, by their numbers in the file after the change.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -89,8 +90,8 @@ pub(crate) struct ReadFiles {
     added: u32,
     /// How many lines the change removes, over all its files.
     removed: u32,
-    /// The folders and their files, in the order they are drawn.
-    tree: Arc<[TreeRow]>,
+    /// The folders and their files, nested, in the order they are drawn.
+    tree: Tree,
     /// The files in the order they are listed.
     listed: Vec<Listed>,
     /// Where each path is in `listed`.
@@ -122,37 +123,34 @@ struct Listed {
 impl ReadFiles {
     fn of(patch: Patch, unseen: Vec<UnseenLines>) -> Self {
         let with_unseen: BTreeSet<&str> = unseen.iter().map(|lines| lines.path.as_str()).collect();
-        let mut tree = Vec::new();
+        let tree = Tree::grow(patch.files().iter().map(FilePatch::path), |at, depth| {
+            let file = &patch.files()[at];
+            file_view(file, depth, with_unseen.contains(file.path()))
+        });
         let mut listed = Vec::new();
         let mut by_path = BTreeMap::new();
         let (mut added, mut removed) = (0, 0);
-        for (folder, files) in in_folders(&patch) {
-            if !folder.is_empty() {
-                tree.push(TreeRow::Folder {
-                    path: folder.to_owned(),
-                });
-            }
-            for at in files {
-                let file = &patch.files()[at];
-                let view = file_view(file, with_unseen.contains(file.path()));
-                added += view.added;
-                removed += view.removed;
-                by_path.entry(view.path.clone()).or_insert(listed.len());
-                let rows = |layout| -> usize {
-                    let hunks = file.hunks().iter();
-                    hunks.map(|hunk| 1 + hunk.row_count(layout)).sum()
-                };
-                listed.push(Listed {
-                    file: at,
-                    row: tree.len(),
-                    lines: file.hunks().iter().map(|hunk| hunk.lines().len()).sum(),
-                    unified: rows(Layout::Unified),
-                    split: rows(Layout::Split),
-                    gutter: gutter_of(file),
-                    widest: widest_of(file),
-                });
-                tree.push(TreeRow::File(view));
-            }
+        for &(row, at) in tree.files() {
+            let TreeRow::File(view) = &tree.rows()[row] else {
+                continue;
+            };
+            let file = &patch.files()[at];
+            added += view.added;
+            removed += view.removed;
+            by_path.entry(view.path.clone()).or_insert(listed.len());
+            let rows = |layout| -> usize {
+                let hunks = file.hunks().iter();
+                hunks.map(|hunk| 1 + hunk.row_count(layout)).sum()
+            };
+            listed.push(Listed {
+                file: at,
+                row,
+                lines: file.hunks().iter().map(|hunk| hunk.lines().len()).sum(),
+                unified: rows(Layout::Unified),
+                split: rows(Layout::Split),
+                gutter: gutter_of(file),
+                widest: widest_of(file),
+            });
         }
         let widest_side = |side: fn(&Gutter) -> Option<u32>| {
             listed
@@ -169,7 +167,7 @@ impl ReadFiles {
             unseen,
             added,
             removed,
-            tree: tree.into(),
+            tree,
             widest: listed.iter().map(|listed| listed.widest).max().unwrap_or(0),
             widest_gutter,
             listed,
@@ -190,8 +188,24 @@ impl ReadFiles {
         self.removed
     }
 
-    pub(crate) fn tree(&self) -> Arc<[TreeRow]> {
-        Arc::clone(&self.tree)
+    /// The tree with the folders at `collapsed` collapsed.
+    pub(crate) fn tree(&self, collapsed: &BTreeSet<FolderPath>) -> TreeView {
+        self.tree.view(collapsed)
+    }
+
+    /// Whether the change has a folder at `path`.
+    pub(crate) fn has_folder(&self, path: &FolderPath) -> bool {
+        self.tree.has(path)
+    }
+
+    /// The folder that holds the row `row` of the tree itself, when a folder holds it.
+    pub(crate) fn folder_of(&self, row: usize) -> Option<&FolderPath> {
+        self.tree.holder_of(row)
+    }
+
+    /// Every folder that holds the row `row` of the tree.
+    pub(crate) fn folders_of(&self, row: usize) -> impl Iterator<Item = &FolderPath> {
+        self.tree.holders_of(row)
     }
 
     /// Where the file at `path` is among the listed files.
@@ -202,7 +216,7 @@ impl ReadFiles {
     /// The file at `position` among the listed files.
     pub(crate) fn file(&self, position: usize) -> Option<ListedFile<'_>> {
         let listed = self.listed.get(position)?;
-        let TreeRow::File(view) = &self.tree[listed.row] else {
+        let TreeRow::File(view) = &self.tree.rows()[listed.row] else {
             return None;
         };
         Some(ListedFile {
@@ -292,38 +306,16 @@ fn widest_of(file: &FilePatch) -> usize {
         .unwrap_or(0)
 }
 
-fn file_view(file: &FilePatch, unseen: bool) -> FileView {
-    let (folder, name) = folder_and_name(file.path());
+fn file_view(file: &FilePatch, depth: usize, unseen: bool) -> FileView {
+    let name = file.path().rsplit('/').next().unwrap_or(file.path());
     FileView {
         path: FilePath::new(file.path()),
         name: name.to_owned(),
-        in_folder: !folder.is_empty(),
+        depth,
         status: file.status().clone(),
         added: file.added(),
         removed: file.removed(),
         unseen,
         generated: is_generated(file.path()),
     }
-}
-
-/// The folder a path is in, and the name of its file: `src/lib.rs` is `lib.rs` in `src`.
-/// A file at the root is in the folder with no name.
-fn folder_and_name(path: &str) -> (&str, &str) {
-    path.rsplit_once('/').unwrap_or(("", path))
-}
-
-/// The files of a patch by their folder: the folders in the order the patch first names them, and under each its
-/// files in the order of the patch, each by where it is among the files of the patch.
-fn in_folders(patch: &Patch) -> Vec<(&str, Vec<usize>)> {
-    let mut folders: Vec<(&str, Vec<usize>)> = Vec::new();
-    let mut known: BTreeMap<&str, usize> = BTreeMap::new();
-    for (at, file) in patch.files().iter().enumerate() {
-        let (folder, _) = folder_and_name(file.path());
-        let index = *known.entry(folder).or_insert_with(|| {
-            folders.push((folder, Vec::new()));
-            folders.len() - 1
-        });
-        folders[index].1.push(at);
-    }
-    folders
 }

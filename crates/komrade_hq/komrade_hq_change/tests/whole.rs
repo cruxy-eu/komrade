@@ -441,7 +441,7 @@ fn a_frame_of_the_large_change_touches_only_the_files_in_sight() {
 fn jumping_through_the_large_change_works_out_nothing_of_it_again() {
     let mut change = showing_every_file(large());
     let opened = whole(&change);
-    let tree = files(&change).tree;
+    let tree = files(&change).tree.rows;
 
     for _ in 1..fixtures::LARGE_FILES {
         command(&mut change, ChangeCommand::NextFile);
@@ -455,7 +455,7 @@ fn jumping_through_the_large_change_works_out_nothing_of_it_again() {
         opened.first_row(last).expect("the last file")
     );
     assert!(at_the_end.lays_out_as(&opened));
-    assert!(Arc::ptr_eq(&files(&change).tree, &tree));
+    assert!(Arc::ptr_eq(&files(&change).tree.rows, &tree));
     assert!(
         files(&change).code.file().is_none(),
         "no diff is laid out by the state"
