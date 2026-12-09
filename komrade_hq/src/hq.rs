@@ -94,6 +94,8 @@ pub enum Routed {
     Inbox(InboxInput),
     Change(ChangeInput),
     Task(Effect),
+    /// Keep the settings as the shell and the features hold them now.
+    Keep,
 }
 
 /// What an event becomes: the inputs of the shell and of the features that it concerns.
@@ -131,13 +133,14 @@ pub fn route(event: Event) -> Vec<Routed> {
             vec![
                 Routed::Shell(ShellInput::Counted(display.unread_counts)),
                 Routed::Change(ChangeInput::Counted(display.unread_counts)),
-                Routed::Task(Effect::Keep(Settings { display })),
+                Routed::Keep,
             ]
         }
         Event::Change(ChangeEvent::FileOpened { .. }) => Vec::new(),
         Event::Change(ChangeEvent::Read { change, head }) => {
             vec![Routed::Task(Effect::MarkRead { change, head })]
         }
+        Event::Change(ChangeEvent::OptionsChanged(_)) => vec![Routed::Keep],
     }
 }
 
@@ -176,7 +179,7 @@ impl Hq {
     /// A window as [`new`](Self::new) is, with the settings that the app kept.
     pub fn with_settings(settings: Settings) -> Self {
         let counting = settings.display.unread_counts;
-        let mut change = ChangeState::new();
+        let mut change = ChangeState::with_options(settings.change);
         change.handle(ChangeInput::Counted(counting));
         Self {
             shell: Shell::counting(counting),
@@ -271,6 +274,10 @@ impl Hq {
                 effects.push(effect);
                 Vec::new()
             }
+            Routed::Keep => {
+                effects.push(Effect::Keep(self.settings()));
+                Vec::new()
+            }
             Routed::Inbox(input) => {
                 let events = self.inbox.handle(input, now);
                 events.into_iter().map(Event::Inbox).collect()
@@ -307,6 +314,14 @@ impl Hq {
         let of_the_inbox = command_for(&komrade_hq_inbox::KEYMAP, key, focus).map(Command::Inbox);
         of_the_inbox
             .or_else(|| command_for(&komrade_hq_change::KEYMAP, key, focus).map(Command::Change))
+    }
+
+    /// The settings as the shell and the features hold them now.
+    pub fn settings(&self) -> Settings {
+        Settings {
+            display: self.inbox.display(),
+            change: self.change.options(),
+        }
     }
 
     /// Where the keys go now.
@@ -365,5 +380,23 @@ pub mod fixtures {
             [content, unseen]
         });
         said.chain(without_pull_request).collect()
+    }
+
+    /// The same, with the first change that the change holds as large as a pull request gets:
+    /// `komrade_hq_change::fixtures::large`.
+    pub fn large_changes() -> Vec<Input> {
+        let first = komrade_hq_change::fixtures::changes().remove(0).change;
+        let mut changes = changes();
+        for input in &mut changes {
+            if let Input::Change { change, message } = input
+                && *change == first
+            {
+                **message = komrade_hq_change::fixtures::large(
+                    komrade_hq_change::fixtures::LARGE_FILES,
+                    komrade_hq_change::fixtures::LARGE_LINES_PER_FILE,
+                );
+            }
+        }
+        changes
     }
 }

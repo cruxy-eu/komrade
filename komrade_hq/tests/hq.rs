@@ -2,7 +2,10 @@
 
 use komrade_control_api::{Revision, RunId, Snapshot, StreamMessage};
 use komrade_hq::hq::{Command, Effect, Event, Hq, Input, Routed, fixtures, route};
-use komrade_hq_change::{ChangeCommand, ChangeEvent, ChangeInput, ChangeView, Subject};
+use komrade_hq_change::{
+    ChangeCommand, ChangeEvent, ChangeInput, ChangeOptions, ChangeView, DiffScope, FileTree,
+    Subject,
+};
 use komrade_hq_inbox::{DisplayOptions, Filter, InboxCommand, InboxEvent, SelectedRow};
 use komrade_hq_shell::{
     ChangeRef, Connection, FilePath, Focus, Refusal, RowId, ShellInput, Timestamp, UnreadCounts,
@@ -62,8 +65,8 @@ fn in_the_change(hq: &mut Hq, command: ChangeCommand) {
 fn at(hq: &Hq) -> String {
     match hq.view().change {
         ChangeView::Files(files) => {
-            let diff = files.diff.as_ref().expect("a file I am at");
-            diff.path.to_string()
+            let diff = files.code.file().expect("a file I am at");
+            diff.head.path.to_string()
         }
         other => panic!("the files of the selected row, and not {other:?}"),
     }
@@ -390,7 +393,7 @@ fn the_hints_name_the_keys_that_move_before_the_keys_that_act() {
     assert_eq!(caps(&hq), ["J", "K", "/"], "its row has no pull request");
 
     in_the_inbox(&mut hq, InboxCommand::NextRow);
-    assert_eq!(caps(&hq), ["J", "K", "N", "P", "/", "X"]);
+    assert_eq!(caps(&hq), ["J", "K", "N", "P", "/", "X", "⌥F", "⌥A"]);
 
     in_the_inbox(&mut hq, InboxCommand::OpenSearch);
     assert_eq!(caps(&hq), ["↵", "esc"]);
@@ -402,7 +405,7 @@ fn the_hints_name_the_keys_that_move_before_the_keys_that_act() {
         },
     );
     in_the_inbox(&mut hq, InboxCommand::KeepSearch);
-    assert_eq!(caps(&hq), ["J", "K", "N", "P", "/", "esc", "X"]);
+    assert_eq!(caps(&hq), ["J", "K", "N", "P", "/", "esc", "X", "⌥F", "⌥A"]);
 }
 
 /// The first message of the stream of `change`, unread, with its pull request at `pushed` and a checkout at `local`.
@@ -499,7 +502,52 @@ fn counting_what_is_here_follows_both_streams_again_with_it_and_keeps_the_settin
             unread_counts: here,
             ..DisplayOptions::default()
         },
+        change: ChangeOptions::default(),
     };
     let started = Hq::with_settings(settings);
     assert_eq!(started.view().inbox.display.options, settings.display);
+}
+
+#[test]
+fn hiding_the_file_tree_and_showing_every_file_keep_every_setting_and_a_window_starts_on_them() {
+    let mut hq = over_the_fixtures();
+    hq.handle(
+        Input::Command(Command::Inbox(InboxCommand::CountUnread {
+            counts: UnreadCounts::Here,
+        })),
+        morning(),
+    );
+
+    let hidden = hq.handle(
+        Input::Command(Command::Change(ChangeCommand::ToggleFileTree)),
+        noon(),
+    );
+    let every = hq.handle(
+        Input::Command(Command::Change(ChangeCommand::ToggleScope)),
+        noon(),
+    );
+
+    let chosen = ChangeOptions {
+        file_tree: FileTree::Hidden,
+        scope: DiffScope::AllFiles,
+    };
+    let [Effect::Keep(after_the_tree)] = hidden.as_slice() else {
+        panic!("the settings are kept, and not {hidden:?}");
+    };
+    assert_eq!(after_the_tree.change.file_tree, FileTree::Hidden);
+    assert_eq!(
+        after_the_tree.display.unread_counts,
+        UnreadCounts::Here,
+        "what Display options say is kept with it"
+    );
+    assert_eq!(every, [Effect::Keep(hq.settings())]);
+    assert_eq!(hq.settings().change, chosen);
+
+    let started = Hq::with_settings(hq.settings());
+    assert_eq!(started.settings(), hq.settings());
+    let ChangeView::Files(files) = hq.view().change else {
+        panic!("the files of the selected row");
+    };
+    assert_eq!(files.options, chosen);
+    assert!(files.code.whole().is_some());
 }

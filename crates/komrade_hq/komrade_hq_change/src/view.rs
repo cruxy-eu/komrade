@@ -1,4 +1,5 @@
-//! What the window shows of a change: the files of the shown row, and the diff of the file I am at.
+//! What the window shows of a change: the files of the shown row, and the diff of the file I am at or of every
+//! file.
 
 use std::sync::Arc;
 
@@ -7,6 +8,8 @@ use komrade_review_api::FetchFailure;
 use komrade_review_diff::{Cell, FileStatus, Hunk, Layout, LineKind, LineRange};
 
 use crate::files::{ListedFile, UnseenLines};
+use crate::options::ChangeOptions;
+use crate::whole::WholeDiff;
 
 /// What the window shows of what the shown row changes.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -42,10 +45,50 @@ pub struct FilesView {
     /// The folders and their files, in the order they are drawn. It is one value for as long as nothing says
     /// again what the row changes.
     pub tree: Arc<[TreeRow]>,
+    /// Whether the tree is drawn beside the code, and which files the code shows.
+    pub options: ChangeOptions,
     /// Where the file I am at is in the tree. A change with no file has none.
     pub at: Option<usize>,
-    /// The diff of the file I am at. A change with no file has none.
-    pub diff: Option<DiffView>,
+    /// What the code shows.
+    pub code: Code,
+}
+
+/// What the code shows of the files of a change.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Code {
+    /// The change has no file.
+    NoFile,
+    /// The diff of the file I am at, alone.
+    File(DiffView),
+    /// The diff of every file, one after the other, laid out a file at a time as it comes in sight.
+    Whole(WholeDiff),
+}
+
+impl Code {
+    /// The diff of the file I am at, when the code shows it alone.
+    pub fn file(&self) -> Option<&DiffView> {
+        match self {
+            Self::File(diff) => Some(diff),
+            Self::NoFile | Self::Whole(_) => None,
+        }
+    }
+
+    /// The diff of every file, when the code shows them all.
+    pub fn whole(&self) -> Option<&WholeDiff> {
+        match self {
+            Self::Whole(whole) => Some(whole),
+            Self::NoFile | Self::File(_) => None,
+        }
+    }
+
+    /// The head of the file I am at.
+    pub fn head(&self) -> Option<FileHead> {
+        match self {
+            Self::NoFile => None,
+            Self::File(diff) => Some(diff.head.clone()),
+            Self::Whole(whole) => whole.head(whole.at()),
+        }
+    }
 }
 
 /// One row of the file tree.
@@ -80,6 +123,17 @@ pub struct FileView {
 pub struct DiffView {
     /// What tells this diff from any other that the same state laid out.
     pub key: DiffKey,
+    /// What heads it: the file, and how its lines are shown.
+    pub head: FileHead,
+    /// How its hunks are laid out.
+    pub layout: Layout,
+    /// Its hunks, laid out. A collapsed file has none: its lines are laid out when they are shown.
+    pub hunks: Vec<HunkView>,
+}
+
+/// What heads the diff of one file: what the change does to it, and how its lines are shown.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileHead {
     pub path: FilePath,
     pub status: FileStatus,
     pub added: u32,
@@ -92,10 +146,6 @@ pub struct DiffView {
     pub fold: Fold,
     /// Whether its code is read for the colours of its syntax.
     pub syntax: Syntax,
-    /// How its hunks are laid out.
-    pub layout: Layout,
-    /// Its hunks, laid out. A collapsed file has none: its lines are laid out when they are shown.
-    pub hunks: Vec<HunkView>,
 }
 
 /// Whether the lines of a file are shown.
@@ -115,6 +165,15 @@ impl Fold {
             Self::Collapsed => Self::Expanded,
         }
     }
+
+    /// How a file starts: collapsed when a tool wrote it.
+    pub(crate) fn of(file: &FileView) -> Self {
+        if file.generated {
+            Self::Collapsed
+        } else {
+            Self::Expanded
+        }
+    }
 }
 
 /// Whether the code of a diff is read for the colours of its syntax.
@@ -123,6 +182,17 @@ pub enum Syntax {
     Coloured,
     /// The diff has more lines than [`HIGHLIGHTED_UP_TO_LINES`], and is drawn in one colour.
     Plain,
+}
+
+impl Syntax {
+    /// Whether a diff of `lines` lines is read for its colours.
+    pub(crate) fn of(lines: usize) -> Self {
+        if lines > HIGHLIGHTED_UP_TO_LINES {
+            Self::Plain
+        } else {
+            Self::Coloured
+        }
+    }
 }
 
 /// How many lines the diff of one file may have and still be read for the colours of its syntax.
@@ -171,6 +241,20 @@ pub struct CodeCell {
     pub text: Arc<str>,
 }
 
+/// The head of `file`, with its lines shown or not as `fold` says.
+pub(crate) fn file_head(file: ListedFile<'_>, fold: Fold) -> FileHead {
+    FileHead {
+        path: file.view.path.clone(),
+        status: file.view.status.clone(),
+        added: file.view.added,
+        removed: file.view.removed,
+        binary: file.patch.is_binary(),
+        generated: file.view.generated,
+        fold,
+        syntax: Syntax::of(file.lines),
+    }
+}
+
 /// The diff of `file` in `layout`, under `key`, with its lines shown or not as `fold` says.
 pub(crate) fn diff_view<'a>(
     file: ListedFile<'_>,
@@ -180,12 +264,6 @@ pub(crate) fn diff_view<'a>(
     key: DiffKey,
 ) -> DiffView {
     let unseen: Vec<&UnseenLines> = unseen.collect();
-    let lines: usize = file
-        .patch
-        .hunks()
-        .iter()
-        .map(|hunk| hunk.lines().len())
-        .sum();
     let hunks = match fold {
         Fold::Collapsed => Vec::new(),
         Fold::Expanded => file
@@ -197,18 +275,7 @@ pub(crate) fn diff_view<'a>(
     };
     DiffView {
         key,
-        path: file.view.path.clone(),
-        status: file.view.status.clone(),
-        added: file.view.added,
-        removed: file.view.removed,
-        binary: file.patch.is_binary(),
-        generated: file.view.generated,
-        fold,
-        syntax: if lines > HIGHLIGHTED_UP_TO_LINES {
-            Syntax::Plain
-        } else {
-            Syntax::Coloured
-        },
+        head: file_head(file, fold),
         layout,
         hunks,
     }

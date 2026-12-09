@@ -50,7 +50,8 @@ impl DiffStyle {
 /// What the state holds of the files of a change at one head.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Files {
-    Read(ReadFiles),
+    /// Shared with the view that shows every file, which lays them out as they come in sight.
+    Read(Arc<ReadFiles>),
     /// What was said is no patch.
     Unreadable,
 }
@@ -61,7 +62,7 @@ impl Files {
     pub(crate) fn read(files: &[ChangedFile], unseen: Vec<UnseenLines>) -> Self {
         let diff: String = files.iter().map(|file| file.patch.as_str()).collect();
         match diff.parse() {
-            Ok(patch) => Self::Read(ReadFiles::of(patch, unseen)),
+            Ok(patch) => Self::Read(Arc::new(ReadFiles::of(patch, unseen))),
             Err(_) => Self::Unreadable,
         }
     }
@@ -69,7 +70,10 @@ impl Files {
     /// The same files, with other lines that are new since my last look.
     pub(crate) fn with_unseen(self, unseen: Vec<UnseenLines>) -> Self {
         match self {
-            Self::Read(read) => Self::Read(ReadFiles::of(read.patch, unseen)),
+            Self::Read(read) => {
+                let patch = Arc::unwrap_or_clone(read).patch;
+                Self::Read(Arc::new(ReadFiles::of(patch, unseen)))
+            }
             Self::Unreadable => Self::Unreadable,
         }
     }
@@ -100,6 +104,11 @@ struct Listed {
     file: usize,
     /// Where its row is in the tree.
     row: usize,
+    /// How many lines its hunks have.
+    lines: usize,
+    /// How many rows its hunks take with their headers, in one column and in two.
+    unified: usize,
+    split: usize,
 }
 
 impl ReadFiles {
@@ -121,9 +130,16 @@ impl ReadFiles {
                 added += view.added;
                 removed += view.removed;
                 by_path.entry(view.path.clone()).or_insert(listed.len());
+                let rows = |layout| -> usize {
+                    let hunks = file.hunks().iter();
+                    hunks.map(|hunk| 1 + hunk.row_count(layout)).sum()
+                };
                 listed.push(Listed {
                     file: at,
                     row: tree.len(),
+                    lines: file.hunks().iter().map(|hunk| hunk.lines().len()).sum(),
+                    unified: rows(Layout::Unified),
+                    split: rows(Layout::Split),
                 });
                 tree.push(TreeRow::File(view));
             }
@@ -171,6 +187,15 @@ impl ReadFiles {
             patch: &self.patch.files()[listed.file],
             view,
             row: listed.row,
+            lines: listed.lines,
+        })
+    }
+
+    /// How many rows the hunks of the file at `position` take in `layout`, each under its header.
+    pub(crate) fn hunk_rows(&self, position: usize, layout: Layout) -> usize {
+        self.listed.get(position).map_or(0, |listed| match layout {
+            Layout::Unified => listed.unified,
+            Layout::Split => listed.split,
         })
     }
 
@@ -189,6 +214,8 @@ pub(crate) struct ListedFile<'a> {
     pub(crate) patch: &'a FilePatch,
     pub(crate) view: &'a FileView,
     pub(crate) row: usize,
+    /// How many lines its hunks have.
+    pub(crate) lines: usize,
 }
 
 fn file_view(file: &FilePatch, unseen: bool) -> FileView {

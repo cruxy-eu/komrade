@@ -26,7 +26,7 @@ It holds what I look at, and this document describes that: the concepts of the a
 | **Inbox** | The [inbox](changes.md#inbox) of review, as a narrow list. There is no other navigation. |
 | **Strip** | Everything about the selected change that is not code, on one line: the number, the title and the state of its pull request, whether it is a draft, its checks and whether that is old, its branch and its base, and its position in its stack. Later, its session and my last verdict. |
 | **File tree** | The files of the change, new ones first, with what is viewed. |
-| **Code** | The [diff](reviewing.md#diff) of one file. It gets all the room that is left. |
+| **Code** | The [diff](reviewing.md#diff) of one file, or of [every file](#every-file) one after the other. It gets all the room that is left. |
 | **Overview** | The description, the stack and the timeline. It slides over the code and goes away again. |
 | **Hints** | The keys that work right now. |
 
@@ -44,6 +44,7 @@ It is built with the cargo feature `screenshot`, which is no part of the app tha
   The image has two pixels for each point, as on a Retina display.
 - **It shows the state it is asked for.**
   `--fixtures` shows the inbox that the app holds itself, `--keys` presses keys before the window is drawn, `--size` sets its size in points, and `--diff unified` or `--diff split` lays the diff out.
+  `--large`, with `--fixtures`, makes the change of the first row as large as a pull request gets: 1,000 files and 100,000 changed lines.
   Over a daemon, it waits two seconds for the inbox first.
 - **The same state draws the same image**, pixel for pixel, so two images that differ show a change.
 
@@ -83,6 +84,36 @@ The file tree lists the files of the selected change under their folders, and th
   What a change does to its files is worked out once, when the files arrive: the tree, and what each file and the whole change gain and lose.
   Going to another file lays out the diff of that file and nothing else, and a collapsed file is not laid out at all.
   The file tree and the code draw the rows that are in sight.
+
+### Every file
+
+The code shows the diff of one file, or of every file, one after the other in one scroll, as a forge shows a pull request.
+`⌥A` goes from one to the other, and so does `One file | All files` in the head of the code, next to `Unified | Split`.
+The choice is a [setting](#settings), kept in `hq.toml`.
+
+- **Each file is under its own head**: its path, what it gains and loses, and what became of it.
+  The head of the file whose lines are at the top stays at the top while I scroll through them.
+  A click on a head shows its lines or hides them.
+- **A file that shows no lines says why** in one line under its head: it is collapsed, it is no text, or no line of it changed.
+  A lockfile or a generated file starts collapsed here too, and `X` or a click shows its lines.
+- **`N`, `P` and a click in the tree scroll to the head of a file.**
+  The tree follows the file at the top as I scroll, and `N` and `P` go on from there.
+  `X` shows or hides the lines of the file at the top, and the code scrolls to its head; a click on a head further down leaves the scroll where it is.
+- **Unified and split both work**, and so does split when the code is wide enough.
+- **It stays smooth on a pull request of 1,000 files and 100,000 changed lines.**
+  When the files arrive, the rows that each file takes in one column and in two are counted, without laying anything out.
+  The code is rows of one height: where each file starts is worked out from those counts, and finding the file of a row is a search over those starts.
+  A file is laid out and coloured when a row of it comes in sight, and the code keeps the last 32 it coloured.
+  Going to a file moves where I am and nothing else; a layout or a fold works out where each file starts again, which costs one step for each file and nothing for each line.
+  The syntax of each file is read up to `HIGHLIGHTED_UP_TO_LINES` lines, as for one file.
+
+### The file tree hidden
+
+`⌥F` hides the file tree, and the code takes its width; `⌥F` again shows it.
+`Tree` in the head of the code does the same.
+The choice is a [setting](#settings), kept in `hq.toml`.
+`N`, `P` and the hints still work while it is hidden.
+The dropdown of a hidden file tree in the strip is not built yet.
 
 ## The inbox list
 
@@ -235,6 +266,7 @@ The bindings are fixed in the first version.
 | `J` / `K` | Next and previous change |
 | `N` / `P` | Next and previous file |
 | `X` | Expand or collapse the file I am at |
+| `⌥A` | One file or every file |
 | `/` | Search the inbox |
 | `⌘K` | Command palette |
 | `⌘P` | Go to a file |
@@ -302,6 +334,7 @@ The app keeps the settings in a file of its own, `hq.toml`, in komrade's configu
 | Open a change on | The files since my last look, all files, the overview | The files since my last look |
 | Inbox while reading | Always shown, hidden when the code has focus, always hidden | Hidden when the code has focus |
 | File tree | Beside the code, hidden with a dropdown in the strip | Beside the code |
+| Files | One file, every file | One file |
 | Diff | Unified, split, split when wide enough | Split when wide enough |
 | Overview | Slides over the code, replaces it | Slides over the code |
 | Opening a change marks it read | Yes, or only once every file is viewed or I marked it seen | Yes |
@@ -315,6 +348,7 @@ The app keeps the settings in a file of its own, `hq.toml`, in komrade's configu
 Settings are the app's own.
 Review knows none of them: the app turns "opening marks it read" into the operation that [sets a read mark](reviewing.md#read-mark).
 The last three are the lines of [Display options](#display-options).
+File tree and Files are kept under `[change]` in `hq.toml`, as `file_tree = "shown" | "hidden"` and `files = "one-file" | "all-files"`, each time `⌥F`, `⌥A` or a click changes them.
 Review keeps none of them either: it hears which head counts with each follow, and never hears of the window of time.
 
 ## Connection

@@ -12,6 +12,7 @@ use gpui::{
     Render, Subscription, Task, Window, div, font, prelude::*, px, relative,
 };
 use gpui_component::input::{InputEvent, InputState};
+use komrade_hq_change::FileTree;
 use komrade_hq_change::ui::ChangePane;
 use komrade_hq_inbox::ui::{Around, InboxPane};
 use komrade_hq_shell::Focus;
@@ -36,6 +37,8 @@ pub(crate) enum Feed {
     },
     /// The inbox that the state holds itself, with no daemon.
     Fixtures,
+    /// The same, with the change of its first row as large as a pull request gets.
+    LargeFixtures,
 }
 
 /// Where the window keeps its settings.
@@ -140,10 +143,14 @@ impl HqWindow {
             _inputs: None,
         };
         match feed {
-            Feed::Fixtures => {
+            Feed::Fixtures | Feed::LargeFixtures => {
                 let now = Utc::now();
                 this.take(Input::Review(fixtures::snapshot_at(now)), now, cx);
-                for said in fixtures::changes() {
+                let changes = match feed {
+                    Feed::LargeFixtures => fixtures::large_changes(),
+                    _ => fixtures::changes(),
+                };
+                for said in changes {
                     this.take(said, Utc::now(), cx);
                 }
             }
@@ -179,7 +186,11 @@ impl HqWindow {
         let Ok(column) = text.em_advance(mono, theme.code_size) else {
             return;
         };
-        let beside = px(komrade_hq_inbox::ui::WIDTH + komrade_hq_change::ui::FILES_WIDTH);
+        let tree = match self.hq.settings().change.file_tree {
+            FileTree::Shown => komrade_hq_change::ui::FILES_WIDTH,
+            FileTree::Hidden => 0.,
+        };
+        let beside = px(komrade_hq_inbox::ui::WIDTH + tree);
         let room = (window.viewport_size().width - beside).max(px(0.));
         // A part of a column shows no character, and a window is nowhere near `u32::MAX` columns wide.
         let columns = (room / column).floor() as u32;
@@ -212,6 +223,8 @@ impl HqWindow {
         cx: &mut Context<Self>,
     ) {
         self.take(Input::Command(command), Utc::now(), cx);
+        // The code is as wide as the window is, less the file tree when that is shown.
+        self.measure(window, cx);
         let view = self.hq.view();
         self.inbox.show(view.inbox, window, cx);
         self.change.show(view.change);

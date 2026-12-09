@@ -6,11 +6,16 @@
 //! changed_in = "last-month"
 //! unread_counts = "here"
 //! show = "with-pull-request"
+//!
+//! [change]
+//! file_tree = "hidden"
+//! files = "all-files"
 //! ```
 //!
 //! A line that is missing has its default, so a file of an earlier build reads.
 
 use exn::ResultExt;
+use komrade_hq_change::{ChangeOptions, DiffScope, FileTree};
 use komrade_hq_inbox::{ChangedIn, DisplayOptions, Show};
 use komrade_hq_shell::UnreadCounts;
 use serde::{Deserialize, Serialize};
@@ -20,6 +25,8 @@ use serde::{Deserialize, Serialize};
 pub struct Settings {
     /// The lines of Display options.
     pub display: DisplayOptions,
+    /// How the files of a change are shown: with the file tree or without, one file or every file.
+    pub change: ChangeOptions,
 }
 
 /// Why the settings were not read or written.
@@ -58,6 +65,16 @@ impl Settings {
                     KeptShow::WithPullRequest => Show::WithPullRequest,
                 },
             },
+            change: ChangeOptions {
+                file_tree: match kept.change.file_tree {
+                    KeptFileTree::Shown => FileTree::Shown,
+                    KeptFileTree::Hidden => FileTree::Hidden,
+                },
+                scope: match kept.change.files {
+                    KeptFiles::OneFile => DiffScope::OneFile,
+                    KeptFiles::AllFiles => DiffScope::AllFiles,
+                },
+            },
         })
     }
 
@@ -84,6 +101,16 @@ impl Settings {
                     Show::WithPullRequest => KeptShow::WithPullRequest,
                 },
             },
+            change: KeptChange {
+                file_tree: match self.change.file_tree {
+                    FileTree::Shown => KeptFileTree::Shown,
+                    FileTree::Hidden => KeptFileTree::Hidden,
+                },
+                files: match self.change.scope {
+                    DiffScope::OneFile => KeptFiles::OneFile,
+                    DiffScope::AllFiles => KeptFiles::AllFiles,
+                },
+            },
         };
         toml::to_string(&kept).or_raise(|| SettingsError::Unwritable)
     }
@@ -93,6 +120,7 @@ impl Settings {
 #[serde(default)]
 struct Kept {
     display: KeptDisplay,
+    change: KeptChange,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -101,6 +129,29 @@ struct KeptDisplay {
     changed_in: KeptChangedIn,
     unread_counts: KeptUnreadCounts,
     show: KeptShow,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+struct KeptChange {
+    file_tree: KeptFileTree,
+    files: KeptFiles,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum KeptFileTree {
+    #[default]
+    Shown,
+    Hidden,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum KeptFiles {
+    #[default]
+    OneFile,
+    AllFiles,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -140,6 +191,10 @@ mod tests {
                 unread_counts: UnreadCounts::Here,
                 show: Show::WithPullRequest,
             },
+            change: ChangeOptions {
+                file_tree: FileTree::Hidden,
+                scope: DiffScope::AllFiles,
+            },
         }
     }
 
@@ -151,7 +206,8 @@ mod tests {
 
         assert_eq!(
             text,
-            "[display]\nchanged_in = \"last-month\"\nunread_counts = \"here\"\nshow = \"with-pull-request\"\n"
+            "[display]\nchanged_in = \"last-month\"\nunread_counts = \"here\"\nshow = \"with-pull-request\"\n\n\
+             [change]\nfile_tree = \"hidden\"\nfiles = \"all-files\"\n"
         );
         assert_eq!(Settings::read(&text).unwrap(), settings);
     }
@@ -165,6 +221,13 @@ mod tests {
                 .display
                 .unread_counts,
             UnreadCounts::Pushed
+        );
+        assert_eq!(
+            Settings::read("[display]\nshow = \"with-pull-request\"\n")
+                .unwrap()
+                .change,
+            ChangeOptions::default(),
+            "a file of an earlier build shows the files as they start"
         );
         let refused = Settings::read("[display]\nunread_counts = \"somewhere\"\n");
         assert_eq!(refused.err().as_deref(), Some(&SettingsError::Unreadable));

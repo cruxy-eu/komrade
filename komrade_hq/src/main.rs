@@ -25,6 +25,12 @@ mod mac {
         #[arg(long)]
         fixtures: bool,
 
+        /// With `--fixtures`, make the change of the first row as large as a pull request gets: 1,000 files and
+        /// 100,000 changed lines
+        #[cfg(feature = "screenshot")]
+        #[arg(long, requires = "fixtures")]
+        large: bool,
+
         /// Draw the window into this image file, with nothing on the screen, and quit
         #[cfg(feature = "screenshot")]
         #[arg(long, value_name = "FILE")]
@@ -102,7 +108,12 @@ mod mac {
                 return ExitCode::FAILURE;
             }
         };
+        #[cfg(feature = "screenshot")]
+        let large = args.large;
+        #[cfg(not(feature = "screenshot"))]
+        let large = false;
         let source = match (args.fixtures, args.socket) {
+            (true, _) if large => Source::LargeFixtures,
             (true, _) => Source::Fixtures,
             (false, Some(socket)) => Source::Daemon(FollowConfiguration::new(socket)),
             (false, None) => Source::Daemon(FollowConfiguration::new(dirs.socket("daemon"))),

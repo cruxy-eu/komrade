@@ -1,5 +1,5 @@
-//! The view of a change, drawn with gpui: the file tree beside the diff of the file I am at, or why there is none
-//! to show.
+//! The view of a change, drawn with gpui: the file tree, when it is shown, beside the diff of the file I am at or
+//! of every file, or why there is none to show.
 //!
 //! It draws what [`ChangeView`] shows and decides nothing: a click runs a command of the change, through the
 //! [`Run`] that the app hands in.
@@ -8,6 +8,7 @@ mod code;
 mod diff;
 mod files;
 
+use std::cell::RefCell;
 use std::rc::Rc;
 
 use gpui::{App, IntoElement, ScrollStrategy, UniformListScrollHandle, Window, div, prelude::*};
@@ -15,25 +16,31 @@ use komrade_hq_shell::{Connection, FilePath, RowId};
 use komrade_hq_theme::Theme;
 use komrade_hq_theme::bits::nothing;
 
+use crate::options::FileTree;
 use crate::state::ChangeCommand;
-use crate::view::ChangeView;
+use crate::view::{ChangeView, Code};
 use crate::words;
 use code::Painted;
+use diff::Sight;
 
 pub use files::WIDTH as FILES_WIDTH;
 
 /// What a click of the view does: it runs a command of the change.
 pub type Run = Rc<dyn Fn(ChangeCommand, &mut Window, &mut App)>;
 
-/// What the view of a change holds between two frames: how far its file tree and its code are scrolled, and the
-/// diff it painted last.
+/// What the view of a change holds between two frames: how far its file tree and its code are scrolled, the diff
+/// it painted last, and what it painted of every file.
 pub struct ChangePane {
     files: UniformListScrollHandle,
     code: UniformListScrollHandle,
     /// The diff that is drawn, with the colours of its syntax, for as long as the state shows that diff.
     painted: Option<Painted>,
-    /// The row and the file whose diff the code shows.
+    /// The row and the file whose diff the code shows alone.
     reading: Option<(RowId, FilePath)>,
+    /// Where the file I am at is in the tree, as the tree was last scrolled to it.
+    in_the_tree: Option<usize>,
+    /// What every file painted, and how the code stands with where I am.
+    sight: Rc<RefCell<Sight>>,
 }
 
 impl Default for ChangePane {
@@ -49,22 +56,44 @@ impl ChangePane {
             code: UniformListScrollHandle::new(),
             painted: None,
             reading: None,
+            in_the_tree: None,
+            sight: Rc::default(),
         }
     }
 
-    /// When I am at another file than before, scrolls the file tree so that it is in sight, and shows its code
-    /// from the top.
+    /// When I am at another file than before, scrolls the file tree so that it is in sight. The code of one file
+    /// shows another file from its top, and the code of every file scrolls when the state asks it to jump.
     pub fn show(&mut self, view: &ChangeView) {
-        let reading = reading(view);
-        if self.reading == reading {
+        let ChangeView::Files(files) = view else {
+            self.reading = None;
+            self.in_the_tree = None;
+            self.sight.borrow_mut().leave();
             return;
+        };
+        if self.in_the_tree != files.at {
+            self.in_the_tree = files.at;
+            if let Some(at) = files.at {
+                self.files.scroll_to_item(at, ScrollStrategy::Nearest);
+            }
         }
-        self.reading = reading;
-        self.code.scroll_to_item(0, ScrollStrategy::Top);
-        if let ChangeView::Files(files) = view
-            && let Some(at) = files.at
-        {
-            self.files.scroll_to_item(at, ScrollStrategy::Nearest);
+        match &files.code {
+            Code::Whole(whole) => {
+                self.reading = None;
+                if let Some(jump) = self.sight.borrow_mut().show(whole) {
+                    self.code.scroll_to_item(jump.row, ScrollStrategy::Top);
+                }
+            }
+            Code::File(_) | Code::NoFile => {
+                self.sight.borrow_mut().leave();
+                let reading = files
+                    .code
+                    .file()
+                    .map(|diff| (files.row.clone(), diff.head.path.clone()));
+                if self.reading != reading {
+                    self.reading = reading;
+                    self.code.scroll_to_item(0, ScrollStrategy::Top);
+                }
+            }
         }
     }
 
@@ -77,18 +106,30 @@ impl ChangePane {
         theme: &Theme,
         run: &Run,
     ) -> impl IntoElement + use<> {
+        self.show(view);
         self.paint(view, theme);
         let part = div().flex_1().min_h_0().flex();
         match view {
-            ChangeView::Files(changed) => part
-                .child(files::files(&self.files, changed, theme, run))
-                .child(diff::diff(
-                    &self.code,
-                    changed.diff.as_ref(),
-                    self.painted.as_ref(),
-                    theme,
-                    run,
-                )),
+            ChangeView::Files(changed) => {
+                let tree = (changed.options.file_tree == FileTree::Shown)
+                    .then(|| files::files(&self.files, changed, theme, run));
+                let code = match &changed.code {
+                    Code::Whole(whole) => {
+                        diff::whole(&self.code, changed, whole, &self.sight, theme, run)
+                            .into_any_element()
+                    }
+                    Code::File(_) | Code::NoFile => diff::diff(
+                        &self.code,
+                        changed,
+                        changed.code.file(),
+                        self.painted.as_ref(),
+                        theme,
+                        run,
+                    )
+                    .into_any_element(),
+                };
+                part.children(tree).child(code)
+            }
             other => {
                 let (line, under) = words::no_files(other, stream).unwrap_or_default();
                 part.child(nothing(line, under, theme))
@@ -96,10 +137,10 @@ impl ChangePane {
         }
     }
 
-    /// Paints the diff that `view` shows. It is painted once for as long as the state shows it.
+    /// Paints the diff of one file that `view` shows. It is painted once for as long as the state shows it.
     fn paint(&mut self, view: &ChangeView, theme: &Theme) {
         let diff = match view {
-            ChangeView::Files(files) => files.diff.as_ref(),
+            ChangeView::Files(files) => files.code.file(),
             ChangeView::NoSelection
             | ChangeView::NoBranch
             | ChangeView::Waiting
@@ -114,12 +155,4 @@ impl ChangePane {
             _ => diff.map(|diff| Painted::of(diff, theme)),
         };
     }
-}
-
-/// The shown row and the file I am at in it, when the view shows the diff of one.
-fn reading(view: &ChangeView) -> Option<(RowId, FilePath)> {
-    let ChangeView::Files(files) = view else {
-        return None;
-    };
-    Some((files.row.clone(), files.diff.as_ref()?.path.clone()))
 }

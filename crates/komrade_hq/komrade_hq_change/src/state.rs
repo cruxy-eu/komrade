@@ -1,6 +1,7 @@
 //! The state of the changes of one window: what each change holds, which row is shown, and the file I am at.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use komrade_control_api::{Revision, RunId, StreamMessage};
 use komrade_hq_shell::{ChangeRef, FilePath, Focus, Hint, RowId, UnreadCounts};
@@ -11,7 +12,9 @@ use komrade_review_diff::Layout;
 
 use crate::files::{DiffStyle, Files, ReadFiles, UnseenLines};
 use crate::keymap;
-use crate::view::{self, ChangeView, DiffKey, DiffView, FilesView, Fold};
+use crate::options::{ChangeOptions, DiffScope};
+use crate::view::{self, ChangeView, Code, DiffKey, FilesView, Fold, TreeRow};
+use crate::whole::WholeDiff;
 
 /// A message of the stream of one change.
 pub type ChangeMessage = StreamMessage<ChangeContent, ContentChange>;
@@ -84,6 +87,16 @@ pub enum ChangeCommand {
     LayOut { style: DiffStyle },
     /// Show the lines of the file I am at, or leave its header alone when they are shown.
     ToggleFold,
+    /// Show the lines of the file at `path`, or leave its header alone when they are shown.
+    ToggleFoldOf { path: FilePath },
+    /// Hide the file tree when it is shown, and show it when it is hidden.
+    ToggleFileTree,
+    /// Show the files as `scope` says.
+    Scope { scope: DiffScope },
+    /// Show every file when the code shows one, and one when it shows every file.
+    ToggleScope,
+    /// The file at `path` is the one at the top of the code, as I scrolled through every file: I am at it.
+    InView { path: FilePath },
 }
 
 /// What happened among the files of a change that the rest of the app may care about.
@@ -94,6 +107,8 @@ pub enum ChangeEvent {
     /// I opened `change`, which was unread, so I read it up to `head`: the commit of the head that counts, or of the
     /// one head it has.
     Read { change: ChangeRef, head: String },
+    /// I chose to see the files of every change as `options` says, from now on.
+    OptionsChanged(ChangeOptions),
 }
 
 /// What the state holds of one change: which state of it review said, and its files as they were read.
@@ -220,6 +235,8 @@ pub struct ChangeState {
     view: ChangeView,
     /// How many diffs were laid out: the key of the last one.
     laid_out: u64,
+    /// How many jumps the code of every file was asked to make: the key of the last one.
+    jumps: u64,
     /// The row and the file that the last event said I came to.
     said: Option<(RowId, FilePath)>,
     /// The head that counts as unread.
@@ -227,6 +244,17 @@ pub struct ChangeState {
     /// The change I opened and did not read yet: opening a change reads it once its stream says which head it
     /// is at.
     opening: Option<ChangeRef>,
+    /// How I want the files shown.
+    options: ChangeOptions,
+}
+
+/// Whether the code of every file scrolls to the file I am at when it is worked out again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Jumping {
+    /// I went to the file, or what was above it in the code changed: it scrolls to its head.
+    ToTheFile,
+    /// Nothing above what I see changed, or I scrolled there myself: the code stays where it is.
+    Stays,
 }
 
 impl Default for ChangeState {
@@ -238,6 +266,11 @@ impl Default for ChangeState {
 impl ChangeState {
     /// A window that shows no row, and was told nothing of any.
     pub fn new() -> Self {
+        Self::with_options(ChangeOptions::default())
+    }
+
+    /// A window as [`new`](Self::new) is, that shows the files of a change as `options` says.
+    pub fn with_options(options: ChangeOptions) -> Self {
         Self {
             subject: Subject::Nothing,
             held: BTreeMap::new(),
@@ -247,14 +280,22 @@ impl ChangeState {
             code_columns: None,
             view: ChangeView::NoSelection,
             laid_out: 0,
+            jumps: 0,
             said: None,
             counting: UnreadCounts::default(),
             opening: None,
+            options,
         }
+    }
+
+    /// How I want the files of a change shown now.
+    pub fn options(&self) -> ChangeOptions {
+        self.options
     }
 
     /// Takes in one input, and returns what happened that the rest of the app may care about.
     pub fn handle(&mut self, input: ChangeInput) -> Vec<ChangeEvent> {
+        let mut events = Vec::new();
         match input {
             ChangeInput::Show(subject) => {
                 if subject.change() != self.subject.change() {
@@ -287,9 +328,9 @@ impl ChangeState {
                 self.keeping_the_layout(|change| change.code_columns = Some(columns));
             }
             ChangeInput::Counted(counting) => self.counting = counting,
-            ChangeInput::Command(command) => self.run(command),
+            ChangeInput::Command(command) => events.extend(self.run(command)),
         }
-        let mut events: Vec<ChangeEvent> = self.read_on_opening().into_iter().collect();
+        events.extend(self.read_on_opening());
         let at = self.at();
         if at != self.said {
             self.said.clone_from(&at);
@@ -332,7 +373,7 @@ impl ChangeState {
     }
 
     /// What was read of what the shown row changes.
-    fn shown(&self) -> Option<&ReadFiles> {
+    fn shown(&self) -> Option<&Arc<ReadFiles>> {
         match self.held_files()? {
             HeldFiles::At {
                 files: Files::Read(read),
@@ -353,12 +394,37 @@ impl ChangeState {
         self.diff_style.layout(self.code_columns)
     }
 
-    /// The shown row and the file I am at in it, when the window shows the diff of one.
+    /// Whether the lines of `file` of the row `row` are shown: as I chose, or as its path says.
+    fn fold_of(&self, row: &RowId, file: &view::FileView) -> Fold {
+        let chosen = self.folds.get(&(row.clone(), file.path.clone())).copied();
+        chosen.unwrap_or(Fold::of(file))
+    }
+
+    /// Whether the lines of each listed file of `read` are shown, in the row `row`.
+    fn folds_in(&self, row: &RowId, read: &ReadFiles) -> Arc<[Fold]> {
+        let mut folds: Vec<Fold> = (0..read.count())
+            .filter_map(|position| read.file(position))
+            .map(|file| Fold::of(file.view))
+            .collect();
+        for ((of, path), fold) in &self.folds {
+            if of == row
+                && let Some(position) = read.position_of(path)
+            {
+                folds[position] = *fold;
+            }
+        }
+        folds.into()
+    }
+
+    /// The shown row and the file I am at in it, when the window shows the files of a change that has one.
     fn at(&self) -> Option<(RowId, FilePath)> {
         let ChangeView::Files(files) = &self.view else {
             return None;
         };
-        Some((files.row.clone(), files.diff.as_ref()?.path.clone()))
+        let TreeRow::File(file) = files.tree.get(files.at?)? else {
+            return None;
+        };
+        Some((files.row.clone(), file.path.clone()))
     }
 
     /// Works out the whole of what the window shows: the row is another one, or what it changes was said.
@@ -367,7 +433,8 @@ impl ChangeState {
             self.view = ChangeView::NoSelection;
             return;
         };
-        let diff = self.lay_out();
+        let (at, code) = self.lay_out();
+        let options = self.options;
         self.view = match (&self.subject, self.held_files()) {
             (Subject::Nothing, _) => ChangeView::NoSelection,
             (Subject::Row { .. }, _) => ChangeView::NoBranch,
@@ -383,40 +450,65 @@ impl ChangeState {
                     added: read.added(),
                     removed: read.removed(),
                     tree: read.tree(),
-                    at: diff.as_ref().map(|(at, _)| *at),
-                    diff: diff.map(|(_, diff)| diff),
+                    options,
+                    at,
+                    code,
                 }),
             },
         };
     }
 
-    /// Works out the file I am at and its diff, and leaves the rest of what the window shows as it is: I went to
-    /// another file, or its diff is laid out another way.
-    fn renew_the_diff(&mut self) {
-        let diff = self.lay_out();
-        if let ChangeView::Files(files) = &mut self.view {
-            files.at = diff.as_ref().map(|(at, _)| *at);
-            files.diff = diff.map(|(_, diff)| diff);
+    /// Works out what the code shows, and leaves the rest of what the window shows as it is: the diff of the file
+    /// I am at is laid out another way, or every file is shown another way.
+    fn renew_the_code(&mut self, jumping: Jumping) {
+        let (at, mut code) = self.lay_out();
+        let ChangeView::Files(files) = &mut self.view else {
+            return;
+        };
+        if let (Jumping::Stays, Code::Whole(whole), Code::Whole(before)) =
+            (jumping, &mut code, &files.code)
+        {
+            whole.keep_the_jump_of(before);
         }
+        files.at = at;
+        files.code = code;
+        files.options = self.options;
     }
 
-    /// The diff of the file I am at, laid out under a key of its own, with where that file is in the tree.
-    fn lay_out(&mut self) -> Option<(usize, DiffView)> {
-        let read = self.shown()?;
-        let file = read.file(self.position_in(read)?)?;
-        let key = DiffKey(self.laid_out + 1);
-        let unseen = read.unseen_in(&file.view.path);
-        let row = self.subject.row()?.clone();
-        let chosen = self.folds.get(&(row, file.view.path.clone())).copied();
-        let fold = chosen.unwrap_or(if file.view.generated {
-            Fold::Collapsed
-        } else {
-            Fold::Expanded
-        });
-        let diff = view::diff_view(file, unseen, self.layout(), fold, key);
-        let at = file.row;
-        self.laid_out = key.0;
-        Some((at, diff))
+    /// Where the file I am at is in the tree, and what the code shows: the diff of that file alone, laid out under a
+    /// key of its own, or every file, from where each starts.
+    fn lay_out(&mut self) -> (Option<usize>, Code) {
+        let (Some(read), Some(row)) = (self.shown().cloned(), self.subject.row().cloned()) else {
+            return (None, Code::NoFile);
+        };
+        let Some((position, file)) = self
+            .position_in(&read)
+            .and_then(|position| Some((position, read.file(position)?)))
+        else {
+            return (None, Code::NoFile);
+        };
+        self.laid_out += 1;
+        let key = DiffKey(self.laid_out);
+        let code = match self.options.scope {
+            DiffScope::OneFile => {
+                let fold = self.fold_of(&row, file.view);
+                let unseen = read.unseen_in(&file.view.path);
+                Code::File(view::diff_view(file, unseen, self.layout(), fold, key))
+            }
+            DiffScope::AllFiles => {
+                self.jumps += 1;
+                let folds = self.folds_in(&row, &read);
+                Code::Whole(WholeDiff::new(
+                    Arc::clone(&read),
+                    self.layout(),
+                    folds,
+                    position,
+                    self.jumps,
+                    key,
+                ))
+            }
+        };
+        (Some(file.row), code)
     }
 
     /// Changes what decides the layout of a diff, and lays the diff out again when that is another layout.
@@ -424,39 +516,50 @@ impl ChangeState {
         let before = self.layout();
         change(self);
         if self.layout() != before {
-            self.renew_the_diff();
+            self.renew_the_code(Jumping::ToTheFile);
         }
     }
 
-    fn run(&mut self, command: ChangeCommand) {
+    fn run(&mut self, command: ChangeCommand) -> Option<ChangeEvent> {
         match command {
             ChangeCommand::NextFile => self.step_file(1),
             ChangeCommand::PreviousFile => self.step_file(-1),
-            ChangeCommand::SelectFile { path } => {
-                let Some(read) = self.shown() else {
-                    return;
-                };
-                let listed = read.position_of(&path);
-                if listed.is_some() && listed != self.position_in(read) {
-                    self.file = Some(path);
-                    self.renew_the_diff();
+            ChangeCommand::SelectFile { path } => self.go_to(path, Jumping::ToTheFile),
+            ChangeCommand::InView { path } => {
+                if self.options.scope == DiffScope::AllFiles {
+                    self.go_to(path, Jumping::Stays);
                 }
             }
             ChangeCommand::LayOut { style } => {
                 self.keeping_the_layout(|change| change.diff_style = style);
             }
             ChangeCommand::ToggleFold => {
-                let ChangeView::Files(files) = &self.view else {
-                    return;
-                };
-                let Some(diff) = &files.diff else {
-                    return;
-                };
-                let file = (files.row.clone(), diff.path.clone());
-                self.folds.insert(file, diff.fold.toggled());
-                self.renew_the_diff();
+                if let Some((_, path)) = self.at() {
+                    self.toggle_fold(path);
+                }
             }
+            ChangeCommand::ToggleFoldOf { path } => self.toggle_fold(path),
+            ChangeCommand::ToggleFileTree => {
+                self.options.file_tree = self.options.file_tree.toggled();
+                if let ChangeView::Files(files) = &mut self.view {
+                    files.options = self.options;
+                }
+                return Some(ChangeEvent::OptionsChanged(self.options));
+            }
+            ChangeCommand::ToggleScope => return self.show_files(self.options.scope.toggled()),
+            ChangeCommand::Scope { scope } => return self.show_files(scope),
         }
+        None
+    }
+
+    /// Shows the files as `scope` says, from the file I am at.
+    fn show_files(&mut self, scope: DiffScope) -> Option<ChangeEvent> {
+        if scope == self.options.scope {
+            return None;
+        }
+        self.options.scope = scope;
+        self.renew_the_code(Jumping::ToTheFile);
+        Some(ChangeEvent::OptionsChanged(self.options))
     }
 
     /// Moves to the file `by` files further in the shown row, and stops at its first and its last file.
@@ -468,14 +571,67 @@ impl ChangeState {
             return;
         };
         let next = at.saturating_add_signed(by).min(read.count() - 1);
-        if next == at {
-            return;
-        }
-        let Some(file) = read.file(next) else {
+        let Some(file) = read.file(next).filter(|_| next != at) else {
             return;
         };
-        self.file = Some(file.view.path.clone());
-        self.renew_the_diff();
+        let path = file.view.path.clone();
+        self.go_to(path, Jumping::ToTheFile);
+    }
+
+    /// Goes to the file at `path` of the shown row, when it has one and I am elsewhere.
+    /// The diff of that file alone is laid out; among every file, only where I am changes.
+    fn go_to(&mut self, path: FilePath, jumping: Jumping) {
+        let Some(read) = self.shown().cloned() else {
+            return;
+        };
+        let listed = read.position_of(&path);
+        if listed.is_none() || listed == self.position_in(&read) {
+            return;
+        }
+        self.file = Some(path);
+        let Some((position, file)) =
+            listed.and_then(|position| Some((position, read.file(position)?)))
+        else {
+            return;
+        };
+        let jumps = self.jumps + 1;
+        let ChangeView::Files(files) = &mut self.view else {
+            return;
+        };
+        let Code::Whole(whole) = &mut files.code else {
+            self.renew_the_code(jumping);
+            return;
+        };
+        whole.set_at(position);
+        files.at = Some(file.row);
+        if jumping == Jumping::ToTheFile {
+            whole.jump_to_at(jumps);
+            self.jumps = jumps;
+        }
+    }
+
+    /// Shows the lines of the file at `path` of the shown row, or hides them when they are shown.
+    /// Among every file, the code scrolls to the head of the file I am at, whose lines may be the ones above what I
+    /// see; a file further down moves nothing that I see.
+    fn toggle_fold(&mut self, path: FilePath) {
+        let (Some(read), Some(row)) = (self.shown().cloned(), self.subject.row().cloned()) else {
+            return;
+        };
+        let Some(position) = read.position_of(&path) else {
+            return;
+        };
+        let Some(file) = read.file(position) else {
+            return;
+        };
+        let fold = self.fold_of(&row, file.view).toggled();
+        self.folds.insert((row, path), fold);
+        let at = self.position_in(&read) == Some(position);
+        match (at, self.options.scope) {
+            (true, _) => self.renew_the_code(Jumping::ToTheFile),
+            (false, DiffScope::AllFiles) => self.renew_the_code(Jumping::Stays),
+            // The code shows another file alone: this one shows as I left it when I go to it.
+            (false, DiffScope::OneFile) => {}
+        }
     }
 }
 

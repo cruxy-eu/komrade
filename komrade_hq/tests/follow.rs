@@ -410,7 +410,7 @@ async fn the_app_follows_the_change_of_the_selected_row_and_lets_go_of_it_when_t
     };
     assert_eq!((files.count, files.added, files.removed), (1, 2, 0));
     assert_eq!(
-        files.diff.as_ref().map(|diff| diff.path.as_str()),
+        files.code.file().map(|diff| diff.head.path.as_str()),
         Some("NOTES.md")
     );
     assert_eq!(view.change_connection, Connection::Live);
