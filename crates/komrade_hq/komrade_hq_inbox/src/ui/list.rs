@@ -9,7 +9,7 @@ use gpui::{
 };
 use gpui_component::input::{Enter, Escape, Input, MoveDown};
 use komrade_hq_shell::{Connection, Focus, Timestamp, UnreadCounts, command_for};
-use komrade_hq_theme::bits::{Choice, chip, nothing};
+use komrade_hq_theme::bits::{Choice, chip, menu_choice, menu_title, nothing};
 use komrade_hq_theme::{Icon, Theme};
 
 use super::{Around, InboxPane, Run};
@@ -37,6 +37,7 @@ pub(super) fn list(
     pane: &InboxPane,
     inbox: &InboxView,
     around: Around<'_>,
+    more_options: Vec<AnyElement>,
     theme: &Theme,
     run: &Run,
 ) -> impl IntoElement + use<> {
@@ -113,7 +114,7 @@ pub(super) fn list(
             inbox
                 .display
                 .open
-                .then(|| display_options(inbox.display, theme, run)),
+                .then(|| display_options(inbox.display, more_options, theme, run)),
         )
 }
 
@@ -231,8 +232,23 @@ fn header_button(id: &'static str, icon: Icon, lit: bool, theme: &Theme) -> Stat
         .child(icon.in_colour(if lit { theme.text } else { theme.muted }))
 }
 
-/// The menu of Display options, under the button that opens it: each line a setting of the app, with its values.
-fn display_options(display: DisplayView, theme: &Theme, run: &Run) -> impl IntoElement + use<> {
+/// Whether a value of a line of a menu is the one in effect.
+fn choice(in_effect: bool) -> Choice {
+    if in_effect {
+        Choice::InEffect
+    } else {
+        Choice::Offered
+    }
+}
+
+/// The menu of Display options, under the button that opens it: each line a setting of the app, with its values,
+/// and after them the lines that the app hands in from the other features.
+fn display_options(
+    display: DisplayView,
+    more: Vec<AnyElement>,
+    theme: &Theme,
+    run: &Run,
+) -> impl IntoElement + use<> {
     let counts = |counts: UnreadCounts| {
         let run = Rc::clone(run);
         move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
@@ -262,7 +278,7 @@ fn display_options(display: DisplayView, theme: &Theme, run: &Run) -> impl IntoE
         menu_choice(
             id,
             words::changed_in(value),
-            options.changed_in == value,
+            choice(options.changed_in == value),
             theme,
         )
         .on_click(changed_in(value))
@@ -288,7 +304,7 @@ fn display_options(display: DisplayView, theme: &Theme, run: &Run) -> impl IntoE
             menu_choice(
                 "unread-counts-pushed",
                 words::unread_counts(UnreadCounts::Pushed),
-                options.unread_counts == UnreadCounts::Pushed,
+                choice(options.unread_counts == UnreadCounts::Pushed),
                 theme,
             )
             .on_click(counts(UnreadCounts::Pushed)),
@@ -297,7 +313,7 @@ fn display_options(display: DisplayView, theme: &Theme, run: &Run) -> impl IntoE
             menu_choice(
                 "unread-counts-here",
                 words::unread_counts(UnreadCounts::Here),
-                options.unread_counts == UnreadCounts::Here,
+                choice(options.unread_counts == UnreadCounts::Here),
                 theme,
             )
             .on_click(counts(UnreadCounts::Here)),
@@ -307,7 +323,7 @@ fn display_options(display: DisplayView, theme: &Theme, run: &Run) -> impl IntoE
             menu_choice(
                 "show-everything",
                 words::show(Show::Everything),
-                options.show == Show::Everything,
+                choice(options.show == Show::Everything),
                 theme,
             )
             .on_click(show(Show::Everything)),
@@ -316,42 +332,12 @@ fn display_options(display: DisplayView, theme: &Theme, run: &Run) -> impl IntoE
             menu_choice(
                 "show-with-pull-request",
                 words::show(Show::WithPullRequest),
-                options.show == Show::WithPullRequest,
+                choice(options.show == Show::WithPullRequest),
                 theme,
             )
             .on_click(show(Show::WithPullRequest)),
         )
-}
-
-fn menu_title(title: &str, theme: &Theme) -> Div {
-    div()
-        .px(px(6.))
-        .pt(px(4.))
-        .text_size(theme.fine_size)
-        .text_color(theme.faint)
-        .child(title.to_owned())
-}
-
-/// One value of a line of the menu, marked while it is the one in effect.
-fn menu_choice(id: &'static str, label: &str, chosen: bool, theme: &Theme) -> Stateful<Div> {
-    div()
-        .id(id)
-        .flex()
-        .items_center()
-        .gap(px(6.))
-        .px(px(6.))
-        .py(px(3.))
-        .rounded(px(5.))
-        .cursor_pointer()
-        .hover(|style| style.bg(theme.hover))
-        .text_color(if chosen { theme.text } else { theme.text_2 })
-        .child(
-            div()
-                .w(px(12.))
-                .flex_none()
-                .children(chosen.then(|| Icon::Check.in_colour(theme.accent))),
-        )
-        .child(label.to_owned())
+        .children(more)
 }
 
 /// What a click on the view `filter` does.

@@ -7,7 +7,7 @@ use crate::state::ChangeCommand;
 use crate::view::{ChangeView, Fold};
 
 /// Every key of a change. The bindings are fixed.
-pub const KEYMAP: [Binding<ChangeCommand>; 5] = [
+pub const KEYMAP: [Binding<ChangeCommand>; 10] = [
     Binding {
         key: "n",
         focus: Focus::Commands,
@@ -32,6 +32,32 @@ pub const KEYMAP: [Binding<ChangeCommand>; 5] = [
         key: "alt-a",
         focus: Focus::Commands,
         command: ChangeCommand::ToggleScope,
+    },
+    // ⌘+ is ⌘= on a keyboard that has + over =, and reaches the app as either, with or without its shift.
+    Binding {
+        key: "cmd-=",
+        focus: Focus::Commands,
+        command: ChangeCommand::ZoomIn,
+    },
+    Binding {
+        key: "cmd-shift-=",
+        focus: Focus::Commands,
+        command: ChangeCommand::ZoomIn,
+    },
+    Binding {
+        key: "cmd-+",
+        focus: Focus::Commands,
+        command: ChangeCommand::ZoomIn,
+    },
+    Binding {
+        key: "cmd--",
+        focus: Focus::Commands,
+        command: ChangeCommand::ZoomOut,
+    },
+    Binding {
+        key: "cmd-0",
+        focus: Focus::Commands,
+        command: ChangeCommand::ZoomReset,
     },
 ];
 

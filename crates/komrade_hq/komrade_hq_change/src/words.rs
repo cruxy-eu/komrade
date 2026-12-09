@@ -4,6 +4,7 @@ use komrade_hq_shell::Connection;
 use komrade_review_api::FetchFailure;
 use komrade_review_diff::{FileStatus, LineRange};
 
+use crate::options::{CodeZoom, DiffScope, FileTree};
 use crate::view::{ChangeView, FileHead, Fold, HIGHLIGHTED_UP_TO_LINES, HunkView, Syntax};
 
 /// What the window says where the files of the shown row would be, when it has none to show: a line, and a
@@ -65,6 +66,27 @@ fn unavailable(why: FetchFailure) -> &'static str {
             "Its commits cannot be read: review's clone of its repository failed."
         }
     }
+}
+
+/// A value of the line File tree of Display options.
+pub fn file_tree(tree: FileTree) -> &'static str {
+    match tree {
+        FileTree::Shown => "Beside the code",
+        FileTree::Hidden => "Hidden",
+    }
+}
+
+/// A value of the line Files of Display options.
+pub fn scope(scope: DiffScope) -> &'static str {
+    match scope {
+        DiffScope::OneFile => "One at a time",
+        DiffScope::AllFiles => "All, one after the other",
+    }
+}
+
+/// The title of the line of Display options that sizes the code, with its size now: `Code size · 110%`.
+pub fn code_size(zoom: CodeZoom) -> String {
+    format!("Code size · {}%", zoom.percent())
 }
 
 /// How many files a change has: `1 file`, `14 files`.

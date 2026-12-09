@@ -79,6 +79,14 @@ The file tree lists the files of the selected change under their folders, and th
 - **A long diff is drawn in one colour.**
   Reading code for the colours of its syntax takes longer the more code there is, and the window waits for it.
   The diff of one file is read up to 5000 lines, `HIGHLIGHTED_UP_TO_LINES`, and its head says so when it is longer.
+- **A column of line numbers is as wide as the widest number of its file**, and no wider.
+  A file that the change made has no column of old numbers, and one that it removed none of new numbers; in two columns, the side it has takes the row.
+- **A line is never wrapped**, and nothing offers to wrap it.
+  A line longer than the code is cut where the code ends, and the code scrolls sideways, with the trackpad or a wheel with shift, while the numbers stay where they are; in two columns both sides scroll together.
+  It scrolls up to the end of the longest line: of the file, or of the change when it shows every file, both counted when the files arrive, so nothing is measured while I scroll.
+  A file alone opens at the start of its lines.
+- **The code zooms**: `⌘+` and `⌘−` go through 70% to 200% of the size of the mockup, and `⌘0` goes back to it.
+  The size is a [setting](#settings), kept in `hq.toml`; it zooms the code and its numbers, and nothing else of the window.
   The number is a constant until the settings exist, and a [setting](#settings) from then on.
 - **The window does no more work than what I look at asks for.**
   What a change does to its files is worked out once, when the files arrive: the tree, and what each file and the whole change gain and lose.
@@ -88,7 +96,7 @@ The file tree lists the files of the selected change under their folders, and th
 ### Every file
 
 The code shows the diff of one file, or of every file, one after the other in one scroll, as a forge shows a pull request.
-`⌥A` goes from one to the other, and so does `One file | All files` in the head of the code, next to `Unified | Split`.
+`⌥A` goes from one to the other, and so does the line Files of [Display options](#display-options).
 The choice is a [setting](#settings), kept in `hq.toml`.
 
 - **Each file is under its own head**: its path, what it gains and loses, and what became of it.
@@ -110,7 +118,7 @@ The choice is a [setting](#settings), kept in `hq.toml`.
 ### The file tree hidden
 
 `⌥F` hides the file tree, and the code takes its width; `⌥F` again shows it.
-`Tree` in the head of the code does the same.
+The line File tree of [Display options](#display-options) does the same.
 The choice is a [setting](#settings), kept in `hq.toml`.
 `N`, `P` and the hints still work while it is hidden.
 The dropdown of a hidden file tree in the strip is not built yet.
@@ -182,6 +190,11 @@ Each line is a [setting](#settings) of the app, kept in `hq.toml`, so it is the 
 | Changed in | The last day, the last week, the last month, any time | The last week | An item is listed when its `changed_at` is that recent: 24 hours, 7 days or 30 days back from now. "Any time" leaves nothing out. |
 | Unread counts | What is pushed, what is here | What is pushed | Which [head](changes.md#heads) the read state of each item is worked out against. |
 | Show | Everything, only with a pull request | Everything | Whether an item with no pull request is listed. |
+| File tree | Beside the code, hidden | Beside the code | Whether the [file tree](#the-file-tree-hidden) is drawn; `⌥F` too. |
+| Files | One at a time, all one after the other | One at a time | Whether the code shows [every file](#every-file); `⌥A` too. |
+| Code size | Larger, smaller, actual size, with its size now in its title | 100% | How large the code is drawn; `⌘+`, `⌘−` and `⌘0` too. |
+
+The menu is drawn by the inbox, and its last three lines are the change's: the app hands them in, so neither feature names the other.
 
 - **"Changed in" stays in the app.**
   The back end sends every item with its moment, and the app leaves out what is older than the window.
@@ -267,6 +280,7 @@ The bindings are fixed in the first version.
 | `N` / `P` | Next and previous file |
 | `X` | Expand or collapse the file I am at |
 | `⌥A` | One file or every file |
+| `⌘+` / `⌘−` / `⌘0` | Zoom the code in, out, and back to its size |
 | `/` | Search the inbox |
 | `⌘K` | Command palette |
 | `⌘P` | Go to a file |
@@ -335,6 +349,7 @@ The app keeps the settings in a file of its own, `hq.toml`, in komrade's configu
 | Inbox while reading | Always shown, hidden when the code has focus, always hidden | Hidden when the code has focus |
 | File tree | Beside the code, hidden with a dropdown in the strip | Beside the code |
 | Files | One file, every file | One file |
+| Code size | 70% to 200% of the mockup | 100% |
 | Diff | Unified, split, split when wide enough | Split when wide enough |
 | Overview | Slides over the code, replaces it | Slides over the code |
 | Opening a change marks it read | Yes, or only once every file is viewed or I marked it seen | Yes |
@@ -348,7 +363,7 @@ The app keeps the settings in a file of its own, `hq.toml`, in komrade's configu
 Settings are the app's own.
 Review knows none of them: the app turns "opening marks it read" into the operation that [sets a read mark](reviewing.md#read-mark).
 The last three are the lines of [Display options](#display-options).
-File tree and Files are kept under `[change]` in `hq.toml`, as `file_tree = "shown" | "hidden"` and `files = "one-file" | "all-files"`, each time `⌥F`, `⌥A` or a click changes them.
+File tree, Files and the code size, which are lines of Display options too, are kept under `[change]` in `hq.toml`, as `file_tree = "shown" | "hidden"`, `files = "one-file" | "all-files"` and `zoom = 110`, a percentage of the sizes `⌘+` and `⌘−` go through, each time a key or a click changes them.
 Review keeps none of them either: it hears which head counts with each follow, and never hears of the window of time.
 
 ## Connection

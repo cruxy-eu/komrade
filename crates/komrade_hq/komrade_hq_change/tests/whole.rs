@@ -6,8 +6,8 @@ use std::sync::Arc;
 use komrade_control_api::StreamMessage;
 use komrade_hq_change::{
     ChangeCommand, ChangeEvent, ChangeInput, ChangeMessage, ChangeOptions, ChangeState, ChangeView,
-    Code, DiffScope, DiffStyle, FileTree, FilesView, Fold, Layout, Part, Subject, WholeDiff,
-    WholeRow, fixtures,
+    Code, CodeZoom, CodeZoomError, DiffScope, DiffStyle, FileTree, FilesView, Fold, Gutter, Layout,
+    Part, Subject, WholeDiff, WholeRow, fixtures,
 };
 use komrade_hq_shell::{ChangeRef, FilePath, RowId};
 
@@ -350,6 +350,7 @@ fn the_tree_and_every_file_are_options_that_are_said_when_i_choose_them_and_a_wi
     let chosen = ChangeOptions {
         file_tree: FileTree::Hidden,
         scope: DiffScope::AllFiles,
+        ..ChangeOptions::default()
     };
     let only_the_tree = ChangeOptions {
         file_tree: FileTree::Hidden,
@@ -459,4 +460,167 @@ fn jumping_through_the_large_change_works_out_nothing_of_it_again() {
         files(&change).code.file().is_none(),
         "no diff is laid out by the state"
     );
+}
+
+/// A change of a file that it made, of 120 lines, one that it removed, of 9, and one with a line of 100 characters.
+fn made_removed_and_long() -> ChangeMessage {
+    let made: String = (1..=120).map(|line| format!("+line {line}\n")).collect();
+    let removed: String = (1..=9).map(|line| format!("-line {line}\n")).collect();
+    let long = "x".repeat(LONG_LINE);
+    let patch = format!(
+        "diff --git a/made.rs b/made.rs\nnew file mode 100644\n--- /dev/null\n+++ b/made.rs\n@@ -0,0 +1,120 @@\n{made}\
+         diff --git a/removed.rs b/removed.rs\ndeleted file mode 100644\n--- a/removed.rs\n+++ /dev/null\n@@ -1,9 +0,0 @@\n{removed}\
+         diff --git a/long.rs b/long.rs\n--- a/long.rs\n+++ b/long.rs\n@@ -1 +1 @@\n-short\n+{long}\n"
+    );
+    with_patch(&patch)
+}
+
+/// How many characters the long line of [`made_removed_and_long`] has.
+const LONG_LINE: usize = 100;
+
+/// How many columns the code has room for in the tests that scroll it sideways.
+const CODE_COLUMNS: u32 = 60;
+
+/// The first message of the stream of a change whose diff is `patch`.
+fn with_patch(patch: &str) -> ChangeMessage {
+    let mut message = small();
+    let StreamMessage::Snapshot(snapshot) = &mut message else {
+        panic!("a snapshot");
+    };
+    let komrade_review_api::ChangeFiles::Ready(at) = &mut snapshot.state.files else {
+        panic!("files");
+    };
+    at.files[0].patch = patch.to_owned();
+    message
+}
+
+#[test]
+fn a_column_of_numbers_is_as_wide_as_its_widest_number_and_a_made_or_removed_file_has_one_side() {
+    let change = showing_every_file(made_removed_and_long());
+    let every = whole(&change);
+
+    let gutter = |file| every.head(file).expect("a file").gutter;
+
+    assert_eq!(
+        gutter(0),
+        Gutter {
+            old: None,
+            new: Some(3)
+        },
+        "a made file has no old side, and 120 has three digits"
+    );
+    assert_eq!(
+        gutter(1),
+        Gutter {
+            old: Some(1),
+            new: None
+        }
+    );
+    assert_eq!(
+        gutter(2),
+        Gutter {
+            old: Some(1),
+            new: Some(1)
+        }
+    );
+    let small = showing_every_file(small());
+    assert_eq!(
+        whole(&small).head(2).expect("the greeting").gutter,
+        Gutter {
+            old: Some(2),
+            new: Some(2)
+        },
+        "its last hunk ends at line 20 of the old file and 21 of the new"
+    );
+}
+
+#[test]
+fn the_code_scrolls_sideways_up_to_the_end_of_its_longest_line_and_a_file_alone_starts_at_the_left()
+{
+    let mut change = showing(ChangeOptions::default(), made_removed_and_long());
+    change.handle(ChangeInput::CodeResized {
+        columns: CODE_COLUMNS,
+    });
+    command(
+        &mut change,
+        ChangeCommand::SelectFile {
+            path: FilePath::new("long.rs"),
+        },
+    );
+
+    command(&mut change, ChangeCommand::Sideways { by: 1_000 });
+
+    // The room next to two columns of one digit, a sign and the padding around them.
+    let room = CODE_COLUMNS - 2 - 4;
+    let furthest = LONG_LINE as u32 - room;
+    assert_eq!(files(&change).sideways, furthest);
+
+    command(&mut change, ChangeCommand::Sideways { by: -3 });
+    assert_eq!(files(&change).sideways, furthest - 3);
+    command(&mut change, ChangeCommand::Sideways { by: -1_000 });
+    assert_eq!(files(&change).sideways, 0);
+
+    command(&mut change, ChangeCommand::Sideways { by: 7 });
+    command(&mut change, ChangeCommand::PreviousFile);
+    assert_eq!(
+        files(&change).sideways,
+        0,
+        "another file alone starts at the left"
+    );
+
+    command(&mut change, ChangeCommand::ToggleScope);
+    command(&mut change, ChangeCommand::Sideways { by: 7 });
+    command(&mut change, ChangeCommand::NextFile);
+    assert_eq!(
+        files(&change).sideways,
+        7,
+        "every file scrolls sideways together, as wide as the longest line of the change"
+    );
+}
+
+#[test]
+fn a_change_whose_lines_fit_does_not_scroll_sideways() {
+    let mut change = showing(ChangeOptions::default(), small());
+    change.handle(ChangeInput::CodeResized {
+        columns: CODE_COLUMNS,
+    });
+
+    command(&mut change, ChangeCommand::Sideways { by: 5 });
+
+    assert_eq!(files(&change).sideways, 0);
+}
+
+#[test]
+fn zooming_goes_through_the_sizes_of_the_code_and_is_said_when_it_changes() {
+    let mut change = showing(ChangeOptions::default(), small());
+
+    let larger = command(&mut change, ChangeCommand::ZoomIn);
+    assert_eq!(change.options().zoom.percent(), 110);
+    assert_eq!(
+        larger,
+        [ChangeEvent::OptionsChanged(change.options())],
+        "the app keeps it"
+    );
+
+    command(&mut change, ChangeCommand::ZoomOut);
+    command(&mut change, ChangeCommand::ZoomOut);
+    assert_eq!(change.options().zoom.percent(), 90);
+    assert_eq!(files(&change).options.zoom, change.options().zoom);
+
+    command(&mut change, ChangeCommand::ZoomReset);
+    assert_eq!(change.options().zoom, CodeZoom::ACTUAL);
+    assert_eq!(command(&mut change, ChangeCommand::ZoomReset), []);
+
+    for _ in CodeZoom::STEPS {
+        command(&mut change, ChangeCommand::ZoomIn);
+    }
+    let largest = *CodeZoom::STEPS.last().expect("sizes");
+    assert_eq!(change.options().zoom.percent(), largest);
+    assert_eq!(command(&mut change, ChangeCommand::ZoomIn), [], "no larger");
+}
+
+#[test]
+fn a_zoom_is_one_of_the_sizes_of_the_code() {
+    assert_eq!(CodeZoom::try_from(125).map(CodeZoom::percent), Ok(125));
+    assert_eq!(CodeZoom::try_from(105), Err(CodeZoomError { percent: 105 }));
 }

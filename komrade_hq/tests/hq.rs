@@ -530,6 +530,7 @@ fn hiding_the_file_tree_and_showing_every_file_keep_every_setting_and_a_window_s
     let chosen = ChangeOptions {
         file_tree: FileTree::Hidden,
         scope: DiffScope::AllFiles,
+        ..ChangeOptions::default()
     };
     let [Effect::Keep(after_the_tree)] = hidden.as_slice() else {
         panic!("the settings are kept, and not {hidden:?}");

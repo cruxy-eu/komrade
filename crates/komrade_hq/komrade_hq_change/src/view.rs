@@ -51,6 +51,8 @@ pub struct FilesView {
     pub at: Option<usize>,
     /// What the code shows.
     pub code: Code,
+    /// How many columns of its font the code is scrolled sideways: its lines are never wrapped.
+    pub sideways: u32,
 }
 
 /// What the code shows of the files of a change.
@@ -58,8 +60,8 @@ pub struct FilesView {
 pub enum Code {
     /// The change has no file.
     NoFile,
-    /// The diff of the file I am at, alone.
-    File(DiffView),
+    /// The diff of the file I am at, alone. It holds the lines of a file, so it is kept apart.
+    File(Box<DiffView>),
     /// The diff of every file, one after the other, laid out a file at a time as it comes in sight.
     Whole(WholeDiff),
 }
@@ -146,6 +148,28 @@ pub struct FileHead {
     pub fold: Fold,
     /// Whether its code is read for the colours of its syntax.
     pub syntax: Syntax,
+    /// How wide the numbers of its lines are, on each side it has.
+    pub gutter: Gutter,
+}
+
+/// How many digits the numbers of the lines of a file have, on each side: a file that a change made has no old
+/// side, and one that it removed no new side. A column of numbers is as wide as its widest number.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Gutter {
+    pub old: Option<u32>,
+    pub new: Option<u32>,
+}
+
+impl Gutter {
+    /// How many columns the numbers take, over the sides that `layout` puts on one row: both in one column, and
+    /// the wider of the two in two.
+    pub(crate) fn columns(self, layout: Layout) -> u32 {
+        let (old, new) = (self.old.unwrap_or(0), self.new.unwrap_or(0));
+        match layout {
+            Layout::Unified => old + new,
+            Layout::Split => old.max(new),
+        }
+    }
 }
 
 /// Whether the lines of a file are shown.
@@ -252,6 +276,7 @@ pub(crate) fn file_head(file: ListedFile<'_>, fold: Fold) -> FileHead {
         generated: file.view.generated,
         fold,
         syntax: Syntax::of(file.lines),
+        gutter: file.gutter,
     }
 }
 

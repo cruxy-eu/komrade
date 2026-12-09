@@ -70,11 +70,11 @@ pub mod ui;
 pub use files::{DiffStyle, SPLIT_FROM_COLUMNS, UnseenLines};
 pub use generated::{GENERATED, GeneratedPath, is_generated};
 pub use keymap::KEYMAP;
-pub use options::{ChangeOptions, DiffScope, FileTree};
+pub use options::{ChangeOptions, CodeZoom, CodeZoomError, DiffScope, FileTree};
 pub use state::{ChangeCommand, ChangeEvent, ChangeInput, ChangeMessage, ChangeState, Subject};
 pub use view::{
     ChangeView, Code, CodeCell, CodeRow, DiffKey, DiffView, FileHead, FileView, FilesView, Fold,
-    HIGHLIGHTED_UP_TO_LINES, HunkView, Syntax, TreeRow,
+    Gutter, HIGHLIGHTED_UP_TO_LINES, HunkView, Syntax, TreeRow,
 };
 pub use whole::{Jump, Part, WholeDiff, WholeRow};
 

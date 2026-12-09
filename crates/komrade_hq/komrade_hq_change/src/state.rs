@@ -12,7 +12,7 @@ use komrade_review_diff::Layout;
 
 use crate::files::{DiffStyle, Files, ReadFiles, UnseenLines};
 use crate::keymap;
-use crate::options::{ChangeOptions, DiffScope};
+use crate::options::{ChangeOptions, CodeZoom, DiffScope, FileTree};
 use crate::view::{self, ChangeView, Code, DiffKey, FilesView, Fold, TreeRow};
 use crate::whole::WholeDiff;
 
@@ -91,12 +91,22 @@ pub enum ChangeCommand {
     ToggleFoldOf { path: FilePath },
     /// Hide the file tree when it is shown, and show it when it is hidden.
     ToggleFileTree,
+    /// Show the file tree or hide it, as `file_tree` says.
+    Tree { file_tree: FileTree },
     /// Show the files as `scope` says.
     Scope { scope: DiffScope },
     /// Show every file when the code shows one, and one when it shows every file.
     ToggleScope,
     /// The file at `path` is the one at the top of the code, as I scrolled through every file: I am at it.
     InView { path: FilePath },
+    /// Scroll the code `by` columns of its font to the right, or to the left when it is less than nothing.
+    Sideways { by: i32 },
+    /// Draw the code one size larger.
+    ZoomIn,
+    /// Draw the code one size smaller.
+    ZoomOut,
+    /// Draw the code at the size of the mockup.
+    ZoomReset,
 }
 
 /// What happened among the files of a change that the rest of the app may care about.
@@ -246,7 +256,13 @@ pub struct ChangeState {
     opening: Option<ChangeRef>,
     /// How I want the files shown.
     options: ChangeOptions,
+    /// How many columns the code is scrolled sideways.
+    sideways: u32,
 }
+
+/// How many columns of the font of the code the sign of a line and the room around the numbers take, next to
+/// the digits of the numbers.
+const SIGN_AND_PADDING: u32 = 4;
 
 /// Whether the code of every file scrolls to the file I am at when it is worked out again.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -285,6 +301,7 @@ impl ChangeState {
             counting: UnreadCounts::default(),
             opening: None,
             options,
+            sideways: 0,
         }
     }
 
@@ -302,9 +319,10 @@ impl ChangeState {
                     self.opening = subject.change().cloned();
                 }
                 if subject != self.subject {
-                    // A row opens on its first file.
+                    // A row opens on its first file, at the start of its lines.
                     if subject.row() != self.subject.row() {
                         self.file = None;
+                        self.sideways = 0;
                     }
                     self.subject = subject;
                     self.renew();
@@ -331,6 +349,7 @@ impl ChangeState {
             ChangeInput::Command(command) => events.extend(self.run(command)),
         }
         events.extend(self.read_on_opening());
+        self.keep_the_lines_in_sight();
         let at = self.at();
         if at != self.said {
             self.said.clone_from(&at);
@@ -453,6 +472,7 @@ impl ChangeState {
                     options,
                     at,
                     code,
+                    sideways: self.sideways,
                 }),
             },
         };
@@ -493,7 +513,13 @@ impl ChangeState {
             DiffScope::OneFile => {
                 let fold = self.fold_of(&row, file.view);
                 let unseen = read.unseen_in(&file.view.path);
-                Code::File(view::diff_view(file, unseen, self.layout(), fold, key))
+                Code::File(Box::new(view::diff_view(
+                    file,
+                    unseen,
+                    self.layout(),
+                    fold,
+                    key,
+                )))
             }
             DiffScope::AllFiles => {
                 self.jumps += 1;
@@ -540,16 +566,79 @@ impl ChangeState {
             }
             ChangeCommand::ToggleFoldOf { path } => self.toggle_fold(path),
             ChangeCommand::ToggleFileTree => {
-                self.options.file_tree = self.options.file_tree.toggled();
-                if let ChangeView::Files(files) = &mut self.view {
-                    files.options = self.options;
-                }
-                return Some(ChangeEvent::OptionsChanged(self.options));
+                return self.show_the_tree(self.options.file_tree.toggled());
             }
+            ChangeCommand::Tree { file_tree } => return self.show_the_tree(file_tree),
+            ChangeCommand::Sideways { by } => {
+                self.sideways = self.sideways.saturating_add_signed(by);
+            }
+            ChangeCommand::ZoomIn => return self.zoom(self.options.zoom.larger()),
+            ChangeCommand::ZoomOut => return self.zoom(self.options.zoom.smaller()),
+            ChangeCommand::ZoomReset => return self.zoom(CodeZoom::ACTUAL),
             ChangeCommand::ToggleScope => return self.show_files(self.options.scope.toggled()),
             ChangeCommand::Scope { scope } => return self.show_files(scope),
         }
         None
+    }
+
+    /// Shows the file tree or hides it.
+    fn show_the_tree(&mut self, file_tree: FileTree) -> Option<ChangeEvent> {
+        if file_tree == self.options.file_tree {
+            return None;
+        }
+        self.options.file_tree = file_tree;
+        if let ChangeView::Files(files) = &mut self.view {
+            files.options = self.options;
+        }
+        Some(ChangeEvent::OptionsChanged(self.options))
+    }
+
+    /// Draws the code at `zoom`. The app measures the code again in columns of that size.
+    fn zoom(&mut self, zoom: CodeZoom) -> Option<ChangeEvent> {
+        if zoom == self.options.zoom {
+            return None;
+        }
+        self.options.zoom = zoom;
+        if let ChangeView::Files(files) = &mut self.view {
+            files.options = self.options;
+        }
+        Some(ChangeEvent::OptionsChanged(self.options))
+    }
+
+    /// Scrolls the code back sideways as far as it has to for its longest line to end in sight, and no further:
+    /// the lines are never wrapped, and the code never scrolls past the end of the longest.
+    fn keep_the_lines_in_sight(&mut self) {
+        self.sideways = self.sideways.min(self.furthest_sideways());
+        if let ChangeView::Files(files) = &mut self.view {
+            files.sideways = self.sideways;
+        }
+    }
+
+    /// How far the code may scroll sideways: by as many columns as its longest line has beyond the room of the
+    /// code next to its numbers. Every file is as wide as the longest line of the change, so its numbers do not
+    /// jump as I scroll down.
+    fn furthest_sideways(&self) -> u32 {
+        let (Some(read), ChangeView::Files(files)) = (self.shown(), &self.view) else {
+            return 0;
+        };
+        let layout = self.layout();
+        let (widest, gutter) = match &files.code {
+            Code::NoFile => return 0,
+            Code::File(diff) => {
+                let at = self.position_in(read).unwrap_or_default();
+                (read.widest_in(at), diff.head.gutter)
+            }
+            Code::Whole(_) => (read.widest(), read.widest_gutter()),
+        };
+        let room = self.code_columns.unwrap_or(0);
+        let side = match layout {
+            Layout::Unified => room,
+            Layout::Split => room / 2,
+        };
+        let text = side.saturating_sub(gutter.columns(layout) + SIGN_AND_PADDING);
+        u32::try_from(widest)
+            .unwrap_or(u32::MAX)
+            .saturating_sub(text)
     }
 
     /// Shows the files as `scope` says, from the file I am at.
@@ -599,6 +688,8 @@ impl ChangeState {
             return;
         };
         let Code::Whole(whole) = &mut files.code else {
+            // Another file alone shows from the start of its lines.
+            self.sideways = 0;
             self.renew_the_code(jumping);
             return;
         };

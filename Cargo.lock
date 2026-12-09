@@ -7287,6 +7287,7 @@ dependencies = [
  "komrade_hq_theme",
  "komrade_review_api",
  "komrade_review_diff",
+ "thiserror 2.0.17",
 ]
 
 [[package]]

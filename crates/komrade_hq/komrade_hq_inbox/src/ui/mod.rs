@@ -11,7 +11,7 @@ use std::path::Path;
 use std::rc::Rc;
 
 use chrono::FixedOffset;
-use gpui::{App, AppContext, Entity, Focusable, IntoElement, ScrollHandle, Window};
+use gpui::{AnyElement, App, AppContext, Entity, Focusable, IntoElement, ScrollHandle, Window};
 use gpui_component::input::{InputEvent, InputState};
 use komrade_hq_shell::{Connection, Focus, Timestamp};
 use komrade_hq_theme::Theme;
@@ -116,13 +116,16 @@ impl InboxPane {
     }
 
     /// The inbox as a narrow list, with its search and where it was learned from.
+    /// The list. `more_options` are the lines of Display options that the other features add, which the app
+    /// hands in: they are drawn after the inbox's own while the menu is open.
     pub fn list(
         &self,
         view: &InboxView,
         around: Around<'_>,
+        more_options: Vec<AnyElement>,
         theme: &Theme,
         run: &Run,
     ) -> impl IntoElement + use<> {
-        list::list(self, view, around, theme, run)
+        list::list(self, view, around, more_options, theme, run)
     }
 }

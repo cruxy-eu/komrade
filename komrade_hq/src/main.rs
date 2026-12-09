@@ -56,6 +56,11 @@ mod mac {
         #[arg(long, requires = "screenshot")]
         display_options: bool,
 
+        /// Scroll the code this many columns of its font to the right, after the keys, before the window is drawn
+        #[cfg(feature = "screenshot")]
+        #[arg(long, value_name = "COLUMNS", requires = "screenshot")]
+        sideways: Option<i32>,
+
         /// The keys to press before the window is drawn, as gpui writes them: `j`, `/`, `escape`
         #[cfg(feature = "screenshot")]
         #[arg(long, value_name = "KEY", num_args = 1.., requires = "screenshot", value_parser = key)]
@@ -133,7 +138,12 @@ mod mac {
                 .display_options
                 .then_some(Command::Inbox(InboxCommand::ToggleDisplayOptions));
             let commands = shown.into_iter().chain(laid_out).chain(menu).collect();
-            return match komrade_hq::draw(source, args.size, commands, args.keys, into) {
+            let then = args
+                .sideways
+                .map(|by| Command::Change(ChangeCommand::Sideways { by }))
+                .into_iter()
+                .collect();
+            return match komrade_hq::draw(source, args.size, commands, args.keys, then, into) {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(error) => {
                     eprintln!("komrade_hq: {error:?}");

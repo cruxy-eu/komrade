@@ -1,7 +1,8 @@
 //! The small elements that several views share, as the mockup styles them.
 
-use gpui::{Div, FontWeight, Hsla, div, prelude::*, px};
+use gpui::{Div, FontWeight, Hsla, SharedString, Stateful, div, prelude::*, px};
 
+use crate::icons::Icon;
 use crate::theme::Theme;
 
 /// A key cap.
@@ -100,4 +101,42 @@ pub fn nothing(line: &str, under: &str, theme: &Theme) -> Div {
                 .text_color(theme.faint)
                 .child(under.to_owned())
         }))
+}
+
+/// The title of a line of a menu, over its values.
+pub fn menu_title(title: &str, theme: &Theme) -> Div {
+    div()
+        .px(px(6.))
+        .pt(px(4.))
+        .text_size(theme.fine_size)
+        .text_color(theme.faint)
+        .child(title.to_owned())
+}
+
+/// One value of a line of a menu, marked while it is the one in effect.
+pub fn menu_choice(
+    id: impl Into<SharedString>,
+    label: &str,
+    choice: Choice,
+    theme: &Theme,
+) -> Stateful<Div> {
+    let chosen = choice == Choice::InEffect;
+    div()
+        .id(id.into())
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .px(px(6.))
+        .py(px(3.))
+        .rounded(px(5.))
+        .cursor_pointer()
+        .hover(|style| style.bg(theme.hover))
+        .text_color(if chosen { theme.text } else { theme.text_2 })
+        .child(
+            div()
+                .w(px(12.))
+                .flex_none()
+                .children(chosen.then(|| Icon::Check.in_colour(theme.accent))),
+        )
+        .child(label.to_owned())
 }

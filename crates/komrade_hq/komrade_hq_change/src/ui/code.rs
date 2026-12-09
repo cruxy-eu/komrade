@@ -256,7 +256,7 @@ mod tests {
     use komrade_hq_shell::FilePath;
     use komrade_review_diff::{FileStatus, Layout, LineRange};
 
-    use crate::view::{FileHead, Fold, HunkView};
+    use crate::view::{FileHead, Fold, Gutter, HunkView};
 
     use super::*;
 
@@ -440,6 +440,10 @@ mod tests {
                 generated: false,
                 fold: Fold::Expanded,
                 syntax: Syntax::Coloured,
+                gutter: Gutter {
+                    old: Some(1),
+                    new: Some(1),
+                },
             },
             layout: Layout::Split,
             hunks: vec![HunkView {

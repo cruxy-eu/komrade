@@ -7,11 +7,14 @@
 mod code;
 mod diff;
 mod files;
+mod options;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use gpui::{App, IntoElement, ScrollStrategy, UniformListScrollHandle, Window, div, prelude::*};
+use gpui::{
+    App, IntoElement, Pixels, ScrollStrategy, UniformListScrollHandle, Window, div, prelude::*,
+};
 use komrade_hq_shell::{Connection, FilePath, RowId};
 use komrade_hq_theme::Theme;
 use komrade_hq_theme::bits::nothing;
@@ -21,7 +24,9 @@ use crate::state::ChangeCommand;
 use crate::view::{ChangeView, Code};
 use crate::words;
 use code::Painted;
-use diff::Sight;
+use diff::{Drawing, Sight};
+
+pub use options::display_options;
 
 pub use files::WIDTH as FILES_WIDTH;
 
@@ -41,6 +46,8 @@ pub struct ChangePane {
     in_the_tree: Option<usize>,
     /// What every file painted, and how the code stands with where I am.
     sight: Rc<RefCell<Sight>>,
+    /// What a scroll sideways moved by less than a column of the code, for the next one.
+    left_over: Rc<Cell<f32>>,
 }
 
 impl Default for ChangePane {
@@ -58,6 +65,7 @@ impl ChangePane {
             reading: None,
             in_the_tree: None,
             sight: Rc::default(),
+            left_over: Rc::default(),
         }
     }
 
@@ -98,11 +106,13 @@ impl ChangePane {
     }
 
     /// What `view` shows: the files beside the diff, or a line that says why there are none.
-    /// `stream` is how the stream of the shown change stands.
+    /// `stream` is how the stream of the shown change stands, and `column` how wide a column of the font of the code
+    /// is, at the zoom I chose.
     pub fn change(
         &mut self,
         view: &ChangeView,
         stream: Connection,
+        column: Pixels,
         theme: &Theme,
         run: &Run,
     ) -> impl IntoElement + use<> {
@@ -113,17 +123,25 @@ impl ChangePane {
             ChangeView::Files(changed) => {
                 let tree = (changed.options.file_tree == FileTree::Shown)
                     .then(|| files::files(&self.files, changed, theme, run));
+                let drawing = Rc::new(Drawing::of(changed, column, theme));
                 let code = match &changed.code {
-                    Code::Whole(whole) => {
-                        diff::whole(&self.code, changed, whole, &self.sight, theme, run)
-                            .into_any_element()
-                    }
+                    Code::Whole(whole) => diff::whole(
+                        &self.code,
+                        changed,
+                        whole,
+                        &self.sight,
+                        &drawing,
+                        &self.left_over,
+                        run,
+                    )
+                    .into_any_element(),
                     Code::File(_) | Code::NoFile => diff::diff(
                         &self.code,
                         changed,
                         changed.code.file(),
                         self.painted.as_ref(),
-                        theme,
+                        &drawing,
+                        &self.left_over,
                         run,
                     )
                     .into_any_element(),

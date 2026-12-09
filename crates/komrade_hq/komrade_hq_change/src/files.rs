@@ -5,10 +5,10 @@ use std::sync::Arc;
 
 use komrade_hq_shell::FilePath;
 use komrade_review_api::ChangedFile;
-use komrade_review_diff::{FilePatch, Layout, Patch};
+use komrade_review_diff::{FilePatch, FileStatus, Layout, Patch};
 
 use crate::generated::is_generated;
-use crate::view::{FileView, TreeRow};
+use crate::view::{FileView, Gutter, TreeRow};
 
 /// A run of lines of one file that are new since my last look, by their numbers in the file after the change.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -95,6 +95,10 @@ pub(crate) struct ReadFiles {
     listed: Vec<Listed>,
     /// Where each path is in `listed`.
     by_path: BTreeMap<FilePath, usize>,
+    /// How many characters the longest line of the change has.
+    widest: usize,
+    /// The widest gutter of any of its files.
+    widest_gutter: Gutter,
 }
 
 /// One file as it is listed.
@@ -109,6 +113,10 @@ struct Listed {
     /// How many rows its hunks take with their headers, in one column and in two.
     unified: usize,
     split: usize,
+    /// How many digits the numbers of its lines have, on each side.
+    gutter: Gutter,
+    /// How many characters its longest line has.
+    widest: usize,
 }
 
 impl ReadFiles {
@@ -140,16 +148,30 @@ impl ReadFiles {
                     lines: file.hunks().iter().map(|hunk| hunk.lines().len()).sum(),
                     unified: rows(Layout::Unified),
                     split: rows(Layout::Split),
+                    gutter: gutter_of(file),
+                    widest: widest_of(file),
                 });
                 tree.push(TreeRow::File(view));
             }
         }
+        let widest_side = |side: fn(&Gutter) -> Option<u32>| {
+            listed
+                .iter()
+                .filter_map(|listed: &Listed| side(&listed.gutter))
+                .max()
+        };
+        let widest_gutter = Gutter {
+            old: widest_side(|gutter| gutter.old),
+            new: widest_side(|gutter| gutter.new),
+        };
         Self {
             patch,
             unseen,
             added,
             removed,
             tree: tree.into(),
+            widest: listed.iter().map(|listed| listed.widest).max().unwrap_or(0),
+            widest_gutter,
             listed,
             by_path,
         }
@@ -188,6 +210,7 @@ impl ReadFiles {
             view,
             row: listed.row,
             lines: listed.lines,
+            gutter: listed.gutter,
         })
     }
 
@@ -197,6 +220,21 @@ impl ReadFiles {
             Layout::Unified => listed.unified,
             Layout::Split => listed.split,
         })
+    }
+
+    /// How many characters the longest line of the file at `position` has.
+    pub(crate) fn widest_in(&self, position: usize) -> usize {
+        self.listed.get(position).map_or(0, |listed| listed.widest)
+    }
+
+    /// How many characters the longest line of the change has.
+    pub(crate) fn widest(&self) -> usize {
+        self.widest
+    }
+
+    /// The widest gutter of any file of the change.
+    pub(crate) fn widest_gutter(&self) -> Gutter {
+        self.widest_gutter
     }
 
     /// The lines of the file at `path` that are new since my last look.
@@ -216,6 +254,42 @@ pub(crate) struct ListedFile<'a> {
     pub(crate) row: usize,
     /// How many lines its hunks have.
     pub(crate) lines: usize,
+    pub(crate) gutter: Gutter,
+}
+
+/// How many digits the last number of a line of `file` has on each side: none on the side of a file that the
+/// change made, or removed.
+fn gutter_of(file: &FilePatch) -> Gutter {
+    let last = |range: fn(&komrade_review_diff::Hunk) -> komrade_review_diff::LineRange| {
+        let hunks = file.hunks().iter().map(range);
+        let last = hunks
+            .map(|range| (range.start + range.count).saturating_sub(1))
+            .max();
+        digits(last.unwrap_or(0))
+    };
+    let (old, new) = match file.status() {
+        FileStatus::Added => (None, Some(last(|hunk| hunk.new_lines()))),
+        FileStatus::Deleted => (Some(last(|hunk| hunk.old_lines())), None),
+        FileStatus::Modified | FileStatus::Renamed { .. } | FileStatus::Copied { .. } => (
+            Some(last(|hunk| hunk.old_lines())),
+            Some(last(|hunk| hunk.new_lines())),
+        ),
+    };
+    Gutter { old, new }
+}
+
+/// How many digits `number` is written with.
+fn digits(number: u32) -> u32 {
+    number.checked_ilog10().unwrap_or(0) + 1
+}
+
+/// How many characters the longest line of `file` has.
+fn widest_of(file: &FilePatch) -> usize {
+    let lines = file.hunks().iter().flat_map(|hunk| hunk.lines());
+    lines
+        .map(|line| line.text.chars().count())
+        .max()
+        .unwrap_or(0)
 }
 
 fn file_view(file: &FilePatch, unseen: bool) -> FileView {
