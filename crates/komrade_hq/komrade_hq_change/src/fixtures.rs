@@ -204,3 +204,61 @@ fn said(files: ChangeFiles) -> ChangeMessage {
         },
     })
 }
+
+/// How many files [`large`] has to be as large as a pull request gets.
+pub const LARGE_FILES: usize = 1_000;
+
+/// How many lines each file of [`large`] changes to be as large as a pull request gets: with [`LARGE_FILES`], a
+/// hundred thousand lines.
+pub const LARGE_LINES_PER_FILE: usize = 100;
+
+/// How many lines one hunk of [`large`] changes: it removes 8 and adds 12, between 3 lines that stay on each side.
+const LARGE_HUNK_REMOVES: usize = 8;
+const LARGE_HUNK_ADDS: usize = 12;
+const LARGE_HUNK_KEEPS: usize = 3;
+
+/// How many files of [`large`] are in one folder, and how often one of them is a lockfile.
+const LARGE_FILES_PER_FOLDER: usize = 20;
+const LARGE_LOCKFILE_EVERY: usize = 50;
+
+/// The first message of the stream of a change of `files` files that each change `lines_per_file` lines, in hunks
+/// of 20, in folders of 20 files, with a lockfile among every 50: how the app is held to a pull request that is as
+/// large as they get.
+pub fn large(files: usize, lines_per_file: usize) -> ChangeMessage {
+    let changed = LARGE_HUNK_REMOVES + LARGE_HUNK_ADDS;
+    let hunks = lines_per_file.div_ceil(changed);
+    let mut patch = String::new();
+    for file in 0..files {
+        let folder = file / LARGE_FILES_PER_FOLDER;
+        let path = if file % LARGE_LOCKFILE_EVERY == LARGE_LOCKFILE_EVERY - 1 {
+            format!("crates/part_{folder}/Cargo.lock")
+        } else {
+            format!("crates/part_{folder}/src/module_{file}.rs")
+        };
+        patch.push_str(&format!(
+            "diff --git a/{path} b/{path}\n--- a/{path}\n+++ b/{path}\n"
+        ));
+        for hunk in 0..hunks {
+            let old_count = 2 * LARGE_HUNK_KEEPS + LARGE_HUNK_REMOVES;
+            let new_count = 2 * LARGE_HUNK_KEEPS + LARGE_HUNK_ADDS;
+            let (old_start, new_start) = (1 + hunk * 2 * old_count, 1 + hunk * 2 * new_count);
+            patch.push_str(&format!(
+                "@@ -{old_start},{old_count} +{new_start},{new_count} @@ fn part_{hunk}() {{\n"
+            ));
+            let keep = |patch: &mut String, line: usize| {
+                patch.push_str(&format!("     let value_{line} = compute({line});\n"));
+            };
+            (0..LARGE_HUNK_KEEPS).for_each(|line| keep(&mut patch, line));
+            for line in 0..LARGE_HUNK_REMOVES {
+                patch.push_str(&format!("-    total += value_{line} * {hunk};\n"));
+            }
+            for line in 0..LARGE_HUNK_ADDS {
+                patch.push_str(&format!(
+                    "+    total = total.saturating_add(value_{line} * {hunk});\n"
+                ));
+            }
+            (LARGE_HUNK_KEEPS..2 * LARGE_HUNK_KEEPS).for_each(|line| keep(&mut patch, line));
+        }
+    }
+    snapshot(&patch)
+}

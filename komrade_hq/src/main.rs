@@ -25,6 +25,12 @@ mod mac {
         #[arg(long)]
         fixtures: bool,
 
+        /// With `--fixtures`, make the change of the first row as large as a pull request gets: 1,000 files and
+        /// 100,000 changed lines
+        #[cfg(feature = "screenshot")]
+        #[arg(long, requires = "fixtures")]
+        large: bool,
+
         /// Draw the window into this image file, with nothing on the screen, and quit
         #[cfg(feature = "screenshot")]
         #[arg(long, value_name = "FILE")]
@@ -49,6 +55,11 @@ mod mac {
         #[cfg(feature = "screenshot")]
         #[arg(long, requires = "screenshot")]
         display_options: bool,
+
+        /// Scroll the code this many columns of its font to the right, after the keys, before the window is drawn
+        #[cfg(feature = "screenshot")]
+        #[arg(long, value_name = "COLUMNS", requires = "screenshot")]
+        sideways: Option<i32>,
 
         /// The keys to press before the window is drawn, as gpui writes them: `j`, `/`, `escape`
         #[cfg(feature = "screenshot")]
@@ -102,7 +113,12 @@ mod mac {
                 return ExitCode::FAILURE;
             }
         };
+        #[cfg(feature = "screenshot")]
+        let large = args.large;
+        #[cfg(not(feature = "screenshot"))]
+        let large = false;
         let source = match (args.fixtures, args.socket) {
+            (true, _) if large => Source::LargeFixtures,
             (true, _) => Source::Fixtures,
             (false, Some(socket)) => Source::Daemon(FollowConfiguration::new(socket)),
             (false, None) => Source::Daemon(FollowConfiguration::new(dirs.socket("daemon"))),
@@ -122,7 +138,12 @@ mod mac {
                 .display_options
                 .then_some(Command::Inbox(InboxCommand::ToggleDisplayOptions));
             let commands = shown.into_iter().chain(laid_out).chain(menu).collect();
-            return match komrade_hq::draw(source, args.size, commands, args.keys, into) {
+            let then = args
+                .sideways
+                .map(|by| Command::Change(ChangeCommand::Sideways { by }))
+                .into_iter()
+                .collect();
+            return match komrade_hq::draw(source, args.size, commands, args.keys, then, into) {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(error) => {
                     eprintln!("komrade_hq: {error:?}");

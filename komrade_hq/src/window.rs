@@ -9,9 +9,10 @@ use futures::StreamExt;
 use futures::channel::mpsc::UnboundedReceiver;
 use gpui::{
     App, Context, Entity, FocusHandle, Focusable, IntoElement, KeyDownEvent, OperatingSystem,
-    Render, Subscription, Task, Window, div, font, prelude::*, px, relative,
+    Pixels, Render, Subscription, Task, Window, div, font, prelude::*, px, relative,
 };
 use gpui_component::input::{InputEvent, InputState};
+use komrade_hq_change::FileTree;
 use komrade_hq_change::ui::ChangePane;
 use komrade_hq_inbox::ui::{Around, InboxPane};
 use komrade_hq_shell::Focus;
@@ -36,6 +37,8 @@ pub(crate) enum Feed {
     },
     /// The inbox that the state holds itself, with no daemon.
     Fixtures,
+    /// The same, with the change of its first row as large as a pull request gets.
+    LargeFixtures,
 }
 
 /// Where the window keeps its settings.
@@ -106,6 +109,8 @@ pub struct HqWindow {
     focus: FocusHandle,
     /// How many columns of its font the code has room for, as the state was last told.
     columns: Option<u32>,
+    /// How wide one column of the font of the code is, at the zoom I chose.
+    column: Pixels,
     _subscriptions: Vec<Subscription>,
     _inputs: Option<Task<()>>,
 }
@@ -136,14 +141,19 @@ impl HqWindow {
             change: ChangePane::new(),
             focus: cx.focus_handle(),
             columns: None,
+            column: px(0.),
             _subscriptions: subscriptions,
             _inputs: None,
         };
         match feed {
-            Feed::Fixtures => {
+            Feed::Fixtures | Feed::LargeFixtures => {
                 let now = Utc::now();
                 this.take(Input::Review(fixtures::snapshot_at(now)), now, cx);
-                for said in fixtures::changes() {
+                let changes = match feed {
+                    Feed::LargeFixtures => fixtures::large_changes(),
+                    _ => fixtures::changes(),
+                };
+                for said in changes {
                     this.take(said, Utc::now(), cx);
                 }
             }
@@ -176,10 +186,16 @@ impl HqWindow {
         let theme = Theme::of(cx);
         let text = cx.text_system();
         let mono = text.resolve_font(&font(theme.mono.clone()));
-        let Ok(column) = text.em_advance(mono, theme.code_size) else {
+        let change = self.hq.settings().change;
+        let Ok(column) = text.em_advance(mono, theme.code_size * change.zoom.factor()) else {
             return;
         };
-        let beside = px(komrade_hq_inbox::ui::WIDTH + komrade_hq_change::ui::FILES_WIDTH);
+        self.column = column;
+        let tree = match change.file_tree {
+            FileTree::Shown => komrade_hq_change::ui::FILES_WIDTH,
+            FileTree::Hidden => 0.,
+        };
+        let beside = px(komrade_hq_inbox::ui::WIDTH + tree);
         let room = (window.viewport_size().width - beside).max(px(0.));
         // A part of a column shows no character, and a window is nowhere near `u32::MAX` columns wide.
         let columns = (room / column).floor() as u32;
@@ -212,6 +228,8 @@ impl HqWindow {
         cx: &mut Context<Self>,
     ) {
         self.take(Input::Command(command), Utc::now(), cx);
+        // The code is as wide as the window is, less the file tree when that is shown, in its font at its zoom.
+        self.measure(window, cx);
         let view = self.hq.view();
         self.inbox.show(view.inbox, window, cx);
         self.change.show(view.change);
@@ -315,10 +333,17 @@ impl Render for HqWindow {
                     .flex_1()
                     .min_h_0()
                     .flex()
-                    .child(
-                        self.inbox
-                            .list(view.inbox, around, &theme, &run_in_the_inbox),
-                    )
+                    .child(self.inbox.list(
+                        view.inbox,
+                        around,
+                        komrade_hq_change::ui::display_options(
+                            self.hq.settings().change,
+                            &theme,
+                            &run_in_the_change,
+                        ),
+                        &theme,
+                        &run_in_the_inbox,
+                    ))
                     .child(
                         div()
                             .flex_1()
@@ -332,6 +357,7 @@ impl Render for HqWindow {
                             .child(self.change.change(
                                 view.change,
                                 view.change_connection,
+                                self.column,
                                 &theme,
                                 &run_in_the_change,
                             ))

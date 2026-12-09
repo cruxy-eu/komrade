@@ -37,7 +37,7 @@ pub enum DrawError {
 }
 
 /// Draws the window over `source` into the image file `into`, at `size` when there is one, after running `commands`,
-/// as a click would, and pressing `keys`. Nothing shows on the screen. The window starts on the settings as they
+/// as a click would, pressing `keys`, and running `then`, as a scroll would. Nothing shows on the screen. The window starts on the settings as they
 /// start, and keeps none.
 ///
 /// # Errors
@@ -49,6 +49,7 @@ pub fn draw(
     size_in_points: Option<(f32, f32)>,
     commands: Vec<Command>,
     keys: Vec<Keystroke>,
+    then: Vec<Command>,
     into: PathBuf,
 ) -> exn::Result<(), DrawError> {
     let feed = feed(source).or_raise(|| DrawError::Unreachable)?;
@@ -105,6 +106,12 @@ pub fn draw(
         // arrives from another thread, as its inbox did.
         std::thread::sleep(SETTLES_IN);
         cx.run_until_parked();
+    }
+    for command in then {
+        cx.update_window(window, |_, window, cx| {
+            hq.update(cx, |hq, cx| hq.command(command, window, cx));
+        })
+        .map_err(not_drawn)?;
     }
     cx.update_window(window, |_, window, cx| window.draw(cx).clear(cx))
         .map_err(not_drawn)?;

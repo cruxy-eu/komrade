@@ -57,6 +57,9 @@ mod app {
         Daemon(FollowConfiguration),
         /// The inbox that the state holds itself, with no daemon.
         Fixtures,
+        /// The same, with the change of its first row as large as a pull request gets: how the window is held to
+        /// one.
+        LargeFixtures,
     }
 
     /// The size the window opens at: the one of the mockup.
@@ -92,6 +95,7 @@ mod app {
     pub(crate) fn feed(source: Source) -> exn::Result<Feed, FollowError> {
         match source {
             Source::Fixtures => Ok(Feed::Fixtures),
+            Source::LargeFixtures => Ok(Feed::LargeFixtures),
             Source::Daemon(configuration) => {
                 let socket = configuration.socket.clone();
                 let (effects, inputs) = follow::start(configuration)?;

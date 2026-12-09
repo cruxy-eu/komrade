@@ -4,7 +4,8 @@ use komrade_hq_shell::Connection;
 use komrade_review_api::FetchFailure;
 use komrade_review_diff::{FileStatus, LineRange};
 
-use crate::view::{ChangeView, DiffView, HIGHLIGHTED_UP_TO_LINES, HunkView, Syntax};
+use crate::options::{CodeZoom, DiffScope, FileTree};
+use crate::view::{ChangeView, FileHead, Fold, HIGHLIGHTED_UP_TO_LINES, HunkView, Syntax};
 
 /// What the window says where the files of the shown row would be, when it has none to show: a line, and a
 /// quieter one under it. Nothing while it shows files.
@@ -67,6 +68,27 @@ fn unavailable(why: FetchFailure) -> &'static str {
     }
 }
 
+/// A value of the line File tree of Display options.
+pub fn file_tree(tree: FileTree) -> &'static str {
+    match tree {
+        FileTree::Shown => "Beside the code",
+        FileTree::Hidden => "Hidden",
+    }
+}
+
+/// A value of the line Files of Display options.
+pub fn scope(scope: DiffScope) -> &'static str {
+    match scope {
+        DiffScope::OneFile => "One at a time",
+        DiffScope::AllFiles => "All, one after the other",
+    }
+}
+
+/// The title of the line of Display options that sizes the code, with its size now: `Code size · 110%`.
+pub fn code_size(zoom: CodeZoom) -> String {
+    format!("Code size · {}%", zoom.percent())
+}
+
 /// How many files a change has: `1 file`, `14 files`.
 pub fn files(count: usize) -> String {
     match count {
@@ -97,8 +119,8 @@ pub fn file_status(status: &FileStatus) -> Option<String> {
 }
 
 /// What the window says where the lines of a collapsed file would be: a line, and a quieter one under it.
-pub fn collapsed(diff: &DiffView) -> (&'static str, &'static str) {
-    if diff.generated {
+pub fn collapsed(head: &FileHead) -> (&'static str, &'static str) {
+    if head.generated {
         (
             "Generated file",
             "A lockfile or a generated file starts collapsed. X or a click shows its lines.",
@@ -108,11 +130,24 @@ pub fn collapsed(diff: &DiffView) -> (&'static str, &'static str) {
     }
 }
 
+/// What the window says where the lines of a file would be when it shows none, and why: it is collapsed, it is no
+/// text, or no line of it changed.
+pub fn no_lines(head: &FileHead) -> (&'static str, &'static str) {
+    match head.fold {
+        Fold::Collapsed => collapsed(head),
+        Fold::Expanded if head.binary => (
+            "No text",
+            "This file is no text, so it has no lines to show.",
+        ),
+        Fold::Expanded => ("No lines", "No line of this file changed."),
+    }
+}
+
 /// What the head of a diff says of the file beyond what became of it: that a tool wrote it, and that it is too
 /// long for the colours of its syntax.
-pub fn remarks(diff: &DiffView) -> Vec<String> {
-    let generated = diff.generated.then(|| "generated".to_owned());
-    let plain = (diff.syntax == Syntax::Plain)
+pub fn remarks(head: &FileHead) -> Vec<String> {
+    let generated = head.generated.then(|| "generated".to_owned());
+    let plain = (head.syntax == Syntax::Plain)
         .then(|| format!("no colours over {HIGHLIGHTED_UP_TO_LINES} lines"));
     generated.into_iter().chain(plain).collect()
 }

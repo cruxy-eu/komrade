@@ -6,11 +6,17 @@
 //! changed_in = "last-month"
 //! unread_counts = "here"
 //! show = "with-pull-request"
+//!
+//! [change]
+//! file_tree = "hidden"
+//! files = "all-files"
+//! zoom = 110
 //! ```
 //!
 //! A line that is missing has its default, so a file of an earlier build reads.
 
 use exn::ResultExt;
+use komrade_hq_change::{ChangeOptions, CodeZoom, DiffScope, FileTree};
 use komrade_hq_inbox::{ChangedIn, DisplayOptions, Show};
 use komrade_hq_shell::UnreadCounts;
 use serde::{Deserialize, Serialize};
@@ -20,6 +26,8 @@ use serde::{Deserialize, Serialize};
 pub struct Settings {
     /// The lines of Display options.
     pub display: DisplayOptions,
+    /// How the files of a change are shown: with the file tree or without, one file or every file.
+    pub change: ChangeOptions,
 }
 
 /// Why the settings were not read or written.
@@ -58,6 +66,18 @@ impl Settings {
                     KeptShow::WithPullRequest => Show::WithPullRequest,
                 },
             },
+            change: ChangeOptions {
+                file_tree: match kept.change.file_tree {
+                    KeptFileTree::Shown => FileTree::Shown,
+                    KeptFileTree::Hidden => FileTree::Hidden,
+                },
+                scope: match kept.change.files {
+                    KeptFiles::OneFile => DiffScope::OneFile,
+                    KeptFiles::AllFiles => DiffScope::AllFiles,
+                },
+                zoom: CodeZoom::try_from(kept.change.zoom)
+                    .or_raise(|| SettingsError::Unreadable)?,
+            },
         })
     }
 
@@ -84,6 +104,17 @@ impl Settings {
                     Show::WithPullRequest => KeptShow::WithPullRequest,
                 },
             },
+            change: KeptChange {
+                file_tree: match self.change.file_tree {
+                    FileTree::Shown => KeptFileTree::Shown,
+                    FileTree::Hidden => KeptFileTree::Hidden,
+                },
+                files: match self.change.scope {
+                    DiffScope::OneFile => KeptFiles::OneFile,
+                    DiffScope::AllFiles => KeptFiles::AllFiles,
+                },
+                zoom: self.change.zoom.percent(),
+            },
         };
         toml::to_string(&kept).or_raise(|| SettingsError::Unwritable)
     }
@@ -93,6 +124,7 @@ impl Settings {
 #[serde(default)]
 struct Kept {
     display: KeptDisplay,
+    change: KeptChange,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -101,6 +133,41 @@ struct KeptDisplay {
     changed_in: KeptChangedIn,
     unread_counts: KeptUnreadCounts,
     show: KeptShow,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(default)]
+struct KeptChange {
+    file_tree: KeptFileTree,
+    files: KeptFiles,
+    /// How large the code is, in percent of the size of the mockup.
+    zoom: u16,
+}
+
+impl Default for KeptChange {
+    fn default() -> Self {
+        Self {
+            file_tree: KeptFileTree::default(),
+            files: KeptFiles::default(),
+            zoom: CodeZoom::ACTUAL.percent(),
+        }
+    }
+}
+
+#[derive(Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum KeptFileTree {
+    #[default]
+    Shown,
+    Hidden,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum KeptFiles {
+    #[default]
+    OneFile,
+    AllFiles,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -140,8 +207,16 @@ mod tests {
                 unread_counts: UnreadCounts::Here,
                 show: Show::WithPullRequest,
             },
+            change: ChangeOptions {
+                file_tree: FileTree::Hidden,
+                scope: DiffScope::AllFiles,
+                zoom: CodeZoom::try_from(ZOOMED).unwrap(),
+            },
         }
     }
+
+    /// A size of the code that is not the one it starts at.
+    const ZOOMED: u16 = 125;
 
     #[test]
     fn the_settings_are_written_as_toml_and_read_back() {
@@ -151,7 +226,8 @@ mod tests {
 
         assert_eq!(
             text,
-            "[display]\nchanged_in = \"last-month\"\nunread_counts = \"here\"\nshow = \"with-pull-request\"\n"
+            "[display]\nchanged_in = \"last-month\"\nunread_counts = \"here\"\nshow = \"with-pull-request\"\n\n\
+             [change]\nfile_tree = \"hidden\"\nfiles = \"all-files\"\nzoom = 125\n"
         );
         assert_eq!(Settings::read(&text).unwrap(), settings);
     }
@@ -166,6 +242,15 @@ mod tests {
                 .unread_counts,
             UnreadCounts::Pushed
         );
+        assert_eq!(
+            Settings::read("[display]\nshow = \"with-pull-request\"\n")
+                .unwrap()
+                .change,
+            ChangeOptions::default(),
+            "a file of an earlier build shows the files as they start"
+        );
+        let no_size = Settings::read("[change]\nzoom = 105\n");
+        assert_eq!(no_size.err().as_deref(), Some(&SettingsError::Unreadable));
         let refused = Settings::read("[display]\nunread_counts = \"somewhere\"\n");
         assert_eq!(refused.err().as_deref(), Some(&SettingsError::Unreadable));
     }
