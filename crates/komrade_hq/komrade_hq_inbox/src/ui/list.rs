@@ -495,15 +495,15 @@ fn row(row: &RowView, theme: &Theme, run: &Run) -> Stateful<Div> {
                 .flex_none()
                 .children(row_icon(row.icon, theme)),
         )
-        .child(
+        .children(row.number.map(|number| {
             div()
                 .min_w(px(34.))
                 .flex_none()
                 .whitespace_nowrap()
                 .text_size(theme.small_size)
                 .text_color(theme.muted)
-                .children(row.number.map(|number| format!("#{number}"))),
-        )
+                .child(format!("#{number}"))
+        }))
         .child(
             div()
                 .flex_1()
