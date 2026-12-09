@@ -393,7 +393,10 @@ fn the_hints_name_the_keys_that_move_before_the_keys_that_act() {
     assert_eq!(caps(&hq), ["J", "K", "/"], "its row has no pull request");
 
     in_the_inbox(&mut hq, InboxCommand::NextRow);
-    assert_eq!(caps(&hq), ["J", "K", "N", "P", "/", "X", "⌥F", "⌥A"]);
+    assert_eq!(
+        caps(&hq),
+        ["J", "K", "N", "P", "/", "X", "⌥F", "⌥A", "⌘+", "⌘−"]
+    );
 
     in_the_inbox(&mut hq, InboxCommand::OpenSearch);
     assert_eq!(caps(&hq), ["↵", "esc"]);
@@ -405,7 +408,10 @@ fn the_hints_name_the_keys_that_move_before_the_keys_that_act() {
         },
     );
     in_the_inbox(&mut hq, InboxCommand::KeepSearch);
-    assert_eq!(caps(&hq), ["J", "K", "N", "P", "/", "esc", "X", "⌥F", "⌥A"]);
+    assert_eq!(
+        caps(&hq),
+        ["J", "K", "N", "P", "/", "esc", "X", "⌥F", "⌥A", "⌘+", "⌘−"]
+    );
 }
 
 /// The first message of the stream of `change`, unread, with its pull request at `pushed` and a checkout at `local`.

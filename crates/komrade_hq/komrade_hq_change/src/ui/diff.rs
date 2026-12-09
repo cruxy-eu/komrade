@@ -27,12 +27,12 @@ use crate::words;
 /// The height of a line of code of the mockup, at its size.
 const LINE_HEIGHT: f32 = 20.;
 
-/// The room on each side of the numbers of a column of them.
+/// The room on each side of the numbers of a column of them: the sign of a line stands right after them.
 const NUMBER_LEFT: f32 = 6.;
-const NUMBER_RIGHT: f32 = 6.;
+const NUMBER_RIGHT: f32 = 2.;
 
 /// The width of the column that says whether a line is added or removed.
-const SIGN_WIDTH: f32 = 14.;
+const SIGN_WIDTH: f32 = 12.;
 
 /// The width of the edge of a line that is new since my last look.
 const UNSEEN_EDGE: f32 = 2.;

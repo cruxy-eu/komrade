@@ -103,6 +103,12 @@ const ONE_FILE: Hint = Hint {
     kind: HintKind::Acts,
 };
 
+const ZOOM: Hint = Hint {
+    keys: &["⌘+", "⌘−"],
+    does: "zoom",
+    kind: HintKind::Acts,
+};
+
 /// The hints of a change while the keys are at `focus`, over what the window shows of it.
 pub(crate) fn hints(focus: Focus, view: &ChangeView) -> Vec<Hint> {
     let (Focus::Commands, ChangeView::Files(files)) = (focus, view) else {
@@ -123,6 +129,6 @@ pub(crate) fn hints(focus: Focus, view: &ChangeView) -> Vec<Hint> {
     [NEXT_AND_PREVIOUS_FILE]
         .into_iter()
         .chain(fold)
-        .chain([tree, scope])
+        .chain([tree, scope, ZOOM])
         .collect()
 }

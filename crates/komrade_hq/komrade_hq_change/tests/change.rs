@@ -275,6 +275,12 @@ const HIDE_TREE: Hint = Hint {
     kind: HintKind::Acts,
 };
 
+const ZOOM: Hint = Hint {
+    keys: &["⌘+", "⌘−"],
+    does: "zoom",
+    kind: HintKind::Acts,
+};
+
 const ALL_FILES: Hint = Hint {
     keys: &["⌥A"],
     does: "all files",
@@ -577,7 +583,7 @@ fn the_hints_name_n_and_p_while_the_shown_row_has_files_and_the_keys_are_in_the_
 
     assert_eq!(
         change.hints(Focus::Commands),
-        [NEXT_AND_PREVIOUS_FILE, COLLAPSE, HIDE_TREE, ALL_FILES]
+        [NEXT_AND_PREVIOUS_FILE, COLLAPSE, HIDE_TREE, ALL_FILES, ZOOM]
     );
     assert_eq!(change.hints(Focus::Text), []);
 }
@@ -1074,20 +1080,20 @@ fn the_hints_name_x_by_what_it_does_to_the_file_i_am_at() {
     let mut change = at_the_lockfile();
     assert_eq!(
         change.hints(Focus::Commands),
-        [NEXT_AND_PREVIOUS_FILE, EXPAND, HIDE_TREE, ALL_FILES]
+        [NEXT_AND_PREVIOUS_FILE, EXPAND, HIDE_TREE, ALL_FILES, ZOOM]
     );
 
     command(&mut change, ChangeCommand::ToggleFold);
     assert_eq!(
         change.hints(Focus::Commands),
-        [NEXT_AND_PREVIOUS_FILE, COLLAPSE, HIDE_TREE, ALL_FILES]
+        [NEXT_AND_PREVIOUS_FILE, COLLAPSE, HIDE_TREE, ALL_FILES, ZOOM]
     );
     assert_eq!(change.hints(Focus::Text), []);
 
     said(&mut change, GREETING_ROW, changed(""));
     assert_eq!(
         change.hints(Focus::Commands),
-        [NEXT_AND_PREVIOUS_FILE, HIDE_TREE, ALL_FILES],
+        [NEXT_AND_PREVIOUS_FILE, HIDE_TREE, ALL_FILES, ZOOM],
         "a change with no file has none to fold"
     );
 }
