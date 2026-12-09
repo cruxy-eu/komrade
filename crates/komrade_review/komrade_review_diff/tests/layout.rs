@@ -222,3 +222,27 @@ new file mode 100644
     assert_eq!(hunk.laid_out(Layout::Unified), rows);
     assert_eq!(hunk.laid_out(Layout::Split), rows);
 }
+
+#[test]
+fn a_hunk_counts_the_rows_of_each_layout_as_laying_it_out_gives_them() {
+    let ends_on_a_run = "\
+diff --git a/list.txt b/list.txt
+--- a/list.txt
++++ b/list.txt
+@@ -1,3 +1,4 @@
+ apples
+-pears
+-plums
++quinces
++cherries
++figs
+";
+    for text in [STREAM, ends_on_a_run] {
+        let patch = Patch::parse(text).unwrap();
+        let hunk = &patch.files()[0].hunks()[0];
+
+        for layout in [Layout::Unified, Layout::Split] {
+            assert_eq!(hunk.row_count(layout), hunk.laid_out(layout).len());
+        }
+    }
+}
