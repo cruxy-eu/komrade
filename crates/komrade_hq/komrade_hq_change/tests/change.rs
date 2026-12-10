@@ -271,7 +271,7 @@ fn unchanged(old: u32, new: u32, text: &str) -> CodeRow {
 }
 
 const HIDE_TREE: Hint = Hint {
-    keys: &["⌥F"],
+    keys: &["⌘1"],
     does: "hide tree",
     kind: HintKind::Acts,
 };

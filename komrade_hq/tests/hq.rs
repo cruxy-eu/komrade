@@ -216,6 +216,17 @@ fn command_c_copies_and_command_a_selects_all_while_the_keys_are_at_the_window()
 }
 
 #[test]
+fn command_1_hides_and_shows_the_file_tree_and_option_f_does_nothing() {
+    let hq = over_the_fixtures();
+
+    assert_eq!(
+        hq.command_for("cmd-1"),
+        Some(Command::Change(ChangeCommand::ToggleFileTree))
+    );
+    assert_eq!(hq.command_for("alt-f"), None);
+}
+
+#[test]
 fn a_window_that_opens_follows_review_and_refreshes_when_it_comes_to_the_front_while_live() {
     let mut hq = Hq::new();
 
@@ -464,7 +475,7 @@ fn the_hints_name_the_keys_that_move_before_the_keys_that_act() {
     in_the_inbox(&mut hq, InboxCommand::NextRow);
     assert_eq!(
         caps(&hq),
-        ["J", "K", "N", "P", "/", "X", "⌥F", "⌥A", "⌘+", "⌘−", "⌘R"]
+        ["J", "K", "N", "P", "/", "X", "⌘1", "⌥A", "⌘+", "⌘−", "⌘R"]
     );
 
     in_the_inbox(&mut hq, InboxCommand::OpenSearch);
@@ -480,7 +491,7 @@ fn the_hints_name_the_keys_that_move_before_the_keys_that_act() {
     assert_eq!(
         caps(&hq),
         [
-            "J", "K", "N", "P", "/", "esc", "X", "⇧X", "⌥F", "⌥A", "⌘+", "⌘−", "⌘R"
+            "J", "K", "N", "P", "/", "esc", "X", "⇧X", "⌘1", "⌥A", "⌘+", "⌘−", "⌘R"
         ]
     );
 }

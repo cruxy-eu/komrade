@@ -30,7 +30,7 @@ pub const KEYMAP: [Binding<ChangeCommand>; 13] = [
         command: ChangeCommand::ToggleFolderOfFile,
     },
     Binding {
-        key: "alt-f",
+        key: "cmd-1",
         focus: Focus::Commands,
         command: ChangeCommand::ToggleFileTree,
     },
@@ -108,13 +108,13 @@ const EXPAND_FOLDER: Hint = Hint {
 };
 
 const HIDE_TREE: Hint = Hint {
-    keys: &["⌥F"],
+    keys: &["⌘1"],
     does: "hide tree",
     kind: HintKind::Acts,
 };
 
 const SHOW_TREE: Hint = Hint {
-    keys: &["⌥F"],
+    keys: &["⌘1"],
     does: "show tree",
     kind: HintKind::Acts,
 };

@@ -138,7 +138,7 @@ The choice is a [setting](#settings), kept in `hq.toml`.
 
 ### The file tree hidden
 
-`⌥F` hides the file tree, and the code takes its width; `⌥F` again shows it.
+`⌘1` hides the file tree, and the code takes its width; `⌘1` again shows it.
 The line File tree of [Display options](#display-options) does the same.
 The choice is a [setting](#settings), kept in `hq.toml`.
 `N`, `P` and the hints still work while it is hidden.
@@ -211,7 +211,7 @@ Each line is a [setting](#settings) of the app, kept in `hq.toml`, so it is the 
 | Changed in | The last day, the last week, the last month, any time | The last week | An item is listed when its `changed_at` is that recent: 24 hours, 7 days or 30 days back from now. "Any time" leaves nothing out. |
 | Unread counts | What is pushed, what is here | What is pushed | Which [head](changes.md#heads) the read state of each item is worked out against. |
 | Show | Everything, only with a pull request | Everything | Whether an item with no pull request is listed. |
-| File tree | Beside the code, hidden | Beside the code | Whether the [file tree](#the-file-tree-hidden) is drawn; `⌥F` too. |
+| File tree | Beside the code, hidden | Beside the code | Whether the [file tree](#the-file-tree-hidden) is drawn; `⌘1` too. |
 | Files | One at a time, all one after the other | One at a time | Whether the code shows [every file](#every-file); `⌥A` too. |
 | Code size | Larger, smaller, actual size, with its size now in its title | 100% | How large the code is drawn; `⌘+`, `⌘−` and `⌘0` too. |
 
@@ -254,7 +254,7 @@ Each one toggles with a key.
 | Panel | Key |
 |---|---|
 | Inbox | `\` |
-| File tree | `⌥F` |
+| File tree | `⌘1` |
 | Overview | `I` |
 
 - **A setting decides the default, a key overrides it on the spot.**
@@ -310,7 +310,7 @@ The bindings are fixed in the first version.
 | `⌘K` | Command palette |
 | `⌘P` | Go to a file |
 | `\` | Toggle the inbox |
-| `⌥F` | Toggle the file tree |
+| `⌘1` | Toggle the file tree |
 | `I` | Toggle the overview |
 | `F` | Focus mode |
 | `V` | Mark the file as viewed |
