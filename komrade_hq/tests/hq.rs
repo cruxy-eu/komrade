@@ -410,7 +410,9 @@ fn the_hints_name_the_keys_that_move_before_the_keys_that_act() {
     in_the_inbox(&mut hq, InboxCommand::KeepSearch);
     assert_eq!(
         caps(&hq),
-        ["J", "K", "N", "P", "/", "esc", "X", "⌥F", "⌥A", "⌘+", "⌘−"]
+        [
+            "J", "K", "N", "P", "/", "esc", "X", "⇧X", "⌥F", "⌥A", "⌘+", "⌘−"
+        ]
     );
 }
 

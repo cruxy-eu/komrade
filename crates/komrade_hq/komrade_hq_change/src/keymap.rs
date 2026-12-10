@@ -4,10 +4,11 @@ use komrade_hq_shell::{Binding, Focus, Hint, HintKind};
 
 use crate::options::{DiffScope, FileTree};
 use crate::state::ChangeCommand;
+use crate::tree::TreeRow;
 use crate::view::{ChangeView, Fold};
 
 /// Every key of a change. The bindings are fixed.
-pub const KEYMAP: [Binding<ChangeCommand>; 10] = [
+pub const KEYMAP: [Binding<ChangeCommand>; 11] = [
     Binding {
         key: "n",
         focus: Focus::Commands,
@@ -22,6 +23,11 @@ pub const KEYMAP: [Binding<ChangeCommand>; 10] = [
         key: "x",
         focus: Focus::Commands,
         command: ChangeCommand::ToggleFold,
+    },
+    Binding {
+        key: "shift-x",
+        focus: Focus::Commands,
+        command: ChangeCommand::ToggleFolderOfFile,
     },
     Binding {
         key: "alt-f",
@@ -79,6 +85,18 @@ const COLLAPSE: Hint = Hint {
     kind: HintKind::Acts,
 };
 
+const COLLAPSE_FOLDER: Hint = Hint {
+    keys: &["⇧X"],
+    does: "collapse folder",
+    kind: HintKind::Acts,
+};
+
+const EXPAND_FOLDER: Hint = Hint {
+    keys: &["⇧X"],
+    does: "expand folder",
+    kind: HintKind::Acts,
+};
+
 const HIDE_TREE: Hint = Hint {
     keys: &["⌥F"],
     does: "hide tree",
@@ -118,6 +136,15 @@ pub(crate) fn hints(focus: Focus, view: &ChangeView) -> Vec<Hint> {
         Fold::Collapsed => EXPAND,
         Fold::Expanded => COLLAPSE,
     });
+    let folder = files.at.and_then(|at| {
+        let tree = &files.tree;
+        let (row, _) = tree.in_sight(tree.sight_of(at)?)?;
+        match (files.options.file_tree, row) {
+            (FileTree::Hidden, _) => None,
+            (FileTree::Shown, TreeRow::Folder(_)) => Some(EXPAND_FOLDER),
+            (FileTree::Shown, TreeRow::File(file)) => (file.depth > 0).then_some(COLLAPSE_FOLDER),
+        }
+    });
     let tree = match files.options.file_tree {
         FileTree::Shown => HIDE_TREE,
         FileTree::Hidden => SHOW_TREE,
@@ -129,6 +156,7 @@ pub(crate) fn hints(focus: Focus, view: &ChangeView) -> Vec<Hint> {
     [NEXT_AND_PREVIOUS_FILE]
         .into_iter()
         .chain(fold)
+        .chain(folder)
         .chain([tree, scope, ZOOM])
         .collect()
 }

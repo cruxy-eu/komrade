@@ -1,6 +1,6 @@
 //! The state of the changes of one window: what each change holds, which row is shown, and the file I am at.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use komrade_control_api::{Revision, RunId, StreamMessage};
@@ -13,7 +13,8 @@ use komrade_review_diff::Layout;
 use crate::files::{DiffStyle, Files, ReadFiles, UnseenLines};
 use crate::keymap;
 use crate::options::{ChangeOptions, CodeZoom, DiffScope, FileTree};
-use crate::view::{self, ChangeView, Code, DiffKey, FilesView, Fold, TreeRow};
+use crate::tree::{FolderPath, TreeRow, TreeView};
+use crate::view::{self, ChangeView, Code, DiffKey, FilesView, Fold};
 use crate::whole::WholeDiff;
 
 /// A message of the stream of one change.
@@ -89,6 +90,10 @@ pub enum ChangeCommand {
     ToggleFold,
     /// Show the lines of the file at `path`, or leave its header alone when they are shown.
     ToggleFoldOf { path: FilePath },
+    /// Collapse the folder at `path` in the file tree, or expand it when it is collapsed.
+    ToggleFolder { path: FolderPath },
+    /// Collapse the folder of the file I am at in the file tree, or expand the collapsed folder that holds it.
+    ToggleFolderOfFile,
     /// Hide the file tree when it is shown, and show it when it is hidden.
     ToggleFileTree,
     /// Show the file tree or hide it, as `file_tree` says.
@@ -239,6 +244,8 @@ pub struct ChangeState {
     /// The files whose lines I chose to show or not, by the name of their row and their path.
     /// Any other file is as its path says: collapsed when a tool wrote it.
     folds: BTreeMap<(RowId, FilePath), Fold>,
+    /// The folders of the file tree that I collapsed, by the name of their row. Any other folder is expanded.
+    collapsed: BTreeMap<RowId, BTreeSet<FolderPath>>,
     /// How many columns of its font the code has room for, once the app said so.
     code_columns: Option<u32>,
     /// What the window shows, as of the last input. An input renews the part of it that it changes.
@@ -293,6 +300,7 @@ impl ChangeState {
             file: None,
             diff_style: DiffStyle::default(),
             folds: BTreeMap::new(),
+            collapsed: BTreeMap::new(),
             code_columns: None,
             view: ChangeView::NoSelection,
             laid_out: 0,
@@ -440,7 +448,7 @@ impl ChangeState {
         let ChangeView::Files(files) = &self.view else {
             return None;
         };
-        let TreeRow::File(file) = files.tree.get(files.at?)? else {
+        let TreeRow::File(file) = files.tree.rows.get(files.at?)? else {
             return None;
         };
         Some((files.row.clone(), file.path.clone()))
@@ -454,6 +462,7 @@ impl ChangeState {
         };
         let (at, code) = self.lay_out();
         let options = self.options;
+        let tree = self.shown().map(|read| self.tree_of(&row, read));
         self.view = match (&self.subject, self.held_files()) {
             (Subject::Nothing, _) => ChangeView::NoSelection,
             (Subject::Row { .. }, _) => ChangeView::NoBranch,
@@ -468,7 +477,7 @@ impl ChangeState {
                     count: read.count(),
                     added: read.added(),
                     removed: read.removed(),
-                    tree: read.tree(),
+                    tree: tree.unwrap_or_else(|| read.tree(&BTreeSet::new())),
                     options,
                     at,
                     code,
@@ -537,6 +546,79 @@ impl ChangeState {
         (Some(file.row), code)
     }
 
+    /// The file tree of `read` in the row `row`, with the folders I collapsed there collapsed.
+    fn tree_of(&self, row: &RowId, read: &ReadFiles) -> TreeView {
+        match self.collapsed.get(row) {
+            Some(collapsed) => read.tree(collapsed),
+            None => read.tree(&BTreeSet::new()),
+        }
+    }
+
+    /// Works out which rows of the file tree are in sight, and leaves the rest of what the window shows as it is.
+    fn renew_the_tree(&mut self) {
+        let (Some(read), Some(row)) = (self.shown().cloned(), self.subject.row().cloned()) else {
+            return;
+        };
+        let tree = self.tree_of(&row, &read);
+        if let ChangeView::Files(files) = &mut self.view {
+            files.tree = tree;
+        }
+    }
+
+    /// Expands every folder that holds the row `at` of the file tree, so that the row is in sight.
+    fn reveal(&mut self, read: &ReadFiles, at: usize) {
+        let Some(collapsed) = self
+            .subject
+            .row()
+            .and_then(|row| self.collapsed.get_mut(row))
+        else {
+            return;
+        };
+        let mut expanded = false;
+        for folder in read.folders_of(at) {
+            expanded |= collapsed.remove(folder);
+        }
+        if expanded {
+            self.renew_the_tree();
+        }
+    }
+
+    /// Collapses the folder at `path` of the shown row, or expands it when it is collapsed.
+    fn toggle_folder(&mut self, path: FolderPath) {
+        let (Some(read), Some(row)) = (self.shown(), self.subject.row()) else {
+            return;
+        };
+        if !read.has_folder(&path) {
+            return;
+        }
+        let collapsed = self.collapsed.entry(row.clone()).or_default();
+        if !collapsed.remove(&path) {
+            collapsed.insert(path);
+        }
+        self.renew_the_tree();
+    }
+
+    /// Collapses the folder of the file I am at, or expands the collapsed folder that holds it out of sight.
+    fn toggle_folder_of_file(&mut self) {
+        let (Some(read), ChangeView::Files(files)) = (self.shown(), &self.view) else {
+            return;
+        };
+        let Some(at) = files.at else {
+            return;
+        };
+        let in_sight = files
+            .tree
+            .sight_of(at)
+            .and_then(|sight| files.tree.in_sight(sight));
+        let folder = match in_sight {
+            Some((TreeRow::Folder(holder), _)) => Some(holder.path.clone()),
+            Some((TreeRow::File(_), _)) | None => read.folder_of(at).cloned(),
+        };
+        if let Some(folder) = folder {
+            self.toggle_folder(folder);
+        }
+    }
+
     /// Changes what decides the layout of a diff, and lays the diff out again when that is another layout.
     fn keeping_the_layout(&mut self, change: impl FnOnce(&mut Self)) {
         let before = self.layout();
@@ -565,6 +647,8 @@ impl ChangeState {
                 }
             }
             ChangeCommand::ToggleFoldOf { path } => self.toggle_fold(path),
+            ChangeCommand::ToggleFolder { path } => self.toggle_folder(path),
+            ChangeCommand::ToggleFolderOfFile => self.toggle_folder_of_file(),
             ChangeCommand::ToggleFileTree => {
                 return self.show_the_tree(self.options.file_tree.toggled());
             }
@@ -683,6 +767,7 @@ impl ChangeState {
         else {
             return;
         };
+        self.reveal(&read, file.row);
         let jumps = self.jumps + 1;
         let ChangeView::Files(files) = &mut self.view else {
             return;

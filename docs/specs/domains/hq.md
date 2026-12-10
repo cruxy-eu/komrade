@@ -66,6 +66,15 @@ The selection is the one change the window is about, and the file and the line I
 
 The file tree lists the files of the selected change under their folders, and the code shows the diff of the file I am at.
 
+- **The folders nest**, each under the folder that holds it, as in an editor.
+  A folder that holds one folder and no file is one row with it, as on a forge: `api/src` is one row while `api` holds nothing else, and two rows once it does.
+  Within a folder, its folders and files are in the order the patch first names each, and `N` and `P` go through the files in the order of the tree.
+- **A folder collapses and expands** with a click on its row, and `⇧X` collapses the folder of the file I am at, or expands the collapsed folder that holds it.
+  A collapsed folder stays as I left it while I look at other changes, and is not kept when the app quits.
+  The file I am at in a collapsed folder marks that folder.
+- **The tree follows the file I am at**: `N`, `P` and scrolling through every file expand the folders that hold the file they come to, and the tree scrolls it into sight.
+  A folder row shows no counts, as in the mockup: its files have theirs.
+
 - **A lockfile or a generated file starts collapsed**, as on a forge.
   A collapsed file shows its header, with what it gains and loses, and none of its lines.
   `X` shows its lines, and so does a click where they would be; `X` again hides them.
@@ -90,6 +99,7 @@ The file tree lists the files of the selected change under their folders, and th
   The number is a constant until the settings exist, and a [setting](#settings) from then on.
 - **The window does no more work than what I look at asks for.**
   What a change does to its files is worked out once, when the files arrive: the tree, and what each file and the whole change gain and lose.
+  Collapsing or expanding a folder costs one step for each row in sight.
   Going to another file lays out the diff of that file and nothing else, and a collapsed file is not laid out at all.
   The file tree and the code draw the rows that are in sight.
 
@@ -279,6 +289,7 @@ The bindings are fixed in the first version.
 | `J` / `K` | Next and previous change |
 | `N` / `P` | Next and previous file |
 | `X` | Expand or collapse the file I am at |
+| `⇧X` | Collapse the folder of the file I am at, or expand it |
 | `⌥A` | One file or every file |
 | `⌘+` / `⌘−` / `⌘0` | Zoom the code in, out, and back to its size |
 | `/` | Search the inbox |
