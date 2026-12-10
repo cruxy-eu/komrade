@@ -3,6 +3,7 @@ mod daemon;
 mod global;
 mod init;
 mod list;
+mod lobby;
 mod local_daemon;
 mod machine;
 mod menubar;
@@ -14,6 +15,7 @@ mod rm;
 mod service;
 mod session_start;
 mod start;
+mod stop;
 
 pub use config::{ConfigViewArgs, view};
 pub use daemon::{DaemonArgs, daemon, daemon_install, daemon_uninstall};
@@ -29,6 +31,7 @@ pub use prune::{PruneArgs, prune};
 pub use rm::{RmArgs, rm};
 pub use session_start::{SessionStartArgs, session_start};
 pub use start::{StartArgs, start};
+pub use stop::{StopArgs, StopAskArgs, stop, stop_ask};
 
 use thiserror::Error;
 

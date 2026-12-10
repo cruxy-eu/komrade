@@ -13,6 +13,9 @@ pub use remove::{
     SessionInfo,
 };
 
+mod stop;
+pub use stop::{AtRisk, StopSessionError, StopSessionOpts, StopSessionOutput, WhenWorkWouldBeLost};
+
 mod remove_worktree;
 pub use remove_worktree::{RemoveWorktreeError, RemoveWorktreeOpts};
 
@@ -386,6 +389,20 @@ impl<C: Context> Client<C> {
         opts: RemoveSessionOpts,
     ) -> Result<RemoveSessionOutput, RemoveSessionError> {
         remove::remove_session(&self.context, query, opts)
+    }
+
+    /// Remove the session the caller is in, and send them to the lobby.
+    ///
+    /// # Errors
+    ///
+    /// - [`StopSessionError::OutsideAnySession`] — The caller is in no PTY session.
+    /// - [`StopSessionError::NotAKomradeSession`] — The caller's session is none of komrade's.
+    /// - [`StopSessionError::Cancelled`] — Work would be lost and the answer was no.
+    pub fn stop_session(
+        &self,
+        opts: StopSessionOpts,
+    ) -> Result<StopSessionOutput, StopSessionError> {
+        stop::stop_session(&self.context, opts)
     }
 
     /// Bring the local `branch` of this repository up to its remote: pulled

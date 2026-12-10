@@ -9,6 +9,8 @@ mod attach_session;
 pub use attach_session::AttachSession;
 mod display_message;
 pub use display_message::DisplayMessage;
+mod display_popup;
+pub use display_popup::DisplayPopup;
 mod find_window;
 pub use find_window::{FindWindow, FindWindowOutput};
 mod has_session;

@@ -92,6 +92,10 @@ komrade keeps no record of removals and does not count lines, so the lobby says 
 The words are chosen without IO, from the moment the CLI hands in.
 komrade starts the lobby when it is not there, and it ends when the picker does: after I pick a session the client is already there, and after I quit the picker the client detaches and the window closes, as quitting does.
 Removing a session from anywhere else, or through the daemon, sends nobody to the lobby.
+`komrade stop` removes the session I am in and drops me in the lobby; it refuses outside tmux and in a tmux session that is none of komrade's.
+Stopping a session from inside it is the intent, so nothing is asked when no work would be lost.
+When uncommitted changes or unpushed commits would be, it asks in a tmux popup over my client, which needs no terminal of its own, so `! komrade stop` works from an agent: `y` stops it anyway, anything else spares it.
+`komrade stop -f` asks nothing.
 Killing a session by hand, `C-b x` among them, still closes its window: the lobby is komrade's, not a tmux setting such as `detach-on-destroy`.
 
 A session can have an `owner`, an opaque key.

@@ -14,6 +14,7 @@ pub trait Operations<B: Backend> {
     fn attach_session(&self, target: &str) -> AttachSession<'_, B>;
     fn capture_pane(&self, target: &str) -> CapturePane<'_, B>;
     fn display_message(&self, message: &str) -> DisplayMessage<'_, B>;
+    fn display_popup(&self, command: &str) -> DisplayPopup<'_, B>;
     fn find_window(&self, match_string: &str) -> FindWindow<'_, B>;
     fn has_session(&self, target: &str) -> HasSession<'_, B>;
     fn kill_session(&self, target: &str) -> KillSession<'_, B>;
@@ -50,6 +51,10 @@ impl<B: Backend> Operations<B> for Client<B> {
 
     fn display_message(&self, message: &str) -> DisplayMessage<'_, B> {
         DisplayMessage::new(&self.backend, message)
+    }
+
+    fn display_popup(&self, command: &str) -> DisplayPopup<'_, B> {
+        DisplayPopup::new(&self.backend, command)
     }
 
     fn find_window(&self, match_string: &str) -> FindWindow<'_, B> {

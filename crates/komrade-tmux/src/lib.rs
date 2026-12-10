@@ -3,7 +3,7 @@
 pub mod config;
 pub use crate::config::TmuxConfig;
 pub mod pty;
-pub use pty::{TmuxPty, TmuxPtyBackend, TmuxSession, TmuxSessionWindow};
+pub use pty::{PopupAnswer, TmuxPty, TmuxPtyBackend, TmuxSession, TmuxSessionWindow};
 pub mod window;
 pub use window::{
     Context, MockCall, MockContext, MockWindow, MockWindows, TmuxContext, TmuxWindow, TmuxWindows,
