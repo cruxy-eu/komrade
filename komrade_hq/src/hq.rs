@@ -78,6 +78,8 @@ pub enum Effect {
     MarkRead { change: ChangeRef, head: String },
     /// Keep these settings in `hq.toml`, in the place of the ones that are kept.
     Keep(Settings),
+    /// Put `text` on the clipboard, in the place of what is there.
+    Copy { text: String },
 }
 
 /// What a feature said happened.
@@ -141,6 +143,7 @@ pub fn route(event: Event) -> Vec<Routed> {
             vec![Routed::Task(Effect::MarkRead { change, head })]
         }
         Event::Change(ChangeEvent::OptionsChanged(_)) => vec![Routed::Keep],
+        Event::Change(ChangeEvent::Copied { text }) => vec![Routed::Task(Effect::Copy { text })],
     }
 }
 

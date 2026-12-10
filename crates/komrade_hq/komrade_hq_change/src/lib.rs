@@ -20,6 +20,7 @@
 //! | [`WholeDiff`], [`WholeRow`], [`Part`], [`Jump`] | Every file one after the other as rows of one height: which file and which part of it each row is, and where the code scrolls to. A file is laid out when it comes in sight. |
 //! | [`GENERATED`], [`is_generated`] | Which files a tool wrote, by their path: their diff starts collapsed. |
 //! | [`HIGHLIGHTED_UP_TO_LINES`] | How long a diff may be and still get the colours of its syntax. |
+//! | [`Selection`], [`CodePoint`], [`Side`], [`Press`], [`Gesture`] | What I selected of the code: from one row and column to another, on one side, and the text it holds, which [`ChangeEvent::Copied`] carries. [`bytes`] and [`column`] go between the columns of a line and its bytes. |
 //! | [`UnseenLines`], [`DiffStyle`] | The lines of a file that are new since my last look, and how I want a diff laid out. |
 //! | [`KEYMAP`] | Which key runs which command of the change, and where. |
 //! | [`words`] | What the view says in words. |
@@ -60,6 +61,7 @@ pub mod fixtures;
 mod generated;
 mod keymap;
 mod options;
+mod selection;
 mod state;
 mod tree;
 mod view;
@@ -73,6 +75,7 @@ pub use files::{DiffStyle, SPLIT_FROM_COLUMNS, UnseenLines};
 pub use generated::{GENERATED, GeneratedPath, is_generated};
 pub use keymap::KEYMAP;
 pub use options::{ChangeOptions, CodeZoom, CodeZoomError, DiffScope, FileTree};
+pub use selection::{CodePoint, Gesture, Press, Selection, Side, bytes, column};
 pub use state::{ChangeCommand, ChangeEvent, ChangeInput, ChangeMessage, ChangeState, Subject};
 pub use tree::{FolderPath, FolderView, TreeRow, TreeView};
 pub use view::{

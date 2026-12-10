@@ -20,6 +20,7 @@ use komrade_hq_theme::Theme;
 use komrade_hq_theme::bits::nothing;
 
 use crate::options::FileTree;
+use crate::selection::CodePoint;
 use crate::state::ChangeCommand;
 use crate::view::{ChangeView, Code};
 use crate::words;
@@ -49,6 +50,8 @@ pub struct ChangePane {
     sight: Rc<RefCell<Sight>>,
     /// What a scroll sideways moved by less than a column of the code, for the next one.
     left_over: Rc<Cell<f32>>,
+    /// Where the selection was last told the mouse is.
+    dragged_to: Rc<Cell<Option<CodePoint>>>,
 }
 
 impl Default for ChangePane {
@@ -67,6 +70,7 @@ impl ChangePane {
             in_the_tree: None,
             sight: Rc::default(),
             left_over: Rc::default(),
+            dragged_to: Rc::default(),
         }
     }
 
@@ -125,7 +129,7 @@ impl ChangePane {
             ChangeView::Files(changed) => {
                 let tree = (changed.options.file_tree == FileTree::Shown)
                     .then(|| files::files(&self.files, changed, theme, run));
-                let drawing = Rc::new(Drawing::of(changed, column, theme));
+                let drawing = Rc::new(Drawing::of(changed, column, theme, &self.dragged_to));
                 let code = match &changed.code {
                     Code::Whole(whole) => diff::whole(
                         &self.code,

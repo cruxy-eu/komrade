@@ -9,6 +9,7 @@ use komrade_review_diff::{Cell, FileStatus, Hunk, Layout, LineKind, LineRange};
 
 use crate::files::{ListedFile, UnseenLines};
 use crate::options::ChangeOptions;
+use crate::selection::Selection;
 use crate::tree::TreeView;
 use crate::whole::WholeDiff;
 
@@ -29,7 +30,8 @@ pub enum ChangeView {
     Unavailable(FetchFailure),
     /// What review said of the change is no patch.
     Unreadable,
-    Files(FilesView),
+    /// The files of the change. They hold far more than why there are none, so they are kept apart.
+    Files(Box<FilesView>),
 }
 
 /// The files of the shown row.
@@ -53,6 +55,8 @@ pub struct FilesView {
     pub code: Code,
     /// How many columns of its font the code is scrolled sideways: its lines are never wrapped.
     pub sideways: u32,
+    /// What I selected of the code. Laying the code out anew ends it.
+    pub selection: Option<Selection>,
 }
 
 /// What the code shows of the files of a change.
@@ -121,6 +125,16 @@ pub struct DiffView {
     pub layout: Layout,
     /// Its hunks, laid out. A collapsed file has none: its lines are laid out when they are shown.
     pub hunks: Vec<HunkView>,
+}
+
+impl DiffView {
+    /// Its lines as the code draws them, one row each: the header of each hunk, which has no code, and then its
+    /// rows.
+    pub fn lines(&self) -> impl Iterator<Item = Option<&CodeRow>> {
+        self.hunks
+            .iter()
+            .flat_map(|hunk| std::iter::once(None).chain(hunk.rows.iter().map(Some)))
+    }
 }
 
 /// What heads the diff of one file: what the change does to it, and how its lines are shown.

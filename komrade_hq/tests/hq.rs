@@ -152,6 +152,34 @@ fn a_file_that_i_come_to_concerns_nobody_yet() {
 }
 
 #[test]
+fn what_i_copy_of_the_code_goes_to_the_clipboard() {
+    let copied = ChangeEvent::Copied {
+        text: "let name = \"world\";".to_owned(),
+    };
+
+    assert_eq!(
+        route(Event::Change(copied)),
+        [Routed::Task(Effect::Copy {
+            text: "let name = \"world\";".to_owned()
+        })]
+    );
+}
+
+#[test]
+fn command_c_copies_and_command_a_selects_all_while_the_keys_are_at_the_window() {
+    let hq = over_the_fixtures();
+
+    assert_eq!(
+        hq.command_for("cmd-c"),
+        Some(Command::Change(ChangeCommand::Copy))
+    );
+    assert_eq!(
+        hq.command_for("cmd-a"),
+        Some(Command::Change(ChangeCommand::SelectAll))
+    );
+}
+
+#[test]
 fn a_window_that_opens_follows_review_and_refreshes_when_it_comes_to_the_front_while_live() {
     let mut hq = Hq::new();
 

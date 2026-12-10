@@ -97,6 +97,16 @@ The file tree lists the files of the selected change under their folders, and th
 - **The code zooms**: `⌘+` and `⌘−` go through 70% to 200% of the size of the mockup, and `⌘0` goes back to it.
   The size is a [setting](#settings), kept in `hq.toml`; it zooms the code and its numbers, and nothing else of the window.
   The number is a constant until the settings exist, and a [setting](#settings) from then on.
+- **The code can be selected and copied**, as text in an editor.
+  A drag selects from where I pressed to where I let go, shift and a click runs the selection on to there, a double click selects a word and a triple click a line.
+  `⌘C` copies it, and `⌘A` selects every line of the code: of the file, or of every file.
+  A copy holds the code alone, its lines joined by a line break: no number, no sign and no header of a hunk.
+  In two columns a selection stays on the side it started on, old or new, as on a forge, and `⌘A` selects the new side.
+  Among every file a selection runs over as many files as I drag it over, and their heads and the notes of collapsed files add nothing.
+  The selection is the state's: from a row and a column to another, so a row scrolled out of sight stays selected and is copied, and scrolling sideways or zooming keeps it.
+  Anything that lays the code out anew ends it: another file alone, another layout, a file collapsed or expanded.
+  It is drawn behind the code in the token `selected_code`.
+  `--select 3:4..12:10`, or `old:3:4..12:10` in two columns, selects the code before the window is drawn into an image.
 - **The window does no more work than what I look at asks for.**
   What a change does to its files is worked out once, when the files arrive: the tree, and what each file and the whole change gain and lose.
   Collapsing or expanding a folder costs one step for each row in sight.
@@ -292,6 +302,8 @@ The bindings are fixed in the first version.
 | `⇧X` | Collapse the folder of the file I am at, or expand it |
 | `⌥A` | One file or every file |
 | `⌘+` / `⌘−` / `⌘0` | Zoom the code in, out, and back to its size |
+| `⌘C` | Copy what I selected of the code |
+| `⌘A` | Select every line of the code |
 | `/` | Search the inbox |
 | `⌘K` | Command palette |
 | `⌘P` | Go to a file |

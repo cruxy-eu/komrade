@@ -61,6 +61,12 @@ mod mac {
         #[arg(long, value_name = "COLUMNS", requires = "screenshot")]
         sideways: Option<i32>,
 
+        /// Select the code from one row and column to another, as a drag of the mouse would, after the keys:
+        /// `3:4..12:10`, on the old or the new side of two columns with `old:3:4..12:10`
+        #[cfg(feature = "screenshot")]
+        #[arg(long, value_name = "FROM..TO", requires = "screenshot", value_parser = selection)]
+        select: Option<(komrade_hq_change::CodePoint, komrade_hq_change::CodePoint)>,
+
         /// The keys to press before the window is drawn, as gpui writes them: `j`, `/`, `escape`
         #[cfg(feature = "screenshot")]
         #[arg(long, value_name = "KEY", num_args = 1.., requires = "screenshot", value_parser = key)]
@@ -91,6 +97,30 @@ mod mac {
             "all" => Ok(komrade_hq_inbox::Filter::All),
             _ => Err(format!("`{written}` is no view, as `unread` and `all` are")),
         }
+    }
+
+    #[cfg(feature = "screenshot")]
+    fn selection(
+        written: &str,
+    ) -> Result<(komrade_hq_change::CodePoint, komrade_hq_change::CodePoint), String> {
+        use komrade_hq_change::{CodePoint, Side};
+        let no_selection =
+            || format!("`{written}` is no selection, as `3:4..12:10` and `old:3:4..12:10` are");
+        let (side, points) = match written.split_once(':') {
+            Some(("old", points)) => (Side::Old, points),
+            Some(("new", points)) => (Side::New, points),
+            _ => (Side::Unified, written),
+        };
+        let point = |written: &str| -> Result<CodePoint, String> {
+            let (row, column) = written.split_once(':').ok_or_else(no_selection)?;
+            Ok(CodePoint {
+                row: row.parse().map_err(|_| no_selection())?,
+                side,
+                column: column.parse().map_err(|_| no_selection())?,
+            })
+        };
+        let (from, to) = points.split_once("..").ok_or_else(no_selection)?;
+        Ok((point(from)?, point(to)?))
     }
 
     #[cfg(feature = "screenshot")]
@@ -138,10 +168,22 @@ mod mac {
                 .display_options
                 .then_some(Command::Inbox(InboxCommand::ToggleDisplayOptions));
             let commands = shown.into_iter().chain(laid_out).chain(menu).collect();
+            let selected = args.select.into_iter().flat_map(|(from, to)| {
+                [
+                    ChangeCommand::Press {
+                        at: from,
+                        press: komrade_hq_change::Press::Place,
+                    },
+                    ChangeCommand::Drag { to },
+                    ChangeCommand::Release,
+                ]
+                .map(Command::Change)
+            });
             let then = args
                 .sideways
                 .map(|by| Command::Change(ChangeCommand::Sideways { by }))
                 .into_iter()
+                .chain(selected)
                 .collect();
             return match komrade_hq::draw(source, args.size, commands, args.keys, then, into) {
                 Ok(()) => ExitCode::SUCCESS,

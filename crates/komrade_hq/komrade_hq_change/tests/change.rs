@@ -216,7 +216,7 @@ fn resized(change: &mut ChangeState, columns: u32) {
 
 fn files(change: &ChangeState) -> FilesView {
     match change.view() {
-        ChangeView::Files(files) => files.clone(),
+        ChangeView::Files(files) => (**files).clone(),
         other => panic!("the files of the shown row, and not {other:?}"),
     }
 }

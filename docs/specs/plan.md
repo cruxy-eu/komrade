@@ -127,6 +127,7 @@ Delivers:
 - In the state: the files of the selected change, `N` and `P`, unified and split, and split when the code is wide enough.
 - In the window: the file tree, with its folders nested and collapsible, and the code, with line numbers, added and removed lines, and syntax highlighting.
 - The code of [every file](domains/hq.md#every-file) one after the other, `⌥A`, and the file tree hidden, `⌥F`, both kept in `hq.toml`, smooth over a pull request of 1,000 files and 100,000 lines.
+- The code [selected and copied](domains/hq.md#files) with the mouse, `⌘C` and `⌘A`: the code alone, on one side of two columns.
 
 Depends on: 1.
 

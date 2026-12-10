@@ -13,6 +13,7 @@ use komrade_review_diff::Layout;
 use crate::files::{DiffStyle, Files, ReadFiles, UnseenLines};
 use crate::keymap;
 use crate::options::{ChangeOptions, CodeZoom, DiffScope, FileTree};
+use crate::selection::{self, CodePoint, Gesture, Press, Selection, Side};
 use crate::tree::{FolderPath, TreeRow, TreeView};
 use crate::view::{self, ChangeView, Code, DiffKey, FilesView, Fold};
 use crate::whole::WholeDiff;
@@ -112,6 +113,16 @@ pub enum ChangeCommand {
     ZoomOut,
     /// Draw the code at the size of the mockup.
     ZoomReset,
+    /// I pressed the mouse on the code at `at`, as `press` says.
+    Press { at: CodePoint, press: Press },
+    /// I moved the mouse to `to` with its button down: the selection that follows the mouse runs there.
+    Drag { to: CodePoint },
+    /// I let go of the mouse.
+    Release,
+    /// Select the whole of the code: every line of the file, or of every file, on the new side in two columns.
+    SelectAll,
+    /// Copy what I selected of the code.
+    Copy,
 }
 
 /// What happened among the files of a change that the rest of the app may care about.
@@ -124,6 +135,8 @@ pub enum ChangeEvent {
     Read { change: ChangeRef, head: String },
     /// I chose to see the files of every change as `options` says, from now on.
     OptionsChanged(ChangeOptions),
+    /// I copied `text`, what I selected of the code.
+    Copied { text: String },
 }
 
 /// What the state holds of one change: which state of it review said, and its files as they were read.
@@ -472,7 +485,7 @@ impl ChangeState {
             (_, Some(HeldFiles::Unavailable(why))) => ChangeView::Unavailable(*why),
             (_, Some(HeldFiles::At { files, .. })) => match files {
                 Files::Unreadable => ChangeView::Unreadable,
-                Files::Read(read) => ChangeView::Files(FilesView {
+                Files::Read(read) => ChangeView::Files(Box::new(FilesView {
                     row,
                     count: read.count(),
                     added: read.added(),
@@ -482,7 +495,8 @@ impl ChangeState {
                     at,
                     code,
                     sideways: self.sideways,
-                }),
+                    selection: None,
+                })),
             },
         };
     }
@@ -502,6 +516,7 @@ impl ChangeState {
         files.at = at;
         files.code = code;
         files.options = self.options;
+        files.selection = None;
     }
 
     /// Where the file I am at is in the tree, and what the code shows: the diff of that file alone, laid out under a
@@ -661,8 +676,100 @@ impl ChangeState {
             ChangeCommand::ZoomReset => return self.zoom(CodeZoom::ACTUAL),
             ChangeCommand::ToggleScope => return self.show_files(self.options.scope.toggled()),
             ChangeCommand::Scope { scope } => return self.show_files(scope),
+            ChangeCommand::Press { at, press } => self.press(at, press),
+            ChangeCommand::Drag { to } => self.select(|selection| match selection.gesture() {
+                Gesture::Dragging => Some(selection.to(to)),
+                Gesture::Done => Some(selection),
+            }),
+            ChangeCommand::Release => {
+                self.select(|selection| Some(selection.with(Gesture::Done)));
+            }
+            ChangeCommand::SelectAll => self.select_all(),
+            ChangeCommand::Copy => return self.copy(),
         }
         None
+    }
+
+    /// The files that the window shows, when it shows the code of a change.
+    fn showing_code(&mut self) -> Option<&mut FilesView> {
+        match &mut self.view {
+            ChangeView::Files(files) if !matches!(files.code, Code::NoFile) => Some(files),
+            _ => None,
+        }
+    }
+
+    /// Changes the selection as `change` says, when there is one.
+    fn select(&mut self, change: impl FnOnce(Selection) -> Option<Selection>) {
+        if let Some(files) = self.showing_code() {
+            files.selection = files.selection.and_then(change);
+        }
+    }
+
+    /// Selects from where I pressed the mouse, as I pressed it.
+    fn press(&mut self, at: CodePoint, press: Press) {
+        let layout = self.layout();
+        let Some(files) = self.showing_code() else {
+            return;
+        };
+        let at = CodePoint {
+            side: at.side.in_layout(layout),
+            ..at
+        };
+        let line = |files: &FilesView| selection::line_of(&files.code, at.row, at.side);
+        let on_the_line = |columns: std::ops::Range<usize>| {
+            Selection::new(
+                CodePoint {
+                    column: columns.start,
+                    ..at
+                },
+                CodePoint {
+                    column: columns.end,
+                    ..at
+                },
+                Gesture::Done,
+            )
+        };
+        files.selection = match (press, files.selection) {
+            (Press::Extend, Some(selection)) => Some(selection.to(at).with(Gesture::Dragging)),
+            (Press::Place | Press::Extend, _) => Some(Selection::new(at, at, Gesture::Dragging)),
+            (Press::Word, _) => {
+                line(files).map(|line| on_the_line(selection::word_at(&line, at.column)))
+            }
+            (Press::Line, _) => line(files).map(|line| on_the_line(0..line.chars().count())),
+        };
+    }
+
+    /// Selects every line of the code.
+    fn select_all(&mut self) {
+        let side = Side::Unified.in_layout(self.layout());
+        let Some(files) = self.showing_code() else {
+            return;
+        };
+        let rows = match &files.code {
+            Code::NoFile => 0,
+            Code::File(diff) => diff.lines().count(),
+            Code::Whole(whole) => whole.rows(),
+        };
+        let Some(last) = rows.checked_sub(1) else {
+            return;
+        };
+        let point = |row, column| CodePoint { row, side, column };
+        files.selection = Some(Selection::new(
+            point(0, 0),
+            point(last, usize::MAX),
+            Gesture::Done,
+        ));
+    }
+
+    /// What I selected of the code, to copy, when I selected some.
+    fn copy(&self) -> Option<ChangeEvent> {
+        let ChangeView::Files(files) = &self.view else {
+            return None;
+        };
+        let selection = files.selection.filter(|selection| !selection.is_empty())?;
+        Some(ChangeEvent::Copied {
+            text: selection.text(&files.code),
+        })
     }
 
     /// Shows the file tree or hides it.

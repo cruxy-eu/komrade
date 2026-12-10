@@ -57,6 +57,8 @@ pub struct Theme {
     pub removed_line: Hsla,
     /// The stripes on the side of a row that has no line, in a diff of two columns.
     pub empty_line: Hsla,
+    /// Behind the code I selected: the accent, see-through, so the tint of an added or removed line shows under it.
+    pub selected_code: Hsla,
     pub syntax_keyword: Hsla,
     pub syntax_type: Hsla,
     pub syntax_string: Hsla,
@@ -120,6 +122,7 @@ impl Theme {
             added_line: see_through(0x4cb78217),
             removed_line: see_through(0xeb575717),
             empty_line: see_through(0xffffff05),
+            selected_code: see_through(0x6e79d659),
             syntax_keyword: solid(0xc792ea),
             syntax_type: solid(0x82aaff),
             syntax_string: solid(0xc3e88d),
