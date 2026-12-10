@@ -23,6 +23,7 @@ It holds what I look at, and this document describes that: the concepts of the a
 
 | Part | Shows |
 |---|---|
+| **Title bar** | Where the selection is, the [refresh](#connection) button, and how the stream of review stands. |
 | **Inbox** | The [inbox](changes.md#inbox) of review, as a narrow list. There is no other navigation. |
 | **Strip** | Everything about the selected change that is not code, on one line: the number, the title and the state of its pull request, whether it is a draft, its checks and whether that is old, its branch and its base, and its position in its stack. Later, its session and my last verdict. |
 | **File tree** | The files of the change, new ones first, with what is viewed. |
@@ -304,6 +305,7 @@ The bindings are fixed in the first version.
 | `⌘+` / `⌘−` / `⌘0` | Zoom the code in, out, and back to its size |
 | `⌘C` | Copy what I selected of the code |
 | `⌘A` | Select every line of the code |
+| `⌘R` | [Refresh](#connection): ask review to ask its forges now, also from the search field |
 | `/` | Search the inbox |
 | `⌘K` | Command palette |
 | `⌘P` | Go to a file |
@@ -413,7 +415,11 @@ The app follows two kinds of live stream of its [home](fleet.md#mesh) daemon.
   The app holds what each change said, so a change that I come back to is there at once, while its stream opens again.
 - **A stream of a change that ends by itself is opened again**, as the stream of the inbox is.
   A change that review does not know is not asked for again until I select its row anew.
-- **The app sends `refresh` when its window comes to the front**, and when I press its key.
+- **The app sends `refresh` when its window comes to the front**, and when I press its key, `⌘R`, or click its button.
+  The button sits in the title bar, beside how the stream of review stands, where the mockup puts the buttons of the window: a refresh is about that stream, and belongs to no feature.
+  Its icon turns from when the app sends `refresh` until review says how current its sources are, and for 15 seconds at most: a forge that fails as it failed before changes nothing on the stream, so the app cannot tell that it answered.
+  Any change of the sources ends the wait, also one of a source of rows.
+  While the stream is not live the icon is faint, and the app sends nothing: a stream that opens makes its daemon ask by itself.
   A forge that cannot tell komrade anything is asked then, and what it said before is shown with its age.
 - **The app asks for nothing by the clock.**
 

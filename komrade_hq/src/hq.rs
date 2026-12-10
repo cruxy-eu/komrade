@@ -11,8 +11,8 @@ use komrade_hq_change::{
 };
 use komrade_hq_inbox::{InboxCommand, InboxEvent, InboxInput, InboxMessage, InboxState, InboxView};
 use komrade_hq_shell::{
-    ChangeRef, Connection, Focus, Hint, Refusal, Shell, ShellEffect, ShellInput, Stream, Timestamp,
-    UnreadCounts, command_for, in_order,
+    ChangeRef, Connection, Focus, Hint, Refreshing, Refusal, Shell, ShellCommand, ShellEffect,
+    ShellInput, Stream, Timestamp, UnreadCounts, command_for, in_order,
 };
 
 use crate::settings::Settings;
@@ -52,9 +52,10 @@ pub enum Input {
     CodeResized { columns: u32 },
 }
 
-/// Something I did, as a command of the feature that runs it.
+/// Something I did, as a command of the feature that runs it, or of the shell.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
+    Shell(ShellCommand),
     Inbox(InboxCommand),
     Change(ChangeCommand),
 }
@@ -130,6 +131,9 @@ pub fn route(event: Event) -> Vec<Routed> {
         Event::Inbox(InboxEvent::SearchLeft) => {
             vec![Routed::Shell(ShellInput::Focused(Focus::Commands))]
         }
+        Event::Inbox(InboxEvent::SourcesChanged) => {
+            vec![Routed::Shell(ShellInput::SourcesChanged)]
+        }
         Event::Inbox(InboxEvent::DisplayOptionsChanged(display)) => {
             // The streams are followed with the head that counts, and the change reads the one it was opened at.
             vec![
@@ -196,6 +200,9 @@ impl Hq {
         let routed = match input {
             Input::WindowOpened => vec![Routed::Shell(ShellInput::WindowOpened)],
             Input::WindowActivated => vec![Routed::Shell(ShellInput::WindowActivated)],
+            Input::Command(Command::Shell(command)) => {
+                vec![Routed::Shell(ShellInput::Command(command))]
+            }
             Input::Command(Command::Inbox(command)) => {
                 vec![Routed::Inbox(InboxInput::Command(command))]
             }
@@ -311,12 +318,19 @@ impl Hq {
     }
 
     /// The command that `key` runs now. A key is written as gpui writes a keystroke: `j`, `/`, `escape`.
-    /// The features are asked in turn, so a key that two of them bind runs the command of the first.
+    /// The shell and then the features are asked in turn, so a key that two of them bind runs the command of the
+    /// first.
     pub fn command_for(&self, key: &str) -> Option<Command> {
         let focus = self.shell.focus();
-        let of_the_inbox = command_for(&komrade_hq_inbox::KEYMAP, key, focus).map(Command::Inbox);
-        of_the_inbox
+        command_for(&komrade_hq_shell::KEYMAP, key, focus)
+            .map(Command::Shell)
+            .or_else(|| command_for(&komrade_hq_inbox::KEYMAP, key, focus).map(Command::Inbox))
             .or_else(|| command_for(&komrade_hq_change::KEYMAP, key, focus).map(Command::Change))
+    }
+
+    /// Whether a refresh that the window asked for waits for the sources at `now`.
+    pub fn refreshing(&self, now: Timestamp) -> Refreshing {
+        self.shell.refreshing(now)
     }
 
     /// The settings as the shell and the features hold them now.
@@ -337,6 +351,7 @@ impl Hq {
         let focus = self.shell.focus();
         let mut hints = self.inbox.hints(focus);
         hints.extend(self.change.hints(focus));
+        hints.extend(self.shell.hints());
         in_order(hints)
     }
 }

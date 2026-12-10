@@ -1,6 +1,6 @@
 //! The state of one window that no feature owns.
 
-use crate::keymap::Focus;
+use crate::keymap::{Binding, Focus, Hint, HintKind};
 use crate::names::ChangeRef;
 
 /// A moment. Review writes its moments as the same type.
@@ -67,6 +67,47 @@ pub enum UnreadCounts {
     Here,
 }
 
+/// Something I did that no feature runs, by a key or a click.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShellCommand {
+    /// Ask review to ask its forges now, as when the window comes to the front.
+    Refresh,
+}
+
+/// Whether review is asking its sources because the window asked it to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Refreshing {
+    /// Nothing was asked, or the sources said how current they are since.
+    Idle,
+    /// A refresh was asked, and the sources said nothing since.
+    Asking,
+}
+
+/// Every key that no feature binds. The bindings are fixed.
+/// `R` alone is the seen mark, so a refresh is `⌘R`, which a text field has no use for.
+pub const KEYMAP: [Binding<ShellCommand>; 2] = [
+    Binding {
+        key: "cmd-r",
+        focus: Focus::Commands,
+        command: ShellCommand::Refresh,
+    },
+    Binding {
+        key: "cmd-r",
+        focus: Focus::Text,
+        command: ShellCommand::Refresh,
+    },
+];
+
+const REFRESH: Hint = Hint {
+    keys: &["⌘R"],
+    does: "refresh",
+    kind: HintKind::Acts,
+};
+
+/// How long a refresh shows as asking when the sources say nothing.
+/// A forge that fails as it failed before changes nothing on the stream, so the window cannot tell it answered.
+pub const REFRESH_SHOWN_FOR: chrono::TimeDelta = chrono::TimeDelta::seconds(15);
+
 /// What reaches the shell.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ShellInput {
@@ -74,6 +115,10 @@ pub enum ShellInput {
     WindowOpened,
     /// The window came to the front.
     WindowActivated,
+    /// Something I did, by a key or a click.
+    Command(ShellCommand),
+    /// The sources of the inbox said how current they are: a refresh that was asked is answered.
+    SourcesChanged,
     /// A stream brought a message.
     Heard(Stream),
     /// A stream did not open. The app tries again, and says so each time.
@@ -120,6 +165,8 @@ pub struct Shell {
     change: Followed,
     /// The head that the streams are followed with.
     counting: UnreadCounts,
+    /// When a refresh was asked that the sources did not answer yet.
+    refresh_asked: Option<Timestamp>,
 }
 
 /// A stream that is being opened, and brought nothing yet.
@@ -144,6 +191,7 @@ impl Shell {
             looking: None,
             change: OPENING,
             counting: UnreadCounts::default(),
+            refresh_asked: None,
         }
     }
 
@@ -159,14 +207,13 @@ impl Shell {
     pub fn handle(&mut self, input: ShellInput, now: Timestamp) -> Vec<ShellEffect> {
         match input {
             ShellInput::WindowOpened => vec![ShellEffect::Follow(Stream::Inbox)],
-            ShellInput::WindowActivated => match self.inbox.connection {
-                Connection::Live => vec![ShellEffect::Refresh(Stream::Inbox)],
-                // A stream that opens makes its daemon ask by itself.
-                Connection::Connecting
-                | Connection::NoDaemon
-                | Connection::NotServed
-                | Connection::NotKnown => Vec::new(),
-            },
+            ShellInput::WindowActivated | ShellInput::Command(ShellCommand::Refresh) => {
+                self.refresh(now)
+            }
+            ShellInput::SourcesChanged => {
+                self.refresh_asked = None;
+                Vec::new()
+            }
             ShellInput::Heard(stream) => {
                 let followed = self.followed_mut(stream);
                 followed.connection = Connection::Live;
@@ -174,6 +221,9 @@ impl Shell {
                 Vec::new()
             }
             ShellInput::Refused { stream, refusal } => {
+                if stream == Stream::Inbox {
+                    self.refresh_asked = None;
+                }
                 self.followed_mut(stream).connection = match refusal {
                     Refusal::Unreachable => Connection::NoDaemon,
                     Refusal::NotServed => Connection::NotServed,
@@ -182,6 +232,7 @@ impl Shell {
                 Vec::new()
             }
             ShellInput::Ended(Stream::Inbox) => {
+                self.refresh_asked = None;
                 self.inbox.connection = Connection::Connecting;
                 vec![ShellEffect::Follow(Stream::Inbox)]
             }
@@ -220,6 +271,38 @@ impl Shell {
                 }
                 effects
             }
+        }
+    }
+
+    /// Asks review to refresh while the inbox is live.
+    fn refresh(&mut self, now: Timestamp) -> Vec<ShellEffect> {
+        match self.inbox.connection {
+            Connection::Live => {
+                self.refresh_asked = Some(now);
+                vec![ShellEffect::Refresh(Stream::Inbox)]
+            }
+            // A stream that opens makes its daemon ask by itself.
+            Connection::Connecting
+            | Connection::NoDaemon
+            | Connection::NotServed
+            | Connection::NotKnown => Vec::new(),
+        }
+    }
+
+    /// Whether a refresh that was asked is still waiting for the sources at `now`.
+    /// One shows as asking for [`REFRESH_SHOWN_FOR`] at most.
+    pub fn refreshing(&self, now: Timestamp) -> Refreshing {
+        match self.refresh_asked {
+            Some(asked) if now - asked < REFRESH_SHOWN_FOR => Refreshing::Asking,
+            Some(_) | None => Refreshing::Idle,
+        }
+    }
+
+    /// The keys that no feature binds and that work now.
+    pub fn hints(&self) -> Vec<Hint> {
+        match self.focus {
+            Focus::Commands => vec![REFRESH],
+            Focus::Text => Vec::new(),
         }
     }
 

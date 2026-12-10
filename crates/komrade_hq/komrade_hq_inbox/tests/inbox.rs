@@ -1181,6 +1181,52 @@ fn the_sources_of_the_inbox_are_shown_as_review_states_them() {
 }
 
 #[test]
+fn the_inbox_says_when_its_sources_are_other_than_they_were_and_not_when_they_are_the_same() {
+    let sources = |at: Timestamp| {
+        vec![Source {
+            id: "forge.example".to_owned(),
+            title: "A forge".to_owned(),
+            status: SourceStatus::Current { at },
+        }]
+    };
+    let changed = |revision: u64, at: Timestamp| {
+        InboxInput::Review(StreamMessage::Change(Change {
+            revision: Revision::new(revision),
+            change: InboxChange::SourcesChanged {
+                sources: sources(at),
+            },
+        }))
+    };
+    let mut inbox = holding(Vec::new());
+    let later = morning() + chrono::TimeDelta::minutes(1);
+
+    assert_eq!(
+        inbox.handle(changed(SECOND_REVISION, morning()), morning()),
+        [InboxEvent::SourcesChanged]
+    );
+    assert_eq!(
+        inbox.handle(changed(THIRD_REVISION, morning()), morning()),
+        [],
+        "the same sources again say nothing"
+    );
+    assert_eq!(
+        inbox.handle(changed(THIRD_REVISION + 1, later), later),
+        [InboxEvent::SourcesChanged]
+    );
+    assert_eq!(
+        inbox.handle(
+            InboxInput::Review(group_changed(
+                THIRD_REVISION + 2,
+                group(WIDGETS_GROUP, "widgets", Vec::new())
+            )),
+            later
+        ),
+        [],
+        "a group says nothing of the sources"
+    );
+}
+
+#[test]
 fn the_hints_name_the_keys_that_work_where_the_keys_are() {
     let caps = |inbox: &InboxState, focus: Focus| -> Vec<&'static str> {
         inbox
