@@ -8,7 +8,7 @@ use crate::tree::TreeRow;
 use crate::view::{ChangeView, Fold};
 
 /// Every key of a change. The bindings are fixed.
-pub const KEYMAP: [Binding<ChangeCommand>; 11] = [
+pub const KEYMAP: [Binding<ChangeCommand>; 13] = [
     Binding {
         key: "n",
         focus: Focus::Commands,
@@ -64,6 +64,16 @@ pub const KEYMAP: [Binding<ChangeCommand>; 11] = [
         key: "cmd-0",
         focus: Focus::Commands,
         command: ChangeCommand::ZoomReset,
+    },
+    Binding {
+        key: "cmd-c",
+        focus: Focus::Commands,
+        command: ChangeCommand::Copy,
+    },
+    Binding {
+        key: "cmd-a",
+        focus: Focus::Commands,
+        command: ChangeCommand::SelectAll,
     },
 ];
 
@@ -127,6 +137,12 @@ const ZOOM: Hint = Hint {
     kind: HintKind::Acts,
 };
 
+const COPY: Hint = Hint {
+    keys: &["⌘C"],
+    does: "copy",
+    kind: HintKind::Acts,
+};
+
 /// The hints of a change while the keys are at `focus`, over what the window shows of it.
 pub(crate) fn hints(focus: Focus, view: &ChangeView) -> Vec<Hint> {
     let (Focus::Commands, ChangeView::Files(files)) = (focus, view) else {
@@ -153,10 +169,16 @@ pub(crate) fn hints(focus: Focus, view: &ChangeView) -> Vec<Hint> {
         DiffScope::OneFile => ALL_FILES,
         DiffScope::AllFiles => ONE_FILE,
     };
+    // Copying is offered while there is something to copy.
+    let copy = files
+        .selection
+        .filter(|selection| !selection.is_empty())
+        .map(|_| COPY);
     [NEXT_AND_PREVIOUS_FILE]
         .into_iter()
         .chain(fold)
         .chain(folder)
         .chain([tree, scope, ZOOM])
+        .chain(copy)
         .collect()
 }

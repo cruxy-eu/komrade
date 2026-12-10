@@ -162,6 +162,10 @@ async fn serve(
                     }
                 });
             }
+            Effect::Copy { .. } => {
+                // The window puts what I copy on the clipboard itself.
+                tracing::error!("the tasks that reach review were handed text to copy");
+            }
             Effect::Keep(_) => {
                 // The window keeps its settings itself: it hands this task nothing to keep.
                 tracing::error!("the tasks that reach review were handed settings to keep");

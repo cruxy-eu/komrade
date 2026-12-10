@@ -8,8 +8,9 @@ use chrono::{FixedOffset, Local, Offset, Utc};
 use futures::StreamExt;
 use futures::channel::mpsc::UnboundedReceiver;
 use gpui::{
-    App, Context, Entity, FocusHandle, Focusable, IntoElement, KeyDownEvent, OperatingSystem,
-    Pixels, Render, Subscription, Task, Window, div, font, prelude::*, px, relative,
+    App, ClipboardItem, Context, Entity, FocusHandle, Focusable, IntoElement, KeyDownEvent,
+    OperatingSystem, Pixels, Render, Subscription, Task, Window, div, font, prelude::*, px,
+    relative,
 };
 use gpui_component::input::{InputEvent, InputState};
 use komrade_hq_change::FileTree;
@@ -210,6 +211,7 @@ impl HqWindow {
         for effect in self.hq.handle(input, at) {
             match effect {
                 Effect::Keep(settings) => self.kept.keep(settings),
+                Effect::Copy { text } => cx.write_to_clipboard(ClipboardItem::new_string(text)),
                 effect => {
                     if let Some(run) = &self.effects {
                         run.run(effect);
