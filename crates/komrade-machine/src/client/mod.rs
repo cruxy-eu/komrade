@@ -6,9 +6,10 @@ use komrade_git::{GitBackend, GitoxideBackend};
 use komrade_pty::PtyBackend;
 use std::sync::Arc;
 
+pub use crate::lobby::Lobby;
 mod remove;
 pub use remove::{
-    Caller, Lobby, RemoveSessionError, RemoveSessionInfo, RemoveSessionOpts, RemoveSessionOutput,
+    Caller, RemoveSessionError, RemoveSessionInfo, RemoveSessionOpts, RemoveSessionOutput,
     SessionInfo,
 };
 

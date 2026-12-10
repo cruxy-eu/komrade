@@ -122,10 +122,10 @@ pub trait Pty: Debug {
     /// Backends without clients return [`AttachError::Unsupported`].
     fn send_clients_to(&self, to: &PtyName) -> Result<(), AttachError>;
 
-    /// Show `news` on this session's status line, under komrade's name,
-    /// in place of what the line showed. Backends without a status line
-    /// return [`AnnounceError::Unsupported`].
-    fn announce(&self, news: &str) -> Result<(), AnnounceError>;
+    /// Show `lines` on this session's status line, the first one stressed,
+    /// in place of what it showed. Backends without a status line return
+    /// [`AnnounceError::Unsupported`].
+    fn announce(&self, lines: &[String]) -> Result<(), AnnounceError>;
 
     /// Check if the process is still alive.
     fn is_alive(&self) -> Result<bool, AliveError>;

@@ -128,6 +128,7 @@ fn caller(client: &Client<DefaultContext>) -> Caller {
             command: format!("{} session pick", quoted(&komrade)),
             cwd: home,
         },
+        now: chrono::Local::now().fixed_offset(),
     }
 }
 

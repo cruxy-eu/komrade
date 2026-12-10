@@ -37,7 +37,7 @@ pub enum MockPtyCall {
     },
     Announce {
         name: PtyName,
-        news: String,
+        lines: Vec<String>,
     },
     IsAlive {
         name: PtyName,
@@ -323,10 +323,10 @@ impl Pty for MockPty {
         Ok(())
     }
 
-    fn announce(&self, news: &str) -> Result<(), AnnounceError> {
+    fn announce(&self, lines: &[String]) -> Result<(), AnnounceError> {
         self.record(MockPtyCall::Announce {
             name: self.name.clone(),
-            news: news.to_string(),
+            lines: lines.to_vec(),
         });
         Ok(())
     }

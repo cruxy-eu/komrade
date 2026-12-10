@@ -86,7 +86,10 @@ Opening a session is one operation:
 Removing a session refuses first, when work would be lost and I did not force it, then removes the worktree and the session's entry, and ends its tmux session last.
 `komrade session rm` may run inside the very tmux session it ends, so a komrade that dies with it has already cleaned up.
 When it does, the terminal stays open: before the session ends, every client that shows it is switched to the lobby, `komrade-lobby`, a tmux session komrade owns.
-The lobby runs the session picker, and its status line says what was removed (`★ komrade ✓ removed gmq/fix-foo`), since the picker fills the screen.
+The lobby runs the session picker, and since the picker fills the screen, its status line, two lines high, says what happened in character:
+the masthead of the shift (morning, afternoon, evening or night, by the hour where I am), one of a few messages about the removed session (`Komrade, the session gmq/fix-foo has been liquidated. ☭`), the slogan of the day, the same all day, and how many sessions started that day are still in the registry.
+komrade keeps no record of removals and does not count lines, so the lobby says nothing of either.
+The words are chosen without IO, from the moment the CLI hands in.
 komrade starts the lobby when it is not there, and it ends when the picker does: after I pick a session the client is already there, and after I quit the picker the client detaches and the window closes, as quitting does.
 Removing a session from anywhere else, or through the daemon, sends nobody to the lobby.
 Killing a session by hand, `C-b x` among them, still closes its window: the lobby is komrade's, not a tmux setting such as `detach-on-destroy`.

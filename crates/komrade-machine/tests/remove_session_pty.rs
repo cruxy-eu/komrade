@@ -2,8 +2,10 @@
 
 mod common;
 
+use chrono::{DateTime, FixedOffset};
 use common::TempRepo;
 use komrade_machine::client::{Caller, Lobby, RemoveSessionOpts};
+use komrade_machine::lobby::Bulletin;
 use komrade_machine::prelude::*;
 use komrade_machine::{Client, RemoveSessionError, StartSessionOpts};
 use komrade_pty::{MockPtyCall, PtyBackend, PtyName};
@@ -16,10 +18,15 @@ fn lobby() -> Lobby {
     }
 }
 
+fn now() -> DateTime<FixedOffset> {
+    DateTime::parse_from_rfc3339("2026-12-10T09:15:00+01:00").unwrap()
+}
+
 fn in_session(session: &PtyName) -> Caller {
     Caller::InSession {
         session: session.clone(),
         lobby: lobby(),
+        now: now(),
     }
 }
 
@@ -136,7 +143,7 @@ fn removing_the_session_i_am_in_sends_me_to_a_new_lobby_before_it_ends() {
             },
             MockPtyCall::Announce {
                 name: Lobby::name(),
-                news: format!("✓ removed {mine}"),
+                lines: Bulletin::of_removal(&mine, now(), 0).lines,
             },
             MockPtyCall::SendClientsTo {
                 name: mine.clone(),
@@ -226,4 +233,46 @@ fn removing_a_session_from_outside_any_sends_nobody_away() {
     let pty = client.pty().unwrap();
     assert!(pty.sent_clients().is_empty());
     assert!(!pty.spawns().contains(&Lobby::name()));
+}
+
+#[test]
+fn the_lobby_counts_the_sessions_still_standing_that_were_started_that_day() {
+    let repo = TempRepo::new();
+    let client = repo.client().build();
+    let started = client
+        .start_session("counted", StartSessionOpts::default())
+        .unwrap()
+        .session;
+    let mine = started.pty_name();
+    let dirs = [tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap()];
+    let saved = |path: &std::path::Path, created_at: &str| {
+        let session = Session::builder()
+            .path(path)
+            .branch("some/branch")
+            .created_at(DateTime::parse_from_rfc3339(created_at).unwrap().to_utc())
+            .build();
+        client.context().sessions().save(&session).unwrap();
+    };
+    saved(dirs[0].path(), "2026-12-10T00:30:00+01:00");
+    saved(dirs[1].path(), "2026-12-09T23:30:00+01:00");
+
+    client
+        .remove_session(
+            started.short_id(),
+            RemoveSessionOpts::default()
+                .force(true)
+                .caller(in_session(&mine)),
+        )
+        .unwrap();
+
+    let announced = client
+        .pty()
+        .unwrap()
+        .calls()
+        .into_iter()
+        .find_map(|call| match call {
+            MockPtyCall::Announce { lines, .. } => Some(lines),
+            _ => None,
+        });
+    assert_eq!(announced, Some(Bulletin::of_removal(&mine, now(), 1).lines));
 }

@@ -1,7 +1,8 @@
 use crate::client::{Context, SessionConfirmFn};
+use crate::lobby::{Bulletin, Lobby};
 use crate::prelude::*;
+use chrono::{DateTime, FixedOffset};
 use komrade_pty::{Pty, PtyBackend, PtyName};
-use std::path::PathBuf;
 
 #[derive(thiserror::Error, Debug)]
 pub enum RemoveSessionError {
@@ -51,28 +52,14 @@ pub enum Caller {
     /// In no PTY session, or one komrade cannot name.
     #[default]
     Elsewhere,
-    /// In the PTY session called `session`. When that is the session being
-    /// removed, its clients go to `lobby` before it ends, so the terminal
-    /// stays open.
-    InSession { session: PtyName, lobby: Lobby },
-}
-
-/// The PTY session komrade sends a user to when the session they were in
-/// is removed: it runs `command` (the session picker) in `cwd`, and ends
-/// when the command does.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Lobby {
-    pub command: String,
-    pub cwd: PathBuf,
-}
-
-impl Lobby {
-    /// The lobby's name. A worktree's session is named after its directory,
-    /// with its project in front, so only a directory of this name outside
-    /// every project would give one the same.
-    pub fn name() -> PtyName {
-        PtyName::new("komrade-lobby")
-    }
+    /// In the PTY session called `session`, at `now`. When that is the
+    /// session being removed, its clients go to `lobby` before it ends, so
+    /// the terminal stays open.
+    InSession {
+        session: PtyName,
+        lobby: Lobby,
+        now: DateTime<FixedOffset>,
+    },
 }
 
 #[derive(Default)]
@@ -179,10 +166,12 @@ pub fn remove_session<C: Context>(
         if let Caller::InSession {
             session: here,
             lobby,
+            now,
         } = &opts.caller
             && here == pty.name()
         {
-            send_to_lobby(pty_backend, &pty, lobby);
+            let bulletin = Bulletin::of_removal(pty.name(), *now, started_on_the_day_of(ctx, *now));
+            send_to_lobby(pty_backend, &pty, lobby, &bulletin);
         }
         if let Err(e) = pty.kill() {
             tracing::debug!(
@@ -196,10 +185,25 @@ pub fn remove_session<C: Context>(
     Ok(RemoveSessionOutput { session })
 }
 
+/// How many of the sessions in the registry were started on the day of
+/// `now`, where the user is.
+fn started_on_the_day_of<C: Context>(ctx: &C, now: DateTime<FixedOffset>) -> usize {
+    let today = now.date_naive();
+    ctx.sessions()
+        .list(ListOpts::new())
+        .map(|sessions| {
+            sessions
+                .iter()
+                .filter(|s| s.created_at.with_timezone(now.offset()).date_naive() == today)
+                .count()
+        })
+        .unwrap_or(0)
+}
+
 /// Send the clients of `removed` to the lobby, starting it when it is not
-/// there, with the news on its status line. When that fails the session
+/// there, with `bulletin` on its status line. When that fails the session
 /// still ends, and the terminal closes with it, as it would without a lobby.
-fn send_to_lobby<B: PtyBackend>(backend: &B, removed: &B::Pty, lobby: &Lobby) {
+fn send_to_lobby<B: PtyBackend>(backend: &B, removed: &B::Pty, lobby: &Lobby, bulletin: &Bulletin) {
     let name = Lobby::name();
     let entered = match backend.connect(&name) {
         Ok(pty) => Ok(pty),
@@ -212,7 +216,7 @@ fn send_to_lobby<B: PtyBackend>(backend: &B, removed: &B::Pty, lobby: &Lobby) {
             return;
         }
     };
-    if let Err(error) = pty.announce(&format!("✓ removed {}", removed.name())) {
+    if let Err(error) = pty.announce(&bulletin.lines) {
         tracing::debug!(%error, "could not announce the removal in the lobby");
     }
     if let Err(error) = removed.send_clients_to(&name) {

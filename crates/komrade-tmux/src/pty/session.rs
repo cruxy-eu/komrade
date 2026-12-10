@@ -113,19 +113,32 @@ impl<C: Context + 'static> Pty for TmuxPty<C> {
         Ok(())
     }
 
-    /// The session's own `status-format[0]`, so no other session's status
-    /// line changes.
-    fn announce(&self, news: &str) -> exn::Result<(), AnnounceError> {
+    /// The session's own `status` and `status-format`, so no other
+    /// session's status line changes. tmux shows five lines at most.
+    fn announce(&self, lines: &[String]) -> exn::Result<(), AnnounceError> {
         let target = format!("{}:", exact(&self.name));
-        let line = format!(
-            "#[reverse,bold] ★ komrade #[default] {}",
-            news.replace('#', "##")
-        );
-        for (option, value) in [("status", "on"), ("status-format[0]", line.as_str())] {
+        let lines = &lines[..lines.len().min(5)];
+        let mut options = vec![(
+            "status".to_string(),
+            match lines.len() {
+                0 | 1 => "on".to_string(),
+                n => n.to_string(),
+            },
+        )];
+        for (index, line) in lines.iter().enumerate() {
+            let escaped = line.replace('#', "##");
+            let styled = if index == 0 {
+                format!("#[reverse,bold] {escaped} #[default]")
+            } else {
+                format!(" {escaped}")
+            };
+            options.push((format!("status-format[{index}]"), styled));
+        }
+        for (option, value) in options {
             self.client()
-                .set_option(option)
+                .set_option(&option)
                 .target(&target)
-                .value(value)
+                .value(&value)
                 .execute()
                 .map_err(|_| AnnounceError::Failed)?;
         }
@@ -278,21 +291,32 @@ mod tests {
     }
 
     #[test]
-    fn news_shows_on_the_session_s_own_status_line() {
+    fn news_shows_on_the_session_s_own_status_lines() {
         let pty = mock_pty();
 
-        pty.announce("✓ removed gmq/fix#1").unwrap();
+        pty.announce(&[
+            "KOMRADE  gmq/fix#1 is gone".to_string(),
+            "slogan".to_string(),
+        ])
+        .unwrap();
 
         assert_eq!(
             pty.ctx.backend().all_args(),
             vec![
-                vec!["set-option", "-t", "=fix-login:", "status", "on"],
+                vec!["set-option", "-t", "=fix-login:", "status", "2"],
                 vec![
                     "set-option",
                     "-t",
                     "=fix-login:",
                     "status-format[0]",
-                    "#[reverse,bold] ★ komrade #[default] ✓ removed gmq/fix##1"
+                    "#[reverse,bold] KOMRADE  gmq/fix##1 is gone #[default]"
+                ],
+                vec![
+                    "set-option",
+                    "-t",
+                    "=fix-login:",
+                    "status-format[1]",
+                    " slogan"
                 ],
             ]
         );
