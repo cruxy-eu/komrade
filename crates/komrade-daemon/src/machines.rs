@@ -4,7 +4,8 @@ use std::sync::Arc;
 
 use komrade_machine::prelude::*;
 use komrade_machine::{
-    Client, Context, DefaultContext, RemoveSessionError, RemoveSessionOpts, StartSessionOpts,
+    Caller, Client, Context, DefaultContext, RemoveSessionError, RemoveSessionOpts,
+    StartSessionOpts,
 };
 use komrade_orchestrator::{MachineError, Machines, Removal, Window};
 
@@ -118,6 +119,7 @@ impl Machines for LocalMachine {
             let opts = RemoveSessionOpts {
                 force: false,
                 confirm: None,
+                caller: Caller::Elsewhere,
             };
             match client.remove_session(session.id.as_str(), opts) {
                 Ok(_) => Ok(Removal::Removed),

@@ -83,6 +83,14 @@ Opening a session is one operation:
 - outside tmux: `tmux attach -t <name>`;
 - if the tmux session is gone: recreate it in the worktree, then switch.
 
+Removing a session refuses first, when work would be lost and I did not force it, then removes the worktree and the session's entry, and ends its tmux session last.
+`komrade session rm` may run inside the very tmux session it ends, so a komrade that dies with it has already cleaned up.
+When it does, the terminal stays open: before the session ends, every client that shows it is switched to the lobby, `komrade-lobby`, a tmux session komrade owns.
+The lobby runs the session picker, and its status line says what was removed (`★ komrade ✓ removed gmq/fix-foo`), since the picker fills the screen.
+komrade starts the lobby when it is not there, and it ends when the picker does: after I pick a session the client is already there, and after I quit the picker the client detaches and the window closes, as quitting does.
+Removing a session from anywhere else, or through the daemon, sends nobody to the lobby.
+Killing a session by hand, `C-b x` among them, still closes its window: the lobby is komrade's, not a tmux setting such as `detach-on-destroy`.
+
 A session can have an `owner`, an opaque key.
 Starting again with the same owner returns the same session.
 A session runs commands in named windows that keep their output and their exit status.

@@ -8,7 +8,8 @@ use std::sync::Arc;
 
 mod remove;
 pub use remove::{
-    RemoveSessionError, RemoveSessionInfo, RemoveSessionOpts, RemoveSessionOutput, SessionInfo,
+    Caller, Lobby, RemoveSessionError, RemoveSessionInfo, RemoveSessionOpts, RemoveSessionOutput,
+    SessionInfo,
 };
 
 mod remove_worktree;

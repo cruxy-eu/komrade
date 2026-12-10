@@ -52,6 +52,14 @@ pub enum AliveError {
     Failed,
 }
 
+#[derive(Error, Debug)]
+pub enum AnnounceError {
+    #[error("the backend has no status line")]
+    Unsupported,
+    #[error("failed to announce")]
+    Failed,
+}
+
 /// Error from a window operation.
 #[derive(Error, Debug)]
 pub enum WindowError {
@@ -108,6 +116,16 @@ pub trait Pty: Debug {
     /// (for tmux: `switch-client`). Backends without clients return
     /// [`AttachError::Unsupported`].
     fn switch_to(&self) -> Result<(), AttachError>;
+
+    /// Show the session called `to` in every terminal client that shows
+    /// this session (for tmux: `switch-client -c` for each of its clients).
+    /// Backends without clients return [`AttachError::Unsupported`].
+    fn send_clients_to(&self, to: &PtyName) -> Result<(), AttachError>;
+
+    /// Show `news` on this session's status line, under komrade's name,
+    /// in place of what the line showed. Backends without a status line
+    /// return [`AnnounceError::Unsupported`].
+    fn announce(&self, news: &str) -> Result<(), AnnounceError>;
 
     /// Check if the process is still alive.
     fn is_alive(&self) -> Result<bool, AliveError>;

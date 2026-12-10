@@ -124,6 +124,17 @@ impl<C: Context> TmuxPtyBackend<C> {
         Ok(TmuxSession::parse(&output.lines))
     }
 
+    /// The session that the pane `pane` (as `$TMUX_PANE` names it, `%3`)
+    /// is in.
+    pub fn session_of_pane(&self, pane: &str) -> Result<PtyName, TmuxError> {
+        let name = self
+            .client()
+            .display_message("#{session_name}")
+            .target(pane)
+            .execute()?;
+        Ok(PtyName::new(name))
+    }
+
     /// What the active pane of the session called `name` shows.
     pub fn preview(&self, name: &PtyName) -> Result<String, TmuxError> {
         // A pane target names its session with a trailing colon.

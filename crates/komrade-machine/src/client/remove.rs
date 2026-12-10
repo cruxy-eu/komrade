@@ -1,6 +1,7 @@
 use crate::client::{Context, SessionConfirmFn};
 use crate::prelude::*;
-use komrade_pty::{Pty, PtyBackend};
+use komrade_pty::{Pty, PtyBackend, PtyName};
+use std::path::PathBuf;
 
 #[derive(thiserror::Error, Debug)]
 pub enum RemoveSessionError {
@@ -44,15 +45,51 @@ pub struct RemoveSessionInfo {
     pub session: SessionInfo,
 }
 
+/// Where the user who removes a session is.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum Caller {
+    /// In no PTY session, or one komrade cannot name.
+    #[default]
+    Elsewhere,
+    /// In the PTY session called `session`. When that is the session being
+    /// removed, its clients go to `lobby` before it ends, so the terminal
+    /// stays open.
+    InSession { session: PtyName, lobby: Lobby },
+}
+
+/// The PTY session komrade sends a user to when the session they were in
+/// is removed: it runs `command` (the session picker) in `cwd`, and ends
+/// when the command does.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Lobby {
+    pub command: String,
+    pub cwd: PathBuf,
+}
+
+impl Lobby {
+    /// The lobby's name. A worktree's session is named after its directory,
+    /// with its project in front, so only a directory of this name outside
+    /// every project would give one the same.
+    pub fn name() -> PtyName {
+        PtyName::new("komrade-lobby")
+    }
+}
+
 #[derive(Default)]
 pub struct RemoveSessionOpts {
     pub force: bool,
     pub confirm: Option<SessionConfirmFn>,
+    pub caller: Caller,
 }
 
 impl RemoveSessionOpts {
     pub fn force(mut self, force: bool) -> Self {
         self.force = force;
+        self
+    }
+
+    pub fn caller(mut self, caller: Caller) -> Self {
+        self.caller = caller;
         self
     }
 
@@ -95,18 +132,6 @@ pub fn remove_session<C: Context>(
         }
     }
 
-    // Kill PTY process if backend available
-    if let Some(pty_backend) = ctx.pty()
-        && let Ok(pty) = pty_backend.connect(&session.pty_name())
-        && let Err(e) = pty.kill()
-    {
-        tracing::debug!(
-            session_id = %session.id,
-            error = %e,
-            "Failed to kill PTY process"
-        );
-    }
-
     // Check worktree status and remove (skip for stale sessions)
     if !session.is_stale() {
         let git = ctx.git().or_raise(|| RemoveSessionError::GitRequired)?;
@@ -146,5 +171,51 @@ pub fn remove_session<C: Context>(
         .remove(&session.id)
         .or_raise(|| RemoveSessionError::WorktreeFailed)?;
 
+    // Last, because the caller may be running inside this session: a
+    // komrade that dies with it has already cleaned up.
+    if let Some(pty_backend) = ctx.pty()
+        && let Ok(pty) = pty_backend.connect(&session.pty_name())
+    {
+        if let Caller::InSession {
+            session: here,
+            lobby,
+        } = &opts.caller
+            && here == pty.name()
+        {
+            send_to_lobby(pty_backend, &pty, lobby);
+        }
+        if let Err(e) = pty.kill() {
+            tracing::debug!(
+                session_id = %session.id,
+                error = %e,
+                "Failed to kill PTY process"
+            );
+        }
+    }
+
     Ok(RemoveSessionOutput { session })
+}
+
+/// Send the clients of `removed` to the lobby, starting it when it is not
+/// there, with the news on its status line. When that fails the session
+/// still ends, and the terminal closes with it, as it would without a lobby.
+fn send_to_lobby<B: PtyBackend>(backend: &B, removed: &B::Pty, lobby: &Lobby) {
+    let name = Lobby::name();
+    let entered = match backend.connect(&name) {
+        Ok(pty) => Ok(pty),
+        Err(_) => backend.spawn(&lobby.command, &name, &lobby.cwd),
+    };
+    let pty = match entered {
+        Ok(pty) => pty,
+        Err(error) => {
+            tracing::warn!(%error, "could not start the lobby");
+            return;
+        }
+    };
+    if let Err(error) = pty.announce(&format!("✓ removed {}", removed.name())) {
+        tracing::debug!(%error, "could not announce the removal in the lobby");
+    }
+    if let Err(error) = removed.send_clients_to(&name) {
+        tracing::warn!(%error, "could not send the clients of a removed session to the lobby");
+    }
 }
