@@ -365,6 +365,7 @@ impl Render for HqWindow {
                             .child(komrade_hq_inbox::ui::strip(
                                 view.inbox.strip.as_ref(),
                                 &theme,
+                                &run_in_the_inbox,
                             ))
                             .child(self.change.change(
                                 view.change,

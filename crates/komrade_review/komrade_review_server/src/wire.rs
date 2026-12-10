@@ -250,7 +250,10 @@ fn row(row: &Row) -> api::Row {
 
 fn attachment(attachment: &Attachment) -> api::Attachment {
     match attachment {
-        Attachment::Session { id } => api::Attachment::Session { id: id.clone() },
+        Attachment::Session { id, name } => api::Attachment::Session {
+            id: id.clone(),
+            name: Some(name.clone()),
+        },
         Attachment::Worktree { path } => api::Attachment::Worktree {
             path: path.to_string_lossy().into_owned(),
         },

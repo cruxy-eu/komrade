@@ -6880,6 +6880,7 @@ dependencies = [
  "komrade-machine",
  "komrade-net",
  "komrade-orchestrator",
+ "komrade-pty",
  "komrade-store-sqlite",
  "komrade-tmux",
  "komrade-workflow",
@@ -6892,6 +6893,8 @@ dependencies = [
  "komrade_review_inbox",
  "komrade_review_memory",
  "komrade_review_server",
+ "komrade_sessions_api",
+ "komrade_sessions_server",
  "komrade_workspace_sqlite",
  "rand 0.10.3",
  "rust-embed",
@@ -6900,6 +6903,7 @@ dependencies = [
  "thiserror 2.0.17",
  "tokio",
  "toml 0.8.23",
+ "tower",
  "tower-http 0.7.0",
  "tracing",
 ]
@@ -6923,6 +6927,8 @@ dependencies = [
  "komrade_review_inbox",
  "komrade_review_memory",
  "komrade_review_server",
+ "komrade_sessions_api",
+ "komrade_sessions_server",
  "komrade_workspace",
  "tokio",
  "tracing",
@@ -7268,6 +7274,8 @@ dependencies = [
  "komrade_review_inbox",
  "komrade_review_memory",
  "komrade_review_server",
+ "komrade_sessions_client",
+ "komrade_sessions_server",
  "serde",
  "tempfile",
  "thiserror 2.0.17",
@@ -7428,6 +7436,41 @@ dependencies = [
  "tempfile",
  "tokio",
  "tracing",
+]
+
+[[package]]
+name = "komrade_sessions_api"
+version = "0.1.0"
+dependencies = [
+ "komrade-kernel",
+ "komrade_control_api",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.17",
+]
+
+[[package]]
+name = "komrade_sessions_client"
+version = "0.1.0"
+dependencies = [
+ "exn",
+ "komrade_control_client",
+ "komrade_sessions_api",
+]
+
+[[package]]
+name = "komrade_sessions_server"
+version = "0.1.0"
+dependencies = [
+ "exn",
+ "komrade-kernel",
+ "komrade_control_api",
+ "komrade_control_client",
+ "komrade_control_server",
+ "komrade_sessions_api",
+ "komrade_sessions_client",
+ "tempfile",
+ "tokio",
 ]
 
 [[package]]

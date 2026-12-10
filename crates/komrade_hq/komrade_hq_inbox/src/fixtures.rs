@@ -370,6 +370,13 @@ impl Change {
             1,
             Attachment::Session {
                 id: SessionId::from(session),
+                name: Some(format!(
+                    "{}/{name}",
+                    self.repository
+                        .rsplit('/')
+                        .next()
+                        .unwrap_or(self.repository)
+                )),
             },
         );
         row

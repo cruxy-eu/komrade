@@ -20,6 +20,7 @@ const FORGE: &str = "example.com";
 const PROJECT: &str = "project:acme/widgets";
 const NOTES: &str = "notes";
 const SESSION: &str = "a1b2c3d4";
+const SESSION_NAME: &str = "widgets/one";
 const STACK: &str = "stack-7";
 const HEAD: &str = "1111111111111111111111111111111111111111";
 const NINE_O_CLOCK: &str = "2026-11-30T09:00:00Z";
@@ -118,6 +119,7 @@ fn widgets() -> Group {
                 },
                 Attachment::Session {
                     id: SessionId::from(SESSION),
+                    name: Some(SESSION_NAME.into()),
                 },
                 Attachment::Branch {
                     repository: repository(WIDGETS),
@@ -168,7 +170,7 @@ fn widgets_json() -> Value {
             "badges": [],
             "attachments": [
                 { "kind": "worktree", "path": "/work/widgets/one" },
-                { "kind": "session", "id": SESSION },
+                { "kind": "session", "id": SESSION, "name": SESSION_NAME },
                 {
                     "kind": "branch",
                     "repository": WIDGETS,
@@ -489,6 +491,22 @@ fn an_attachment_of_a_kind_that_is_not_known_reads_as_unknown_and_its_row_stays(
             },
         ]
     );
+}
+
+#[test]
+fn a_session_from_a_daemon_that_names_none_reads_without_a_name() {
+    let from_an_older_daemon = json!({ "kind": "session", "id": SESSION });
+    let named_by_none = json!({ "kind": "session", "id": SESSION, "name": null });
+
+    for read in [from_an_older_daemon, named_by_none] {
+        assert_eq!(
+            serde_json::from_value::<Attachment>(read).unwrap(),
+            Attachment::Session {
+                id: SessionId::from(SESSION),
+                name: None,
+            }
+        );
+    }
 }
 
 #[test]

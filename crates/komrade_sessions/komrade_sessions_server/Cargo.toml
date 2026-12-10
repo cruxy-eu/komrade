@@ -1,0 +1,22 @@
+[package]
+name = "komrade_sessions_server"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "The edge of the sessions inside a daemon: their feature on the control plane, over the sessions it is handed"
+
+[dependencies]
+exn.workspace = true
+komrade_control_api.workspace = true
+komrade_control_server.workspace = true
+komrade-kernel.workspace = true
+komrade_sessions_api.workspace = true
+
+[dev-dependencies]
+# Every test speaks to the sessions through their client, as the desktop app does.
+komrade_control_client.workspace = true
+komrade_sessions_client.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["macros", "rt", "net"] }

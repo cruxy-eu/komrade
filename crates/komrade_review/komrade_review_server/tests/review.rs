@@ -186,6 +186,7 @@ fn worktree() -> StatedRow {
             },
             Attachment::Session {
                 id: SessionId::from(SESSION),
+                name: "widgets/one".to_owned(),
             },
             Attachment::Branch {
                 change: ChangeId {
@@ -319,6 +320,7 @@ async fn a_source_states_a_row_and_following_makes_the_forge_attach_its_pull_req
                     },
                     wire::Attachment::Session {
                         id: SessionId::from(SESSION),
+                        name: Some("widgets/one".into()),
                     },
                     wire::Attachment::Branch {
                         repository: widgets(),

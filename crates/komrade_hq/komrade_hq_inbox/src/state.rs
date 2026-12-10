@@ -2,10 +2,11 @@
 
 use komrade_control_api::{Revision, RunId, StreamMessage};
 use komrade_hq_shell::{ChangeRef, Focus, Hint, RowId, Timestamp, UnreadCounts};
+use komrade_kernel::SessionId;
 use komrade_review_api::{Inbox, InboxChange};
 
 use crate::arrange::{self, ChangedIn, DisplayOptions, Filter, Listing, Show};
-use crate::keymap::{self, Searching};
+use crate::keymap::{self, Searching, Session};
 use crate::view::{self, InboxView};
 
 /// A message of the live stream of review.
@@ -50,6 +51,8 @@ pub enum InboxCommand {
     /// Do what the selected line does: the last line of the list widens the window of time one step.
     /// A row does nothing yet.
     OpenSelected,
+    /// Open the session of the selected row in my terminal. A row without a session has none to open.
+    OpenSession,
 }
 
 /// What names the last line of the list, which says what the time filter leaves out. It is selected as a row is,
@@ -70,6 +73,8 @@ pub enum InboxEvent {
     DisplayOptionsChanged(DisplayOptions),
     /// Review said how current its sources are now: one of them answered, or another one is listed.
     SourcesChanged,
+    /// I chose to open this session, the session of the selected row, in my terminal.
+    SessionChosen(SessionId),
 }
 
 /// The selected row, as the rest of the app knows it.
@@ -182,7 +187,16 @@ impl InboxState {
             Some(_) => Searching::Held,
             None => Searching::NotHeld,
         };
-        keymap::hints(focus, searching)
+        let session = match self
+            .view
+            .strip
+            .as_ref()
+            .and_then(|strip| strip.session.as_ref())
+        {
+            Some(_) => Session::Selected,
+            None => Session::None,
+        };
+        keymap::hints(focus, searching, session)
     }
 
     pub(crate) fn inbox(&self) -> &Inbox {
@@ -318,6 +332,16 @@ impl InboxState {
                     && on_the_last_line
                 {
                     self.change_in(wider, events);
+                }
+            }
+            InboxCommand::OpenSession => {
+                let session = self
+                    .view
+                    .strip
+                    .as_ref()
+                    .and_then(|strip| strip.session.as_ref());
+                if let Some(session) = session {
+                    events.push(InboxEvent::SessionChosen(session.id.clone()));
                 }
             }
             InboxCommand::ShowItems { show } => {

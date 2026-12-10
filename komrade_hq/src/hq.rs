@@ -15,6 +15,8 @@ use komrade_hq_shell::{
     ShellInput, Stream, Timestamp, UnreadCounts, command_for, in_order,
 };
 
+use komrade_kernel::SessionId;
+
 use crate::settings::Settings;
 
 /// What reaches the app.
@@ -81,6 +83,8 @@ pub enum Effect {
     Keep(Settings),
     /// Put `text` on the clipboard, in the place of what is there.
     Copy { text: String },
+    /// Show `session` in my terminal, and bring the terminal to the front.
+    OpenSession { session: SessionId },
 }
 
 /// What a feature said happened.
@@ -133,6 +137,9 @@ pub fn route(event: Event) -> Vec<Routed> {
         }
         Event::Inbox(InboxEvent::SourcesChanged) => {
             vec![Routed::Shell(ShellInput::SourcesChanged)]
+        }
+        Event::Inbox(InboxEvent::SessionChosen(session)) => {
+            vec![Routed::Task(Effect::OpenSession { session })]
         }
         Event::Inbox(InboxEvent::DisplayOptionsChanged(display)) => {
             // The streams are followed with the head that counts, and the change reads the one it was opened at.

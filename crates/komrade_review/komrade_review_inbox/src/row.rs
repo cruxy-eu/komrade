@@ -16,8 +16,8 @@ use crate::names::{GroupId, RowId};
 /// An attachment is a thing, and never how I stand with one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Attachment {
-    /// A session that works on what the row shows.
-    Session { id: SessionId },
+    /// A session that works on what the row shows, with the name its terminal shows: the name of its tmux session.
+    Session { id: SessionId, name: String },
     /// A worktree on the machine of the source.
     Worktree { path: PathBuf },
     /// A branch of a repository: the change that pull requests, diffs, marks and reviews hang off.

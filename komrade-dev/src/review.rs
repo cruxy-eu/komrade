@@ -78,7 +78,8 @@ struct Worktree {
     title: &'static str,
     repository: &'static str,
     branch: &'static str,
-    session: Option<&'static str>,
+    /// The ID of its session and the name of the session's tmux session.
+    session: Option<(&'static str, &'static str)>,
     started_from: Option<&'static str>,
     /// The path of the worktree whose row this one is listed under.
     under: Option<&'static str>,
@@ -108,7 +109,7 @@ const WORKTREES: [Worktree; 7] = [
         title: "add login form",
         repository: WIDGETS,
         branch: "feat/login",
-        session: Some("a1b2c3d4"),
+        session: Some(("a1b2c3d4", "widgets/login")),
         started_from: Some("feat/auth"),
         under: None,
     },
@@ -126,7 +127,7 @@ const WORKTREES: [Worktree; 7] = [
         title: "fix the api timeout",
         repository: WIDGETS,
         branch: "fix/api-timeout",
-        session: Some("e5f6a7b8"),
+        session: Some(("e5f6a7b8", "widgets/api-timeout")),
         started_from: Some("main"),
         under: None,
     },
@@ -135,7 +136,7 @@ const WORKTREES: [Worktree; 7] = [
         title: "remove dead code",
         repository: WIDGETS,
         branch: "chore/cleanup",
-        session: Some("0099aabb"),
+        session: Some(("0099aabb", "widgets/cleanup")),
         started_from: Some("main"),
         under: None,
     },
@@ -162,8 +163,9 @@ fn worktree_row(worktree: &Worktree) -> StatedRow {
     let mut attachments = vec![Attachment::Worktree {
         path: PathBuf::from(worktree.path),
     }];
-    attachments.extend(worktree.session.map(|id| Attachment::Session {
+    attachments.extend(worktree.session.map(|(id, name)| Attachment::Session {
         id: SessionId::from(id),
+        name: name.to_owned(),
     }));
     attachments.push(Attachment::Branch {
         change: ChangeId {

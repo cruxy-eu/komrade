@@ -24,6 +24,8 @@ use komrade_review_client::SourceStatus;
 use komrade_review_inbox::{Attachment, GroupId, RowId, RowsStated, StatedGroup, StatedRow};
 use komrade_review_memory::{MemoryClones, MemoryFeed, MemoryHead, MemoryRows, MemoryStores};
 use komrade_review_server::{ReviewContext, ReviewServer, Titled};
+use komrade_sessions_client::{OpenSessionError, Opened, SessionId};
+use komrade_sessions_server::{SessionsContext, SessionsServer};
 use tempfile::TempDir;
 use tokio::net::UnixListener;
 
@@ -452,5 +454,68 @@ async fn the_app_says_why_the_selected_row_has_no_files_to_show() {
     feed.set([pull_request()]);
     let unreachable = ChangeView::Unavailable(FetchFailure::Unreachable);
     app.until(|view| view.change == &unreachable).await;
+    server.stop().await;
+}
+
+/// Sessions that open each one they are asked to, and tell the test which.
+struct Opening {
+    opened: tokio::sync::mpsc::UnboundedSender<SessionId>,
+}
+
+impl SessionsContext for Opening {
+    async fn open(&self, id: SessionId) -> Result<Opened, OpenSessionError> {
+        let _ = self.opened.send(id);
+        Ok(Opened::Shown)
+    }
+}
+
+#[tokio::test]
+async fn t_on_a_row_with_a_session_asks_the_daemon_to_open_it() {
+    let dir = TempDir::new().unwrap();
+    let socket = dir.path().join("daemon.sock");
+    let in_session = StatedRow {
+        attachments: vec![Attachment::Session {
+            id: SessionId::from("a1b2c3d4"),
+            name: "widgets/one".to_owned(),
+        }],
+        ..row("one")
+    };
+    let memory = Memory {
+        row_sources: BTreeMap::from([(
+            SourceId::new("rows"),
+            Titled::new("Rows", MemoryRows::new(stated(vec![in_session]))),
+        )]),
+        forges: BTreeMap::new(),
+        clones: MemoryClones::default(),
+        stores: MemoryStores::new(),
+    };
+    let run = RunId::from_random_bits(FIRST_RUN);
+    let (review, _events) = ReviewServer::start(memory, run);
+    let (opened, mut asked) = tokio::sync::mpsc::unbounded_channel();
+    let mut plane = ControlPlane::new(ControlServerConfiguration::default());
+    plane.mount(review.clone()).unwrap();
+    plane.mount_subject(review.inboxes()).unwrap();
+    plane
+        .mount(SessionsServer::new(Opening { opened }, run))
+        .unwrap();
+    let server = ControlServer::start(plane, UnixListener::bind(&socket).unwrap());
+    let mut app = App::open(&socket);
+    let named = |view: &View| {
+        view.inbox
+            .strip
+            .as_ref()
+            .and_then(|strip| strip.session.as_ref())
+            .map(|session| session.name.clone())
+    };
+    let view = app.until(|view| named(view).is_some()).await;
+    assert_eq!(named(&view).as_deref(), Some("widgets/one"));
+
+    let command = app.hq.command_for("t").expect("T runs a command");
+    app.take(Input::Command(command), nine());
+
+    let id = tokio::time::timeout(PATIENCE, asked.recv())
+        .await
+        .expect("the daemon is asked to open a session");
+    assert_eq!(id, Some(SessionId::from("a1b2c3d4")));
     server.stop().await;
 }

@@ -125,9 +125,9 @@ flowchart BT
   K["Shared kernel<br/>komrade-kernel"]
   CA["Control plane, types<br/>komrade_control_api"]
   L["Logic<br/>komrade_review · komrade_review_inbox · komrade_review_diff · komrade_workspace · komrade_sessions (later)"]
-  A["Feature APIs<br/>komrade_review_api · komrade_sessions_api (later)"]
+  A["Feature APIs<br/>komrade_review_api · komrade_sessions_api"]
   S["App state<br/>komrade_hq_shell · komrade_hq_inbox · komrade_hq_change"]
-  IO["IO edge<br/>komrade_control_server · komrade_control_client<br/>komrade_review_server · komrade_review_client<br/>komrade_review_git · komrade_review_github · komrade_review_forgejo (later)<br/>komrade_workspace_sqlite · komrade_review_memory · komrade_events<br/>komrade_hq_theme · komrade-github · komrade-git"]
+  IO["IO edge<br/>komrade_control_server · komrade_control_client<br/>komrade_review_server · komrade_review_client<br/>komrade_sessions_server · komrade_sessions_client<br/>komrade_review_git · komrade_review_github · komrade_review_forgejo (later)<br/>komrade_workspace_sqlite · komrade_review_memory · komrade_events<br/>komrade_hq_theme · komrade-github · komrade-git"]
   H["Host<br/>komrade-daemon"]
   B["Applications<br/>komrade · komrade-dev · komrade_hq"]
 
@@ -210,19 +210,20 @@ A source of rows, such as the daemon's `CheckoutReporter`, fills the inbox's `Ro
 | `komrade_hq_inbox` | The inbox as [a feature of the app](../domains/hq.md#the-app-as-features), whole: the rows of the inbox as a list with its groups and its trees, in [the order of their last activity](../domains/hq.md#the-inbox-list), the selection, the search, `Unread` and `All`, the filters of [Display options](../domains/hq.md#display-options) with what they leave out, its commands and its keys, the events it states, and an inbox to show without a daemon, as values of the wire types. It is handed the time, and judges the age of an item then. Its view, the list and the strip of the selected row, is drawn with gpui behind the feature `ui`, on macOS alone for now. Without that feature it is sans-IO. | `komrade_hq_shell`, `komrade_hq_theme`, `komrade_review_api`, `komrade_control_api`, `komrade-kernel` |
 | `komrade_hq_change` | What a row changes as a feature of the app, whole: what the stream of each change says, held by what names the change, the files of the shown row as a tree, the file I am at, the diff of that file laid out in one column or two, why there are no files to show when there are none, its commands and its keys, the events it states, and what the changes of the fixtures hold, as values of the wire types. Its view, the file tree and the code with the colours of its syntax, is drawn with gpui behind the feature `ui`, on macOS alone for now. Without that feature it is sans-IO. | `komrade_hq_shell`, `komrade_hq_theme`, `komrade_review_api`, `komrade_review_diff`, `komrade_control_api` |
 | `komrade_hq_theme` | The look that every view of the app shares: every colour of the mockup as a named token, its fonts, its icons and its small elements. On macOS alone for now. This crate does IO. | — |
-| `komrade_hq` | The binary `komrade_hq`, on macOS alone for now, and the composition root of the app: it holds the shell and every feature side by side as one state, routes what a feature says happened to the inputs of the others, and opens the window that draws their views on `gpui` and `gpui-component`, with its title bar and its hints. It runs the tasks that send operations and follow the live stream, and hands what arrives to the state. It reads and writes the settings and the recently opened, at the paths of `komrade-dirs`. It decides nothing that a feature can decide. This crate does IO. | `komrade_hq_shell`, `komrade_hq_inbox`, `komrade_hq_change`, `komrade_hq_theme`, `komrade_review_client`, `komrade_control_client`, `komrade-dirs`, `komrade-logging` |
+| `komrade_hq` | The binary `komrade_hq`, on macOS alone for now, and the composition root of the app: it holds the shell and every feature side by side as one state, routes what a feature says happened to the inputs of the others, and opens the window that draws their views on `gpui` and `gpui-component`, with its title bar and its hints. It runs the tasks that send operations and follow the live stream, and hands what arrives to the state. It asks the sessions to open the session that I choose. It reads and writes the settings and the recently opened, at the paths of `komrade-dirs`. It decides nothing that a feature can decide. This crate does IO. | `komrade_hq_shell`, `komrade_hq_inbox`, `komrade_hq_change`, `komrade_hq_theme`, `komrade_review_client`, `komrade_sessions_client`, `komrade_control_client`, `komrade-dirs`, `komrade-logging`, `komrade-kernel` |
 
-### Sessions, later
+### Sessions
 
 | Crate | Holds | Depends on |
 |---|---|---|
-| `komrade_sessions` | The [fleet view](../domains/fleet.md#fleet-view) as a state machine: it takes what each machine says and whether the machine answers, and holds the merged view under a revision. It states the fleet's [events](events.md), among them which session works on which branch. | `komrade-kernel` |
-| `komrade_sessions_api` | What the fleet says over the control plane: the operations on sessions and machines, and the fleet view as live state. | `komrade_control_api`, `komrade-kernel` |
-| `komrade_sessions_server` | The edge of the fleet view inside a daemon: it reads its own machine through `komrade-machine`, the other machines through the mesh, and mounts the feature. This crate does IO. | `komrade_sessions`, `komrade_sessions_api`, `komrade_control_server`, `komrade_control_api`, `komrade-machine`, `komrade-net`, `komrade-kernel` |
-| `komrade_sessions_client` | A typed facade over `komrade_control_client` for the fleet. This crate does IO. | `komrade_sessions_api`, `komrade_control_client`, `komrade_control_api` |
+| `komrade_sessions` | Later. The [fleet view](../domains/fleet.md#fleet-view) as a state machine: it takes what each machine says and whether the machine answers, and holds the merged view under a revision. It states the fleet's [events](events.md), among them which session works on which branch. | `komrade-kernel` |
+| `komrade_sessions_api` | What the fleet says over the control plane: the operation that opens a session, and later the other operations on sessions and machines. Its live state is the fleet view, which holds nothing until [step 24](../plan.md#24-the-sessions-feature) builds it. | `komrade_control_api`, `komrade-kernel` |
+| `komrade_sessions_server` | The edge of the sessions inside a daemon: it mounts the feature, and carries out each operation through the sessions it is handed, `SessionsContext`, which the daemon fills over `komrade-machine`. Later it holds the fleet view, from its own machine through `komrade-machine` and the other machines through the mesh, and then depends on `komrade_sessions`, `komrade-machine` and `komrade-net` too. This crate does IO. | `komrade_sessions_api`, `komrade_control_server`, `komrade_control_api`, `komrade-kernel` |
+| `komrade_sessions_client` | A typed facade over `komrade_control_client` for the fleet: one method for each operation. This crate does IO. | `komrade_sessions_api`, `komrade_control_client` |
 
 These four stand next to `komrade-api-spec`, `komrade-api-server` and `komrade-api-client`, and replace none of them.
 Their tables are a sketch: the fleet's own design decides what is in them.
+The three that exist hold the one operation that the app needs today, opening a session: no fleet view and no event.
 When the fleet becomes [declared state](fleet.md#the-declared-fleet-a-sketch), the resources and the reconcile loop of each daemon come here too, on the two kibernetika crates.
 
 ## Existing crates
@@ -633,8 +634,8 @@ crates/
 │   ├── komrade_hq_inbox/
 │   ├── komrade_hq_change/
 │   └── komrade_hq_theme/
-├── komrade_sessions/                 # later
-│   ├── komrade_sessions/
+├── komrade_sessions/
+│   ├── komrade_sessions/             # later
 │   ├── komrade_sessions_api/
 │   ├── komrade_sessions_server/
 │   └── komrade_sessions_client/

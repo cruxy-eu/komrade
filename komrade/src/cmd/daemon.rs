@@ -231,7 +231,9 @@ pub async fn daemon(args: DaemonArgs) -> Result<(), CmdError> {
         &dirs.workspace_database(),
         checkouts,
     )
-    .await?;
+    .await?
+    .with_sessions(ops.sessions())
+    .or_raise(|| CmdError::failed("Failed to mount the sessions"))?;
     // Joined once this daemon is the one listening, so a second daemon
     // never takes the first one's place on the relay, and while it already
     // serves, so nothing waits for it.

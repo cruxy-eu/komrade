@@ -156,8 +156,13 @@ pub enum Unread {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 pub enum Attachment {
-    /// A session that works on what the row shows.
-    Session { id: SessionId },
+    /// A session that works on what the row shows, with the name its terminal shows, `komrade-hq` or `gmq/main`:
+    /// the name of its tmux session. `null`, or no key, when its source names none.
+    Session {
+        id: SessionId,
+        #[serde(default)]
+        name: Option<String>,
+    },
     /// A worktree, by its path on the daemon's machine.
     Worktree { path: String },
     /// A branch of a repository: the change that pull requests, diffs, marks and reviews hang off.
