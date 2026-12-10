@@ -45,6 +45,17 @@ pub fn stop(args: StopArgs) -> Result<(), CmdError> {
         .client()
         .or_raise(|| CmdError::failed("Failed to create client"))?;
     let caller = lobby::caller(&client);
+    // Git is opened at the session's own worktree: an agent that stops its
+    // session may have left it for another directory, even another
+    // repository. When the session is not found, the cwd's client reports
+    // why.
+    let client = match client.session_of(&caller) {
+        Ok(session) if !session.is_stale() => args
+            .global
+            .client_in(&session.path)
+            .or_raise(|| CmdError::failed("Failed to create client"))?,
+        _ => client,
+    };
     let when_work_would_be_lost = if args.force {
         WhenWorkWouldBeLost::Force
     } else {

@@ -61,17 +61,7 @@ pub fn stop_session<C: Context>(
     ctx: &C,
     opts: StopSessionOpts,
 ) -> Result<StopSessionOutput, StopSessionError> {
-    let Caller::InSession { session: here, .. } = &opts.caller else {
-        bail!(StopSessionError::OutsideAnySession);
-    };
-    let session = ctx
-        .sessions()
-        .list(ListOpts::new())
-        .or_raise(|| StopSessionError::SessionsFailed)?
-        .into_iter()
-        .find(|session| &session.pty_name() == here)
-        .ok_or_else(|| StopSessionError::NotAKomradeSession(here.clone()))?;
-
+    let session = session_of(ctx, &opts.caller)?;
     let at_risk = at_risk(ctx, &session)?;
     if !at_risk.is_nothing()
         && let WhenWorkWouldBeLost::Ask(ask) = opts.when_work_would_be_lost
@@ -97,6 +87,23 @@ pub fn stop_session<C: Context>(
             RemoveSessionError::GitRequired => Err(e).or_raise(|| StopSessionError::GitRequired),
             _ => Err(e).or_raise(|| StopSessionError::RemoveFailed),
         },
+    }
+}
+
+/// The komrade session the caller is in.
+pub fn session_of<C: Context>(ctx: &C, caller: &Caller) -> Result<Session, StopSessionError> {
+    let Caller::InSession { session: here, .. } = caller else {
+        bail!(StopSessionError::OutsideAnySession);
+    };
+    let found = ctx
+        .sessions()
+        .list(ListOpts::new())
+        .or_raise(|| StopSessionError::SessionsFailed)?
+        .into_iter()
+        .find(|session| &session.pty_name() == here);
+    match found {
+        Some(session) => Ok(session),
+        None => bail!(StopSessionError::NotAKomradeSession(here.clone())),
     }
 }
 

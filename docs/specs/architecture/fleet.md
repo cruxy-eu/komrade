@@ -96,6 +96,7 @@ Removing a session from anywhere else, or through the daemon, sends nobody to th
 Stopping a session from inside it is the intent, so nothing is asked when no work would be lost.
 When uncommitted changes or unpushed commits would be, it asks in a tmux popup over my client, which needs no terminal of its own, so `! komrade stop` works from an agent: `y` stops it anyway, anything else spares it.
 `komrade stop -f` asks nothing.
+Both `komrade stop` and `komrade session rm` open git at the worktree of the session they remove, not where they run, so an agent that left its worktree, or a session of another repository, is removed from its own repository.
 Killing a session by hand, `C-b x` among them, still closes its window: the lobby is komrade's, not a tmux setting such as `detach-on-destroy`.
 
 A session can have an `owner`, an opaque key.

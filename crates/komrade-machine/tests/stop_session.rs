@@ -167,3 +167,84 @@ fn outside_tmux_is_refused() {
 
     assert!(matches!(&*refused, StopSessionError::OutsideAnySession));
 }
+
+/// A client as the CLI builds one to stop `session`: git opened at `git_at`,
+/// with the registry and the tmux session that the session is in.
+fn client_with_git_at(
+    repo: &TempRepo,
+    session: &komrade_machine::prelude::Session,
+    git_at: &std::path::Path,
+) -> komrade_machine::Client<common::TestContext> {
+    use komrade_machine::Context;
+    use komrade_machine::prelude::SessionStore;
+    use komrade_pty::PtyBackend;
+    let client = repo.client().git_at(git_at).build();
+    client.context().sessions().save(session).unwrap();
+    client
+        .pty()
+        .unwrap()
+        .spawn_shell(&session.pty_name(), &session.path)
+        .unwrap();
+    client
+}
+
+#[test]
+fn stopping_with_git_opened_at_the_session_s_worktree_removes_it_from_its_own_repository() {
+    let repo = TempRepo::new();
+    let started = repo
+        .client()
+        .build()
+        .start_session("stopped from elsewhere", StartSessionOpts::default())
+        .unwrap()
+        .session;
+    let client = client_with_git_at(&repo, &started, &started.path);
+
+    client
+        .stop_session(StopSessionOpts {
+            caller: in_session(&started.pty_name()),
+            when_work_would_be_lost: WhenWorkWouldBeLost::Force,
+        })
+        .unwrap();
+
+    assert!(!started.path.exists());
+    assert!(!repo.list_worktrees().contains(&started.path));
+}
+
+#[test]
+fn git_opened_in_another_repository_cannot_remove_the_session_s_worktree() {
+    let repo = TempRepo::new();
+    let started = repo
+        .client()
+        .build()
+        .start_session(
+            "stopped from another repository",
+            StartSessionOpts::default(),
+        )
+        .unwrap()
+        .session;
+    let elsewhere = TempRepo::new();
+    let client = client_with_git_at(&repo, &started, &elsewhere.path);
+
+    let failed = client.stop_session(StopSessionOpts {
+        caller: in_session(&started.pty_name()),
+        when_work_would_be_lost: WhenWorkWouldBeLost::Force,
+    });
+
+    assert!(failed.is_err());
+    assert!(started.path.exists());
+}
+
+#[test]
+fn the_session_of_the_caller_is_found_before_any_git_is_opened() {
+    let repo = TempRepo::new();
+    let client = repo.client().build();
+    let started = client
+        .start_session("found first", StartSessionOpts::default())
+        .unwrap()
+        .session;
+
+    let found = client.session_of(&in_session(&started.pty_name())).unwrap();
+
+    assert_eq!(found.id, started.id);
+    assert_eq!(found.path, started.path);
+}

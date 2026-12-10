@@ -391,6 +391,12 @@ impl<C: Context> Client<C> {
         remove::remove_session(&self.context, query, opts)
     }
 
+    /// The komrade session the caller is in; what [`Self::stop_session`]
+    /// stops. Its worktree is where git should be opened to stop it.
+    pub fn session_of(&self, caller: &Caller) -> Result<Session, StopSessionError> {
+        stop::session_of(&self.context, caller)
+    }
+
     /// Remove the session the caller is in, and send them to the lobby.
     ///
     /// # Errors
