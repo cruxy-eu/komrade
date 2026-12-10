@@ -126,7 +126,7 @@ Delivers:
 - `komrade_review_diff`: a patch as files, hunks and lines, and a hunk laid out as one column or as two.
 - In the state: the files of the selected change, `N` and `P`, unified and split, and split when the code is wide enough.
 - In the window: the file tree, with its folders nested and collapsible, and the code, with line numbers, added and removed lines, and syntax highlighting.
-- The code of [every file](domains/hq.md#every-file) one after the other, `⌥A`, and the file tree hidden, `⌥F`, both kept in `hq.toml`, smooth over a pull request of 1,000 files and 100,000 lines.
+- The code of [every file](domains/hq.md#every-file) one after the other, `⌥A`, and the file tree hidden, `⌘1`, both kept in `hq.toml`, smooth over a pull request of 1,000 files and 100,000 lines.
 - The code [selected and copied](domains/hq.md#files) with the mouse, `⌘C` and `⌘A`: the code alone, on one side of two columns.
 
 Depends on: 1.
@@ -135,7 +135,7 @@ Depends on: 1.
 
 Delivers:
 
-- The panels and their keys: `\`, `⌥F`, `I`. `⌥F` is built with step 3, without the dropdown in the strip.
+- The panels and their keys: `\`, `⌘1`, `I`. `⌘1` is built with step 3, without the dropdown in the strip.
 - Focus mode, with `1 of 6 unread` in the strip and the file dropdown.
 - The overview as a slide-over, over a fake description, stack and timeline.
 - The settings, their screen, and `hq.toml`.

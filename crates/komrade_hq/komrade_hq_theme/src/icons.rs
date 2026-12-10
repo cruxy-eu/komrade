@@ -21,10 +21,12 @@ pub enum Icon {
     Search,
     /// Display options: the filter of the mockup.
     Filter,
+    /// Ask review to ask its forges now.
+    Refresh,
 }
 
 /// Every icon, with the path it is asked for by and what it draws.
-const ICONS: [(Icon, &str, &[u8]); 13] = [
+const ICONS: [(Icon, &str, &[u8]); 14] = [
     (
         Icon::PullRequest,
         "icons/pull-request.svg",
@@ -89,6 +91,11 @@ const ICONS: [(Icon, &str, &[u8]); 13] = [
         Icon::Filter,
         "icons/filter.svg",
         include_bytes!("../assets/icons/filter.svg"),
+    ),
+    (
+        Icon::Refresh,
+        "icons/refresh.svg",
+        include_bytes!("../assets/icons/refresh.svg"),
     ),
 ];
 

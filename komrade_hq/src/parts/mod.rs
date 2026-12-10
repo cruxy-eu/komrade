@@ -4,4 +4,4 @@ mod hints;
 mod titlebar;
 
 pub(crate) use hints::hints;
-pub(crate) use titlebar::titlebar;
+pub(crate) use titlebar::{Refresh, titlebar};

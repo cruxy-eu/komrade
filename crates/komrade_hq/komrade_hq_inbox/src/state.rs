@@ -68,6 +68,8 @@ pub enum InboxEvent {
     /// A line of Display options is another value: the app keeps them, and follows review with the head that
     /// counts.
     DisplayOptionsChanged(DisplayOptions),
+    /// Review said how current its sources are now: one of them answered, or another one is listed.
+    SourcesChanged,
 }
 
 /// The selected row, as the rest of the app knows it.
@@ -151,7 +153,13 @@ impl InboxState {
         let mut events = Vec::new();
         self.keeping_the_selection(|inbox| inbox.now = now);
         match input {
-            InboxInput::Review(message) => self.keeping_the_selection(|inbox| inbox.take(message)),
+            InboxInput::Review(message) => {
+                let sources = self.inbox.sources.clone();
+                self.keeping_the_selection(|inbox| inbox.take(message));
+                if self.inbox.sources != sources {
+                    events.push(InboxEvent::SourcesChanged);
+                }
+            }
             InboxInput::Command(command) => self.run(command, &mut events),
         }
         let (view, selected) = view::of(self);

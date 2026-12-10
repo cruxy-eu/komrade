@@ -16,7 +16,7 @@ use gpui_component::input::{InputEvent, InputState};
 use komrade_hq_change::FileTree;
 use komrade_hq_change::ui::ChangePane;
 use komrade_hq_inbox::ui::{Around, InboxPane};
-use komrade_hq_shell::Focus;
+use komrade_hq_shell::{Focus, ShellCommand};
 use komrade_hq_theme::Theme;
 use komrade_review_client::Timestamp;
 
@@ -303,6 +303,14 @@ impl Render for HqWindow {
         let theme = Theme::of(cx).clone();
         let run_in_the_inbox = Self::run(Command::Inbox, cx);
         let run_in_the_change = Self::run(Command::Change, cx);
+        let this = cx.weak_entity();
+        let refresh: parts::Refresh = Rc::new(move |window, cx| {
+            // A window that is gone refreshes nothing.
+            let _ = this.update(cx, |this, cx| {
+                this.command(Command::Shell(ShellCommand::Refresh), window, cx);
+            });
+        });
+        let refreshing = self.hq.refreshing(Utc::now());
         let view = self.hq.view();
         let around = Around {
             connection: view.connection,
@@ -328,6 +336,8 @@ impl Render for HqWindow {
                 &view.inbox.crumbs,
                 view.connection,
                 self.socket.as_deref(),
+                refreshing,
+                refresh,
                 &theme,
             ))
             .child(

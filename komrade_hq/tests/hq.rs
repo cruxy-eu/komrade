@@ -8,7 +8,8 @@ use komrade_hq_change::{
 };
 use komrade_hq_inbox::{DisplayOptions, Filter, InboxCommand, InboxEvent, SelectedRow};
 use komrade_hq_shell::{
-    ChangeRef, Connection, FilePath, Focus, Refusal, RowId, ShellInput, Timestamp, UnreadCounts,
+    ChangeRef, Connection, FilePath, Focus, Refreshing, Refusal, RowId, ShellCommand, ShellInput,
+    Timestamp, UnreadCounts,
 };
 
 fn morning() -> Timestamp {
@@ -142,6 +143,41 @@ fn the_search_field_of_the_inbox_takes_the_keys_and_gives_them_back() {
 }
 
 #[test]
+fn sources_that_say_how_current_they_are_answer_the_refresh_of_the_shell() {
+    assert_eq!(
+        route(Event::Inbox(InboxEvent::SourcesChanged)),
+        [Routed::Shell(ShellInput::SourcesChanged)]
+    );
+}
+
+#[test]
+fn command_r_and_the_button_refresh_review_and_wait_for_its_sources() {
+    let mut hq = Hq::new();
+    hq.handle(Input::Review(fixtures::snapshot()), morning());
+
+    let command = hq.command_for("cmd-r").expect("⌘R runs a command");
+    assert_eq!(command, Command::Shell(ShellCommand::Refresh));
+    assert_eq!(hq.command_for("r"), None, "R alone is the seen mark");
+    assert!(hq.view().hints.iter().any(|hint| hint.keys == ["⌘R"]));
+
+    // The button runs the same command as the key.
+    assert_eq!(
+        hq.handle(Input::Command(command), noon()),
+        [Effect::Refresh]
+    );
+    assert_eq!(hq.refreshing(noon()), Refreshing::Asking);
+
+    let StreamMessage::Snapshot(mut answered) = fixtures::snapshot() else {
+        panic!("the fixtures start with a snapshot");
+    };
+    for source in &mut answered.state.sources {
+        source.status = komrade_review_client::SourceStatus::Current { at: noon() };
+    }
+    hq.handle(Input::Review(StreamMessage::Resync(answered)), noon());
+    assert_eq!(hq.refreshing(noon()), Refreshing::Idle);
+}
+
+#[test]
 fn a_file_that_i_come_to_concerns_nobody_yet() {
     let opened = ChangeEvent::FileOpened {
         row: login(),
@@ -177,6 +213,17 @@ fn command_c_copies_and_command_a_selects_all_while_the_keys_are_at_the_window()
         hq.command_for("cmd-a"),
         Some(Command::Change(ChangeCommand::SelectAll))
     );
+}
+
+#[test]
+fn command_1_hides_and_shows_the_file_tree_and_option_f_does_nothing() {
+    let hq = over_the_fixtures();
+
+    assert_eq!(
+        hq.command_for("cmd-1"),
+        Some(Command::Change(ChangeCommand::ToggleFileTree))
+    );
+    assert_eq!(hq.command_for("alt-f"), None);
 }
 
 #[test]
@@ -397,15 +444,16 @@ fn a_key_runs_the_command_of_the_feature_that_binds_it_and_is_text_in_the_search
 }
 
 #[test]
-fn no_key_is_bound_by_two_features_where_the_keys_are() {
-    for of_the_inbox in &komrade_hq_inbox::KEYMAP {
-        for of_the_change in &komrade_hq_change::KEYMAP {
-            assert!(
-                (of_the_inbox.key, of_the_inbox.focus) != (of_the_change.key, of_the_change.focus),
-                "`{}` is bound twice",
-                of_the_inbox.key
-            );
-        }
+fn no_key_is_bound_twice_where_the_keys_are() {
+    let of_the_shell = komrade_hq_shell::KEYMAP.iter().map(|b| (b.key, b.focus));
+    let of_the_inbox = komrade_hq_inbox::KEYMAP.iter().map(|b| (b.key, b.focus));
+    let of_the_change = komrade_hq_change::KEYMAP.iter().map(|b| (b.key, b.focus));
+    let bound: Vec<_> = of_the_shell
+        .chain(of_the_inbox)
+        .chain(of_the_change)
+        .collect();
+    for (at, key) in bound.iter().enumerate() {
+        assert!(!bound[at + 1..].contains(key), "`{}` is bound twice", key.0);
     }
 }
 
@@ -418,12 +466,16 @@ fn the_hints_name_the_keys_that_move_before_the_keys_that_act() {
         .expect("a row of the fixtures is on main")
         .row;
     in_the_inbox(&mut hq, InboxCommand::SelectRow { row: main });
-    assert_eq!(caps(&hq), ["J", "K", "/"], "its row has no pull request");
+    assert_eq!(
+        caps(&hq),
+        ["J", "K", "/", "⌘R"],
+        "its row has no pull request"
+    );
 
     in_the_inbox(&mut hq, InboxCommand::NextRow);
     assert_eq!(
         caps(&hq),
-        ["J", "K", "N", "P", "/", "X", "⌥F", "⌥A", "⌘+", "⌘−"]
+        ["J", "K", "N", "P", "/", "X", "⌘1", "⌥A", "⌘+", "⌘−", "⌘R"]
     );
 
     in_the_inbox(&mut hq, InboxCommand::OpenSearch);
@@ -439,7 +491,7 @@ fn the_hints_name_the_keys_that_move_before_the_keys_that_act() {
     assert_eq!(
         caps(&hq),
         [
-            "J", "K", "N", "P", "/", "esc", "X", "⇧X", "⌥F", "⌥A", "⌘+", "⌘−"
+            "J", "K", "N", "P", "/", "esc", "X", "⇧X", "⌘1", "⌥A", "⌘+", "⌘−", "⌘R"
         ]
     );
 }
