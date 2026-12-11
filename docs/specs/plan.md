@@ -136,6 +136,7 @@ Depends on: nothing.
 Delivers:
 
 - `cargo xtask sans-io` reads every crate of the workspace, with the hyphenated crates that are sans-IO as a list: `komrade-kernel` and `kibernetika-apimachinery`.
+  [Step A1b](#a1b-crate-names) replaced the list with the rows of the two crates, as `komrade_kernel` and `kibernetika_apimachinery`.
 - The [checks to come](architecture/crates.md#checks-to-come): `test-support`, the error checks, `exhaustive-errors` and `dyn-errors`. Each gets a job of its own in CI, from the list that `cargo xtask --list` prints.
 - [The error guideline](guidelines/errors.md) holds for new crates. The crates that use `exn` are a list that only shrinks.
 - `komrade-console` and `komrade-tmux-layout` are removed, with `--console`, the `embed-console` feature, the two error variants of layouts and `examples/layout-*`.
