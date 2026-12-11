@@ -1,0 +1,17 @@
+[package]
+name = "komrade_fleet_api"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "What the fleet says over komrade's control plane: the fleet directory and its factories"
+
+[dependencies]
+komrade_control_api.workspace = true
+komrade_kernel.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
