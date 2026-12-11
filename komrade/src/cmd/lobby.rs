@@ -24,7 +24,7 @@ pub(crate) fn caller(client: &Client<DefaultContext>) -> Caller {
         return Caller::Elsewhere;
     };
     Caller::InSession {
-        session,
+        terminal: komrade_machine::terminals::terminal_name(&session),
         lobby: Lobby {
             command: format!("{} session pick", quoted(&komrade)),
             cwd: home,

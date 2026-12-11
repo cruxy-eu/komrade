@@ -1,6 +1,6 @@
 use crate::app::{Action, App, Mode};
 use crate::rows::{
-    PickerPullRequest, PickerPullRequestState, PickerWorktree, PickerWorktreeKind, Row,
+    Directory, PickerPullRequest, PickerPullRequestState, PickerWorktree, PickerWorktreeKind, Row,
 };
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Flex, Layout, Rect};
@@ -168,7 +168,7 @@ impl App {
             }
             Row::Session { session, .. } => {
                 let entry = &self.sessions[session];
-                let status = if entry.session.is_stale() {
+                let status = if entry.directory == Directory::Gone {
                     Span::styled("stale", Style::default().fg(Color::Red))
                 } else if entry.live {
                     Span::styled("● live", Style::default().fg(Color::Green))
@@ -288,7 +288,7 @@ impl App {
         let lines: Vec<Line> = match self.selected_row() {
             Some(Row::Session { session, .. }) => {
                 let entry = &self.sessions[session];
-                let state = if entry.session.is_stale() {
+                let state = if entry.directory == Directory::Gone {
                     "stale (worktree gone)"
                 } else if entry.live {
                     "live"
@@ -299,7 +299,7 @@ impl App {
                     Self::field("path", entry.session.path.display().to_string()),
                     Self::field("branch", entry.session.branch.clone()),
                     Self::field("prompt", entry.session.prompt.clone()),
-                    Self::field("tmux", entry.session.pty_name().to_string()),
+                    Self::field("tmux", entry.session.terminal().to_string()),
                     Self::field(
                         "created",
                         entry
@@ -569,8 +569,12 @@ impl App {
                 format!(" delete the build directories of {name}? "),
                 Self::clean_lines(build_dirs.as_deref()),
             ),
-            Action::DeleteSession { session, force } => {
-                let goes = if session.is_stale() {
+            Action::DeleteSession {
+                session,
+                directory,
+                force,
+            } => {
+                let goes = if *directory == Directory::Gone {
                     " the session entry goes; the worktree is already gone"
                 } else {
                     " the worktree, its tmux session and the session entry go"

@@ -55,6 +55,11 @@ pub struct Member {
     ///
     /// The manifest says `test_support = true` under `[package.metadata.komrade]`.
     pub test_support: bool,
+    /// The group it declares in its manifest, whose directory it lives in although its name does not start with the
+    /// group's: `komrade_sessions` for `komrade_machine`.
+    ///
+    /// The manifest says `group = "komrade_sessions"` under `[package.metadata.komrade]`.
+    pub group: Option<String>,
 }
 
 impl Member {
@@ -142,6 +147,7 @@ impl Workspace {
                     features: package.features.clone(),
                     optional_dependencies,
                     test_support: declared.is_some_and(|declared| declared.test_support),
+                    group: declared.and_then(|declared| declared.group.clone()),
                 }
             })
             .collect();
@@ -188,6 +194,8 @@ struct Declared {
     io_features: Vec<String>,
     #[serde(default)]
     test_support: bool,
+    #[serde(default)]
+    group: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -240,6 +248,7 @@ impl Member {
             features: BTreeMap::new(),
             optional_dependencies: BTreeMap::new(),
             test_support: false,
+            group: None,
         }
     }
 }
@@ -290,6 +299,13 @@ mod tests {
                 "manifest_path": "/repo/crates/komrade_review/komrade_review_feed_poll/Cargo.toml",
                 "edition": "2024",
                 "metadata": { "komrade": { "sans_io_modules": ["schedule", "schedule::wait"] }, "docs": { "rs": {} } },
+                "dependencies": []
+            },
+            {
+                "name": "komrade_machine",
+                "manifest_path": "/repo/crates/komrade_sessions/komrade_machine/Cargo.toml",
+                "edition": "2024",
+                "metadata": { "komrade": { "group": "komrade_sessions" } },
                 "dependencies": []
             },
             {
@@ -378,7 +394,7 @@ mod tests {
     fn a_member_declares_its_io_features_and_names_what_each_feature_turns_on() {
         let workspace = Workspace::from_metadata(METADATA).unwrap();
 
-        let inbox = &workspace.members[5];
+        let inbox = &workspace.members[6];
         assert_eq!(inbox.io_features, ["ui"]);
         assert_eq!(
             inbox.features,
@@ -411,6 +427,17 @@ mod tests {
             .map(|member| member.name.as_str())
             .collect();
         assert_eq!(declared, ["komrade_review_conformance"]);
+    }
+
+    #[test]
+    fn a_member_declares_its_group_in_its_manifest() {
+        let workspace = Workspace::from_metadata(METADATA).unwrap();
+
+        assert_eq!(
+            workspace.members[5].group.as_deref(),
+            Some("komrade_sessions")
+        );
+        assert_eq!(workspace.members[0].group, None);
     }
 
     #[test]

@@ -65,6 +65,7 @@ fn every_error_of_open_session_is_named_by_its_error_key() {
         (OpenSessionError::UnknownSession, "unknown-session"),
         (OpenSessionError::WorktreeGone, "worktree-gone"),
         (OpenSessionError::NotStarted, "not-started"),
+        (OpenSessionError::StartedNotKept, "started-not-kept"),
         (OpenSessionError::NoTerminal, "no-terminal"),
     ];
 

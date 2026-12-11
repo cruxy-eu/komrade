@@ -1937,7 +1937,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c54e03a951783e8b327515db3f2a2fd0e3bed362a96b066f341ce66ed49b4ead"
 dependencies = [
  "data-encoding",
- "syn 1.0.109",
+ "syn 3.0.10",
 ]
 
 [[package]]
@@ -2435,7 +2435,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb"
 dependencies = [
  "libc",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2967,7 +2967,7 @@ dependencies = [
  "libc",
  "log",
  "rustversion",
- "windows-link 0.1.3",
+ "windows-link 0.2.1",
  "windows-result 0.4.1",
 ]
 
@@ -3417,7 +3417,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7518b930f6aeb75e871d32ce873c2ae46e35cef19b5a0b039d4337f651d897cd"
 dependencies = [
  "bstr",
- "hashbrown 0.16.1",
+ "hashbrown 0.17.1",
 ]
 
 [[package]]
@@ -5966,6 +5966,7 @@ dependencies = [
  "komrade_review_git",
  "komrade_review_github",
  "komrade_review_server",
+ "komrade_session",
  "komrade_tmux",
  "komrade_workspace_sqlite",
  "serde",
@@ -6035,6 +6036,7 @@ dependencies = [
 name = "komrade-check-git"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "komrade_git",
  "komrade_machine",
  "komrade_session",
@@ -6083,6 +6085,8 @@ dependencies = [
  "komrade_review_inbox",
  "komrade_review_memory",
  "komrade_review_server",
+ "komrade_session",
+ "komrade_session_files",
  "komrade_sessions_api",
  "komrade_sessions_server",
  "komrade_tmux",
@@ -6443,7 +6447,9 @@ dependencies = [
  "komrade_kernel",
  "komrade_pty",
  "komrade_session",
+ "komrade_session_files",
  "komrade_tmux",
+ "nanoid",
  "serde",
  "tempfile",
  "thiserror 2.0.17",
@@ -6594,15 +6600,32 @@ name = "komrade_session"
 version = "0.1.0"
 dependencies = [
  "chrono",
- "dirs 6.0.0",
- "exn",
  "komrade_kernel",
- "komrade_pty",
- "nanoid",
  "proptest",
+ "thiserror 2.0.17",
+]
+
+[[package]]
+name = "komrade_session_conformance"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "komrade_session",
+ "tokio",
+]
+
+[[package]]
+name = "komrade_session_files"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "komrade_kernel",
+ "komrade_session",
+ "komrade_session_conformance",
  "serde",
  "tempfile",
  "thiserror 2.0.17",
+ "tokio",
  "toml 0.8.23",
  "tracing",
 ]
@@ -9317,7 +9340,7 @@ dependencies = [
  "once_cell",
  "socket2",
  "tracing",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -10111,7 +10134,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys 0.4.15",
- "windows-sys 0.52.0",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -10124,7 +10147,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys 0.12.1",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -10225,7 +10248,7 @@ dependencies = [
  "security-framework",
  "security-framework-sys",
  "webpki-root-certs",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -11419,7 +11442,7 @@ dependencies = [
  "getrandom 0.4.3",
  "once_cell",
  "rustix 1.1.6",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -13210,7 +13233,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.48.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

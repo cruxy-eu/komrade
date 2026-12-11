@@ -19,9 +19,9 @@ use komrade_machine::workspace::{BuildDirs, Workspace, WorkspaceCache, Workspace
 use komrade_machine::worktree_kind::WorktreeKind;
 use komrade_pty::PtyName;
 use komrade_session_picker::{
-    Choice, Picker, PickerActions, PickerBuildDir, PickerData, PickerProject, PickerPullRequest,
-    PickerPullRequestState, PickerRecent, PickerSession, PickerSource, PickerTmuxSession,
-    PickerTmuxWindow, PickerWorktree, PickerWorktreeKind, RecentlyOpened,
+    Choice, Directory, Picker, PickerActions, PickerBuildDir, PickerData, PickerProject,
+    PickerPullRequest, PickerPullRequestState, PickerRecent, PickerSession, PickerSource,
+    PickerTmuxSession, PickerTmuxWindow, PickerWorktree, PickerWorktreeKind, RecentlyOpened,
 };
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -93,6 +93,7 @@ pub async fn pick(args: PickArgs) -> Result<(), CmdError> {
             };
             client
                 .open_session(session.id.as_str(), opts)
+                .await
                 .or_raise(|| CmdError::failed("Failed to open the session"))?;
             Ok(())
         }
@@ -136,6 +137,7 @@ pub async fn pick(args: PickArgs) -> Result<(), CmdError> {
                 .switch(mode == OpenMode::Switch);
             let output = target
                 .start_session(&prompt, opts)
+                .await
                 .or_raise(|| CmdError::failed("Failed to start session"))?;
             recent.remember(PickerRecent::Worktree(output.session.path.clone()));
             if mode == OpenMode::Attach {
@@ -145,6 +147,7 @@ pub async fn pick(args: PickArgs) -> Result<(), CmdError> {
                 };
                 target
                     .open_session(output.session.id.as_str(), opts)
+                    .await
                     .or_raise(|| CmdError::failed("Failed to attach to the session"))?;
             }
             Ok(())
@@ -197,14 +200,11 @@ impl MachineOverview {
         let live_sessions = entries
             .iter()
             .map(|entry| &entry.session)
-            .filter(|session| !session.is_stale() && client.pty_alive(&session.pty_name()))
+            .filter(|session| !session.is_stale() && client.pty_alive(&session.pty()))
             .map(|session| session.id.clone())
             .collect();
         let workspace = cache.workspace(Vec::new());
-        let session_names: Vec<PtyName> = entries
-            .iter()
-            .map(|entry| entry.session.pty_name())
-            .collect();
+        let session_names: Vec<PtyName> = entries.iter().map(|entry| entry.session.pty()).collect();
         let all = client
             .pty()
             .and_then(|backend| backend.sessions().ok())
@@ -401,6 +401,7 @@ impl PickerSource for MachineSource {
                     .into_iter()
                     .map(|entry| PickerSession {
                         live: machine.live_sessions.contains(&entry.session.id),
+                        directory: Directory::at(&entry.session.path),
                         session: entry.session,
                     })
                     .collect(),
@@ -441,6 +442,7 @@ impl MachineSource {
     /// Remove `session` with `client`, unless work would be lost and not
     /// `force`.
     fn remove_session(
+        &self,
         client: &Client<DefaultContext>,
         session: &Session,
         force: bool,
@@ -460,12 +462,12 @@ impl MachineSource {
                 return Err("it has unpushed commits".to_string());
             }
         }
-        client
-            .remove_session(
+        self.runtime
+            .block_on(client.remove_session(
                 session.id.as_str(),
                 RemoveSessionOpts::default().force(force),
-            )
-            .map_err(|err| (*err).to_string())?;
+            ))
+            .map_err(|err| err.to_string())?;
         Ok(())
     }
 }
@@ -480,13 +482,13 @@ impl PickerActions for MachineSource {
 
     fn delete_session(&self, session: &Session, force: bool) -> std::result::Result<(), String> {
         if session.is_stale() {
-            Self::remove_session(&self.client, session, force)?;
+            self.remove_session(&self.client, session, force)?;
         } else {
             let client = self
                 .global
                 .client_in(&session.path)
                 .map_err(|err| (*err).to_string())?;
-            Self::remove_session(&client, session, force)?;
+            self.remove_session(&client, session, force)?;
         }
         self.refresh_daemon(Vec::new(), Vec::new());
         Ok(())

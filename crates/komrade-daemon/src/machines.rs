@@ -37,9 +37,12 @@ fn session_of(
     client: &Client<DefaultContext>,
     owner: &str,
 ) -> Result<Option<Session>, MachineError> {
-    client
-        .find_session_by_owner(owner)
-        .or_raise(|| MachineError)
+    block_on(client.find_session_by_owner(&owner.into())).or_raise(|| MachineError)
+}
+
+/// Runs what the client does with the sessions to its end, on the blocking thread of the call.
+fn block_on<F: std::future::Future>(future: F) -> F::Output {
+    tokio::runtime::Handle::current().block_on(future)
 }
 
 impl Machines for LocalMachine {
@@ -77,9 +80,7 @@ impl Machines for LocalMachine {
                 .repo_root()
                 .or_raise(|| MachineError)?;
             let opts = StartSessionOpts::default().owner(owner).cwd(repo_root);
-            let started = client
-                .start_session(&title, opts)
-                .or_raise(|| MachineError)?;
+            let started = block_on(client.start_session(&title, opts)).or_raise(|| MachineError)?;
             client
                 .run_in_session(&started.session, &window, &command)
                 .or_raise(|| MachineError)
@@ -100,12 +101,13 @@ impl Machines for LocalMachine {
 
     async fn owners(&self) -> Result<Vec<String>, MachineError> {
         self.blocking(|client| {
-            let sessions = client
-                .context()
-                .sessions()
-                .list(ListOpts::new())
-                .or_raise(|| MachineError)?;
-            Ok(sessions.into_iter().filter_map(|s| s.owner).collect())
+            let sessions =
+                block_on(client.context().sessions().load()).or_raise(|| MachineError)?;
+            Ok(sessions
+                .into_iter()
+                .filter_map(|s| s.owner)
+                .map(String::from)
+                .collect())
         })
         .await
     }
@@ -121,13 +123,12 @@ impl Machines for LocalMachine {
                 confirm: None,
                 caller: Caller::Elsewhere,
             };
-            match client.remove_session(session.id.as_str(), opts) {
+            match block_on(client.remove_session(session.id.as_str(), opts)) {
                 Ok(_) => Ok(Removal::Removed),
-                Err(err) => match &*err {
-                    RemoveSessionError::UncommittedChanges
-                    | RemoveSessionError::UnpushedCommits => Ok(Removal::Kept),
-                    _ => Err(err).or_raise(|| MachineError),
-                },
+                Err(
+                    RemoveSessionError::UncommittedChanges | RemoveSessionError::UnpushedCommits,
+                ) => Ok(Removal::Kept),
+                Err(err) => Err(err).or_raise(|| MachineError),
             }
         })
         .await
@@ -137,7 +138,7 @@ impl Machines for LocalMachine {
         let owner = owner.to_string();
         self.blocking(move |client| {
             if let Some(session) = session_of(client, &owner)? {
-                client.orphan_session(&session).or_raise(|| MachineError)?;
+                block_on(client.orphan_session(&session)).or_raise(|| MachineError)?;
             }
             Ok(())
         })

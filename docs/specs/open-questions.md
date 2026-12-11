@@ -76,17 +76,6 @@ The cost is that I cannot write a review while that hub cannot be reached.
 
 A change of a repository that no factory has belongs to no hub: it is reviewed on my home, as today.
 
-#### One tmux session for each session
-
-A workspace could be one tmux session with a window for each of its sessions, or each session could be a tmux session of its own.
-
-**Recommendation: a tmux session for each session, named `komrade/fix-inbox/claude`.**
-HQ shows several sessions of a workspace side by side, each as a tmux client.
-Two clients on two windows of one tmux session fight over which window is current, and a tmux session of its own has no such state.
-`C-b s` then lists every session, sorted by factory and workspace.
-
-Today a session is a tmux session with windows that run commands, and that stays possible inside one.
-
 #### The agent's own send-message tool
 
 Claude Code has a tool with which a session sends a message to another one.
@@ -314,6 +303,7 @@ Where one differs from a row of the older tables below, it holds, and [what they
 | `sessions` is a feature of its own, next to `workspaces`, and not a part of it. Its three crates, `komrade_sessions_api`, `komrade_sessions_server` and `komrade_sessions_client`, are reused and grow, over `komrade_session` and `komrade_machine`. Hooks, status, the terminal and `komrade_agents` belong to it. | Tom decided. The crates are fine-grained, and a session lives without a workspace. | [Sessions](domains/sessions.md), [crate layout](architecture/crates.md#sessions) |
 | A session can live without a workspace: in a workspace, in the home of a Komrade, or free, in a plain directory. The lobby is such a session of komrade's own. | Tom: "free sessions will usually just be terminal sessions". | [Its place](domains/sessions.md#its-place) |
 | A free session has no address and gets no mail. An agent can run in one, with a status, and nobody can write to it. | Tom decided. | [The free session](domains/sessions.md#the-free-session), [addresses](architecture/addresses.md) |
+| Each session is a tmux session of its own, named after its address with the factory first, `komrade/fix-inbox/claude` for `claude@komrade/fix-inbox`, and not a window of one tmux session for each workspace. Two panes of HQ on two windows of one tmux session would fight over its current window, and `C-b s` lists every session sorted by factory and workspace. | Tom decided. | [Session](domains/sessions.md#session), [tmux](architecture/fleet.md#tmux) |
 
 ### What these replace
 

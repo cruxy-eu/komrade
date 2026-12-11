@@ -1,6 +1,7 @@
 use crate::fmt::checks::{collect_check_columns, format_check_column};
 use crate::fmt::output::Output;
 use crate::fmt::table::Table;
+use komrade_machine::SessionOnMachine;
 use komrade_machine::client::SessionEntry;
 use komrade_machine::status::{CheckResult, CheckStatus, StatusValue};
 use serde::Serialize;
@@ -119,10 +120,10 @@ impl From<&SessionEntry> for SessionRecord {
             status,
             prompt: session.prompt.clone(),
             created_at: session.created_at.to_rfc3339(),
-            tmux_session: session.pty_name().to_string(),
+            tmux_session: session.terminal().to_string(),
             source_path: session.source_path.clone(),
             source_branch: session.source_branch.clone(),
-            owner: session.owner.clone(),
+            owner: session.owner.clone().map(String::from),
             checks: entry.checks.iter().map(CheckRecord::from).collect(),
         }
     }

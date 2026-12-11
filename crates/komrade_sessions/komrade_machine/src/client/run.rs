@@ -1,0 +1,169 @@
+//! The edge of the sessions in one call of the client: it reads the records and the terminals, hands them to the
+//! core, asks it one request, and carries out what it returns until it answers. It decides nothing.
+
+use std::collections::VecDeque;
+
+use chrono::Utc;
+use komrade_session::{
+    Answer, EnterLobby, Input, LiveTerminals, Output, Request, SessionStore, SessionStoreError,
+    Sessions, Sight, Terminals, Ticket,
+};
+
+use crate::client::Context;
+use crate::terminals::PtyTerminals;
+
+/// The sessions of this machine as one call of the client reads them, and the parts that carry out what they ask.
+pub(crate) struct Run<'a, C: Context> {
+    context: &'a C,
+    pub(crate) sessions: Sessions,
+    tickets: u64,
+}
+
+impl<'a, C: Context> Run<'a, C> {
+    /// The sessions as they are kept, with the terminals that are alive and the directories that are gone.
+    pub(crate) async fn load(context: &'a C) -> Result<Self, SessionStoreError> {
+        let mut sessions = Sessions::new();
+        let records = context.sessions().load().await?;
+        sessions.handle(Input::Loaded { sessions: records }, Utc::now());
+        let live = match PtyTerminals::new(context.pty()).live().await {
+            Ok(live) => LiveTerminals::Listed(live),
+            Err(error) => {
+                tracing::warn!(%error, "the terminals could not be listed");
+                LiveTerminals::NotListed {
+                    reason: error.reason,
+                }
+            }
+        };
+        let gone = sessions
+            .records()
+            .iter()
+            .filter(|session| !session.path.exists())
+            .map(|session| session.path.clone())
+            .collect();
+        sessions.handle(
+            Input::Seen {
+                sight: Sight { live, gone },
+            },
+            Utc::now(),
+        );
+        Ok(Self {
+            context,
+            sessions,
+            tickets: 0,
+        })
+    }
+
+    /// Asks the sessions `request`, and carries out what they return until they answer it.
+    pub(crate) async fn ask(&mut self, request: Request) -> Result<Answer, NotAnswered> {
+        self.tickets += 1;
+        let ticket = Ticket(self.tickets);
+        let store = self.context.sessions();
+        let terminals = PtyTerminals::new(self.context.pty());
+        let mut outputs: VecDeque<Output> = self
+            .sessions
+            .handle(Input::Asked { ticket, request }, Utc::now())
+            .into();
+        while let Some(output) = outputs.pop_front() {
+            let input = match output {
+                Output::Answer {
+                    answer: Answer::Refused(refused),
+                    ..
+                } => {
+                    return Err(NotAnswered {
+                        reason: refused.to_string(),
+                    });
+                }
+                Output::Answer {
+                    ticket: answered,
+                    answer,
+                } if answered == ticket => return Ok(answer),
+                Output::Answer { ticket, .. } => {
+                    tracing::warn!(
+                        ?ticket,
+                        "the sessions answered a request that was not asked here"
+                    );
+                    continue;
+                }
+                Output::Save { ticket, session } => Input::Saved {
+                    ticket,
+                    result: store.save(&session).await,
+                },
+                Output::Remove { ticket, id } => Input::Removed {
+                    ticket,
+                    result: store.remove(&id).await,
+                },
+                Output::Start { ticket, start } => Input::Started {
+                    ticket,
+                    result: terminals.start(&start).await,
+                },
+                Output::Show { ticket, name, how } => Input::Shown {
+                    ticket,
+                    result: terminals.show(&name, how).await,
+                },
+                Output::End { ticket, name } => {
+                    let result = terminals.end(&name).await;
+                    if let Err(error) = &result {
+                        tracing::debug!(%error, "a terminal did not end");
+                    }
+                    Input::Ended { ticket, result }
+                }
+                Output::EnterLobby(enter) => {
+                    enter_lobby(&terminals, &enter).await;
+                    continue;
+                }
+                // Nothing hears the events of the sessions yet: the host routes them from step A5.
+                Output::Event(event) => {
+                    tracing::debug!(?event, "the sessions said what happened");
+                    continue;
+                }
+                Output::Unexpected { ticket } => {
+                    tracing::warn!(
+                        ?ticket,
+                        "the sessions were handed what no request waits for"
+                    );
+                    continue;
+                }
+            };
+            outputs.extend(self.sessions.handle(input, Utc::now()));
+        }
+        Err(NotAnswered {
+            reason: "the sessions said nothing more, and gave no answer".to_owned(),
+        })
+    }
+}
+
+/// Why a request got no answer of its own kind.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("the sessions gave no answer: {reason}")]
+pub(crate) struct NotAnswered {
+    pub(crate) reason: String,
+}
+
+impl NotAnswered {
+    /// An answer of another kind than the request.
+    pub(crate) fn other(answer: &Answer) -> Self {
+        Self {
+            reason: format!("they answered another request: {answer:?}"),
+        }
+    }
+}
+
+/// Sends the clients of a terminal to the lobby, as `enter` says. When it fails, the clients close with the
+/// terminal, as they would without a lobby. A lobby that does not start may be there already, so the clients are
+/// sent all the same.
+async fn enter_lobby<T: Terminals>(terminals: &T, enter: &EnterLobby) {
+    if let Some(start) = &enter.start
+        && let Err(error) = terminals.start(start).await
+    {
+        tracing::debug!(%error, "could not start the lobby");
+    }
+    if let Err(error) = terminals
+        .announce(&enter.lobby, &enter.bulletin.lines)
+        .await
+    {
+        tracing::debug!(%error, "could not announce the removal in the lobby");
+    }
+    if let Err(error) = terminals.send_clients(&enter.from, &enter.lobby).await {
+        tracing::warn!(%error, "could not send the clients of a removed session to the lobby");
+    }
+}

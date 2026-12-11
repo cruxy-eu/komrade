@@ -1,0 +1,23 @@
+[package]
+name = "komrade_session"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "The sessions of one machine, sans-IO: the core of the feature sessions"
+
+[features]
+memory = []
+
+[dependencies]
+komrade_kernel.workspace = true
+thiserror.workspace = true
+chrono.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+
+[package.metadata.komrade]
+group = "komrade_sessions"
+io_features = ["memory"]

@@ -4,9 +4,9 @@ use std::sync::Arc;
 
 use komrade_pty::{ConnectError, PtyBackend, PtyName, SpawnError};
 
-use crate::Context;
 use crate::client::{Client, Execute, Operations};
 use crate::prelude::*;
+use crate::{Context, TmuxError};
 
 use super::{TmuxPty, TmuxSession, exact};
 
@@ -92,6 +92,20 @@ impl<C: Context + 'static> PtyBackend for TmuxPtyBackend<C> {
         Ok(TmuxPty::new(name.clone(), Arc::clone(&self.ctx)))
     }
 
+    /// Without a server there are no sessions; any other failure to list them is an error.
+    fn names(&self) -> exn::Result<Vec<PtyName>, ConnectError> {
+        match self.sessions() {
+            Ok(sessions) => Ok(sessions
+                .into_iter()
+                .map(|session| PtyName::new(session.name))
+                .collect()),
+            Err(error) if says_no_server(&error) => Ok(Vec::new()),
+            Err(error) => bail!(ConnectError::NotListed {
+                reason: listing_failed(&error),
+            }),
+        }
+    }
+
     /// A session that was started in `dir` by hand says nothing about where
     /// it belongs; it is made to, so it stays that directory's.
     fn connect_at(&self, dir: &Path) -> exn::Result<TmuxPty<C>, ConnectError> {
@@ -108,6 +122,22 @@ impl<C: Context + 'static> PtyBackend for TmuxPtyBackend<C> {
     }
 }
 
+/// What a user reads of a listing that failed: that tmux could not be run, when it could not.
+fn listing_failed(error: &TmuxError) -> String {
+    match error {
+        TmuxError::IoError(error) => format!("tmux could not be run: {error}"),
+        TmuxError::NotAvailable => "tmux could not be found".to_owned(),
+        other => format!("tmux failed: {}", other.to_string().trim()),
+    }
+}
+
+/// Whether tmux failed because no server runs, so that there is no session: it says `no server running on …`, or
+/// `error connecting to …` when its socket is not there.
+fn says_no_server(error: &TmuxError) -> bool {
+    matches!(error, TmuxError::CommandError(said)
+        if said.contains("no server running") || said.contains("error connecting to"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -122,6 +152,44 @@ mod tests {
 
     fn assert_send<T: Send>() {}
     fn assert_sync<T: Sync>() {}
+
+    #[test]
+    fn the_names_are_those_of_every_session_on_the_server() {
+        let backend = mock_backend(MockBackend::new().with_stdout(
+            "fix-login\t1\t/work/fix-login\t\t10\t0\tzsh\t1\n\
+             notes\t0\t/home\t\t5\t0\tzsh\t1\n",
+        ));
+
+        assert_eq!(
+            backend.names().unwrap(),
+            [PtyName::new("fix-login"), PtyName::new("notes")]
+        );
+    }
+
+    #[test]
+    fn a_listing_that_failed_says_when_tmux_could_not_be_run() {
+        let missing = TmuxError::IoError(std::io::Error::from(std::io::ErrorKind::NotFound));
+
+        assert!(listing_failed(&missing).starts_with("tmux could not be run: "));
+        assert_eq!(
+            listing_failed(&TmuxError::NotAvailable),
+            "tmux could not be found"
+        );
+    }
+
+    #[test]
+    fn only_a_server_that_does_not_run_means_no_session() {
+        let said = |text: &str| TmuxError::CommandError(text.to_owned());
+
+        assert!(says_no_server(&said(
+            "no server running on /tmp/tmux-501/default\n"
+        )));
+        assert!(says_no_server(&said(
+            "error connecting to /tmp/tmux-501/default (No such file or directory)\n"
+        )));
+        assert!(!says_no_server(&said("server exited unexpectedly\n")));
+        assert!(!says_no_server(&TmuxError::NotAvailable));
+    }
 
     #[test]
     fn tmux_pty_backend_is_send_and_sync() {

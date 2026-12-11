@@ -12,7 +12,7 @@ use komrade_issue::{DeleteOptions, IssueRepository};
 use komrade_machine::workspace::WorkspaceCache;
 use komrade_machine::{
     Caller, Client, DefaultContext, ListSessionsOpts, OpenMode, OpenSessionOpts, RemoveSessionOpts,
-    SessionEntry,
+    SessionEntry, SessionOnMachine,
 };
 use komrade_orchestrator::Orchestrator;
 use komrade_store_sqlite::{SqliteCounters, SqliteIssueRepository, SqliteStore};
@@ -219,8 +219,8 @@ impl SessionsOps for CoreSessions {
                     mode: OpenMode::Switch,
                     focus_terminal: true,
                 };
-                client
-                    .open_session(&id, opts)
+                tokio::runtime::Handle::current()
+                    .block_on(client.open_session(&id, opts))
                     .map(|_| ())
                     .map_err(IntoServerError::into_server_error)
             })
@@ -246,8 +246,8 @@ impl SessionsOps for CoreSessions {
                     confirm: None,
                     caller: Caller::Elsewhere,
                 };
-                client
-                    .remove_session(&id, opts)
+                tokio::runtime::Handle::current()
+                    .block_on(client.remove_session(&id, opts))
                     .map(|_| ())
                     .map_err(IntoServerError::into_server_error)
             })

@@ -31,7 +31,7 @@ impl HasGlobalArgs for RmArgs {
     }
 }
 
-pub fn rm(args: RmArgs) -> Result<(), CmdError> {
+pub async fn rm(args: RmArgs) -> Result<(), CmdError> {
     let query = args.query.join(" ");
 
     let opts = RemoveSessionOpts::default().force(args.force);
@@ -58,7 +58,7 @@ pub fn rm(args: RmArgs) -> Result<(), CmdError> {
     // Git is opened at the session's own worktree, wherever this runs from:
     // a session of another repository is removed from its own. When the
     // query finds no one session, the cwd's client reports why.
-    let client = match client.context().sessions().find_one(&query) {
+    let client = match client.find_session(&query).await {
         Ok(session) if !session.is_stale() => args
             .global
             .client_in(&session.path)
@@ -66,17 +66,17 @@ pub fn rm(args: RmArgs) -> Result<(), CmdError> {
         _ => client,
     };
 
-    let output = match client.remove_session(&query, opts) {
+    let output = match client.remove_session(&query, opts).await {
         Ok(o) => o,
-        Err(e) => match &*e {
+        Err(e) => match &e {
             RemoveSessionError::Cancelled => {
                 println!("Aborted.");
                 return Ok(());
             }
-            RemoveSessionError::NotFound(q) => {
+            RemoveSessionError::NotFound { query: q } => {
                 bail!(CmdError::failed(format!("No session found matching '{q}'")));
             }
-            RemoveSessionError::Ambiguous(q, sessions) => {
+            RemoveSessionError::Ambiguous { query: q, sessions } => {
                 if sessions.len() > 5 {
                     bail!(CmdError::failed(format!(
                         "Too many sessions match '{q}'. Be more specific."
@@ -99,7 +99,11 @@ pub fn rm(args: RmArgs) -> Result<(), CmdError> {
                     "Unpushed commits found. Please push or stash them before removing the session."
                 ));
             }
-            _ => return Err(e.raise(CmdError::failed("Failed to remove session"))),
+            _ => {
+                return Err(e
+                    .raise()
+                    .raise(CmdError::failed("Failed to remove session")));
+            }
         },
     };
 

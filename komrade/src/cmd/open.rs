@@ -4,6 +4,7 @@ use crate::fmt::list::WriteList;
 use clap::Args;
 use komrade_machine::client::{OpenMode, OpenSessionOpts};
 use komrade_machine::prelude::*;
+use komrade_session::{FindSessionError, OpenSessionError as Refusal, Opened, Show};
 
 /// Arguments for the open command.
 #[derive(Args)]
@@ -21,7 +22,7 @@ impl HasGlobalArgs for OpenArgs {
     }
 }
 
-pub fn open(args: OpenArgs) -> Result<(), CmdError> {
+pub async fn open(args: OpenArgs) -> Result<(), CmdError> {
     let client = args
         .client()
         .or_raise(|| CmdError::failed("Failed to create client"))?;
@@ -37,10 +38,17 @@ pub fn open(args: OpenArgs) -> Result<(), CmdError> {
         ..OpenSessionOpts::default()
     };
 
-    let output = match client.open_session(&args.query, opts) {
+    let output = match client.open_session(&args.query, opts).await {
         Ok(o) => o,
-        Err(e) => match &*e {
-            OpenSessionError::Ambiguous(q, sessions) => {
+        Err(OpenSessionError::NotLoaded { reason }) => {
+            bail!(CmdError::failed(format!(
+                "Failed to read the sessions: {reason}"
+            )));
+        }
+        Err(OpenSessionError::Refused { error }) => match error {
+            Refusal::Unmatched {
+                error: FindSessionError::Ambiguous { query: q, sessions },
+            } => {
                 if sessions.len() > 5 {
                     bail!(CmdError::failed(format!(
                         "Too many sessions match '{q}'. Be more specific."
@@ -53,37 +61,52 @@ pub fn open(args: OpenArgs) -> Result<(), CmdError> {
                     "Multiple sessions match '{q}'. Be more specific:\n{list}"
                 )));
             }
-            OpenSessionError::NotFound(q) => {
+            Refusal::Unmatched {
+                error: FindSessionError::NotFound { query: q },
+            } => {
                 bail!(CmdError::failed(format!("No session found matching '{q}'")));
             }
-            OpenSessionError::Stale(session) => {
+            Refusal::Gone { id, path } => {
                 bail!(CmdError::failed(format!(
                     "Session '{}' is stale (worktree no longer exists at {})",
-                    session.short_id(),
-                    session.path.display()
+                    &id.as_str()[..8.min(id.as_str().len())],
+                    path.display()
                 )));
             }
-            OpenSessionError::PtyUnavailable => {
-                bail!(CmdError::failed("No PTY backend available"));
-            }
-            OpenSessionError::RespawnPtyFailed => {
+            Refusal::NotRestarted { .. } => {
                 bail!(CmdError::failed("Failed to restart the session"));
             }
-            OpenSessionError::SwitchFailed => {
+            Refusal::RestartedNotKept { reason, .. } => {
+                bail!(CmdError::failed(format!(
+                    "The session's tmux session was started again and runs, but the session could not be kept: {reason}"
+                )));
+            }
+            Refusal::TerminalsNotListed { reason, .. } => {
+                bail!(CmdError::failed(format!(
+                    "Failed to tell whether the session runs: {reason}"
+                )));
+            }
+            Refusal::NotShown {
+                how: Show::Switch, ..
+            } => {
                 bail!(CmdError::failed("Failed to switch to the session"));
             }
-            OpenSessionError::AttachFailed => {
+            Refusal::NotShown {
+                how: Show::Attach, ..
+            } => {
                 bail!(CmdError::failed("Failed to attach to the session"));
             }
         },
+        Err(error @ OpenSessionError::NotAnswered { .. }) => {
+            bail!(CmdError::failed(error.to_string()));
+        }
     };
 
-    if output.restarted {
-        let session = &output.session;
+    if let Opened::Restarted { session } = &output {
         println!(
             "Restarted session {} ({})",
             session.short_id(),
-            session.pty_name()
+            session.terminal()
         );
     }
 

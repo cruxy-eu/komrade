@@ -239,7 +239,7 @@ These rules keep what that gave a reader in one line, and give up the tree: wher
 
 - **The crates that use `exn` today drop it when [the plan](../plan.md) rewrites them.**
   They are a list in `cargo xtask`, and the list only shrinks: a crate leaves it when it is rewritten, and none is added.
-  Today they are `komrade`, `komrade-agent`, `komrade-daemon`, `komrade-factory`, `komrade_git`, `komrade_github`, `komrade_machine`, `komrade-net`, `komrade-orchestrator`, `komrade_pty`, `komrade_session`, `komrade_tmux`, `komrade_control_client`, `komrade_control_server`, `komrade_events`, `komrade_hq`, `komrade_review`, `komrade_review_client`, `komrade_review_git`, `komrade_review_github`, `komrade_review_memory`, `komrade_review_server`, `komrade_sessions_client`, `komrade_sessions_server` and `komrade_workspace_sqlite`.
+  Today they are `komrade`, `komrade-agent`, `komrade-daemon`, `komrade-factory`, `komrade_git`, `komrade_github`, `komrade_machine`, `komrade-net`, `komrade-orchestrator`, `komrade_pty`, `komrade_tmux`, `komrade_control_client`, `komrade_control_server`, `komrade_events`, `komrade_hq`, `komrade_review`, `komrade_review_client`, `komrade_review_git`, `komrade_review_github`, `komrade_review_memory`, `komrade_review_server`, `komrade_sessions_client`, `komrade_sessions_server` and `komrade_workspace_sqlite`.
 - **A few older crates break the rules without `exn`.**
   They are a second list, which only shrinks too: `komrade-api-client`, `komrade-counter`, `komrade-issue`, `komrade-session-picker` and `komrade-store-sqlite`, which the plan removes, and `komrade_dev` and `komrade_menubar`, which the plan rewrites.
 - **New crates follow these rules from the start.**

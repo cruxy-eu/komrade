@@ -106,6 +106,10 @@ pub enum OpenSessionError {
     /// Its tmux session was gone, and could not be started again.
     #[error("the session could not be started")]
     NotStarted,
+    /// Its tmux session was gone and was started again, and it runs; the session that names it could not be kept, and
+    /// it was not shown.
+    #[error("the session was started again, and could not be kept")]
+    StartedNotKept,
     /// No terminal shows tmux, so there is none to switch to the session.
     #[error("no terminal shows tmux")]
     NoTerminal,

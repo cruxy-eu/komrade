@@ -87,9 +87,9 @@ The menu bar item shows that, with what needs me, and its menu starts and stops 
 
 A session is a tmux session with my shell, in the directory of its [place](../domains/sessions.md#its-place), on the machine's default tmux server: a workspace, the home of a Komrade, or a plain directory for a free session.
 
-- **Proposed: one tmux session for each session**, named after its address in an order that tmux lists well: `komrade/fix-inbox/claude` for `claude@komrade/fix-inbox`.
+- **One tmux session for each session**, named after its address in an order that tmux lists well: `komrade/fix-inbox/claude` for `claude@komrade/fix-inbox`.
   Two panes of HQ then never fight over one tmux session's current window.
-  See [the open question](../open-questions.md#one-tmux-session-for-each-session).
+  Tom decided it on 2026-12-11: see [settled](../open-questions.md#by-tom-on-2026-12-11).
 - **A tmux session that komrade starts says what it is**, in its options: its place, the factory and the workspace or the Komrade, and the session's name.
   Its name is only what it is listed as.
   This replaces `@komrade_worktree`, which named a directory.

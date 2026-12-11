@@ -33,7 +33,7 @@ impl HasGlobalArgs for SessionStartArgs {
 
 /// Execute `komrade session start`.
 #[tracing::instrument(skip_all)]
-pub fn session_start(args: SessionStartArgs) -> Result<(), CmdError> {
+pub async fn session_start(args: SessionStartArgs) -> Result<(), CmdError> {
     let prompt = args.description.join(" ");
     let client = args
         .client()
@@ -50,11 +50,12 @@ pub fn session_start(args: SessionStartArgs) -> Result<(), CmdError> {
 
     let output = client
         .start_session(&prompt, opts)
+        .await
         .or_raise(|| CmdError::failed("Failed to start session"))?;
 
     println!("Created session at: {}", output.session.path.display());
     println!("Session ID: {}", output.session.short_id());
-    println!("tmux session: {}", output.session.pty_name());
+    println!("tmux session: {}", output.session.terminal());
 
     Ok(())
 }

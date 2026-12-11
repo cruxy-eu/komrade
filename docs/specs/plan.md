@@ -212,6 +212,10 @@ Delivers:
   Its git parts go to `komrade_workspaces_git` in [step A4](#a4-workspaces-the-core).
 - The CLI and `komrade-daemon` carry on over the new core: `komrade session` and `open-session` behave as before.
 
+Every session that this step knows is a free one, in the worktree it was started for: no workspace and no Komrade exists yet.
+The place of a session and its name in its place come with [A5](#a5-the-feature-and-the-host), where a session is first started in a workspace, and the agent in it and its status with [B1](#b1-hooks-and-status), which brings `komrade_agents` and the hooks that report it.
+Attaching to a terminal as a stream of bytes and typing a line into one come with [A7](#a7-the-terminal-in-hq).
+
 Depends on: A1b.
 
 ### A5. The feature and the host
@@ -219,7 +223,7 @@ Depends on: A1b.
 Delivers:
 
 - `komrade_workspaces_api`, `komrade_workspaces_server`, `komrade_workspaces_client`: the feature `workspaces`, with the tree of every factory as live state.
-- The feature [`sessions`](domains/sessions.md) grows on `komrade_sessions_api`, `komrade_sessions_server` and `komrade_sessions_client`, which exist and serve `open-session`, over the core of [step A4b](#a4b-sessions-the-core): starting, ending and renaming a session in a workspace or in a plain directory, a free session, and the sessions of the machine as live state.
+- The feature [`sessions`](domains/sessions.md) grows on `komrade_sessions_api`, `komrade_sessions_server` and `komrade_sessions_client`, which exist and serve `open-session`, over the core of [step A4b](#a4b-sessions-the-core): the place of a session and its name in its place, starting, ending and renaming a session in a workspace or in a plain directory, a free session, and the sessions of the machine as live state.
 - `komrade_host`, which mounts fleet, workspaces, sessions and review, runs the reconcile loop of this machine on `kibernetika_controller_runtime`, and routes their events: a workspace that was made asks `sessions` for its first session. `komrade-daemon` leaves.
 - Review's rows are the workspaces, and the sessions are listed under them, each stated by its feature through the routing. The inbox groups by factory.
 - `komrade-dev` seeds factories, workspaces and sessions.

@@ -185,14 +185,14 @@ async fn main() -> ExitCode {
     match cli.command {
         Commands::Init { args } => run(cmd::init(args)),
         Commands::Start { args } => run(cmd::start(args).await),
-        Commands::Stop { args } => run(cmd::stop(args)),
+        Commands::Stop { args } => run(cmd::stop(args).await),
         Commands::StopAsk { args } => cmd::stop_ask(args),
         Commands::Session { command } => match command {
-            SessionCommands::Start { args } => run(cmd::session_start(args)),
+            SessionCommands::Start { args } => run(cmd::session_start(args).await),
             SessionCommands::List { args } => run(cmd::list(args).await),
-            SessionCommands::Prune { args } => run(cmd::prune(args)),
-            SessionCommands::Rm { args } => run(cmd::rm(args)),
-            SessionCommands::Open { args } => run(cmd::open(args)),
+            SessionCommands::Prune { args } => run(cmd::prune(args).await),
+            SessionCommands::Rm { args } => run(cmd::rm(args).await),
+            SessionCommands::Open { args } => run(cmd::open(args).await),
             SessionCommands::Pick { args } => run(cmd::pick(args).await),
         },
         Commands::Daemon { args, command } => match command {

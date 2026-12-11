@@ -22,20 +22,18 @@ impl HasGlobalArgs for PruneArgs {
     }
 }
 
-pub fn prune(args: PruneArgs) -> Result<(), CmdError> {
+pub async fn prune(args: PruneArgs) -> Result<(), CmdError> {
     let client = args
         .client()
         .or_raise(|| CmdError::failed("Failed to create client"))?;
     let opts = PruneSessionsOpts::default().dry_run(args.dry_run);
-    let output = match client.prune_sessions(opts) {
+    let output = match client.prune_sessions(opts).await {
         Ok(o) => o,
-        Err(e) => match &*e {
-            PruneSessionsError::Cancelled => {
-                println!("Aborted.");
-                return Ok(());
-            }
-            err => bail!(CmdError::failed(err.to_string())),
-        },
+        Err(PruneSessionsError::Cancelled) => {
+            println!("Aborted.");
+            return Ok(());
+        }
+        Err(err) => bail!(CmdError::failed(err.to_string())),
     };
 
     if output.sessions.is_empty() {

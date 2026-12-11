@@ -8,6 +8,27 @@ pub struct PickerSession {
     pub session: Session,
     /// Its tmux session is running.
     pub live: bool,
+    /// Whether its worktree is there.
+    pub directory: Directory,
+}
+
+/// Whether the directory of a session is there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Directory {
+    Present,
+    /// Its worktree is gone: the session is stale.
+    Gone,
+}
+
+impl Directory {
+    /// Whether `path` is there now.
+    pub fn at(path: &Path) -> Self {
+        if path.exists() {
+            Self::Present
+        } else {
+            Self::Gone
+        }
+    }
 }
 
 impl PickerSession {
@@ -371,7 +392,7 @@ impl Rows {
                     session: index,
                 },
             ));
-            if !entry.session.is_stale() {
+            if entry.directory == Directory::Present {
                 builder.offer_create_from(group, &entry.session.path, CreateFromRank::LiveSession);
             }
         }
@@ -500,8 +521,14 @@ mod tests {
 
     fn session(path: &str, branch: &str) -> PickerSession {
         PickerSession {
-            session: Session::builder().path(path).branch(branch).build(),
+            session: Session::builder()
+                .id(path)
+                .path(path)
+                .branch(branch)
+                .created_at(Default::default())
+                .build(),
             live: false,
+            directory: Directory::at(Path::new(path)),
         }
     }
 

@@ -1,0 +1,40 @@
+//! The sessions of one machine, sans-IO: the core of the feature `sessions`.
+//!
+//! [`Sessions`] is the state machine: it takes what happened ([`Input`]) and returns what should happen
+//! ([`Output`]), and carries none of it out.
+//! What opening a session means, matching a loose query to a session ([`SessionMatch`]) and the names of the
+//! terminals it hands out ([`TerminalName`]) are decided here.
+//! [`SessionStore`] and [`Terminals`] are its contracts, which the edge calls: `komrade_session_files` keeps the
+//! records, and `komrade_machine` runs the terminals. Behind the feature `memory`, both live in memory.
+//!
+//! It reads no file, starts no process, asks no clock and names no tmux.
+
+mod contracts;
+mod lobby;
+mod matcher;
+#[cfg(feature = "memory")]
+mod memory;
+mod owner;
+mod place;
+mod session;
+mod sessions;
+mod terminal;
+
+pub use contracts::{
+    AnnounceError, EndTerminalError, ListTerminalsError, Runs, SendClientsError, SessionStore,
+    SessionStoreError, Show, ShowTerminalError, StartTerminal, StartTerminalError, Terminals,
+};
+pub use komrade_kernel::SessionId;
+pub use lobby::{Bulletin, Lobby, Shift};
+pub use matcher::SessionMatch;
+#[cfg(feature = "memory")]
+pub use memory::{MemorySessionStore, MemoryTerminals, TerminalCall};
+pub use owner::Owner;
+pub use place::Place;
+pub use session::{Session, SessionBuilder};
+pub use sessions::{
+    Answer, Caller, EndSessionError, EnterLobby, FindSessionError, ForgetSessionsError, Input,
+    LiveTerminals, OpenSessionError, Opened, OrphanSessionError, Output, RefusedRequest, Request,
+    Sessions, SessionsEvent, Sight, StartSession, StartSessionError, TerminalState, Ticket,
+};
+pub use terminal::TerminalName;

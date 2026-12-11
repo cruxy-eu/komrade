@@ -40,7 +40,7 @@ pub struct StopAskArgs {
     pub unpushed: bool,
 }
 
-pub fn stop(args: StopArgs) -> Result<(), CmdError> {
+pub async fn stop(args: StopArgs) -> Result<(), CmdError> {
     let client = args
         .client()
         .or_raise(|| CmdError::failed("Failed to create client"))?;
@@ -49,7 +49,7 @@ pub fn stop(args: StopArgs) -> Result<(), CmdError> {
     // session may have left it for another directory, even another
     // repository. When the session is not found, the cwd's client reports
     // why.
-    let client = match client.session_of(&caller) {
+    let client = match client.session_of(&caller).await {
         Ok(session) if !session.is_stale() => args
             .global
             .client_in(&session.path)
@@ -69,31 +69,36 @@ pub fn stop(args: StopArgs) -> Result<(), CmdError> {
         }))
     };
 
-    let stopped = match client.stop_session(StopSessionOpts {
-        caller,
-        when_work_would_be_lost,
-    }) {
+    let stopped = match client
+        .stop_session(StopSessionOpts {
+            caller,
+            when_work_would_be_lost,
+        })
+        .await
+    {
         Ok(stopped) => stopped,
-        Err(e) => match &*e {
-            StopSessionError::OutsideAnySession => bail!(CmdError::failed(
-                "Komrade, you are in no tmux session. `komrade stop` stops the session you are in; \
-                 `komrade session rm` removes any other."
-            )),
-            StopSessionError::NotAKomradeSession(name) => bail!(CmdError::failed(format!(
-                "Komrade, the tmux session `{name}` is none of komrade's. There is nothing to stop."
-            ))),
-            StopSessionError::Cancelled => {
-                println!("The session is spared, Komrade. Its work stays where it is.");
-                return Ok(());
-            }
-            _ => return Err(e.raise(CmdError::failed("Failed to stop the session"))),
-        },
+        Err(StopSessionError::OutsideAnySession) => bail!(CmdError::failed(
+            "Komrade, you are in no tmux session. `komrade stop` stops the session you are in; \
+             `komrade session rm` removes any other."
+        )),
+        Err(StopSessionError::NotAKomradeSession { name }) => bail!(CmdError::failed(format!(
+            "Komrade, the tmux session `{name}` is none of komrade's. There is nothing to stop."
+        ))),
+        Err(StopSessionError::Cancelled) => {
+            println!("The session is spared, Komrade. Its work stays where it is.");
+            return Ok(());
+        }
+        Err(e) => {
+            return Err(e
+                .raise()
+                .raise(CmdError::failed("Failed to stop the session")));
+        }
     };
 
     // Seldom seen: the tmux session this runs in has ended by now.
     println!(
         "Komrade, the session `{}` is stopped. ☭",
-        stopped.session.pty_name()
+        stopped.session.terminal()
     );
     Ok(())
 }
@@ -105,7 +110,7 @@ fn ask(tmux: TmuxPtyBackend<TmuxContext>, session: &Session, at_risk: &AtRisk) -
         eprintln!("Komrade, the komrade binary cannot be found to ask. Use `komrade stop -f`.");
         return false;
     };
-    let name = session.pty_name();
+    let name = session.pty();
     let mut command = format!("{} stop-ask", lobby::quoted(&komrade));
     if at_risk.uncommitted_changes {
         command.push_str(" --uncommitted");

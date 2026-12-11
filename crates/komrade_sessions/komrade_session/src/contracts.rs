@@ -1,0 +1,142 @@
+//! What the sessions need from outside: a store for their records, and the terminals of the machine.
+//!
+//! The core calls neither: it says what to ask in its outputs, and the edge asks.
+//! The traits are there so that the edge and every implementation agree on the words.
+
+use std::collections::BTreeSet;
+use std::path::PathBuf;
+
+use komrade_kernel::SessionId;
+
+use crate::session::Session;
+use crate::terminal::TerminalName;
+
+/// Where the records of the sessions of this machine are kept, one for each session.
+pub trait SessionStore: Send + Sync {
+    /// Every record that is kept, the newest first. A record that cannot be read is left out.
+    fn load(&self) -> impl Future<Output = Result<Vec<Session>, SessionStoreError>> + Send;
+
+    /// Keeps `session`, in place of the record of the same ID.
+    fn save(&self, session: &Session)
+    -> impl Future<Output = Result<(), SessionStoreError>> + Send;
+
+    /// Removes the record of `id`. Removing one that is not kept changes nothing.
+    fn remove(&self, id: &SessionId) -> impl Future<Output = Result<(), SessionStoreError>> + Send;
+}
+
+/// Why the records of the sessions were not read or written.
+///
+/// All three fail in one way for the sessions, which then answer that what was asked did not happen.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("the sessions could not be read or written where they are kept: {reason}")]
+pub struct SessionStoreError {
+    pub reason: String,
+}
+
+/// The terminals of this machine: tmux sessions on its default server.
+pub trait Terminals: Send + Sync {
+    /// The names of the terminals that are alive.
+    fn live(
+        &self,
+    ) -> impl Future<Output = Result<BTreeSet<TerminalName>, ListTerminalsError>> + Send;
+
+    /// Starts a terminal, detached.
+    fn start(
+        &self,
+        start: &StartTerminal,
+    ) -> impl Future<Output = Result<(), StartTerminalError>> + Send;
+
+    /// Shows a terminal in my terminal client: switches the client to it, or attaches this terminal to it.
+    /// Attaching returns when I detach.
+    fn show(
+        &self,
+        name: &TerminalName,
+        how: Show,
+    ) -> impl Future<Output = Result<(), ShowTerminalError>> + Send;
+
+    /// Shows `to` in every client that shows `from`, so that ending `from` closes no terminal window.
+    fn send_clients(
+        &self,
+        from: &TerminalName,
+        to: &TerminalName,
+    ) -> impl Future<Output = Result<(), SendClientsError>> + Send;
+
+    /// Shows `lines` on the status line of a terminal, the first one stressed.
+    fn announce(
+        &self,
+        name: &TerminalName,
+        lines: &[String],
+    ) -> impl Future<Output = Result<(), AnnounceError>> + Send;
+
+    /// Ends a terminal, and what runs in it.
+    fn end(&self, name: &TerminalName)
+    -> impl Future<Output = Result<(), EndTerminalError>> + Send;
+}
+
+/// A terminal to start: my shell in a directory, or a command there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StartTerminal {
+    pub name: TerminalName,
+    pub directory: PathBuf,
+    pub runs: Runs,
+}
+
+/// What a terminal runs when it starts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Runs {
+    /// My shell, as tmux starts it for a session I make by hand.
+    Shell,
+    /// A command, and the terminal ends when it does.
+    Command { command: String },
+}
+
+/// How a terminal is shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Show {
+    /// My terminal client switches to it, and the call returns at once. From inside tmux, and from the daemon.
+    Switch,
+    /// This terminal attaches to it, until I detach. From outside tmux.
+    Attach,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("the terminals of this machine could not be listed: {reason}")]
+pub struct ListTerminalsError {
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("the terminal `{name}` could not be started: {reason}")]
+pub struct StartTerminalError {
+    pub name: TerminalName,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("the terminal `{name}` could not be shown: {reason}")]
+pub struct ShowTerminalError {
+    pub name: TerminalName,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("the clients of `{from}` could not be sent to `{to}`: {reason}")]
+pub struct SendClientsError {
+    pub from: TerminalName,
+    pub to: TerminalName,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("nothing could be announced on `{name}`: {reason}")]
+pub struct AnnounceError {
+    pub name: TerminalName,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("the terminal `{name}` could not be ended: {reason}")]
+pub struct EndTerminalError {
+    pub name: TerminalName,
+    pub reason: String,
+}
