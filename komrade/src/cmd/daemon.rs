@@ -18,7 +18,7 @@ use crate::cmd::service::UserServices;
 /// Arguments for the daemon command.
 #[derive(Args)]
 pub struct DaemonArgs {
-    /// Address for the HTTP API (and the console, with --console). The API has
+    /// Address for the HTTP API. The API has
     /// no authentication, so keep it on loopback unless other hosts must reach
     /// it. Machines are managed over the socket only.
     #[arg(long, env = "KOMRADE_LISTEN", default_value = "127.0.0.1:5667")]
@@ -28,19 +28,10 @@ pub struct DaemonArgs {
     #[arg(long, env = "KOMRADE_SOCKET")]
     pub socket: Option<PathBuf>,
 
-    /// Also serve the web console. Off by default: the daemon is API-only.
-    #[arg(long, env = "KOMRADE_CONSOLE")]
-    pub console: bool,
-
     /// Also run the orchestrator, which works the board's issues in sessions
     /// on this machine. Off by default.
     #[arg(long, env = "KOMRADE_ORCHESTRATOR")]
     pub orchestrator: bool,
-
-    /// Directory holding a built console bundle to serve with --console,
-    /// overriding the embedded one.
-    #[arg(long, env = "KOMRADE_ASSETS")]
-    pub assets: Option<PathBuf>,
 }
 
 impl DaemonArgs {
@@ -55,15 +46,8 @@ impl DaemonArgs {
             args.push("--socket".to_string());
             args.push(socket.to_string_lossy().into_owned());
         }
-        if self.console {
-            args.push("--console".to_string());
-        }
         if self.orchestrator {
             args.push("--orchestrator".to_string());
-        }
-        if let Some(assets) = &self.assets {
-            args.push("--assets".to_string());
-            args.push(assets.to_string_lossy().into_owned());
         }
         args
     }
@@ -222,8 +206,6 @@ pub async fn daemon(args: DaemonArgs) -> Result<(), CmdError> {
     let opts = ServeOpts {
         listen: args.listen,
         socket,
-        console: args.console,
-        assets: args.assets,
     };
     let control = review::control(
         &dirs.config_file(),
@@ -280,9 +262,7 @@ mod tests {
         DaemonArgs {
             listen: "127.0.0.1:5667".parse().unwrap(),
             socket: None,
-            console: false,
             orchestrator: false,
-            assets: None,
         }
     }
 
@@ -299,9 +279,7 @@ mod tests {
         let args = DaemonArgs {
             listen: "0.0.0.0:9000".parse().unwrap(),
             socket: Some(PathBuf::from("/run/k.sock")),
-            console: true,
             orchestrator: true,
-            assets: Some(PathBuf::from("/srv/console")),
         };
 
         assert_eq!(
@@ -312,10 +290,7 @@ mod tests {
                 "0.0.0.0:9000",
                 "--socket",
                 "/run/k.sock",
-                "--console",
                 "--orchestrator",
-                "--assets",
-                "/srv/console",
             ]
         );
     }

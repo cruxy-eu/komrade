@@ -1,5 +1,3 @@
-console_bundle := justfile_directory() / "target/dx/komrade-console/debug/web/public"
-
 # komrade HQ and its features, each with its view
 hq_with_views := "--package komrade_hq --package komrade_hq_inbox --package komrade_hq_change --features komrade_hq_inbox/ui,komrade_hq_change/ui"
 
@@ -46,11 +44,11 @@ hq-checks:
     cargo clippy {{hq_with_views}} --package komrade_hq_theme --all-targets
     cargo test {{hq_with_views}}
 
-# Install komrade with the release console embedded
-install: console-release
-    cargo install --path komrade --features embed-console
+# Install komrade
+install:
+    cargo install --path komrade
 
-# Install komrade and restart its services on the new binaries: here with the console embedded, or on `host` over ssh without it (`just deploy devbox`)
+# Install komrade and restart its services on the new binaries: here, or on `host` over ssh (`just deploy devbox`)
 deploy host="":
     #!/usr/bin/env bash
     set -euo pipefail
@@ -80,26 +78,10 @@ deploy host="":
         $services
     EOF
 
-# Build the console WASM bundle (debug)
-console:
-    dx build --package komrade-console --web
-
-# Build the console WASM bundle (release, the one `embed-console` embeds)
-console-release:
-    dx build --package komrade-console --web --release
-
-# Dev daemon with seeded sessions and an in-memory store, API only
-dev-api *args:
+# Dev daemon with seeded sessions and an in-memory store (default http://127.0.0.1:5667)
+dev *args:
     cargo run -p komrade-dev -- {{args}}
 
-# Build the console, then serve it + the dev daemon (default http://127.0.0.1:5667)
-dev *args: console
-    KOMRADE_ASSETS="{{console_bundle}}" cargo run -p komrade-dev -- {{args}}
-
-# Build the console, then run `komrade daemon` with the console and the orchestrator over your real sessions (default http://127.0.0.1:5667)
-run *args: console
-    KOMRADE_ASSETS="{{console_bundle}}" cargo run --bin komrade -- daemon --console --orchestrator {{args}}
-
-# Hot-reloading console dev server (UI only — no API; proxies /api to the daemon on :5667)
-serve-console:
-    dx serve --package komrade-console --web
+# Run `komrade daemon` with the orchestrator over your real sessions (default http://127.0.0.1:5667)
+run *args:
+    cargo run --bin komrade -- daemon --orchestrator {{args}}

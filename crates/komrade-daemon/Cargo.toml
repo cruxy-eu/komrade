@@ -5,12 +5,7 @@ edition.workspace = true
 authors.workspace = true
 license.workspace = true
 rust-version.workspace = true
-description = "The komrade daemon: adapters, serving and the embedded console"
-
-[features]
-# Embed the release console bundle into the binary. Build it first with
-# `dx build --package komrade-console --web --release`.
-embed-console = ["dep:rust-embed"]
+description = "The komrade daemon: adapters and serving"
 
 [dependencies]
 komrade-api-server.workspace = true
@@ -49,7 +44,6 @@ tower-http.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
 tracing.workspace = true
 dirs.workspace = true
-rust-embed = { workspace = true, optional = true }
 
 [dev-dependencies]
 # The git backend in memory, for the branches a clone reads.
