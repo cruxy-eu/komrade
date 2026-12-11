@@ -6334,6 +6334,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "komrade_fleet"
+version = "0.1.0"
+dependencies = [
+ "komrade_kernel",
+ "thiserror 2.0.17",
+]
+
+[[package]]
 name = "komrade_git"
 version = "0.1.0"
 dependencies = [

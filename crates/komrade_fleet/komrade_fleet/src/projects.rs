@@ -1,0 +1,303 @@
+//! How the projects of a machine's configuration become factories, once, when a daemon first makes its directory.
+//!
+//! A project of `[projects.<name>]` names directories; a factory names repositories.
+//! The edge finds the clones in a project's directories and reads the repository that each one's `origin` names,
+//! and hands that in as a [`ProjectFound`]. What becomes of it is decided here: the project's name and aliases, if
+//! they are names of factories, and the repositories of its clones, with the one it names as its `repo`.
+//!
+//! The clones themselves, with their paths, are what a machine learns of the clones it has
+//! (step A4 of the plan): this module hands them on and keeps none of them.
+
+use std::collections::BTreeSet;
+use std::path::PathBuf;
+
+use komrade_kernel::{FactoryName, FactoryNameError, Repository};
+
+use crate::directory::DeclareFactoryError;
+
+/// One project of the configuration, with what the edge found in its directories.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectFound {
+    /// The name of `[projects.<name>]`, as it is written.
+    pub name: String,
+    /// Its `aliases`, as they are written.
+    pub aliases: Vec<String>,
+    /// The repository it names as its `repo`, when it names one that is a repository.
+    pub repository: Option<Repository>,
+    /// Every clone in its directories, of which `origin` names a repository.
+    pub clones: Vec<FoundClone>,
+}
+
+/// A clone that the edge found in the directories of a project.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct FoundClone {
+    /// Its directory: the main checkout, or the git directory of a bare clone.
+    pub path: PathBuf,
+    /// The repository that its `origin` names.
+    pub repository: Repository,
+}
+
+/// Why a project, or a name of one, did not become part of a factory.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum LeftOut {
+    /// The project's name is no name of a factory, so the project is left out.
+    #[error("the project `{project}` is left out: {error}")]
+    Name {
+        project: String,
+        error: FactoryNameError,
+    },
+    /// An alias is no name of a factory, so it is left out of the factory.
+    #[error("the alias `{alias}` of the project `{project}` is left out: {error}")]
+    Alias {
+        project: String,
+        alias: String,
+        error: FactoryNameError,
+    },
+    /// An alias is the name or an alias of a factory before it, so it is left out of this one.
+    #[error(
+        "the alias `{alias}` of the project `{project}` is left out: it is the factory `{factory}`'s"
+    )]
+    AliasTaken {
+        project: String,
+        alias: FactoryName,
+        factory: FactoryName,
+    },
+    /// Another project is called the same as a factory, or an alias of one, before it, so the project is left out.
+    #[error("the project `{project}` is left out: its name is the factory `{factory}`'s")]
+    NameTaken {
+        project: String,
+        factory: FactoryName,
+    },
+    /// No clone in the project's directories has an `origin` that names a repository, and it names no `repo`.
+    #[error("the project `{project}` is left out: no clone in its directories names a repository")]
+    NoRepository { project: String },
+    /// The factory of the project could not be declared in the directory.
+    #[error("the project `{project}` is left out: {error}")]
+    NotDeclared {
+        project: String,
+        error: DeclareFactoryError,
+    },
+}
+
+/// What a factory of a project is: its name, its aliases and its repositories, before it has a hub.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FactoryOfProject {
+    pub name: FactoryName,
+    pub aliases: BTreeSet<FactoryName>,
+    pub repositories: BTreeSet<Repository>,
+}
+
+/// What the projects become: a factory for each project that can be one, and what was left out, and why.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FromProjects {
+    pub factories: Vec<FactoryOfProject>,
+    pub left_out: Vec<LeftOut>,
+}
+
+/// The factory of each of `projects`, in their order: a project whose name was taken by one before it is left out,
+/// and so is an alias.
+pub fn factories_of(projects: &[ProjectFound]) -> FromProjects {
+    let mut from = FromProjects::default();
+    for project in projects {
+        let name = match FactoryName::new(&project.name) {
+            Ok(name) => name,
+            Err(error) => {
+                from.left_out.push(LeftOut::Name {
+                    project: project.name.clone(),
+                    error,
+                });
+                continue;
+            }
+        };
+        if let Some(owner) = owner(&from.factories, &name) {
+            from.left_out.push(LeftOut::NameTaken {
+                project: project.name.clone(),
+                factory: owner.clone(),
+            });
+            continue;
+        }
+        let repositories: BTreeSet<Repository> = project
+            .clones
+            .iter()
+            .map(|clone| clone.repository.clone())
+            .chain(project.repository.clone())
+            .collect();
+        if repositories.is_empty() {
+            from.left_out.push(LeftOut::NoRepository {
+                project: project.name.clone(),
+            });
+            continue;
+        }
+        let mut aliases = BTreeSet::new();
+        for alias in &project.aliases {
+            let alias = match FactoryName::new(alias) {
+                Ok(alias) => alias,
+                Err(error) => {
+                    from.left_out.push(LeftOut::Alias {
+                        project: project.name.clone(),
+                        alias: alias.clone(),
+                        error,
+                    });
+                    continue;
+                }
+            };
+            if alias == name {
+                continue;
+            }
+            match owner(&from.factories, &alias) {
+                Some(owner) => from.left_out.push(LeftOut::AliasTaken {
+                    project: project.name.clone(),
+                    alias,
+                    factory: owner.clone(),
+                }),
+                None => {
+                    aliases.insert(alias);
+                }
+            }
+        }
+        from.factories.push(FactoryOfProject {
+            name,
+            aliases,
+            repositories,
+        });
+    }
+    from
+}
+
+/// The factory among `factories` that `name` is the name or an alias of.
+fn owner<'a>(factories: &'a [FactoryOfProject], name: &FactoryName) -> Option<&'a FactoryName> {
+    factories
+        .iter()
+        .find(|factory| &factory.name == name || factory.aliases.contains(name))
+        .map(|factory| &factory.name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn repository(text: &str) -> Repository {
+        text.parse().expect("a repository")
+    }
+
+    fn name(text: &str) -> FactoryName {
+        FactoryName::new(text).expect("a factory name")
+    }
+
+    fn clone(path: &str, repository_text: &str) -> FoundClone {
+        FoundClone {
+            path: PathBuf::from(path),
+            repository: repository(repository_text),
+        }
+    }
+
+    fn project(called: &str, aliases: &[&str], clones: Vec<FoundClone>) -> ProjectFound {
+        ProjectFound {
+            name: called.to_owned(),
+            aliases: aliases.iter().map(|alias| (*alias).to_owned()).collect(),
+            repository: None,
+            clones,
+        }
+    }
+
+    #[test]
+    fn a_project_becomes_a_factory_of_the_repositories_of_its_clones() {
+        let work = project(
+            "work",
+            &["w"],
+            vec![
+                clone("/git/work/api", "github.com/acme/api"),
+                clone("/git/work/web", "github.com/acme/web"),
+                clone("/git/work/api-2", "github.com/acme/api"),
+            ],
+        );
+
+        let from = factories_of(&[work]);
+
+        assert_eq!(
+            from,
+            FromProjects {
+                factories: vec![FactoryOfProject {
+                    name: name("work"),
+                    aliases: BTreeSet::from([name("w")]),
+                    repositories: BTreeSet::from([
+                        repository("github.com/acme/api"),
+                        repository("github.com/acme/web")
+                    ]),
+                }],
+                left_out: vec![],
+            }
+        );
+    }
+
+    #[test]
+    fn the_repo_of_a_project_is_one_of_its_repositories_also_with_no_clone() {
+        let gmq = ProjectFound {
+            repository: Some(repository("github.com/cruxy/gaslightmq")),
+            ..project("gmq", &[], vec![])
+        };
+
+        let from = factories_of(&[gmq]);
+
+        assert_eq!(
+            from.factories[0].repositories,
+            BTreeSet::from([repository("github.com/cruxy/gaslightmq")])
+        );
+    }
+
+    #[test]
+    fn what_cannot_be_a_factory_is_left_out_and_said() {
+        let projects = [
+            project(
+                "komrade",
+                &["kp", "Bad_Alias"],
+                vec![clone("/k", "github.com/cruxy-eu/komrade")],
+            ),
+            project("Work", &[], vec![clone("/w", "github.com/acme/api")]),
+            project("kp", &[], vec![clone("/kp", "github.com/acme/kp")]),
+            project(
+                "gmq",
+                &["kp"],
+                vec![clone("/g", "github.com/cruxy/gaslightmq")],
+            ),
+            project("empty", &[], vec![]),
+        ];
+
+        let from = factories_of(&projects);
+
+        assert_eq!(
+            from.factories
+                .iter()
+                .map(|factory| &factory.name)
+                .collect::<Vec<_>>(),
+            [&name("komrade"), &name("gmq")]
+        );
+        assert_eq!(from.factories[1].aliases, BTreeSet::new());
+        assert_eq!(
+            from.left_out,
+            [
+                LeftOut::Alias {
+                    project: "komrade".into(),
+                    alias: "Bad_Alias".into(),
+                    error: FactoryName::new("Bad_Alias").expect_err("no name"),
+                },
+                LeftOut::Name {
+                    project: "Work".into(),
+                    error: FactoryName::new("Work").expect_err("no name"),
+                },
+                LeftOut::NameTaken {
+                    project: "kp".into(),
+                    factory: name("komrade"),
+                },
+                LeftOut::AliasTaken {
+                    project: "gmq".into(),
+                    alias: name("kp"),
+                    factory: name("komrade"),
+                },
+                LeftOut::NoRepository {
+                    project: "empty".into(),
+                },
+            ]
+        );
+    }
+}
