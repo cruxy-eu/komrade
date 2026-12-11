@@ -29,12 +29,13 @@ It holds what I look at, and this document describes that: the concepts of the a
 
 | Part | Shows |
 |---|---|
+| **Title bar** | Where the selection is, the [refresh](#connection) button, and how the stream of review stands. |
 | **Sidebar** | The [places](#places), and under them the [inbox](changes.md#inbox) of review as a tree: factory, workspace, its stack and its sessions. See [the sidebar](#the-sidebar). There is no other navigation. |
-| **Strip** | Everything about the selected workspace that is not its content, on one line: its name, the branch it has checked out and its base, the number, the title and the state of its pull request, whether it is a draft, its checks and whether that is old, its position in its stack, and how many sessions it has. Later, my last verdict. With machines hidden, it names no machine. |
+| **Strip** | Everything about the selected workspace that is not its content, on one line: its name, the branch it has checked out and its base, the number, the title and the state of its pull request, whether it is a draft, its checks and whether that is old, its position in its stack, and how many sessions it has. Today it names the [session of the selected row](#the-session-of-a-change) by the name of its tmux session. Later, my last verdict. With machines hidden, it names no machine. |
 | **Tabs** | What I see of the selected workspace: [its terminals, its changes, its Walkie Talkie and its tasks](#the-tabs-of-a-workspace), each with a count. |
 | **Terminal panes** | Under Terminals: the sessions of the selected workspace, side by side. See [terminal panes](#terminal-panes). |
 | **File tree** | Under Changes: the files of the change, new ones first, with what is viewed. |
-| **Code** | Under Changes: the [diff](reviewing.md#diff) of one file. It gets all the room that is left. |
+| **Code** | Under Changes: the [diff](reviewing.md#diff) of one file, or of [every file](#every-file) one after the other. It gets all the room that is left. |
 | **Overview** | The description, the stack and the timeline. It slides over the code and goes away again. |
 | **Hints** | The keys that work right now. |
 
@@ -86,22 +87,109 @@ komrade  kp                                     5     a factory, its alias, and 
 
 The glyph of a workspace is its roll-up: the status of the session that needs me most.
 
+### The inbox list
+
+The sidebar is the list of the inbox.
+The app arranges what the inbox hands it: it orders the items, and leaves out the ones a filter does not keep.
+An item is a row of a group, a workspace of a factory, with everything under it, and it is judged whole.
+
+```text
+Unread 3   All 4                                  ⌕  ≡     ≡ is Display options. It is lit while it leaves something out.
+
+komrade  kp                                                the factory with the newest item comes first
+  ◐ fix-inbox  #131                           ● 2    3 min   the agent just committed
+      #130 the branch below it                1/2            its stack moves with it, whole
+  ✓ journal-first-slice  #128 draft           ●      2 h
+  #137 asks for my review                     ●      yesterday   a change with no workspace
+
+gmq
+  scratch                                            4 days   read, so only under All
+
+17 not shown: no change in the last week · 4 unread        the last line. I can select it: Enter widens to the last month.
+```
+
 - **The default order is by what needs me.**
   In a factory, the workspaces that need me come first, then the ones that are done and unread, then the ones that work, then the rest.
   That is the order of the [roll-up](workspaces.md#status).
-- **Factories come in the order I worked.**
-  The factory of the workspace I opened last is first, and the other factories follow in the order review lists them.
+- **Among the same, the newest comes first.**
+  The item that moved last is on top: the one with the newest [`changed_at`](changes.md#the-last-activity-of-an-item).
+  Two that moved at the same moment are listed by their title, and an item with no moment comes last.
+- **Factories come by their newest item.**
+  The factory with the newest item is first.
+  This takes the place of "factories come in the order I worked".
+- **Under an item nothing is ordered by time.**
+  A stack is in the order of its branches, as the inbox hands it over.
+- **The list moves when a message arrives, and never under a key.**
+  The selection stays on its item.
+- **My reading moves nothing.**
+  Opening an item is no activity, so the list does not move while I go through it.
 - **Recently opened comes on top.**
   The workspaces I opened last are listed once more above the factories, as many as a setting says.
   The app remembers them in a file of its own.
 - **`Unread` and `All` are two views of the same list.**
-  Unread keeps a stack whole when one change of it is unread.
+  An item is unread when its [`state`](changes.md#read-state) is `unread`.
+  `Unread` keeps an item when it is unread, or a row under it is, so a stack stays whole.
+  The numbers on `Unread` and `All` count what is listed.
+- **A dot marks an unread item**, with the number of `new` beside it when the item has one.
+  The app knows nothing of heads: it shows what the item says.
+- **Opening an item marks its change read**, when the [setting](#settings) says so.
+  The app sends `mark-read` with the commit of the head it follows the change with, or of the one head the change has.
 - **`/` searches by words in any order**, over the name of the workspace, its branches, the number, the title and the author of its pull requests, the titles of its sessions, and the name of the factory and its aliases.
   Factories stay visible while one of their rows matches.
   It is the rule of the session picker.
+  A search looks past the time filter of [Display options](#display-options), and marks what it found outside the window: I search for one thing by its name.
+- **A pull request with no workspace here is an item like any other**, in the factory of its repository.
 - **The sidebar says how current each of its sources is**: the workspaces, and each forge, `GitHub · as of 14:02`, or why it cannot be asked.
   An empty sidebar says why it is empty there.
   See [the sources of the inbox](changes.md#the-sources-of-the-inbox).
+
+## Display options
+
+Display options is one menu, opened from the header of the sidebar's list: a button at the right, next to the search button, with the filter icon.
+It is where version 1 of the mockup had its `Display` chip.
+Version 2 dropped the chip and still defines the icon, and neither draws the menu.
+
+Each line is a [setting](#settings) of the app, kept in `hq.toml`, so it is the same the next time I open the app.
+
+| In the menu | Values | Starts on | Means |
+|---|---|---|---|
+| Changed in | The last day, the last week, the last month, any time | The last week | An item is listed when its `changed_at` is that recent: 24 hours, 7 days or 30 days back from now. "Any time" leaves nothing out. |
+| Unread counts | What is pushed, what is here | What is pushed | Which [head](changes.md#heads) the read state of each item is worked out against. |
+| Show | Everything, only with a pull request | Everything | Whether an item with no pull request is listed. |
+| File tree | Beside the code, hidden | Beside the code | Whether the [file tree](#the-file-tree-hidden) is drawn; `⌥F` too, `⌘1` today. |
+| Files | One at a time, all one after the other | One at a time | Whether the code shows [every file](#every-file); `⌥A` too. |
+| Code size | Larger, smaller, actual size, with its size now in its title | 100% | How large the code is drawn; `⌘+`, `⌘−` and `⌘0` too. |
+
+The menu is drawn by the inbox, and its last three lines are the change's: the app hands them in, so neither feature names the other.
+
+- **"Changed in" stays in the app.**
+  The back end sends every item with its moment, and the app leaves out what is older than the window.
+  A window needs only a clock, and the back end has none: an item gets old with no event.
+  The app is handed the time with every key and every message, and judges the age then, so an item drops out a little late, and nothing ticks.
+- **"Unread counts" travels to the back end.**
+  The app follows [the inbox](../architecture/control-plane.md#the-live-state-of-the-inbox) for the head of this option, and the back end answers with one state for each item, worked out against that head.
+  When I change the option, the app lets go of the inbox it follows and follows the one for the other choice, which starts with a snapshot.
+  The stream of the change I look at is followed with the same choice, so the diff is of the head that the dot counted.
+- **Why it starts on what is pushed**: a checkout of mine that is behind its pull request would otherwise hide what was pushed, and a branch with no pull request uses its local head either way.
+- **Why a week to start on**: it is what I work on now, with a weekend in it.
+  A day empties the list every Monday, and a month keeps most of what I want gone.
+
+What the time filter leaves out, and how the list says so:
+
+| Rule | The app does |
+|---|---|
+| What is left out | An item whose last activity is older than "Changed in" says, and an item with no moment. |
+| A stack | Listed whole or left out whole, by the newest moment of anything in it. |
+| A factory with nothing left | Not listed, as with every filter. |
+| Unread | The time filter narrows `Unread` as it narrows `All`: an unread item is left out like any other. |
+| The item I am on | Never left out while it is selected. |
+| A search | Looks past the time filter, and marks what it found outside the window. |
+| How I see that items are left out | The button of Display options is lit, and the last line of the list says how many are not shown, why, and how many of them are unread: `17 not shown: no change in the last week · 4 unread`. |
+| The last line | I can select it, and Enter on it widens the window one step: from the last day to the last week, to the last month, to any time. |
+
+One filter means one thing.
+An item is unread because it moved, and a move is activity, so an unread item is in the window until I leave it for as long as the window is.
+The last line says that it is still there.
 
 ## Machines in the sidebar
 
@@ -200,6 +288,7 @@ It is built with the cargo feature `screenshot`, which is no part of the app tha
   The image has two pixels for each point, as on a Retina display.
 - **It shows the state it is asked for.**
   `--fixtures` shows the inbox that the app holds itself, `--keys` presses keys before the window is drawn, `--size` sets its size in points, and `--diff unified` or `--diff split` lays the diff out.
+  `--large`, with `--fixtures`, makes the change of the first row as large as a pull request gets: 1,000 files and 100,000 changed lines.
   Over a daemon, it waits two seconds for the inbox first.
 - **The same state draws the same image**, pixel for pixel, so two images that differ show a change.
 
@@ -222,6 +311,15 @@ Under Changes it is a change, and the file and the line I am at inside it.
 
 The file tree lists the files of the selected change under their folders, and the code shows the diff of the file I am at.
 
+- **The folders nest**, each under the folder that holds it, as in an editor.
+  A folder that holds one folder and no file is one row with it, as on a forge: `api/src` is one row while `api` holds nothing else, and two rows once it does.
+  Within a folder, its folders and files are in the order the patch first names each, and `N` and `P` go through the files in the order of the tree.
+- **A folder collapses and expands** with a click on its row, and `⇧X` collapses the folder of the file I am at, or expands the collapsed folder that holds it.
+  A collapsed folder stays as I left it while I look at other changes, and is not kept when the app quits.
+  The file I am at in a collapsed folder marks that folder.
+- **The tree follows the file I am at**: `N`, `P` and scrolling through every file expand the folders that hold the file they come to, and the tree scrolls it into sight.
+  A folder row shows no counts, as in the mockup: its files have theirs.
+
 - **A lockfile or a generated file starts collapsed**, as on a forge.
   A collapsed file shows its header, with what it gains and loses, and none of its lines.
   `X` shows its lines, and so does a click where they would be; `X` again hides them.
@@ -235,11 +333,74 @@ The file tree lists the files of the selected change under their folders, and th
 - **A long diff is drawn in one colour.**
   Reading code for the colours of its syntax takes longer the more code there is, and the window waits for it.
   The diff of one file is read up to 5000 lines, `HIGHLIGHTED_UP_TO_LINES`, and its head says so when it is longer.
-  The number is a constant until the settings exist, and a [setting](#settings) from then on.
+- **A column of line numbers is as wide as the widest number of its file**, and no wider.
+  A file that the change made has no column of old numbers, and one that it removed none of new numbers; in two columns, the side it has takes the row.
+- **A line is never wrapped**, and nothing offers to wrap it.
+  A line longer than the code is cut where the code ends, and the code scrolls sideways, with the trackpad or a wheel with shift, while the numbers stay where they are; in two columns both sides scroll together.
+  It scrolls up to the end of the longest line: of the file, or of the change when it shows every file, both counted when the files arrive, so nothing is measured while I scroll.
+  A file alone opens at the start of its lines.
+- **The code zooms**: `⌘+` and `⌘−` go through 70% to 200% of the size of the mockup, and `⌘0` goes back to it.
+  The size is a [setting](#settings), kept in `hq.toml`; it zooms the code and its numbers, and nothing else of the window.
+- **The code can be selected and copied**, as text in an editor.
+  A drag selects from where I pressed to where I let go, shift and a click runs the selection on to there, a double click selects a word and a triple click a line.
+  `⌘C` copies it, and `⌘A` selects every line of the code: of the file, or of every file.
+  A copy holds the code alone, its lines joined by a line break: no number, no sign and no header of a hunk.
+  In two columns a selection stays on the side it started on, old or new, as on a forge, and `⌘A` selects the new side.
+  Among every file a selection runs over as many files as I drag it over, and their heads and the notes of collapsed files add nothing.
+  The selection is the state's: from a row and a column to another, so a row scrolled out of sight stays selected and is copied, and scrolling sideways or zooming keeps it.
+  Anything that lays the code out anew ends it: another file alone, another layout, a file collapsed or expanded.
+  It is drawn behind the code in the token `selected_code`.
+  `--select 3:4..12:10`, or `old:3:4..12:10` in two columns, selects the code before the window is drawn into an image.
 - **The window does no more work than what I look at asks for.**
   What a change does to its files is worked out once, when the files arrive: the tree, and what each file and the whole change gain and lose.
+  Collapsing or expanding a folder costs one step for each row in sight.
   Going to another file lays out the diff of that file and nothing else, and a collapsed file is not laid out at all.
   The file tree and the code draw the rows that are in sight.
+
+### Every file
+
+The code shows the diff of one file, or of every file, one after the other in one scroll, as a forge shows a pull request.
+`⌥A` goes from one to the other, and so does the line Files of [Display options](#display-options).
+The choice is a [setting](#settings), kept in `hq.toml`.
+
+- **Each file is under its own head**: its path, what it gains and loses, and what became of it.
+  The head of the file whose lines are at the top stays at the top while I scroll through them.
+  A click on a head shows its lines or hides them.
+- **A file that shows no lines says why** in one line under its head: it is collapsed, it is no text, or no line of it changed.
+  A lockfile or a generated file starts collapsed here too, and `X` or a click shows its lines.
+- **`N`, `P` and a click in the tree scroll to the head of a file.**
+  The tree follows the file at the top as I scroll, and `N` and `P` go on from there.
+  `X` shows or hides the lines of the file at the top, and the code scrolls to its head; a click on a head further down leaves the scroll where it is.
+- **Unified and split both work**, and so does split when the code is wide enough.
+- **It stays smooth on a pull request of 1,000 files and 100,000 changed lines.**
+  When the files arrive, the rows that each file takes in one column and in two are counted, without laying anything out.
+  The code is rows of one height: where each file starts is worked out from those counts, and finding the file of a row is a search over those starts.
+  A file is laid out and coloured when a row of it comes in sight, and the code keeps the last 32 it coloured.
+  Going to a file moves where I am and nothing else; a layout or a fold works out where each file starts again, which costs one step for each file and nothing for each line.
+  The syntax of each file is read up to `HIGHLIGHTED_UP_TO_LINES` lines, as for one file.
+
+### The file tree hidden
+
+Today `⌘1` hides the file tree, and the code takes its width; `⌘1` again shows it.
+In the target the key is `⌥F`, because `⌘1` … `⌘9` give the keys to a [terminal pane](#terminal-panes).
+The line File tree of [Display options](#display-options) does the same.
+The choice is a [setting](#settings), kept in `hq.toml`.
+`N`, `P` and the hints still work while it is hidden.
+The dropdown of a hidden file tree in the strip is not built yet.
+
+## The session of a change
+
+Today the strip names the session of the selected row as tmux and the session picker name it, `widgets/one` or `gmq/main`, and never by its ID.
+A daemon that says no name has the ID shown instead.
+
+- **Today `T` or a click on it opens that session in my terminal.**
+  The app asks the [sessions](../architecture/control-plane.md#sessions) of the daemon to open it, and the daemon opens it as `komrade session open` does: the terminal that shows tmux switches to it, and `[terminal] focus` of my config brings that terminal to the front.
+  A session whose tmux session is gone is started again in its worktree first.
+- **A row without a session opens nothing**, and the hint `T` is shown only while the selected row has one.
+- **Opening is not undone**: it changes nothing that the app holds.
+- **In the target, a session runs in HQ.**
+  The strip says how many sessions the workspace has, and `T` goes to the [Terminals](#the-tabs-of-a-workspace) of the workspace, where each session is a [terminal pane](#terminal-panes).
+  Opening a session in my terminal leaves with the feature `sessions`, which `workspaces` replaces.
 
 ## Panels
 
@@ -249,7 +410,7 @@ Each one toggles with a key.
 | Panel | Key |
 |---|---|
 | Sidebar | `\` |
-| File tree | `⌥F` |
+| File tree | `⌥F`. Today `⌘1`, which the target gives to the [terminal panes](#terminal-panes). |
 | Overview | `I` |
 
 - **A setting decides the default, a key overrides it on the spot.**
@@ -273,7 +434,7 @@ It is one search field over three kinds of entries, in this order:
 
 | Kind | Entries |
 |---|---|
-| **Actions** | What I can do with the selected change: mark it seen, mark it unread, open it on its forge. Later: review, approve, request changes, open its session, send the review to its session, and merge it. |
+| **Actions** | What I can do with the selected change: mark it seen, mark it unread, open it on its forge, open its session. Later: review, approve, request changes, send the review to its session, and merge it. |
 | **Changes** | Every workspace and every change of the inbox, to go to. |
 | **Go to** | Places to go: a [place](#places), a view of the inbox such as *Needs my review*, a panel, the settings. |
 
@@ -296,11 +457,17 @@ The bindings are fixed in the first version.
 | `⌘[` / `⌘]` | Previous and next workspace |
 | `N` / `P` | Next and previous file |
 | `X` | Expand or collapse the file I am at |
+| `⇧X` | Collapse the folder of the file I am at, or expand it |
+| `⌥A` | One file or every file |
+| `⌘+` / `⌘−` / `⌘0` | Zoom the code in, out, and back to its size |
+| `⌘C` | Copy what I selected of the code |
+| `⌘A` | Select every line of the code |
+| `⌘R` | [Refresh](#connection): ask review to ask its forges now, also from the search field |
 | `/` | Search the sidebar |
 | `⌘K` | Command palette |
 | `⌘P` | Go to a file |
 | `\` | Toggle the sidebar |
-| `⌥F` | Toggle the file tree |
+| `⌥F` | Toggle the file tree. Today it is `⌘1` |
 | `I` | Toggle the overview |
 | `F` | Focus mode |
 | `V` | Mark the file as viewed |
@@ -310,7 +477,7 @@ The bindings are fixed in the first version.
 | `R` | I have seen this: set the seen mark. Later, finish the review |
 | `⇧A` | Approve, later |
 | `⇧R` | Request changes, later |
-| `T` | Go to the terminals of the workspace |
+| `T` | Go to the terminals of the workspace. Today: open the [session of the selected row](#the-session-of-a-change) in my terminal |
 | `⌘T` | Start a session in the workspace |
 | `⌘1` … `⌘9` | Give the keys to a terminal pane |
 | `⌘D` | Split the terminal pane |
@@ -372,15 +539,23 @@ The app keeps the settings in a file of its own, `hq.toml`, in komrade's configu
 | Sidebar while reading | Always shown, hidden when the code has focus, always hidden | Hidden when the code has focus |
 | Machines in the sidebar | Hidden, grouped by machine | Hidden |
 | File tree | Beside the code, hidden with a dropdown in the strip | Beside the code |
+| Files | One file, every file | One file |
+| Code size | 70% to 200% of the mockup | 100% |
 | Diff | Unified, split, split when wide enough | Split when wide enough |
 | Overview | Slides over the code, replaces it | Slides over the code |
 | Opening a change marks it read | Yes, or only once every file is viewed or I marked it seen | Yes |
 | Recently opened | How many workspaces are listed on top | 5 |
+| Changed in | The last day, the last week, the last month, any time | The last week |
+| Unread counts | What is pushed, what is here | What is pushed |
+| Show | Everything, only with a pull request | Everything |
 | `undo_depth` | How many steps the undo history holds | 100 |
 | Colours of the syntax | Up to how many lines the diff of one file is read for them | 5000 |
 
 Settings are the app's own.
 Review knows none of them: the app turns "opening marks it read" into the operation that [sets a read mark](reviewing.md#read-mark).
+Changed in, Unread counts and Show are the lines of [Display options](#display-options).
+File tree, Files and the code size, which are lines of Display options too, are kept under `[change]` in `hq.toml`, as `file_tree = "shown" | "hidden"`, `files = "one-file" | "all-files"` and `zoom = 110`, a percentage of the sizes `⌘+` and `⌘−` go through, each time a key or a click changes them.
+Review keeps none of them either: it hears which head counts with each follow, and never hears of the window of time.
 
 ## Connection
 
@@ -389,20 +564,29 @@ Review's are two kinds:
 
 | Stream | Followed | Says to review |
 |---|---|---|
-| The inbox | While the app has a window on the screen. | Someone looks: the feeds work. |
-| [One change](../architecture/control-plane.md#the-live-state-of-a-change) | While its row is selected: the review screen is about the selected row. | I look at this change: read its content, fetch its head, keep its pull request current. |
+| [The inbox](../architecture/control-plane.md#the-live-state-of-the-inbox), for the head that "Unread counts" names | While the app has a window on the screen. | Someone looks: the feeds work. This head counts as unread. |
+| [One change](../architecture/control-plane.md#the-live-state-of-a-change), with the same choice of head | While its row is selected: the review screen is about the selected row. | I look at this change: read its content, fetch its head, keep its pull request current. |
 
 - **Selecting a row that names a branch is following its change, and leaving the row ends the stream.**
   The app sends no operation for either.
   The screen is about the selected row, so the app follows the change that the selected row names, by the repository and the branch that are attached to it, and lets go of it when the selection leaves that row.
   A row that names no branch has no change, and nothing is followed for it.
+- **Changing "Unread counts" is following another inbox.**
+  The app lets go of the stream it has, and follows the one for the other head.
+  It sends no operation for it, and review keeps no such choice: two windows with two choices each get their own.
+- **The app listens to no event of the daemon.**
+  It follows streams, which carry state.
 - **The app never fetches.**
   It asks no forge and runs no git: review does both, and the app draws what its streams bring.
 - **The content of the open change arrives on its stream.**
   The app holds what each change said, so a change that I come back to is there at once, while its stream opens again.
 - **A stream of a change that ends by itself is opened again**, as the stream of the inbox is.
   A change that review does not know is not asked for again until I select its row anew.
-- **The app sends `refresh` when its window comes to the front**, and when I press its key.
+- **The app sends `refresh` when its window comes to the front**, and when I press its key, `⌘R`, or click its button.
+  The button sits in the title bar, beside how the stream of review stands, where the mockup puts the buttons of the window: a refresh is about that stream, and belongs to no feature.
+  Its icon turns from when the app sends `refresh` until review says how current its sources are, and for 15 seconds at most: a forge that fails as it failed before changes nothing on the stream, so the app cannot tell that it answered.
+  Any change of the sources ends the wait, also one of a source of rows.
+  While the stream is not live the icon is faint, and the app sends nothing: a stream that opens makes its daemon ask by itself.
   A forge that cannot tell komrade anything is asked then, and what it said before is shown with its age.
 - **The app asks for nothing by the clock.**
 
@@ -437,7 +621,7 @@ The app holds it as features, each a crate of its own that has its state and the
 
 | Feature | Crate | Holds |
 |---|---|---|
-| **The inbox** | `komrade_hq_inbox` | The rows of review as the tree of the sidebar, the selection, the search and the filter, and the strip of the selected row. |
+| **The inbox** | `komrade_hq_inbox` | The rows of review as the tree of the sidebar, in the order of what needs me and of their last activity, the selection, the search, `Unread` and `All`, the filters of Display options with what they leave out, the strip of the selected row, and the choice to open its session. |
 | **The change** | `komrade_hq_change` | What the selected row changes: its files as a tree, the file I am at, and the diff of that file in one column or two. |
 | **The terminal** | `komrade_hq_terminal` | The panes of the selected workspace, which of them has the keys, and the grid of each from a terminal emulator. |
 | **The Walkie Talkie** | `komrade_hq_mail` | The safehouses I am in, what waits for me, and what I answer. Also the Walkie Talkie of a workspace. |
@@ -455,7 +639,8 @@ The panels, focus mode, the palette, the undo history and the settings join it a
 - **Features never name each other.**
   What one says happened is an event, and `komrade_hq` routes it: when the inbox says that the selection came to another row, the change is told to show that row, and the terminal the sessions of its workspace.
   The shell is told which change the window looks at then, and asks for the stream of that change.
-  Both know the row by the name review gives it, a `RowId`, and its change by its repository and its branch, a `ChangeRef`: the shell holds those names, and no event carries a bare text or number.
+  Both know the row by the name the inbox gives it, a `RowId`, and its change by its repository and its branch, a `ChangeRef`: the shell holds those names, and no event carries a bare text or number.
+  The change keeps naming the row whose change it shows: it also shows a row that has no change, and it is the app's own state.
   The pull request of a change is no part of its name: it is what the stream of the change says, so a row that names a branch has a change whether a forge knows a pull request of it or not.
 - **A feature holds its own keys and its own hints**, in the words of the shell.
   The window asks each feature in turn what a key runs where the keys are, and no key is bound by two of them in one place.
@@ -478,14 +663,14 @@ The app holds one aggregate, and it is all in memory.
 | **Root** | `Hq`, in `komrade_hq`: the state of one window. It is the shell and every feature side by side: `Shell`, `InboxState`, `ChangeState` and the state of each other feature, each of its own crate. |
 | **Identifier** | The window. There is one. |
 | **Entities** | None. |
-| **Value objects** | In the shell: the screen in front, where the keys are, the state of the connection, and later the panels that are shown, focus mode, the state of the palette, the [undo history](#undo-and-redo). In the inbox: the selection, the search, the filter, and what review last sent, as the wire types hold it. In the change: the row it shows, what each row changes, the file I am at and how I want a diff laid out. In the terminal: the panes of the selected workspace and which has the keys. In each place: what it shows, and what is selected in it. |
+| **Value objects** | In the shell: the screen in front, where the keys are, the state of the connection, and later the panels that are shown, focus mode, the state of the palette, the [undo history](#undo-and-redo). In the inbox: the selection, the search, `Unread` or `All`, the window of time, whether only items with a pull request are shown, and what the inbox last sent, as the wire types hold it. In the change: the row it shows, what each row changes, the file I am at and how I want a diff laid out. In the terminal: the panes of the selected workspace and which has the keys. In each place: what it shows, and what is selected in it. |
 | **Store** | None. It is live state, and a window that opens again starts from what the stream brings. |
 
 Two small things outlive the window, and each is a root of its own:
 
 | Root | Holds | Kept by |
 |---|---|---|
-| `Settings` | The value of each setting. | `komrade_hq`, in `hq.toml`. It is read whole and written whole. |
+| `Settings` | The value of each setting, the lines of Display options among them. | `komrade_hq`, in `hq.toml`. It is read whole and written whole. |
 | `RecentlyOpened` | The workspaces I opened last, in order. | `komrade_hq`, in a file in the data directory, whole. |
 
 They are the app's own files, and no stores of the [archive](reviewing.md#the-archive): the archive belongs to a daemon, and the app reaches a daemon only through the control plane.
@@ -511,6 +696,9 @@ Decided:
 - A session with no agent is a terminal, and a workspace with no session is a row.
 - Selecting a row is looking at it: the app follows the change that the selected row names, and its content arrives on that stream.
 - Settings decide the defaults, and keys override them.
+- The sidebar is ordered by what needs me, and then by last activity, the newest first, and my reading is no activity.
+- Display options holds a time filter, "Changed in", which the app applies itself, which head counts as unread, which travels with the follow of the inbox, and the filter on pull requests.
+- The time filter narrows `Unread` and `All` alike, the last line of the list says what it leaves out, and a search looks past it.
 - Undo and redo work in memory, in the app, for what I set: marks and settings first, drafts later.
 - The first milestone is for looking: the inbox, the diff, the overview, the stacks and what is new since my last look.
   The keys of review feedback come with the second.

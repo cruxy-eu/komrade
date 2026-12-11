@@ -10,9 +10,9 @@ Each document in this directory describes one district from the [town plan](../t
 | [Orchestration](orchestration.md) | Mission, Task, Dispatch, Worker, Coordinator, Gate, Board, Tracker |
 | [Komrades](komrades.md) | Komrade, Home, Memory, Trigger, Wake |
 | [The journal](journal.md) | Entry, Actor, Kind, Fact, Traffic |
-| [Changes, stacks and the inbox](changes.md) | Change, Pull request, Summary, Draft, Stack, Position, Inbox, Row, Group, Old, Forge adapter, Feed, Delivery, Review's clone |
+| [Changes, stacks and the inbox](changes.md) | Change, Head, Pull request, Summary, Draft, Stack, Position, Inbox, Row, Item, Read state, Last activity, Group, Old, Forge adapter, Feed, Delivery, Review's clone |
 | [Reviewing](reviewing.md) | Mark, Read mark, Seen mark, Viewed mark, Content, Diff, New, Review, Verdict, Thread, Anchor, Suggestion, Outdated, Review log, Kept diff, Archive, Store |
-| [HQ](hq.md) | Sidebar, Pane, Place, Selection, Panel, Focus mode, Command palette, Keymap, Undo history, Setting |
+| [HQ](hq.md) | Sidebar, Pane, Place, Selection, Panel, Focus mode, Command palette, Keymap, Undo history, Setting, Display options |
 
 The last three documents describe what is built, and the others describe the target.
 Each document ends with the aggregates of its district: the root, its identifier, its entities and value objects, its invariants and the store that keeps it.
@@ -35,12 +35,13 @@ The host, its roles and the mount belong to the [architecture](../architecture/R
 | **Attachment** | Something a row of the inbox is about: a session, a worktree, a branch, a pull request, the position of a branch in its stack. |
 | **Board** | The tasks of one factory, in columns: backlog, ready, working, review, done, failed. |
 | **Brief** | What an agent is started with, or a worker is handed: the task, its rules, and who to report to. |
-| **Change** | The work on one branch of one repository. A pull request, a diff, a mark and a review hang off it. A workspace has one for each branch of its stack, in each repository. |
+| **Change** | The work on one branch of one repository. Review knows it while a worktree of a workspace has its branch, or a forge has an open pull request of it. A pull request, a diff, a mark and a review hang off it. A workspace has one for each branch of its stack, in each repository. |
 | **Command palette** | The search field over actions, workspaces and places to go, opened with `⌘K`. |
 | **Coordinator** | Whoever holds a mission and hands out its tasks: me, a session or a Komrade. |
 | **Daemon** | The komrade process of one machine. `komrade_host` builds it. |
 | **Delivery** | For mail: how a kept message reaches its recipient, given what the recipient is doing. For a forge: what a feed hands review, the summary of every open pull request that concerns me there. |
 | **Dispatch** | One attempt at a task, by one worker session in a workspace. A task that failed gets another, three at most. |
+| **Display options** | The menu of the inbox in HQ: "Changed in", which head counts as unread, and whether only items with a pull request are shown. Kept in `hq.toml`. |
 | **Draft** | A pull request that is not ready yet. |
 | **Entry** | One fact in the journal: its number, its machine, when, who, what kind, about what. |
 | **Event** | A fact that a feature states: something that happened in it. The host routes it to the features that react, and to the journal. |
@@ -53,13 +54,16 @@ The host, its roles and the mount belong to the [architecture](../architecture/R
 | **Forge** | A place where repositories and their pull requests live: GitHub, a Forgejo. Named by its host. Optional. |
 | **Gate** | A decision that waits for a human, with a question and its options. |
 | **Group** | The part of the inbox that belongs to one factory. |
+| **Head** | The commit a change is at. A change has a local head, the commit a worktree on this machine has its branch at, a pushed head, the head of its pull request, or both. |
 | **Home** | Of a client: the daemon of the machine it runs on, which it talks to alone. Of a Komrade: the machine and the directory it lives in, with its memory. |
 | **Hook** | What an agent CLI runs at a moment of its own: a tool starts, its turn ends. komrade installs its hooks for the sessions it starts. They report the status and carry the mail. |
 | **HQ** | The desktop app, `komrade_hq`. |
 | **Hub** | The machine a factory's state lives on, and the one writer of that state. There is one for each factory. |
-| **Inbox** | The tree that HQ's sidebar and the picker list: factory, workspace, its stack, its sessions. Review builds it from the rows that workspaces state and the pull requests that forges know. |
+| **Inbox** | The tree that HQ's sidebar and the picker list: factory, workspace, its stack, its sessions. It maps the rows that workspaces state and the changes that review knows to items. |
+| **Item** | A row of a group of the inbox, with everything under it: a workspace, its stack and its sessions. It has one read state and one moment of its last activity. |
 | **Journal** | A kept, numbered stream of facts, one for each daemon. |
 | **Komrade** | A persona that persists: a name, a home with its memory, an agent CLI and model, and triggers that wake it. It belongs to the fleet. |
+| **Last activity** | The one moment an item last moved, `changed_at`: the newest of a commit here, what its forge says of its pull request, what happened in its session, and later my reviews. My reading is none. |
 | **Live stream** | The connection over which a feature sends a state: a snapshot first, and changes after it. |
 | **Machine** | A computer that runs a komrade daemon. |
 | **Mailbox** | The mail of one address, kept on one machine. |
@@ -76,7 +80,8 @@ The host, its roles and the mount belong to the [architecture](../architecture/R
 | **Placement** | Where a workspace runs: anywhere, a machine by name, or a label. Its hub binds it to one machine, once. |
 | **Position** | Where a change sits in its stack: `2/3`. |
 | **Pull request** | What a forge knows about a change: its number, its title, its state, its checks, its description. |
-| **Read mark** | The head commit a change had when I last read it. |
+| **Read mark** | The commit I read a change up to: the head I had on the screen. It is on the change. |
+| **Read state** | How I stand with what is behind a row of the inbox: `read` or `unread`, with how many things are new when that is known. A field of the row, and no attachment. |
 | **Reconcile** | What a machine's daemon does with what is bound to it: compare it with what is there, and act. |
 | **Repository** | Code on a forge, the same from every machine: `github.com/cruxy-eu/komrade`. Never a path. |
 | **Review** | What I say about a change at one state: comments, a text and a verdict. komrade keeps it. The district that holds changes and reviews has the same name. |
@@ -84,7 +89,7 @@ The host, its roles and the mount belong to the [architecture](../architecture/R
 | **Revision** | A number that rises with every change of a feature's state. |
 | **Role** | What a daemon is for, as the fleet directory says: the hub of some factories, the machine for what is placed on it, the home of some Komrades. |
 | **Roll-up** | The status of a workspace, from its sessions: needs me, done and unread, working, or none of these. |
-| **Row** | One line of the inbox: a name that stays, a title, badges, what is attached to it, and the rows under it. A workspace is a row. |
+| **Row** | One line of the inbox: a name that stays, a title, badges, what is attached to it, and the rows under it. A workspace is a row, and the inbox makes one for a change with no workspace of mine. It is a word of the inbox alone. |
 | **Run** | One life of a daemon, from start to stop, with a random ID. A revision means something in the run that gave it. |
 | **Safehouse** | A thread of mail: the messages that belong together, and who takes part. |
 | **Seen mark** | The state of a change's diff when I last looked it through. |
@@ -101,8 +106,8 @@ The host, its roles and the mount belong to the [architecture](../architecture/R
 | **Tracker** | A place where issues live: Linear, GitHub Issues. An optional source of tasks, behind an adapter. |
 | **Trigger** | What wakes a Komrade: mail, a schedule, or a kind of event. |
 | **Trust list** | The machines of the fleet, by their keys. A machine is paired once, to the fleet. Proposed. |
-| **Unread** | Of a change: one whose head commit is another than its read mark names. Of mail: a message its recipient has not taken. |
-| **Verdict** | What a review decides: comment, approve or request changes. It is an event that orchestration hears. |
+| **Unread** | Of a change: a head that holds commits its read mark does not, or a change without a read mark. It is worked out, and never kept. An item says it as its read state, for the head that the follower of the inbox counts. Of mail: a message its recipient has not taken. |
+| **Verdict** | What a review decides: comment, approve or request changes. It is an event that orchestration hears: `ChangeReviewed`, with its verdict, about one change at one head. |
 | **Wake** | One start of a Komrade's work, with a brief built from what triggered it. |
 | **Walkie Talkie** | Mail between addresses: kept, typed, in safehouses. |
 | **Worker** | The session that a dispatch started, with an agent in it and a task as its brief. |

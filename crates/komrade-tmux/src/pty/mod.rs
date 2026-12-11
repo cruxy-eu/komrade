@@ -4,7 +4,7 @@ mod sessions;
 
 pub use backend::TmuxPtyBackend;
 pub use session::TmuxPty;
-pub use sessions::{TmuxSession, TmuxSessionWindow};
+pub use sessions::{PopupAnswer, TmuxSession, TmuxSessionWindow};
 
 use komrade_pty::PtyName;
 

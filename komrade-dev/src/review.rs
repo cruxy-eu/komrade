@@ -6,7 +6,7 @@
 //! `widgets` has a row for `main`, and a stack: a worktree on `feat/auth`, the session on `feat/login`
 //! that was started from it, and under that session the worktree of an agent it started, on a pull request
 //! of someone else that asks for my review. Next to them are a fix whose checks still run, and a draft.
-//! `gadgets` has a worktree with no pull request, and a pull request with no row: that one is not listed.
+//! `gadgets` has a worktree with no pull request, and a pull request with no worktree, which has an item of its own.
 //! Two rows have nothing attached at all.
 //!
 //! The clones are in memory too: they hold the head of each pull request of `widgets`, with a commit or two
@@ -21,10 +21,10 @@ use std::path::PathBuf;
 use chrono::TimeZone;
 use komrade_kernel::{Repository, SessionId};
 use komrade_review::{
-    Attachment, BranchName, ChangeDiff, ChangeId, Checks, Commit, CommitId, CommitRange, Concern,
-    FetchSource, ForgeHost, GroupId, PullRequestNumber, PullRequestSummary, RowId, RowsStated,
-    SourceId, StatedGroup, StatedRow, Timestamp,
+    BranchName, ChangeDiff, ChangeId, Checks, Commit, CommitId, CommitRange, Concern, FetchSource,
+    ForgeHost, PullRequestNumber, PullRequestSummary, SourceId, Timestamp,
 };
+use komrade_review_inbox::{Attachment, GroupId, RowId, RowsStated, StatedGroup, StatedRow};
 use komrade_review_memory::{MemoryClones, MemoryFeed, MemoryHead, MemoryRows};
 use komrade_review_server::{ReviewContext, Titled};
 
@@ -78,7 +78,8 @@ struct Worktree {
     title: &'static str,
     repository: &'static str,
     branch: &'static str,
-    session: Option<&'static str>,
+    /// The ID of its session and the name of the session's tmux session.
+    session: Option<(&'static str, &'static str)>,
     started_from: Option<&'static str>,
     /// The path of the worktree whose row this one is listed under.
     under: Option<&'static str>,
@@ -108,7 +109,7 @@ const WORKTREES: [Worktree; 7] = [
         title: "add login form",
         repository: WIDGETS,
         branch: "feat/login",
-        session: Some("a1b2c3d4"),
+        session: Some(("a1b2c3d4", "widgets/login")),
         started_from: Some("feat/auth"),
         under: None,
     },
@@ -126,7 +127,7 @@ const WORKTREES: [Worktree; 7] = [
         title: "fix the api timeout",
         repository: WIDGETS,
         branch: "fix/api-timeout",
-        session: Some("e5f6a7b8"),
+        session: Some(("e5f6a7b8", "widgets/api-timeout")),
         started_from: Some("main"),
         under: None,
     },
@@ -135,7 +136,7 @@ const WORKTREES: [Worktree; 7] = [
         title: "remove dead code",
         repository: WIDGETS,
         branch: "chore/cleanup",
-        session: Some("0099aabb"),
+        session: Some(("0099aabb", "widgets/cleanup")),
         started_from: Some("main"),
         under: None,
     },
@@ -162,8 +163,9 @@ fn worktree_row(worktree: &Worktree) -> StatedRow {
     let mut attachments = vec![Attachment::Worktree {
         path: PathBuf::from(worktree.path),
     }];
-    attachments.extend(worktree.session.map(|id| Attachment::Session {
+    attachments.extend(worktree.session.map(|(id, name)| Attachment::Session {
         id: SessionId::from(id),
+        name: name.to_owned(),
     }));
     attachments.push(Attachment::Branch {
         change: ChangeId {
@@ -425,38 +427,53 @@ fn seeded_at() -> Timestamp {
 #[cfg(test)]
 mod tests {
     use komrade_review::{
-        ChangeFiles, Clones, Delivery, HeadToFetch, Input, Review, ReviewConfig, Row,
+        ChangeFiles, ChangeHead, Clones, Delivery, HeadToFetch, Input, Output, Review, ReviewConfig,
     };
+    use komrade_review_inbox::{InboxProjection, Row};
 
     use super::*;
 
-    #[tokio::test]
-    async fn every_pull_request_of_a_seeded_row_has_files_that_review_reads() {
-        let seeded = DevReview::seeded();
+    /// Review and the inbox once the seeds were stated and delivered, handed to them as review's server does:
+    /// the branches of the rows to review and then the rows to the inbox, and each event of review to the inbox.
+    fn stated_and_delivered() -> (Review, InboxProjection) {
         let seeds = SourceId::new("seeds");
         let forge = ForgeHost::new(FORGE).unwrap();
-        let mut review = Review::new(ReviewConfig::new(
-            [(seeds.clone(), "Seeds".to_owned())],
-            [(forge.clone(), "GitHub, seeded".to_owned())],
-        ));
+        let mut review = Review::new(ReviewConfig::new([(
+            forge.clone(),
+            "GitHub, seeded".to_owned(),
+        )]));
+        let mut inbox =
+            InboxProjection::new([(seeds.clone(), "Seeds".to_owned())], review.changes());
         let stated = RowsStated {
             as_of: seeded_at(),
             rows: rows(),
         };
-        review.handle(
-            Input::RowsStated {
-                source: seeds,
-                stated,
+        let inputs = [
+            Input::BranchesStated {
+                source: seeds.clone(),
+                stated: stated.branches(),
             },
-            seeded_at(),
-        );
-        review.handle(
             Input::Delivered(Delivery {
                 host: forge,
                 pull_requests: SEEDS.iter().map(pull_request).collect(),
             }),
-            seeded_at(),
-        );
+        ];
+        inbox.stated(&seeds, stated);
+        for input in inputs {
+            for output in review.handle(input, seeded_at()) {
+                if let Output::Emit(event) = output {
+                    inbox.heard(&event);
+                }
+            }
+        }
+        inbox.settle(review.changes());
+        (review, inbox)
+    }
+
+    #[tokio::test]
+    async fn every_pull_request_of_a_seeded_row_has_files_that_review_reads() {
+        let seeded = DevReview::seeded();
+        let (mut review, _) = stated_and_delivered();
 
         let mut read = Vec::new();
         for seed in SEEDS.iter().filter(|seed| seed.repository == WIDGETS) {
@@ -467,6 +484,7 @@ mod tests {
             };
             let followers = Input::ChangeFollowersChanged {
                 change: change.clone(),
+                unread: ChangeHead::Pushed,
                 followers: 1,
             };
             review.handle(followers, seeded_at());
@@ -491,10 +509,14 @@ mod tests {
                     change: change.clone(),
                     range,
                     diff,
+                    counted: None,
                 },
                 seeded_at(),
             );
-            let ChangeFiles::Ready(files) = &review.content(&change).expect("a row names it").files
+            let ChangeFiles::Ready(files) = &review
+                .content(&change, ChangeHead::Pushed)
+                .expect("its forge has it")
+                .files
             else {
                 panic!("the patch of #{} is no diff", seed.number);
             };
@@ -513,32 +535,9 @@ mod tests {
 
     #[test]
     fn the_seeds_alone_make_the_whole_inbox_with_rows_that_have_nothing_attached() {
-        let seeds = SourceId::new("seeds");
-        let forge = ForgeHost::new(FORGE).unwrap();
-        let mut review = Review::new(ReviewConfig::new(
-            [(seeds.clone(), "Seeds".to_owned())],
-            [(forge.clone(), "GitHub, seeded".to_owned())],
-        ));
+        let (_, inbox) = stated_and_delivered();
 
-        review.handle(
-            Input::RowsStated {
-                source: seeds,
-                stated: RowsStated {
-                    as_of: seeded_at(),
-                    rows: rows(),
-                },
-            },
-            seeded_at(),
-        );
-        review.handle(
-            Input::Delivered(Delivery {
-                host: forge,
-                pull_requests: SEEDS.iter().map(pull_request).collect(),
-            }),
-            seeded_at(),
-        );
-
-        let groups = &review.inbox().groups;
+        let groups = &inbox.inbox().groups;
         let listed: Vec<(Option<&str>, Vec<&str>)> = groups
             .iter()
             .map(|group| (group.title.as_deref(), titles(&group.rows)))
@@ -547,7 +546,7 @@ mod tests {
             listed,
             [
                 (None, vec!["This row has nothing attached"]),
-                (Some("acme/gadgets"), vec!["scratch"]),
+                (Some("acme/gadgets"), vec!["scratch", "Retry the upload"]),
                 (
                     Some("acme/widgets"),
                     vec![

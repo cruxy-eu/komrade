@@ -125,6 +125,7 @@ Review knows no session and no tmux: it knows a row, and what is attached to it.
 ### Review is downstream of the forges, and does not depend on them
 
 A forge tells review which pull requests concern me, through the [feed](../domains/changes.md#the-feed) that its adapter fills.
+A pull request makes a change known: it is attached to the rows that name its repository and its branch, listed in the stacks under them, and has an item of its own when no checkout has its branch.
 What a pull request changes is in its commits, and review reads them through git, in [clones of its own](../domains/changes.md#reviews-own-clone).
 Without a forge, or with the forge down, the inbox, the diffs, the stacks, the marks and the reviews all work.
 
@@ -170,6 +171,8 @@ A feature brings its own operations, its own errors and its own state, and the c
 
 Proposed: it is spoken on two transports, the Unix socket for the clients of a machine and the mesh between daemons.
 See [open questions](../open-questions.md#the-control-plane-over-the-mesh).
+Today a daemon mounts two features on the Unix socket: review, and [`sessions`](../architecture/control-plane.md#sessions), which opens a session in my terminal.
+The feature `workspaces` replaces `sessions`.
 
 ### The host mounts, and decides nothing
 

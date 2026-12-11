@@ -20,6 +20,9 @@ Built:
   The CLI reaches it over a Unix socket, and its HTTP port binds to `127.0.0.1`.
 - **The overview and the picker.**
   The daemon keeps an overview of the machine's worktrees and sessions fresh while someone reads it, and `komrade session pick` lists it.
+- **The lobby.**
+  Removing the session I am in, with `komrade session rm` or `komrade stop`, drops me in the picker instead of closing my terminal.
+  See [removing a session](#removing-a-session-and-the-lobby).
 - **Two machines pair.**
   Every daemon has a key, `komrade machine pair|add|list|rm` let one daemon reach another, and a machine that is reached can be asked whether it is there.
 
@@ -130,6 +133,31 @@ Opening is one operation, wherever it is asked from:
 - when the tmux session is gone and the workspace is there: start it again in the workspace, then open it.
 
 A session on another machine is opened through the mesh, as [a terminal in HQ](#a-terminal-in-hq) is.
+
+### Removing a session, and the lobby
+
+Built today, on today's sessions, where a session is a worktree with its tmux session.
+
+- **Removing refuses first, then cleans up, and ends the tmux session last.**
+  It refuses when work would be lost and I did not force it, then removes the worktree and the session's entry.
+  `komrade session rm` may run inside the very tmux session it ends, so a komrade that dies with it has already cleaned up.
+- **Removing the session I am in drops me in the lobby.**
+  Before the session ends, every client that shows it is switched to the lobby, `komrade-lobby`, a tmux session komrade owns, so the terminal stays open.
+  Removing a session from anywhere else, or through the daemon, sends nobody to the lobby.
+- **The lobby runs the session picker.**
+  komrade starts the lobby when it is not there, and it ends when the picker does.
+  After I pick a session the client is already there, and after I quit the picker the client detaches and the window closes, as quitting does.
+- **The lobby's status line says what happened, in character.**
+  It is two lines high, since the picker fills the screen: the masthead of the shift (morning, afternoon, evening or night, by the hour where I am), one of a few messages about the removed session (`Komrade, the session gmq/fix-foo has been liquidated. ☭`), the slogan of the day, the same all day, and how many sessions started that day are still in the registry.
+  komrade keeps no record of removals and does not count lines, so the lobby says nothing of either.
+  The words are chosen without IO, from the moment the CLI hands in.
+- **`komrade stop` removes the session I am in and drops me in the lobby.**
+  It refuses outside tmux and in a tmux session that is none of komrade's.
+  Stopping a session from inside it is the intent, so nothing is asked when no work would be lost.
+  When uncommitted changes or unpushed commits would be, it asks in a tmux popup over my client, which needs no terminal of its own, so `! komrade stop` works from an agent: `y` stops it anyway, anything else spares it.
+  `komrade stop -f` asks nothing.
+- **Both open git at the worktree of the session they remove**, not where they run, so an agent that left its worktree, or a session of another repository, is removed from its own repository.
+- **Killing a session by hand still closes its window**, `C-b x` among them: the lobby is komrade's, not a tmux setting such as `detach-on-destroy`.
 
 ### The seam
 

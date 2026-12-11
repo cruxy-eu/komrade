@@ -18,7 +18,7 @@ The review track holds what is left of the first plan, which built the inbox and
 | **D. Orchestration** | Hold missions, tasks and dispatches, supervise workers, and show a factory's board. Later, take tasks from Linear or GitHub. | D1 to D7 | `v0.5.0` |
 | **E. Komrades** | Keep personas that wake on mail, on a schedule and on events, and let one work a board. | E1 to E4 | `v0.6.0` |
 | **F. The fleet** | Pair machines into one fleet, place work on any of them, hand mail across, and attach from anywhere. | F1 to F7 | `v0.7.0` |
-| **The review track** | Mark what I read, show what is new, take my reviews, merge, speak to a Forgejo. | 17 to 23, 26, 28 | With the release that is next when a step lands. |
+| **The review track** | Show what is new since my last look, fetch ahead, undo, show the overview of a pull request and the diff of a branch with no pull request, take my reviews, merge, speak to a Forgejo. | 18 to 23, 26, 28 | With the release that is next when a step lands. |
 
 The design is for the fleet from the first step: an address names no machine, and every factory has a hub, which in phases A to E is the one machine there is.
 Phase F moves hubs and work to other machines, and redoes nothing.
@@ -104,6 +104,12 @@ Phase F waits for the clients of A6 alone, so it can start early, and its later 
 |---|---|
 | Sessions in tmux, the daemon as a service, the overview, the picker, the menu bar item, pairing two machines. | Before these specs. |
 | The control plane with subject streams, review as a state machine, pull requests from GitHub, review's clones, the files of a change from git, HQ with the inbox and the diff, the archive with what the forges last said. | Steps 1 to 3 and 6 to 16 of the first plan. |
+| Review knows changes and no rows, and `komrade_review_inbox` maps changes and checkouts to items, so a pull request with no worktree here is an item too. | Step 29 of the first plan. |
+| Read and unread: the read mark, the local head and the pushed head of a change, the count of new commits, `mark-read` and `mark-unread`, the inbox followed for the head that counts, and in HQ the dots, `Unread` and `All`, and "Unread counts". | Step 17 of the first plan. |
+| The order of the list: `changed_at` on each item, the list ordered by last activity, and Display options with "Changed in", "Unread counts" and "Show". | Step 30 of the first plan. |
+| In HQ: the file tree nests its folders and collapses them, and `⌘1` hides it. Every file in one scroll, `⌥A`, sideways scroll and zoom. Code selected with the mouse and copied with `⌘C`. A refresh button and `⌘R`. | Step 3 of the first plan, and later pull requests. |
+| `komrade_sessions_api`, `komrade_sessions_server` and `komrade_sessions_client` with one operation, `open-session`, which `komrade-daemon` carries out with `komrade-machine`. In HQ, the strip names the session of a row by its tmux session, and `T` or a click opens it. | Ahead of steps 24 and 25 of the first plan, which phase A replaces. |
+| A lobby with the picker when I remove the session I am in, and `komrade stop`. | After the first plan, outside it. |
 | The checks `sans-io`, `dependencies`, `crate-names`, `workspace-rules` and `ci-parity`. | Step 2 of the first plan. |
 
 ## Phase A: the model
@@ -199,7 +205,7 @@ Depends on: A4.
 
 Delivers:
 
-- HQ's sidebar: factory, workspace with its stack, sessions. Its view setting for machines, hidden or grouped. Panels, focus mode and `⌘K`, which the first plan had as step 4. The dialog that starts a workspace.
+- HQ's sidebar: factory, workspace with its stack, sessions. Its view setting for machines, hidden or grouped. Panels, focus mode and `⌘K`, which the first plan had as step 4, but for `⌘1`, which is built. The dialog that starts a workspace.
 - The CLI of [workspaces and sessions](cli.md#workspaces): `komrade workspace`, `komrade session`, `komrade start`, `komrade attach`.
 - `komrade_picker`, over the clients of the control plane, with everything the picker does today.
 - The menu bar item reads health through the control plane.
@@ -477,24 +483,12 @@ Depends on: F2 and C3.
 These are the steps of the first plan that are not built.
 They keep their numbers, and they build on what is there.
 Steps 4 and 5 of the first plan are in A6 and A1.
+Steps 17, 29 and 30 are [built](#what-is-built), and step 18 waits for nothing that is not built.
 Steps 24, 25 and 27, the sessions feature and the fleet in the inbox, are replaced by phases A and F.
+What steps 24 and 25 built ahead of themselves, `open-session` and `T`, is [built](#what-is-built), and phase A takes it in.
 
-### 17. Read and unread
-
-Delivers:
-
-- The [read mark](domains/reviewing.md#read-mark) in `komrade_review`, the aggregate `ChangeMarks`, and its contract `MarkStore`, which `komrade_archive_sqlite` and `komrade_review_memory` fill.
-- `mark-read` and `mark-unread`.
-  Each names its change by its repository and its branch, and the head commit that was on the screen, and answers with the mark it replaced.
-- On the inbox: whether I read the change of a row, as a new kind of attachment that review hangs on every row that names a branch, next to its pull request and its place in its stack.
-  It says how many commits are new, when review's clone has them, and that the branch was pushed again when that count means nothing.
-- `review.keep_marks`: the marks of a change go when no row has named its branch for that long.
-- In the app: the dots, the count of new commits, `Unread` and `All`, and marking a change read when I open it.
-
-A change is unread when its head is another commit than its read mark names.
-Its head is the head of its pull request, so a change with no pull request is never unread, and neither is a row that names no branch.
-
-Depends on: 15 and 16.
+[The page on changes and items](changes-and-items.html) revised steps 17 to 24 and added steps 29 and 30.
+Tom approved it on 2026-12-07, and [what he settled](open-questions.md#by-tom) holds its choices.
 
 ### 18. New since my last look
 
@@ -502,6 +496,8 @@ Delivers:
 
 - The [seen mark](domains/reviewing.md#seen-mark) and the [viewed mark](domains/reviewing.md#viewed-mark) in `ChangeMarks`, with `mark-seen`, `unmark-seen`, `mark-viewed` and `unmark-viewed`.
   Each answers with what it replaced.
+- Their events: `ChangeSeen` and `FileViewed`, and `ChangeMarkedUnseen` and `FileMarkedUnviewed` for taking one back, in the pattern of `ChangeMarkedUnread`.
+  Undo sends each of these operations, so each half of a pair has its event.
 - The seen mark names commits: the head I looked at, and the commit it was compared with.
   Review's clone keeps every head that a mark names, and `Clones` gains letting go of a head that no mark names and no pull request has.
   No diff is kept for a mark.
@@ -522,7 +518,9 @@ Delivers:
   [Where it is set](open-questions.md#where-fetch_ahead-is-set) is open: in `[review]` of the global configuration, or with review's clones.
   This step waits for that answer, and for no other.
 - In `komrade_review`: on a delivery, while the inbox is followed, the heads of the unread changes that its clones do not have are fetched, the one that changed last first, as many as the setting says.
-- Its tests hand in deliveries, marks and followers, and compare what is fetched.
+  A local head is fetched ahead too.
+  It costs no network, so it does not count against the setting.
+- Its tests hand in deliveries, statements, marks and followers, and compare what is fetched.
 
 An unread change then opens at once, also without the internet.
 Nothing is fetched while nobody follows the inbox.
@@ -563,31 +561,33 @@ Depends on: 15 and 16, and on A6 for its panel.
 Tom decided that [a branch with no pull request](domains/changes.md#a-branch-with-no-pull-request) shows its diff: see [what he settled](open-questions.md#by-tom).
 It revises "nothing reads the git state of a worktree": review reads the commits of a branch, in the git directory of its clone, and never a working tree.
 
+Step 17, which is [built](#what-is-built), took two parts of this step: a source says where git finds the branch of a checkout, and review's clones fetch a local head from there.
+It also took one sentence away: such a change is unread like any other, because its source says when its branch moved.
+What is left is its diff on the screen.
+
 Delivers:
 
-- In `komrade_review`: a source may say where git finds the branch of a row, an address and a ref, in the words a pull request says it with.
-- `komrade-daemon`: `CheckoutReporter` says it for each worktree: the git directory of its clone, which the overview knows already, and the ref of its branch.
-  It reads nothing new.
-- In `komrade_review`: a followed change with no pull request is fetched from there into review's own clone, when it gets its first follower and when I refresh while it is followed.
-  Its head is what that fetch found, and its diff is against the base that its row states.
-  A row that states no base says that there is nothing to compare its branch with.
-- The marks work for such a change as for any other.
-  It is never unread: nobody tells review that its branch moved.
+- In `komrade_review`: the files of a change at its local head, read in review's own clone against the base that its checkout states.
+  A checkout that states no base says that there is nothing to compare its branch with.
+- The stream of a change shows the head that it is followed with: on what is here, the commits of my clone, the ones not pushed among them, and on what is pushed, what the forge has.
+  A change that has only the other head shows that one.
+- The local head of a followed change is fetched when it gets its first follower, when a source states another commit for it, and when I refresh while it is followed.
 - In the app: the diff of such a row, and the moment it is as of.
 
-A pull request takes over once there is one: the change then shows the head that its forge keeps.
+This revises "a pull request takes over once there is one": with both heads, the screen shows the one that the option "Unread counts" names, so what I read is what the dot counted.
 No working tree is read, nothing is written into a clone of mine, and nothing is read while I do not look.
 
-With it, milestone 1 is reached for the branches that have none, and for a repository that no forge knows.
+With it, the review screen works for the branches that have no pull request, and for a repository that no forge knows.
 
-Depends on: 15.
+Depends on: 17.
 It can be built at any moment after that, and nothing waits for it.
 
 ### 23. Reviews
 
 Delivers:
 
-- In `komrade_review`: the draft, threads with their anchors, suggestions, verdicts and finished reviews, with the diff each was made on, and the [verdict events](architecture/events.md#verdicts) `ChangeApproved`, `ChangesRequested` and `ChangeCommented`.
+- In `komrade_review`: the draft, threads with their anchors, suggestions, verdicts and finished reviews, with the diff each was made on, and the [verdict event](architecture/events.md#verdicts) `ChangeReviewed`, which carries the change, the head, the verdict and the moment.
+  A finished review is one fact, so it is one event, and whoever routes it matches on its verdict.
 - `komrade_review_diff` [places a thread](domains/reviewing.md#where-a-thread-sits) on a new diff, or finds it outdated.
 - The aggregate [`ReviewLog`](domains/reviewing.md#review-log) of a change, and its contract `ReviewStore`, a store of the archive filled by `komrade_archive_sqlite`: reviews are kept from the first comment.
 - The aggregate [`KeptDiff`](domains/reviewing.md#kept-diff) and its contract `DiffStore`: the diff a review was made on is kept in the archive, so a review outlives review's clones.
@@ -595,6 +595,7 @@ Delivers:
 - Undo and redo for what I do in a draft.
   Finishing a review is not undone.
 - In the app: `C`, the pending comments, the thread under its line, suggestions, `R` with the three verdicts, outdated threads in the overview, and my last verdict on the row.
+  The inbox hears `ChangeReviewed` for that, and a review counts as [activity](domains/changes.md#the-last-activity-of-an-item) of its item.
 
 Everything in this step stays in komrade.
 No contract of a forge takes a review, so nothing can send one there.

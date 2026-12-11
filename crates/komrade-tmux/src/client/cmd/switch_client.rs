@@ -1,11 +1,12 @@
 use super::*;
 
-/// switch-client [-t target-session]
+/// switch-client [-c target-client] [-t target-session]
 /// (alias: switchc)
-/// Switch the current client to another session.
+/// Switch the current client, or the target client, to another session.
 pub struct SwitchClient<'b, B: Backend> {
     backend: &'b B,
     socket: Option<String>,
+    client: Option<String>,
     target: String,
 }
 
@@ -14,8 +15,15 @@ impl<'b, B: Backend> SwitchClient<'b, B> {
         Self {
             backend,
             socket: None,
+            client: None,
             target: target.to_string(),
         }
+    }
+
+    /// Switch the client called `client` (`-c`) instead of the current one.
+    pub fn client(mut self, client: &str) -> Self {
+        self.client = Some(client.to_string());
+        self
     }
 
     pub fn socket(mut self, socket: &str) -> Self {
@@ -37,6 +45,9 @@ impl<B: Backend> Args for SwitchClient<'_, B> {
             builder.arg("-S").arg(socket);
         }
         builder.arg("switch-client");
+        if let Some(client) = &self.client {
+            builder.arg("-c").arg(client);
+        }
         builder.arg("-t").arg(&self.target);
     }
 }
@@ -72,6 +83,19 @@ mod tests {
         assert_eq!(
             backend.last_args(),
             vec!["-S", "/tmp/tmux.sock", "switch-client", "-t", "my-session"]
+        );
+    }
+
+    #[test]
+    fn switch_client_switches_the_named_client() {
+        let backend = MockBackend::new().with_stdout("");
+        SwitchClient::new(&backend, "=lobby")
+            .client("/dev/ttys004")
+            .execute()
+            .unwrap();
+        assert_eq!(
+            backend.last_args(),
+            vec!["switch-client", "-c", "/dev/ttys004", "-t", "=lobby"]
         );
     }
 }

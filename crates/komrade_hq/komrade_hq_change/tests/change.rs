@@ -5,15 +5,13 @@ use std::sync::Arc;
 
 use komrade_control_api::{Change, Revision, RunId, Snapshot, StreamMessage};
 use komrade_hq_change::{
-    ChangeCommand, ChangeEvent, ChangeInput, ChangeMessage, ChangeState, ChangeView, CodeCell,
-    CodeRow, DiffStyle, DiffView, FetchFailure, FileStatus, FileView, FilesView, Fold,
-    HIGHLIGHTED_UP_TO_LINES, KEYMAP, Layout, LineKind, LineRange, SPLIT_FROM_COLUMNS, Subject,
-    Syntax, TreeRow, UnseenLines, fixtures,
+    ChangeCommand, ChangeEvent, ChangeInput, ChangeMessage, ChangeState, ChangeView, Code,
+    CodeCell, CodeRow, DiffScope, DiffStyle, DiffView, FetchFailure, FileStatus, FileView,
+    FilesView, Fold, FolderPath, HIGHLIGHTED_UP_TO_LINES, KEYMAP, Layout, LineKind, LineRange,
+    SPLIT_FROM_COLUMNS, Subject, Syntax, TreeRow, UnseenLines, fixtures,
 };
 use komrade_hq_shell::{ChangeRef, FilePath, Focus, Hint, HintKind, RowId, command_for};
-use komrade_review_api::{
-    ChangeContent, ChangeFiles, ChangeSummary, ChangedFile, ContentChange, FilesAtHead,
-};
+use komrade_review_api::{ChangeContent, ChangeFiles, ChangedFile, ContentChange, FilesAtHead};
 
 const GREETING_ROW: &str = "worktree:/work/acme/widgets/greeting";
 const FAREWELL_ROW: &str = "worktree:/work/acme/widgets/farewell";
@@ -131,8 +129,8 @@ fn snapshot(files: ChangeFiles) -> ChangeMessage {
         run: run(),
         revision: Revision::new(1),
         state: ChangeContent {
-            summary: ChangeSummary::default(),
             files,
+            ..ChangeContent::default()
         },
     })
 }
@@ -218,27 +216,40 @@ fn resized(change: &mut ChangeState, columns: u32) {
 
 fn files(change: &ChangeState) -> FilesView {
     match change.view() {
-        ChangeView::Files(files) => files.clone(),
+        ChangeView::Files(files) => (**files).clone(),
         other => panic!("the files of the shown row, and not {other:?}"),
     }
 }
 
 /// The path of the file I am at.
 fn at(change: &ChangeState) -> String {
-    files(change).diff.expect("a file I am at").path.to_string()
+    files(change)
+        .code
+        .file()
+        .cloned()
+        .expect("a file I am at")
+        .head
+        .path
+        .to_string()
 }
 
 fn layout(change: &ChangeState) -> Layout {
-    files(change).diff.expect("a file I am at").layout
+    files(change)
+        .code
+        .file()
+        .cloned()
+        .expect("a file I am at")
+        .layout
 }
 
 fn file_rows(files: &FilesView) -> Vec<&FileView> {
     files
         .tree
+        .rows
         .iter()
         .filter_map(|row| match row {
             TreeRow::File(file) => Some(file),
-            TreeRow::Folder { .. } => None,
+            TreeRow::Folder(_) => None,
         })
         .collect()
 }
@@ -258,6 +269,24 @@ fn unchanged(old: u32, new: u32, text: &str) -> CodeRow {
         new: Some(cell(new, LineKind::Context, text)),
     }
 }
+
+const HIDE_TREE: Hint = Hint {
+    keys: &["⌘1"],
+    does: "hide tree",
+    kind: HintKind::Acts,
+};
+
+const ZOOM: Hint = Hint {
+    keys: &["⌘+", "⌘−"],
+    does: "zoom",
+    kind: HintKind::Acts,
+};
+
+const ALL_FILES: Hint = Hint {
+    keys: &["⌥A"],
+    does: "all files",
+    kind: HintKind::Acts,
+};
 
 const NEXT_AND_PREVIOUS_FILE: Hint = Hint {
     keys: &["N", "P"],
@@ -413,26 +442,24 @@ fn files_are_listed_under_their_folders_in_the_order_the_patch_first_names_each(
 
     let files = files(&change);
 
-    let folder = |path: &str| TreeRow::Folder {
-        path: path.to_owned(),
-    };
-    let listed: Vec<Result<&str, &TreeRow>> = files
+    let listed: Vec<(usize, &str)> = files
         .tree
+        .rows
         .iter()
         .map(|row| match row {
-            TreeRow::File(file) => Ok(file.path.as_str()),
-            folder @ TreeRow::Folder { .. } => Err(folder),
+            TreeRow::File(file) => (file.depth, file.path.as_str()),
+            TreeRow::Folder(folder) => (folder.depth, folder.path.as_str()),
         })
         .collect();
     assert_eq!(
         listed,
         [
-            Ok(README),
-            Err(&folder("src")),
-            Ok(GREETING),
-            Ok(FAREWELL),
-            Err(&folder("tests")),
-            Ok(GREETING_TEST),
+            (0, README),
+            (0, "src"),
+            (1, GREETING),
+            (1, FAREWELL),
+            (0, "tests"),
+            (1, GREETING_TEST),
         ]
     );
 }
@@ -449,7 +476,7 @@ fn a_file_is_listed_with_its_name_its_status_and_the_lines_it_gains_and_loses() 
             &FileView {
                 path: FilePath::new(README),
                 name: "README.md".to_owned(),
-                in_folder: false,
+                depth: 0,
                 status: FileStatus::Modified,
                 added: 1,
                 removed: 1,
@@ -459,7 +486,7 @@ fn a_file_is_listed_with_its_name_its_status_and_the_lines_it_gains_and_loses() 
             &FileView {
                 path: FilePath::new(GREETING),
                 name: "greeting.rs".to_owned(),
-                in_folder: true,
+                depth: 1,
                 status: FileStatus::Modified,
                 added: 2,
                 removed: 1,
@@ -469,7 +496,7 @@ fn a_file_is_listed_with_its_name_its_status_and_the_lines_it_gains_and_loses() 
             &FileView {
                 path: FilePath::new(FAREWELL),
                 name: "farewell.rs".to_owned(),
-                in_folder: true,
+                depth: 1,
                 status: FileStatus::Added,
                 added: 2,
                 removed: 0,
@@ -479,7 +506,7 @@ fn a_file_is_listed_with_its_name_its_status_and_the_lines_it_gains_and_loses() 
             &FileView {
                 path: FilePath::new(GREETING_TEST),
                 name: "greeting.rs".to_owned(),
-                in_folder: true,
+                depth: 1,
                 status: FileStatus::Modified,
                 added: 1,
                 removed: 1,
@@ -499,9 +526,9 @@ fn a_change_with_no_file_has_no_diff() {
 
     let files = files(&change);
     assert_eq!(files.count, 0);
-    assert_eq!(*files.tree, []);
+    assert_eq!(*files.tree.rows, []);
     assert_eq!(files.at, None);
-    assert_eq!(files.diff, None);
+    assert_eq!(files.code, Code::NoFile);
 }
 
 #[test]
@@ -555,7 +582,7 @@ fn the_hints_name_n_and_p_while_the_shown_row_has_files_and_the_keys_are_in_the_
 
     assert_eq!(
         change.hints(Focus::Commands),
-        [NEXT_AND_PREVIOUS_FILE, COLLAPSE]
+        [NEXT_AND_PREVIOUS_FILE, COLLAPSE, HIDE_TREE, ALL_FILES, ZOOM]
     );
     assert_eq!(change.hints(Focus::Text), []);
 }
@@ -593,7 +620,7 @@ fn coming_to_a_file_is_said_once_with_its_row() {
 #[test]
 fn the_tree_of_a_change_is_worked_out_when_its_files_arrive_and_not_when_i_move() {
     let mut change = at_the_greeting();
-    let arrived = files(&change).tree;
+    let arrived = files(&change).tree.rows;
 
     command(&mut change, ChangeCommand::NextFile);
     command(
@@ -604,18 +631,25 @@ fn the_tree_of_a_change_is_worked_out_when_its_files_arrive_and_not_when_i_move(
     );
     show(&mut change, naming_a_change(FAREWELL_ROW));
     show(&mut change, naming_a_change(GREETING_ROW));
-    assert!(Arc::ptr_eq(&files(&change).tree, &arrived));
+    assert!(Arc::ptr_eq(&files(&change).tree.rows, &arrived));
 
     // The files of the same head are the same files, and the ones of another head are read.
     said(&mut change, GREETING_ROW, changed(GREETING_PATCH));
-    assert!(Arc::ptr_eq(&files(&change).tree, &arrived));
+    assert!(Arc::ptr_eq(&files(&change).tree.rows, &arrived));
     said(&mut change, GREETING_ROW, changed(FAREWELL_PATCH));
-    assert!(!Arc::ptr_eq(&files(&change).tree, &arrived));
+    assert!(!Arc::ptr_eq(&files(&change).tree.rows, &arrived));
 }
 
 #[test]
 fn a_diff_keeps_its_key_until_it_is_laid_out_again() {
-    let key = |change: &ChangeState| files(change).diff.expect("a file I am at").key;
+    let key = |change: &ChangeState| {
+        files(change)
+            .code
+            .file()
+            .cloned()
+            .expect("a file I am at")
+            .key
+    };
     let mut change = at_the_greeting();
     let first = key(&change);
 
@@ -660,7 +694,7 @@ fn a_file_that_is_listed_can_be_gone_to_by_its_path() {
     assert_eq!(at(&change), FAREWELL);
     let files = files(&change);
     let at = files.at.expect("a file I am at");
-    assert!(matches!(&files.tree[at], TreeRow::File(file) if file.path.as_str() == FAREWELL));
+    assert!(matches!(&files.tree.rows[at], TreeRow::File(file) if file.path.as_str() == FAREWELL));
 }
 
 #[test]
@@ -752,12 +786,12 @@ fn the_diff_of_a_file_in_one_column_has_every_line_on_a_row_of_its_own() {
     let mut change = at_the_greeting();
     command(&mut change, ChangeCommand::NextFile);
 
-    let diff = files(&change).diff.expect("a file I am at");
+    let diff = files(&change).code.file().cloned().expect("a file I am at");
 
-    assert_eq!(diff.path.as_str(), GREETING);
-    assert_eq!(diff.status, FileStatus::Modified);
-    assert_eq!((diff.added, diff.removed), (2, 1));
-    assert!(!diff.binary);
+    assert_eq!(diff.head.path.as_str(), GREETING);
+    assert_eq!(diff.head.status, FileStatus::Modified);
+    assert_eq!((diff.head.added, diff.head.removed), (2, 1));
+    assert!(!diff.head.binary);
     let [hunk] = &diff.hunks[..] else {
         panic!("one hunk, and not {:?}", diff.hunks);
     };
@@ -796,7 +830,7 @@ fn the_diff_of_a_file_in_two_columns_has_a_removed_line_next_to_the_line_that_re
         },
     );
 
-    let diff = files(&change).diff.expect("a file I am at");
+    let diff = files(&change).code.file().cloned().expect("a file I am at");
 
     assert_eq!(
         diff.hunks[0].rows,
@@ -840,7 +874,7 @@ fn the_lines_that_are_new_since_my_last_look_are_marked_and_so_is_their_file() {
         .map(|file| file.path.as_str())
         .collect();
     assert_eq!(unseen_files, [GREETING]);
-    let diff = files.diff.as_ref().expect("a file I am at");
+    let diff = files.code.file().expect("a file I am at");
     let unseen_lines: Vec<&str> = diff.hunks[0]
         .rows
         .iter()
@@ -880,7 +914,7 @@ fn every_line_that_the_fixtures_call_new_is_a_line_that_its_change_adds() {
 
         let mut marked = 0;
         for _ in 0..files(&change).count {
-            let diff = files(&change).diff.expect("a file I am at");
+            let diff = files(&change).code.file().cloned().expect("a file I am at");
             let cells = diff
                 .hunks
                 .iter()
@@ -938,7 +972,7 @@ fn at_the_lockfile() -> ChangeState {
 }
 
 fn diff(change: &ChangeState) -> DiffView {
-    files(change).diff.expect("a file I am at")
+    files(change).code.file().cloned().expect("a file I am at")
 }
 
 #[test]
@@ -947,10 +981,10 @@ fn a_lockfile_starts_collapsed_with_its_header_and_its_counts_and_no_lines() {
 
     let diff = diff(&change);
 
-    assert_eq!(diff.path.as_str(), LOCKFILE);
-    assert!(diff.generated);
-    assert_eq!(diff.fold, Fold::Collapsed);
-    assert_eq!((diff.added, diff.removed), (1, 1));
+    assert_eq!(diff.head.path.as_str(), LOCKFILE);
+    assert!(diff.head.generated);
+    assert_eq!(diff.head.fold, Fold::Collapsed);
+    assert_eq!((diff.head.added, diff.head.removed), (1, 1));
     assert_eq!(diff.hunks, []);
     assert_eq!(
         (files(&change).added, files(&change).removed),
@@ -966,9 +1000,9 @@ fn a_file_that_nobody_generated_starts_expanded() {
     command(&mut change, ChangeCommand::NextFile);
 
     let diff = diff(&change);
-    assert_eq!(diff.path.as_str(), MANIFEST);
-    assert!(!diff.generated);
-    assert_eq!(diff.fold, Fold::Expanded);
+    assert_eq!(diff.head.path.as_str(), MANIFEST);
+    assert!(!diff.head.generated);
+    assert_eq!(diff.head.fold, Fold::Expanded);
     assert_eq!(diff.hunks.len(), 1);
 }
 
@@ -984,12 +1018,12 @@ fn x_shows_the_lines_of_a_collapsed_file_and_hides_them_again() {
 
     command(&mut change, ChangeCommand::ToggleFold);
     let expanded = diff(&change);
-    assert_eq!(expanded.fold, Fold::Expanded);
+    assert_eq!(expanded.head.fold, Fold::Expanded);
     assert_eq!(expanded.hunks.len(), 1);
     assert_ne!(expanded.key, collapsed, "it is another diff to draw");
 
     command(&mut change, ChangeCommand::ToggleFold);
-    assert_eq!(diff(&change).fold, Fold::Collapsed);
+    assert_eq!(diff(&change).head.fold, Fold::Collapsed);
     assert_eq!(diff(&change).hunks, []);
 }
 
@@ -1001,8 +1035,8 @@ fn any_file_can_be_collapsed() {
     command(&mut change, ChangeCommand::ToggleFold);
 
     let diff = diff(&change);
-    assert_eq!(diff.path.as_str(), MANIFEST);
-    assert_eq!(diff.fold, Fold::Collapsed);
+    assert_eq!(diff.head.path.as_str(), MANIFEST);
+    assert_eq!(diff.head.fold, Fold::Collapsed);
     assert_eq!(diff.hunks, []);
 }
 
@@ -1014,15 +1048,19 @@ fn a_file_stays_as_i_folded_it_while_i_am_elsewhere_and_when_its_change_is_said_
 
     command(&mut change, ChangeCommand::NextFile);
     command(&mut change, ChangeCommand::PreviousFile);
-    assert_eq!(diff(&change).fold, Fold::Expanded, "after another file");
+    assert_eq!(
+        diff(&change).head.fold,
+        Fold::Expanded,
+        "after another file"
+    );
 
     show(&mut change, naming_a_change(FAREWELL_ROW));
     show(&mut change, naming_a_change(GREETING_ROW));
-    assert_eq!(diff(&change).fold, Fold::Expanded, "after another row");
+    assert_eq!(diff(&change).head.fold, Fold::Expanded, "after another row");
 
     said(&mut change, GREETING_ROW, changed(LOCKED_PATCH));
     assert_eq!(
-        diff(&change).fold,
+        diff(&change).head.fold,
         Fold::Expanded,
         "after it was said again"
     );
@@ -1030,7 +1068,7 @@ fn a_file_stays_as_i_folded_it_while_i_am_elsewhere_and_when_its_change_is_said_
     said(&mut change, FAREWELL_ROW, changed(LOCKED_PATCH));
     show(&mut change, naming_a_change(FAREWELL_ROW));
     assert_eq!(
-        diff(&change).fold,
+        diff(&change).head.fold,
         Fold::Collapsed,
         "the lockfile of another row is as its path says"
     );
@@ -1041,20 +1079,20 @@ fn the_hints_name_x_by_what_it_does_to_the_file_i_am_at() {
     let mut change = at_the_lockfile();
     assert_eq!(
         change.hints(Focus::Commands),
-        [NEXT_AND_PREVIOUS_FILE, EXPAND]
+        [NEXT_AND_PREVIOUS_FILE, EXPAND, HIDE_TREE, ALL_FILES, ZOOM]
     );
 
     command(&mut change, ChangeCommand::ToggleFold);
     assert_eq!(
         change.hints(Focus::Commands),
-        [NEXT_AND_PREVIOUS_FILE, COLLAPSE]
+        [NEXT_AND_PREVIOUS_FILE, COLLAPSE, HIDE_TREE, ALL_FILES, ZOOM]
     );
     assert_eq!(change.hints(Focus::Text), []);
 
     said(&mut change, GREETING_ROW, changed(""));
     assert_eq!(
         change.hints(Focus::Commands),
-        [NEXT_AND_PREVIOUS_FILE],
+        [NEXT_AND_PREVIOUS_FILE, HIDE_TREE, ALL_FILES, ZOOM],
         "a change with no file has none to fold"
     );
 }
@@ -1066,7 +1104,7 @@ fn the_lockfile_of_the_fixtures_starts_collapsed() {
         .filter_map(|fixture| {
             let change = showing_the_fixture(fixture);
             let diff = diff(&change);
-            (diff.fold == Fold::Collapsed).then(|| diff.path.to_string())
+            (diff.head.fold == Fold::Collapsed).then(|| diff.head.path.to_string())
         })
         .collect();
 
@@ -1093,7 +1131,7 @@ fn a_diff_is_read_for_its_colours_up_to_a_number_of_lines_and_is_plain_beyond() 
         GREETING_ROW,
         a_new_file_of(HIGHLIGHTED_UP_TO_LINES),
     );
-    assert_eq!(diff(&change).syntax, Syntax::Coloured);
+    assert_eq!(diff(&change).head.syntax, Syntax::Coloured);
 
     said(
         &mut change,
@@ -1101,6 +1139,260 @@ fn a_diff_is_read_for_its_colours_up_to_a_number_of_lines_and_is_plain_beyond() 
         a_new_file_of(HIGHLIGHTED_UP_TO_LINES + 1),
     );
     let diff = diff(&change);
-    assert_eq!(diff.syntax, Syntax::Plain);
+    assert_eq!(diff.head.syntax, Syntax::Plain);
     assert_eq!(diff.hunks[0].rows.len(), HIGHLIGHTED_UP_TO_LINES + 1);
+}
+
+/// Each row of the file tree in sight, as `depth name`, with `v` before an expanded folder and `>` before a
+/// collapsed one, and `*` before the row I am at.
+fn tree(change: &ChangeState) -> Vec<String> {
+    let files = files(change);
+    let at = files.at.and_then(|at| files.tree.sight_of(at));
+    (0..files.tree.shown.len())
+        .filter_map(|sight| {
+            let (row, fold) = files.tree.in_sight(sight)?;
+            let mark = if at == Some(sight) { "*" } else { "" };
+            Some(match row {
+                TreeRow::Folder(folder) => {
+                    let sign = match fold {
+                        Fold::Expanded => "v",
+                        Fold::Collapsed => ">",
+                    };
+                    format!("{mark}{} {sign} {}", folder.depth, folder.name)
+                }
+                TreeRow::File(file) => format!("{mark}{} {}", file.depth, file.name),
+            })
+        })
+        .collect()
+}
+
+fn toggle_folder(change: &mut ChangeState, path: &str) {
+    command(
+        change,
+        ChangeCommand::ToggleFolder {
+            path: FolderPath::new(path),
+        },
+    );
+}
+
+fn go_to(change: &mut ChangeState, path: &str) {
+    command(
+        change,
+        ChangeCommand::SelectFile {
+            path: FilePath::new(path),
+        },
+    );
+}
+
+const COLLAPSE_FOLDER: Hint = Hint {
+    keys: &["⇧X"],
+    does: "collapse folder",
+    kind: HintKind::Acts,
+};
+
+const EXPAND_FOLDER: Hint = Hint {
+    keys: &["⇧X"],
+    does: "expand folder",
+    kind: HintKind::Acts,
+};
+
+#[test]
+fn every_folder_starts_expanded() {
+    let change = at_the_greeting();
+
+    assert_eq!(
+        tree(&change),
+        [
+            "*0 README.md",
+            "0 v src",
+            "1 greeting.rs",
+            "1 farewell.rs",
+            "0 v tests",
+            "1 greeting.rs",
+        ]
+    );
+}
+
+#[test]
+fn a_collapsed_folder_hides_what_it_holds_and_shows_it_again_when_it_is_expanded() {
+    let mut change = at_the_greeting();
+
+    toggle_folder(&mut change, "src");
+    assert_eq!(
+        tree(&change),
+        ["*0 README.md", "0 > src", "0 v tests", "1 greeting.rs"]
+    );
+    assert_eq!(at(&change), README, "I stay where I am");
+
+    toggle_folder(&mut change, "src");
+    assert_eq!(tree(&change).len(), 6);
+}
+
+#[test]
+fn a_folder_that_the_change_does_not_have_is_not_collapsed() {
+    let mut change = at_the_greeting();
+    let before = files(&change);
+
+    toggle_folder(&mut change, "docs");
+
+    assert_eq!(files(&change), before);
+}
+
+#[test]
+fn the_file_i_am_at_in_a_collapsed_folder_is_at_that_folder() {
+    let mut change = at_the_greeting();
+    go_to(&mut change, FAREWELL);
+
+    toggle_folder(&mut change, "src");
+
+    assert_eq!(
+        tree(&change),
+        ["0 README.md", "*0 > src", "0 v tests", "1 greeting.rs"]
+    );
+    assert_eq!(at(&change), FAREWELL);
+}
+
+#[test]
+fn coming_to_a_file_expands_the_folders_that_hold_it() {
+    let mut change = at_the_greeting();
+    toggle_folder(&mut change, "src");
+    toggle_folder(&mut change, "tests");
+
+    command(&mut change, ChangeCommand::NextFile);
+
+    assert_eq!(
+        tree(&change),
+        [
+            "0 README.md",
+            "0 v src",
+            "*1 greeting.rs",
+            "1 farewell.rs",
+            "0 > tests",
+        ]
+    );
+}
+
+#[test]
+fn scrolling_every_file_to_a_file_expands_the_folders_that_hold_it() {
+    let mut change = at_the_greeting();
+    command(
+        &mut change,
+        ChangeCommand::Scope {
+            scope: DiffScope::AllFiles,
+        },
+    );
+    toggle_folder(&mut change, "tests");
+
+    command(
+        &mut change,
+        ChangeCommand::InView {
+            path: FilePath::new(GREETING_TEST),
+        },
+    );
+
+    assert_eq!(
+        tree(&change).last().map(String::as_str),
+        Some("*1 greeting.rs")
+    );
+}
+
+#[test]
+fn shift_x_collapses_the_folder_of_the_file_i_am_at_and_expands_it_again() {
+    assert_eq!(
+        command_for(&KEYMAP, "shift-x", Focus::Commands),
+        Some(ChangeCommand::ToggleFolderOfFile)
+    );
+    assert_eq!(command_for(&KEYMAP, "shift-x", Focus::Text), None);
+    let mut change = at_the_greeting();
+    go_to(&mut change, GREETING);
+
+    command(&mut change, ChangeCommand::ToggleFolderOfFile);
+    assert_eq!(
+        tree(&change),
+        ["0 README.md", "*0 > src", "0 v tests", "1 greeting.rs"]
+    );
+
+    command(&mut change, ChangeCommand::ToggleFolderOfFile);
+    assert_eq!(tree(&change).len(), 6);
+    assert_eq!(at(&change), GREETING);
+}
+
+#[test]
+fn shift_x_does_nothing_to_a_file_at_the_root() {
+    let mut change = at_the_greeting();
+    let before = files(&change);
+
+    command(&mut change, ChangeCommand::ToggleFolderOfFile);
+
+    assert_eq!(files(&change), before);
+}
+
+#[test]
+fn the_hints_name_shift_x_by_what_it_does_to_the_folder_of_the_file_i_am_at() {
+    let mut change = at_the_greeting();
+    go_to(&mut change, GREETING);
+    assert_eq!(
+        change.hints(Focus::Commands),
+        [
+            NEXT_AND_PREVIOUS_FILE,
+            COLLAPSE,
+            COLLAPSE_FOLDER,
+            HIDE_TREE,
+            ALL_FILES,
+            ZOOM
+        ]
+    );
+
+    command(&mut change, ChangeCommand::ToggleFolderOfFile);
+    assert_eq!(
+        change.hints(Focus::Commands),
+        [
+            NEXT_AND_PREVIOUS_FILE,
+            COLLAPSE,
+            EXPAND_FOLDER,
+            HIDE_TREE,
+            ALL_FILES,
+            ZOOM
+        ]
+    );
+}
+
+#[test]
+fn folders_stay_collapsed_in_their_row_while_i_look_at_another() {
+    let mut change = at_the_greeting();
+    toggle_folder(&mut change, "src");
+
+    show(&mut change, naming_a_change(FAREWELL_ROW));
+    assert_eq!(tree(&change), ["0 v src", "*1 farewell.rs"], "another row");
+
+    show(&mut change, naming_a_change(GREETING_ROW));
+    assert_eq!(
+        tree(&change),
+        ["*0 README.md", "0 > src", "0 v tests", "1 greeting.rs"]
+    );
+}
+
+#[test]
+fn the_tree_of_the_large_change_nests_its_folders_and_joins_a_folder_that_holds_one_folder_alone() {
+    let mut change = showing(naming_a_change(GREETING_ROW));
+    heard(
+        &mut change,
+        GREETING_ROW,
+        fixtures::large(fixtures::LARGE_FILES, 1),
+    );
+
+    let drawn = tree(&change);
+    assert_eq!(
+        drawn[..3],
+        ["0 v crates", "1 v part_0/src", "*2 module_0.rs"]
+    );
+    let part_2 = drawn
+        .iter()
+        .position(|row| row == "1 v part_2")
+        .expect("part_2 holds its lockfile beside src");
+    assert_eq!(drawn[part_2 + 1], "2 v src");
+    assert!(drawn.contains(&"2 Cargo.lock".to_owned()));
+
+    toggle_folder(&mut change, "crates");
+    assert_eq!(tree(&change), ["*0 > crates"]);
 }

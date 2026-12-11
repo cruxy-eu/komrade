@@ -37,6 +37,7 @@ So a command typed in a session knows who asks, and an agent never passes its ow
 
 | Command | Does |
 |---|---|
+| `komrade stop [-f]` | Removes the workspace of this session, as `komrade workspace rm .` does, and switches my terminal to the [lobby](architecture/fleet.md#removing-a-session-and-the-lobby), which runs the picker. When work would be lost it asks in a tmux popup over my client, so an agent can run it too. `-f` asks nothing. |
 | `komrade whoami` | Prints the address of this session, its workspace, its factory, and the dispatch it works on when it has one. |
 | `komrade agent <cli> [--model <m>] [--brief <text> \| --brief-file <f>] [--resume]` | Starts an agent in this session, with komrade's hooks and its skill, so that it has a status and gets its mail. `--resume` continues the conversation the last agent of this session had. |
 | `komrade agent list` | Lists the agent CLIs komrade knows, and which are installed here. |
@@ -165,6 +166,7 @@ The [skill](architecture/agents.md#the-skill) teaches an agent these.
 | `komrade session start <prompt>` | `komrade workspace start <prompt>`, or `komrade start <prompt>`. |
 | `komrade session pick` | `komrade pick`. |
 | `komrade session open`, `ls`, `rm` | `komrade workspace open`, `list`, `rm` for the workspace, and `komrade session` for one terminal in it. |
+| `komrade stop` | Stays, inside a session: it removes the workspace of the session I am in, and drops me in the lobby. |
 | `komrade machine pair`, `add`, `list`, `rm` | Stay. Adding a machine brings it into the fleet, both ways. |
 | `komrade daemon`, `daemon install`, `menubar install` | Stay. `--console` and `--orchestrator` go. |
 | `komrade start`, and the issue commands | Go, with the old factory. Work starts from `komrade task create` and `komrade dispatch start`. |

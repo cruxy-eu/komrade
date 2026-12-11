@@ -6743,6 +6743,7 @@ dependencies = [
  "chrono",
  "clap",
  "gethostname",
+ "humantime-serde",
  "komrade-api-client",
  "komrade-daemon",
  "komrade-dirs",
@@ -6879,6 +6880,7 @@ dependencies = [
  "komrade-machine",
  "komrade-net",
  "komrade-orchestrator",
+ "komrade-pty",
  "komrade-store-sqlite",
  "komrade-tmux",
  "komrade-workflow",
@@ -6888,8 +6890,11 @@ dependencies = [
  "komrade_events",
  "komrade_review",
  "komrade_review_client",
+ "komrade_review_inbox",
  "komrade_review_memory",
  "komrade_review_server",
+ "komrade_sessions_api",
+ "komrade_sessions_server",
  "komrade_workspace_sqlite",
  "rand 0.10.3",
  "rust-embed",
@@ -6898,6 +6903,7 @@ dependencies = [
  "thiserror 2.0.17",
  "tokio",
  "toml 0.8.23",
+ "tower",
  "tower-http 0.7.0",
  "tracing",
 ]
@@ -6918,8 +6924,11 @@ dependencies = [
  "komrade_control_server",
  "komrade_events",
  "komrade_review",
+ "komrade_review_inbox",
  "komrade_review_memory",
  "komrade_review_server",
+ "komrade_sessions_api",
+ "komrade_sessions_server",
  "komrade_workspace",
  "tokio",
  "tracing",
@@ -7007,6 +7016,7 @@ dependencies = [
 name = "komrade-machine"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "dirs 6.0.0",
  "exn",
  "globset",
@@ -7262,11 +7272,16 @@ dependencies = [
  "komrade_hq_theme",
  "komrade_review",
  "komrade_review_client",
+ "komrade_review_inbox",
  "komrade_review_memory",
  "komrade_review_server",
+ "komrade_sessions_client",
+ "komrade_sessions_server",
+ "serde",
  "tempfile",
  "thiserror 2.0.17",
  "tokio",
+ "toml 0.8.23",
  "tracing",
 ]
 
@@ -7281,6 +7296,7 @@ dependencies = [
  "komrade_hq_theme",
  "komrade_review_api",
  "komrade_review_diff",
+ "thiserror 2.0.17",
 ]
 
 [[package]]
@@ -7383,6 +7399,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "komrade_review_inbox"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "komrade-kernel",
+ "komrade_review",
+]
+
+[[package]]
 name = "komrade_review_memory"
 version = "0.1.0"
 dependencies = [
@@ -7390,6 +7415,7 @@ dependencies = [
  "exn",
  "komrade-kernel",
  "komrade_review",
+ "komrade_review_inbox",
  "tokio",
 ]
 
@@ -7406,10 +7432,46 @@ dependencies = [
  "komrade_review",
  "komrade_review_api",
  "komrade_review_client",
+ "komrade_review_inbox",
  "komrade_review_memory",
  "tempfile",
  "tokio",
  "tracing",
+]
+
+[[package]]
+name = "komrade_sessions_api"
+version = "0.1.0"
+dependencies = [
+ "komrade-kernel",
+ "komrade_control_api",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.17",
+]
+
+[[package]]
+name = "komrade_sessions_client"
+version = "0.1.0"
+dependencies = [
+ "exn",
+ "komrade_control_client",
+ "komrade_sessions_api",
+]
+
+[[package]]
+name = "komrade_sessions_server"
+version = "0.1.0"
+dependencies = [
+ "exn",
+ "komrade-kernel",
+ "komrade_control_api",
+ "komrade_control_client",
+ "komrade_control_server",
+ "komrade_sessions_api",
+ "komrade_sessions_client",
+ "tempfile",
+ "tokio",
 ]
 
 [[package]]

@@ -9,8 +9,8 @@ mod mac {
 
     use clap::Parser;
     use komrade_dirs::KomradeDirs;
-    use komrade_hq::Source;
     use komrade_hq::follow::FollowConfiguration;
+    use komrade_hq::{KeptIn, Source};
 
     #[derive(Parser)]
     #[command(name = "komrade_hq")]
@@ -24,6 +24,12 @@ mod mac {
         /// Show the inbox that the app holds itself, and follow no daemon
         #[arg(long)]
         fixtures: bool,
+
+        /// With `--fixtures`, make the change of the first row as large as a pull request gets: 1,000 files and
+        /// 100,000 changed lines
+        #[cfg(feature = "screenshot")]
+        #[arg(long, requires = "fixtures")]
+        large: bool,
 
         /// Draw the window into this image file, with nothing on the screen, and quit
         #[cfg(feature = "screenshot")]
@@ -39,6 +45,27 @@ mod mac {
         #[cfg(feature = "screenshot")]
         #[arg(long, value_name = "LAYOUT", requires = "screenshot", value_parser = style)]
         diff: Option<komrade_hq_change::DiffStyle>,
+
+        /// Which items the inbox lists before the window is drawn: `unread` or `all`
+        #[cfg(feature = "screenshot")]
+        #[arg(long, value_name = "ITEMS", requires = "screenshot", value_parser = filter)]
+        inbox: Option<komrade_hq_inbox::Filter>,
+
+        /// Open the menu of Display options before the window is drawn
+        #[cfg(feature = "screenshot")]
+        #[arg(long, requires = "screenshot")]
+        display_options: bool,
+
+        /// Scroll the code this many columns of its font to the right, after the keys, before the window is drawn
+        #[cfg(feature = "screenshot")]
+        #[arg(long, value_name = "COLUMNS", requires = "screenshot")]
+        sideways: Option<i32>,
+
+        /// Select the code from one row and column to another, as a drag of the mouse would, after the keys:
+        /// `3:4..12:10`, on the old or the new side of two columns with `old:3:4..12:10`
+        #[cfg(feature = "screenshot")]
+        #[arg(long, value_name = "FROM..TO", requires = "screenshot", value_parser = selection)]
+        select: Option<(komrade_hq_change::CodePoint, komrade_hq_change::CodePoint)>,
 
         /// The keys to press before the window is drawn, as gpui writes them: `j`, `/`, `escape`
         #[cfg(feature = "screenshot")]
@@ -64,6 +91,39 @@ mod mac {
     }
 
     #[cfg(feature = "screenshot")]
+    fn filter(written: &str) -> Result<komrade_hq_inbox::Filter, String> {
+        match written {
+            "unread" => Ok(komrade_hq_inbox::Filter::Unread),
+            "all" => Ok(komrade_hq_inbox::Filter::All),
+            _ => Err(format!("`{written}` is no view, as `unread` and `all` are")),
+        }
+    }
+
+    #[cfg(feature = "screenshot")]
+    fn selection(
+        written: &str,
+    ) -> Result<(komrade_hq_change::CodePoint, komrade_hq_change::CodePoint), String> {
+        use komrade_hq_change::{CodePoint, Side};
+        let no_selection =
+            || format!("`{written}` is no selection, as `3:4..12:10` and `old:3:4..12:10` are");
+        let (side, points) = match written.split_once(':') {
+            Some(("old", points)) => (Side::Old, points),
+            Some(("new", points)) => (Side::New, points),
+            _ => (Side::Unified, written),
+        };
+        let point = |written: &str| -> Result<CodePoint, String> {
+            let (row, column) = written.split_once(':').ok_or_else(no_selection)?;
+            Ok(CodePoint {
+                row: row.parse().map_err(|_| no_selection())?,
+                side,
+                column: column.parse().map_err(|_| no_selection())?,
+            })
+        };
+        let (from, to) = points.split_once("..").ok_or_else(no_selection)?;
+        Ok((point(from)?, point(to)?))
+    }
+
+    #[cfg(feature = "screenshot")]
     fn size(written: &str) -> Result<(f32, f32), String> {
         let no_size = || format!("`{written}` is no size, as `900x400` is");
         let (width, height) = written.split_once('x').ok_or_else(no_size)?;
@@ -76,20 +136,56 @@ mod mac {
     pub fn main() -> ExitCode {
         let args = Args::parse();
         komrade_logging::init();
+        let dirs = match KomradeDirs::from_env() {
+            Ok(dirs) => dirs,
+            Err(error) => {
+                eprintln!("komrade_hq: {error}");
+                return ExitCode::FAILURE;
+            }
+        };
+        #[cfg(feature = "screenshot")]
+        let large = args.large;
+        #[cfg(not(feature = "screenshot"))]
+        let large = false;
         let source = match (args.fixtures, args.socket) {
+            (true, _) if large => Source::LargeFixtures,
             (true, _) => Source::Fixtures,
             (false, Some(socket)) => Source::Daemon(FollowConfiguration::new(socket)),
-            (false, None) => match KomradeDirs::from_env() {
-                Ok(dirs) => Source::Daemon(FollowConfiguration::new(dirs.socket("daemon"))),
-                Err(error) => {
-                    eprintln!("komrade_hq: {error}");
-                    return ExitCode::FAILURE;
-                }
-            },
+            (false, None) => Source::Daemon(FollowConfiguration::new(dirs.socket("daemon"))),
         };
         #[cfg(feature = "screenshot")]
         if let Some(into) = args.screenshot {
-            return match komrade_hq::draw(source, args.size, args.diff, args.keys, into) {
+            use komrade_hq::hq::Command;
+            use komrade_hq_change::ChangeCommand;
+            use komrade_hq_inbox::InboxCommand;
+            let shown = args
+                .inbox
+                .map(|filter| Command::Inbox(InboxCommand::Show { filter }));
+            let laid_out = args
+                .diff
+                .map(|style| Command::Change(ChangeCommand::LayOut { style }));
+            let menu = args
+                .display_options
+                .then_some(Command::Inbox(InboxCommand::ToggleDisplayOptions));
+            let commands = shown.into_iter().chain(laid_out).chain(menu).collect();
+            let selected = args.select.into_iter().flat_map(|(from, to)| {
+                [
+                    ChangeCommand::Press {
+                        at: from,
+                        press: komrade_hq_change::Press::Place,
+                    },
+                    ChangeCommand::Drag { to },
+                    ChangeCommand::Release,
+                ]
+                .map(Command::Change)
+            });
+            let then = args
+                .sideways
+                .map(|by| Command::Change(ChangeCommand::Sideways { by }))
+                .into_iter()
+                .chain(selected)
+                .collect();
+            return match komrade_hq::draw(source, args.size, commands, args.keys, then, into) {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(error) => {
                     eprintln!("komrade_hq: {error:?}");
@@ -97,7 +193,7 @@ mod mac {
                 }
             };
         }
-        match komrade_hq::run(source) {
+        match komrade_hq::run(source, KeptIn::File(dirs.hq_settings())) {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
                 eprintln!("komrade_hq: {error:?}");

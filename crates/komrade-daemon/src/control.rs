@@ -10,11 +10,14 @@ use komrade_control_server::{ControlPlane, ControlServerConfiguration, ControlSt
 use komrade_events::{Bus, ReceiveError, Subscription};
 use komrade_review::ReviewEvent;
 use komrade_review_server::{ReviewContext, ReviewEvents, ReviewServer};
+use komrade_sessions_api::Sessions;
+use komrade_sessions_server::{SessionsContext, SessionsServer};
 
 /// Every event that the daemon's bus carries: what each feature states, under the feature's name.
 ///
 /// Review is the one feature that states any today.
-/// What review shows comes to it through its own contracts, a source of rows and the feeds of forges, and not over the bus.
+/// What review knows comes to it through contracts, a source of rows and the feeds of forges, and not over the bus.
+/// The inbox hears review's events before they are put on the bus, in review's own task: the bus may drop one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FeatureEvent {
     Review(ReviewEvent),
@@ -36,6 +39,8 @@ pub enum ControlError {
 /// The TCP listener has no authentication, and review holds my reviews, so no feature is served there.
 pub struct Control {
     plane: ControlPlane,
+    /// The run of the daemon, which every feature it mounts states its live state in.
+    run: RunId,
 }
 
 /// A control plane that mounts no feature, with the default configuration.
@@ -50,11 +55,12 @@ impl Control {
     pub fn new(configuration: ControlServerConfiguration) -> Self {
         Self {
             plane: ControlPlane::new(configuration),
+            run: RunId::from_random_bits(rand::random()),
         }
     }
 
-    /// A control plane that mounts review over `context`, with the stream of each of its changes,
-    /// and with its events routed over `bus`.
+    /// A control plane that mounts review over `context`, with the stream of the inbox for each head that counts
+    /// and of each of its changes, and with its events routed over `bus`.
     ///
     /// Review's events go on the bus, and every event of the bus is [routed](route) from the moment this returns.
     ///
@@ -76,15 +82,37 @@ impl Control {
             .subscribe()
             .await
             .or_raise(|| ControlError::BusUnreachable)?;
-        let run = RunId::from_random_bits(rand::random());
+        let Self { mut plane, run } = Self::new(configuration);
         let (review, events) = ReviewServer::start(context, run);
         let not_mounted = || ControlError::NotMounted { feature: "review" };
-        let mut plane = ControlPlane::new(configuration);
         plane.mount(review.clone()).or_raise(not_mounted)?;
+        plane
+            .mount_subject(review.inboxes())
+            .or_raise(not_mounted)?;
         plane.mount_subject(review).or_raise(not_mounted)?;
         tokio::spawn(put_on_bus(events, Arc::clone(&bus)));
         tokio::spawn(follow_bus(subscription));
-        Ok(Self { plane })
+        Ok(Self { plane, run })
+    }
+
+    /// The same control plane, which also mounts the sessions over `sessions`: opening a session.
+    ///
+    /// The sessions state no event yet, so nothing of them goes on the bus.
+    ///
+    /// # Errors
+    ///
+    /// [`ControlError::NotMounted`] when the sessions are mounted already.
+    pub fn with_sessions<C: SessionsContext>(
+        mut self,
+        sessions: C,
+    ) -> exn::Result<Self, ControlError> {
+        let not_mounted = || ControlError::NotMounted {
+            feature: <Sessions as komrade_control_api::Feature>::NAME,
+        };
+        self.plane
+            .mount(SessionsServer::new(sessions, self.run))
+            .or_raise(not_mounted)?;
+        Ok(self)
     }
 
     /// The routes of the mounted features, for the router of the Unix socket, and what ends their live streams.
@@ -103,7 +131,12 @@ fn route(event: FeatureEvent) {
             ReviewEvent::ChangeAppeared { .. }
             | ReviewEvent::ChangeMoved { .. }
             | ReviewEvent::PullRequestChanged { .. }
-            | ReviewEvent::ChangeLeft { .. },
+            | ReviewEvent::BaseChanged { .. }
+            | ReviewEvent::ChangeLeft { .. }
+            | ReviewEvent::ForgeStatusChanged { .. }
+            | ReviewEvent::HeadFetched { .. }
+            | ReviewEvent::ChangeRead { .. }
+            | ReviewEvent::ChangeMarkedUnread { .. },
         ) => {}
     }
 }
@@ -142,11 +175,11 @@ mod tests {
     use komrade_control_client::{ControlClient, ControlClientConfiguration};
     use komrade_events::MemoryBus;
     use komrade_review::{
-        Attachment, BranchName, ChangeId, Checks, CommitId, FetchSource, ForgeHost,
-        PullRequestNumber, PullRequestSummary, ReviewStores, RowId, RowsStated, SourceId,
-        StatedRow, Timestamp,
+        BranchName, ChangeId, Checks, CommitId, FetchSource, ForgeHost, PullRequestNumber,
+        PullRequestSummary, ReviewStores, SourceId, Timestamp,
     };
     use komrade_review_client::{self as wire, ChangeName, ReviewClient};
+    use komrade_review_inbox::{Attachment, RowId, RowsStated, StatedRow};
     use komrade_review_memory::{MemoryClones, MemoryFeed, MemoryRows, MemoryStores};
     use komrade_review_server::Titled;
     use komrade_workspace_sqlite::SqliteWorkspace;
@@ -343,6 +376,7 @@ mod tests {
         let name = ChangeName {
             repository: WIDGETS.parse().unwrap(),
             branch: BRANCH.to_owned(),
+            unread: wire::Unread::Pushed,
         };
         let mut of_the_change = client.follow_change(&name).await.unwrap();
         let StreamMessage::Snapshot(snapshot) = of_the_change.next().await.unwrap() else {
@@ -389,5 +423,75 @@ mod tests {
             wire::SourceStatus::Current { .. }
         ));
         assert_eq!(the_forge(&opened), the_forge(&told));
+    }
+
+    /// Sessions that open every one they are asked to.
+    struct Opening;
+
+    impl SessionsContext for Opening {
+        async fn open(
+            &self,
+            _: komrade_kernel::SessionId,
+        ) -> Result<komrade_sessions_api::Opened, komrade_sessions_api::OpenSessionError> {
+            Ok(komrade_sessions_api::Opened::Shown)
+        }
+    }
+
+    #[tokio::test]
+    async fn the_sessions_are_served_next_to_the_paths_of_todays_api_under_the_same_name() {
+        use axum::body::Body;
+        use axum::http::{Request, StatusCode};
+        use tower::ServiceExt;
+
+        let control = Control::default().with_sessions(Opening).unwrap();
+        let (control, _streams) = control.into_router();
+        // The paths of `komrade-api-server` under `/api/sessions`, which the session picker and the CLI use.
+        let today = Router::new()
+            .route("/api/sessions", axum::routing::get(|| async { "listed" }))
+            .route(
+                "/api/sessions/{id}",
+                axum::routing::delete(|| async { "removed" }),
+            )
+            .route(
+                "/api/sessions/{id}/open",
+                axum::routing::post(|| async { "opened" }),
+            );
+        let router = today.merge(control);
+        let answer = |request: Request<Body>| {
+            let router = router.clone();
+            async move { router.oneshot(request).await.unwrap() }
+        };
+
+        let open = answer(
+            Request::post("/api/sessions/operations")
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    r#"{ "operation": "open-session", "id": "a1b2c3d4" }"#,
+                ))
+                .unwrap(),
+        )
+        .await;
+        let listed = answer(Request::get("/api/sessions").body(Body::empty()).unwrap()).await;
+        let removed = answer(
+            Request::delete("/api/sessions/a1b2c3d4")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        let opened = answer(
+            Request::post("/api/sessions/a1b2c3d4/open")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+
+        assert_eq!(open.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(open.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        assert_eq!(&body[..], br#""shown""#);
+        for today in [listed, removed, opened] {
+            assert_eq!(today.status(), StatusCode::OK);
+        }
     }
 }

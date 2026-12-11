@@ -6,6 +6,8 @@
 //! lines the diff has of it, one piece after the other: tree-sitter reads on past what it cannot place.
 //! A file in a language that the app is built without is drawn in one colour.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::ops::Range;
 use std::rc::Rc;
 
@@ -63,9 +65,9 @@ impl Painted {
                 .map(|cell| &*cell.text)
                 .collect::<Vec<&str>>()
         };
-        let language = language(diff.path.as_str());
+        let language = language(diff.head.path.as_str());
         // A side that is not read has no colours to hand out, and each of its lines is drawn in one.
-        let colours = |side: fn(&CodeRow) -> Option<&CodeCell>| match diff.syntax {
+        let colours = |side: fn(&CodeRow) -> Option<&CodeCell>| match diff.head.syntax {
             Syntax::Coloured => coloured(&cells(side), language, theme),
             Syntax::Plain => Vec::new(),
         };
@@ -98,6 +100,14 @@ impl Painted {
         }
     }
 
+    /// A file with no lines to paint.
+    pub(super) fn none() -> Self {
+        Self {
+            of: DiffKey::default(),
+            lines: Rc::from([]),
+        }
+    }
+
     /// Whether this is `diff`, painted.
     pub(super) fn is_of(&self, diff: &DiffView) -> bool {
         self.of == diff.key
@@ -124,10 +134,17 @@ fn language(path: &str) -> &'static str {
 /// The colours of each of `lines`, read as code of `language`, one line after the other.
 fn coloured(lines: &[&str], language: &str, theme: &Theme) -> Vec<Colours> {
     let text = lines.join("\n");
-    // A highlighter is made for each text: one that read another text takes the next one for an edit of it.
-    let mut highlighter = SyntaxHighlighter::new(language);
-    highlighter.update(None, &Rope::from_str(&text), None);
-    let styles = highlighter.styles(&(0..text.len()), &Tokens(theme));
+    let styles = HIGHLIGHTERS.with_borrow_mut(|highlighters| {
+        // Making a highlighter reads the queries of its grammar, which takes longer than reading a file of code, so
+        // each language has one, and every file comes to it after nothing: a highlighter that read another text
+        // takes the next one for an edit of it.
+        let highlighter = highlighters
+            .entry(language.to_owned())
+            .or_insert_with(|| SyntaxHighlighter::new(language));
+        highlighter.update(None, &Rope::new(), None);
+        highlighter.update(None, &Rope::from_str(&text), None);
+        highlighter.styles(&(0..text.len()), &Tokens(theme))
+    });
     let mut coloured = Vec::with_capacity(lines.len());
     let mut start = 0;
     let mut first = 0;
@@ -167,6 +184,11 @@ fn coloured(lines: &[&str], language: &str, theme: &Theme) -> Vec<Colours> {
         start = end + 1;
     }
     coloured
+}
+
+thread_local! {
+    /// The highlighter of each language, on the thread that draws.
+    static HIGHLIGHTERS: RefCell<HashMap<String, SyntaxHighlighter>> = RefCell::new(HashMap::new());
 }
 
 const RUST: &str = "rust";
@@ -234,7 +256,7 @@ mod tests {
     use komrade_hq_shell::FilePath;
     use komrade_review_diff::{FileStatus, Layout, LineRange};
 
-    use crate::view::{Fold, HunkView};
+    use crate::view::{FileHead, Fold, Gutter, HunkView};
 
     use super::*;
 
@@ -338,6 +360,23 @@ mod tests {
     }
 
     #[test]
+    fn a_language_read_again_after_another_text_colours_as_it_did_the_first_time() {
+        let theme = theme();
+        let first = ["fn main() {", "    let name = \"world\";", "}"];
+        let other = ["/* a comment that is never closed", "struct Gone;"];
+
+        let before = coloured(&first, RUST, &theme);
+        coloured(&other, RUST, &theme);
+        let after = coloured(&first, RUST, &theme);
+
+        assert_eq!(after, before);
+        assert_eq!(
+            colour_of("let", first[1], &after[1]),
+            Some(theme.syntax_keyword)
+        );
+    }
+
+    #[test]
     fn a_line_of_java_has_the_colours_of_its_keyword_its_type_and_its_string() {
         let theme = theme();
         let line = "final String name = \"world\";";
@@ -392,14 +431,20 @@ mod tests {
         let added = "    \"good morning\".to_owned()";
         let diff = DiffView {
             key: DiffKey(1),
-            path: FilePath::new("src/greeting.rs"),
-            status: FileStatus::Modified,
-            added: 1,
-            removed: 1,
-            binary: false,
-            generated: false,
-            fold: Fold::Expanded,
-            syntax: Syntax::Coloured,
+            head: FileHead {
+                path: FilePath::new("src/greeting.rs"),
+                status: FileStatus::Modified,
+                added: 1,
+                removed: 1,
+                binary: false,
+                generated: false,
+                fold: Fold::Expanded,
+                syntax: Syntax::Coloured,
+                gutter: Gutter {
+                    old: Some(1),
+                    new: Some(1),
+                },
+            },
             layout: Layout::Split,
             hunks: vec![HunkView {
                 old: LineRange { start: 1, count: 2 },
@@ -423,7 +468,10 @@ mod tests {
         assert!(painted.is_of(&diff));
         let too_long = DiffView {
             key: DiffKey(2),
-            syntax: Syntax::Plain,
+            head: FileHead {
+                syntax: Syntax::Plain,
+                ..diff.head.clone()
+            },
             ..diff.clone()
         };
         assert!(!painted.is_of(&too_long));

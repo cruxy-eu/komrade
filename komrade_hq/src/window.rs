@@ -8,19 +8,22 @@ use chrono::{FixedOffset, Local, Offset, Utc};
 use futures::StreamExt;
 use futures::channel::mpsc::UnboundedReceiver;
 use gpui::{
-    App, Context, Entity, FocusHandle, Focusable, IntoElement, KeyDownEvent, OperatingSystem,
-    Render, Subscription, Task, Window, div, font, prelude::*, px, relative,
+    App, ClipboardItem, Context, Entity, FocusHandle, Focusable, IntoElement, KeyDownEvent,
+    OperatingSystem, Pixels, Render, Subscription, Task, Window, div, font, prelude::*, px,
+    relative,
 };
 use gpui_component::input::{InputEvent, InputState};
+use komrade_hq_change::FileTree;
 use komrade_hq_change::ui::ChangePane;
 use komrade_hq_inbox::ui::{Around, InboxPane};
-use komrade_hq_shell::Focus;
+use komrade_hq_shell::{Focus, ShellCommand};
 use komrade_hq_theme::Theme;
 use komrade_review_client::Timestamp;
 
 use crate::follow::{Arrived, Effects};
-use crate::hq::{Command, Hq, Input, fixtures};
+use crate::hq::{Command, Effect, Hq, Input, fixtures};
 use crate::parts;
+use crate::settings::Settings;
 
 /// What the view of a feature runs its commands `C` through.
 type Run<C> = Rc<dyn Fn(C, &mut Window, &mut App)>;
@@ -35,11 +38,69 @@ pub(crate) enum Feed {
     },
     /// The inbox that the state holds itself, with no daemon.
     Fixtures,
+    /// The same, with the change of its first row as large as a pull request gets.
+    LargeFixtures,
+}
+
+/// Where the window keeps its settings.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum KeptIn {
+    /// In this file, `hq.toml`: read when the window opens, and written when a setting changes.
+    File(PathBuf),
+    /// Nowhere: the window starts on the defaults, and forgets what changes, as a window that is drawn into an
+    /// image does.
+    Nowhere,
+}
+
+impl KeptIn {
+    /// The settings that are kept: the defaults when there are none, or when they cannot be read.
+    fn read(&self) -> Settings {
+        let KeptIn::File(file) = self else {
+            return Settings::default();
+        };
+        let text = match std::fs::read_to_string(file) {
+            Ok(text) => text,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Settings::default();
+            }
+            Err(error) => {
+                tracing::warn!(file = %file.display(), "the settings cannot be read: {error}");
+                return Settings::default();
+            }
+        };
+        Settings::read(&text).unwrap_or_else(|error| {
+            tracing::warn!(file = %file.display(), "the settings are left as they start: {error:?}");
+            Settings::default()
+        })
+    }
+
+    /// Keeps `settings`, in the place of the ones that were kept.
+    fn keep(&self, settings: Settings) {
+        let KeptIn::File(file) = self else {
+            return;
+        };
+        let text = match settings.write() {
+            Ok(text) => text,
+            Err(error) => {
+                tracing::warn!("the settings cannot be written: {error:?}");
+                return;
+            }
+        };
+        let written = file
+            .parent()
+            .map_or(Ok(()), std::fs::create_dir_all)
+            .and_then(|()| std::fs::write(file, text));
+        if let Err(error) = written {
+            tracing::warn!(file = %file.display(), "the settings are not kept: {error}");
+        }
+    }
 }
 
 /// The one window of the app.
 pub struct HqWindow {
     hq: Hq,
+    /// Where its settings are kept.
+    kept: KeptIn,
     /// The socket of the daemon whose review the window follows, or none over fixtures.
     socket: Option<PathBuf>,
     /// Where the effects of the state go. A window over fixtures has nobody to ask.
@@ -49,12 +110,19 @@ pub struct HqWindow {
     focus: FocusHandle,
     /// How many columns of its font the code has room for, as the state was last told.
     columns: Option<u32>,
+    /// How wide one column of the font of the code is, at the zoom I chose.
+    column: Pixels,
     _subscriptions: Vec<Subscription>,
     _inputs: Option<Task<()>>,
 }
 
 impl HqWindow {
-    pub(crate) fn new(feed: Feed, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub(crate) fn new(
+        feed: Feed,
+        kept: KeptIn,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let inbox = InboxPane::new(window, cx);
         let subscriptions = vec![
             cx.subscribe_in(inbox.search_field(), window, Self::search_changed),
@@ -66,20 +134,27 @@ impl HqWindow {
             cx.observe_window_bounds(window, Self::measure),
         ];
         let mut this = Self {
-            hq: Hq::new(),
+            hq: Hq::with_settings(kept.read()),
+            kept,
             socket: None,
             effects: None,
             inbox,
             change: ChangePane::new(),
             focus: cx.focus_handle(),
             columns: None,
+            column: px(0.),
             _subscriptions: subscriptions,
             _inputs: None,
         };
         match feed {
-            Feed::Fixtures => {
-                this.take(Input::Review(fixtures::snapshot()), Utc::now(), cx);
-                for said in fixtures::changes() {
+            Feed::Fixtures | Feed::LargeFixtures => {
+                let now = Utc::now();
+                this.take(Input::Review(fixtures::snapshot_at(now)), now, cx);
+                let changes = match feed {
+                    Feed::LargeFixtures => fixtures::large_changes(),
+                    _ => fixtures::changes(),
+                };
+                for said in changes {
                     this.take(said, Utc::now(), cx);
                 }
             }
@@ -112,10 +187,16 @@ impl HqWindow {
         let theme = Theme::of(cx);
         let text = cx.text_system();
         let mono = text.resolve_font(&font(theme.mono.clone()));
-        let Ok(column) = text.em_advance(mono, theme.code_size) else {
+        let change = self.hq.settings().change;
+        let Ok(column) = text.em_advance(mono, theme.code_size * change.zoom.factor()) else {
             return;
         };
-        let beside = px(komrade_hq_inbox::ui::WIDTH + komrade_hq_change::ui::FILES_WIDTH);
+        self.column = column;
+        let tree = match change.file_tree {
+            FileTree::Shown => komrade_hq_change::ui::FILES_WIDTH,
+            FileTree::Hidden => 0.,
+        };
+        let beside = px(komrade_hq_inbox::ui::WIDTH + tree);
         let room = (window.viewport_size().width - beside).max(px(0.));
         // A part of a column shows no character, and a window is nowhere near `u32::MAX` columns wide.
         let columns = (room / column).floor() as u32;
@@ -127,9 +208,16 @@ impl HqWindow {
 
     /// Hands one input to the state, and does what it asks.
     fn take(&mut self, input: Input, at: Timestamp, cx: &mut Context<Self>) {
-        let effects = self.hq.handle(input, at);
-        if let Some(run) = &self.effects {
-            effects.into_iter().for_each(|effect| run.run(effect));
+        for effect in self.hq.handle(input, at) {
+            match effect {
+                Effect::Keep(settings) => self.kept.keep(settings),
+                Effect::Copy { text } => cx.write_to_clipboard(ClipboardItem::new_string(text)),
+                effect => {
+                    if let Some(run) = &self.effects {
+                        run.run(effect);
+                    }
+                }
+            }
         }
         cx.notify();
     }
@@ -142,6 +230,8 @@ impl HqWindow {
         cx: &mut Context<Self>,
     ) {
         self.take(Input::Command(command), Utc::now(), cx);
+        // The code is as wide as the window is, less the file tree when that is shown, in its font at its zoom.
+        self.measure(window, cx);
         let view = self.hq.view();
         self.inbox.show(view.inbox, window, cx);
         self.change.show(view.change);
@@ -213,6 +303,14 @@ impl Render for HqWindow {
         let theme = Theme::of(cx).clone();
         let run_in_the_inbox = Self::run(Command::Inbox, cx);
         let run_in_the_change = Self::run(Command::Change, cx);
+        let this = cx.weak_entity();
+        let refresh: parts::Refresh = Rc::new(move |window, cx| {
+            // A window that is gone refreshes nothing.
+            let _ = this.update(cx, |this, cx| {
+                this.command(Command::Shell(ShellCommand::Refresh), window, cx);
+            });
+        });
+        let refreshing = self.hq.refreshing(Utc::now());
         let view = self.hq.view();
         let around = Around {
             connection: view.connection,
@@ -238,6 +336,8 @@ impl Render for HqWindow {
                 &view.inbox.crumbs,
                 view.connection,
                 self.socket.as_deref(),
+                refreshing,
+                refresh,
                 &theme,
             ))
             .child(
@@ -245,10 +345,17 @@ impl Render for HqWindow {
                     .flex_1()
                     .min_h_0()
                     .flex()
-                    .child(
-                        self.inbox
-                            .list(view.inbox, around, &theme, &run_in_the_inbox),
-                    )
+                    .child(self.inbox.list(
+                        view.inbox,
+                        around,
+                        komrade_hq_change::ui::display_options(
+                            self.hq.settings().change,
+                            &theme,
+                            &run_in_the_change,
+                        ),
+                        &theme,
+                        &run_in_the_inbox,
+                    ))
                     .child(
                         div()
                             .flex_1()
@@ -258,10 +365,12 @@ impl Render for HqWindow {
                             .child(komrade_hq_inbox::ui::strip(
                                 view.inbox.strip.as_ref(),
                                 &theme,
+                                &run_in_the_inbox,
                             ))
                             .child(self.change.change(
                                 view.change,
                                 view.change_connection,
+                                self.column,
                                 &theme,
                                 &run_in_the_change,
                             ))

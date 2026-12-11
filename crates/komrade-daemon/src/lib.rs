@@ -23,6 +23,7 @@ mod overview;
 mod polling;
 mod serve;
 mod service;
+mod sessions;
 
 pub use agents::AgentDirs;
 pub use checkouts::CheckoutReporter;
@@ -34,3 +35,4 @@ pub use ops::{CoreIssues, CoreServer, CoreWorkflow, Reconciler};
 pub use overview::{CoreOverview, OverviewRefresher};
 pub use serve::{ServeOpts, serve};
 pub use service::{Service, ServiceError, ServiceKind, ServiceManager};
+pub use sessions::MachineSessions;

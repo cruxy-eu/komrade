@@ -12,6 +12,7 @@ members = [
     "crates/komrade_events",
     "crates/komrade_hq/*",
     "crates/komrade_review/*",
+    "crates/komrade_sessions/*",
     "crates/komrade_workspace/*",
     "xtask",
 ]
@@ -91,8 +92,12 @@ komrade_review_client = { path = "crates/komrade_review/komrade_review_client" }
 komrade_review_diff = { path = "crates/komrade_review/komrade_review_diff" }
 komrade_review_git = { path = "crates/komrade_review/komrade_review_git" }
 komrade_review_github = { path = "crates/komrade_review/komrade_review_github" }
+komrade_review_inbox = { path = "crates/komrade_review/komrade_review_inbox" }
 komrade_review_memory = { path = "crates/komrade_review/komrade_review_memory" }
 komrade_review_server = { path = "crates/komrade_review/komrade_review_server" }
+komrade_sessions_api = { path = "crates/komrade_sessions/komrade_sessions_api" }
+komrade_sessions_client = { path = "crates/komrade_sessions/komrade_sessions_client" }
+komrade_sessions_server = { path = "crates/komrade_sessions/komrade_sessions_server" }
 komrade_workspace = { path = "crates/komrade_workspace/komrade_workspace" }
 komrade_workspace_sqlite = { path = "crates/komrade_workspace/komrade_workspace_sqlite" }
 komrade-factory = { path = "crates/komrade-factory" }

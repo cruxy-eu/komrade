@@ -1,0 +1,404 @@
+//! What I selected of the code, and the text that it holds.
+//!
+//! A selection is two points of the code, where I pressed and where I am, each a row of the code and a column of
+//! its line. A row is a row of the list that the code draws: of the diff of one file, the header of each hunk and
+//! then its rows; of every file, the rows of [`WholeDiff`]. Laying the code out anew makes other rows, so it ends
+//! the selection; scrolling, zooming and drawing only the rows in sight change none.
+//!
+//! A selection stays on one side of the code: in two columns, the old side or the new one, as a forge does.
+//! It holds the code of its lines alone, joined by a line break: no number, no sign and no header of a hunk.
+
+use std::ops::Range;
+
+use komrade_review_diff::Layout;
+
+use crate::view::{Code, CodeCell, CodeRow, DiffView};
+use crate::whole::{Part, WholeDiff};
+
+/// The side of the code that a point is on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Side {
+    /// The one column of a diff laid out in one: the line that a row shows, old or new.
+    Unified,
+    /// The old side of a diff in two columns.
+    Old,
+    /// The new side of a diff in two columns.
+    New,
+}
+
+impl Side {
+    /// This side in `layout`: one column has one side, and in two a point that names none is on the new side.
+    pub(crate) fn in_layout(self, layout: Layout) -> Self {
+        match (layout, self) {
+            (Layout::Unified, _) => Self::Unified,
+            (Layout::Split, Self::Unified) => Self::New,
+            (Layout::Split, side) => side,
+        }
+    }
+
+    /// The line that `row` shows on this side.
+    pub fn of(self, row: &CodeRow) -> Option<&CodeCell> {
+        match self {
+            Self::Unified => row.new.as_ref().or(row.old.as_ref()),
+            Self::Old => row.old.as_ref(),
+            Self::New => row.new.as_ref(),
+        }
+    }
+}
+
+/// A point of the code: a row, a side of it, and a column of its line, counted in characters from its start.
+/// A column past the end of its line is the end of the line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CodePoint {
+    pub row: usize,
+    pub side: Side,
+    pub column: usize,
+}
+
+impl CodePoint {
+    fn order(&self) -> (usize, usize) {
+        (self.row, self.column)
+    }
+}
+
+/// How I pressed the mouse on the code.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Press {
+    /// Once: a selection starts there, and follows the mouse while I drag it.
+    Place,
+    /// With shift: the selection runs from where it started to there, and follows the mouse while I drag it.
+    Extend,
+    /// Twice: the word there.
+    Word,
+    /// Three times: the line there.
+    Line,
+}
+
+/// Whether a selection follows the mouse.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Gesture {
+    /// The button is down: the selection runs to where the mouse is.
+    Dragging,
+    /// The button is up, or the selection was made at once.
+    Done,
+}
+
+/// What I selected of the code: from where it started, its anchor, to where it ends now, its head.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Selection {
+    anchor: CodePoint,
+    head: CodePoint,
+    gesture: Gesture,
+}
+
+impl Selection {
+    /// From `anchor` to `head`, on the side of `anchor`.
+    pub(crate) fn new(anchor: CodePoint, head: CodePoint, gesture: Gesture) -> Self {
+        Self {
+            anchor,
+            head: CodePoint {
+                side: anchor.side,
+                ..head
+            },
+            gesture,
+        }
+    }
+
+    pub fn anchor(&self) -> CodePoint {
+        self.anchor
+    }
+
+    pub fn head(&self) -> CodePoint {
+        self.head
+    }
+
+    pub fn gesture(&self) -> Gesture {
+        self.gesture
+    }
+
+    /// The side it is on.
+    pub fn side(&self) -> Side {
+        self.anchor.side
+    }
+
+    /// Whether it holds no character: it starts where it ends.
+    pub fn is_empty(&self) -> bool {
+        self.anchor.order() == self.head.order()
+    }
+
+    /// The same selection, running to `head` now.
+    pub(crate) fn to(self, head: CodePoint) -> Self {
+        Self::new(self.anchor, head, self.gesture)
+    }
+
+    /// The same selection, as `gesture` says it follows the mouse.
+    pub(crate) fn with(self, gesture: Gesture) -> Self {
+        Self { gesture, ..self }
+    }
+
+    /// Where it starts and where it ends, in the order of the code.
+    fn ordered(&self) -> (CodePoint, CodePoint) {
+        if self.head.order() < self.anchor.order() {
+            (self.head, self.anchor)
+        } else {
+            (self.anchor, self.head)
+        }
+    }
+
+    /// The rows it covers, from its first to its last.
+    pub fn rows(&self) -> Range<usize> {
+        let (start, end) = self.ordered();
+        start.row..end.row + 1
+    }
+
+    /// The columns it holds of the line of `row` on `side`, a line of `length` characters: none when the line is
+    /// not in it, and an empty range for a line in it that it holds no character of, such as an empty line.
+    pub fn columns_on(&self, row: usize, side: Side, length: usize) -> Option<Range<usize>> {
+        let (start, end) = self.ordered();
+        if side != self.side() || row < start.row || row > end.row {
+            return None;
+        }
+        let from = if row == start.row {
+            start.column.min(length)
+        } else {
+            0
+        };
+        let to = if row == end.row {
+            end.column.min(length)
+        } else {
+            length
+        };
+        Some(from..to.max(from))
+    }
+
+    /// The code it holds of `code`: the part of each of its lines that it covers, one line after the other, joined by
+    /// a line break. A row with no line on its side, such as the header of a hunk or the head of a file, adds
+    /// nothing. Among every file, each file it covers is laid out once.
+    pub(crate) fn text(&self, code: &Code) -> String {
+        let mut lines = Vec::new();
+        match code {
+            Code::NoFile => {}
+            Code::File(diff) => self.lines_of(diff, 0, &mut lines),
+            Code::Whole(whole) => {
+                for file in whole.files_in(self.rows()) {
+                    let first = whole.first_row(file).map(|head| head + 1);
+                    if let (Some(first), Some(diff)) = (first, whole.lay_out(file)) {
+                        self.lines_of(&diff, first, &mut lines);
+                    }
+                }
+            }
+        }
+        lines.join("\n")
+    }
+
+    /// Adds what it holds of the lines of `diff`, whose first line is the row `first` of the code.
+    fn lines_of(&self, diff: &DiffView, first: usize, lines: &mut Vec<String>) {
+        let rows = self.rows();
+        let side = self.side();
+        let skipped = rows.start.saturating_sub(first);
+        for (at, row) in diff.lines().enumerate().skip(skipped) {
+            let row_of_the_code = first + at;
+            if row_of_the_code >= rows.end {
+                break;
+            }
+            let Some(cell) = row.and_then(|row| side.of(row)) else {
+                continue;
+            };
+            let length = cell.text.chars().count();
+            if let Some(columns) = self.columns_on(row_of_the_code, side, length) {
+                lines.push(cell.text[bytes(&cell.text, columns)].to_owned());
+            }
+        }
+    }
+}
+
+/// The bytes of `text` that its characters `columns` are.
+pub fn bytes(text: &str, columns: Range<usize>) -> Range<usize> {
+    let byte = |column: usize| {
+        text.char_indices()
+            .nth(column)
+            .map_or(text.len(), |(byte, _)| byte)
+    };
+    let start = byte(columns.start);
+    start..byte(columns.end).max(start)
+}
+
+/// The column of the character that starts at the byte `byte` of `text`, or of the one it is in.
+pub fn column(text: &str, byte: usize) -> usize {
+    text.char_indices().take_while(|(at, _)| *at < byte).count()
+}
+
+/// The line of `row` of `code` on `side`. Among every file, it lays out the file of that row.
+pub(crate) fn line_of(code: &Code, row: usize, side: Side) -> Option<String> {
+    let text = |diff: &DiffView, at: usize| {
+        let row = diff.lines().nth(at)??;
+        side.of(row).map(|cell| cell.text.to_string())
+    };
+    match code {
+        Code::NoFile => None,
+        Code::File(diff) => text(diff, row),
+        Code::Whole(whole) => line_of_every_file(whole, row, text),
+    }
+}
+
+fn line_of_every_file(
+    whole: &WholeDiff,
+    row: usize,
+    text: impl Fn(&DiffView, usize) -> Option<String>,
+) -> Option<String> {
+    let found = whole.row(row)?;
+    let Part::Line(at) = found.part else {
+        return None;
+    };
+    text(&whole.lay_out(found.file)?, at)
+}
+
+/// The columns of the word at `column` of `line`: the run of characters of the same kind around it, where a kind
+/// is a letter, a digit or `_`, a space, or anything else.
+pub(crate) fn word_at(line: &str, column: usize) -> Range<usize> {
+    let characters: Vec<char> = line.chars().collect();
+    let Some(last) = characters.len().checked_sub(1) else {
+        return 0..0;
+    };
+    let at = column.min(last);
+    let kind = Kind::of(characters[at]);
+    let start = characters[..at]
+        .iter()
+        .rposition(|character| Kind::of(*character) != kind)
+        .map_or(0, |before| before + 1);
+    let end = characters[at..]
+        .iter()
+        .position(|character| Kind::of(*character) != kind)
+        .map_or(characters.len(), |after| at + after);
+    start..end
+}
+
+/// The kind of a character, as a word is told from what is around it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Word,
+    Space,
+    Other,
+}
+
+impl Kind {
+    fn of(character: char) -> Self {
+        if character.is_alphanumeric() || character == '_' {
+            Self::Word
+        } else if character.is_whitespace() {
+            Self::Space
+        } else {
+            Self::Other
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn point(row: usize, column: usize) -> CodePoint {
+        CodePoint {
+            row,
+            side: Side::Unified,
+            column,
+        }
+    }
+
+    #[test]
+    fn a_selection_backwards_holds_what_the_same_one_forwards_does() {
+        let forwards = Selection::new(point(2, 3), point(5, 1), Gesture::Done);
+        let backwards = Selection::new(point(5, 1), point(2, 3), Gesture::Done);
+
+        for row in 0..7 {
+            assert_eq!(
+                forwards.columns_on(row, Side::Unified, 10),
+                backwards.columns_on(row, Side::Unified, 10)
+            );
+        }
+        assert_eq!(forwards.rows(), 2..6);
+    }
+
+    #[test]
+    fn a_selection_holds_the_end_of_its_first_line_the_whole_of_the_ones_between_and_the_start_of_its_last()
+     {
+        let selection = Selection::new(point(2, 3), point(4, 1), Gesture::Done);
+
+        assert_eq!(selection.columns_on(1, Side::Unified, 10), None);
+        assert_eq!(selection.columns_on(2, Side::Unified, 10), Some(3..10));
+        assert_eq!(selection.columns_on(3, Side::Unified, 10), Some(0..10));
+        assert_eq!(selection.columns_on(3, Side::Unified, 0), Some(0..0));
+        assert_eq!(selection.columns_on(4, Side::Unified, 10), Some(0..1));
+        assert_eq!(selection.columns_on(5, Side::Unified, 10), None);
+    }
+
+    #[test]
+    fn a_column_past_the_end_of_a_line_is_its_end() {
+        let selection = Selection::new(point(1, 40), point(1, usize::MAX), Gesture::Done);
+
+        assert_eq!(selection.columns_on(1, Side::Unified, 12), Some(12..12));
+    }
+
+    #[test]
+    fn a_selection_stays_on_the_side_it_started_on() {
+        let old = CodePoint {
+            row: 1,
+            side: Side::Old,
+            column: 0,
+        };
+        let new = CodePoint {
+            row: 3,
+            side: Side::New,
+            column: 2,
+        };
+        let selection = Selection::new(old, new, Gesture::Dragging);
+
+        assert_eq!(selection.head().side, Side::Old);
+        assert_eq!(selection.columns_on(2, Side::Old, 5), Some(0..5));
+        assert_eq!(selection.columns_on(2, Side::New, 5), None);
+    }
+
+    #[test]
+    fn a_selection_that_starts_where_it_ends_holds_nothing() {
+        assert!(Selection::new(point(1, 4), point(1, 4), Gesture::Dragging).is_empty());
+        assert!(!Selection::new(point(1, 4), point(1, 5), Gesture::Dragging).is_empty());
+    }
+
+    #[test]
+    fn one_column_has_one_side_and_two_have_the_new_side_unless_the_old_is_named() {
+        assert_eq!(Side::Old.in_layout(Layout::Unified), Side::Unified);
+        assert_eq!(Side::Unified.in_layout(Layout::Split), Side::New);
+        assert_eq!(Side::Old.in_layout(Layout::Split), Side::Old);
+    }
+
+    #[test]
+    fn a_word_is_the_run_of_characters_of_its_kind() {
+        let line = "    let greeting = format!(\"{name}\");";
+
+        let word = |column| {
+            let columns = word_at(line, column);
+            &line[bytes(line, columns)]
+        };
+
+        assert_eq!(word(5), "let");
+        assert_eq!(word(10), "greeting");
+        assert_eq!(word(1), "    ");
+        assert_eq!(word(25), "!(\"{");
+        assert_eq!(
+            word(200),
+            "}\");",
+            "past the end of the line is its last word"
+        );
+        assert_eq!(word_at("", 3), 0..0);
+    }
+
+    #[test]
+    fn columns_count_characters_and_not_bytes() {
+        let line = "naïve → done";
+
+        assert_eq!(&line[bytes(line, 0..5)], "naïve");
+        assert_eq!(&line[bytes(line, 6..7)], "→");
+        assert_eq!(&line[bytes(line, 8..100)], "done");
+        assert_eq!(column(line, line.find("done").expect("in the line")), 8);
+    }
+}

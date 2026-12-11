@@ -3,7 +3,8 @@ use std::path::Path;
 use std::sync::Arc;
 
 use komrade_pty::{
-    AliveError, AttachError, KillError, Pty, PtyName, PtyWindow, WindowError, WindowState,
+    AliveError, AnnounceError, AttachError, KillError, Pty, PtyName, PtyWindow, WindowError,
+    WindowState,
 };
 
 use crate::client::{Client, Execute, Operations};
@@ -91,6 +92,56 @@ impl<C: Context + 'static> Pty for TmuxPty<C> {
             .switch_client(&exact(&self.name))
             .execute()
             .map_err(|_| AttachError::Failed)?;
+        Ok(())
+    }
+
+    fn send_clients_to(&self, to: &PtyName) -> exn::Result<(), AttachError> {
+        let clients = self
+            .client()
+            .list_clients()
+            .format("#{client_name}")
+            .target_session(&format!("{}:", exact(&self.name)))
+            .execute()
+            .map_err(|_| AttachError::Failed)?;
+        for client in clients {
+            self.client()
+                .switch_client(&exact(to))
+                .client(&client)
+                .execute()
+                .map_err(|_| AttachError::Failed)?;
+        }
+        Ok(())
+    }
+
+    /// The session's own `status` and `status-format`, so no other
+    /// session's status line changes. tmux shows five lines at most.
+    fn announce(&self, lines: &[String]) -> exn::Result<(), AnnounceError> {
+        let target = format!("{}:", exact(&self.name));
+        let lines = &lines[..lines.len().min(5)];
+        let mut options = vec![(
+            "status".to_string(),
+            match lines.len() {
+                0 | 1 => "on".to_string(),
+                n => n.to_string(),
+            },
+        )];
+        for (index, line) in lines.iter().enumerate() {
+            let escaped = line.replace('#', "##");
+            let styled = if index == 0 {
+                format!("#[reverse,bold] {escaped} #[default]")
+            } else {
+                format!(" {escaped}")
+            };
+            options.push((format!("status-format[{index}]"), styled));
+        }
+        for (option, value) in options {
+            self.client()
+                .set_option(&option)
+                .target(&target)
+                .value(&value)
+                .execute()
+                .map_err(|_| AnnounceError::Failed)?;
+        }
         Ok(())
     }
 
@@ -204,6 +255,71 @@ mod tests {
         let args = last_args(&pty);
         assert!(args.contains(&"switch-client".to_string()));
         assert!(args.windows(2).any(|w| w == ["-t", "=fix-login"]));
+    }
+
+    #[test]
+    fn its_clients_are_sent_to_another_session_one_by_one() {
+        let ctx = Arc::new(MockContext::new(MockBackend::new().with_responses(vec![
+            "/dev/ttys001\n/dev/ttys004\n",
+            "",
+            "",
+        ])));
+        let pty = TmuxPty::new(PtyName::new("fix-login"), ctx);
+
+        pty.send_clients_to(&PtyName::new("komrade-lobby")).unwrap();
+
+        assert_eq!(
+            pty.ctx.backend().all_args(),
+            vec![
+                vec!["list-clients", "-F", "#{client_name}", "-t", "=fix-login:"],
+                vec![
+                    "switch-client",
+                    "-c",
+                    "/dev/ttys001",
+                    "-t",
+                    "=komrade-lobby"
+                ],
+                vec![
+                    "switch-client",
+                    "-c",
+                    "/dev/ttys004",
+                    "-t",
+                    "=komrade-lobby"
+                ],
+            ]
+        );
+    }
+
+    #[test]
+    fn news_shows_on_the_session_s_own_status_lines() {
+        let pty = mock_pty();
+
+        pty.announce(&[
+            "KOMRADE  gmq/fix#1 is gone".to_string(),
+            "slogan".to_string(),
+        ])
+        .unwrap();
+
+        assert_eq!(
+            pty.ctx.backend().all_args(),
+            vec![
+                vec!["set-option", "-t", "=fix-login:", "status", "2"],
+                vec![
+                    "set-option",
+                    "-t",
+                    "=fix-login:",
+                    "status-format[0]",
+                    "#[reverse,bold] KOMRADE  gmq/fix##1 is gone #[default]"
+                ],
+                vec![
+                    "set-option",
+                    "-t",
+                    "=fix-login:",
+                    "status-format[1]",
+                    " slogan"
+                ],
+            ]
+        );
     }
 
     #[test]

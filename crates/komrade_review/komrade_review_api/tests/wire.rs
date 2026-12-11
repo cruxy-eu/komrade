@@ -3,13 +3,15 @@
 use std::collections::BTreeSet;
 
 use chrono::TimeZone;
+use komrade_control_api::Subject;
 use komrade_control_api::{
     AnyOperation, Change, Operation, OperationRequest, Revision, RunId, Snapshot, StreamMessage,
 };
 use komrade_kernel::{Repository, SessionId};
 use komrade_review_api::{
-    Attachment, Checks, Concern, ForgeError, Group, Inbox, InboxChange, PullRequest, Refresh,
-    RefreshError, ReviewOperation, Row, Source, SourceStatus, Timestamp,
+    Attachment, Checks, Concern, CountedInbox, ForgeError, Group, Inbox, InboxChange, InboxName,
+    MarkError, MarkRead, MarkUnread, PullRequest, ReadState, Refresh, RefreshError, Review,
+    ReviewOperation, Row, Source, SourceStatus, Timestamp, Unread,
 };
 use serde_json::{Value, json};
 
@@ -18,10 +20,12 @@ const FORGE: &str = "example.com";
 const PROJECT: &str = "project:acme/widgets";
 const NOTES: &str = "notes";
 const SESSION: &str = "a1b2c3d4";
+const SESSION_NAME: &str = "widgets/one";
 const STACK: &str = "stack-7";
 const HEAD: &str = "1111111111111111111111111111111111111111";
 const NINE_O_CLOCK: &str = "2026-11-30T09:00:00Z";
 const RUN: &str = "9f86d081884c7d65";
+const NEW_COMMITS: u32 = 2;
 
 fn nine_o_clock() -> Timestamp {
     chrono::Utc.with_ymd_and_hms(2026, 11, 30, 9, 0, 0).unwrap()
@@ -95,9 +99,9 @@ fn sources_json() -> Value {
     ])
 }
 
-/// The group of a project with one row: the worktree of a session on `feature/one`, with its pull request
-/// and its place in the stack that its forge keeps, and under it the branch that is stacked on it,
-/// which has a badge, its branch, and a place that review counted.
+/// The group of a project with one row: the worktree of a session on `feature/one`, unread with two new commits,
+/// with its pull request and its place in the stack that its forge keeps, and under it the branch that is stacked
+/// on it, which I read, and which has a badge, its branch, and a place that review counted.
 fn widgets() -> Group {
     Group {
         id: PROJECT.into(),
@@ -105,6 +109,9 @@ fn widgets() -> Group {
         rows: vec![Row {
             id: "worktree:/work/widgets/one".into(),
             title: "one".into(),
+            state: Some(ReadState::Unread {
+                new: Some(NEW_COMMITS),
+            }),
             badges: Vec::new(),
             attachments: vec![
                 Attachment::Worktree {
@@ -112,6 +119,7 @@ fn widgets() -> Group {
                 },
                 Attachment::Session {
                     id: SessionId::from(SESSION),
+                    name: Some(SESSION_NAME.into()),
                 },
                 Attachment::Branch {
                     repository: repository(WIDGETS),
@@ -128,6 +136,7 @@ fn widgets() -> Group {
             children: vec![Row {
                 id: "worktree:/work/widgets/one/feature/two".into(),
                 title: "feature/two".into(),
+                state: Some(ReadState::Read),
                 badges: vec!["new".into()],
                 attachments: vec![
                     Attachment::Branch {
@@ -142,7 +151,9 @@ fn widgets() -> Group {
                     },
                 ],
                 children: Vec::new(),
+                changed_at: None,
             }],
+            changed_at: Some(nine_o_clock()),
         }],
     }
 }
@@ -154,10 +165,12 @@ fn widgets_json() -> Value {
         "rows": [{
             "id": "worktree:/work/widgets/one",
             "title": "one",
+            "state": "unread",
+            "new": NEW_COMMITS,
             "badges": [],
             "attachments": [
                 { "kind": "worktree", "path": "/work/widgets/one" },
-                { "kind": "session", "id": SESSION },
+                { "kind": "session", "id": SESSION, "name": SESSION_NAME },
                 {
                     "kind": "branch",
                     "repository": WIDGETS,
@@ -170,6 +183,7 @@ fn widgets_json() -> Value {
             "children": [{
                 "id": "worktree:/work/widgets/one/feature/two",
                 "title": "feature/two",
+                "state": "read",
                 "badges": ["new"],
                 "attachments": [
                     {
@@ -182,6 +196,7 @@ fn widgets_json() -> Value {
                 ],
                 "children": [],
             }],
+            "changed_at": NINE_O_CLOCK,
         }],
     })
 }
@@ -200,9 +215,11 @@ fn notes() -> Group {
         rows: vec![Row {
             id: "note:1".into(),
             title: "read me".into(),
+            state: None,
             badges: Vec::new(),
             attachments: Vec::new(),
             children: Vec::new(),
+            changed_at: None,
         }],
     }
 }
@@ -224,15 +241,42 @@ where
 fn name(operation: &ReviewOperation) -> &'static str {
     match operation {
         ReviewOperation::Refresh(_) => Refresh::NAME,
+        ReviewOperation::MarkRead(_) => MarkRead::NAME,
+        ReviewOperation::MarkUnread(_) => MarkUnread::NAME,
+    }
+}
+
+fn mark_read() -> MarkRead {
+    MarkRead {
+        repository: repository(WIDGETS),
+        branch: "feature/one".into(),
+        head: HEAD.into(),
+    }
+}
+
+fn mark_unread() -> MarkUnread {
+    MarkUnread {
+        repository: repository(WIDGETS),
+        branch: "feature/one".into(),
     }
 }
 
 #[test]
 fn every_operation_reads_as_its_variant_and_every_variant_is_named() {
-    let every_operation = [(
-        Refresh::NAME,
-        serde_json::to_string(&OperationRequest::new(&Refresh::default())).unwrap(),
-    )];
+    let every_operation = [
+        (
+            Refresh::NAME,
+            serde_json::to_string(&OperationRequest::new(&Refresh::default())).unwrap(),
+        ),
+        (
+            MarkRead::NAME,
+            serde_json::to_string(&OperationRequest::new(&mark_read())).unwrap(),
+        ),
+        (
+            MarkUnread::NAME,
+            serde_json::to_string(&OperationRequest::new(&mark_unread())).unwrap(),
+        ),
+    ];
 
     for (sent, body) in &every_operation {
         let read: ReviewOperation = serde_json::from_str(body).unwrap();
@@ -274,6 +318,73 @@ fn refresh_answers_null_and_fails_for_an_unknown_repository() {
         round_trip(&error),
         json!({ "error": "unknown-repository", "repository": WIDGETS })
     );
+}
+
+#[test]
+fn marks_name_their_change_and_answer_the_mark_they_replaced_or_null() {
+    assert_eq!(
+        serde_json::to_value(OperationRequest::new(&mark_read())).unwrap(),
+        json!({ "operation": "mark-read", "repository": WIDGETS, "branch": "feature/one", "head": HEAD })
+    );
+    assert_eq!(
+        serde_json::to_value(OperationRequest::new(&mark_unread())).unwrap(),
+        json!({ "operation": "mark-unread", "repository": WIDGETS, "branch": "feature/one" })
+    );
+    let replaced: <MarkRead as Operation>::Answer = Some(HEAD.into());
+    let none: <MarkUnread as Operation>::Answer = None;
+    assert_eq!(serde_json::to_value(replaced).unwrap(), json!(HEAD));
+    assert_eq!(serde_json::to_value(none).unwrap(), Value::Null);
+
+    let error = MarkError::UnknownChange {
+        repository: repository(WIDGETS),
+        branch: "feature/one".into(),
+    };
+    assert_eq!(
+        round_trip(&error),
+        json!({ "error": "unknown-change", "repository": WIDGETS, "branch": "feature/one" })
+    );
+}
+
+#[test]
+fn the_inbox_is_a_subject_named_by_the_head_that_counts_and_the_pushed_one_when_none_is_named() {
+    let local = InboxName {
+        unread: Unread::Local,
+    };
+
+    assert_eq!(<CountedInbox as Subject>::KIND, "inbox");
+    assert_eq!(
+        <<CountedInbox as Subject>::Feature as komrade_control_api::Feature>::NAME,
+        <Review as komrade_control_api::Feature>::NAME
+    );
+    assert_eq!(serde_urlencoded::to_string(local).unwrap(), "unread=local");
+    assert_eq!(
+        serde_urlencoded::from_str::<InboxName>("unread=local").unwrap(),
+        local
+    );
+    assert_eq!(
+        serde_urlencoded::from_str::<InboxName>("").unwrap(),
+        InboxName {
+            unread: Unread::Pushed
+        }
+    );
+    assert!(serde_urlencoded::from_str::<InboxName>("unread=somewhere").is_err());
+}
+
+#[test]
+fn a_row_with_nothing_to_read_says_no_state_and_an_unread_one_whose_count_is_not_known_no_new() {
+    let mut row = widgets().rows.remove(0);
+    row.children.clear();
+    row.state = None;
+    let mut unread = row.clone();
+    unread.state = Some(ReadState::Unread { new: None });
+
+    let nothing = round_trip(&row);
+    let not_counted = round_trip(&unread);
+
+    assert_eq!(nothing.get("state"), None);
+    assert_eq!(nothing.get("new"), None);
+    assert_eq!(not_counted.get("state"), Some(&json!("unread")));
+    assert_eq!(not_counted.get("new"), None);
 }
 
 #[test]
@@ -380,6 +491,22 @@ fn an_attachment_of_a_kind_that_is_not_known_reads_as_unknown_and_its_row_stays(
             },
         ]
     );
+}
+
+#[test]
+fn a_session_from_a_daemon_that_names_none_reads_without_a_name() {
+    let from_an_older_daemon = json!({ "kind": "session", "id": SESSION });
+    let named_by_none = json!({ "kind": "session", "id": SESSION, "name": null });
+
+    for read in [from_an_older_daemon, named_by_none] {
+        assert_eq!(
+            serde_json::from_value::<Attachment>(read).unwrap(),
+            Attachment::Session {
+                id: SessionId::from(SESSION),
+                name: None,
+            }
+        );
+    }
 }
 
 #[test]

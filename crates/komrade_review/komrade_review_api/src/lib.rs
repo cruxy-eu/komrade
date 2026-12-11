@@ -11,10 +11,12 @@
 //! | [`Review`] | The feature, as the types that travel for it. |
 //! | [`ReviewOperation`] | Every operation of review, as one value. |
 //! | [`Refresh`], [`RefreshError`] | The operation `refresh`, and why it failed. |
+//! | [`MarkRead`], [`MarkUnread`], [`MarkError`] | The operations `mark-read` and `mark-unread`, and why one failed. |
 //! | [`Inbox`], [`InboxChange`] | The live state, and what its sources or one group of it are now. |
-//! | [`Row`], [`Attachment`] | A row of the inbox, and what can be attached to one. A row needs nothing attached. |
+//! | [`CountedInbox`], [`InboxName`], [`Unread`] | The inbox as a subject, named by the head that counts as unread. |
+//! | [`Row`], [`Attachment`], [`ReadState`] | A row of the inbox, what can be attached to one, and how I stand with it. A row needs nothing attached. |
 //! | [`Change`], [`ChangeName`] | One change, as a subject that a client follows while it looks at it, and what names it. |
-//! | [`ChangeContent`], [`ContentChange`] | The live state of a change, and what one part of it is now. |
+//! | [`ChangeContent`], [`ContentChange`], [`Heads`], [`HeadAt`], [`HeadsNow`] | The live state of a change, what one part of it is now, and its heads. |
 //! | [`ChangeFiles`], [`FilesAtHead`], [`ChangedFile`] | The commits and the files of a change at its head, each file with its patch, or why they are not there. |
 //!
 //! ```
@@ -35,11 +37,13 @@ mod operation;
 
 pub use change::{
     Change, ChangeContent, ChangeFiles, ChangeName, ChangeSummary, ChangedFile, Commit,
-    ContentChange, FetchFailure, FileStatus, FilesAtHead, StackPlace,
+    ContentChange, FetchFailure, FileStatus, FilesAtHead, HeadAt, Heads, HeadsNow, StackPlace,
 };
 
 pub use inbox::{
-    Attachment, Checks, Concern, ForgeError, Group, Inbox, InboxChange, PullRequest, Row, Source,
-    SourceStatus, Timestamp,
+    Attachment, Checks, Concern, CountedInbox, ForgeError, Group, Inbox, InboxChange, InboxName,
+    PullRequest, ReadState, Row, Source, SourceStatus, Timestamp, Unread,
 };
-pub use operation::{Refresh, RefreshError, Review, ReviewOperation};
+pub use operation::{
+    MarkError, MarkRead, MarkUnread, Refresh, RefreshError, Review, ReviewOperation,
+};

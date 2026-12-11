@@ -2,10 +2,14 @@
 
 use komrade_control_api::{Revision, RunId, Snapshot, StreamMessage};
 use komrade_hq::hq::{Command, Effect, Event, Hq, Input, Routed, fixtures, route};
-use komrade_hq_change::{ChangeCommand, ChangeEvent, ChangeInput, ChangeView, Subject};
-use komrade_hq_inbox::{InboxCommand, InboxEvent, SelectedRow};
+use komrade_hq_change::{
+    ChangeCommand, ChangeEvent, ChangeInput, ChangeOptions, ChangeView, DiffScope, FileTree,
+    Subject,
+};
+use komrade_hq_inbox::{DisplayOptions, Filter, InboxCommand, InboxEvent, SelectedRow};
 use komrade_hq_shell::{
-    ChangeRef, Connection, FilePath, Focus, Refusal, RowId, ShellInput, Timestamp,
+    ChangeRef, Connection, FilePath, Focus, Refreshing, Refusal, RowId, ShellCommand, ShellInput,
+    Timestamp, UnreadCounts,
 };
 
 fn morning() -> Timestamp {
@@ -16,9 +20,19 @@ fn noon() -> Timestamp {
     "2026-01-01T12:00:00Z".parse().unwrap()
 }
 
-/// A window over the fixtures: their inbox, and what the changes of its rows hold.
-fn over_the_fixtures() -> Hq {
+/// A window that lists `All`: the scenarios are about rows whatever I read of them.
+fn listing_all() -> Hq {
     let mut hq = Hq::new();
+    let all = InboxCommand::Show {
+        filter: Filter::All,
+    };
+    hq.handle(Input::Command(Command::Inbox(all)), morning());
+    hq
+}
+
+/// A window over the fixtures, listing `All`: their inbox, and what the changes of its rows hold.
+fn over_the_fixtures() -> Hq {
+    let mut hq = listing_all();
     hq.handle(Input::Review(fixtures::snapshot()), morning());
     for said in fixtures::changes() {
         hq.handle(said, morning());
@@ -32,7 +46,7 @@ fn in_the_inbox(hq: &mut Hq, command: InboxCommand) -> Option<Option<ChangeRef>>
     let mut looked = None;
     for effect in effects {
         match effect {
-            Effect::LookAt(change) => looked = Some(change),
+            Effect::LookAt { change, .. } => looked = Some(change),
             other => panic!("a command of the inbox asks the tasks to look, and not {other:?}"),
         }
     }
@@ -52,8 +66,8 @@ fn in_the_change(hq: &mut Hq, command: ChangeCommand) {
 fn at(hq: &Hq) -> String {
     match hq.view().change {
         ChangeView::Files(files) => {
-            let diff = files.diff.as_ref().expect("a file I am at");
-            diff.path.to_string()
+            let diff = files.code.file().expect("a file I am at");
+            diff.head.path.to_string()
         }
         other => panic!("the files of the selected row, and not {other:?}"),
     }
@@ -129,6 +143,41 @@ fn the_search_field_of_the_inbox_takes_the_keys_and_gives_them_back() {
 }
 
 #[test]
+fn sources_that_say_how_current_they_are_answer_the_refresh_of_the_shell() {
+    assert_eq!(
+        route(Event::Inbox(InboxEvent::SourcesChanged)),
+        [Routed::Shell(ShellInput::SourcesChanged)]
+    );
+}
+
+#[test]
+fn command_r_and_the_button_refresh_review_and_wait_for_its_sources() {
+    let mut hq = Hq::new();
+    hq.handle(Input::Review(fixtures::snapshot()), morning());
+
+    let command = hq.command_for("cmd-r").expect("⌘R runs a command");
+    assert_eq!(command, Command::Shell(ShellCommand::Refresh));
+    assert_eq!(hq.command_for("r"), None, "R alone is the seen mark");
+    assert!(hq.view().hints.iter().any(|hint| hint.keys == ["⌘R"]));
+
+    // The button runs the same command as the key.
+    assert_eq!(
+        hq.handle(Input::Command(command), noon()),
+        [Effect::Refresh]
+    );
+    assert_eq!(hq.refreshing(noon()), Refreshing::Asking);
+
+    let StreamMessage::Snapshot(mut answered) = fixtures::snapshot() else {
+        panic!("the fixtures start with a snapshot");
+    };
+    for source in &mut answered.state.sources {
+        source.status = komrade_review_client::SourceStatus::Current { at: noon() };
+    }
+    hq.handle(Input::Review(StreamMessage::Resync(answered)), noon());
+    assert_eq!(hq.refreshing(noon()), Refreshing::Idle);
+}
+
+#[test]
 fn a_file_that_i_come_to_concerns_nobody_yet() {
     let opened = ChangeEvent::FileOpened {
         row: login(),
@@ -139,10 +188,54 @@ fn a_file_that_i_come_to_concerns_nobody_yet() {
 }
 
 #[test]
+fn what_i_copy_of_the_code_goes_to_the_clipboard() {
+    let copied = ChangeEvent::Copied {
+        text: "let name = \"world\";".to_owned(),
+    };
+
+    assert_eq!(
+        route(Event::Change(copied)),
+        [Routed::Task(Effect::Copy {
+            text: "let name = \"world\";".to_owned()
+        })]
+    );
+}
+
+#[test]
+fn command_c_copies_and_command_a_selects_all_while_the_keys_are_at_the_window() {
+    let hq = over_the_fixtures();
+
+    assert_eq!(
+        hq.command_for("cmd-c"),
+        Some(Command::Change(ChangeCommand::Copy))
+    );
+    assert_eq!(
+        hq.command_for("cmd-a"),
+        Some(Command::Change(ChangeCommand::SelectAll))
+    );
+}
+
+#[test]
+fn command_1_hides_and_shows_the_file_tree_and_option_f_does_nothing() {
+    let hq = over_the_fixtures();
+
+    assert_eq!(
+        hq.command_for("cmd-1"),
+        Some(Command::Change(ChangeCommand::ToggleFileTree))
+    );
+    assert_eq!(hq.command_for("alt-f"), None);
+}
+
+#[test]
 fn a_window_that_opens_follows_review_and_refreshes_when_it_comes_to_the_front_while_live() {
     let mut hq = Hq::new();
 
-    assert_eq!(hq.handle(Input::WindowOpened, morning()), [Effect::Follow]);
+    assert_eq!(
+        hq.handle(Input::WindowOpened, morning()),
+        [Effect::Follow {
+            unread: UnreadCounts::Pushed
+        }]
+    );
     assert_eq!(hq.handle(Input::WindowActivated, morning()), []);
     assert_eq!(hq.view().connection, Connection::Connecting);
     assert_eq!(hq.view().as_of, None);
@@ -157,7 +250,12 @@ fn a_stream_that_does_not_open_says_why_and_keeps_what_the_window_held() {
     let mut hq = over_the_fixtures();
     let rows = hq.view().inbox.all;
 
-    assert_eq!(hq.handle(Input::StreamEnded, noon()), [Effect::Follow]);
+    assert_eq!(
+        hq.handle(Input::StreamEnded, noon()),
+        [Effect::Follow {
+            unread: UnreadCounts::Pushed
+        }]
+    );
     assert_eq!(hq.view().connection, Connection::Connecting);
 
     let refused = hq.handle(Input::StreamRefused(Refusal::Unreachable), noon());
@@ -197,13 +295,25 @@ fn every_pull_request_of_the_fixtures_has_files_that_read_and_no_other_row_has()
 
 #[test]
 fn the_tasks_look_at_the_change_of_the_selected_row_and_at_none_when_no_row_is_selected() {
-    let mut hq = Hq::new();
+    let mut hq = listing_all();
     let changes = komrade_hq_inbox::fixtures::changes();
-    let (first, second) = (&changes[0], &changes[1]);
+    let named = |branch: &str| {
+        changes
+            .iter()
+            .find(|named| named.change.branch == branch)
+            .expect("a row of the fixtures names the branch")
+    };
+    let (first, second) = (named("feature/api/operations"), named("main"));
 
-    // The first row of the inbox is selected as soon as there is one.
+    // The first row of the inbox, the item that changed last, is selected as soon as there is one.
     let arrived = hq.handle(Input::Review(fixtures::snapshot()), morning());
-    assert_eq!(arrived, [Effect::LookAt(Some(first.change.clone()))]);
+    assert_eq!(
+        arrived,
+        [Effect::LookAt {
+            change: Some(first.change.clone()),
+            unread: UnreadCounts::Pushed,
+        }]
+    );
     assert_eq!(hq.view().change, &ChangeView::Waiting);
     assert_eq!(hq.view().change_connection, Connection::Connecting);
 
@@ -227,7 +337,10 @@ fn the_tasks_look_at_the_change_of_the_selected_row_and_at_none_when_no_row_is_s
     });
     assert_eq!(
         hq.handle(Input::Review(empty), noon()),
-        [Effect::LookAt(None)]
+        [Effect::LookAt {
+            change: None,
+            unread: UnreadCounts::Pushed,
+        }]
     );
     assert_eq!(hq.view().change, &ChangeView::NoSelection);
 }
@@ -271,7 +384,10 @@ fn what_the_stream_of_the_looked_at_change_brings_is_shown_and_says_how_that_str
     };
     assert_eq!(
         hq.handle(ended, noon()),
-        [Effect::LookAt(Some(change.clone()))]
+        [Effect::LookAt {
+            change: Some(change.clone()),
+            unread: UnreadCounts::Pushed,
+        }]
     );
     assert_eq!(hq.view().change_connection, Connection::Connecting);
     let not_known = Input::ChangeRefused {
@@ -328,29 +444,78 @@ fn a_key_runs_the_command_of_the_feature_that_binds_it_and_is_text_in_the_search
 }
 
 #[test]
-fn no_key_is_bound_by_two_features_where_the_keys_are() {
-    for of_the_inbox in &komrade_hq_inbox::KEYMAP {
-        for of_the_change in &komrade_hq_change::KEYMAP {
-            assert!(
-                (of_the_inbox.key, of_the_inbox.focus) != (of_the_change.key, of_the_change.focus),
-                "`{}` is bound twice",
-                of_the_inbox.key
-            );
-        }
+fn choosing_the_session_of_a_row_asks_the_tasks_to_open_it() {
+    let session = komrade_kernel::SessionId::from("a1b2c3d4");
+
+    assert_eq!(
+        route(Event::Inbox(InboxEvent::SessionChosen(session.clone()))),
+        [Routed::Task(Effect::OpenSession { session })]
+    );
+}
+
+#[test]
+fn t_on_a_row_with_a_session_opens_that_session() {
+    let mut hq = over_the_fixtures();
+    let in_session = hq
+        .view()
+        .inbox
+        .groups
+        .iter()
+        .flat_map(|group| &group.rows)
+        .find(|row| row.session.is_some())
+        .map(|row| (row.id.clone(), row.session.clone()))
+        .expect("a row of the fixtures has a session");
+    let (row, session) = in_session;
+    hq.handle(
+        Input::Command(Command::Inbox(InboxCommand::SelectRow { row })),
+        morning(),
+    );
+
+    let command = hq.command_for("t").expect("T runs a command");
+    let effects = hq.handle(Input::Command(command), morning());
+
+    assert_eq!(
+        effects,
+        [Effect::OpenSession {
+            session: session.unwrap()
+        }]
+    );
+}
+
+#[test]
+fn no_key_is_bound_twice_where_the_keys_are() {
+    let of_the_shell = komrade_hq_shell::KEYMAP.iter().map(|b| (b.key, b.focus));
+    let of_the_inbox = komrade_hq_inbox::KEYMAP.iter().map(|b| (b.key, b.focus));
+    let of_the_change = komrade_hq_change::KEYMAP.iter().map(|b| (b.key, b.focus));
+    let bound: Vec<_> = of_the_shell
+        .chain(of_the_inbox)
+        .chain(of_the_change)
+        .collect();
+    for (at, key) in bound.iter().enumerate() {
+        assert!(!bound[at + 1..].contains(key), "`{}` is bound twice", key.0);
     }
 }
 
 #[test]
 fn the_hints_name_the_keys_that_move_before_the_keys_that_act() {
     let mut hq = over_the_fixtures();
+    let main = komrade_hq_inbox::fixtures::changes()
+        .into_iter()
+        .find(|named| named.change.branch == "main")
+        .expect("a row of the fixtures is on main")
+        .row;
+    in_the_inbox(&mut hq, InboxCommand::SelectRow { row: main });
     assert_eq!(
         caps(&hq),
-        ["J", "K", "/"],
-        "the first row has no pull request"
+        ["J", "K", "/", "⌘R"],
+        "its row has no pull request"
     );
 
     in_the_inbox(&mut hq, InboxCommand::NextRow);
-    assert_eq!(caps(&hq), ["J", "K", "N", "P", "/", "X"]);
+    assert_eq!(
+        caps(&hq),
+        ["J", "K", "N", "P", "/", "X", "⌘1", "⌥A", "⌘+", "⌘−", "⌘R"]
+    );
 
     in_the_inbox(&mut hq, InboxCommand::OpenSearch);
     assert_eq!(caps(&hq), ["↵", "esc"]);
@@ -362,5 +527,155 @@ fn the_hints_name_the_keys_that_move_before_the_keys_that_act() {
         },
     );
     in_the_inbox(&mut hq, InboxCommand::KeepSearch);
-    assert_eq!(caps(&hq), ["J", "K", "N", "P", "/", "esc", "X"]);
+    assert_eq!(
+        caps(&hq),
+        [
+            "J", "K", "N", "P", "/", "esc", "X", "⇧X", "⌘1", "⌥A", "⌘+", "⌘−", "⌘R"
+        ]
+    );
+}
+
+/// The first message of the stream of `change`, unread, with its pull request at `pushed` and a checkout at `local`.
+fn unread_at(pushed: &str, local: &str) -> Box<komrade_hq_change::ChangeMessage> {
+    let at = |commit: &str| komrade_review_client::HeadAt {
+        commit: commit.to_owned(),
+        at: morning(),
+    };
+    Box::new(StreamMessage::Snapshot(Snapshot {
+        run: RunId::from_random_bits(0),
+        revision: Revision::new(1),
+        state: komrade_review_client::ChangeContent {
+            heads: komrade_review_client::Heads {
+                local: Some(at(local)),
+                pushed: Some(at(pushed)),
+            },
+            state: Some(komrade_review_client::ReadState::Unread { new: None }),
+            ..komrade_review_client::ChangeContent::default()
+        },
+    }))
+}
+
+#[test]
+fn opening_an_unread_change_marks_it_read_at_the_head_that_counts_once() {
+    const PUSHED: &str = "1111111111111111111111111111111111111111";
+    const LOCAL: &str = "2222222222222222222222222222222222222222";
+    let mut hq = Hq::new();
+    hq.handle(Input::Review(fixtures::snapshot()), morning());
+    let change = hq
+        .view()
+        .inbox
+        .groups
+        .iter()
+        .flat_map(|group| &group.rows)
+        .find(|row| row.selected)
+        .map(|row| row.id.clone())
+        .and_then(|row| {
+            komrade_hq_inbox::fixtures::changes()
+                .into_iter()
+                .find(|named| named.row == row)
+        })
+        .expect("the first unread row names a change")
+        .change;
+
+    let opened = hq.handle(
+        Input::Change {
+            change: change.clone(),
+            message: unread_at(PUSHED, LOCAL),
+        },
+        morning(),
+    );
+    let again = hq.handle(
+        Input::Change {
+            change: change.clone(),
+            message: unread_at(PUSHED, LOCAL),
+        },
+        noon(),
+    );
+
+    assert_eq!(
+        opened,
+        [Effect::MarkRead {
+            change,
+            head: PUSHED.to_owned(),
+        }]
+    );
+    assert_eq!(again, [], "an opening reads a change once");
+}
+
+#[test]
+fn counting_what_is_here_follows_both_streams_again_with_it_and_keeps_the_setting() {
+    let mut hq = Hq::new();
+    hq.handle(Input::Review(fixtures::snapshot()), morning());
+    assert!(hq.view().inbox.strip.is_some(), "a row is selected");
+
+    let effects = hq.handle(
+        Input::Command(Command::Inbox(InboxCommand::CountUnread {
+            counts: UnreadCounts::Here,
+        })),
+        noon(),
+    );
+
+    let here = UnreadCounts::Here;
+    assert!(matches!(
+        effects.as_slice(),
+        [
+            Effect::Follow { unread: UnreadCounts::Here },
+            Effect::LookAt { change: Some(_), unread: UnreadCounts::Here },
+            Effect::Keep(kept),
+        ] if kept.display == DisplayOptions { unread_counts: here, ..DisplayOptions::default() }
+    ));
+    let settings = komrade_hq::settings::Settings {
+        display: DisplayOptions {
+            unread_counts: here,
+            ..DisplayOptions::default()
+        },
+        change: ChangeOptions::default(),
+    };
+    let started = Hq::with_settings(settings);
+    assert_eq!(started.view().inbox.display.options, settings.display);
+}
+
+#[test]
+fn hiding_the_file_tree_and_showing_every_file_keep_every_setting_and_a_window_starts_on_them() {
+    let mut hq = over_the_fixtures();
+    hq.handle(
+        Input::Command(Command::Inbox(InboxCommand::CountUnread {
+            counts: UnreadCounts::Here,
+        })),
+        morning(),
+    );
+
+    let hidden = hq.handle(
+        Input::Command(Command::Change(ChangeCommand::ToggleFileTree)),
+        noon(),
+    );
+    let every = hq.handle(
+        Input::Command(Command::Change(ChangeCommand::ToggleScope)),
+        noon(),
+    );
+
+    let chosen = ChangeOptions {
+        file_tree: FileTree::Hidden,
+        scope: DiffScope::AllFiles,
+        ..ChangeOptions::default()
+    };
+    let [Effect::Keep(after_the_tree)] = hidden.as_slice() else {
+        panic!("the settings are kept, and not {hidden:?}");
+    };
+    assert_eq!(after_the_tree.change.file_tree, FileTree::Hidden);
+    assert_eq!(
+        after_the_tree.display.unread_counts,
+        UnreadCounts::Here,
+        "what Display options say is kept with it"
+    );
+    assert_eq!(every, [Effect::Keep(hq.settings())]);
+    assert_eq!(hq.settings().change, chosen);
+
+    let started = Hq::with_settings(hq.settings());
+    assert_eq!(started.settings(), hq.settings());
+    let ChangeView::Files(files) = hq.view().change else {
+        panic!("the files of the selected row");
+    };
+    assert_eq!(files.options, chosen);
+    assert!(files.code.whole().is_some());
 }

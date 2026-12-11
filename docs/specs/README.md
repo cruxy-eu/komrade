@@ -113,4 +113,5 @@ This design widens it to where I work with agents.
 
 - [`pr-review-v2.html`](pr-review-v2.html): the mockup of the review screens, which the changes tab of [`hq-v3.html`](hq-v3.html) keeps.
 - [`review-data-flow.html`](review-data-flow.html): how the review screen gets its data, moment by moment.
+- [`changes-and-items.html`](changes-and-items.html): review and the inbox taken apart, the heads of a change, read and unread, every event of review, and the order of the list, with the choices I made on 2026-12-07.
 - [`../session-pick.md`](../session-pick.md): the session picker as it is today, whose grouping, keys and search the inbox follows.

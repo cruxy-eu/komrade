@@ -1,8 +1,8 @@
 //! The shell, driven as the app drives it: what happens to the window and its streams in, effects out.
 
 use komrade_hq_shell::{
-    ChangeRef, Connection, Focus, Refusal, Screen, Shell, ShellEffect, ShellInput, Stream,
-    Timestamp,
+    ChangeRef, Connection, Focus, KEYMAP, REFRESH_SHOWN_FOR, Refreshing, Refusal, Screen, Shell,
+    ShellCommand, ShellEffect, ShellInput, Stream, Timestamp, UnreadCounts, command_for,
 };
 
 fn morning() -> Timestamp {
@@ -86,6 +86,97 @@ fn a_window_that_comes_to_the_front_refreshes_while_it_is_live_and_not_before() 
 
     shell.handle(ShellInput::Ended(Stream::Inbox), morning());
     assert_eq!(shell.handle(ShellInput::WindowActivated, morning()), []);
+}
+
+const REFRESH: ShellInput = ShellInput::Command(ShellCommand::Refresh);
+
+#[test]
+fn command_r_refreshes_in_the_window_and_in_a_text_field() {
+    assert_eq!(
+        command_for(&KEYMAP, "cmd-r", Focus::Commands),
+        Some(ShellCommand::Refresh)
+    );
+    assert_eq!(
+        command_for(&KEYMAP, "cmd-r", Focus::Text),
+        Some(ShellCommand::Refresh)
+    );
+    assert_eq!(
+        command_for(&KEYMAP, "r", Focus::Commands),
+        None,
+        "R alone is the seen mark"
+    );
+}
+
+#[test]
+fn a_refresh_asks_review_while_the_inbox_is_live_and_not_before() {
+    let mut shell = Shell::new();
+    assert_eq!(shell.handle(REFRESH, morning()), []);
+    assert_eq!(shell.refreshing(morning()), Refreshing::Idle);
+
+    shell.handle(ShellInput::Heard(Stream::Inbox), morning());
+    assert_eq!(
+        shell.handle(REFRESH, morning()),
+        [ShellEffect::Refresh(Stream::Inbox)]
+    );
+    assert_eq!(shell.refreshing(morning()), Refreshing::Asking);
+}
+
+#[test]
+fn a_refresh_asks_until_the_sources_say_how_current_they_are() {
+    let mut shell = live();
+    shell.handle(REFRESH, morning());
+
+    shell.handle(ShellInput::Heard(Stream::Inbox), morning());
+    assert_eq!(
+        shell.refreshing(morning()),
+        Refreshing::Asking,
+        "a message that changes no source does not answer it"
+    );
+
+    assert_eq!(shell.handle(ShellInput::SourcesChanged, morning()), []);
+    assert_eq!(shell.refreshing(morning()), Refreshing::Idle);
+}
+
+#[test]
+fn a_refresh_that_the_sources_do_not_answer_stops_showing_after_a_while() {
+    let mut shell = live();
+    shell.handle(REFRESH, morning());
+
+    let just_before = morning() + REFRESH_SHOWN_FOR - chrono::TimeDelta::seconds(1);
+    assert_eq!(shell.refreshing(just_before), Refreshing::Asking);
+    assert_eq!(
+        shell.refreshing(morning() + REFRESH_SHOWN_FOR),
+        Refreshing::Idle
+    );
+}
+
+#[test]
+fn a_window_that_comes_to_the_front_shows_its_refresh_as_a_key_does() {
+    let mut shell = live();
+
+    shell.handle(ShellInput::WindowActivated, morning());
+
+    assert_eq!(shell.refreshing(morning()), Refreshing::Asking);
+}
+
+#[test]
+fn a_refresh_is_not_waited_for_once_the_inbox_stream_ends() {
+    let mut shell = live();
+    shell.handle(REFRESH, morning());
+
+    shell.handle(ShellInput::Ended(Stream::Inbox), morning());
+
+    assert_eq!(shell.refreshing(morning()), Refreshing::Idle);
+}
+
+#[test]
+fn the_refresh_key_is_hinted_while_the_keys_are_in_the_window() {
+    let mut shell = Shell::new();
+    let keys: Vec<_> = shell.hints().iter().map(|hint| hint.keys).collect();
+    assert_eq!(keys, [&["⌘R"]]);
+
+    shell.handle(ShellInput::Focused(Focus::Text), morning());
+    assert_eq!(shell.hints(), []);
 }
 
 #[test]
@@ -178,5 +269,38 @@ fn coming_to_the_front_asks_once_whichever_streams_are_live() {
     assert_eq!(
         shell.handle(ShellInput::WindowActivated, noon()),
         [ShellEffect::Refresh(Stream::Inbox)]
+    );
+}
+
+#[test]
+fn counting_another_head_follows_the_inbox_and_the_change_again_and_the_same_head_changes_nothing()
+{
+    let mut shell = live();
+    let looked = change("feature/one");
+    shell.handle(ShellInput::Looked(Some(looked.clone())), morning());
+    shell.handle(ShellInput::Heard(Stream::Change), morning());
+
+    let same = shell.handle(ShellInput::Counted(UnreadCounts::Pushed), noon());
+    let here = shell.handle(ShellInput::Counted(UnreadCounts::Here), noon());
+
+    assert_eq!(same, []);
+    assert_eq!(
+        here,
+        [
+            ShellEffect::Follow(Stream::Inbox),
+            ShellEffect::LookAt(Some(looked)),
+        ]
+    );
+    assert_eq!(shell.unread_counts(), UnreadCounts::Here);
+    assert_eq!(shell.connection(Stream::Inbox), Connection::Connecting);
+    assert_eq!(shell.connection(Stream::Change), Connection::Connecting);
+}
+
+#[test]
+fn a_window_starts_on_the_head_its_settings_count() {
+    assert_eq!(Shell::new().unread_counts(), UnreadCounts::Pushed);
+    assert_eq!(
+        Shell::counting(UnreadCounts::Here).unread_counts(),
+        UnreadCounts::Here
     );
 }

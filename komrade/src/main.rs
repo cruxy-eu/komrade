@@ -29,6 +29,17 @@ enum Commands {
         #[command(flatten)]
         args: cmd::StartArgs,
     },
+    /// Stop the session you are in: remove it and go to the lobby
+    Stop {
+        #[command(flatten)]
+        args: cmd::StopArgs,
+    },
+    /// The question `stop` asks in a tmux popup
+    #[command(name = "stop-ask", hide = true)]
+    StopAsk {
+        #[command(flatten)]
+        args: cmd::StopAskArgs,
+    },
     /// Work with sessions directly, without the factory
     Session {
         #[command(subcommand)]
@@ -174,6 +185,8 @@ async fn main() -> ExitCode {
     match cli.command {
         Commands::Init { args } => run(cmd::init(args)),
         Commands::Start { args } => run(cmd::start(args).await),
+        Commands::Stop { args } => run(cmd::stop(args)),
+        Commands::StopAsk { args } => cmd::stop_ask(args),
         Commands::Session { command } => match command {
             SessionCommands::Start { args } => run(cmd::session_start(args)),
             SessionCommands::List { args } => run(cmd::list(args).await),
@@ -200,5 +213,24 @@ async fn main() -> ExitCode {
         Commands::Config { command } => match command {
             ConfigCommands::View { args } => run(cmd::view(args)),
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap::CommandFactory;
+
+    #[test]
+    fn stop_is_listed_and_its_popup_question_is_not() {
+        let cli = Cli::command();
+        assert!(!cli.find_subcommand("stop").unwrap().is_hide_set());
+        assert!(cli.find_subcommand("stop-ask").unwrap().is_hide_set());
+    }
+
+    #[test]
+    fn stop_forces_with_f() {
+        let cli = Cli::try_parse_from(["komrade", "stop", "-f"]).unwrap();
+        assert!(matches!(cli.command, Commands::Stop { args } if args.force));
     }
 }

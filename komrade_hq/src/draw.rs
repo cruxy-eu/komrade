@@ -12,13 +12,12 @@ use std::time::Duration;
 use exn::{Exn, ResultExt};
 use gpui::{AnyWindowHandle, AppContext, HeadlessAppContext, Keystroke, px, size};
 use gpui_component::Root;
-use komrade_hq_change::{ChangeCommand, DiffStyle};
 use komrade_hq_theme::{icons, theme};
 
 use crate::Source;
 use crate::app::{HEIGHT, WIDTH, feed};
 use crate::hq::Command;
-use crate::window::{Feed, HqWindow};
+use crate::window::{Feed, HqWindow, KeptIn};
 
 /// How long a window that follows a daemon waits for what the daemon says before it is drawn: for its inbox, and
 /// for the change of the row that the keys selected.
@@ -37,8 +36,9 @@ pub enum DrawError {
     NotWritten { into: PathBuf },
 }
 
-/// Draws the window over `source` into the image file `into`, at `size` when there is one, after laying its diff out
-/// in `style` when there is one and pressing `keys`. Nothing shows on the screen.
+/// Draws the window over `source` into the image file `into`, at `size` when there is one, after running `commands`,
+/// as a click would, pressing `keys`, and running `then`, as a scroll would. Nothing shows on the screen. The window starts on the settings as they
+/// start, and keeps none.
 ///
 /// # Errors
 ///
@@ -47,8 +47,9 @@ pub enum DrawError {
 pub fn draw(
     source: Source,
     size_in_points: Option<(f32, f32)>,
-    style: Option<DiffStyle>,
+    commands: Vec<Command>,
     keys: Vec<Keystroke>,
+    then: Vec<Command>,
     into: PathBuf,
 ) -> exn::Result<(), DrawError> {
     let feed = feed(source).or_raise(|| DrawError::Unreachable)?;
@@ -69,7 +70,7 @@ pub fn draw(
     let mut opened = None;
     let window = cx
         .open_window(size(px(width), px(height)), |window, cx| {
-            let view = cx.new(|cx| HqWindow::new(feed, window, cx));
+            let view = cx.new(|cx| HqWindow::new(feed, KeptIn::Nowhere, window, cx));
             opened = Some(view.clone());
             cx.new(|cx| Root::new(view, window, cx))
         })
@@ -83,10 +84,9 @@ pub fn draw(
     }
     cx.run_until_parked();
 
-    if let Some(style) = style {
-        let lay_out = Command::Change(ChangeCommand::LayOut { style });
+    for command in commands {
         cx.update_window(window, |_, window, cx| {
-            hq.update(cx, |hq, cx| hq.command(lay_out, window, cx));
+            hq.update(cx, |hq, cx| hq.command(command, window, cx));
         })
         .map_err(not_drawn)?;
     }
@@ -106,6 +106,12 @@ pub fn draw(
         // arrives from another thread, as its inbox did.
         std::thread::sleep(SETTLES_IN);
         cx.run_until_parked();
+    }
+    for command in then {
+        cx.update_window(window, |_, window, cx| {
+            hq.update(cx, |hq, cx| hq.command(command, window, cx));
+        })
+        .map_err(not_drawn)?;
     }
     cx.update_window(window, |_, window, cx| window.draw(cx).clear(cx))
         .map_err(not_drawn)?;

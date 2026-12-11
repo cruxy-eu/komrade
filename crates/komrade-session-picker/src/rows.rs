@@ -88,6 +88,16 @@ impl PickerWorktree {
             .unwrap_or("-")
     }
 
+    /// What its build directories take together; `None` when it has none
+    /// or they have not been measured.
+    pub(crate) fn build_size(&self) -> Option<u64> {
+        let build_dirs = self
+            .build_dirs
+            .as_deref()
+            .filter(|build_dirs| !build_dirs.is_empty())?;
+        Some(build_dirs.iter().map(|dir| dir.bytes).sum())
+    }
+
     fn is_default_branch_dir(&self) -> bool {
         matches!(self.dir_name(), "main" | "master")
     }

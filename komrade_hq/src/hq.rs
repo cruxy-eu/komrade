@@ -11,9 +11,13 @@ use komrade_hq_change::{
 };
 use komrade_hq_inbox::{InboxCommand, InboxEvent, InboxInput, InboxMessage, InboxState, InboxView};
 use komrade_hq_shell::{
-    ChangeRef, Connection, Focus, Hint, Refusal, Shell, ShellEffect, ShellInput, Stream, Timestamp,
-    command_for, in_order,
+    ChangeRef, Connection, Focus, Hint, Refreshing, Refusal, Shell, ShellCommand, ShellEffect,
+    ShellInput, Stream, Timestamp, UnreadCounts, command_for, in_order,
 };
+
+use komrade_kernel::SessionId;
+
+use crate::settings::Settings;
 
 /// What reaches the app.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -50,9 +54,10 @@ pub enum Input {
     CodeResized { columns: u32 },
 }
 
-/// Something I did, as a command of the feature that runs it.
+/// Something I did, as a command of the feature that runs it, or of the shell.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
+    Shell(ShellCommand),
     Inbox(InboxCommand),
     Change(ChangeCommand),
 }
@@ -60,15 +65,26 @@ pub enum Command {
 /// What the tasks of the app do for its state.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Effect {
-    /// Open the live stream of review, and try until it opens.
-    /// Each try that fails comes back as [`Input::StreamRefused`], and each message as [`Input::Review`].
-    Follow,
+    /// Open the stream of the inbox for the head `unread`, in the place of the one that is followed, and try until
+    /// it opens. Each try that fails comes back as [`Input::StreamRefused`], and each message as [`Input::Review`].
+    Follow { unread: UnreadCounts },
     /// Ask review to ask its forges now.
     Refresh,
-    /// Follow the stream of this change in the place of the one that is followed, or follow none.
-    /// It is how review learns which change I look at. Each message comes back as [`Input::Change`],
+    /// Follow the stream of this change, with the head `unread`, in the place of the one that is followed, or
+    /// follow none. It is how review learns which change I look at. Each message comes back as [`Input::Change`],
     /// a try that fails as [`Input::ChangeRefused`], and the end of an open stream as [`Input::ChangeEnded`].
-    LookAt(Option<ChangeRef>),
+    LookAt {
+        change: Option<ChangeRef>,
+        unread: UnreadCounts,
+    },
+    /// Set the read mark of `change` to `head`.
+    MarkRead { change: ChangeRef, head: String },
+    /// Keep these settings in `hq.toml`, in the place of the ones that are kept.
+    Keep(Settings),
+    /// Put `text` on the clipboard, in the place of what is there.
+    Copy { text: String },
+    /// Show `session` in my terminal, and bring the terminal to the front.
+    OpenSession { session: SessionId },
 }
 
 /// What a feature said happened.
@@ -78,12 +94,15 @@ pub enum Event {
     Change(ChangeEvent),
 }
 
-/// An input of the shell or of one feature.
+/// An input of the shell or of one feature, or what the tasks of the app do.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Routed {
     Shell(ShellInput),
     Inbox(InboxInput),
     Change(ChangeInput),
+    Task(Effect),
+    /// Keep the settings as the shell and the features hold them now.
+    Keep,
 }
 
 /// What an event becomes: the inputs of the shell and of the features that it concerns.
@@ -116,7 +135,26 @@ pub fn route(event: Event) -> Vec<Routed> {
         Event::Inbox(InboxEvent::SearchLeft) => {
             vec![Routed::Shell(ShellInput::Focused(Focus::Commands))]
         }
+        Event::Inbox(InboxEvent::SourcesChanged) => {
+            vec![Routed::Shell(ShellInput::SourcesChanged)]
+        }
+        Event::Inbox(InboxEvent::SessionChosen(session)) => {
+            vec![Routed::Task(Effect::OpenSession { session })]
+        }
+        Event::Inbox(InboxEvent::DisplayOptionsChanged(display)) => {
+            // The streams are followed with the head that counts, and the change reads the one it was opened at.
+            vec![
+                Routed::Shell(ShellInput::Counted(display.unread_counts)),
+                Routed::Change(ChangeInput::Counted(display.unread_counts)),
+                Routed::Keep,
+            ]
+        }
         Event::Change(ChangeEvent::FileOpened { .. }) => Vec::new(),
+        Event::Change(ChangeEvent::Read { change, head }) => {
+            vec![Routed::Task(Effect::MarkRead { change, head })]
+        }
+        Event::Change(ChangeEvent::OptionsChanged(_)) => vec![Routed::Keep],
+        Event::Change(ChangeEvent::Copied { text }) => vec![Routed::Task(Effect::Copy { text })],
     }
 }
 
@@ -152,11 +190,26 @@ impl Hq {
         Self::default()
     }
 
+    /// A window as [`new`](Self::new) is, with the settings that the app kept.
+    pub fn with_settings(settings: Settings) -> Self {
+        let counting = settings.display.unread_counts;
+        let mut change = ChangeState::with_options(settings.change);
+        change.handle(ChangeInput::Counted(counting));
+        Self {
+            shell: Shell::counting(counting),
+            inbox: InboxState::with_display(settings.display),
+            change,
+        }
+    }
+
     /// Takes in one input at the moment `now`, and returns what the tasks of the app have to do.
     pub fn handle(&mut self, input: Input, now: Timestamp) -> Vec<Effect> {
         let routed = match input {
             Input::WindowOpened => vec![Routed::Shell(ShellInput::WindowOpened)],
             Input::WindowActivated => vec![Routed::Shell(ShellInput::WindowActivated)],
+            Input::Command(Command::Shell(command)) => {
+                vec![Routed::Shell(ShellInput::Command(command))]
+            }
             Input::Command(Command::Inbox(command)) => {
                 vec![Routed::Inbox(InboxInput::Command(command))]
             }
@@ -221,19 +274,29 @@ impl Hq {
         match routed {
             Routed::Shell(input) => {
                 let asked = self.shell.handle(input, now);
+                let unread = self.shell.unread_counts();
                 effects.extend(asked.into_iter().map(|effect| match effect {
-                    ShellEffect::Follow(Stream::Inbox) => Effect::Follow,
-                    ShellEffect::Follow(Stream::Change) => {
-                        Effect::LookAt(self.shell.looking().cloned())
-                    }
+                    ShellEffect::Follow(Stream::Inbox) => Effect::Follow { unread },
+                    ShellEffect::Follow(Stream::Change) => Effect::LookAt {
+                        change: self.shell.looking().cloned(),
+                        unread,
+                    },
                     // Review asks its forges for the inbox and for every followed change with one operation.
                     ShellEffect::Refresh(Stream::Inbox | Stream::Change) => Effect::Refresh,
-                    ShellEffect::LookAt(change) => Effect::LookAt(change),
+                    ShellEffect::LookAt(change) => Effect::LookAt { change, unread },
                 }));
                 Vec::new()
             }
+            Routed::Task(effect) => {
+                effects.push(effect);
+                Vec::new()
+            }
+            Routed::Keep => {
+                effects.push(Effect::Keep(self.settings()));
+                Vec::new()
+            }
             Routed::Inbox(input) => {
-                let events = self.inbox.handle(input);
+                let events = self.inbox.handle(input, now);
                 events.into_iter().map(Event::Inbox).collect()
             }
             Routed::Change(input) => {
@@ -262,12 +325,27 @@ impl Hq {
     }
 
     /// The command that `key` runs now. A key is written as gpui writes a keystroke: `j`, `/`, `escape`.
-    /// The features are asked in turn, so a key that two of them bind runs the command of the first.
+    /// The shell and then the features are asked in turn, so a key that two of them bind runs the command of the
+    /// first.
     pub fn command_for(&self, key: &str) -> Option<Command> {
         let focus = self.shell.focus();
-        let of_the_inbox = command_for(&komrade_hq_inbox::KEYMAP, key, focus).map(Command::Inbox);
-        of_the_inbox
+        command_for(&komrade_hq_shell::KEYMAP, key, focus)
+            .map(Command::Shell)
+            .or_else(|| command_for(&komrade_hq_inbox::KEYMAP, key, focus).map(Command::Inbox))
             .or_else(|| command_for(&komrade_hq_change::KEYMAP, key, focus).map(Command::Change))
+    }
+
+    /// Whether a refresh that the window asked for waits for the sources at `now`.
+    pub fn refreshing(&self, now: Timestamp) -> Refreshing {
+        self.shell.refreshing(now)
+    }
+
+    /// The settings as the shell and the features hold them now.
+    pub fn settings(&self) -> Settings {
+        Settings {
+            display: self.inbox.display(),
+            change: self.change.options(),
+        }
     }
 
     /// Where the keys go now.
@@ -280,6 +358,7 @@ impl Hq {
         let focus = self.shell.focus();
         let mut hints = self.inbox.hints(focus);
         hints.extend(self.change.hints(focus));
+        hints.extend(self.shell.hints());
         in_order(hints)
     }
 }
@@ -294,6 +373,11 @@ pub mod fixtures {
     /// The inbox as the first message of a stream.
     pub fn snapshot() -> InboxMessage {
         komrade_hq_inbox::fixtures::snapshot()
+    }
+
+    /// The same, with the last activity of each item counted back from `now`.
+    pub fn snapshot_at(now: komrade_hq_shell::Timestamp) -> InboxMessage {
+        komrade_hq_inbox::fixtures::snapshot_at(now)
     }
 
     /// What the changes of the inbox hold, as the streams of those changes would bring it: both features name a
@@ -321,5 +405,23 @@ pub mod fixtures {
             [content, unseen]
         });
         said.chain(without_pull_request).collect()
+    }
+
+    /// The same, with the first change that the change holds as large as a pull request gets:
+    /// `komrade_hq_change::fixtures::large`.
+    pub fn large_changes() -> Vec<Input> {
+        let first = komrade_hq_change::fixtures::changes().remove(0).change;
+        let mut changes = changes();
+        for input in &mut changes {
+            if let Input::Change { change, message } = input
+                && *change == first
+            {
+                **message = komrade_hq_change::fixtures::large(
+                    komrade_hq_change::fixtures::LARGE_FILES,
+                    komrade_hq_change::fixtures::LARGE_LINES_PER_FILE,
+                );
+            }
+        }
+        changes
     }
 }

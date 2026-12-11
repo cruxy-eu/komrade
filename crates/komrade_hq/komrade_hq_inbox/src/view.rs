@@ -2,10 +2,10 @@
 
 use komrade_hq_shell::RowId;
 use komrade_kernel::SessionId;
-use komrade_review_api::{Checks, Concern, Group, Row, Source};
+use komrade_review_api::{Checks, Concern, Group, ReadState, Row, Source};
 
-use crate::arrange::{self, Attached, Filter};
-use crate::state::{InboxState, SelectedRow};
+use crate::arrange::{self, Attached, ChangedIn, DisplayOptions, Filter, Listing, Show};
+use crate::state::{InboxState, LEFT_OUT, Menu, SelectedRow};
 
 /// The inbox as the window shows it: the list, and the selected row above the code.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -15,10 +15,14 @@ pub struct InboxView {
     /// The selected row on one line, or nothing while no row is selected.
     pub strip: Option<Strip>,
     pub filter: Filter,
-    /// How many rows the inbox has.
+    /// How many items `Unread` lists, with the search and Display options as they are.
+    pub unread: usize,
+    /// How many items `All` lists, with the search and Display options as they are.
     pub all: usize,
-    /// How many of them have a pull request.
-    pub with_pull_request: usize,
+    /// The button of Display options, and its menu while it is open.
+    pub display: DisplayView,
+    /// The last line of the list, while the time filter leaves an item out.
+    pub left_out: Option<LeftOut>,
     /// The search, while there is one.
     pub search: Option<SearchView>,
     /// The groups that have a row to list, in the order of review.
@@ -27,6 +31,34 @@ pub struct InboxView {
     pub empty: Option<Empty>,
     /// Where the inbox was learned from, each with how current it is.
     pub sources: Vec<Source>,
+}
+
+/// The button of Display options at the right of the header of the list, and the menu it opens.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct DisplayView {
+    pub options: DisplayOptions,
+    /// Whether the menu is open.
+    pub open: bool,
+    /// Whether the button is lit: Display options leave an item out.
+    pub lit: bool,
+}
+
+/// The last line of the list: what the time filter leaves out, which Enter on it widens one step.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LeftOut {
+    /// How many items are not shown.
+    pub items: usize,
+    /// How many of them are unread.
+    pub unread: usize,
+    /// The window of time they are older than.
+    pub changed_in: ChangedIn,
+    pub selected: bool,
+}
+
+/// The dot of an unread item, with how many things are new when review knows it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Dot {
+    pub new: Option<u32>,
 }
 
 /// The search of the inbox.
@@ -63,9 +95,14 @@ pub struct RowView {
     /// The number of its pull request.
     pub number: Option<u64>,
     pub title: String,
+    /// The dot of a row that is unread, for the head that counts. A row that is read, or has nothing to read,
+    /// has none.
+    pub dot: Option<Dot>,
     /// The title of its pull request, when the row is not called by it.
     pub detail: Option<String>,
     pub badges: Vec<String>,
+    /// Whether a search found it outside the window of time, which lists it all the same.
+    pub outside: bool,
     pub session: Option<SessionId>,
     /// How the checks of its pull request stand, when it has checks.
     pub checks: Option<ChecksMark>,
@@ -133,6 +170,14 @@ pub struct StackView {
     pub size: u32,
 }
 
+/// A session of a row, which a click or `T` opens.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionView {
+    pub id: SessionId,
+    /// The name of its tmux session, or its ID when its source said none.
+    pub name: String,
+}
+
 /// Everything about the selected row on one line.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Strip {
@@ -150,7 +195,7 @@ pub struct Strip {
     pub branch: Option<BranchView>,
     /// The place of its branch in its stack.
     pub stack: Option<StackView>,
-    pub session: Option<SessionId>,
+    pub session: Option<SessionView>,
     /// The path of its worktree.
     pub worktree: Option<String>,
     pub badges: Vec<String>,
@@ -159,13 +204,26 @@ pub struct Strip {
 /// What the window shows of `inbox`, and its selected row as the rest of the app knows it.
 pub(crate) fn of(inbox: &InboxState) -> (InboxView, Option<SelectedRow>) {
     let words = inbox.words();
-    let listed = arrange::listed(inbox.inbox(), inbox.filter(), &words);
+    let display = inbox.display();
+    let listing = inbox.listing(&words);
+    let listed = arrange::listed(inbox.inbox(), listing);
+    let (items_left_out, unread_left_out) = arrange::left_out(inbox.inbox(), listing);
+    let items_under = |filter: Filter| {
+        let listing = Listing {
+            filter,
+            ..inbox.listing(&words)
+        };
+        arrange::listed(inbox.inbox(), listing)
+            .iter()
+            .map(|(_, items)| items.len())
+            .sum()
+    };
     let groups: Vec<GroupView> = listed
         .iter()
-        .map(|(group, items)| group_view(group, items, inbox.selected()))
+        .map(|(group, items)| group_view(group, items, listing))
         .collect();
-    let all = arrange::every_row(inbox.inbox()).count();
-    let empty = match (all, groups.is_empty()) {
+    let rows_in_the_inbox = arrange::every_row(inbox.inbox()).count();
+    let empty = match (rows_in_the_inbox, groups.is_empty()) {
         (0, _) => Some(Empty::NoRows),
         (_, true) => Some(Empty::NoneKept),
         (_, false) => None,
@@ -183,10 +241,19 @@ pub(crate) fn of(inbox: &InboxState) -> (InboxView, Option<SelectedRow>) {
         crumbs: crumbs(selected),
         strip: selected.map(|(_, row)| strip(row)),
         filter: inbox.filter(),
-        all,
-        with_pull_request: arrange::every_row(inbox.inbox())
-            .filter(|row| row.pull_request().is_some())
-            .count(),
+        unread: items_under(Filter::Unread),
+        all: items_under(Filter::All),
+        display: DisplayView {
+            options: display,
+            open: inbox.menu() == Menu::Open,
+            lit: display.show != Show::Everything || items_left_out > 0,
+        },
+        left_out: (items_left_out > 0).then(|| LeftOut {
+            items: items_left_out,
+            unread: unread_left_out,
+            changed_in: display.changed_in,
+            selected: inbox.selected() == Some(LEFT_OUT),
+        }),
         search: inbox.search().map(|query| SearchView {
             query: query.to_owned(),
         }),
@@ -213,10 +280,12 @@ fn crumbs(selected: Option<(&Group, &Row)>) -> Vec<String> {
     crumbs
 }
 
-fn group_view(group: &Group, items: &[&Row], selected: Option<&str>) -> GroupView {
+fn group_view(group: &Group, items: &[&Row], listing: Listing<'_>) -> GroupView {
     let mut rows = Vec::new();
     for item in items {
-        draw(item, &[], selected, &mut rows);
+        let first = rows.len();
+        draw(item, &[], listing.selected, &mut rows);
+        rows[first].outside = listing.found_outside(item);
     }
     GroupView {
         id: group.id.clone(),
@@ -235,11 +304,16 @@ fn draw(row: &Row, guides: &[Guide], selected: Option<&str>, rows: &mut Vec<RowV
         icon: icon(row),
         number: pull_request.map(|pull_request| pull_request.number),
         title: row.title.clone(),
+        dot: match row.state {
+            Some(ReadState::Unread { new }) => Some(Dot { new }),
+            Some(ReadState::Read) | None => None,
+        },
         detail: pull_request
             .filter(|pull_request| pull_request.title != row.title)
             .map(|pull_request| pull_request.title.clone()),
         badges: row.badges.clone(),
-        session: row.session().cloned(),
+        outside: false,
+        session: row.session().map(|(id, _)| id.clone()),
         checks: pull_request
             .and_then(|pull_request| checks(pull_request.checks).map(|checks| checks.mark)),
     });
@@ -309,7 +383,10 @@ fn strip(row: &Row) -> Strip {
         stack: row
             .stack()
             .map(|(position, size)| StackView { position, size }),
-        session: row.session().cloned(),
+        session: row.session().map(|(id, name)| SessionView {
+            id: id.clone(),
+            name: name.map_or_else(|| id.to_string(), str::to_owned),
+        }),
         worktree: row.worktree().map(str::to_owned),
         badges: row.badges.clone(),
     }

@@ -14,6 +14,9 @@ struct Columns {
     branch: usize,
     /// Zero when no row has a pull request.
     pull_request: usize,
+    /// The widest size of a row's build directories; zero when no row
+    /// has any.
+    build: usize,
     status: usize,
 }
 
@@ -95,16 +98,35 @@ impl App {
             .map(|pull_request| pull_request.number.to_string().len() + 2)
             .max()
             .unwrap_or(0);
+        let build = self
+            .worktrees
+            .iter()
+            .filter_map(PickerWorktree::build_size)
+            .map(|bytes| Self::size(bytes).chars().count())
+            .max()
+            .unwrap_or(0);
+        let build_column = match build {
+            0 => 0,
+            build => build + Self::BUILD_GAP.len(),
+        };
         let branch = width
-            .saturating_sub(2 + dir + 2 + pull_request + status + 1)
+            .saturating_sub(2 + dir + 2 + pull_request + build_column + status + 1)
             .max(8);
         Columns {
             dir,
             branch,
             pull_request,
+            build,
             status,
         }
     }
+
+    /// Between the size of a row's build directories and its status.
+    const BUILD_GAP: &'static str = "  ";
+
+    /// Build directories that take this much are worth cleaning, so
+    /// their size is not dimmed.
+    const LARGE_BUILD: u64 = 1 << 30;
 
     /// The background of the selected row.
     const HIGHLIGHT: Color = Color::DarkGray;
@@ -158,6 +180,7 @@ impl App {
                     marked,
                     &entry.session.branch,
                     self.pull_request_at(&entry.session.path),
+                    self.build_size_at(&entry.session.path),
                     status,
                     columns,
                 )
@@ -173,7 +196,7 @@ impl App {
                     1 => "1 window".to_string(),
                     count => format!("{count} windows"),
                 };
-                Self::entry_line(&label, marked, &windows, None, status, columns)
+                Self::entry_line(&label, marked, &windows, None, None, status, columns)
             }
             Row::Worktree { worktree, .. } => {
                 let entry = &self.worktrees[worktree];
@@ -187,6 +210,7 @@ impl App {
                     marked,
                     entry.branch.as_deref().unwrap_or("detached"),
                     entry.pull_request.as_ref(),
+                    entry.build_size(),
                     status,
                     columns,
                 )
@@ -208,6 +232,7 @@ impl App {
         marked: bool,
         branch: &str,
         pull_request: Option<&PickerPullRequest>,
+        build: Option<u64>,
         status: Span<'a>,
         columns: &Columns,
     ) -> Line<'a> {
@@ -219,6 +244,18 @@ impl App {
         let marker_style = pull_request
             .map(Self::pull_request_style)
             .unwrap_or_default();
+        let build_size = match columns.build {
+            0 => String::new(),
+            width => format!(
+                "{:>width$}{}",
+                build.map(Self::size).unwrap_or_default(),
+                Self::BUILD_GAP
+            ),
+        };
+        let build_style = match build {
+            Some(bytes) if bytes >= Self::LARGE_BUILD => Style::default(),
+            _ => Self::dim(),
+        };
         Line::from(vec![
             Span::styled(
                 if marked { "✓ " } else { "  " },
@@ -230,6 +267,7 @@ impl App {
                 format!("{marker:<pw$}", pw = columns.pull_request),
                 marker_style,
             ),
+            Span::styled(build_size, build_style),
             Span::styled(
                 format!("{:>sw$}", status.content, sw = columns.status),
                 status.style,
@@ -787,27 +825,114 @@ mod tests {
     use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
     use crate::app::App;
-    use crate::rows::{PickerData, PickerWorktree, PickerWorktreeKind};
+    use ratatui::buffer::Buffer;
+    use ratatui::style::Color;
 
-    fn app_with_worktrees(count: usize) -> App {
+    use crate::rows::{PickerBuildDir, PickerData, PickerWorktree, PickerWorktreeKind};
+
+    fn worktree(number: usize, build_dirs: Option<Vec<PickerBuildDir>>) -> PickerWorktree {
+        PickerWorktree {
+            path: PathBuf::from(format!("/repos/alpha/wt-{number:02}")),
+            kind: PickerWorktreeKind::Linked,
+            branch: Some("main".to_string()),
+            live: false,
+            build_dirs,
+            pull_request: None,
+        }
+    }
+
+    fn app_of(worktrees: Vec<PickerWorktree>) -> App {
         let mut app = App::new(None, 0);
         app.set_data(PickerData {
             sessions: Vec::new(),
-            worktrees: (0..count)
-                .map(|number| PickerWorktree {
-                    path: PathBuf::from(format!("/repos/alpha/wt-{number:02}")),
-                    kind: PickerWorktreeKind::Linked,
-                    branch: Some("main".to_string()),
-                    live: false,
-                    build_dirs: None,
-                    pull_request: None,
-                })
-                .collect(),
+            worktrees,
             projects: Vec::new(),
             tmux_sessions: Vec::new(),
             recent: Vec::new(),
         });
         app
+    }
+
+    fn app_with_worktrees(count: usize) -> App {
+        app_of((0..count).map(|number| worktree(number, None)).collect())
+    }
+
+    fn build_dir(path: &str, bytes: u64) -> PickerBuildDir {
+        PickerBuildDir {
+            path: PathBuf::from(path),
+            bytes,
+        }
+    }
+
+    /// The text of the row that shows `dir_name`, and its foreground
+    /// colour at the first character of `needle`.
+    fn row_of(buffer: &Buffer, dir_name: &str, needle: &str) -> (String, Option<Color>) {
+        let y = (0..buffer.area.height)
+            .find(|&y| row_text(buffer, y).contains(&format!(" {dir_name} ")))
+            .unwrap_or_else(|| panic!("no row shows {dir_name}"));
+        let text = row_text(buffer, y);
+        let colour = text
+            .find(needle)
+            .map(|byte| text[..byte].chars().count() as u16)
+            .map(|x| buffer[(x, y)].fg);
+        (text, colour)
+    }
+
+    /// The text of line `y` of the list, without the details beside it.
+    fn row_text(buffer: &Buffer, y: u16) -> String {
+        let line: String = (0..buffer.area.width)
+            .map(|x| buffer[(x, y)].symbol())
+            .collect();
+        line.split("││").next().unwrap_or_default().to_string()
+    }
+
+    #[test]
+    fn a_worktree_row_shows_what_its_build_directories_take() {
+        const MEGABYTES: u64 = 1 << 20;
+        let mut terminal = Terminal::new(TestBackend::new(100, 12)).unwrap();
+        let app = app_of(vec![
+            worktree(
+                0,
+                Some(vec![
+                    build_dir("target", 300 * MEGABYTES),
+                    build_dir("console/target", 212 * MEGABYTES),
+                ]),
+            ),
+            worktree(1, None),
+            worktree(2, Some(Vec::new())),
+        ]);
+        terminal.draw(|frame| app.render(frame)).unwrap();
+        let buffer = terminal.backend().buffer();
+
+        let (measured, _) = row_of(buffer, "wt-00", "512.0 MB");
+        assert!(measured.contains("512.0 MB"), "{measured:?}");
+        for dir_name in ["wt-01", "wt-02"] {
+            let (text, _) = row_of(buffer, dir_name, dir_name);
+            assert!(
+                ["GB", "MB", "KB", " B "]
+                    .iter()
+                    .all(|unit| !text.contains(unit)),
+                "{text:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn large_build_directories_stand_out_and_small_ones_are_dimmed() {
+        const SMALL: u64 = 5 << 20;
+        let mut terminal = Terminal::new(TestBackend::new(100, 12)).unwrap();
+        let app = app_of(vec![
+            worktree(0, None),
+            worktree(1, Some(vec![build_dir("target", App::LARGE_BUILD)])),
+            worktree(2, Some(vec![build_dir("target", SMALL)])),
+        ]);
+        terminal.draw(|frame| app.render(frame)).unwrap();
+        let buffer = terminal.backend().buffer();
+
+        let (large, colour) = row_of(buffer, "wt-01", "1.0 GB");
+        assert_ne!(colour, Some(Color::DarkGray), "{large:?}");
+        let (small, colour) = row_of(buffer, "wt-02", "5.0 MB");
+        assert_eq!(colour, Some(Color::DarkGray), "{small:?}");
     }
 
     fn press(app: &mut App, code: KeyCode) {

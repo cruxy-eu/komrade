@@ -22,7 +22,8 @@ Its home reaches the other machines for it.
 | [Crate layout](crates.md) | Every crate, what it holds, which are sans-IO, and how the IO edge drives them. |
 
 [The diagram](diagram.html) shows the model, where state lives, the components, six interactions, the crates and the build order on one page.
-Open the file in a browser.
+[The page on changes and items](../changes-and-items.html) shows review and the inbox as two parts, the heads of a change, and every event of review with who listens.
+Open the files in a browser.
 
 ## Components
 

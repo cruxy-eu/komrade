@@ -2,15 +2,15 @@
 
 use komrade_control_api::{Change, Revision, RunId, Snapshot, StreamMessage};
 use komrade_hq_inbox::{
-    BranchView, ChecksMark, ChecksView, Empty, Filter, Guide, InboxCommand, InboxEvent, InboxInput,
-    InboxMessage, InboxState, InboxView, KEYMAP, RowIcon, SearchView, SelectedRow, StackView,
-    fixtures,
+    BranchView, ChangedIn, ChecksMark, ChecksView, DisplayOptions, Dot, Empty, Filter, Guide,
+    InboxCommand, InboxEvent, InboxInput, InboxMessage, InboxState, InboxView, KEYMAP, LEFT_OUT,
+    LeftOut, RowIcon, RowView, SearchView, SelectedRow, SessionView, Show, StackView, fixtures,
 };
-use komrade_hq_shell::{ChangeRef, Focus, RowId, command_for};
+use komrade_hq_shell::{ChangeRef, Focus, RowId, UnreadCounts, command_for};
 use komrade_kernel::SessionId;
 use komrade_review_api::{
-    Attachment, Checks, Concern, Group, Inbox, InboxChange, PullRequest, Row, Source, SourceStatus,
-    Timestamp,
+    Attachment, Checks, Concern, Group, Inbox, InboxChange, PullRequest, ReadState, Row, Source,
+    SourceStatus, Timestamp,
 };
 
 const WIDGETS: &str = "github.com/acme/widgets";
@@ -24,6 +24,9 @@ const SCRATCH: &str = "scratch";
 
 /// The number of the pull request on the branch of [`LOGIN`].
 const LOGIN_PULL_REQUEST: u64 = 12;
+
+/// How many commits an unread row has past my read mark.
+const NEW_COMMITS: u32 = 2;
 
 const FIRST_REVISION: u64 = 1;
 const SECOND_REVISION: u64 = 2;
@@ -46,9 +49,11 @@ fn row(id: &str) -> Row {
     Row {
         id: id.to_owned(),
         title: id.to_owned(),
+        state: None,
         badges: Vec::new(),
         attachments: Vec::new(),
         children: Vec::new(),
+        changed_at: None,
     }
 }
 
@@ -106,14 +111,29 @@ fn group_changed(revision: u64, group: Group) -> InboxMessage {
 }
 
 /// An inbox that holds `groups`, as the first snapshot of a stream brought them.
-fn holding(groups: Vec<Group>) -> InboxState {
+/// An inbox that holds nothing yet, listing `All`: most scenarios are about rows that have nothing to read.
+fn listing_all() -> InboxState {
     let mut inbox = InboxState::new();
-    inbox.handle(InboxInput::Review(snapshot(groups)));
+    let all = InboxCommand::Show {
+        filter: Filter::All,
+    };
+    let any_time = InboxCommand::ChangeIn {
+        changed_in: ChangedIn::AnyTime,
+    };
+    for command in [all, any_time] {
+        inbox.handle(InboxInput::Command(command), morning());
+    }
+    inbox
+}
+
+fn holding(groups: Vec<Group>) -> InboxState {
+    let mut inbox = listing_all();
+    inbox.handle(InboxInput::Review(snapshot(groups)), morning());
     inbox
 }
 
 fn command(inbox: &mut InboxState, command: InboxCommand) -> Vec<InboxEvent> {
-    inbox.handle(InboxInput::Command(command))
+    inbox.handle(InboxInput::Command(command), morning())
 }
 
 /// What the rest of the app knows of a selected row that names no branch.
@@ -141,6 +161,10 @@ fn listed(view: &InboxView) -> Vec<&str> {
         .collect()
 }
 
+fn rows(view: &InboxView) -> impl Iterator<Item = &RowView> {
+    view.groups.iter().flat_map(|group| &group.rows)
+}
+
 fn selected(view: &InboxView) -> Option<&str> {
     view.groups
         .iter()
@@ -151,7 +175,7 @@ fn selected(view: &InboxView) -> Option<&str> {
 
 #[test]
 fn an_inbox_that_heard_nothing_yet_has_no_row_and_no_selection() {
-    let inbox = InboxState::new();
+    let inbox = listing_all();
 
     let view = inbox.view();
     assert_eq!(view.empty, Some(Empty::NoRows));
@@ -161,12 +185,15 @@ fn an_inbox_that_heard_nothing_yet_has_no_row_and_no_selection() {
 
 #[test]
 fn a_snapshot_selects_its_first_row_and_says_so() {
-    let mut inbox = InboxState::new();
+    let mut inbox = listing_all();
 
-    let events = inbox.handle(InboxInput::Review(snapshot(vec![
-        group(GADGETS_GROUP, "acme/gadgets", vec![row("one")]),
-        group(WIDGETS_GROUP, "acme/widgets", vec![row("two")]),
-    ])));
+    let events = inbox.handle(
+        InboxInput::Review(snapshot(vec![
+            group(GADGETS_GROUP, "acme/gadgets", vec![row("one")]),
+            group(WIDGETS_GROUP, "acme/widgets", vec![row("two")]),
+        ])),
+        morning(),
+    );
 
     assert_eq!(events, [selected_row("one")]);
     let view = inbox.view();
@@ -278,14 +305,17 @@ fn the_selection_stays_on_its_row_when_rows_come_before_it() {
     )]);
     command(&mut inbox, InboxCommand::NextRow);
 
-    inbox.handle(InboxInput::Review(group_changed(
-        SECOND_REVISION,
-        group(
-            WIDGETS_GROUP,
-            "acme/widgets",
-            vec![row("new"), row("one"), row("two")],
-        ),
-    )));
+    inbox.handle(
+        InboxInput::Review(group_changed(
+            SECOND_REVISION,
+            group(
+                WIDGETS_GROUP,
+                "acme/widgets",
+                vec![row("new"), row("one"), row("two")],
+            ),
+        )),
+        morning(),
+    );
 
     let view = inbox.view();
     assert_eq!(listed(view), ["new", "one", "two"]);
@@ -301,14 +331,17 @@ fn the_selection_goes_to_the_row_that_took_the_place_of_one_that_left() {
     )]);
     command(&mut inbox, InboxCommand::NextRow);
 
-    inbox.handle(InboxInput::Review(group_changed(
-        SECOND_REVISION,
-        group(
-            WIDGETS_GROUP,
-            "acme/widgets",
-            vec![row("one"), row("three")],
-        ),
-    )));
+    inbox.handle(
+        InboxInput::Review(group_changed(
+            SECOND_REVISION,
+            group(
+                WIDGETS_GROUP,
+                "acme/widgets",
+                vec![row("one"), row("three")],
+            ),
+        )),
+        morning(),
+    );
 
     assert_eq!(selected(inbox.view()), Some("three"));
 }
@@ -329,10 +362,16 @@ fn the_selection_goes_to_the_last_row_when_the_last_one_left_and_to_nothing_when
             },
         })
     };
-    inbox.handle(InboxInput::Review(removed(SECOND_REVISION, WIDGETS_GROUP)));
+    inbox.handle(
+        InboxInput::Review(removed(SECOND_REVISION, WIDGETS_GROUP)),
+        morning(),
+    );
     assert_eq!(selected(inbox.view()), Some("one"));
 
-    inbox.handle(InboxInput::Review(removed(THIRD_REVISION, GADGETS_GROUP)));
+    inbox.handle(
+        InboxInput::Review(removed(THIRD_REVISION, GADGETS_GROUP)),
+        morning(),
+    );
     let view = inbox.view();
     assert_eq!(selected(view), None);
     assert_eq!(view.strip, None);
@@ -351,18 +390,24 @@ fn the_selection_survives_a_resync_and_the_snapshot_of_another_run() {
     let mut inbox = holding(groups());
     command(&mut inbox, InboxCommand::NextRow);
 
-    inbox.handle(InboxInput::Review(StreamMessage::Resync(snapshot_of(
-        run(),
-        SECOND_REVISION,
-        groups(),
-    ))));
+    inbox.handle(
+        InboxInput::Review(StreamMessage::Resync(snapshot_of(
+            run(),
+            SECOND_REVISION,
+            groups(),
+        ))),
+        morning(),
+    );
     assert_eq!(selected(inbox.view()), Some("two"));
 
-    inbox.handle(InboxInput::Review(StreamMessage::Snapshot(snapshot_of(
-        another_run(),
-        FIRST_REVISION,
-        groups(),
-    ))));
+    inbox.handle(
+        InboxInput::Review(StreamMessage::Snapshot(snapshot_of(
+            another_run(),
+            FIRST_REVISION,
+            groups(),
+        ))),
+        morning(),
+    );
     assert_eq!(selected(inbox.view()), Some("two"));
 }
 
@@ -374,16 +419,22 @@ fn a_change_that_is_not_later_than_what_the_inbox_holds_is_left_out() {
         vec![row("held")],
     )]);
 
-    inbox.handle(InboxInput::Review(group_changed(
-        FIRST_REVISION,
-        group(WIDGETS_GROUP, "acme/widgets", vec![row("older")]),
-    )));
+    inbox.handle(
+        InboxInput::Review(group_changed(
+            FIRST_REVISION,
+            group(WIDGETS_GROUP, "acme/widgets", vec![row("older")]),
+        )),
+        morning(),
+    );
     assert_eq!(listed(inbox.view()), ["held"]);
 
-    inbox.handle(InboxInput::Review(group_changed(
-        SECOND_REVISION,
-        group(WIDGETS_GROUP, "acme/widgets", vec![row("newer")]),
-    )));
+    inbox.handle(
+        InboxInput::Review(group_changed(
+            SECOND_REVISION,
+            group(WIDGETS_GROUP, "acme/widgets", vec![row("newer")]),
+        )),
+        morning(),
+    );
     assert_eq!(listed(inbox.view()), ["newer"]);
 }
 
@@ -394,40 +445,52 @@ fn a_change_of_another_run_counts_from_the_snapshot_of_that_run() {
         "acme/widgets",
         vec![row("held")],
     )]);
-    inbox.handle(InboxInput::Review(group_changed(
-        THIRD_REVISION,
-        group(
-            WIDGETS_GROUP,
-            "acme/widgets",
-            vec![row("late in the first run")],
-        ),
-    )));
+    inbox.handle(
+        InboxInput::Review(group_changed(
+            THIRD_REVISION,
+            group(
+                WIDGETS_GROUP,
+                "acme/widgets",
+                vec![row("late in the first run")],
+            ),
+        )),
+        morning(),
+    );
 
-    inbox.handle(InboxInput::Review(StreamMessage::Snapshot(snapshot_of(
-        another_run(),
-        FIRST_REVISION,
-        vec![group(
-            WIDGETS_GROUP,
-            "acme/widgets",
-            vec![row("the other run")],
-        )],
-    ))));
-    inbox.handle(InboxInput::Review(group_changed(
-        SECOND_REVISION,
-        group(WIDGETS_GROUP, "acme/widgets", vec![row("its first change")]),
-    )));
+    inbox.handle(
+        InboxInput::Review(StreamMessage::Snapshot(snapshot_of(
+            another_run(),
+            FIRST_REVISION,
+            vec![group(
+                WIDGETS_GROUP,
+                "acme/widgets",
+                vec![row("the other run")],
+            )],
+        ))),
+        morning(),
+    );
+    inbox.handle(
+        InboxInput::Review(group_changed(
+            SECOND_REVISION,
+            group(WIDGETS_GROUP, "acme/widgets", vec![row("its first change")]),
+        )),
+        morning(),
+    );
 
     assert_eq!(listed(inbox.view()), ["its first change"]);
 }
 
 #[test]
 fn a_change_before_any_snapshot_is_left_out() {
-    let mut inbox = InboxState::new();
+    let mut inbox = listing_all();
 
-    inbox.handle(InboxInput::Review(group_changed(
-        FIRST_REVISION,
-        group(WIDGETS_GROUP, "acme/widgets", vec![row("early")]),
-    )));
+    inbox.handle(
+        InboxInput::Review(group_changed(
+            FIRST_REVISION,
+            group(WIDGETS_GROUP, "acme/widgets", vec![row("early")]),
+        )),
+        morning(),
+    );
 
     assert_eq!(listed(inbox.view()), [] as [&str; 0]);
 }
@@ -507,7 +570,7 @@ fn a_search_that_keeps_nothing_says_so_and_closing_it_lists_everything_again() {
     let view = inbox.view();
     assert_eq!(view.empty, Some(Empty::NoneKept));
     assert_eq!(view.strip, None);
-    assert_eq!(view.all, 3, "the inbox still has its rows");
+    assert_eq!(view.all, 0, "the numbers count what is listed");
 
     command(&mut inbox, InboxCommand::CloseSearch);
     let view = inbox.view();
@@ -678,10 +741,13 @@ fn a_selected_row_that_comes_to_name_a_change_is_said_again_and_so_is_a_selectio
         vec![row(SCRATCH)],
     )]);
 
-    let events = inbox.handle(InboxInput::Review(group_changed(
-        SECOND_REVISION,
-        group(WIDGETS_GROUP, "acme/widgets", vec![on_its_branch]),
-    )));
+    let events = inbox.handle(
+        InboxInput::Review(group_changed(
+            SECOND_REVISION,
+            group(WIDGETS_GROUP, "acme/widgets", vec![on_its_branch]),
+        )),
+        morning(),
+    );
     assert_eq!(
         events,
         [InboxEvent::Selected(Some(SelectedRow {
@@ -691,18 +757,24 @@ fn a_selected_row_that_comes_to_name_a_change_is_said_again_and_so_is_a_selectio
     );
 
     // Its pull request is what the stream of its change says: the row names the same change with it.
-    let events = inbox.handle(InboxInput::Review(group_changed(
-        THIRD_REVISION,
-        group(WIDGETS_GROUP, "acme/widgets", vec![with_pull_request]),
-    )));
+    let events = inbox.handle(
+        InboxInput::Review(group_changed(
+            THIRD_REVISION,
+            group(WIDGETS_GROUP, "acme/widgets", vec![with_pull_request]),
+        )),
+        morning(),
+    );
     assert_eq!(events, []);
 
-    let events = inbox.handle(InboxInput::Review(StreamMessage::Change(Change {
-        revision: Revision::new(THIRD_REVISION + 1),
-        change: InboxChange::GroupRemoved {
-            group: WIDGETS_GROUP.to_owned(),
-        },
-    })));
+    let events = inbox.handle(
+        InboxInput::Review(StreamMessage::Change(Change {
+            revision: Revision::new(THIRD_REVISION + 1),
+            change: InboxChange::GroupRemoved {
+                group: WIDGETS_GROUP.to_owned(),
+            },
+        })),
+        morning(),
+    );
     assert_eq!(events, [InboxEvent::Selected(None)]);
 }
 
@@ -712,13 +784,16 @@ fn a_pull_request_on_a_row_that_names_no_branch_is_in_no_repository_that_the_row
         attachments: vec![Attachment::PullRequest(pull_request(7, "Scratch", "robin"))],
         ..row(SCRATCH)
     };
-    let mut inbox = InboxState::new();
+    let mut inbox = listing_all();
 
-    let events = inbox.handle(InboxInput::Review(snapshot(vec![group(
-        WIDGETS_GROUP,
-        "acme/widgets",
-        vec![without_branch],
-    )])));
+    let events = inbox.handle(
+        InboxInput::Review(snapshot(vec![group(
+            WIDGETS_GROUP,
+            "acme/widgets",
+            vec![without_branch],
+        )])),
+        morning(),
+    );
 
     assert_eq!(events, [selected_row(SCRATCH)]);
     assert_eq!(
@@ -729,7 +804,74 @@ fn a_pull_request_on_a_row_that_names_no_branch_is_in_no_repository_that_the_row
 }
 
 #[test]
-fn the_filter_of_pull_requests_keeps_an_item_with_one_on_any_of_its_rows() {
+fn unread_keeps_an_item_that_is_unread_or_has_an_unread_row_under_it_and_all_keeps_every_one() {
+    let unread_under = Row {
+        state: Some(ReadState::Unread { new: None }),
+        ..row("unread under")
+    };
+    let item = Row {
+        state: Some(ReadState::Read),
+        children: vec![unread_under],
+        ..row("read with an unread one under it")
+    };
+    let unread = Row {
+        state: Some(ReadState::Unread {
+            new: Some(NEW_COMMITS),
+        }),
+        ..row("unread")
+    };
+    let mut inbox = InboxState::new();
+    let any_time = InboxCommand::ChangeIn {
+        changed_in: ChangedIn::AnyTime,
+    };
+    inbox.handle(InboxInput::Command(any_time), morning());
+    inbox.handle(
+        InboxInput::Review(snapshot(vec![group(
+            WIDGETS_GROUP,
+            "acme/widgets",
+            vec![row("nothing to read"), item, unread],
+        )])),
+        morning(),
+    );
+
+    let view = inbox.view();
+    assert_eq!(view.filter, Filter::Unread);
+    assert_eq!(
+        listed(view),
+        ["read with an unread one under it", "unread under", "unread"]
+    );
+    assert_eq!((view.unread, view.all), (2, 3), "the items each view lists");
+    let dots: Vec<Option<Dot>> = rows(view).map(|row| row.dot).collect();
+    assert_eq!(
+        dots,
+        [
+            None,
+            Some(Dot { new: None }),
+            Some(Dot {
+                new: Some(NEW_COMMITS)
+            })
+        ]
+    );
+
+    command(
+        &mut inbox,
+        InboxCommand::Show {
+            filter: Filter::All,
+        },
+    );
+    assert_eq!(
+        listed(inbox.view()),
+        [
+            "nothing to read",
+            "read with an unread one under it",
+            "unread under",
+            "unread"
+        ]
+    );
+}
+
+#[test]
+fn display_options_show_only_the_items_with_a_pull_request_and_say_what_changed() {
     let under = Row {
         attachments: vec![Attachment::PullRequest(pull_request(7, "Below", "robin"))],
         ..row("has one")
@@ -743,32 +885,58 @@ fn the_filter_of_pull_requests_keeps_an_item_with_one_on_any_of_its_rows() {
         "acme/widgets",
         vec![row("has none"), item],
     )]);
-    let view = inbox.view();
-    assert_eq!((view.all, view.with_pull_request), (3, 1));
-    assert_eq!(view.filter, Filter::All);
+    assert!(!inbox.view().display.lit);
 
-    command(
+    let opened = command(&mut inbox, InboxCommand::ToggleDisplayOptions);
+    let shown = command(
         &mut inbox,
-        InboxCommand::Show {
-            filter: Filter::PullRequests,
+        InboxCommand::ShowItems {
+            show: Show::WithPullRequest,
+        },
+    );
+    let again = command(
+        &mut inbox,
+        InboxCommand::ShowItems {
+            show: Show::WithPullRequest,
+        },
+    );
+    let counted = command(
+        &mut inbox,
+        InboxCommand::CountUnread {
+            counts: UnreadCounts::Here,
         },
     );
 
     let view = inbox.view();
+    assert_eq!(opened, []);
+    assert!(view.display.open && view.display.lit);
     assert_eq!(listed(view), ["has one under it", "has one"]);
-    assert_eq!(selected(view), Some("has one under it"));
-    assert_eq!((view.all, view.with_pull_request), (3, 1));
-
-    command(
-        &mut inbox,
-        InboxCommand::Show {
-            filter: Filter::All,
-        },
-    );
+    assert_eq!(view.all, 1);
+    let with_pull_requests = DisplayOptions {
+        changed_in: ChangedIn::AnyTime,
+        unread_counts: UnreadCounts::Pushed,
+        show: Show::WithPullRequest,
+    };
     assert_eq!(
-        listed(inbox.view()),
-        ["has none", "has one under it", "has one"]
+        shown,
+        [
+            InboxEvent::DisplayOptionsChanged(with_pull_requests),
+            InboxEvent::Selected(Some(SelectedRow {
+                row: RowId::new("has one under it"),
+                change: None,
+            })),
+        ]
     );
+    assert_eq!(again, [], "the same value changes nothing");
+    assert_eq!(
+        counted,
+        [InboxEvent::DisplayOptionsChanged(DisplayOptions {
+            unread_counts: UnreadCounts::Here,
+            ..with_pull_requests
+        })]
+    );
+    let kept = InboxState::with_display(inbox.display());
+    assert_eq!(kept.display(), inbox.display());
 }
 
 #[test]
@@ -813,6 +981,7 @@ fn a_row_shows_what_it_has_attached_and_nothing_it_lacks() {
                 vec![
                     Attachment::Session {
                         id: session.clone(),
+                        name: None,
                     },
                     branch("feat/two", None),
                 ],
@@ -824,6 +993,7 @@ fn a_row_shows_what_it_has_attached_and_nothing_it_lacks() {
                 vec![
                     Attachment::Session {
                         id: session.clone(),
+                        name: None,
                     },
                     Attachment::PullRequest(passed),
                 ],
@@ -847,47 +1017,47 @@ fn a_row_shows_what_it_has_attached_and_nothing_it_lacks() {
             )
         })
         .collect();
-    assert_eq!(
-        shown,
-        [
-            ("plain", RowIcon::Plain, None, None, None, None),
-            ("worktree", RowIcon::Worktree, None, None, None, None),
-            ("branch", RowIcon::Branch, None, None, None, None),
-            (
-                "session",
-                RowIcon::Session,
-                None,
-                None,
-                Some(&session),
-                None
-            ),
-            (
-                "draft",
-                RowIcon::Draft,
-                Some(3),
-                Some("A draft"),
-                None,
-                Some(ChecksMark::Running)
-            ),
-            (
-                "failing",
-                RowIcon::PullRequest,
-                Some(4),
-                None,
-                None,
-                Some(ChecksMark::Failed)
-            ),
-            (
-                "passed",
-                RowIcon::PullRequest,
-                Some(5),
-                Some("Passed"),
-                Some(&session),
-                Some(ChecksMark::Passed)
-            ),
-            ("unknown", RowIcon::Plain, None, None, None, None),
-        ]
-    );
+    // Items of which nothing is known are listed by their title.
+    let mut expected = vec![
+        ("plain", RowIcon::Plain, None, None, None, None),
+        ("worktree", RowIcon::Worktree, None, None, None, None),
+        ("branch", RowIcon::Branch, None, None, None, None),
+        (
+            "session",
+            RowIcon::Session,
+            None,
+            None,
+            Some(&session),
+            None,
+        ),
+        (
+            "draft",
+            RowIcon::Draft,
+            Some(3),
+            Some("A draft"),
+            None,
+            Some(ChecksMark::Running),
+        ),
+        (
+            "failing",
+            RowIcon::PullRequest,
+            Some(4),
+            None,
+            None,
+            Some(ChecksMark::Failed),
+        ),
+        (
+            "passed",
+            RowIcon::PullRequest,
+            Some(5),
+            Some("Passed"),
+            Some(&session),
+            Some(ChecksMark::Passed),
+        ),
+        ("unknown", RowIcon::Plain, None, None, None, None),
+    ];
+    expected.sort_by_key(|row| row.0);
+    assert_eq!(shown, expected);
 }
 
 #[test]
@@ -911,6 +1081,7 @@ fn the_strip_says_everything_about_the_selected_row_on_one_line() {
             },
             Attachment::Session {
                 id: session.clone(),
+                name: Some("widgets/login".to_owned()),
             },
             branch("feat/login", Some("feat/auth")),
             Attachment::PullRequest(asked),
@@ -959,7 +1130,13 @@ fn the_strip_says_everything_about_the_selected_row_on_one_line() {
             size: 3,
         })
     );
-    assert_eq!(strip.session, Some(session));
+    assert_eq!(
+        strip.session,
+        Some(SessionView {
+            id: session,
+            name: "widgets/login".to_owned(),
+        })
+    );
     assert_eq!(strip.worktree.as_deref(), Some("/work/widgets/login"));
     assert_eq!(strip.badges, ["new"]);
 
@@ -983,6 +1160,93 @@ fn the_strip_says_everything_about_the_selected_row_on_one_line() {
     );
 }
 
+/// The group of [`LOGIN`], whose session is `session`, and [`SCRATCH`], which has none.
+fn login_in_session(session: Attachment) -> Vec<Group> {
+    let login = Row {
+        attachments: vec![session, branch("feat/login", None)],
+        ..row(LOGIN)
+    };
+    vec![group(
+        WIDGETS_GROUP,
+        "acme/widgets",
+        vec![login, row(SCRATCH)],
+    )]
+}
+
+#[test]
+fn the_strip_names_a_session_by_its_tmux_session_and_by_its_id_when_its_source_names_none() {
+    let id = SessionId::from("a1b2c3d4");
+    let name = |session: Attachment| {
+        let inbox = holding(login_in_session(session));
+        let strip = inbox.view().strip.clone().expect("a row is selected");
+        strip.session.map(|session| session.name)
+    };
+
+    let named = name(Attachment::Session {
+        id: id.clone(),
+        name: Some("gmq/main".to_owned()),
+    });
+    let unnamed = name(Attachment::Session {
+        id: id.clone(),
+        name: None,
+    });
+
+    assert_eq!(named.as_deref(), Some("gmq/main"));
+    assert_eq!(unnamed.as_deref(), Some("a1b2c3d4"));
+}
+
+#[test]
+fn opening_the_session_of_the_selected_row_chooses_it_and_a_row_without_one_opens_nothing() {
+    let id = SessionId::from("a1b2c3d4");
+    let mut inbox = holding(login_in_session(Attachment::Session {
+        id: id.clone(),
+        name: Some("widgets/login".to_owned()),
+    }));
+    assert_eq!(selected(inbox.view()), Some(LOGIN));
+
+    assert_eq!(
+        command(&mut inbox, InboxCommand::OpenSession),
+        [InboxEvent::SessionChosen(id)]
+    );
+
+    command(&mut inbox, InboxCommand::NextRow);
+    assert_eq!(selected(inbox.view()), Some(SCRATCH));
+    assert_eq!(command(&mut inbox, InboxCommand::OpenSession), []);
+}
+
+#[test]
+fn t_opens_the_session_and_its_hint_shows_while_the_selected_row_has_one() {
+    let caps = |inbox: &InboxState| -> Vec<&'static str> {
+        inbox
+            .hints(Focus::Commands)
+            .iter()
+            .flat_map(|hint| hint.keys.iter().copied())
+            .collect()
+    };
+    let mut inbox = holding(login_in_session(Attachment::Session {
+        id: SessionId::from("a1b2c3d4"),
+        name: None,
+    }));
+
+    assert_eq!(
+        command_for(&KEYMAP, "t", Focus::Commands),
+        Some(InboxCommand::OpenSession)
+    );
+    assert_eq!(
+        command_for(&KEYMAP, "t", Focus::Text),
+        None,
+        "T is a letter of a search"
+    );
+    assert_eq!(caps(&inbox), ["J", "K", "/", "T"]);
+
+    command(&mut inbox, InboxCommand::NextRow);
+    assert_eq!(
+        caps(&inbox),
+        ["J", "K", "/"],
+        "the selected row has no session"
+    );
+}
+
 #[test]
 fn the_sources_of_the_inbox_are_shown_as_review_states_them() {
     let sessions = Source {
@@ -997,16 +1261,65 @@ fn the_sources_of_the_inbox_are_shown_as_review_states_them() {
     };
     let mut inbox = holding(Vec::new());
 
-    inbox.handle(InboxInput::Review(StreamMessage::Change(Change {
-        revision: Revision::new(SECOND_REVISION),
-        change: InboxChange::SourcesChanged {
-            sources: vec![sessions.clone(), forge.clone()],
-        },
-    })));
+    inbox.handle(
+        InboxInput::Review(StreamMessage::Change(Change {
+            revision: Revision::new(SECOND_REVISION),
+            change: InboxChange::SourcesChanged {
+                sources: vec![sessions.clone(), forge.clone()],
+            },
+        })),
+        morning(),
+    );
 
     let view = inbox.view();
     assert_eq!(view.sources, [sessions, forge]);
     assert_eq!(view.empty, Some(Empty::NoRows));
+}
+
+#[test]
+fn the_inbox_says_when_its_sources_are_other_than_they_were_and_not_when_they_are_the_same() {
+    let sources = |at: Timestamp| {
+        vec![Source {
+            id: "forge.example".to_owned(),
+            title: "A forge".to_owned(),
+            status: SourceStatus::Current { at },
+        }]
+    };
+    let changed = |revision: u64, at: Timestamp| {
+        InboxInput::Review(StreamMessage::Change(Change {
+            revision: Revision::new(revision),
+            change: InboxChange::SourcesChanged {
+                sources: sources(at),
+            },
+        }))
+    };
+    let mut inbox = holding(Vec::new());
+    let later = morning() + chrono::TimeDelta::minutes(1);
+
+    assert_eq!(
+        inbox.handle(changed(SECOND_REVISION, morning()), morning()),
+        [InboxEvent::SourcesChanged]
+    );
+    assert_eq!(
+        inbox.handle(changed(THIRD_REVISION, morning()), morning()),
+        [],
+        "the same sources again say nothing"
+    );
+    assert_eq!(
+        inbox.handle(changed(THIRD_REVISION + 1, later), later),
+        [InboxEvent::SourcesChanged]
+    );
+    assert_eq!(
+        inbox.handle(
+            InboxInput::Review(group_changed(
+                THIRD_REVISION + 2,
+                group(WIDGETS_GROUP, "widgets", Vec::new())
+            )),
+            later
+        ),
+        [],
+        "a group says nothing of the sources"
+    );
 }
 
 #[test]
@@ -1043,8 +1356,8 @@ fn the_fixtures_are_an_inbox_as_review_states_one() {
     sorted.sort_unstable();
     assert_eq!(groups, sorted, "review lists its groups by their name");
 
-    let mut inbox = InboxState::new();
-    inbox.handle(InboxInput::Review(fixtures::snapshot()));
+    let mut inbox = listing_all();
+    inbox.handle(InboxInput::Review(fixtures::snapshot()), morning());
     let view = inbox.view();
     let mut names: Vec<&str> = view
         .groups
@@ -1052,8 +1365,136 @@ fn the_fixtures_are_an_inbox_as_review_states_one() {
         .flat_map(|group| &group.rows)
         .map(|row| row.id.as_str())
         .collect();
-    assert_eq!(names.len(), view.all);
+    let rows = names.len();
     names.sort_unstable();
     names.dedup();
-    assert_eq!(names.len(), view.all, "no two rows have one name");
+    assert_eq!(names.len(), rows, "no two rows have one name");
+}
+
+/// A row that last changed `days` before the morning, unread when `unread` says so.
+fn aged(title: &str, days: i64, state: Option<ReadState>) -> Row {
+    Row {
+        changed_at: Some(morning() - chrono::TimeDelta::days(days)),
+        state,
+        ..row(title)
+    }
+}
+
+const UNREAD: Option<ReadState> = Some(ReadState::Unread { new: None });
+const READ: Option<ReadState> = Some(ReadState::Read);
+
+/// Two groups, listing `All` over the last week: an old group with one recent item, and a newer one.
+fn aged_inbox() -> InboxState {
+    let mut inbox = InboxState::new();
+    let all = InboxCommand::Show {
+        filter: Filter::All,
+    };
+    inbox.handle(InboxInput::Command(all), morning());
+    inbox.handle(
+        InboxInput::Review(snapshot(vec![
+            group(
+                GADGETS_GROUP,
+                "acme/gadgets",
+                vec![
+                    aged("two days", 2, READ),
+                    aged("a month", 40, UNREAD),
+                    row("nothing known"),
+                ],
+            ),
+            group(
+                WIDGETS_GROUP,
+                "acme/widgets",
+                vec![
+                    aged("ten days", 10, READ),
+                    aged("today", 0, READ),
+                    aged("one day", 1, READ),
+                ],
+            ),
+        ])),
+        morning(),
+    );
+    inbox
+}
+
+#[test]
+fn the_newest_item_comes_first_and_so_does_the_group_with_the_newest_item() {
+    let inbox = aged_inbox();
+
+    let view = inbox.view();
+    let groups: Vec<&str> = view.groups.iter().map(|group| group.id.as_str()).collect();
+    assert_eq!(groups, [WIDGETS_GROUP, GADGETS_GROUP]);
+    assert_eq!(listed(view), ["today", "one day", "two days"]);
+}
+
+#[test]
+fn the_window_of_time_leaves_old_items_out_and_the_last_line_says_how_many_and_how_many_are_unread()
+{
+    let inbox = aged_inbox();
+
+    let view = inbox.view();
+    assert_eq!(
+        view.left_out,
+        Some(LeftOut {
+            items: 3,
+            unread: 1,
+            changed_in: ChangedIn::LastWeek,
+            selected: false,
+        })
+    );
+    assert!(view.display.lit, "Display options leave something out");
+    assert_eq!(view.all, 3, "the numbers count what is listed");
+}
+
+#[test]
+fn enter_on_the_last_line_widens_the_window_one_step_and_a_row_widens_nothing() {
+    let mut inbox = aged_inbox();
+    let on_a_row = command(&mut inbox, InboxCommand::OpenSelected);
+    command(
+        &mut inbox,
+        InboxCommand::SelectRow {
+            row: RowId::new(LEFT_OUT),
+        },
+    );
+
+    let widened = command(&mut inbox, InboxCommand::OpenSelected);
+
+    assert_eq!(on_a_row, []);
+    assert_eq!(
+        widened.first(),
+        Some(&InboxEvent::DisplayOptionsChanged(DisplayOptions {
+            changed_in: ChangedIn::LastMonth,
+            ..DisplayOptions::default()
+        }))
+    );
+    let view = inbox.view();
+    // The group that holds the newest item comes first.
+    assert_eq!(listed(view), ["today", "one day", "ten days", "two days"]);
+    assert_eq!(view.left_out.map(|left_out| left_out.items), Some(2));
+}
+
+#[test]
+fn the_selected_item_stays_while_it_grows_old_and_a_search_looks_past_the_window() {
+    let mut inbox = aged_inbox();
+    command(
+        &mut inbox,
+        InboxCommand::SelectRow {
+            row: RowId::new("two days"),
+        },
+    );
+    let a_week_on = morning() + chrono::TimeDelta::days(6);
+    inbox.handle(InboxInput::Command(InboxCommand::OpenSearch), a_week_on);
+    let stays = listed(inbox.view()).contains(&"two days");
+
+    inbox.handle(
+        InboxInput::Command(InboxCommand::Search {
+            query: "month".to_owned(),
+        }),
+        a_week_on,
+    );
+
+    assert!(stays, "the item I am on is never left out");
+    let view = inbox.view();
+    assert_eq!(listed(view), ["a month"]);
+    let outside: Vec<bool> = rows(view).map(|row| row.outside).collect();
+    assert_eq!(outside, [true], "what it found outside the window says so");
 }

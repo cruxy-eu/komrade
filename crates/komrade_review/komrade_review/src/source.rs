@@ -1,11 +1,11 @@
-//! The sources of the inbox: where review learns what it shows, and how current each is.
+//! A source that review learns of changes from, as whoever shows it lists it, and how current it is.
 
 use crate::contracts::FeedError;
 use crate::vocabulary::{SourceId, Timestamp};
 
-/// One source of the inbox, with how current what it said is.
+/// One source, with how current what it said is: a forge, as review hands it out with a change.
 ///
-/// The inbox lists its sources, so an empty inbox says why it is empty.
+/// Whoever shows changes lists its sources, so a list with nothing in it says why.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Source {
     pub id: SourceId,

@@ -5,6 +5,15 @@ This document says where it learns that from: what makes a row of the inbox, how
 
 Tom decided the frame, and this document designs inside it.
 The other specs are written as it says; where one still says otherwise, this document holds.
+
+Tom revised three things in it on 2026-12-07, on [the page on changes and items](../changes-and-items.html), and there the other specs hold:
+
+- **Review knows changes, and no rows.**
+  A source of rows is a contract of the inbox, which is a crate of its own, and the feature `workspaces` fills it; review hears the branches of what a source states: see [the inbox](../domains/changes.md#inbox).
+- **A pull request with no worktree of mine has an item**, in a group that holds a checkout of its repository, or in one named after its repository: see [a change with no checkout](../domains/changes.md#a-change-with-no-checkout).
+- **A branch with no pull request can be unread**, and a pull request does not take over: a change has a local head and a pushed head, and the feature `workspaces` states the head commit of each branch: see [heads](../domains/changes.md#heads).
+
+The sections below are as they were written, and name what they are revised by where it matters.
 [The data-flow page](../review-data-flow.html) draws the flows of this document: the parts, each moment as a sequence, and the choices in them.
 Tom approved it on 2026-12-04, so those choices are decided as this document recommended them.
 [Questions for Tom](#questions-for-tom) lists his answers, and what is left for him.
@@ -15,7 +24,7 @@ Tom approved it on 2026-12-04, so those choices are decided as this document rec
 |---|---|
 | **The inbox is generic, and a source maps its data into it.** | The inbox is groups of rows, and the sources with their status. A row has a name, a title, badges, rows under it, and whatever is attached to it: a session, a worktree, a branch, a pull request. A row needs nothing attached. Tom: "The inbox screen should be able to be built without actual data, so the source maps it to inbox things." |
 | **It shows what the session picker shows, under factories.** | A factory, then its workspaces with their sessions, each with its pull request when it has one, then under each its stack. That is what the feature `workspaces` states. Nothing new scans, watches a file system or installs a git hook: the machines know these workspaces already. |
-| **A pull request is attached, and makes no item by itself.** | The pull requests of GitHub and of a Forgejo come through a feed. Each is attached to the rows that name its repository and its head branch, and appears in the stack under them. Showing only the rows that have a pull request is a filter of the app, later. |
+| **A pull request is attached, and makes no item by itself.** | The pull requests of GitHub and of a Forgejo come through a feed. Each is attached to the rows that name its repository and its head branch, and appears in the stack under them. Showing only the rows that have a pull request is a filter of the app, later. Since 2026-12-07 one with no worktree of mine that is in no stack of a row has [an item of its own](../domains/changes.md#a-change-with-no-checkout). |
 | **Things get into the inbox as a stream of events, and nothing is loaded ad hoc.** | A source is followed: each time it has something to say, it states the whole of what it has, with the moment that is as of. Taking a set twice changes nothing, and an older one that arrives after a newer one is left out. What makes a source speak can change later, and review and the inbox do not. |
 | **The inbox says where it has its data from.** | It lists its sources, each with how current it is: `Workspaces · as of 14:02`, `GitHub · not signed in`. An empty inbox says why. |
 | **An agent is followed through its session, and its draft pull request.** | Its session is a row from the start. An agent opens a draft as soon as it starts, and pushes as it goes, so the row has its pull request and its checks. That is a convention for the agent. |
@@ -166,7 +175,8 @@ Review joins on one thing: the branch that is attached to a row.
 - **A row that names a branch gets the pull request of that branch**, when a forge delivered one.
 - **A row of a group that names a branch gets its stack under it**: the branches below it, the nearest first, and the ones stacked on it, each under the one it is stacked on.
   They come from the bases of the pull requests, and from the base a source states where there is no pull request.
-  A pull request with no worktree of mine is listed there, and makes no row of a group.
+  A pull request with no worktree of mine is listed there.
+  As decided then it made no row of a group; since 2026-12-07 one that is in no such stack has [an item of its own](../domains/changes.md#a-change-with-no-checkout).
 - **A row that is stated under another, and names a branch of that stack, is listed under that branch.**
   So a child workspace is under the branch it is stacked on, in the stack of its parent.
 - **Nothing is stacked on a branch whose base nobody knows.**
@@ -402,7 +412,8 @@ Tom decided that it shows its diff too.
   That needs no network.
 - **Its diff is against the base that its row states.**
 - **It reads commits, and no working tree**, and it writes nothing into a clone of mine.
-- **Such a change is never unread**, and a pull request takes over once there is one.
+- **As decided then, such a change was never unread**, and a pull request took over once there was one.
+  Since 2026-12-07 it is unread like any other, because its source states its head, and with a pull request the screen shows the [head](../domains/changes.md#heads) that HQ follows with.
 
 This revises "nothing reads the git state of a worktree", for commits alone.
 [Changes](../domains/changes.md#a-branch-with-no-pull-request) has it in full, and [step 22](../plan.md#22-a-branch-with-no-pull-request) of the plan builds it.

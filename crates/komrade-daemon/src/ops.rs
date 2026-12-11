@@ -11,7 +11,7 @@ use komrade_factory::{Command, Dispatcher};
 use komrade_issue::{DeleteOptions, IssueRepository};
 use komrade_machine::workspace::WorkspaceCache;
 use komrade_machine::{
-    Client, DefaultContext, ListSessionsOpts, OpenMode, OpenSessionOpts, RemoveSessionOpts,
+    Caller, Client, DefaultContext, ListSessionsOpts, OpenMode, OpenSessionOpts, RemoveSessionOpts,
     SessionEntry,
 };
 use komrade_orchestrator::Orchestrator;
@@ -28,6 +28,7 @@ use crate::machines::LocalMachine;
 use crate::mesh::CoreMachines;
 use crate::overview::{CoreOverview, OverviewRefresher};
 use crate::polling::Polling;
+use crate::sessions::MachineSessions;
 
 /// The production facade: binds [`ServerOps`]' associated types
 /// to the adapters over a live core client and the on-disk store. The binary
@@ -103,6 +104,13 @@ impl CoreServer {
             events,
         };
         (server, reconciler, refresher, checkouts)
+    }
+}
+
+impl CoreServer {
+    /// The sessions of this machine, as the sessions feature of the control plane opens them.
+    pub fn sessions(&self) -> MachineSessions {
+        MachineSessions::new(Arc::clone(&self.sessions.client))
     }
 }
 
@@ -236,6 +244,7 @@ impl SessionsOps for CoreSessions {
                 let opts = RemoveSessionOpts {
                     force,
                     confirm: None,
+                    caller: Caller::Elsewhere,
                 };
                 client
                     .remove_session(&id, opts)

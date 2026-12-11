@@ -1,5 +1,5 @@
-//! The tasks that do what the state asks of review: they follow its live stream and the stream of the change that
-//! the window looks at, and send its operations.
+//! The tasks that do what the state asks of the daemon: they follow the inbox for the head that counts and the
+//! stream of the change that the window looks at, send the operations of review, and ask the sessions to open one.
 //!
 //! They run on a Tokio runtime of their own thread, because the control plane's client speaks on Tokio and the
 //! window runs on gpui. Two channels join the two: effects go in, and inputs come out, each with its moment.
@@ -11,14 +11,16 @@ use backon::{ExponentialBuilder, Retryable};
 use exn::{Exn, ResultExt};
 use futures::channel::mpsc as to_the_window;
 use komrade_control_client::{
-    ControlClient, ControlClientConfiguration, ControlClientError, StreamError, SubjectStreamError,
+    ControlClient, ControlClientConfiguration, ControlClientError, SubjectStreamError,
 };
 use komrade_hq_change::ChangeMessage;
 use komrade_hq_inbox::InboxMessage;
-use komrade_hq_shell::{ChangeRef, Refusal};
+use komrade_hq_shell::{ChangeRef, Refusal, UnreadCounts};
 use komrade_review_client::{
-    ChangeName, ChangeStream, InboxStream, Refresh, ReviewClient, Timestamp,
+    ChangeName, ChangeStream, CountedInboxStream, MarkRead, Refresh, ReviewClient, Timestamp,
+    Unread,
 };
+use komrade_sessions_client::{OpenSession, SessionsClient};
 use tokio::sync::mpsc as from_the_window;
 use tokio::task::JoinHandle;
 
@@ -92,23 +94,32 @@ pub fn start(
         .or_raise(|| FollowError::Unavailable)?;
     let (effects, asked) = from_the_window::unbounded_channel();
     let (arrived, inputs) = to_the_window::unbounded();
-    let review = client(&configuration).or_raise(|| FollowError::Unavailable)?;
+    let clients = clients(&configuration).or_raise(|| FollowError::Unavailable)?;
     std::thread::Builder::new()
         .name("review".to_owned())
-        .spawn(move || runtime.block_on(serve(review, configuration, asked, arrived)))
+        .spawn(move || runtime.block_on(serve(clients, configuration, asked, arrived)))
         .or_raise(|| FollowError::Unavailable)?;
     Ok((Effects { sender: effects }, inputs))
 }
 
-fn client(configuration: &FollowConfiguration) -> exn::Result<ReviewClient, ControlClientError> {
+/// The features of the daemon that the app speaks to, over one client of its control plane.
+struct Clients {
+    review: ReviewClient,
+    sessions: SessionsClient,
+}
+
+fn clients(configuration: &FollowConfiguration) -> exn::Result<Clients, ControlClientError> {
     let control = ControlClient::new(ControlClientConfiguration::new(&configuration.socket))?;
-    Ok(ReviewClient::new(control))
+    Ok(Clients {
+        review: ReviewClient::new(control.clone()),
+        sessions: SessionsClient::new(control),
+    })
 }
 
 /// Does every effect that comes in, until the window lets go of its end.
 /// The inbox is followed by one stream at a time, and so is the change that the window looks at.
 async fn serve(
-    review: ReviewClient,
+    Clients { review, sessions }: Clients,
     configuration: FollowConfiguration,
     mut asked: from_the_window::UnboundedReceiver<Effect>,
     arrived: to_the_window::UnboundedSender<Arrived>,
@@ -117,7 +128,7 @@ async fn serve(
     let mut looking: Option<JoinHandle<()>> = None;
     while let Some(effect) = asked.recv().await {
         match effect {
-            Effect::LookAt(change) => {
+            Effect::LookAt { change, unread } => {
                 // Letting go of the stream ends it: that is how review learns that the window looks elsewhere.
                 if let Some(stream) = looking.take() {
                     stream.abort();
@@ -126,20 +137,67 @@ async fn serve(
                     tokio::spawn(follow_change(
                         review.clone(),
                         configuration.clone(),
-                        change,
+                        Looked { change, unread },
                         arrived.clone(),
                     ))
                 });
             }
-            Effect::Follow => {
+            Effect::Follow { unread } => {
                 if let Some(stream) = following.take() {
                     stream.abort();
                 }
                 following = Some(tokio::spawn(follow(
                     review.clone(),
                     configuration.clone(),
+                    unread,
                     arrived.clone(),
                 )));
+            }
+            Effect::MarkRead { change, head } => {
+                let review = review.clone();
+                tokio::spawn(async move {
+                    let mark = MarkRead {
+                        repository: change.repository.clone(),
+                        branch: change.branch.clone(),
+                        head,
+                    };
+                    match review.mark_read(mark).await {
+                        Ok(Ok(_)) => {}
+                        Ok(Err(refused)) => {
+                            tracing::warn!(%change, "review did not mark a change read: {refused}")
+                        }
+                        Err(error) => {
+                            tracing::warn!(%change, "review was not asked to mark a change read: {error:?}")
+                        }
+                    }
+                });
+            }
+            Effect::Copy { .. } => {
+                // The window puts what I copy on the clipboard itself.
+                tracing::error!("the tasks that reach review were handed text to copy");
+            }
+            Effect::Keep(_) => {
+                // The window keeps its settings itself: it hands this task nothing to keep.
+                tracing::error!("the tasks that reach review were handed settings to keep");
+            }
+            Effect::OpenSession { session } => {
+                let sessions = sessions.clone();
+                tokio::spawn(async move {
+                    match sessions
+                        .open_session(OpenSession {
+                            id: session.clone(),
+                        })
+                        .await
+                    {
+                        Ok(Ok(_)) => {}
+                        Ok(Err(refused)) => {
+                            tracing::warn!(%session, "the session was not opened: {refused}")
+                        }
+                        Err(error) => {
+                            tracing::warn!(%session, "the daemon was not asked to open a session: {error:?}")
+                        }
+                    }
+                });
             }
             Effect::Refresh => {
                 let review = review.clone();
@@ -158,15 +216,33 @@ async fn serve(
     }
 }
 
-/// Opens the stream of `change`, trying until it brings its first message, and hands on every message until it
+/// A change that the window looks at, with the head that counts as unread.
+struct Looked {
+    change: ChangeRef,
+    unread: UnreadCounts,
+}
+
+/// The head that counts, as the query of a stream names it.
+fn unread(counts: UnreadCounts) -> Unread {
+    match counts {
+        UnreadCounts::Pushed => Unread::Pushed,
+        UnreadCounts::Here => Unread::Local,
+    }
+}
+
+/// Opens the stream of a change, trying until it brings its first message, and hands on every message until it
 /// ends. A daemon that does not know the change, or serves no stream of one, is not asked again: the window says
 /// so, and asks again when it looks at a change anew.
 async fn follow_change(
     review: ReviewClient,
     configuration: FollowConfiguration,
-    change: ChangeRef,
+    looked: Looked,
     arrived: to_the_window::UnboundedSender<Arrived>,
 ) {
+    let Looked {
+        change,
+        unread: counts,
+    } = looked;
     let say = |input: Input| {
         // A window that is gone needs no input.
         let _ = arrived.unbounded_send((input, chrono::Utc::now()));
@@ -178,6 +254,7 @@ async fn follow_change(
     let name = ChangeName {
         repository: change.repository.clone(),
         branch: change.branch.clone(),
+        unread: unread(counts),
     };
     let waits = ExponentialBuilder::default()
         .with_min_delay(configuration.first_wait)
@@ -247,10 +324,12 @@ fn change_refusal(error: &SubjectStreamError) -> Refusal {
     }
 }
 
-/// Opens the stream of review, trying until it brings its first message, and hands on every message until it ends.
+/// Opens the stream of the inbox for the head `counts`, trying until it brings its first message, and hands on
+/// every message until it ends.
 async fn follow(
     review: ReviewClient,
     configuration: FollowConfiguration,
+    counts: UnreadCounts,
     arrived: to_the_window::UnboundedSender<Arrived>,
 ) {
     let say = |input: Input| {
@@ -261,9 +340,9 @@ async fn follow(
         .with_min_delay(configuration.first_wait)
         .with_max_delay(configuration.longest_wait)
         .without_max_times();
-    let opened = (|| open(&review))
+    let opened = (|| open(&review, counts))
         .retry(waits)
-        .notify(|error: &Exn<StreamError>, _| {
+        .notify(|error: &Exn<SubjectStreamError>, _| {
             tracing::debug!("the stream of review did not open: {error:?}");
             say(Input::StreamRefused(refusal(error)));
         })
@@ -285,19 +364,21 @@ async fn follow(
 }
 
 /// A stream that is open, with its first message: a daemon that takes the stream and says nothing has not opened it.
-async fn open(review: &ReviewClient) -> exn::Result<(InboxStream, InboxMessage), StreamError> {
-    let mut stream = review.follow().await?;
+async fn open(
+    review: &ReviewClient,
+    counts: UnreadCounts,
+) -> exn::Result<(CountedInboxStream, InboxMessage), SubjectStreamError> {
+    let mut stream = review.follow_inbox(unread(counts)).await?;
     let first = stream.next().await?;
     Ok((stream, first))
 }
 
-/// Why the stream did not open, as the state reads it.
-fn refusal(error: &StreamError) -> Refusal {
-    match error {
-        StreamError::Unreachable | StreamError::Stopped => Refusal::Unreachable,
-        StreamError::NotServed { .. } | StreamError::Closed { .. } | StreamError::Unreadable => {
-            Refusal::NotServed
-        }
+/// Why the stream of the inbox did not open, as the state reads it. Review knows the inbox for every head, so a
+/// daemon that says it does not is of another version.
+fn refusal(error: &SubjectStreamError) -> Refusal {
+    match change_refusal(error) {
+        Refusal::NotKnown => Refusal::NotServed,
+        refusal @ (Refusal::Unreachable | Refusal::NotServed) => refusal,
     }
 }
 
@@ -307,15 +388,22 @@ mod tests {
 
     #[test]
     fn a_daemon_that_is_not_there_is_unreachable_and_one_of_another_version_does_not_serve() {
-        assert_eq!(refusal(&StreamError::Unreachable), Refusal::Unreachable);
-        assert_eq!(refusal(&StreamError::Stopped), Refusal::Unreachable);
         assert_eq!(
-            refusal(&StreamError::NotServed { feature: "review" }),
+            refusal(&SubjectStreamError::Unreachable),
+            Refusal::Unreachable
+        );
+        assert_eq!(refusal(&SubjectStreamError::Stopped), Refusal::Unreachable);
+        assert_eq!(
+            refusal(&SubjectStreamError::NotServed {
+                feature: "review",
+                kind: "inbox",
+            }),
             Refusal::NotServed
         );
-        assert_eq!(refusal(&StreamError::Unreadable), Refusal::NotServed);
+        assert_eq!(refusal(&SubjectStreamError::NotKnown), Refusal::NotServed);
+        assert_eq!(refusal(&SubjectStreamError::Unreadable), Refusal::NotServed);
         assert_eq!(
-            refusal(&StreamError::Closed {
+            refusal(&SubjectStreamError::Closed {
                 reason: "no snapshot".to_owned(),
             }),
             Refusal::NotServed

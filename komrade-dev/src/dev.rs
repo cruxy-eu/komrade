@@ -201,6 +201,11 @@ impl SessionsOps for DevSessions {
     }
 }
 
+/// The IDs of the seeded sessions.
+pub fn seeded_sessions() -> Vec<SessionId> {
+    seed().into_iter().map(|session| session.id).collect()
+}
+
 fn seed() -> Vec<SessionSummary> {
     vec![
         SessionSummary {

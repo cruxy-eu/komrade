@@ -21,6 +21,7 @@ It brings its own operations, its own errors and its own live state.
 |---|---|---|
 | `review` | Changes, stacks, the inbox, marks and content, and later my reviews. See [review on the control plane](#review-on-the-control-plane). | First. |
 | `fleet`, `workspaces`, `walkie-talkie`, `orchestration`, `komrades`, `journal` | The rest of komrade. See [the features](#the-features). | With the phases of [the plan](../plan.md). |
+| `sessions` | Today: opening a session in my terminal. `workspaces` replaces it. See [sessions](#sessions). | Built. |
 
 - **The plumbing is shared, and knows no feature.**
   `komrade_control_api`, `komrade_control_server` and `komrade_control_client` carry any feature the same way.
@@ -122,6 +123,7 @@ A feature has one live state, and it sends it to every client that follows.
 
 A feature may serve, next to its one live state, a live state for each **subject** it names.
 A subject is one thing of the feature that a client looks at closely: for review, one change.
+A subject can also be one way to look at the whole: for review, the inbox as it counts for one head.
 
 | | The live stream of a feature | A subject stream |
 |---|---|---|
@@ -149,7 +151,7 @@ pub trait Subject {
     type Feature: Feature;
     /// The kind of subject in a path: `change`.
     const KIND: &'static str;
-    /// What names one subject of the kind: a repository and a branch.
+    /// What names one subject of the kind: a repository, a branch and the head that counts.
     type Name;
     type State;
     type Change;
@@ -174,9 +176,10 @@ A follower is a client that has the live stream of a feature open, or the stream
 The control server counts them, for the feature and for each subject, and tells the feature whenever a count changes.
 
 Review uses the counts as its signal to work.
-While the inbox has a follower, its [feeds](../domains/changes.md#the-feed) work, and review fetches ahead.
+While the inbox has a follower, with either choice of head or on the live stream of the feature, its [feeds](../domains/changes.md#the-feed) work, and review fetches ahead.
+The read state of the inbox is worked out only for a choice of head that someone follows.
 When a change gets a follower, review reads the content of that pull request, fetches its head, and tells the feed of its forge that someone has it open.
-For a change with no pull request, review fetches its branch from the clone on the machine that its row names.
+A local head is fetched from the git directory of my clone on the machine, which its source names.
 With no follower at all, nothing is asked and nothing is fetched.
 The `workspaces` feature uses the counts the same way: the terminal of a session travels while someone follows it.
 
@@ -205,7 +208,8 @@ Another daemon reaches the control plane [over the mesh](#over-the-mesh), which 
 Today's routes of `komrade-api-server` stay next to them, on both listeners, exactly as they are.
 The control server gives the daemon its routes as one router, which the daemon merges into the router of its Unix socket.
 Each mounted feature is routed by its name, so its paths win over a path of `komrade-api-server` with a parameter in the same place, such as `/api/sessions/{id}`.
-A feature that is not mounted is answered with `501` by a route with a parameter, unless such a path of `komrade-api-server` takes the request first, as `/api/sessions/{id}` takes `/api/sessions/stream`.
+A feature that is not mounted is answered with `501` by a route with a parameter, unless such a path of `komrade-api-server` takes the request first.
+Today `sessions` is mounted next to `/api/sessions`, `/api/sessions/{id}` and `/api/sessions/{id}/open` of `komrade-api-server`: a session ID is never `operations` or `stream`, so the two never take each other's requests.
 The session picker, the CLI and the menu bar item go on using them until they read through features, and then they [leave](#the-features).
 
 ### Operations over HTTP
@@ -343,11 +347,11 @@ For looking at changes, in the first milestone:
 
 | Operation | Does | Answer | Error |
 |---|---|---|---|
-| `refresh` | Asks the forge of one repository, or every forge, now. A followed change with no pull request has its branch fetched again. | Nothing. | The repository is not known. |
-| `mark-read` | Sets the [read mark](../domains/reviewing.md#read-mark) of a change to a commit. | The revision, and the read mark it replaced. | The change is not known. |
-| `mark-unread` | Removes the read mark. | The revision, and the read mark it removed. | The change is not known. |
-| `mark-seen` | Sets the [seen mark](../domains/reviewing.md#seen-mark) to the head that was on the screen, and the commit it was compared with. | The revision, and the seen mark it replaced. | The change is not known. Review's clone does not have that head. |
-| `unmark-seen` | Removes the seen mark. | The revision, and the seen mark it removed. | The change is not known. |
+| `refresh` | Asks the forge of one repository, or every forge, now. A followed change has its local head fetched again. | Nothing. | The repository is not known. |
+| `mark-read` | Sets the [read mark](../domains/reviewing.md#read-mark) of a change to a commit: the head I had on the screen. | The read mark it replaced. | The change is not known. |
+| `mark-unread` | Removes the read mark. | The read mark it removed. | The change is not known. |
+| `mark-seen` | Sets the [seen mark](../domains/reviewing.md#seen-mark) to the head that was on the screen, and the commit it was compared with. | The seen mark it replaced. | The change is not known. Review's clone does not have that head. |
+| `unmark-seen` | Removes the seen mark. | The seen mark it removed. | The change is not known. |
 | `mark-viewed`, `unmark-viewed` | Sets or removes the [viewed mark](../domains/reviewing.md#viewed-mark) of a file. | Whether the file was viewed before. | The change or the file is not known. |
 
 For reviews, in the second milestone:
@@ -362,8 +366,9 @@ For reviews, in the second milestone:
 | `merge` | Merges the pull request of a change on its forge, with the method the repository prefers. | Nothing. | The change has no pull request. Its forge cannot merge, cannot be reached, or refused, and why. |
 
 Every operation names a change by its repository and its branch.
-"Not known" means that review holds no such change: no row of the inbox names its branch.
+"Not known" means that review holds no such change: no checkout has its branch, and no forge has an open pull request of it.
 None names a forge: review finds it from the repository.
+None names a row, a group or an item either: those are words of the inbox, and review has no type for them.
 Only `merge` needs a forge to answer, and no operation of a review reaches one.
 
 An operation arrives with the step of [the plan](../plan.md) that builds what it needs.
@@ -372,18 +377,24 @@ An operation arrives with the step of [the plan](../plan.md) that builds what it
 A repository is known when review holds a change of it.
 The app sends `refresh` when I press its key, and when its window comes to the front: a forge that cannot tell is asked when I look, and never by the clock.
 
+The answer of a mark names no revision.
+What a mark changes is the state of subjects, the inbox for each head and the change, and each of those counts its own revisions.
+The answer says what was there before, which is what undo needs.
+
 No operation returns the content of a change.
 A client follows [the change](#the-live-state-of-a-change), and its content arrives there.
 
 ### The live state of review
 
-The live state of review is the [inbox](../domains/changes.md#inbox).
+The live state of review is the [inbox](../domains/changes.md#inbox), with no read state in it: nobody said which head counts.
+The app does not follow it.
+It follows [the inbox as a subject](#the-live-state-of-the-inbox), which is the same state with how I stand with each row.
 
 ```mermaid
 flowchart LR
   S["State"] --> O["Source<br/>a name, a title<br/>its status"]
   S --> G["Group<br/>a name, a title"]
-  G --> R["Row<br/>a name, a title, badges"]
+  G --> R["Row<br/>a name, a title, badges<br/>state · new · changed_at"]
   R --> A["Attachment<br/>a session · a worktree<br/>a branch · a pull request"]
   R --> R
 ```
@@ -396,27 +407,109 @@ flowchart LR
 
 The inbox is generic: a row has a name, a title, badges, rows under it and whatever is attached to it, and it needs nothing attached.
 An attachment says its `kind`, and a client reads one of a kind it does not know as unknown, so a newer daemon can attach more.
+An attachment is a thing: a worktree, a session, a branch, a pull request, the place of a branch in its stack.
+A session says its ID, and its `name`: what its tmux session is called, as tmux and the session picker show it, `gmq/main`.
+A daemon that names none sends no `name`, or `null`, and the app shows the ID.
 A message holds a whole group, because a stack is only right as a whole: a row that moves under another changes two trees at once.
-When the inbox changes, review sends one message for its sources when they are not the same, and one for each group that is not the same, by the name of the group, each under the next revision.
+When the inbox changes, review's server sends one message for its sources when they are not the same, and one for each group that is not the same, by the name of the group, each under the next revision.
 Its state holds them all before the first goes out, so a snapshot never shows half of them.
 Content is no part of the inbox.
 It is the live state of the change that a client has open.
 
+A row has three fields beside its attachments, and each is there only when it says something:
+
+| On the row | Holds | There when |
+|---|---|---|
+| `state` | `read` or `unread`: how I stand with what is behind the row. | The row has something to read, and the stream names a head: on [the inbox as a subject](#the-live-state-of-the-inbox). |
+| `new` | How many things are new since I read it. For a change: commits. | The row is unread, and the number is known. |
+| `changed_at` | The moment of the last activity of the row and everything under it. | The row is a row of a group, an item, and something is known of it. From [step 30](../plan.md#what-is-built). |
+
+### The live state of the inbox
+
+The inbox is also a [subject](#subject-streams) of review, of the kind `inbox`, named by the head that counts as unread.
+It is how the app follows the inbox: the option "Unread counts" of its [Display options](../domains/hq.md#display-options) is the name of the subject it follows.
+
+```text
+GET /api/review/subjects/inbox/stream?unread=pushed
+GET /api/review/subjects/inbox/stream?unread=local
+```
+
+It is the one place on the wire of the inbox that names a head.
+Its state and its messages are the ones of [the live state of review](#the-live-state-of-review), and each row that has something to read says how I stand with it, for that head.
+
+```json
+{ "id": "worktree:/work/widgets/one", "title": "one",
+  "state": "unread", "new": 2,
+  "changed_at": "2026-12-07T09:14:02Z",
+  "attachments": [
+    { "kind": "worktree", "path": "/work/widgets/one" },
+    { "kind": "branch", "repository": "example.com/acme/widgets", "branch": "feature/one", "base": "main" },
+    { "kind": "pull-request", "number": 12, "title": "…" }
+  ] }
+```
+
+The same row when I read it, when it is unread and how much is new is not known, and a row with nothing to read:
+
+```json
+{ "id": "worktree:/work/widgets/one", "title": "one", "state": "read", "attachments": [ ] }
+{ "id": "worktree:/work/widgets/one", "title": "one", "state": "unread", "attachments": [ ] }
+{ "id": "worktree:/work/notes", "title": "notes", "attachments": [ { "kind": "worktree", "path": "/work/notes" } ] }
+```
+
+- **The read state is directly on the row**, as `state`, beside its `id`, its `title` and its `attachments`.
+  No object wraps it, and it is no kind of attachment.
+- **A row has one state, and never a pair.**
+  It knows nothing of local, pushed or heads: those words are in the query, and inside review, where the state is worked out.
+- **`new` is there only when the row is unread and the number is known.**
+- **A row with nothing to read has no `state` at all**: a worktree with no branch.
+
+Inside review, for the row of a change:
+
+| For the head that the query names | The row says |
+|---|---|
+| It holds no commit past my read mark. | `"state": "read"` |
+| It holds commits past my read mark, and review's clone has them: git counts two. | `"state": "unread", "new": 2` |
+| It is another commit than my read mark, and review's clone does not have it yet. | `"state": "unread"` |
+| I never read the change: there is no mark to count from. | `"state": "unread"` |
+| The branch was pushed again, or rebased: my read mark is no ancestor of the head. | `"state": "unread"`. That it was pushed again is said on [the stream of the change](#the-live-state-of-a-change). |
+| The change has only the other head. | The state against that head. |
+
+- **Changing the option is following the other subject.**
+  The app lets go of the inbox it follows, and follows the one for the other choice, which starts with a snapshot in which every state is worked out again.
+  No operation sets the choice, so an app that crashes leaves nothing behind.
+- **Review works only for a choice that someone follows.**
+  Each choice counts its own followers and its own revisions, and two windows with two choices each get their own.
+- **The feeds work while either is followed.**
+- **A follow that names no head counts the pushed one.**
+- **Nothing new is in the control plane for it**: it is a subject stream as [step 11](../plan.md#what-is-built) built them.
+
+The window of time of "Changed in" is no part of the name: the back end sends every row with its `changed_at`, and the app leaves out what is older.
+
 ### The live state of a change
 
-A change is a [subject](#subject-streams) of review, named by its repository and its branch.
-Its live state is its [content](../domains/reviewing.md#content): the summary of its pull request, its description, its checks and its timeline from its forge, its commits and its files from git, and what is new since my last look.
-A change is known while a row of the inbox names its branch, and it has a pull request or none.
+A change is a [subject](#subject-streams) of review, named by its repository and its branch, and followed with the head that counts, as [the inbox](#the-live-state-of-the-inbox) is.
+Its live state is its [content](../domains/reviewing.md#content): its heads, the summary of its pull request, its description, its checks and its timeline from its forge, its commits and its files from git, and what is new since my last look.
+A change is known while a checkout has its branch, or a forge has an open pull request of it, and it has a pull request or none.
 
 | Message | Says |
 |---|---|
 | `pull-request-changed` | What the forge says of the pull request now: its summary, its description, its checks and its timeline, and how old that is. Or that the change has no pull request. |
 | `files-changed` | The commits and the files of the change at its head, with their patches and what is new in them. Or that its commits are on their way, or cannot be fetched, and why. For a change with no pull request, also the moment its branch was fetched. |
-| `left` | The change is no longer known: no row of the inbox names its branch any more. |
+| `heads-changed` | What the [heads](../domains/changes.md#heads) of the change are now, the local one and the pushed one, each with its commit and when. Beside them, and not among them, how I stand with the change for the head that the stream was followed with: `state`, and `new` when it is known, as a row of the inbox says them, and that the branch was pushed again when my read mark is no ancestor of that head. From [step 17](../plan.md#what-is-built). |
+| `left` | The change is no longer known: no checkout has its branch, and no forge has an open pull request of it any more. |
 
 - **Following a change is what makes review work on it.**
   Review reads the forge's part, fetches the head into [its clone](../domains/changes.md#reviews-own-clone) when it is not there, and tells the feed of its forge that the pull request is open: a forge that has to be asked is asked then.
-  A change with [no pull request](../domains/changes.md#a-branch-with-no-pull-request) asks no forge: its branch is fetched from the clone on the machine that its row names.
+  A change with [no pull request](../domains/changes.md#a-branch-with-no-pull-request) asks no forge: its local head is fetched from the git directory of my clone on the machine.
+- **The stream shows the head it is followed with.**
+  `unread=pushed` shows what the forge has, and `unread=local` the commits of my clone, the ones not pushed among them.
+  A change that has only the other head shows that one, and a follow that names no head counts the pushed one.
+  Until [step 22](../plan.md#22-a-branch-with-no-pull-request) the files are the ones of the pushed head.
+- **The read state is directly on the state of the change**, as `state` and `new`, beside `base`, `heads` and `pull_request`, exactly as [a row of the inbox](#the-live-state-of-the-inbox) says them.
+  No object wraps it, and `heads` holds the heads alone: a change may know its heads, and a row may not.
+- **The state does not say which head counts.**
+  The query says it already, and the client knows what it asked for.
+  `mark-read` is sent with the commit of the head that the client followed with, or of the one head there is, so what I read is what the dot of the inbox counted.
 - **The snapshot holds what review has**, at once: what was kept from the last time, marked with how old it is.
   The messages after it bring what was read since.
 - **When the last follower leaves, that work stops.**
@@ -424,15 +517,17 @@ A change is known while a row of the inbox names its branch, and it has a pull r
 - **A patch travels once for each head**: a `files-changed` for a head the client holds repeats nothing but its name.
 
 A client names a change as the `branch` attachment of a row names it, with the same two keys, so it follows the change of a row without asking anything first.
-The rows of a stack count: a change is known while any row of the inbox names its branch.
+Every row that names a branch has a change to follow: a change is known without a row, and a row names a branch that a checkout has or that a pull request comes from.
 
 ```text
-GET /api/review/subjects/change/stream?repository=github.com%2Fcruxy-eu%2Fkomrade&branch=feature%2Freview%2F104-control
+GET /api/review/subjects/change/stream?repository=github.com%2Fcruxy-eu%2Fkomrade&branch=feature%2Freview%2F104-control&unread=pushed
 ```
 
 ```json
 { "message": "snapshot", "run": "9f86d081884c7d65", "revision": 3, "state": {
     "base": "main",
+    "state": "unread", "new": 2,
+    "heads": { "local": { "commit": "4be1c07f…", "at": "2026-11-28T08:51:40Z" }, "pushed": { "commit": "9f86d081…", "at": "2026-11-28T09:14:02Z" } },
     "pull_request": { "number": 104, "title": "feat(control): operations, errors and live stream", "draft": false, "head_commit": "9f86d081…" },
     "stack": { "position": 1, "size": 2, "id": null },
     "forge": { "id": "github.com", "title": "GitHub", "status": { "status": "current", "at": "2026-11-28T09:14:02Z" } },
@@ -462,7 +557,7 @@ GET /api/review/subjects/change/stream?repository=github.com%2Fcruxy-eu%2Fkomrad
 - **A patch travels once on a stream**: with the snapshot when review holds the files already, and with one `files-changed` otherwise.
   A client that follows the same change again gets it again with its snapshot.
 - **After `left` the stream stays open.**
-  Nothing comes on it until a row names the branch again, and then each part comes whole.
+  Nothing comes on it until the change is known again, and then each part comes whole.
   A client that opens the stream of a change that is not known gets no snapshot: the stream [ends and says so](#a-subject-stream-over-a-websocket).
 - **A change counts its own revisions**, and goes on counting when it leaves and comes back.
   Its revision moves when its followers are told something, and a snapshot names the revision of what they were last told, so a follower drops from its backlog what its snapshot holds already, and a stream that opens later never takes a change of an earlier one for news.
@@ -485,7 +580,7 @@ Each has the same parts: a sans-IO core, its `api`, its `server` and its `client
 | `orchestration` | `komrade_orchestration` | The hub of a factory | The missions of the factory, and the gates that wait. | `board`: the board of one factory, its tasks in columns. | `start-mission`, `add-task`, `dispatch`, `report-done`, `resolve-gate` |
 | `komrades` | `komrade_komrades` | The home of a Komrade | What each Komrade that lives there is doing: asleep, awake and on what, or paused. | None. | `declare`, `change-triggers`, `wake`, `sleep` |
 | `journal` | `komrade_journal` | Every daemon | The tail of its journal. | None. | `read`, from a number |
-| `review` | `komrade_review` | Proposed: the hub of the factory of the change ([open](../open-questions.md#where-reviews-live)) | The [inbox](#the-live-state-of-review). | `change`: [one change](#the-live-state-of-a-change). | `refresh`, `mark-read`, `finish-review`, `merge` |
+| `review` | `komrade_review` | Proposed: the hub of the factory of the change ([open](../open-questions.md#where-reviews-live)) | The [inbox](#the-live-state-of-review), with no read state in it. | `inbox`: [the inbox for one head](#the-live-state-of-the-inbox), with how I stand with each row. `change`: [one change](#the-live-state-of-a-change). | `refresh`, `mark-read`, `mark-seen`, `mark-viewed`, `finish-review`, `merge` |
 
 - **A daemon mounts a feature in the roles the fleet directory gives its machine.**
   `komrade_host` does the mounting, and a daemon with no role for a feature answers it with `501`, as for any feature it does not mount.
@@ -497,6 +592,47 @@ Each has the same parts: a sans-IO core, its `api`, its `server` and its `client
   That is step A6 of [the plan](../plan.md).
 - **The names of operations are not final.**
   The documents of each domain hold its operations: [workspaces](../domains/workspaces.md), [the fleet](../domains/fleet.md), [the Walkie Talkie](../domains/walkie-talkie.md), [orchestration](../domains/orchestration.md), [Komrades](../domains/komrades.md) and [the journal](../domains/journal.md).
+
+### Sessions
+
+Today a daemon mounts a feature `sessions` next to review, in `komrade_sessions_api`, `komrade_sessions_server` and `komrade_sessions_client`.
+It is the start of what `workspaces` becomes, and it leaves when `workspaces` serves the same.
+
+| It serves | As | Built |
+|---|---|---|
+| Machines, projects, worktrees and sessions | Its live state, followed. | Not yet: its snapshot is `{}`, and nothing of it changes. |
+| Opening a session | The operation `open-session`. | Yes. |
+| Sending a session text, starting one | Operations. | Not yet. |
+
+`open-session` names a session by its ID, and shows it in my terminal: the daemon opens it with `komrade-machine`, as `komrade session open` and the console do.
+The terminal that shows tmux switches to it, and the command of `[terminal] focus` brings that terminal to the front.
+A session whose tmux session is gone is started again in its worktree first.
+In the target, HQ shows a session in a [terminal pane](../domains/hq.md#terminal-panes) of its own, through the subject `terminal` of `workspaces`.
+
+```json
+{ "operation": "open-session", "id": "a1b2c3d4" }
+```
+
+| Answer | Means |
+|---|---|
+| `"shown"` | Its tmux session was there, and the terminal shows it. |
+| `"started"` | Its tmux session was gone, was started again, and the terminal shows it. |
+
+| Error | Means |
+|---|---|
+| `unknown-session` | No session of the daemon's machine has that ID. |
+| `worktree-gone` | Its worktree is gone, so there is nowhere to start it again. |
+| `not-started` | Its tmux session was gone and could not be started. |
+| `no-terminal` | No terminal shows tmux, so there is none to switch. |
+
+Which session works on a row, and what its tmux session is called, the app reads from review: a row has the session [attached](#the-live-state-of-review), `{ "kind": "session", "id": "a1b2c3d4", "name": "widgets/one" }`.
+
+- **It stands next to today's API, and replaces nothing.**
+  The session picker, its sources and the menu bar item go on using today's API.
+- **It carries no pull requests.**
+  The app gets those from review.
+- **Today `komrade-daemon` is the inbox's source of rows itself**: it states the worktrees and sessions that its overview knows.
+  In the target, the rows come from `workspaces`, as an event.
 
 ## What is left out
 

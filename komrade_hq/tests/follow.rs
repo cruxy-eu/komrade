@@ -13,17 +13,19 @@ use komrade_control_server::{ControlPlane, ControlServer, ControlServerConfigura
 use komrade_hq::follow::{self, Arrived, Effects, FollowConfiguration};
 use komrade_hq::hq::{Command, Hq, Input, View};
 use komrade_hq_change::{ChangeView, FetchFailure};
-use komrade_hq_inbox::InboxCommand;
+use komrade_hq_inbox::{ChangedIn, Filter, InboxCommand};
 use komrade_hq_shell::Connection;
 use komrade_kernel::Repository;
 use komrade_review::{
-    Attachment, BranchName, ChangeDiff, ChangeId, Checks, Commit, CommitId, CommitRange, Concern,
-    FetchSource, ForgeHost, GroupId, PullRequestNumber, PullRequestSummary, RowId, RowsStated,
-    SourceId, StatedGroup, StatedRow, Timestamp,
+    BranchName, ChangeDiff, ChangeId, Checks, Commit, CommitId, CommitRange, Concern, FetchSource,
+    ForgeHost, PullRequestNumber, PullRequestSummary, SourceId, Timestamp,
 };
 use komrade_review_client::SourceStatus;
+use komrade_review_inbox::{Attachment, GroupId, RowId, RowsStated, StatedGroup, StatedRow};
 use komrade_review_memory::{MemoryClones, MemoryFeed, MemoryHead, MemoryRows, MemoryStores};
 use komrade_review_server::{ReviewContext, ReviewServer, Titled};
+use komrade_sessions_client::{OpenSessionError, Opened, SessionId};
+use komrade_sessions_server::{SessionsContext, SessionsServer};
 use tempfile::TempDir;
 use tokio::net::UnixListener;
 
@@ -158,6 +160,7 @@ fn serve_with_clones(
     let (review, _events) = ReviewServer::start(memory, RunId::from_random_bits(run));
     let mut plane = ControlPlane::new(ControlServerConfiguration::default());
     plane.mount(review.clone()).unwrap();
+    plane.mount_subject(review.inboxes()).unwrap();
     plane.mount_subject(review).unwrap();
     ControlServer::start(plane, UnixListener::bind(socket).unwrap())
 }
@@ -206,6 +209,15 @@ impl App {
             inputs,
         };
         app.take(Input::WindowOpened, nine());
+        // The scenarios are about rows whatever I read of them, and however old they are.
+        let all = Command::Inbox(InboxCommand::Show {
+            filter: Filter::All,
+        });
+        app.take(Input::Command(all), nine());
+        let any_time = Command::Inbox(InboxCommand::ChangeIn {
+            changed_in: ChangedIn::AnyTime,
+        });
+        app.take(Input::Command(any_time), nine());
         app
     }
 
@@ -343,8 +355,9 @@ async fn the_app_keeps_its_inbox_and_its_selection_while_the_daemon_is_gone_and_
     let rows = MemoryRows::new(stated(vec![row("zero"), row("one"), row("two")]));
     let server = serve(&socket, SECOND_RUN, &rows, &MemoryFeed::silent(forge()));
 
+    // Items of which nothing is known are listed by their title.
     let view = app
-        .until(|view| titles(view) == ["zero", "one", "two"])
+        .until(|view| titles(view) == ["one", "two", "zero"])
         .await;
     assert_eq!(view.connection, Connection::Live);
     assert_eq!(selected(&view), Some("two"));
@@ -399,7 +412,7 @@ async fn the_app_follows_the_change_of_the_selected_row_and_lets_go_of_it_when_t
     };
     assert_eq!((files.count, files.added, files.removed), (1, 2, 0));
     assert_eq!(
-        files.diff.as_ref().map(|diff| diff.path.as_str()),
+        files.code.file().map(|diff| diff.head.path.as_str()),
         Some("NOTES.md")
     );
     assert_eq!(view.change_connection, Connection::Live);
@@ -441,5 +454,68 @@ async fn the_app_says_why_the_selected_row_has_no_files_to_show() {
     feed.set([pull_request()]);
     let unreachable = ChangeView::Unavailable(FetchFailure::Unreachable);
     app.until(|view| view.change == &unreachable).await;
+    server.stop().await;
+}
+
+/// Sessions that open each one they are asked to, and tell the test which.
+struct Opening {
+    opened: tokio::sync::mpsc::UnboundedSender<SessionId>,
+}
+
+impl SessionsContext for Opening {
+    async fn open(&self, id: SessionId) -> Result<Opened, OpenSessionError> {
+        let _ = self.opened.send(id);
+        Ok(Opened::Shown)
+    }
+}
+
+#[tokio::test]
+async fn t_on_a_row_with_a_session_asks_the_daemon_to_open_it() {
+    let dir = TempDir::new().unwrap();
+    let socket = dir.path().join("daemon.sock");
+    let in_session = StatedRow {
+        attachments: vec![Attachment::Session {
+            id: SessionId::from("a1b2c3d4"),
+            name: "widgets/one".to_owned(),
+        }],
+        ..row("one")
+    };
+    let memory = Memory {
+        row_sources: BTreeMap::from([(
+            SourceId::new("rows"),
+            Titled::new("Rows", MemoryRows::new(stated(vec![in_session]))),
+        )]),
+        forges: BTreeMap::new(),
+        clones: MemoryClones::default(),
+        stores: MemoryStores::new(),
+    };
+    let run = RunId::from_random_bits(FIRST_RUN);
+    let (review, _events) = ReviewServer::start(memory, run);
+    let (opened, mut asked) = tokio::sync::mpsc::unbounded_channel();
+    let mut plane = ControlPlane::new(ControlServerConfiguration::default());
+    plane.mount(review.clone()).unwrap();
+    plane.mount_subject(review.inboxes()).unwrap();
+    plane
+        .mount(SessionsServer::new(Opening { opened }, run))
+        .unwrap();
+    let server = ControlServer::start(plane, UnixListener::bind(&socket).unwrap());
+    let mut app = App::open(&socket);
+    let named = |view: &View| {
+        view.inbox
+            .strip
+            .as_ref()
+            .and_then(|strip| strip.session.as_ref())
+            .map(|session| session.name.clone())
+    };
+    let view = app.until(|view| named(view).is_some()).await;
+    assert_eq!(named(&view).as_deref(), Some("widgets/one"));
+
+    let command = app.hq.command_for("t").expect("T runs a command");
+    app.take(Input::Command(command), nine());
+
+    let id = tokio::time::timeout(PATIENCE, asked.recv())
+        .await
+        .expect("the daemon is asked to open a session");
+    assert_eq!(id, Some(SessionId::from("a1b2c3d4")));
     server.stop().await;
 }

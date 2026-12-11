@@ -9,7 +9,10 @@
 //! |---|---|
 //! | [`Shell`] | The state of one window that no feature owns: which screen is in front, where the keys are, and how each stream stands. |
 //! | [`ShellInput`], [`ShellEffect`] | What reaches that state, and what the app does for it. |
+//! | [`ShellCommand`], [`KEYMAP`] | What I do that no feature runs, a refresh, and the keys of it. |
+//! | [`Refreshing`], [`REFRESH_SHOWN_FOR`] | Whether a refresh that was asked waits for the sources, and how long it shows so at most. |
 //! | [`Screen`] | A screen of the app. There is one. |
+//! | [`UnreadCounts`] | Which head of a change counts as unread, which both streams are followed with. |
 //! | [`Stream`], [`Connection`], [`Refusal`] | A live stream that the app follows, the inbox or the change that the window looks at, how it stands, and why it did not open. |
 //! | [`RowId`], [`ChangeRef`], [`PullRequestRef`], [`FilePath`] | What names a row, a change, a pull request and a file of a change, for whatever one feature tells another. |
 //! | [`Focus`] | Where the keys go. |
@@ -35,4 +38,7 @@ pub mod words;
 
 pub use keymap::{Binding, Focus, Hint, HintKind, command_for, in_order};
 pub use names::{ChangeRef, FilePath, PullRequestRef, RowId};
-pub use shell::{Connection, Refusal, Screen, Shell, ShellEffect, ShellInput, Stream, Timestamp};
+pub use shell::{
+    Connection, KEYMAP, REFRESH_SHOWN_FOR, Refreshing, Refusal, Screen, Shell, ShellCommand,
+    ShellEffect, ShellInput, Stream, Timestamp, UnreadCounts,
+};

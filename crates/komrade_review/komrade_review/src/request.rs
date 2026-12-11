@@ -2,6 +2,9 @@
 
 use komrade_kernel::Repository;
 
+use crate::change::ChangeId;
+use crate::vocabulary::CommitId;
+
 /// One request of a client, as the edge numbers it: the [`Answer`](crate::Output::Answer) that ends it names the same.
 ///
 /// The edge hands out the numbers, and review keeps them only until it answers.
@@ -23,12 +26,28 @@ impl RequestId {
 pub enum Request {
     /// Ask the forge of `repository` now, or every forge.
     Refresh { repository: Option<Repository> },
+    /// Set the read mark of `change` to `head`: the head I had on the screen.
+    MarkRead { change: ChangeId, head: CommitId },
+    /// Remove the read mark of `change`.
+    MarkUnread { change: ChangeId },
 }
 
 /// What review answers a [`Request`] with.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Answer {
     Refreshed(Result<(), RefreshError>),
+    /// The read mark that `mark-read` replaced, which there may not have been.
+    MarkedRead(Result<Option<CommitId>, MarkError>),
+    /// The read mark that `mark-unread` removed, which there may not have been.
+    MarkedUnread(Result<Option<CommitId>, MarkError>),
+}
+
+/// Why review set no mark.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum MarkError {
+    /// Review holds no such change: no checkout has its branch, and no forge an open pull request of it.
+    #[error("review knows no change `{change}`")]
+    UnknownChange { change: ChangeId },
 }
 
 /// Why review did not refresh.

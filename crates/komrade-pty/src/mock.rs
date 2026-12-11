@@ -1,6 +1,6 @@
 use crate::{
-    AliveError, AttachError, ConnectError, KillError, Pty, PtyBackend, PtyName, PtyWindow,
-    SpawnError, WindowError, WindowState,
+    AliveError, AnnounceError, AttachError, ConnectError, KillError, Pty, PtyBackend, PtyName,
+    PtyWindow, SpawnError, WindowError, WindowState,
 };
 use exn::{Result, bail};
 use std::collections::{HashMap, HashSet};
@@ -30,6 +30,14 @@ pub enum MockPtyCall {
     },
     SwitchTo {
         name: PtyName,
+    },
+    SendClientsTo {
+        name: PtyName,
+        to: PtyName,
+    },
+    Announce {
+        name: PtyName,
+        lines: Vec<String>,
     },
     IsAlive {
         name: PtyName,
@@ -135,6 +143,17 @@ impl MockPtyBackend {
             .into_iter()
             .filter_map(|c| match c {
                 MockPtyCall::SwitchTo { name } => Some(name),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The sessions whose clients were sent elsewhere, each with where to.
+    pub fn sent_clients(&self) -> Vec<(PtyName, PtyName)> {
+        self.calls()
+            .into_iter()
+            .filter_map(|c| match c {
+                MockPtyCall::SendClientsTo { name, to } => Some((name, to)),
                 _ => None,
             })
             .collect()
@@ -292,6 +311,22 @@ impl Pty for MockPty {
     fn switch_to(&self) -> Result<(), AttachError> {
         self.record(MockPtyCall::SwitchTo {
             name: self.name.clone(),
+        });
+        Ok(())
+    }
+
+    fn send_clients_to(&self, to: &PtyName) -> Result<(), AttachError> {
+        self.record(MockPtyCall::SendClientsTo {
+            name: self.name.clone(),
+            to: to.clone(),
+        });
+        Ok(())
+    }
+
+    fn announce(&self, lines: &[String]) -> Result<(), AnnounceError> {
+        self.record(MockPtyCall::Announce {
+            name: self.name.clone(),
+            lines: lines.to_vec(),
         });
         Ok(())
     }

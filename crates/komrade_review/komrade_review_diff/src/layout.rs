@@ -68,6 +68,25 @@ impl Hunk {
         rows
     }
 
+    /// How many rows [`laid_out`](Self::laid_out) gives in `layout`, counted without laying the hunk out.
+    pub fn row_count(&self, layout: Layout) -> usize {
+        if layout == Layout::Unified {
+            return self.lines().len();
+        }
+        let (mut rows, mut removed, mut added) = (0, 0, 0);
+        for line in self.lines() {
+            match line.kind {
+                LineKind::Context => {
+                    rows += removed.max(added) + 1;
+                    (removed, added) = (0, 0);
+                }
+                LineKind::Removed => removed += 1,
+                LineKind::Added => added += 1,
+            }
+        }
+        rows + removed.max(added)
+    }
+
     /// Every line with the number it has, or would have, in the old file and in the new one.
     fn numbered(&self) -> impl Iterator<Item = (&Line, u32, u32)> {
         let (mut old, mut new) = (self.old_lines().start, self.new_lines().start);

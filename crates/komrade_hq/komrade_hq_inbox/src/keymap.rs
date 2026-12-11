@@ -7,7 +7,7 @@ use crate::state::InboxCommand;
 /// Every key of the inbox. The bindings are fixed.
 ///
 /// The one text field of the app is the search of the inbox, so the keys that leave a field are its own.
-pub const KEYMAP: [Binding<InboxCommand>; 7] = [
+pub const KEYMAP: [Binding<InboxCommand>; 9] = [
     Binding {
         key: "j",
         focus: Focus::Commands,
@@ -24,9 +24,19 @@ pub const KEYMAP: [Binding<InboxCommand>; 7] = [
         command: InboxCommand::OpenSearch,
     },
     Binding {
+        key: "enter",
+        focus: Focus::Commands,
+        command: InboxCommand::OpenSelected,
+    },
+    Binding {
         key: "escape",
         focus: Focus::Commands,
         command: InboxCommand::CloseSearch,
+    },
+    Binding {
+        key: "t",
+        focus: Focus::Commands,
+        command: InboxCommand::OpenSession,
     },
     Binding {
         key: "enter",
@@ -69,6 +79,12 @@ const KEEP_SEARCH: Hint = Hint {
     kind: HintKind::Acts,
 };
 
+const OPEN_SESSION: Hint = Hint {
+    keys: &["T"],
+    does: "open session",
+    kind: HintKind::Acts,
+};
+
 /// Whether the inbox holds a search.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Searching {
@@ -76,11 +92,22 @@ pub(crate) enum Searching {
     NotHeld,
 }
 
+/// Whether the selected row has a session to open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Session {
+    Selected,
+    None,
+}
+
 /// The hints of the inbox while the keys are at `focus`.
-pub(crate) fn hints(focus: Focus, searching: Searching) -> Vec<Hint> {
-    match (focus, searching) {
-        (Focus::Text, _) => vec![KEEP_SEARCH, CLEAR_SEARCH],
+pub(crate) fn hints(focus: Focus, searching: Searching, session: Session) -> Vec<Hint> {
+    let mut hints = match (focus, searching) {
+        (Focus::Text, _) => return vec![KEEP_SEARCH, CLEAR_SEARCH],
         (Focus::Commands, Searching::Held) => vec![NEXT_AND_PREVIOUS, SEARCH, CLEAR_SEARCH],
         (Focus::Commands, Searching::NotHeld) => vec![NEXT_AND_PREVIOUS, SEARCH],
+    };
+    if session == Session::Selected {
+        hints.push(OPEN_SESSION);
     }
+    hints
 }
