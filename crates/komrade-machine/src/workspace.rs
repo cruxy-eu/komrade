@@ -1331,7 +1331,7 @@ mod tests {
 
         fs::remove_dir_all(dir.join("target")).unwrap();
         assert!(!cache.refresh_build_dirs_of(&[root.join("other")]));
-        assert!(cache.refresh_build_dirs_of(&[dir.clone()]));
+        assert!(cache.refresh_build_dirs_of(std::slice::from_ref(&dir)));
 
         assert_eq!(
             cache.workspace(Vec::new()).groups[0].worktrees[0].build_dirs,

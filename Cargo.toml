@@ -48,12 +48,10 @@ humantime-serde = "1"
 axum = "0.8"
 tower-http = { version = "0.7", features = ["trace"] }
 turso = "0.6.1"
-komrade = { path = "komrade" }
 komrade-agent = { path = "crates/komrade-agent" }
 komrade-api-client = { path = "crates/komrade-api-client" }
 komrade-api-server = { path = "crates/komrade-api-server" }
 komrade-api-spec = { path = "crates/komrade-api-spec" }
-komrade-check-git = { path = "crates/komrade-check-git" }
 komrade_control_api = { path = "crates/komrade_control/komrade_control_api" }
 komrade_control_client = { path = "crates/komrade_control/komrade_control_client" }
 komrade_control_server = { path = "crates/komrade_control/komrade_control_server" }
@@ -101,7 +99,6 @@ serde_json = "1"
 serde_urlencoded = "0.7"
 serde_yaml = "0.9"
 proptest = "1"
-which = "7"
 ratatui = "0.30"
 gethostname = "1"
 # The window of `komrade_hq`. `gpui-component` builds on one exact release of gpui, so they are pinned together.

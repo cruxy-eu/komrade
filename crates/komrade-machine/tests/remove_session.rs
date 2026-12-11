@@ -3,7 +3,6 @@
 mod common;
 
 use common::TempRepo;
-use komrade_machine::prelude::*;
 use komrade_machine::{RemoveSessionOpts, StartSessionOpts};
 
 #[test]
