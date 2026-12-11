@@ -23,8 +23,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::Path;
 
-use exn::{Result, ResultExt, bail};
-
 use crate::crate_names;
 use crate::table::{self, Row};
 use crate::workspace::Workspace;
@@ -55,8 +53,11 @@ struct CrateRow {
 
 impl CrateLayout {
     pub fn load(root: &Path) -> Result<Self, CrateLayoutError> {
-        let text =
-            std::fs::read_to_string(root.join(PATH)).or_raise(|| CrateLayoutError::Unreadable)?;
+        let text = std::fs::read_to_string(root.join(PATH)).map_err(|error| {
+            CrateLayoutError::Unreadable {
+                reason: error.to_string(),
+            }
+        })?;
         Self::parse(&text)
     }
 
@@ -65,14 +66,14 @@ impl CrateLayout {
         for row in table::rows(text, HEADER) {
             let (name, crate_row) = parse_row(&row)?;
             if rows.insert(name.clone(), crate_row).is_some() {
-                bail!(CrateLayoutError::TwoRows {
+                return Err(CrateLayoutError::TwoRows {
                     line: row.line,
-                    name
+                    name,
                 });
             }
         }
         if rows.is_empty() {
-            bail!(CrateLayoutError::NoTables);
+            return Err(CrateLayoutError::NoTables);
         }
         Ok(CrateLayout { rows })
     }
@@ -133,16 +134,16 @@ impl CrateLayout {
 fn parse_row(row: &Row<'_>) -> Result<(String, CrateRow), CrateLayoutError> {
     let malformed = || CrateLayoutError::MalformedRow { line: row.line };
     let [name, holds, dependencies] = row.cells[..] else {
-        bail!(malformed());
+        return Err(malformed());
     };
     let Some(name) = table::crate_name(name) else {
-        bail!(malformed());
+        return Err(malformed());
     };
     let dependencies = if dependencies == NONE {
         BTreeSet::new()
     } else {
         let Some(names) = table::crate_names(dependencies) else {
-            bail!(malformed());
+            return Err(malformed());
         };
         names.into_iter().collect()
     };
@@ -183,8 +184,8 @@ impl fmt::Display for LayoutViolation {
 /// Why the crate tables could not be read.
 #[derive(Debug, thiserror::Error)]
 pub enum CrateLayoutError {
-    #[error("{PATH} cannot be read")]
-    Unreadable,
+    #[error("{PATH} cannot be read: {reason}")]
+    Unreadable { reason: String },
     #[error("{PATH} has no table that starts with `{HEADER}`")]
     NoTables,
     #[error(
@@ -351,7 +352,7 @@ Some prose in between.
 
         let error = CrateLayout::parse(text).err().unwrap();
 
-        assert!(matches!(*error, CrateLayoutError::MalformedRow { line: 3 }));
+        assert!(matches!(error, CrateLayoutError::MalformedRow { line: 3 }));
     }
 
     #[test]
@@ -361,7 +362,7 @@ Some prose in between.
 
         let error = CrateLayout::parse(text).err().unwrap();
 
-        assert!(matches!(*error, CrateLayoutError::MalformedRow { line: 3 }));
+        assert!(matches!(error, CrateLayoutError::MalformedRow { line: 3 }));
     }
 
     #[test]
@@ -371,14 +372,14 @@ Some prose in between.
 
         let error = CrateLayout::parse(text).err().unwrap();
 
-        assert!(matches!(*error, CrateLayoutError::TwoRows { line: 4, .. }));
+        assert!(matches!(error, CrateLayoutError::TwoRows { line: 4, .. }));
     }
 
     #[test]
     fn a_text_without_crate_tables_fails() {
         let error = CrateLayout::parse("# Crate layout\n").err().unwrap();
 
-        assert!(matches!(*error, CrateLayoutError::NoTables));
+        assert!(matches!(error, CrateLayoutError::NoTables));
     }
 
     #[test]

@@ -54,7 +54,6 @@
 use std::fmt;
 use std::path::PathBuf;
 
-use exn::Result;
 use proc_macro2::{TokenStream, TokenTree};
 use syn::visit::{self, Visit};
 use syn::{
@@ -69,9 +68,9 @@ use crate::crate_names;
 use crate::source::{self, SourceError, SourceFile};
 use crate::workspace::{Member, Workspace};
 
-/// The crates that exist today and are sans-IO as a whole: sans-IO crates depend on them.
+/// The crates that exist today and are sans-IO as a whole: sans-IO crates depend on them, and the check reads them.
 /// Every other crate of [`crate_names::EXISTING`] does IO.
-pub const SANS_IO_EXISTING: [&str; 1] = ["komrade-kernel"];
+pub const SANS_IO_EXISTING: [&str; 2] = ["kibernetika-apimachinery", "komrade-kernel"];
 
 /// The packages that are async or do IO, each with its family:
 /// `tokio` stands for `tokio-util` and `tokio-stream` too, and `async` for `async-std` and `async-trait`.
@@ -1592,10 +1591,15 @@ mod tests {
     }
 
     #[test]
-    fn the_kernel_is_the_one_crate_of_today_that_is_sans_io() {
+    fn the_kernel_and_the_resources_are_the_crates_of_today_that_are_sans_io() {
         let layout = CrateLayout::parse(TABLES).unwrap();
 
         assert_eq!(does_io(&layout, "komrade-kernel"), Some(false));
+        assert_eq!(does_io(&layout, "kibernetika-apimachinery"), Some(false));
+        assert_eq!(
+            does_io(&layout, "kibernetika-controller-runtime"),
+            Some(true)
+        );
         assert_eq!(does_io(&layout, "komrade-github"), Some(true));
         assert_eq!(does_io(&layout, "komrade_review"), Some(false));
         assert_eq!(does_io(&layout, "komrade_review_server"), Some(true));

@@ -18,8 +18,6 @@
 use std::fmt;
 use std::path::{Path, PathBuf};
 
-use exn::{Result, ResultExt};
-
 use crate::manifest;
 use crate::workspace::{Member, Workspace};
 
@@ -40,8 +38,12 @@ pub fn violations(workspace: &Workspace) -> Result<Vec<RuleViolation>, ManifestE
     let mut violations = unlisted(&crate_dirs(&workspace.root)?, workspace);
     for member in &workspace.members {
         let path = member.dir.join(MANIFEST);
-        let text = std::fs::read_to_string(workspace.root.join(&path))
-            .or_raise(|| ManifestError::Unreadable { path })?;
+        let text = std::fs::read_to_string(workspace.root.join(&path)).map_err(|error| {
+            ManifestError::Unreadable {
+                path,
+                reason: error.to_string(),
+            }
+        })?;
         violations.extend(of_member(member, &text));
     }
     Ok(violations)
@@ -51,14 +53,14 @@ pub fn violations(workspace: &Workspace) -> Result<Vec<RuleViolation>, ManifestE
 /// `crates/<crate>`, and `crates/<group>/<crate>` in a directory that holds none.
 fn crate_dirs(root: &Path) -> Result<Vec<PathBuf>, ManifestError> {
     let listed = |dir: &Path| -> Result<Vec<PathBuf>, ManifestError> {
-        let entries = std::fs::read_dir(root.join(dir)).or_raise(|| ManifestError::Unlisted {
+        let unlisted = |error: std::io::Error| ManifestError::Unlisted {
             path: dir.to_path_buf(),
-        })?;
+            reason: error.to_string(),
+        };
+        let entries = std::fs::read_dir(root.join(dir)).map_err(unlisted)?;
         let mut dirs = Vec::new();
         for entry in entries {
-            let entry = entry.or_raise(|| ManifestError::Unlisted {
-                path: dir.to_path_buf(),
-            })?;
+            let entry = entry.map_err(unlisted)?;
             if entry.path().is_dir() {
                 dirs.push(dir.join(entry.file_name()));
             }
@@ -173,10 +175,10 @@ impl fmt::Display for RuleViolation {
 /// Why a manifest could not be read.
 #[derive(Debug, thiserror::Error)]
 pub enum ManifestError {
-    #[error("{} cannot be read", .path.display())]
-    Unreadable { path: PathBuf },
-    #[error("the directories in {} cannot be listed", .path.display())]
-    Unlisted { path: PathBuf },
+    #[error("{} cannot be read: {reason}", .path.display())]
+    Unreadable { path: PathBuf, reason: String },
+    #[error("the directories in {} cannot be listed: {reason}", .path.display())]
+    Unlisted { path: PathBuf, reason: String },
 }
 
 #[cfg(test)]

@@ -239,14 +239,16 @@ These rules keep what that gave a reader in one line, and give up the tree: wher
 
 - **The crates that use `exn` today drop it when [the plan](../plan.md) rewrites them.**
   They are a list in `cargo xtask`, and the list only shrinks: a crate leaves it when it is rewritten, and none is added.
-  Today they are `komrade-agent`, `komrade-daemon`, `komrade-factory`, `komrade-git`, `komrade-github`, `komrade-machine`, `komrade-net`, `komrade-orchestrator`, `komrade-pty`, `komrade-session`, `komrade-tmux`, `komrade_control_client`, `komrade_control_server`, `komrade_events`, the crates of review, `komrade_workspace_sqlite`, `komrade_hq` and `xtask`.
+  Today they are `komrade`, `komrade-agent`, `komrade-daemon`, `komrade-factory`, `komrade-git`, `komrade-github`, `komrade-machine`, `komrade-net`, `komrade-orchestrator`, `komrade-pty`, `komrade-session`, `komrade-tmux`, `komrade_control_client`, `komrade_control_server`, `komrade_events`, `komrade_hq`, `komrade_review`, `komrade_review_client`, `komrade_review_git`, `komrade_review_github`, `komrade_review_memory`, `komrade_review_server`, `komrade_sessions_client`, `komrade_sessions_server` and `komrade_workspace_sqlite`.
+- **A few older crates break the rules without `exn`.**
+  They are a second list, which only shrinks too: `komrade-api-client`, `komrade-counter`, `komrade-issue`, `komrade-session-picker` and `komrade-store-sqlite`, which the plan removes, and `komrade-dev` and `komrade-menubar`, which the plan rewrites.
 - **New crates follow these rules from the start.**
   A crate that is touched for another reason may be brought along, and then leaves the list.
 
 ## The checks
 
 The checks of `cargo xtask` read the names in the code, and not what the code does.
-They come with step A1 of [the plan](../plan.md), after gaslightmq's.
+They came with step A1 of [the plan](../plan.md), after gaslightmq's.
 
 | Check | Fails when |
 |---|---|
@@ -257,5 +259,6 @@ They come with step A1 of [the plan](../plan.md), after gaslightmq's.
 | `error-messages` | The message that an error type derives leaves out its `error` or its `reason`, or writes it more than once. |
 | `error-conversions` | A `From` makes an error type from an error of a library or of the system. |
 
-A crate on the list of `exn` is let off these checks until it is rewritten.
+A crate on either list is let off these checks until it is rewritten.
+`wrapped-errors` holds the lists: a crate that depends on `exn` and is not on the first fails, and so does a name on either that is no crate, or a crate on the first that no longer builds with `exn`.
 The rest needs a reviewer: whether a variant is a case its caller decides on, and whether a message speaks the words of its crate.

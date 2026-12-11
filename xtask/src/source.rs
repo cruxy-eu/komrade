@@ -12,7 +12,6 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
-use exn::{Exn, Result, ResultExt};
 use syn::punctuated::Punctuated;
 use syn::{Attribute, Expr, ExprLit, Item, Lit, Meta, Token};
 
@@ -41,17 +40,41 @@ impl SourceFile {
                 path,
                 syntax,
             }),
-            Err(error) => Err(Exn::from(SourceError::NotRust {
+            Err(error) => Err(SourceError::NotRust {
                 path,
                 line: error.span().start().line,
                 reason: error.to_string(),
-            })),
+            }),
         }
     }
 
     /// Whether the whole file is test code: it starts with `#![cfg(test)]`.
     pub fn is_test(&self) -> bool {
         is_test(&self.syntax.attrs)
+    }
+
+    /// Every item outside test code, with the items of the modules that the file writes out in braces.
+    /// An item inside a function body is not among them.
+    pub fn items(&self) -> Vec<&Item> {
+        let mut items = Vec::new();
+        if !self.is_test() {
+            collect(&self.syntax.items, &mut items);
+        }
+        items
+    }
+}
+
+fn collect<'a>(from: &'a [Item], into: &mut Vec<&'a Item>) {
+    for item in from {
+        if is_test(attributes(item)) {
+            continue;
+        }
+        into.push(item);
+        if let Item::Mod(module) = item
+            && let Some((_, inner)) = &module.content
+        {
+            collect(inner, into);
+        }
     }
 }
 
@@ -80,21 +103,32 @@ pub fn of(root: &Path, member: &Member) -> Result<Vec<SourceFile>, SourceError> 
         .collect()
 }
 
+/// Every `.rs` file of a crate with its text, in the order of their paths:
+/// its source, and its `build.rs`, `tests/`, `benches/` and `examples/` too.
+/// Each path is relative to the workspace root.
+pub fn texts_of(root: &Path, member: &Member) -> Result<Vec<(PathBuf, String)>, SourceError> {
+    texts_below(root, &member.dir)
+}
+
 /// Every `.rs` file below a directory with its text, in the order of their paths.
 /// The directory and the paths are relative to the workspace root. A directory that does not exist holds no file.
 fn texts_below(root: &Path, dir: &Path) -> Result<Vec<(PathBuf, String)>, SourceError> {
+    let unreadable = |path: PathBuf| {
+        move |error: io::Error| SourceError::Unreadable {
+            path,
+            reason: error.to_string(),
+        }
+    };
     let mut found = Vec::new();
     if root.join(dir).is_dir() {
-        find(root, dir, &mut found).or_raise(|| SourceError::Unreadable {
-            path: dir.to_path_buf(),
-        })?;
+        find(root, dir, &mut found).map_err(unreadable(dir.to_path_buf()))?;
     }
     found.sort();
     found
         .into_iter()
         .map(|path| {
-            let text = std::fs::read_to_string(root.join(&path))
-                .or_raise(|| SourceError::Unreadable { path: path.clone() })?;
+            let text =
+                std::fs::read_to_string(root.join(&path)).map_err(unreadable(path.clone()))?;
             Ok((path, text))
         })
         .collect()
@@ -201,8 +235,8 @@ pub fn attributes(item: &Item) -> &[Attribute] {
 /// Why the source of a crate could not be read.
 #[derive(Debug, thiserror::Error)]
 pub enum SourceError {
-    #[error("{} cannot be read", .path.display())]
-    Unreadable { path: PathBuf },
+    #[error("{} cannot be read: {reason}", .path.display())]
+    Unreadable { path: PathBuf, reason: String },
     /// The file does not parse as Rust. `line` is where the parser stopped.
     #[error("{}:{line}: the checks cannot read this as Rust: {reason}", .path.display())]
     NotRust {
@@ -236,6 +270,38 @@ mod tests {
         assert_eq!(file("logic/mod.rs", "").module, ["logic"]);
         assert_eq!(file("logic/cluster.rs", "").module, ["logic", "cluster"]);
         assert_eq!(file("logic/lib.rs", "").module, ["logic", "lib"]);
+    }
+
+    #[test]
+    fn the_items_of_a_file_leave_test_code_out() {
+        let file = file(
+            "lib.rs",
+            "struct Kept;
+             mod inner { struct Nested; }
+             #[cfg(test)] mod tests { struct Skipped; }
+             #[test] fn skipped() {}",
+        );
+
+        let names: Vec<String> = file
+            .items()
+            .into_iter()
+            .filter_map(|item| match item {
+                Item::Struct(item) => Some(item.ident.to_string()),
+                Item::Mod(item) => Some(item.ident.to_string()),
+                Item::Fn(item) => Some(item.sig.ident.to_string()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(names, ["Kept", "inner", "Nested"]);
+    }
+
+    #[test]
+    fn a_file_that_is_test_code_as_a_whole_has_no_items() {
+        assert!(
+            file("fixtures.rs", "#![cfg(test)]\nstruct Skipped;")
+                .items()
+                .is_empty()
+        );
     }
 
     #[test]

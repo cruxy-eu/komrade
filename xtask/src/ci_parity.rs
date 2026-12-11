@@ -24,7 +24,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::Path;
 
-use exn::{Exn, Result, ResultExt};
 use serde::Deserialize;
 
 /// The workflow of CI, relative to the workspace root.
@@ -51,11 +50,13 @@ const LIST: &str = "--list";
 /// What the workflow leaves out, for the checks named `checks`.
 pub fn violations(root: &Path, checks: &[&str]) -> Result<Vec<ParityViolation>, CiFilesError> {
     let read = |path: &'static str| {
-        std::fs::read_to_string(root.join(path)).or_raise(|| CiFilesError::Unreadable { path })
+        std::fs::read_to_string(root.join(path)).map_err(|error| CiFilesError::Unreadable {
+            path,
+            reason: error.to_string(),
+        })
     };
     let workflow = Workflow::parse(&read(WORKFLOW)?)?;
-    let recipes =
-        ci_recipes(&read(JUSTFILE)?).ok_or_else(|| Exn::from(CiFilesError::NoCiRecipe))?;
+    let recipes = ci_recipes(&read(JUSTFILE)?).ok_or(CiFilesError::NoCiRecipe)?;
     Ok(of(&workflow, &recipes, checks))
 }
 
@@ -176,7 +177,9 @@ struct Step {
 
 impl Workflow {
     fn parse(text: &str) -> Result<Self, CiFilesError> {
-        serde_yaml::from_str(text).or_raise(|| CiFilesError::NotAWorkflow)
+        serde_yaml::from_str(text).map_err(|error| CiFilesError::NotAWorkflow {
+            reason: error.to_string(),
+        })
     }
 
     /// Whether a job has a matrix whose entries come from the list of checks.
@@ -323,10 +326,10 @@ impl fmt::Display for ParityViolation {
 /// Why the workflow or the justfile could not be read.
 #[derive(Debug, thiserror::Error)]
 pub enum CiFilesError {
-    #[error("{path} cannot be read")]
-    Unreadable { path: &'static str },
-    #[error("{WORKFLOW} is no workflow the checks can read")]
-    NotAWorkflow,
+    #[error("{path} cannot be read: {reason}")]
+    Unreadable { path: &'static str, reason: String },
+    #[error("{WORKFLOW} is no workflow the checks can read: {reason}")]
+    NotAWorkflow { reason: String },
     #[error("{JUSTFILE} has no recipe `{CI_RECIPE}`")]
     NoCiRecipe,
 }
@@ -527,6 +530,9 @@ jobs:
     fn a_file_that_is_no_workflow_cannot_be_read() {
         let error = Workflow::parse("jobs: [fmt").unwrap_err();
 
-        assert!(matches!(*error, CiFilesError::NotAWorkflow), "{error}");
+        assert!(
+            matches!(error, CiFilesError::NotAWorkflow { .. }),
+            "{error}"
+        );
     }
 }

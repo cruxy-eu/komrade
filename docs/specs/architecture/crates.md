@@ -14,8 +14,8 @@ A crate is named with underscores, never hyphens, and its name starts with `komr
 The name in `Cargo.toml`, the directory and the path in code are then one string, so one search finds all three.
 The crates of one group share a directory, and every directory carries the full name of its crate: `crates/komrade_review/komrade_review_api` holds `komrade_review_api`.
 
-The 31 crates that were there before this rule keep their hyphenated names and their place until the plan touches them.
-No new crate gets such a name: the [`crate-names` check](#checks) knows those 31 by a list, and the list can only shrink.
+The 29 crates that were there before this rule keep their hyphenated names and their place until the plan touches them.
+No new crate gets such a name: the [`crate-names` check](#checks) knows those 29 by a list, and the list can only shrink.
 A crate of that list that the target keeps, such as `komrade-git`, is renamed with underscores in [step A1b](../plan.md#a1b-crate-names), early, so that one search finds every crate.
 Until then every row here names it as it is called today, because a row is held to what its crate builds with.
 The crates that leave keep their names until they go.
@@ -86,39 +86,39 @@ CI runs each check as a job of its own, so a pull request names the check that f
 | `sans-io` | [Sans-IO code](#sans-io-code) is async, or it names a runtime, a socket, the file system, a process, a thread, the system clock, the environment or global randomness, or a feature that does IO is on by default. |
 | `dependencies` | A crate depends on a workspace crate that its row in this document does not list, or its row lists one that it does not depend on. A listed crate that does not exist yet is a plan, and passes. |
 | `workspace-rules` | A crate builds with another edition than 2024, names a dependency without `workspace = true`, or depends on `async-trait`, or a directory under `crates/` holds a crate that is no member of the workspace. |
-| `crate-names` | A crate's name does not start with `komrade_`, is not in snake case, or is not the name of its directory. The only crates it lets pass are the 31 hyphenated ones, which it holds as a fixed list. A name on the list that is no crate any more fails too, so the list only shrinks. |
+| `crate-names` | A crate's name does not start with `komrade_`, is not in snake case, or is not the name of its directory. The only crates it lets pass are the 29 hyphenated ones, which it holds as a fixed list. A name on the list that is no crate any more fails too, so the list only shrinks. |
+| `wrapped-errors` | An error type holds another error in a field that is not named `error`, its `source()` returns something other than `None`, or it makes another error its source. It also holds the lists of the crates that the error checks let off: see below. |
+| `dyn-errors` | Code, a test, a benchmark, an example or an example in a doc comment names `dyn Error`. |
+| `exhaustive-errors` | An error type, or a variant of one, is `#[non_exhaustive]`. |
+| `error-fields` | An error type has a field without a name, or its field `error` holds something else than an error of a crate of the workspace. |
+| `error-messages` | The message of an error leaves out its `error` or its `reason`, or writes it more than once. |
+| `error-conversions` | A `From` makes an error type from an error of a library or of the system. |
+| `test-support` | A crate that ships builds with a [test-support crate](#test-support-crates), or a crate whose name ends in `_conformance` does not declare itself. |
 | `ci-parity` | The CI workflow leaves a check without a job. |
 
 A check reads the names in the code, and not what the code does.
-`crate-names` binds every crate of the workspace.
-`sans-io` and `dependencies` cover the crates of the tables under [crates](#crates).
-The hyphenated crates are not held to those two: they were written before these rules, and the plan replaces most of them.
-`komrade-kernel` is the exception: sans-IO crates depend on it, so the `sans-io` check reads it too.
+`crate-names` and `test-support` bind every crate of the workspace.
+`sans-io` reads every crate: a crate of the tables under [crates](#crates) as its row says, and a hyphenated crate as doing IO, except those that are sans-IO as a whole, which it holds as a list: `komrade-kernel` and `kibernetika-apimachinery`.
+A crate that does IO is read for the modules it declares sans-IO.
+`dependencies` covers the crates of the tables: the hyphenated crates were written before these rules, and the plan replaces most of them.
+
+The error checks hold every crate but those written before [the error rules](../guidelines/errors.md) that still break them.
+`cargo xtask` holds those as two lists that only shrink: the crates that use `exn`, and the older crates that break the rules without it.
+A crate that depends on `exn` and is not on the first list fails, and so does a name on either list that is no crate, or a crate on the first list that no longer builds with `exn`.
 
 No check has an exception for one crate.
 Code that needs an async body is not sans-IO, and lives in a crate whose row says so.
 
 The checks live in `xtask/`, which is tooling and not product code.
+`cargo xtask --list` prints every check, and CI makes one job of each.
 
 ### Checks to come
 
-[Step A1](../plan.md#a1-the-checks) adds the checks that gaslightmq has and komrade lacks.
-
 | Check | Fails when |
 |---|---|
-| `sans-io`, widened | It reads every crate of the workspace. A hyphenated crate is sans-IO when it is on the list of those that are, and `kibernetika-apimachinery` joins `komrade-kernel` on it. |
-| `test-support` | A crate that ships builds with a test-support crate, or a crate whose name ends in `_conformance` does not declare itself. |
-| `wrapped-errors` | An error type holds another error in a field that is not named `error`, its `source()` returns something other than `None`, or it makes another error its source. |
-| `error-fields` | An error type has a field without a name, or its field `error` holds something else than an error of a crate of the workspace. |
-| `error-messages` | The message of an error leaves out its `error` or its `reason`, or writes it more than once. |
-| `error-conversions` | A `From` makes an error type from an error of a library or of the system. |
-| `exhaustive-errors` | An error type, or a variant of one, is `#[non_exhaustive]`. |
-| `dyn-errors` | Code, a test or an example in a doc comment names `dyn Error`. |
-| `mesh-boundary` | A crate other than `komrade_mesh` names iroh. |
+| `mesh-boundary` | A crate other than `komrade_mesh` names iroh. It comes with `komrade_mesh`, in [step F1](../plan.md#f1-one-trust-list). |
 
 A new check joins the list that `cargo xtask --list` prints, from which CI already makes one job for each check.
-The error checks hold the new crates from the start.
-A crate that uses `exn` today is on a list of those that still do, and the list only shrinks: see [errors](../guidelines/errors.md).
 
 ### Sans-IO code
 
@@ -436,14 +436,14 @@ None is rewritten, except `komrade-session` and `komrade-machine`, which [step A
 | Crate | Holds | What changes |
 |---|---|---|
 | `komrade-kernel` | The names that more than one district uses: `SessionId`, `MachineName`, `Repository`. | [Step A2](../plan.md#a2-names) adds `FactoryName`, `WorkspaceName`, `SessionName`, `KomradeName` and the `Address` built from them, each a value object with its own error, and takes `SessionId` out once nothing names it. |
-| `kibernetika-apimachinery` | Kubernetes-like resources: the `Resource` trait, and the `ObjectMeta` every resource carries, with its deletion time and its finalizers. | The resources of the fleet and of workspaces build on it. It comes under the `sans-io` check. |
+| `kibernetika-apimachinery` | Kubernetes-like resources: the `Resource` trait, and the `ObjectMeta` every resource carries, with its deletion time and its finalizers. | The resources of the fleet and of workspaces build on it. The `sans-io` check reads it. |
 | `kibernetika-controller-runtime` | Kubernetes-like controllers: the `Controller` trait, `run`, a level-triggered reconcile loop, and `Nudge`. | The reconcile loop of each machine runs on it. |
 | `komrade-session` | The session domain: `Session`, matching, the `SessionStore` contract and the registry on disk. | [Step A1b](../plan.md#a1b-crate-names) renames it to `komrade_session`, and nothing else. [Step A4b](../plan.md#a4b-sessions-the-core) redesigns it into the sans-IO core of the feature [`sessions`](#sessions): a state machine of the sessions of a machine, each a terminal in a place, a workspace, the home of a Komrade or none. Its worktree, its branch and its prompt move to the workspace, and it gains a name in its place and an agent that may run in it. Its registry on disk moves out, to `komrade_session_files`, and matching and naming move in from `komrade-machine`. |
 | `komrade-machine` | The application layer of one machine: it starts, opens, lists and removes sessions, over `komrade-pty`. | [Step A1b](../plan.md#a1b-crate-names) renames it to `komrade_machine`, and nothing else. [Step A4b](../plan.md#a4b-sessions-the-core) makes it the terminal runtime of the feature `sessions` alone: it fills the contract `Terminals` of `komrade_session`, and holds no decision. What it decides today, how a session is named and matched and what opening one does, moves into `komrade_session`. What it does with git, worktrees and branch names moves to `komrade_workspaces_git`, so that it is not git-aware. Its cache of worktrees and its projects go with the overview. |
 | `komrade-git` | Git behind a contract: `GitBackend`, with gitoxide, and `GitClone` for the bare clones komrade keeps. It is the only crate that reads a repository. | What `komrade_workspaces_git` needs for worktrees moves here from `komrade-machine`. |
 | `komrade-github` | GitHub: the one crate where GitHub lives in komrade. | Nothing. The cache that the overview reads goes with the overview. |
 | `komrade-pty` | A terminal runtime as a contract: `PtyBackend`, `Pty`, `PtyName`. | It gains attaching to a session as a stream of bytes, and typing a line into one. |
-| `komrade-tmux` | tmux behind that contract: the commands, `TmuxPtyBackend`, windows. | The same, over tmux. It loses the two error variants of layouts. |
+| `komrade-tmux` | tmux behind that contract: the commands, `TmuxPtyBackend`, windows. | The same, over tmux. |
 | `komrade-dirs` | komrade's directories. | It names the archive, the journal, the homes of Komrades and the root of workspaces. |
 | `komrade-logging` | The setup of logging. | Nothing. |
 
@@ -468,8 +468,6 @@ The plan removes these, in the step named.
 | `komrade-daemon` | `komrade_host`. | [A5](../plan.md#a5-the-feature-and-the-host) |
 | `komrade-net`, `komrade-protocol` | `komrade_mesh`, `komrade_mesh_protocol`. | [F1](../plan.md#f1-one-trust-list) |
 | `komrade-factory`, `komrade-orchestrator`, `komrade-issue`, `komrade-workflow`, `komrade-counter`, `komrade-agent`, `komrade-store-sqlite` | `komrade_orchestration` and `komrade_komrades`: issues and workflows are redone as tasks and dispatches, and agent definitions are gone. | [D6](../plan.md#d6-the-old-factory-leaves) |
-| `komrade-console` | Nothing: HQ is the UI. | [A1](../plan.md#a1-the-checks) |
-| `komrade-tmux-layout` | Nothing: no layout is applied. | [A1](../plan.md#a1-the-checks) |
 
 ## Build order
 
