@@ -1,5 +1,5 @@
 [package]
-name = "komrade-tmux"
+name = "komrade_tmux"
 version.workspace = true
 edition.workspace = true
 authors.workspace = true
@@ -8,7 +8,7 @@ rust-version.workspace = true
 description = "Tmux integration for komrade"
 
 [dependencies]
-komrade-pty.workspace = true
+komrade_pty.workspace = true
 exn.workspace = true
 serde.workspace = true
 thiserror.workspace = true

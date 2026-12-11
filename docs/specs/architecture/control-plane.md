@@ -608,7 +608,7 @@ It is a feature of the target in its own right, next to `workspaces`: its crates
 | Starting, ending and renaming a session, starting an agent in one, what a hook reports | Operations. | Not yet. |
 | The terminal of one session | The subject `terminal`. | Not yet. |
 
-`open-session` names a session by its ID, and shows it in my terminal: the daemon opens it with `komrade-machine`, as `komrade session open` does.
+`open-session` names a session by its ID, and shows it in my terminal: the daemon opens it with `komrade_machine`, as `komrade session open` does.
 The terminal that shows tmux switches to it, and the command of `[terminal] focus` brings that terminal to the front.
 A session whose tmux session is gone is started again in its worktree first.
 In the target, HQ shows a session in a [terminal pane](../domains/hq.md#terminal-panes) of its own, through the subject `terminal` of `sessions`.

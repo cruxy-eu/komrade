@@ -1,6 +1,6 @@
 //! The crate tables of `crates.md`, and the check that every new crate depends on what its row lists.
 //!
-//! The tables of the new crates read `| `komrade_review_api` | what it holds | `komrade_control_api`, `komrade-kernel` |`,
+//! The tables of the new crates read `| `komrade_review_api` | what it holds | `komrade_control_api`, `komrade_kernel` |`,
 //! under the header `| Crate | Holds | Depends on |`, and `—` lists no crate.
 //! The check compares a crate's dependencies on other workspace crates with its row, both ways:
 //! a dependency the row does not list fails, and so does a listed dependency the crate does not have.
@@ -210,7 +210,7 @@ mod tests {
 | Crate | Holds | Depends on |
 |---|---|---|
 | `komrade_review_diff` | The diff. | — |
-| `komrade_review` | Review. | `komrade_review_diff`, `komrade-kernel` |
+| `komrade_review` | Review. | `komrade_review_diff`, `komrade_kernel` |
 
 Some prose in between.
 
@@ -221,7 +221,7 @@ Some prose in between.
 
 | Crate | Holds | What changes |
 |---|---|---|
-| `komrade-kernel` | The shared kernel. | Not a table of new crates. |
+| `komrade_kernel` | The shared kernel. | Not a table of new crates. |
 ";
 
     fn member(name: &str, dependencies: &[&str]) -> Member {
@@ -236,9 +236,9 @@ Some prose in between.
 
     fn following_the_tables() -> Vec<Member> {
         vec![
-            member("komrade-kernel", &[]),
+            member("komrade_kernel", &[]),
             member("komrade_review_diff", &[]),
-            member("komrade_review", &["komrade_review_diff", "komrade-kernel"]),
+            member("komrade_review", &["komrade_review_diff", "komrade_kernel"]),
             member("komrade_review_server", &["komrade_review"]),
         ]
     }
@@ -257,13 +257,13 @@ Some prose in between.
     fn a_dependency_the_row_does_not_list_fails() {
         let layout = CrateLayout::parse(TABLES).unwrap();
         let mut members = following_the_tables();
-        members[1] = member("komrade_review_diff", &["komrade-kernel"]);
+        members[1] = member("komrade_review_diff", &["komrade_kernel"]);
 
         assert_eq!(
             layout.violations(&Workspace::of(members)),
             [LayoutViolation::Unlisted {
                 name: "komrade_review_diff".to_owned(),
-                dependency: "komrade-kernel".to_owned()
+                dependency: "komrade_kernel".to_owned()
             }]
         );
     }
@@ -280,12 +280,12 @@ Some prose in between.
             violations,
             [LayoutViolation::Missing {
                 name: "komrade_review".to_owned(),
-                dependency: "komrade-kernel".to_owned()
+                dependency: "komrade_kernel".to_owned()
             }]
         );
         assert_eq!(
             violations[0].to_string(),
-            "the row of `komrade_review` in docs/specs/architecture/crates.md lists `komrade-kernel`, \
+            "the row of `komrade_review` in docs/specs/architecture/crates.md lists `komrade_kernel`, \
              which `komrade_review` does not depend on"
         );
     }
@@ -333,7 +333,7 @@ Some prose in between.
     fn the_crates_of_today_and_the_tooling_need_no_row() {
         let layout = CrateLayout::parse(TABLES).unwrap();
         let mut members = following_the_tables();
-        members.push(member("komrade-daemon", &["komrade_review", "komrade-git"]));
+        members.push(member("komrade-daemon", &["komrade_review", "komrade_git"]));
         members.push(Member {
             dir: PathBuf::from("xtask"),
             ..Member::alone("komrade_checks")
@@ -384,7 +384,7 @@ Some prose in between.
 
         assert_eq!(layout.does_io("komrade_review_server"), Some(true));
         assert_eq!(layout.does_io("komrade_review"), Some(false));
-        assert_eq!(layout.does_io("komrade-kernel"), None);
+        assert_eq!(layout.does_io("komrade_kernel"), None);
     }
 
     #[test]
@@ -394,7 +394,7 @@ Some prose in between.
 
         assert_eq!(layout.does_io("komrade_review"), Some(false));
         assert_eq!(layout.does_io("komrade_review_server"), Some(true));
-        assert_eq!(layout.does_io("komrade-kernel"), None);
+        assert_eq!(layout.does_io("komrade_kernel"), None);
         assert_eq!(layout.does_io("komrade_hq_inbox"), Some(false));
         assert_eq!(layout.does_io("komrade_hq_theme"), Some(true));
     }

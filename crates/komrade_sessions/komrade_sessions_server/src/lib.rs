@@ -2,7 +2,7 @@
 //!
 //! [`SessionsServer`] is the `FeatureServer` that the control plane mounts under `sessions`.
 //! It carries out each operation through the [`SessionsContext`] it is handed: the daemon's opens a session with
-//! `komrade-machine`, as `komrade session open` does, and `komrade-dev`'s opens nothing.
+//! `komrade_machine`, as `komrade session open` does, and `komrade-dev`'s opens nothing.
 //! It holds no logic of sessions, and its live state, the fleet view, is not built yet: its snapshot holds nothing,
 //! and nothing is ever published.
 //!

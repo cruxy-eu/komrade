@@ -11,7 +11,7 @@ description = "The edge of the sessions inside a daemon: their feature on the co
 exn.workspace = true
 komrade_control_api.workspace = true
 komrade_control_server.workspace = true
-komrade-kernel.workspace = true
+komrade_kernel.workspace = true
 komrade_sessions_api.workspace = true
 
 [dev-dependencies]

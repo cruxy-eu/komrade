@@ -1,5 +1,5 @@
 [package]
-name = "komrade-session"
+name = "komrade_session"
 version.workspace = true
 edition.workspace = true
 authors.workspace = true
@@ -8,8 +8,8 @@ rust-version.workspace = true
 description = "The session domain for komrade: sessions, matching, and the session registry"
 
 [dependencies]
-komrade-kernel.workspace = true
-komrade-pty.workspace = true
+komrade_kernel.workspace = true
+komrade_pty.workspace = true
 serde.workspace = true
 toml.workspace = true
 thiserror.workspace = true

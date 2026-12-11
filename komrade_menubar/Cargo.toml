@@ -1,5 +1,5 @@
 [package]
-name = "komrade-menubar"
+name = "komrade_menubar"
 version.workspace = true
 edition.workspace = true
 authors.workspace = true
@@ -7,9 +7,13 @@ license.workspace = true
 rust-version.workspace = true
 description = "A macOS menu bar item showing whether the komrade daemon is active"
 
+[[bin]]
+name = "komrade-menubar"
+path = "src/main.rs"
+
 [dependencies]
 komrade-api-client.workspace = true
-komrade-dirs.workspace = true
+komrade_dirs.workspace = true
 tokio = { workspace = true, features = ["rt", "time"] }
 clap.workspace = true
 thiserror.workspace = true

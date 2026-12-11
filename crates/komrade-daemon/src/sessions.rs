@@ -9,7 +9,7 @@ use komrade_machine::{
 use komrade_sessions_api::{self as api, Opened};
 use komrade_sessions_server::SessionsContext;
 
-/// The sessions of this machine, opened through `komrade-machine` as `komrade session open` opens them: the terminal that shows tmux switches to the session, and `[terminal] focus` brings it to the front.
+/// The sessions of this machine, opened through `komrade_machine` as `komrade session open` opens them: the terminal that shows tmux switches to the session, and `[terminal] focus` brings it to the front.
 pub struct MachineSessions<C: Context = DefaultContext> {
     client: Arc<Client<C>>,
 }

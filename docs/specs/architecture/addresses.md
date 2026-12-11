@@ -8,7 +8,7 @@ An address names no machine and no path.
 It is the same from every machine of the fleet, and it stays the same for as long as what it names exists.
 A random handle that belongs to one process goes stale when that process restarts, and a name does not.
 
-The type is `Address`, in `komrade-kernel`, built from `FactoryName`, `WorkspaceName`, `SessionName` and `KomradeName`.
+The type is `Address`, in `komrade_kernel`, built from `FactoryName`, `WorkspaceName`, `SessionName` and `KomradeName`.
 
 ## The four forms
 

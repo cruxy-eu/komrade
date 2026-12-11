@@ -1,5 +1,5 @@
 [package]
-name = "kibernetika-apimachinery"
+name = "kibernetika_apimachinery"
 version.workspace = true
 edition.workspace = true
 authors.workspace = true

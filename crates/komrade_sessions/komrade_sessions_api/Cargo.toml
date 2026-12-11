@@ -9,7 +9,7 @@ description = "What the sessions say over komrade's control plane: opening a ses
 
 [dependencies]
 komrade_control_api.workspace = true
-komrade-kernel.workspace = true
+komrade_kernel.workspace = true
 serde.workspace = true
 thiserror.workspace = true
 

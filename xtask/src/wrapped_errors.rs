@@ -490,7 +490,7 @@ mod tests {
     #[test]
     fn a_crate_that_the_rules_let_off_is_not_held_and_its_error_types_are_errors_all_the_same() {
         let on_exn = SourceFile::of_crate_error(
-            "komrade-machine",
+            "komrade_machine",
             "pub struct StartError(UnsupportedAgents);
              impl std::error::Error for StartError {}
              pub struct UnsupportedAgents { kinds: Vec<AgentKind> }

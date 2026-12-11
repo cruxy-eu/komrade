@@ -50,7 +50,7 @@ mod tests {
     const TEXT: &str = "\
 | Crate | Holds |
 |---|---|
-| `komrade-kernel` | The shared kernel. |
+| `komrade_kernel` | The shared kernel. |
 | `komrade_review`, `komrade_review_diff` | Review. |
 Prose ends the table.
 | `komrade_hq` | Not in a table. |
@@ -75,8 +75,8 @@ Prose ends the table.
     #[test]
     fn a_crate_is_named_in_full() {
         assert_eq!(
-            crate_name("`komrade-kernel`"),
-            Some("komrade-kernel".to_owned())
+            crate_name("`komrade_kernel`"),
+            Some("komrade_kernel".to_owned())
         );
         assert_eq!(
             crate_name("`komrade_review`"),
@@ -87,10 +87,10 @@ Prose ends the table.
     #[test]
     fn a_cell_names_several_crates() {
         assert_eq!(
-            crate_names("`komrade_review`, `komrade-kernel`"),
+            crate_names("`komrade_review`, `komrade_kernel`"),
             Some(vec![
                 "komrade_review".to_owned(),
-                "komrade-kernel".to_owned()
+                "komrade_kernel".to_owned()
             ])
         );
     }
@@ -99,6 +99,6 @@ Prose ends the table.
     fn a_name_outside_backticks_is_no_crate() {
         assert_eq!(crate_name("komrade_review"), None);
         assert_eq!(crate_name("``"), None);
-        assert_eq!(crate_names("`komrade_review`, komrade-kernel"), None);
+        assert_eq!(crate_names("`komrade_review`, komrade_kernel"), None);
     }
 }

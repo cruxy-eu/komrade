@@ -143,7 +143,7 @@ Review keeps a bare clone of each repository that has a change I looked at, in k
 - **A pull request from a fork is fetched the same way**: its forge keeps its head in the repository it merges into.
 - **Every head that was fetched has its diff without the internet**, and what is new since my last look.
 
-Review reaches its clones through a contract, `Clones`, and `komrade_review_git` fills it through `komrade-git`.
+Review reaches its clones through a contract, `Clones`, and `komrade_review_git` fills it through `komrade_git`.
 `komrade_review_git` is handed a git backend (`GitBackend`), which opens each clone (`GitClone`), so git in memory stands in for it in a test.
 
 | Review asks | The clones answer |
@@ -509,7 +509,7 @@ Review speaks to a forge through two contracts, and knows nothing of what is beh
 
 | Forge | Reached through | Its feed |
 |---|---|---|
-| GitHub | The crate `komrade-github`, and nothing else. | It is asked, when I look: GitHub cannot tell komrade anything. |
+| GitHub | The crate `komrade_github`, and nothing else. | It is asked, when I look: GitHub cannot tell komrade anything. |
 | Forgejo | Its own adapter, over Forgejo's API. Later. | It tells: its webhooks reach the daemon on the home network. |
 
 ## The feed
@@ -548,7 +548,7 @@ A feed is a stream: review follows it, and never asks it for a value.
 GitHub can tell only through webhooks, and komrade uses none.
 So GitHub's adapter asks, when something says that I look, and never by the clock.
 
-It asks through `komrade-github`, with the login that crate has, and with one GraphQL query.
+It asks through `komrade_github`, with the login that crate has, and with one GraphQL query.
 
 | Event | It asks |
 |---|---|

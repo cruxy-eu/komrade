@@ -8,7 +8,7 @@ rust-version.workspace = true
 description = "The inbox: the changes of review and the checkouts of a source as items, in groups, with the sources they were learned from"
 
 [dependencies]
-komrade-kernel.workspace = true
+komrade_kernel.workspace = true
 komrade_review.workspace = true
 
 [dev-dependencies]

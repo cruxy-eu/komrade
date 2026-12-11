@@ -18,6 +18,7 @@ use review::DevReview;
 use sessions::DevSessions;
 
 #[derive(Debug, Parser)]
+#[command(name = "komrade-dev")]
 struct Args {
     /// Address for the HTTP API.
     #[clap(long, env = "KOMRADE_LISTEN", default_value = "127.0.0.1:5667")]

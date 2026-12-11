@@ -188,7 +188,7 @@ impl ServerOps for CoreServer {
     }
 }
 
-/// Session operations backed by `komrade-machine`.
+/// Session operations backed by `komrade_machine`.
 pub struct CoreSessions {
     client: Arc<Client<DefaultContext>>,
     events: EventBus,

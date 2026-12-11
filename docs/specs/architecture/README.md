@@ -265,7 +265,7 @@ See [open questions](../open-questions.md#where-reviews-live).
 | The status of a session, the inbox, the board as a view | The memory of a feature | Yes, and built again from what is there. |
 | Settings of the app, and what was opened last | Files of the app | No. |
 
-Every location comes from `komrade-dirs`: a binary resolves the directories once, and hands each part the path it needs.
+Every location comes from `komrade_dirs`: a binary resolves the directories once, and hands each part the path it needs.
 
 ## Configuration
 

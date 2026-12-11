@@ -1,5 +1,5 @@
 [package]
-name = "komrade-logging"
+name = "komrade_logging"
 version.workspace = true
 edition.workspace = true
 authors.workspace = true

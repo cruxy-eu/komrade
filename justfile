@@ -55,7 +55,7 @@ deploy host="":
     services='
         komrade daemon install
         if [ "$(uname)" = Darwin ]; then
-            cargo install --path komrade-menubar
+            cargo install --path komrade_menubar
             komrade menubar install
         fi
     '
@@ -80,7 +80,7 @@ deploy host="":
 
 # Dev daemon with seeded sessions and an in-memory store (default http://127.0.0.1:5667)
 dev *args:
-    cargo run -p komrade-dev -- {{args}}
+    cargo run -p komrade_dev -- {{args}}
 
 # Run `komrade daemon` with the orchestrator over your real sessions (default http://127.0.0.1:5667)
 run *args:

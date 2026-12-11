@@ -1,5 +1,5 @@
 [package]
-name = "komrade-kernel"
+name = "komrade_kernel"
 version.workspace = true
 edition.workspace = true
 authors.workspace = true

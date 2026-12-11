@@ -1,5 +1,5 @@
 [package]
-name = "komrade-dev"
+name = "komrade_dev"
 version.workspace = true
 edition.workspace = true
 authors.workspace = true
@@ -7,12 +7,16 @@ license.workspace = true
 rust-version.workspace = true
 description = "A komrade daemon with seeded data for development"
 
+[[bin]]
+name = "komrade-dev"
+path = "src/main.rs"
+
 [dependencies]
 chrono.workspace = true
 komrade_control_server.workspace = true
 komrade-daemon.workspace = true
 komrade_events.workspace = true
-komrade-kernel.workspace = true
+komrade_kernel.workspace = true
 komrade_review.workspace = true
 komrade_review_inbox.workspace = true
 komrade_review_memory.workspace = true
@@ -20,10 +24,10 @@ komrade_review_server.workspace = true
 komrade_sessions_api.workspace = true
 komrade_sessions_server.workspace = true
 komrade_workspace.workspace = true
-komrade-dirs.workspace = true
+komrade_dirs.workspace = true
 komrade-api-server.workspace = true
 komrade-api-spec.workspace = true
-komrade-logging.workspace = true
+komrade_logging.workspace = true
 komrade-store-sqlite.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
 clap.workspace = true

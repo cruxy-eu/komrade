@@ -476,7 +476,7 @@ This page takes the two apart, lists every event, and proposes an order for the 
       <td>It still maps its checkouts to items, for the inbox. It adds the head commit of each branch, and for the order the moments it knows (<a href="#order">section 5</a>). Review hears only the branches (<a href="#B" class="chip c">◆ B</a>).</td>
       <td class="st"><span class="g-b">■</span> built<br><span class="g-d">✓</span> states more</td></tr>
     <tr><td>A forge</td>
-      <td><code>komrade_review_github</code>: <code>GitHubFeed</code>, over <code>komrade-github</code>.</td>
+      <td><code>komrade_review_github</code>: <code>GitHubFeed</code>, over <code>komrade_github</code>.</td>
       <td>Pull request, delivery, round.</td>
       <td>It fills <code>PullRequestFeed</code>: it is told to work, to rest, what to look at and to ask now, and it delivers the whole forge.</td>
       <td>Unchanged. A delivery makes a change known by itself, and names its pushed head.</td>
@@ -866,7 +866,7 @@ This page takes the two apart, lists every event, and proposes an order for the 
       <td class="st"><span class="g-b">■</span> delivered today</td></tr>
     <tr><td>Something happened in its session</td>
       <td>The terminal of a session printed or took a key.</td>
-      <td>tmux. <code>komrade-tmux</code> reads it for every session already, as <span class="mono">activity</span>. The source of checkouts does not state it.</td>
+      <td>tmux. <code>komrade_tmux</code> reads it for every session already, as <span class="mono">activity</span>. The source of checkouts does not state it.</td>
       <td>The source states it on the item. It is the inbox's own: review knows no session, so no event of review carries it. It is as current as the overview.</td>
       <td>Yes.</td>
       <td class="st"><span class="g-n">✚</span> the source states it</td></tr>
@@ -1137,7 +1137,7 @@ This page takes the two apart, lists every event, and proposes an order for the 
       <td>Local heads and the order now hang on the overview. With HQ open and no session picker, an agent's commit shows late. Worth asking again.</td></tr>
     <tr><td>The source of checkouts reads more.</td>
       <td><span class="mono">komrade-daemon/src/checkouts.rs</span></td>
-      <td>A ref and a commit for each checkout, and the sessions of tmux. The workspace of <code>komrade-machine</code> lists tmux already, and is not to be changed, so the reporter reads tmux itself.</td></tr>
+      <td>A ref and a commit for each checkout, and the sessions of tmux. The workspace of <code>komrade_machine</code> lists tmux already, and is not to be changed, so the reporter reads tmux itself.</td></tr>
     <tr><td>The specs name three verdict events. The decision names one, <code>ChangeReviewed</code>.</td>
       <td><span class="mono">events.md</span>, plan step 23</td>
       <td><a href="#F" class="chip c">◆ F</a>.</td></tr>
@@ -1379,7 +1379,7 @@ This page takes the two apart, lists every event, and proposes an order for the 
   </table>
   </div>
 
-  <p class="lead" style="margin-top:14px">Read from: the code of <span class="mono">komrade_review</span>, <span class="mono">komrade_review_server</span>, <span class="mono">komrade-daemon</span>, <span class="mono">komrade-tmux</span> and the HQ crates as they are in <span class="mono">main</span>, and <span class="mono">events.md</span>, <span class="mono">crates.md</span>, <span class="mono">control-plane.md</span>, <span class="mono">changes.md</span>, <span class="mono">reviewing.md</span>, <span class="mono">hq.md</span>, <span class="mono">plan.md</span> and <span class="mono">open-questions.md</span>.</p>
+  <p class="lead" style="margin-top:14px">Read from: the code of <span class="mono">komrade_review</span>, <span class="mono">komrade_review_server</span>, <span class="mono">komrade-daemon</span>, <span class="mono">komrade_tmux</span> and the HQ crates as they are in <span class="mono">main</span>, and <span class="mono">events.md</span>, <span class="mono">crates.md</span>, <span class="mono">control-plane.md</span>, <span class="mono">changes.md</span>, <span class="mono">reviewing.md</span>, <span class="mono">hq.md</span>, <span class="mono">plan.md</span> and <span class="mono">open-questions.md</span>.</p>
 </section>
 </main>
 

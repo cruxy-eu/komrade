@@ -32,8 +32,8 @@ pub const PREFIX: &str = "komrade_";
 ///
 /// No name joins this list: a new crate follows the rules.
 pub const EXISTING: [&str; 29] = [
-    "kibernetika-apimachinery",
-    "kibernetika-controller-runtime",
+    "kibernetika_apimachinery",
+    "kibernetika_controller_runtime",
     "komrade",
     "komrade-agent",
     "komrade-api-client",
@@ -42,24 +42,24 @@ pub const EXISTING: [&str; 29] = [
     "komrade-check-git",
     "komrade-counter",
     "komrade-daemon",
-    "komrade-dev",
-    "komrade-dirs",
+    "komrade_dev",
+    "komrade_dirs",
     "komrade-factory",
-    "komrade-git",
-    "komrade-github",
+    "komrade_git",
+    "komrade_github",
     "komrade-issue",
-    "komrade-kernel",
-    "komrade-logging",
-    "komrade-machine",
-    "komrade-menubar",
+    "komrade_kernel",
+    "komrade_logging",
+    "komrade_machine",
+    "komrade_menubar",
     "komrade-net",
     "komrade-orchestrator",
     "komrade-protocol",
-    "komrade-pty",
-    "komrade-session",
+    "komrade_pty",
+    "komrade_session",
     "komrade-session-picker",
     "komrade-store-sqlite",
-    "komrade-tmux",
+    "komrade_tmux",
     "komrade-workflow",
 ];
 
@@ -502,7 +502,7 @@ mod tests {
 
     #[test]
     fn a_crate_of_today_is_known() {
-        assert!(is_existing("komrade-kernel"));
+        assert!(is_existing("komrade_kernel"));
         assert!(!is_existing("komrade_review"));
     }
 }

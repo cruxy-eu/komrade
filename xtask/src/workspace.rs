@@ -252,8 +252,8 @@ mod tests {
         "workspace_root": "/repo",
         "packages": [
             {
-                "name": "komrade-kernel",
-                "manifest_path": "/repo/crates/komrade-kernel/Cargo.toml",
+                "name": "komrade_kernel",
+                "manifest_path": "/repo/crates/komrade_kernel/Cargo.toml",
                 "edition": "2024",
                 "metadata": null,
                 "dependencies": [
@@ -266,7 +266,7 @@ mod tests {
                 "manifest_path": "/repo/crates/komrade_review/komrade_review/Cargo.toml",
                 "edition": "2021",
                 "dependencies": [
-                    { "name": "komrade-kernel", "kind": null },
+                    { "name": "komrade_kernel", "kind": null },
                     { "name": "komrade_review_diff", "kind": "build" },
                     { "name": "komrade_review_api", "kind": "dev" },
                     { "name": "serde", "kind": null }
@@ -301,7 +301,7 @@ mod tests {
                 "dependencies": [
                     { "name": "gpui-pre", "kind": null, "rename": "gpui", "optional": true },
                     { "name": "komrade_review_diff", "kind": null, "rename": null, "optional": true },
-                    { "name": "komrade-kernel", "kind": null, "rename": null, "optional": false }
+                    { "name": "komrade_kernel", "kind": null, "rename": null, "optional": false }
                 ]
             }
         ]
@@ -314,7 +314,7 @@ mod tests {
         assert_eq!(workspace.root, PathBuf::from("/repo"));
         assert_eq!(
             workspace.members[0].dir,
-            PathBuf::from("crates/komrade-kernel")
+            PathBuf::from("crates/komrade_kernel")
         );
         assert_eq!(
             workspace.members[1].dir,
@@ -331,7 +331,7 @@ mod tests {
         assert_eq!(
             review.dependencies,
             BTreeSet::from([
-                "komrade-kernel".to_owned(),
+                "komrade_kernel".to_owned(),
                 "komrade_review_diff".to_owned()
             ])
         );

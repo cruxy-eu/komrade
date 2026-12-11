@@ -1,5 +1,5 @@
 [package]
-name = "komrade-dirs"
+name = "komrade_dirs"
 version.workspace = true
 edition.workspace = true
 authors.workspace = true

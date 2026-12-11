@@ -70,7 +70,7 @@ use crate::workspace::{Member, Workspace};
 
 /// The crates that exist today and are sans-IO as a whole: sans-IO crates depend on them, and the check reads them.
 /// Every other crate of [`crate_names::EXISTING`] does IO.
-pub const SANS_IO_EXISTING: [&str; 2] = ["kibernetika-apimachinery", "komrade-kernel"];
+pub const SANS_IO_EXISTING: [&str; 2] = ["kibernetika_apimachinery", "komrade_kernel"];
 
 /// The packages that are async or do IO, each with its family:
 /// `tokio` stands for `tokio-util` and `tokio-stream` too, and `async` for `async-std` and `async-trait`.
@@ -895,9 +895,9 @@ mod tests {
 | Crate | Holds | Depends on |
 |---|---|---|
 | `komrade_review_diff` | The diff. | — |
-| `komrade_review` | Review. | `komrade_review_diff`, `komrade-kernel` |
+| `komrade_review` | Review. | `komrade_review_diff`, `komrade_kernel` |
 | `komrade_review_server` | The edge of review. This crate does IO. | `komrade_review` |
-| `komrade_review_feed_poll` | The feed by polling. This crate does IO. | `komrade_review`, `komrade-github` |
+| `komrade_review_feed_poll` | The feed by polling. This crate does IO. | `komrade_review`, `komrade_github` |
 | `komrade_hq_state` | The app as state. | `komrade_review_diff`, `komrade_review_server` |
 ";
 
@@ -1393,10 +1393,10 @@ mod tests {
         let owned = |names: &[&str]| names.iter().map(|&name| name.to_owned()).collect();
         let member = Member {
             dependencies: owned(&[
-                "komrade-kernel",
+                "komrade_kernel",
                 "komrade_review_diff",
                 "komrade_review_server",
-                "komrade-git",
+                "komrade_git",
             ]),
             outside_dependencies: owned(&[
                 "serde",
@@ -1423,7 +1423,7 @@ mod tests {
         assert_eq!(
             named,
             [
-                "komrade-git",
+                "komrade_git",
                 "komrade_review_server",
                 "async-trait",
                 "futures-core",
@@ -1600,13 +1600,13 @@ mod tests {
     fn the_kernel_and_the_resources_are_the_crates_of_today_that_are_sans_io() {
         let layout = CrateLayout::parse(TABLES).unwrap();
 
-        assert_eq!(does_io(&layout, "komrade-kernel"), Some(false));
-        assert_eq!(does_io(&layout, "kibernetika-apimachinery"), Some(false));
+        assert_eq!(does_io(&layout, "komrade_kernel"), Some(false));
+        assert_eq!(does_io(&layout, "kibernetika_apimachinery"), Some(false));
         assert_eq!(
-            does_io(&layout, "kibernetika-controller-runtime"),
+            does_io(&layout, "kibernetika_controller_runtime"),
             Some(true)
         );
-        assert_eq!(does_io(&layout, "komrade-github"), Some(true));
+        assert_eq!(does_io(&layout, "komrade_github"), Some(true));
         assert_eq!(does_io(&layout, "komrade_review"), Some(false));
         assert_eq!(does_io(&layout, "komrade_review_server"), Some(true));
         assert_eq!(does_io(&layout, "komrade_review_git"), None);
