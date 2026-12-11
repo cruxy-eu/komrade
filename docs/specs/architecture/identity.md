@@ -1,7 +1,7 @@
 # Identity: what names each thing
 
 This document lists every entity of komrade per district of the [town plan](../townplan/README.md), and how komrade identifies each one.
-It also says which of them are defined by me, which are kept, and which are live state that komrade works out again whenever it starts.
+It also says which of them are defined by me, which are kept, and where, and which are live state that komrade works out again whenever it starts.
 
 The aggregates that these entities belong to are in the documents of [the domains](../domains/README.md).
 
@@ -9,36 +9,91 @@ The aggregates that these entities belong to are in the documents of [the domain
 
 | Type | What it is | Identified by |
 |---|---|---|
-| Defined | What I write in a configuration file: a project, a forge, the name of a machine. | A name I chose |
-| Found | What exists outside komrade, and komrade reads: a repository, a branch, a commit, a worktree, a pull request. | What it is called where it lives |
-| Made | What komrade makes, for me or for itself: a session, a review, a thread, a mark. | An ID that komrade gives, or the thing it is about |
+| Defined | What I declare: a factory, a Komrade, a forge, the name of a machine. | A name I chose |
+| Found | What exists outside komrade, and komrade reads: a repository, a branch, a commit, a worktree, a pull request, a tmux session I started by hand. | What it is called where it lives |
+| Made | What komrade makes, for me or for itself: a workspace, a session, a message, a task, a review, a mark. | A name or an ID that komrade gives, or the thing it is about |
 | Part of another entity | A piece of an entity, such as the anchor of a thread. | The entity it is part of |
 
-Two rules hold for all of them.
+Three rules hold for all of them.
 
 - **A path is never an identity outside its machine.**
   A worktree is named by its path only together with its machine.
-  Nothing that travels between machines, and nothing that is kept, names a change or a repository by a path.
+  Nothing that travels between machines, and nothing that is kept, names a change, a repository or a workspace by a path.
+- **A name never names a machine.**
+  A workspace, a session and an address are the same wherever their work runs, and stay the same when it runs elsewhere.
+  Only the fleet names machines.
 - **An identifier has a type of its own.**
   The number of a pull request never stands where the number of a comment belongs.
-  Each type only holds valid values, and has [its own error](../guidelines/errors.md#a-value-object-has-its-own-error).
+  Each type only holds valid values, and has [its own error](../guidelines/errors.md#a-value-object-owns-its-error).
 
 ## Entities per district
 
 ### Fleet
 
-See [fleet](../domains/fleet.md).
+See [the fleet](../domains/fleet.md).
 
 | Entity | Type | Identified by | Example |
 |---|---|---|---|
-| Machine | Defined | Its name, a `MachineName`, which whoever adds it chooses. A daemon knows its own machine by its host name. | `devbox` |
-| Machine, on the mesh | Found | Its `MachineId`, the public key of its daemon. It stays inside `komrade-net`. | `ab12…` |
+| Machine | Defined | Its name, a `MachineName`, which whoever pairs it chooses. A daemon knows its own machine by its host name. | `devbox` |
+| Machine, on the mesh | Found | Its `MachineId`, the public key of its daemon. It stays inside `komrade_mesh`. | `ab12…` |
+| The fleet directory | Made | Nothing: there is one, and every machine holds a copy. Each entry in it is named by what it is about: a machine, a factory, a Komrade. | |
 | Forge | Defined, or built in | A `ForgeHost`: its host, in lowercase. | `github.com`, `forgejo.home.lan` |
+
+### Workspaces
+
+See [workspaces](../domains/workspaces.md).
+
+| Entity | Type | Identified by | Example |
+|---|---|---|---|
+| Factory | Defined | Its name, a `FactoryName`, unique in the fleet. An alias names it too. It replaces the project, which a name in `[projects.<name>]` named on one machine. | `komrade`, `gmq` |
 | Repository | Found | A `Repository`: the host of its forge, its owner and its name, read from the `origin` remote. | `github.com/cruxy-eu/komrade` |
-| Project | Defined | Its name in `[projects.<name>]`, on one machine. | `cruxy/komrade` |
-| Worktree | Found | Its machine and its path. | `laptop`, `/Users/tom/git/cruxy/komrade/main` |
-| Session | Made | Its machine and its `SessionId`, which the machine gives when the session starts. | `devbox`, `a1b2c3d4` |
-| Overview, fleet view | Made | The daemon that holds it. There is one. | |
+| Workspace | Made, or found and adopted | Its factory and its `WorkspaceName`, which its hub gives. A name is unique in its factory and never used again. | `komrade/fix-inbox` |
+| Worktree | Found | Its machine and its path. Within its workspace, its repository: a workspace has one worktree per repository. | `laptop`, `/Users/tom/git/cruxy/komrade/fix-inbox` |
+| Session | Made, or found | Its workspace and its `SessionName`, unique in its workspace. | `claude@komrade/fix-inbox` |
+| Agent | Part of a session | Its session. A session has one agent at a time, or none. | |
+| Status of a session | Part of a session | Its session. It is live, and never kept. | `working` |
+| Address | Made of the names above | What it reaches: a Komrade, a workspace, a session, or me. | `yuri`, `komrade/fix-inbox`, `claude@komrade/fix-inbox`, `tom` |
+
+### Walkie Talkie
+
+See [the Walkie Talkie](../domains/walkie-talkie.md).
+
+| Entity | Type | Identified by | Example |
+|---|---|---|---|
+| Message | Made | A `MessageId`, which the hub of the sender's factory gives, or the home of a Komrade that sends. A message keeps its ID when it is handed to another machine, so it is kept there once. | |
+| Mailbox | Made | The address it belongs to. There is one per address. | `yuri` |
+| Safehouse | Made | A `SafehouseId`, which the writer of the message that opened it gives. | |
+
+### Orchestration
+
+See [orchestration](../domains/orchestration.md).
+
+| Entity | Type | Identified by | Example |
+|---|---|---|---|
+| Mission | Made | Its factory and a `MissionId`, which its hub gives. | |
+| Task | Part of a mission | A `TaskId`, which its hub gives. | |
+| Dispatch | Part of a task | A `DispatchId`, which its hub gives. Its number among the attempts at its task says which attempt it is. | |
+| Gate | Made | Its factory and a `GateId`, which its hub gives. | |
+| Board | Made | Its factory. It is worked out from the tasks, and nothing refers to it. | |
+
+### Komrades
+
+See [Komrades](../domains/komrades.md).
+
+| Entity | Type | Identified by | Example |
+|---|---|---|---|
+| Komrade | Defined | Its name, a `KomradeName`, unique in the fleet and no factory's. | `yuri`, `vera` |
+| Trigger | Part of a Komrade | Its place among the triggers of its Komrade. | |
+| Home | Part of a Komrade | Its Komrade. It is a directory on its home machine. | |
+
+### Journal
+
+See [the journal](../domains/journal.md).
+
+| Entity | Type | Identified by | Example |
+|---|---|---|---|
+| Journal | Made | The daemon that keeps it. There is one per daemon. | `minipc` |
+| Entry | Made | Its machine and its number, which its daemon gives, one after the other. | `minipc`, `4812` |
 
 ### Review
 
@@ -63,14 +118,6 @@ See [changes](../domains/changes.md) and [reviewing](../domains/reviewing.md).
 | Comment | Part of a thread | A `CommentId`: its number within the log. | `12` |
 | Anchor, verdict, suggestion | Part of a thread or a review | — | |
 
-### Factory, later
-
-See [factories](../domains/factory.md).
-Their entities are not designed here.
-Two things are fixed.
-A factory is declared for the whole fleet, and named by its name there.
-The link from an issue to its changes is in the sessions that the factory declares: each names its owner, its repository and its branch, and only the factory writes that.
-
 ### HQ
 
 See [HQ](../domains/hq.md).
@@ -90,6 +137,7 @@ See [control plane](control-plane.md).
 |---|---|---|---|
 | Feature | Part of a daemon | Its name, which is in its path. | `review` |
 | Operation | Part of a feature | Its name within its feature. | `mark-read` |
+| Actor | Part of a request | An address, or the name of a machine. | `claude@komrade/fix-inbox` |
 | Run | Made | A run ID: random bits that the binary reads once when the daemon starts. | `9f86d081884c7d65` |
 | Revision | Made | A number from one counter per feature, which rises with every change. It means something in the run that gave it. | `42` |
 | Event | Part of a feature | Its variant in the feature's enum. | `ChangeMoved` |
@@ -128,15 +176,44 @@ A `PullRequestNumber` is what a forge calls a pull request, within one repositor
 `#104` on GitHub and `#104` on a Forgejo are two pull requests, and so are `#104` in two repositories.
 Nothing in komrade is keyed by a number alone, and nothing that komrade keeps for me is keyed by a pull request at all: marks and reviews belong to the change.
 
-### Session and machine
+### Factory, workspace and session
 
-A `SessionId` is given by the machine that starts a session, and is unique on that machine.
-Across the fleet a session is named by its machine and its ID.
+A factory, a workspace and a session are named by names, and never by a path or a machine.
+
+- **A `FactoryName` is unique in the fleet.**
+  The fleet directory holds it, with its aliases.
+  An alias names the same factory in an address and in a command: `cx/komrade` under an alias is `komrade`.
+- **A `WorkspaceName` is given by the hub of its factory.**
+  The factory is its namespace, so one writer hands out its names, and two machines never give the same one.
+  A name that was used is never given again in its factory, so a name in the journal or in an old message never comes to mean another workspace.
+- **A `SessionName` is unique in its workspace.**
+  It is what I or komrade called the session, such as `claude` or `shell`.
+- **An address is built from them**, and so lives in `komrade-kernel` with them: `yuri`, `komrade/fix-inbox`, `claude@komrade/fix-inbox`, `tom`.
+  Its grammar is in [workspaces](../domains/workspaces.md#address).
+
+What a workspace is called when its factory's hub moves is [still open](../open-questions.md#the-name-of-a-workspace-across-hubs).
+
+### Machine
 
 A machine has two identifiers, and each has its place.
 The `MachineName` is what I chose, and it is how every other district names a machine.
 The fleet says what a name may be, and the type lives in `komrade-kernel`, so every district names a machine with the same one.
-The `MachineId` is the key of its daemon, and it is how the mesh knows that a machine is the one I added.
+The `MachineId` is the key of its daemon, and it is how the mesh knows that a machine is the one I paired.
+
+### IDs that a hub gives
+
+A message, a mission, a task, a dispatch and a gate each have an ID that the machine which writes it gives: the hub of its factory, or the home of a Komrade for its own mail.
+
+- **One writer gives the IDs of what it writes**, so no two machines give the same one, and nothing is merged.
+- **An ID is a counter of its writer**, kept with what it counts, because a sans-IO crate has no randomness.
+- **An ID travels with what it names.**
+  A message handed to another machine keeps its ID, so a second handing over is known as the same message.
+
+### Journal entry
+
+An entry is named by its machine and its number.
+A daemon numbers its own entries one after the other, from 1, and never gives a number twice.
+Within one machine the order is the number, and across machines it is the time.
 
 ### Numbers within a review log
 
@@ -158,35 +235,48 @@ What komrade knows falls into three kinds, by where it lives and what a restart 
 
 | Kind | What it is | Where | A restart |
 |---|---|---|---|
-| **Definition** | What I wrote, as text. komrade reads it and never writes it. | `~/.config/komrade/config.toml`, `machines.toml`, `hq.toml` | Reads it again. |
-| **Kept state** | What komrade made and must not lose. | The [workspace](../domains/reviewing.md#the-workspace), the session registry | Loads it. |
-| **Live state** | What komrade works out from the world, and can work out again. | Memory | Starts empty, and fills from git, the fleet and what was kept. |
+| **Definition** | What I declare. komrade reads it, and writes it only when I tell it to. | `~/.config/komrade/config.toml` and `hq.toml` on each machine, and the fleet directory, a copy on every machine | Reads it again. |
+| **Kept state** | What komrade made and must not lose. | The [archive](../domains/reviewing.md#the-archive) of the machine that writes it, and the journal of each daemon | Loads it. |
+| **Live state** | What komrade works out from the world, and can work out again. | Memory | Starts empty, and fills from tmux, git, the fleet and what was kept. |
 
-| Thing | Kind |
-|---|---|
-| Projects, forges, review's settings | Definition |
-| The machines a daemon trusts and reaches | Definition, written by `komrade machine add` |
-| The settings of the app | Definition, written by the app's settings screen |
-| Sessions | Kept, by the registry of their machine |
-| Marks, kept diffs, review logs | Kept, in the workspace |
-| What forges last said | Kept, in the workspace, so that it is there when a forge is not |
-| Changes, stacks, the inbox | Live. Built from what forges say, as it arrives. |
-| The commits of a pull request | Kept, in review's clones, once fetched |
-| Content | Live, for a change that someone has open. Read from review's clones, and from what forges say. |
-| The fleet view | Live. Read from each machine. |
-| Revisions, the run, followers | Live. |
-| What I look at: the selection, the panels, the undo history | Live, in the app. |
-| Recently opened | Kept, by the app. |
+Every piece of state has one writer, and lives on its writer's machine.
 
-- **A definition holds what a person writes, and nothing else.**
+| Thing | Kind | Lives on, written by |
+|---|---|---|
+| Machines and their keys, factory to hub, Komrade to home | Definition | The fleet directory, a copy on every machine. Any machine writes it, and the later write of an entry wins. |
+| A factory: its repositories, its hub, who works its board | Definition | The fleet directory. |
+| A Komrade: its home, its agent CLI and model, its triggers | Definition | The fleet directory, for where it lives. The rest on its home machine. |
+| Forges, review's settings, the settings of the app | Definition | The configuration of each machine. |
+| Workspaces: their names, their placement, what each should be, their sessions | Kept | The archive of the hub of their factory, written by the hub alone. |
+| Missions, tasks, dispatches, gates | Kept | The archive of the hub of their factory. |
+| The mailboxes of a factory's sessions and workspaces, and its safehouses | Kept | The archive of the hub of the factory. |
+| A Komrade's mailbox and its memory | Kept | Its home machine. komrade never reads its memory. |
+| Marks, kept diffs, review logs | Kept | The archive. Proposed: of the hub of the factory of the change ([open](../open-questions.md#where-reviews-live)). |
+| What forges last said | Kept, so that it is there when a forge is not | The archive of the daemon that asks the forge. |
+| The journal | Kept | Each daemon, for what happened there. |
+| What runs: directories, worktrees, tmux sessions, agents | Live. tmux, git and the file system are the truth. | The machine that runs it, which reports it to the hub. |
+| The status of a session | Live. Never kept. | The machine of the session, from the hooks of its agent. |
+| Changes, stacks, the inbox | Live. Built from the workspaces and what forges say, as it arrives. | The daemon that runs review. |
+| The commits of a pull request | Kept, once fetched | Review's clones. |
+| Content | Live, for a change that someone has open. Read from review's clones, and from what forges say. | The daemon that runs review. |
+| The fleet view | Live. The merge of what every hub and machine last said, each with since when. | My home. |
+| Revisions, the run, followers | Live. | Each daemon. |
+| What I look at: the selection, the panels, the undo history | Live. | The app. |
+| Recently opened | Kept. | The app. |
+
+- **A definition holds what a person declares, and nothing else.**
   No file of configuration holds an ID that komrade made.
-- **Kept state names things by identifiers that survive**: a `ChangeId`, a `DiffState`, a `Repository`.
-  It never names a worktree, a revision or a run.
+- **Kept state names things by identifiers that survive**: a `ChangeId`, a `DiffState`, a `Repository`, an address, an ID that a hub gave.
+  It never names a path, a revision or a run.
 - **Live state is never the only copy of something I did.**
-  A mark and a comment are kept before the operation that made them is answered.
+  A mark, a comment and a message are kept before the operation that made them is answered.
+- **What a machine finds is never kept.**
+  A worktree, a tmux session and the status of a session are found again after a restart, and the hub holds only what each should be.
 
 ## Not decided yet
 
 - Whether a change should be the same change after its branch was deleted and made again.
   This document says yes.
-- [Where reviews live with several factories](../open-questions.md#where-reviews-live-with-several-factories), and with it which daemon gives the numbers of a review log.
+- [Where reviews live](../open-questions.md#where-reviews-live), and with it which daemon gives the numbers of a review log.
+- [What a workspace is called across hubs](../open-questions.md#the-name-of-a-workspace-across-hubs).
+- [The name of the archive](../open-questions.md#the-name-of-the-archive).

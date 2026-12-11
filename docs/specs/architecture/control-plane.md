@@ -2,14 +2,15 @@
 
 The control plane is the API between a daemon and the clients of its machine.
 It is an HTTP API with a WebSocket for live updates.
+Its clients are HQ, the picker, the CLI and the menu bar item.
 The desktop app uses it, and nothing of the app reaches komrade any other way.
 
 It copies the ideas of gaslightmq's control plane: operations as types with narrow errors, and a live stream that sends a snapshot and then states.
 It differs in one thing: it is split into shared plumbing and one API per **feature**, because a daemon serves several things that have nothing to do with each other.
 [What is left out](#what-is-left-out) lists the rest.
 
-The control plane stays on one machine.
-Daemons talk to each other over the [mesh](../domains/fleet.md#mesh), and never through it.
+To clients, the control plane is served on the daemon's Unix socket alone, and never on the TCP listener.
+Proposed: daemons speak the same control plane to each other, [over the mesh](#over-the-mesh).
 
 ## Features
 
@@ -19,7 +20,8 @@ It brings its own operations, its own errors and its own live state.
 | Feature | Serves | When |
 |---|---|---|
 | `review` | Changes, stacks, the inbox, marks and content, and later my reviews. See [review on the control plane](#review-on-the-control-plane). | First. |
-| `sessions` | Opening a session, and later the fleet view: machines, projects, worktrees and sessions. See [sessions](#sessions). | Opening a session is built. The fleet view later. |
+| `fleet`, `workspaces`, `walkie-talkie`, `orchestration`, `komrades`, `journal` | The rest of komrade. See [the features](#the-features). | With the phases of [the plan](../plan.md). |
+| `sessions` | Today: opening a session in my terminal. `workspaces` replaces it. See [sessions](#sessions). | Built. |
 
 - **The plumbing is shared, and knows no feature.**
   `komrade_control_api`, `komrade_control_server` and `komrade_control_client` carry any feature the same way.
@@ -61,6 +63,32 @@ The sketch shows the shape of the interface, not its final names.
   A client that holds that revision or a later one has seen the change.
 - **An answer says what was there before**, when the operation replaced something I had set.
   That is what [undo](../domains/hq.md#undo-and-redo) puts back, so the app never guesses an inverse.
+
+## Who asks
+
+Every request says who asks: its **actor**.
+The actor is an [address](../domains/workspaces.md#address), or a machine.
+
+| Actor | Example | Asks from | Proves it by |
+|---|---|---|---|
+| Me | `tom` | HQ, the picker, the CLI and the menu bar item, on the Unix socket of my machine. | The owner of the Unix socket: only I can connect to it. |
+| A session | `claude@komrade/fix-inbox` | `komrade hook` and `komrade mail`, run in the session, on the Unix socket of its machine. | The token it was started with, which komrade put in its environment. |
+| A Komrade | `yuri` | Its own session, on the Unix socket of its home machine. | The token of its session, which names the Komrade. |
+| A machine | `minipc` | Another daemon, [over the mesh](#over-the-mesh). | The key of its daemon, which the trust list holds. |
+
+- **A feature receives the actor with every operation.**
+  The control server checks the proof, and hands the actor to the feature next to the operation.
+  The feature's `server` crate passes it to its core as part of the input, and the core decides what that actor may do.
+- **A request whose proof does not hold reaches no feature.**
+  A token that names no session is refused by the control server, as a key that the trust list does not hold is refused by the mesh.
+- **An actor acts as itself.**
+  A session sends mail as its own address and reports on its own dispatch.
+  It never acts as another address: what it may not do is an error of the operation, in the words of its feature.
+- **A machine that passes a request on says who asked it.**
+  A hub believes it, because it trusts the machine: the actor stays me or the session, and the machine is what carried it.
+- **A stream has an actor too**, proven the same way, so a feature knows who follows it.
+- **The actor is what the [journal](../domains/journal.md) names** as who did something.
+  How a session gets its token, and what it may do with it, is in [agents](agents.md#who-asks).
 
 ## Live stream
 
@@ -153,7 +181,7 @@ The read state of the inbox is worked out only for a choice of head that someone
 When a change gets a follower, review reads the content of that pull request, fetches its head, and tells the feed of its forge that someone has it open.
 A local head is fetched from the git directory of my clone on the machine, which its source names.
 With no follower at all, nothing is asked and nothing is fetched.
-The sessions feature can use the counts the same way.
+The `workspaces` feature uses the counts the same way: the terminal of a session travels while someone follows it.
 
 - **The server pings every follower, and a follower answers.**
   A ping and its answer are the ping and the pong of the WebSocket.
@@ -165,9 +193,11 @@ The sessions feature can use the counts the same way.
 `komrade_control_server` serves the control plane, and `komrade_control_client` speaks to it.
 Every body and every frame is JSON, and it is the `serde` form of a type of an `api` crate.
 
-The control plane is served on the daemon's Unix socket alone, `daemon.sock` in komrade's runtime directory.
+To clients, the control plane is served on the daemon's Unix socket alone, `daemon.sock` in komrade's runtime directory, and never on the TCP listener.
 Only the user who owns the daemon can connect to it.
 The daemon's TCP listener has no authentication, and review holds my reviews and can merge as me, so no feature is mounted there.
+In the target, the TCP listener serves the health of the daemon alone.
+Another daemon reaches the control plane [over the mesh](#over-the-mesh), which is proposed.
 
 | What | Where |
 |---|---|
@@ -179,8 +209,8 @@ Today's routes of `komrade-api-server` stay next to them, on both listeners, exa
 The control server gives the daemon its routes as one router, which the daemon merges into the router of its Unix socket.
 Each mounted feature is routed by its name, so its paths win over a path of `komrade-api-server` with a parameter in the same place, such as `/api/sessions/{id}`.
 A feature that is not mounted is answered with `501` by a route with a parameter, unless such a path of `komrade-api-server` takes the request first.
-`sessions` is mounted next to `/api/sessions`, `/api/sessions/{id}` and `/api/sessions/{id}/open` of `komrade-api-server`: a session ID is never `operations` or `stream`, so the two never take each other's requests.
-The session picker, the CLI and the menu bar item go on using them.
+Today `sessions` is mounted next to `/api/sessions`, `/api/sessions/{id}` and `/api/sessions/{id}/open` of `komrade-api-server`: a session ID is never `operations` or `stream`, so the two never take each other's requests.
+The session picker, the CLI and the menu bar item go on using them until they read through features, and then they [leave](#the-features).
 
 ### Operations over HTTP
 
@@ -253,6 +283,39 @@ The app and the daemon are installed together, and one can still be older than t
 | `501` for the stream | It says that the daemon does not serve the feature. |
 | `501` for the stream of a subject | It says that the daemon does not serve that kind of subject yet, and shows what the live stream of the feature gives it. |
 | A message or a key it does not know | It ignores the key. A message it cannot read ends the stream with an error that says the daemon is newer. |
+
+## Over the mesh
+
+Proposed, and still [open](../open-questions.md#the-control-plane-over-the-mesh): daemons speak the control plane to each other.
+It replaces the rule that the control plane stays on one machine and that daemons talk over the mesh and never through it.
+
+The same operations and the same live streams travel between two daemons, carried by `komrade_control_mesh` over `komrade_mesh`.
+`komrade_control_mesh` serves the features of a daemon to the machines of the trust list, and reaches the features of another daemon as a client does.
+`komrade_mesh` is the only crate that knows iroh, and `komrade_mesh_protocol` says how a stream is opened and framed on it.
+
+```mermaid
+flowchart LR
+  HQ["HQ on laptop"] -->|Unix socket| H["laptop: my home"]
+  H -->|operations · live streams<br/>over the mesh| G["minipc: hub of gmq"]
+  H -->|operations · live streams<br/>over the mesh| K["laptop: hub of komrade"]
+  H -->|the terminal of a session<br/>over the mesh| D["devbox: runs gmq/kafka-4-upgrade"]
+```
+
+- **A client talks to its home alone.**
+  Its home is the daemon of the machine it runs on, and the client reaches it on the Unix socket.
+- **A home passes an operation on to the hub of the factory it concerns.**
+  The fleet directory says which machine that is.
+  The answer and the error come back unchanged, and the actor stays who asked.
+- **A home follows the streams of every hub for its clients.**
+  HQ follows its home, and its home follows each hub once, however many clients it has.
+  The terminal of a session comes from the machine that runs it, which the hub names.
+- **The machine that asks opens the stream**, and the machine that serves never calls back.
+- **Messages are the ones of a client**: a snapshot, changes and resyncs, under the run and the revisions of the daemon that serves them.
+- **A hub that does not answer is shown as it last was, with since when.**
+  An operation for it fails as a transport fails, with a `SendError`.
+  An operation that may be sent again carries an id of its own, so sending it twice does it once.
+
+What is still to build is in phase F of [the plan](../plan.md).
 
 ## Mounting a feature
 
@@ -359,7 +422,7 @@ A row has three fields beside its attachments, and each is there only when it sa
 |---|---|---|
 | `state` | `read` or `unread`: how I stand with what is behind the row. | The row has something to read, and the stream names a head: on [the inbox as a subject](#the-live-state-of-the-inbox). |
 | `new` | How many things are new since I read it. For a change: commits. | The row is unread, and the number is known. |
-| `changed_at` | The moment of the last activity of the row and everything under it. | The row is a row of a group, an item, and something is known of it. From [step 30](../plan.md#30-the-order-of-the-list). |
+| `changed_at` | The moment of the last activity of the row and everything under it. | The row is a row of a group, an item, and something is known of it. From [step 30](../plan.md#what-is-built). |
 
 ### The live state of the inbox
 
@@ -418,7 +481,7 @@ Inside review, for the row of a change:
   Each choice counts its own followers and its own revisions, and two windows with two choices each get their own.
 - **The feeds work while either is followed.**
 - **A follow that names no head counts the pushed one.**
-- **Nothing new is in the control plane for it**: it is a subject stream as [step 11](../plan.md#11-subject-streams-on-the-control-plane) built them.
+- **Nothing new is in the control plane for it**: it is a subject stream as [step 11](../plan.md#what-is-built) built them.
 
 The window of time of "Changed in" is no part of the name: the back end sends every row with its `changed_at`, and the app leaves out what is older.
 
@@ -432,7 +495,7 @@ A change is known while a checkout has its branch, or a forge has an open pull r
 |---|---|
 | `pull-request-changed` | What the forge says of the pull request now: its summary, its description, its checks and its timeline, and how old that is. Or that the change has no pull request. |
 | `files-changed` | The commits and the files of the change at its head, with their patches and what is new in them. Or that its commits are on their way, or cannot be fetched, and why. For a change with no pull request, also the moment its branch was fetched. |
-| `heads-changed` | What the [heads](../domains/changes.md#heads) of the change are now, the local one and the pushed one, each with its commit and when. Beside them, and not among them, how I stand with the change for the head that the stream was followed with: `state`, and `new` when it is known, as a row of the inbox says them, and that the branch was pushed again when my read mark is no ancestor of that head. From [step 17](../plan.md#17-read-and-unread). |
+| `heads-changed` | What the [heads](../domains/changes.md#heads) of the change are now, the local one and the pushed one, each with its commit and when. Beside them, and not among them, how I stand with the change for the head that the stream was followed with: `state`, and `new` when it is known, as a row of the inbox says them, and that the branch was pushed again when my read mark is no ancestor of that head. From [step 17](../plan.md#what-is-built). |
 | `left` | The change is no longer known: no checkout has its branch, and no forge has an open pull request of it any more. |
 
 - **Following a change is what makes review work on it.**
@@ -504,20 +567,47 @@ GET /api/review/subjects/change/stream?repository=github.com%2Fcruxy-eu%2Fkomrad
 The live stream is not the [event bus](events.md).
 The stream carries review's state to its clients, and the bus carries what happened between features inside the daemon.
 
-## Sessions
+## The features
 
-The desktop app wants the fleet next to review: which session works on a change, whether it is alive, which machine it is on, and a way to open it or send it text.
-That is the feature `sessions`, in `komrade_sessions_api`, `komrade_sessions_server` and `komrade_sessions_client`.
+Every feature of the target, with the group of its crates under `crates/`.
+Each has the same parts: a sans-IO core, its `api`, its `server` and its `client`, as [crates](crates.md) says.
+
+| Feature | Crates | Mounted on | Live state | Subjects | Operations, for example |
+|---|---|---|---|---|---|
+| `fleet` | `komrade_fleet` | Every daemon | The [fleet directory](../domains/fleet.md#the-fleet-directory), with what each machine last said and since when. | None. | `pair`, `add`, `remove`, `declare-factory`, `declare-komrade` |
+| `workspaces` | `komrade_workspaces` | The hub of a factory, and the machine of a session for its terminal | The tree of every factory: its workspaces, their stacks, and their sessions with their status. | `terminal`: the terminal of one session, its bytes out and my keys and its size in. | `start`, `adopt`, `remove`, `start-session`, `end-session` |
+| `walkie-talkie` | `komrade_walkie_talkie` | The hub of a factory, and the home of a Komrade | The mailbox of the actor who follows: for me, what waits for me. | `safehouse`: one safehouse, with its messages. | `send`, `reply`, `check`, `ask` |
+| `orchestration` | `komrade_orchestration` | The hub of a factory | The missions of the factory, and the gates that wait. | `board`: the board of one factory, its tasks in columns. | `start-mission`, `add-task`, `dispatch`, `report-done`, `resolve-gate` |
+| `komrades` | `komrade_komrades` | The home of a Komrade | What each Komrade that lives there is doing: asleep, awake and on what, or paused. | None. | `declare`, `change-triggers`, `wake`, `sleep` |
+| `journal` | `komrade_journal` | Every daemon | The tail of its journal. | None. | `read`, from a number |
+| `review` | `komrade_review` | Proposed: the hub of the factory of the change ([open](../open-questions.md#where-reviews-live)) | The [inbox](#the-live-state-of-review), with no read state in it. | `inbox`: [the inbox for one head](#the-live-state-of-the-inbox), with how I stand with each row. `change`: [one change](#the-live-state-of-a-change). | `refresh`, `mark-read`, `mark-seen`, `mark-viewed`, `finish-review`, `merge` |
+
+- **A daemon mounts a feature in the roles the fleet directory gives its machine.**
+  `komrade_host` does the mounting, and a daemon with no role for a feature answers it with `501`, as for any feature it does not mount.
+- **A feature names no other feature.**
+  What one tells another is an [event](events.md), and the host routes it.
+  Review's rows come from `workspaces` that way: a row of the inbox is a workspace.
+- **Today's API leaves.**
+  `komrade-api-spec`, `komrade-api-server` and `komrade-api-client`, with `GET /api/overview`, `POST /api/polling`, `/api/machines` and the rest, leave once the picker, the CLI and the menu bar item read through features.
+  That is step A6 of [the plan](../plan.md).
+- **The names of operations are not final.**
+  The documents of each domain hold its operations: [workspaces](../domains/workspaces.md), [the fleet](../domains/fleet.md), [the Walkie Talkie](../domains/walkie-talkie.md), [orchestration](../domains/orchestration.md), [Komrades](../domains/komrades.md) and [the journal](../domains/journal.md).
+
+### Sessions
+
+Today a daemon mounts a feature `sessions` next to review, in `komrade_sessions_api`, `komrade_sessions_server` and `komrade_sessions_client`.
+It is the start of what `workspaces` becomes, and it leaves when `workspaces` serves the same.
 
 | It serves | As | Built |
 |---|---|---|
-| The [fleet view](../domains/fleet.md#fleet-view): machines, projects, worktrees and sessions | Its live state, followed. | Not yet: its snapshot is `{}`, and nothing of it changes. |
+| Machines, projects, worktrees and sessions | Its live state, followed. | Not yet: its snapshot is `{}`, and nothing of it changes. |
 | Opening a session | The operation `open-session`. | Yes. |
 | Sending a session text, starting one | Operations. | Not yet. |
 
 `open-session` names a session by its ID, and shows it in my terminal: the daemon opens it with `komrade-machine`, as `komrade session open` and the console do.
 The terminal that shows tmux switches to it, and the command of `[terminal] focus` brings that terminal to the front.
 A session whose tmux session is gone is started again in its worktree first.
+In the target, HQ shows a session in a [terminal pane](../domains/hq.md#terminal-panes) of its own, through the subject `terminal` of `workspaces`.
 
 ```json
 { "operation": "open-session", "id": "a1b2c3d4" }
@@ -538,18 +628,11 @@ A session whose tmux session is gone is started again in its worktree first.
 Which session works on a row, and what its tmux session is called, the app reads from review: a row has the session [attached](#the-live-state-of-review), `{ "kind": "session", "id": "a1b2c3d4", "name": "widgets/one" }`.
 
 - **It stands next to today's API, and replaces nothing.**
-  `komrade-api-spec`, `komrade-api-server` and `komrade-api-client` stay, with `GET /api/overview`, `POST /api/polling`, `/api/machines` and the rest.
-  The session picker, its sources and the menu bar item are not touched.
+  The session picker, its sources and the menu bar item go on using today's API.
 - **It carries no pull requests.**
   The app gets those from review.
-- **It states the fleet's events.**
-  `SessionsChanged` holds every session with the branch it works on and its head, and the daemon routes it: to review as stated branches, and to the inbox as rows.
-  Review holds no session.
-  The overview keeps the pull request of each worktree for the picker, from its own lookup.
-- **Nothing of review waits for it.**
-  Until it exists, `komrade-daemon` is the inbox's source of rows itself: it states the worktrees and sessions that its overview knows.
-
-Nothing that uses today's API moves onto it: that is [settled](../open-questions.md#by-tom).
+- **Today `komrade-daemon` is the inbox's source of rows itself**: it states the worktrees and sessions that its overview knows.
+  In the target, the rows come from `workspaces`, as an event.
 
 ## What is left out
 
@@ -559,9 +642,8 @@ These parts are left out, and can come when something asks for them:
 | Left out | Why |
 |---|---|
 | Presence | No client holds anything that must end when it leaves. |
-| Where a request comes from, and the journal | komrade keeps no record of who changed what. |
 | A change that expects a revision | Review's operations name a commit instead. |
 | Undo, in the server | The app keeps its own [undo history](../domains/hq.md#undo-and-redo), in memory, from what the answers say. The control plane has no part in it beyond those answers. |
 | Subscriptions on the stream | The live state is small, and every follower gets all of it. |
 | Serving a web UI | There is none. |
-| A token | The Unix socket lets one user in. |
+| A login | The Unix socket lets one user in, and the mesh lets in the machines of the trust list. A session's token says which session asks, and nothing more. |

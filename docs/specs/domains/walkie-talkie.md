@@ -1,0 +1,343 @@
+# The Walkie Talkie
+
+The Walkie Talkie is mail between [addresses](workspaces.md#address): sessions, workspaces, Komrades and me.
+An agent asks another agent a question, a worker reports that it is done, a Komrade asks me to decide, and I answer from HQ.
+Every message is kept before anything else happens to it, so nothing is lost when an agent sleeps or a machine is off.
+
+A thread of mail is a [safehouse](#safehouse).
+
+This document says what a message is, where it is kept, and the rules of its delivery.
+How a message physically reaches an agent, through its hooks or its terminal, is in [agents, hooks and status](../architecture/agents.md#how-mail-reaches-an-agent).
+[Orchestration](orchestration.md) builds on it: a dispatch, a done and an escalation are messages.
+
+## What it is for
+
+- **Agents reach each other without me in between.**
+  A worker asks its coordinator, and gets an answer, while I do something else.
+- **I reach my agents from one place.**
+  What waits for me is in HQ, and my answer goes back from there.
+- **It needs no remote control of an agent CLI.**
+  Claude Code can message another session on the same machine by itself, and reaches a session on another machine only through its Remote Control, which goes through its vendor's service.
+  With the Walkie Talkie I need neither: mail crosses my machines over komrade's own mesh, with no account and no service of anyone else in between.
+  So I do not switch Remote Control on to steer a session on the minipc from my laptop: I write to it, and I attach to its terminal from HQ.
+- **It is the same for every agent CLI.**
+  An address names a session, and not the agent in it, so Claude Code, Codex and a Komrade write to each other the same way.
+- **It works without the internet**, between the machines of my fleet.
+
+## Message
+
+A message is one thing that one address says to another.
+It never changes once it is sent.
+
+| Field | Meaning | Example |
+|---|---|---|
+| ID | A `MessageId`, handed out by the side that keeps the sender's mail. Unique in the fleet. | `msg-7f3a…` |
+| From | The address that sent it. | `claude@komrade/fix-inbox` |
+| To | The address it is for. One address: a message to several is several messages in one safehouse. | `yuri` |
+| Type | What kind of message it is: see [types](#types). | `question` |
+| Subject | One line. | `Which base for the stack?` |
+| Body | Text, as long as it needs to be. | |
+| Safehouse | The [safehouse](#safehouse) it belongs to. | `sh-21c0…` |
+| In reply to | The message it answers, when it answers one. | `msg-6e01…` |
+| Payload | Fields of its type, for the types that carry one. | |
+| Request | The ID of the request that sent it, chosen by the sender: see [requests that can be sent twice](#requests-that-can-be-sent-twice). | |
+| Sent | When its sender's side kept it. | `2026-12-11 14:02` |
+
+- **The sender is who asked, never what the message says.**
+  The control plane knows [who asks](../architecture/agents.md#who-asks), and a session can only send as its own address.
+- **A message names no machine.**
+  An address names no machine, and neither does anything a message holds.
+- **A message holds text and fields, never files.**
+  A file is named by its path in a workspace, or a report is a path the payload names.
+
+### Types
+
+komrade has five types of message.
+
+| Type | Says | Payload | Wakes the recipient |
+|---|---|---|---|
+| `note` | Something the recipient should know. | None. | No, unless the recipient is a sleeping Komrade with a trigger on mail. |
+| `question` | Something the sender needs answered before it goes on. | The task and the dispatch it is about, when it is about one. | Yes. |
+| `answer` | The answer to a question. | None: `in reply to` names the question. | Yes. |
+| `done` | A worker finished its dispatch. | The task, the dispatch, the outcome (`succeeded` or `failed`), the files it changed and the path of a report, when it wrote one. | Yes. |
+| `escalation` | Something is wrong, and the recipient must act. | The task and the dispatch, when it is about one, and the stop reason when komrade sent it. | Yes. |
+
+- **A note does not wake an agent.**
+  It is delivered the next time the agent is handed its mail, which a question, an answer or the end of its turn brings.
+- **`done` and `escalation` are for [orchestration](orchestration.md).**
+  `done` is sent once, by a worker, about its own dispatch.
+  komrade itself sends an `escalation` when a worker's turn ended with no report: see [supervision](orchestration.md#supervision).
+- **A type has no priority.**
+  A question already wakes, and an escalation already waits for someone to act.
+
+A status, a dispatch, a handoff, a gate and a heartbeat are no types of message.
+A dispatch and a gate are things of [orchestration](orchestration.md), with their own operations.
+A status is what [hooks report](../architecture/agents.md#status), and nobody sends one.
+There is no heartbeat, because silence never proves anything: see [supervision](orchestration.md#supervision).
+
+## Mailbox
+
+A mailbox holds the mail of one address: what it received, and whether each message was read.
+Every address has one.
+
+| Address | Its mailbox lives on | Written by |
+|---|---|---|
+| A session, `claude@komrade/fix-inbox` | The [hub](fleet.md#hub) of its factory, `komrade`. | That hub's daemon. |
+| A workspace, `komrade/fix-inbox` | The hub of its factory. | That hub's daemon. |
+| A Komrade, `yuri` | Its [home machine](komrades.md#komrade). | That machine's daemon. |
+| Me, `tom` | Each hub and each Komrade's home, for the mail that was sent to me from there. | The daemon of each. |
+
+- **A session's mailbox is not on the machine that runs it.**
+  The hub keeps it, so mail to a session waits while its machine is off.
+  The hub hands a message to the machine of the session when it is time to [deliver it](#delivery).
+- **My mailbox is the sum of its parts.**
+  Each hub and each home keeps what was sent to me from there, and HQ follows every one of them.
+  "What waits for me" is their merge: see [questions](#a-question-and-its-answer).
+- **A mailbox outlives the session it belongs to.**
+  A session that ended keeps its address and its mail, and an agent that starts in a session of that name again finds it.
+  What an [address](workspaces.md#address) reaches when it no longer exists is the workspaces' matter.
+- **A session with no agent keeps its mail.**
+  The mail waits until an agent starts there, and the agent is told at its start.
+  Nothing is ever typed into my own shell.
+
+## Safehouse
+
+A safehouse is a thread: the messages that answer one another, and who takes part in them.
+Its identity is a `SafehouseId`, handed out with its first message.
+
+- **A message that answers none opens a safehouse.**
+  A reply joins the safehouse of the message it replies to.
+- **Who is in it is who sent or received a message in it.**
+  A reply goes to the sender of the message it answers, unless it names another recipient, who then joins.
+- **Every side keeps the safehouse as far as it took part.**
+  The side of the sender keeps a message as sent, and the side of the recipient keeps it as received.
+  A message never changes, so the two copies never differ, and nothing is merged.
+- **It has a subject: the subject of its first message.**
+- **It has no state of its own.**
+  It is never closed: a safehouse that nobody writes to any more is simply quiet.
+
+### Read and unread
+
+Each received message is read or unread, for its recipient alone.
+
+- **A message is unread until its recipient read it.**
+  For an agent, being handed the message is reading it.
+  For me, opening the safehouse in HQ, or `komrade mail check`, is.
+- **Only the side of the recipient writes whether a message was read.**
+  The sender never learns it, and does not need to.
+- **A safehouse is unread for an address while a message to it in there is unread.**
+- **I can mark a message or a safehouse unread again.**
+
+### A question and its answer
+
+A question is open until it has an answer.
+
+- **The asker ends its turn after asking.**
+  The question wakes the recipient, and the answer wakes the asker.
+  An agent that asks never polls for the answer.
+- **An answer names the question in `in reply to`.**
+  The first answer closes the question.
+  A later answer is still delivered, and wakes the asker again.
+- **A question to me waits for me.**
+  "Waits for me" in HQ is every open question to `tom`, every unread escalation to `tom`, and every pending [gate](orchestration.md#gate).
+  Answering from HQ sends an `answer` from `tom`, as any reply is sent.
+- **A question can be answered by someone it was not sent to.**
+  A coordinator that cannot answer sends a question of its own to me, and passes my answer on.
+  It does not forward the asker's question.
+
+## Delivery
+
+Delivery is how a kept message reaches its recipient.
+It is a rule of the domain: what happens depends on what the recipient is doing at that moment.
+The mechanics, hooks and the terminal, are in [agents, hooks and status](../architecture/agents.md#how-mail-reaches-an-agent).
+
+- **A message is kept first, and delivered after.**
+  Sending succeeds when the side of the sender has kept the message, never before.
+- **A message is never lost.**
+  When it cannot be delivered now, it waits in its mailbox, and is tried again when the recipient changes.
+  Nothing is dropped after a time.
+- **Text is handed over as facts, never pasted into a prompt.**
+  An agent is told that mail arrived and what it says, at a moment where its CLI takes it in.
+  Nothing is typed into a prompt that I am typing, and nothing into my own shell.
+
+| The recipient | What happens to the message |
+|---|---|
+| An agent that works | It is handed over at its next tool boundary, and the agent reads it before its next step. |
+| An agent whose turn ends | The end of the turn is held, the message is handed over, and the agent goes on. |
+| An idle agent, done or waiting | It is woken with the message, when the type wakes. A note waits for its next turn. |
+| An agent blocked on a permission, or one I am typing in | The message waits until the agent is working or idle again. |
+| A session with no agent | The message waits in the mailbox, until an agent starts in that session. |
+| A Komrade that sleeps | The message is a [trigger](komrades.md#triggers): it wakes the Komrade, unless it is paused. |
+| A Komrade that works | The message waits, and becomes part of its next wake. |
+| Me | It waits in HQ, and the menu bar item says that something waits for me. |
+| A machine that is off | The message waits where it is kept, and is handed over when the machine is back. |
+
+- **Waking is the mailbox's decision, and the machine's act.**
+  The hub knows the [status](workspaces.md#status) of each of its sessions from what their machines report, and decides whether a message is handed over now.
+  The machine that runs the session hands it over.
+- **A message is delivered once.**
+  An agent that was handed a message is not handed it again, also after its machine restarts.
+
+### Handing mail to another machine
+
+A message often lives on two machines: the side of its sender and the side of its recipient.
+`claude@komrade/fix-inbox` keeps its mail at the hub of `komrade`, and `yuri` keeps its mail at its home.
+
+- **The side of the sender keeps the message until the other side has it.**
+  It hands the message over, and again, until the side of the recipient confirms that it has kept it.
+  A machine that is off gets it when it is back.
+- **The side of the recipient keeps a message once.**
+  A message has its ID, so a message handed over twice is kept once, and confirmed again.
+- **Nothing is in between.**
+  The two sides speak the [control plane over the mesh](../architecture/control-plane.md), and the relay sees only ciphertext.
+- **Mail between two addresses of one hub never leaves it.**
+  A worker and its coordinator in one factory share one hub.
+
+### What an agent is told about mail
+
+The one skill that komrade ships teaches every agent its mail, and the [worker's rules](orchestration.md#the-worker) repeat what matters to a worker.
+
+- **No acknowledgements, no thanks, no "on it".**
+  A message that only says that another was received is not sent.
+- **Answer what is asked, and only that.**
+  A question gets an `answer`, in its safehouse.
+- **Ask, then end the turn.**
+  The answer wakes the asker.
+- **Never poll the mailbox.**
+  A loop that checks for mail takes it before komrade can wake anyone with it.
+- **Never use a local question prompt for a question to someone else.**
+  A dialog in the agent's own terminal is seen by nobody who could answer it.
+
+## Requests that can be sent twice
+
+Every operation that changes mail carries a request ID, which the sender chooses.
+
+- **The same request again gives the same answer, and does nothing else.**
+  A `send` that is sent twice, because the first answer was lost, keeps one message and answers both with its ID.
+- **The same request ID with other content is refused.**
+- **A sender never retries with a new request ID.**
+  That would send the message twice.
+  The CLI and the skill keep the request ID of a send until it is answered.
+
+## Operations
+
+The feature `walkie-talkie` has these operations on the [control plane](../architecture/control-plane.md).
+The CLI has them as `komrade mail`: see [the CLI](../cli.md).
+
+| Operation | Does | Asked by |
+|---|---|---|
+| `send` | Sends a new message, which opens a safehouse. | Any address, as itself. |
+| `reply` | Sends a message in reply to one, in its safehouse. | Any address that received the message, or sent it. |
+| `check` | Hands over the unread mail of the caller's own mailbox, and marks it read. | Any address, for its own mailbox. |
+| `ask` | Sends a question, and says that the caller waits for its answer. | A session or a Komrade. The caller then ends its turn. |
+| `safehouses` | Lists the safehouses of the caller, newest first, with their read state. | Any address, for its own. |
+| `read` | Gives one safehouse, as far as the caller took part in it. | Any address in it. |
+| `mark` | Marks a message or a safehouse read or unread. | Me. |
+
+Its live state is a mailbox, and a safehouse is a [subject](../architecture/control-plane.md): HQ follows the mailbox of `tom` at every hub, and the one safehouse it shows.
+
+## What the journal records
+
+The [journal](journal.md) records that mail moved, and never what it said.
+
+| Entry | Holds | Stated by |
+|---|---|---|
+| A message was sent | Its ID, from, to, type and safehouse. | The side of the sender. |
+| A message was delivered | Its ID, and the address it reached. | The side of the recipient. |
+
+The subject and the body of a message are in no entry.
+A Komrade can have a [trigger](komrades.md#triggers) on these entries, and still reads the message only from its own mailbox.
+
+## A question across machines
+
+`claude@komrade/fix-inbox` works on the `devbox` and asks `yuri`, whose home is the `minipc`.
+The hub of `komrade` is the `laptop`.
+
+```mermaid
+sequenceDiagram
+  participant W as claude@komrade/fix-inbox<br/>on devbox
+  participant D as devbox daemon
+  participant H as laptop<br/>hub of komrade
+  participant M as minipc<br/>home of yuri
+  participant Y as yuri
+  W->>D: komrade mail ask, then ends its turn
+  D->>H: ask, as claude@komrade/fix-inbox
+  H->>H: keeps the question, opens a safehouse
+  H-->>D: sent, with its ID
+  H->>M: hands the question over
+  M->>M: keeps it in the mailbox of yuri
+  M-->>H: has it
+  M->>Y: wakes yuri with it
+  Y->>M: komrade mail reply
+  M->>M: keeps the answer
+  M->>H: hands the answer over, again until confirmed
+  H->>H: keeps it in the mailbox of the session
+  H-->>M: has it
+  H->>D: the session is idle: deliver
+  D->>W: wakes the agent with the answer
+```
+
+## Aggregates
+
+Mail is two aggregates on each side that keeps it.
+A store works on a whole root, as everywhere in komrade: see [changes](changes.md#aggregates).
+Both are kept in the [archive](reviewing.md#the-archive) of the daemon that keeps them.
+
+### Mailbox
+
+| | |
+|---|---|
+| **Root** | `Mailbox` |
+| **Identifier** | Its `Address`, on the daemon that keeps it. |
+| **Entities** | A received entry for each message it received, by `MessageId`, and a sent entry for each message it sent that another machine does not have yet. |
+| **Value objects** | `Address`, `MessageId`, `SafehouseId`, whether an entry is read, whether it was delivered, the machine a sent entry is owed to, the request IDs it answered. |
+| **Store** | `MailboxStore`: load one root, save one root, remove one root. |
+
+Invariants:
+
+- A message is received once, whatever the number of times it was handed over.
+- Only this mailbox writes whether its messages were read.
+- A sent entry stays until the machine it is owed to has confirmed it.
+- A request ID gives one message, always the same one.
+
+### Safehouse
+
+| | |
+|---|---|
+| **Root** | `Safehouse` |
+| **Identifier** | Its `SafehouseId`. |
+| **Entities** | `Message`, each by its `MessageId`. |
+| **Value objects** | The addresses in it, the type, subject, body and payload of each message, `in reply to`, when each was sent. |
+| **Store** | `SafehouseStore`: load one root, save one root, remove one root. |
+
+Invariants:
+
+- A message never changes once it is kept.
+- A reply is in the safehouse of the message it answers.
+- A message is in one safehouse.
+- A `done` and an `escalation` about a dispatch name a dispatch of that factory.
+
+### What is no aggregate
+
+| Thing | Why |
+|---|---|
+| What waits for me | It is worked out from every mailbox of `tom`, and from the gates, when HQ asks. |
+| The delivery of a message | It is a decision over the status of the recipient, which is live state, and the received entry. |
+| Where an address lives | It is read from the [fleet directory](fleet.md#the-fleet-directory). |
+
+## Decided and open
+
+Decided:
+
+- The Walkie Talkie is the mail of orchestration, and a safehouse is a thread.
+- Addresses are stable names, never random handles.
+- A factory's hub keeps the mail of its sessions and workspaces, and a Komrade's home keeps the Komrade's.
+- A message between machines is handed over until the other side has it.
+- Mail is kept first, then delivered, and never lost.
+- Nothing is typed into my own shell, and mail to a session with no agent waits until one starts there.
+- I am an address, and what waits for me shows in HQ.
+
+Open:
+
+- Proposed: the agent's own send-message tool is caught by a hook, which hands the message to the Walkie Talkie: [the agent's own send-message tool](../open-questions.md#the-agents-own-send-message-tool).
+- Proposed: daemons speak the control plane to each other over the mesh, which carries mail between machines: [the control plane over the mesh](../open-questions.md#the-control-plane-over-the-mesh).

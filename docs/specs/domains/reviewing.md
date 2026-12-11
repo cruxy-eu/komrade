@@ -91,16 +91,16 @@ Undo sends the operation that takes a mark back, and an event for one half of a 
 
 ### Where marks are kept
 
-Review keeps the marks in the [workspace](#the-workspace): one database.
+Review keeps the marks in the [archive](#the-archive): one database.
 It writes them when a mark changes, in the same step that says the event, and reads them once when it starts.
 A store is no listener: a mark that was said and not saved would be wrong after a restart, so saving is review's own duty.
 The commits that a mark names stay in review's clone for as long as the mark does.
 
 The marks of a change go when the change has been gone for `review.keep_marks`, 30 days until someone sets it.
 
-- **The days count from `ChangeLeft`**: the moment that no checkout had its branch and no forge an open pull request of it any more.
+- **The days count from `ChangeLeft`**: the moment that no worktree of a workspace had its branch and no forge an open pull request of it any more.
   Review notes that moment with the marks, and takes it away when the change is known again.
-- **Marks of a change that left while no daemon ran count from the first statement of a source of checkouts in the next run**, unless they hold an earlier moment.
+- **Marks of a change that left while no daemon ran count from the first statement of the workspaces in the next run**, unless they hold an earlier moment.
   By then review holds what each forge last said too, so a change that is not known then is gone.
 - **Review looks at the time when it handles an input**, and sets no timer for it.
 
@@ -114,13 +114,13 @@ The content of a change is everything about it that the inbox leaves out.
 |---|---|---|
 | **Commits** | Each commit from the base to the head. | Git. |
 | **Files** | Each changed file, with its path, its old path when it was renamed, what happened to it, the lines added and removed, and its patch. | Git. |
-| **Description** | The text of the pull request. | The forge. Without one, the prompt of the session. |
+| **Description** | The text of the pull request. | The forge. Without one, the prompt its workspace was started with. |
 | **Checks** | Each check, with its name, its state and its page. | The forge. |
 | **Timeline** | Pushes, comments and merges on the forge, in the order they happened, and my own reviews among them. | The forge, and komrade. |
 | **Threads** | Each [thread](#threads) of my reviews. | komrade. |
 
 - **Git's parts are there once the head was fetched** into [review's own clone](changes.md#reviews-own-clone), and from then on without the internet.
-  A [local head](changes.md#heads) is the branch of a checkout, as [the clone on this machine](changes.md#a-branch-with-no-pull-request) has it.
+  A [local head](changes.md#heads) is the branch of a worktree, as [the clone on this machine](changes.md#a-branch-with-no-pull-request) has it.
   The forge's parts are there when the forge has been asked, and they say how old they are.
 - **Content belongs to a state.**
   Review keeps it under the change and the state of its diff.
@@ -191,9 +191,9 @@ A review is what I say about a change at one moment: comments on lines, a text, 
 - **A review is made on a state.**
   It names the head commit I had on the screen, and the state of the diff, and it keeps that diff.
 - **Agents act on komrade's reviews.**
-  A review is handed to the [session](fleet.md#session) that wrote the code, as text.
-  Later the [factory](factory.md) hears each finished review as one event, `ChangeReviewed`, with its verdict, and moves work on what it says.
-  A review is quality control for the factory, and it needs no factory: it is about a change, and never names an issue.
+  A review reaches the [session](workspaces.md#session) that wrote the code as a message of the [Walkie Talkie](walkie-talkie.md).
+  [Orchestration](orchestration.md) hears each finished review as one event, `ChangeReviewed`, with its verdict, and moves work on what it says.
+  A review is quality control for orchestration, and it needs none: it is about a change, and never names a task.
   Nothing reads a forge to learn what I decided.
 - **A review needs nothing but komrade.**
   It is written, kept and handed over with no forge and no internet.
@@ -248,8 +248,16 @@ Placing a thread is a plain function over the anchor and a patch, in the same cr
 ### Handing a review to a session
 
 The comments of a review, with their files, lines and suggestions, are text that the session behind the change can act on.
-The app asks review for that text, and asks the fleet to send it.
+The app asks review for that text, and sends it as a message of the [Walkie Talkie](walkie-talkie.md) from me, `tom`, to the address of a session of the change's workspace: `claude@komrade/fix-inbox`.
 It can do so for a draft and for a finished review.
+
+- **The message is kept first, and then delivered as its recipient allows**, as every message of the Walkie Talkie is.
+  A session with no agent keeps it until one starts there, and a machine that is off gets it when it is back.
+- **A verdict is an event that [orchestration](orchestration.md) hears.**
+  Approve completes the task whose worker wrote the change, and request changes dispatches it again, with my review as its brief.
+  Review states the verdict, and the routing of the host hands it to orchestration: review names no task and no feature.
+- **A change with no task is reviewed all the same.**
+  Its verdict is stated, and nothing moves on it.
 
 That is the whole path from what I think to what the agent does, and no forge is on it.
 
@@ -263,9 +271,11 @@ Reviews are the one thing in review that cannot be read again from somewhere els
 - **The store is a contract of review, `ReviewStore`.**
   Review says what to keep, and knows nothing of how it is kept.
 
-## The workspace
+## The archive
 
-The workspace is where komrade keeps what it must not lose.
+The archive is where komrade keeps what it must not lose.
+It was called the workspace (`komrade_workspace`, `workspace.db`), and that word now names the [core unit](workspaces.md#workspace).
+The name archive is [proposed](../open-questions.md#the-name-of-the-archive).
 For review that is five kinds of thing, each an [aggregate](#aggregates) behind a store of its own:
 
 | Store | Keeps one root for | The root holds |
@@ -280,34 +290,33 @@ For review that is five kinds of thing, each an [aggregate](#aggregates) behind 
   It loads one, saves one and removes one, and never a part of one.
 
 - **One context defines all the stores.**
-  The workspace has a context that names every store of every feature: review's five now, and the factory's later, for its issues.
+  The archive has a context that names every store of every feature: review's five now, and those of the Walkie Talkie, orchestration and the Komrades as they are built.
   A feature reaches its stores through the context, and never names what is behind one.
-  See [the workspace context](../architecture/crates.md#the-workspace-context).
+  See [the archive context](../architecture/crates.md#the-archive-context).
 - **The composition root picks what is behind them.**
-  Today that is SQLite: one database file, `workspace.db`, in komrade's data directory.
-  It is review's own and does not build on `komrade-store-sqlite`, the factory's SQLite for issues and counters, so no crate of the factory is in review's path.
-  When the factory comes back, its stores join this context and that crate is folded into this one: one database for issues and reviews, on one machine.
+  Today that is SQLite: one database file, `archive.db`, in komrade's data directory, through `komrade_archive_sqlite`.
+  It does not build on `komrade-store-sqlite`, the old factory's SQLite for issues and counters, which leaves with that factory.
+  Orchestration's stores join this context in its place: one database for tasks and reviews, on one machine.
   Tests and `komrade-dev` pick stores in memory.
   Another kind of store is another implementation of the same contracts, and no feature changes.
-- **A daemon has one workspace.**
-  Mine is the one of the daemon the app talks to.
-  A daemon keeps the issues of the factories that name its machine in its own.
+- **A daemon has one archive.**
+  The hub of a factory keeps that factory's state in its own: its mail, its missions, tasks and dispatches, and, as proposed below, its reviews and marks.
 
-### Reviews in a fleet
+### Where reviews live
 
-Every daemon has one workspace, and my reviews are in the workspace of the daemon I review on: the one the app talks to.
+Proposed: my reviews and marks live in the archive of the [hub](fleet.md#hub) of the factory of the change.
+[Where reviews live](../open-questions.md#where-reviews-live) is open.
+They were kept in the archive of the daemon I review on, the one the app talks to.
 
-- **All my reviews are there**, whichever [factory](factory.md) owns the change, and also when none does.
-  Review never has to know who owns a change, and I can review with no other machine reachable.
-- **A factory keeps its issues in the workspace of its own daemon.**
-  Several factories on several machines are several workspaces.
-- **A factory on another machine is handed what I decided.**
-  The verdict of a review reaches it with the review itself, over the mesh, and is handed over again until it has arrived.
-  See [verdicts on another machine](../architecture/events.md#verdicts-on-another-machine).
-- **An agent on another machine hears of a review when it is handed over**, as text, through the fleet.
-- **Nothing copies a workspace between machines.**
-
-Whether reviews should rather live next to the factory that owns the change is [open](../open-questions.md#where-reviews-live-with-several-factories).
+- **The factory of a change is the factory of its workspace.**
+  Its hub is the one writer of what review keeps about it, as it is of the rest of that factory's state.
+- **I review from any machine.**
+  The app talks to its [home](fleet.md#home) daemon, which passes each operation of review on to the hub of the factory it concerns.
+- **A verdict and the task it moves are on one machine.**
+  Orchestration of a factory runs on its hub, so a verdict is an event inside that daemon, and crosses no machine.
+- **A hub that does not answer shows its reviews as they last were**, with since when.
+- **An agent on another machine hears of a review as a message of the Walkie Talkie**, which is handed over until it has arrived.
+- **Nothing copies an archive between machines.**
 
 ## Aggregates
 
@@ -390,7 +399,7 @@ A log is small, so loading and saving it whole costs nothing that matters.
   It is dropped some time after its branch is gone, so no log grows for years.
 
 It stops being fine when something writes into a log faster than a person does, or when a branch lives for years and collects reviews all that time.
-Agents that answer in threads, or a factory that writes its own notes there, would be the first.
+Agents that answer in threads, or orchestration that writes its own notes there, would be the first.
 The thread then becomes a root of its own, and the log keeps what must stay together: the reviews, and which of them is the draft.
 Nothing outside review would notice, because the store is the only thing that changes shape.
 
@@ -407,11 +416,16 @@ Decided:
   A branch with no pull request can be unread.
 - Each mark has an event for setting it and one for taking it back, and a finished review is one event, `ChangeReviewed`.
 - komrade is the source of truth for reviews: every review lives in komrade, anchored to commits, and is never posted to a forge.
-- Agents and the factory act on komrade's reviews, not on a forge's.
-- Reviews are kept durably, in the workspace: SQLite for now, behind contracts that one context defines for all stores.
+- Agents and orchestration act on komrade's reviews, not on a forge's.
+- Reviews are kept durably, in the archive: SQLite for now, behind contracts that one context defines for all stores.
 - Looking at changes comes first, and review feedback after it.
+
+Open, and written here as its recommendation says:
+
+- [Where reviews live.](../open-questions.md#where-reviews-live)
+  This document keeps them at the hub of the factory of the change.
+- [The name of the archive.](../open-questions.md#the-name-of-the-archive)
 
 Open:
 
 - [What others wrote on a forge.](../open-questions.md#what-others-wrote-on-a-forge)
-- [Where reviews live with several factories.](../open-questions.md#where-reviews-live-with-several-factories)

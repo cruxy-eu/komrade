@@ -1,0 +1,1682 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>komrade HQ — version 3: factories, workspaces, sessions and Komrades</title>
+<style>
+  :root {
+    --bg: #0e0e10;
+    --panel: #121214;
+    --panel-2: #17171a;
+    --raised: #1c1c20;
+    --hover: #1f2024;
+    --select: #24252b;
+    --line: #232428;
+    --line-2: #2c2d33;
+    --text: #e6e6e9;
+    --text-2: #b4b5bb;
+    --muted: #7d7f87;
+    --faint: #55575e;
+    --accent: #6e79d6;
+    --accent-soft: rgba(110, 121, 214, .16);
+    --green: #4cb782;
+    --green-soft: rgba(76, 183, 130, .14);
+    --red: #eb5757;
+    --red-soft: rgba(235, 87, 87, .14);
+    --orange: #f2994a;
+    --orange-soft: rgba(242, 153, 74, .14);
+    --yellow: #f2c94c;
+    --purple: #a26ef0;
+    --purple-soft: rgba(162, 110, 240, .14);
+    --claude: #c96442;
+    --term: #0a0a0c;
+    --mono: "JetBrains Mono", "SF Mono", ui-monospace, Menlo, monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: #08080a; color: var(--text);
+    font: 13px/1.45 Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    -webkit-font-smoothing: antialiased; }
+  .page { max-width: 1440px; margin: 0 auto; padding: 28px 28px 60px; }
+  .page h1 { font-size: 15px; font-weight: 600; margin: 0 0 4px; }
+  .page p.lead { color: var(--muted); margin: 0 0 18px; }
+  .page code { font-family: var(--mono); font-size: 12px; }
+  .tabs { display: flex; gap: 6px; margin-bottom: 16px; flex-wrap: wrap; }
+  .tabs button { background: var(--panel-2); color: var(--text-2); border: 1px solid var(--line-2);
+    border-radius: 6px; padding: 6px 12px; font: inherit; cursor: pointer; }
+  .tabs button.on { background: var(--accent-soft); color: var(--text); border-color: var(--accent); }
+  .caption { color: var(--muted); margin: 10px 2px 0; max-width: 900px; }
+  .mock { display: none; }
+  .mock.on { display: block; }
+
+  /* window */
+  .win { height: 820px; border: 1px solid var(--line-2); border-radius: 12px; overflow: hidden;
+    background: var(--bg); display: flex; flex-direction: column; position: relative;
+    box-shadow: 0 30px 80px rgba(0,0,0,.5); }
+  .titlebar { height: 38px; flex: none; display: flex; align-items: center; padding: 0 14px;
+    border-bottom: 1px solid var(--line); background: var(--panel); gap: 8px; }
+  .lights { display: flex; gap: 8px; margin-right: 14px; }
+  .lights i { width: 12px; height: 12px; border-radius: 50%; display: block; }
+  .lights i:nth-child(1) { background: #ff5f57; } .lights i:nth-child(2) { background: #febc2e; }
+  .lights i:nth-child(3) { background: #28c840; }
+  .crumbs { color: var(--muted); display: flex; gap: 6px; align-items: center; }
+  .crumbs b { color: var(--text); font-weight: 500; }
+  .titlebar .right { margin-left: auto; display: flex; gap: 10px; align-items: center; color: var(--muted); }
+  .live { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; }
+  .live::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--green);
+    box-shadow: 0 0 0 3px var(--green-soft); }
+  .here { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--muted); }
+  .body { flex: 1; display: flex; min-height: 0; }
+
+  .logo { width: 20px; height: 20px; border-radius: 5px; background: linear-gradient(135deg, #6e79d6, #a26ef0);
+    display: grid; place-items: center; font-size: 11px; font-weight: 700; color: white; flex: none; }
+  .dot { width: 8px; height: 8px; border-radius: 2px; flex: none; }
+  .chip { display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; border: 1px solid var(--line-2);
+    border-radius: 12px; color: var(--text-2); font-size: 12px; white-space: nowrap; }
+  .chip.on { border-color: var(--accent); background: var(--accent-soft); color: var(--text); }
+  .chip.warn { border-color: rgba(242,153,74,.5); background: var(--orange-soft); color: var(--orange); }
+  .prop { display: inline-flex; align-items: center; gap: 6px; padding: 3px 8px; border-radius: 5px; background: var(--raised);
+    color: var(--text-2); font-size: 12px; white-space: nowrap; }
+  .prop.green { background: var(--green-soft); color: var(--green); }
+  .prop.orange { background: var(--orange-soft); color: var(--orange); }
+  .prop.purple { background: var(--purple-soft); color: var(--purple); }
+  .prop.red { background: var(--red-soft); color: var(--red); }
+  .prop.accent { background: var(--accent-soft); color: var(--text); }
+  .kbd { font-family: var(--mono); font-size: 11px; color: var(--muted); border: 1px solid var(--line-2); border-bottom-width: 2px;
+    border-radius: 4px; padding: 0 5px; background: var(--panel-2); }
+  .btn { display: inline-flex; align-items: center; gap: 6px; padding: 5px 11px; border-radius: 6px; border: 1px solid var(--line-2);
+    background: var(--raised); color: var(--text); font-size: 12.5px; white-space: nowrap; }
+  .btn.primary { background: var(--accent); border-color: var(--accent); }
+  .btn.ghost { background: transparent; }
+  .seg { display: inline-flex; border: 1px solid var(--line-2); border-radius: 6px; overflow: hidden; flex: none; }
+  .seg span { padding: 3px 9px; font-size: 12px; color: var(--muted); display: inline-flex; gap: 5px; align-items: center; }
+  .seg span.on { background: var(--select); color: var(--text); }
+  .iconbtn { display: inline-grid; place-items: center; width: 26px; height: 24px; border-radius: 5px; color: var(--muted); border: 1px solid transparent; }
+  .iconbtn.on { color: var(--text); background: var(--select); border-color: var(--line-2); }
+  svg.i { width: 14px; height: 14px; flex: none; }
+  .sb { display: inline-flex; gap: 6px; align-items: center; }
+  .addr { font-family: var(--mono); font-size: 12px; color: var(--text-2); white-space: nowrap; }
+  .addr.me { color: var(--accent); }
+  .mono { font-family: var(--mono); }
+  .add { color: var(--green); } .del { color: var(--red); }
+
+  /* status glyphs: one per session, and the roll-up of a workspace */
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .st { width: 12px; height: 12px; border-radius: 50%; flex: none; position: relative; display: inline-block; }
+  .st.working { border: 2px solid var(--orange); border-top-color: transparent; animation: spin .9s linear infinite; }
+  .st.block { background: var(--red); transform: scale(.75); box-shadow: 0 0 0 3px var(--red-soft); }
+  .st.wait { border: 2px solid var(--accent); }
+  .st.wait::after { content: ""; position: absolute; inset: 2px; border-radius: 50%; background: var(--accent); }
+  .st.done { border: 1.5px solid var(--green); background: var(--green-soft); }
+  .st.done::after { content: ""; position: absolute; left: 3.2px; top: 1.2px; width: 2.6px; height: 5.4px;
+    border: solid var(--green); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
+  .st.idle { border: 1.5px solid var(--faint); }
+  .st.none { visibility: hidden; }
+  .ag { width: 13px; height: 13px; flex: none; }
+  .ag.cl { color: var(--claude); }
+  .ag.cx { color: #c9cbd2; }
+  .ag.kom { color: var(--yellow); }
+  .ag.gone { color: var(--faint); }
+  .shl { width: 13px; flex: none; font-family: var(--mono); font-size: 9.5px; font-weight: 700; color: var(--muted); letter-spacing: -.5px; text-align: center; }
+
+  /* sidebar */
+  .side { width: 300px; flex: none; background: var(--panel); border-right: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
+  .side .sw { height: 40px; flex: none; display: flex; align-items: center; gap: 8px; padding: 0 10px 0 14px; }
+  .side .sw .swn { font-weight: 600; }
+  .side .search { height: 28px; margin: 0 10px 8px; padding: 0 8px; border: 1px solid var(--line-2); border-radius: 6px;
+    color: var(--faint); display: flex; align-items: center; justify-content: space-between; flex: none; }
+  .places { padding: 0 6px 6px; border-bottom: 1px solid var(--line); flex: none; }
+  .places a { height: 24px; display: flex; align-items: center; gap: 9px; padding: 0 8px; border-radius: 5px; color: var(--text-2); }
+  .places a.on { background: var(--select); color: var(--text); }
+  .places a .n { margin-left: auto; color: var(--muted); font-size: 12px; }
+  .places a .n.hot { color: var(--text); background: var(--accent); border-radius: 9px; padding: 0 6px; font-size: 11px; line-height: 16px; }
+  .wtree { flex: 1; overflow: hidden; padding: 2px 0 0; }
+  .fg { height: 24px; display: flex; align-items: center; gap: 7px; padding: 0 14px; font-size: 12.5px; color: var(--text-2); margin-top: 2px; }
+  .fg b { font-weight: 600; color: var(--text); }
+  .fg .al { color: var(--faint); }
+  .fg .cnt { margin-left: auto; color: var(--muted); font-size: 12px; }
+  .wsc { padding: 3px 12px 3px 14px; position: relative; }
+  .wsc.sel { background: var(--select); }
+  .wsc.sel::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 2px; background: var(--accent); }
+  .wsc .wn { height: 20px; display: flex; align-items: center; gap: 7px; white-space: nowrap; }
+  .wsc .nm { color: var(--text-2); overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .wsc.unread > .wn .nm { color: var(--text); font-weight: 600; }
+  .wsc .bdg { margin-left: auto; display: flex; gap: 4px; align-items: center; flex: none; }
+  .wsc .wb { height: 15px; padding-left: 19px; font-family: var(--mono); font-size: 11px; color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 15px; }
+  .sl { height: 20px; display: flex; align-items: center; gap: 6px; padding-left: 19px; font-size: 12px; white-space: nowrap; }
+  .sl .tt { color: var(--muted); overflow: hidden; text-overflow: ellipsis; flex: 1; min-width: 0; }
+  .sl .tt b { color: var(--text-2); font-weight: 500; }
+  .sl.unread .tt { color: var(--text); font-weight: 500; }
+  .sl .md { font-family: var(--mono); font-size: 10.5px; color: var(--faint); flex: none; }
+  .sl .age { color: var(--faint); font-size: 11px; width: 26px; text-align: right; flex: none; font-variant-numeric: tabular-nums; }
+  .mb { font-family: var(--mono); font-size: 10.5px; line-height: 15px; padding: 0 5px; border: 1px solid var(--line-2); border-radius: 4px; color: var(--muted); }
+  .mb.off { border-style: dashed; color: var(--faint); }
+  .prb { display: inline-flex; align-items: center; gap: 3px; font-family: var(--mono); font-size: 10.5px; color: var(--muted); }
+  .prb svg { width: 11px; height: 11px; }
+  .wsc.away { opacity: .48; }
+  .nest { margin-left: 20px; position: relative; }
+  .nest .wsc { padding-left: 14px; }
+  .nest .wsc::after { content: ""; position: absolute; left: 0; top: 0; height: 13px; width: 9px; border-left: 1px solid var(--line-2); border-bottom: 1px solid var(--line-2); }
+  .nest .wsc:not(:last-child)::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; border-left: 1px solid var(--line-2); }
+
+  .side .sw .seg span { padding: 2px 9px; font-size: 11.5px; }
+  .places { display: grid; grid-template-columns: 1fr 1fr; column-gap: 2px; }
+  .places a { height: 22px; white-space: nowrap; gap: 7px; padding: 0 6px; }
+  .places { grid-template-columns: 0.9fr 1.1fr; }
+  .mgrp .cnt { white-space: nowrap; }
+  .mgrp.lost .host { display: none; }
+  .fg { height: 20px; }
+  .wsc { padding-top: 1px; padding-bottom: 1px; }
+  .tree { width: 12px; flex: none; align-self: stretch; position: relative; }
+  .tree::before { content: ""; position: absolute; left: 5px; top: 0; bottom: 0; border-left: 1px solid var(--line-2); }
+  .tree.end::before { bottom: 50%; }
+  .tree::after { content: ""; position: absolute; left: 5px; top: 50%; width: 6px; border-top: 1px solid var(--line-2); }
+  .stk { height: 17px; display: flex; align-items: center; gap: 5px; padding-left: 19px; font-size: 11px; white-space: nowrap; }
+  .stk svg { width: 11px; height: 11px; flex: none; }
+  .stk .pn { font-family: var(--mono); color: var(--muted); }
+  .stk .bn { font-family: var(--mono); color: var(--faint); overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 1; }
+  .stk.co .bn { color: var(--text-2); }
+  .stk .head { font-size: 9.5px; color: #a3abef; border: 1px solid rgba(110,121,214,.5); border-radius: 3px; padding: 0 4px; line-height: 13px; flex: none; }
+  .stk .ud, .lay .ud { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); flex: none; }
+  .nos { height: 15px; padding-left: 19px; font-size: 11px; color: var(--faint); line-height: 15px; white-space: nowrap; }
+  .nos .kbd { font-size: 10px; padding: 0 3px; }
+  .sl .front { font-family: var(--mono); font-size: 10.5px; color: var(--muted); flex: none; }
+  .sl.exited .tt { color: var(--faint); }
+  .other { height: 28px; flex: none; border-top: 1px solid var(--line); display: flex; align-items: center; gap: 7px; padding: 0 14px; color: var(--muted); font-size: 12px; }
+  .other .cnt { margin-left: auto; }
+  .mgrp { height: 24px; display: flex; align-items: center; gap: 7px; padding: 0 14px; font-size: 12.5px; color: var(--text-2); background: var(--panel-2); border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+  .mgrp b { color: var(--text); font-weight: 600; }
+  .mgrp .host { font-family: var(--mono); font-size: 11px; color: var(--faint); }
+  .mgrp .cnt { margin-left: auto; color: var(--muted); font-size: 12px; }
+  .mgrp.lost { opacity: .55; }
+  .mgrp.lost .cnt { color: var(--red); }
+  .fsub { height: 18px; display: flex; align-items: center; gap: 6px; padding: 0 14px 0 16px; font-size: 11.5px; color: var(--muted); }
+  .fsub .dot { width: 6px; height: 6px; }
+  .fsub .cnt { margin-left: auto; color: var(--faint); }
+  .pcol { flex: 1; display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+  .pcol .pane { flex: 1; min-height: 0; }
+  .qbtn { display: inline-flex; gap: 6px; align-items: center; padding: 1px 8px; border: 1px solid var(--line-2); border-radius: 5px; color: var(--muted); font-size: 11.5px; }
+  .qbtn .kbd { font-size: 10px; }
+  .newsess { position: absolute; left: 14px; top: 8px; width: 310px; background: #19191d; border: 1px solid var(--line-2); border-radius: 10px;
+    box-shadow: 0 24px 70px rgba(0,0,0,.6); z-index: 5; overflow: hidden; }
+  .newsess .nh { padding: 10px 12px 6px; font-weight: 600; font-size: 12.5px; display: flex; gap: 6px; align-items: center; }
+  .newsess .nh .right { margin-left: auto; font-weight: 400; color: var(--faint); font-size: 11.5px; font-family: var(--mono); }
+  .newsess .ni { display: flex; gap: 9px; align-items: center; padding: 7px 12px; color: var(--text-2); }
+  .newsess .ni.sel { background: var(--select); color: var(--text); }
+  .newsess .ni small { color: var(--faint); font-size: 11.5px; }
+  .newsess .ni .k { margin-left: auto; }
+  .newsess .nf { border-top: 1px solid var(--line); padding: 7px 12px; color: var(--faint); font-size: 11.5px; display: flex; gap: 12px; }
+  .layers { height: 40px; flex: none; display: flex; align-items: center; gap: 6px; padding: 0 14px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  .layers .lbl { color: var(--faint); font-size: 12px; margin-right: 4px; }
+  .lay { display: inline-flex; gap: 6px; align-items: center; padding: 3px 9px; border: 1px solid var(--line-2); border-radius: 6px; color: var(--text-2); font-size: 12px; }
+  .lay.on { border-color: var(--accent); background: var(--accent-soft); color: var(--text); }
+  .lay .ix { font-family: var(--mono); font-size: 11px; color: var(--muted); }
+  .lay .bn { font-family: var(--mono); font-size: 11px; color: var(--faint); }
+  .lay .co { font-size: 10px; color: #a3abef; border: 1px solid rgba(110,121,214,.5); border-radius: 3px; padding: 0 4px; line-height: 14px; }
+  .lay svg { width: 12px; height: 12px; }
+
+  /* main column */
+  .main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  .strip { height: 46px; flex: none; display: flex; align-items: center; gap: 10px; padding: 0 14px;
+    border-bottom: 1px solid var(--line); background: var(--panel); white-space: nowrap; min-width: 0; }
+  .strip .ttl { font-weight: 600; }
+  .strip .brn { font-family: var(--mono); font-size: 12px; color: var(--muted); }
+  .strip .num { color: var(--muted); }
+  .strip .prt { color: var(--text-2); overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .strip .right { margin-left: auto; display: flex; gap: 8px; align-items: center; flex: none; }
+  .strip .prop { padding: 2px 7px; }
+  .strip .sep { width: 1px; height: 18px; background: var(--line-2); flex: none; }
+  .dtabs { display: flex; gap: 18px; border-bottom: 1px solid var(--line); padding: 0 14px; flex: none; }
+  .dtabs span { padding: 8px 0 9px; color: var(--muted); border-bottom: 2px solid transparent; display: inline-flex; gap: 6px; align-items: center; }
+  .dtabs span.on { color: var(--text); border-color: var(--accent); }
+  .dtabs span em { font-style: normal; color: var(--faint); }
+  .dtabs .right { margin-left: auto; display: flex; gap: 8px; align-items: center; }
+  .work { flex: 1; display: flex; min-height: 0; position: relative; }
+  .hintbar { height: 30px; flex: none; display: flex; align-items: center; gap: 14px; padding: 0 14px; border-top: 1px solid var(--line);
+    background: var(--panel); color: var(--faint); font-size: 12px; white-space: nowrap; overflow: hidden; }
+  .hintbar .right { margin-left: auto; display: flex; gap: 14px; }
+
+  /* terminals */
+  .terms { flex: 1; display: flex; gap: 1px; background: var(--line); min-height: 0; }
+  .pane { display: flex; flex-direction: column; background: var(--term); min-width: 0; }
+  .pane .ph { height: 30px; flex: none; display: flex; align-items: center; gap: 7px; padding: 0 12px; background: var(--panel);
+    border-bottom: 1px solid var(--line); font-size: 12px; white-space: nowrap; }
+  .pane.focus .ph { box-shadow: inset 0 -2px 0 var(--accent); }
+  .pane .ph .md { font-family: var(--mono); font-size: 11px; color: var(--faint); }
+  .pane .ph .right { margin-left: auto; display: flex; gap: 8px; align-items: center; color: var(--faint); font-size: 11.5px; }
+  .tty { flex: 1; padding: 10px 14px; font-family: var(--mono); font-size: 12px; line-height: 18px; white-space: pre; overflow: hidden; color: var(--text-2); }
+  .t-d { color: var(--faint); } .t-m { color: var(--muted); } .t-w { color: var(--text); }
+  .t-g { color: var(--green); } .t-r { color: var(--red); } .t-y { color: var(--yellow); } .t-o { color: var(--orange); }
+  .t-c { color: var(--claude); } .t-b { color: #82aaff; } .t-a { color: var(--accent); } .t-p { color: var(--purple); }
+  .t-bg-g { background: rgba(76,183,130,.12); } .t-bg-r { background: rgba(235,87,87,.12); }
+  .cursor { display: inline-block; width: 7px; height: 14px; background: var(--text-2); vertical-align: -2px; }
+
+  /* changes (v2) */
+  .files { width: 270px; flex: none; border-right: 1px solid var(--line); padding: 10px 6px; font-size: 12.5px; }
+  .files.slim { width: 250px; }
+  .files .fh { display: flex; justify-content: space-between; align-items: center; color: var(--muted); padding: 2px 8px 8px; font-size: 12px; }
+  .file { display: flex; align-items: center; gap: 7px; padding: 4px 8px; border-radius: 5px; color: var(--text-2); white-space: nowrap; }
+  .file.sel { background: var(--select); color: var(--text); }
+  .file.dir { color: var(--muted); }
+  .file .stat { margin-left: auto; font-family: var(--mono); font-size: 11px; }
+  .viewed { width: 12px; height: 12px; border: 1px solid var(--line-2); border-radius: 3px; flex: none; }
+  .viewed.y { background: var(--accent); border-color: var(--accent); }
+  .diff { flex: 1; min-width: 0; overflow: hidden; display: flex; flex-direction: column; }
+  .diffhead { display: flex; align-items: center; gap: 10px; padding: 7px 14px; border-bottom: 1px solid var(--line); background: var(--panel); white-space: nowrap; }
+  .diffhead .fn { font-family: var(--mono); font-size: 12.5px; }
+  .diffhead .right { margin-left: auto; display: flex; gap: 6px; align-items: center; }
+  .code { font-family: var(--mono); font-size: 12px; line-height: 20px; }
+  .ln { display: flex; }
+  .ln .a, .ln .b { width: 44px; flex: none; text-align: right; padding-right: 10px; color: var(--faint); user-select: none; }
+  .ln .s { width: 18px; flex: none; color: var(--faint); text-align: center; }
+  .ln .c { white-space: pre; color: var(--text-2); overflow: hidden; }
+  .ln.plus { background: rgba(76, 183, 130, .09); } .ln.plus .s { color: var(--green); }
+  .ln.minus { background: rgba(235, 87, 87, .09); } .ln.minus .s { color: var(--red); }
+  .ln.hunk { background: var(--accent-soft); color: var(--muted); }
+  .ln.hunk .c { color: var(--muted); }
+  .ln.new-since { box-shadow: inset 2px 0 0 var(--yellow); }
+  .kw { color: #c792ea; } .ty { color: #82aaff; } .stg { color: #c3e88d; } .fnc { color: #ffcb6b; } .cm { color: #636a78; font-style: italic; }
+  .avatar { width: 18px; height: 18px; border-radius: 50%; display: inline-grid; place-items: center; font-size: 9.5px;
+    font-weight: 600; color: #fff; flex: none; }
+  .av-tom { background: #5e6ad2; }
+  .thread { margin: 4px 16px 8px 110px; border: 1px solid var(--line-2); border-radius: 8px; background: var(--panel); font-family: Inter, sans-serif; font-size: 12.5px; }
+  .thread .msg { padding: 9px 12px; display: flex; gap: 9px; border-bottom: 1px solid var(--line); }
+  .thread .who { color: var(--text); font-weight: 500; }
+  .thread .when { color: var(--faint); margin-left: 6px; font-weight: 400; }
+  .thread .txt { color: var(--text-2); margin-top: 2px; line-height: 1.5; }
+  .thread .reply { padding: 8px 12px; display: flex; gap: 8px; align-items: center; }
+  .thread .reply .in { flex: 1; color: var(--faint); border: 1px solid var(--line-2); border-radius: 6px; padding: 5px 9px; }
+
+  /* walkie talkie */
+  .mlist { width: 360px; flex: none; border-right: 1px solid var(--line); display: flex; flex-direction: column; }
+  .listhead { height: 44px; flex: none; display: flex; align-items: center; padding: 0 14px; gap: 8px; border-bottom: 1px solid var(--line); }
+  .listhead .t { font-weight: 600; margin-right: 4px; }
+  .listhead .right { margin-left: auto; display: flex; gap: 6px; align-items: center; }
+  .mrow { padding: 8px 14px 9px 26px; border-bottom: 1px solid var(--line); position: relative; white-space: nowrap; }
+  .mrow.sel { background: var(--select); }
+  .mrow.sel::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 2px; background: var(--accent); }
+  .mrow .ud { position: absolute; left: 11px; top: 14px; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+  .mrow .r1 { display: flex; align-items: center; gap: 7px; }
+  .mrow .subj { color: var(--text-2); overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .mrow.unread .subj { color: var(--text); font-weight: 600; }
+  .mrow .when { margin-left: auto; color: var(--faint); font-size: 11.5px; flex: none; }
+  .mrow .who { font-family: var(--mono); font-size: 11px; color: var(--faint); overflow: hidden; text-overflow: ellipsis; margin-top: 1px; }
+  .mrow .last { color: var(--muted); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; margin-top: 2px; display: flex; gap: 6px; align-items: center; }
+  .mt { display: inline-flex; align-items: center; font-size: 10.5px; font-weight: 500; padding: 0 6px; line-height: 16px; border-radius: 4px; flex: none; letter-spacing: .01em; }
+  .mt.note { background: var(--raised); color: var(--text-2); }
+  .mt.question { background: var(--purple-soft); color: var(--purple); }
+  .mt.answer { background: var(--accent-soft); color: #a3abef; }
+  .mt.escalation { background: var(--orange-soft); color: var(--orange); }
+  .mt.done { background: var(--green-soft); color: var(--green); }
+  .mt.failed { background: var(--red-soft); color: var(--red); }
+  .conv { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  .chead { padding: 14px 22px 12px; border-bottom: 1px solid var(--line); flex: none; }
+  .chead h3 { margin: 0 0 7px; font-size: 15px; font-weight: 600; }
+  .chead .pp { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+  .chead .pp .lbl { color: var(--faint); font-size: 12px; margin-right: 2px; }
+  .msgs { flex: 1; padding: 14px 22px; overflow: hidden; display: flex; flex-direction: column; gap: 10px; }
+  .daysep { color: var(--faint); font-size: 11.5px; display: flex; gap: 10px; align-items: center; }
+  .daysep::after { content: ""; flex: 1; border-top: 1px solid var(--line); }
+  .mm { border: 1px solid var(--line-2); border-radius: 8px; background: var(--panel); flex: none; }
+  .mm .mh { display: flex; gap: 8px; align-items: center; padding: 7px 12px; border-bottom: 1px solid var(--line); font-size: 12.5px; white-space: nowrap; }
+  .mm .mh .to { color: var(--faint); }
+  .mm .mh .when { margin-left: auto; color: var(--faint); font-size: 12px; }
+  .mm .mbd { padding: 9px 12px 10px; color: var(--text-2); line-height: 1.5; }
+  .mm .mbd p { margin: 0 0 6px; }
+  .mm .mbd p:last-child { margin: 0; }
+  .mm .mbd code { font-family: var(--mono); font-size: 11.5px; background: var(--raised); padding: 1px 5px; border-radius: 4px; }
+  .mm.esc { border-color: rgba(242, 153, 74, .45); box-shadow: 0 0 0 3px var(--orange-soft); }
+  .mm.quiet { background: transparent; }
+  .opts2 { display: flex; flex-direction: column; gap: 6px; margin: 9px 0 10px; }
+  .och { display: flex; gap: 10px; align-items: flex-start; padding: 7px 10px; border: 1px solid var(--line-2); border-radius: 7px; }
+  .och.sel { border-color: var(--accent); background: var(--accent-soft); }
+  .och b { font-weight: 500; color: var(--text); }
+  .och small { display: block; color: var(--muted); font-size: 12px; }
+  .abox { display: flex; gap: 8px; align-items: center; }
+  .abox .in { flex: 1; border: 1px solid var(--line-2); border-radius: 6px; padding: 6px 10px; color: var(--text-2); background: var(--bg); }
+  .attach { display: inline-flex; gap: 6px; align-items: center; padding: 3px 9px; border: 1px solid var(--line-2); border-radius: 6px; font-family: var(--mono); font-size: 11.5px; color: var(--text-2); margin-right: 6px; }
+
+  /* board */
+  .bhead { flex: none; display: flex; align-items: center; gap: 10px; padding: 0 16px; height: 50px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  .bhead .t { font-weight: 600; font-size: 14px; }
+  .bhead .right { margin-left: auto; display: flex; gap: 8px; align-items: center; }
+  .bfil { flex: none; display: flex; gap: 6px; align-items: center; padding: 9px 16px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  .bfil .lbl { color: var(--faint); font-size: 12px; margin-right: 2px; }
+  .cols { flex: 1; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; padding: 10px 12px; min-height: 0; }
+  .col { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; display: flex; flex-direction: column; min-width: 0; overflow: hidden; }
+  .colh { padding: 8px 10px; display: flex; gap: 7px; align-items: center; font-weight: 500; font-size: 12.5px; border-bottom: 1px solid var(--line); }
+  .colh .n { color: var(--muted); font-weight: 400; }
+  .colh .right { margin-left: auto; color: var(--faint); font-weight: 400; font-size: 11.5px; }
+  .tc { margin: 7px 7px 0; padding: 8px 9px; background: var(--panel-2); border: 1px solid var(--line-2); border-radius: 7px; font-size: 12.5px; }
+  .tc.dim { opacity: .55; }
+  .tc.mine { border-color: var(--accent); }
+  .tc.bad { border-color: rgba(235, 87, 87, .45); }
+  .tc .tt { color: var(--text); line-height: 1.35; }
+  .tc .r0 { display: flex; gap: 6px; align-items: center; margin-bottom: 4px; }
+  .tc .tid { font-family: var(--mono); font-size: 10.5px; color: var(--faint); }
+  .tc .ms { font-size: 10.5px; color: var(--faint); margin-left: auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tc .meta { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+  .mini { display: inline-flex; gap: 4px; align-items: center; font-size: 11px; padding: 0 6px; line-height: 17px; border-radius: 4px; background: var(--raised); color: var(--text-2); white-space: nowrap; }
+  .mini.orange { background: var(--orange-soft); color: var(--orange); }
+  .mini.red { background: var(--red-soft); color: var(--red); }
+  .mini.green { background: var(--green-soft); color: var(--green); }
+  .mini.accent { background: var(--accent-soft); color: #a3abef; }
+  .mini.muted { background: transparent; border: 1px solid var(--line-2); color: var(--muted); }
+  .mini svg { width: 11px; height: 11px; }
+  .wk { display: flex; gap: 5px; align-items: center; margin-top: 7px; padding-top: 6px; border-top: 1px solid var(--line); font-family: var(--mono); font-size: 10.5px; color: var(--muted); white-space: nowrap; overflow: hidden; }
+  .wk .st { width: 10px; height: 10px; }
+  .wk .ag { width: 11px; height: 11px; }
+
+  /* komrades */
+  .kgrid { flex: 1; display: grid; grid-template-columns: 1fr 1fr; gap: 14px; padding: 14px 16px; min-height: 0; }
+  .kc { border: 1px solid var(--line-2); border-radius: 10px; background: var(--panel); display: flex; flex-direction: column; overflow: hidden; min-width: 0; }
+  .kc .khead { display: flex; gap: 12px; align-items: center; padding: 14px 16px; border-bottom: 1px solid var(--line); }
+  .kav { width: 38px; height: 38px; border-radius: 10px; display: grid; place-items: center; flex: none; }
+  .kav svg { width: 20px; height: 20px; }
+  .kc .kname { font-size: 16px; font-weight: 600; display: flex; gap: 8px; align-items: center; }
+  .kc .kstat { color: var(--muted); font-size: 12.5px; display: flex; gap: 6px; align-items: center; margin-top: 2px; white-space: nowrap; }
+  .kc .khead .right { margin-left: auto; display: flex; gap: 6px; }
+  .kc .kbody { padding: 8px 16px 4px; }
+  .kr { display: flex; gap: 12px; padding: 6px 0; border-bottom: 1px solid var(--line); align-items: flex-start; }
+  .kr:last-child { border-bottom: 0; }
+  .kr .k { width: 104px; flex: none; color: var(--muted); font-size: 12.5px; padding-top: 1px; }
+  .kr .v { flex: 1; display: flex; flex-wrap: wrap; gap: 5px; align-items: center; color: var(--text-2); min-width: 0; }
+  .mis { display: flex; gap: 8px; align-items: center; width: 100%; white-space: nowrap; }
+  .mis .mtl { color: var(--text); }
+  .mis .right { margin-left: auto; color: var(--muted); font-size: 12px; display: flex; gap: 8px; align-items: center; }
+  .bar { width: 64px; height: 4px; border-radius: 2px; background: var(--line-2); overflow: hidden; flex: none; }
+  .bar i { display: block; height: 100%; background: var(--accent); }
+  .bar.green i { background: var(--green); } .bar.orange i { background: var(--orange); }
+  .kc .ksec { padding: 10px 16px 4px; color: var(--faint); font-size: 11.5px; font-weight: 500; border-top: 1px solid var(--line); }
+  .kact { padding: 0 16px 10px; flex: 1; overflow: hidden; }
+  .ka { display: flex; gap: 10px; align-items: center; padding: 4px 0; font-size: 12.5px; color: var(--text-2); white-space: nowrap; }
+  .ka .tm { font-family: var(--mono); font-size: 11px; color: var(--faint); width: 40px; flex: none; }
+  .ka .x { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+
+  /* journal */
+  .jfil { flex: none; display: flex; gap: 6px; align-items: center; padding: 0 16px; height: 46px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  .jfil .words { flex: 1; max-width: 300px; margin-left: 6px; border: 1px solid var(--line-2); border-radius: 6px; padding: 3px 9px; color: var(--faint); display: flex; gap: 6px; align-items: center; }
+  .jfil .right { margin-left: auto; display: flex; gap: 10px; align-items: center; }
+  .budget { flex: none; display: flex; gap: 12px; align-items: center; padding: 0 16px; height: 38px; border-bottom: 1px solid var(--line); background: var(--panel); font-size: 12.5px; color: var(--text-2); white-space: nowrap; }
+  .budget .b { color: var(--faint); }
+  .budget .gauge { width: 140px; height: 5px; border-radius: 3px; background: var(--line-2); overflow: hidden; }
+  .budget .gauge i { display: block; height: 100%; width: 98.9%; background: var(--green); }
+  .jt { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 12.5px; }
+  .jt th { text-align: left; font-weight: 500; color: var(--faint); font-size: 11.5px; padding: 7px 10px; border-bottom: 1px solid var(--line); background: var(--panel-2); }
+  .jt td { padding: 0 10px; height: 32px; border-bottom: 1px solid var(--line); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--text-2); }
+  .jt td.tm { font-family: var(--mono); font-size: 11.5px; color: var(--muted); }
+  .jt td.mc { font-family: var(--mono); font-size: 11.5px; color: var(--muted); }
+  .jt td.dt { color: var(--muted); }
+  .jt tr.fresh td { background: rgba(110, 121, 214, .05); }
+  .jt tr.warnrow td { background: rgba(235, 87, 87, .05); }
+  .actor { display: inline-flex; gap: 6px; align-items: center; }
+  .kind { display: inline-flex; font-size: 10.5px; padding: 0 6px; line-height: 16px; border-radius: 4px; background: var(--raised); color: var(--text-2); }
+  .kind.machine { background: var(--red-soft); color: var(--red); }
+  .kind.gate { background: var(--orange-soft); color: var(--orange); }
+  .kind.mail { background: var(--purple-soft); color: var(--purple); }
+  .kind.task { background: var(--accent-soft); color: #a3abef; }
+  .kind.github { background: var(--green-soft); color: var(--green); }
+
+  /* fleet */
+  .ft { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 12.5px; }
+  .ft th { text-align: left; font-weight: 500; color: var(--faint); font-size: 11.5px; padding: 8px 12px; border-bottom: 1px solid var(--line); background: var(--panel-2); }
+  .ft td { padding: 10px 12px; border-bottom: 1px solid var(--line); vertical-align: top; color: var(--text-2); }
+  .ft tr.sel td { background: var(--select); }
+  .ft tr.sel td:first-child { box-shadow: inset 2px 0 0 var(--accent); }
+  .ft tr.down td { color: var(--faint); }
+  .mname { display: flex; gap: 8px; align-items: center; font-weight: 600; color: var(--text); font-size: 13.5px; }
+  .ft tr.down .mname { color: var(--muted); }
+  .sub2 { color: var(--faint); font-size: 11.5px; margin-top: 2px; font-family: var(--mono); }
+  .cap { display: flex; gap: 8px; align-items: center; white-space: nowrap; }
+  .cap .bar { width: 90px; }
+  .reach { display: inline-flex; gap: 6px; align-items: center; white-space: nowrap; }
+  .reach::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--green); box-shadow: 0 0 0 3px var(--green-soft); }
+  .reach.no::before { background: var(--red); box-shadow: 0 0 0 3px var(--red-soft); }
+  .stack-chips { display: flex; gap: 4px; flex-wrap: wrap; }
+  .mdetail { flex: 1; display: grid; grid-template-columns: 1.35fr 1fr; gap: 14px; padding: 14px 16px; min-height: 0; }
+  .panel { border: 1px solid var(--line-2); border-radius: 9px; background: var(--panel); overflow: hidden; display: flex; flex-direction: column; }
+  .panel .ph2 { padding: 9px 12px; border-bottom: 1px solid var(--line); display: flex; gap: 8px; align-items: center; font-weight: 500; }
+  .panel .ph2 .right { margin-left: auto; color: var(--muted); font-weight: 400; font-size: 12px; }
+  .panel .pr2 { padding: 7px 12px; border-bottom: 1px solid var(--line); display: flex; gap: 8px; align-items: center; white-space: nowrap; color: var(--text-2); }
+  .panel .pr2:last-child { border-bottom: 0; }
+  .panel .pr2 .right { margin-left: auto; color: var(--muted); font-size: 12px; display: flex; gap: 8px; align-items: center; }
+  .panel .pr2.indent { padding-left: 32px; }
+
+  /* dialog */
+  .scrim { position: absolute; inset: 38px 0 0 0; background: rgba(5, 5, 7, .62); display: flex; justify-content: center; padding-top: 54px; }
+  .dialog { width: 640px; height: max-content; background: #19191d; border: 1px solid var(--line-2); border-radius: 12px;
+    box-shadow: 0 24px 70px rgba(0,0,0,.6); overflow: hidden; }
+  .dialog .dh { padding: 14px 18px 10px; display: flex; align-items: center; gap: 10px; }
+  .dialog .dh b { font-size: 14px; font-weight: 600; }
+  .dialog .dh .right { margin-left: auto; color: var(--faint); font-size: 12px; }
+  .fr { display: grid; grid-template-columns: 108px 1fr; gap: 12px; padding: 7px 18px; align-items: center; }
+  .fr.top { align-items: start; }
+  .fr .fl { color: var(--muted); font-size: 12.5px; }
+  .fr.top .fl { padding-top: 6px; }
+  .field { border: 1px solid var(--line-2); border-radius: 6px; padding: 5px 10px; background: var(--panel); color: var(--text-2); display: flex; gap: 8px; align-items: center; white-space: nowrap; }
+  .field.focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); color: var(--text); }
+  .field.big { min-height: 58px; align-items: flex-start; white-space: normal; line-height: 1.5; }
+  .field .caret { display: inline-block; width: 1px; height: 15px; background: var(--accent); vertical-align: -3px; }
+  .field .hint { margin-left: auto; color: var(--faint); font-size: 11.5px; }
+  .field.mono { font-family: var(--mono); font-size: 12px; }
+  .cbs { display: flex; gap: 14px; flex-wrap: wrap; }
+  .cbl { display: inline-flex; gap: 7px; align-items: center; color: var(--text-2); }
+  .cb { width: 13px; height: 13px; border-radius: 3px; border: 1px solid var(--line-2); flex: none; position: relative; }
+  .cb.y { background: var(--accent); border-color: var(--accent); }
+  .cb.y::after { content: ""; position: absolute; left: 3.5px; top: 1px; width: 3px; height: 6px; border: solid #fff; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
+  .pick { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+  .pk { border: 1px solid var(--line-2); border-radius: 7px; padding: 6px 9px; color: var(--text-2); }
+  .pk.sel { border-color: var(--accent); background: var(--accent-soft); color: var(--text); }
+  .pk.off { opacity: .45; border-style: dashed; }
+  .pk b { font-weight: 500; display: flex; gap: 6px; align-items: center; }
+  .pk small { display: block; color: var(--muted); font-size: 11.5px; white-space: nowrap; }
+  .dialog .df { border-top: 1px solid var(--line); margin-top: 8px; padding: 10px 18px; display: flex; gap: 8px; align-items: center; }
+  .dialog .df .hint { margin-right: auto; color: var(--faint); font-size: 12px; }
+</style>
+</head>
+<body>
+
+<svg width="0" height="0" style="position:absolute">
+  <defs>
+    <symbol id="i-pr" viewBox="0 0 16 16"><circle cx="4" cy="3.5" r="1.8" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="4" cy="12.5" r="1.8" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="12" cy="12.5" r="1.8" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M4 5.3v5.4M12 10.7V6.5a2 2 0 0 0-2-2H7.5" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M9 2.8 7.3 4.5 9 6.2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-check" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.3" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="m5.3 8.2 1.9 1.9 3.6-3.8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-x" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.3" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="m5.8 5.8 4.4 4.4m0-4.4-4.4 4.4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></symbol>
+    <symbol id="i-run" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.3" fill="none" stroke="currentColor" stroke-width="1.4" stroke-dasharray="3 2.2"/><circle cx="8" cy="8" r="2" fill="currentColor"/></symbol>
+    <symbol id="i-inbox" viewBox="0 0 16 16"><path d="M2 9.5 3.7 3.4A1 1 0 0 1 4.7 2.7h6.6a1 1 0 0 1 1 .7L14 9.5v3a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1z M2 9.5h3.5l1 1.6h3l1-1.6H14" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></symbol>
+    <symbol id="i-stack" viewBox="0 0 16 16"><path d="m8 2 6 3-6 3-6-3z M2 8l6 3 6-3 M2 11l6 3 6-3" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></symbol>
+    <symbol id="i-term" viewBox="0 0 16 16"><rect x="1.8" y="2.8" width="12.4" height="10.4" rx="1.8" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="m4.5 6.3 2 1.7-2 1.7M8 10h3.5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-branch" viewBox="0 0 16 16"><circle cx="4.5" cy="3.5" r="1.7" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="4.5" cy="12.5" r="1.7" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="11.5" cy="5" r="1.7" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M4.5 5.2v5.6M11.5 6.7c0 3-7 2.5-7 4.1" fill="none" stroke="currentColor" stroke-width="1.3"/></symbol>
+    <symbol id="i-file" viewBox="0 0 16 16"><path d="M4 1.8h5l3 3v9.4H4z M9 1.8v3h3" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></symbol>
+    <symbol id="i-chev" viewBox="0 0 16 16"><path d="m6 4 4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-chevd" viewBox="0 0 16 16"><path d="m4 6 4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-search" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="m10.5 10.5 3 3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></symbol>
+    <symbol id="i-filter" viewBox="0 0 16 16"><path d="M2.5 4h11M4.5 8h7M6.5 12h3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 16 16"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></symbol>
+    <symbol id="i-split" viewBox="0 0 16 16"><rect x="1.8" y="2.8" width="12.4" height="10.4" rx="1.8" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M8 2.8v10.4" stroke="currentColor" stroke-width="1.3"/></symbol>
+    <symbol id="i-walkie" viewBox="0 0 16 16"><rect x="4" y="5" width="8" height="9.5" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M10 5V1.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><path d="M6 8h4M6 10.2h4" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></symbol>
+    <symbol id="i-board" viewBox="0 0 16 16"><rect x="1.8" y="2.5" width="3.4" height="11" rx="1" fill="none" stroke="currentColor" stroke-width="1.3"/><rect x="6.3" y="2.5" width="3.4" height="7.5" rx="1" fill="none" stroke="currentColor" stroke-width="1.3"/><rect x="10.8" y="2.5" width="3.4" height="9.2" rx="1" fill="none" stroke="currentColor" stroke-width="1.3"/></symbol>
+    <symbol id="i-journal" viewBox="0 0 16 16"><circle cx="3" cy="4" r="1" fill="currentColor"/><circle cx="3" cy="8" r="1" fill="currentColor"/><circle cx="3" cy="12" r="1" fill="currentColor"/><path d="M6 4h8M6 8h8M6 12h5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></symbol>
+    <symbol id="i-fleet" viewBox="0 0 16 16"><rect x="2" y="2.5" width="12" height="4.5" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.3"/><rect x="2" y="9" width="12" height="4.5" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="4.7" cy="4.75" r=".8" fill="currentColor"/><circle cx="4.7" cy="11.25" r=".8" fill="currentColor"/></symbol>
+    <symbol id="i-laptop" viewBox="0 0 16 16"><rect x="3" y="3" width="10" height="7.5" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M1.5 12.8h13" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></symbol>
+    <symbol id="i-gate" viewBox="0 0 16 16"><path d="M3 14V4.5L8 2l5 2.5V14" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M6 14V8.5h4V14" fill="none" stroke="currentColor" stroke-width="1.3"/></symbol>
+    <symbol id="i-clip" viewBox="0 0 16 16"><path d="M10.5 4.5 5.6 9.4a1.4 1.4 0 0 0 2 2l5.2-5.2a2.8 2.8 0 0 0-4-4L3.6 7.4a4.2 4.2 0 0 0 6 6l4-4" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.3" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M8 4.5V8l2.4 1.6" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></symbol>
+    <!-- agents -->
+    <symbol id="i-claude" viewBox="0 0 16 16"><g stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M8 1.6v4.1M8 10.3v4.1M1.6 8h4.1M10.3 8h4.1M3.5 3.5l2.9 2.9M9.6 9.6l2.9 2.9M12.5 3.5 9.6 6.4M6.4 9.6l-2.9 2.9"/></g></symbol>
+    <symbol id="i-codex" viewBox="0 0 16 16"><path d="M8 1.6 13.6 4.8v6.4L8 14.4 2.4 11.2V4.8z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M8 5.2 10.4 6.6v2.8L8 10.8 5.6 9.4V6.6z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></symbol>
+    <symbol id="i-star" viewBox="0 0 16 16"><path d="m8 1.8 1.85 3.95 4.3.5-3.2 2.95.87 4.25L8 11.3l-3.82 2.15.87-4.25-3.2-2.95 4.3-.5z" fill="currentColor"/></symbol>
+  </defs>
+</svg>
+
+<div class="page">
+  <h1>komrade HQ — version 3: factories, workspaces, sessions and Komrades</h1>
+  <p class="lead">One sidebar on every screen, grouped by factory and never by machine. A workspace holds its sessions, and HQ shows them as terminals. Komrades, mail, the board, the journal and the fleet each get a place of their own. Version 2 is in <code>docs/specs/pr-review-v2.html</code>.</p>
+
+  <div class="tabs">
+    <button data-m="s1" class="on">1 · Terminal</button>
+    <button data-m="sm">2 · Grouped by machine</button>
+    <button data-m="s2">3 · Changes</button>
+    <button data-m="s3">4 · Walkie Talkie</button>
+    <button data-m="s4">5 · Board</button>
+    <button data-m="s5">6 · Komrades</button>
+    <button data-m="s6">7 · Journal</button>
+    <button data-m="s7">8 · Fleet</button>
+    <button data-m="s8">9 · New workspace</button>
+  </div>
+
+  <!-- ============ 1. TERMINAL ============ -->
+  <section class="mock on" id="s1">
+    <div class="win">
+      <div class="titlebar">
+        <div class="lights"><i></i><i></i><i></i></div>
+        <div class="crumbs"><span>komrade</span><svg class="i"><use href="#i-chev"/></svg><span>fix-inbox</span><svg class="i"><use href="#i-chev"/></svg><b>Terminals</b></div>
+        <div class="right"><span class="live" style="margin-left:6px">Live</span></div>
+      </div>
+      <div class="body">
+        <aside class="side">
+          <div class="sw"><span class="logo">k</span><div class="seg"><span class="on">Factories</span><span>Machines</span></div><span class="iconbtn" style="margin-left:auto" title="New workspace  N"><svg class="i"><use href="#i-plus"/></svg></span></div>
+          <div class="search"><span class="sb"><svg class="i"><use href="#i-search"/></svg>Search</span><span class="kbd">/</span></div>
+          <nav class="places">
+          <a><svg class="i"><use href="#i-inbox"/></svg>Needs me<span class="n hot">3</span></a>
+          <a><svg class="i"><use href="#i-walkie"/></svg>Walkie Talkie<span class="n hot">2</span></a>
+          <a><svg class="i"><use href="#i-board"/></svg>Board<span class="n">2 ready</span></a>
+          <a><svg class="i"><use href="#i-star"/></svg>Komrades<span class="n">2</span></a>
+          <a><svg class="i"><use href="#i-journal"/></svg>Journal</a>
+          <a><svg class="i"><use href="#i-fleet"/></svg>Fleet<span class="n">3</span></a>
+          </nav><div class="wtree">
+          <div class="fg"><span class="dot" style="background:#6e79d6"></span><b>komrade</b><span class="al">kp</span><span class="cnt">5</span></div>
+          <div class="wsc unread sel"><div class="wn"><span class="st working"></span><span class="nm">fix-inbox</span><span class="bdg"><span class="prb"><svg><use href="#i-stack"/></svg>2/3</span></span></div><div class="wb">fix/inbox-selection</div><div class="stk"><span class="tree"></span><svg style="color:var(--green)"><use href="#i-pr"/></svg><span class="pn">#129</span><span class="bn">fix/inbox-rowid</span><svg style="color:var(--green)"><use href="#i-check"/></svg></div><div class="stk co"><span class="tree"></span><svg style="color:var(--green)"><use href="#i-pr"/></svg><span class="pn">#131</span><span class="bn">fix/inbox-selection</span><span class="head">checked out</span><svg style="color:var(--green)"><use href="#i-check"/></svg></div><div class="stk"><span class="tree end"></span><svg style="color:var(--muted)"><use href="#i-pr"/></svg><span class="pn">#133</span><span class="bn">fix/inbox-tests</span><span class="ud"></span><svg style="color:var(--yellow)"><use href="#i-run"/></svg></div><div class="sl"><span class="st working"></span><svg class="ag cl"><use href="#i-claude"/></svg><span class="tt">Keep the selection on resync</span><span class="md">opus-5.5</span><span class="age">12m</span></div><div class="sl exited"><span class="st none"></span><svg class="ag cl gone"><use href="#i-claude"/></svg><span class="tt">Write the regression test</span><span class="md">exited</span><span class="age">4m</span></div><div class="sl"><span class="st none"></span><span class="shl">&gt;_</span><span class="tt">terminal</span><span class="front">cargo test</span><span class="age">2h</span></div></div>
+          <div class="wsc"><div class="wn"><span class="st working"></span><span class="nm">journal-first-slice</span><span class="bdg"><span class="mb">3 repos</span></span></div><div class="wb">feat/journal</div><div class="sl"><span class="st working"></span><svg class="ag kom"><use href="#i-star"/></svg><span class="tt"><b>yuri</b> · Mission: the journal</span><span class="md">opus-5.5</span><span class="age">now</span></div></div>
+          <div class="nest"><div class="wsc unread"><div class="wn"><span class="st wait"></span><span class="nm">journal-core</span><span class="bdg"></span></div><div class="wb">feat/journal-core</div><div class="sl unread"><span class="st wait"></span><svg class="ag cl"><use href="#i-claude"/></svg><span class="tt">worker · journal core</span><span class="md">opus-5.5</span><span class="age">55m</span></div></div><div class="wsc"><div class="wn"><span class="st block"></span><span class="nm">journal-store</span><span class="bdg"><span class="prb">2 of 3</span></span></div><div class="wb">feat/journal-store</div><div class="sl"><span class="st block"></span><svg class="ag cx"><use href="#i-codex"/></svg><span class="tt">worker · journal store</span><span class="md">gpt-6</span><span class="age">2m</span></div></div></div>
+          <div class="wsc"><div class="wn"><span class="st idle"></span><span class="nm">main</span><span class="bdg"><span class="prb">primary</span></span></div><div class="wb">main</div><div class="nos">no session · <span class="kbd">⏎</span> terminal · <span class="kbd">A</span> agent</div></div>
+          <div class="fg"><span class="dot" style="background:#4cb782"></span><b>gmq</b><span class="al">gaslightmq</span><span class="cnt">2</span></div>
+          <div class="wsc"><div class="wn"><span class="st block"></span><span class="nm">kafka-4-upgrade</span><span class="bdg"></span></div><div class="wb">chore/kafka-4</div><div class="sl"><span class="st block"></span><svg class="ag cx"><use href="#i-codex"/></svg><span class="tt">Bump the broker to Kafka 4.1</span><span class="md">gpt-6</span><span class="age">9m</span></div><div class="sl"><span class="st none"></span><span class="shl">&gt;_</span><span class="tt">dev server</span><span class="front">docker compose up</span><span class="age">40m</span></div></div>
+          <div class="wsc away"><div class="wn"><span class="st idle"></span><span class="nm">lie-per-partition</span><span class="bdg"></span></div><div class="wb">feat/lie-per-partition · as of 14:02</div></div>
+          <div class="fg"><span class="dot" style="background:#f2994a"></span><b>notes</b><span class="cnt">1</span></div>
+          <div class="wsc"><div class="wn"><span class="st idle"></span><span class="nm">main</span><span class="bdg"><span class="prb">primary</span></span></div><div class="wb">main</div><div class="nos">no session · <span class="kbd">⏎</span> terminal · <span class="kbd">A</span> agent</div></div>
+          </div>
+          <div class="other"><svg class="i"><use href="#i-chev"/></svg><span class="shl">&gt;_</span>Other tmux sessions<span class="cnt">2</span></div>
+          </aside>
+        <div class="main">
+          <div class="strip">
+            <span class="st working"></span>
+            <span class="ttl">komrade/fix-inbox</span>
+            <span class="brn">fix/inbox-selection</span>
+            <span class="sep"></span>
+            <svg class="i" style="color:var(--green)"><use href="#i-pr"/></svg><span class="num">#131</span>
+            <span class="prt">fix(hq): keep the selection on its row through a resync</span>
+            <div class="right">
+              <span class="prop green"><svg class="i"><use href="#i-check"/></svg>9/9</span>
+              <span class="prop"><svg class="i"><use href="#i-stack"/></svg>2/3</span>
+                            <span class="prop"><svg class="i"><use href="#i-term"/></svg>3 sessions</span>
+            </div>
+          </div>
+          <div class="dtabs">
+            <span class="on"><svg class="i"><use href="#i-term"/></svg>Terminals <em>3</em></span>
+            <span>Changes <em>6</em></span>
+            <span>Walkie Talkie <em>1</em></span>
+            <span>Tasks <em>1</em></span>
+            <div class="right"><span class="iconbtn" title="New session  ⌘T"><svg class="i"><use href="#i-plus"/></svg></span><span class="iconbtn on" title="Split  ⌘D"><svg class="i"><use href="#i-split"/></svg></span></div>
+          </div>
+          <div class="work">
+            <div class="terms">
+              <div class="pane focus" style="flex:1.3">
+                <div class="ph"><span class="st working"></span><svg class="ag cl"><use href="#i-claude"/></svg><span class="addr">claude@komrade/fix-inbox</span><span class="md">Claude Code · opus-5.5</span><div class="right"><span>working 2m</span><span class="kbd">⌘1</span></div></div>
+<div class="tty"><span class="t-w">&gt; Keep the selection on its row when review sends a resync.</span>
+<span class="t-w">  The row id is stable; its position in the list is not.</span>
+
+<span class="t-w">⏺</span> I'll look at how InboxState applies a resync first.
+
+<span class="t-g">⏺</span> <span class="t-w">Search</span>(pattern: "Resync", path: "crates/komrade_hq/komrade_hq_inbox")
+<span class="t-d">  ⎿  Found 2 files</span>
+
+<span class="t-g">⏺</span> <span class="t-w">Read</span>(crates/komrade_hq/komrade_hq_inbox/src/state.rs)
+<span class="t-d">  ⎿  Read 418 lines</span>
+
+<span class="t-w">⏺</span> apply_resync swaps the whole inbox and puts the selection back on
+  the first row. It should remember the selected RowId and find it again.
+
+<span class="t-g">⏺</span> <span class="t-w">Update</span>(crates/komrade_hq/komrade_hq_inbox/src/state.rs)
+<span class="t-d">  ⎿  Updated state.rs with 7 additions and 2 removals</span>
+<span class="t-d">      202</span>       fn apply_resync(&amp;mut self, inbox: Inbox, revision: Revision) {
+<span class="t-bg-r"><span class="t-d">      203</span> <span class="t-r">-</span>         self.inbox = inbox;                                           </span>
+<span class="t-bg-r"><span class="t-d">      204</span> <span class="t-r">-</span>         self.selected = 0;                                            </span>
+<span class="t-bg-g"><span class="t-d">      203</span> <span class="t-g">+</span>         let kept = self.selected_row();                               </span>
+<span class="t-bg-g"><span class="t-d">      204</span> <span class="t-g">+</span>         self.inbox = inbox;                                           </span>
+<span class="t-bg-g"><span class="t-d">      205</span> <span class="t-g">+</span>         self.selected = kept                                          </span>
+<span class="t-bg-g"><span class="t-d">      206</span> <span class="t-g">+</span>             .and_then(|row| self.position_of(&amp;row))                     </span>
+<span class="t-bg-g"><span class="t-d">      207</span> <span class="t-g">+</span>             .unwrap_or(0);                                            </span>
+
+<span class="t-g">⏺</span> <span class="t-w">Bash</span>(cargo check -p komrade_hq_inbox)
+<span class="t-d">  ⎿  Finished `dev` profile [unoptimized + debuginfo] in 6.41s</span>
+
+<span class="t-w">⏺</span> Now a test: a resync that moves the selected row two places down.
+
+<span class="t-y">⏺</span> <span class="t-w">Update</span>(crates/komrade_hq/komrade_hq_inbox/src/state.rs)
+<span class="t-d">  ⎿  Updating…</span>
+
+<span class="t-c">✻ Writing the test… </span><span class="t-d">(1m 12s · ↑ 3.4k tokens · esc to interrupt)</span>
+
+<span class="t-d">─────────────────────────────────────────────────────────────────────────────────────</span>
+<span class="t-w">&gt;</span> <span class="cursor" style="opacity:.35"></span>
+<span class="t-d">─────────────────────────────────────────────────────────────────────────────────────</span>
+<span class="t-d">  </span><span class="t-p">⏵⏵ accept edits on</span><span class="t-d"> (shift+tab to cycle)</span></div>
+              </div>
+              <div class="pcol">
+              <div class="pane">
+                <div class="ph"><span class="shl">&gt;_</span><span class="addr">terminal@komrade/fix-inbox</span><span class="md">· zsh</span><span class="md" style="color:var(--muted)">cargo test</span><div class="right"><span class="qbtn">Start an agent here <span class="kbd">⌘⇧A</span></span><span class="kbd">⌘3</span></div></div>
+<div class="tty"><span class="t-b">~/factories/komrade/fix-inbox</span> <span class="t-p">fix/inbox-selection</span><span class="t-y">*</span>
+<span class="t-g">❯</span> <span class="t-w">cargo test -p komrade_hq_inbox</span>
+<span class="t-g">   Compiling</span> komrade_hq_inbox v0.1.0 (crates/komrade_hq/komrade_hq_inbox)
+<span class="t-g">    Finished</span> `test` profile [unoptimized + debuginfo] target(s) in 9.12s
+<span class="t-g">     Running</span> unittests src/lib.rs (target/debug/deps/komrade_hq_inbox-3f9a2c1d)
+
+running 41 tests
+test filter::tests::a_stack_stays_whole ... <span class="t-g">ok</span>
+test filter::tests::words_match_in_any_order ... <span class="t-g">ok</span>
+test state::tests::a_change_older_than_the_inbox_is_dropped ... <span class="t-g">ok</span>
+test state::tests::a_resync_keeps_the_selected_row ... <span class="t-g">ok</span>
+test state::tests::a_resync_without_the_row_selects_the_next ... <span class="t-g">ok</span>
+test state::tests::the_selection_follows_its_row_through_a_change ... <span class="t-g">ok</span>
+test view::tests::a_stack_is_drawn_under_its_row ...</div>
+              </div>
+              <div class="pane">
+                <div class="ph"><svg class="ag cl gone"><use href="#i-claude"/></svg><span class="addr">claude-2@komrade/fix-inbox</span><span class="md">claude exited 4m ago · <span class="kbd">⏎</span> resume</span><div class="right"><span class="kbd">⌘2</span></div></div>
+<div class="tty"><span class="t-w">⏺</span> Wrote tests/resync.rs: a resync that moves the selected row, and one
+  that removes it. Both fail on main and pass on this branch.
+
+<span class="t-g">⏺</span> <span class="t-w">SendMail</span>(to: "tom", type: "done", outcome: "succeeded")
+<span class="t-d">  ⎿  Sent to tom</span>
+
+<span class="t-w">&gt; /exit</span>
+<span class="t-d">  ⎿  Goodbye!</span>
+
+<span class="t-d">Resume this session with: claude --resume 7c41e0b2</span>
+
+<span class="t-b">~/factories/komrade/fix-inbox</span> <span class="t-p">fix/inbox-selection</span><span class="t-y">*</span>
+<span class="t-g">❯</span> <span class="cursor"></span></div>
+              </div>
+            </div>
+            </div>
+          </div>
+          <div class="hintbar">
+            <span class="sb"><span class="kbd">⌘T</span> new session</span>
+            <span class="sb"><span class="kbd">⌘1..9</span> session</span>
+            <span class="sb"><span class="kbd">⌘D</span> split</span>
+            <span class="sb"><span class="kbd">⌘K</span> palette</span>
+            <span class="sb"><span class="kbd">N</span> new workspace</span>
+            <span class="sb"><span class="kbd">M</span> mail</span>
+            <div class="right"><span class="sb"><span class="kbd">⌃`</span> leave the terminal</span><span class="sb"><span class="kbd">⌘[</span><span class="kbd">⌘]</span> workspace</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <p class="caption">The sidebar replaces v2's inbox: workspaces grouped by factory, each with its branch and one line per session (status glyph, agent, title, model, age), and the selected workspace's sessions run as panes inside HQ. Machines are hidden here; a workspace whose machine does not answer is only greyed "as of 14:02". A session is a plain terminal that an agent may occupy: <code>terminal</code> shows what runs in front, and <code>claude-2</code>'s agent exited, so its pane is back at the prompt with <span class="kbd">⏎</span> resume. A workspace can have no session (<code>main</code>), tmux sessions outside every workspace sit under "Other tmux sessions", and <code>fix-inbox</code>'s worktree carries a stack of three branches, the second checked out.</p>
+  </section>
+
+  <section class="mock" id="sm">
+    <div class="win">
+      <div class="titlebar">
+        <div class="lights"><i></i><i></i><i></i></div>
+        <div class="crumbs"><span>komrade</span><svg class="i"><use href="#i-chev"/></svg><span>fix-inbox</span><svg class="i"><use href="#i-chev"/></svg><b>Terminals</b></div>
+        <div class="right"><span class="live" style="margin-left:6px">Live</span></div>
+      </div>
+      <div class="body">
+        <aside class="side">
+          <div class="sw"><span class="logo">k</span><div class="seg"><span>Factories</span><span class="on">Machines</span></div><span class="iconbtn" style="margin-left:auto" title="New workspace  N"><svg class="i"><use href="#i-plus"/></svg></span></div>
+          <div class="search"><span class="sb"><svg class="i"><use href="#i-search"/></svg>Search</span><span class="kbd">/</span></div>
+          <nav class="places">
+          <a><svg class="i"><use href="#i-inbox"/></svg>Needs me<span class="n hot">3</span></a>
+          <a><svg class="i"><use href="#i-walkie"/></svg>Walkie Talkie<span class="n hot">2</span></a>
+          <a><svg class="i"><use href="#i-board"/></svg>Board<span class="n">2 ready</span></a>
+          <a><svg class="i"><use href="#i-star"/></svg>Komrades<span class="n">2</span></a>
+          <a><svg class="i"><use href="#i-journal"/></svg>Journal</a>
+          <a><svg class="i"><use href="#i-fleet"/></svg>Fleet<span class="n">3</span></a>
+          </nav><div class="wtree">
+          <div class="mgrp"><svg class="i"><use href="#i-laptop"/></svg><b>laptop</b><span class="host">laptop.local</span><span class="cnt">4</span></div>
+          <div class="fsub"><span class="dot" style="background:#6e79d6"></span>komrade<span class="cnt">3</span></div>
+          <div class="wsc unread sel"><div class="wn"><span class="st working"></span><span class="nm">fix-inbox</span><span class="bdg"><span class="prb"><svg><use href="#i-stack"/></svg>2/3</span></span></div><div class="wb">fix/inbox-selection</div><div class="sl"><span class="st working"></span><svg class="ag cl"><use href="#i-claude"/></svg><span class="tt">Keep the selection on resync</span><span class="md">opus-5.5</span><span class="age">12m</span></div><div class="sl exited"><span class="st none"></span><svg class="ag cl gone"><use href="#i-claude"/></svg><span class="tt">Write the regression test</span><span class="md">exited</span><span class="age">4m</span></div><div class="sl"><span class="st none"></span><span class="shl">&gt;_</span><span class="tt">terminal</span><span class="front">cargo test</span><span class="age">2h</span></div></div>
+          <div class="wsc"><div class="wn"><span class="st block"></span><span class="nm">journal-store</span><span class="bdg"><span class="prb">2 of 3</span></span></div><div class="wb">feat/journal-store</div><div class="sl"><span class="st block"></span><svg class="ag cx"><use href="#i-codex"/></svg><span class="tt">worker · journal store</span><span class="md">gpt-6</span><span class="age">2m</span></div></div>
+          <div class="wsc"><div class="wn"><span class="st idle"></span><span class="nm">main</span><span class="bdg"><span class="prb">primary</span></span></div><div class="wb">main</div><div class="nos">no session · <span class="kbd">⏎</span> terminal · <span class="kbd">A</span> agent</div></div>
+          <div class="fsub"><svg class="i" style="width:11px;height:11px"><use href="#i-chev"/></svg><span class="dot" style="background:#f2994a"></span>notes<span class="cnt">1</span></div>
+          <div class="mgrp"><svg class="i"><use href="#i-fleet"/></svg><b>minipc</b><span class="host">minipc.local</span><span class="cnt">3</span></div>
+          <div class="fsub"><span class="dot" style="background:#6e79d6"></span>komrade<span class="cnt">2</span></div>
+          <div class="wsc"><div class="wn"><span class="st working"></span><span class="nm">journal-first-slice</span><span class="bdg"><span class="mb">3 repos</span></span></div><div class="wb">feat/journal</div><div class="sl"><span class="st working"></span><svg class="ag kom"><use href="#i-star"/></svg><span class="tt"><b>yuri</b> · Mission: the journal</span><span class="md">opus-5.5</span><span class="age">now</span></div></div>
+          <div class="nest"><div class="wsc unread"><div class="wn"><span class="st wait"></span><span class="nm">journal-core</span><span class="bdg"></span></div><div class="wb">feat/journal-core</div><div class="sl unread"><span class="st wait"></span><svg class="ag cl"><use href="#i-claude"/></svg><span class="tt">worker · journal core</span><span class="md">opus-5.5</span><span class="age">55m</span></div></div></div>
+          <div class="fsub"><span class="dot" style="background:#4cb782"></span>gmq<span class="cnt">1</span></div>
+          <div class="wsc"><div class="wn"><span class="st block"></span><span class="nm">kafka-4-upgrade</span><span class="bdg"></span></div><div class="wb">chore/kafka-4</div><div class="sl"><span class="st block"></span><svg class="ag cx"><use href="#i-codex"/></svg><span class="tt">Bump the broker to Kafka 4.1</span><span class="md">gpt-6</span><span class="age">9m</span></div><div class="sl"><span class="st none"></span><span class="shl">&gt;_</span><span class="tt">dev server</span><span class="front">docker compose up</span><span class="age">40m</span></div></div>
+          <div class="mgrp lost"><svg class="i"><use href="#i-fleet"/></svg><b>devbox</b><span class="host">devbox.local</span><span class="cnt">not answering since 14:02</span></div>
+          <div class="fsub"><span class="dot" style="background:#4cb782"></span>gmq<span class="cnt">1</span></div>
+          <div class="wsc away"><div class="wn"><span class="st idle"></span><span class="nm">lie-per-partition</span><span class="bdg"></span></div><div class="wb">feat/lie-per-partition · as of 14:02</div></div>
+          </div>
+          <div class="other"><svg class="i"><use href="#i-chev"/></svg><span class="shl">&gt;_</span>Other tmux sessions<span class="cnt">2</span></div>
+          </aside>
+        <div class="main">
+          <div class="strip">
+            <span class="st working"></span>
+            <span class="ttl">komrade/fix-inbox</span>
+            <span class="brn">fix/inbox-selection</span>
+            <span class="sep"></span>
+            <svg class="i" style="color:var(--green)"><use href="#i-pr"/></svg><span class="num">#131</span>
+            <span class="prt">fix(hq): keep the selection on its row through a resync</span>
+            <div class="right">
+              <span class="prop green"><svg class="i"><use href="#i-check"/></svg>9/9</span>
+              <span class="prop"><svg class="i"><use href="#i-stack"/></svg>2/3</span>
+                            <span class="prop"><svg class="i"><use href="#i-term"/></svg>3 sessions</span>
+            </div>
+          </div>
+          <div class="dtabs">
+            <span class="on"><svg class="i"><use href="#i-term"/></svg>Terminals <em>3</em></span>
+            <span>Changes <em>6</em></span>
+            <span>Walkie Talkie <em>1</em></span>
+            <span>Tasks <em>1</em></span>
+            <div class="right"><span class="iconbtn on" title="New session  ⌘T"><svg class="i"><use href="#i-plus"/></svg></span><span class="iconbtn on" title="Split  ⌘D"><svg class="i"><use href="#i-split"/></svg></span></div>
+          </div>
+          <div class="work">
+            <div class="newsess">
+              <div class="nh">New session<span class="right">komrade/fix-inbox</span></div>
+              <div class="ni sel"><span class="shl">&gt;_</span>Terminal<small>zsh, no agent</small><span class="k"><span class="kbd">1</span></span></div>
+              <div class="ni"><svg class="ag cl"><use href="#i-claude"/></svg>Claude Code · <span class="mono" style="font-size:12px">opus-5.5</span><span class="k"><span class="kbd">2</span></span></div>
+              <div class="ni"><svg class="ag cx"><use href="#i-codex"/></svg>Codex · <span class="mono" style="font-size:12px">gpt-6</span><span class="k"><span class="kbd">3</span></span></div>
+              <div class="ni"><svg class="ag kom"><use href="#i-star"/></svg>yuri<small>sits in this workspace</small><span class="k"><span class="kbd">4</span></span></div>
+              <div class="nf"><span><span class="kbd">⏎</span> start</span><span><span class="kbd">esc</span> close</span><span style="margin-left:auto">a session is a terminal first</span></div>
+            </div>
+            <div class="terms">
+              <div class="pane focus" style="flex:1.3">
+                <div class="ph"><span class="st working"></span><svg class="ag cl"><use href="#i-claude"/></svg><span class="addr">claude@komrade/fix-inbox</span><span class="md">Claude Code · opus-5.5</span><div class="right"><span>working 2m</span><span class="kbd">⌘1</span></div></div>
+<div class="tty"><span class="t-w">&gt; Keep the selection on its row when review sends a resync.</span>
+<span class="t-w">  The row id is stable; its position in the list is not.</span>
+
+<span class="t-w">⏺</span> I'll look at how InboxState applies a resync first.
+
+<span class="t-g">⏺</span> <span class="t-w">Search</span>(pattern: "Resync", path: "crates/komrade_hq/komrade_hq_inbox")
+<span class="t-d">  ⎿  Found 2 files</span>
+
+<span class="t-g">⏺</span> <span class="t-w">Read</span>(crates/komrade_hq/komrade_hq_inbox/src/state.rs)
+<span class="t-d">  ⎿  Read 418 lines</span>
+
+<span class="t-w">⏺</span> apply_resync swaps the whole inbox and puts the selection back on
+  the first row. It should remember the selected RowId and find it again.
+
+<span class="t-g">⏺</span> <span class="t-w">Update</span>(crates/komrade_hq/komrade_hq_inbox/src/state.rs)
+<span class="t-d">  ⎿  Updated state.rs with 7 additions and 2 removals</span>
+<span class="t-d">      202</span>       fn apply_resync(&amp;mut self, inbox: Inbox, revision: Revision) {
+<span class="t-bg-r"><span class="t-d">      203</span> <span class="t-r">-</span>         self.inbox = inbox;                                           </span>
+<span class="t-bg-r"><span class="t-d">      204</span> <span class="t-r">-</span>         self.selected = 0;                                            </span>
+<span class="t-bg-g"><span class="t-d">      203</span> <span class="t-g">+</span>         let kept = self.selected_row();                               </span>
+<span class="t-bg-g"><span class="t-d">      204</span> <span class="t-g">+</span>         self.inbox = inbox;                                           </span>
+<span class="t-bg-g"><span class="t-d">      205</span> <span class="t-g">+</span>         self.selected = kept                                          </span>
+<span class="t-bg-g"><span class="t-d">      206</span> <span class="t-g">+</span>             .and_then(|row| self.position_of(&amp;row))                     </span>
+<span class="t-bg-g"><span class="t-d">      207</span> <span class="t-g">+</span>             .unwrap_or(0);                                            </span>
+
+<span class="t-g">⏺</span> <span class="t-w">Bash</span>(cargo check -p komrade_hq_inbox)
+<span class="t-d">  ⎿  Finished `dev` profile [unoptimized + debuginfo] in 6.41s</span>
+
+<span class="t-w">⏺</span> Now a test: a resync that moves the selected row two places down.
+
+<span class="t-y">⏺</span> <span class="t-w">Update</span>(crates/komrade_hq/komrade_hq_inbox/src/state.rs)
+<span class="t-d">  ⎿  Updating…</span>
+
+<span class="t-c">✻ Writing the test… </span><span class="t-d">(1m 12s · ↑ 3.4k tokens · esc to interrupt)</span>
+
+<span class="t-d">─────────────────────────────────────────────────────────────────────────────────────</span>
+<span class="t-w">&gt;</span> <span class="cursor" style="opacity:.35"></span>
+<span class="t-d">─────────────────────────────────────────────────────────────────────────────────────</span>
+<span class="t-d">  </span><span class="t-p">⏵⏵ accept edits on</span><span class="t-d"> (shift+tab to cycle)</span></div>
+              </div>
+              <div class="pcol">
+              <div class="pane">
+                <div class="ph"><span class="shl">&gt;_</span><span class="addr">terminal@komrade/fix-inbox</span><span class="md">· zsh</span><span class="md" style="color:var(--muted)">cargo test</span><div class="right"><span class="qbtn">Start an agent here <span class="kbd">⌘⇧A</span></span><span class="kbd">⌘3</span></div></div>
+<div class="tty"><span class="t-b">~/factories/komrade/fix-inbox</span> <span class="t-p">fix/inbox-selection</span><span class="t-y">*</span>
+<span class="t-g">❯</span> <span class="t-w">cargo test -p komrade_hq_inbox</span>
+<span class="t-g">   Compiling</span> komrade_hq_inbox v0.1.0 (crates/komrade_hq/komrade_hq_inbox)
+<span class="t-g">    Finished</span> `test` profile [unoptimized + debuginfo] target(s) in 9.12s
+<span class="t-g">     Running</span> unittests src/lib.rs (target/debug/deps/komrade_hq_inbox-3f9a2c1d)
+
+running 41 tests
+test filter::tests::a_stack_stays_whole ... <span class="t-g">ok</span>
+test filter::tests::words_match_in_any_order ... <span class="t-g">ok</span>
+test state::tests::a_change_older_than_the_inbox_is_dropped ... <span class="t-g">ok</span>
+test state::tests::a_resync_keeps_the_selected_row ... <span class="t-g">ok</span>
+test state::tests::a_resync_without_the_row_selects_the_next ... <span class="t-g">ok</span>
+test state::tests::the_selection_follows_its_row_through_a_change ... <span class="t-g">ok</span>
+test view::tests::a_stack_is_drawn_under_its_row ...</div>
+              </div>
+              <div class="pane">
+                <div class="ph"><svg class="ag cl gone"><use href="#i-claude"/></svg><span class="addr">claude-2@komrade/fix-inbox</span><span class="md">claude exited 4m ago · <span class="kbd">⏎</span> resume</span><div class="right"><span class="kbd">⌘2</span></div></div>
+<div class="tty"><span class="t-w">⏺</span> Wrote tests/resync.rs: a resync that moves the selected row, and one
+  that removes it. Both fail on main and pass on this branch.
+
+<span class="t-g">⏺</span> <span class="t-w">SendMail</span>(to: "tom", type: "done", outcome: "succeeded")
+<span class="t-d">  ⎿  Sent to tom</span>
+
+<span class="t-w">&gt; /exit</span>
+<span class="t-d">  ⎿  Goodbye!</span>
+
+<span class="t-d">Resume this session with: claude --resume 7c41e0b2</span>
+
+<span class="t-b">~/factories/komrade/fix-inbox</span> <span class="t-p">fix/inbox-selection</span><span class="t-y">*</span>
+<span class="t-g">❯</span> <span class="cursor"></span></div>
+              </div>
+            </div>
+            </div>
+          </div>
+          <div class="hintbar">
+            <span class="sb"><span class="kbd">⌘T</span> new session</span>
+            <span class="sb"><span class="kbd">⌘1..9</span> session</span>
+            <span class="sb"><span class="kbd">⌘D</span> split</span>
+            <span class="sb"><span class="kbd">⌘K</span> palette</span>
+            <span class="sb"><span class="kbd">N</span> new workspace</span>
+            <span class="sb"><span class="kbd">M</span> mail</span>
+            <div class="right"><span class="sb"><span class="kbd">⌃`</span> leave the terminal</span><span class="sb"><span class="kbd">⌘[</span><span class="kbd">⌘]</span> workspace</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <p class="caption">The same screen with the sidebar switched to <b>Machines</b>: a header per machine with its host and a count, then its factories and their workspaces with their sessions; devbox does not answer, so its header is greyed with when it was last heard. A child workspace stays nested under its parent when both are on one machine, and the stack of <code>fix-inbox</code> folds into its <code>2/3</code> badge to save room. <span class="kbd">⌘T</span> opens "New session": a plain terminal, or one with Claude Code, Codex or a Komrade in it.</p>
+  </section>
+
+  <!-- ============ 2. CHANGES ============ -->
+  <section class="mock" id="s2">
+    <div class="win">
+      <div class="titlebar">
+        <div class="lights"><i></i><i></i><i></i></div>
+        <div class="crumbs"><span>komrade</span><svg class="i"><use href="#i-chev"/></svg><span>fix-inbox</span><svg class="i"><use href="#i-chev"/></svg><b>Changes</b></div>
+        <div class="right"><span class="live" style="margin-left:6px">Live</span></div>
+      </div>
+      <div class="body">
+        <aside class="side">
+          <div class="sw"><span class="logo">k</span><div class="seg"><span class="on">Factories</span><span>Machines</span></div><span class="iconbtn" style="margin-left:auto" title="New workspace  N"><svg class="i"><use href="#i-plus"/></svg></span></div>
+          <div class="search"><span class="sb"><svg class="i"><use href="#i-search"/></svg>Search</span><span class="kbd">/</span></div>
+          <nav class="places">
+          <a><svg class="i"><use href="#i-inbox"/></svg>Needs me<span class="n hot">3</span></a>
+          <a><svg class="i"><use href="#i-walkie"/></svg>Walkie Talkie<span class="n hot">2</span></a>
+          <a><svg class="i"><use href="#i-board"/></svg>Board<span class="n">2 ready</span></a>
+          <a><svg class="i"><use href="#i-star"/></svg>Komrades<span class="n">2</span></a>
+          <a><svg class="i"><use href="#i-journal"/></svg>Journal</a>
+          <a><svg class="i"><use href="#i-fleet"/></svg>Fleet<span class="n">3</span></a>
+          </nav><div class="wtree">
+          <div class="fg"><span class="dot" style="background:#6e79d6"></span><b>komrade</b><span class="al">kp</span><span class="cnt">5</span></div>
+          <div class="wsc unread sel"><div class="wn"><span class="st working"></span><span class="nm">fix-inbox</span><span class="bdg"><span class="prb"><svg><use href="#i-stack"/></svg>2/3</span></span></div><div class="wb">fix/inbox-selection</div><div class="stk"><span class="tree"></span><svg style="color:var(--green)"><use href="#i-pr"/></svg><span class="pn">#129</span><span class="bn">fix/inbox-rowid</span><svg style="color:var(--green)"><use href="#i-check"/></svg></div><div class="stk co"><span class="tree"></span><svg style="color:var(--green)"><use href="#i-pr"/></svg><span class="pn">#131</span><span class="bn">fix/inbox-selection</span><span class="head">checked out</span><svg style="color:var(--green)"><use href="#i-check"/></svg></div><div class="stk"><span class="tree end"></span><svg style="color:var(--muted)"><use href="#i-pr"/></svg><span class="pn">#133</span><span class="bn">fix/inbox-tests</span><span class="ud"></span><svg style="color:var(--yellow)"><use href="#i-run"/></svg></div><div class="sl"><span class="st working"></span><svg class="ag cl"><use href="#i-claude"/></svg><span class="tt">Keep the selection on resync</span><span class="md">opus-5.5</span><span class="age">12m</span></div><div class="sl exited"><span class="st none"></span><svg class="ag cl gone"><use href="#i-claude"/></svg><span class="tt">Write the regression test</span><span class="md">exited</span><span class="age">4m</span></div><div class="sl"><span class="st none"></span><span class="shl">&gt;_</span><span class="tt">terminal</span><span class="front">cargo test</span><span class="age">2h</span></div></div>
+          <div class="wsc"><div class="wn"><span class="st working"></span><span class="nm">journal-first-slice</span><span class="bdg"><span class="mb">3 repos</span></span></div><div class="wb">feat/journal</div><div class="sl"><span class="st working"></span><svg class="ag kom"><use href="#i-star"/></svg><span class="tt"><b>yuri</b> · Mission: the journal</span><span class="md">opus-5.5</span><span class="age">now</span></div></div>
+          <div class="nest"><div class="wsc unread"><div class="wn"><span class="st wait"></span><span class="nm">journal-core</span><span class="bdg"></span></div><div class="wb">feat/journal-core</div><div class="sl unread"><span class="st wait"></span><svg class="ag cl"><use href="#i-claude"/></svg><span class="tt">worker · journal core</span><span class="md">opus-5.5</span><span class="age">55m</span></div></div><div class="wsc"><div class="wn"><span class="st block"></span><span class="nm">journal-store</span><span class="bdg"><span class="prb">2 of 3</span></span></div><div class="wb">feat/journal-store</div><div class="sl"><span class="st block"></span><svg class="ag cx"><use href="#i-codex"/></svg><span class="tt">worker · journal store</span><span class="md">gpt-6</span><span class="age">2m</span></div></div></div>
+          <div class="wsc"><div class="wn"><span class="st idle"></span><span class="nm">main</span><span class="bdg"><span class="prb">primary</span></span></div><div class="wb">main</div><div class="nos">no session · <span class="kbd">⏎</span> terminal · <span class="kbd">A</span> agent</div></div>
+          <div class="fg"><span class="dot" style="background:#4cb782"></span><b>gmq</b><span class="al">gaslightmq</span><span class="cnt">2</span></div>
+          <div class="wsc"><div class="wn"><span class="st block"></span><span class="nm">kafka-4-upgrade</span><span class="bdg"></span></div><div class="wb">chore/kafka-4</div><div class="sl"><span class="st block"></span><svg class="ag cx"><use href="#i-codex"/></svg><span class="tt">Bump the broker to Kafka 4.1</span><span class="md">gpt-6</span><span class="age">9m</span></div><div class="sl"><span class="st none"></span><span class="shl">&gt;_</span><span class="tt">dev server</span><span class="front">docker compose up</span><span class="age">40m</span></div></div>
+          <div class="wsc away"><div class="wn"><span class="st idle"></span><span class="nm">lie-per-partition</span><span class="bdg"></span></div><div class="wb">feat/lie-per-partition · as of 14:02</div></div>
+          <div class="fg"><span class="dot" style="background:#f2994a"></span><b>notes</b><span class="cnt">1</span></div>
+          <div class="wsc"><div class="wn"><span class="st idle"></span><span class="nm">main</span><span class="bdg"><span class="prb">primary</span></span></div><div class="wb">main</div><div class="nos">no session · <span class="kbd">⏎</span> terminal · <span class="kbd">A</span> agent</div></div>
+          </div>
+          <div class="other"><svg class="i"><use href="#i-chev"/></svg><span class="shl">&gt;_</span>Other tmux sessions<span class="cnt">2</span></div>
+          </aside>
+        <div class="main">
+          <div class="strip">
+            <span class="st working"></span>
+            <span class="ttl">komrade/fix-inbox</span>
+            <span class="brn">fix/inbox-selection</span>
+            <span class="sep"></span>
+            <svg class="i" style="color:var(--green)"><use href="#i-pr"/></svg><span class="num">#131</span>
+            <span class="prt">fix(hq): keep the selection on its row through a resync</span>
+            <div class="right">
+              <span class="prop green"><svg class="i"><use href="#i-check"/></svg>9/9</span>
+              <span class="prop"><svg class="i"><use href="#i-stack"/></svg>2/3</span>
+                            <span class="prop"><svg class="i"><use href="#i-term"/></svg>3 sessions</span>
+            </div>
+          </div>
+          <div class="dtabs">
+            <span><svg class="i"><use href="#i-term"/></svg>Terminals <em>3</em></span>
+            <span class="on">Changes <em>6</em></span>
+            <span>Walkie Talkie <em>1</em></span>
+            <span>Tasks <em>1</em></span>
+            <div class="right"><div class="seg"><span class="on">Since my last look</span><span>Whole layer</span></div></div>
+          </div>
+          <div class="layers">
+            <span class="lbl">Stack on main</span>
+            <span class="lay"><span class="ix">1/3</span><svg style="color:var(--green)"><use href="#i-pr"/></svg>#129<span class="bn">fix/inbox-rowid</span><svg style="color:var(--green)"><use href="#i-check"/></svg></span>
+            <svg class="i" style="color:var(--faint)"><use href="#i-chev"/></svg>
+            <span class="lay on"><span class="ix">2/3</span><svg style="color:var(--green)"><use href="#i-pr"/></svg>#131<span class="bn">fix/inbox-selection</span><svg style="color:var(--green)"><use href="#i-check"/></svg><span class="co">checked out</span></span>
+            <svg class="i" style="color:var(--faint)"><use href="#i-chev"/></svg>
+            <span class="lay"><span class="ix">3/3</span><svg style="color:var(--muted)"><use href="#i-pr"/></svg>#133<span class="bn">fix/inbox-tests</span><svg style="color:var(--yellow)"><use href="#i-run"/></svg><span class="ud"></span>2 new</span>
+            <span style="margin-left:auto;color:var(--faint);font-size:12px">each layer: its own diff, pull request and last look · read from git</span>
+          </div>
+          <div class="work">
+            <div class="files slim">
+              <div class="fh"><span>3 of 6 viewed</span><div class="seg"><span class="on">New</span><span>All</span></div></div>
+              <div class="file dir"><svg class="i"><use href="#i-chevd"/></svg>komrade_hq_inbox/src</div>
+              <div class="file sel" style="padding-left:24px"><span class="viewed"></span>state.rs<span style="color:var(--yellow)">•</span><span class="stat"><span class="add">+18</span> <span class="del">−4</span></span></div>
+              <div class="file" style="padding-left:24px"><span class="viewed y"></span>filter.rs<span class="stat"><span class="add">+3</span> <span class="del">−3</span></span></div>
+              <div class="file" style="padding-left:24px"><span class="viewed"></span>selection.rs<span style="color:var(--yellow)">•</span><span class="stat"><span class="add">+22</span></span></div>
+              <div class="file dir"><svg class="i"><use href="#i-chevd"/></svg>komrade_hq_inbox/tests</div>
+              <div class="file" style="padding-left:24px"><span class="viewed"></span>resync.rs<span style="color:var(--yellow)">•</span><span class="stat"><span class="add">+68</span></span></div>
+              <div class="file dir"><svg class="i"><use href="#i-chevd"/></svg>komrade_hq_shell/src</div>
+              <div class="file" style="padding-left:24px"><span class="viewed y"></span>row_id.rs<span class="stat"><span class="add">+6</span></span></div>
+              <div class="file dir"><svg class="i"><use href="#i-chevd"/></svg>docs/specs/domains</div>
+              <div class="file" style="padding-left:24px"><span class="viewed y"></span>hq.md<span class="stat"><span class="add">+2</span> <span class="del">−1</span></span></div>
+              </div>
+            <div class="diff">
+              <div class="diffhead">
+                <span class="fn">komrade_hq_inbox/src/state.rs</span><span><span class="add">+18</span> <span class="del">−4</span></span>
+                <span style="color:var(--faint);font-size:12px">layer 2/3 · 3 commits on fix/inbox-rowid</span>
+                <div class="right"><div class="seg"><span class="on">Unified</span><span>Split</span></div><span class="chip"><span class="viewed"></span>Viewed <span class="kbd">V</span></span></div>
+              </div>
+              <div class="code">
+                <div class="ln hunk"><span class="a"></span><span class="b"></span><span class="s"></span><span class="c">@@ -198,12 +198,17 @@ impl InboxState</span></div>
+                <div class="ln"><span class="a">198</span><span class="b">198</span><span class="s"></span><span class="c">    <span class="cm">/// A resync is the whole inbox again, after the stream lagged.</span></span></div>
+                <div class="ln"><span class="a">199</span><span class="b">199</span><span class="s"></span><span class="c">    <span class="kw">fn</span> <span class="fnc">apply_resync</span>(&amp;<span class="kw">mut</span> self, inbox: <span class="ty">Inbox</span>, revision: <span class="ty">Revision</span>) {</span></div>
+                <div class="ln minus"><span class="a">200</span><span class="b"></span><span class="s">−</span><span class="c">        self.inbox = inbox;</span></div>
+                <div class="ln minus"><span class="a">201</span><span class="b"></span><span class="s">−</span><span class="c">        self.selected = <span class="ty">0</span>;</span></div>
+                <div class="ln plus new-since"><span class="a"></span><span class="b">200</span><span class="s">+</span><span class="c">        <span class="cm">// The row stays selected by its id: a resync may move it.</span></span></div>
+                <div class="ln plus new-since"><span class="a"></span><span class="b">201</span><span class="s">+</span><span class="c">        <span class="kw">let</span> kept = self.<span class="fnc">selected_row</span>();</span></div>
+                <div class="ln plus new-since"><span class="a"></span><span class="b">202</span><span class="s">+</span><span class="c">        self.inbox = inbox;</span></div>
+                <div class="ln plus"><span class="a"></span><span class="b">203</span><span class="s">+</span><span class="c">        self.revision = revision;</span></div>
+                <div class="ln plus new-since"><span class="a"></span><span class="b">204</span><span class="s">+</span><span class="c">        self.selected = kept</span></div>
+                <div class="ln plus new-since"><span class="a"></span><span class="b">205</span><span class="s">+</span><span class="c">            .<span class="fnc">and_then</span>(|row| self.<span class="fnc">position_of</span>(&amp;row))</span></div>
+                <div class="ln plus new-since"><span class="a"></span><span class="b">206</span><span class="s">+</span><span class="c">            .<span class="fnc">unwrap_or</span>(<span class="ty">0</span>);</span></div>
+                <div class="thread">
+                  <div class="msg"><span class="avatar av-tom">TV</span><div><span class="who">You</span><span class="when">pending</span>
+                    <div class="txt">When the row is gone, fall back to the row that was below it, not to the first one. Going back to the top loses my place.</div></div></div>
+                  <div class="reply"><span class="avatar av-tom">TV</span><span class="in">Reply…</span><span class="btn ghost">Send to claude@komrade/fix-inbox</span></div>
+                </div>
+                <div class="ln"><span class="a">202</span><span class="b">207</span><span class="s"></span><span class="c">    }</span></div>
+                <div class="ln"><span class="a">203</span><span class="b">208</span><span class="s"></span><span class="c"></span></div>
+                <div class="ln"><span class="a">204</span><span class="b">209</span><span class="s"></span><span class="c">    <span class="kw">fn</span> <span class="fnc">selected_row</span>(&amp;self) -&gt; <span class="ty">Option</span>&lt;<span class="ty">RowId</span>&gt; {</span></div>
+                <div class="ln"><span class="a">205</span><span class="b">210</span><span class="s"></span><span class="c">        self.<span class="fnc">visible</span>().<span class="fnc">nth</span>(self.selected).<span class="fnc">map</span>(|row| row.id.<span class="fnc">clone</span>())</span></div>
+                <div class="ln"><span class="a">206</span><span class="b">211</span><span class="s"></span><span class="c">    }</span></div>
+                <div class="ln hunk"><span class="a"></span><span class="b"></span><span class="s"></span><span class="c">@@ -240,6 +245,14 @@ impl InboxState</span></div>
+                <div class="ln"><span class="a">240</span><span class="b">245</span><span class="s"></span><span class="c">    <span class="kw">pub fn</span> <span class="fnc">visible</span>(&amp;self) -&gt; <span class="kw">impl</span> <span class="ty">Iterator</span>&lt;Item = &amp;<span class="ty">Row</span>&gt; {</span></div>
+                <div class="ln"><span class="a">241</span><span class="b">246</span><span class="s"></span><span class="c">        self.filter.<span class="fnc">keep</span>(&amp;self.inbox)</span></div>
+                <div class="ln"><span class="a">242</span><span class="b">247</span><span class="s"></span><span class="c">    }</span></div>
+                <div class="ln plus new-since"><span class="a"></span><span class="b">248</span><span class="s">+</span><span class="c"></span></div>
+                <div class="ln plus new-since"><span class="a"></span><span class="b">249</span><span class="s">+</span><span class="c">    <span class="cm">/// Where a row is among the visible rows, if it is still there.</span></span></div>
+                <div class="ln plus new-since"><span class="a"></span><span class="b">250</span><span class="s">+</span><span class="c">    <span class="kw">fn</span> <span class="fnc">position_of</span>(&amp;self, row: &amp;<span class="ty">RowId</span>) -&gt; <span class="ty">Option</span>&lt;<span class="ty">usize</span>&gt; {</span></div>
+                <div class="ln plus new-since"><span class="a"></span><span class="b">251</span><span class="s">+</span><span class="c">        self.<span class="fnc">visible</span>().<span class="fnc">position</span>(|r| &amp;r.id == row)</span></div>
+                <div class="ln plus new-since"><span class="a"></span><span class="b">252</span><span class="s">+</span><span class="c">    }</span></div>
+                <div class="ln"><span class="a">243</span><span class="b">253</span><span class="s"></span><span class="c"></span></div>
+                <div class="ln"><span class="a">244</span><span class="b">254</span><span class="s"></span><span class="c">    <span class="kw">pub fn</span> <span class="fnc">view</span>(&amp;self) -&gt; &amp;<span class="ty">InboxView</span> {</span></div>
+                <div class="ln"><span class="a">245</span><span class="b">255</span><span class="s"></span><span class="c">        &amp;self.view</span></div>
+              </div>
+            </div>
+          </div>
+          <div class="hintbar">
+            <span class="sb"><span class="kbd">N</span><span class="kbd">P</span> next/prev file</span>
+            <span class="sb"><span class="kbd">V</span> viewed</span>
+            <span class="sb"><span class="kbd">C</span> comment</span>
+            <span class="sb"><span class="kbd">⇧T</span> send comments to a session</span>
+            <span class="sb"><span class="kbd">R</span> finish review</span>
+            <div class="right"><span class="sb"><span class="kbd">⌘K</span> palette</span><span class="sb"><span class="kbd">⌥F</span> file tree</span><span class="sb"><span class="kbd">F</span> focus</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <p class="caption">Review is v2's file tree and diff, with the yellow edge on what is new since my last look, and a comment can still go straight to the session. The layer chips pick one branch of the workspace's stack, each with its own diff, pull request and last look, and mark the one checked out in the worktree. Review reads commits from git only, so uncommitted changes and who wrote each file are gone.</p>
+  </section>
+
+  <!-- ============ 3. WALKIE TALKIE ============ -->
+  <section class="mock" id="s3">
+    <div class="win">
+      <div class="titlebar">
+        <div class="lights"><i></i><i></i><i></i></div>
+        <div class="crumbs"><span>Walkie Talkie</span><svg class="i"><use href="#i-chev"/></svg><b>journal: numbering entries across machines</b></div>
+        <div class="right"><span class="live" style="margin-left:6px">Live</span></div>
+      </div>
+      <div class="body">
+        <aside class="side">
+          <div class="sw"><span class="logo">k</span><div class="seg"><span class="on">Factories</span><span>Machines</span></div><span class="iconbtn" style="margin-left:auto" title="New workspace  N"><svg class="i"><use href="#i-plus"/></svg></span></div>
+          <div class="search"><span class="sb"><svg class="i"><use href="#i-search"/></svg>Search</span><span class="kbd">/</span></div>
+          <nav class="places">
+          <a><svg class="i"><use href="#i-inbox"/></svg>Needs me<span class="n hot">3</span></a>
+          <a class="on"><svg class="i"><use href="#i-walkie"/></svg>Walkie Talkie<span class="n hot">2</span></a>
+          <a><svg class="i"><use href="#i-board"/></svg>Board<span class="n">2 ready</span></a>
+          <a><svg class="i"><use href="#i-star"/></svg>Komrades<span class="n">2</span></a>
+          <a><svg class="i"><use href="#i-journal"/></svg>Journal</a>
+          <a><svg class="i"><use href="#i-fleet"/></svg>Fleet<span class="n">3</span></a>
+          </nav><div class="wtree">
+          <div class="fg"><span class="dot" style="background:#6e79d6"></span><b>komrade</b><span class="al">kp</span><span class="cnt">5</span></div>
+          <div class="wsc unread"><div class="wn"><span class="st working"></span><span class="nm">fix-inbox</span><span class="bdg"><span class="prb"><svg><use href="#i-stack"/></svg>2/3</span></span></div><div class="wb">fix/inbox-selection</div><div class="stk"><span class="tree"></span><svg style="color:var(--green)"><use href="#i-pr"/></svg><span class="pn">#129</span><span class="bn">fix/inbox-rowid</span><svg style="color:var(--green)"><use href="#i-check"/></svg></div><div class="stk co"><span class="tree"></span><svg style="color:var(--green)"><use href="#i-pr"/></svg><span class="pn">#131</span><span class="bn">fix/inbox-selection</span><span class="head">checked out</span><svg style="color:var(--green)"><use href="#i-check"/></svg></div><div class="stk"><span class="tree end"></span><svg style="color:var(--muted)"><use href="#i-pr"/></svg><span class="pn">#133</span><span class="bn">fix/inbox-tests</span><span class="ud"></span><svg style="color:var(--yellow)"><use href="#i-run"/></svg></div><div class="sl"><span class="st working"></span><svg class="ag cl"><use href="#i-claude"/></svg><span class="tt">Keep the selection on resync</span><span class="md">opus-5.5</span><span class="age">12m</span></div><div class="sl exited"><span class="st none"></span><svg class="ag cl gone"><use href="#i-claude"/></svg><span class="tt">Write the regression test</span><span class="md">exited</span><span class="age">4m</span></div><div class="sl"><span class="st none"></span><span class="shl">&gt;_</span><span class="tt">terminal</span><span class="front">cargo test</span><span class="age">2h</span></div></div>
+          <div class="wsc"><div class="wn"><span class="st working"></span><span class="nm">journal-first-slice</span><span class="bdg"><span class="mb">3 repos</span></span></div><div class="wb">feat/journal</div><div class="sl"><span class="st working"></span><svg class="ag kom"><use href="#i-star"/></svg><span class="tt"><b>yuri</b> · Mission: the journal</span><span class="md">opus-5.5</span><span class="age">now</span></div></div>
+          <div class="nest"><div class="wsc unread"><div class="wn"><span class="st wait"></span><span class="nm">journal-core</span><span class="bdg"></span></div><div class="wb">feat/journal-core</div><div class="sl unread"><span class="st wait"></span><svg class="ag cl"><use href="#i-claude"/></svg><span class="tt">worker · journal core</span><span class="md">opus-5.5</span><span class="age">55m</span></div></div><div class="wsc"><div class="wn"><span class="st block"></span><span class="nm">journal-store</span><span class="bdg"><span class="prb">2 of 3</span></span></div><div class="wb">feat/journal-store</div><div class="sl"><span class="st block"></span><svg class="ag cx"><use href="#i-codex"/></svg><span class="tt">worker · journal store</span><span class="md">gpt-6</span><span class="age">2m</span></div></div></div>
+          <div class="wsc"><div class="wn"><span class="st idle"></span><span class="nm">main</span><span class="bdg"><span class="prb">primary</span></span></div><div class="wb">main</div><div class="nos">no session · <span class="kbd">⏎</span> terminal · <span class="kbd">A</span> agent</div></div>
+          <div class="fg"><span class="dot" style="background:#4cb782"></span><b>gmq</b><span class="al">gaslightmq</span><span class="cnt">2</span></div>
+          <div class="wsc"><div class="wn"><span class="st block"></span><span class="nm">kafka-4-upgrade</span><span class="bdg"></span></div><div class="wb">chore/kafka-4</div><div class="sl"><span class="st block"></span><svg class="ag cx"><use href="#i-codex"/></svg><span class="tt">Bump the broker to Kafka 4.1</span><span class="md">gpt-6</span><span class="age">9m</span></div><div class="sl"><span class="st none"></span><span class="shl">&gt;_</span><span class="tt">dev server</span><span class="front">docker compose up</span><span class="age">40m</span></div></div>
+          <div class="wsc away"><div class="wn"><span class="st idle"></span><span class="nm">lie-per-partition</span><span class="bdg"></span></div><div class="wb">feat/lie-per-partition · as of 14:02</div></div>
+          <div class="fg"><span class="dot" style="background:#f2994a"></span><b>notes</b><span class="cnt">1</span></div>
+          <div class="wsc"><div class="wn"><span class="st idle"></span><span class="nm">main</span><span class="bdg"><span class="prb">primary</span></span></div><div class="wb">main</div><div class="nos">no session · <span class="kbd">⏎</span> terminal · <span class="kbd">A</span> agent</div></div>
+          </div>
+          <div class="other"><svg class="i"><use href="#i-chev"/></svg><span class="shl">&gt;_</span>Other tmux sessions<span class="cnt">2</span></div>
+          </aside>
+        <div class="mlist">
+          <div class="listhead">
+            <span class="t">Walkie Talkie</span><span class="chip on">Unread 2</span><span class="chip">Waits for me 1</span><span class="chip">All 9</span>
+            <div class="right"><span class="iconbtn"><svg class="i"><use href="#i-search"/></svg></span></div>
+          </div>
+          <div class="mrow unread sel"><span class="ud"></span>
+            <div class="r1"><span class="subj">journal: numbering entries across machines</span><span class="chip warn" style="padding:0 6px;font-size:11px">waits for me</span><span class="when">14:05</span></div>
+            <div class="who">yuri, tom, claude@komrade/journal-core</div>
+            <div class="last"><span class="mt done">done</span>succeeded · 3 files, report attached</div>
+          </div>
+          <div class="mrow unread"><span class="ud"></span>
+            <div class="r1"><span class="subj">fix-inbox: the regression test</span><span class="when">14:03</span></div>
+            <div class="who">claude-2@komrade/fix-inbox, tom</div>
+            <div class="last"><span class="mt done">done</span>The test fails before the fix and passes after it.</div>
+          </div>
+          <div class="mrow">
+            <div class="r1"><span class="subj">kafka 4: which broker image</span><span class="when">13:58</span></div>
+            <div class="who">codex@gmq/kafka-4-upgrade, vera</div>
+            <div class="last"><span class="mt answer">answer</span>Use apache/kafka:4.1.0, the one CI already pulls.</div>
+          </div>
+          <div class="mrow">
+            <div class="r1"><span class="subj">journal store: one table or one per kind</span><span class="when">13:42</span></div>
+            <div class="who">yuri, codex@komrade/journal-store</div>
+            <div class="last"><span class="mt answer">answer</span>One table, the kind as a column. Retention is per kind later.</div>
+          </div>
+          <div class="mrow">
+            <div class="r1"><span class="subj">t-25 attempt 1 failed</span><span class="when">13:39</span></div>
+            <div class="who">codex@komrade/journal-store, yuri</div>
+            <div class="last"><span class="mt failed">done · failed</span>cargo test: 2 failed in store::tests</div>
+          </div>
+          <div class="mrow">
+            <div class="r1"><span class="subj">Mission brief: the journal</span><span class="when">11:20</span></div>
+            <div class="who">tom, yuri</div>
+            <div class="last"><span class="mt note">note</span>A first slice: append, read, follow. No retention yet.</div>
+          </div>
+          <div class="mrow">
+            <div class="r1"><span class="subj">gmq morning round</span><span class="when">08:04</span></div>
+            <div class="who">vera, tom</div>
+            <div class="last"><span class="mt note">note</span>Read 4 pull requests, left 2 notes, nothing urgent.</div>
+          </div>
+          <div class="mrow">
+            <div class="r1"><span class="subj">t-21 true colour under tmux</span><span class="when">Thu</span></div>
+            <div class="who">yuri, tom</div>
+            <div class="last"><span class="mt escalation">escalation</span>Stopped after 3 attempts. Answered by tom.</div>
+          </div>
+          <div class="mrow">
+            <div class="r1"><span class="subj">notes: weekly summary</span><span class="when">Mon</span></div>
+            <div class="who">yuri, tom</div>
+            <div class="last"><span class="mt note">note</span>11 tasks done, 2 failed, 3 gates answered.</div>
+          </div>
+          <div class="mrow">
+            <div class="r1"><span class="subj">picker: stale worktrees</span><span class="when">Mon</span></div>
+            <div class="who">vera, tom</div>
+            <div class="last"><span class="mt question">question</span>Six worktrees have merged branches. Remove them?</div>
+          </div>
+        </div>
+        <div class="conv">
+          <div class="chead">
+            <h3>journal: numbering entries across machines</h3>
+            <div class="pp"><span class="lbl">Safehouse of</span>
+              <span class="chip"><svg class="ag kom" style="width:11px;height:11px"><use href="#i-star"/></svg><span class="addr">yuri</span></span>
+              <span class="chip"><span class="addr me">tom</span></span>
+                            <span class="chip"><svg class="ag cl" style="width:11px;height:11px"><use href="#i-claude"/></svg><span class="addr">claude@komrade/journal-core</span></span>
+              <span class="lbl" style="margin-left:8px">about</span><span class="chip"><span class="mono" style="font-size:11px">t-24</span>Journal core</span><span class="chip">Mission: the journal</span>
+            </div>
+          </div>
+          <div class="msgs">
+            <div class="daysep">Today</div>
+            <div class="mm">
+              <div class="mh"><svg class="ag cl"><use href="#i-claude"/></svg><span class="addr">claude@komrade/journal-core</span><span class="to">→</span><span class="addr">yuri</span><span class="mt question">question</span><span class="when">13:47</span></div>
+              <div class="mbd">The spec says journal entries are ordered. Per machine, or across the fleet? A counter per machine is trivial; one order for the whole fleet needs the hub to answer every append.</div>
+            </div>
+            <div class="mm">
+              <div class="mh"><svg class="ag kom"><use href="#i-star"/></svg><span class="addr">yuri</span><span class="to">→</span><span class="addr">claude@komrade/journal-core</span><span class="mt answer">answer</span><span class="when">13:49</span></div>
+              <div class="mbd">Per machine for now: each entry carries its machine and a counter. Write the spec so either works. I'm asking tom which one we build.</div>
+            </div>
+            <div class="mm esc">
+              <div class="mh"><svg class="ag kom"><use href="#i-star"/></svg><span class="addr">yuri</span><span class="to">→</span><span class="addr me">tom</span><span class="mt escalation">escalation</span><span class="chip warn" style="padding:0 6px;font-size:11px"><svg class="i" style="width:11px;height:11px"><use href="#i-gate"/></svg>gate · waits for you since 13:52</span><span class="when">13:52</span></div>
+              <div class="mbd">
+                <p><b style="color:var(--text);font-weight:500">Two ways to number entries across machines, pick one.</b> t-24 and t-25 both depend on it; the workers go on with the parts that do not.</p>
+                <div class="opts2">
+                  <div class="och sel"><span class="kbd">1</span><div><b>Machine and counter, merged by time</b><small>Every machine appends on its own, also offline. The hub merges by time; two entries in the same millisecond keep the order of their machines' names.</small></div></div>
+                  <div class="och"><span class="kbd">2</span><div><b>The hub hands out the numbers</b><small>One order everywhere, but a machine that cannot reach the hub cannot write to the journal.</small></div></div>
+                </div>
+                <div class="abox"><span class="in">Answer yuri… <span style="color:var(--faint)">(option 1 is chosen; add a note if you like)</span></span><span class="btn primary">Answer <span class="kbd" style="background:transparent;color:#dfe2ff;border-color:rgba(255,255,255,.35)">⏎</span></span></div>
+              </div>
+            </div>
+            <div class="mm">
+              <div class="mh"><svg class="ag cl"><use href="#i-claude"/></svg><span class="addr">claude@komrade/journal-core</span><span class="to">→</span><span class="addr">yuri</span><span class="mt done">done</span><span class="mini green">succeeded</span><span class="when">14:05</span></div>
+              <div class="mbd">
+                <p>t-24's part that waits on nothing is done: append and read, each entry with its machine and counter, behind a <code>JournalStore</code> port. 3 files, 14 tests; numbering waits on the gate.</p>
+                <span class="attach"><svg class="i"><use href="#i-clip"/></svg>report.md</span><span class="attach"><svg class="i"><use href="#i-branch"/></svg>feat/journal-core · 4 commits</span>
+              </div>
+            </div>
+          </div>
+          <div class="hintbar">
+            <span class="sb"><span class="kbd">J</span><span class="kbd">K</span> next/prev safehouse</span>
+            <span class="sb"><span class="kbd">1</span><span class="kbd">2</span> pick an option</span>
+            <span class="sb"><span class="kbd">A</span> answer</span>
+            <span class="sb"><span class="kbd">M</span> new mail</span>
+            <span class="sb"><span class="kbd">G</span><span class="kbd">W</span> go to the workspace</span>
+            <div class="right"><span class="sb"><span class="kbd">⌘K</span> palette</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <p class="caption">Walkie Talkie is mail between addresses: sessions, Komrades and me. A safehouse is one thread, and every message carries its type as a chip. An escalation to me opens a gate, which waits in HQ with its options until I answer. This is all new in v3: v2 only had review comments.</p>
+  </section>
+
+  <!-- ============ 4. BOARD ============ -->
+  <section class="mock" id="s4">
+    <div class="win">
+      <div class="titlebar">
+        <div class="lights"><i></i><i></i><i></i></div>
+        <div class="crumbs"><span>komrade</span><svg class="i"><use href="#i-chev"/></svg><b>Board</b></div>
+        <div class="right"><span class="live" style="margin-left:6px">Live</span></div>
+      </div>
+      <div class="body">
+        <aside class="side">
+          <div class="sw"><span class="logo">k</span><div class="seg"><span class="on">Factories</span><span>Machines</span></div><span class="iconbtn" style="margin-left:auto" title="New workspace  N"><svg class="i"><use href="#i-plus"/></svg></span></div>
+          <div class="search"><span class="sb"><svg class="i"><use href="#i-search"/></svg>Search</span><span class="kbd">/</span></div>
+          <nav class="places">
+          <a><svg class="i"><use href="#i-inbox"/></svg>Needs me<span class="n hot">3</span></a>
+          <a><svg class="i"><use href="#i-walkie"/></svg>Walkie Talkie<span class="n hot">2</span></a>
+          <a class="on"><svg class="i"><use href="#i-board"/></svg>Board<span class="n">2 ready</span></a>
+          <a><svg class="i"><use href="#i-star"/></svg>Komrades<span class="n">2</span></a>
+          <a><svg class="i"><use href="#i-journal"/></svg>Journal</a>
+          <a><svg class="i"><use href="#i-fleet"/></svg>Fleet<span class="n">3</span></a>
+          </nav><div class="wtree">
+          <div class="fg"><span class="dot" style="background:#6e79d6"></span><b>komrade</b><span class="al">kp</span><span class="cnt">5</span></div>
+          <div class="wsc unread"><div class="wn"><span class="st working"></span><span class="nm">fix-inbox</span><span class="bdg"><span class="prb"><svg><use href="#i-stack"/></svg>2/3</span></span></div><div class="wb">fix/inbox-selection</div><div class="stk"><span class="tree"></span><svg style="color:var(--green)"><use href="#i-pr"/></svg><span class="pn">#129</span><span class="bn">fix/inbox-rowid</span><svg style="color:var(--green)"><use href="#i-check"/></svg></div><div class="stk co"><span class="tree"></span><svg style="color:var(--green)"><use href="#i-pr"/></svg><span class="pn">#131</span><span class="bn">fix/inbox-selection</span><span class="head">checked out</span><svg style="color:var(--green)"><use href="#i-check"/></svg></div><div class="stk"><span class="tree end"></span><svg style="color:var(--muted)"><use href="#i-pr"/></svg><span class="pn">#133</span><span class="bn">fix/inbox-tests</span><span class="ud"></span><svg style="color:var(--yellow)"><use href="#i-run"/></svg></div><div class="sl"><span class="st working"></span><svg class="ag cl"><use href="#i-claude"/></svg><span class="tt">Keep the selection on resync</span><span class="md">opus-5.5</span><span class="age">12m</span></div><div class="sl exited"><span class="st none"></span><svg class="ag cl gone"><use href="#i-claude"/></svg><span class="tt">Write the regression test</span><span class="md">exited</span><span class="age">4m</span></div><div class="sl"><span class="st none"></span><span class="shl">&gt;_</span><span class="tt">terminal</span><span class="front">cargo test</span><span class="age">2h</span></div></div>
+          <div class="wsc"><div class="wn"><span class="st working"></span><span class="nm">journal-first-slice</span><span class="bdg"><span class="mb">3 repos</span></span></div><div class="wb">feat/journal</div><div class="sl"><span class="st working"></span><svg class="ag kom"><use href="#i-star"/></svg><span class="tt"><b>yuri</b> · Mission: the journal</span><span class="md">opus-5.5</span><span class="age">now</span></div></div>
+          <div class="nest"><div class="wsc unread"><div class="wn"><span class="st wait"></span><span class="nm">journal-core</span><span class="bdg"></span></div><div class="wb">feat/journal-core</div><div class="sl unread"><span class="st wait"></span><svg class="ag cl"><use href="#i-claude"/></svg><span class="tt">worker · journal core</span><span class="md">opus-5.5</span><span class="age">55m</span></div></div><div class="wsc"><div class="wn"><span class="st block"></span><span class="nm">journal-store</span><span class="bdg"><span class="prb">2 of 3</span></span></div><div class="wb">feat/journal-store</div><div class="sl"><span class="st block"></span><svg class="ag cx"><use href="#i-codex"/></svg><span class="tt">worker · journal store</span><span class="md">gpt-6</span><span class="age">2m</span></div></div></div>
+          <div class="wsc"><div class="wn"><span class="st idle"></span><span class="nm">main</span><span class="bdg"><span class="prb">primary</span></span></div><div class="wb">main</div><div class="nos">no session · <span class="kbd">⏎</span> terminal · <span class="kbd">A</span> agent</div></div>
+          <div class="fg"><span class="dot" style="background:#4cb782"></span><b>gmq</b><span class="al">gaslightmq</span><span class="cnt">2</span></div>
+          <div class="wsc"><div class="wn"><span class="st block"></span><span class="nm">kafka-4-upgrade</span><span class="bdg"></span></div><div class="wb">chore/kafka-4</div><div class="sl"><span class="st block"></span><svg class="ag cx"><use href="#i-codex"/></svg><span class="tt">Bump the broker to Kafka 4.1</span><span class="md">gpt-6</span><span class="age">9m</span></div><div class="sl"><span class="st none"></span><span class="shl">&gt;_</span><span class="tt">dev server</span><span class="front">docker compose up</span><span class="age">40m</span></div></div>
+          <div class="wsc away"><div class="wn"><span class="st idle"></span><span class="nm">lie-per-partition</span><span class="bdg"></span></div><div class="wb">feat/lie-per-partition · as of 14:02</div></div>
+          <div class="fg"><span class="dot" style="background:#f2994a"></span><b>notes</b><span class="cnt">1</span></div>
+          <div class="wsc"><div class="wn"><span class="st idle"></span><span class="nm">main</span><span class="bdg"><span class="prb">primary</span></span></div><div class="wb">main</div><div class="nos">no session · <span class="kbd">⏎</span> terminal · <span class="kbd">A</span> agent</div></div>
+          </div>
+          <div class="other"><svg class="i"><use href="#i-chev"/></svg><span class="shl">&gt;_</span>Other tmux sessions<span class="cnt">2</span></div>
+          </aside>
+        <div class="main">
+          <div class="bhead">
+            <span class="dot" style="background:#6e79d6"></span><span class="t">komrade</span><span style="color:var(--muted)">Board</span>
+            <span class="sep" style="width:1px;height:18px;background:var(--line-2);margin:0 4px"></span>
+            <span style="color:var(--muted);font-size:12.5px">Worked by</span>
+            <div class="seg"><span class="on"><svg class="ag kom" style="width:12px;height:12px"><use href="#i-star"/></svg>yuri</span><span>nobody</span></div>
+            <span style="color:var(--faint);font-size:12px">yuri dispatches ready tasks by itself, up to 4 workers</span>
+            <div class="right">
+              <span class="chip warn"><svg class="i" style="width:12px;height:12px"><use href="#i-gate"/></svg>1 gate waits for you</span>
+              <span class="btn"><svg class="i"><use href="#i-plus"/></svg>Task</span>
+            </div>
+          </div>
+          <div class="bfil">
+            <span class="lbl">Missions</span>
+            <span class="chip on">All 18</span>
+            <span class="chip">Mission: the journal 12</span>
+            <span class="chip">Mission: inbox polish 5</span>
+            <span class="chip">No mission 1</span>
+            <span style="margin-left:auto;color:var(--faint);font-size:12px;display:flex;gap:10px;align-items:center"><span>the journal · 3 of 12 done</span><span class="bar green" style="width:110px"><i style="width:25%"></i></span></span>
+          </div>
+          <div class="cols">
+            <div class="col">
+              <div class="colh">Backlog <span class="n">4</span></div>
+              <div class="tc"><div class="r0"><span class="tid">t-31</span><span class="ms">the journal</span></div><div class="tt">Retention per kind of entry</div><div class="meta"><span class="mini muted">depends on 2</span></div></div>
+              <div class="tc"><div class="r0"><span class="tid">t-32</span><span class="ms">the journal</span></div><div class="tt">Follow the journal over the mesh</div><div class="meta"><span class="mini muted">depends on 2</span></div></div>
+              <div class="tc"><div class="r0"><span class="tid">t-35</span><span class="ms">the journal</span></div><div class="tt">Journal screen in HQ: filters by kind, actor and machine</div><div class="meta"><span class="mini muted">depends on 1</span></div></div>
+            </div>
+            <div class="col">
+              <div class="colh">Ready <span class="n">2</span><span class="right">next for yuri</span></div>
+              <div class="tc"><div class="r0"><span class="tid">t-27</span><span class="ms">the journal</span></div><div class="tt">The GitHub budget as a journal entry</div><div class="meta"><span class="mini">claude · opus-5.5</span></div></div>
+              <div class="tc"><div class="r0"><span class="tid">t-28</span><span class="ms">the journal</span></div><div class="tt">Write a placement to the journal</div><div class="meta"><span class="mini">codex · gpt-6</span></div></div>
+            </div>
+            <div class="col">
+              <div class="colh">Working <span class="n">3</span></div>
+              <div class="tc"><div class="r0"><span class="tid">t-24</span><span class="ms">the journal</span></div><div class="tt">Journal core: append, read and number entries</div><div class="meta"><span class="mini orange"><svg><use href="#i-gate"/></svg>waits on a gate</span></div>
+                <div class="wk"><span class="st wait"></span><svg class="ag cl"><use href="#i-claude"/></svg>komrade/journal-core</div></div>
+              <div class="tc bad"><div class="r0"><span class="tid">t-25</span><span class="ms">the journal</span></div><div class="tt">The journal's store on SQLite</div><div class="meta"><span class="mini red">attempt 2 of 3</span><span class="mini red">needs permission</span></div>
+                <div class="wk"><span class="st block"></span><svg class="ag cx"><use href="#i-codex"/></svg>komrade/journal-store</div></div>
+              <div class="tc mine"><div class="r0"><span class="tid">t-19</span><span class="ms">inbox polish</span></div><div class="tt">Keep the selection on its row through a resync</div><div class="meta"><span class="mini accent">started by tom</span></div>
+                <div class="wk"><span class="st working"></span><svg class="ag cl"><use href="#i-claude"/></svg>komrade/fix-inbox</div></div>
+            </div>
+            <div class="col">
+              <div class="colh">Review <span class="n">2</span></div>
+              <div class="tc"><div class="r0"><span class="tid">t-26</span><span class="ms">the journal</span></div><div class="tt">Document the journal's entry kinds</div><div class="meta"><span class="mini"><svg style="color:var(--green)"><use href="#i-pr"/></svg>#133</span><span class="mini green"><svg><use href="#i-check"/></svg>6/6</span><span class="mini orange">waits for my review</span></div>
+                <div class="wk"><span class="st done"></span><svg class="ag cl"><use href="#i-claude"/></svg>komrade/journal-docs</div></div>
+              <div class="tc"><div class="r0"><span class="tid">t-17</span><span class="ms">inbox polish</span></div><div class="tt">Unread rows in bold</div><div class="meta"><span class="mini"><svg style="color:var(--green)"><use href="#i-pr"/></svg>#129</span><span class="mini"><svg style="color:var(--yellow)"><use href="#i-run"/></svg>4/7</span><span class="mini orange">waits for my review</span></div>
+                <div class="wk"><span class="st done"></span><svg class="ag cx"><use href="#i-codex"/></svg>komrade/unread-bold</div></div>
+            </div>
+            <div class="col">
+              <div class="colh">Done <span class="n">6</span><span class="right">this week</span></div>
+              <div class="tc dim"><div class="r0"><span class="tid">t-22</span><span class="ms">the journal</span></div><div class="tt">Spec: what an entry is</div><div class="meta"><span class="mini"><svg style="color:var(--purple)"><use href="#i-pr"/></svg>#127 merged</span></div></div>
+              <div class="tc dim"><div class="r0"><span class="tid">t-23</span><span class="ms">the journal</span></div><div class="tt">Entry kinds as a closed enum</div><div class="meta"><span class="mini"><svg style="color:var(--purple)"><use href="#i-pr"/></svg>#128 merged</span></div></div>
+              <div class="tc dim"><div class="r0"><span class="tid">t-20</span><span class="ms">the journal</span></div><div class="tt">Clock per machine in the kernel</div><div class="meta"><span class="mini">2 attempts</span></div></div>
+              <div class="tc dim"><div class="r0"><span class="tid">t-16</span><span class="ms">inbox polish</span></div><div class="tt">Search by words in any order</div></div>
+              <div class="tc dim" style="margin-bottom:7px"><div class="r0"><span class="tid">t-15</span><span class="ms">inbox polish</span></div><div class="tt">A stack stays whole under a filter</div></div>
+            </div>
+            <div class="col">
+              <div class="colh">Failed <span class="n">1</span></div>
+              <div class="tc bad"><div class="r0"><span class="tid">t-21</span><span class="ms">the journal</span></div><div class="tt">True colour in the embedded terminal under tmux</div><div class="meta"><span class="mini red"><svg><use href="#i-x"/></svg>stopped after 3 attempts</span></div>
+                <div style="color:var(--muted);font-size:11.5px;margin-top:7px;line-height:1.4">Last: tmux reports 256 colours over the PTY; needs <span class="mono">terminal-features</span> set on the server.</div>
+                <div class="meta" style="margin-top:8px"><span class="mini">Retry</span><span class="mini">Edit brief</span><span class="mini">Report</span></div></div>
+            </div>
+          </div>
+          <div class="hintbar">
+            <span class="sb"><span class="kbd">H</span><span class="kbd">L</span> column</span>
+            <span class="sb"><span class="kbd">J</span><span class="kbd">K</span> task</span>
+            <span class="sb"><span class="kbd">⏎</span> open</span>
+            <span class="sb"><span class="kbd">D</span> dispatch now</span>
+            <span class="sb"><span class="kbd">C</span> new task</span>
+            <span class="sb"><span class="kbd">G</span><span class="kbd">W</span> go to the workspace</span>
+            <div class="right"><span class="sb"><span class="kbd">⇧W</span> who works the board</span><span class="sb"><span class="kbd">⌘K</span> palette</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <p class="caption">The board of one factory: its tasks in columns from backlog to failed, filtered by mission. The switch on top says who works it: yuri dispatches ready tasks by itself, and with "nobody" I start work myself with <span class="kbd">D</span>. A working card names the session and workspace of its dispatch, and a task stops after 3 failed attempts. Cards name no machine.</p>
+  </section>
+
+  <!-- ============ 5. KOMRADES ============ -->
+  <section class="mock" id="s5">
+    <div class="win">
+      <div class="titlebar">
+        <div class="lights"><i></i><i></i><i></i></div>
+        <div class="crumbs"><b>Komrades</b></div>
+        <div class="right"><span class="live" style="margin-left:6px">Live</span></div>
+      </div>
+      <div class="body">
+        <aside class="side">
+          <div class="sw"><span class="logo">k</span><div class="seg"><span class="on">Factories</span><span>Machines</span></div><span class="iconbtn" style="margin-left:auto" title="New workspace  N"><svg class="i"><use href="#i-plus"/></svg></span></div>
+          <div class="search"><span class="sb"><svg class="i"><use href="#i-search"/></svg>Search</span><span class="kbd">/</span></div>
+          <nav class="places">
+          <a><svg class="i"><use href="#i-inbox"/></svg>Needs me<span class="n hot">3</span></a>
+          <a><svg class="i"><use href="#i-walkie"/></svg>Walkie Talkie<span class="n hot">2</span></a>
+          <a><svg class="i"><use href="#i-board"/></svg>Board<span class="n">2 ready</span></a>
+          <a class="on"><svg class="i"><use href="#i-star"/></svg>Komrades<span class="n">2</span></a>
+          <a><svg class="i"><use href="#i-journal"/></svg>Journal</a>
+          <a><svg class="i"><use href="#i-fleet"/></svg>Fleet<span class="n">3</span></a>
+          </nav><div class="wtree">
+          <div class="fg"><span class="dot" style="background:#6e79d6"></span><b>komrade</b><span class="al">kp</span><span class="cnt">5</span></div>
+          <div class="wsc unread"><div class="wn"><span class="st working"></span><span class="nm">fix-inbox</span><span class="bdg"><span class="prb"><svg><use href="#i-stack"/></svg>2/3</span></span></div><div class="wb">fix/inbox-selection</div><div class="stk"><span class="tree"></span><svg style="color:var(--green)"><use href="#i-pr"/></svg><span class="pn">#129</span><span class="bn">fix/inbox-rowid</span><svg style="color:var(--green)"><use href="#i-check"/></svg></div><div class="stk co"><span class="tree"></span><svg style="color:var(--green)"><use href="#i-pr"/></svg><span class="pn">#131</span><span class="bn">fix/inbox-selection</span><span class="head">checked out</span><svg style="color:var(--green)"><use href="#i-check"/></svg></div><div class="stk"><span class="tree end"></span><svg style="color:var(--muted)"><use href="#i-pr"/></svg><span class="pn">#133</span><span class="bn">fix/inbox-tests</span><span class="ud"></span><svg style="color:var(--yellow)"><use href="#i-run"/></svg></div><div class="sl"><span class="st working"></span><svg class="ag cl"><use href="#i-claude"/></svg><span class="tt">Keep the selection on resync</span><span class="md">opus-5.5</span><span class="age">12m</span></div><div class="sl exited"><span class="st none"></span><svg class="ag cl gone"><use href="#i-claude"/></svg><span class="tt">Write the regression test</span><span class="md">exited</span><span class="age">4m</span></div><div class="sl"><span class="st none"></span><span class="shl">&gt;_</span><span class="tt">terminal</span><span class="front">cargo test</span><span class="age">2h</span></div></div>
+          <div class="wsc"><div class="wn"><span class="st working"></span><span class="nm">journal-first-slice</span><span class="bdg"><span class="mb">3 repos</span></span></div><div class="wb">feat/journal</div><div class="sl"><span class="st working"></span><svg class="ag kom"><use href="#i-star"/></svg><span class="tt"><b>yuri</b> · Mission: the journal</span><span class="md">opus-5.5</span><span class="age">now</span></div></div>
+          <div class="nest"><div class="wsc unread"><div class="wn"><span class="st wait"></span><span class="nm">journal-core</span><span class="bdg"></span></div><div class="wb">feat/journal-core</div><div class="sl unread"><span class="st wait"></span><svg class="ag cl"><use href="#i-claude"/></svg><span class="tt">worker · journal core</span><span class="md">opus-5.5</span><span class="age">55m</span></div></div><div class="wsc"><div class="wn"><span class="st block"></span><span class="nm">journal-store</span><span class="bdg"><span class="prb">2 of 3</span></span></div><div class="wb">feat/journal-store</div><div class="sl"><span class="st block"></span><svg class="ag cx"><use href="#i-codex"/></svg><span class="tt">worker · journal store</span><span class="md">gpt-6</span><span class="age">2m</span></div></div></div>
+          <div class="wsc"><div class="wn"><span class="st idle"></span><span class="nm">main</span><span class="bdg"><span class="prb">primary</span></span></div><div class="wb">main</div><div class="nos">no session · <span class="kbd">⏎</span> terminal · <span class="kbd">A</span> agent</div></div>
+          <div class="fg"><span class="dot" style="background:#4cb782"></span><b>gmq</b><span class="al">gaslightmq</span><span class="cnt">2</span></div>
+          <div class="wsc"><div class="wn"><span class="st block"></span><span class="nm">kafka-4-upgrade</span><span class="bdg"></span></div><div class="wb">chore/kafka-4</div><div class="sl"><span class="st block"></span><svg class="ag cx"><use href="#i-codex"/></svg><span class="tt">Bump the broker to Kafka 4.1</span><span class="md">gpt-6</span><span class="age">9m</span></div><div class="sl"><span class="st none"></span><span class="shl">&gt;_</span><span class="tt">dev server</span><span class="front">docker compose up</span><span class="age">40m</span></div></div>
+          <div class="wsc away"><div class="wn"><span class="st idle"></span><span class="nm">lie-per-partition</span><span class="bdg"></span></div><div class="wb">feat/lie-per-partition · as of 14:02</div></div>
+          <div class="fg"><span class="dot" style="background:#f2994a"></span><b>notes</b><span class="cnt">1</span></div>
+          <div class="wsc"><div class="wn"><span class="st idle"></span><span class="nm">main</span><span class="bdg"><span class="prb">primary</span></span></div><div class="wb">main</div><div class="nos">no session · <span class="kbd">⏎</span> terminal · <span class="kbd">A</span> agent</div></div>
+          </div>
+          <div class="other"><svg class="i"><use href="#i-chev"/></svg><span class="shl">&gt;_</span>Other tmux sessions<span class="cnt">2</span></div>
+          </aside>
+        <div class="main">
+          <div class="bhead">
+            <span class="t">Komrades</span><span style="color:var(--muted)">2 in the fleet</span>
+            <div class="right"><span class="btn"><svg class="i"><use href="#i-walkie"/></svg>Mail a Komrade</span><span class="btn"><svg class="i"><use href="#i-plus"/></svg>New Komrade</span></div>
+          </div>
+          <div class="kgrid">
+            <div class="kc">
+              <div class="khead">
+                <div class="kav" style="background:rgba(242,201,76,.12);color:var(--yellow)"><svg><use href="#i-star"/></svg></div>
+                <div><div class="kname">yuri <span class="mini accent">works the komrade board</span></div>
+                  <div class="kstat"><span class="st working" style="width:10px;height:10px"></span>working in <span class="addr">yuri@komrade/journal-first-slice</span> · woke 14:05</div></div>
+              </div>
+              <div class="kbody">
+                <div class="kr"><span class="k">Home</span><span class="v"><span class="mb">minipc</span>memory: 312 notes, 2.1 MB · kept on minipc</span></div>
+                <div class="kr"><span class="k">Agent</span><span class="v"><svg class="ag cl"><use href="#i-claude"/></svg>Claude Code · <span class="mono" style="font-size:12px">opus-5.5</span></span></div>
+                <div class="kr"><span class="k">Wakes on</span><span class="v"><span class="chip"><svg class="i" style="width:12px;height:12px"><use href="#i-walkie"/></svg>message</span><span class="chip">task ready in komrade</span><span class="chip">done from its workers</span></span></div>
+                <div class="kr"><span class="k">Works boards</span><span class="v"><span class="chip"><span class="dot" style="background:#6e79d6"></span>komrade</span><span style="color:var(--faint);font-size:12px">up to 4 workers at once</span></span></div>
+                <div class="kr"><span class="k">Missions</span><span class="v" style="flex-direction:column;align-items:stretch;gap:6px">
+                  <span class="mis"><span class="mtl">Mission: the journal</span><span class="right">3 workers · 3 of 12 tasks<span class="bar green"><i style="width:25%"></i></span></span></span>
+                  <span class="mis"><span class="mtl">Mission: inbox polish</span><span class="right">0 workers · 3 of 5 tasks<span class="bar green"><i style="width:60%"></i></span></span></span>
+                </span></div>
+                <div class="kr"><span class="k">Last woke</span><span class="v">14:05 · <span class="mt done">done</span> from <span class="addr">claude@komrade/journal-core</span></span></div>
+              </div>
+              <div class="ksec">Recent</div>
+              <div class="kact">
+                <div class="ka"><span class="tm">14:05</span><span class="x">Read the report of t-24; left numbering open until the gate is answered</span></div>
+                <div class="ka"><span class="tm">13:52</span><span class="x">Escalated to <span class="addr me">tom</span>: two ways to number entries across machines</span></div>
+                <div class="ka"><span class="tm">13:49</span><span class="x">Answered <span class="addr">claude@komrade/journal-core</span></span></div>
+                <div class="ka"><span class="tm">13:41</span><span class="x">Dispatched t-25, attempt 2 of 3, to a new workspace</span></div>
+                <div class="ka"><span class="tm">13:39</span><span class="x">t-25 attempt 1 failed: cargo test, 2 failed in store::tests</span></div>
+                <div class="ka"><span class="tm">13:12</span><span class="x">Dispatched t-24 to <span class="addr">komrade/journal-core</span></span></div>
+                <div class="ka"><span class="tm">11:20</span><span class="x">Took the mission brief from <span class="addr me">tom</span>; split it into 12 tasks</span></div>
+              </div>
+            </div>
+            <div class="kc">
+              <div class="khead">
+                <div class="kav" style="background:rgba(162,110,240,.14);color:var(--purple)"><svg><use href="#i-star"/></svg></div>
+                <div><div class="kname">vera <span class="mini accent">works the gmq board</span></div>
+                  <div class="kstat"><span class="st idle" style="width:10px;height:10px"></span>idle · next wake Mon 08:00, or on mail</div></div>
+              </div>
+              <div class="kbody">
+                <div class="kr"><span class="k">Home</span><span class="v"><span class="mb">minipc</span>memory: 87 notes, 0.4 MB · kept on minipc</span></div>
+                <div class="kr"><span class="k">Agent</span><span class="v"><svg class="ag cx"><use href="#i-codex"/></svg>Codex · <span class="mono" style="font-size:12px">gpt-6</span></span></div>
+                <div class="kr"><span class="k">Wakes on</span><span class="v"><span class="chip"><svg class="i" style="width:12px;height:12px"><use href="#i-walkie"/></svg>message</span><span class="chip"><svg class="i" style="width:12px;height:12px"><use href="#i-clock"/></svg>every weekday 08:00</span><span class="chip"><svg class="i" style="width:12px;height:12px"><use href="#i-pr"/></svg>pull request opened in gmq</span></span></div>
+                <div class="kr"><span class="k">Works boards</span><span class="v"><span class="chip"><span class="dot" style="background:#4cb782"></span>gmq</span><span style="color:var(--faint);font-size:12px">up to 2 workers at once</span></span></div>
+                <div class="kr"><span class="k">Missions</span><span class="v" style="flex-direction:column;align-items:stretch;gap:6px">
+                  <span class="mis"><span class="mtl">Mission: Kafka 4</span><span class="right"><span style="color:var(--red)">1 worker, blocked</span> · 2 of 4 tasks<span class="bar orange"><i style="width:50%"></i></span></span></span>
+                </span></div>
+                <div class="kr"><span class="k">Last woke</span><span class="v">13:58 · <span class="mt question">question</span> from <span class="addr">codex@gmq/kafka-4-upgrade</span></span></div>
+              </div>
+              <div class="ksec">Recent</div>
+              <div class="kact">
+                <div class="ka"><span class="tm">13:58</span><span class="x">Answered which broker image to use; the worker then hit a permission prompt</span></div>
+                <div class="ka"><span class="tm">13:31</span><span class="x">Dispatched g-14 "Bump the broker to Kafka 4.1" to <span class="addr">gmq/kafka-4-upgrade</span></span></div>
+                <div class="ka"><span class="tm">08:04</span><span class="x">Sent <span class="addr me">tom</span> the morning round: 4 pull requests read, 2 notes</span></div>
+                <div class="ka"><span class="tm">08:00</span><span class="x">Woke: every weekday 08:00</span></div>
+                <div class="ka"><span class="tm">Thu</span><span class="x">Pull request opened in gmq: #412 fail a fetch after N records; reviewed it</span></div>
+                <div class="ka"><span class="tm">Mon</span><span class="x">Asked <span class="addr me">tom</span> whether to remove six worktrees with merged branches</span></div>
+                <div class="ka"><span class="tm">Mon</span><span class="x">Woke: every weekday 08:00</span></div>
+              </div>
+            </div>
+          </div>
+          <div class="hintbar">
+            <span class="sb"><span class="kbd">J</span><span class="kbd">K</span> Komrade</span>
+            <span class="sb"><span class="kbd">M</span> mail</span>
+            <span class="sb"><span class="kbd">W</span> wake now</span>
+            <span class="sb"><span class="kbd">E</span> edit triggers</span>
+            <span class="sb"><span class="kbd">G</span><span class="kbd">W</span> go to its workspace</span>
+            <div class="right"><span class="sb"><span class="kbd">⌘K</span> palette</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <p class="caption">Komrades are persistent personas that belong to the fleet, not to one factory. Each card shows its home machine, where its memory lives, its agent and model, what wakes it, which boards it works, its open missions with their workers, and what it last did. The home is the only machine named here.</p>
+  </section>
+
+  <!-- ============ 6. JOURNAL ============ -->
+  <section class="mock" id="s6">
+    <div class="win">
+      <div class="titlebar">
+        <div class="lights"><i></i><i></i><i></i></div>
+        <div class="crumbs"><b>Journal</b></div>
+        <div class="right"><span class="live" style="margin-left:6px">Live</span></div>
+      </div>
+      <div class="body">
+        <aside class="side">
+          <div class="sw"><span class="logo">k</span><div class="seg"><span class="on">Factories</span><span>Machines</span></div><span class="iconbtn" style="margin-left:auto" title="New workspace  N"><svg class="i"><use href="#i-plus"/></svg></span></div>
+          <div class="search"><span class="sb"><svg class="i"><use href="#i-search"/></svg>Search</span><span class="kbd">/</span></div>
+          <nav class="places">
+          <a><svg class="i"><use href="#i-inbox"/></svg>Needs me<span class="n hot">3</span></a>
+          <a><svg class="i"><use href="#i-walkie"/></svg>Walkie Talkie<span class="n hot">2</span></a>
+          <a><svg class="i"><use href="#i-board"/></svg>Board<span class="n">2 ready</span></a>
+          <a><svg class="i"><use href="#i-star"/></svg>Komrades<span class="n">2</span></a>
+          <a class="on"><svg class="i"><use href="#i-journal"/></svg>Journal</a>
+          <a><svg class="i"><use href="#i-fleet"/></svg>Fleet<span class="n">3</span></a>
+          </nav><div class="wtree">
+          <div class="fg"><span class="dot" style="background:#6e79d6"></span><b>komrade</b><span class="al">kp</span><span class="cnt">5</span></div>
+          <div class="wsc unread"><div class="wn"><span class="st working"></span><span class="nm">fix-inbox</span><span class="bdg"><span class="prb"><svg><use href="#i-stack"/></svg>2/3</span></span></div><div class="wb">fix/inbox-selection</div><div class="stk"><span class="tree"></span><svg style="color:var(--green)"><use href="#i-pr"/></svg><span class="pn">#129</span><span class="bn">fix/inbox-rowid</span><svg style="color:var(--green)"><use href="#i-check"/></svg></div><div class="stk co"><span class="tree"></span><svg style="color:var(--green)"><use href="#i-pr"/></svg><span class="pn">#131</span><span class="bn">fix/inbox-selection</span><span class="head">checked out</span><svg style="color:var(--green)"><use href="#i-check"/></svg></div><div class="stk"><span class="tree end"></span><svg style="color:var(--muted)"><use href="#i-pr"/></svg><span class="pn">#133</span><span class="bn">fix/inbox-tests</span><span class="ud"></span><svg style="color:var(--yellow)"><use href="#i-run"/></svg></div><div class="sl"><span class="st working"></span><svg class="ag cl"><use href="#i-claude"/></svg><span class="tt">Keep the selection on resync</span><span class="md">opus-5.5</span><span class="age">12m</span></div><div class="sl exited"><span class="st none"></span><svg class="ag cl gone"><use href="#i-claude"/></svg><span class="tt">Write the regression test</span><span class="md">exited</span><span class="age">4m</span></div><div class="sl"><span class="st none"></span><span class="shl">&gt;_</span><span class="tt">terminal</span><span class="front">cargo test</span><span class="age">2h</span></div></div>
+          <div class="wsc"><div class="wn"><span class="st working"></span><span class="nm">journal-first-slice</span><span class="bdg"><span class="mb">3 repos</span></span></div><div class="wb">feat/journal</div><div class="sl"><span class="st working"></span><svg class="ag kom"><use href="#i-star"/></svg><span class="tt"><b>yuri</b> · Mission: the journal</span><span class="md">opus-5.5</span><span class="age">now</span></div></div>
+          <div class="nest"><div class="wsc unread"><div class="wn"><span class="st wait"></span><span class="nm">journal-core</span><span class="bdg"></span></div><div class="wb">feat/journal-core</div><div class="sl unread"><span class="st wait"></span><svg class="ag cl"><use href="#i-claude"/></svg><span class="tt">worker · journal core</span><span class="md">opus-5.5</span><span class="age">55m</span></div></div><div class="wsc"><div class="wn"><span class="st block"></span><span class="nm">journal-store</span><span class="bdg"><span class="prb">2 of 3</span></span></div><div class="wb">feat/journal-store</div><div class="sl"><span class="st block"></span><svg class="ag cx"><use href="#i-codex"/></svg><span class="tt">worker · journal store</span><span class="md">gpt-6</span><span class="age">2m</span></div></div></div>
+          <div class="wsc"><div class="wn"><span class="st idle"></span><span class="nm">main</span><span class="bdg"><span class="prb">primary</span></span></div><div class="wb">main</div><div class="nos">no session · <span class="kbd">⏎</span> terminal · <span class="kbd">A</span> agent</div></div>
+          <div class="fg"><span class="dot" style="background:#4cb782"></span><b>gmq</b><span class="al">gaslightmq</span><span class="cnt">2</span></div>
+          <div class="wsc"><div class="wn"><span class="st block"></span><span class="nm">kafka-4-upgrade</span><span class="bdg"></span></div><div class="wb">chore/kafka-4</div><div class="sl"><span class="st block"></span><svg class="ag cx"><use href="#i-codex"/></svg><span class="tt">Bump the broker to Kafka 4.1</span><span class="md">gpt-6</span><span class="age">9m</span></div><div class="sl"><span class="st none"></span><span class="shl">&gt;_</span><span class="tt">dev server</span><span class="front">docker compose up</span><span class="age">40m</span></div></div>
+          <div class="wsc away"><div class="wn"><span class="st idle"></span><span class="nm">lie-per-partition</span><span class="bdg"></span></div><div class="wb">feat/lie-per-partition · as of 14:02</div></div>
+          <div class="fg"><span class="dot" style="background:#f2994a"></span><b>notes</b><span class="cnt">1</span></div>
+          <div class="wsc"><div class="wn"><span class="st idle"></span><span class="nm">main</span><span class="bdg"><span class="prb">primary</span></span></div><div class="wb">main</div><div class="nos">no session · <span class="kbd">⏎</span> terminal · <span class="kbd">A</span> agent</div></div>
+          </div>
+          <div class="other"><svg class="i"><use href="#i-chev"/></svg><span class="shl">&gt;_</span>Other tmux sessions<span class="cnt">2</span></div>
+          </aside>
+        <div class="main">
+          <div class="jfil">
+            <svg class="i" style="color:var(--muted)"><use href="#i-filter"/></svg>
+            <span class="chip">Kind: any<svg class="i" style="width:11px;height:11px"><use href="#i-chevd"/></svg></span>
+            <span class="chip">Actor: any<svg class="i" style="width:11px;height:11px"><use href="#i-chevd"/></svg></span>
+            <span class="chip">Machine: any<svg class="i" style="width:11px;height:11px"><use href="#i-chevd"/></svg></span>
+            <span class="chip on">Factory: komrade, gmq<svg class="i" style="width:11px;height:11px"><use href="#i-chevd"/></svg></span>
+            <span class="words"><svg class="i"><use href="#i-search"/></svg>Words, in any order</span>
+            <div class="right"><span style="color:var(--faint);font-size:12px">1 284 entries today</span><span class="live">Following</span></div>
+          </div>
+          <div class="budget">
+            <span class="b">GitHub</span>
+            <span><b style="color:var(--text);font-weight:500">42</b> calls this hour</span><span class="b">·</span>
+            <span><b style="color:var(--text);font-weight:500">57</b> points</span><span class="b">·</span>
+            <span class="gauge"><i></i></span>
+            <span><b style="color:var(--text);font-weight:500">4 943</b> of 5 000 left</span><span class="b">·</span>
+            <span>resets 15:00</span>
+            <span style="margin-left:auto;color:var(--faint);font-size:12px">asked by the daemon on laptop · nothing polls while nobody looks</span>
+          </div>
+          <div style="flex:1;overflow:hidden">
+            <table class="jt">
+              <colgroup><col style="width:88px"><col style="width:84px"><col style="width:250px"><col style="width:84px"><col style="width:310px"><col></colgroup>
+              <thead><tr><th>Time</th><th>Machine</th><th>Actor</th><th>Kind</th><th>What happened</th><th>Details</th></tr></thead>
+              <tbody>
+                <tr class="fresh"><td class="tm">14:07:12</td><td class="mc">laptop</td><td><span class="actor"><span class="logo" style="width:14px;height:14px;font-size:8px;border-radius:4px">k</span>komrade</span></td><td><span class="kind github">github</span></td><td>Asked GitHub for open pull requests</td><td class="dt">2 pages · 3 points · 4 943 of 5 000 left</td></tr>
+                <tr class="fresh"><td class="tm">14:06:58</td><td class="mc">laptop</td><td><span class="actor"><svg class="ag cl"><use href="#i-claude"/></svg><span class="addr">claude@komrade/fix-inbox</span></span></td><td><span class="kind">session</span></td><td>Went working</td><td class="dt">after 2m waiting on cargo</td></tr>
+                <tr><td class="tm">14:05:30</td><td class="mc">minipc</td><td><span class="actor"><svg class="ag cl"><use href="#i-claude"/></svg><span class="addr">claude@komrade/journal-core</span></span></td><td><span class="kind mail">mail</span></td><td>Sent <span class="mt done">done</span> to yuri</td><td class="dt">succeeded · 3 files · report attached</td></tr>
+                <tr class="warnrow"><td class="tm">14:05:02</td><td class="mc">laptop</td><td><span class="actor"><svg class="ag cx"><use href="#i-codex"/></svg><span class="addr">codex@komrade/journal-store</span></span></td><td><span class="kind">session</span></td><td>Blocked on a permission prompt</td><td class="dt mono" style="font-size:11.5px">Bash(sqlite3 journal.db ".schema")</td></tr>
+                <tr><td class="tm">14:03:11</td><td class="mc">laptop</td><td><span class="actor"><svg class="ag cl"><use href="#i-claude"/></svg><span class="addr">claude-2@komrade/fix-inbox</span></span></td><td><span class="kind">session</span></td><td>Agent exited</td><td class="dt">claude exited after its done · the terminal stays</td></tr>
+                <tr class="warnrow"><td class="tm">14:02:00</td><td class="mc">devbox</td><td><span class="actor"><span class="logo" style="width:14px;height:14px;font-size:8px;border-radius:4px">k</span>komrade</span></td><td><span class="kind machine">machine</span></td><td>devbox is not answering</td><td class="dt">last heard 14:01:47 · 1 workspace shown as of then</td></tr>
+                <tr class="warnrow"><td class="tm">13:58:12</td><td class="mc">minipc</td><td><span class="actor"><svg class="ag cx"><use href="#i-codex"/></svg><span class="addr">codex@gmq/kafka-4-upgrade</span></span></td><td><span class="kind">session</span></td><td>Blocked on a permission prompt</td><td class="dt mono" style="font-size:11.5px">Bash(docker compose up -d kafka)</td></tr>
+                <tr><td class="tm">13:58:03</td><td class="mc">minipc</td><td><span class="actor"><svg class="ag kom"><use href="#i-star"/></svg>vera</span></td><td><span class="kind mail">mail</span></td><td>Sent <span class="mt answer">answer</span> to codex@gmq/kafka-4-upgrade</td><td class="dt">which broker image</td></tr>
+                <tr><td class="tm">13:55:02</td><td class="mc">laptop</td><td><span class="actor"><span class="avatar av-tom" style="width:14px;height:14px;font-size:7.5px">TV</span>me</span></td><td><span class="kind">session</span></td><td>Started claude@komrade/fix-inbox</td><td class="dt">Claude Code · opus-5.5</td></tr>
+                <tr><td class="tm">13:52:19</td><td class="mc">minipc</td><td><span class="actor"><svg class="ag kom"><use href="#i-star"/></svg>yuri</span></td><td><span class="kind gate">gate</span></td><td>Opened a gate for tom</td><td class="dt">numbering entries across machines · t-24, t-25 wait</td></tr>
+                <tr><td class="tm">13:52:19</td><td class="mc">minipc</td><td><span class="actor"><svg class="ag kom"><use href="#i-star"/></svg>yuri</span></td><td><span class="kind mail">mail</span></td><td>Sent <span class="mt escalation">escalation</span> to tom</td><td class="dt">"Two ways to number entries across machines, pick one"</td></tr>
+                <tr><td class="tm">13:47:30</td><td class="mc">minipc</td><td><span class="actor"><svg class="ag cl"><use href="#i-claude"/></svg><span class="addr">claude@komrade/journal-core</span></span></td><td><span class="kind">session</span></td><td>Went idle</td><td class="dt">waiting for an answer from yuri</td></tr>
+                <tr><td class="tm">13:41:20</td><td class="mc">minipc</td><td><span class="actor"><svg class="ag kom"><use href="#i-star"/></svg>yuri</span></td><td><span class="kind task">task</span></td><td>Dispatched t-25 to codex@komrade/journal-store</td><td class="dt">attempt 2 of 3 · codex · gpt-6</td></tr>
+                <tr><td class="tm">13:40:58</td><td class="mc">laptop</td><td><span class="actor"><span class="logo" style="width:14px;height:14px;font-size:8px;border-radius:4px">k</span>komrade</span></td><td><span class="kind">workspace</span></td><td>Placed komrade/journal-store on laptop</td><td class="dt">anywhere → laptop, the hub of komrade, 2 of 6 sessions free</td></tr>
+                <tr><td class="tm">13:39:47</td><td class="mc">minipc</td><td><span class="actor"><svg class="ag kom"><use href="#i-star"/></svg>yuri</span></td><td><span class="kind task">task</span></td><td>t-25 attempt 1 of 3 failed</td><td class="dt">cargo test: 2 failed in store::tests</td></tr>
+                <tr><td class="tm">13:12:05</td><td class="mc">minipc</td><td><span class="actor"><svg class="ag kom"><use href="#i-star"/></svg>yuri</span></td><td><span class="kind task">task</span></td><td>Dispatched t-24 to claude@komrade/journal-core</td><td class="dt">attempt 1 of 3 · claude · opus-5.5</td></tr>
+                <tr><td class="tm">13:12:04</td><td class="mc">minipc</td><td><span class="actor"><span class="logo" style="width:14px;height:14px;font-size:8px;border-radius:4px">k</span>komrade</span></td><td><span class="kind">workspace</span></td><td>Placed komrade/journal-core on minipc</td><td class="dt">anywhere → minipc, 5 of 8 sessions free</td></tr>
+                <tr><td class="tm">13:00:00</td><td class="mc">laptop</td><td><span class="actor"><span class="logo" style="width:14px;height:14px;font-size:8px;border-radius:4px">k</span>komrade</span></td><td><span class="kind github">github</span></td><td>GitHub budget reset</td><td class="dt">5 000 points until 14:00</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="hintbar">
+            <span class="sb"><span class="kbd">J</span><span class="kbd">K</span> entry</span>
+            <span class="sb"><span class="kbd">⏎</span> open what it is about</span>
+            <span class="sb"><span class="kbd">F</span> filter</span>
+            <span class="sb"><span class="kbd">/</span> words</span>
+            <span class="sb"><span class="kbd">⇧F</span> follow</span>
+            <div class="right"><span class="sb"><span class="kbd">⌘K</span> palette</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <p class="caption">The journal is a kept, live list of facts: who did what, when and on which machine. It answers "why is this here" and "what did that cost": a placement says why it chose its machine, and GitHub's budget for the hour sits on top. This is new in v3: v2 had only the live state, no history.</p>
+  </section>
+
+  <!-- ============ 7. FLEET ============ -->
+  <section class="mock" id="s7">
+    <div class="win">
+      <div class="titlebar">
+        <div class="lights"><i></i><i></i><i></i></div>
+        <div class="crumbs"><span>Fleet</span><svg class="i"><use href="#i-chev"/></svg><b>minipc</b></div>
+        <div class="right"><span class="live" style="margin-left:6px">Live</span></div>
+      </div>
+      <div class="body">
+        <aside class="side">
+          <div class="sw"><span class="logo">k</span><div class="seg"><span class="on">Factories</span><span>Machines</span></div><span class="iconbtn" style="margin-left:auto" title="New workspace  N"><svg class="i"><use href="#i-plus"/></svg></span></div>
+          <div class="search"><span class="sb"><svg class="i"><use href="#i-search"/></svg>Search</span><span class="kbd">/</span></div>
+          <nav class="places">
+          <a><svg class="i"><use href="#i-inbox"/></svg>Needs me<span class="n hot">3</span></a>
+          <a><svg class="i"><use href="#i-walkie"/></svg>Walkie Talkie<span class="n hot">2</span></a>
+          <a><svg class="i"><use href="#i-board"/></svg>Board<span class="n">2 ready</span></a>
+          <a><svg class="i"><use href="#i-star"/></svg>Komrades<span class="n">2</span></a>
+          <a><svg class="i"><use href="#i-journal"/></svg>Journal</a>
+          <a class="on"><svg class="i"><use href="#i-fleet"/></svg>Fleet<span class="n">3</span></a>
+          </nav><div class="wtree">
+          <div class="fg"><span class="dot" style="background:#6e79d6"></span><b>komrade</b><span class="al">kp</span><span class="cnt">5</span></div>
+          <div class="wsc unread"><div class="wn"><span class="st working"></span><span class="nm">fix-inbox</span><span class="bdg"><span class="prb"><svg><use href="#i-stack"/></svg>2/3</span></span></div><div class="wb">fix/inbox-selection</div><div class="stk"><span class="tree"></span><svg style="color:var(--green)"><use href="#i-pr"/></svg><span class="pn">#129</span><span class="bn">fix/inbox-rowid</span><svg style="color:var(--green)"><use href="#i-check"/></svg></div><div class="stk co"><span class="tree"></span><svg style="color:var(--green)"><use href="#i-pr"/></svg><span class="pn">#131</span><span class="bn">fix/inbox-selection</span><span class="head">checked out</span><svg style="color:var(--green)"><use href="#i-check"/></svg></div><div class="stk"><span class="tree end"></span><svg style="color:var(--muted)"><use href="#i-pr"/></svg><span class="pn">#133</span><span class="bn">fix/inbox-tests</span><span class="ud"></span><svg style="color:var(--yellow)"><use href="#i-run"/></svg></div><div class="sl"><span class="st working"></span><svg class="ag cl"><use href="#i-claude"/></svg><span class="tt">Keep the selection on resync</span><span class="md">opus-5.5</span><span class="age">12m</span></div><div class="sl exited"><span class="st none"></span><svg class="ag cl gone"><use href="#i-claude"/></svg><span class="tt">Write the regression test</span><span class="md">exited</span><span class="age">4m</span></div><div class="sl"><span class="st none"></span><span class="shl">&gt;_</span><span class="tt">terminal</span><span class="front">cargo test</span><span class="age">2h</span></div></div>
+          <div class="wsc"><div class="wn"><span class="st working"></span><span class="nm">journal-first-slice</span><span class="bdg"><span class="mb">3 repos</span></span></div><div class="wb">feat/journal</div><div class="sl"><span class="st working"></span><svg class="ag kom"><use href="#i-star"/></svg><span class="tt"><b>yuri</b> · Mission: the journal</span><span class="md">opus-5.5</span><span class="age">now</span></div></div>
+          <div class="nest"><div class="wsc unread"><div class="wn"><span class="st wait"></span><span class="nm">journal-core</span><span class="bdg"></span></div><div class="wb">feat/journal-core</div><div class="sl unread"><span class="st wait"></span><svg class="ag cl"><use href="#i-claude"/></svg><span class="tt">worker · journal core</span><span class="md">opus-5.5</span><span class="age">55m</span></div></div><div class="wsc"><div class="wn"><span class="st block"></span><span class="nm">journal-store</span><span class="bdg"><span class="prb">2 of 3</span></span></div><div class="wb">feat/journal-store</div><div class="sl"><span class="st block"></span><svg class="ag cx"><use href="#i-codex"/></svg><span class="tt">worker · journal store</span><span class="md">gpt-6</span><span class="age">2m</span></div></div></div>
+          <div class="wsc"><div class="wn"><span class="st idle"></span><span class="nm">main</span><span class="bdg"><span class="prb">primary</span></span></div><div class="wb">main</div><div class="nos">no session · <span class="kbd">⏎</span> terminal · <span class="kbd">A</span> agent</div></div>
+          <div class="fg"><span class="dot" style="background:#4cb782"></span><b>gmq</b><span class="al">gaslightmq</span><span class="cnt">2</span></div>
+          <div class="wsc"><div class="wn"><span class="st block"></span><span class="nm">kafka-4-upgrade</span><span class="bdg"></span></div><div class="wb">chore/kafka-4</div><div class="sl"><span class="st block"></span><svg class="ag cx"><use href="#i-codex"/></svg><span class="tt">Bump the broker to Kafka 4.1</span><span class="md">gpt-6</span><span class="age">9m</span></div><div class="sl"><span class="st none"></span><span class="shl">&gt;_</span><span class="tt">dev server</span><span class="front">docker compose up</span><span class="age">40m</span></div></div>
+          <div class="wsc away"><div class="wn"><span class="st idle"></span><span class="nm">lie-per-partition</span><span class="bdg"></span></div><div class="wb">feat/lie-per-partition · as of 14:02</div></div>
+          <div class="fg"><span class="dot" style="background:#f2994a"></span><b>notes</b><span class="cnt">1</span></div>
+          <div class="wsc"><div class="wn"><span class="st idle"></span><span class="nm">main</span><span class="bdg"><span class="prb">primary</span></span></div><div class="wb">main</div><div class="nos">no session · <span class="kbd">⏎</span> terminal · <span class="kbd">A</span> agent</div></div>
+          </div>
+          <div class="other"><svg class="i"><use href="#i-chev"/></svg><span class="shl">&gt;_</span>Other tmux sessions<span class="cnt">2</span></div>
+          </aside>
+        <div class="main">
+          <div class="bhead">
+            <span class="t">Fleet</span><span style="color:var(--muted)">3 machines · 2 answer</span>
+            <div class="right"><span style="color:var(--faint);font-size:12px">relay at home · mesh joined 09:12</span><span class="btn"><svg class="i"><use href="#i-plus"/></svg>Pair a machine</span></div>
+          </div>
+          <table class="ft">
+            <colgroup><col style="width:180px"><col style="width:170px"><col style="width:150px"><col style="width:130px"><col style="width:150px"><col style="width:180px"><col></colgroup>
+            <thead><tr><th>Machine</th><th>Labels</th><th>Hub of</th><th>Komrades</th><th>Workspaces</th><th>Sessions</th><th>Reachable</th></tr></thead>
+            <tbody>
+              <tr><td><div class="mname"><svg class="i"><use href="#i-laptop"/></svg>laptop</div><div class="sub2">you are here</div></td>
+                <td><div class="stack-chips"><span class="mini">mac</span></div></td>
+                <td><div class="stack-chips"><span class="chip" style="font-size:11.5px;padding:0 7px"><span class="dot" style="background:#6e79d6"></span>komrade</span><span class="chip" style="font-size:11.5px;padding:0 7px"><span class="dot" style="background:#f2994a"></span>notes</span></div></td>
+                <td style="color:var(--faint)">none</td>
+                <td>4</td>
+                <td><div class="cap"><span class="bar"><i style="width:67%"></i></span>4 of 6</div></td>
+                <td><span class="reach">here</span></td></tr>
+              <tr class="sel"><td><div class="mname"><svg class="i"><use href="#i-fleet"/></svg>minipc</div><div class="sub2">linux · 16 cores · 64 GB</div></td>
+                <td><div class="stack-chips"><span class="mini">linux</span><span class="mini">always-on</span></div></td>
+                <td><div class="stack-chips"><span class="chip" style="font-size:11.5px;padding:0 7px"><span class="dot" style="background:#4cb782"></span>gmq</span></div></td>
+                <td><div class="stack-chips"><span class="sb"><svg class="ag kom"><use href="#i-star"/></svg>yuri</span><span class="sb" style="margin-left:6px"><svg class="ag" style="color:var(--purple)"><use href="#i-star"/></svg>vera</span></div></td>
+                <td>3</td>
+                <td><div class="cap"><span class="bar"><i style="width:50%"></i></span>4 of 8</div></td>
+                <td><span class="reach">answers · 3 ms</span></td></tr>
+              <tr class="down"><td><div class="mname"><svg class="i"><use href="#i-fleet"/></svg>devbox</div><div class="sub2">linux · 32 cores · RTX 5090</div></td>
+                <td><div class="stack-chips"><span class="mini">linux</span><span class="mini">gpu</span><span class="mini">always-on</span></div></td>
+                <td style="color:var(--faint)">none</td>
+                <td style="color:var(--faint)">none</td>
+                <td>1 <span style="color:var(--faint)">as of 14:02</span></td>
+                <td><div class="cap"><span class="bar"><i style="width:8%;background:var(--faint)"></i></span>1 of 12</div></td>
+                <td><span class="reach no" style="color:var(--red)">not answering since 14:02</span></td></tr>
+            </tbody>
+          </table>
+          <div class="mdetail">
+            <div class="panel">
+              <div class="ph2"><svg class="i"><use href="#i-fleet"/></svg>On minipc<span class="right">3 workspaces · 4 sessions · 2 Komrades</span></div>
+              <div class="pr2"><span class="dot" style="background:#6e79d6"></span><span style="color:var(--text)">komrade/journal-first-slice</span><span class="mb">3 repos</span><div class="right">feat/journal</div></div>
+              <div class="pr2 indent"><span class="st working"></span><svg class="ag kom"><use href="#i-star"/></svg><span class="addr">yuri@komrade/journal-first-slice</span><div class="right"><span class="mono" style="font-size:11px">opus-5.5</span>now</div></div>
+                            <div class="pr2"><span class="dot" style="background:#6e79d6"></span><span style="color:var(--text)">komrade/journal-core</span><span style="color:var(--faint);font-size:12px">dispatched by yuri</span><div class="right">feat/journal-core</div></div>
+              <div class="pr2 indent"><span class="st wait"></span><svg class="ag cl"><use href="#i-claude"/></svg><span class="addr">claude@komrade/journal-core</span><div class="right"><span class="mono" style="font-size:11px">opus-5.5</span>55m</div></div>
+              <div class="pr2"><span class="dot" style="background:#4cb782"></span><span style="color:var(--text)">gmq/kafka-4-upgrade</span><div class="right">chore/kafka-4</div></div>
+              <div class="pr2 indent"><span class="st block"></span><svg class="ag cx"><use href="#i-codex"/></svg><span class="addr">codex@gmq/kafka-4-upgrade</span><span class="mini red">needs permission</span><div class="right"><span class="mono" style="font-size:11px">gpt-6</span>9m</div></div>
+              <div class="pr2 indent"><span class="shl">&gt;_</span><span class="addr">dev server@gmq/kafka-4-upgrade</span><span class="mono" style="font-size:11px;color:var(--muted)">docker compose up</span><div class="right">40m</div></div>
+              <div class="pr2"><svg class="ag" style="color:var(--purple)"><use href="#i-star"/></svg><span style="color:var(--text)">vera</span><span style="color:var(--faint);font-size:12px">lives here, idle, no session</span><div class="right">next wake Mon 08:00</div></div>
+            </div>
+            <div class="panel">
+              <div class="ph2">minipc<span class="right">paired with laptop 3 Nov</span></div>
+              <div class="pr2"><span style="color:var(--muted);width:120px">Agents</span>Claude Code 2.4, Codex 1.9, zsh<div class="right"></div></div>
+              <div class="pr2"><span style="color:var(--muted);width:120px">Clones</span>komrade, komrade-skills, website, gmq<div class="right"></div></div>
+              <div class="pr2"><span style="color:var(--muted);width:120px">Hub of</span>gmq: its board, its mail, its journal<div class="right"></div></div>
+              <div class="pr2"><span style="color:var(--muted);width:120px">Komrades' memory</span>yuri 2.1 MB · vera 0.4 MB<div class="right"></div></div>
+              <div class="pr2"><span style="color:var(--muted);width:120px">Load</span>4 of 8 sessions · CPU 38% · 21 of 64 GB<div class="right"></div></div>
+              <div class="pr2"><span style="color:var(--muted);width:120px">Uptime</span>19 days · komrade 0.24.0<div class="right"></div></div>
+              <div class="pr2"><span style="color:var(--muted);width:120px">Placement</span><span style="white-space:normal;color:var(--text-2)">"Anywhere" picks the answering machine with the most free sessions that has the factory's clones.</span></div>
+            </div>
+          </div>
+          <div class="hintbar">
+            <span class="sb"><span class="kbd">J</span><span class="kbd">K</span> machine</span>
+            <span class="sb"><span class="kbd">⏎</span> open a workspace</span>
+            <span class="sb"><span class="kbd">P</span> pair a machine</span>
+            <span class="sb"><span class="kbd">L</span> labels</span>
+            <span class="sb"><span class="kbd">C</span> capacity</span>
+            <div class="right"><span class="sb"><span class="kbd">⌘K</span> palette</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <p class="caption">The fleet is the only screen organised by machine: each machine with its labels, the factories whose hub it holds, the Komrades that live there, and its sessions against its capacity. A machine that does not answer stays listed with what it last said. Everywhere else, machines are only a small badge.</p>
+  </section>
+
+  <!-- ============ 8. NEW WORKSPACE ============ -->
+  <section class="mock" id="s8">
+    <div class="win">
+      <div class="titlebar">
+        <div class="lights"><i></i><i></i><i></i></div>
+        <div class="crumbs"><span>komrade</span><svg class="i"><use href="#i-chev"/></svg><span>fix-inbox</span><svg class="i"><use href="#i-chev"/></svg><b>Terminals</b></div>
+        <div class="right"><span class="live" style="margin-left:6px">Live</span></div>
+      </div>
+      <div class="body">
+        <aside class="side">
+          <div class="sw"><span class="logo">k</span><div class="seg"><span class="on">Factories</span><span>Machines</span></div><span class="iconbtn" style="margin-left:auto" title="New workspace  N"><svg class="i"><use href="#i-plus"/></svg></span></div>
+          <div class="search"><span class="sb"><svg class="i"><use href="#i-search"/></svg>Search</span><span class="kbd">/</span></div>
+          <nav class="places">
+          <a><svg class="i"><use href="#i-inbox"/></svg>Needs me<span class="n hot">3</span></a>
+          <a><svg class="i"><use href="#i-walkie"/></svg>Walkie Talkie<span class="n hot">2</span></a>
+          <a><svg class="i"><use href="#i-board"/></svg>Board<span class="n">2 ready</span></a>
+          <a><svg class="i"><use href="#i-star"/></svg>Komrades<span class="n">2</span></a>
+          <a><svg class="i"><use href="#i-journal"/></svg>Journal</a>
+          <a><svg class="i"><use href="#i-fleet"/></svg>Fleet<span class="n">3</span></a>
+          </nav><div class="wtree">
+          <div class="fg"><span class="dot" style="background:#6e79d6"></span><b>komrade</b><span class="al">kp</span><span class="cnt">5</span></div>
+          <div class="wsc unread sel"><div class="wn"><span class="st working"></span><span class="nm">fix-inbox</span><span class="bdg"><span class="prb"><svg><use href="#i-stack"/></svg>2/3</span></span></div><div class="wb">fix/inbox-selection</div><div class="stk"><span class="tree"></span><svg style="color:var(--green)"><use href="#i-pr"/></svg><span class="pn">#129</span><span class="bn">fix/inbox-rowid</span><svg style="color:var(--green)"><use href="#i-check"/></svg></div><div class="stk co"><span class="tree"></span><svg style="color:var(--green)"><use href="#i-pr"/></svg><span class="pn">#131</span><span class="bn">fix/inbox-selection</span><span class="head">checked out</span><svg style="color:var(--green)"><use href="#i-check"/></svg></div><div class="stk"><span class="tree end"></span><svg style="color:var(--muted)"><use href="#i-pr"/></svg><span class="pn">#133</span><span class="bn">fix/inbox-tests</span><span class="ud"></span><svg style="color:var(--yellow)"><use href="#i-run"/></svg></div><div class="sl"><span class="st working"></span><svg class="ag cl"><use href="#i-claude"/></svg><span class="tt">Keep the selection on resync</span><span class="md">opus-5.5</span><span class="age">12m</span></div><div class="sl exited"><span class="st none"></span><svg class="ag cl gone"><use href="#i-claude"/></svg><span class="tt">Write the regression test</span><span class="md">exited</span><span class="age">4m</span></div><div class="sl"><span class="st none"></span><span class="shl">&gt;_</span><span class="tt">terminal</span><span class="front">cargo test</span><span class="age">2h</span></div></div>
+          <div class="wsc"><div class="wn"><span class="st working"></span><span class="nm">journal-first-slice</span><span class="bdg"><span class="mb">3 repos</span></span></div><div class="wb">feat/journal</div><div class="sl"><span class="st working"></span><svg class="ag kom"><use href="#i-star"/></svg><span class="tt"><b>yuri</b> · Mission: the journal</span><span class="md">opus-5.5</span><span class="age">now</span></div></div>
+          <div class="nest"><div class="wsc unread"><div class="wn"><span class="st wait"></span><span class="nm">journal-core</span><span class="bdg"></span></div><div class="wb">feat/journal-core</div><div class="sl unread"><span class="st wait"></span><svg class="ag cl"><use href="#i-claude"/></svg><span class="tt">worker · journal core</span><span class="md">opus-5.5</span><span class="age">55m</span></div></div><div class="wsc"><div class="wn"><span class="st block"></span><span class="nm">journal-store</span><span class="bdg"><span class="prb">2 of 3</span></span></div><div class="wb">feat/journal-store</div><div class="sl"><span class="st block"></span><svg class="ag cx"><use href="#i-codex"/></svg><span class="tt">worker · journal store</span><span class="md">gpt-6</span><span class="age">2m</span></div></div></div>
+          <div class="wsc"><div class="wn"><span class="st idle"></span><span class="nm">main</span><span class="bdg"><span class="prb">primary</span></span></div><div class="wb">main</div><div class="nos">no session · <span class="kbd">⏎</span> terminal · <span class="kbd">A</span> agent</div></div>
+          <div class="fg"><span class="dot" style="background:#4cb782"></span><b>gmq</b><span class="al">gaslightmq</span><span class="cnt">2</span></div>
+          <div class="wsc"><div class="wn"><span class="st block"></span><span class="nm">kafka-4-upgrade</span><span class="bdg"></span></div><div class="wb">chore/kafka-4</div><div class="sl"><span class="st block"></span><svg class="ag cx"><use href="#i-codex"/></svg><span class="tt">Bump the broker to Kafka 4.1</span><span class="md">gpt-6</span><span class="age">9m</span></div><div class="sl"><span class="st none"></span><span class="shl">&gt;_</span><span class="tt">dev server</span><span class="front">docker compose up</span><span class="age">40m</span></div></div>
+          <div class="wsc away"><div class="wn"><span class="st idle"></span><span class="nm">lie-per-partition</span><span class="bdg"></span></div><div class="wb">feat/lie-per-partition · as of 14:02</div></div>
+          <div class="fg"><span class="dot" style="background:#f2994a"></span><b>notes</b><span class="cnt">1</span></div>
+          <div class="wsc"><div class="wn"><span class="st idle"></span><span class="nm">main</span><span class="bdg"><span class="prb">primary</span></span></div><div class="wb">main</div><div class="nos">no session · <span class="kbd">⏎</span> terminal · <span class="kbd">A</span> agent</div></div>
+          </div>
+          <div class="other"><svg class="i"><use href="#i-chev"/></svg><span class="shl">&gt;_</span>Other tmux sessions<span class="cnt">2</span></div>
+          </aside>
+        <div class="main">
+          <div class="strip">
+            <span class="st working"></span>
+            <span class="ttl">komrade/fix-inbox</span>
+            <span class="brn">fix/inbox-selection</span>
+            <span class="sep"></span>
+            <svg class="i" style="color:var(--green)"><use href="#i-pr"/></svg><span class="num">#131</span>
+            <span class="prt">fix(hq): keep the selection on its row through a resync</span>
+            <div class="right">
+              <span class="prop green"><svg class="i"><use href="#i-check"/></svg>9/9</span>
+              <span class="prop"><svg class="i"><use href="#i-stack"/></svg>2/3</span>
+                            <span class="prop"><svg class="i"><use href="#i-term"/></svg>3 sessions</span>
+            </div>
+          </div>
+          <div class="dtabs">
+            <span class="on"><svg class="i"><use href="#i-term"/></svg>Terminals <em>3</em></span>
+            <span>Changes <em>6</em></span>
+            <span>Walkie Talkie <em>1</em></span>
+            <span>Tasks <em>1</em></span>
+          </div>
+          <div class="work">
+            <div class="terms">
+              <div class="pane" style="flex:1.3">
+                <div class="ph"><span class="st working"></span><svg class="ag cl"><use href="#i-claude"/></svg><span class="addr">claude@komrade/fix-inbox</span><span class="md">Claude Code · opus-5.5</span><div class="right"><span>working 2m</span><span class="kbd">⌘1</span></div></div>
+<div class="tty"><span class="t-w">&gt; Keep the selection on its row when review sends a resync.</span>
+<span class="t-w">  The row id is stable; its position in the list is not.</span>
+
+<span class="t-w">⏺</span> I'll look at how InboxState applies a resync first.
+
+<span class="t-g">⏺</span> <span class="t-w">Search</span>(pattern: "Resync", path: "crates/komrade_hq/komrade_hq_inbox")
+<span class="t-d">  ⎿  Found 2 files</span>
+
+<span class="t-g">⏺</span> <span class="t-w">Read</span>(crates/komrade_hq/komrade_hq_inbox/src/state.rs)
+<span class="t-d">  ⎿  Read 418 lines</span>
+
+<span class="t-w">⏺</span> apply_resync swaps the whole inbox and puts the selection back on
+  the first row. It should remember the selected RowId and find it again.
+
+<span class="t-g">⏺</span> <span class="t-w">Update</span>(crates/komrade_hq/komrade_hq_inbox/src/state.rs)
+<span class="t-d">  ⎿  Updated state.rs with 7 additions and 2 removals</span>
+<span class="t-d">      202</span>       fn apply_resync(&amp;mut self, inbox: Inbox, revision: Revision) {
+<span class="t-bg-r"><span class="t-d">      203</span> <span class="t-r">-</span>         self.inbox = inbox;                                           </span>
+<span class="t-bg-r"><span class="t-d">      204</span> <span class="t-r">-</span>         self.selected = 0;                                            </span>
+<span class="t-bg-g"><span class="t-d">      203</span> <span class="t-g">+</span>         let kept = self.selected_row();                               </span>
+<span class="t-bg-g"><span class="t-d">      204</span> <span class="t-g">+</span>         self.inbox = inbox;                                           </span>
+<span class="t-bg-g"><span class="t-d">      205</span> <span class="t-g">+</span>         self.selected = kept                                          </span>
+<span class="t-bg-g"><span class="t-d">      206</span> <span class="t-g">+</span>             .and_then(|row| self.position_of(&amp;row))                     </span>
+<span class="t-bg-g"><span class="t-d">      207</span> <span class="t-g">+</span>             .unwrap_or(0);                                            </span>
+
+<span class="t-g">⏺</span> <span class="t-w">Bash</span>(cargo check -p komrade_hq_inbox)
+<span class="t-d">  ⎿  Finished `dev` profile [unoptimized + debuginfo] in 6.41s</span>
+
+<span class="t-w">⏺</span> Now a test: a resync that moves the selected row two places down.
+
+<span class="t-c">✻ Writing the test… </span><span class="t-d">(1m 12s · ↑ 3.4k tokens · esc to interrupt)</span></div>
+              </div>
+              <div class="pane" style="flex:1">
+                <div class="ph"><span class="shl">&gt;_</span><span class="addr">terminal@komrade/fix-inbox</span><span class="md">zsh</span><div class="right"><span>2h</span><span class="kbd">⌘3</span></div></div>
+<div class="tty"><span class="t-b">~/factories/komrade/fix-inbox</span> <span class="t-p">fix/inbox-selection</span>
+<span class="t-g">❯</span> <span class="t-w">cargo check -p komrade_hq_inbox</span>
+<span class="t-g">    Checking</span> komrade_hq_shell v0.1.0 (crates/komrade_hq/komrade_hq_shell)
+<span class="t-g">    Checking</span> komrade_hq_inbox v0.1.0 (crates/komrade_hq/komrade_hq_inbox)
+<span class="t-g">    Finished</span> `dev` profile [unoptimized + debuginfo] target(s) in 6.41s
+
+<span class="t-b">~/factories/komrade/fix-inbox</span> <span class="t-p">fix/inbox-selection</span><span class="t-y">*</span>
+<span class="t-g">❯</span> <span class="t-w">git status -s</span>
+<span class="t-r"> M</span> crates/komrade_hq/komrade_hq_inbox/src/state.rs
+<span class="t-g">A </span> crates/komrade_hq/komrade_hq_inbox/tests/resync.rs
+
+<span class="t-b">~/factories/komrade/fix-inbox</span> <span class="t-p">fix/inbox-selection</span><span class="t-y">*</span>
+<span class="t-g">❯</span> <span class="cursor"></span></div>
+              </div>
+            </div>
+          </div>
+          <div class="hintbar">
+            <span class="sb"><span class="kbd">⌘T</span> new session</span>
+            <span class="sb"><span class="kbd">⌘1..9</span> session</span>
+            <span class="sb"><span class="kbd">⌘D</span> split</span>
+            <span class="sb"><span class="kbd">⌘K</span> palette</span>
+            <span class="sb"><span class="kbd">N</span> new workspace</span>
+            <span class="sb"><span class="kbd">M</span> mail</span>
+          </div>
+        </div>
+      </div>
+      <div class="scrim">
+        <div class="dialog">
+          <div class="dh"><b>New workspace</b><span class="right"><span class="kbd">esc</span> cancel</span></div>
+          <div class="fr"><span class="fl">Factory</span><div class="field"><span class="dot" style="background:#6e79d6"></span>komrade<span style="color:var(--faint)">kp · 3 repositories</span><svg class="i" style="margin-left:auto;color:var(--muted)"><use href="#i-chevd"/></svg></div></div>
+          <div class="fr top"><span class="fl">Prompt</span><div class="field big focus">Show GitHub's budget for the hour on top of the journal, and link the docs page that explains points.<span class="caret"></span></div></div>
+          <div class="fr"><span class="fl">Repositories</span><div class="cbs"><span class="cbl"><span class="cb y"></span>komrade</span><span class="cbl"><span class="cb y"></span>komrade-skills</span><span class="cbl"><span class="cb"></span>website</span><span style="color:var(--faint);font-size:12px">2 worktrees, one branch</span></div></div>
+          <div class="fr"><span class="fl">Branch</span><div style="display:grid;grid-template-columns:1fr 150px;gap:8px"><div class="field mono">feat/journal-github-budget<span class="hint" style="font-family:Inter,sans-serif">from the prompt</span></div><div class="field mono"><span style="font-family:Inter,sans-serif;color:var(--faint)">from</span>main<svg class="i" style="margin-left:auto;color:var(--muted)"><use href="#i-chevd"/></svg></div></div></div>
+          <div class="fr"><span class="fl">Name</span><div class="field mono" style="color:var(--muted)">komrade/<span style="color:var(--text)">journal-github-budget</span><span class="hint" style="font-family:Inter,sans-serif">unique in komrade</span></div></div>
+          <div class="fr top"><span class="fl">Placement</span><div class="pick">
+            <div class="pk sel"><b>Anywhere</b><small>now: minipc, 4 free</small></div>
+            <div class="pk"><b><svg class="i"><use href="#i-laptop"/></svg>laptop</b><small>here · 2 free</small></div>
+            <div class="pk"><b>minipc</b><small>4 of 8 free</small></div>
+            <div class="pk off"><b>devbox</b><small>not answering</small></div>
+          </div></div>
+          <div class="fr top"><span class="fl">First session</span><div class="pick">
+            <div class="pk sel"><b><svg class="ag cl"><use href="#i-claude"/></svg>Claude Code</b><small class="mono">opus-5.5</small></div>
+            <div class="pk"><b><svg class="ag cx"><use href="#i-codex"/></svg>Codex</b><small class="mono">gpt-6</small></div>
+            <div class="pk"><b><span class="shl">&gt;_</span>shell</b><small>zsh, no agent</small></div>
+            <div class="pk"><b><svg class="ag kom"><use href="#i-star"/></svg>A Komrade</b><small>yuri or vera</small></div>
+          </div></div>
+          <div class="df"><span class="hint"><span class="kbd">⇥</span> next field · the prompt goes to the first session</span><span class="btn ghost">Cancel</span><span class="btn primary">Start <span class="kbd" style="background:transparent;color:#dfe2ff;border-color:rgba(255,255,255,.35)">⏎</span></span></div>
+        </div>
+      </div>
+    </div>
+    <p class="caption"><span class="kbd">N</span> starts a workspace from anywhere in HQ: a factory, a prompt, the repositories it touches (one worktree each, all on one branch named after the prompt), where it runs, and its first session. Placement is "anywhere" by default and only names a machine when I choose one. In v2 a session was started from the picker in a terminal; here it opens as a terminal pane inside HQ.</p>
+  </section>
+
+</div>
+
+<script>
+  document.querySelectorAll('.tabs button').forEach(b => b.addEventListener('click', () => {
+    document.querySelectorAll('.tabs button').forEach(x => x.classList.toggle('on', x === b));
+    document.querySelectorAll('.mock').forEach(m => m.classList.toggle('on', m.id === b.dataset.m));
+  }));
+</script>
+</body>
+</html>
