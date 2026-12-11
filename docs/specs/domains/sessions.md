@@ -52,7 +52,7 @@ Its identity is its place and its name: `claude@komrade/fix-inbox`.
 - **It keeps running with nothing attached**, and with no daemon running: tmux holds it.
 
 How a session lives in tmux is in [the daemon, tmux and the mesh](../architecture/fleet.md#tmux).
-Proposed: one tmux session for each session, named by its factory, its workspace and its name, `komrade/fix-inbox/claude` (see [the open question](../open-questions.md#one-tmux-session-for-each-session)).
+Each session is a tmux session of its own, named by its factory, its workspace and its name, `komrade/fix-inbox/claude`: Tom decided it on 2026-12-11 (see [settled](../open-questions.md#by-tom-on-2026-12-11)).
 
 | As a terminal, a session is | Means |
 |---|---|
@@ -243,10 +243,7 @@ Decided:
   Its three crates, which serve `open-session` today, grow, over a sans-IO core, `komrade_session`, a store on files, `komrade_session_files`, and the terminal runtime, `komrade_machine`.
 - A session can live without a workspace: in a workspace, in the home of a Komrade, or free, in a plain directory.
 - A free session has no address and gets no mail, and an agent can run in it, with a status.
-
-Proposed:
-
-- [One tmux session for each session.](../open-questions.md#one-tmux-session-for-each-session)
+- Each session is a tmux session of its own, named after its address with the factory first: `komrade/fix-inbox/claude`.
 
 Open:
 
