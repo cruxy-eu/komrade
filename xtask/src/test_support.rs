@@ -135,8 +135,6 @@ impl fmt::Display for TestSupportViolation {
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
-
     use super::*;
 
     const HOST: &str = "komrade_host";
@@ -166,16 +164,9 @@ mod tests {
         }
     }
 
-    fn workspace(members: Vec<Member>) -> Workspace {
-        Workspace {
-            root: PathBuf::from("/repo"),
-            members,
-        }
-    }
-
     #[test]
     fn a_crate_that_only_tests_with_test_support_passes() {
-        let workspace = workspace(vec![
+        let workspace = Workspace::of(vec![
             Member {
                 dev_dependencies: owned(&[SESSION_CONFORMANCE, TEST_TMUX]),
                 ..production(SESSION_FILES, &[SESSION])
@@ -190,7 +181,7 @@ mod tests {
 
     #[test]
     fn a_test_support_crate_builds_with_another_one() {
-        let workspace = workspace(vec![
+        let workspace = Workspace::of(vec![
             production(SESSION, &[]),
             test_support(SESSION_CONFORMANCE, &[SESSION, REVIEW_CONFORMANCE]),
             test_support(REVIEW_CONFORMANCE, &[]),
@@ -201,7 +192,7 @@ mod tests {
 
     #[test]
     fn a_crate_that_builds_with_test_support_fails() {
-        let workspace = workspace(vec![
+        let workspace = Workspace::of(vec![
             production(SESSION_FILES, &[SESSION, SESSION_CONFORMANCE]),
             production(SESSION, &[]),
             test_support(SESSION_CONFORMANCE, &[SESSION]),
@@ -219,7 +210,7 @@ mod tests {
 
     #[test]
     fn a_crate_that_reaches_test_support_through_another_crate_fails_too() {
-        let workspace = workspace(vec![
+        let workspace = Workspace::of(vec![
             production(HOST, &[SESSION_FILES]),
             production(SESSION_FILES, &[SESSION, TEST_TMUX]),
             production(SESSION, &[]),
@@ -247,7 +238,7 @@ mod tests {
     fn what_a_test_support_crate_builds_with_is_not_reached_through_it() {
         // The check of one store builds with the check of another. The crate that builds with the first
         // is told about that one alone.
-        let workspace = workspace(vec![
+        let workspace = Workspace::of(vec![
             production(SESSION_FILES, &[SESSION_CONFORMANCE]),
             test_support(SESSION_CONFORMANCE, &[REVIEW_CONFORMANCE]),
             test_support(REVIEW_CONFORMANCE, &[]),
@@ -265,7 +256,7 @@ mod tests {
 
     #[test]
     fn a_test_support_crate_is_reached_once_by_the_shortest_way() {
-        let workspace = workspace(vec![
+        let workspace = Workspace::of(vec![
             production(HOST, &[SESSION_FILES, TEST_TMUX]),
             production(SESSION_FILES, &[TEST_TMUX]),
             test_support(TEST_TMUX, &[]),
@@ -288,7 +279,7 @@ mod tests {
 
     #[test]
     fn a_conformance_crate_that_does_not_declare_itself_fails() {
-        let workspace = workspace(vec![
+        let workspace = Workspace::of(vec![
             production(SESSION, &[]),
             production(SESSION_CONFORMANCE, &[SESSION]),
         ]);
@@ -304,7 +295,7 @@ mod tests {
     #[test]
     fn a_crate_with_another_name_declares_nothing() {
         // The stores in memory are for tests and for the development daemon: they ship.
-        let workspace = workspace(vec![
+        let workspace = Workspace::of(vec![
             production("komrade_review_memory", &[HOST]),
             production("komrade_testing", &[]),
             production(HOST, &[]),
@@ -315,7 +306,7 @@ mod tests {
 
     #[test]
     fn a_dependency_from_outside_the_workspace_is_not_followed() {
-        let workspace = workspace(vec![Member {
+        let workspace = Workspace::of(vec![Member {
             outside_dependencies: owned(&["tokio"]),
             ..production(HOST, &["komrade_review"])
         }]);

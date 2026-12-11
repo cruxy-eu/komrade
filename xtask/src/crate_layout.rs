@@ -234,13 +234,6 @@ Some prose in between.
         }
     }
 
-    fn workspace(members: Vec<Member>) -> Workspace {
-        Workspace {
-            root: PathBuf::from("/repo"),
-            members,
-        }
-    }
-
     fn following_the_tables() -> Vec<Member> {
         vec![
             member("komrade-kernel", &[]),
@@ -254,7 +247,10 @@ Some prose in between.
     fn a_workspace_that_follows_the_tables_passes() {
         let layout = CrateLayout::parse(TABLES).unwrap();
 
-        assert_eq!(layout.violations(&workspace(following_the_tables())), []);
+        assert_eq!(
+            layout.violations(&Workspace::of(following_the_tables())),
+            []
+        );
     }
 
     #[test]
@@ -264,7 +260,7 @@ Some prose in between.
         members[1] = member("komrade_review_diff", &["komrade-kernel"]);
 
         assert_eq!(
-            layout.violations(&workspace(members)),
+            layout.violations(&Workspace::of(members)),
             [LayoutViolation::Unlisted {
                 name: "komrade_review_diff".to_owned(),
                 dependency: "komrade-kernel".to_owned()
@@ -278,7 +274,7 @@ Some prose in between.
         let mut members = following_the_tables();
         members[2] = member("komrade_review", &["komrade_review_diff"]);
 
-        let violations = layout.violations(&workspace(members));
+        let violations = layout.violations(&Workspace::of(members));
 
         assert_eq!(
             violations,
@@ -299,7 +295,7 @@ Some prose in between.
         let layout = CrateLayout::parse(TABLES).unwrap();
         let members = vec![member("komrade_review_server", &[])];
 
-        assert_eq!(layout.violations(&workspace(members)), []);
+        assert_eq!(layout.violations(&Workspace::of(members)), []);
     }
 
     #[test]
@@ -311,7 +307,7 @@ Some prose in between.
         .unwrap();
 
         assert_eq!(
-            layout.violations(&workspace(vec![member("komrade_review", &[])])),
+            layout.violations(&Workspace::of(vec![member("komrade_review", &[])])),
             [LayoutViolation::Missing {
                 name: "komrade_review".to_owned(),
                 dependency: "komrade-kernal".to_owned()
@@ -326,7 +322,7 @@ Some prose in between.
         members.push(member("komrade_review_git", &[]));
 
         assert_eq!(
-            layout.violations(&workspace(members)),
+            layout.violations(&Workspace::of(members)),
             [LayoutViolation::NoRow {
                 name: "komrade_review_git".to_owned()
             }]
@@ -343,7 +339,7 @@ Some prose in between.
             ..Member::alone("komrade_checks")
         });
 
-        assert_eq!(layout.violations(&workspace(members)), []);
+        assert_eq!(layout.violations(&Workspace::of(members)), []);
     }
 
     #[test]

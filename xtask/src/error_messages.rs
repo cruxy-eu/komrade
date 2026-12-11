@@ -1,6 +1,6 @@
 //! The check that the message of an error writes the `error` and the `reason` it holds, each once.
 //!
-//! `crates.md` says that an error says everything in one message:
+//! `errors.md` says that an error says everything in one message:
 //! a variant that holds another error writes that error once, and a variant that holds a `reason` writes it once.
 //! A message that leaves it out hides the cause, and a message that writes it twice says it twice.
 //!
@@ -208,19 +208,14 @@ impl fmt::Display for ErrorMessageViolation {
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
-
     use super::*;
 
     /// The violations in one file of one crate, as the lines the check prints.
     fn lines(text: &str) -> Vec<String> {
-        let file = SourceFile::parse(
-            Path::new("crates/komrade_control_server"),
-            Path::new("error.rs"),
-            text,
-        )
-        .unwrap();
-        in_files(&[file]).iter().map(ToString::to_string).collect()
+        in_files(&[SourceFile::of_crate_error("komrade_control_server", text)])
+            .iter()
+            .map(ToString::to_string)
+            .collect()
     }
 
     #[test]

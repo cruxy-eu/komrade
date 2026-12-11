@@ -142,7 +142,8 @@ struct Start {
 
 impl Held {
     /// The type that this type holds. A type that is no path and no trait object of `Error` holds none: a tuple, a slice.
-    pub fn of(ty: &Type) -> Option<Held> {
+    /// `error_trait` holds the names under which the file names the trait `Error`. See [`Names::held`].
+    pub fn of(ty: &Type, error_trait: &BTreeSet<String>) -> Option<Held> {
         match ty {
             Type::Path(ty) if ty.qself.is_none() => {
                 let (first, last) = (ty.path.segments.first()?, ty.path.segments.last()?);
@@ -151,7 +152,7 @@ impl Held {
                     && let PathArguments::AngleBracketed(arguments) = &last.arguments
                 {
                     return arguments.args.iter().find_map(|argument| match argument {
-                        GenericArgument::Type(wrapped) => Held::of(wrapped),
+                        GenericArgument::Type(wrapped) => Held::of(wrapped, error_trait),
                         _ => None,
                     });
                 }
@@ -175,8 +176,8 @@ impl Held {
             Type::TraitObject(object) => object.bounds.iter().find_map(|bound| match bound {
                 TypeParamBound::Trait(bound) => {
                     let last = bound.path.segments.last()?;
-                    (last.ident == ERROR_TRAIT).then(|| Held {
-                        written: format!("dyn {ERROR_TRAIT}"),
+                    error_trait.contains(&last.ident.to_string()).then(|| Held {
+                        written: format!("dyn {}", last.ident),
                         name: ERROR_TRAIT.to_owned(),
                         line: last.ident.span().start().line,
                         start: None,
@@ -184,9 +185,9 @@ impl Held {
                 }
                 _ => None,
             }),
-            Type::Reference(reference) => Held::of(&reference.elem),
-            Type::Paren(inner) => Held::of(&inner.elem),
-            Type::Group(inner) => Held::of(&inner.elem),
+            Type::Reference(reference) => Held::of(&reference.elem, error_trait),
+            Type::Paren(inner) => Held::of(&inner.elem, error_trait),
+            Type::Group(inner) => Held::of(&inner.elem, error_trait),
             _ => None,
         }
     }
@@ -230,6 +231,9 @@ pub struct Names {
     /// `use std::io::{self, Read as _}` brings in `io`, from outside.
     used: BTreeMap<String, Origin>,
     modules: BTreeSet<String>,
+    /// The names under which the file names the trait `Error`: `Error`, and each name that a `use` gives it,
+    /// as `use std::error::Error as StdError` gives `StdError`.
+    error_trait: BTreeSet<String>,
 }
 
 impl Names {
@@ -244,8 +248,10 @@ impl Names {
             })
             .collect();
         let mut used = BTreeMap::new();
+        let mut error_trait = BTreeSet::from([ERROR_TRAIT.to_owned()]);
         for item in items {
             let Item::Use(item) = item else { continue };
+            renames_of_error(&item.tree, &mut error_trait);
             // The first name of a `use` is a crate, a word for the own crate, or a module that the file declares.
             let origin = |first: &str| {
                 if item.leading_colon.is_none()
@@ -258,7 +264,16 @@ impl Names {
             };
             bring_in(&item.tree, None, &origin, &mut used);
         }
-        Names { used, modules }
+        Names {
+            used,
+            modules,
+            error_trait,
+        }
+    }
+
+    /// The type that a type of this file holds, knowing the names it gives the trait `Error`.
+    pub fn held(&self, ty: &Type) -> Option<Held> {
+        Held::of(ty, &self.error_trait)
     }
 
     /// Where the file takes a type from.
@@ -280,6 +295,22 @@ impl Names {
         } else {
             Origin::Unnamed
         }
+    }
+}
+
+/// Notes the names that one `use` gives `Error`: `StdError` in `use std::error::{Error as StdError}`.
+fn renames_of_error(tree: &UseTree, names: &mut BTreeSet<String>) {
+    match tree {
+        UseTree::Path(step) => renames_of_error(&step.tree, names),
+        UseTree::Group(group) => {
+            for tree in &group.items {
+                renames_of_error(tree, names);
+            }
+        }
+        UseTree::Rename(rename) if rename.ident == ERROR_TRAIT => {
+            names.insert(rename.rename.to_string());
+        }
+        UseTree::Name(_) | UseTree::Rename(_) | UseTree::Glob(_) => {}
     }
 }
 
@@ -366,26 +397,19 @@ pub fn last_name(ty: &Type) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
-
     use super::*;
 
-    fn file(text: &str) -> SourceFile {
-        SourceFile::parse(
-            Path::new("crates/komrade_control_api"),
-            Path::new("error.rs"),
-            text,
-        )
-        .unwrap()
-    }
-
     fn held(ty: &str) -> Option<Held> {
-        Held::of(&syn::parse_str(ty).unwrap())
+        Held::of(
+            &syn::parse_str(ty).unwrap(),
+            &BTreeSet::from([ERROR_TRAIT.to_owned()]),
+        )
     }
 
     #[test]
     fn a_type_that_derives_or_implements_error_is_an_error_type() {
-        let file = file(
+        let file = SourceFile::of_crate_error(
+            "komrade_control_api",
             "#[derive(Debug, thiserror::Error)] pub enum ReadError { Truncated }
              #[derive(Debug, Error)] pub struct WriteError;
              pub struct FrameError;
@@ -403,7 +427,7 @@ mod tests {
 
     #[test]
     fn an_error_enum_holds_its_fields_in_its_variants_and_an_error_struct_in_itself() {
-        let file = file(
+        let file = SourceFile::of_crate_error("komrade_control_api", 
             "#[derive(Debug, thiserror::Error)] pub enum ReadError { Truncated { length: usize }, Empty }
              pub struct FrameError { length: usize }
              impl std::error::Error for FrameError {}
@@ -476,7 +500,8 @@ mod tests {
 
     /// Where a file with these `use` and `mod` items takes a type from.
     fn origin(items: &str, ty: &str) -> Origin {
-        Names::of(&file(items)).origin(&held(ty).unwrap())
+        Names::of(&SourceFile::of_crate_error("komrade_control_api", items))
+            .origin(&held(ty).unwrap())
     }
 
     #[test]

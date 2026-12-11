@@ -1,6 +1,6 @@
 //! The check that every field of an error type has a name, and that a field `error` holds an error of the workspace.
 //!
-//! `crates.md` says that a crate turns the errors it meets into its own:
+//! `errors.md` says that a crate turns the errors it meets into its own:
 //! what a library or the system said is text, in a field named `reason`,
 //! and a field named `error` keeps the error of a crate of the workspace.
 //!
@@ -26,7 +26,7 @@ use std::path::PathBuf;
 
 use syn::Fields;
 
-use crate::error_types::{self, ErrorType, Held, Holder, Names, Origin};
+use crate::error_types::{self, ErrorType, Holder, Names, Origin};
 use crate::let_off::Holding;
 use crate::source::{SourceError, SourceFile};
 use crate::workspace::Workspace;
@@ -95,7 +95,7 @@ fn in_holder(
                 .iter()
                 .filter_map(|field| Some((field.ident.as_ref()?, field)))
                 .find(|(field, _)| *field == ERROR_FIELD)?;
-            let held = Held::of(&error.ty);
+            let held = names.held(&error.ty);
             let of_workspace = held
                 .as_ref()
                 .is_some_and(|held| held.is_error(known) && names.origin(held) != Origin::Outside);
@@ -163,25 +163,17 @@ impl fmt::Display for ErrorFieldViolation {
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
-
     use super::*;
-
-    fn file(krate: &str, text: &str) -> SourceFile {
-        SourceFile::parse(
-            &Path::new("crates").join(krate),
-            Path::new("error.rs"),
-            text,
-        )
-        .unwrap()
-    }
 
     /// The violations in one file of one crate, as the lines the check prints.
     fn lines(text: &str) -> Vec<String> {
-        in_crates(&[vec![file("komrade_review_api", text)]], &[])
-            .iter()
-            .map(ToString::to_string)
-            .collect()
+        in_crates(
+            &[vec![SourceFile::of_crate_error("komrade_review_api", text)]],
+            &[],
+        )
+        .iter()
+        .map(ToString::to_string)
+        .collect()
     }
 
     #[test]
@@ -253,12 +245,12 @@ mod tests {
 
     #[test]
     fn an_error_type_without_the_word_error_in_its_name_passes() {
-        let pipeline = file(
+        let pipeline = SourceFile::of_crate_error(
             "komrade_workspaces",
             "#[derive(Debug, thiserror::Error)]
              pub enum UntoldLie { NoLie }",
         );
-        let engine = file(
+        let engine = SourceFile::of_crate_error(
             "komrade_review",
             "use komrade_workspaces::UntoldLie;
              #[derive(Debug, thiserror::Error)]
@@ -333,6 +325,23 @@ mod tests {
                  which is no error of the workspace; \
                  what a library or the system said is text, in a field `reason`",
             ]
+        );
+    }
+
+    #[test]
+    fn the_error_trait_under_another_name_in_the_field_error_fails() {
+        let text = "use std::error::{Error as StdError};
+                    #[derive(Debug, thiserror::Error)]
+                    pub enum ClientError {
+                        Unsendable { error: Box<dyn StdError + Send> },
+                    }";
+
+        assert_eq!(
+            lines(text),
+            ["crates/komrade_review_api/src/error.rs:4: \
+              the field `error` of `ClientError::Unsendable` holds a `dyn StdError`, \
+              which is no error of the workspace; \
+              what a library or the system said is text, in a field `reason`"]
         );
     }
 

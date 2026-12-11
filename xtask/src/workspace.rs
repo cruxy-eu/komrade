@@ -214,6 +214,17 @@ pub enum WorkspaceError {
 }
 
 #[cfg(test)]
+impl Workspace {
+    /// A workspace in `/repo` that holds `members`, for the tests of the checks.
+    pub fn of(members: Vec<Member>) -> Workspace {
+        Workspace {
+            root: PathBuf::from("/repo"),
+            members,
+        }
+    }
+}
+
+#[cfg(test)]
 impl Member {
     /// A crate in `crates/<name>` that depends on nothing and declares nothing, for the tests of the checks.
     pub fn alone(name: &str) -> Member {

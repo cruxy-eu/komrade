@@ -1,6 +1,6 @@
 //! The check that nothing names `dyn Error`.
 //!
-//! `crates.md` says that nothing names `dyn Error`: no signature, no field, no doc example and no test.
+//! `errors.md` says that nothing names `dyn Error`: no signature, no field, no doc example and no test.
 //! A function returns one error type, by its name, and so does a doc example.
 //!
 //! The check reads every `.rs` file of a crate: its source with its test code,
@@ -10,12 +10,14 @@
 //!
 //! A `dyn` fails when one of the traits after it has `Error` as the last name of its path:
 //! `dyn Error`, `dyn std::error::Error + Send + Sync` and `dyn Send + core::error::Error + 'static`.
+//! A name that a `use` gives `Error` in the same file counts as `Error`:
+//! after `use std::error::Error as StdError`, `dyn StdError + Send` fails too.
 //!
 //! The text of a doc comment outside an example passes, and so does a comment that is no doc comment and a string.
 //!
 //! What the check does not catch:
 //!
-//! - The trait under another name: `use std::error::Error as Failure`.
+//! - The trait under a name that another file gives it, or that a type alias gives the trait object.
 //! - A type that hides the trait object: a type alias of a library, or `anyhow::Error`.
 //! - A trait after one with type arguments: `dyn Iterator<Item = u8> + Error`.
 //!
@@ -23,6 +25,7 @@
 //!
 //! - A comment or a string inside a doc example that names `dyn Error`.
 
+use std::collections::BTreeSet;
 use std::fmt;
 use std::path::{Path, PathBuf};
 
@@ -38,6 +41,9 @@ const DYN: &str = "dyn";
 
 /// The trait that no `dyn` names, by the last name of its path.
 const ERROR_TRAIT: &str = "Error";
+
+/// The word with which a `use` gives what it brings in another name.
+const AS: &str = "as";
 
 /// The attribute that a doc comment is.
 const DOC: &str = "doc";
@@ -70,8 +76,9 @@ fn in_text(path: &Path, text: &str) -> Result<Vec<DynError>, SourceError> {
             })?;
     let mut file = File::default();
     file.read(tokens);
-    let mut lines = named(&file.code);
-    lines.extend(named(&file.examples));
+    let error_trait = names_of_the_error_trait(file.code.iter().chain(&file.examples));
+    let mut lines = named(&file.code, &error_trait);
+    lines.extend(named(&file.examples, &error_trait));
     lines.sort_unstable();
     Ok(lines
         .into_iter()
@@ -237,18 +244,38 @@ fn read_example(written: &str, line: usize, pieces: &mut Vec<Piece>) {
 }
 
 /// The line of every `dyn` that names `Error`.
-fn named(pieces: &[Piece]) -> Vec<usize> {
+fn named(pieces: &[Piece], error_trait: &BTreeSet<String>) -> Vec<usize> {
     pieces
         .iter()
         .enumerate()
         .filter(|(_, piece)| matches!(&piece.kind, Kind::Word(word) if word == DYN))
-        .filter(|(at, _)| names_error(&pieces[at + 1..]))
+        .filter(|(at, _)| names_error(&pieces[at + 1..], error_trait))
         .map(|(_, piece)| piece.line)
         .collect()
 }
 
-/// Whether the traits after a `dyn` hold `Error`: paths and lifetimes with a `+` between them.
-fn names_error(after_dyn: &[Piece]) -> bool {
+/// The names under which a file names the trait `Error`: `Error`, and each name that a `use` gives it,
+/// as `use std::error::Error as StdError` gives `StdError`.
+fn names_of_the_error_trait<'a>(pieces: impl Iterator<Item = &'a Piece>) -> BTreeSet<String> {
+    let words: Vec<Option<&str>> = pieces
+        .map(|piece| match &piece.kind {
+            Kind::Word(word) => Some(word.as_str()),
+            Kind::Sign(_) => None,
+        })
+        .collect();
+    let mut names = BTreeSet::from([ERROR_TRAIT.to_owned()]);
+    for window in words.windows(3) {
+        if let [Some(ERROR_TRAIT), Some(AS), Some(alias)] = window {
+            names.insert((*alias).to_owned());
+        }
+    }
+    names
+}
+
+/// Whether the traits after a `dyn` hold `Error`, under one of the names of `error_trait`:
+/// paths and lifetimes with a `+` between them.
+fn names_error(after_dyn: &[Piece], error_trait: &BTreeSet<String>) -> bool {
+    let is_error = |last: Option<&str>| last.is_some_and(|last| error_trait.contains(last));
     // The last name of the path that is being read.
     let mut last: Option<&str> = None;
     let mut in_path = false;
@@ -266,7 +293,7 @@ fn names_error(after_dyn: &[Piece]) -> bool {
             Kind::Sign('\'') => in_lifetime = true,
             Kind::Sign('?') => {}
             Kind::Sign('+') => {
-                if last == Some(ERROR_TRAIT) {
+                if is_error(last) {
                     return true;
                 }
                 last = None;
@@ -274,7 +301,7 @@ fn names_error(after_dyn: &[Piece]) -> bool {
             Kind::Sign(_) => break,
         }
     }
-    last == Some(ERROR_TRAIT)
+    is_error(last)
 }
 
 /// A place that names `dyn Error`.
@@ -330,6 +357,17 @@ mod tests {
                     pub fn show(error: &impl std::error::Error) {}";
 
         assert_eq!(lines(text), [""; 0]);
+    }
+
+    #[test]
+    fn the_error_trait_under_another_name_fails() {
+        let text = "use std::error::Error as StdError;
+                    use std::{fmt, error::{Error as Failure}};
+                    pub fn read() -> Result<Frame, Box<dyn StdError + Send>> { todo!() }
+                    pub struct Held { inner: Box<dyn Send + Failure> }
+                    pub fn show(error: &dyn fmt::Debug) {}";
+
+        assert_eq!(found(text), [3, 4]);
     }
 
     #[test]

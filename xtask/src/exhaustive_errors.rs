@@ -1,6 +1,6 @@
 //! The check that no error type is `#[non_exhaustive]`.
 //!
-//! `crates.md` says that a new variant is a new decision for every caller:
+//! `errors.md` says that a new variant is a new decision for every caller:
 //! without the attribute, a new variant breaks every `match` that decides on the error, and someone decides.
 //!
 //! [`error_types`] says what an error type is.
@@ -101,19 +101,14 @@ impl fmt::Display for NonExhaustiveError {
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
-
     use super::*;
 
     /// The violations in one file of one crate, as the lines the check prints.
     fn lines(text: &str) -> Vec<String> {
-        let file = SourceFile::parse(
-            Path::new("crates/komrade_control_api"),
-            Path::new("error.rs"),
-            text,
-        )
-        .unwrap();
-        in_files(&[file]).iter().map(ToString::to_string).collect()
+        in_files(&[SourceFile::of_crate_error("komrade_control_api", text)])
+            .iter()
+            .map(ToString::to_string)
+            .collect()
     }
 
     #[test]

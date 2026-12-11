@@ -247,34 +247,62 @@ pub enum SourceError {
 }
 
 #[cfg(test)]
+impl SourceFile {
+    /// The file `src/<in_src>` of the crate in `crates/<krate>`, for the tests of the checks.
+    pub fn of_crate(krate: &str, in_src: &str, text: &str) -> SourceFile {
+        SourceFile::parse(&Path::new("crates").join(krate), Path::new(in_src), text).unwrap()
+    }
+
+    /// The file `src/error.rs` of the crate in `crates/<krate>`, where the tests of the error checks write.
+    pub fn of_crate_error(krate: &str, text: &str) -> SourceFile {
+        SourceFile::of_crate(krate, "error.rs", text)
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
-
-    fn file(in_src: &str, text: &str) -> SourceFile {
-        SourceFile::parse(Path::new("crates/komrade_review"), Path::new(in_src), text).unwrap()
-    }
 
     #[test]
     fn a_file_has_a_path_from_the_workspace_root() {
         assert_eq!(
-            file("logic/cluster.rs", "").path,
+            SourceFile::of_crate("komrade_review", "logic/cluster.rs", "").path,
             PathBuf::from("crates/komrade_review/src/logic/cluster.rs")
         );
     }
 
     #[test]
     fn a_file_holds_the_module_that_its_path_spells() {
-        assert_eq!(file("lib.rs", "").module, [""; 0]);
-        assert_eq!(file("main.rs", "").module, [""; 0]);
-        assert_eq!(file("logic.rs", "").module, ["logic"]);
-        assert_eq!(file("logic/mod.rs", "").module, ["logic"]);
-        assert_eq!(file("logic/cluster.rs", "").module, ["logic", "cluster"]);
-        assert_eq!(file("logic/lib.rs", "").module, ["logic", "lib"]);
+        assert_eq!(
+            SourceFile::of_crate("komrade_review", "lib.rs", "").module,
+            [""; 0]
+        );
+        assert_eq!(
+            SourceFile::of_crate("komrade_review", "main.rs", "").module,
+            [""; 0]
+        );
+        assert_eq!(
+            SourceFile::of_crate("komrade_review", "logic.rs", "").module,
+            ["logic"]
+        );
+        assert_eq!(
+            SourceFile::of_crate("komrade_review", "logic/mod.rs", "").module,
+            ["logic"]
+        );
+        assert_eq!(
+            SourceFile::of_crate("komrade_review", "logic/cluster.rs", "").module,
+            ["logic", "cluster"]
+        );
+        assert_eq!(
+            SourceFile::of_crate("komrade_review", "logic/lib.rs", "").module,
+            ["logic", "lib"]
+        );
     }
 
     #[test]
     fn the_items_of_a_file_leave_test_code_out() {
-        let file = file(
+        let file = SourceFile::of_crate(
+            "komrade_review",
             "lib.rs",
             "struct Kept;
              mod inner { struct Nested; }
@@ -298,9 +326,13 @@ mod tests {
     #[test]
     fn a_file_that_is_test_code_as_a_whole_has_no_items() {
         assert!(
-            file("fixtures.rs", "#![cfg(test)]\nstruct Skipped;")
-                .items()
-                .is_empty()
+            SourceFile::of_crate(
+                "komrade_review",
+                "fixtures.rs",
+                "#![cfg(test)]\nstruct Skipped;"
+            )
+            .items()
+            .is_empty()
         );
     }
 
@@ -308,7 +340,7 @@ mod tests {
     fn code_is_behind_a_feature_when_its_cfg_asks_for_it_alone_or_among_all() {
         let ui = ["ui".to_owned()];
         let behind = |text: &str| {
-            let file = file("lib.rs", text);
+            let file = SourceFile::of_crate("komrade_review", "lib.rs", text);
             needs_a_feature(attributes(&file.syntax.items[0]), &ui)
         };
 
@@ -328,8 +360,16 @@ mod tests {
     fn a_module_behind_a_feature_is_named_from_the_crate_root() {
         let ui = ["ui".to_owned()];
         let files = [
-            file("lib.rs", "mod state; #[cfg(feature = \"ui\")] pub mod ui;"),
-            file("state.rs", "#[cfg(feature = \"ui\")] mod drawn { }"),
+            SourceFile::of_crate(
+                "komrade_review",
+                "lib.rs",
+                "mod state; #[cfg(feature = \"ui\")] pub mod ui;",
+            ),
+            SourceFile::of_crate(
+                "komrade_review",
+                "state.rs",
+                "#[cfg(feature = \"ui\")] mod drawn { }",
+            ),
         ];
 
         assert_eq!(

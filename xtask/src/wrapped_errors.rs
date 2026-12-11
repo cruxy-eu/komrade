@@ -1,6 +1,6 @@
 //! The check that an error type keeps an error it holds in a field `error`, and has no source.
 //!
-//! `crates.md` says that an error says everything in one message:
+//! `errors.md` says that an error says everything in one message:
 //! a variant that holds another error keeps it in a field named `error`, and `source()` returns `None`.
 //!
 //! [`error_types`] says what an error type is.
@@ -30,7 +30,7 @@ use std::path::PathBuf;
 
 use syn::{Attribute, Expr, Fields, ImplItem, Item, Stmt, Type};
 
-use crate::error_types::{self, Held, derives_error, implements_error, last_name};
+use crate::error_types::{self, Names, derives_error, implements_error, last_name};
 use crate::let_off::Holding;
 use crate::source::{SourceError, SourceFile};
 use crate::workspace::Workspace;
@@ -72,19 +72,31 @@ fn in_crates(held: &[Vec<SourceFile>], let_off: &[Vec<SourceFile>]) -> Vec<Wrapp
     let mut violations = Vec::new();
     for (files, own) in held.iter().zip(&error_types) {
         for file in files {
+            let errors = Errors {
+                known: &known,
+                names: Names::of(file),
+            };
             for item in file.items() {
-                in_item(item, file, own, &known, &mut violations);
+                in_item(item, file, own, &errors, &mut violations);
             }
         }
     }
     violations
 }
 
+/// What tells an error from another type, in one file.
+struct Errors<'a> {
+    /// The error types of every crate.
+    known: &'a BTreeSet<&'a str>,
+    /// The names that the file brings in, among them those it gives the trait `Error`.
+    names: Names,
+}
+
 fn in_item(
     item: &Item,
     file: &SourceFile,
     own: &BTreeSet<String>,
-    known: &BTreeSet<&str>,
+    errors: &Errors<'_>,
     violations: &mut Vec<WrappedErrorViolation>,
 ) {
     match item {
@@ -98,7 +110,7 @@ fn in_item(
                 if derived {
                     in_message(&variant.attrs, &holder, file, violations);
                 }
-                in_fields(&variant.fields, &holder, derived, file, known, violations);
+                in_fields(&variant.fields, &holder, derived, file, errors, violations);
             }
         }
         Item::Struct(item) if own.contains(&item.ident.to_string()) => {
@@ -111,7 +123,7 @@ fn in_item(
                 &item.ident.to_string(),
                 derived,
                 file,
-                known,
+                errors,
                 violations,
             );
         }
@@ -165,14 +177,14 @@ fn in_fields(
     holder: &str,
     derived: bool,
     file: &SourceFile,
-    known: &BTreeSet<&str>,
+    errors: &Errors<'_>,
     violations: &mut Vec<WrappedErrorViolation>,
 ) {
     for field in fields {
         let (path, holder) = (file.path.clone(), holder.to_owned());
         // The line on which a derived `Error` makes the field its source: that of the attribute, or of the name.
         let made_source = if derived { made_source(field) } else { None };
-        match (held_error(&field.ty, known), &field.ident) {
+        match (held_error(&field.ty, errors), &field.ident) {
             (Some(_), Some(name)) if name == ERROR_FIELD => {
                 if let Some(line) = made_source {
                     violations.push(WrappedErrorViolation::HasSource { path, line, holder });
@@ -222,9 +234,11 @@ fn made_source(field: &syn::Field) -> Option<usize> {
 }
 
 /// The error that a field of this type holds, as the code writes its type, with the line of that type.
-fn held_error(ty: &Type, known: &BTreeSet<&str>) -> Option<(String, usize)> {
-    Held::of(ty)
-        .filter(|held| held.is_error(known))
+fn held_error(ty: &Type, errors: &Errors<'_>) -> Option<(String, usize)> {
+    errors
+        .names
+        .held(ty)
+        .filter(|held| held.is_error(errors.known))
         .map(|held| (held.written, held.line))
 }
 
@@ -309,25 +323,17 @@ impl fmt::Display for WrappedErrorViolation {
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
-
     use super::*;
-
-    fn file(krate: &str, text: &str) -> SourceFile {
-        SourceFile::parse(
-            &Path::new("crates").join(krate),
-            Path::new("error.rs"),
-            text,
-        )
-        .unwrap()
-    }
 
     /// The violations in one file of one crate, as the lines the check prints.
     fn lines(text: &str) -> Vec<String> {
-        in_crates(&[vec![file("komrade_review_git", text)]], &[])
-            .iter()
-            .map(ToString::to_string)
-            .collect()
+        in_crates(
+            &[vec![SourceFile::of_crate_error("komrade_review_git", text)]],
+            &[],
+        )
+        .iter()
+        .map(ToString::to_string)
+        .collect()
     }
 
     const IMPLEMENTS: &str = "impl std::error::Error for ClientError {}";
@@ -386,6 +392,24 @@ mod tests {
     }
 
     #[test]
+    fn the_error_trait_under_another_name_is_an_error() {
+        let text = format!(
+            "use std::error::Error as StdError;
+             pub enum ClientError {{
+                 Unreadable {{ cause: Box<dyn StdError + Send> }},
+             }}
+             {IMPLEMENTS}"
+        );
+
+        assert_eq!(
+            lines(&text),
+            ["crates/komrade_review_git/src/error.rs:3: \
+              `ClientError::Unreadable` holds a `dyn StdError` in the field `cause`, \
+              and not in a field named `error`"]
+        );
+    }
+
+    #[test]
     fn an_error_struct_is_held_to_the_same_rule() {
         let text = "pub struct ReadError(pub std::io::Error);
                     pub struct ParseError { source: Box<dyn std::error::Error + Send + Sync> }
@@ -428,12 +452,12 @@ mod tests {
 
     #[test]
     fn an_error_type_of_the_workspace_is_an_error_under_any_name() {
-        let journal = file(
+        let journal = SourceFile::of_crate_error(
             "komrade_journal",
             "pub struct UnsupportedAgents { kinds: Vec<AgentKind> }
              impl std::error::Error for UnsupportedAgents {}",
         );
-        let world = file(
+        let world = SourceFile::of_crate_error(
             "komrade_fleet",
             "pub enum WorldError { Unsupported(UnsupportedAgents), Unknown(AgentKind) }
              impl std::error::Error for WorldError {}",
@@ -454,14 +478,14 @@ mod tests {
 
     #[test]
     fn a_crate_that_the_rules_let_off_is_not_held_and_its_error_types_are_errors_all_the_same() {
-        let on_exn = file(
+        let on_exn = SourceFile::of_crate_error(
             "komrade-machine",
             "pub struct StartError(UnsupportedAgents);
              impl std::error::Error for StartError {}
              pub struct UnsupportedAgents { kinds: Vec<AgentKind> }
              impl std::error::Error for UnsupportedAgents {}",
         );
-        let world = file(
+        let world = SourceFile::of_crate_error(
             "komrade_fleet",
             "pub enum WorldError { Unsupported { agents: UnsupportedAgents } }
              impl std::error::Error for WorldError {}",
@@ -605,16 +629,15 @@ mod tests {
 
     #[test]
     fn an_error_type_is_known_across_the_files_of_its_crate() {
-        let definition = file(
+        let definition = SourceFile::of_crate_error(
             "komrade_control_api",
             "pub enum WireError { Truncated(std::io::Error) }",
         );
-        let implementation = SourceFile::parse(
-            Path::new("crates/komrade_control_api"),
-            Path::new("lib.rs"),
+        let implementation = SourceFile::of_crate(
+            "komrade_control_api",
+            "lib.rs",
             "impl std::error::Error for error::WireError {}",
-        )
-        .unwrap();
+        );
 
         assert_eq!(in_crates(&[vec![definition, implementation]], &[]).len(), 1);
     }

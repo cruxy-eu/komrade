@@ -1,6 +1,6 @@
 //! The check that no error type is made from the error of a library or of the system with a `From`.
 //!
-//! `crates.md` says that a crate turns the errors it meets into its own, where it calls what failed.
+//! `errors.md` says that a crate turns the errors it meets into its own, where it calls what failed.
 //! An `impl From<std::io::Error> for ClientError` turns them in one place for every call:
 //! each `?` then makes the same variant, whatever the call was about, and the variant can only keep the error it got.
 //!
@@ -26,7 +26,7 @@ use std::path::PathBuf;
 
 use syn::{GenericArgument, Item, ItemImpl, PathArguments, Type};
 
-use crate::error_types::{self, Held, Names, Origin, last_name};
+use crate::error_types::{self, Names, Origin, last_name};
 use crate::let_off::Holding;
 use crate::source::{SourceError, SourceFile};
 use crate::workspace::Workspace;
@@ -68,7 +68,7 @@ fn in_crates(
                 continue;
             };
             let from = made_from(implementation)
-                .and_then(Held::of)
+                .and_then(|from| names.held(from))
                 .filter(|from| from.is_error(&known) && names.origin(from) == Origin::Outside);
             if let Some(from) = from {
                 violations.push(ErrorConversionViolation {
@@ -123,25 +123,17 @@ impl fmt::Display for ErrorConversionViolation {
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
-
     use super::*;
-
-    fn file(krate: &str, text: &str) -> SourceFile {
-        SourceFile::parse(
-            &Path::new("crates").join(krate),
-            Path::new("error.rs"),
-            text,
-        )
-        .unwrap()
-    }
 
     /// The violations in one file of one crate, as the lines the check prints.
     fn lines(text: &str) -> Vec<String> {
-        in_crates(&[vec![file("komrade_review_api", text)]], &[])
-            .iter()
-            .map(ToString::to_string)
-            .collect()
+        in_crates(
+            &[vec![SourceFile::of_crate_error("komrade_review_api", text)]],
+            &[],
+        )
+        .iter()
+        .map(ToString::to_string)
+        .collect()
     }
 
     const CLIENT_ERROR: &str = "#[derive(Debug, thiserror::Error)]

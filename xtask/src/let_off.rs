@@ -262,18 +262,11 @@ mod tests {
         on_exn.chain(older).collect()
     }
 
-    fn workspace(members: Vec<Member>) -> Workspace {
-        Workspace {
-            root: std::path::PathBuf::from("/repo"),
-            members,
-        }
-    }
-
     #[test]
     fn the_crates_on_the_list_are_let_off_and_every_other_one_is_held() {
         let mut members = as_listed();
         members.push(Member::alone("komrade_fleet"));
-        let workspace = workspace(members);
+        let workspace = Workspace::of(members);
 
         let Holding { held, let_off } = Holding::as_listed(&workspace);
 
@@ -287,7 +280,7 @@ mod tests {
 
     #[test]
     fn the_list_as_the_workspace_has_it_passes() {
-        assert_eq!(violations(&workspace(as_listed())), []);
+        assert_eq!(violations(&Workspace::of(as_listed())), []);
     }
 
     #[test]
@@ -296,7 +289,7 @@ mod tests {
         members.push(on_exn("komrade_fleet"));
 
         assert_eq!(
-            violations(&workspace(members)),
+            violations(&Workspace::of(members)),
             [LetOffViolation::NotOnTheList {
                 name: "komrade_fleet".to_owned()
             }]
@@ -311,7 +304,7 @@ mod tests {
             ..Member::alone("komrade_fleet")
         });
 
-        assert_eq!(violations(&workspace(members)).len(), 1);
+        assert_eq!(violations(&Workspace::of(members)).len(), 1);
     }
 
     #[test]
@@ -322,7 +315,7 @@ mod tests {
             ..Member::alone("komrade")
         };
 
-        assert_eq!(violations(&workspace(members)), []);
+        assert_eq!(violations(&Workspace::of(members)), []);
     }
 
     #[test]
@@ -335,7 +328,7 @@ mod tests {
             .unwrap();
         *git = Member::alone("komrade-git");
 
-        let violations = violations(&workspace(members));
+        let violations = violations(&Workspace::of(members));
 
         assert_eq!(
             violations,
@@ -361,7 +354,7 @@ mod tests {
         members.retain(|member| member.name != "komrade-counter");
 
         assert_eq!(
-            violations(&workspace(members)),
+            violations(&Workspace::of(members)),
             [LetOffViolation::NoLongerACrate {
                 name: "komrade-counter".to_owned()
             }]
@@ -370,7 +363,7 @@ mod tests {
 
     #[test]
     fn the_older_crates_alone_are_held_to_learn_which_still_break_the_rules() {
-        let workspace = workspace(as_listed());
+        let workspace = Workspace::of(as_listed());
 
         let Holding { held, .. } = Holding::older(&workspace);
 
@@ -380,7 +373,7 @@ mod tests {
 
     #[test]
     fn an_older_crate_that_breaks_no_rule_fails() {
-        let workspace = workspace(as_listed());
+        let workspace = Workspace::of(as_listed());
         let found: Vec<String> = OLDER_THAN_THE_RULES
             .iter()
             .filter(|name| **name != "komrade-dev")

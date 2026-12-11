@@ -889,8 +889,6 @@ impl fmt::Display for SansIoViolation {
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
-
     use super::*;
 
     const TABLES: &str = "\
@@ -915,19 +913,19 @@ mod tests {
         }
     }
 
-    fn file(member: &Member, in_src: &str, text: &str) -> SourceFile {
-        SourceFile::parse(&member.dir, Path::new(in_src), text).unwrap()
-    }
-
     /// What the check finds in one file of a sans-IO crate.
     fn found_in(text: &str) -> Vec<(usize, Found)> {
-        read(&file(&sans_io_crate(), "lib.rs", text), None, &[])
+        read(
+            &SourceFile::of_crate(&sans_io_crate().name, "lib.rs", text),
+            None,
+            &[],
+        )
     }
 
     /// What the check finds in `src/schedule/next.rs` of a crate whose module `schedule` is sans-IO.
     fn found_in_schedule(text: &str) -> Vec<(usize, Found)> {
         read(
-            &file(&io_crate(), "schedule/next.rs", text),
+            &SourceFile::of_crate(&io_crate().name, "schedule/next.rs", text),
             Some(&[vec!["schedule".to_owned()]]),
             &[],
         )
@@ -1302,14 +1300,18 @@ mod tests {
     fn only_the_declared_modules_of_a_crate_that_does_io_are_read() {
         let member = io_crate();
         let files = [
-            file(&member, "lib.rs", "mod poll; mod schedule;"),
-            file(
-                &member,
+            SourceFile::of_crate(&member.name, "lib.rs", "mod poll; mod schedule;"),
+            SourceFile::of_crate(
+                &member.name,
                 "poll.rs",
                 "async fn ask() { tokio::time::sleep(wait).await; }",
             ),
-            file(&member, "schedule/mod.rs", "pub(crate) mod next;"),
-            file(&member, "schedule/next.rs", "use std::time::SystemTime;"),
+            SourceFile::of_crate(&member.name, "schedule/mod.rs", "pub(crate) mod next;"),
+            SourceFile::of_crate(
+                &member.name,
+                "schedule/next.rs",
+                "use std::time::SystemTime;",
+            ),
         ];
 
         assert_eq!(
@@ -1333,8 +1335,8 @@ mod tests {
             ..io_crate()
         };
         let files = [
-            file(&member, "lib.rs", "mod schedule;"),
-            file(&member, "schedule.rs", ""),
+            SourceFile::of_crate(&member.name, "lib.rs", "mod schedule;"),
+            SourceFile::of_crate(&member.name, "schedule.rs", ""),
         ];
 
         assert_eq!(
@@ -1365,9 +1367,9 @@ mod tests {
     fn every_file_of_a_sans_io_crate_is_read() {
         let member = sans_io_crate();
         let files = [
-            file(&member, "lib.rs", "mod marks;"),
-            file(
-                &member,
+            SourceFile::of_crate(&member.name, "lib.rs", "mod marks;"),
+            SourceFile::of_crate(
+                &member.name,
                 "marks.rs",
                 "fn load() {\n    std::fs::read(path)\n}",
             ),
@@ -1550,8 +1552,8 @@ mod tests {
     fn the_code_that_only_an_io_feature_builds_is_passed_over() {
         let member = crate_with_a_view();
         let files = [
-            file(
-                &member,
+            SourceFile::of_crate(
+                &member.name,
                 "lib.rs",
                 "mod state;
                  #[cfg(all(feature = \"ui\", target_os = \"macos\"))]
@@ -1559,9 +1561,9 @@ mod tests {
                  #[cfg(feature = \"ui\")]
                  pub fn draw() { gpui::div(); }",
             ),
-            file(&member, "state.rs", "pub struct State;"),
-            file(&member, "ui/mod.rs", "mod list; use gpui::div;"),
-            file(&member, "ui/list.rs", "use gpui::uniform_list;"),
+            SourceFile::of_crate(&member.name, "state.rs", "pub struct State;"),
+            SourceFile::of_crate(&member.name, "ui/mod.rs", "mod list; use gpui::div;"),
+            SourceFile::of_crate(&member.name, "ui/list.rs", "use gpui::uniform_list;"),
         ];
 
         assert_eq!(source_violations(&member, false, &files), []);
@@ -1574,8 +1576,12 @@ mod tests {
             ..crate_with_a_view()
         };
         let files = [
-            file(&member, "lib.rs", "#[cfg(feature = \"ui\")]\npub mod ui;"),
-            file(&member, "ui.rs", "use gpui::div;"),
+            SourceFile::of_crate(
+                &member.name,
+                "lib.rs",
+                "#[cfg(feature = \"ui\")]\npub mod ui;",
+            ),
+            SourceFile::of_crate(&member.name, "ui.rs", "use gpui::div;"),
         ];
 
         let violations = source_violations(&member, false, &files);
@@ -1609,10 +1615,7 @@ mod tests {
     #[test]
     fn a_planned_sans_io_crate_lists_nothing_that_does_io() {
         let layout = CrateLayout::parse(TABLES).unwrap();
-        let workspace = Workspace {
-            root: PathBuf::from("/repo"),
-            members: vec![sans_io_crate(), Member::alone("komrade_review_diff")],
-        };
+        let workspace = Workspace::of(vec![sans_io_crate(), Member::alone("komrade_review_diff")]);
 
         assert_eq!(
             planned_violations(&layout, &workspace),
@@ -1626,10 +1629,7 @@ mod tests {
     #[test]
     fn a_crate_that_exists_is_held_to_its_manifest_and_not_to_its_row() {
         let layout = CrateLayout::parse(TABLES).unwrap();
-        let workspace = Workspace {
-            root: PathBuf::from("/repo"),
-            members: vec![Member::alone("komrade_hq_state")],
-        };
+        let workspace = Workspace::of(vec![Member::alone("komrade_hq_state")]);
 
         assert_eq!(planned_violations(&layout, &workspace), []);
     }
