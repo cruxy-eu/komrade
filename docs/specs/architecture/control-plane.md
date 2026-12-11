@@ -20,7 +20,8 @@ It brings its own operations, its own errors and its own live state.
 | Feature | Serves | When |
 |---|---|---|
 | `review` | Changes, stacks, the inbox, marks and content, and later my reviews. See [review on the control plane](#review-on-the-control-plane). | First. |
-| `fleet`, `workspaces`, `walkie-talkie`, `orchestration`, `komrades`, `journal` | The rest of komrade. See [the features](#the-features). | With the phases of [the plan](../plan.md). |
+| `fleet` | The fleet directory, and the factories declared in it. See [the features](#the-features). | The factories of one machine are built, in [step A3](../plan.md#a3-the-fleet-of-one). |
+| `workspaces`, `walkie-talkie`, `orchestration`, `komrades`, `journal` | The rest of komrade. See [the features](#the-features). | With the phases of [the plan](../plan.md). |
 | `sessions` | The sessions of a machine, the agents in them and their status, and the terminal of each. Today: opening a session in my terminal. See [sessions](#sessions). | `open-session` is built, and the rest comes with phases A and B. |
 
 - **The plumbing is shared, and knows no feature.**
@@ -575,7 +576,7 @@ Each has the same parts: a sans-IO core, its `api`, its `server` and its `client
 
 | Feature | Crates | Mounted on | Live state | Subjects | Operations, for example |
 |---|---|---|---|---|---|
-| `fleet` | `komrade_fleet` | Every daemon | The [fleet directory](../domains/fleet.md#the-fleet-directory), with what each machine last said and since when. | None. | `pair`, `add`, `remove`, `declare-factory`, `declare-komrade` |
+| `fleet` | `komrade_fleet` | Every daemon | The [fleet directory](../domains/fleet.md#the-fleet-directory), with what each machine last said and since when. Built: this machine and the factories. | None. | Built: `declare-factory`, `change-factory`, `remove-factory`. Later `pair`, `add`, `remove`, `declare-komrade` |
 | `workspaces` | `komrade_workspaces` | The hub of a factory, and the machine of a workspace for its directory and its worktrees | The tree of every factory: its workspaces, their stacks and their worktrees. | None. | `start`, `adopt`, `archive`, `remove` |
 | `sessions` | `komrade_sessions` | Every machine, for the sessions it runs. A hub follows it on the machines of its workspaces. | The sessions of the machine: each with its place, its name, whether it is live, its agent and its status. | `terminal`: the terminal of one session, its bytes out and my keys and its size in. | `start-session`, `open-session`, `end-session`, `rename-session`, `start-agent`, `report` |
 | `walkie-talkie` | `komrade_walkie_talkie` | The hub of a factory, and the home of a Komrade | The mailbox of the actor who follows: for me, what waits for me. | `safehouse`: one safehouse, with its messages. | `send`, `reply`, `check`, `ask` |

@@ -14,7 +14,7 @@ An event is a fact that a feature states: something that happened in it.
 
 | Feature | Events, for example |
 |---|---|
-| `fleet` | `MachineJoined`. `MachineStoppedAnswering`, with since when. |
+| `fleet` | `FactoryDeclared`, `FactoryChanged` and `FactoryRemoved`, with the factory: `FleetEvent` in `komrade_fleet`, built in [step A3](../plan.md#a3-the-fleet-of-one). Later `MachineJoined`, and `MachineStoppedAnswering`, with since when. |
 | `workspaces` | `WorkspacePlaced`, with its machine. `WorkspaceMade`, on its machine, with its directory and what its first session is started with. `WorkspaceArchived`, `WorkspaceRemoved`. |
 | `sessions` | `SessionStarted`, with its place. `SessionEnded`. `SessionStatusChanged`, with the status it left and the one it has, where that matters: its agent stopped, or it waits for me. `SessionsStated`: the sessions of this machine, whole, each with its place and its status. |
 | `walkie-talkie` | `MessageSent`, with its sender, its recipient, its type and its safehouse, and never its text. `MessageArrived`, in a mailbox that this daemon keeps. `MessageDelivered`, to the agent of its recipient. |

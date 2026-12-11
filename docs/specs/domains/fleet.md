@@ -249,7 +249,7 @@ komrade takes the model of Kubernetes, through the kibernetika crates, and none 
 | **Identifier** | The daemon that holds the copy. There is one. |
 | **Entities** | A machine entry, by its `MachineName`. A factory entry, by its `FactoryName`: the [factory](workspaces.md#factory) that the workspaces district declares. A Komrade entry, by its `KomradeName`. |
 | **Value objects** | The key, labels and capacity of a machine, the hub of a factory, the home of a Komrade, and when each entry was written. |
-| **Store** | One file on each machine, read and written whole. |
+| **Store** | `DirectoryStore`, in the [archive](reviewing.md#the-archive) of each daemon: one document, read and written whole. |
 
 Invariants:
 

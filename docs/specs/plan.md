@@ -179,6 +179,12 @@ Delivers:
 - [Factories](domains/workspaces.md#factory) declared in the directory: `komrade factory add`, `set`, `list`, `rm`.
 - A daemon turns each `[projects.<name>]` of its configuration into a factory once, from the remotes of the clones it finds there, and reads that section no more.
 
+Built so: the directory holds this machine by its name, kept in the document of the directory, and each factory its name, its aliases, its repositories and its hub, which is this machine.
+"Once" is when the archive keeps no directory: the daemon's first start makes it, with a factory of each project, and says in its log what it left out.
+The picker, `komrade session`, review's rows and `repo-codes` still read `[projects]` as before, until steps A4 to A6 replace them.
+A machine's key, labels and capacity wait for [F1](#f1-one-trust-list) and [F3](#f3-machines-report-and-reconcile), who works a board for [E3](#e3-who-works-the-board), and the default set of a factory's repositories for [A4](#a4-workspaces-the-core).
+The search of `[projects]` finds each clone with its path and the repository of its `origin` (`FoundClone`), which A4 takes to learn the clones a machine has; A3 keeps no path.
+
 Depends on: A2.
 
 ### A4. Workspaces, the core
