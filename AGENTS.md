@@ -132,7 +132,7 @@ Features never name each other: what one tells another is an event, a closed enu
 - `Sessions: SessionStore` — session persistence (file registry in production, mock in tests)
 - `Pty: PtyBackend` — session processes (tmux sessions on the default server in production, `MockPtyBackend` in tests)
 
-This is the primary testing seam. See `crates/komrade_machine/src/client/mod.rs`.
+This is the primary testing seam. See `crates/komrade_sessions/komrade_machine/src/client/mod.rs`.
 
 ### Client operations pattern
 
@@ -192,7 +192,7 @@ The crates written before these rules that still use `exn` (`or_raise`, through 
 ### Testing
 
 - Unit tests in `#[cfg(test)] mod tests` at bottom of source files
-- Integration tests in `crates/komrade_machine/tests/` with shared helpers in `tests/common/mod.rs`
+- Integration tests in `crates/komrade_sessions/komrade_machine/tests/` with shared helpers in `tests/common/mod.rs`
 - `TestContext` implements `Context` with real git (`GitoxideBackend`) + `MockRegistry` + `MockPtyBackend`
 - `TempRepo` creates a real temporary git repo with initial commit (required for worktree tests)
 - `TestClientBuilder` (via `repo.client().build()`) wires up `Client<TestContext>` with sensible defaults

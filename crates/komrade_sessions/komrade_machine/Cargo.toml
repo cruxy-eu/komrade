@@ -30,3 +30,6 @@ komrade_git = { workspace = true, features = ["test-support"] }
 komrade_pty = { workspace = true, features = ["test-support"] }
 tempfile.workspace = true
 tokio = { workspace = true, features = ["macros"] }
+
+[package.metadata.komrade]
+group = "komrade_sessions"

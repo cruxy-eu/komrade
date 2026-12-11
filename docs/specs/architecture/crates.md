@@ -14,6 +14,7 @@ A crate is named with underscores, never hyphens, and its name starts with `komr
 `komrade`, the binary of the CLI, carries the name of the product alone.
 The name in `Cargo.toml`, the directory and the path in code are then one string, so one search finds all three.
 The crates of one group share a directory, and every directory carries the full name of its crate: `crates/komrade_review/komrade_review_api` holds `komrade_review_api`.
+A crate of a group whose name does not start with the group's, as `komrade_machine` of `komrade_sessions`, says so in its `Cargo.toml`, with `group = "komrade_sessions"` under `[package.metadata.komrade]`, and lives in that group's directory.
 
 The 29 crates that were there before this rule had hyphenated names.
 [Step A1b](../plan.md#a1b-crate-names) renamed those that the target keeps with underscores, and each has a row under [ground and applications](#ground-and-applications).
@@ -86,7 +87,7 @@ CI runs each check as a job of its own, so a pull request names the check that f
 | `sans-io` | [Sans-IO code](#sans-io-code) is async, or it names a runtime, a socket, the file system, a process, a thread, the system clock, the environment or global randomness, or a feature that does IO is on by default. |
 | `dependencies` | A crate depends on a workspace crate that its row in this document does not list, or its row lists one that it does not depend on. A listed crate that does not exist yet is a plan, and passes. |
 | `workspace-rules` | A crate builds with another edition than 2024, names a dependency without `workspace = true`, or depends on `async-trait`, or a directory under `crates/` holds a crate that is no member of the workspace. |
-| `crate-names` | A crate's name does not start with `komrade_` or `kibernetika_` and is not `komrade`, is not in snake case, or is not the name of its directory. The only crates it lets pass are the 15 hyphenated ones that leave, which it holds as a fixed list. A name on the list that is no crate any more fails too, so the list only shrinks. |
+| `crate-names` | A crate's name does not start with `komrade_` or `kibernetika_` and is not `komrade`, is not in snake case, or is not the name of its directory. A crate lives in the directory of the group its name starts with, or of the group it declares. The only crates it lets pass are the 15 hyphenated ones that leave, which it holds as a fixed list. A name on the list that is no crate any more fails too, so the list only shrinks. |
 | `wrapped-errors` | An error type holds another error in a field that is not named `error`, its `source()` returns something other than `None`, or it makes another error its source. It also holds the lists of the crates that the error checks let off: see below. |
 | `dyn-errors` | Code, a test, a benchmark, an example or an example in a doc comment names `dyn Error`. |
 | `exhaustive-errors` | An error type, or a variant of one, is `#[non_exhaustive]`. |
@@ -864,7 +865,7 @@ crates/
 │   ├── komrade_review_github/
 │   ├── komrade_review_memory/
 │   └── komrade_review_conformance/
-├── komrade_sessions/                 # komrade_session and komrade_machine sit in crates/ until step A4b
+├── komrade_sessions/
 │   ├── komrade_session/
 │   ├── komrade_session_files/
 │   ├── komrade_session_conformance/

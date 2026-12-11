@@ -12,9 +12,7 @@ members = [
     "crates/komrade_github",
     "crates/komrade_kernel",
     "crates/komrade_logging",
-    "crates/komrade_machine",
     "crates/komrade_pty",
-    "crates/komrade_session",
     "crates/komrade_tmux",
     "crates/komrade_control/*",
     "crates/komrade_events",
@@ -64,7 +62,7 @@ komrade-api-spec = { path = "crates/komrade-api-spec" }
 komrade_control_api = { path = "crates/komrade_control/komrade_control_api" }
 komrade_control_client = { path = "crates/komrade_control/komrade_control_client" }
 komrade_control_server = { path = "crates/komrade_control/komrade_control_server" }
-komrade_machine = { path = "crates/komrade_machine" }
+komrade_machine = { path = "crates/komrade_sessions/komrade_machine" }
 komrade-net = { path = "crates/komrade-net" }
 komrade-protocol = { path = "crates/komrade-protocol" }
 kibernetika_apimachinery = { path = "crates/kibernetika_apimachinery" }
@@ -86,7 +84,7 @@ komrade_hq_inbox = { path = "crates/komrade_hq/komrade_hq_inbox" }
 komrade_hq_shell = { path = "crates/komrade_hq/komrade_hq_shell" }
 komrade_hq_theme = { path = "crates/komrade_hq/komrade_hq_theme" }
 komrade_dirs = { path = "crates/komrade_dirs" }
-komrade_session = { path = "crates/komrade_session" }
+komrade_session = { path = "crates/komrade_sessions/komrade_session" }
 komrade-session-picker = { path = "crates/komrade-session-picker" }
 komrade_review = { path = "crates/komrade_review/komrade_review" }
 komrade_review_api = { path = "crates/komrade_review/komrade_review_api" }
