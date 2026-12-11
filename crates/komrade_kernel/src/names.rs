@@ -1,0 +1,260 @@
+//! The names that an [address](crate::Address) is built from: of a factory, a workspace, a session and a Komrade.
+//!
+//! Each is a name of the grammar of addresses: a lowercase letter, then lowercase letters, digits and `-`,
+//! as `komrade`, `fix-inbox`, `claude-2` and `yuri`.
+//! So no name holds the `/` and the `@` that join them, nor the `.` and the `:` that tmux takes from the name of a
+//! tmux session, and each is one segment of a path and of a URL.
+//! Each type checks the same, and says what is wrong in its own words, with an error of its own.
+
+use std::fmt;
+use std::str::FromStr;
+
+use serde::{Deserialize, Serialize};
+
+/// What a factory is called, as `komrade` or `gmq`: unique in the fleet, and the namespace of its workspaces.
+///
+/// An alias of a factory is a `FactoryName` too.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct FactoryName(String);
+
+/// What can be wrong with a [`FactoryName`].
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum FactoryNameError {
+    #[error("a factory name is not empty")]
+    Empty,
+    #[error("a factory name is at most {longest} characters: `{name}`", longest = LONGEST)]
+    TooLong { name: String },
+    #[error(
+        "a factory name starts with a lowercase letter, and goes on with lowercase letters, digits and `-`: `{name}`"
+    )]
+    Invalid { name: String },
+}
+
+/// What a workspace is called in its factory, as `fix-inbox`: the hub of the factory hands it out, once.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct WorkspaceName(String);
+
+/// What can be wrong with a [`WorkspaceName`].
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum WorkspaceNameError {
+    #[error("a workspace name is not empty")]
+    Empty,
+    #[error("a workspace name is at most {longest} characters: `{name}`", longest = LONGEST)]
+    TooLong { name: String },
+    #[error(
+        "a workspace name starts with a lowercase letter, and goes on with lowercase letters, digits and `-`: `{name}`"
+    )]
+    Invalid { name: String },
+}
+
+/// What a session is called in its place, as `claude`, `claude-2` or `terminal`:
+/// unique in its workspace, in the home of its Komrade, or on its machine for a free session.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct SessionName(String);
+
+/// What can be wrong with a [`SessionName`].
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum SessionNameError {
+    #[error("a session name is not empty")]
+    Empty,
+    #[error("a session name is at most {longest} characters: `{name}`", longest = LONGEST)]
+    TooLong { name: String },
+    #[error(
+        "a session name starts with a lowercase letter, and goes on with lowercase letters, digits and `-`: `{name}`"
+    )]
+    Invalid { name: String },
+}
+
+/// What a Komrade is called, as `yuri`: unique in the fleet, and no factory's.
+///
+/// I am named in the same namespace, the fleet directory, so a Komrade cannot take my name,
+/// and an [address](crate::Address) of a name alone holds a `KomradeName` for me too.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct KomradeName(String);
+
+/// What can be wrong with a [`KomradeName`].
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum KomradeNameError {
+    #[error("a Komrade name is not empty")]
+    Empty,
+    #[error("a Komrade name is at most {longest} characters: `{name}`", longest = LONGEST)]
+    TooLong { name: String },
+    #[error(
+        "a Komrade name starts with a lowercase letter, and goes on with lowercase letters, digits and `-`: `{name}`"
+    )]
+    Invalid { name: String },
+}
+
+/// As long as one label of a host name may be, and so as long as any name.
+const LONGEST: usize = 63;
+
+/// What is wrong with a name, before a type says it in its own words.
+enum Fault {
+    Empty,
+    TooLong,
+    Invalid,
+}
+
+fn check(name: &str) -> Result<(), Fault> {
+    let Some(first) = name.chars().next() else {
+        return Err(Fault::Empty);
+    };
+    if name.len() > LONGEST {
+        return Err(Fault::TooLong);
+    }
+    let valid = first.is_ascii_lowercase()
+        && name
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
+    if valid { Ok(()) } else { Err(Fault::Invalid) }
+}
+
+/// What every name has besides its check: how it is made, read and written.
+macro_rules! name {
+    ($name:ident, $error:ident) => {
+        impl $name {
+            /// As long as a name may be.
+            pub const LONGEST: usize = LONGEST;
+
+            pub fn new(name: &str) -> Result<Self, $error> {
+                match check(name) {
+                    Ok(()) => Ok(Self(name.into())),
+                    Err(Fault::Empty) => Err($error::Empty),
+                    Err(Fault::TooLong) => Err($error::TooLong { name: name.into() }),
+                    Err(Fault::Invalid) => Err($error::Invalid { name: name.into() }),
+                }
+            }
+
+            pub fn as_str(&self) -> &str {
+                &self.0
+            }
+        }
+
+        impl FromStr for $name {
+            type Err = $error;
+
+            fn from_str(name: &str) -> Result<Self, Self::Err> {
+                Self::new(name)
+            }
+        }
+
+        impl TryFrom<String> for $name {
+            type Error = $error;
+
+            fn try_from(name: String) -> Result<Self, Self::Error> {
+                Self::new(&name)
+            }
+        }
+
+        impl From<$name> for String {
+            fn from(name: $name) -> Self {
+                name.0
+            }
+        }
+
+        impl PartialEq<str> for $name {
+            fn eq(&self, other: &str) -> bool {
+                self.0 == other
+            }
+        }
+
+        impl PartialEq<&str> for $name {
+            fn eq(&self, other: &&str) -> bool {
+                self.0 == *other
+            }
+        }
+
+        impl fmt::Display for $name {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str(&self.0)
+            }
+        }
+    };
+}
+
+name!(FactoryName, FactoryNameError);
+name!(WorkspaceName, WorkspaceNameError);
+name!(SessionName, SessionNameError);
+name!(KomradeName, KomradeNameError);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_name_is_a_lowercase_letter_then_lowercase_letters_digits_and_hyphens() {
+        for name in ["komrade", "fix-inbox", "claude-2", "a", "x1-"] {
+            assert_eq!(WorkspaceName::new(name).unwrap(), name);
+        }
+        for name in [
+            "Komrade",
+            "2fa",
+            "-x",
+            "fix_inbox",
+            "fix.inbox",
+            "a/b",
+            "a@b",
+            "a:b",
+            "fix inbox",
+            "ünï",
+        ] {
+            assert_eq!(
+                WorkspaceName::new(name),
+                Err(WorkspaceNameError::Invalid { name: name.into() }),
+                "{name:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_name_is_not_empty_and_not_longer_than_a_label_of_a_host() {
+        assert_eq!(FactoryName::new(""), Err(FactoryNameError::Empty));
+        assert!(FactoryName::new(&"a".repeat(FactoryName::LONGEST)).is_ok());
+        assert_eq!(
+            FactoryName::new(&"a".repeat(FactoryName::LONGEST + 1)),
+            Err(FactoryNameError::TooLong {
+                name: "a".repeat(FactoryName::LONGEST + 1)
+            })
+        );
+    }
+
+    #[test]
+    fn each_name_says_what_is_wrong_in_its_own_words() {
+        assert_eq!(
+            FactoryName::new("").unwrap_err().to_string(),
+            "a factory name is not empty"
+        );
+        assert_eq!(
+            WorkspaceName::new("Fix").unwrap_err().to_string(),
+            "a workspace name starts with a lowercase letter, and goes on with lowercase letters, digits and `-`: `Fix`"
+        );
+        assert_eq!(
+            SessionName::new(&"s".repeat(64)).unwrap_err().to_string(),
+            format!(
+                "a session name is at most 63 characters: `{}`",
+                "s".repeat(64)
+            )
+        );
+        assert_eq!(
+            KomradeName::new("yuri@home").unwrap_err().to_string(),
+            "a Komrade name starts with a lowercase letter, and goes on with lowercase letters, digits and `-`: `yuri@home`"
+        );
+    }
+
+    #[test]
+    fn a_name_is_read_and_written_as_its_text() {
+        let name: SessionName = "claude-2".parse().unwrap();
+        assert_eq!(name.to_string(), "claude-2");
+        assert_eq!(serde_json::to_string(&name).unwrap(), "\"claude-2\"");
+        assert_eq!(
+            serde_json::from_str::<SessionName>("\"claude-2\"").unwrap(),
+            name
+        );
+        assert!(serde_json::from_str::<KomradeName>("\"Yuri\"").is_err());
+        assert_eq!(String::from(name), "claude-2");
+    }
+}
