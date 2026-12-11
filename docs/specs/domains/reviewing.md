@@ -191,7 +191,7 @@ A review is what I say about a change at one moment: comments on lines, a text, 
 - **A review is made on a state.**
   It names the head commit I had on the screen, and the state of the diff, and it keeps that diff.
 - **Agents act on komrade's reviews.**
-  A review reaches the [session](workspaces.md#session) that wrote the code as a message of the [Walkie Talkie](walkie-talkie.md).
+  A review reaches the [session](sessions.md#session) that wrote the code as a message of the [Walkie Talkie](walkie-talkie.md).
   [Orchestration](orchestration.md) hears each finished review as one event, `ChangeReviewed`, with its verdict, and moves work on what it says.
   A review is quality control for orchestration, and it needs none: it is about a change, and never names a task.
   Nothing reads a forge to learn what I decided.

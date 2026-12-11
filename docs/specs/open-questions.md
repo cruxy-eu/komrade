@@ -207,7 +207,7 @@ No recommendation is written yet.
 
 Settled: the sessions are attached to the row of their worktree.
 The daemon states the worktrees and sessions that its overview knows as [rows](domains/changes.md#what-the-workspaces-state), and review follows that source.
-With [the sessions feature](plan.md#a5-the-feature-and-the-host) the fleet states them, and `T` opens the session.
+With [the features of phase A](plan.md#a5-the-feature-and-the-host), `workspaces` states the rows and `sessions` the sessions under them, and `T` opens the session.
 Nothing reads the git state of a worktree for it.
 
 #### Where the convention for agents is written
@@ -302,15 +302,18 @@ Where one differs from a row of the older tables below, it holds, and [what they
 | Not every factory orchestrates: it is on for each factory. Issues and the board are redone as tasks and dispatches. | Tom: "not every factory to have automatic orchestration, so that needs to be configurable." | [Who works a board](domains/orchestration.md) |
 | A task is komrade's own, and may be linked to an issue in Linear or on GitHub. | Tom: "tasks can integrate with Linear/GitHub, right? Or be local?" | [Where a task comes from](domains/orchestration.md#where-a-task-comes-from) |
 | The event stream is a kept journal of facts, in sans-IO crates, as issue 111 describes. | Tom: "a kept journal of facts with sans-io crates, something like described in issue 111." | [The journal](domains/journal.md) |
-| The session picker, the menu bar item and the CLI for sessions are kept, and rebuilt on the new model. The picker still lists what has no session, and starts one for it. | Tom chose them, and: "my session picker also works on things without a session, so I can start sessions for worktrees, that stays?" | [Session](domains/workspaces.md#session), [the CLI](cli.md) |
+| The session picker, the menu bar item and the CLI for sessions are kept, and rebuilt on the new model. The picker still lists what has no session, and starts one for it. | Tom chose them, and: "my session picker also works on things without a session, so I can start sessions for worktrees, that stays?" | [Session](domains/sessions.md#session), [the CLI](cli.md) |
 | tmux stays the runtime, and HQ gets a terminal, so that I need no terminal window for each session. | Tom: "Can we integrate the terminal inside the UI so I can stop managing a lot of Alacritty windows?" | [A terminal in HQ](architecture/fleet.md#a-terminal-in-hq) |
-| A session is a terminal, and an agent is what may run in it. A workspace exists with no session. | Tom: "an agent session wraps a normal session with an agent", "I also need to access my own terminal", "yes perfect, so then in the UI we can see it as a terminal session". | [Session](domains/workspaces.md#session), [agent](domains/workspaces.md#agent) |
+| A session is a terminal, and an agent is what may run in it. A workspace exists with no session. | Tom: "an agent session wraps a normal session with an agent", "I also need to access my own terminal", "yes perfect, so then in the UI we can see it as a terminal session". | [Session](domains/sessions.md#session), [agent](domains/sessions.md#agent) |
 | A workspace has one worktree for each repository, which may carry a stack. HQ reviews every layer, from git. | Tom: "if I can review the stack in HQ with a single worktree per repo in a workspace, that is fine." | [A stack in a workspace](domains/workspaces.md#a-stack-in-a-workspace) |
 | Sessions show the status of their agent in the sidebar. komrade installs hooks, which also carry the Walkie Talkie. | Tom: "I also want to have the status of the agents/sessions in the sidebar", "we also install our walkie talkie hooks". | [Agents, hooks and status](architecture/agents.md) |
 | Much more of komrade is sans-IO, held by `xtask`, and set up as gaslightmq is. | Tom: "I want to have a lot more sans-io with xtask validation that sans-io crates stay sans-io. So design crates around sans-io", "have a look at my gaslightmq project, I liked how it was set up there". | [Crate layout](architecture/crates.md) |
 | Errors follow gaslightmq's rules, and `exn` goes. | Tom: "exn is not necessary." An error is then plain data: it compares in a test of a sans-IO core, and it crosses a wire. | [Errors](guidelines/errors.md) |
 | No Kubernetes: its model, through kibernetika, and none of its runtime. | Tom: "I don't want my laptop to be a Kubernetes node." | [Fleet](domains/fleet.md) |
 | One machine first: the model, status and mail, the journal, orchestration, Komrades, and the fleet last. | Tom chose it. | [The plan](plan.md#phases) |
+| `sessions` is a feature of its own, next to `workspaces`, and not a part of it. Its three crates, `komrade_sessions_api`, `komrade_sessions_server` and `komrade_sessions_client`, are reused and grow, over `komrade_session` and `komrade_machine`. Hooks, status, the terminal and `komrade_agents` belong to it. | Tom decided. The crates are fine-grained, and a session lives without a workspace. | [Sessions](domains/sessions.md), [crate layout](architecture/crates.md#sessions) |
+| A session can live without a workspace: in a workspace, in the home of a Komrade, or free, in a plain directory. The lobby is such a session of komrade's own. | Tom: "free sessions will usually just be terminal sessions". | [Its place](domains/sessions.md#its-place) |
+| A free session has no address and gets no mail. An agent can run in one, with a status, and nobody can write to it. | Tom decided. | [The free session](domains/sessions.md#the-free-session), [addresses](architecture/addresses.md) |
 
 ### What these replace
 
@@ -322,6 +325,7 @@ Where one differs from a row of the older tables below, it holds, and [what they
 | The fleet model is a sketch, and the work now is the control plane with reviews. | The fleet is designed: [the fleet](domains/fleet.md). |
 | Reviews live in the workspace of the daemon I review on, as these specs recommended for several factories. | Proposed: at [the hub of the factory](#where-reviews-live), as Tom first said. |
 | The app has no terminal, and `T` switches my tmux client. | HQ has terminal panes. |
+| The sessions feature stands next to today's API, and `workspaces` replaces it. | `sessions` is a [feature of its own](domains/sessions.md), next to `workspaces`: its crates grow, and do not leave. It owns sessions, their agents, their status and their terminals. |
 | A review is handed to a session as text typed into its terminal. | It is mail, delivered through the agent's hooks. |
 | Where the declared state lives, events across machines, the machine protocol: open. | A hub for each factory and a fleet directory on every machine. No event crosses machines: state, mail and the journal do. The protocol is [open in a new form](#the-control-plane-over-the-mesh). |
 

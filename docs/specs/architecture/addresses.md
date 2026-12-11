@@ -1,6 +1,7 @@
 # Addresses
 
 An address names someone who can be written to: me, a Komrade, a workspace, or one session in a workspace.
+A [free session](../domains/sessions.md#the-free-session), in a plain directory, has no address: nobody can write to it.
 It is how the [Walkie Talkie](../domains/walkie-talkie.md) finds a recipient, how [orchestration](../domains/orchestration.md) names a coordinator and a worker, and how the [journal](../domains/journal.md) says who did something.
 
 An address names no machine and no path.
@@ -16,7 +17,7 @@ The type is `Address`, in `komrade-kernel`, built from `FactoryName`, `Workspace
 | A name | `tom` | Me: the one person the fleet belongs to. |
 | A name | `yuri` | A [Komrade](../domains/komrades.md), at home. |
 | `factory/workspace` | `komrade/fix-inbox` | A [workspace](../domains/workspaces.md#workspace). |
-| `session@factory/workspace` | `claude@komrade/fix-inbox` | One [session](../domains/workspaces.md#session) in a workspace. |
+| `session@factory/workspace` | `claude@komrade/fix-inbox` | One [session](../domains/sessions.md#session) in a workspace. |
 
 ```text
 address   = person | komrade | workspace | session
@@ -69,10 +70,11 @@ A session can be written without its factory: `claude@fix-inbox`.
 | My name, a Komrade's name | The fleet | Whoever declares it, in the fleet directory. | A Komrade's name is free again once the Komrade is removed. |
 | A factory's name, and its aliases | The fleet | Whoever declares the factory. | No, while the factory exists. |
 | A workspace's name | Its factory | The hub of the factory, from the prompt or from what I asked for. | Never. A name that was used is retired, so old mail and an old directory never reach a newcomer. |
-| A session's name | Its workspace | The hub, when the session starts: the name I gave, or the name of the agent CLI it was started with (`claude`, `codex`), or `terminal`. A second one of a kind gets a number: `claude-2`. | Not while its workspace lives. |
+| A session's name | Its workspace | The machine of the workspace, when the session starts: the name I gave, or the name of the agent CLI it was started with (`claude`, `codex`), or `terminal`. A second one of a kind gets a number: `claude-2`. | Not while its workspace lives. |
 
 One writer hands out each name, so no two machines can give the same name to two things.
 For a workspace that writer is the hub of its factory, which is why the factory is part of the address.
+For a session it is the machine of its workspace, which the feature `sessions` runs on: a workspace is on one machine, so that machine alone names its sessions.
 What happens when two hubs are asked for the same name of one factory cannot happen: a factory has one hub.
 What happens when a factory moves to another hub is [open](../open-questions.md#the-name-of-a-workspace-across-hubs).
 
@@ -153,6 +155,7 @@ An address is also who a request comes from, and nobody states their own.
 - **A session learns its address from its environment.**
   komrade sets `KOMRADE_ADDRESS` when it starts the session, and `komrade whoami` prints it.
   An agent that I start by hand, outside komrade, has no address and sends no mail.
+  Neither has an agent in a free session.
 
 ## Addresses elsewhere
 
@@ -170,6 +173,7 @@ An address is also who a request comes from, and nobody states their own.
 |---|---|
 | Groups and broadcasts | No use asks for them yet. |
 | An address of a machine | A machine runs things and is written to by nobody. |
+| An address of a free session | It belongs to no factory, and nobody writes to it. |
 | An address across fleets | There is one fleet, and one person. |
 | Renaming a workspace | Its name is its identity. Its title can change. |
 

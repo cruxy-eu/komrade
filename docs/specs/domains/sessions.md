@@ -1,0 +1,253 @@
+# Sessions
+
+A session is a tmux session with my shell, in a directory, on one machine.
+It is what I work in, what an agent runs in, and what a terminal pane of HQ shows.
+It lives in a workspace, in the home of a Komrade, or in neither.
+
+This document describes the district "Sessions": sessions, their places, agents, their status and their terminals.
+What a workspace is, and how it holds its sessions, is in [workspaces](workspaces.md#the-sessions-of-a-workspace).
+How an agent is started and how its status is learned is in [agents, hooks and status](../architecture/agents.md).
+How a session lives in tmux is in [the daemon, tmux and the mesh](../architecture/fleet.md#tmux).
+
+## The model
+
+```mermaid
+erDiagram
+  MACHINE ||--o{ SESSION : "runs"
+  WORKSPACE |o--o{ SESSION : "is the place of"
+  KOMRADE |o--o| SESSION : "is at home in"
+  SESSION ||--o| AGENT : "may run"
+  AGENT ||--|| STATUS : "has"
+```
+
+| Concept | Example | Was |
+|---|---|---|
+| Session | `claude@komrade/fix-inbox` | The other half of a session: its tmux session and its prompt, one per worktree. |
+| Its place | `komrade/fix-inbox`, `yuri`, or none | The worktree of a session. |
+| Free session | `notes`, on `laptop` | New. A tmux session in no worktree was none of komrade's. |
+| Lobby | `komrade-lobby` | Unchanged. |
+| Agent | Claude Code, Opus, a brief | The agent command of a session. |
+| Status | `working` | New. |
+
+## Session
+
+A session is a tmux session with my shell, in a directory.
+Its identity is its place and its name: `claude@komrade/fix-inbox`.
+
+- **A place has several sessions, or none.**
+- **A session is always a plain shell.**
+  An [agent](#agent) is what may run in it.
+  A session with no agent is a terminal of my own, and HQ and the picker call it a terminal.
+- **A session runs on one machine, and never moves.**
+  A session of a workspace runs on the machine of its workspace.
+- **Its name is unique in its place, and the machine that starts it hands it out.**
+  A workspace is on one machine, so that machine is the one writer of the names of its sessions.
+  It is the name I gave, or the agent CLI it was started with, `claude` or `codex`, or `terminal`, with a number when it is taken: `claude-2`.
+  A Komrade that sits in a workspace has a session under its own name: `yuri`.
+- **A session keeps its name when its agent changes.**
+  A session started as `terminal` that later runs Claude Code is still `terminal@komrade/fix-inbox`.
+- **A workspace has a main session**: the one its dispatch started, or else the first one that an agent ran in, unless I name another.
+  It takes the mail addressed to the workspace.
+  `sessions` holds which one it is, on the machine of the workspace.
+- **It keeps running with nothing attached**, and with no daemon running: tmux holds it.
+
+How a session lives in tmux is in [the daemon, tmux and the mesh](../architecture/fleet.md#tmux).
+Proposed: one tmux session for each session, named by its factory, its workspace and its name, `komrade/fix-inbox/claude` (see [the open question](../open-questions.md#one-tmux-session-for-each-session)).
+
+| As a terminal, a session is | Means |
+|---|---|
+| Live | Its tmux session runs. |
+| Down | Its tmux session is gone, and its directory is there. Opening it starts it again, in the same directory. |
+| Gone | I ended it, or its workspace was archived or removed. |
+
+### Its place
+
+A session lives in one of three places, and its place never changes.
+
+| Place | Example | It starts in | Its address |
+|---|---|---|---|
+| A [workspace](workspaces.md#workspace) | `claude@komrade/fix-inbox` | The directory of the workspace. | `session@factory/workspace` |
+| The home of a [Komrade](komrades.md#its-home-session) | `yuri` | The home directory of the Komrade. | The name of the Komrade. |
+| None: a free session | `notes`, on `laptop` | A plain directory, of no workspace and no home. | None. |
+
+- **A session names its place, and reads nothing of it.**
+  It holds the name of its workspace or of its Komrade, and its directory.
+  `sessions` never asks the feature `workspaces` or the feature `komrades` anything: the host routes what they tell each other.
+- **A session of a workspace is listed under it**, in HQ, in the picker and in the CLI.
+- **A home session is the Komrade's own.**
+  Its wakes run there, one after the other: see [its home session](komrades.md#its-home-session).
+
+### The free session
+
+A free session is a session in a plain directory, of no workspace and no Komrade.
+Tom: "free sessions will usually just be terminal sessions".
+
+- **Its identity is its machine and its name.**
+  Its name is unique on its machine: `notes`.
+- **A free session has no address, and gets no mail.**
+  Nobody can write to it, and it sends no mail.
+- **An agent can run in it, with a status.**
+  komrade starts that agent with its hooks and a token, and no address: its hooks report its status, and carry no mail.
+- **It belongs to no factory**, so no hub keeps anything of it, and it has no change in the inbox.
+- **It is listed apart, under the factories**, in HQ and in the picker, next to the tmux sessions that komrade did not start.
+- **`komrade session start` in a plain directory starts one.**
+  See [the CLI](../cli.md#sessions).
+
+### The lobby
+
+The lobby is a free session of komrade's own: the tmux session `komrade-lobby`, which runs the picker.
+Removing the session I am in drops me there, so my terminal stays open: see [removing a session, and the lobby](../architecture/fleet.md#removing-a-session-and-the-lobby).
+
+- **komrade starts it when it sends me there**, and it ends when the picker does.
+- **It has no agent and no status.**
+- **It is not listed.**
+  Nothing is done in it but picking.
+
+### What the picker and HQ list
+
+| What there is | Is listed as | Opening it |
+|---|---|---|
+| A workspace with no session | The workspace, with no session under it. | Starts a terminal session in it, and attaches. |
+| A workspace with a terminal | The workspace, with a terminal under it. | Attaches to the terminal. |
+| A workspace with an agent | The workspace, with the session under it, its agent and its status. | Attaches to that session. |
+| A workspace with several sessions | The workspace, with each session under it. | Attaches to the session I select, or to the last one I used. |
+| A tmux session I started by hand in a workspace's directory | A session of that workspace, named as its tmux session is. | Attaches to it. |
+| A free session | Apart, under the workspaces, by its name, with its agent and its status when it has one. | Attaches to it. |
+| A tmux session that komrade did not start, in no workspace's directory | Apart, under the workspaces, with a preview of its screen. It is not komrade's. | Attaches to it. |
+| The lobby | Nothing. | |
+
+- **A tmux session that I started by hand in a workspace's directory is a session of that workspace.**
+  komrade started no agent in it, so it is a terminal until I start one there with `komrade agent <cli>`.
+- **A home session is listed with its Komrade**, in the place Komrades of HQ.
+
+## Agent
+
+An agent is an agent CLI, such as Claude Code or Codex, with a model and a brief, running in a session.
+It is the session's occupant, or the session has none.
+
+- **An agent has hooks only when komrade started it, and the session's address when the session has one.**
+  komrade starts it as the first thing of a new session, or when I type `komrade agent <cli>` in a session.
+  An agent CLI that I start by hand in my shell is unknown to komrade: the session stays a terminal.
+- **When the agent exits, the session stays**, at the shell prompt.
+  Its status becomes none, and an agent can be started in it again.
+- **An agent is resumed where its CLI can resume.**
+  `komrade agent <cli>` in a session whose last agent ran that CLI offers to resume its conversation.
+- **Nothing is ever typed into my own shell.**
+  Mail to a session with no agent waits until one starts there.
+
+There are no agent definitions: no role and no list of skills.
+A worker is an agent CLI, a model and a brief, and its skills come from its repositories and from my setup.
+
+## Status
+
+The status of a session follows its agent.
+
+| Status | Means |
+|---|---|
+| Working | A turn of its agent runs. |
+| Blocked | Its agent cannot go on without me: a permission prompt or a dialog in its terminal. |
+| Waiting | Its agent asked a question and waits for the answer: in its terminal, or by mail (`komrade mail ask`). |
+| Done | Its agent's turn ended, and I have not looked at the session since. |
+| Idle | Its agent's turn ended and I looked, or it started and has had no turn yet. |
+| None | No agent runs in it. |
+
+- **A status is live state, and never kept.**
+  The machine of the session learns it from the agent's hooks, or from its terminal, and `sessions` states it.
+  Where each status comes from is in [agents, hooks and status](../architecture/agents.md#status).
+- **A session whose machine does not answer shows its last status, greyed**, with since when.
+
+A workspace has a **roll-up** of the statuses of its sessions, which is the dot on its row:
+
+| Roll-up | When one of its sessions is |
+|---|---|
+| Needs me | Blocked, or waiting on an answer of mine. |
+| Done | Done: its turn ended and I have not looked. |
+| Working | Working. |
+| Quiet | Anything else, or it has no session. |
+
+- **The first that holds is the roll-up**, from the top of the table down.
+- **The roll-up is also the default order of the workspaces of a factory**: needs me first, then done, then working, then quiet, pinned ones above all.
+- **The inbox works the roll-up out**, where it lists the sessions under the row of their workspace: see [what the sessions state](changes.md#what-the-sessions-state).
+  Neither `sessions` nor `workspaces` knows the other, so neither can.
+
+## The terminal
+
+The terminal of a session is a stream of bytes: the subject `terminal` of the feature `sessions`.
+HQ follows it as it follows a change, and a terminal pane draws it: see [a terminal in HQ](../architecture/fleet.md#a-terminal-in-hq).
+
+- **Bytes come out, and my keys and the size of the pane go in.**
+- **The machine of the session runs the attach**, for as long as someone follows its terminal, and ends it when the last follower leaves.
+- **A session on another machine is the same stream**, which my daemon follows on that machine over the mesh.
+- **Following a terminal ends nothing when it stops.**
+  The session runs on in tmux.
+
+## What the feature serves
+
+The feature `sessions` is mounted on every machine, for the sessions that machine runs.
+Its crates are `komrade_sessions_api`, `komrade_sessions_server` and `komrade_sessions_client`, over `komrade_session`, the sans-IO core that decides, `komrade_session_files`, which keeps the records, and `komrade_machine`, the terminal runtime that carries out what the core asks: see [the crate layout](../architecture/crates.md#sessions).
+
+| It serves | As | Built |
+|---|---|---|
+| Opening a session in my terminal | The operation `open-session`. | Yes. |
+| Starting a session in a place and a directory, with an agent or with none | `start-session` | Not yet. |
+| Ending one, renaming one | `end-session`, `rename-session` | Not yet. |
+| Starting an agent in a session | `start-agent` | Not yet. |
+| Naming the main session of a workspace | `set-main-session` | Not yet. |
+| What a hook reports | `report`, from `komrade hook`, with the session's token | Not yet. |
+| What is on the screen of a session | `read-session` | Not yet. |
+| The sessions of the machine, each with its place, its name, whether it is live, its agent and its status | Its live state, followed. | Not yet: its snapshot is `{}`. |
+| The terminal of one session | The subject `terminal`. | Not yet. |
+
+The names of the operations are not final.
+`open-session` is described in [the control plane](../architecture/control-plane.md#sessions).
+
+- **It names no other feature.**
+  What it tells, it tells as [events](../architecture/events.md): a session started, a session ended, the status of a session changed, and the sessions of this machine changed.
+- **What it hears, it hears as inputs that the host routes**: a workspace was made and asks for a first session, and a workspace was archived or removed, so its sessions end.
+- **A hub follows it on the machines of its workspaces**, so that orchestration hears a worker that stopped: see [between machines](../architecture/events.md#between-machines).
+
+## Aggregates
+
+### Session
+
+| | |
+|---|---|
+| **Root** | `Session`, in `komrade_session`. |
+| **Identifier** | Its `SessionName` in its place: a workspace, by its `FactoryName` and its `WorkspaceName`, or a Komrade, by its `KomradeName`. A free session is identified by its `MachineName` and its `SessionName`. |
+| **Entities** | None. |
+| **Value objects** | Its place and its directory, what it was started with (an agent CLI, a model and a brief, or nothing), the agent CLI it last ran with the id of that agent's conversation, whether it is the main session of its workspace, and when it started. |
+| **Store** | `SessionStore`, a contract of `komrade_session`, on the machine of the session: load every root, save one, remove one. `komrade_session_files` fills it, one file for each session in the data directory, and reads today's registry as it is. |
+
+Invariants:
+
+- Its name is there once in its place.
+- Its place never changes.
+- A workspace has one main session at most.
+- A free session has no address.
+
+### What is found and not kept
+
+| Thing | Why |
+|---|---|
+| Whether its tmux session is alive | tmux is where it lives: its machine reads it again when asked. |
+| The status of a session | It is live state: its machine works it out from hooks and from tmux, and states it. |
+| The roll-up of a workspace | It is worked out from the statuses of its sessions each time, by the inbox. |
+| A tmux session that komrade did not start | It is not komrade's: it is listed, and nothing is kept of it. |
+
+## Decided and open
+
+Decided:
+
+- A session is a terminal, and an agent is what may run in it.
+- `sessions` is a feature of its own, next to `workspaces`, and not a part of it.
+  Its three crates, which serve `open-session` today, grow, over a sans-IO core, `komrade_session`, a store on files, `komrade_session_files`, and the terminal runtime, `komrade_machine`.
+- A session can live without a workspace: in a workspace, in the home of a Komrade, or free, in a plain directory.
+- A free session has no address and gets no mail, and an agent can run in it, with a status.
+
+Proposed:
+
+- [One tmux session for each session.](../open-questions.md#one-tmux-session-for-each-session)
+
+Open:
+
+- [To whom mail to a workspace goes.](../open-questions.md#to-whom-mail-to-a-workspace-goes)

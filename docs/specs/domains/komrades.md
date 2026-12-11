@@ -34,6 +34,7 @@ The mail it reads is the [Walkie Talkie's](walkie-talkie.md), and the work it ha
 ### Its home session
 
 A Komrade has one session of its own, in its home: its **home session**.
+The home is one of the three [places](sessions.md#its-place) of a session, next to a workspace and none.
 
 - **Mail to its name is taken there.**
   Every wake runs in the home session, one after the other.
@@ -41,6 +42,7 @@ A Komrade has one session of its own, in its home: its **home session**.
   Its agent is the Komrade's agent CLI, started by komrade with its hooks and its address, `yuri`.
 - **The home is no workspace.**
   It belongs to no factory and holds no worktree, and code work never happens in it.
+  Its session is a session like any other of the feature [`sessions`](sessions.md), named and kept by its home machine.
 - **I can open it**, in HQ or the picker, and talk to the Komrade there as in any session.
   What I type there is a wake of its own: the Komrade does not take a trigger while I am in a turn with it.
 
@@ -207,7 +209,7 @@ Invariants:
 | Thing | Why |
 |---|---|
 | Memory | It is the Komrade's own files, which komrade never reads. |
-| The home session | It is a session: its status is live state, and tmux is where it lives. |
+| The home session | It is a [session](sessions.md#aggregates), a root of the feature `sessions`, kept on its home machine. Its status is live state, and tmux is where it lives. |
 | A wake | It is a brief, handed to the agent and kept in the root only while it waits. |
 | The workers under a Komrade | They are workspaces, whose missions name the Komrade as coordinator. |
 

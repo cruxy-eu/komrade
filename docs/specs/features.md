@@ -16,7 +16,7 @@ The [plan](plan.md) says in which order they are built, and [the mockup](hq-v3.h
 |---|---|---|
 | [Workspaces](#workspaces) | A directory for one piece of work, with the right branches checked out, on a machine I need not name. | Phase A |
 | [Several repositories](#several-repositories) | One workspace over every repository a factory has. | Phase A |
-| [Sessions and agents](#sessions-and-agents) | Terminals in a workspace, kept alive by tmux, with or without an agent in them. | Built, reshaped in phase A |
+| [Sessions and agents](#sessions-and-agents) | Terminals in a workspace or in any directory, kept alive by tmux, with or without an agent in them. | Built, reshaped in phase A |
 | [A terminal in HQ](#a-terminal-in-hq) | Every session as a pane of the app. | Phase A |
 | [Status](#status) | What each agent is doing, and what needs me. | Phase B |
 | [The inbox](#the-inbox) | One tree of everything: factory, workspace, sessions. | Built, reshaped in phase A |
@@ -55,15 +55,17 @@ Design: [several repositories](domains/workspaces.md#several-repositories).
 
 ## Sessions and agents
 
-A session is a terminal in a workspace, and an agent is what may run in it.
+A session is a terminal, and an agent is what may run in it.
 
 - A workspace has no session, one, or several.
+- A session can also run in a plain directory, outside every workspace: a free session.
+  Nobody can write to it, and it is listed apart.
 - A session is a tmux session with my shell, so it stays alive when I close everything, and I reach it with plain tmux too.
 - I start an agent in a session, with a model and a brief: Claude Code, Codex, or any agent CLI komrade knows.
 - A session with no agent is a terminal of my own, for `cargo`, `git` and a dev server, next to the agents.
 - When an agent exits, its session stays, and I can start the agent again where it left off.
 
-Design: [session](domains/workspaces.md#session), [agents, hooks and status](architecture/agents.md).
+Design: [sessions](domains/sessions.md), [agents, hooks and status](architecture/agents.md).
 
 ## A terminal in HQ
 
@@ -80,7 +82,7 @@ Design: [a terminal in HQ](architecture/fleet.md#a-terminal-in-hq), [HQ](domains
 - It comes from the agent's own hooks, which komrade installs for the sessions it starts, and my own settings are not touched.
 - A workspace shows the roll-up of its sessions, and the inbox is sorted by it: what needs me first.
 
-Design: [status](domains/workspaces.md#status), [agents, hooks and status](architecture/agents.md).
+Design: [status](domains/sessions.md#status), [agents, hooks and status](architecture/agents.md).
 
 ## The inbox
 

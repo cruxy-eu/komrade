@@ -2,9 +2,10 @@
 
 *Target.* Nothing in this document is built yet; [the plan](../plan.md) builds it in phase B.
 
-An agent is an agent CLI, such as Claude Code or Codex, with a model and a brief, running in a [session](../domains/workspaces.md#session).
+An agent is an agent CLI, such as Claude Code or Codex, with a model and a brief, running in a [session](../domains/sessions.md#session).
 This document says how komrade starts one, how it learns what the agent is doing, how mail reaches it and leaves it, and how a request from a session proves which session it is.
-The concepts are in [the workspaces' domain](../domains/workspaces.md#agent) and [the Walkie Talkie](../domains/walkie-talkie.md); where a session runs is in [the daemon, tmux and the mesh](fleet.md).
+The concepts are in [the sessions' domain](../domains/sessions.md#agent) and [the Walkie Talkie](../domains/walkie-talkie.md); where a session runs is in [the daemon, tmux and the mesh](fleet.md).
+The feature `sessions` serves all of it: starting an agent, what a hook reports, and the status that follows.
 
 ## What an agent CLI is to komrade
 
@@ -31,7 +32,7 @@ For each one it holds:
 
 ## Starting an agent
 
-An agent is started in one of two ways, and only these two give it hooks and an address.
+An agent is started in one of two ways, and only these two give it hooks, and the address of its session when the session has one.
 
 - **As the first thing of a new session.**
   When a session is started with an agent, by me, by a coordinator or by a Komrade, the machine starts the tmux session with my shell, which runs the agent and then stays at its prompt.
@@ -44,7 +45,7 @@ What komrade hands the agent, in both cases:
 
 | What | How |
 |---|---|
-| Its address | `KOMRADE_ADDRESS` in its environment: `claude@komrade/fix-inbox`. |
+| Its address | `KOMRADE_ADDRESS` in its environment: `claude@komrade/fix-inbox`. A [free session](../domains/sessions.md#the-free-session) has none, and its agent gets no mail. |
 | A token | `KOMRADE_TOKEN` in its environment. It proves which session asks; see [who asks](#who-asks). |
 | Its hooks | Installed for that session alone. For Claude Code, the plugin that `--plugin-dir` names, whose hooks merge with my own. |
 | komrade's one skill | In the same plugin. See [the skill](#the-skill). |
@@ -56,14 +57,14 @@ What komrade hands the agent, in both cases:
 - **A hook process inherits the agent's environment**, so `komrade hook` finds the address and the token there.
 - **The agent's own session id is reported, never chosen.**
   Its first hook event says the id the agent CLI gave its conversation, which is what resuming needs.
-  How a session is resumed is in [the workspaces' domain](../domains/workspaces.md#agent).
+  How a session is resumed is in [the sessions' domain](../domains/sessions.md#agent).
 
 ## `komrade hook`
 
 Every hook of every agent CLI runs one command: `komrade hook <cli> <event>`.
 
 1. It reads the event the agent CLI wrote on its standard input.
-2. It sends it to the daemon of its machine, on the Unix socket, as an operation of the feature `workspaces`, with the token from its environment.
+2. It sends it to the daemon of its machine, on the Unix socket, as an operation of the feature `sessions`, with the token from its environment.
    The actor of that operation is the session.
 3. It prints what the daemon answers, in the form the agent CLI reads at that event, and exits as the daemon says.
 
@@ -82,7 +83,7 @@ Every hook of every agent CLI runs one command: `komrade hook <cli> <event>`.
 ## Status
 
 The status of a session follows its agent: working, blocked, waiting, done, idle, and none while no agent runs.
-What each means is in [the workspaces' domain](../domains/workspaces.md#status).
+What each means is in [the sessions' domain](../domains/sessions.md#status).
 For Claude Code, the hook events set it so:
 
 | Hook event | Status after it | Why |
@@ -103,12 +104,12 @@ Two changes come from komrade itself, not from a hook:
 
 - **done becomes idle when I look.**
   Selecting the session's pane in HQ, or attaching to it, is looking.
-  This is what lets the [roll-up of a workspace](../domains/workspaces.md#status) say Done: a session is done, and I have not looked at it.
+  This is what lets the [roll-up of a workspace](../domains/sessions.md#status) say Done: a session is done, and I have not looked at it.
 - **waiting by mail.**
   While a session waits in `komrade mail ask`, the [Walkie Talkie](../domains/walkie-talkie.md) says so, and its status is waiting until the answer arrives.
 
 - **A status is live state, and is never kept.**
-  The machine holds it in memory and reports it to the hub with the session.
+  The machine holds it in memory, and `sessions` states it in its live state, which the hub follows.
   After a restart of the daemon it is unknown until the next hook event, and an agent that is mid-turn sends one soon.
 - **A session with no hooks has a status from its terminal.**
   The machine reads the title of its terminal and the process in front of its shell.
@@ -207,10 +208,12 @@ Every operation of the [control plane](control-plane.md) says who asks, and a fe
 |---|---|
 | Me | A request on the Unix socket with no session token: the socket's owner is me. HQ, the picker, the CLI in my own shell. |
 | A session, by its address | A request on the Unix socket with the token it was started with. `komrade hook`, and the CLI run by its agent. |
+| A free session, by its machine and its name | The same, with a token that names it on its machine. It only reports what its agent does. |
 | A Komrade | The token of its home session, which names the Komrade. |
 | A machine | Its key on the mesh. |
 
 - **The token is the session's address, signed by its machine's daemon.**
+  A free session has no address, and its token is its name on its machine, signed the same way.
   The daemon keeps no list of tokens, and still knows one after a restart.
   The signature also covers when the session started, so the token of a session that ended is refused, even when a later session has the same name.
 - **A session acts as itself, and as nothing else.**

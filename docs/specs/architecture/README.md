@@ -3,7 +3,7 @@
 komrade is built from three kinds of parts.
 
 - A **client** shows and asks: HQ, the picker, the CLI, the menu bar item, and the hook of an agent.
-- A **feature** holds logic behind the control plane: fleet, workspaces, the Walkie Talkie, orchestration, Komrades, the journal, review.
+- A **feature** holds logic behind the control plane: fleet, workspaces, sessions, the Walkie Talkie, orchestration, Komrades, the journal, review.
 - The **daemon** runs on every machine.
   It mounts the features in the roles its machine has, serves the control plane, and routes their events.
 
@@ -48,7 +48,7 @@ flowchart LR
     end
     subgraph machine["As a machine"]
       RC["Workspaces<br/>the reconcile loop"]
-      AGT["Agents<br/>hooks to status"]
+      SE["Sessions<br/>tmux · agents · hooks to status · terminals"]
     end
     subgraph home["As the home of a Komrade"]
       KO["Komrades<br/>triggers · wakes"]
@@ -71,9 +71,9 @@ flowchart LR
   machine --> RT
   home --> RT
   RT --> JO
-  RC --> TM
+  SE --> TM
   RC --> GIT
-  RC --> CLI
+  SE --> CLI
   RV --> GIT
   RV -.-> FG
   hub --> AR
@@ -85,13 +85,13 @@ flowchart LR
 | **Control plane** | Carry operations to a feature and its live state to whoever follows it, and say who asks. The same on the Unix socket and, proposed, over the mesh. |
 | **Event routing** | Turn what one feature says happened into inputs of the others, and into entries of the journal. One function of the host. |
 | **Fleet** | Hold the fleet directory, say which roles this daemon has, and pick the machine for a workspace. |
-| **Workspaces, as a hub** | Name the workspaces of its factories, hold what each should be and what its machine says it is, and roll the status of its sessions up. |
-| **Workspaces, as a machine** | Make true what is bound to this machine: a clone, a worktree of each repository, a tmux session, an agent. Report what is there. |
-| **Agents** | Know each agent CLI as data: how it is started, what its hook events mean, what a hook may answer. |
+| **Workspaces, as a hub** | Name the workspaces of its factories, and hold what each should be and what its machine says it is. |
+| **Workspaces, as a machine** | Make true what is bound to this machine: a clone, and a worktree of each repository. Report what is there. |
+| **Sessions** | Run the sessions of this machine in tmux, in a workspace, in the home of a Komrade or in a plain directory. Start the agents in them, turn what their hooks report into a status, and serve the terminal of each. Know each agent CLI as data, through `komrade_agents`. |
 | **Walkie Talkie** | Keep mail, decide how each message reaches its recipient, and hand it to another machine until it has arrived. |
 | **Orchestration** | Hold missions, tasks, dispatches and gates, promote what is ready, and notice a worker that stopped. |
 | **Komrades** | Decide when each Komrade that lives here wakes, and with what brief. |
-| **Review** | Build the inbox, hold the changes and their stacks, the marks and my reviews. |
+| **Review** | Build the inbox, with the roll-up of each workspace, hold the changes and their stacks, the marks and my reviews. |
 | **Journal** | Number and keep what happened. |
 | **Archive** | Keep what must outlive the process, for every feature, in one SQLite database. |
 
@@ -186,7 +186,7 @@ sequenceDiagram
   Me->>H: workspaces.start: a prompt, anywhere, Claude Code
   Note over H: Names it komrade/fix-inbox.<br/>Binds it to a machine.
   H->>M: what is bound to you
-  Note over M: A worktree, a tmux session,<br/>the agent with its hooks and its address.
+  Note over M: A worktree. Then sessions starts a tmux session,<br/>the agent with its hooks and its address.
   M->>H: its status
   H->>Me: the row, in the inbox
   A->>M: hook: a tool starts
@@ -253,7 +253,8 @@ See [open questions](../open-questions.md#where-reviews-live).
 | What | Where | Lost on a restart |
 |---|---|---|
 | The fleet directory | The archive: `archive.db` in the data directory | No. |
-| The resources of the factories a daemon is the hub of: workspaces and sessions, as wanted and as last reported | The same | No. What runs is read again from tmux and git. |
+| The resources of the factories a daemon is the hub of: workspaces, as wanted and as last reported | The same | No. What runs is read again from tmux and git. |
+| The sessions a machine runs: their places, their names, what each was started with | The registry of sessions, in the data directory | No. Whether each is live is read again from tmux. |
 | Mail, safehouses, what is owed to other machines | The same | No. |
 | Missions, tasks, dispatches, gates | The same | No. |
 | Marks, kept diffs, reviews, what each forge last said | The same | No. |
@@ -306,10 +307,10 @@ How a machine then finds the clones it already has is [open](../open-questions.m
 
 | Before | Now |
 |---|---|
-| A session that was a worktree, a branch, a prompt and a tmux session in one | A [workspace](../domains/workspaces.md#workspace), and the [sessions](../domains/workspaces.md#session) in it. |
+| A session that was a worktree, a branch, a prompt and a tmux session in one | A [workspace](../domains/workspaces.md#workspace), and the [sessions](../domains/sessions.md#session) in it, or a free session in a plain directory. |
 | A project: directories in the configuration of one machine | A [factory](../domains/workspaces.md#factory), declared for the fleet. |
 | A factory as a later district of issues, workflows and an orchestrator | [Orchestration](../domains/orchestration.md) and [Komrades](../domains/komrades.md). |
-| The sessions feature and the fleet view, as a sketch | The features `workspaces` and `fleet`. |
+| The sessions feature and the fleet view, as a sketch | The features `workspaces`, `sessions` and `fleet`: `sessions` is a feature of its own, next to `workspaces`. |
 | Trust that goes one way, pair by pair | Proposed: [one trust list](../open-questions.md#one-trust-list) for the fleet. |
 | The control plane on one machine, and `komrade-protocol` between machines | Proposed: [the control plane over the mesh](../open-questions.md#the-control-plane-over-the-mesh). |
 | An event bus that keeps nothing | The same routing, and the [journal](../domains/journal.md) that keeps what it carried. |

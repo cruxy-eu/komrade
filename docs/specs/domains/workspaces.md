@@ -1,12 +1,12 @@
 # Workspaces
 
 A workspace is the core unit of komrade: one directory on one machine for one piece of work.
-It is what the inbox lists, what a session lives in, and what an address is built on.
+It is what the inbox lists, where most sessions live, and what an address is built on.
 Every workspace belongs to one factory, and no name of it names a machine.
 
-This document describes the district "Workspaces": factories, repositories, workspaces, worktrees, sessions, agents, their status and their addresses.
+This document describes the district "Workspaces": factories, repositories, workspaces, worktrees and their addresses.
 Where things run, and which machine keeps what, is in [the fleet](fleet.md).
-How an agent is started and how its status is learned is in [agents, hooks and status](../architecture/agents.md).
+Sessions, the agents in them and their status are a district of their own: [sessions](sessions.md).
 
 ## The model
 
@@ -19,8 +19,7 @@ erDiagram
   WORKTREE ||--|{ BRANCH : "carries a stack of"
   WORKSPACE ||--|{ CHANGE : "one per branch and repository"
   WORKSPACE |o--o{ WORKSPACE : "parent of"
-  WORKSPACE ||--o{ SESSION : "holds"
-  SESSION ||--o| AGENT : "may run"
+  WORKSPACE |o--o{ SESSION : "is the place of"
   WORKSPACE }o--|| MACHINE : "bound to, once"
 ```
 
@@ -30,8 +29,7 @@ erDiagram
 | Repository | `github.com/cruxy-eu/komrade` | Unchanged. |
 | Workspace | `komrade/fix-inbox` | Half of a session: its path and its branch. "Workspace" used to name the stores, now [the archive](reviewing.md#the-archive). |
 | Worktree | `~/git/cruxy/komrade-fix-inbox` | Unchanged: git's. |
-| Session | `claude@komrade/fix-inbox` | The other half of a session: its tmux session and its prompt, one per worktree. |
-| Agent | Claude Code, Opus, a brief | The agent command of a session. |
+| Session | `claude@komrade/fix-inbox` | The other half of a session. It is the district [sessions](sessions.md). |
 
 ## Factory
 
@@ -178,9 +176,10 @@ The hub of a workspace's factory keeps what I said and what komrade decided abou
 | Pinned | Whether I pinned it to the top of its factory. |
 | Mission and dispatch | The [mission](orchestration.md#mission) and the [dispatch](orchestration.md#dispatch) that made it, when one did. |
 | Parent | Its parent workspace, when it has one. |
-| Sessions | Its [sessions](#session), each with its name and what was started in it. |
+| First session | What its first session is started with: an agent CLI, a model and a brief, or my shell alone. |
 
-What is on disk, which branch is checked out and whether a session runs is not kept: see [what is kept and what is found](#what-is-kept-and-what-is-found).
+Its sessions are not kept here: the machine that runs them keeps them, for the feature [`sessions`](sessions.md).
+What is on disk and which branch is checked out is not kept: see [what is kept and what is found](#what-is-kept-and-what-is-found).
 
 ### The life of a workspace
 
@@ -270,94 +269,23 @@ gmq/kafka-4-upgrade
   gmq-docs    kafka-4-upgrade        #31
 ```
 
-## Session
+## The sessions of a workspace
 
-A session is a tmux session with my shell, in the directory of a workspace.
-Its identity is its workspace and its name: `claude@komrade/fix-inbox`.
+A workspace is one of the [places](sessions.md#its-place) of a session, and the feature [`sessions`](sessions.md) owns its sessions.
+A session can also live in the home of a Komrade, or in no place at all.
 
 - **A workspace has several sessions, or none.**
-- **A session is always a plain shell.**
-  An [agent](#agent) is what may run in it.
-  A session with no agent is a terminal of my own, and HQ and the picker call it a terminal.
-- **Its name is unique in its workspace, and its hub hands it out.**
-  It is the name I gave, or the agent CLI it was started with, `claude` or `codex`, or `terminal`, with a number when it is taken: `claude-2`.
-  A Komrade that sits in a workspace has a session under its own name: `yuri`.
-- **A session keeps its name when its agent changes.**
-  A session started as `terminal` that later runs Claude Code is still `terminal@komrade/fix-inbox`.
-- **A workspace has a main session**: the one its dispatch started, or else the first one that an agent ran in, unless I name another.
-  It takes the mail addressed to the workspace.
-- **It keeps running with nothing attached**, and with no daemon running: tmux holds it.
+- **A session of a workspace starts in its directory, on its machine**, and its name is unique in the workspace.
+  That machine hands the name out, because a workspace is on one machine.
+- **The hub keeps no session.**
+  It keeps what the first session of a workspace is started with, and the machine that runs a session keeps the session.
+- **Neither feature names the other.**
+  When a workspace was made and asks for a first session, the host routes that to `sessions`, which starts it in the directory.
+  When a workspace is archived or removed, the host routes that to `sessions`, which ends its sessions.
+- **The inbox joins the two.**
+  It lists the sessions that `sessions` states under the row of their workspace, and works out the [roll-up](sessions.md#status) of the workspace, which is the dot on its row.
 
-How a session lives in tmux is in [the daemon, tmux and the mesh](../architecture/fleet.md#tmux).
-Proposed: one tmux session for each session, named by its factory, its workspace and its name, `komrade/fix-inbox/claude` (see [the open question](../open-questions.md#one-tmux-session-for-each-session)).
-
-| As a terminal, a session is | Means |
-|---|---|
-| Live | Its tmux session runs. |
-| Down | Its tmux session is gone, and its workspace is there. Opening it starts it again, in the same directory. |
-| Gone | Its workspace was archived or removed. |
-
-### What the picker and HQ list
-
-| What there is | Is listed as | Opening it |
-|---|---|---|
-| A workspace with no session | The workspace, with no session under it. | Starts a terminal session in it, and attaches. |
-| A workspace with a terminal | The workspace, with a terminal under it. | Attaches to the terminal. |
-| A workspace with an agent | The workspace, with the session under it, its agent and its status. | Attaches to that session. |
-| A workspace with several sessions | The workspace, with each session under it. | Attaches to the session I select, or to the last one I used. |
-| A tmux session I started by hand in a workspace's directory | A session of that workspace, named as its tmux session is. | Attaches to it. |
-| A tmux session of no workspace | Apart, under the workspaces, with a preview of its screen. It is not komrade's. | Attaches to it. |
-
-- **A tmux session that I started by hand in a workspace's directory is a session of that workspace.**
-  komrade started no agent in it, so it is a terminal until I start one there with `komrade agent <cli>`.
-
-## Agent
-
-An agent is an agent CLI, such as Claude Code or Codex, with a model and a brief, running in a session.
-It is the session's occupant, or the session has none.
-
-- **An agent has hooks and the session's address only when komrade started it.**
-  komrade starts it as the first thing of a new session, or when I type `komrade agent <cli>` in a session.
-  An agent CLI that I start by hand in my shell is unknown to komrade: the session stays a terminal.
-- **When the agent exits, the session stays**, at the shell prompt.
-  Its status becomes none, and an agent can be started in it again.
-- **An agent is resumed where its CLI can resume.**
-  `komrade agent <cli>` in a session whose last agent ran that CLI offers to resume its conversation.
-- **Nothing is ever typed into my own shell.**
-  Mail to a session with no agent waits until one starts there.
-
-There are no agent definitions: no role and no list of skills.
-A worker is an agent CLI, a model and a brief, and its skills come from its repositories and from my setup.
-
-## Status
-
-The status of a session follows its agent.
-
-| Status | Means |
-|---|---|
-| Working | A turn of its agent runs. |
-| Blocked | Its agent cannot go on without me: a permission prompt or a dialog in its terminal. |
-| Waiting | Its agent asked a question and waits for the answer: in its terminal, or by mail (`komrade mail ask`). |
-| Done | Its agent's turn ended, and I have not looked at the session since. |
-| Idle | Its agent's turn ended and I looked, or it started and has had no turn yet. |
-| None | No agent runs in it. |
-
-- **A status is live state, and never kept.**
-  The machine of the session learns it from the agent's hooks, or from its terminal, and reports it.
-  Where each status comes from is in [agents, hooks and status](../architecture/agents.md#status).
-- **A session whose machine does not answer shows its last status, greyed**, with since when.
-
-A workspace has a **roll-up** of the statuses of its sessions, which is the dot on its row:
-
-| Roll-up | When one of its sessions is |
-|---|---|
-| Needs me | Blocked, or waiting on an answer of mine. |
-| Done | Done: its turn ended and I have not looked. |
-| Working | Working. |
-| Quiet | Anything else, or it has no session. |
-
-- **The first that holds is the roll-up**, from the top of the table down.
-- **The roll-up is also the default order of the workspaces of a factory**: needs me first, then done, then working, then quiet, pinned ones above all.
+What a session is, its agent, its status and what the picker and HQ list are in [sessions](sessions.md).
 
 ## Address
 
@@ -367,12 +295,12 @@ It names no machine.
 | Form | Example | Names |
 |---|---|---|
 | A name | `tom`, `yuri` | Me, or a [Komrade](komrades.md). |
-| `factory/workspace` | `komrade/fix-inbox` | A workspace. Its mail goes to its [main session](#session). |
+| `factory/workspace` | `komrade/fix-inbox` | A workspace. Its mail goes to its [main session](sessions.md#session). |
 | `session@factory/workspace` | `claude@komrade/fix-inbox` | One session in a workspace. |
 | `komrade@factory/workspace` | `yuri@komrade/fix-inbox` | The session in which a Komrade sits in a workspace. |
 
 - **The factory is the namespace.**
-  Its hub hands out the names of its workspaces and of their sessions, so an address is unique without asking anyone else.
+  Its hub hands out the names of its workspaces, and the machine of a workspace the names of its sessions, so an address is unique without asking anyone else.
   An alias of a factory works in an address: `kp/fix-inbox` is `komrade/fix-inbox`.
 
 The grammar, where each mailbox lives, how an address is resolved and who a sender is are in [addresses](../architecture/addresses.md).
@@ -383,16 +311,18 @@ The hub of a factory keeps its workspaces as resources, on the model of [kiberne
 
 | Part | Holds | Written by | Kept |
 |---|---|---|---|
-| Spec | What [the hub keeps](#what-the-hub-keeps): name, title, prompt, repositories, placement, parent, sessions. | The hub, from what I or a session asked. | In the hub's [archive](reviewing.md#the-archive). |
+| Spec | What [the hub keeps](#what-the-hub-keeps): name, title, prompt, repositories, placement, parent, first session. | The hub, from what I or a session asked. | In the hub's [archive](reviewing.md#the-archive). |
 | Binding | The machine it was bound to. | The hub, once. | With the spec. |
-| Status | Its directory, each worktree with its checked-out branch, each session live or down with its status, and since when. | Its machine alone. | Never. The hub holds the last one it was sent. |
+| Status | Its directory, each worktree with its checked-out branch, and since when. | Its machine alone. | Never. The hub holds the last one it was sent. |
 
 - **Its machine is the only one that knows what runs on it.**
   tmux, git and the file system are the truth, and the machine reads them again when asked.
 - **Its machine makes the spec true.**
-  It compares what is bound to it with what is there, and acts: a clone, a worktree per repository, a tmux session, an agent.
+  It compares what is bound to it with what is there, and acts: a clone, a worktree per repository.
+  Once the worktrees are made, the first session is started by `sessions`, to which the host routes it.
   See [the machine reconciles](../architecture/fleet.md#the-machine-reconciles).
-- **Found, and never kept**: worktrees, which branch is checked out, whether a tmux session runs, the status of a session, and the tmux sessions of no workspace.
+- **Found, and never kept**: worktrees, and which branch is checked out.
+  What is found of a session is in [sessions](sessions.md#what-is-found-and-not-kept).
 
 ## Aggregates
 
@@ -418,8 +348,8 @@ Invariants:
 |---|---|
 | **Root** | `Workspace`, in `komrade_workspaces`. |
 | **Identifier** | Its `FactoryName` and its `WorkspaceName`. |
-| **Entities** | Its sessions, each identified by its `SessionName` in the workspace. |
-| **Value objects** | Its title and prompt, its repositories with the branches of each stack, its placement and binding, pinned, its mission and dispatch, its parent, and for each session what was started in it: an agent CLI, a model and a brief, or nothing. |
+| **Entities** | None. |
+| **Value objects** | Its title and prompt, its repositories with the branches of each stack, its placement and binding, pinned, its mission and dispatch, its parent, and what its first session is started with: an agent CLI, a model and a brief, or nothing. |
 | **Store** | `WorkspaceStore`, at the hub of its factory, in the archive: load every root of a factory, save one, remove one. |
 
 Invariants:
@@ -428,7 +358,6 @@ Invariants:
 - Each of its repositories is one of its factory's.
 - Its name is unique in its factory, and was never used before.
 - It is bound once, and its binding never changes.
-- A session's name is there once in it.
 - Its parent is in the same factory, and it is not its parent's ancestor.
 - A branch of a repository belongs to one workspace of its factory at most.
 
@@ -437,10 +366,7 @@ Invariants:
 | Thing | Why |
 |---|---|
 | Worktree | It is found, not kept: git and the file system are where it lives. |
-| The status of a session | It is live state: its machine works it out from hooks and from tmux, and reports it. |
 | Repository | It is a value object: two repositories with the same host, owner and name are the same. |
-| The roll-up of a workspace | It is worked out from the statuses of its sessions each time. |
-| A tmux session of no workspace | It is not komrade's: it is listed, and nothing is kept of it. |
 
 ## Decided and open
 
@@ -448,14 +374,10 @@ Decided:
 
 - The workspace is the core unit, and it is addressable.
 - A factory is the one concept where there were projects and factories.
-- A session is a terminal, and an agent is what may run in it.
-  A workspace exists with no session, and opening it starts one.
+- A workspace exists with no session, and opening it starts one.
+- Its sessions belong to the feature [`sessions`](sessions.md), and neither feature names the other.
 - A workspace has one worktree for each repository, which may carry a stack, and review reads every layer of it from git.
 - A machine never appears in a name.
-
-Proposed:
-
-- [One tmux session for each session.](../open-questions.md#one-tmux-session-for-each-session)
 
 Open:
 

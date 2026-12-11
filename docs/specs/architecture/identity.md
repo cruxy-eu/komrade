@@ -49,10 +49,18 @@ See [workspaces](../domains/workspaces.md).
 | Repository | Found | A `Repository`: the host of its forge, its owner and its name, read from the `origin` remote. | `github.com/cruxy-eu/komrade` |
 | Workspace | Made, or found and adopted | Its factory and its `WorkspaceName`, which its hub gives. A name is unique in its factory and never used again. | `komrade/fix-inbox` |
 | Worktree | Found | Its machine and its path. Within its workspace, its repository: a workspace has one worktree per repository. | `laptop`, `/Users/tom/git/cruxy/komrade/fix-inbox` |
-| Session | Made, or found | Its workspace and its `SessionName`, unique in its workspace. | `claude@komrade/fix-inbox` |
+| Address | Made of the names above | What it reaches: a Komrade, a workspace, a session, or me. | `yuri`, `komrade/fix-inbox`, `claude@komrade/fix-inbox`, `tom` |
+
+### Sessions
+
+See [sessions](../domains/sessions.md).
+
+| Entity | Type | Identified by | Example |
+|---|---|---|---|
+| Session | Made, or found | Its place and its `SessionName`, unique in its place: a workspace, or the home of a Komrade. The machine that starts it gives the name. | `claude@komrade/fix-inbox`, `yuri` |
+| Free session | Made | Its machine and its `SessionName`, unique on its machine. It has no address. | `notes`, on `laptop` |
 | Agent | Part of a session | Its session. A session has one agent at a time, or none. | |
 | Status of a session | Part of a session | Its session. It is live, and never kept. | `working` |
-| Address | Made of the names above | What it reaches: a Komrade, a workspace, a session, or me. | `yuri`, `komrade/fix-inbox`, `claude@komrade/fix-inbox`, `tom` |
 
 ### Walkie Talkie
 
@@ -186,8 +194,10 @@ A factory, a workspace and a session are named by names, and never by a path or 
 - **A `WorkspaceName` is given by the hub of its factory.**
   The factory is its namespace, so one writer hands out its names, and two machines never give the same one.
   A name that was used is never given again in its factory, so a name in the journal or in an old message never comes to mean another workspace.
-- **A `SessionName` is unique in its workspace.**
+- **A `SessionName` is unique in its place.**
   It is what I or komrade called the session, such as `claude` or `shell`.
+  The machine that starts the session gives it: a workspace is on one machine, so one writer names its sessions.
+  A free session has a name unique on its machine, and no address.
 - **An address is built from them**, and so lives in `komrade-kernel` with them: `yuri`, `komrade/fix-inbox`, `claude@komrade/fix-inbox`, `tom`.
   Its grammar is in [workspaces](../domains/workspaces.md#address).
 
@@ -247,7 +257,8 @@ Every piece of state has one writer, and lives on its writer's machine.
 | A factory: its repositories, its hub, who works its board | Definition | The fleet directory. |
 | A Komrade: its home, its agent CLI and model, its triggers | Definition | The fleet directory, for where it lives. The rest on its home machine. |
 | Forges, review's settings, the settings of the app | Definition | The configuration of each machine. |
-| Workspaces: their names, their placement, what each should be, their sessions | Kept | The archive of the hub of their factory, written by the hub alone. |
+| Workspaces: their names, their placement, what each should be, what their first session is started with | Kept | The archive of the hub of their factory, written by the hub alone. |
+| Sessions: their places, their names, what each was started with | Kept | The machine that runs them, in `SessionStore`, which `komrade_session_files` fills with one file for each session. |
 | Missions, tasks, dispatches, gates | Kept | The archive of the hub of their factory. |
 | The mailboxes of a factory's sessions and workspaces, and its safehouses | Kept | The archive of the hub of the factory. |
 | A Komrade's mailbox and its memory | Kept | Its home machine. komrade never reads its memory. |

@@ -158,7 +158,7 @@ A dispatch is one attempt at a task, by one worker session in one workspace.
 - **A `done` with the outcome `failed` fails the dispatch.**
   `failed` means that the worker could not do the task, such as having no access to a repository.
 - **The worker's process is not the dispatch.**
-  Whether its session lives, and what its agent does, is the workspaces' [status](workspaces.md#status).
+  Whether its session lives, and what its agent does, is the [status](sessions.md#status) that `sessions` states.
   A dispatch is open until it is reported, failed or stopped, whatever its session does.
 
 ### Attempts and the breaker
@@ -428,7 +428,7 @@ A gate is a root of its own because I resolve it from HQ, apart from everything 
 | Thing | Why |
 |---|---|
 | The board | It is a view of the tasks of a factory, worked out from its missions and gates. |
-| A worker | It is a session with an agent: the [workspaces'](workspaces.md#session), with a dispatch that names it. |
+| A worker | It is a [session](sessions.md#session) with an agent, in a workspace, with a dispatch that names it. |
 | A stop reason | It is read from the status of the worker's session, and sent as an escalation. |
 | A verdict | It is review's, and reaches orchestration as an input. |
 

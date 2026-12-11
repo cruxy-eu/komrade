@@ -14,7 +14,8 @@ flowchart TB
   end
 
   subgraph core["Core"]
-    WS["Workspaces<br/>factory · workspace · session · agent · status · address"]
+    WS["Workspaces<br/>factory · workspace · worktree · address"]
+    SE["Sessions<br/>session · agent · status · terminal"]
     WT["Walkie Talkie<br/>message · mailbox · safehouse"]
     OR["Orchestration<br/>mission · task · dispatch · gate · board"]
     KO["Komrades<br/>persona · triggers · waking"]
@@ -50,15 +51,17 @@ flowchart TB
   HO -->|mounts, and routes the events of| core
   HO -->|routes every event to| JO
   WS -->|rows of the inbox, an event| RV
-  WS -->|a session stopped, an event| OR
+  SE -->|the sessions of a machine, an event| RV
+  WS -->|a workspace wants a first session, an event| SE
+  SE -->|a session stopped, an event| OR
   RV -->|verdicts, an event| OR
   OR -->|a task is ready, an event| KO
   OR -->|a child workspace, an event| WS
   WT -->|mail arrived, an event| KO
   FL -->|which machines answer, an event| WS
-  WS --> TM
+  SE --> TM
+  SE --> AG
   WS --> GT
-  WS --> AG
   RV --> GT
   RV -.-> FG
   OR -.-> TR
@@ -74,11 +77,12 @@ An arrow between two districts is an event that the host routes: the district at
 
 | District | Type | Owns | Responsibility |
 |---|---|---|---|
-| [Workspaces](../domains/workspaces.md) | Core | Factory, Repository, Workspace, Worktree, Session, Agent, Status, [Address](../architecture/addresses.md) | Holds what each factory's workspaces and sessions should be, and makes it true on the machine each is placed on: a directory, a worktree of each repository, a tmux session, an agent. Says what each agent is doing. |
+| [Workspaces](../domains/workspaces.md) | Core | Factory, Repository, Workspace, Worktree, [Address](../architecture/addresses.md) | Holds what each factory's workspaces should be, and makes it true on the machine each is placed on: a directory, and a worktree of each repository. Tells, as events, which workspaces exist with their branches, and that a workspace wants a first session or goes. |
+| [Sessions](../domains/sessions.md) | Core | Session, Free session, Lobby, Agent, Status, Terminal | Runs the sessions of a machine in tmux, in a workspace, in the home of a Komrade or in a plain directory, starts the agents in them, and serves the terminal of each. Says what each agent is doing, from its hooks. Tells, as events, the sessions of its machine, a session that started or ended, and a status that changed. Hears that a workspace wants a first session, or goes. |
 | [Walkie Talkie](../domains/walkie-talkie.md) | Core | Message, Mailbox, Safehouse | Carries mail between addresses. Keeps it first, delivers it when its recipient can take it, and hands it to another machine until it has arrived. |
 | [Orchestration](../domains/orchestration.md) | Core | Mission, Task, Dispatch, Gate, Board | Holds the work of a factory as tasks that depend on each other, hands each to a worker, notices a worker that stopped, and shows it all as a board. Does nothing until someone uses it. |
 | [Komrades](../domains/komrades.md) | Core | Komrade, Trigger, Wake | Keeps the personas that persist, and decides when each wakes and with what. |
-| [Review](../domains/changes.md) | Core | Change, Stack, Pull request, Inbox, Feed, [Mark, Content, Diff, Thread, Review](../domains/reviewing.md) | Knows what each workspace changed, how changes stack, what I read and saw, and what is new since. Holds what I wrote about them: komrade is where reviews live. Builds the inbox from the rows that workspaces state and the pull requests that forges know. |
+| [Review](../domains/changes.md) | Core | Change, Stack, Pull request, Inbox, Feed, [Mark, Content, Diff, Thread, Review](../domains/reviewing.md) | Knows what each workspace changed, how changes stack, what I read and saw, and what is new since. Holds what I wrote about them: komrade is where reviews live. Builds the inbox from the rows that workspaces and sessions state and the pull requests that forges know, and works out the roll-up of each workspace. |
 | [HQ](../domains/hq.md) | Core | Selection, Panel, Pane, Place, Command palette, Keymap, Setting | Shows every feature and takes my keys. It holds what I look at, and nothing that a feature does not tell it. |
 | [Fleet](../domains/fleet.md) | Supporting | Machine, Mesh, Trust list, Fleet directory, Hub, Placement | Joins my machines, says which machine is the hub of which factory and the home of which Komrade, and picks the machine for a workspace. |
 | [Journal](../domains/journal.md) | Supporting | Entry, Actor, Kind | Keeps what happened, numbered, with who did it. |
@@ -98,7 +102,7 @@ It holds the identifiers that more than one district names: the [`Repository`](.
 
 ### The workspace is what everything hangs on
 
-A session lives in a workspace.
+A session usually lives in a workspace, and names it.
 A change belongs to a workspace by its repository and its branch.
 A dispatch gets a workspace of its own.
 An address is built on one.
@@ -118,7 +122,9 @@ So a district is the same code in every daemon, mounted in the roles that the [f
 ### Review is downstream of the workspaces
 
 The inbox of review is generic: groups of rows, which a source states.
-The feature `workspaces` is that source: it states a row for every workspace, with its sessions, their status and its branches attached.
+The feature `workspaces` is one source: it states a row for every workspace, with its branches attached.
+The feature `sessions` is the other: it states the sessions of each machine, each with its place, its agent and its status.
+The inbox lists each session under the row of its workspace, and works out the roll-up of that workspace from their statuses.
 Review joins a row to a pull request by the branch that is attached to it, and hangs the stack under it.
 Review knows no session and no tmux: it knows a row, and what is attached to it.
 
@@ -172,7 +178,7 @@ A feature brings its own operations, its own errors and its own state, and the c
 Proposed: it is spoken on two transports, the Unix socket for the clients of a machine and the mesh between daemons.
 See [open questions](../open-questions.md#the-control-plane-over-the-mesh).
 Today a daemon mounts two features on the Unix socket: review, and [`sessions`](../architecture/control-plane.md#sessions), which opens a session in my terminal.
-The feature `workspaces` replaces `sessions`.
+`sessions` grows into a feature of the target, next to `workspaces`.
 
 ### The host mounts, and decides nothing
 
@@ -192,15 +198,15 @@ No feature sends another an operation, and none names another's crates.
 
 - What a feature tells without being asked is an [event](../architecture/events.md).
   The host routes each event to the inputs of the features that react to it.
-- What a feature needs from outside is a contract of its own that an adapter fills: review's clones, a forge's feed, the terminals of workspaces.
+- What a feature needs from outside is a contract of its own that an adapter fills: review's clones, a forge's feed, the terminal runtime of sessions.
 - What I do with one key may need two features, and then the client sends two operations.
-  `komrade hook` does so too: it tells workspaces what an agent is doing, and asks the Walkie Talkie what mail waits for it.
+  `komrade hook` does so too: it tells sessions what an agent is doing, and asks the Walkie Talkie what mail waits for it.
 
 ### Every outside thing sits behind its own adapter
 
 | Outside | Adapter | For |
 |---|---|---|
-| tmux | `komrade-machine`, over `komrade-pty` and `komrade-tmux` | Sessions |
+| tmux | `komrade_machine`, over `komrade-pty` and `komrade-tmux`, behind the contract `Terminals` of `komrade_session` | Sessions |
 | git | `komrade_workspaces_git` and `komrade_review_git`, over `komrade-git` | Worktrees, and review's clones |
 | An agent CLI | `komrade_agents`, as data | Starting an agent, and what its hooks mean |
 | GitHub | `komrade_review_github`, over `komrade-github` | Pull requests |
@@ -208,6 +214,7 @@ No feature sends another an operation, and none names another's crates.
 | A tracker, later | `komrade_orchestration_linear`, `komrade_orchestration_github` | Issues as tasks |
 | iroh | `komrade_mesh` | The mesh |
 | SQLite | `komrade_archive_sqlite` | The stores |
+| Files | `komrade_session_files`, `komrade_journal_files` | The records of sessions, and the journal |
 
 No type of a core district names what is behind an adapter.
 
@@ -217,7 +224,7 @@ No type of a core district names what is behind an adapter.
   A worktree is git's: one checkout of one repository.
   A workspace is komrade's: one directory for one piece of work, with a worktree of each repository it touches.
 - **A workspace is not a session.**
-  A workspace exists with no session, and a session ends while its workspace stays.
+  A workspace exists with no session, a session ends while its workspace stays, and a session lives without a workspace.
 - **A session is not an agent.**
   A session is a terminal.
   An agent is what may run in it.

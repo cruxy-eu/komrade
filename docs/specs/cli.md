@@ -13,12 +13,12 @@ Three kinds of user type them: me, a script, and an agent in a session.
 |---|---|---|
 | A factory | Its name or an alias. | `komrade`, `kp` |
 | A workspace | Its factory and its name. Inside a workspace: `.`. Loosely: words of its name, its branch or its prompt, as the picker matches them. | `komrade/fix-inbox`, `.`, `inbox selection` |
-| A session | Its name in its workspace. The factory may be left out when it is the one I am in, or when one factory alone has that workspace. Inside a session: nothing, it is this one. | `claude@komrade/fix-inbox`, `claude@fix-inbox`, `terminal@.` |
+| A session | Its name in its workspace. The factory may be left out when it is the one I am in, or when one factory alone has that workspace. A free session: its name on this machine. Inside a session: nothing, it is this one. | `claude@komrade/fix-inbox`, `claude@fix-inbox`, `terminal@.`, `notes` |
 | A Komrade | Its name. | `yuri` |
 | Me | My name. | `tom` |
 | A machine | Its name. Only where a machine is the subject. | `minipc` |
 
-An [address](domains/workspaces.md#address) is any of the first five.
+An [address](domains/workspaces.md#address) is any of the first five, but a [free session](domains/sessions.md#the-free-session), which has none.
 No command needs a machine to find a workspace, a session or a Komrade.
 
 Every command takes `--json`, which prints what the operation answered.
@@ -26,7 +26,7 @@ A command that changes something takes `--request <id>`: sent twice with the sam
 
 ## Inside a session
 
-komrade starts every session with two variables:
+komrade starts every session with two variables, and a free session with the second alone:
 
 | Variable | Holds |
 |---|---|
@@ -37,7 +37,7 @@ So a command typed in a session knows who asks, and an agent never passes its ow
 
 | Command | Does |
 |---|---|
-| `komrade stop [-f]` | Removes the workspace of this session, as `komrade workspace rm .` does, and switches my terminal to the [lobby](architecture/fleet.md#removing-a-session-and-the-lobby), which runs the picker. When work would be lost it asks in a tmux popup over my client, so an agent can run it too. `-f` asks nothing. |
+| `komrade stop [-f]` | Removes the workspace of this session, as `komrade workspace rm .` does, or ends this session when it is a free one, and switches my terminal to the [lobby](architecture/fleet.md#removing-a-session-and-the-lobby), which runs the picker. When work would be lost it asks in a tmux popup over my client, so an agent can run it too. `-f` asks nothing. |
 | `komrade whoami` | Prints the address of this session, its workspace, its factory, and the dispatch it works on when it has one. |
 | `komrade agent <cli> [--model <m>] [--brief <text> \| --brief-file <f>] [--resume]` | Starts an agent in this session, with komrade's hooks and its skill, so that it has a status and gets its mail. `--resume` continues the conversation the last agent of this session had. |
 | `komrade agent list` | Lists the agent CLIs komrade knows, and which are installed here. |
@@ -74,12 +74,12 @@ So a command typed in a session knows who asks, and an agent never passes its ow
 
 | Command | Does |
 |---|---|
-| `komrade session list [<workspace>]` | Lists the sessions of a workspace, or of all. |
-| `komrade session start [<workspace>] [--name <n>] [--agent <cli> [--model <m>] [--brief <text>]]` | Starts a session: a terminal, or a terminal with an agent in it. |
+| `komrade session list [<workspace>]` | Lists the sessions of a workspace, or of all, the free sessions of this machine among them. |
+| `komrade session start [<workspace>] [--name <n>] [--agent <cli> [--model <m>] [--brief <text>]]` | Starts a session: a terminal, or a terminal with an agent in it. With no workspace named, it starts in the workspace of the directory I am in, and in a plain directory it starts a [free session](domains/sessions.md#the-free-session) there. |
 | `komrade session open <session>` | Switches my terminal to it, on this machine. |
 | `komrade attach <session>` | Opens it wherever it runs: on another machine, its terminal comes over the mesh. |
 | `komrade session rename <session> <name>` | Renames it. |
-| `komrade session end <session>` | Ends it. Its workspace stays. |
+| `komrade session end <session>` | Ends it. Its workspace, or its directory, stays. |
 | `komrade session read <session> [--lines <n>]` | Prints what is on its screen. |
 
 ## The Walkie Talkie
@@ -166,7 +166,7 @@ The [skill](architecture/agents.md#the-skill) teaches an agent these.
 | `komrade session start <prompt>` | `komrade workspace start <prompt>`, or `komrade start <prompt>`. |
 | `komrade session pick` | `komrade pick`. |
 | `komrade session open`, `ls`, `rm` | `komrade workspace open`, `list`, `rm` for the workspace, and `komrade session` for one terminal in it. |
-| `komrade stop` | Stays, inside a session: it removes the workspace of the session I am in, and drops me in the lobby. |
+| `komrade stop` | Stays, inside a session: it removes the workspace of the session I am in, or ends a free session, and drops me in the lobby. |
 | `komrade machine pair`, `add`, `list`, `rm` | Stay. Adding a machine brings it into the fleet, both ways. |
 | `komrade daemon`, `daemon install`, `menubar install` | Stay. `--console` and `--orchestrator` go. |
 | `komrade start`, and the issue commands | Go, with the old factory. Work starts from `komrade task create` and `komrade dispatch start`. |

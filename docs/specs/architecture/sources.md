@@ -23,7 +23,7 @@ Tom approved it on 2026-12-04, so those choices are decided as this document rec
 | Decision | Means here |
 |---|---|
 | **The inbox is generic, and a source maps its data into it.** | The inbox is groups of rows, and the sources with their status. A row has a name, a title, badges, rows under it, and whatever is attached to it: a session, a worktree, a branch, a pull request. A row needs nothing attached. Tom: "The inbox screen should be able to be built without actual data, so the source maps it to inbox things." |
-| **It shows what the session picker shows, under factories.** | A factory, then its workspaces with their sessions, each with its pull request when it has one, then under each its stack. That is what the feature `workspaces` states. Nothing new scans, watches a file system or installs a git hook: the machines know these workspaces already. |
+| **It shows what the session picker shows, under factories.** | A factory, then its workspaces with their sessions, each with its pull request when it has one, then under each its stack. That is what the features `workspaces` and `sessions` state. Nothing new scans, watches a file system or installs a git hook: the machines know these workspaces already. |
 | **A pull request is attached, and makes no item by itself.** | The pull requests of GitHub and of a Forgejo come through a feed. Each is attached to the rows that name its repository and its head branch, and appears in the stack under them. Showing only the rows that have a pull request is a filter of the app, later. Since 2026-12-07 one with no worktree of mine that is in no stack of a row has [an item of its own](../domains/changes.md#a-change-with-no-checkout). |
 | **Things get into the inbox as a stream of events, and nothing is loaded ad hoc.** | A source is followed: each time it has something to say, it states the whole of what it has, with the moment that is as of. Taking a set twice changes nothing, and an older one that arrives after a newer one is left out. What makes a source speak can change later, and review and the inbox do not. |
 | **The inbox says where it has its data from.** | It lists its sources, each with how current it is: `Workspaces · as of 14:02`, `GitHub · not signed in`. An empty inbox says why. |
@@ -142,26 +142,27 @@ Review follows it, and never asks it for a value.
 - **A row has a name that its source chose**, and so has a group.
   The app keys and compares by them, and never by a title.
 - **What makes a source speak is its own matter.**
-  The workspaces speak when a workspace or one of its sessions changed.
+  The workspaces speak when a workspace changed, and the sessions when a session did.
   Review and the inbox do not know what made them speak.
 
 ### The workspaces are the source of rows
 
 A row of the inbox is a [workspace](../domains/workspaces.md#workspace).
 The feature `workspaces` states them, and the routing of `komrade_host` hands what it states to review, which follows it through its contract, `RowSource`.
+The feature [`sessions`](../domains/sessions.md) states the sessions of each machine the same way, and the inbox lists them under their workspace.
 The daemon's own reporter, `CheckoutReporter`, which stated the worktrees and sessions of its overview, goes.
 
 | What the feature knows | Becomes |
 |---|---|
 | A [factory](../domains/workspaces.md#factory) | A group, with the factory's name. The per-machine `[projects.<name>]` of the configuration is gone. |
 | A workspace | A row, called by its name in its factory, with the workspace attached. |
-| Its sessions | Attached to its row, and listed under it. One row for a workspace, however many sessions it has, and also with none. |
+| Its sessions | Listed under its row, as the feature `sessions` states them, with their status; the inbox works out the roll-up. One row for a workspace, however many sessions it has, and also with none. |
 | The branches of its stack, in each repository it touches | Attached, with their repository and their base, and which one is checked out. Each is a change. |
 | Its parent workspace | Its row is listed under that one's: it was stacked on it, or dispatched from it. |
 
 - **It searches nothing.**
   The hub of a factory knows its workspaces, and each machine knows what runs on it.
-  They speak when a workspace or one of its sessions changes, and once when the rows are first followed.
+  They speak when a workspace or a session changes, and once when the rows are first followed.
   No new scan and no new timer.
 - **A repository is named by its remote.**
   A worktree of a clone whose `origin` names no repository attaches no branch.
@@ -478,7 +479,7 @@ GitHub's feed brings none.
 | `PullRequestFeed` as a stream, with `work`, `rest` and `next` | It is what lets one adapter ask and another be told. |
 | How branches are stacked, and `ReviewEvent` | Unchanged. |
 | The inbox as the live state of review, sent part by part | Unchanged: a part is a group now. |
-| `komrade_events`, the bus in the daemon, and `route` | They carry review's events for whoever comes, and those of the feature `workspaces`, in `komrade_host`. |
+| `komrade_events`, the bus in the daemon, and `route` | They carry review's events for whoever comes, and those of the features `workspaces` and `sessions`, in `komrade_host`. |
 | Operations, revisions, backlogs and followers of the control plane | Unchanged. A subject stream uses them as they are. |
 
 ### What is new
@@ -517,7 +518,7 @@ Nowhere in review.
 
 | Part | When it works |
 |---|---|
-| The workspaces, as a source of rows | When a workspace or one of its sessions changed, and once when it is first followed. Review adds no timer. |
+| The workspaces and the sessions, as sources of rows | When a workspace or a session changed, and once when it is first followed. Review adds no timer. |
 | GitHub's adapter | On an event that says that I look. It has no timer, and what it holds is as of the last event. |
 | Forgejo's adapter | When its forge tells it, and once when it starts to work. |
 | Review's clones | When a review screen opens on a head they do not have, and ahead of time for a few unread ones, on a delivery. For a branch with no pull request: when its review screen opens, and when I refresh while it is open. |

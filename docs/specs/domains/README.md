@@ -4,7 +4,8 @@ Each document in this directory describes one district from the [town plan](../t
 
 | Document | Concepts |
 |---|---|
-| [Workspaces](workspaces.md) | Factory, Repository, Workspace, Worktree, Stack in a workspace, Session, Agent, Status, Roll-up, Address |
+| [Workspaces](workspaces.md) | Factory, Repository, Workspace, Worktree, Stack in a workspace, Address |
+| [Sessions](sessions.md) | Session, Free session, Lobby, Main session, Agent, Status, Roll-up, Terminal |
 | [Fleet](fleet.md) | Machine, Mesh, Trust list, Fleet directory, Hub, Placement, Home, Fleet view, Forge |
 | [The Walkie Talkie](walkie-talkie.md) | Message, Mailbox, Safehouse, Question, Delivery |
 | [Orchestration](orchestration.md) | Mission, Task, Dispatch, Worker, Coordinator, Gate, Board, Tracker |
@@ -26,9 +27,9 @@ The host, its roles and the mount belong to the [architecture](../architecture/R
 | Term | Meaning |
 |---|---|
 | **Actor** | Who did what an entry of the journal records, and who a request comes from: me, a session by its address, a Komrade, a machine, or komrade itself. |
-| **Address** | What names someone who can be written to: `tom`, `yuri`, `komrade/fix-inbox`, `claude@komrade/fix-inbox`. It names no machine. |
+| **Address** | What names someone who can be written to: `tom`, `yuri`, `komrade/fix-inbox`, `claude@komrade/fix-inbox`. It names no machine. A free session has none. |
 | **Adopted** | Said of a workspace or a session that komrade did not make: a worktree I made by hand, a tmux session I started in a workspace's directory. A machine finds it, and it is listed like any other. |
-| **Agent** | An agent CLI, such as Claude Code or Codex, with a model and a brief, running in a session. A session has one or none. |
+| **Agent** | An agent CLI, such as Claude Code or Codex, with a model and a brief, running in a session of any place, a free one too. A session has one or none. |
 | **Aggregate** | A set of things that change together and are kept together, behind one root. Everything outside names the root, and a store loads and saves whole roots. |
 | **Anchor** | What a thread keeps of the place it was written on: the commit, the file, the lines and their text. |
 | **Archive** | Where a daemon keeps what it must not lose: the stores of every feature, in SQLite for now. It was called the workspace. The name is proposed. |
@@ -46,11 +47,12 @@ The host, its roles and the mount belong to the [architecture](../architecture/R
 | **Entry** | One fact in the journal: its number, its machine, when, who, what kind, about what. |
 | **Event** | A fact that a feature states: something that happened in it. The host routes it to the features that react, and to the journal. |
 | **Factory** | A name, one or more repositories, the machine its state lives on, and who works its board. Everything belongs to one factory. It replaces the project. |
-| **Feature** | A named part that a daemon mounts on its control plane, with its own operations and its own live state: `fleet`, `workspaces`, `walkie-talkie`, `orchestration`, `komrades`, `journal`, `review`. |
+| **Feature** | A named part that a daemon mounts on its control plane, with its own operations and its own live state: `fleet`, `workspaces`, `sessions`, `walkie-talkie`, `orchestration`, `komrades`, `journal`, `review`. |
 | **Feed** | The contract through which pull requests reach review, as a stream. The adapter of each forge fills it. |
 | **Fleet** | My machines, under one trust list. |
 | **Fleet directory** | Which machines exist, which factory has its hub where, and which Komrade lives where. Every machine holds a copy. |
 | **Follower** | A client that has a live stream open. Review works on the inbox while it has one, and on a change while that change has one. |
+| **Free session** | A session in a plain directory, of no workspace and no Komrade, identified by its machine and its name. It has no address and gets no mail, and an agent can run in it. |
 | **Forge** | A place where repositories and their pull requests live: GitHub, a Forgejo. Named by its host. Optional. |
 | **Gate** | A decision that waits for a human, with a question and its options. |
 | **Group** | The part of the inbox that belongs to one factory. |
@@ -59,14 +61,16 @@ The host, its roles and the mount belong to the [architecture](../architecture/R
 | **Hook** | What an agent CLI runs at a moment of its own: a tool starts, its turn ends. komrade installs its hooks for the sessions it starts. They report the status and carry the mail. |
 | **HQ** | The desktop app, `komrade_hq`. |
 | **Hub** | The machine a factory's state lives on, and the one writer of that state. There is one for each factory. |
-| **Inbox** | The tree that HQ's sidebar and the picker list: factory, workspace, its stack, its sessions. It maps the rows that workspaces state and the changes that review knows to items. |
+| **Inbox** | The tree that HQ's sidebar and the picker list: factory, workspace, its stack, its sessions. It maps the rows that workspaces and sessions state and the changes that review knows to items. |
 | **Item** | A row of a group of the inbox, with everything under it: a workspace, its stack and its sessions. It has one read state and one moment of its last activity. |
 | **Journal** | A kept, numbered stream of facts, one for each daemon. |
 | **Komrade** | A persona that persists: a name, a home with its memory, an agent CLI and model, and triggers that wake it. It belongs to the fleet. |
 | **Last activity** | The one moment an item last moved, `changed_at`: the newest of a commit here, what its forge says of its pull request, what happened in its session, and later my reviews. My reading is none. |
 | **Live stream** | The connection over which a feature sends a state: a snapshot first, and changes after it. |
+| **Lobby** | The free session of komrade's own, the tmux session `komrade-lobby`, which runs the picker. Removing the session I am in drops me there. It is not listed. |
 | **Machine** | A computer that runs a komrade daemon. |
 | **Mailbox** | The mail of one address, kept on one machine. |
+| **Main session** | The session of a workspace that takes the mail addressed to the workspace: the one its dispatch started, or the first that an agent ran in, unless I name another. |
 | **Mark** | What review remembers about me and one change: read, seen, viewed. |
 | **Memory** | What a Komrade keeps between wakes, in its home. komrade never reads it. |
 | **Mesh** | The machines that reach each other, over iroh. |
@@ -88,20 +92,20 @@ The host, its roles and the mount belong to the [architecture](../architecture/R
 | **Review's clone** | A bare clone of a repository that review keeps itself. Every diff is read there. |
 | **Revision** | A number that rises with every change of a feature's state. |
 | **Role** | What a daemon is for, as the fleet directory says: the hub of some factories, the machine for what is placed on it, the home of some Komrades. |
-| **Roll-up** | The status of a workspace, from its sessions: needs me, done and unread, working, or none of these. |
+| **Roll-up** | The status of a workspace, from its sessions: needs me, done and unread, working, or none of these. The inbox works it out, where it lists the sessions under their workspace. |
 | **Row** | One line of the inbox: a name that stays, a title, badges, what is attached to it, and the rows under it. A workspace is a row, and the inbox makes one for a change with no workspace of mine. It is a word of the inbox alone. |
 | **Run** | One life of a daemon, from start to stop, with a random ID. A revision means something in the run that gave it. |
 | **Safehouse** | A thread of mail: the messages that belong together, and who takes part. |
 | **Seen mark** | The state of a change's diff when I last looked it through. |
-| **Session** | A tmux session with my shell, in a workspace. It may have an agent in it. With none it is a terminal of my own. `claude@komrade/fix-inbox`. |
+| **Session** | A tmux session with my shell, in a directory on one machine. Its place is a workspace, the home of a Komrade, or none. It may have an agent in it. With none it is a terminal of my own. `claude@komrade/fix-inbox`. The feature `sessions` owns it. |
 | **Skill** | What an agent reads to learn a way of working. komrade ships one, which teaches its CLI. |
 | **Snapshot** | The first message of a live stream: the whole state. |
 | **Stack** | A tree of changes, each stacked on the one whose branch is its base. One worktree of a workspace may carry one. |
-| **Status** | What the agent of a session is doing: working, blocked, waiting, done, idle. A session with no agent has none. |
+| **Status** | What the agent of a session is doing: working, blocked, waiting, done, idle. A session with no agent has none. The feature `sessions` states it. |
 | **Store** | Something that keeps the roots of one aggregate for a feature, behind a contract of that feature. |
 | **Subject** | One thing of a feature that a client looks at closely, with a live stream of its own: a change, the terminal of a session, a safehouse, the board of a factory. |
 | **Task** | A brief with dependencies and a status. komrade's own, and it may link to an issue of a tracker. |
-| **Terminal** | What the UI calls a session with no agent in it. Also what a pane of HQ is. |
+| **Terminal** | What the UI calls a session with no agent in it. Also what a pane of HQ is, and the stream of bytes of one session, a subject of the feature `sessions`. |
 | **Thread** | In review: a conversation on a line, a range of lines or the change as a whole. In mail the word is safehouse. |
 | **Tracker** | A place where issues live: Linear, GitHub Issues. An optional source of tasks, behind an adapter. |
 | **Trigger** | What wakes a Komrade: mail, a schedule, or a kind of event. |

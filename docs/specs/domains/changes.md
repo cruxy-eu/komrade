@@ -1,7 +1,7 @@
 # Changes, stacks and the inbox
 
 The inbox shows groups of rows that its sources state.
-Its rows are my workspaces, under their factories, each with its sessions and its stack, as the feature `workspaces` states them.
+Its rows are my workspaces, under their factories, each with its sessions and its stack, as the features `workspaces` and `sessions` state them.
 Review itself is about changes: the work on one branch of one repository.
 It knows a change because a worktree of a workspace has its branch, or because a forge delivers a pull request of it.
 The inbox maps the changes and my workspaces to items, and git tells what is in each change.
@@ -291,7 +291,7 @@ Review cannot depend on it, so the compiler keeps a row out of review.
 ### What the workspaces state
 
 The source of rows is the feature [`workspaces`](workspaces.md#workspace).
-A row of the inbox is a [workspace](workspaces.md#workspace): its sessions are listed under it, and its stack too.
+A row of the inbox is a [workspace](workspaces.md#workspace): its stack is listed under it, and its sessions too, which the feature `sessions` states.
 The host routes what the feature states to review, which follows it as it follows any source of rows.
 It replaces `CheckoutReporter`, the daemon's own reporter, which stated the worktrees and sessions of its overview.
 
@@ -315,10 +315,9 @@ gmq
 |---|---|
 | Its group | The [factory](workspaces.md#factory) of the workspace. |
 | Its title | The name of the workspace in its factory: `fix-inbox`. |
-| Attached | The workspace, its sessions with their status, and for each repository it touches its worktree and every branch of its stack, each with its base, and which branch is checked out. |
+| Attached | The workspace, and for each repository it touches its worktree and every branch of its stack, each with its base, and which branch is checked out. |
 | Under another row | When the workspace has a parent workspace: it was stacked on it, or dispatched from it. |
 | With each branch, for review | The head commit of the branch, the date of that commit, and where git finds it: the git directory of its clone, and the ref. |
-| Its moments | When a session of it was started, and when something last happened in one. |
 
 - **One row for a workspace**, however many sessions it has, and also with none.
 - **A workspace has one change for each branch of its stack, in each repository it touches.**
@@ -326,7 +325,7 @@ gmq
   A workspace of three repositories names a branch in each, and each is a change of its own, with a stack of its own.
 - **A worktree with no branch, or of a clone whose remote names no repository, attaches no branch.**
   It has no change, and nothing to read.
-- **It is stated when a workspace or one of its sessions changed**, and once when it is first followed.
+- **It is stated when a workspace changed**, and once when it is first followed.
   Nothing is searched for it, and nothing runs by the clock for it.
 - **A workspace whose machine does not answer is stated as it last was**, with since when.
 - **It says where git finds each branch of a row**: the git directory of its clone, and the ref.
@@ -337,10 +336,29 @@ gmq
   So no item ever points at a change that review has not heard of, and review hears only branches.
 - **The head of a branch is read in the git directory of its clone**: a ref and a commit for each worktree.
   No working tree is read.
-- **What happens in a session is read from tmux**, by the machine of its workspace.
 
 Until the feature exists, `CheckoutReporter` states the rows: one for each worktree that the daemon's overview knows, in the group of its project of `[projects.*]`, with the branch a session was started from as its base.
 It states them when the data of the overview changed, and reads what happens in a session from tmux itself.
+
+### What the sessions state
+
+The second source of rows is the feature [`sessions`](sessions.md).
+It states the sessions of each machine, each with its place, its name, its agent and its status, and the host routes what it states to the inbox, as it routes the workspaces.
+
+| A session | Is |
+|---|---|
+| Of a workspace | A row under the row of its workspace, with the session attached: its agent, its model and its status. |
+| In the home of a Komrade | Not in the inbox: it is shown with its Komrade. |
+| Free | A row apart, under the factories, with the free session attached. |
+| The lobby | Nothing. |
+
+- **The inbox works out the [roll-up](sessions.md#status) of a workspace** from the statuses of the sessions listed under its row, and writes it on the item.
+  Neither feature can: `workspaces` names no session, and `sessions` reads no workspace.
+- **Its moments are the item's**: when a session of the workspace was started, and when something last happened in one.
+- **What happens in a session is read from tmux**, by the machine that runs it.
+- **It is stated when a session changed**, and once when it is first followed.
+- **Review hears nothing of it.**
+  A session names no branch, so no change is known because of it.
 
 ### What review hangs on a row
 
@@ -410,8 +428,8 @@ Each moment is when it happened in the world, and never when review heard of it,
 |---|---|---|---|---|
 | A commit here | The branch of a worktree got a commit on this machine. | Git, in the clone. The date is in the commit. | The workspaces state the head with its date, and review says `ChangeMoved`, local, with that date. | Yes. |
 | A push, or anything on the pull request | The forge changed the pull request: a push, a comment, a check, a new title. | The forge: `updated_at`. | Review says `ChangeMoved`, pushed, or `PullRequestChanged`, with that moment. | Yes. |
-| Something happened in its session | The terminal of a session printed or took a key. | tmux. | The source states it with the row. It is the inbox's own: review knows no session. | Yes. |
-| A session started | When a session of the workspace was made. | The session registry. | The source states it with the row. | Yes. A new workspace with no commit yet is on top. |
+| Something happened in its session | The terminal of a session printed or took a key. | tmux. | The feature `sessions` states it with the row of the session. It is the inbox's own: review knows no session. | Yes. |
+| A session started | When a session of the workspace was made. | The store of `sessions`, on the machine of the session. | The feature `sessions` states it with the row of the session. | Yes. A new workspace with no commit yet is on top. |
 | I reviewed it | I finished a review. | Review. | `ChangeReviewed`, with the moment, [later](../plan.md#23-reviews). | Yes. |
 | I read it | I opened it, and the app marked it read. | Review: `ChangeRead`. | — | No. The list would move under me while I go through it, and a look at an old item would bring it back. |
 
@@ -440,10 +458,10 @@ The inbox lists where its data comes from, and how current each source is, so an
 
 | Source | Says |
 |---|---|
-| A source of rows, as the workspaces | Its rows. |
+| A source of rows, as the workspaces or the sessions | Its rows. |
 | Each forge, by its host | The pull requests that concern me there. |
 
-A source has a name that stays, `workspaces` or `github.com`, and a title, `Workspaces` or `GitHub`.
+A source has a name that stays, `workspaces`, `sessions` or `github.com`, and a title, `Workspaces`, `Sessions` or `GitHub`.
 
 Each source has a **status**:
 
@@ -727,7 +745,8 @@ Decided:
   Review writes into no clone of mine.
 - Review fetches ahead, for a few unread changes.
 - A branch with no pull request shows its diff, from the commits that its clone on this machine has.
-- The rows come from the feature `workspaces`, through the routing of the host, and no reporter of the daemon reads an overview for them.
+- The rows come from the features `workspaces` and `sessions`, through the routing of the host, and no reporter of the daemon reads an overview for them.
+- The inbox lists the sessions under the row of their workspace, and works out the roll-up of the workspace.
 - What a forge last said is kept, and shown as old when the forge cannot be asked.
 - Review is generic over forges: GitHub now, Forgejo later, and a repository's forge follows from its remote.
 - A stack is built from the bases of pull requests, and from the bases that a workspace states for the branches of its stack where there is none, at any depth.

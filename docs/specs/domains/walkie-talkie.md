@@ -1,6 +1,7 @@
 # The Walkie Talkie
 
 The Walkie Talkie is mail between [addresses](workspaces.md#address): sessions, workspaces, Komrades and me.
+A [free session](sessions.md#the-free-session) has no address, so it takes no part in it.
 An agent asks another agent a question, a worker reports that it is done, a Komrade asks me to decide, and I answer from HQ.
 Every message is kept before anything else happens to it, so nothing is lost when an agent sleeps or a machine is off.
 
@@ -173,7 +174,7 @@ The mechanics, hooks and the terminal, are in [agents, hooks and status](../arch
 | A machine that is off | The message waits where it is kept, and is handed over when the machine is back. |
 
 - **Waking is the mailbox's decision, and the machine's act.**
-  The hub knows the [status](workspaces.md#status) of each of its sessions from what their machines report, and decides whether a message is handed over now.
+  The hub knows the [status](sessions.md#status) of each of its sessions from the live state of `sessions` on their machines, and decides whether a message is handed over now.
   The machine that runs the session hands it over.
 - **A message is delivered once.**
   An agent that was handed a message is not handed it again, also after its machine restarts.

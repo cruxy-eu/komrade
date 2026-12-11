@@ -4,7 +4,7 @@ The fleet is my machines, under one trust list.
 Every machine runs a komrade daemon, and every machine holds a copy of the small fleet directory: which machines exist, which factory has its hub where, which Komrade lives where.
 
 This document describes the district "Fleet": machines, the mesh, trust, the fleet directory, hubs, placement, homes and forges.
-What runs on a machine, workspaces and sessions, is in [workspaces](workspaces.md).
+What runs on a machine is in [workspaces](workspaces.md) and [sessions](sessions.md).
 How the daemon, tmux and the mesh run is in [the daemon, tmux and the mesh](../architecture/fleet.md).
 
 Today the fleet is one machine, and `komrade machine pair|add` already connects more.
@@ -49,7 +49,7 @@ A daemon has up to three roles, and the fleet directory says which:
 | Role | The daemon | Example |
 |---|---|---|
 | [Hub](#hub) of some factories | Keeps the state of each and is its one writer: its workspaces, its mail, its board, its reviews. | `minipc` is the hub of `gmq`. |
-| Machine for what is placed on it | Makes the workspaces bound to it true, runs their sessions, and reports what it has. | `devbox` runs workspaces of any factory. |
+| Machine for what is placed on it | Makes the workspaces bound to it true, runs its sessions, in its workspaces and in plain directories, and reports what it has. | `devbox` runs workspaces of any factory. |
 | Home of some [Komrades](komrades.md) | Keeps each Komrade's home directory, its memory and its mailbox, and wakes it. | `minipc` is the home of `yuri`. |
 
 Every daemon is a machine for what is placed on it.
@@ -169,7 +169,7 @@ The home of a client is not the home of a [Komrade](komrades.md), which is the m
 The fleet view is what my home shows me: the merge of what every hub and every machine last said, each with since when.
 
 - **Every hub and every machine says its own part.**
-  A hub states its factories and their workspaces, and a machine states what runs on it.
+  A hub states its factories and their workspaces, and a machine states what runs on it: its worktrees, and its sessions through the feature `sessions`.
   Nothing is copied between them but what each states.
 - **A part that stops answering keeps what it last said, marked as old.**
   A workspace whose machine does not answer is greyed, with since when.

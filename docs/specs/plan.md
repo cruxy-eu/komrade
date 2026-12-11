@@ -12,7 +12,7 @@ The review track holds what is left of the first plan, which built the inbox and
 
 | Phase | komrade can | Steps | Released as |
 |---|---|---|---|
-| **A. The model** | Hold factories, workspaces and sessions on one machine. Show them as one tree in HQ, the picker and the CLI. Show every session of a workspace as a terminal in HQ. | A0 to A7, with A1b | `v0.2.0` |
+| **A. The model** | Hold factories, workspaces and sessions on one machine. Show them as one tree in HQ, the picker and the CLI. Show every session of a workspace as a terminal in HQ. | A0 to A7, with A1b and A4b | `v0.2.0` |
 | **B. Status and the Walkie Talkie** | Say what each agent is doing, from its hooks. Carry mail between sessions and me. | B1 to B4 | `v0.3.0` |
 | **C. The journal** | Keep what happened, with who did it, and show it live. | C1 to C4 | `v0.4.0` |
 | **D. Orchestration** | Hold missions, tasks and dispatches, supervise workers, and show a factory's board. Later, take tasks from Linear or GitHub. | D1 to D7 | `v0.5.0` |
@@ -46,7 +46,9 @@ flowchart LR
     A1b --> A2["A2 names"]
     A2 --> A3["A3 fleet of one"]
     A3 --> A4["A4 workspaces,<br/>the core"]
+    A1b --> A4b["A4b sessions,<br/>the core"]
     A4 --> A5["A5 feature<br/>and host"]
+    A4b --> A5
     A5 --> A6["A6 clients"]
     A5 --> A7["A7 terminal<br/>in HQ"]
   end
@@ -108,7 +110,7 @@ Phase F waits for the clients of A6 alone, so it can start early, and its later 
 | Read and unread: the read mark, the local head and the pushed head of a change, the count of new commits, `mark-read` and `mark-unread`, the inbox followed for the head that counts, and in HQ the dots, `Unread` and `All`, and "Unread counts". | Step 17 of the first plan. |
 | The order of the list: `changed_at` on each item, the list ordered by last activity, and Display options with "Changed in", "Unread counts" and "Show". | Step 30 of the first plan. |
 | In HQ: the file tree nests its folders and collapses them, and `⌘1` hides it. Every file in one scroll, `⌥A`, sideways scroll and zoom. Code selected with the mouse and copied with `⌘C`. A refresh button and `⌘R`. | Step 3 of the first plan, and later pull requests. |
-| `komrade_sessions_api`, `komrade_sessions_server` and `komrade_sessions_client` with one operation, `open-session`, which `komrade-daemon` carries out with `komrade-machine`. In HQ, the strip names the session of a row by its tmux session, and `T` or a click opens it. | Ahead of steps 24 and 25 of the first plan, which phase A replaces. |
+| `komrade_sessions_api`, `komrade_sessions_server` and `komrade_sessions_client` with one operation, `open-session`, which `komrade-daemon` carries out with `komrade-machine`. They grow into the feature `sessions` in phase A. In HQ, the strip names the session of a row by its tmux session, and `T` or a click opens it. | Ahead of steps 24 and 25 of the first plan, which phase A replaces. |
 | A lobby with the picker when I remove the session I am in, and `komrade stop`. | After the first plan, outside it. |
 | The checks `sans-io`, `dependencies`, `crate-names`, `workspace-rules` and `ci-parity`. | Step 2 of the first plan. |
 
@@ -149,9 +151,13 @@ Delivers:
 - The binaries keep the names they are installed under.
 - Each renamed crate gets a row in [the crate layout](architecture/crates.md#crates), so the `dependencies` and `sans-io` checks hold it, and every row names it by its new name.
 - `crate-names` lets `kibernetika_` pass as a second prefix.
+- `komrade_session` and `komrade_machine` are renamed and nothing else: their redesign is [step A4b](#a4b-sessions-the-core).
 - The crates that leave are not renamed: they stay on the list of `crate-names` until their step removes them, and nothing else is on it.
 
 It is a rename alone, in one pull request, and changes no behaviour.
+
+For `komrade_session` and `komrade_machine`, the rows that this step writes describe the two crates as they are: both do IO, with what each depends on today.
+[Step A4b](#a4b-sessions-the-core) replaces those rows with the ones of the redesign, so the checks pass after either step.
 
 Depends on: A1.
 
@@ -179,27 +185,45 @@ Depends on: A2.
 
 Delivers:
 
-- `komrade_workspaces`: factory, workspace and session as resources on `kibernetika-apimachinery`, the side of the hub and the side of the machine, with its contracts `Checkouts`, `Terminals` and `WorkspaceStore`, and its events.
-- `komrade_workspaces_git` and `komrade-machine`, which fill the first two.
-  `komrade-machine` stays what runs sessions on a machine, and `komrade-session` stays what a session is: `komrade_workspaces` builds on it.
-  What `komrade-machine` does with git moves to `komrade_workspaces_git`.
-- and `komrade_workspaces_conformance` for the third, which `komrade_archive_sqlite` passes.
+- `komrade_workspaces`: factory and workspace as resources on `kibernetika-apimachinery`, the side of the hub and the side of the machine, with its contracts `Checkouts` and `WorkspaceStore`, and its events.
+  It names no session: a workspace says what its first session is started with, as an event.
+- `komrade_workspaces_git`, which fills `Checkouts`.
+  What `komrade-machine` does with git moves to it.
+- `komrade_workspaces_conformance` for `WorkspaceStore`, which `komrade_archive_sqlite` passes.
 - A workspace holds one worktree for each repository it touches, from the start, and a worktree may carry a [stack](domains/workspaces.md#a-stack-in-a-workspace).
-- [Adopting](domains/workspaces.md#workspace): the worktrees and the tmux sessions that are there become workspaces and sessions, so nothing I have today is made again.
+- [Adopting](domains/workspaces.md#workspace): the worktrees that are there become workspaces, and the tmux sessions in their directories sessions of them, so nothing I have today is made again.
 
 Depends on: A3.
 How a machine finds its clones is [open](open-questions.md#finding-the-clones-a-machine-has).
+
+### A4b. Sessions, the core
+
+Delivers:
+
+- `komrade_session`, redesigned as the sans-IO core of the feature [`sessions`](domains/sessions.md): the sessions of one machine as a state machine, each with its name, its [place](domains/sessions.md#its-place), a workspace, the home of a Komrade or none, and its directory, the agent in it and its status.
+  What opening a session means, matching a loose query to a session and the names it hands out move into it from `komrade_machine`.
+  Its outputs ask for a terminal to be started, attached to, typed into or ended, and its events say what happened.
+  It declares its contracts `SessionStore` and `Terminals`, with their errors, and both in memory behind its feature `memory`.
+- `komrade_session_files`: `SessionStore` over files, one for each session, in the data directory.
+  It is today's registry, moved out of the core, and it reads today's registry files as they are, so no session of mine is lost.
+- `komrade_session_conformance`, which the store in memory and `komrade_session_files` pass.
+- `komrade_machine` as the terminal runtime behind `Terminals`, over `komrade-pty` and `komrade-tmux`, with no decision left in it.
+  Its git parts go to `komrade_workspaces_git` in [step A4](#a4-workspaces-the-core).
+- The CLI and `komrade-daemon` carry on over the new core: `komrade session` and `open-session` behave as before.
+
+Depends on: A1b.
 
 ### A5. The feature and the host
 
 Delivers:
 
 - `komrade_workspaces_api`, `komrade_workspaces_server`, `komrade_workspaces_client`: the feature `workspaces`, with the tree of every factory as live state.
-- `komrade_host`, which mounts fleet, workspaces and review, runs the reconcile loop of this machine on `kibernetika-controller-runtime`, and routes their events. `komrade-daemon` leaves.
-- Review's rows are the workspaces, stated by the feature through the routing. The inbox groups by factory.
+- The feature [`sessions`](domains/sessions.md) grows on `komrade_sessions_api`, `komrade_sessions_server` and `komrade_sessions_client`, which exist and serve `open-session`, over the core of [step A4b](#a4b-sessions-the-core): starting, ending and renaming a session in a workspace or in a plain directory, a free session, and the sessions of the machine as live state.
+- `komrade_host`, which mounts fleet, workspaces, sessions and review, runs the reconcile loop of this machine on `kibernetika-controller-runtime`, and routes their events: a workspace that was made asks `sessions` for its first session. `komrade-daemon` leaves.
+- Review's rows are the workspaces, and the sessions are listed under them, each stated by its feature through the routing. The inbox groups by factory.
 - `komrade-dev` seeds factories, workspaces and sessions.
 
-Depends on: A4.
+Depends on: A4 and A4b.
 
 ### A6. The clients
 
@@ -218,7 +242,7 @@ Depends on: A5.
 
 Delivers:
 
-- The terminal of a session as a subject stream of the feature `workspaces`: bytes out, keys and the size in.
+- The terminal of a session as a subject stream of the feature `sessions`: bytes out, keys and the size in.
 - `komrade_hq_terminal`: the sessions of the selected workspace as panes, side by side, with a terminal emulator behind each.
 - The tabs of a workspace in HQ: Terminals and Changes.
 
@@ -231,9 +255,9 @@ Which emulator is [open](open-questions.md#the-terminal-emulator).
 
 Delivers:
 
-- `komrade_agents`: Claude Code and Codex as data.
-- `komrade agent <cli>` and `komrade hook`: an agent started by komrade has its hooks, komrade's skill and its address, for that session alone.
-- The [status](domains/workspaces.md#status) of a session, and the roll-up of its workspace, in the live state of `workspaces`: the glyphs in HQ's sidebar and in the picker, and the default order by what needs me.
+- `komrade_agents`: Claude Code and Codex as data, used by `komrade_sessions_server`.
+- `komrade agent <cli>` and `komrade hook`: an agent started by komrade has its hooks, komrade's skill and the address of its session when it has one, for that session alone.
+- The [status](domains/sessions.md#status) of a session in the live state of `sessions`, and the roll-up of its workspace, which the inbox works out: the glyphs in HQ's sidebar and in the picker, and the default order by what needs me.
 
 Depends on: A5.
 
@@ -275,7 +299,7 @@ The design is [the journal](domains/journal.md), from issue 111.
 Delivers:
 
 - `komrade_journal`, its `_api`, `_server`, `_client` and `_conformance`, in memory.
-- The host routes the events of review, workspaces and the Walkie Talkie into entries, and what `komrade_review_github` asked GitHub, with what it cost.
+- The host routes the events of review, workspaces, sessions and the Walkie Talkie into entries, and what `komrade_review_github` asked GitHub, with what it cost.
 - `komrade journal`, which prints the tail and follows it.
 
 Depends on: A5.

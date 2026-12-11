@@ -69,8 +69,8 @@ Each kind has its own fields, and the feature that states it is the one that did
 | `follower-joined`, `follower-left` | traffic | The feature, or the subject | `komrade_control_server` |
 | `workspace-placed` | fact | The workspace, the placement asked, the machine it was bound to | `komrade_workspaces`, at the hub |
 | `workspace-adopted`, `workspace-removed` | fact | The workspace, its machine | `komrade_workspaces`, at the hub |
-| `session-started`, `session-ended` | fact | The session, its agent CLI and model when it has one | `komrade_workspaces`, on the machine |
-| `session-status-changed` | fact | The session, the status it left, the status it took | `komrade_workspaces`, on the machine, only for changes that matter: into blocked, waiting, done or none |
+| `session-started`, `session-ended` | fact | The session, its agent CLI and model when it has one | `komrade_session`, on the machine |
+| `session-status-changed` | fact | The session, the status it left, the status it took | `komrade_session`, on the machine, only for changes that matter: into blocked, waiting, done or none |
 | `message-sent` | fact | The message's id, its sender, its recipients, its type, its safehouse | `komrade_walkie_talkie`, at the sender's side |
 | `message-handed-over` | traffic | The message's id, the machine it was handed to | `komrade_walkie_talkie` |
 | `task-ready` | fact | The task, its mission, its factory | `komrade_orchestration`, at the hub |
@@ -97,6 +97,7 @@ flowchart LR
   GH["komrade_review_github<br/>its events"] --> BUS
   RV["komrade_review<br/>ReviewEvent"] --> BUS
   WS["komrade_workspaces<br/>its events"] --> BUS
+  SE["komrade_session<br/>its events"] --> BUS
   WT["komrade_walkie_talkie<br/>its events"] --> BUS
   OR["komrade_orchestration<br/>its events"] --> BUS
   BUS(["the bus of the host"]) --> ROUTE["route, in komrade_host<br/>one exhaustive match"]

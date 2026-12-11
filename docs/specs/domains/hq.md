@@ -75,8 +75,11 @@ komrade  kp                                     5     a factory, its alias, and 
 - **A draft pull request is marked as a draft**, and is a row like any other.
   An agent's work is in the sidebar from the draft it opens when it starts.
 - **A workspace whose machine does not answer is greyed**, with since when, and shows what it last was.
+- **Free sessions are listed apart, under the factories**, each by its name, with its agent and its status when it has one, next to the tmux sessions that komrade did not start.
+  A free session belongs to no workspace: see [the free session](sessions.md#the-free-session).
+  The lobby is not listed.
 
-| [Status](workspaces.md#status) | Glyph |
+| [Status](sessions.md#status) | Glyph |
 |---|---|
 | Working | An orange ring that turns. |
 | Blocked | A red dot. |
@@ -110,7 +113,7 @@ gmq
 
 - **The default order is by what needs me.**
   In a factory, the workspaces that need me come first, then the ones that are done and unread, then the ones that work, then the rest.
-  That is the order of the [roll-up](workspaces.md#status).
+  That is the order of the [roll-up](sessions.md#status), which the inbox writes on each item.
 - **Among the same, the newest comes first.**
   The item that moved last is on top: the one with the newest [`changed_at`](changes.md#the-last-activity-of-an-item).
   Two that moved at the same moment are listed by their title, and an item with no moment comes last.
@@ -223,6 +226,8 @@ The sidebar has one view setting for machines, and the session picker has the sa
 
 Under Terminals, the sessions of the selected workspace run side by side, each in a pane.
 HQ is one more tmux client of each: see [a terminal in HQ](../architecture/fleet.md#a-terminal-in-hq).
+A pane follows the [terminal](sessions.md#the-terminal) of its session, a subject of the feature `sessions`.
+A free session that I select has one pane, its own, and no other tab.
 
 - **A pane has a header**: the address of its session, its agent CLI and model, its status, its age, and the key that goes to it.
 - **One pane has the keys.**
@@ -400,7 +405,7 @@ A daemon that says no name has the ID shown instead.
 - **Opening is not undone**: it changes nothing that the app holds.
 - **In the target, a session runs in HQ.**
   The strip says how many sessions the workspace has, and `T` goes to the [Terminals](#the-tabs-of-a-workspace) of the workspace, where each session is a [terminal pane](#terminal-panes).
-  Opening a session in my terminal leaves with the feature `sessions`, which `workspaces` replaces.
+  Opening a session in my terminal stays an operation of the feature `sessions`, for the picker and the CLI.
 
 ## Panels
 

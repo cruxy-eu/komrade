@@ -21,7 +21,7 @@ It brings its own operations, its own errors and its own live state.
 |---|---|---|
 | `review` | Changes, stacks, the inbox, marks and content, and later my reviews. See [review on the control plane](#review-on-the-control-plane). | First. |
 | `fleet`, `workspaces`, `walkie-talkie`, `orchestration`, `komrades`, `journal` | The rest of komrade. See [the features](#the-features). | With the phases of [the plan](../plan.md). |
-| `sessions` | Today: opening a session in my terminal. `workspaces` replaces it. See [sessions](#sessions). | Built. |
+| `sessions` | The sessions of a machine, the agents in them and their status, and the terminal of each. Today: opening a session in my terminal. See [sessions](#sessions). | `open-session` is built, and the rest comes with phases A and B. |
 
 - **The plumbing is shared, and knows no feature.**
   `komrade_control_api`, `komrade_control_server` and `komrade_control_client` carry any feature the same way.
@@ -67,12 +67,13 @@ The sketch shows the shape of the interface, not its final names.
 ## Who asks
 
 Every request says who asks: its **actor**.
-The actor is an [address](../domains/workspaces.md#address), or a machine.
+The actor is an [address](../domains/workspaces.md#address), a [free session](../domains/sessions.md#the-free-session), or a machine.
 
 | Actor | Example | Asks from | Proves it by |
 |---|---|---|---|
 | Me | `tom` | HQ, the picker, the CLI and the menu bar item, on the Unix socket of my machine. | The owner of the Unix socket: only I can connect to it. |
 | A session | `claude@komrade/fix-inbox` | `komrade hook` and `komrade mail`, run in the session, on the Unix socket of its machine. | The token it was started with, which komrade put in its environment. |
+| A free session | `notes` on `laptop` | `komrade hook`, run in the session, on the Unix socket of its machine. It has no address, so it only reports what its agent does. | The token it was started with, which names it on its machine. |
 | A Komrade | `yuri` | Its own session, on the Unix socket of its home machine. | The token of its session, which names the Komrade. |
 | A machine | `minipc` | Another daemon, [over the mesh](#over-the-mesh). | The key of its daemon, which the trust list holds. |
 
@@ -181,7 +182,7 @@ The read state of the inbox is worked out only for a choice of head that someone
 When a change gets a follower, review reads the content of that pull request, fetches its head, and tells the feed of its forge that someone has it open.
 A local head is fetched from the git directory of my clone on the machine, which its source names.
 With no follower at all, nothing is asked and nothing is fetched.
-The `workspaces` feature uses the counts the same way: the terminal of a session travels while someone follows it.
+The `sessions` feature uses the counts the same way: the terminal of a session travels while someone follows it.
 
 - **The server pings every follower, and a follower answers.**
   A ping and its answer are the ping and the pong of the WebSocket.
@@ -575,7 +576,8 @@ Each has the same parts: a sans-IO core, its `api`, its `server` and its `client
 | Feature | Crates | Mounted on | Live state | Subjects | Operations, for example |
 |---|---|---|---|---|---|
 | `fleet` | `komrade_fleet` | Every daemon | The [fleet directory](../domains/fleet.md#the-fleet-directory), with what each machine last said and since when. | None. | `pair`, `add`, `remove`, `declare-factory`, `declare-komrade` |
-| `workspaces` | `komrade_workspaces` | The hub of a factory, and the machine of a session for its terminal | The tree of every factory: its workspaces, their stacks, and their sessions with their status. | `terminal`: the terminal of one session, its bytes out and my keys and its size in. | `start`, `adopt`, `remove`, `start-session`, `end-session` |
+| `workspaces` | `komrade_workspaces` | The hub of a factory, and the machine of a workspace for its directory and its worktrees | The tree of every factory: its workspaces, their stacks and their worktrees. | None. | `start`, `adopt`, `archive`, `remove` |
+| `sessions` | `komrade_sessions` | Every machine, for the sessions it runs. A hub follows it on the machines of its workspaces. | The sessions of the machine: each with its place, its name, whether it is live, its agent and its status. | `terminal`: the terminal of one session, its bytes out and my keys and its size in. | `start-session`, `open-session`, `end-session`, `rename-session`, `start-agent`, `report` |
 | `walkie-talkie` | `komrade_walkie_talkie` | The hub of a factory, and the home of a Komrade | The mailbox of the actor who follows: for me, what waits for me. | `safehouse`: one safehouse, with its messages. | `send`, `reply`, `check`, `ask` |
 | `orchestration` | `komrade_orchestration` | The hub of a factory | The missions of the factory, and the gates that wait. | `board`: the board of one factory, its tasks in columns. | `start-mission`, `add-task`, `dispatch`, `report-done`, `resolve-gate` |
 | `komrades` | `komrade_komrades` | The home of a Komrade | What each Komrade that lives there is doing: asleep, awake and on what, or paused. | None. | `declare`, `change-triggers`, `wake`, `sleep` |
@@ -587,27 +589,29 @@ Each has the same parts: a sans-IO core, its `api`, its `server` and its `client
 - **A feature names no other feature.**
   What one tells another is an [event](events.md), and the host routes it.
   Review's rows come from `workspaces` that way: a row of the inbox is a workspace.
+  The sessions under a row come from `sessions` the same way.
 - **Today's API leaves.**
   `komrade-api-spec`, `komrade-api-server` and `komrade-api-client`, with `GET /api/overview`, `POST /api/polling`, `/api/machines` and the rest, leave once the picker, the CLI and the menu bar item read through features.
   That is step A6 of [the plan](../plan.md).
 - **The names of operations are not final.**
-  The documents of each domain hold its operations: [workspaces](../domains/workspaces.md), [the fleet](../domains/fleet.md), [the Walkie Talkie](../domains/walkie-talkie.md), [orchestration](../domains/orchestration.md), [Komrades](../domains/komrades.md) and [the journal](../domains/journal.md).
+  The documents of each domain hold its operations: [workspaces](../domains/workspaces.md), [sessions](../domains/sessions.md#what-the-feature-serves), [the fleet](../domains/fleet.md), [the Walkie Talkie](../domains/walkie-talkie.md), [orchestration](../domains/orchestration.md), [Komrades](../domains/komrades.md) and [the journal](../domains/journal.md).
 
 ### Sessions
 
 Today a daemon mounts a feature `sessions` next to review, in `komrade_sessions_api`, `komrade_sessions_server` and `komrade_sessions_client`.
-It is the start of what `workspaces` becomes, and it leaves when `workspaces` serves the same.
+It is a feature of the target in its own right, next to `workspaces`: its crates grow into what [sessions](../domains/sessions.md#what-the-feature-serves) describes, and do not leave.
 
 | It serves | As | Built |
 |---|---|---|
-| Machines, projects, worktrees and sessions | Its live state, followed. | Not yet: its snapshot is `{}`, and nothing of it changes. |
+| The sessions of the machine | Its live state, followed. | Not yet: its snapshot is `{}`, and nothing of it changes. |
 | Opening a session | The operation `open-session`. | Yes. |
-| Sending a session text, starting one | Operations. | Not yet. |
+| Starting, ending and renaming a session, starting an agent in one, what a hook reports | Operations. | Not yet. |
+| The terminal of one session | The subject `terminal`. | Not yet. |
 
 `open-session` names a session by its ID, and shows it in my terminal: the daemon opens it with `komrade-machine`, as `komrade session open` and the console do.
 The terminal that shows tmux switches to it, and the command of `[terminal] focus` brings that terminal to the front.
 A session whose tmux session is gone is started again in its worktree first.
-In the target, HQ shows a session in a [terminal pane](../domains/hq.md#terminal-panes) of its own, through the subject `terminal` of `workspaces`.
+In the target, HQ shows a session in a [terminal pane](../domains/hq.md#terminal-panes) of its own, through the subject `terminal` of `sessions`.
 
 ```json
 { "operation": "open-session", "id": "a1b2c3d4" }
@@ -632,7 +636,7 @@ Which session works on a row, and what its tmux session is called, the app reads
 - **It carries no pull requests.**
   The app gets those from review.
 - **Today `komrade-daemon` is the inbox's source of rows itself**: it states the worktrees and sessions that its overview knows.
-  In the target, the rows come from `workspaces`, as an event.
+  In the target, the rows come from `workspaces`, and the sessions under them from `sessions`, as events.
 
 ## What is left out
 

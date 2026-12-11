@@ -1,11 +1,11 @@
 # The daemon, tmux and the mesh
 
-komrade runs sessions in tmux, in the workspaces of my factories, on any number of machines.
+komrade runs sessions in tmux, in the workspaces of my factories and in plain directories, on any number of machines.
 This document describes how that runs: what a daemon is, how a session lives in tmux, how HQ shows its terminal, how a machine makes true what is bound to it, and how machines find and trust each other.
 
 Some of it exists today.
 What does not is marked *Target.*
-The concepts are in [the fleet's domain](../domains/fleet.md) and [the workspaces' domain](../domains/workspaces.md); this document says how they run.
+The concepts are in [the fleet's domain](../domains/fleet.md), [the workspaces' domain](../domains/workspaces.md) and [the sessions' domain](../domains/sessions.md); this document says how they run.
 What an agent in a session is to komrade, its hooks and its status, is in [agents, hooks and status](agents.md).
 
 ## Status
@@ -63,7 +63,7 @@ What it does depends on what the [fleet directory](../domains/fleet.md#the-fleet
 | Role | When | What it mounts |
 |---|---|---|
 | Hub of a factory | The directory names this machine as the factory's hub. | The factory's state, with one writer: its workspaces and their placement, its Walkie Talkie, its orchestration and its reviews, all kept in [the archive](../domains/reviewing.md#the-archive). |
-| Machine | Always. | The reconcile loop for what the hubs bound to this machine: clones, worktrees, tmux sessions, agents. Its status, reported to each hub whose workspaces it hosts. |
+| Machine | Always. | The reconcile loop for what the hubs bound to this machine: clones and worktrees. Its sessions, in tmux, with their agents, in every place. Its status and its sessions, reported to each hub whose workspaces it hosts. |
 | Home of a Komrade | The directory names this machine as the Komrade's home. | The Komrade: its home directory with its memory, its mailbox, its triggers and its home session. |
 
 - **A role comes and goes with the directory.**
@@ -85,12 +85,12 @@ The menu bar item shows that, with what needs me, and its menu starts and stops 
 
 ## tmux
 
-A session is a tmux session with my shell, in the directory of its workspace, on the machine's default tmux server.
+A session is a tmux session with my shell, in the directory of its [place](../domains/sessions.md#its-place), on the machine's default tmux server: a workspace, the home of a Komrade, or a plain directory for a free session.
 
 - **Proposed: one tmux session for each session**, named after its address in an order that tmux lists well: `komrade/fix-inbox/claude` for `claude@komrade/fix-inbox`.
   Two panes of HQ then never fight over one tmux session's current window.
   See [the open question](../open-questions.md#one-tmux-session-for-each-session).
-- **A tmux session that komrade starts says what it is**, in its options: the factory, the workspace and the session's name.
+- **A tmux session that komrade starts says what it is**, in its options: its place, the factory and the workspace or the Komrade, and the session's name.
   Its name is only what it is listed as.
   This replaces `@komrade_worktree`, which named a directory.
 - **The session keeps running while I am elsewhere**, detached or disconnected, and with no daemon running.
@@ -119,8 +119,8 @@ An agent is started inside my shell, never as the session's own process.
 - **A tmux session that I started in a workspace's directory is a session of that workspace.**
   The machine finds it by the directory of its first pane, and reports it with the workspace's other sessions.
   It has no agent that komrade started, so it has no status from hooks.
-- **A tmux session in no workspace's directory is not komrade's.**
-  The picker lists it apart, with a preview of its pane, as it does today.
+- **A tmux session in no workspace's directory is not komrade's**, unless komrade started it as a [free session](../domains/sessions.md#the-free-session).
+  The picker lists it apart, with a preview of its pane, as it does today, next to the free sessions.
 
 ### Opening a session
 
@@ -130,7 +130,7 @@ Opening is one operation, wherever it is asked from:
 - outside tmux: `tmux attach -t <name>`;
 - in HQ: a [terminal pane](#a-terminal-in-hq);
 - when the workspace has no session: start a terminal session in it, then open that;
-- when the tmux session is gone and the workspace is there: start it again in the workspace, then open it.
+- when the tmux session is gone and its directory is there: start it again in that directory, then open it.
 
 A session on another machine is opened through the mesh, as [a terminal in HQ](#a-terminal-in-hq) is.
 
@@ -147,6 +147,8 @@ Built today, on today's sessions, where a session is a worktree with its tmux se
 - **The lobby runs the session picker.**
   komrade starts the lobby when it is not there, and it ends when the picker does.
   After I pick a session the client is already there, and after I quit the picker the client detaches and the window closes, as quitting does.
+- **In the target the lobby is a [free session](../domains/sessions.md#the-lobby) of komrade's own.**
+  It has no agent, and it is not listed.
 - **The lobby's status line says what happened, in character.**
   It is two lines high, since the picker fills the screen: the masthead of the shift (morning, afternoon, evening or night, by the hour where I am), one of a few messages about the removed session (`Komrade, the session gmq/fix-foo has been liquidated. ☭`), the slogan of the day, the same all day, and how many sessions started that day are still in the registry.
   komrade keeps no record of removals and does not count lines, so the lobby says nothing of either.
@@ -163,7 +165,8 @@ Built today, on today's sessions, where a session is a worktree with its tmux se
 
 `komrade_pty` declares a terminal runtime as a contract: the backend that starts and finds sessions, and the handle of one.
 `komrade_tmux` implements it over the default tmux server.
-`komrade-machine` uses them to start, end, attach to and type into a session, and `komrade_workspaces` never names tmux.
+`komrade-machine` uses them to start, end, attach to and type into a session.
+In the target it is `komrade_machine`, the terminal runtime behind the contract `Terminals` of `komrade_session`: the sans-IO core decides what to start, attach to, type or end, `komrade_machine` does it, and no feature names tmux.
 Another runtime would be another backend behind the same contract.
 
 ## A terminal in HQ
@@ -190,7 +193,7 @@ sequenceDiagram
   M->>T: written to the PTY, resized
 ```
 
-- **The terminal of a session is a subject of the feature `workspaces`.**
+- **The terminal of a session is a subject of the feature [`sessions`](../domains/sessions.md#the-terminal).**
   HQ follows its stream as it follows a change: bytes come out, keys and the size go in.
   On my own machine the stream is on the Unix socket, and for a session elsewhere my daemon follows the same stream on that machine over the mesh.
 - **The session's machine runs the attach.**
@@ -215,8 +218,9 @@ The hub says what should be, and the machine makes it true.
 The model is Kubernetes', through the kibernetika crates, and none of its runtime: no containers, no cluster, no node, no scheduler process.
 
 - **What a hub keeps is resources.**
-  A workspace and its sessions each have a spec and a status, in the shape of `kibernetika_apimachinery`: metadata with finalizers, a spec that the hub writes, a status that one writer reports.
+  A workspace has a spec and a status, in the shape of `kibernetika_apimachinery`: metadata with finalizers, a spec that the hub writes, a status that one writer reports.
   See [the workspaces' domain](../domains/workspaces.md).
+  Its sessions are no resources of the hub: the machine that runs them keeps them, for the feature [`sessions`](../domains/sessions.md).
 - **The hub binds a workspace to a machine once.**
   The binding is part of its spec, written when the workspace is placed, and never changed: the worktree is on that machine, so the workspace does not move.
   What picks the machine for `anywhere` is [open](../open-questions.md#what-picks-the-machine).
@@ -224,21 +228,24 @@ The model is Kubernetes', through the kibernetika crates, and none of its runtim
   `kibernetika_controller_runtime` runs it: level-triggered, nudged when what is bound to the machine changes and when a session ends, and every few minutes.
   It compares what the hubs bound to this machine with what is there, and acts.
 - **What the loop does is decided sans-IO.**
-  `komrade_workspaces` takes what is bound and what was found, and says what to do; `komrade_workspaces_git` and `komrade-machine` do it.
+  `komrade_workspaces` takes what is bound and what was found, and says what to do; `komrade_workspaces_git` does it.
+- **The loop starts no session.**
+  Once a workspace is made, `workspaces` says so, with the first session it asks for, and the host hands that to `sessions`, whose core asks `komrade_machine` to start it.
 
 | What is bound | What the machine finds | What it does |
 |---|---|---|
 | A workspace | No clone of one of its repositories | Fetches a clone. |
 | A workspace | No directory | Makes the directory, with one worktree for each repository, on the workspace's branch. |
 | A workspace | Its directory and worktrees | Nothing. Reports each worktree's branch and stack. |
-| A session | No tmux session | Starts it in the workspace's directory, with my shell, and the agent and its hooks when the spec names one. |
-| A session | Its tmux session | Nothing. Reports it as live, with the status of its agent. |
+| A workspace, just made | Its directory and worktrees | Says so, with the first session it asks for: `sessions` starts it, with my shell, and the agent and its hooks when the spec names one. |
 | Nothing | A worktree of a factory's repository | Reports it, so the hub adopts it as a workspace. |
-| Nothing | A tmux session in a workspace's directory | Reports it as a session of that workspace. |
-| A workspace being removed | Its sessions and worktrees | Ends the sessions and removes the worktrees, then removes its finalizer. It refuses when work would be lost, unless the removal is forced. |
+| A workspace being removed | Its worktrees | Says so, and `sessions` ends its sessions. Removes the worktrees, then its finalizer. It refuses when work would be lost, unless the removal is forced. |
+
+`sessions` finds the tmux sessions of the machine by itself: one in a workspace's directory that komrade did not start is a session of that workspace, and it reports each as live or down, with the status of its agent.
 
 - **The machine alone writes the status.**
-  It says what is there: the directory, each worktree with its branch and its stack, each session with whether it is live and what its agent is doing.
+  It says what is there: the directory, and each worktree with its branch and its stack.
+  `sessions` says the same of each session: whether it is live, and what its agent is doing.
   Nothing of it is kept: tmux, git and the file system are the truth, and the status is found again after a restart.
 - **A worktree is found, never kept.**
   A worktree I made by hand, which the machine finds next to a clone of a factory's repository, is adopted: the hub names it and keeps it as a workspace bound to this machine.
@@ -369,7 +376,7 @@ A diff that a daemon sends to another one is for reading: it is shown, and never
 | `komrade hook` → its machine's daemon | Unix socket, the control plane, with the session's token | What the agent does, and the mail it is handed. See [agents](agents.md). |
 | The menu bar item → my daemon | TCP on loopback | Health |
 | My daemon → every hub | The mesh, the control plane | My operations on a factory, passed on; the live state of each factory, followed |
-| Hub ↔ machine | The mesh, the control plane | What is bound to the machine, one way; its status, the other |
+| Hub ↔ machine | The mesh, the control plane | What is bound to the machine, one way; its status and the live state of its sessions, the other |
 | Hub ↔ hub | The mesh, the control plane | Mail between addresses of two factories, handed over until it has arrived |
 | Hub ↔ a Komrade's home | The mesh, the control plane | Mail to and from the Komrade; the Komrade's operations on the factory |
 | My daemon → the machine of a session | The mesh, a subject stream | The terminal of the session: bytes one way, keys and size the other |
@@ -387,7 +394,7 @@ Machines talk only in these ways: never does one reach into another's tmux, file
 
 The order is in [the plan](../plan.md).
 
-- **Phase A** builds the model on one machine: the fleet of one with its directory, workspaces with their git adapter, over the session and machine crates that stay, the feature and `komrade_host`, the clients on the control plane, and the terminal in HQ.
+- **Phase A** builds the model on one machine: the fleet of one with its directory, workspaces with their git adapter, the feature `sessions` over the session and machine crates that stay, `komrade_host`, the clients on the control plane, and the terminal in HQ.
 - **Phase F** builds the fleet: one trust list, the control plane over the mesh, machines that report and reconcile, hubs on other machines, mail across machines, attach from anywhere, and one journal of the fleet.
 
 Nothing between them depends on a second machine: an address names no machine and every factory has a hub from the start, so phase F moves hubs and work to other machines and redoes nothing.

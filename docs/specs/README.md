@@ -30,7 +30,7 @@ The conventions for code are in [`AGENTS.md`](../../AGENTS.md).
 A **Fleet** is my machines, and a **Daemon** runs on each.
 A **Factory** is a name and one or more **Repositories**, and its state lives on one machine, its **Hub**.
 A **Workspace** is one directory on one machine for one piece of work, with a **Worktree** of each repository it touches.
-A **Session** is a terminal in a workspace, kept alive by tmux, and an **Agent** is what may run in it.
+A **Session** is a terminal, kept alive by tmux, in a workspace, in the home of a Komrade or in a plain directory, and an **Agent** is what may run in it.
 An **Address** names a session, a workspace, a Komrade or me, and names no machine.
 The **Walkie Talkie** carries mail between addresses, and a **Safehouse** is a thread of it.
 A **Mission** groups **Tasks**, a **Dispatch** is one attempt at a task by a worker in a workspace of its own, and a **Gate** waits for me.
@@ -44,7 +44,7 @@ Each of these is a **Feature** on the **Control plane**, a state machine without
 ## Design principles
 
 - **The workspace is the core unit.**
-  It is what the inbox lists, what a session lives in and what an address is built on.
+  It is what the inbox lists, where most sessions live and what an address is built on.
   It exists with or without sessions.
 - **A session is a terminal, and an agent is what may run in it.**
   tmux keeps a session alive, with my shell in it.

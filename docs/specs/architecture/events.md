@@ -15,14 +15,15 @@ An event is a fact that a feature states: something that happened in it.
 | Feature | Events, for example |
 |---|---|
 | `fleet` | `MachineJoined`. `MachineStoppedAnswering`, with since when. |
-| `workspaces` | `WorkspacePlaced`, with its machine. `SessionStarted`. `SessionEnded`. `SessionStatusChanged`, with the status it left and the one it has, where that matters: its agent stopped, or it waits for me. |
+| `workspaces` | `WorkspacePlaced`, with its machine. `WorkspaceMade`, on its machine, with its directory and what its first session is started with. `WorkspaceArchived`, `WorkspaceRemoved`. |
+| `sessions` | `SessionStarted`, with its place. `SessionEnded`. `SessionStatusChanged`, with the status it left and the one it has, where that matters: its agent stopped, or it waits for me. `SessionsStated`: the sessions of this machine, whole, each with its place and its status. |
 | `walkie-talkie` | `MessageSent`, with its sender, its recipient, its type and its safehouse, and never its text. `MessageArrived`, in a mailbox that this daemon keeps. `MessageDelivered`, to the agent of its recipient. |
 | `orchestration` | `TaskReady`. `DispatchEnded`, with its outcome. `GateOpened`. `GateResolved`. |
 | `komrades` | `KomradeWoke`, with what woke it. `KomradeSlept`. |
 | `review` | `ChangeAppeared`. `ChangeMoved`, with which head moved and its commit. `PullRequestChanged`. `ChangeLeft`. `ChangeRead`. Later `ChangeReviewed`, with its [verdict](#verdicts). [The events of review](#the-events-of-review) lists them all. |
 
 - **A feature's events are a closed set.**
-  The sans-IO crate of the feature holds them as one enum: `ReviewEvent` in `komrade_review`, `WorkspacesEvent` in `komrade_workspaces`.
+  The sans-IO crate of the feature holds them as one enum: `ReviewEvent` in `komrade_review`, `WorkspacesEvent` in `komrade_workspaces`, `SessionsEvent` in `komrade_session`.
 - **Events come out of the state machine.**
   `handle` returns them among its outputs, next to what the edge should do.
   A test reads them like any other output.
@@ -139,18 +140,21 @@ flowchart LR
     BUS --> ROUTE
   end
   WS["workspaces"] -->|its events| BUS
+  SE["sessions"] -->|its events| BUS
   WT["walkie-talkie"] -->|its events| BUS
   RV -->|its events, after the inbox heard them| BUS
   OR["orchestration"] -->|its events| BUS
   ROUTE -->|the tree of a factory, as stated branches| RV
   ROUTE -->|the tree of a factory, as items| IN
+  ROUTE -->|the sessions of a machine, as rows under their workspace| IN
+  ROUTE -->|a workspace that wants a first session · one that goes| SE
   ROUTE -->|ChangeReviewed · a session that stopped| OR
   ROUTE -->|a task that became ready · mail| KO["komrades"]
   ROUTE -->|an entry, or none| JO["journal"]
 ```
 
 - **Features never name each other.**
-  Review does not depend on the crates of `workspaces`, and `orchestration` does not depend on review's.
+  Review does not depend on the crates of `workspaces` or of `sessions`, `sessions` does not depend on those of `workspaces`, and `orchestration` does not depend on review's.
 - **The host routes.**
   `komrade_host` holds one function that takes every event and says which input of which feature it becomes.
   It is an exhaustive `match`: a new event does not compile until the host says what happens to it, even when that is nothing.
@@ -163,7 +167,7 @@ flowchart LR
 
 Today what review shows does not come over the bus: a source of rows and the feed of a forge are contracts, streams that the edge follows.
 `komrade-daemon` fills the first with the worktrees and sessions that its overview knows, as its `CheckoutReporter`: one statement, which review's server reads twice, as the branches for review and as the rows for the inbox.
-In the target, `workspaces` states the tree of each factory as its events, and the host's `match` maps them into the inputs of review and of the inbox, so no feature names another: see [the routes](#the-routes).
+In the target, `workspaces` states the tree of each factory as its events, and `sessions` the sessions of each machine, and the host's `match` maps them into the inputs of review and of the inbox, so no feature names another: see [the routes](#the-routes).
 
 Whatever states something states the whole of it, with its moment.
 Whoever takes it holds the newest: the same set twice changes nothing, and an older one that arrives after a newer one is left out.
@@ -202,9 +206,12 @@ Every other event goes to the journal, or to nobody.
 
 | Event | Of | Becomes an input of | So that |
 |---|---|---|---|
-| The tree of a factory changed | `workspaces` | `review` | Review hears the branches of each workspace and their heads, as `BranchesStated`, and its inbox states a row for each workspace, with its sessions and the branches of its stack. This replaces the daemon's own `CheckoutReporter`. |
+| The tree of a factory changed | `workspaces` | `review` | Review hears the branches of each workspace and their heads, as `BranchesStated`, and its inbox states a row for each workspace, with the branches of its stack. This replaces the daemon's own `CheckoutReporter`. |
+| `SessionsStated`: the sessions of this machine changed | `sessions` | `review` | Its inbox lists each session under the row of its workspace, with its agent and its status, and works out the [roll-up](../domains/sessions.md#status) of the workspace. A free session is listed apart. Review hears nothing of it: a session names no branch. |
+| `WorkspaceMade`, with a first session | `workspaces` | `sessions` | The machine of the workspace starts that session in its directory, with the agent, the model and the brief it names. |
+| `WorkspaceArchived`, `WorkspaceRemoved` | `workspaces` | `sessions` | The sessions of the workspace end. |
 | `ChangeReviewed` | `review` | `orchestration` | A [verdict](#verdicts) completes the task of the change, or dispatches it again. |
-| `SessionStatusChanged`, `SessionEnded` | `workspaces` | `orchestration` | A worker whose turn ended while its dispatch is open is [supervised](../domains/orchestration.md#supervision). |
+| `SessionStatusChanged`, `SessionEnded` | `sessions` | `orchestration` | A worker whose turn ended while its dispatch is open is [supervised](../domains/orchestration.md#supervision). |
 | `TaskReady` | `orchestration` | `komrades` | The Komrade that works the board of the factory wakes with the task, when it has that trigger. |
 | `MessageArrived` | `walkie-talkie` | `komrades` | A Komrade wakes with its mail. |
 | Every event | Every feature | `journal` | It becomes one entry, or none. |
@@ -258,8 +265,9 @@ A bus is inside one daemon, and a route joins two features of one daemon.
 | Mail | The [Walkie Talkie](../domains/walkie-talkie.md), which hands a message over until the other side has it. |
 | What happened | The journal of each daemon, read from a number. |
 
-The status of a session is stated on the machine that runs it, and reaches the hub of its factory as state.
-The hub's `workspaces` then states the event that its `orchestration` hears, on the hub.
+The status of a session is stated on the machine that runs it, and reaches the hub of its factory as state: the hub follows the live state of `sessions` on each machine that runs one of its workspaces.
+On the hub, `sessions` then states the event that its `orchestration` hears.
+A workspace is made at its hub and on its machine: the machine side of `workspaces` states `WorkspaceMade`, and the host of that machine hands it to its own `sessions`.
 
 ### Verdicts on another machine
 
@@ -271,7 +279,7 @@ Then HQ reaches review on that hub over the mesh, and the verdict is stated wher
 
 | Before | Now |
 |---|---|
-| A contract of review, `Checkouts`, that the daemon filled, and then an event of the sessions, `CheckoutsChanged`. | A contract of the inbox, `RowSource`: a stream of rows, the whole set and its moment each time. Today `komrade-daemon` fills it, and in the target the events of `workspaces` do. Review hears the branches of each set as an input, `BranchesStated`, and knows no session and no row. |
+| A contract of review, `Checkouts`, that the daemon filled, and then an event of the sessions, `CheckoutsChanged`. | A contract of the inbox, `RowSource`: a stream of rows, the whole set and its moment each time. Today `komrade-daemon` fills it, and in the target the events of `workspaces` and `sessions` do. Review hears the branches of each set as an input, `BranchesStated`, and knows no session and no row. |
 | Review builds the inbox by reading its own maps after every input, and reads the changes back out of the inbox. | The inbox hears `ReviewEvent`, and reads the change that the event names. Review holds the changes, and no row. |
 | `ChangeAppeared` and `ChangeLeft` mean that a row names a branch, or that none does any more. | They mean that a change is known, or is not any more: by a checkout or by a pull request. |
 | Three verdict events. | One, `ChangeReviewed`, with the verdict in it. |
