@@ -549,6 +549,33 @@ mod tests {
     }
 
     #[test]
+    fn a_kept_factory_whose_hub_is_no_machine_of_the_directory_is_not_restored() {
+        let elsewhere = Factory::new(
+            name("gmq"),
+            BTreeSet::new(),
+            BTreeSet::from([repository("github.com/cruxy-eu/gmq")]),
+            machine("minipc"),
+        )
+        .expect("a factory");
+
+        let restored = FleetDirectory::restore(
+            machine("laptop"),
+            [Machine::new(machine("laptop"))],
+            [elsewhere],
+        );
+
+        assert_eq!(
+            restored,
+            Err(FleetDirectoryError::Factory {
+                factory: name("gmq"),
+                error: DeclareFactoryError::UnknownHub {
+                    hub: machine("minipc")
+                },
+            })
+        );
+    }
+
+    #[test]
     fn what_was_kept_is_checked_as_it_is_restored() {
         let laptop = Machine::new(machine("laptop"));
 

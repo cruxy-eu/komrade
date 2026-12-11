@@ -53,19 +53,14 @@ pub enum LeftOut {
         alias: String,
         error: FactoryNameError,
     },
-    /// An alias is the name or an alias of a factory before it, so it is left out of this one.
+    /// An alias is the name of another project's factory, or an alias of a factory before it, so it is left out of
+    /// this one.
     #[error(
         "the alias `{alias}` of the project `{project}` is left out: it is the factory `{factory}`'s"
     )]
     AliasTaken {
         project: String,
         alias: FactoryName,
-        factory: FactoryName,
-    },
-    /// Another project is called the same as a factory, or an alias of one, before it, so the project is left out.
-    #[error("the project `{project}` is left out: its name is the factory `{factory}`'s")]
-    NameTaken {
-        project: String,
         factory: FactoryName,
     },
     /// No clone in the project's directories has an `origin` that names a repository, and it names no `repo`.
@@ -89,7 +84,7 @@ impl LeftOut {
             Self::Alias { project, .. } | Self::AliasTaken { project, .. } => format!(
                 "add another alias to the factory of `{project}` with `komrade factory set {project} --alias <alias>`"
             ),
-            Self::NameTaken { project, .. } | Self::NotDeclared { project, .. } => format!(
+            Self::NotDeclared { project, .. } => format!(
                 "declare `{project}` under a name of its own with `komrade factory add <name> --repo <url>`"
             ),
             Self::NoRepository { project } => format!(
@@ -114,10 +109,12 @@ pub struct FromProjects {
     pub left_out: Vec<LeftOut>,
 }
 
-/// The factory of each of `projects`, in their order: a project whose name was taken by one before it is left out,
-/// and so is an alias.
+/// The factory of each of `projects`, which does not depend on their order where names meet:
+/// the name of a project that becomes a factory wins over an alias of another project, and an alias that two
+/// projects have is the first one's.
 pub fn factories_of(projects: &[ProjectFound]) -> FromProjects {
     let mut from = FromProjects::default();
+    let mut named = Vec::new();
     for project in projects {
         let name = match FactoryName::new(&project.name) {
             Ok(name) => name,
@@ -129,13 +126,6 @@ pub fn factories_of(projects: &[ProjectFound]) -> FromProjects {
                 continue;
             }
         };
-        if let Some(owner) = owner(&from.factories, &name) {
-            from.left_out.push(LeftOut::NameTaken {
-                project: project.name.clone(),
-                factory: owner.clone(),
-            });
-            continue;
-        }
         let repositories: BTreeSet<Repository> = project
             .clones
             .iter()
@@ -148,6 +138,10 @@ pub fn factories_of(projects: &[ProjectFound]) -> FromProjects {
             });
             continue;
         }
+        named.push((project, name, repositories));
+    }
+    let names: BTreeSet<FactoryName> = named.iter().map(|(_, name, _)| name.clone()).collect();
+    for (project, name, repositories) in named {
         let mut aliases = BTreeSet::new();
         for alias in &project.aliases {
             let alias = match FactoryName::new(alias) {
@@ -164,10 +158,11 @@ pub fn factories_of(projects: &[ProjectFound]) -> FromProjects {
             if alias == name {
                 continue;
             }
-            match owner(&from.factories, &alias) {
+            let owner = names.get(&alias).or_else(|| owner(&from.factories, &alias));
+            match owner {
                 Some(owner) => from.left_out.push(LeftOut::AliasTaken {
                     project: project.name.clone(),
-                    alias,
+                    alias: alias.clone(),
                     factory: owner.clone(),
                 }),
                 None => {
@@ -330,7 +325,7 @@ mod tests {
             project("kp", &[], vec![clone("/kp", "github.com/acme/kp")]),
             project(
                 "gmq",
-                &["kp"],
+                &["kp", "komrade"],
                 vec![clone("/g", "github.com/cruxy/gaslightmq")],
             ),
             project("empty", &[], vec![]),
@@ -341,36 +336,82 @@ mod tests {
         assert_eq!(
             from.factories
                 .iter()
-                .map(|factory| &factory.name)
+                .map(|factory| (&factory.name, &factory.aliases))
                 .collect::<Vec<_>>(),
-            [&name("komrade"), &name("gmq")]
+            [
+                (&name("komrade"), &BTreeSet::new()),
+                (&name("kp"), &BTreeSet::new()),
+                (&name("gmq"), &BTreeSet::new()),
+            ]
         );
-        assert_eq!(from.factories[1].aliases, BTreeSet::new());
         assert_eq!(
             from.left_out,
             [
+                LeftOut::Name {
+                    project: "Work".into(),
+                    error: FactoryName::new("Work").expect_err("no name"),
+                },
+                LeftOut::NoRepository {
+                    project: "empty".into(),
+                },
+                LeftOut::AliasTaken {
+                    project: "komrade".into(),
+                    alias: name("kp"),
+                    factory: name("kp"),
+                },
                 LeftOut::Alias {
                     project: "komrade".into(),
                     alias: "Bad_Alias".into(),
                     error: FactoryName::new("Bad_Alias").expect_err("no name"),
                 },
-                LeftOut::Name {
-                    project: "Work".into(),
-                    error: FactoryName::new("Work").expect_err("no name"),
-                },
-                LeftOut::NameTaken {
-                    project: "kp".into(),
-                    factory: name("komrade"),
-                },
                 LeftOut::AliasTaken {
                     project: "gmq".into(),
                     alias: name("kp"),
-                    factory: name("komrade"),
+                    factory: name("kp"),
                 },
-                LeftOut::NoRepository {
-                    project: "empty".into(),
+                LeftOut::AliasTaken {
+                    project: "gmq".into(),
+                    alias: name("komrade"),
+                    factory: name("komrade"),
                 },
             ]
         );
+    }
+
+    #[test]
+    fn a_project_s_own_name_wins_over_another_s_alias_whatever_their_order() {
+        let komrade = project(
+            "komrade",
+            &["kp"],
+            vec![clone("/k", "github.com/cruxy-eu/komrade")],
+        );
+        let kp = project("kp", &[], vec![clone("/kp", "github.com/acme/kp")]);
+
+        let before = factories_of(&[komrade.clone(), kp.clone()]);
+        let after = factories_of(&[kp, komrade]);
+
+        for from in [&before, &after] {
+            let mut factories: Vec<_> = from
+                .factories
+                .iter()
+                .map(|factory| (factory.name.clone(), factory.aliases.clone()))
+                .collect();
+            factories.sort();
+            assert_eq!(
+                factories,
+                [
+                    (name("komrade"), BTreeSet::new()),
+                    (name("kp"), BTreeSet::new())
+                ]
+            );
+            assert_eq!(
+                from.left_out,
+                [LeftOut::AliasTaken {
+                    project: "komrade".into(),
+                    alias: name("kp"),
+                    factory: name("kp"),
+                }]
+            );
+        }
     }
 }

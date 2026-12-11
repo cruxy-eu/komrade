@@ -169,6 +169,8 @@ async fn run_fleet<C: FleetContext>(
                 factories = fleet.directory().factories().count(),
                 "the fleet directory is made, with a factory of each project of the configuration"
             );
+            // When this first save fails, the store still keeps no directory, so the next start makes it again from
+            // the projects: the conversion is done once it is kept.
             task.carry_out(store, outputs).await;
             fleet
         }

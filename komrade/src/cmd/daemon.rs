@@ -13,7 +13,7 @@ use komrade_machine::{Client, ConfigResolver};
 use komrade_net::{Identity, Machines, Mesh, MeshOpts};
 
 use crate::cmd::CmdError;
-use crate::cmd::fleet::FleetParts;
+use crate::cmd::fleet::{FALLBACK_MACHINE, FleetParts};
 use crate::cmd::global::current_repo;
 use crate::cmd::review;
 use crate::cmd::service::UserServices;
@@ -156,7 +156,7 @@ fn hostname() -> String {
     let name = gethostname::gethostname();
     match name.to_string_lossy().split('.').next() {
         Some(short) if !short.is_empty() => short.to_string(),
-        _ => "machine".to_string(),
+        _ => FALLBACK_MACHINE.to_string(),
     }
 }
 

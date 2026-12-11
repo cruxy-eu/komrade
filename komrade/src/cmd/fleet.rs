@@ -15,14 +15,20 @@ pub struct FleetParts {
 }
 
 /// What this machine is called when its host name is no name of a machine.
-const FALLBACK: &str = "machine";
+pub const FALLBACK_MACHINE: &str = "machine";
 
 impl FleetParts {
     /// The parts over `archive`, for the machine called `host_name`, with the projects of `config`.
     pub fn new(archive: SqliteArchive, host_name: &str, config: Config) -> Self {
-        let this_machine = MachineName::new(host_name)
-            .or_else(|_| MachineName::new(FALLBACK))
-            .expect("the fallback is a machine name");
+        let this_machine = MachineName::new(host_name).unwrap_or_else(|error| {
+            tracing::warn!(
+                host_name,
+                %error,
+                fallback = FALLBACK_MACHINE,
+                "the host name is no machine name: a directory made on this start keeps the fallback for good"
+            );
+            MachineName::new(FALLBACK_MACHINE).expect("the fallback is a machine name")
+        });
         Self {
             archive,
             this_machine,
