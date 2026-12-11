@@ -6,6 +6,7 @@ use komrade_kernel::SessionId;
 use komrade_machine::{
     Client, Context, DefaultContext, OpenMode, OpenSessionError, OpenSessionOpts, OpenSessionOutput,
 };
+use komrade_session::OpenSessionError as Refusal;
 use komrade_sessions_api::{self as api, Opened};
 use komrade_sessions_server::SessionsContext;
 
@@ -29,7 +30,7 @@ impl<C: Context + Send + Sync + 'static> SessionsContext for MachineSessions<C> 
                 mode: OpenMode::Switch,
                 focus_terminal: true,
             };
-            client.open_session(id.as_str(), opts)
+            tokio::runtime::Handle::current().block_on(client.open_session(id.as_str(), opts))
         })
         .await;
         match opened {
@@ -58,16 +59,15 @@ fn opened_as(output: &OpenSessionOutput) -> Opened {
 /// Why a session was not opened, as the wire says it.
 fn refused_as(error: &OpenSessionError) -> api::OpenSessionError {
     match error {
-        OpenSessionError::NotFound(_) | OpenSessionError::Ambiguous(..) => {
-            api::OpenSessionError::UnknownSession
-        }
-        OpenSessionError::Stale(_) => api::OpenSessionError::WorktreeGone,
-        OpenSessionError::PtyUnavailable | OpenSessionError::RespawnPtyFailed => {
-            api::OpenSessionError::NotStarted
-        }
-        OpenSessionError::SwitchFailed | OpenSessionError::AttachFailed => {
-            api::OpenSessionError::NoTerminal
-        }
+        OpenSessionError::Refused { error } => match error {
+            Refusal::NotFound { .. } | Refusal::Ambiguous { .. } => {
+                api::OpenSessionError::UnknownSession
+            }
+            Refusal::Gone { .. } => api::OpenSessionError::WorktreeGone,
+            Refusal::NotRestarted { .. } => api::OpenSessionError::NotStarted,
+            Refusal::NotShown { .. } => api::OpenSessionError::NoTerminal,
+        },
+        OpenSessionError::NotLoaded { .. } => api::OpenSessionError::NotStarted,
     }
 }
 
@@ -75,11 +75,11 @@ fn refused_as(error: &OpenSessionError) -> api::OpenSessionError {
 mod tests {
     use komrade_git::GitoxideBackend;
     use komrade_machine::{
-        Config, GitUnavailable, Registry, Session, SessionStore, WorktreeManager,
-        WorktreesUnavailable,
+        Config, GitUnavailable, Session, SessionStore, WorktreeManager, WorktreesUnavailable,
     };
     use komrade_pty::MockPtyBackend;
     use komrade_pty::PtyName;
+    use komrade_session_files::SessionFiles;
 
     use super::*;
 
@@ -90,13 +90,13 @@ mod tests {
     /// and no `[terminal] focus`.
     struct Sessions {
         config: Config,
-        registry: Registry,
+        registry: SessionFiles,
         pty: MockPtyBackend,
     }
 
     impl Context for Sessions {
         type Git = GitoxideBackend;
-        type Sessions = Registry;
+        type Sessions = SessionFiles;
         type Pty = MockPtyBackend;
 
         fn config(&self) -> &Config {
@@ -107,7 +107,7 @@ mod tests {
             Err(GitUnavailable.into())
         }
 
-        fn sessions(&self) -> &Registry {
+        fn sessions(&self) -> &SessionFiles {
             &self.registry
         }
 
@@ -124,18 +124,19 @@ mod tests {
     }
 
     /// The session [`SESSION`] in its worktree in `dir`, whose tmux session is [`TMUX`], alive when `pty` says so.
-    fn machine(dir: &tempfile::TempDir, pty: MockPtyBackend) -> MachineSessions<Sessions> {
+    async fn machine(dir: &tempfile::TempDir, pty: MockPtyBackend) -> MachineSessions<Sessions> {
         let worktree = dir.path().join("one");
         std::fs::create_dir(&worktree).unwrap();
-        let registry = Registry::with_path(dir.path().join("sessions")).unwrap();
+        let registry = SessionFiles::open(dir.path().join("sessions")).unwrap();
         let session = Session::builder()
             .id(SESSION)
             .path(&worktree)
             .branch("feature/one")
             .prompt("one")
-            .pty_name(TMUX)
+            .created_at(chrono::DateTime::UNIX_EPOCH)
+            .terminal(TMUX)
             .build();
-        registry.save(&session).unwrap();
+        registry.save(&session).await.unwrap();
         let context = Sessions {
             config: Config::default(),
             registry,
@@ -152,7 +153,7 @@ mod tests {
     #[tokio::test]
     async fn a_session_whose_tmux_session_is_there_is_switched_to() {
         let dir = tempfile::tempdir().unwrap();
-        let sessions = machine(&dir, MockPtyBackend::new().with_alive(TMUX));
+        let sessions = machine(&dir, MockPtyBackend::new().with_alive(TMUX)).await;
 
         let opened = sessions.open(SessionId::from(SESSION)).await;
 
@@ -163,7 +164,7 @@ mod tests {
     #[tokio::test]
     async fn a_session_whose_tmux_session_is_gone_is_started_again_and_switched_to() {
         let dir = tempfile::tempdir().unwrap();
-        let sessions = machine(&dir, MockPtyBackend::new());
+        let sessions = machine(&dir, MockPtyBackend::new()).await;
 
         let opened = sessions.open(SessionId::from(SESSION)).await;
 
@@ -178,7 +179,7 @@ mod tests {
     #[tokio::test]
     async fn a_session_that_nobody_knows_or_whose_tmux_session_does_not_start_is_not_opened() {
         let dir = tempfile::tempdir().unwrap();
-        let sessions = machine(&dir, MockPtyBackend::new().with_spawn_error(TMUX));
+        let sessions = machine(&dir, MockPtyBackend::new().with_spawn_error(TMUX)).await;
 
         let unknown = sessions.open(SessionId::from("e5f6a7b8")).await;
         let not_started = sessions.open(SessionId::from(SESSION)).await;
@@ -191,7 +192,7 @@ mod tests {
     #[tokio::test]
     async fn a_session_whose_worktree_is_gone_is_not_opened() {
         let dir = tempfile::tempdir().unwrap();
-        let sessions = machine(&dir, MockPtyBackend::new().with_alive(TMUX));
+        let sessions = machine(&dir, MockPtyBackend::new().with_alive(TMUX)).await;
         std::fs::remove_dir(dir.path().join("one")).unwrap();
 
         let opened = sessions.open(SessionId::from(SESSION)).await;

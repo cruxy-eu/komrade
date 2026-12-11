@@ -62,7 +62,12 @@ mod tests {
             },
         );
         let check = DiffCheck::new(git);
-        let session = Session::builder().path(&path).branch("feat/thing").build();
+        let session = Session::builder()
+            .id("abc123")
+            .path(&path)
+            .branch("feat/thing")
+            .created_at(chrono::DateTime::UNIX_EPOCH)
+            .build();
 
         let result = check.check(&session).unwrap();
 
@@ -81,7 +86,12 @@ mod tests {
         let path = PathBuf::from("/tmp/test-worktree");
         let git = MockGitBackend::new(PathBuf::from("/tmp"));
         let check = DiffCheck::new(git);
-        let session = Session::builder().path(&path).branch("feat/thing").build();
+        let session = Session::builder()
+            .id("abc123")
+            .path(&path)
+            .branch("feat/thing")
+            .created_at(chrono::DateTime::UNIX_EPOCH)
+            .build();
 
         let result = check.check(&session).unwrap();
 

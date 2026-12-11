@@ -1,25 +1,34 @@
+use komrade_git::GitBackend;
+use komrade_session::{Answer, Caller, FindSessionError, Request, Session, TerminalState};
+
+use crate::client::run::Run;
 use crate::client::{Context, SessionConfirmFn};
-use crate::lobby::{Bulletin, Lobby};
-use crate::prelude::*;
-use chrono::{DateTime, FixedOffset};
-use komrade_pty::{Pty, PtyBackend, PtyName};
 
 #[derive(thiserror::Error, Debug)]
 pub enum RemoveSessionError {
-    #[error("No session found matching '{0}'")]
-    NotFound(String),
-    #[error("Multiple sessions match '{0}'")]
-    Ambiguous(String, Vec<Session>),
-    #[error("Removal cancelled")]
+    #[error("the sessions could not be read: {reason}")]
+    NotLoaded { reason: String },
+    #[error("no session found matching `{query}`")]
+    NotFound { query: String },
+    #[error("{} sessions match `{query}`", sessions.len())]
+    Ambiguous {
+        query: String,
+        sessions: Vec<Session>,
+    },
+    #[error("removal cancelled")]
     Cancelled,
-    #[error("Session has uncommitted changes. Use --force to remove anyway.")]
+    #[error("the session has uncommitted changes; use --force to remove it anyway")]
     UncommittedChanges,
-    #[error("Session has unpushed commits. Use --force to remove anyway.")]
+    #[error("the session has unpushed commits; use --force to remove it anyway")]
     UnpushedCommits,
-    #[error("Failed to remove worktree")]
-    WorktreeFailed,
-    #[error("This operation requires a git repository")]
+    #[error("the worktree could not be removed: {reason}")]
+    WorktreeFailed { reason: String },
+    #[error("this operation requires a git repository")]
     GitRequired,
+    #[error("the session was not removed: {error}")]
+    Refused {
+        error: komrade_session::EndSessionError,
+    },
 }
 
 /// Plain data about a session.
@@ -46,22 +55,6 @@ pub struct RemoveSessionInfo {
     pub session: SessionInfo,
 }
 
-/// Where the user who removes a session is.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub enum Caller {
-    /// In no PTY session, or one komrade cannot name.
-    #[default]
-    Elsewhere,
-    /// In the PTY session called `session`, at `now`. When that is the
-    /// session being removed, its clients go to `lobby` before it ends, so
-    /// the terminal stays open.
-    InSession {
-        session: PtyName,
-        lobby: Lobby,
-        now: DateTime<FixedOffset>,
-    },
-}
-
 #[derive(Default)]
 pub struct RemoveSessionOpts {
     pub force: bool,
@@ -80,7 +73,7 @@ impl RemoveSessionOpts {
         self
     }
 
-    pub fn confirm<F: FnOnce(&RemoveSessionInfo) -> bool + 'static>(mut self, f: F) -> Self {
+    pub fn confirm<F: FnOnce(&RemoveSessionInfo) -> bool + Send + 'static>(mut self, f: F) -> Self {
         self.confirm = Some(Box::new(f));
         self
     }
@@ -92,134 +85,111 @@ pub struct RemoveSessionOutput {
 }
 
 #[tracing::instrument(skip_all, fields(query))]
-pub fn remove_session<C: Context>(
+pub(in crate::client) async fn remove_session<C: Context>(
     ctx: &C,
     query: &str,
     opts: RemoveSessionOpts,
 ) -> Result<RemoveSessionOutput, RemoveSessionError> {
-    // Find session
-    let session = match ctx.sessions().find_one(query) {
-        Ok(s) => s,
-        Err(e) => match &*e {
-            RegistryError::NotFound(q) => bail!(RemoveSessionError::NotFound(q.clone())),
-            RegistryError::Ambiguous(q, sessions) => {
-                bail!(RemoveSessionError::Ambiguous(q.clone(), sessions.clone()))
-            }
-            _ => bail!(RemoveSessionError::WorktreeFailed),
-        },
-    };
+    let mut run = load(ctx).await?;
+    let session = found(&run, query)?;
 
-    // Confirmation
     if let Some(confirm) = opts.confirm {
         let info = RemoveSessionInfo {
             session: (&session).into(),
         };
         if !confirm(&info) {
-            bail!(RemoveSessionError::Cancelled);
+            return Err(RemoveSessionError::Cancelled);
         }
     }
 
-    // Check worktree status and remove (skip for stale sessions)
-    if !session.is_stale() {
-        let git = ctx.git().or_raise(|| RemoveSessionError::GitRequired)?;
-
-        if !opts.force {
-            let has_uncommitted = git
-                .has_uncommitted_changes(&session.path)
-                .or_raise(|| RemoveSessionError::WorktreeFailed)?;
-            if has_uncommitted {
-                bail!(RemoveSessionError::UncommittedChanges);
-            }
-
-            let has_unpushed = git
-                .has_unpushed_commits(&session.path)
-                .or_raise(|| RemoveSessionError::WorktreeFailed)?;
-            if has_unpushed {
-                bail!(RemoveSessionError::UnpushedCommits);
-            }
-        }
-
-        if let Err(e) = git.remove_worktree(&session.path, opts.force) {
-            if !opts.force {
-                return Err(e).or_raise(|| RemoveSessionError::WorktreeFailed);
-            }
-            // Worktree broken — remove directory and prune stale metadata
-            if session.path.exists() {
-                std::fs::remove_dir_all(&session.path)
-                    .or_raise(|| RemoveSessionError::WorktreeFailed)?;
-            }
-            git.prune_worktrees()
-                .or_raise(|| RemoveSessionError::WorktreeFailed)?;
-        }
-    }
-
-    // Remove from registry
-    ctx.sessions()
-        .remove(&session.id)
-        .or_raise(|| RemoveSessionError::WorktreeFailed)?;
-
-    // Last, because the caller may be running inside this session: a
-    // komrade that dies with it has already cleaned up.
-    if let Some(pty_backend) = ctx.pty()
-        && let Ok(pty) = pty_backend.connect(&session.pty_name())
-    {
-        if let Caller::InSession {
-            session: here,
-            lobby,
-            now,
-        } = &opts.caller
-            && here == pty.name()
-        {
-            let bulletin = Bulletin::of_removal(pty.name(), *now, started_on_the_day_of(ctx, *now));
-            send_to_lobby(pty_backend, &pty, lobby, &bulletin);
-        }
-        if let Err(e) = pty.kill() {
-            tracing::debug!(
-                session_id = %session.id,
-                error = %e,
-                "Failed to kill PTY process"
-            );
-        }
-    }
-
-    Ok(RemoveSessionOutput { session })
+    remove(ctx, &mut run, session, opts.force, opts.caller).await
 }
 
-/// How many of the sessions in the registry were started on the day of
-/// `now`, where the user is.
-fn started_on_the_day_of<C: Context>(ctx: &C, now: DateTime<FixedOffset>) -> usize {
-    let today = now.date_naive();
-    ctx.sessions()
-        .list(ListOpts::new())
-        .map(|sessions| {
-            sessions
-                .iter()
-                .filter(|s| s.created_at.with_timezone(now.offset()).date_naive() == today)
-                .count()
+/// The one session that `query` matches.
+pub(in crate::client) async fn find_session<C: Context>(
+    ctx: &C,
+    query: &str,
+) -> Result<Session, RemoveSessionError> {
+    found(&load(ctx).await?, query)
+}
+
+async fn load<C: Context>(ctx: &C) -> Result<Run<'_, C>, RemoveSessionError> {
+    Run::load(ctx)
+        .await
+        .map_err(|error| RemoveSessionError::NotLoaded {
+            reason: error.reason,
         })
-        .unwrap_or(0)
 }
 
-/// Send the clients of `removed` to the lobby, starting it when it is not
-/// there, with `bulletin` on its status line. When that fails the session
-/// still ends, and the terminal closes with it, as it would without a lobby.
-fn send_to_lobby<B: PtyBackend>(backend: &B, removed: &B::Pty, lobby: &Lobby, bulletin: &Bulletin) {
-    let name = Lobby::name();
-    let entered = match backend.connect(&name) {
-        Ok(pty) => Ok(pty),
-        Err(_) => backend.spawn(&lobby.command, &name, &lobby.cwd),
-    };
-    let pty = match entered {
-        Ok(pty) => pty,
-        Err(error) => {
-            tracing::warn!(%error, "could not start the lobby");
-            return;
+fn found<C: Context>(run: &Run<'_, C>, query: &str) -> Result<Session, RemoveSessionError> {
+    match run.sessions.find(query) {
+        Ok(session) => Ok(session.clone()),
+        Err(FindSessionError::NotFound { query }) => Err(RemoveSessionError::NotFound { query }),
+        Err(FindSessionError::Ambiguous { query, sessions }) => {
+            Err(RemoveSessionError::Ambiguous { query, sessions })
         }
+    }
+}
+
+/// Removes the worktree of `session`, unless its directory is gone, and then
+/// the session. With `force`, removes the worktree even when work would be
+/// lost.
+pub(in crate::client) async fn remove<C: Context>(
+    ctx: &C,
+    run: &mut Run<'_, C>,
+    session: Session,
+    force: bool,
+    caller: Caller,
+) -> Result<RemoveSessionOutput, RemoveSessionError> {
+    if run.sessions.state_of(&session) != TerminalState::Gone {
+        remove_worktree(ctx, &session, force)?;
+    }
+
+    let request = Request::End {
+        id: session.id.clone(),
+        caller,
     };
-    if let Err(error) = pty.announce(&bulletin.lines) {
-        tracing::debug!(%error, "could not announce the removal in the lobby");
+    match run.ask(request).await {
+        Answer::Ended(Ok(session)) => Ok(RemoveSessionOutput { session }),
+        Answer::Ended(Err(error)) => Err(RemoveSessionError::Refused { error }),
+        answer => unreachable!("an ending is answered as one: {answer:?}"),
     }
-    if let Err(error) = removed.send_clients_to(&name) {
-        tracing::warn!(%error, "could not send the clients of a removed session to the lobby");
+}
+
+/// Git's part, which moves to the workspaces in step A4.
+fn remove_worktree<C: Context>(
+    ctx: &C,
+    session: &Session,
+    force: bool,
+) -> Result<(), RemoveSessionError> {
+    let git = ctx.git().map_err(|_| RemoveSessionError::GitRequired)?;
+    let failed = |reason: String| RemoveSessionError::WorktreeFailed { reason };
+
+    if !force {
+        let has_uncommitted = git
+            .has_uncommitted_changes(&session.path)
+            .map_err(|error| failed(error.to_string()))?;
+        if has_uncommitted {
+            return Err(RemoveSessionError::UncommittedChanges);
+        }
+        let has_unpushed = git
+            .has_unpushed_commits(&session.path)
+            .map_err(|error| failed(error.to_string()))?;
+        if has_unpushed {
+            return Err(RemoveSessionError::UnpushedCommits);
+        }
     }
+
+    if let Err(error) = git.remove_worktree(&session.path, force) {
+        if !force {
+            return Err(failed(error.to_string()));
+        }
+        // A broken worktree: remove its directory, and prune what git keeps of it.
+        if session.path.exists() {
+            std::fs::remove_dir_all(&session.path).map_err(|error| failed(error.to_string()))?;
+        }
+        git.prune_worktrees()
+            .map_err(|error| failed(error.to_string()))?;
+    }
+    Ok(())
 }

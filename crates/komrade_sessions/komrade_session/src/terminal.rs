@@ -1,0 +1,103 @@
+//! What a terminal is called, and the names that the sessions hand out.
+
+use std::collections::BTreeSet;
+use std::fmt;
+use std::path::Path;
+
+/// The name of a terminal on this machine: the tmux session of a session, as `fix-login` or `komrade-lobby`.
+///
+/// It is what the terminal runtime knows a terminal by, and what `C-b s` lists.
+/// It checks nothing: a tmux session that I started by hand may be called anything.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct TerminalName(String);
+
+impl TerminalName {
+    pub fn new(name: impl Into<String>) -> Self {
+        Self(name.into())
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    /// The name of the terminal of a session in `directory`: the last part of it, made safe as a tmux target.
+    /// `.` and `:` mean something there, so they become `_`, as the tmux-sessionizer does.
+    pub fn for_directory(directory: &Path) -> Self {
+        let name = directory
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("komrade");
+        Self(name.replace(['.', ':'], "_"))
+    }
+
+    /// This name, or the first of `<name>-2`, `<name>-3`, … that is not `taken`:
+    /// another repository may have a worktree of the same name.
+    pub fn free_among(&self, taken: &BTreeSet<TerminalName>) -> Self {
+        if !taken.contains(self) {
+            return self.clone();
+        }
+        (2..)
+            .map(|suffix| Self(format!("{}-{suffix}", self.0)))
+            .find(|name| !taken.contains(name))
+            .expect("a finite set leaves a suffix free")
+    }
+}
+
+impl From<&str> for TerminalName {
+    fn from(name: &str) -> Self {
+        Self::new(name)
+    }
+}
+
+impl From<String> for TerminalName {
+    fn from(name: String) -> Self {
+        Self(name)
+    }
+}
+
+impl fmt::Display for TerminalName {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_terminal_is_named_after_the_last_part_of_its_directory() {
+        assert_eq!(
+            TerminalName::for_directory(Path::new("/project/fix-login")),
+            TerminalName::new("fix-login")
+        );
+    }
+
+    #[test]
+    fn what_tmux_reads_in_a_target_becomes_an_underscore() {
+        assert_eq!(
+            TerminalName::for_directory(Path::new("/project/v0.13:fix")),
+            TerminalName::new("v0_13_fix")
+        );
+    }
+
+    #[test]
+    fn a_name_that_is_free_is_kept() {
+        let name = TerminalName::new("fix-login");
+
+        assert_eq!(name.free_among(&BTreeSet::new()), name);
+    }
+
+    #[test]
+    fn a_name_that_is_taken_gets_the_first_free_number() {
+        let taken = BTreeSet::from([
+            TerminalName::new("fix-login"),
+            TerminalName::new("fix-login-2"),
+        ]);
+
+        assert_eq!(
+            TerminalName::new("fix-login").free_among(&taken),
+            TerminalName::new("fix-login-3")
+        );
+    }
+}

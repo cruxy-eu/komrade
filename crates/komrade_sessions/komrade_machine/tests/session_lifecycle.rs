@@ -14,6 +14,7 @@ async fn start_list_remove() {
     // Start
     let start_result = client
         .start_session("implement feature x", StartSessionOpts::default())
+        .await
         .expect("Failed to start session");
 
     let session_id = start_result.session.id.clone();
@@ -33,6 +34,7 @@ async fn start_list_remove() {
             session_id.as_str(),
             RemoveSessionOpts::default().force(true),
         )
+        .await
         .expect("Failed to remove session");
 
     // Verify cleanup

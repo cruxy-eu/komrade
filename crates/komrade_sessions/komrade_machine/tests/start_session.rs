@@ -6,13 +6,14 @@ use common::TempRepo;
 use komrade_machine::StartSessionOpts;
 use komrade_machine::config::{BranchConfig, OnConflict};
 
-#[test]
-fn creates_worktree() {
+#[tokio::test]
+async fn creates_worktree() {
     let repo = TempRepo::new();
     let client = repo.client().build();
 
     let result = client
         .start_session("add user authentication", StartSessionOpts::default())
+        .await
         .expect("Failed to start session");
 
     assert!(
@@ -29,13 +30,14 @@ fn creates_worktree() {
     );
 }
 
-#[test]
-fn creates_branch() {
+#[tokio::test]
+async fn creates_branch() {
     let repo = TempRepo::new();
     let client = repo.client().build();
 
     let result = client
         .start_session("fix api bug", StartSessionOpts::default())
+        .await
         .expect("Failed to start session");
 
     assert!(
@@ -45,8 +47,8 @@ fn creates_branch() {
     );
 }
 
-#[test]
-fn with_explicit_branch() {
+#[tokio::test]
+async fn with_explicit_branch() {
     let repo = TempRepo::new();
     let client = repo.client().build();
 
@@ -55,14 +57,15 @@ fn with_explicit_branch() {
             "custom work",
             StartSessionOpts::default().branch("custom/my-feature"),
         )
+        .await
         .expect("Failed to start session");
 
     assert_eq!(result.session.branch, "custom/my-feature");
     assert!(repo.branch_exists("custom/my-feature"));
 }
 
-#[test]
-fn branch_conflict_suffix() {
+#[tokio::test]
+async fn branch_conflict_suffix() {
     let repo = TempRepo::new();
     let client = repo
         .client()
@@ -74,16 +77,19 @@ fn branch_conflict_suffix() {
 
     let result1 = client
         .start_session("work 1", StartSessionOpts::default().branch("test-branch"))
+        .await
         .expect("Failed to start session 1");
     assert_eq!(result1.session.branch, "test-branch");
 
     let result2 = client
         .start_session("work 2", StartSessionOpts::default().branch("test-branch"))
+        .await
         .expect("Failed to start session 2");
     assert_eq!(result2.session.branch, "test-branch-2");
 
     let result3 = client
         .start_session("work 3", StartSessionOpts::default().branch("test-branch"))
+        .await
         .expect("Failed to start session 3");
     assert_eq!(result3.session.branch, "test-branch-3");
 
@@ -92,21 +98,24 @@ fn branch_conflict_suffix() {
     assert!(repo.branch_exists("test-branch-3"));
 }
 
-#[test]
-fn multiple_sessions() {
+#[tokio::test]
+async fn multiple_sessions() {
     let repo = TempRepo::new();
     let client = repo.client().build();
 
     let result1 = client
         .start_session("fix bug 1", StartSessionOpts::default())
+        .await
         .expect("Failed to start session 1");
 
     let result2 = client
         .start_session("fix bug 2", StartSessionOpts::default())
+        .await
         .expect("Failed to start session 2");
 
     let result3 = client
         .start_session("fix bug 3", StartSessionOpts::default())
+        .await
         .expect("Failed to start session 3");
 
     assert!(result1.session.path.exists());

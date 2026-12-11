@@ -15,7 +15,9 @@ use komrade_api_spec::{
 };
 use komrade_github::{GhCli, PullRequest, PullRequestSource, PullRequestState, PullRequests};
 use komrade_machine::workspace::{Workspace, WorkspaceCache, WorkspaceWorktree};
-use komrade_machine::{Client, DefaultContext, ListSessionsOpts, Pty, PtyBackend, SessionEntry};
+use komrade_machine::{
+    Client, DefaultContext, ListSessionsOpts, Pty, PtyBackend, SessionEntry, SessionOnMachine,
+};
 use komrade_tmux::TmuxSession;
 
 use crate::error::IntoServerError;
@@ -281,11 +283,11 @@ impl OverviewOps for CoreOverview {
                 let mut session_names = Vec::new();
                 for entry in entries {
                     let session = &entry.session;
-                    session_names.push(session.pty_name());
+                    session_names.push(session.pty());
                     let live = !session.is_stale()
                         && client
                             .pty()
-                            .and_then(|backend| backend.connect(&session.pty_name()).ok())
+                            .and_then(|backend| backend.connect(&session.pty()).ok())
                             .is_some_and(|pty| pty.is_alive().unwrap_or(false));
                     unscanned.push(Self::session_worktree(&entry));
                     sessions

@@ -22,6 +22,7 @@ komrade_workspace_sqlite.workspace = true
 komrade_dirs.workspace = true
 komrade-api-client.workspace = true
 komrade_machine.workspace = true
+komrade_session.workspace = true
 komrade-net.workspace = true
 gethostname.workspace = true
 komrade_git.workspace = true

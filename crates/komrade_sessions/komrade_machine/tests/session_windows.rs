@@ -2,12 +2,14 @@
 
 mod common;
 
+use komrade_machine::SessionOnMachine;
+
 use common::TempRepo;
 use komrade_machine::StartSessionOpts;
 use komrade_pty::{PtyBackend, PtyWindow, WindowState};
 
-#[test]
-fn starting_again_with_the_same_owner_returns_the_existing_session() {
+#[tokio::test]
+async fn starting_again_with_the_same_owner_returns_the_existing_session() {
     let repo = TempRepo::new();
     let client = repo.client().build();
 
@@ -16,6 +18,7 @@ fn starting_again_with_the_same_owner_returns_the_existing_session() {
             "fix the login bug",
             StartSessionOpts::default().owner("issue/42"),
         )
+        .await
         .expect("Failed to start session");
     assert!(first.created);
 
@@ -24,22 +27,30 @@ fn starting_again_with_the_same_owner_returns_the_existing_session() {
             "fix the login bug",
             StartSessionOpts::default().owner("issue/42"),
         )
+        .await
         .expect("Failed to start session");
     assert!(!again.created);
     assert_eq!(again.session.id, first.session.id);
     assert_eq!(client.pty().unwrap().spawns().len(), 1);
 
-    let found = client.find_session_by_owner("issue/42").unwrap();
+    let found = client.find_session_by_owner("issue/42").await.unwrap();
     assert_eq!(found.map(|s| s.id), Some(first.session.id));
-    assert!(client.find_session_by_owner("issue/7").unwrap().is_none());
+    assert!(
+        client
+            .find_session_by_owner("issue/7")
+            .await
+            .unwrap()
+            .is_none()
+    );
 }
 
-#[test]
-fn a_command_runs_in_a_window_and_reports_its_exit() {
+#[tokio::test]
+async fn a_command_runs_in_a_window_and_reports_its_exit() {
     let repo = TempRepo::new();
     let client = repo.client().build();
     let session = client
         .start_session("run tests", StartSessionOpts::default())
+        .await
         .expect("Failed to start session")
         .session;
 
@@ -49,7 +60,7 @@ fn a_command_runs_in_a_window_and_reports_its_exit() {
     client
         .pty()
         .unwrap()
-        .set_window_state(&session.pty_name(), "testing", WindowState::Exited(0));
+        .set_window_state(&session.pty(), "testing", WindowState::Exited(0));
     client
         .rename_session_window(&session, "testing", "testing-1")
         .unwrap();
@@ -66,15 +77,16 @@ fn a_command_runs_in_a_window_and_reports_its_exit() {
     assert!(client.session_windows(&session).unwrap().is_empty());
 }
 
-#[test]
-fn running_in_a_gone_session_restarts_it_first() {
+#[tokio::test]
+async fn running_in_a_gone_session_restarts_it_first() {
     let repo = TempRepo::new();
     let client = repo.client().build();
     let session = client
         .start_session("restart me", StartSessionOpts::default())
+        .await
         .expect("Failed to start session")
         .session;
-    client.pty().unwrap().mark_dead(&session.pty_name());
+    client.pty().unwrap().mark_dead(&session.pty());
     assert!(client.session_windows(&session).unwrap().is_empty());
 
     client.run_in_session(&session, "coding", "claude").unwrap();
@@ -82,8 +94,8 @@ fn running_in_a_gone_session_restarts_it_first() {
     assert_eq!(client.pty().unwrap().spawns().len(), 2);
 }
 
-#[test]
-fn an_orphaned_session_keeps_running_without_its_owner() {
+#[tokio::test]
+async fn an_orphaned_session_keeps_running_without_its_owner() {
     let repo = TempRepo::new();
     let client = repo.client().build();
     let session = client
@@ -91,12 +103,19 @@ fn an_orphaned_session_keeps_running_without_its_owner() {
             "fix the login bug",
             StartSessionOpts::default().owner("issue/42"),
         )
+        .await
         .expect("Failed to start session")
         .session;
 
-    let orphaned = client.orphan_session(&session).unwrap();
+    let orphaned = client.orphan_session(&session).await.unwrap();
 
     assert_eq!(orphaned.owner, None);
-    assert!(client.find_session_by_owner("issue/42").unwrap().is_none());
-    assert!(client.pty().unwrap().connect(&session.pty_name()).is_ok());
+    assert!(
+        client
+            .find_session_by_owner("issue/42")
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(client.pty().unwrap().connect(&session.pty()).is_ok());
 }

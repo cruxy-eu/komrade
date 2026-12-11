@@ -4,13 +4,17 @@ use crate::worktree::WorktreeManager;
 use komrade_dirs::KomradeDirs;
 use komrade_git::{GitBackend, GitoxideBackend};
 use komrade_pty::PtyBackend;
+use komrade_session::SessionStore;
+use komrade_session_files::SessionFiles;
 use std::sync::Arc;
 
-pub use crate::lobby::Lobby;
+mod run;
+
+pub use komrade_session::{Caller, Lobby};
+
 mod remove;
 pub use remove::{
-    Caller, RemoveSessionError, RemoveSessionInfo, RemoveSessionOpts, RemoveSessionOutput,
-    SessionInfo,
+    RemoveSessionError, RemoveSessionInfo, RemoveSessionOpts, RemoveSessionOutput, SessionInfo,
 };
 
 mod stop;
@@ -26,7 +30,6 @@ mod prune;
 pub use prune::{PruneSessionsError, PruneSessionsOpts, PruneSessionsOutput};
 
 mod start;
-pub(crate) use start::free_pty_name;
 pub use start::{StartSessionError, StartSessionOpts, StartSessionOutput};
 
 mod open;
@@ -43,10 +46,10 @@ pub use orphan::OrphanSessionError;
 
 use komrade_tmux::{TmuxContext, TmuxPtyBackend};
 
-/// Type alias for session confirmation callback.
-type SessionConfirmFn = Box<dyn FnOnce(&RemoveSessionInfo) -> bool>;
-/// Type alias for sessions list confirmation callback.
-type SessionsConfirmFn = Box<dyn FnOnce(&[Session]) -> bool>;
+/// Asks whether to remove a session.
+type SessionConfirmFn = Box<dyn FnOnce(&RemoveSessionInfo) -> bool + Send>;
+/// Asks whether to forget sessions.
+type SessionsConfirmFn = Box<dyn FnOnce(&[Session]) -> bool + Send>;
 
 #[derive(thiserror::Error, Debug)]
 pub enum ClientError {
@@ -84,12 +87,12 @@ pub struct SessionsUnavailable;
 #[error("worktrees not available")]
 pub struct WorktreesUnavailable;
 
-/// Default context: real git, the file registry, and sessions as tmux
-/// sessions on the default tmux server.
+/// Default context: real git, the records of the sessions in files, and
+/// their terminals as tmux sessions on the default tmux server.
 pub struct DefaultContext {
     config: Config,
     git: Option<GitoxideBackend>,
-    sessions: Registry,
+    sessions: SessionFiles,
     pty: Option<TmuxPtyBackend<TmuxContext>>,
 }
 
@@ -117,7 +120,7 @@ impl DefaultContext {
         git: Option<GitoxideBackend>,
     ) -> Result<Self, ClientError> {
         let sessions =
-            Registry::with_path(dirs.sessions()).or_raise(|| ClientError::SessionStoreFailed)?;
+            SessionFiles::open(dirs.sessions()).or_raise(|| ClientError::SessionStoreFailed)?;
         let tmux = Arc::new(TmuxContext::new(config.tmux.clone()));
         let pty = Some(TmuxPtyBackend::new(tmux));
 
@@ -132,7 +135,7 @@ impl DefaultContext {
 
 impl Context for DefaultContext {
     type Git = GitoxideBackend;
-    type Sessions = Registry;
+    type Sessions = SessionFiles;
     type Pty = TmuxPtyBackend<TmuxContext>;
 
     fn config(&self) -> &Config {
@@ -143,7 +146,7 @@ impl Context for DefaultContext {
         self.git.as_ref().ok_or(GitUnavailable.into())
     }
 
-    fn sessions(&self) -> &Registry {
+    fn sessions(&self) -> &SessionFiles {
         &self.sessions
     }
 
@@ -225,75 +228,50 @@ impl<C: Context> Client<C> {
 
     /// Start a new session.
     ///
-    /// This is the main entry point for creating a new komrade session. It performs
-    /// the following steps in order:
-    ///
-    /// 1. **Branch resolution** — Derives a branch name from the `prompt` using
-    ///    [`BranchNameBuilder`](crate::branch::BranchNameBuilder), or uses `opts.branch`
-    ///    if provided explicitly. Branch conflicts are resolved according to
-    ///    [`OnConflict`](crate::config::OnConflict) (suffix or error).
-    /// 2. **Worktree creation** — Creates a new git worktree via [`WorktreeManager`],
-    ///    including copying any configured files (e.g. `.env`, `node_modules`).
-    /// 3. **Session persistence** — Saves a [`Session`] record to the [`SessionStore`]
-    ///    with the worktree path, branch name, prompt, and source path.
-    /// 4. **PTY** — Starts the session's shell as a detached tmux session named after
-    ///    the worktree (with a numeric suffix if that name is taken) and stores the name.
-    /// 5. **Switch** (optional) — If `opts.switch` is true, switches the active tmux
-    ///    client to the new session.
-    ///
-    /// # Errors
-    ///
-    /// - [`StartSessionError::GitRequired`] — No git repository available.
-    /// - [`StartSessionError::WorktreeFailed`] — Worktree or branch creation failed.
-    /// - [`StartSessionError::SessionFailed`] — Failed to persist the session.
-    pub fn start_session(
+    /// 1. **Owner** — When `opts.owner` names a session whose directory is
+    ///    there, that session is returned, and nothing is made.
+    /// 2. **Branch and worktree** — Derives a branch name from the `prompt`
+    ///    (or uses `opts.branch`) and creates its worktree. Git's part, which
+    ///    moves to the workspaces in step A4.
+    /// 3. **Session** — The sessions keep it, start its terminal, named after
+    ///    the worktree (with a number when that name is taken), and switch the
+    ///    client to it when `opts.switch` asks.
+    pub async fn start_session(
         &self,
         prompt: &str,
         opts: StartSessionOpts,
-    ) -> Result<StartSessionOutput, StartSessionError> {
-        start::start_session(&self.context, prompt, opts)
+    ) -> std::result::Result<StartSessionOutput, StartSessionError> {
+        start::start_session(&self.context, prompt, opts).await
     }
 
-    /// List sessions from the registry.
-    ///
-    /// Returns all sessions, optionally filtering out stale ones (sessions whose
-    /// worktree path no longer exists on disk) via `opts.include_stale`.
-    /// By default, stale sessions are included.
-    ///
-    /// Sessions are sorted by creation time, newest first.
+    /// List the sessions, the newest first, with their status checks.
     pub async fn list_sessions(
         &self,
         opts: ListSessionsOpts,
-    ) -> Result<Vec<SessionEntry>, ListSessionsError> {
+    ) -> std::result::Result<Vec<SessionEntry>, ListSessionsError> {
         list::list_sessions(&self.context, opts).await
     }
 
-    /// Open an existing session by query.
-    ///
-    /// Looks up a session by `query` (which can match against session ID, ID prefix,
-    /// directory name, branch name, or prompt words — see [`SessionMatch`]), restarts
-    /// its tmux session if it is gone, and then either switches the active tmux client
-    /// to it or attaches the current terminal, per [`OpenSessionOpts::mode`].
-    ///
-    /// # Errors
-    ///
-    /// - [`OpenSessionError::NotFound`] — No session matches the query.
-    /// - [`OpenSessionError::Ambiguous`] — Multiple sessions match.
-    /// - [`OpenSessionError::Stale`] — The matched session's worktree no longer exists.
-    /// - [`OpenSessionError::PtyUnavailable`] — No PTY backend.
-    /// - [`OpenSessionError::RespawnPtyFailed`] — The session was gone and restarting it failed.
-    /// - [`OpenSessionError::SwitchFailed`] / [`OpenSessionError::AttachFailed`] — Showing it failed.
-    pub fn open_session(
+    /// Open the one session that `query` matches (its ID or the start of it,
+    /// its directory, its branch, or words of its prompt; see
+    /// [`SessionMatch`]), starting its terminal again when it is down, and
+    /// switch the client to it or attach this terminal, per
+    /// [`OpenSessionOpts::mode`].
+    pub async fn open_session(
         &self,
         query: &str,
         opts: OpenSessionOpts,
-    ) -> Result<OpenSessionOutput, OpenSessionError> {
-        open::open_session(&self.context, query, opts)
+    ) -> std::result::Result<OpenSessionOutput, OpenSessionError> {
+        open::open_session(&self.context, query, opts).await
     }
 
-    /// The live session started with `owner` (see [`StartSessionOpts::owner`]), if any.
-    pub fn find_session_by_owner(&self, owner: &str) -> Result<Option<Session>, StartSessionError> {
-        start::find_by_owner(&self.context, owner)
+    /// The session started with `owner` (see [`StartSessionOpts::owner`])
+    /// whose directory is there, if any.
+    pub async fn find_session_by_owner(
+        &self,
+        owner: &str,
+    ) -> std::result::Result<Option<Session>, StartSessionError> {
+        start::find_by_owner(&self.context, owner).await
     }
 
     /// The windows of `session`, each running or finished; empty if its tmux
@@ -301,7 +279,7 @@ impl<C: Context> Client<C> {
     pub fn session_windows(
         &self,
         session: &Session,
-    ) -> Result<Vec<komrade_pty::PtyWindow>, SessionWindowError> {
+    ) -> std::result::Result<Vec<komrade_pty::PtyWindow>, SessionWindowError> {
         windows::windows(&self.context, session)
     }
 
@@ -312,7 +290,7 @@ impl<C: Context> Client<C> {
         session: &Session,
         window: &str,
         cmd: &str,
-    ) -> Result<(), SessionWindowError> {
+    ) -> std::result::Result<(), SessionWindowError> {
         windows::run(&self.context, session, window, cmd)
     }
 
@@ -321,7 +299,7 @@ impl<C: Context> Client<C> {
         &self,
         session: &Session,
         window: &str,
-    ) -> Result<(), SessionWindowError> {
+    ) -> std::result::Result<(), SessionWindowError> {
         windows::kill(&self.context, session, window)
     }
 
@@ -331,84 +309,71 @@ impl<C: Context> Client<C> {
         session: &Session,
         window: &str,
         to: &str,
-    ) -> Result<(), SessionWindowError> {
+    ) -> std::result::Result<(), SessionWindowError> {
         windows::rename(&self.context, session, window, to)
     }
 
     /// Orphan `session`: clear its owner, so it lives on as a plain session
     /// that its former owner no longer manages. It keeps running.
-    pub fn orphan_session(&self, session: &Session) -> Result<Session, OrphanSessionError> {
-        orphan::orphan(&self.context, session)
+    pub async fn orphan_session(
+        &self,
+        session: &Session,
+    ) -> std::result::Result<Session, OrphanSessionError> {
+        orphan::orphan(&self.context, session).await
     }
 
-    /// Prune stale sessions.
+    /// Forget the sessions whose directory is gone, and end their terminals.
     ///
-    /// Finds all sessions whose worktree path no longer exists on disk and removes
-    /// them from the registry, killing their tmux sessions if still running.
-    ///
-    /// Supports dry-run mode (`opts.dry_run`) which identifies stale sessions without
-    /// actually removing them, and an optional confirmation callback (`opts.confirm`)
-    /// that receives the list of stale sessions before deletion proceeds.
-    ///
-    /// Returns the list of pruned (or would-be-pruned) sessions.
-    pub fn prune_sessions(
+    /// `opts.dry_run` only says which; `opts.confirm` is asked first, with
+    /// them.
+    pub async fn prune_sessions(
         &self,
         opts: PruneSessionsOpts,
-    ) -> Result<PruneSessionsOutput, PruneSessionsError> {
-        prune::prune_sessions(&self.context, opts)
+    ) -> std::result::Result<PruneSessionsOutput, PruneSessionsError> {
+        prune::prune_sessions(&self.context, opts).await
     }
 
-    /// Remove a session by query.
+    /// The one session that `query` matches, as
+    /// [`remove_session`](Self::remove_session) finds it.
+    pub async fn find_session(
+        &self,
+        query: &str,
+    ) -> std::result::Result<Session, RemoveSessionError> {
+        remove::find_session(&self.context, query).await
+    }
+
+    /// Remove the one session that `query` matches (as
+    /// [`open_session`](Self::open_session) matches):
     ///
-    /// Looks up a session by `query` (same matching as [`open_session`](Self::open_session))
-    /// and performs a full teardown:
-    ///
-    /// 1. **Safety checks** — Unless `opts.force` is true, checks for uncommitted changes
-    ///    and unpushed commits in the worktree, refusing to remove if either is found.
-    /// 2. **Worktree removal** — Removes the git worktree (and its branch) via
-    ///    `git worktree remove`. Skipped for stale sessions.
-    /// 3. **Registry cleanup** — Removes the session record from the [`SessionStore`].
-    ///
-    /// An optional confirmation callback (`opts.confirm`) is called before any
-    /// destructive action takes place.
-    ///
-    /// # Errors
-    ///
-    /// - [`RemoveSessionError::NotFound`] — No session matches the query.
-    /// - [`RemoveSessionError::Ambiguous`] — Multiple sessions match.
-    /// - [`RemoveSessionError::Cancelled`] — Confirmation callback returned false.
-    /// - [`RemoveSessionError::UncommittedChanges`] — Worktree has uncommitted changes
-    ///   (use `force` to override).
-    /// - [`RemoveSessionError::UnpushedCommits`] — Worktree has unpushed commits
-    ///   (use `force` to override).
-    /// - [`RemoveSessionError::GitRequired`] — No git repository available (non-stale only).
-    /// - [`RemoveSessionError::WorktreeFailed`] — Git worktree removal failed.
-    pub fn remove_session(
+    /// 1. **Confirmation** — `opts.confirm`, when given, is asked first.
+    /// 2. **Safety checks** — Unless `opts.force`, refuses when its worktree has
+    ///    uncommitted changes or unpushed commits.
+    /// 3. **Worktree** — Removes it. Skipped when its directory is gone.
+    /// 4. **Session** — The sessions forget it, and end its terminal last,
+    ///    sending the caller to the lobby first when they are in it.
+    pub async fn remove_session(
         &self,
         query: &str,
         opts: RemoveSessionOpts,
-    ) -> Result<RemoveSessionOutput, RemoveSessionError> {
-        remove::remove_session(&self.context, query, opts)
+    ) -> std::result::Result<RemoveSessionOutput, RemoveSessionError> {
+        remove::remove_session(&self.context, query, opts).await
     }
 
     /// The komrade session the caller is in; what [`Self::stop_session`]
     /// stops. Its worktree is where git should be opened to stop it.
-    pub fn session_of(&self, caller: &Caller) -> Result<Session, StopSessionError> {
-        stop::session_of(&self.context, caller)
+    pub async fn session_of(
+        &self,
+        caller: &Caller,
+    ) -> std::result::Result<Session, StopSessionError> {
+        stop::session_of(&self.context, caller).await
     }
 
     /// Remove the session the caller is in, and send them to the lobby.
-    ///
-    /// # Errors
-    ///
-    /// - [`StopSessionError::OutsideAnySession`] — The caller is in no PTY session.
-    /// - [`StopSessionError::NotAKomradeSession`] — The caller's session is none of komrade's.
-    /// - [`StopSessionError::Cancelled`] — Work would be lost and the answer was no.
-    pub fn stop_session(
+    pub async fn stop_session(
         &self,
         opts: StopSessionOpts,
-    ) -> Result<StopSessionOutput, StopSessionError> {
-        stop::stop_session(&self.context, opts)
+    ) -> std::result::Result<StopSessionOutput, StopSessionError> {
+        stop::stop_session(&self.context, opts).await
     }
 
     /// Bring the local `branch` of this repository up to its remote: pulled

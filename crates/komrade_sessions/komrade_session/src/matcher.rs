@@ -1,4 +1,4 @@
-use super::Session;
+use crate::session::Session;
 
 /// Extension trait for matching sessions by query
 pub trait SessionMatch {
@@ -134,6 +134,7 @@ mod tests {
                 .path(format!("/project/{}", self.dir))
                 .branch(self.branch)
                 .prompt(self.prompt)
+                .created_at(chrono::DateTime::UNIX_EPOCH)
                 .build()
         }
     }
@@ -899,6 +900,7 @@ mod tests {
             .path("/project/foo")
             .branch("feat/foo")
             .prompt("")
+            .created_at(chrono::DateTime::UNIX_EPOCH)
             .build();
         let sessions = [session];
 
@@ -1017,6 +1019,7 @@ mod proptests {
                     .path("/project/test-dir")
                     .branch("feat/test")
                     .prompt("test prompt")
+                    .created_at(chrono::DateTime::UNIX_EPOCH)
                     .build()];
 
             // Should not panic
@@ -1032,6 +1035,7 @@ mod proptests {
                     .path("/project/test-dir")
                     .branch("feat/test")
                     .prompt("test prompt")
+                    .created_at(chrono::DateTime::UNIX_EPOCH)
                     .build(),
             ];
 
@@ -1052,6 +1056,7 @@ mod proptests {
                 .path(format!("/project/{}", dir))
                 .branch(branch.as_str())
                 .prompt(prompt.as_str())
+                .created_at(chrono::DateTime::UNIX_EPOCH)
                 .build();
             let sessions = [session];
 
@@ -1073,6 +1078,7 @@ mod proptests {
                 .path(format!("/project/{}", dir))
                 .branch(branch.as_str())
                 .prompt(prompt.as_str())
+                .created_at(chrono::DateTime::UNIX_EPOCH)
                 .build();
             let sessions = [session];
 
@@ -1097,6 +1103,7 @@ mod proptests {
                 .path(format!("/project/{}", dir))
                 .branch("feat/test")
                 .prompt("test")
+                .created_at(chrono::DateTime::UNIX_EPOCH)
                 .build();
             let sessions = [session];
 
@@ -1125,6 +1132,7 @@ mod proptests {
                 .path(format!("/project/{}", dir))
                 .branch("feat/test")
                 .prompt("test")
+                .created_at(chrono::DateTime::UNIX_EPOCH)
                 .build();
             let sessions = [session];
 
@@ -1148,6 +1156,7 @@ mod proptests {
                 .path(format!("/project/{}", query))
                 .branch("feat/test")
                 .prompt("test")
+                .created_at(chrono::DateTime::UNIX_EPOCH)
                 .build();
             let sessions = [session];
 
@@ -1173,6 +1182,7 @@ mod proptests {
                 .path(format!("/project/{}", dir))
                 .branch(branch.as_str())
                 .prompt(prompt.as_str())
+                .created_at(chrono::DateTime::UNIX_EPOCH)
                 .build();
             let sessions = [session];
 
@@ -1191,6 +1201,7 @@ mod proptests {
                 .path(format!("/project/{}", dir))
                 .branch("feat/test")
                 .prompt("test")
+                .created_at(chrono::DateTime::UNIX_EPOCH)
                 .build();
             let sessions = [session];
 

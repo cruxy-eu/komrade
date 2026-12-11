@@ -85,6 +85,8 @@ komrade_hq_shell = { path = "crates/komrade_hq/komrade_hq_shell" }
 komrade_hq_theme = { path = "crates/komrade_hq/komrade_hq_theme" }
 komrade_dirs = { path = "crates/komrade_dirs" }
 komrade_session = { path = "crates/komrade_sessions/komrade_session" }
+komrade_session_files = { path = "crates/komrade_sessions/komrade_session_files" }
+komrade_session_conformance = { path = "crates/komrade_sessions/komrade_session_conformance" }
 komrade-session-picker = { path = "crates/komrade-session-picker" }
 komrade_review = { path = "crates/komrade_review/komrade_review" }
 komrade_review_api = { path = "crates/komrade_review/komrade_review_api" }

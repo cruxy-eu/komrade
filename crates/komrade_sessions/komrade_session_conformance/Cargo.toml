@@ -1,0 +1,20 @@
+[package]
+name = "komrade_session_conformance"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "What every store of the sessions does, as one check"
+
+[dependencies]
+komrade_session.workspace = true
+chrono.workspace = true
+
+[dev-dependencies]
+komrade_session = { workspace = true, features = ["memory"] }
+tokio = { workspace = true, features = ["macros", "rt"] }
+
+[package.metadata.komrade]
+group = "komrade_sessions"
+test_support = true

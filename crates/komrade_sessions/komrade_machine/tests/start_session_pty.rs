@@ -7,45 +7,61 @@ use komrade_machine::StartSessionOpts;
 use komrade_machine::client::Context;
 use komrade_machine::prelude::*;
 
-#[test]
-fn start_spawns_a_pty_named_after_the_worktree() {
+#[tokio::test]
+async fn start_spawns_a_pty_named_after_the_worktree() {
     let repo = TempRepo::new();
     let client = repo.client().build();
 
     let result = client
         .start_session("add user auth", StartSessionOpts::default())
+        .await
         .expect("Failed to start session");
 
     let pty = client.pty().unwrap();
-    assert_eq!(pty.spawns(), vec![result.session.default_pty_name()]);
+    assert_eq!(
+        pty.spawns(),
+        vec![komrade_pty::PtyName::new(
+            result.session.dir_name().unwrap()
+        )]
+    );
 }
 
-#[test]
-fn start_persists_the_pty_name_on_the_session() {
+#[tokio::test]
+async fn start_persists_the_pty_name_on_the_session() {
     let repo = TempRepo::new();
     let client = repo.client().build();
 
     let result = client
         .start_session("persist name test", StartSessionOpts::default())
+        .await
         .expect("Failed to start session");
 
     let stored = client
         .context()
         .sessions()
-        .get(result.session.id.as_str())
+        .load()
+        .await
         .unwrap()
+        .into_iter()
+        .find(|stored| stored.id.as_str() == result.session.id.as_str())
         .expect("Session not found in store");
 
-    assert_eq!(stored.pty_name, Some(result.session.default_pty_name()));
+    assert_eq!(
+        stored.terminal,
+        Some(komrade_session::TerminalName::for_directory(
+            &result.session.path
+        ))
+    );
 }
 
-#[test]
-fn start_switches_only_when_asked() {
+#[tokio::test]
+async fn start_switches_only_when_asked() {
     let repo = TempRepo::new();
     let client = repo.client().build();
 
     client
         .start_session("background session", StartSessionOpts::default())
+        .await
         .expect("Failed to start session");
     assert!(client.pty().unwrap().switches().is_empty());
 
@@ -54,9 +70,7 @@ fn start_switches_only_when_asked() {
             "foreground session",
             StartSessionOpts::default().switch(true),
         )
+        .await
         .expect("Failed to start session");
-    assert_eq!(
-        client.pty().unwrap().switches(),
-        vec![result.session.pty_name()]
-    );
+    assert_eq!(client.pty().unwrap().switches(), vec![result.session.pty()]);
 }

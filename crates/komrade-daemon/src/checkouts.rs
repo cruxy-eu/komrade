@@ -758,13 +758,14 @@ mod tests {
                 .path(&path)
                 .branch("feature/one")
                 .prompt("one")
+                .created_at(chrono::DateTime::UNIX_EPOCH)
         };
         let entry = |session| SessionEntry {
             session,
             checks: Vec::new(),
         };
 
-        let named = living(&entry(started().pty_name("gmq/one").build())).unwrap();
+        let named = living(&entry(started().terminal("gmq/one").build())).unwrap();
         let unnamed = living(&entry(started().build())).unwrap();
 
         assert_eq!(named.name, "gmq/one");

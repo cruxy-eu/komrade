@@ -35,7 +35,7 @@ const EXN: &str = "exn";
 /// A crate leaves it when the step of the plan that rewrites it drops `exn`, or when the crate is removed.
 ///
 /// `komrade` names `exn` through the prelude of `komrade_machine`, and every other crate depends on it.
-pub const STILL_ON_EXN: [&str; 25] = [
+pub const STILL_ON_EXN: [&str; 24] = [
     "komrade",
     "komrade-agent",
     "komrade-daemon",
@@ -56,7 +56,6 @@ pub const STILL_ON_EXN: [&str; 25] = [
     "komrade_review_github",
     "komrade_review_memory",
     "komrade_review_server",
-    "komrade_session",
     "komrade_sessions_client",
     "komrade_sessions_server",
     "komrade_tmux",

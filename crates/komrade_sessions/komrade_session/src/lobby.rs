@@ -1,14 +1,15 @@
-//! The lobby, where komrade sends a user whose session it removed, and
-//! what its status line says. Choosing the words is sans-IO: the moment is
-//! handed in.
+//! The lobby, where komrade sends me when it ends the session I am in, and
+//! what its status line says. The moment is handed in.
 
-use chrono::{DateTime, FixedOffset, Timelike};
-use komrade_pty::PtyName;
 use std::path::PathBuf;
 
-/// The PTY session komrade sends a user to when the session they were in
-/// is removed: it runs `command` (the session picker) in `cwd`, and ends
-/// when the command does.
+use chrono::{DateTime, FixedOffset, Timelike};
+
+use crate::terminal::TerminalName;
+
+/// The terminal komrade sends me to when it ends the session I am in:
+/// it runs `command` (the session picker) in `cwd`, and ends when the
+/// command does.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Lobby {
     pub command: String,
@@ -19,8 +20,8 @@ impl Lobby {
     /// The lobby's name. A worktree's session is named after its directory,
     /// with its project in front, so only a directory of this name outside
     /// every project would give one the same.
-    pub fn name() -> PtyName {
-        PtyName::new("komrade-lobby")
+    pub fn name() -> TerminalName {
+        TerminalName::new("komrade-lobby")
     }
 }
 
@@ -86,7 +87,11 @@ impl Bulletin {
     /// The bulletin for the removal of `removed` at `now`, when
     /// `started_today` of the sessions still in the registry were started
     /// on the day of `now`.
-    pub fn of_removal(removed: &PtyName, now: DateTime<FixedOffset>, started_today: usize) -> Self {
+    pub fn of_removal(
+        removed: &TerminalName,
+        now: DateTime<FixedOffset>,
+        started_today: usize,
+    ) -> Self {
         let message = Self::LIQUIDATIONS[Self::pick(now.timestamp(), Self::LIQUIDATIONS.len())]
             .replace("{}", removed.as_str());
         let slogan = Self::slogan_of_the_day(now);
@@ -157,7 +162,7 @@ mod tests {
     fn the_bulletin_names_the_session_the_shift_the_slogan_and_the_day_s_count() {
         let now = at("2026-12-10T09:15:00+01:00");
 
-        let bulletin = Bulletin::of_removal(&PtyName::new("gmq/fix-foo"), now, 3);
+        let bulletin = Bulletin::of_removal(&TerminalName::new("gmq/fix-foo"), now, 3);
 
         assert_eq!(bulletin.lines.len(), 2);
         assert!(bulletin.lines[0].starts_with("☀ ═══ KOMRADE · MORNING SHIFT ═══  "));
@@ -176,7 +181,7 @@ mod tests {
         let messages: std::collections::HashSet<_> = (0..5)
             .map(|second| {
                 let now = at(&format!("2026-12-10T09:15:0{second}+01:00"));
-                Bulletin::of_removal(&PtyName::new("gmq/fix-foo"), now, 0).lines[0].clone()
+                Bulletin::of_removal(&TerminalName::new("gmq/fix-foo"), now, 0).lines[0].clone()
             })
             .collect();
 

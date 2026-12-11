@@ -219,8 +219,8 @@ impl SessionsOps for CoreSessions {
                     mode: OpenMode::Switch,
                     focus_terminal: true,
                 };
-                client
-                    .open_session(&id, opts)
+                tokio::runtime::Handle::current()
+                    .block_on(client.open_session(&id, opts))
                     .map(|_| ())
                     .map_err(IntoServerError::into_server_error)
             })
@@ -246,8 +246,8 @@ impl SessionsOps for CoreSessions {
                     confirm: None,
                     caller: Caller::Elsewhere,
                 };
-                client
-                    .remove_session(&id, opts)
+                tokio::runtime::Handle::current()
+                    .block_on(client.remove_session(&id, opts))
                     .map(|_| ())
                     .map_err(IntoServerError::into_server_error)
             })

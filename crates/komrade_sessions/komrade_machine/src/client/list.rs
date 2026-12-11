@@ -1,8 +1,9 @@
 //! List sessions.
+use komrade_session::{Session, TerminalState};
+
 use crate::client::Context;
-use crate::prelude::*;
+use crate::client::run::Run;
 use crate::status::{CheckResult, CheckStatus, GitDiffStats, StatusValue};
-use komrade_pty::{Pty, PtyBackend};
 
 /// Options for listing sessions.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -33,8 +34,10 @@ pub struct ListSessionsOutput {
 }
 
 #[derive(thiserror::Error, Debug, Clone, PartialEq, Eq, Hash)]
-#[error("Failed to list sessions")]
-pub struct ListSessionsError;
+#[error("the sessions could not be read: {reason}")]
+pub struct ListSessionsError {
+    pub reason: String,
+}
 
 /// List sessions with status checks.
 ///
@@ -43,11 +46,19 @@ pub(in crate::client) async fn list_sessions<C: Context>(
     context: &C,
     opts: ListSessionsOpts,
 ) -> Result<Vec<SessionEntry>, ListSessionsError> {
-    let list_opts = ListOpts::new().include_stale(opts.include_stale);
-    let sessions = context
-        .sessions()
-        .list(list_opts)
-        .or_raise(|| ListSessionsError)?;
+    let run = Run::load(context)
+        .await
+        .map_err(|error| ListSessionsError {
+            reason: error.reason,
+        })?;
+    let state = |session: &Session| run.sessions.state_of(session);
+    let sessions: Vec<Session> = run
+        .sessions
+        .records()
+        .iter()
+        .filter(|session| opts.include_stale || state(session) != TerminalState::Gone)
+        .cloned()
+        .collect();
 
     if opts.skip_checks || context.git().is_err() {
         return Ok(sessions
@@ -65,7 +76,7 @@ pub(in crate::client) async fn list_sessions<C: Context>(
         .map(|session| {
             let path = session.path.clone();
             let source_branch = session.source_branch.clone();
-            let is_stale = session.is_stale();
+            let is_stale = state(session) == TerminalState::Gone;
             tokio::spawn(async move {
                 if is_stale {
                     return Vec::new();
@@ -81,26 +92,17 @@ pub(in crate::client) async fn list_sessions<C: Context>(
         entries.push(SessionEntry { session, checks });
     }
 
-    // Run PTY liveness checks synchronously (fast local operation)
-    if let Some(pty_backend) = context.pty() {
-        for entry in &mut entries {
-            if entry.session.is_stale() {
-                continue;
-            }
-            let alive = pty_backend
-                .connect(&entry.session.pty_name())
-                .is_ok_and(|pty| pty.is_alive().unwrap_or(false));
-            let (status, value) = if alive {
-                (CheckStatus::Ok, "up".to_string())
-            } else {
-                (CheckStatus::Error, "down".to_string())
-            };
-            entry.checks.push(CheckResult {
-                check_id: "pty".to_string(),
-                status,
-                value: StatusValue::Text(value),
-            });
-        }
+    for entry in &mut entries {
+        let (status, value) = match state(&entry.session) {
+            TerminalState::Gone => continue,
+            TerminalState::Live => (CheckStatus::Ok, "up"),
+            TerminalState::Down => (CheckStatus::Error, "down"),
+        };
+        entry.checks.push(CheckResult {
+            check_id: "pty".to_string(),
+            status,
+            value: StatusValue::Text(value.to_string()),
+        });
     }
 
     Ok(entries)

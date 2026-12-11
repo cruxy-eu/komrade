@@ -8,85 +8,21 @@ use komrade_machine::config::{BranchConfig, WorktreeConfig};
 use komrade_machine::prelude::*;
 use komrade_machine::worktree::WorktreeManager;
 use komrade_pty::MockPtyBackend;
+use komrade_session::MemorySessionStore;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::Mutex;
 use tempfile::TempDir;
-
-pub struct MockRegistry {
-    sessions: Mutex<Vec<Session>>,
-}
-
-impl MockRegistry {
-    pub fn new() -> Self {
-        Self {
-            sessions: Mutex::new(Vec::new()),
-        }
-    }
-}
-
-impl SessionStore for MockRegistry {
-    fn save(&self, session: &Session) -> Result<(), RegistryError> {
-        let mut sessions = self.sessions.lock().unwrap();
-        // Update if exists, otherwise insert
-        if let Some(existing) = sessions.iter_mut().find(|s| s.id == session.id) {
-            *existing = session.clone();
-        } else {
-            sessions.push(session.clone());
-        }
-        Ok(())
-    }
-
-    fn list(&self, opts: ListOpts) -> Result<Vec<Session>, RegistryError> {
-        let sessions = self.sessions.lock().unwrap();
-        let mut result: Vec<_> = sessions
-            .iter()
-            .filter(|s| opts.include_stale || !s.is_stale())
-            .cloned()
-            .collect();
-        result.sort_by_key(|s| std::cmp::Reverse(s.created_at));
-        Ok(result)
-    }
-
-    fn get(&self, id: impl AsRef<str>) -> Result<Option<Session>, RegistryError> {
-        let sessions = self.sessions.lock().unwrap();
-        Ok(sessions
-            .iter()
-            .find(|s| s.id.as_str() == id.as_ref())
-            .cloned())
-    }
-
-    fn find(&self, query: &str) -> Result<Vec<Session>, RegistryError> {
-        let sessions = self.list(ListOpts::new())?;
-        Ok(sessions.find_matches(query).into_iter().cloned().collect())
-    }
-
-    fn find_one(&self, query: &str) -> Result<Session, RegistryError> {
-        let matches = self.find(query)?;
-        match &matches[..] {
-            [] => bail!(RegistryError::NotFound(query.to_string())),
-            [session] => Ok(session.clone()),
-            _ => bail!(RegistryError::Ambiguous(query.to_string(), matches)),
-        }
-    }
-
-    fn remove(&self, id: impl AsRef<str>) -> Result<(), RegistryError> {
-        let mut sessions = self.sessions.lock().unwrap();
-        sessions.retain(|s| s.id.as_str() != id.as_ref());
-        Ok(())
-    }
-}
 
 pub struct TestContext {
     config: Config,
     git: Option<GitoxideBackend>,
-    sessions: MockRegistry,
+    sessions: MemorySessionStore,
     pty: Option<MockPtyBackend>,
 }
 
 impl Context for TestContext {
     type Git = GitoxideBackend;
-    type Sessions = MockRegistry;
+    type Sessions = MemorySessionStore;
     type Pty = MockPtyBackend;
 
     fn config(&self) -> &Config {
@@ -97,7 +33,7 @@ impl Context for TestContext {
         self.git.as_ref().ok_or(GitUnavailable.into())
     }
 
-    fn sessions(&self) -> &MockRegistry {
+    fn sessions(&self) -> &MemorySessionStore {
         &self.sessions
     }
 
@@ -245,7 +181,7 @@ impl<'a> TestClientBuilder<'a> {
         let context = TestContext {
             config,
             git: Some(git),
-            sessions: MockRegistry::new(),
+            sessions: MemorySessionStore::new(),
             pty,
         };
 

@@ -13,6 +13,7 @@ async fn removes_stale_sessions() {
 
     let result = client
         .start_session("work that will become stale", StartSessionOpts::default())
+        .await
         .expect("Failed to start session");
 
     let worktree_path = result.session.path.clone();
@@ -30,6 +31,7 @@ async fn removes_stale_sessions() {
 
     let prune_result = client
         .prune_sessions(PruneSessionsOpts::default())
+        .await
         .expect("Failed to prune sessions");
 
     assert_eq!(prune_result.sessions.len(), 1);

@@ -1,13 +1,18 @@
+use komrade_session::{Answer, Request, Session};
+
+use crate::client::run::Run;
 use crate::client::{Context, SessionsConfirmFn};
-use crate::prelude::*;
-use komrade_pty::{Pty, PtyBackend};
 
 #[derive(thiserror::Error, Debug)]
 pub enum PruneSessionsError {
-    #[error("Pruning cancelled")]
+    #[error("pruning cancelled")]
     Cancelled,
-    #[error("Failed to prune sessions")]
-    PruneFailed,
+    #[error("the sessions could not be read: {reason}")]
+    NotLoaded { reason: String },
+    #[error("the sessions were not pruned: {error}")]
+    Refused {
+        error: komrade_session::ForgetSessionsError,
+    },
 }
 
 #[derive(Default)]
@@ -22,7 +27,7 @@ impl PruneSessionsOpts {
         self
     }
 
-    pub fn confirm<F: FnOnce(&[Session]) -> bool + 'static>(mut self, f: F) -> Self {
+    pub fn confirm<F: FnOnce(&[Session]) -> bool + Send + 'static>(mut self, f: F) -> Self {
         self.confirm = Some(Box::new(f));
         self
     }
@@ -35,24 +40,19 @@ pub struct PruneSessionsOutput {
 }
 
 #[tracing::instrument(skip_all)]
-pub fn prune_sessions<C: Context>(
+pub(in crate::client) async fn prune_sessions<C: Context>(
     context: &C,
     opts: PruneSessionsOpts,
 ) -> Result<PruneSessionsOutput, PruneSessionsError> {
-    let sessions = context.sessions();
-
-    let all_sessions = sessions
-        .list(ListOpts::new().include_stale(true))
-        .or_raise(|| PruneSessionsError::PruneFailed)?;
-
-    let stale: Vec<_> = all_sessions
-        .into_iter()
-        .filter(|s| !s.path.exists())
-        .collect();
-
+    let mut run = Run::load(context)
+        .await
+        .map_err(|error| PruneSessionsError::NotLoaded {
+            reason: error.reason,
+        })?;
+    let stale: Vec<Session> = run.sessions.gone().into_iter().cloned().collect();
     if stale.is_empty() {
         return Ok(PruneSessionsOutput {
-            sessions: vec![],
+            sessions: Vec::new(),
             dry_run: opts.dry_run,
         });
     }
@@ -60,7 +60,7 @@ pub fn prune_sessions<C: Context>(
     if let Some(confirm) = opts.confirm
         && !confirm(&stale)
     {
-        bail!(PruneSessionsError::Cancelled);
+        return Err(PruneSessionsError::Cancelled);
     }
 
     if opts.dry_run {
@@ -70,26 +70,15 @@ pub fn prune_sessions<C: Context>(
         });
     }
 
-    for session in &stale {
-        // Kill PTY process if still running
-        if let Some(pty_backend) = context.pty()
-            && let Ok(pty) = pty_backend.connect(&session.pty_name())
-            && let Err(e) = pty.kill()
-        {
-            tracing::debug!(
-                session_id = %session.id,
-                error = %e,
-                "Failed to kill PTY process during prune"
-            );
-        }
-
-        sessions
-            .remove(&session.id)
-            .or_raise(|| PruneSessionsError::PruneFailed)?;
+    let request = Request::Forget {
+        ids: stale.iter().map(|session| session.id.clone()).collect(),
+    };
+    match run.ask(request).await {
+        Answer::Forgotten(Ok(sessions)) => Ok(PruneSessionsOutput {
+            sessions,
+            dry_run: false,
+        }),
+        Answer::Forgotten(Err(error)) => Err(PruneSessionsError::Refused { error }),
+        answer => unreachable!("a forgetting is answered as one: {answer:?}"),
     }
-
-    Ok(PruneSessionsOutput {
-        sessions: stale,
-        dry_run: false,
-    })
 }

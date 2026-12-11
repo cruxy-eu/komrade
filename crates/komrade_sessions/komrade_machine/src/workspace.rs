@@ -275,7 +275,16 @@ impl WorkspaceWorktree {
         names
             .into_iter()
             .find(|name| backend.connect(name).is_err())
-            .unwrap_or_else(|| crate::client::free_pty_name(backend, &longest))
+            .unwrap_or_else(|| {
+                let taken = backend
+                    .names()
+                    .unwrap_or_default()
+                    .iter()
+                    .map(crate::terminals::terminal_name)
+                    .collect();
+                let free = crate::terminals::terminal_name(&longest).free_among(&taken);
+                crate::terminals::pty_name(&free)
+            })
     }
 
     /// The names a session for the worktree at `path` can get, shortest

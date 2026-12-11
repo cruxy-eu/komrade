@@ -13,6 +13,7 @@ async fn sessions_are_persisted() {
 
     let result = client
         .start_session("add logging", StartSessionOpts::default())
+        .await
         .expect("Failed to start session");
 
     let session_id = result.session.id.clone();
@@ -34,14 +35,17 @@ async fn multiple_sessions_tracked() {
 
     client
         .start_session("fix bug 1", StartSessionOpts::default())
+        .await
         .expect("Failed to start session 1");
 
     client
         .start_session("fix bug 2", StartSessionOpts::default())
+        .await
         .expect("Failed to start session 2");
 
     client
         .start_session("fix bug 3", StartSessionOpts::default())
+        .await
         .expect("Failed to start session 3");
 
     let sessions = client

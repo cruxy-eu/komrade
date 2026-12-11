@@ -1,8 +1,9 @@
-//! Open an existing session: show its tmux session, restarting it if it is gone.
+//! Open an existing session: show its terminal, starting it again first if it is down.
+
+use komrade_session::{Answer, Request, Session, Show};
 
 use crate::client::Context;
-use crate::prelude::*;
-use komrade_pty::{Pty, PtyBackend};
+use crate::client::run::Run;
 
 /// How to show the session.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -15,6 +16,15 @@ pub enum OpenMode {
     Attach,
 }
 
+impl OpenMode {
+    fn show(self) -> Show {
+        match self {
+            OpenMode::Switch => Show::Switch,
+            OpenMode::Attach => Show::Attach,
+        }
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct OpenSessionOpts {
     pub mode: OpenMode,
@@ -25,20 +35,12 @@ pub struct OpenSessionOpts {
 
 #[derive(thiserror::Error, Debug)]
 pub enum OpenSessionError {
-    #[error("No session found matching '{0}'")]
-    NotFound(String),
-    #[error("Multiple sessions match '{0}'")]
-    Ambiguous(String, Vec<Session>),
-    #[error("Session is stale (worktree no longer exists)")]
-    Stale(Session),
-    #[error("No PTY backend available")]
-    PtyUnavailable,
-    #[error("Failed to restart the session")]
-    RespawnPtyFailed,
-    #[error("Failed to switch to the session")]
-    SwitchFailed,
-    #[error("Failed to attach to the session")]
-    AttachFailed,
+    #[error("the sessions could not be read: {reason}")]
+    NotLoaded { reason: String },
+    #[error("the session was not opened: {error}")]
+    Refused {
+        error: komrade_session::OpenSessionError,
+    },
 }
 
 #[derive(Debug)]
@@ -48,57 +50,30 @@ pub struct OpenSessionOutput {
     pub restarted: bool,
 }
 
-pub(in crate::client) fn open_session<C: Context>(
+pub(in crate::client) async fn open_session<C: Context>(
     ctx: &C,
     query: &str,
     opts: OpenSessionOpts,
 ) -> Result<OpenSessionOutput, OpenSessionError> {
-    let mut session = match ctx.sessions().find_one(query) {
-        Ok(s) => s,
-        Err(e) => match &*e {
-            RegistryError::NotFound(q) => bail!(OpenSessionError::NotFound(q.clone())),
-            RegistryError::Ambiguous(q, sessions) => {
-                bail!(OpenSessionError::Ambiguous(q.clone(), sessions.clone()))
-            }
-            _ => bail!(OpenSessionError::NotFound(query.to_string())),
-        },
+    let mut run = Run::load(ctx)
+        .await
+        .map_err(|error| OpenSessionError::NotLoaded {
+            reason: error.reason,
+        })?;
+    let request = Request::Open {
+        query: query.to_owned(),
+        how: opts.mode.show(),
     };
-
-    if session.is_stale() {
-        bail!(OpenSessionError::Stale(session));
-    }
-
-    let backend = ctx.pty().ok_or_raise(|| OpenSessionError::PtyUnavailable)?;
-    let (pty, restarted) = match backend.connect(&session.pty_name()) {
-        Ok(pty) => (pty, false),
-        Err(_) => (respawn_pty(ctx, backend, &mut session)?, true),
+    let opened = match run.ask(request).await {
+        Answer::Opened(Ok(opened)) => opened,
+        Answer::Opened(Err(error)) => return Err(OpenSessionError::Refused { error }),
+        answer => unreachable!("an opening is answered as one: {answer:?}"),
     };
-
-    match opts.mode {
-        OpenMode::Switch => pty
-            .switch_to()
-            .or_raise(|| OpenSessionError::SwitchFailed)?,
-        OpenMode::Attach => pty.attach().or_raise(|| OpenSessionError::AttachFailed)?,
-    }
-
     if opts.focus_terminal {
         ctx.config().terminal.bring_to_front();
     }
-
-    Ok(OpenSessionOutput { session, restarted })
-}
-
-fn respawn_pty<C: Context>(
-    ctx: &C,
-    backend: &C::Pty,
-    session: &mut Session,
-) -> Result<<C::Pty as PtyBackend>::Pty, OpenSessionError> {
-    let pty = backend
-        .spawn_shell(&session.pty_name(), &session.path)
-        .or_raise(|| OpenSessionError::RespawnPtyFailed)?;
-    session.pty_name = Some(pty.name().clone());
-    ctx.sessions()
-        .save(session)
-        .or_raise(|| OpenSessionError::RespawnPtyFailed)?;
-    Ok(pty)
+    Ok(OpenSessionOutput {
+        session: opened.session,
+        restarted: opened.restarted,
+    })
 }

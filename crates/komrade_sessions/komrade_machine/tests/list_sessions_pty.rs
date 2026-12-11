@@ -2,6 +2,8 @@
 
 mod common;
 
+use komrade_machine::SessionOnMachine;
+
 use common::TempRepo;
 use komrade_machine::StartSessionOpts;
 use komrade_machine::client::ListSessionsOpts;
@@ -13,6 +15,7 @@ async fn list_shows_pty_up_for_live_session() {
 
     client
         .start_session("live pty", StartSessionOpts::default())
+        .await
         .expect("Failed to start session");
 
     let entries = client
@@ -40,10 +43,11 @@ async fn list_shows_pty_down_for_dead_session() {
 
     let result = client
         .start_session("dead pty", StartSessionOpts::default())
+        .await
         .expect("Failed to start session");
 
     // Kill the PTY
-    client.pty().unwrap().mark_dead(&result.session.pty_name());
+    client.pty().unwrap().mark_dead(&result.session.pty());
 
     let entries = client
         .list_sessions(ListSessionsOpts::default())

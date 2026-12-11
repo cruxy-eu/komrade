@@ -1,0 +1,26 @@
+[package]
+name = "komrade_session_files"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "The records of the sessions of a machine, one file for each, in its data directory"
+
+[dependencies]
+komrade_kernel.workspace = true
+komrade_session.workspace = true
+chrono.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+toml.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+komrade_session_conformance.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["macros", "rt"] }
+
+[package.metadata.komrade]
+group = "komrade_sessions"
+sans_io_modules = ["kept"]

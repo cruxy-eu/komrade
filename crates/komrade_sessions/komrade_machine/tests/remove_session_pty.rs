@@ -5,10 +5,10 @@ mod common;
 use chrono::{DateTime, FixedOffset};
 use common::TempRepo;
 use komrade_machine::client::{Caller, Lobby, RemoveSessionOpts};
-use komrade_machine::lobby::Bulletin;
 use komrade_machine::prelude::*;
 use komrade_machine::{Client, RemoveSessionError, StartSessionOpts};
 use komrade_pty::{MockPtyCall, PtyBackend, PtyName};
+use komrade_session::{Bulletin, TerminalName};
 use std::path::PathBuf;
 
 fn lobby() -> Lobby {
@@ -24,10 +24,18 @@ fn now() -> DateTime<FixedOffset> {
 
 fn in_session(session: &PtyName) -> Caller {
     Caller::InSession {
-        session: session.clone(),
+        terminal: TerminalName::new(session.as_str()),
         lobby: lobby(),
         now: now(),
     }
+}
+
+fn lobby_name() -> PtyName {
+    PtyName::new(Lobby::name().as_str())
+}
+
+fn terminal(name: &PtyName) -> TerminalName {
+    TerminalName::new(name.as_str())
 }
 
 /// The calls made from removing on, leaving out those of starting.
@@ -35,63 +43,61 @@ fn calls_since_start(client: &Client<common::TestContext>, started: usize) -> Ve
     client.pty().unwrap().calls().split_off(started)
 }
 
-#[test]
-fn rm_connects_to_pty_for_kill() {
+#[tokio::test]
+async fn rm_connects_to_pty_for_kill() {
     let repo = TempRepo::new();
     let client = repo.client().build();
 
     let start_result = client
         .start_session("test pty rm", StartSessionOpts::default())
+        .await
         .unwrap();
 
-    let expected = start_result.session.pty_name();
+    let expected = start_result.session.pty();
 
     client
         .remove_session(
             start_result.session.short_id(),
             RemoveSessionOpts::default().force(true),
         )
+        .await
         .unwrap();
 
     client.pty().unwrap().assert_connected(&expected);
 }
 
-#[test]
-fn the_session_is_killed_last_once_its_worktree_and_entry_are_gone() {
+#[tokio::test]
+async fn the_session_is_killed_last_once_its_worktree_and_entry_are_gone() {
     let repo = TempRepo::new();
     let client = repo.client().build();
     let started = client
         .start_session("killed last", StartSessionOpts::default())
+        .await
         .unwrap()
         .session;
 
     client
         .remove_session(started.short_id(), RemoveSessionOpts::default().force(true))
+        .await
         .unwrap();
 
     assert!(!started.path.exists());
-    assert!(
-        client
-            .context()
-            .sessions()
-            .list(ListOpts::new())
-            .unwrap()
-            .is_empty()
-    );
+    assert!(client.context().sessions().load().await.unwrap().is_empty());
     assert_eq!(
         client.pty().unwrap().calls().last(),
         Some(&MockPtyCall::Kill {
-            name: started.pty_name()
+            name: started.pty()
         })
     );
 }
 
-#[test]
-fn a_removal_that_is_refused_ends_no_session_and_sends_nobody_away() {
+#[tokio::test]
+async fn a_removal_that_is_refused_ends_no_session_and_sends_nobody_away() {
     let repo = TempRepo::new();
     let client = repo.client().build();
     let started = client
         .start_session("refused", StartSessionOpts::default())
+        .await
         .unwrap()
         .session;
     std::fs::write(started.path.join("work.txt"), "not committed").unwrap();
@@ -100,24 +106,26 @@ fn a_removal_that_is_refused_ends_no_session_and_sends_nobody_away() {
     let refused = client
         .remove_session(
             started.short_id(),
-            RemoveSessionOpts::default().caller(in_session(&started.pty_name())),
+            RemoveSessionOpts::default().caller(in_session(&started.pty())),
         )
+        .await
         .unwrap_err();
 
-    assert!(matches!(&*refused, RemoveSessionError::UncommittedChanges));
+    assert!(matches!(refused, RemoveSessionError::UncommittedChanges));
     assert!(started.path.exists());
     assert_eq!(calls_since_start(&client, before), vec![]);
 }
 
-#[test]
-fn removing_the_session_i_am_in_sends_me_to_a_new_lobby_before_it_ends() {
+#[tokio::test]
+async fn removing_the_session_i_am_in_sends_me_to_a_new_lobby_before_it_ends() {
     let repo = TempRepo::new();
     let client = repo.client().build();
     let started = client
         .start_session("the one i am in", StartSessionOpts::default())
+        .await
         .unwrap()
         .session;
-    let mine = started.pty_name();
+    let mine = started.pty();
     let before = client.pty().unwrap().calls().len();
 
     client
@@ -127,46 +135,47 @@ fn removing_the_session_i_am_in_sends_me_to_a_new_lobby_before_it_ends() {
                 .force(true)
                 .caller(in_session(&mine)),
         )
+        .await
         .unwrap();
 
     assert_eq!(
         calls_since_start(&client, before),
         vec![
-            MockPtyCall::Connect { name: mine.clone() },
-            MockPtyCall::Connect {
-                name: Lobby::name()
-            },
             MockPtyCall::Spawn {
                 cmd: "komrade session pick".to_string(),
-                name: Lobby::name(),
+                name: lobby_name(),
                 cwd: PathBuf::from("/home/me"),
             },
+            MockPtyCall::Connect { name: lobby_name() },
             MockPtyCall::Announce {
-                name: Lobby::name(),
-                lines: Bulletin::of_removal(&mine, now(), 0).lines,
+                name: lobby_name(),
+                lines: Bulletin::of_removal(&terminal(&mine), now(), 0).lines,
             },
+            MockPtyCall::Connect { name: mine.clone() },
             MockPtyCall::SendClientsTo {
                 name: mine.clone(),
-                to: Lobby::name(),
+                to: lobby_name(),
             },
+            MockPtyCall::Connect { name: mine.clone() },
             MockPtyCall::Kill { name: mine },
         ]
     );
 }
 
-#[test]
-fn a_lobby_that_is_there_is_used_as_it_is() {
+#[tokio::test]
+async fn a_lobby_that_is_there_is_used_as_it_is() {
     let repo = TempRepo::new();
     let client = repo.client().build();
     let started = client
         .start_session("lobby is there", StartSessionOpts::default())
+        .await
         .unwrap()
         .session;
-    let mine = started.pty_name();
+    let mine = started.pty();
     let pty = client.pty().unwrap();
     pty.spawn(
         "komrade session pick",
-        &Lobby::name(),
+        &lobby_name(),
         &PathBuf::from("/home/me"),
     )
     .unwrap();
@@ -178,22 +187,24 @@ fn a_lobby_that_is_there_is_used_as_it_is() {
                 .force(true)
                 .caller(in_session(&mine)),
         )
+        .await
         .unwrap();
 
-    assert_eq!(pty.spawns().last(), Some(&Lobby::name()));
+    assert_eq!(pty.spawns().last(), Some(&lobby_name()));
     assert_eq!(
-        pty.spawns().iter().filter(|n| **n == Lobby::name()).count(),
+        pty.spawns().iter().filter(|n| **n == lobby_name()).count(),
         1
     );
-    assert_eq!(pty.sent_clients(), vec![(mine, Lobby::name())]);
+    assert_eq!(pty.sent_clients(), vec![(mine, lobby_name())]);
 }
 
-#[test]
-fn removing_a_session_from_another_sends_nobody_away() {
+#[tokio::test]
+async fn removing_a_session_from_another_sends_nobody_away() {
     let repo = TempRepo::new();
     let client = repo.client().build();
     let started = client
         .start_session("not the one i am in", StartSessionOpts::default())
+        .await
         .unwrap()
         .session;
 
@@ -204,57 +215,63 @@ fn removing_a_session_from_another_sends_nobody_away() {
                 .force(true)
                 .caller(in_session(&PtyName::new("gmq/main"))),
         )
+        .await
         .unwrap();
 
     let pty = client.pty().unwrap();
     assert!(pty.sent_clients().is_empty());
-    assert!(!pty.spawns().contains(&Lobby::name()));
+    assert!(!pty.spawns().contains(&lobby_name()));
     assert_eq!(
         pty.calls().last(),
         Some(&MockPtyCall::Kill {
-            name: started.pty_name()
+            name: started.pty()
         })
     );
 }
 
-#[test]
-fn removing_a_session_from_outside_any_sends_nobody_away() {
+#[tokio::test]
+async fn removing_a_session_from_outside_any_sends_nobody_away() {
     let repo = TempRepo::new();
     let client = repo.client().build();
     let started = client
         .start_session("outside tmux", StartSessionOpts::default())
+        .await
         .unwrap()
         .session;
 
     client
         .remove_session(started.short_id(), RemoveSessionOpts::default().force(true))
+        .await
         .unwrap();
 
     let pty = client.pty().unwrap();
     assert!(pty.sent_clients().is_empty());
-    assert!(!pty.spawns().contains(&Lobby::name()));
+    assert!(!pty.spawns().contains(&lobby_name()));
 }
 
-#[test]
-fn the_lobby_counts_the_sessions_still_standing_that_were_started_that_day() {
+#[tokio::test]
+async fn the_lobby_counts_the_sessions_still_standing_that_were_started_that_day() {
     let repo = TempRepo::new();
     let client = repo.client().build();
     let started = client
         .start_session("counted", StartSessionOpts::default())
+        .await
         .unwrap()
         .session;
-    let mine = started.pty_name();
+    let mine = started.pty();
     let dirs = [tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap()];
-    let saved = |path: &std::path::Path, created_at: &str| {
+    for (id, dir, created_at) in [
+        ("today", &dirs[0], "2026-12-10T00:30:00+01:00"),
+        ("yesterday", &dirs[1], "2026-12-09T23:30:00+01:00"),
+    ] {
         let session = Session::builder()
-            .path(path)
+            .id(id)
+            .path(dir.path())
             .branch("some/branch")
             .created_at(DateTime::parse_from_rfc3339(created_at).unwrap().to_utc())
             .build();
-        client.context().sessions().save(&session).unwrap();
-    };
-    saved(dirs[0].path(), "2026-12-10T00:30:00+01:00");
-    saved(dirs[1].path(), "2026-12-09T23:30:00+01:00");
+        client.context().sessions().save(&session).await.unwrap();
+    }
 
     client
         .remove_session(
@@ -263,6 +280,7 @@ fn the_lobby_counts_the_sessions_still_standing_that_were_started_that_day() {
                 .force(true)
                 .caller(in_session(&mine)),
         )
+        .await
         .unwrap();
 
     let announced = client
@@ -274,5 +292,8 @@ fn the_lobby_counts_the_sessions_still_standing_that_were_started_that_day() {
             MockPtyCall::Announce { lines, .. } => Some(lines),
             _ => None,
         });
-    assert_eq!(announced, Some(Bulletin::of_removal(&mine, now(), 1).lines));
+    assert_eq!(
+        announced,
+        Some(Bulletin::of_removal(&terminal(&mine), now(), 1).lines)
+    );
 }

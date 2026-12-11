@@ -1,21 +1,25 @@
 use std::path::PathBuf;
 
+use komrade_git::GitBackend;
+use komrade_session::{Answer, Request, Session, SessionId, Show, StartSession};
+use nanoid::nanoid;
+
 use crate::client::Context;
-use crate::prelude::*;
-use komrade_pty::{Pty, PtyBackend, PtyName};
+use crate::client::run::Run;
+use crate::worktree::CreateOpts;
 
 #[derive(thiserror::Error, Debug)]
 pub enum StartSessionError {
-    #[error("Failed to create worktree")]
-    WorktreeFailed,
-    #[error("Failed to create session")]
-    SessionFailed,
-    #[error("This operation requires a git repository")]
+    #[error("the sessions could not be read: {reason}")]
+    NotLoaded { reason: String },
+    #[error("this operation requires a git repository")]
     GitRequired,
-    #[error("Failed to switch to the session")]
-    SwitchFailed,
-    #[error("Failed to spawn process")]
-    SpawnProcessFailed,
+    #[error("the worktree could not be made: {reason}")]
+    WorktreeFailed { reason: String },
+    #[error("the session did not start: {error}")]
+    Refused {
+        error: komrade_session::StartSessionError,
+    },
 }
 
 #[derive(Default)]
@@ -25,8 +29,8 @@ pub struct StartSessionOpts {
     /// Switch the active tmux client to the new session once it runs.
     pub switch: bool,
     /// An opaque key naming who starts the session (e.g. `issue/42`). If a
-    /// live session with this owner exists, it is returned instead of
-    /// starting another.
+    /// session with this owner exists whose directory is there, it is
+    /// returned instead of starting another.
     pub owner: Option<String>,
 }
 
@@ -59,141 +63,102 @@ pub struct StartSessionOutput {
     pub created: bool,
 }
 
+/// The characters of an ID of a session.
+const ID_ALPHABET: [char; 36] = [
+    '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i',
+    'j', 'k', 'l', 'm', 'n', 'o', 'p', 'q', 'r', 's', 't', 'u', 'v', 'w', 'x', 'y', 'z',
+];
+
+/// A new ID for a session: 21 random characters of [`ID_ALPHABET`].
+pub(crate) fn new_session_id() -> SessionId {
+    SessionId::from(nanoid!(21, &ID_ALPHABET))
+}
+
 #[tracing::instrument(skip_all, fields(prompt))]
-pub fn start_session<C: Context>(
+pub(in crate::client) async fn start_session<C: Context>(
     ctx: &C,
     prompt: &str,
     opts: StartSessionOpts,
 ) -> Result<StartSessionOutput, StartSessionError> {
+    let mut run = Run::load(ctx)
+        .await
+        .map_err(|error| StartSessionError::NotLoaded {
+            reason: error.reason,
+        })?;
     if let Some(owner) = &opts.owner
-        && let Some(session) = find_by_owner(ctx, owner)?
+        && let Some(session) = run.sessions.by_owner(owner)
     {
         return Ok(StartSessionOutput {
-            session,
+            session: session.clone(),
             created: false,
         });
     }
 
     let worktrees = ctx
         .worktrees()
-        .or_raise(|| StartSessionError::GitRequired)?;
-    let current_branch = ctx.git().ok().and_then(|g| g.current_branch().ok());
-
+        .map_err(|_| StartSessionError::GitRequired)?;
+    let current_branch = ctx.git().ok().and_then(|git| git.current_branch().ok());
     let create_opts = CreateOpts {
         current_worktree: opts.cwd.as_deref(),
         source_branch: current_branch.as_deref(),
         on_conflict: ctx.config().branch.on_conflict,
     };
-
-    let worktree_result = if let Some(branch) = &opts.branch {
-        worktrees.create_from_branch(branch, create_opts)
-    } else {
-        worktrees.create_from_prompt(prompt, create_opts)
+    let worktree = match &opts.branch {
+        Some(branch) => worktrees.create_from_branch(branch, create_opts),
+        None => worktrees.create_from_prompt(prompt, create_opts),
     }
-    .or_raise(|| StartSessionError::WorktreeFailed)?;
+    .map_err(|error| StartSessionError::WorktreeFailed {
+        reason: error.to_string(),
+    })?;
 
-    // Save session
-    let mut builder = Session::builder()
-        .path(worktree_result.path.clone())
-        .branch(worktree_result.branch.clone())
-        .prompt(prompt);
-    if let Some(cwd) = &opts.cwd {
-        builder = builder.source_path(cwd.clone());
+    let request = Request::Start(StartSession {
+        id: new_session_id(),
+        directory: worktree.path,
+        branch: worktree.branch,
+        prompt: prompt.to_owned(),
+        source_path: opts.cwd,
+        source_branch: current_branch,
+        owner: opts.owner,
+        show: opts.switch.then_some(Show::Switch),
+    });
+    match run.ask(request).await {
+        Answer::Started(Ok(session)) => Ok(StartSessionOutput {
+            session,
+            created: true,
+        }),
+        Answer::Started(Err(error)) => Err(StartSessionError::Refused { error }),
+        answer => unreachable!("a start is answered as one: {answer:?}"),
     }
-    if let Some(ref branch) = current_branch {
-        builder = builder.source_branch(branch.clone());
-    }
-    if let Some(owner) = &opts.owner {
-        builder = builder.owner(owner.clone());
-    }
-    let mut session = builder.build();
-    ctx.sessions()
-        .save(&session)
-        .or_raise(|| StartSessionError::SessionFailed)?;
-
-    let pty = try_spawn_pty(ctx, &session).or_raise(|| StartSessionError::SpawnProcessFailed)?;
-
-    session.pty_name = Some(pty.name().clone());
-    ctx.sessions()
-        .save(&session)
-        .or_raise(|| StartSessionError::SessionFailed)?;
-
-    if opts.switch {
-        pty.switch_to()
-            .or_raise(|| StartSessionError::SwitchFailed)?;
-    }
-
-    Ok(StartSessionOutput {
-        session,
-        created: true,
-    })
 }
 
-/// The live (non-stale) session started with `owner`, if any.
-pub(in crate::client) fn find_by_owner<C: Context>(
+/// The session started with `owner` whose directory is there, if any.
+pub(in crate::client) async fn find_by_owner<C: Context>(
     ctx: &C,
     owner: &str,
 ) -> Result<Option<Session>, StartSessionError> {
-    let sessions = ctx
-        .sessions()
-        .list(ListOpts::new())
-        .or_raise(|| StartSessionError::SessionFailed)?;
-    Ok(sessions
-        .into_iter()
-        .find(|s| s.owner.as_deref() == Some(owner) && !s.is_stale()))
-}
-
-#[derive(thiserror::Error, Debug)]
-pub enum SpawnPtyError {
-    #[error("PTY backend not available")]
-    Unavailable,
-    #[error("Failed to spawn PTY process")]
-    SpawnFailed,
-}
-
-fn try_spawn_pty<C: Context>(
-    ctx: &C,
-    session: &Session,
-) -> Result<<C::Pty as PtyBackend>::Pty, SpawnPtyError> {
-    let pty_backend = ctx.pty().ok_or_raise(|| SpawnPtyError::Unavailable)?;
-    let name = free_pty_name(pty_backend, &session.default_pty_name());
-    pty_backend
-        .spawn_shell(&name, &session.path)
-        .or_raise(|| SpawnPtyError::SpawnFailed)
-}
-
-/// `base`, or `base-2`, `base-3`, … if a PTY with that name already runs (for
-/// example another repo's worktree with the same directory name).
-pub(crate) fn free_pty_name<B: PtyBackend>(backend: &B, base: &PtyName) -> PtyName {
-    let mut name = base.clone();
-    let mut suffix = 2;
-    while backend.connect(&name).is_ok() {
-        name = PtyName::new(format!("{base}-{suffix}"));
-        suffix += 1;
-    }
-    name
+    let run = Run::load(ctx)
+        .await
+        .map_err(|error| StartSessionError::NotLoaded {
+            reason: error.reason,
+        })?;
+    Ok(run.sessions.by_owner(owner).cloned())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use komrade_pty::MockPtyBackend;
 
     #[test]
-    fn free_pty_name_is_the_base_when_unused() {
-        let backend = MockPtyBackend::new();
-        let base = PtyName::new("fix-login");
-        assert_eq!(free_pty_name(&backend, &base), base);
-    }
+    fn a_new_id_is_21_lowercase_letters_and_digits() {
+        let a = new_session_id();
+        let b = new_session_id();
 
-    #[test]
-    fn free_pty_name_suffixes_taken_names() {
-        let backend = MockPtyBackend::new()
-            .with_alive("fix-login")
-            .with_alive("fix-login-2");
-        assert_eq!(
-            free_pty_name(&backend, &PtyName::new("fix-login")),
-            PtyName::new("fix-login-3")
+        assert_eq!(a.as_str().len(), 21);
+        assert!(
+            a.as_str()
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
         );
+        assert_ne!(a, b);
     }
 }

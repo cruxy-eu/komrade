@@ -1,0 +1,175 @@
+//! What every [`SessionStore`] does, as one check: the store in memory and `komrade_session_files` both pass it,
+//! so a test over memory says something about a machine.
+//!
+//! ```ignore
+//! komrade_session_conformance::check::<MyStoreUnderTest>().await;
+//! ```
+
+use chrono::DateTime;
+use komrade_session::{Session, SessionStore, TerminalName};
+
+/// A store to check, made empty for each part of the check.
+pub trait StoreUnderTest {
+    type Store: SessionStore;
+
+    /// A new, empty store, with whatever it needs to live.
+    fn new() -> Self;
+
+    fn store(&self) -> &Self::Store;
+}
+
+/// Runs every part of the check, each on a store of its own, and panics at the first that fails.
+pub async fn check<T: StoreUnderTest>() {
+    an_empty_store_holds_no_session::<T>().await;
+    a_saved_session_is_loaded_whole::<T>().await;
+    saving_a_session_again_replaces_it::<T>().await;
+    sessions_are_loaded_the_newest_first::<T>().await;
+    a_removed_session_is_not_loaded::<T>().await;
+    removing_a_session_that_is_not_kept_changes_nothing::<T>().await;
+}
+
+fn session(id: &str, day: u32) -> Session {
+    Session::builder()
+        .id(id)
+        .path(format!("/work/{id}"))
+        .branch(format!("feat/{id}"))
+        .prompt(format!("work on {id}"))
+        .created_at(
+            DateTime::parse_from_rfc3339(&format!("2026-12-{day:02}T12:00:00Z"))
+                .expect("a moment")
+                .to_utc(),
+        )
+        .build()
+}
+
+async fn an_empty_store_holds_no_session<T: StoreUnderTest>() {
+    let under_test = T::new();
+
+    let loaded = under_test
+        .store()
+        .load()
+        .await
+        .expect("an empty store loads");
+
+    assert_eq!(loaded, [], "an empty store holds no session");
+}
+
+async fn a_saved_session_is_loaded_whole<T: StoreUnderTest>() {
+    let under_test = T::new();
+    let store = under_test.store();
+    let session = Session {
+        source_path: Some("/work/main".into()),
+        source_branch: Some("main".to_owned()),
+        terminal: Some(TerminalName::new("fix-2")),
+        owner: Some("issue/42".to_owned()),
+        ..session("fix", 10)
+    };
+
+    store.save(&session).await.expect("a session is saved");
+
+    assert_eq!(
+        store.load().await.expect("the store loads"),
+        [session],
+        "a saved session is loaded whole"
+    );
+}
+
+async fn saving_a_session_again_replaces_it<T: StoreUnderTest>() {
+    let under_test = T::new();
+    let store = under_test.store();
+    let first = session("fix", 10);
+    let again = Session {
+        terminal: Some(TerminalName::new("fix-2")),
+        ..first.clone()
+    };
+
+    store.save(&first).await.expect("a session is saved");
+    store.save(&again).await.expect("a session is saved again");
+
+    assert_eq!(
+        store.load().await.expect("the store loads"),
+        [again],
+        "saving a session again replaces it"
+    );
+}
+
+async fn sessions_are_loaded_the_newest_first<T: StoreUnderTest>() {
+    let under_test = T::new();
+    let store = under_test.store();
+    let old = session("old", 9);
+    let new = session("new", 11);
+    let middle = session("middle", 10);
+
+    for session in [&old, &new, &middle] {
+        store.save(session).await.expect("a session is saved");
+    }
+
+    assert_eq!(
+        store.load().await.expect("the store loads"),
+        [new, middle, old],
+        "sessions are loaded the newest first"
+    );
+}
+
+async fn a_removed_session_is_not_loaded<T: StoreUnderTest>() {
+    let under_test = T::new();
+    let store = under_test.store();
+    let kept = session("kept", 10);
+    let removed = session("removed", 11);
+    store.save(&kept).await.expect("a session is saved");
+    store.save(&removed).await.expect("a session is saved");
+
+    store
+        .remove(&removed.id)
+        .await
+        .expect("a session is removed");
+
+    assert_eq!(
+        store.load().await.expect("the store loads"),
+        [kept],
+        "a removed session is not loaded"
+    );
+}
+
+async fn removing_a_session_that_is_not_kept_changes_nothing<T: StoreUnderTest>() {
+    let under_test = T::new();
+    let store = under_test.store();
+    let kept = session("kept", 10);
+    store.save(&kept).await.expect("a session is saved");
+
+    store
+        .remove(&"nobody".into())
+        .await
+        .expect("removing a session that is not kept succeeds");
+
+    assert_eq!(
+        store.load().await.expect("the store loads"),
+        [kept],
+        "removing a session that is not kept changes nothing"
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use komrade_session::MemorySessionStore;
+
+    struct Memory(MemorySessionStore);
+
+    impl StoreUnderTest for Memory {
+        type Store = MemorySessionStore;
+
+        fn new() -> Self {
+            Memory(MemorySessionStore::new())
+        }
+
+        fn store(&self) -> &MemorySessionStore {
+            &self.0
+        }
+    }
+
+    #[tokio::test]
+    async fn the_store_in_memory_keeps_the_contract() {
+        check::<Memory>().await;
+    }
+}

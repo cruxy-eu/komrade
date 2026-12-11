@@ -5,13 +5,14 @@ mod common;
 use common::TempRepo;
 use komrade_machine::{RemoveSessionOpts, StartSessionOpts};
 
-#[test]
-fn deletes_worktree() {
+#[tokio::test]
+async fn deletes_worktree() {
     let repo = TempRepo::new();
     let client = repo.client().build();
 
     let result = client
         .start_session("temporary work", StartSessionOpts::default())
+        .await
         .expect("Failed to start session");
 
     let worktree_path = result.session.path.clone();
@@ -27,18 +28,20 @@ fn deletes_worktree() {
             session_id.as_str(),
             RemoveSessionOpts::default().force(true),
         )
+        .await
         .expect("Failed to remove session");
 
     assert!(!worktree_path.exists());
 }
 
-#[test]
-fn force_remove_succeeds_when_worktree_broken() {
+#[tokio::test]
+async fn force_remove_succeeds_when_worktree_broken() {
     let repo = TempRepo::new();
     let client = repo.client().build();
 
     let result = client
         .start_session("broken worktree", StartSessionOpts::default())
+        .await
         .expect("Failed to start session");
 
     let worktree_path = result.session.path.clone();
@@ -54,6 +57,7 @@ fn force_remove_succeeds_when_worktree_broken() {
             session_id.as_str(),
             RemoveSessionOpts::default().force(true),
         )
+        .await
         .expect("Force remove should succeed for broken worktree");
 
     // Worktree directory should be cleaned up

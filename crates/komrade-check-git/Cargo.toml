@@ -14,5 +14,6 @@ komrade_git.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
+chrono.workspace = true
 komrade_git = { workspace = true, features = ["test-support"] }
 tempfile.workspace = true

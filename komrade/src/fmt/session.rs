@@ -1,6 +1,7 @@
 use crate::fmt::checks::{collect_check_columns, format_check_column};
 use crate::fmt::output::Output;
 use crate::fmt::table::Table;
+use komrade_machine::SessionOnMachine;
 use komrade_machine::client::SessionEntry;
 use komrade_machine::status::{CheckResult, CheckStatus, StatusValue};
 use serde::Serialize;

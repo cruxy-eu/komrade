@@ -2,6 +2,8 @@
 
 mod common;
 
+use komrade_machine::SessionOnMachine;
+
 use chrono::DateTime;
 use common::TempRepo;
 use komrade_machine::StartSessionOpts;
@@ -14,7 +16,7 @@ use std::sync::{Arc, Mutex};
 
 fn in_session(session: &PtyName) -> Caller {
     Caller::InSession {
-        session: session.clone(),
+        terminal: komrade_session::TerminalName::new(session.as_str()),
         lobby: Lobby {
             command: "komrade session pick".to_string(),
             cwd: PathBuf::from("/home/me"),
@@ -34,21 +36,23 @@ fn asker(answer: bool) -> (WhenWorkWouldBeLost, Arc<Mutex<Vec<AtRisk>>>) {
     (ask, asked)
 }
 
-#[test]
-fn a_clean_session_stops_without_asking_and_sends_me_to_the_lobby() {
+#[tokio::test]
+async fn a_clean_session_stops_without_asking_and_sends_me_to_the_lobby() {
     let repo = TempRepo::new();
     let client = repo.client().build();
     let started = client
         .start_session("clean", StartSessionOpts::default())
+        .await
         .unwrap()
         .session;
     let (ask, asked) = asker(false);
 
     let stopped = client
         .stop_session(StopSessionOpts {
-            caller: in_session(&started.pty_name()),
+            caller: in_session(&started.pty()),
             when_work_would_be_lost: ask,
         })
+        .await
         .unwrap();
 
     assert_eq!(stopped.session.id, started.id);
@@ -56,16 +60,17 @@ fn a_clean_session_stops_without_asking_and_sends_me_to_the_lobby() {
     assert!(!started.path.exists());
     assert_eq!(
         client.pty().unwrap().sent_clients(),
-        vec![(started.pty_name(), Lobby::name())]
+        vec![(started.pty(), PtyName::new(Lobby::name().as_str()))]
     );
 }
 
-#[test]
-fn work_that_would_be_lost_is_asked_about_and_a_yes_stops_it() {
+#[tokio::test]
+async fn work_that_would_be_lost_is_asked_about_and_a_yes_stops_it() {
     let repo = TempRepo::new();
     let client = repo.client().build();
     let started = client
         .start_session("dirty yes", StartSessionOpts::default())
+        .await
         .unwrap()
         .session;
     std::fs::write(started.path.join("work.txt"), "not committed").unwrap();
@@ -73,9 +78,10 @@ fn work_that_would_be_lost_is_asked_about_and_a_yes_stops_it() {
 
     client
         .stop_session(StopSessionOpts {
-            caller: in_session(&started.pty_name()),
+            caller: in_session(&started.pty()),
             when_work_would_be_lost: ask,
         })
+        .await
         .unwrap();
 
     let asked = asked.lock().unwrap();
@@ -84,12 +90,13 @@ fn work_that_would_be_lost_is_asked_about_and_a_yes_stops_it() {
     assert!(!started.path.exists());
 }
 
-#[test]
-fn a_no_keeps_the_session_whole() {
+#[tokio::test]
+async fn a_no_keeps_the_session_whole() {
     let repo = TempRepo::new();
     let client = repo.client().build();
     let started = client
         .start_session("dirty no", StartSessionOpts::default())
+        .await
         .unwrap()
         .session;
     std::fs::write(started.path.join("work.txt"), "not committed").unwrap();
@@ -98,43 +105,47 @@ fn a_no_keeps_the_session_whole() {
 
     let refused = client
         .stop_session(StopSessionOpts {
-            caller: in_session(&started.pty_name()),
+            caller: in_session(&started.pty()),
             when_work_would_be_lost: ask,
         })
+        .await
         .unwrap_err();
 
-    assert!(matches!(&*refused, StopSessionError::Cancelled));
+    assert!(matches!(refused, StopSessionError::Cancelled));
     assert_eq!(asked.lock().unwrap().len(), 1);
     assert!(started.path.exists());
     assert_eq!(client.pty().unwrap().calls().len(), before);
 }
 
-#[test]
-fn forcing_stops_without_asking() {
+#[tokio::test]
+async fn forcing_stops_without_asking() {
     let repo = TempRepo::new();
     let client = repo.client().build();
     let started = client
         .start_session("dirty forced", StartSessionOpts::default())
+        .await
         .unwrap()
         .session;
     std::fs::write(started.path.join("work.txt"), "not committed").unwrap();
 
     client
         .stop_session(StopSessionOpts {
-            caller: in_session(&started.pty_name()),
+            caller: in_session(&started.pty()),
             when_work_would_be_lost: WhenWorkWouldBeLost::Force,
         })
+        .await
         .unwrap();
 
     assert!(!started.path.exists());
 }
 
-#[test]
-fn a_tmux_session_that_is_none_of_komrade_s_is_refused() {
+#[tokio::test]
+async fn a_tmux_session_that_is_none_of_komrade_s_is_refused() {
     let repo = TempRepo::new();
     let client = repo.client().build();
     let started = client
         .start_session("not this one", StartSessionOpts::default())
+        .await
         .unwrap()
         .session;
     let (ask, asked) = asker(true);
@@ -144,17 +155,18 @@ fn a_tmux_session_that_is_none_of_komrade_s_is_refused() {
             caller: in_session(&PtyName::new("notes")),
             when_work_would_be_lost: ask,
         })
+        .await
         .unwrap_err();
 
     assert!(
-        matches!(&*refused, StopSessionError::NotAKomradeSession(name) if name.as_str() == "notes")
+        matches!(refused, StopSessionError::NotAKomradeSession { name } if name.as_str() == "notes")
     );
     assert!(asked.lock().unwrap().is_empty());
     assert!(started.path.exists());
 }
 
-#[test]
-fn outside_tmux_is_refused() {
+#[tokio::test]
+async fn outside_tmux_is_refused() {
     let repo = TempRepo::new();
     let client = repo.client().build();
 
@@ -163,14 +175,15 @@ fn outside_tmux_is_refused() {
             caller: Caller::Elsewhere,
             when_work_would_be_lost: WhenWorkWouldBeLost::Force,
         })
+        .await
         .unwrap_err();
 
-    assert!(matches!(&*refused, StopSessionError::OutsideAnySession));
+    assert!(matches!(refused, StopSessionError::OutsideAnySession));
 }
 
 /// A client as the CLI builds one to stop `session`: git opened at `git_at`,
 /// with the registry and the tmux session that the session is in.
-fn client_with_git_at(
+async fn client_with_git_at(
     repo: &TempRepo,
     session: &komrade_machine::prelude::Session,
     git_at: &std::path::Path,
@@ -179,39 +192,41 @@ fn client_with_git_at(
     use komrade_machine::prelude::SessionStore;
     use komrade_pty::PtyBackend;
     let client = repo.client().git_at(git_at).build();
-    client.context().sessions().save(session).unwrap();
+    client.context().sessions().save(session).await.unwrap();
     client
         .pty()
         .unwrap()
-        .spawn_shell(&session.pty_name(), &session.path)
+        .spawn_shell(&session.pty(), &session.path)
         .unwrap();
     client
 }
 
-#[test]
-fn stopping_with_git_opened_at_the_session_s_worktree_removes_it_from_its_own_repository() {
+#[tokio::test]
+async fn stopping_with_git_opened_at_the_session_s_worktree_removes_it_from_its_own_repository() {
     let repo = TempRepo::new();
     let started = repo
         .client()
         .build()
         .start_session("stopped from elsewhere", StartSessionOpts::default())
+        .await
         .unwrap()
         .session;
-    let client = client_with_git_at(&repo, &started, &started.path);
+    let client = client_with_git_at(&repo, &started, &started.path).await;
 
     client
         .stop_session(StopSessionOpts {
-            caller: in_session(&started.pty_name()),
+            caller: in_session(&started.pty()),
             when_work_would_be_lost: WhenWorkWouldBeLost::Force,
         })
+        .await
         .unwrap();
 
     assert!(!started.path.exists());
     assert!(!repo.list_worktrees().contains(&started.path));
 }
 
-#[test]
-fn git_opened_in_another_repository_cannot_remove_the_session_s_worktree() {
+#[tokio::test]
+async fn git_opened_in_another_repository_cannot_remove_the_session_s_worktree() {
     let repo = TempRepo::new();
     let started = repo
         .client()
@@ -220,30 +235,37 @@ fn git_opened_in_another_repository_cannot_remove_the_session_s_worktree() {
             "stopped from another repository",
             StartSessionOpts::default(),
         )
+        .await
         .unwrap()
         .session;
     let elsewhere = TempRepo::new();
-    let client = client_with_git_at(&repo, &started, &elsewhere.path);
+    let client = client_with_git_at(&repo, &started, &elsewhere.path).await;
 
-    let failed = client.stop_session(StopSessionOpts {
-        caller: in_session(&started.pty_name()),
-        when_work_would_be_lost: WhenWorkWouldBeLost::Force,
-    });
+    let failed = client
+        .stop_session(StopSessionOpts {
+            caller: in_session(&started.pty()),
+            when_work_would_be_lost: WhenWorkWouldBeLost::Force,
+        })
+        .await;
 
     assert!(failed.is_err());
     assert!(started.path.exists());
 }
 
-#[test]
-fn the_session_of_the_caller_is_found_before_any_git_is_opened() {
+#[tokio::test]
+async fn the_session_of_the_caller_is_found_before_any_git_is_opened() {
     let repo = TempRepo::new();
     let client = repo.client().build();
     let started = client
         .start_session("found first", StartSessionOpts::default())
+        .await
         .unwrap()
         .session;
 
-    let found = client.session_of(&in_session(&started.pty_name())).unwrap();
+    let found = client
+        .session_of(&in_session(&started.pty()))
+        .await
+        .unwrap();
 
     assert_eq!(found.id, started.id);
     assert_eq!(found.path, started.path);
