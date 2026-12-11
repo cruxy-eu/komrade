@@ -26,7 +26,7 @@ use crate::terminal::TerminalName;
 pub struct Sessions {
     /// The newest first.
     records: Vec<Session>,
-    live: BTreeSet<TerminalName>,
+    live: LiveTerminals,
     gone: BTreeSet<PathBuf>,
     pending: BTreeMap<Ticket, Pending>,
 }
@@ -38,10 +38,40 @@ pub struct Ticket(pub u64);
 /// What the machine sees of the sessions now.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Sight {
-    /// The terminals that are alive.
-    pub live: BTreeSet<TerminalName>,
+    /// The terminals that are alive, when they could be listed.
+    pub live: LiveTerminals,
     /// The directories of sessions that are no more.
     pub gone: BTreeSet<PathBuf>,
+}
+
+/// The terminals that are alive, as far as the machine could list them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LiveTerminals {
+    /// These, and no others.
+    Listed(BTreeSet<TerminalName>),
+    /// They could not be listed: whether one is alive is not known.
+    NotListed { reason: String },
+}
+
+impl Default for LiveTerminals {
+    fn default() -> Self {
+        Self::Listed(BTreeSet::new())
+    }
+}
+
+impl LiveTerminals {
+    /// Whether `name` is alive, when that is known.
+    fn knows(&self, name: &TerminalName) -> Option<bool> {
+        match self {
+            Self::Listed(live) => Some(live.contains(name)),
+            Self::NotListed { .. } => None,
+        }
+    }
+
+    /// Whether `name` may be alive: it is, or it is not known.
+    fn may_have(&self, name: &TerminalName) -> bool {
+        self.knows(name) != Some(false)
+    }
 }
 
 /// Everything that can happen to the sessions.
@@ -156,7 +186,8 @@ pub enum Output {
 }
 
 /// Sending the clients of `from` to the lobby: start the lobby when `start` says so, announce `bulletin` there, and
-/// send the clients over, in that order. When the lobby cannot be started, nothing more is done.
+/// send the clients over, in that order. `start` is there when the lobby is not known to run: a lobby that does not
+/// start may run already.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EnterLobby {
     pub from: TerminalName,
@@ -173,14 +204,38 @@ pub enum Answer {
     Ended(Result<Session, EndSessionError>),
     Forgotten(Result<Vec<Session>, ForgetSessionsError>),
     Orphaned(Result<Session, OrphanSessionError>),
+    /// The request was not taken.
+    Refused(RefusedRequest),
 }
 
-/// A session that was opened.
+/// Why a request was not taken.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum RefusedRequest {
+    #[error("another request is under way under the ticket {}", ticket.0)]
+    TicketTaken { ticket: Ticket },
+}
+
+/// A session that was opened, and how.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Opened {
-    pub session: Session,
-    /// Its terminal was down, and started again.
-    pub restarted: bool,
+pub enum Opened {
+    /// Its terminal ran, and is shown.
+    Shown { session: Session },
+    /// Its terminal was down, and was started again before it was shown.
+    Restarted { session: Session },
+}
+
+impl Opened {
+    pub fn session(&self) -> &Session {
+        match self {
+            Self::Shown { session } | Self::Restarted { session } => session,
+        }
+    }
+
+    pub fn into_session(self) -> Session {
+        match self {
+            Self::Shown { session } | Self::Restarted { session } => session,
+        }
+    }
 }
 
 /// What the sessions say happened.
@@ -199,6 +254,8 @@ pub enum TerminalState {
     Down,
     /// Its directory is gone.
     Gone,
+    /// Its directory is there, and whether its terminal runs is not known: the terminals could not be listed.
+    Unknown,
 }
 
 /// Why no one session matches a query.
@@ -215,17 +272,18 @@ pub enum FindSessionError {
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum OpenSessionError {
-    #[error("no session matches `{query}`")]
-    NotFound { query: String },
-    #[error("{} sessions match `{query}`", sessions.len())]
-    Ambiguous {
-        query: String,
-        sessions: Vec<Session>,
-    },
+    #[error("no one session is opened: {error}")]
+    Unmatched { error: FindSessionError },
+    #[error("whether the terminal `{name}` runs is not known: {reason}")]
+    TerminalsNotListed { name: TerminalName, reason: String },
     #[error("the directory of the session `{id}` is gone: `{}`", path.display())]
     Gone { id: SessionId, path: PathBuf },
     #[error("the terminal `{name}` was down and could not be started again: {reason}")]
     NotRestarted { name: TerminalName, reason: String },
+    #[error(
+        "the terminal `{name}` was started again, and the session that names it could not be kept: {reason}"
+    )]
+    RestartedNotKept { name: TerminalName, reason: String },
     #[error("the terminal `{name}` could not be shown: {reason}")]
     NotShown {
         name: TerminalName,
@@ -236,6 +294,8 @@ pub enum OpenSessionError {
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum StartSessionError {
+    #[error("the terminals could not be listed to name the new one: {reason}")]
+    TerminalsNotListed { reason: String },
     #[error("the session could not be kept: {reason}")]
     NotSaved { reason: String },
     #[error("the terminal `{name}` could not be started: {reason}")]
@@ -256,8 +316,13 @@ pub enum EndSessionError {
 pub enum ForgetSessionsError {
     #[error("no session has the ID `{id}`")]
     NotKnown { id: SessionId },
-    #[error("the session `{id}` could not be forgotten: {reason}")]
-    NotForgotten { id: SessionId, reason: String },
+    /// The sessions of `forgotten` went before `id` failed, and those after it were not tried.
+    #[error("the session `{id}` could not be forgotten, after {} that were: {reason}", forgotten.len())]
+    NotForgotten {
+        id: SessionId,
+        forgotten: Vec<SessionId>,
+        reason: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -295,11 +360,22 @@ struct Pending {
 /// What a request is about, which its answer and its errors are made from.
 #[derive(Debug)]
 enum About {
-    Open { session: Session, restarted: bool },
-    Start { session: Session },
-    End { session: Session },
-    Forget { sessions: Vec<Session> },
-    Orphan { session: Session },
+    Open {
+        opened: Opened,
+    },
+    Start {
+        session: Session,
+    },
+    End {
+        session: Session,
+    },
+    /// The sessions forgotten so far.
+    Forget {
+        forgotten: Vec<Session>,
+    },
+    Orphan {
+        session: Session,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -374,11 +450,12 @@ impl Sessions {
     /// How the terminal of `session` stands.
     pub fn state_of(&self, session: &Session) -> TerminalState {
         if self.gone.contains(&session.path) {
-            TerminalState::Gone
-        } else if self.live.contains(&session.terminal()) {
-            TerminalState::Live
-        } else {
-            TerminalState::Down
+            return TerminalState::Gone;
+        }
+        match self.live.knows(&session.terminal()) {
+            Some(true) => TerminalState::Live,
+            Some(false) => TerminalState::Down,
+            None => TerminalState::Unknown,
         }
     }
 
@@ -406,11 +483,14 @@ impl Sessions {
 
     fn asked(&mut self, ticket: Ticket, request: Request, now: DateTime<Utc>) -> Vec<Output> {
         if self.pending.contains_key(&ticket) {
-            return vec![Output::Unexpected { ticket }];
+            return vec![Output::Answer {
+                ticket,
+                answer: Answer::Refused(RefusedRequest::TicketTaken { ticket }),
+            }];
         }
         let planned = match request {
             Request::Open { query, how } => self.open(&query, how),
-            Request::Start(start) => Plan::Steps(Box::new(self.start(start, now))),
+            Request::Start(start) => self.start(start, now),
             Request::End { id, caller } => self.end(&id, &caller),
             Request::Forget { ids } => self.forget(&ids),
             Request::Orphan { id } => self.orphan(&id),
@@ -430,14 +510,8 @@ impl Sessions {
     fn open(&self, query: &str, how: Show) -> Plan {
         let session = match self.find(query) {
             Ok(session) => session.clone(),
-            Err(FindSessionError::NotFound { query }) => {
-                return Plan::answer(Answer::Opened(Err(OpenSessionError::NotFound { query })));
-            }
-            Err(FindSessionError::Ambiguous { query, sessions }) => {
-                return Plan::answer(Answer::Opened(Err(OpenSessionError::Ambiguous {
-                    query,
-                    sessions,
-                })));
+            Err(error) => {
+                return Plan::answer(Answer::Opened(Err(OpenSessionError::Unmatched { error })));
             }
         };
         let name = session.terminal();
@@ -446,10 +520,16 @@ impl Sessions {
                 id: session.id,
                 path: session.path,
             }))),
+            TerminalState::Unknown => {
+                let reason = self.not_listed().unwrap_or_default();
+                Plan::answer(Answer::Opened(Err(OpenSessionError::TerminalsNotListed {
+                    name,
+                    reason,
+                })))
+            }
             TerminalState::Live => Plan::steps(Pending::of(
                 About::Open {
-                    session,
-                    restarted: false,
+                    opened: Opened::Shown { session },
                 },
                 [Step::Show(name, how)],
             )),
@@ -460,8 +540,9 @@ impl Sessions {
                 };
                 Plan::steps(Pending::of(
                     About::Open {
-                        session: restarted.clone(),
-                        restarted: true,
+                        opened: Opened::Restarted {
+                            session: restarted.clone(),
+                        },
                     },
                     [
                         Step::Start(StartTerminal {
@@ -477,8 +558,22 @@ impl Sessions {
         }
     }
 
-    fn start(&self, start: StartSession, now: DateTime<Utc>) -> Pending {
-        let name = TerminalName::for_directory(&start.directory).free_among(&self.live);
+    /// Why the terminals could not be listed, when they could not.
+    fn not_listed(&self) -> Option<String> {
+        match &self.live {
+            LiveTerminals::Listed(_) => None,
+            LiveTerminals::NotListed { reason } => Some(reason.clone()),
+        }
+    }
+
+    fn start(&self, start: StartSession, now: DateTime<Utc>) -> Plan {
+        let LiveTerminals::Listed(live) = &self.live else {
+            let reason = self.not_listed().unwrap_or_default();
+            return Plan::answer(Answer::Started(Err(
+                StartSessionError::TerminalsNotListed { reason },
+            )));
+        };
+        let name = TerminalName::for_directory(&start.directory).free_among(live);
         let session = Session {
             id: start.id,
             path: start.directory,
@@ -501,7 +596,7 @@ impl Sessions {
         if let Some(how) = start.show {
             steps.push(Step::Show(name, how));
         }
-        Pending::of(About::Start { session }, steps)
+        Plan::steps(Pending::of(About::Start { session }, steps))
     }
 
     fn end(&self, id: &SessionId, caller: &Caller) -> Plan {
@@ -513,8 +608,8 @@ impl Sessions {
         let name = session.terminal();
         let mut steps = vec![Step::Remove(session.clone())];
         // Last, because the caller may be running inside this terminal: a komrade that ends with it has already
-        // cleaned up.
-        if self.live.contains(&name) {
+        // cleaned up. A terminal that may be alive is ended: one that is not fails to end, and that is let go.
+        if self.live.may_have(&name) {
             if let Caller::InSession {
                 terminal,
                 lobby,
@@ -551,7 +646,7 @@ impl Sessions {
         let from = leaving.terminal();
         EnterLobby {
             bulletin: Bulletin::of_removal(&from, now, started_today),
-            start: (!self.live.contains(&name)).then(|| StartTerminal {
+            start: (self.live.knows(&name) != Some(true)).then(|| StartTerminal {
                 name: name.clone(),
                 directory: lobby.cwd.clone(),
                 runs: Runs::Command {
@@ -564,7 +659,6 @@ impl Sessions {
     }
 
     fn forget(&self, ids: &[SessionId]) -> Plan {
-        let mut sessions = Vec::new();
         let mut steps = Vec::new();
         for id in ids {
             let Some(session) = self.record(id) else {
@@ -573,13 +667,17 @@ impl Sessions {
                 })));
             };
             let name = session.terminal();
-            if self.live.contains(&name) {
+            if self.live.may_have(&name) {
                 steps.push(Step::End(name));
             }
             steps.push(Step::Remove(session.clone()));
-            sessions.push(session.clone());
         }
-        Plan::steps(Pending::of(About::Forget { sessions }, steps))
+        Plan::steps(Pending::of(
+            About::Forget {
+                forgotten: Vec::new(),
+            },
+            steps,
+        ))
     }
 
     fn orphan(&self, id: &SessionId) -> Plan {
@@ -640,6 +738,16 @@ impl Sessions {
         match result {
             Ok(()) => {
                 self.apply(&step);
+                if let (
+                    Step::Remove(session),
+                    Some(Pending {
+                        about: About::Forget { forgotten },
+                        ..
+                    }),
+                ) = (&step, self.pending.get_mut(&ticket))
+                {
+                    forgotten.push(session.clone());
+                }
                 self.advance(ticket)
             }
             Err(_) if matches!(step, Step::End(_)) => self.advance(ticket),
@@ -648,10 +756,7 @@ impl Sessions {
                     .pending
                     .remove(&ticket)
                     .expect("the request is pending");
-                vec![Output::Answer {
-                    ticket,
-                    answer: pending.about.failed(&step, reason),
-                }]
+                pending.about.failed(ticket, &step, reason)
             }
         }
     }
@@ -667,10 +772,14 @@ impl Sessions {
             }
             Step::Remove(session) => self.records.retain(|kept| kept.id != session.id),
             Step::Start(start) => {
-                self.live.insert(start.name.clone());
+                if let LiveTerminals::Listed(live) = &mut self.live {
+                    live.insert(start.name.clone());
+                }
             }
             Step::End(name) => {
-                self.live.remove(name);
+                if let LiveTerminals::Listed(live) = &mut self.live {
+                    live.remove(name);
+                }
             }
             Step::Show(..) | Step::EnterLobby(_) => {}
         }
@@ -741,9 +850,7 @@ impl About {
     fn succeeded(self, ticket: Ticket) -> Vec<Output> {
         let answer = |answer| Output::Answer { ticket, answer };
         match self {
-            About::Open { session, restarted } => {
-                vec![answer(Answer::Opened(Ok(Opened { session, restarted })))]
-            }
+            About::Open { opened } => vec![answer(Answer::Opened(Ok(opened)))],
             About::Start { session } => vec![
                 Output::Event(SessionsEvent::SessionStarted {
                     session: session.clone(),
@@ -756,69 +863,102 @@ impl About {
                 }),
                 answer(Answer::Ended(Ok(session))),
             ],
-            About::Forget { sessions } => {
-                let mut outputs: Vec<Output> = sessions
-                    .iter()
-                    .map(|session| {
-                        Output::Event(SessionsEvent::SessionEnded {
-                            session: session.clone(),
-                        })
-                    })
-                    .collect();
-                outputs.push(answer(Answer::Forgotten(Ok(sessions))));
+            About::Forget { forgotten } => {
+                let mut outputs = ended(&forgotten);
+                outputs.push(answer(Answer::Forgotten(Ok(forgotten))));
                 outputs
             }
             About::Orphan { session } => vec![answer(Answer::Orphaned(Ok(session)))],
         }
     }
 
-    /// The answer when `step` failed with `reason`.
-    fn failed(self, step: &Step, reason: String) -> Answer {
+    /// What is said when `step` failed with `reason`: the answer, after the sessions that ended before it.
+    fn failed(self, ticket: Ticket, step: &Step, reason: String) -> Vec<Output> {
+        let answer = |answer| Output::Answer { ticket, answer };
         match (self, step) {
             (About::Open { .. }, Step::Show(name, how)) => {
-                Answer::Opened(Err(OpenSessionError::NotShown {
+                vec![answer(Answer::Opened(Err(OpenSessionError::NotShown {
                     name: name.clone(),
                     how: *how,
                     reason,
-                }))
+                })))]
             }
-            (About::Open { session, .. }, _) => {
-                Answer::Opened(Err(OpenSessionError::NotRestarted {
-                    name: session.terminal(),
-                    reason,
-                }))
+            (About::Open { opened }, Step::Save(_)) => {
+                vec![answer(Answer::Opened(Err(
+                    OpenSessionError::RestartedNotKept {
+                        name: opened.session().terminal(),
+                        reason,
+                    },
+                )))]
+            }
+            (About::Open { opened }, _) => {
+                vec![answer(Answer::Opened(Err(
+                    OpenSessionError::NotRestarted {
+                        name: opened.session().terminal(),
+                        reason,
+                    },
+                )))]
             }
             (About::Start { .. }, Step::Save(_)) => {
-                Answer::Started(Err(StartSessionError::NotSaved { reason }))
+                vec![answer(Answer::Started(Err(StartSessionError::NotSaved {
+                    reason,
+                })))]
             }
             (About::Start { .. }, Step::Show(name, _)) => {
-                Answer::Started(Err(StartSessionError::NotShown {
+                vec![answer(Answer::Started(Err(StartSessionError::NotShown {
                     name: name.clone(),
                     reason,
-                }))
+                })))]
             }
-            (About::Start { session }, _) => Answer::Started(Err(StartSessionError::NotStarted {
-                name: session.terminal(),
-                reason,
-            })),
-            (About::End { session }, _) => Answer::Ended(Err(EndSessionError::NotForgotten {
-                id: session.id,
-                reason,
-            })),
-            (About::Forget { .. }, step) => {
-                Answer::Forgotten(Err(ForgetSessionsError::NotForgotten {
-                    id: step
-                        .session_id()
-                        .expect("only removing a record fails a forgetting"),
+            (About::Start { session }, _) => {
+                vec![answer(Answer::Started(Err(
+                    StartSessionError::NotStarted {
+                        name: session.terminal(),
+                        reason,
+                    },
+                )))]
+            }
+            (About::End { session }, _) => {
+                vec![answer(Answer::Ended(Err(EndSessionError::NotForgotten {
+                    id: session.id,
                     reason,
-                }))
+                })))]
             }
-            (About::Orphan { session }, _) => Answer::Orphaned(Err(OrphanSessionError::NotSaved {
-                id: session.id,
-                reason,
-            })),
+            (About::Forget { forgotten }, step) => {
+                let mut outputs = ended(&forgotten);
+                outputs.push(answer(Answer::Forgotten(Err(
+                    ForgetSessionsError::NotForgotten {
+                        id: step
+                            .session_id()
+                            .expect("only removing a record fails a forgetting"),
+                        forgotten: forgotten.into_iter().map(|session| session.id).collect(),
+                        reason,
+                    },
+                ))));
+                outputs
+            }
+            (About::Orphan { session }, _) => {
+                vec![answer(Answer::Orphaned(Err(
+                    OrphanSessionError::NotSaved {
+                        id: session.id,
+                        reason,
+                    },
+                )))]
+            }
         }
     }
+}
+
+/// That each of `sessions` ended.
+fn ended(sessions: &[Session]) -> Vec<Output> {
+    sessions
+        .iter()
+        .map(|session| {
+            Output::Event(SessionsEvent::SessionEnded {
+                session: session.clone(),
+            })
+        })
+        .collect()
 }
 
 impl Step {

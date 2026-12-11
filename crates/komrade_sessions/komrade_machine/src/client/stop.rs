@@ -2,7 +2,7 @@ use komrade_git::GitBackend;
 use komrade_session::{Caller, Session, TerminalName, TerminalState};
 
 use crate::client::Context;
-use crate::client::remove::{RemoveSessionError, remove};
+use crate::client::remove::{IfWorkIsLost, RemoveSessionError, remove};
 use crate::client::run::Run;
 
 #[derive(thiserror::Error, Debug)]
@@ -75,8 +75,12 @@ pub(in crate::client) async fn stop_session<C: Context>(
 
     // What was at risk is given up by now, so the removal checks nothing
     // again.
-    let force = !at_risk.is_nothing();
-    match remove(ctx, &mut run, session, force, opts.caller).await {
+    let if_work_is_lost = if at_risk.is_nothing() {
+        IfWorkIsLost::Refuse
+    } else {
+        IfWorkIsLost::LoseIt
+    };
+    match remove(ctx, &mut run, session, if_work_is_lost, opts.caller).await {
         Ok(output) => Ok(StopSessionOutput {
             session: output.session,
         }),

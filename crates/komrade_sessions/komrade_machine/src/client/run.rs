@@ -5,8 +5,8 @@ use std::collections::VecDeque;
 
 use chrono::Utc;
 use komrade_session::{
-    Answer, EnterLobby, Input, Output, Request, SessionStore, SessionStoreError, Sessions, Sight,
-    Terminals, Ticket,
+    Answer, EnterLobby, Input, LiveTerminals, Output, Request, SessionStore, SessionStoreError,
+    Sessions, Sight, Terminals, Ticket,
 };
 
 use crate::client::Context;
@@ -26,10 +26,12 @@ impl<'a, C: Context> Run<'a, C> {
         let records = context.sessions().load().await?;
         sessions.handle(Input::Loaded { sessions: records }, Utc::now());
         let live = match PtyTerminals::new(context.pty()).live().await {
-            Ok(live) => live,
+            Ok(live) => LiveTerminals::Listed(live),
             Err(error) => {
-                tracing::debug!(%error, "no terminal is known to be alive");
-                Default::default()
+                tracing::warn!(%error, "the terminals could not be listed");
+                LiveTerminals::NotListed {
+                    reason: error.reason,
+                }
             }
         };
         let gone = sessions
@@ -51,8 +53,8 @@ impl<'a, C: Context> Run<'a, C> {
         })
     }
 
-    /// Asks the sessions `request`, and carries out what they return until they answer.
-    pub(crate) async fn ask(&mut self, request: Request) -> Answer {
+    /// Asks the sessions `request`, and carries out what they return until they answer it.
+    pub(crate) async fn ask(&mut self, request: Request) -> Result<Answer, NotAnswered> {
         self.tickets += 1;
         let ticket = Ticket(self.tickets);
         let store = self.context.sessions();
@@ -63,7 +65,25 @@ impl<'a, C: Context> Run<'a, C> {
             .into();
         while let Some(output) = outputs.pop_front() {
             let input = match output {
-                Output::Answer { answer, .. } => return answer,
+                Output::Answer {
+                    answer: Answer::Refused(refused),
+                    ..
+                } => {
+                    return Err(NotAnswered {
+                        reason: refused.to_string(),
+                    });
+                }
+                Output::Answer {
+                    ticket: answered,
+                    answer,
+                } if answered == ticket => return Ok(answer),
+                Output::Answer { ticket, .. } => {
+                    tracing::warn!(
+                        ?ticket,
+                        "the sessions answered a request that was not asked here"
+                    );
+                    continue;
+                }
                 Output::Save { ticket, session } => Input::Saved {
                     ticket,
                     result: store.save(&session).await,
@@ -106,18 +126,36 @@ impl<'a, C: Context> Run<'a, C> {
             };
             outputs.extend(self.sessions.handle(input, Utc::now()));
         }
-        unreachable!("the sessions answer every request they are asked")
+        Err(NotAnswered {
+            reason: "the sessions said nothing more, and gave no answer".to_owned(),
+        })
+    }
+}
+
+/// Why a request got no answer of its own kind.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("the sessions gave no answer: {reason}")]
+pub(crate) struct NotAnswered {
+    pub(crate) reason: String,
+}
+
+impl NotAnswered {
+    /// An answer of another kind than the request.
+    pub(crate) fn other(answer: &Answer) -> Self {
+        Self {
+            reason: format!("they answered another request: {answer:?}"),
+        }
     }
 }
 
 /// Sends the clients of a terminal to the lobby, as `enter` says. When it fails, the clients close with the
-/// terminal, as they would without a lobby.
+/// terminal, as they would without a lobby. A lobby that does not start may be there already, so the clients are
+/// sent all the same.
 async fn enter_lobby<T: Terminals>(terminals: &T, enter: &EnterLobby) {
     if let Some(start) = &enter.start
         && let Err(error) = terminals.start(start).await
     {
-        tracing::warn!(%error, "could not start the lobby");
-        return;
+        tracing::debug!(%error, "could not start the lobby");
     }
     if let Err(error) = terminals
         .announce(&enter.lobby, &enter.bulletin.lines)

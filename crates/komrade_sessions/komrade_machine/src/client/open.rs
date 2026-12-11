@@ -1,9 +1,9 @@
 //! Open an existing session: show its terminal, starting it again first if it is down.
 
-use komrade_session::{Answer, Request, Session, Show};
+use komrade_session::{Answer, Request, Show};
 
 use crate::client::Context;
-use crate::client::run::Run;
+use crate::client::run::{NotAnswered, Run};
 
 /// How to show the session.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -41,14 +41,12 @@ pub enum OpenSessionError {
     Refused {
         error: komrade_session::OpenSessionError,
     },
+    #[error("the session was not opened: {reason}")]
+    NotAnswered { reason: String },
 }
 
-#[derive(Debug)]
-pub struct OpenSessionOutput {
-    pub session: Session,
-    /// The session's tmux session was gone and has been started again.
-    pub restarted: bool,
-}
+/// The session that was opened: shown, or started again first.
+pub type OpenSessionOutput = komrade_session::Opened;
 
 pub(in crate::client) async fn open_session<C: Context>(
     ctx: &C,
@@ -65,15 +63,21 @@ pub(in crate::client) async fn open_session<C: Context>(
         how: opts.mode.show(),
     };
     let opened = match run.ask(request).await {
-        Answer::Opened(Ok(opened)) => opened,
-        Answer::Opened(Err(error)) => return Err(OpenSessionError::Refused { error }),
-        answer => unreachable!("an opening is answered as one: {answer:?}"),
+        Ok(Answer::Opened(Ok(opened))) => opened,
+        Ok(Answer::Opened(Err(error))) => return Err(OpenSessionError::Refused { error }),
+        Ok(answer) => {
+            return Err(OpenSessionError::NotAnswered {
+                reason: NotAnswered::other(&answer).reason,
+            });
+        }
+        Err(error) => {
+            return Err(OpenSessionError::NotAnswered {
+                reason: error.reason,
+            });
+        }
     };
     if opts.focus_terminal {
         ctx.config().terminal.bring_to_front();
     }
-    Ok(OpenSessionOutput {
-        session: opened.session,
-        restarted: opened.restarted,
-    })
+    Ok(opened)
 }

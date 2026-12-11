@@ -49,10 +49,9 @@ impl<C: Context + Send + Sync + 'static> SessionsContext for MachineSessions<C> 
 
 /// What opening a session did, as the wire says it.
 fn opened_as(output: &OpenSessionOutput) -> Opened {
-    if output.restarted {
-        Opened::Started
-    } else {
-        Opened::Shown
+    match output {
+        OpenSessionOutput::Shown { .. } => Opened::Shown,
+        OpenSessionOutput::Restarted { .. } => Opened::Started,
     }
 }
 
@@ -60,14 +59,16 @@ fn opened_as(output: &OpenSessionOutput) -> Opened {
 fn refused_as(error: &OpenSessionError) -> api::OpenSessionError {
     match error {
         OpenSessionError::Refused { error } => match error {
-            Refusal::NotFound { .. } | Refusal::Ambiguous { .. } => {
-                api::OpenSessionError::UnknownSession
-            }
+            Refusal::Unmatched { .. } => api::OpenSessionError::UnknownSession,
             Refusal::Gone { .. } => api::OpenSessionError::WorktreeGone,
-            Refusal::NotRestarted { .. } => api::OpenSessionError::NotStarted,
+            Refusal::NotRestarted { .. }
+            | Refusal::RestartedNotKept { .. }
+            | Refusal::TerminalsNotListed { .. } => api::OpenSessionError::NotStarted,
             Refusal::NotShown { .. } => api::OpenSessionError::NoTerminal,
         },
-        OpenSessionError::NotLoaded { .. } => api::OpenSessionError::NotStarted,
+        OpenSessionError::NotLoaded { .. } | OpenSessionError::NotAnswered { .. } => {
+            api::OpenSessionError::NotStarted
+        }
     }
 }
 

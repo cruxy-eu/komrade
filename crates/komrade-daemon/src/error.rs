@@ -8,7 +8,7 @@ use std::error::Error;
 use axum::http::StatusCode;
 use komrade_api_server::ServerError;
 use komrade_machine::{Exn, ListSessionsError, OpenSessionError, RemoveSessionError};
-use komrade_session::OpenSessionError as Refusal;
+use komrade_session::{FindSessionError, OpenSessionError as Refusal};
 
 /// The HTTP status a core error maps to.
 trait HttpError {
@@ -63,10 +63,17 @@ impl HttpError for OpenSessionError {
     fn status(&self) -> StatusCode {
         match self {
             Self::Refused {
-                error: Refusal::NotFound { .. },
+                error:
+                    Refusal::Unmatched {
+                        error: FindSessionError::NotFound { .. },
+                    },
             } => StatusCode::NOT_FOUND,
             Self::Refused {
-                error: Refusal::Ambiguous { .. } | Refusal::Gone { .. },
+                error:
+                    Refusal::Unmatched {
+                        error: FindSessionError::Ambiguous { .. },
+                    }
+                    | Refusal::Gone { .. },
             } => StatusCode::CONFLICT,
             _ => StatusCode::INTERNAL_SERVER_ERROR,
         }

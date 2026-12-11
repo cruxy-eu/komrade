@@ -4,7 +4,7 @@ use crate::fmt::list::WriteList;
 use clap::Args;
 use komrade_machine::client::{OpenMode, OpenSessionOpts};
 use komrade_machine::prelude::*;
-use komrade_session::{OpenSessionError as Refusal, Show};
+use komrade_session::{FindSessionError, OpenSessionError as Refusal, Opened, Show};
 
 /// Arguments for the open command.
 #[derive(Args)]
@@ -46,7 +46,9 @@ pub async fn open(args: OpenArgs) -> Result<(), CmdError> {
             )));
         }
         Err(OpenSessionError::Refused { error }) => match error {
-            Refusal::Ambiguous { query: q, sessions } => {
+            Refusal::Unmatched {
+                error: FindSessionError::Ambiguous { query: q, sessions },
+            } => {
                 if sessions.len() > 5 {
                     bail!(CmdError::failed(format!(
                         "Too many sessions match '{q}'. Be more specific."
@@ -59,7 +61,9 @@ pub async fn open(args: OpenArgs) -> Result<(), CmdError> {
                     "Multiple sessions match '{q}'. Be more specific:\n{list}"
                 )));
             }
-            Refusal::NotFound { query: q } => {
+            Refusal::Unmatched {
+                error: FindSessionError::NotFound { query: q },
+            } => {
                 bail!(CmdError::failed(format!("No session found matching '{q}'")));
             }
             Refusal::Gone { id, path } => {
@@ -72,6 +76,16 @@ pub async fn open(args: OpenArgs) -> Result<(), CmdError> {
             Refusal::NotRestarted { .. } => {
                 bail!(CmdError::failed("Failed to restart the session"));
             }
+            Refusal::RestartedNotKept { reason, .. } => {
+                bail!(CmdError::failed(format!(
+                    "Restarted the session, and failed to keep it: {reason}"
+                )));
+            }
+            Refusal::TerminalsNotListed { reason, .. } => {
+                bail!(CmdError::failed(format!(
+                    "Failed to tell whether the session runs: {reason}"
+                )));
+            }
             Refusal::NotShown {
                 how: Show::Switch, ..
             } => {
@@ -83,10 +97,12 @@ pub async fn open(args: OpenArgs) -> Result<(), CmdError> {
                 bail!(CmdError::failed("Failed to attach to the session"));
             }
         },
+        Err(error @ OpenSessionError::NotAnswered { .. }) => {
+            bail!(CmdError::failed(error.to_string()));
+        }
     };
 
-    if output.restarted {
-        let session = &output.session;
+    if let Opened::Restarted { session } = &output {
         println!(
             "Restarted session {} ({})",
             session.short_id(),

@@ -1,7 +1,7 @@
 use komrade_git::GitBackend;
 use komrade_session::{Answer, Caller, FindSessionError, Request, Session, TerminalState};
 
-use crate::client::run::Run;
+use crate::client::run::{NotAnswered, Run};
 use crate::client::{Context, SessionConfirmFn};
 
 #[derive(thiserror::Error, Debug)]
@@ -29,6 +29,24 @@ pub enum RemoveSessionError {
     Refused {
         error: komrade_session::EndSessionError,
     },
+    #[error("the session was not removed: {reason}")]
+    NotAnswered { reason: String },
+}
+
+/// What to do when removing a session's worktree would lose work: uncommitted changes, or commits pushed nowhere.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::client) enum IfWorkIsLost {
+    /// Refuse, and remove nothing.
+    Refuse,
+    /// Remove it, and the work with it.
+    LoseIt,
+}
+
+impl IfWorkIsLost {
+    /// What `--force` says.
+    fn forced(force: bool) -> Self {
+        if force { Self::LoseIt } else { Self::Refuse }
+    }
 }
 
 /// Plain data about a session.
@@ -102,7 +120,14 @@ pub(in crate::client) async fn remove_session<C: Context>(
         }
     }
 
-    remove(ctx, &mut run, session, opts.force, opts.caller).await
+    remove(
+        ctx,
+        &mut run,
+        session,
+        IfWorkIsLost::forced(opts.force),
+        opts.caller,
+    )
+    .await
 }
 
 /// The one session that `query` matches.
@@ -132,17 +157,16 @@ fn found<C: Context>(run: &Run<'_, C>, query: &str) -> Result<Session, RemoveSes
 }
 
 /// Removes the worktree of `session`, unless its directory is gone, and then
-/// the session. With `force`, removes the worktree even when work would be
-/// lost.
+/// the session.
 pub(in crate::client) async fn remove<C: Context>(
     ctx: &C,
     run: &mut Run<'_, C>,
     session: Session,
-    force: bool,
+    if_work_is_lost: IfWorkIsLost,
     caller: Caller,
 ) -> Result<RemoveSessionOutput, RemoveSessionError> {
     if run.sessions.state_of(&session) != TerminalState::Gone {
-        remove_worktree(ctx, &session, force)?;
+        remove_worktree(ctx, &session, if_work_is_lost)?;
     }
 
     let request = Request::End {
@@ -150,9 +174,14 @@ pub(in crate::client) async fn remove<C: Context>(
         caller,
     };
     match run.ask(request).await {
-        Answer::Ended(Ok(session)) => Ok(RemoveSessionOutput { session }),
-        Answer::Ended(Err(error)) => Err(RemoveSessionError::Refused { error }),
-        answer => unreachable!("an ending is answered as one: {answer:?}"),
+        Ok(Answer::Ended(Ok(session))) => Ok(RemoveSessionOutput { session }),
+        Ok(Answer::Ended(Err(error))) => Err(RemoveSessionError::Refused { error }),
+        Ok(answer) => Err(RemoveSessionError::NotAnswered {
+            reason: NotAnswered::other(&answer).reason,
+        }),
+        Err(error) => Err(RemoveSessionError::NotAnswered {
+            reason: error.reason,
+        }),
     }
 }
 
@@ -160,8 +189,9 @@ pub(in crate::client) async fn remove<C: Context>(
 fn remove_worktree<C: Context>(
     ctx: &C,
     session: &Session,
-    force: bool,
+    if_work_is_lost: IfWorkIsLost,
 ) -> Result<(), RemoveSessionError> {
+    let force = if_work_is_lost == IfWorkIsLost::LoseIt;
     let git = ctx.git().map_err(|_| RemoveSessionError::GitRequired)?;
     let failed = |reason: String| RemoveSessionError::WorktreeFailed { reason };
 

@@ -34,7 +34,7 @@ pub use place::Place;
 pub use session::{Session, SessionBuilder};
 pub use sessions::{
     Answer, Caller, EndSessionError, EnterLobby, FindSessionError, ForgetSessionsError, Input,
-    OpenSessionError, Opened, OrphanSessionError, Output, Request, Sessions, SessionsEvent, Sight,
-    StartSession, StartSessionError, TerminalState, Ticket,
+    LiveTerminals, OpenSessionError, Opened, OrphanSessionError, Output, RefusedRequest, Request,
+    Sessions, SessionsEvent, Sight, StartSession, StartSessionError, TerminalState, Ticket,
 };
 pub use terminal::TerminalName;

@@ -1,6 +1,6 @@
 use komrade_session::{Answer, Request, Session};
 
-use crate::client::run::Run;
+use crate::client::run::{NotAnswered, Run};
 use crate::client::{Context, SessionsConfirmFn};
 
 #[derive(thiserror::Error, Debug)]
@@ -13,6 +13,8 @@ pub enum PruneSessionsError {
     Refused {
         error: komrade_session::ForgetSessionsError,
     },
+    #[error("the sessions were not pruned: {reason}")]
+    NotAnswered { reason: String },
 }
 
 #[derive(Default)]
@@ -74,11 +76,16 @@ pub(in crate::client) async fn prune_sessions<C: Context>(
         ids: stale.iter().map(|session| session.id.clone()).collect(),
     };
     match run.ask(request).await {
-        Answer::Forgotten(Ok(sessions)) => Ok(PruneSessionsOutput {
+        Ok(Answer::Forgotten(Ok(sessions))) => Ok(PruneSessionsOutput {
             sessions,
             dry_run: false,
         }),
-        Answer::Forgotten(Err(error)) => Err(PruneSessionsError::Refused { error }),
-        answer => unreachable!("a forgetting is answered as one: {answer:?}"),
+        Ok(Answer::Forgotten(Err(error))) => Err(PruneSessionsError::Refused { error }),
+        Ok(answer) => Err(PruneSessionsError::NotAnswered {
+            reason: NotAnswered::other(&answer).reason,
+        }),
+        Err(error) => Err(PruneSessionsError::NotAnswered {
+            reason: error.reason,
+        }),
     }
 }

@@ -97,6 +97,7 @@ pub(in crate::client) async fn list_sessions<C: Context>(
             TerminalState::Gone => continue,
             TerminalState::Live => (CheckStatus::Ok, "up"),
             TerminalState::Down => (CheckStatus::Error, "down"),
+            TerminalState::Unknown => (CheckStatus::Error, "unknown"),
         };
         entry.checks.push(CheckResult {
             check_id: "pty".to_string(),

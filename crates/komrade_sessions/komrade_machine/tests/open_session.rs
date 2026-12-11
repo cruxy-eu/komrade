@@ -2,6 +2,8 @@
 
 mod common;
 
+use komrade_session::Opened;
+
 use komrade_machine::SessionOnMachine;
 
 use common::TempRepo;
@@ -26,8 +28,8 @@ async fn open_by_id() {
         .await
         .expect("Failed to open session");
 
-    assert_eq!(open_result.session.id, session_id);
-    assert_eq!(open_result.session.prompt, "feature to open");
+    assert_eq!(open_result.session().id, session_id);
+    assert_eq!(open_result.session().prompt, "feature to open");
 }
 
 #[tokio::test]
@@ -48,7 +50,7 @@ async fn find_by_branch() {
         .await
         .expect("Failed to open session by branch");
 
-    assert_eq!(open_result.session.id, start_result.session.id);
+    assert_eq!(open_result.session().id, start_result.session.id);
 }
 
 #[tokio::test]
@@ -68,7 +70,7 @@ async fn open_switches_to_the_running_session() {
         .expect("Failed to open session");
 
     let pty = client.pty().unwrap();
-    assert!(!open_result.restarted);
+    assert!(matches!(open_result, Opened::Shown { .. }));
     assert_eq!(pty.switches(), vec![session.pty()]);
     assert!(pty.attaches().is_empty());
     assert_eq!(pty.spawns().len(), 1);
@@ -117,7 +119,7 @@ async fn open_restarts_a_session_that_is_gone() {
         .expect("open should succeed by restarting");
 
     let pty = client.pty().unwrap();
-    assert!(open_result.restarted);
+    assert!(matches!(open_result, Opened::Restarted { .. }));
     assert_eq!(pty.spawns(), vec![session.pty(), session.pty()]);
     assert_eq!(pty.switches(), vec![session.pty()]);
 

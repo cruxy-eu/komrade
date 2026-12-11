@@ -5,7 +5,7 @@ use komrade_session::{Answer, Owner, Request, Session, SessionId, Show, StartSes
 use nanoid::nanoid;
 
 use crate::client::Context;
-use crate::client::run::Run;
+use crate::client::run::{NotAnswered, Run};
 use crate::worktree::CreateOpts;
 
 #[derive(thiserror::Error, Debug)]
@@ -20,6 +20,8 @@ pub enum StartSessionError {
     Refused {
         error: komrade_session::StartSessionError,
     },
+    #[error("the session did not start: {reason}")]
+    NotAnswered { reason: String },
 }
 
 #[derive(Default)]
@@ -122,12 +124,17 @@ pub(in crate::client) async fn start_session<C: Context>(
         show: opts.switch.then_some(Show::Switch),
     });
     match run.ask(request).await {
-        Answer::Started(Ok(session)) => Ok(StartSessionOutput {
+        Ok(Answer::Started(Ok(session))) => Ok(StartSessionOutput {
             session,
             created: true,
         }),
-        Answer::Started(Err(error)) => Err(StartSessionError::Refused { error }),
-        answer => unreachable!("a start is answered as one: {answer:?}"),
+        Ok(Answer::Started(Err(error))) => Err(StartSessionError::Refused { error }),
+        Ok(answer) => Err(StartSessionError::NotAnswered {
+            reason: NotAnswered::other(&answer).reason,
+        }),
+        Err(error) => Err(StartSessionError::NotAnswered {
+            reason: error.reason,
+        }),
     }
 }
 

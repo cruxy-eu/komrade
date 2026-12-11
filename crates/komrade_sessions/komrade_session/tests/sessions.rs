@@ -4,10 +4,11 @@ use std::path::PathBuf;
 
 use chrono::{DateTime, FixedOffset, Utc};
 use komrade_session::{
-    Answer, Bulletin, Caller, EndSessionError, EnterLobby, ForgetSessionsError, Input, Lobby,
-    OpenSessionError, Opened, Output, Request, Runs, Session, SessionStoreError, Sessions,
-    SessionsEvent, Show, ShowTerminalError, Sight, StartSession, StartSessionError, StartTerminal,
-    StartTerminalError, TerminalName, TerminalState, Ticket,
+    Answer, Bulletin, Caller, EndSessionError, EnterLobby, FindSessionError, ForgetSessionsError,
+    Input, LiveTerminals, Lobby, OpenSessionError, Opened, Output, RefusedRequest, Request, Runs,
+    Session, SessionStoreError, Sessions, SessionsEvent, Show, ShowTerminalError, Sight,
+    StartSession, StartSessionError, StartTerminal, StartTerminalError, TerminalName,
+    TerminalState, Ticket,
 };
 
 const TICKET: Ticket = Ticket(1);
@@ -46,7 +47,7 @@ fn sessions(records: &[Session], live: &[&str], gone: &[&str]) -> Sessions {
     sessions.handle(
         Input::Seen {
             sight: Sight {
-                live: live.iter().map(|live| name(live)).collect(),
+                live: LiveTerminals::Listed(live.iter().map(|live| name(live)).collect()),
                 gone: gone.iter().map(PathBuf::from).collect(),
             },
         },
@@ -144,10 +145,7 @@ fn opening_a_live_session_shows_its_terminal() {
     );
     assert_eq!(
         shown(&mut sessions),
-        [answer(Answer::Opened(Ok(Opened {
-            session: fix,
-            restarted: false,
-        })))]
+        [answer(Answer::Opened(Ok(Opened::Shown { session: fix })))]
     );
 }
 
@@ -188,9 +186,8 @@ fn opening_a_session_that_is_down_starts_its_terminal_again_keeps_its_name_and_s
     );
     assert_eq!(
         shown(&mut sessions),
-        [answer(Answer::Opened(Ok(Opened {
+        [answer(Answer::Opened(Ok(Opened::Restarted {
             session: restarted.clone(),
-            restarted: true,
         })))]
     );
     assert_eq!(sessions.state_of(&restarted), TerminalState::Live);
@@ -220,8 +217,10 @@ fn a_query_that_matches_no_session_or_several_opens_none() {
 
     assert_eq!(
         ask(&mut sessions, open("nothing", Show::Switch)),
-        [answer(Answer::Opened(Err(OpenSessionError::NotFound {
-            query: "nothing".to_owned()
+        [answer(Answer::Opened(Err(OpenSessionError::Unmatched {
+            error: FindSessionError::NotFound {
+                query: "nothing".to_owned()
+            }
         })))]
     );
     let outputs = sessions.handle(
@@ -235,9 +234,11 @@ fn a_query_that_matches_no_session_or_several_opens_none() {
         outputs,
         [Output::Answer {
             ticket: Ticket(2),
-            answer: Answer::Opened(Err(OpenSessionError::Ambiguous {
-                query: "ab".to_owned(),
-                sessions: records.to_vec(),
+            answer: Answer::Opened(Err(OpenSessionError::Unmatched {
+                error: FindSessionError::Ambiguous {
+                    query: "ab".to_owned(),
+                    sessions: records.to_vec(),
+                },
             })),
         }]
     );
@@ -745,7 +746,9 @@ fn an_input_that_no_request_waits_for_is_unexpected() {
     );
     assert_eq!(
         ask(&mut sessions, open("fix-login", Show::Switch)),
-        [Output::Unexpected { ticket: TICKET }]
+        [answer(Answer::Refused(RefusedRequest::TicketTaken {
+            ticket: TICKET
+        }))]
     );
 }
 
@@ -775,4 +778,166 @@ fn the_state_of_a_terminal_follows_what_the_machine_sees() {
     assert_eq!(sessions.state_of(&live), TerminalState::Live);
     assert_eq!(sessions.state_of(&down), TerminalState::Down);
     assert_eq!(sessions.state_of(&gone), TerminalState::Gone);
+}
+
+/// Sessions that hold `records` and could not list the terminals.
+fn not_listed(records: &[Session]) -> Sessions {
+    let mut sessions = Sessions::new();
+    sessions.handle(
+        Input::Loaded {
+            sessions: records.to_vec(),
+        },
+        now(),
+    );
+    sessions.handle(
+        Input::Seen {
+            sight: Sight {
+                live: LiveTerminals::NotListed {
+                    reason: "tmux crashed".to_owned(),
+                },
+                gone: Default::default(),
+            },
+        },
+        now(),
+    );
+    sessions
+}
+
+#[test]
+fn a_restarted_terminal_whose_session_is_not_kept_says_that_it_runs() {
+    let mut sessions = sessions(&[session("abc123", "fix-login")], &[], &[]);
+    ask(&mut sessions, open("fix-login", Show::Switch));
+    started(&mut sessions);
+
+    let outputs = sessions.handle(
+        Input::Saved {
+            ticket: TICKET,
+            result: Err(SessionStoreError {
+                reason: "disk full".to_owned(),
+            }),
+        },
+        now(),
+    );
+
+    assert_eq!(
+        outputs,
+        [answer(Answer::Opened(Err(
+            OpenSessionError::RestartedNotKept {
+                name: name("fix-login"),
+                reason: "disk full".to_owned(),
+            }
+        )))]
+    );
+}
+
+#[test]
+fn a_session_is_not_opened_nor_started_while_the_terminals_cannot_be_listed() {
+    let fix = session("abc123", "fix-login");
+    let mut sessions = not_listed(std::slice::from_ref(&fix));
+
+    assert_eq!(sessions.state_of(&fix), TerminalState::Unknown);
+    assert_eq!(
+        ask(&mut sessions, open("fix-login", Show::Switch)),
+        [answer(Answer::Opened(Err(
+            OpenSessionError::TerminalsNotListed {
+                name: name("fix-login"),
+                reason: "tmux crashed".to_owned(),
+            }
+        )))]
+    );
+    let outputs = sessions.handle(
+        Input::Asked {
+            ticket: Ticket(2),
+            request: Request::Start(start("/work/other")),
+        },
+        now(),
+    );
+    assert_eq!(
+        outputs,
+        [Output::Answer {
+            ticket: Ticket(2),
+            answer: Answer::Started(Err(StartSessionError::TerminalsNotListed {
+                reason: "tmux crashed".to_owned()
+            })),
+        }]
+    );
+}
+
+#[test]
+fn a_terminal_that_may_be_alive_is_ended_with_its_session() {
+    let fix = session("abc123", "fix-login");
+    let mut sessions = not_listed(std::slice::from_ref(&fix));
+    ask(
+        &mut sessions,
+        Request::End {
+            id: fix.id.clone(),
+            caller: Caller::Elsewhere,
+        },
+    );
+
+    assert_eq!(
+        removed(&mut sessions),
+        [Output::End {
+            ticket: TICKET,
+            name: name("fix-login"),
+        }]
+    );
+}
+
+#[test]
+fn a_terminal_that_may_be_alive_is_ended_when_its_session_is_forgotten() {
+    let fix = session("abc123", "fix-login");
+    let mut sessions = not_listed(std::slice::from_ref(&fix));
+
+    assert_eq!(
+        ask(
+            &mut sessions,
+            Request::Forget {
+                ids: vec![fix.id.clone()],
+            },
+        ),
+        [Output::End {
+            ticket: TICKET,
+            name: name("fix-login"),
+        }]
+    );
+}
+
+#[test]
+fn a_forgetting_that_fails_part_way_says_which_sessions_went() {
+    let first = session("abc123", "first");
+    let second = session("def456", "second");
+    let mut sessions = sessions(&[first.clone(), second.clone()], &[], &[]);
+    ask(
+        &mut sessions,
+        Request::Forget {
+            ids: vec![first.id.clone(), second.id.clone()],
+        },
+    );
+    removed(&mut sessions);
+
+    let outputs = sessions.handle(
+        Input::Removed {
+            ticket: TICKET,
+            result: Err(SessionStoreError {
+                reason: "read-only".to_owned(),
+            }),
+        },
+        now(),
+    );
+
+    assert_eq!(
+        outputs,
+        [
+            Output::Event(SessionsEvent::SessionEnded {
+                session: first.clone()
+            }),
+            answer(Answer::Forgotten(Err(ForgetSessionsError::NotForgotten {
+                id: second.id.clone(),
+                forgotten: vec![first.id],
+                reason: "read-only".to_owned(),
+            }))),
+        ]
+    );
+    assert_eq!(sessions.records(), [second]);
 }
