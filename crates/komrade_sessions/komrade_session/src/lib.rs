@@ -15,6 +15,7 @@ mod matcher;
 #[cfg(feature = "memory")]
 mod memory;
 mod owner;
+mod place;
 mod session;
 mod sessions;
 mod terminal;
@@ -29,6 +30,7 @@ pub use matcher::SessionMatch;
 #[cfg(feature = "memory")]
 pub use memory::{MemorySessionStore, MemoryTerminals, TerminalCall};
 pub use owner::Owner;
+pub use place::Place;
 pub use session::{Session, SessionBuilder};
 pub use sessions::{
     Answer, Caller, EndSessionError, EnterLobby, FindSessionError, ForgetSessionsError, Input,
