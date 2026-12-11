@@ -10,6 +10,6 @@ description = "Review as a state machine: the changes it knows, each with the pu
 [dependencies]
 chrono.workspace = true
 exn.workspace = true
-komrade-kernel.workspace = true
+komrade_kernel.workspace = true
 komrade_review_diff.workspace = true
 thiserror.workspace = true

@@ -157,7 +157,7 @@ See [control plane](control-plane.md).
 A `Repository` is the host of a forge, an owner and a name: `github.com/cruxy-eu/komrade`.
 It is read from the URL of a clone's `origin` remote, whether that is written for SSH or for HTTPS.
 Case does not matter, and neither does a `.git` at the end.
-It is the one identifier that both the fleet and review name, so it lives in `komrade-kernel`.
+It is the one identifier that both the fleet and review name, so it lives in `komrade_kernel`.
 
 ### Change
 
@@ -198,7 +198,7 @@ A factory, a workspace and a session are named by names, and never by a path or 
   It is what I or komrade called the session, such as `claude` or `shell`.
   The machine that starts the session gives it: a workspace is on one machine, so one writer names its sessions.
   A free session has a name unique on its machine, and no address.
-- **An address is built from them**, and so lives in `komrade-kernel` with them: `yuri`, `komrade/fix-inbox`, `claude@komrade/fix-inbox`, `tom`.
+- **An address is built from them**, and so lives in `komrade_kernel` with them: `yuri`, `komrade/fix-inbox`, `claude@komrade/fix-inbox`, `tom`.
   Its grammar is in [workspaces](../domains/workspaces.md#address).
 
 What a workspace is called when its factory's hub moves is [still open](../open-questions.md#the-name-of-a-workspace-across-hubs).
@@ -207,7 +207,7 @@ What a workspace is called when its factory's hub moves is [still open](../open-
 
 A machine has two identifiers, and each has its place.
 The `MachineName` is what I chose, and it is how every other district names a machine.
-The fleet says what a name may be, and the type lives in `komrade-kernel`, so every district names a machine with the same one.
+The fleet says what a name may be, and the type lives in `komrade_kernel`, so every district names a machine with the same one.
 The `MachineId` is the key of its daemon, and it is how the mesh knows that a machine is the one I paired.
 
 ### IDs that a hub gives

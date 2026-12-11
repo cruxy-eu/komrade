@@ -1,15 +1,18 @@
 [package]
-name = "komrade-kernel"
+name = "komrade_tmux"
 version.workspace = true
 edition.workspace = true
 authors.workspace = true
 license.workspace = true
 rust-version.workspace = true
-description = "Shared domain primitives for komrade"
+description = "Tmux integration for komrade"
 
 [dependencies]
+komrade_pty.workspace = true
+exn.workspace = true
 serde.workspace = true
 thiserror.workspace = true
+tracing.workspace = true
 
 [dev-dependencies]
-serde_json.workspace = true
+tempfile.workspace = true

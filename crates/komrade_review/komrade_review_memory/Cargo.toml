@@ -9,7 +9,7 @@ description = "The contracts of review and of its inbox in memory: the rows of a
 
 [dependencies]
 exn.workspace = true
-komrade-kernel.workspace = true
+komrade_kernel.workspace = true
 komrade_review.workspace = true
 komrade_review_inbox.workspace = true
 tokio = { workspace = true, features = ["sync"] }

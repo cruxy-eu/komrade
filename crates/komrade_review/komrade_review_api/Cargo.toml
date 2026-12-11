@@ -10,7 +10,7 @@ description = "What review says over komrade's control plane: its operations, th
 [dependencies]
 chrono.workspace = true
 komrade_control_api.workspace = true
-komrade-kernel.workspace = true
+komrade_kernel.workspace = true
 serde.workspace = true
 thiserror.workspace = true
 

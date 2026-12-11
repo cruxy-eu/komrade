@@ -5,7 +5,7 @@
 //! `client.sessions().list()` and core's `Client` accessors.
 //!
 //! Implemented by composition adapters in the `komrade` crate. The server stays
-//! generic over these ports and never depends on `komrade-machine`.
+//! generic over these ports and never depends on `komrade_machine`.
 
 pub mod issues;
 pub mod machines;

@@ -38,7 +38,7 @@ Tom approved it on 2026-12-04, so those choices are decided as this document rec
 | **A branch with no pull request shows its diff.** | From the commits that the clone on this machine has, fetched into review's clone when I look. Review reads commits, and never a working tree. |
 | **HQ says what it looks at by following a stream.** | The app follows the live stream of the change that the selected row names, and its content arrives there. No operation says that a review opened or closed. |
 | **GitHub is asked on events alone.** | When HQ opens, when its window comes to the front, when a change gets its first follower and when I refresh. No timer, and the inbox says as of when. |
-| **The session picker stays as it is, and the fleet is set aside.** | `komrade-session-picker`, the overview, the workspace of `komrade-machine` and the cache of `komrade-github` are not changed. The workspace and the session registry are read, as the overview reads them. One machine. Phase A of [the plan](../plan.md) rebuilds them on the model of workspaces. |
+| **The session picker stays as it is, and the fleet is set aside.** | `komrade-session-picker`, the overview, the workspace of `komrade_machine` and the cache of `komrade_github` are not changed. The workspace and the session registry are read, as the overview reads them. One machine. Phase A of [the plan](../plan.md) rebuilds them on the model of workspaces. |
 
 ## The design in short
 
@@ -297,7 +297,7 @@ A round is one GraphQL query, and one more for each further page of a list:
 - **The adapter obeys what GitHub says about waiting**: a `Retry-After`, a rate limit that ran out, which GraphQL also says with the status `200` and an error in place of the data.
   Review hears that the forge asks to wait, and the next event after that wait asks again.
 - **It hands review the whole set after each answer**, so review cannot tell that it was asked.
-- **How it speaks HTTP is `komrade-github`'s own matter.**
+- **How it speaks HTTP is `komrade_github`'s own matter.**
   That crate is where GitHub lives, with the login of `gh`.
   It keeps one HTTP client, and asks `gh auth token` for the token: when it is first asked something, and again after GitHub refused the token it holds.
   The token stays in memory.
@@ -397,7 +397,7 @@ A subject stream has the same messages, the same backlog and the same count of f
   A head that was never fetched says so.
 - **A pull request from a fork has its head in the same place**, so its diff is read the same way.
 
-`komrade_review_git` is the adapter that keeps these clones, through `komrade-git`.
+`komrade_review_git` is the adapter that keeps these clones, through `komrade_git`.
 It fills a contract of review, `Clones`.
 
 Every diff is now between two commits that a clone keeps.
@@ -486,8 +486,8 @@ GitHub's feed brings none.
 
 | Crate | Holds |
 |---|---|
-| `komrade_review_github` | GitHub's feed: which requests an event leads to, and what an answer changes in the set it holds. That is sans-IO code. The requests go through `komrade-github`. It has no timer. Built in [step 10](../plan.md#what-is-built). |
-| `komrade_review_git` | Review's clones, through `komrade-git`: it fetches the head of a pull request, and reads the commits and the diff between a base and a head. It fills the contract `Clones`. It reads no worktree. |
+| `komrade_review_github` | GitHub's feed: which requests an event leads to, and what an answer changes in the set it holds. That is sans-IO code. The requests go through `komrade_github`. It has no timer. Built in [step 10](../plan.md#what-is-built). |
+| `komrade_review_git` | Review's clones, through `komrade_git`: it fetches the head of a pull request, and reads the commits and the diff between a base and a head. It fills the contract `Clones`. It reads no worktree. |
 | `komrade_review_forgejo`, later | Forgejo's feed, from webhooks. |
 
 ## 6. The plan

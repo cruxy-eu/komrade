@@ -14,14 +14,14 @@ sans_io_modules = ["layout"]
 [dependencies]
 chrono.workspace = true
 exn.workspace = true
-komrade-git.workspace = true
-komrade-kernel.workspace = true
+komrade_git.workspace = true
+komrade_kernel.workspace = true
 komrade_review.workspace = true
 tokio = { workspace = true, features = ["rt"] }
 
 [dev-dependencies]
 # Git in memory, for the tests of the clones that reach no git.
-komrade-git = { workspace = true, features = ["test-support"] }
+komrade_git = { workspace = true, features = ["test-support"] }
 # The patch that the clones write is read as review reads it.
 komrade_review_diff.workspace = true
 tempfile.workspace = true

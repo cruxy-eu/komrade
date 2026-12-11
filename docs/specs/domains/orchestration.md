@@ -130,7 +130,7 @@ A task is local, or linked to an issue of a tracker, such as Linear or GitHub Is
 | Tracker | Adapter |
 |---|---|
 | Linear | `komrade_orchestration_linear` |
-| GitHub Issues | `komrade_orchestration_github`, through `komrade-github` |
+| GitHub Issues | `komrade_orchestration_github`, through `komrade_github` |
 
 Trackers come later, as [step D7](../plan.md#d7-tasks-from-a-tracker), after the board works with local tasks.
 

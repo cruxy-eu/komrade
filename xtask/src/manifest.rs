@@ -190,7 +190,7 @@ name = \"komrade_review\"
 version.workspace = true
 
 [dependencies]
-komrade-kernel.workspace = true
+komrade_kernel.workspace = true
 serde = { workspace = true, optional = true }
 tokio = { features = [\"net\"], workspace = true }
 bytes = \"1\"
@@ -202,7 +202,7 @@ futures.workspace = false
         assert_eq!(
             read(text),
             [
-                entry("[dependencies]", "komrade-kernel", true),
+                entry("[dependencies]", "komrade_kernel", true),
                 entry("[dependencies]", "serde", true),
                 entry("[dependencies]", "tokio", true),
                 entry("[dependencies]", "bytes", false),

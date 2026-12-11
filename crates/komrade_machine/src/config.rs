@@ -8,7 +8,7 @@ use komrade_dirs::{KomradeDirs, RepoDir};
 use komrade_git::GitRepoUrl;
 use thiserror::Error;
 
-// Re-export TmuxConfig from komrade-tmux
+// Re-export TmuxConfig from komrade_tmux
 pub use komrade_tmux::TmuxConfig;
 
 #[derive(Error, Debug)]

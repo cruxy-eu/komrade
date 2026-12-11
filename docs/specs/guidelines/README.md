@@ -1,8 +1,8 @@
 # Coding guidelines
 
 These documents say how komrade's code is written, where the [design](../README.md) leaves a choice.
-They hold for the crates with underscores in their names.
-A hyphenated crate was written before them, and follows them from the step of the [plan](../plan.md) that rewrites it.
+They hold for the crates written after them.
+A crate written before them, a hyphenated one or one that [step A1b](../plan.md#a1b-crate-names) renamed, follows them from the step of the [plan](../plan.md) that rewrites it.
 
 | Document | What it covers |
 |---|---|

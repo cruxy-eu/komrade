@@ -14,7 +14,7 @@ sans_io_modules = ["kept", "kept_marks"]
 [dependencies]
 chrono.workspace = true
 exn.workspace = true
-komrade-kernel.workspace = true
+komrade_kernel.workspace = true
 komrade_review.workspace = true
 komrade_workspace.workspace = true
 serde.workspace = true

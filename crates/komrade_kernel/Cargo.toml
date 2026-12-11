@@ -1,17 +1,13 @@
 [package]
-name = "komrade-pty"
+name = "komrade_kernel"
 version.workspace = true
 edition.workspace = true
 authors.workspace = true
 license.workspace = true
 rust-version.workspace = true
-description = "PTY backend abstraction for komrade"
-
-[features]
-test-support = []
+description = "Shared domain primitives for komrade"
 
 [dependencies]
-exn.workspace = true
 serde.workspace = true
 thiserror.workspace = true
 

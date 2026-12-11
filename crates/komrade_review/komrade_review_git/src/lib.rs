@@ -2,7 +2,7 @@
 //! read.
 //!
 //! `docs/specs/domains/changes.md` describes them. [`GitClones`] fills the contract `Clones` of `komrade_review`,
-//! through `komrade-git`:
+//! through `komrade_git`:
 //!
 //! - **It fetches a head once**, from the address and the ref that its forge names, with the branch it merges
 //!   into, and keeps it under a ref of the clone. A head that the clone holds needs no network again.
@@ -30,5 +30,5 @@ mod clones;
 mod layout;
 
 pub use clones::{GitClones, GitClonesConfiguration};
-/// How a fetch gets in to a forge: they are `komrade-git`'s, and a binary names them to set the clones up.
+/// How a fetch gets in to a forge: they are `komrade_git`'s, and a binary names them to set the clones up.
 pub use komrade_git::{Access, OwnAccess};

@@ -34,32 +34,32 @@ const EXN: &str = "exn";
 /// The crates that write their errors with `exn` today. No name joins this list.
 /// A crate leaves it when the step of the plan that rewrites it drops `exn`, or when the crate is removed.
 ///
-/// `komrade` names `exn` through the prelude of `komrade-machine`, and every other crate depends on it.
+/// `komrade` names `exn` through the prelude of `komrade_machine`, and every other crate depends on it.
 pub const STILL_ON_EXN: [&str; 25] = [
     "komrade",
     "komrade-agent",
     "komrade-daemon",
     "komrade-factory",
-    "komrade-git",
-    "komrade-github",
-    "komrade-machine",
     "komrade-net",
     "komrade-orchestrator",
-    "komrade-pty",
-    "komrade-session",
-    "komrade-tmux",
     "komrade_control_client",
     "komrade_control_server",
     "komrade_events",
+    "komrade_git",
+    "komrade_github",
     "komrade_hq",
+    "komrade_machine",
+    "komrade_pty",
     "komrade_review",
     "komrade_review_client",
     "komrade_review_git",
     "komrade_review_github",
     "komrade_review_memory",
     "komrade_review_server",
+    "komrade_session",
     "komrade_sessions_client",
     "komrade_sessions_server",
+    "komrade_tmux",
     "komrade_workspace_sqlite",
 ];
 
@@ -71,8 +71,8 @@ pub const OLDER_THAN_THE_RULES: [&str; 7] = [
     "komrade-issue",
     "komrade-session-picker",
     "komrade-store-sqlite",
-    "komrade-dev",
-    "komrade-menubar",
+    "komrade_dev",
+    "komrade_menubar",
 ];
 
 /// Whether the checks of the error rules let a crate off.
@@ -334,7 +334,7 @@ mod tests {
     fn a_crate_on_the_list_that_builds_with_exn_through_another_crate_passes() {
         let mut members = as_listed();
         members[0] = Member {
-            dependencies: BTreeSet::from(["komrade-machine".to_owned()]),
+            dependencies: BTreeSet::from(["komrade_machine".to_owned()]),
             ..Member::alone("komrade")
         };
 
@@ -347,9 +347,9 @@ mod tests {
         members.retain(|member| member.name != "komrade-agent");
         let git = members
             .iter_mut()
-            .find(|member| member.name == "komrade-git")
+            .find(|member| member.name == "komrade_git")
             .unwrap();
-        *git = Member::alone("komrade-git");
+        *git = Member::alone("komrade_git");
 
         let violations = violations(&Workspace::of(members));
 
@@ -360,7 +360,7 @@ mod tests {
                     name: "komrade-agent".to_owned()
                 },
                 LetOffViolation::NoLongerOnExn {
-                    name: "komrade-git".to_owned()
+                    name: "komrade_git".to_owned()
                 },
             ]
         );
@@ -400,17 +400,17 @@ mod tests {
         // Only the file that a finding is about counts, and not the words of its line.
         let found: Vec<Found> = OLDER_THAN_THE_RULES
             .iter()
-            .filter(|name| **name != "komrade-dev")
+            .filter(|name| **name != "komrade_dev")
             .map(|name| Found {
                 path: PathBuf::from("crates").join(name).join("src/lib.rs"),
-                line: "komrade-dev, in any words".to_owned(),
+                line: "komrade_dev, in any words".to_owned(),
             })
             .collect();
 
         assert_eq!(
             keeping_the_rules(&workspace, &found),
             [LetOffViolation::KeepsTheRules {
-                name: "komrade-dev".to_owned()
+                name: "komrade_dev".to_owned()
             }]
         );
     }

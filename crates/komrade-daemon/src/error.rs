@@ -1,4 +1,4 @@
-//! Translation of `komrade-machine` errors into HTTP [`ServerError`]s.
+//! Translation of `komrade_machine` errors into HTTP [`ServerError`]s.
 //!
 //! `komrade-api-server` is core-agnostic, so the mapping lives here in the
 //! composition root.

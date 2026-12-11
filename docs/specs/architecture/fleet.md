@@ -165,7 +165,7 @@ Built today, on today's sessions, where a session is a worktree with its tmux se
 
 `komrade_pty` declares a terminal runtime as a contract: the backend that starts and finds sessions, and the handle of one.
 `komrade_tmux` implements it over the default tmux server.
-`komrade-machine` uses them to start, end, attach to and type into a session.
+`komrade_machine` uses them to start, end, attach to and type into a session.
 In the target it is `komrade_machine`, the terminal runtime behind the contract `Terminals` of `komrade_session`: the sans-IO core decides what to start, attach to, type or end, `komrade_machine` does it, and no feature names tmux.
 Another runtime would be another backend behind the same contract.
 

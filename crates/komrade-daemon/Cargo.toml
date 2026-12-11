@@ -10,22 +10,22 @@ description = "The komrade daemon: adapters and serving"
 [dependencies]
 komrade-api-server.workspace = true
 komrade-api-spec.workspace = true
-komrade-machine.workspace = true
+komrade_machine.workspace = true
 komrade-net.workspace = true
-komrade-git.workspace = true
-komrade-github.workspace = true
-komrade-tmux.workspace = true
+komrade_git.workspace = true
+komrade_github.workspace = true
+komrade_tmux.workspace = true
 komrade-issue.workspace = true
 komrade-workflow.workspace = true
 komrade-store-sqlite.workspace = true
 komrade-factory.workspace = true
 komrade-orchestrator.workspace = true
-kibernetika-controller-runtime.workspace = true
+kibernetika_controller_runtime.workspace = true
 komrade-agent.workspace = true
 komrade_control_api.workspace = true
 komrade_control_server.workspace = true
 komrade_events.workspace = true
-komrade-kernel.workspace = true
+komrade_kernel.workspace = true
 komrade_review.workspace = true
 komrade_review_inbox.workspace = true
 komrade_review_server.workspace = true
@@ -47,10 +47,10 @@ dirs.workspace = true
 
 [dev-dependencies]
 # The git backend in memory, for the branches a clone reads.
-komrade-git = { workspace = true, features = ["test-support"] }
+komrade_git = { workspace = true, features = ["test-support"] }
 komrade_control_client.workspace = true
 # Sessions as tmux sessions in memory, for opening one.
-komrade-pty = { workspace = true, features = ["test-support"] }
+komrade_pty = { workspace = true, features = ["test-support"] }
 komrade_review_client.workspace = true
 komrade_review_memory.workspace = true
 # The workspace in a database, for the daemon that starts again over what it kept.

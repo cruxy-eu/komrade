@@ -5928,14 +5928,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e2db585e1d738fc771bf08a151420d3ed193d9d895a36df7f6f8a9456b911ddc"
 
 [[package]]
-name = "kibernetika-apimachinery"
+name = "kibernetika_apimachinery"
 version = "0.1.0"
 dependencies = [
  "chrono",
 ]
 
 [[package]]
-name = "kibernetika-controller-runtime"
+name = "kibernetika_controller_runtime"
 version = "0.1.0"
 dependencies = [
  "tokio",
@@ -5951,22 +5951,22 @@ dependencies = [
  "humantime-serde",
  "komrade-api-client",
  "komrade-daemon",
- "komrade-dirs",
- "komrade-git",
- "komrade-github",
- "komrade-logging",
- "komrade-machine",
  "komrade-net",
- "komrade-pty",
  "komrade-session-picker",
  "komrade-store-sqlite",
- "komrade-tmux",
  "komrade_control_server",
+ "komrade_dirs",
  "komrade_events",
+ "komrade_git",
+ "komrade_github",
+ "komrade_logging",
+ "komrade_machine",
+ "komrade_pty",
  "komrade_review",
  "komrade_review_git",
  "komrade_review_github",
  "komrade_review_server",
+ "komrade_tmux",
  "komrade_workspace_sqlite",
  "serde",
  "serde_json",
@@ -6025,7 +6025,7 @@ dependencies = [
 name = "komrade-api-spec"
 version = "0.1.0"
 dependencies = [
- "komrade-kernel",
+ "komrade_kernel",
  "serde",
  "serde_json",
  "thiserror 2.0.17",
@@ -6035,9 +6035,9 @@ dependencies = [
 name = "komrade-check-git"
 version = "0.1.0"
 dependencies = [
- "komrade-git",
- "komrade-machine",
- "komrade-session",
+ "komrade_git",
+ "komrade_machine",
+ "komrade_session",
  "tempfile",
  "thiserror 2.0.17",
 ]
@@ -6059,26 +6059,25 @@ dependencies = [
  "dirs 6.0.0",
  "exn",
  "futures",
- "kibernetika-controller-runtime",
+ "kibernetika_controller_runtime",
  "komrade-agent",
  "komrade-api-server",
  "komrade-api-spec",
  "komrade-factory",
- "komrade-git",
- "komrade-github",
  "komrade-issue",
- "komrade-kernel",
- "komrade-machine",
  "komrade-net",
  "komrade-orchestrator",
- "komrade-pty",
  "komrade-store-sqlite",
- "komrade-tmux",
  "komrade-workflow",
  "komrade_control_api",
  "komrade_control_client",
  "komrade_control_server",
  "komrade_events",
+ "komrade_git",
+ "komrade_github",
+ "komrade_kernel",
+ "komrade_machine",
+ "komrade_pty",
  "komrade_review",
  "komrade_review_client",
  "komrade_review_inbox",
@@ -6086,6 +6085,7 @@ dependencies = [
  "komrade_review_server",
  "komrade_sessions_api",
  "komrade_sessions_server",
+ "komrade_tmux",
  "komrade_workspace_sqlite",
  "rand 0.10.3",
  "serde",
@@ -6099,75 +6099,15 @@ dependencies = [
 ]
 
 [[package]]
-name = "komrade-dev"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "clap",
- "komrade-api-server",
- "komrade-api-spec",
- "komrade-daemon",
- "komrade-dirs",
- "komrade-kernel",
- "komrade-logging",
- "komrade-store-sqlite",
- "komrade_control_server",
- "komrade_events",
- "komrade_review",
- "komrade_review_inbox",
- "komrade_review_memory",
- "komrade_review_server",
- "komrade_sessions_api",
- "komrade_sessions_server",
- "komrade_workspace",
- "tokio",
- "tracing",
-]
-
-[[package]]
-name = "komrade-dirs"
-version = "0.1.0"
-dependencies = [
- "dirs 6.0.0",
- "thiserror 2.0.17",
-]
-
-[[package]]
 name = "komrade-factory"
 version = "0.1.0"
 dependencies = [
  "chrono",
  "exn",
- "kibernetika-apimachinery",
+ "kibernetika_apimachinery",
  "komrade-counter",
  "komrade-issue",
  "komrade-workflow",
- "thiserror 2.0.17",
- "tokio",
-]
-
-[[package]]
-name = "komrade-git"
-version = "0.1.0"
-dependencies = [
- "exn",
- "gix",
- "serde",
- "tempfile",
- "thiserror 2.0.17",
- "tokio",
- "tracing",
-]
-
-[[package]]
-name = "komrade-github"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "exn",
- "reqwest 0.12.28",
- "serde",
- "serde_json",
  "thiserror 2.0.17",
  "tokio",
 ]
@@ -6177,67 +6117,9 @@ name = "komrade-issue"
 version = "0.1.0"
 dependencies = [
  "chrono",
- "kibernetika-apimachinery",
+ "kibernetika_apimachinery",
  "komrade-counter",
  "komrade-workflow",
- "thiserror 2.0.17",
- "tokio",
-]
-
-[[package]]
-name = "komrade-kernel"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
- "thiserror 2.0.17",
-]
-
-[[package]]
-name = "komrade-logging"
-version = "0.1.0"
-dependencies = [
- "serde",
- "tracing",
- "tracing-subscriber",
-]
-
-[[package]]
-name = "komrade-machine"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "dirs 6.0.0",
- "exn",
- "globset",
- "humantime-serde",
- "komrade-dirs",
- "komrade-git",
- "komrade-kernel",
- "komrade-pty",
- "komrade-session",
- "komrade-tmux",
- "serde",
- "tempfile",
- "thiserror 2.0.17",
- "tokio",
- "toml 0.8.23",
- "tracing",
-]
-
-[[package]]
-name = "komrade-menubar"
-version = "0.1.0"
-dependencies = [
- "axum",
- "clap",
- "komrade-api-client",
- "komrade-dirs",
- "objc2 0.6.4",
- "objc2-app-kit 0.3.2",
- "objc2-foundation 0.3.2",
- "reqwest 0.12.28",
- "tempfile",
  "thiserror 2.0.17",
  "tokio",
 ]
@@ -6249,9 +6131,9 @@ dependencies = [
  "exn",
  "iroh",
  "iroh-tickets",
- "komrade-kernel",
  "komrade-net",
  "komrade-protocol",
+ "komrade_kernel",
  "postcard",
  "rand 0.10.3",
  "serde",
@@ -6268,8 +6150,8 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "exn",
- "kibernetika-apimachinery",
- "kibernetika-controller-runtime",
+ "kibernetika_apimachinery",
+ "kibernetika_controller_runtime",
  "komrade-agent",
  "komrade-factory",
  "komrade-issue",
@@ -6289,39 +6171,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "komrade-pty"
-version = "0.1.0"
-dependencies = [
- "exn",
- "serde",
- "serde_json",
- "thiserror 2.0.17",
-]
-
-[[package]]
-name = "komrade-session"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "dirs 6.0.0",
- "exn",
- "komrade-kernel",
- "komrade-pty",
- "nanoid",
- "proptest",
- "serde",
- "tempfile",
- "thiserror 2.0.17",
- "toml 0.8.23",
- "tracing",
-]
-
-[[package]]
 name = "komrade-session-picker"
 version = "0.1.0"
 dependencies = [
  "dirs 6.0.0",
- "komrade-session",
+ "komrade_session",
  "ratatui",
  "serde",
  "tempfile",
@@ -6334,7 +6188,7 @@ name = "komrade-store-sqlite"
 version = "0.1.0"
 dependencies = [
  "chrono",
- "kibernetika-apimachinery",
+ "kibernetika_apimachinery",
  "komrade-counter",
  "komrade-issue",
  "komrade-workflow",
@@ -6344,18 +6198,6 @@ dependencies = [
  "thiserror 2.0.17",
  "tokio",
  "turso",
-]
-
-[[package]]
-name = "komrade-tmux"
-version = "0.1.0"
-dependencies = [
- "exn",
- "komrade-pty",
- "serde",
- "tempfile",
- "thiserror 2.0.17",
- "tracing",
 ]
 
 [[package]]
@@ -6419,10 +6261,70 @@ dependencies = [
 ]
 
 [[package]]
+name = "komrade_dev"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "clap",
+ "komrade-api-server",
+ "komrade-api-spec",
+ "komrade-daemon",
+ "komrade-store-sqlite",
+ "komrade_control_server",
+ "komrade_dirs",
+ "komrade_events",
+ "komrade_kernel",
+ "komrade_logging",
+ "komrade_review",
+ "komrade_review_inbox",
+ "komrade_review_memory",
+ "komrade_review_server",
+ "komrade_sessions_api",
+ "komrade_sessions_server",
+ "komrade_workspace",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "komrade_dirs"
+version = "0.1.0"
+dependencies = [
+ "dirs 6.0.0",
+ "thiserror 2.0.17",
+]
+
+[[package]]
 name = "komrade_events"
 version = "0.1.0"
 dependencies = [
  "exn",
+ "thiserror 2.0.17",
+ "tokio",
+]
+
+[[package]]
+name = "komrade_git"
+version = "0.1.0"
+dependencies = [
+ "exn",
+ "gix",
+ "serde",
+ "tempfile",
+ "thiserror 2.0.17",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "komrade_github"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "exn",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
  "thiserror 2.0.17",
  "tokio",
 ]
@@ -6439,16 +6341,16 @@ dependencies = [
  "gpui-component",
  "gpui-pre",
  "gpui-pre-platform",
- "komrade-dirs",
- "komrade-kernel",
- "komrade-logging",
  "komrade_control_api",
  "komrade_control_client",
  "komrade_control_server",
+ "komrade_dirs",
  "komrade_hq_change",
  "komrade_hq_inbox",
  "komrade_hq_shell",
  "komrade_hq_theme",
+ "komrade_kernel",
+ "komrade_logging",
  "komrade_review",
  "komrade_review_client",
  "komrade_review_inbox",
@@ -6485,10 +6387,10 @@ dependencies = [
  "chrono",
  "gpui-component",
  "gpui-pre",
- "komrade-kernel",
  "komrade_control_api",
  "komrade_hq_shell",
  "komrade_hq_theme",
+ "komrade_kernel",
  "komrade_review_api",
 ]
 
@@ -6497,7 +6399,7 @@ name = "komrade_hq_shell"
 version = "0.1.0"
 dependencies = [
  "chrono",
- "komrade-kernel",
+ "komrade_kernel",
 ]
 
 [[package]]
@@ -6509,12 +6411,80 @@ dependencies = [
 ]
 
 [[package]]
+name = "komrade_kernel"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror 2.0.17",
+]
+
+[[package]]
+name = "komrade_logging"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "komrade_machine"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "dirs 6.0.0",
+ "exn",
+ "globset",
+ "humantime-serde",
+ "komrade_dirs",
+ "komrade_git",
+ "komrade_kernel",
+ "komrade_pty",
+ "komrade_session",
+ "komrade_tmux",
+ "serde",
+ "tempfile",
+ "thiserror 2.0.17",
+ "tokio",
+ "toml 0.8.23",
+ "tracing",
+]
+
+[[package]]
+name = "komrade_menubar"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "clap",
+ "komrade-api-client",
+ "komrade_dirs",
+ "objc2 0.6.4",
+ "objc2-app-kit 0.3.2",
+ "objc2-foundation 0.3.2",
+ "reqwest 0.12.28",
+ "tempfile",
+ "thiserror 2.0.17",
+ "tokio",
+]
+
+[[package]]
+name = "komrade_pty"
+version = "0.1.0"
+dependencies = [
+ "exn",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.17",
+]
+
+[[package]]
 name = "komrade_review"
 version = "0.1.0"
 dependencies = [
  "chrono",
  "exn",
- "komrade-kernel",
+ "komrade_kernel",
  "komrade_review_diff",
  "thiserror 2.0.17",
 ]
@@ -6524,8 +6494,8 @@ name = "komrade_review_api"
 version = "0.1.0"
 dependencies = [
  "chrono",
- "komrade-kernel",
  "komrade_control_api",
+ "komrade_kernel",
  "serde",
  "serde_json",
  "serde_urlencoded",
@@ -6555,8 +6525,8 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "exn",
- "komrade-git",
- "komrade-kernel",
+ "komrade_git",
+ "komrade_kernel",
  "komrade_review",
  "komrade_review_diff",
  "tempfile",
@@ -6570,8 +6540,8 @@ dependencies = [
  "chrono",
  "exn",
  "futures",
- "komrade-github",
- "komrade-kernel",
+ "komrade_github",
+ "komrade_kernel",
  "komrade_review",
  "tokio",
  "tracing",
@@ -6582,7 +6552,7 @@ name = "komrade_review_inbox"
 version = "0.1.0"
 dependencies = [
  "chrono",
- "komrade-kernel",
+ "komrade_kernel",
  "komrade_review",
 ]
 
@@ -6592,7 +6562,7 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "exn",
- "komrade-kernel",
+ "komrade_kernel",
  "komrade_review",
  "komrade_review_inbox",
  "tokio",
@@ -6604,10 +6574,10 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "exn",
- "komrade-kernel",
  "komrade_control_api",
  "komrade_control_client",
  "komrade_control_server",
+ "komrade_kernel",
  "komrade_review",
  "komrade_review_api",
  "komrade_review_client",
@@ -6619,11 +6589,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "komrade_session"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "dirs 6.0.0",
+ "exn",
+ "komrade_kernel",
+ "komrade_pty",
+ "nanoid",
+ "proptest",
+ "serde",
+ "tempfile",
+ "thiserror 2.0.17",
+ "toml 0.8.23",
+ "tracing",
+]
+
+[[package]]
 name = "komrade_sessions_api"
 version = "0.1.0"
 dependencies = [
- "komrade-kernel",
  "komrade_control_api",
+ "komrade_kernel",
  "serde",
  "serde_json",
  "thiserror 2.0.17",
@@ -6643,14 +6631,26 @@ name = "komrade_sessions_server"
 version = "0.1.0"
 dependencies = [
  "exn",
- "komrade-kernel",
  "komrade_control_api",
  "komrade_control_client",
  "komrade_control_server",
+ "komrade_kernel",
  "komrade_sessions_api",
  "komrade_sessions_client",
  "tempfile",
  "tokio",
+]
+
+[[package]]
+name = "komrade_tmux"
+version = "0.1.0"
+dependencies = [
+ "exn",
+ "komrade_pty",
+ "serde",
+ "tempfile",
+ "thiserror 2.0.17",
+ "tracing",
 ]
 
 [[package]]
@@ -6666,7 +6666,7 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "exn",
- "komrade-kernel",
+ "komrade_kernel",
  "komrade_review",
  "komrade_workspace",
  "serde",

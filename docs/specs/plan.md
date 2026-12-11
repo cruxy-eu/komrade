@@ -110,7 +110,7 @@ Phase F waits for the clients of A6 alone, so it can start early, and its later 
 | Read and unread: the read mark, the local head and the pushed head of a change, the count of new commits, `mark-read` and `mark-unread`, the inbox followed for the head that counts, and in HQ the dots, `Unread` and `All`, and "Unread counts". | Step 17 of the first plan. |
 | The order of the list: `changed_at` on each item, the list ordered by last activity, and Display options with "Changed in", "Unread counts" and "Show". | Step 30 of the first plan. |
 | In HQ: the file tree nests its folders and collapses them, and `⌘1` hides it. Every file in one scroll, `⌥A`, sideways scroll and zoom. Code selected with the mouse and copied with `⌘C`. A refresh button and `⌘R`. | Step 3 of the first plan, and later pull requests. |
-| `komrade_sessions_api`, `komrade_sessions_server` and `komrade_sessions_client` with one operation, `open-session`, which `komrade-daemon` carries out with `komrade-machine`. They grow into the feature `sessions` in phase A. In HQ, the strip names the session of a row by its tmux session, and `T` or a click opens it. | Ahead of steps 24 and 25 of the first plan, which phase A replaces. |
+| `komrade_sessions_api`, `komrade_sessions_server` and `komrade_sessions_client` with one operation, `open-session`, which `komrade-daemon` carries out with `komrade_machine`. They grow into the feature `sessions` in phase A. In HQ, the strip names the session of a row by its tmux session, and `T` or a click opens it. | Ahead of steps 24 and 25 of the first plan, which phase A replaces. |
 | A lobby with the picker when I remove the session I am in, and `komrade stop`. | After the first plan, outside it. |
 | The checks `sans-io`, `dependencies`, `crate-names`, `workspace-rules` and `ci-parity`. | Step 2 of the first plan. |
 
@@ -136,6 +136,7 @@ Depends on: nothing.
 Delivers:
 
 - `cargo xtask sans-io` reads every crate of the workspace, with the hyphenated crates that are sans-IO as a list: `komrade-kernel` and `kibernetika-apimachinery`.
+  [Step A1b](#a1b-crate-names) replaced the list with the rows of the two crates, as `komrade_kernel` and `kibernetika_apimachinery`.
 - The [checks to come](architecture/crates.md#checks-to-come): `test-support`, the error checks, `exhaustive-errors` and `dyn-errors`. Each gets a job of its own in CI, from the list that `cargo xtask --list` prints.
 - [The error guideline](guidelines/errors.md) holds for new crates. The crates that use `exn` are a list that only shrinks.
 - `komrade-console` and `komrade-tmux-layout` are removed, with `--console`, the `embed-console` feature, the two error variants of layouts and `examples/layout-*`.
@@ -165,7 +166,7 @@ Depends on: A1.
 
 Delivers:
 
-- In `komrade-kernel`: `FactoryName`, `WorkspaceName`, `SessionName`, `KomradeName` and the [`Address`](domains/workspaces.md#address), each a value object with its own error.
+- In `komrade_kernel`: `FactoryName`, `WorkspaceName`, `SessionName`, `KomradeName` and the [`Address`](domains/workspaces.md#address), each a value object with its own error.
 - The stores become the archive: `komrade_workspace` and `komrade_workspace_sqlite` are renamed to `komrade_archive` and `komrade_archive_sqlite`, with `ArchiveContext`, `SqliteArchive` and `archive.db`. A daemon moves its database file once.
 
 Depends on: A1b.
@@ -185,10 +186,10 @@ Depends on: A2.
 
 Delivers:
 
-- `komrade_workspaces`: factory and workspace as resources on `kibernetika-apimachinery`, the side of the hub and the side of the machine, with its contracts `Checkouts` and `WorkspaceStore`, and its events.
+- `komrade_workspaces`: factory and workspace as resources on `kibernetika_apimachinery`, the side of the hub and the side of the machine, with its contracts `Checkouts` and `WorkspaceStore`, and its events.
   It names no session: a workspace says what its first session is started with, as an event.
 - `komrade_workspaces_git`, which fills `Checkouts`.
-  What `komrade-machine` does with git moves to it.
+  What `komrade_machine` does with git moves to it.
 - `komrade_workspaces_conformance` for `WorkspaceStore`, which `komrade_archive_sqlite` passes.
 - A workspace holds one worktree for each repository it touches, from the start, and a worktree may carry a [stack](domains/workspaces.md#a-stack-in-a-workspace).
 - [Adopting](domains/workspaces.md#workspace): the worktrees that are there become workspaces, and the tmux sessions in their directories sessions of them, so nothing I have today is made again.
@@ -207,7 +208,7 @@ Delivers:
 - `komrade_session_files`: `SessionStore` over files, one for each session, in the data directory.
   It is today's registry, moved out of the core, and it reads today's registry files as they are, so no session of mine is lost.
 - `komrade_session_conformance`, which the store in memory and `komrade_session_files` pass.
-- `komrade_machine` as the terminal runtime behind `Terminals`, over `komrade-pty` and `komrade-tmux`, with no decision left in it.
+- `komrade_machine` as the terminal runtime behind `Terminals`, over `komrade_pty` and `komrade_tmux`, with no decision left in it.
   Its git parts go to `komrade_workspaces_git` in [step A4](#a4-workspaces-the-core).
 - The CLI and `komrade-daemon` carry on over the new core: `komrade session` and `open-session` behave as before.
 
@@ -219,7 +220,7 @@ Delivers:
 
 - `komrade_workspaces_api`, `komrade_workspaces_server`, `komrade_workspaces_client`: the feature `workspaces`, with the tree of every factory as live state.
 - The feature [`sessions`](domains/sessions.md) grows on `komrade_sessions_api`, `komrade_sessions_server` and `komrade_sessions_client`, which exist and serve `open-session`, over the core of [step A4b](#a4b-sessions-the-core): starting, ending and renaming a session in a workspace or in a plain directory, a free session, and the sessions of the machine as live state.
-- `komrade_host`, which mounts fleet, workspaces, sessions and review, runs the reconcile loop of this machine on `kibernetika-controller-runtime`, and routes their events: a workspace that was made asks `sessions` for its first session. `komrade-daemon` leaves.
+- `komrade_host`, which mounts fleet, workspaces, sessions and review, runs the reconcile loop of this machine on `kibernetika_controller_runtime`, and routes their events: a workspace that was made asks `sessions` for its first session. `komrade-daemon` leaves.
 - Review's rows are the workspaces, and the sessions are listed under them, each stated by its feature through the routing. The inbox groups by factory.
 - `komrade-dev` seeds factories, workspaces and sessions.
 
@@ -234,7 +235,7 @@ Delivers:
 - `komrade_picker`, over the clients of the control plane, with everything the picker does today.
 - The menu bar item reads health through the control plane.
 - `komrade-api-spec`, `komrade-api-server`, `komrade-api-client`, the overview, `komrade-check-git` and `komrade-session-picker` leave.
-  `komrade-machine` and `komrade-session` stay.
+  `komrade_machine` and `komrade_session` stay.
 
 Depends on: A5.
 
@@ -568,7 +569,7 @@ Depends on: 18.
 
 Delivers:
 
-- `komrade-github` reads the description, the checks one by one and the timeline of one pull request.
+- `komrade_github` reads the description, the checks one by one and the timeline of one pull request.
 - In `komrade_review`: the contract `PullRequestContent`, with its errors, and the forge's part of the [content](domains/reviewing.md#content) in the live state of a change, with how old it is.
   It is read when a change with a pull request gets its first follower, when its head moves while it is followed, and when I refresh while it is followed.
 - `komrade_review_github` fills `PullRequestContent`.
@@ -630,7 +631,7 @@ Depends on: 18.
 
 Delivers:
 
-- The contract `PullRequestMerge`, which a forge's adapter may fill, and GitHub's does through `komrade-github`.
+- The contract `PullRequestMerge`, which a forge's adapter may fill, and GitHub's does through `komrade_github`.
 - `merge`, with the method the repository prefers, offered when the change has a pull request and its forge can be asked.
 
 It is the one thing review asks a forge to do, and nothing else needs it.

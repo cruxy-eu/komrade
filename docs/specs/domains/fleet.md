@@ -190,7 +190,7 @@ Its identity is its host: `github.com`, `forgejo.home.lan`.
 
 | The host of the remote | The forge | Configured |
 |---|---|---|
-| `github.com` | GitHub, through `komrade-github`. | Nowhere. It is built in. |
+| `github.com` | GitHub, through `komrade_github`. | Nowhere. It is built in. |
 | A host named in the global configuration | The kind that the configuration says. | Once, by host, with its kind and its token: `[review.forges."<host>"]` in `~/.config/komrade/config.toml`. |
 | Any other host | None. The repository works from git alone. | Nowhere. |
 

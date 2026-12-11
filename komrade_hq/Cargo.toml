@@ -27,7 +27,7 @@ komrade_control_client.workspace = true
 komrade_hq_change.workspace = true
 komrade_hq_inbox.workspace = true
 komrade_hq_shell.workspace = true
-komrade-kernel.workspace = true
+komrade_kernel.workspace = true
 komrade_review_client.workspace = true
 komrade_sessions_client.workspace = true
 serde.workspace = true
@@ -58,5 +58,5 @@ gpui_platform.workspace = true
 komrade_hq_change = { workspace = true, features = ["ui"] }
 komrade_hq_inbox = { workspace = true, features = ["ui"] }
 komrade_hq_theme.workspace = true
-komrade-dirs.workspace = true
-komrade-logging.workspace = true
+komrade_dirs.workspace = true
+komrade_logging.workspace = true

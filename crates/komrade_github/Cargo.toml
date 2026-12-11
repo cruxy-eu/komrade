@@ -1,5 +1,5 @@
 [package]
-name = "komrade-github"
+name = "komrade_github"
 version.workspace = true
 edition.workspace = true
 authors.workspace = true

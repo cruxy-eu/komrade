@@ -1,11 +1,12 @@
 [package]
-name = "kibernetika-apimachinery"
+name = "komrade_dirs"
 version.workspace = true
 edition.workspace = true
 authors.workspace = true
 license.workspace = true
 rust-version.workspace = true
-description = "Kubernetes-like apimachinery: resources, their object metadata and finalizers"
+description = "Where komrade keeps its files: config, data and runtime directories"
 
 [dependencies]
-chrono.workspace = true
+dirs.workspace = true
+thiserror.workspace = true

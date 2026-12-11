@@ -9,8 +9,8 @@ description = "The komrade orchestrator: reconciles issues with the sessions tha
 
 [dependencies]
 komrade-agent.workspace = true
-kibernetika-apimachinery.workspace = true
-kibernetika-controller-runtime.workspace = true
+kibernetika_apimachinery.workspace = true
+kibernetika_controller_runtime.workspace = true
 komrade-factory.workspace = true
 komrade-issue.workspace = true
 komrade-workflow.workspace = true

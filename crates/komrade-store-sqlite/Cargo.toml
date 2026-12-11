@@ -9,7 +9,7 @@ description = "Embedded SQLite persistence for komrade"
 
 [dependencies]
 komrade-issue.workspace = true
-kibernetika-apimachinery.workspace = true
+kibernetika_apimachinery.workspace = true
 chrono.workspace = true
 serde.workspace = true
 serde_json.workspace = true

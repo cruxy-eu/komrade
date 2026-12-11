@@ -1,18 +1,19 @@
 [package]
-name = "komrade-tmux"
+name = "komrade_pty"
 version.workspace = true
 edition.workspace = true
 authors.workspace = true
 license.workspace = true
 rust-version.workspace = true
-description = "Tmux integration for komrade"
+description = "PTY backend abstraction for komrade"
+
+[features]
+test-support = []
 
 [dependencies]
-komrade-pty.workspace = true
 exn.workspace = true
 serde.workspace = true
 thiserror.workspace = true
-tracing.workspace = true
 
 [dev-dependencies]
-tempfile.workspace = true
+serde_json.workspace = true

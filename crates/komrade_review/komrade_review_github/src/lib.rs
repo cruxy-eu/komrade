@@ -4,7 +4,7 @@
 //! when it starts to work, when someone starts to look at a pull request and when review asks it to,
 //! and never by the clock.
 //! Each time it asks one question, page after page: which open pull requests concern me.
-//! It reaches GitHub through `komrade-github` alone.
+//! It reaches GitHub through `komrade_github` alone.
 //!
 //! | Type | Is |
 //! |---|---|

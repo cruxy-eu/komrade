@@ -191,7 +191,7 @@ name = \"komrade_review\"
 edition.workspace = true
 
 [dependencies]
-komrade-kernel.workspace = true
+komrade_kernel.workspace = true
 serde = { workspace = true, optional = true }
 
 [dev-dependencies]
@@ -274,8 +274,8 @@ serde_json.workspace = true
     #[test]
     fn a_dependency_with_a_path_of_its_own_fails() {
         let manifest = FOLLOWING_THE_RULES.replace(
-            "komrade-kernel.workspace = true",
-            "komrade-kernel = { path = \"../komrade-kernel\" }",
+            "komrade_kernel.workspace = true",
+            "komrade_kernel = { path = \"../komrade_kernel\" }",
         );
 
         assert_eq!(of_member(&member(), &manifest).len(), 1);

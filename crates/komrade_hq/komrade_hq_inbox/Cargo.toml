@@ -19,7 +19,7 @@ ui = ["dep:gpui", "dep:gpui-component", "dep:komrade_hq_theme"]
 chrono.workspace = true
 komrade_control_api.workspace = true
 komrade_hq_shell.workspace = true
-komrade-kernel.workspace = true
+komrade_kernel.workspace = true
 komrade_review_api.workspace = true
 
 # The view is macOS first, as the window of `komrade_hq` is: on another system the feature `ui` adds nothing.

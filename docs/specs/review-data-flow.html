@@ -354,7 +354,7 @@ The whole picture on one page. <b>Tom approved it on 2026-12-04</b>, so its choi
     <tr><th>Contract of review</th><th><span class="mono">komrade daemon</span></th><th><span class="mono">komrade-dev</span></th><th>Stands</th></tr>
     <tr><td><code>RowSource</code>: rows, as <code>RowsStated</code></td>
       <td><code>CheckoutReporter</code>, over what the overview knows of this machine.</td>
-      <td><code>MemoryRows</code>: seeded rows from <span class="mono">komrade-dev/src/review.rs</span>, stated once. No session and no worktree is behind them, and two have nothing attached.</td>
+      <td><code>MemoryRows</code>: seeded rows from <span class="mono">komrade_dev/src/review.rs</span>, stated once. No session and no worktree is behind them, and two have nothing attached.</td>
       <td class="st"><span class="g-b">■</span> built</td></tr>
     <tr><td><code>PullRequestFeed</code>: a forge, as <code>Delivered</code></td>
       <td><code>GitHubFeed</code>, over <code>GitHubClient</code>: GraphQL, with the token of <span class="mono">gh</span>.</td>
@@ -613,7 +613,7 @@ const NODES = {
   gh_git: { x: 14, y: 408, w: 168, h: 62, c: 'ext', t: 'GitHub · git', s: ['keeps each head under', 'refs/pull/N/head'], dev: { off: true, s: ['not reached'] } },
   mine:   { x: 14, y: 506, w: 168, h: 60, c: 'ext', t: 'My clones on disk', s: ['the worktrees I work in'], dev: { off: true, s: ['none: the rows are seeds'] } },
 
-  ov:     { x: 306, y: 44, w: 214, h: 56, c: 'old', t: 'Overview, as today', s: ['workspace cache · session registry'], dev: { t: 'Seeds', s: ['komrade-dev/src/review.rs'] } },
+  ov:     { x: 306, y: 44, w: 214, h: 56, c: 'old', t: 'Overview, as today', s: ['workspace cache · session registry'], dev: { t: 'Seeds', s: ['komrade_dev/src/review.rs'] } },
   rows:   { x: 306, y: 126, w: 214, h: 74, c: 'io', t: 'Sessions source', s: ['CheckoutReporter · a RowSource', 'a row per worktree, sessions attached'], dev: { t: 'MemoryRows', s: ['a RowSource in memory', 'seeded, some with nothing attached'] } },
   feed:   { x: 306, y: 226, w: 214, h: 74, c: 'io', t: 'GitHub feed', s: ['GitHubFeed · a PullRequestFeed', 'asks in rounds, never by the clock'], dev: { t: 'MemoryFeed', s: ['a PullRequestFeed in memory', 'a seeded list, no network'] } },
   fjfeed: { x: 306, y: 326, w: 214, h: 52, c: 'io later', t: 'Forgejo feed', s: ['later · the same contract, told'], tag: 'later', dev: { off: true } },
