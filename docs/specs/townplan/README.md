@@ -2,284 +2,258 @@
 
 The town plan splits komrade into districts.
 Each district owns a set of concepts and a clear responsibility.
-Districts talk to each other through narrow, named contracts, and tell each other what happened through events that the daemon routes.
+Districts talk to each other through narrow, named contracts, and tell each other what happened through events that the host routes.
 
 ## Map
 
 ```mermaid
 flowchart TB
-  subgraph surfaces["HQ, the desktop app"]
-    DA["Inbox · Strip · Diff · Overview · ⌘K · Settings"]
+  subgraph clients["Clients"]
+    HQ["HQ<br/>sidebar · terminals · changes · mail · board · Komrades · journal · fleet"]
+    PK["The picker · the CLI · the menu bar item"]
   end
 
   subgraph core["Core"]
-    RV["Review<br/>changes · stacks · inbox · marks · content · reviews"]
+    WS["Workspaces<br/>factory · workspace · session · agent · status · address"]
+    WT["Walkie Talkie<br/>message · mailbox · safehouse"]
+    OR["Orchestration<br/>mission · task · dispatch · gate · board"]
+    KO["Komrades<br/>persona · triggers · waking"]
+    RV["Review<br/>change · stack · inbox · marks · reviews"]
   end
 
   subgraph support["Supporting"]
-    FL["Fleet<br/>machines · sessions · worktrees · projects"]
+    FL["Fleet<br/>machine · mesh · trust list · fleet directory · hub · placement"]
+    JO["Journal<br/>entry · actor · kind"]
   end
 
   subgraph generic["Generic"]
-    CP["Control plane<br/>features · operations · live streams · revisions"]
-    HO["Daemon<br/>composition root · event bus · service · health"]
-    WS[("Workspace<br/>the stores · SQLite")]
+    CP["Control plane<br/>features · operations · live streams · who asks"]
+    HO["Host<br/>composition root · event routing · roles"]
+    AR[("Archive<br/>the stores · SQLite")]
   end
 
-  subgraph forges["Forges"]
-    AG["GitHub's adapter<br/>komrade_review_github"]
-    AF["Forgejo's adapter (later)<br/>komrade_review_forgejo"]
-    KG["komrade-github"]
-    GH(["GitHub"])
-    FJ(["Forgejo"])
-    AG --> KG --> GH
-    AF -.-> FJ
+  subgraph outside["Outside"]
+    TM(["tmux"])
+    GT(["git"])
+    AG(["Agent CLIs<br/>Claude Code · Codex"])
+    FG(["Forges<br/>GitHub · Forgejo"])
+    TR(["Trackers<br/>Linear · GitHub Issues"])
   end
 
-  subgraph later["Later"]
-    FA["Factories<br/>each: issues · workflows · orchestrator · agents"]
-  end
+  KE["Shared kernel<br/>Repository · MachineName · the names · Address"]
 
-  KE["Shared kernel<br/>Repository · SessionId"]
-
-  DA -->|operations| CP
-  CP -->|live stream| DA
-  CP -->|carries| RV
-  CP -.->|carries, later| FL
-  FL -.->|which session works on which branch, an event, later| HO
-  HO -->|routes events| RV
-  GIT["git<br/>in review's own clones"] -->|what a pull request holds| RV
-  AG -->|my pull requests, asked when I look| RV
-  AF -.->|my pull requests, told by webhooks| RV
-  HO -->|mounts| RV
-  FA -.->|starts sessions| FL
-  RV -.->|verdicts, routed by the daemon to the factory of the change| FA
-  FA -.->|keeps issues in| WS
-  RV -->|keeps marks and reviews in| WS
-  HO -->|runs| FL
-  HO -->|hosts| CP
-  RV --- KE
-  FL --- KE
+  HQ -->|operations| CP
+  PK -->|operations| CP
+  CP -->|live streams| HQ
+  CP -->|carries| core
+  CP -->|carries| support
+  HO -->|mounts, and routes the events of| core
+  HO -->|routes every event to| JO
+  WS -->|rows of the inbox, an event| RV
+  WS -->|a session stopped, an event| OR
+  RV -->|verdicts, an event| OR
+  OR -->|a task is ready, an event| KO
+  OR -->|a child workspace, an event| WS
+  WT -->|mail arrived, an event| KO
+  FL -->|which machines answer, an event| WS
+  WS --> TM
+  WS --> GT
+  WS --> AG
+  RV --> GT
+  RV -.-> FG
+  OR -.-> TR
+  core --> AR
+  FL --> AR
+  core --- KE
+  support --- KE
 ```
+
+An arrow between two districts is an event that the host routes: the district at its tail never names the one at its head.
 
 ## Districts
 
 | District | Type | Owns | Responsibility |
 |---|---|---|---|
-| [Review](../domains/changes.md) | Core | Change, Stack, Pull request, Inbox, Feed, [Mark, Content, Diff, Thread, Review](../domains/reviewing.md) | Knows the pull requests that concern me, what each changes, how they stack, what I read and saw, and what is new since. Holds what I wrote about them: komrade is where reviews live. |
-| [HQ](../domains/hq.md) | Core | Selection, Panel, Focus mode, Command palette, Keymap, Setting, Recently opened | Shows review and takes my keys. It holds what I look at, and nothing about changes that review does not tell it. |
-| [Fleet](../domains/fleet.md) | Supporting | Machine, Mesh, Session, Worktree, Project, Overview, Fleet view | Runs sessions in tmux, in worktrees, on any number of machines, and says where each one is. Later it takes what I declare for the whole fleet and makes each machine do its part: [a sketch](../architecture/fleet.md#the-declared-fleet-a-sketch). See [sessions, machines and the mesh](../architecture/fleet.md). |
-| [Control plane](../architecture/control-plane.md) | Generic | Feature, Operation, Answer, Live stream, Snapshot, Change, Revision, Run, Follower | Carries operations and live state between a daemon and its clients, the same way for every feature. |
-| [Daemon](../architecture/README.md#the-daemon-hosts) | Generic | Composition root, Mount, [Event bus](../architecture/events.md), Service, Health | Runs on every machine, builds each feature from its parts, hosts the control plane and routes the events of one feature to another. |
-| [Workspace](../domains/reviewing.md#the-workspace) | Generic | Store, Workspace context | Keeps what komrade must not lose: marks, what forges last said, reviews, and later the factory's issues. One context defines every store, and what is behind a store can be swapped. |
-| [Factories](../domains/factory.md), later | Core | Factory, Issue, Workflow, Orchestrator, Agent | Turn work orders into changes by themselves. There can be several, each with its own issues (the backlog), workflows and orchestrator (the production lines) and agents (the workers), and each on one machine. Reviews are their quality control, and are not their own. |
-| [Forges](../domains/changes.md#forges) | Generic | Forge, the adapter of each kind of forge | Are where pull requests live: GitHub now, Forgejo later. Optional sources: each adds what it knows, behind [its own adapter](#every-forge-sits-behind-its-own-adapter), and review works without any. |
+| [Workspaces](../domains/workspaces.md) | Core | Factory, Repository, Workspace, Worktree, Session, Agent, Status, [Address](../architecture/addresses.md) | Holds what each factory's workspaces and sessions should be, and makes it true on the machine each is placed on: a directory, a worktree of each repository, a tmux session, an agent. Says what each agent is doing. |
+| [Walkie Talkie](../domains/walkie-talkie.md) | Core | Message, Mailbox, Safehouse | Carries mail between addresses. Keeps it first, delivers it when its recipient can take it, and hands it to another machine until it has arrived. |
+| [Orchestration](../domains/orchestration.md) | Core | Mission, Task, Dispatch, Gate, Board | Holds the work of a factory as tasks that depend on each other, hands each to a worker, notices a worker that stopped, and shows it all as a board. Does nothing until someone uses it. |
+| [Komrades](../domains/komrades.md) | Core | Komrade, Trigger, Wake | Keeps the personas that persist, and decides when each wakes and with what. |
+| [Review](../domains/changes.md) | Core | Change, Stack, Pull request, Inbox, Feed, [Mark, Content, Diff, Thread, Review](../domains/reviewing.md) | Knows what each workspace changed, how changes stack, what I read and saw, and what is new since. Holds what I wrote about them: komrade is where reviews live. Builds the inbox from the rows that workspaces state and the pull requests that forges know. |
+| [HQ](../domains/hq.md) | Core | Selection, Panel, Pane, Place, Command palette, Keymap, Setting | Shows every feature and takes my keys. It holds what I look at, and nothing that a feature does not tell it. |
+| [Fleet](../domains/fleet.md) | Supporting | Machine, Mesh, Trust list, Fleet directory, Hub, Placement | Joins my machines, says which machine is the hub of which factory and the home of which Komrade, and picks the machine for a workspace. |
+| [Journal](../domains/journal.md) | Supporting | Entry, Actor, Kind | Keeps what happened, numbered, with who did it. |
+| [Control plane](../architecture/control-plane.md) | Generic | Feature, Operation, Answer, Live stream, Subject, Revision, Run, Follower, who asks | Carries operations and live state between a daemon and its clients, and between two daemons, the same way for every feature. |
+| [Host](../architecture/README.md#the-host) | Generic | Composition root, Mount, Role, [Event routing](../architecture/events.md), Service, Health | Runs on every machine, builds each feature from its parts, mounts it in the roles this machine has, and routes the events of one feature to another. |
+| [Archive](../domains/reviewing.md#the-archive) | Generic | Store, Archive context | Keeps what a daemon must not lose. One context defines every store, and what is behind a store can be swapped. |
+| Forges and trackers | Generic | Forge, Tracker, the adapter of each | Are where pull requests and issues live. Optional sources: each adds what it knows, behind its own adapter, and komrade works without any. |
 
 The core districts are what this design is for.
-The supporting district exists already, and serves the core.
-The generic districts solve problems that are not specific to reviewing changes.
-
-A part marked *later* is future work.
-The [plan](../plan.md) says in which step it arrives.
+The supporting districts serve them.
+The generic districts solve problems that are not specific to working with agents.
 
 The **shared kernel** is no district.
-It holds the two identifiers that more than one district names: the [`Repository`](../domains/fleet.md#repository) and the `SessionId`.
-
-Factories are a district of a later komrade.
-They are on the map so that their contracts with the others are settled now, and nothing else about them is designed here.
+It holds the identifiers that more than one district names: the [`Repository`](../domains/workspaces.md#repository), the `MachineName`, the names of a factory, a workspace, a session and a Komrade, and the [`Address`](../architecture/addresses.md) built from them.
 
 ## Relationships
 
-### Review is downstream of the forges
+### The workspace is what everything hangs on
 
-A forge tells review which pull requests concern me, through the [feed](../domains/changes.md#the-feed) that the adapter of that forge fills, and review follows that feed as a stream.
-A pull request makes no row of a group: it is attached to the rows that name its repository and its branch, and listed in the stacks under them.
+A session lives in a workspace.
+A change belongs to a workspace by its repository and its branch.
+A dispatch gets a workspace of its own.
+An address is built on one.
+So the workspace is the one concept that every core district meets, and each meets it by its name alone: `komrade/fix-inbox`.
 
-An agent is followed through its session, and the draft pull request it opens when it starts.
-That is a convention of the agent, and review only shows the draft.
+No district reads the workspace of another through a call.
+Workspaces state what exists as events, and the host routes them.
 
-### Review is downstream of the sessions
+### A factory's hub is the one writer of its state
 
-The fleet knows nothing of review, and review asks the fleet for nothing.
+A factory's workspaces, its mail, its missions and its reviews are kept on one machine, its [hub](../domains/fleet.md#hub).
+Every district that keeps something for a factory keeps it there, in the archive of that daemon.
+A machine that only runs work keeps nothing: tmux, git and the file system are its truth, and it reports them.
+
+So a district is the same code in every daemon, mounted in the roles that the [fleet directory](../domains/fleet.md#the-fleet-directory) gives the machine: as the hub of some factories, as the machine for what is placed on it, as the home of some Komrades.
+
+### Review is downstream of the workspaces
+
 The inbox of review is generic: groups of rows, which a source states.
-Review knows no session and no worktree: it knows a row, and what is attached to it.
+The feature `workspaces` is that source: it states a row for every workspace, with its sessions, their status and its branches attached.
+Review joins a row to a pull request by the branch that is attached to it, and hangs the stack under it.
+Review knows no session and no tmux: it knows a row, and what is attached to it.
 
-The sessions are a [source of rows](../domains/changes.md#what-the-sessions-state): a stream that states the whole of what it has, with the moment that is as of.
-In the first milestone the daemon is that source itself, for its own machine, from what its overview knows.
-Review joins a row to a pull request by the branch that is attached to it, and passes sessions and worktrees on, as they were attached, to whoever shows the inbox.
+### Review is downstream of the forges, and does not depend on them
 
-### Review reads a pull request through git
-
-What a pull request changes is in its commits, and git is how review reads them.
-Review keeps a clone of its own for each repository, fetches the head of a pull request into it once, and reads the diff there.
-It asks through a contract of its own, and an adapter fills it.
-
-No worktree is read for a diff, and no clone I work in is written to.
-The fleet is not asked: a machine does not drive git for its sessions, and the session picker's checks of a worktree stay what they are.
-
-### The fleet is declared, and each machine makes it true
-
-Later, what runs where is declared once for the fleet: machines, sessions and factories, each a resource with what I want and what is.
-Every daemon reconciles what is placed on its own machine: a clone, a worktree, a tmux session.
-It is [sketched](../architecture/fleet.md#the-declared-fleet-a-sketch), and not designed in full.
-
-A session started by hand works as it does, and review is not changed by any of this: a pull request is the same wherever its session runs.
-
-### The repository is the shared kernel
-
-A worktree on a devbox and a pull request on a forge are about the same thing when they name the same repository and the same branch.
-The repository is therefore an identifier of its own: `github.com/cruxy-eu/komrade`, and never a path.
-The fleet says it for every worktree, and review says it for every pull request.
-A change to how a repository is named affects both, so it changes deliberately and rarely.
-
-### Every forge sits behind its own adapter
-
-Review speaks in changes, pull requests and content, in words that are the same for every [forge](../domains/changes.md#forges).
-An adapter translates for one kind of forge: it asks the forge, reads what it answers and hands review its own types.
-No type of review names a forge, a key of its API or an HTTP status.
-
-| Forge | Adapter | Reaches the forge through |
-|---|---|---|
-| GitHub | `komrade_review_github` | `komrade-github`, the one crate where GitHub lives. No adapter runs `gh` or calls GitHub itself. |
-| Forgejo, later | `komrade_review_forgejo` | Forgejo's API. |
-
-An adapter fills two contracts of review for its forge: the [feed](../domains/changes.md#the-feed) of pull requests, and the content of one pull request.
-The feed is a stream, and how an adapter fills it is its own matter.
-GitHub cannot tell komrade anything without a webhook, so GitHub's adapter asks, when someone looks, and never by the clock.
-A Forgejo at home tells its adapter, with webhooks.
-Swapping one way for the other changes nothing in review, the control plane or the app.
-
-A repository's forge is the host in its name, so review routes by host and never by kind.
-Adding a forge is adding an adapter and naming it where the daemon is built.
-
-### A forge is a source, and review does not depend on it
-
-A forge tells review that a pull request exists, with its title, its state, its checks and its description.
-Review adds that to what it knows from git.
-
+A forge tells review which pull requests concern me, through the [feed](../domains/changes.md#the-feed) that its adapter fills.
+What a pull request changes is in its commits, and review reads them through git, in [clones of its own](../domains/changes.md#reviews-own-clone).
 Without a forge, or with the forge down, the inbox, the diffs, the stacks, the marks and the reviews all work.
-What the forge said last is kept, and shown as old.
-The one thing review ever asks a forge to do is to merge a pull request, and nothing else waits for that.
 
 ### komrade is where reviews live
 
 What I say about a change is komrade's own: comments, threads, verdicts.
 No review is posted to a forge, and no adapter of a forge has a way to take one.
-Agents act on komrade's reviews, and so will the factory.
+A review reaches the agent that wrote the code as mail, and its verdict reaches orchestration as an event.
 
-Reviews are kept in the [workspace](../domains/reviewing.md#the-workspace) of the daemon I review on: the one the app talks to.
+### Orchestration uses workspaces and mail, and names neither
 
-### One context defines every store
+A dispatch needs a workspace with a worker in it, and a brief that reaches the worker.
+Orchestration says so as events: "this dispatch needs a workspace", "this brief goes to this address".
+The host routes the first to workspaces and the second to the Walkie Talkie.
+What comes back is routed the same way: a session stopped, a worker reported, a verdict was given.
 
-A feature keeps things through contracts of its own: review has one for its marks, one for what forges said, one for its reviews.
-The [workspace context](../architecture/crates.md#the-workspace-context) names the stores of every feature in one place.
-The composition root picks what is behind them: SQLite in a daemon, memory in a test.
+So orchestration is tested with plain calls: a task, an input, and the outputs it returns.
 
-A feature sees its own stores through the context, and no other feature's.
-The factory's issues will be stores of the same workspace.
+### A Komrade is a client, not a part
+
+A Komrade is an agent in a session.
+What it does, it does as any agent does: through the CLI, with its own address.
+The district Komrades decides only when one wakes and with what brief.
+It holds no logic of orchestration and none of mail: a Komrade that works a board reads tasks and starts dispatches with the same operations as I do.
+
+### The fleet places, and knows nothing of what it places
+
+The fleet knows machines: which answer, their labels, how much room each has.
+[Placement](../domains/fleet.md#placement) answers one question: which machine, for something that asks for anywhere, a name or a label.
+It does not know what a workspace is.
+
+### The journal hears everything, and tells nothing back
+
+Every event of every district passes the routing of the host, which says which entry it becomes, or that it becomes none.
+The journal changes no other district.
+A Komrade's trigger is a filter on what the journal records, which the district Komrades holds.
 
 ### The control plane carries, and knows nothing
 
 The control plane moves an operation to a feature and the feature's answer back, and it sends the feature's live state to whoever follows it.
-It does not know what a pull request is.
+It does not know what a workspace or a pull request is.
 A feature brings its own operations, its own errors and its own state, and the control plane treats them all the same.
 
-Review is the first feature.
-The fleet becomes the second, when the fleet view is [served on the control plane](../architecture/control-plane.md#sessions-later).
+Proposed: it is spoken on two transports, the Unix socket for the clients of a machine and the mesh between daemons.
+See [open questions](../open-questions.md#the-control-plane-over-the-mesh).
 
-### The daemon mounts, and decides nothing
+### The host mounts, and decides nothing
 
-The daemon's own job is the fleet.
-For review, its composition root does two things: it builds review from its parts, and it mounts review on the control plane.
-Later it routes the fleet's events to review, which is the one place where the two districts meet.
-No review logic lives in the daemon, and no fleet logic lives in review.
+The host builds each feature from its parts and mounts it on the control plane.
+It holds the one function that routes events, an exhaustive `match`.
+No logic of a feature lives in the host.
 
-### HQ holds no domain state
+### Clients hold no domain state
 
-The app sends operations and follows live streams.
-What it holds itself is what I look at: the selected pull request, the open panels, a search, my settings.
-It decides nothing about a pull request: whether one is unread, where it sits in its stack and what is new in its diff all come from review.
+HQ, the picker and the CLI send operations and follow live streams.
+What a client holds itself is what I look at: the selected workspace, the open panes, a search, my settings.
+It decides nothing: whether a workspace needs me, where a change sits in its stack and whether a task is ready all come from a feature.
 
 ### Features do not call each other
 
-Review and the fleet never send each other an operation, and neither names the other's crates.
+No feature sends another an operation, and none names another's crates.
 
-- What a feature tells without being asked is an [event](../architecture/events.md): which session works on which branch, a change that moved, a review that was finished.
-  The daemon is the composition root, and it routes each event to the inputs of the features that react to it.
-- What a feature needs from outside is a contract of its own that an adapter fills: review's clones, a forge's feed.
-- What I do with one key may need two features, and then the app sends two operations: it asks review for my review as text, and asks the fleet to send it to a session.
+- What a feature tells without being asked is an [event](../architecture/events.md).
+  The host routes each event to the inputs of the features that react to it.
+- What a feature needs from outside is a contract of its own that an adapter fills: review's clones, a forge's feed, the terminals of workspaces.
+- What I do with one key may need two features, and then the client sends two operations.
+  `komrade hook` does so too: it tells workspaces what an agent is doing, and asks the Walkie Talkie what mail waits for it.
 
-### The factories build on the others, and none builds on them
+### Every outside thing sits behind its own adapter
 
-[Factories](../domains/factory.md) come later.
-There can be several, and each touches the other districts in the same four places:
+| Outside | Adapter | For |
+|---|---|---|
+| tmux | `komrade-machine`, over `komrade-pty` and `komrade-tmux` | Sessions |
+| git | `komrade_workspaces_git` and `komrade_review_git`, over `komrade-git` | Worktrees, and review's clones |
+| An agent CLI | `komrade_agents`, as data | Starting an agent, and what its hooks mean |
+| GitHub | `komrade_review_github`, over `komrade-github` | Pull requests |
+| A Forgejo, later | `komrade_review_forgejo` | Pull requests |
+| A tracker, later | `komrade_orchestration_linear`, `komrade_orchestration_github` | Issues as tasks |
+| iroh | `komrade_mesh` | The mesh |
+| SQLite | `komrade_archive_sqlite` | The stores |
 
-| A factory | Through |
-|---|---|
-| Starts sessions | The fleet, as anyone starts a session. A session does not know that an issue started it, beyond an owner key it does not read. |
-| Hears what I decided about its changes | Review's [verdict events](../architecture/events.md#verdicts). The daemon hands a verdict to the factory that owns the change, on its own machine or on another. |
-| Keeps its issues and counters | Stores of the [workspace context](../architecture/crates.md#the-workspace-context), in the workspace of the daemon of its machine. |
-| Runs on the machine it names | A factory is [declared for the fleet](../architecture/fleet.md#the-declared-fleet-a-sketch), with its machine, and its sessions run there. Several factories can name one machine, or each its own. |
-
-- **Reviews work without a factory.**
-  Review lists, shows and takes reviews of every change, whoever started its session.
-  It names nothing of a factory: no factory, no issue, no workflow, no agent.
-- **A change belongs to one factory at most.**
-  It does so through its issue, and the changes of my own sessions belong to none.
-- **A factory owns the link from its issues to their changes.**
-  It started the sessions, and declares each with the issue that owns it.
-  A verdict names a change, and reaches the factory that owns it, or nobody.
-- **My reviews stay where I wrote them.**
-  They are kept by the daemon I review on, whichever factory owns the change, and a factory is handed the verdict with the review.
-- **Nothing in the three milestones depends on them.**
-
-### The control plane stays on one machine
-
-A daemon serves the control plane to the clients of its own machine, and the desktop app is the first.
-Daemons talk to each other over the [mesh](../domains/fleet.md#mesh), in the words of `komrade-protocol`.
-The two never mix: no client speaks to a daemon over the mesh, and no daemon sends another one an operation.
+No type of a core district names what is behind an adapter.
 
 ## Boundaries that matter
 
+- **A workspace is not a worktree.**
+  A worktree is git's: one checkout of one repository.
+  A workspace is komrade's: one directory for one piece of work, with a worktree of each repository it touches.
+- **A workspace is not a session.**
+  A workspace exists with no session, and a session ends while its workspace stays.
+- **A session is not an agent.**
+  A session is a terminal.
+  An agent is what may run in it.
+- **A Komrade is not an agent definition.**
+  It is one persona with one memory.
+  A worker is an agent CLI, a model and a brief, and has no definition.
+- **A factory is not a repository, and not a machine.**
+  It has one or more repositories, and its state lives on one machine.
+  Its work runs on any.
+- **A task is not an issue.**
+  A task is komrade's own, and may link to an issue of a tracker.
+- **A dispatch is not a task.**
+  A task is the work, and a dispatch is one attempt at it.
 - **A change is not a pull request.**
   A change is the work on a branch, and git knows it.
   A pull request is what a forge knows about a change, when a forge knows it.
-- **A review is not the factory's.**
-  It is quality control for the factory, and it is there without one.
-  A review is about a change and never about an issue.
-- **A change is not a session.**
-  A change exists without any session, and a session exists before it has a pull request.
-  They are the same work when they name the same repository and branch.
+- **A change is not a workspace.**
+  A workspace has a change for each branch of its stack, in each repository.
+  A change exists without any workspace.
 - **A stack is not a list.**
   A stack is a tree: two changes can build on the same one.
-- **A project is not a repository.**
-  A project is a set of directories on one machine, under a name I chose.
-  A repository is the same on every machine.
-  The inbox groups by repository, and shows the name of the project where it has one.
-- **A forge is not GitHub.**
-  Review's words name no forge, and what only GitHub does stays in GitHub's adapter.
-- **A forge is not needed.**
-  It adds, and its absence takes nothing away.
 - **A review is not a forge's.**
   komrade keeps it, and what a forge calls a review is part of what the forge knows.
 - **Unread is not unseen.**
   A change is read when I saw where it stands.
   It is seen up to the state I last looked through.
-  The first decides the dot in the inbox, and the second decides what the diff shows as new.
 - **An event is not a request.**
-  An event says what happened, to whoever the daemon routes it to.
+  An event says what happened, to whoever the host routes it to.
   A contract asks for something and gets an answer.
+- **An event is not a message.**
+  An event is between features, inside one daemon.
+  A message is mail between addresses, and it is kept.
+- **The journal is not the state.**
+  It records what happened.
+  Nothing is rebuilt from it.
 - **The bus is not the live stream.**
   The bus is between features, inside a daemon.
   The live stream is from a feature to its clients.
-- **The feed is not the cache.**
-  A feed brings pull requests, and review keeps them, also on disk.
-  A feed that asks and a feed that is told fill the same state.
-- **The overview's pull request is not review's.**
-  The session picker shows the pull request of a worktree from the daemon's overview, which asks `komrade-github` for that worktree.
-  Review asks a forge on its own, for the pull requests that concern me.
-  The two live side by side, and neither reads the other.
-- **The inbox is not a notification list.**
-  It is computed from the pull requests that concern me, and a forge's notifications play no part.
-- **The app is not the only client.**
-  Everything the app can do is an operation, so the CLI and a test can do it too.
+- **An address is not a place.**
+  It names who, and never where.
+- **HQ is not the only client.**
+  Everything it does is an operation, so the picker, the CLI, an agent and a test can do it too.

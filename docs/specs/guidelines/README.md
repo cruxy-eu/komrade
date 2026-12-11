@@ -1,12 +1,13 @@
 # Coding guidelines
 
 These documents say how komrade's code is written, where the [design](../README.md) leaves a choice.
-They hold for the new crates, the ones with underscores in their names.
-The crates that exist today were written before them and are not rewritten to fit.
+They hold for the crates with underscores in their names.
+A hyphenated crate was written before them, and follows them from the step of the [plan](../plan.md) that rewrites it.
 
 | Document | What it covers |
 |---|---|
-| [Errors](errors.md) | Which error types there are, what each holds, and how `thiserror` and `exn` work together. |
+| [Sans-IO](sans-io.md) | How a core is written as a state machine, what is handed in, what is an output, how the edge around it is written, and what `cargo xtask sans-io` checks. |
+| [Errors](errors.md) | Which error types there are, what each holds, and why an error is plain data: the rules of gaslightmq, without `exn`. |
 
 The short rules for naming, tests and layout are in [`AGENTS.md`](../../../AGENTS.md), which links here for the rest.
 The rules a machine can check are in [the crate layout](../architecture/crates.md#checks).

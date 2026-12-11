@@ -1,7 +1,7 @@
 # Changes, stacks and the inbox
 
 Review shows an inbox: groups of rows that its sources state.
-Today's source states my sessions and worktrees, under their projects, as the session picker lists them.
+Its rows are my workspaces, under their factories, each with its sessions and its stack, as the feature `workspaces` states them.
 A forge tells review which pull requests there are, review attaches each to the rows that name its branch, and git tells it what is in each of them.
 
 Everything reaches review as a stream, and a forge is asked only when someone looks.
@@ -13,7 +13,7 @@ This document covers what review knows about many changes at once.
 ## Change
 
 A change is the work on one branch of one repository.
-Its identity is its [repository](fleet.md#repository) and its branch: `github.com/cruxy-eu/komrade`, `feature/review/104-control`.
+Its identity is its [repository](workspaces.md#repository) and its branch: `github.com/cruxy-eu/komrade`, `feature/review/104-control`.
 Every operation and every message names it that way.
 
 - **A change is what review works on.**
@@ -22,14 +22,15 @@ Every operation and every message names it that way.
   A row with no branch has none, and is shown as it was stated.
 - **A change has a pull request, or none yet.**
   A [forge](#forges) tells of the open pull requests that concern me, and each belongs to the change of its repository and its head branch.
-  A session that pushed nothing has a row with a branch and no pull request.
+  A workspace that pushed nothing has a row with a branch and no pull request.
 - **A draft is attached like any other.**
   An agent opens a draft when it starts and pushes as it goes, so its row shows its pull request and its checks from its first push.
   That is a convention of the agent, and review only shows the draft.
 - **A forge says which commits a change holds, and git says what is in them.**
   A forge never hands over a diff.
 - **What a forge said is kept.**
-  Review keeps the last answer of every forge in the [workspace](reviewing.md#the-workspace).
+  Review keeps the last answer of every forge in the [archive](reviewing.md#the-archive).
+  The archive was called the workspace, and [its name is proposed](../open-questions.md#the-name-of-the-archive).
   When the forge cannot be asked, the change keeps what was last known, and the inbox says how old that is.
 - **Review reads commits, and never a working tree.**
   An edit that is not committed is in no diff.
@@ -61,7 +62,7 @@ Review holds a **summary** of every open pull request that concerns me:
 - **The forge says which pull requests concern me.**
   Review names no repository to it, and keeps no list of repositories.
   GitHub's feed brings no pull request of someone else that asks nothing of me.
-  So a worktree of mine on such a branch is a row with a branch and no pull request.
+  So a workspace of mine on such a branch is a row with a branch and no pull request.
 - **A pull request belongs to the change of its head branch.**
   When two open pull requests come from one branch, into two bases, the one with the lowest number is the change's.
 - **Review holds open pull requests only.**
@@ -138,10 +139,10 @@ A fetch fails in the ways that review says something about:
 
 ### A branch with no pull request
 
-A row can name a branch that no forge delivered a pull request for: a session that pushed nothing yet, a worktree I made by hand, and every branch of a repository that no forge knows.
+A row can name a branch that no forge delivered a pull request for: a workspace that pushed nothing yet, a branch of its stack that was not pushed, a worktree I made by hand, and every branch of a repository that no forge knows.
 Its change shows its diff all the same, from the commits that the clone on this machine has.
 
-- **The source of the row says where git finds the branch**: the git directory of its clone, which the daemon's overview knows already, and the ref of the branch.
+- **The source of the row says where git finds the branch**: the git directory of its clone, which the machine of its workspace knows already, and the ref of the branch.
   It says so in the words a pull request says where its forge keeps its head.
 - **Review fetches that branch into its own clone** when the change gets its first follower, and when I refresh while it is followed.
   That fetch is from one directory of the machine into another, and needs no network.
@@ -172,12 +173,12 @@ flowchart BT
   D["109-diff<br/>base: 105-review · #109, a draft"] --> B
 ```
 
-- **A base is the base of the pull request**, and the base that a source states with a branch when there is no pull request: the branch a session was started from.
+- **A base is the base of the pull request**, and the base that a source states with a branch when there is no pull request: the branch below it in the stack of its workspace, or the branch its workspace was started from.
   Without either, the base of a change is not known.
 - **Nothing is stacked on a change whose base is not known.**
   `main` is such a change: every branch of a repository would hang under it otherwise.
 - **A stack is made of every branch review knows**: the ones that rows name, and the heads of the delivered pull requests.
-  So a pull request with no worktree of mine is in the stack of the rows around it.
+  So a pull request with no workspace of mine is in the stack of the rows around it.
 - **The root of a stack is compared with a branch that no change is stacked on.**
   That is the default branch, most of the time.
 - **A change has one parent at most**, because it has one base.
@@ -214,7 +215,7 @@ It is generic, and says nothing of where a row comes from.
 | A **source** | A name that stays, a title, and its [status](#the-sources-of-the-inbox). |
 | A **group** | A name that stays, a title, and its rows. |
 | A **row** | A name that stays, a title, badges, what is attached to it, and the rows under it. |
-| An **attachment** | Something a row is about: a session, a worktree, a branch with its base, a pull request, the position of its branch in its stack. The set is open. |
+| An **attachment** | Something a row is about: a workspace, a session, a worktree, a branch with its base, a pull request, the position of its branch in its stack. The set is open. |
 
 - **A row needs a name and a title, and nothing else.**
   Every attachment is optional.
@@ -226,40 +227,52 @@ It is generic, and says nothing of where a row comes from.
 - **A row is listed under the row it names as its parent**, and in its group otherwise.
 - **The inbox can be built without real data**: a source in memory states rows, and nothing else is needed.
 
-### What the sessions state
+### What the workspaces state
 
-Today's source of rows is the sessions of the daemon's machine.
-It shows what the session picker shows:
+The source of rows is the feature [`workspaces`](workspaces.md#workspace).
+A row of the inbox is a [workspace](workspaces.md#workspace): its sessions are listed under it, and its stack too.
+The host routes what the feature states to review, which follows it as it follows any source of rows.
+It replaces `CheckoutReporter`, the daemon's own reporter, which stated the worktrees and sessions of its overview.
 
 ```text
-cruxy/komrade                                              a project: a group
-  main                                                     a worktree: a row
-  review-github · session a1b2 · #107 draft                a session's worktree, with its pull request
-      #106 docs(specs): where review gets its data   1/3       its stack: the branch below it
-      #109 show the diff of a pull request           3/3       and the one stacked on it
-          diff-agent · session c3d4                            the worktree of an agent that it started
-  scratch                                                  a worktree with no pull request
+komrade                                                       a factory: a group
+  fix-inbox · #131                                            a workspace: a row
+      claude · working                                        its sessions, attached and listed under it
+      shell                                                   a session with no agent: a terminal
+  journal-first-slice · #128                          2/3     a workspace with a stack, on its second branch
+      #127 feat(journal): the entry                   1/3     its stack: one change for each branch
+      #129 feat(journal): read from a number          3/3
+      journal-core · #130                                     a child workspace, dispatched from it
+  scratch                                                     a workspace with no pull request and no session
+  main · primary                                              the primary workspace of a repository
+gmq
+  kafka-4-upgrade                                             a factory whose hub does not answer: as of 14:02
 ```
 
 | A row of a group | Is |
 |---|---|
-| Its group | The project of `[projects.*]` it is in, and its directory when it is in none. |
-| Its title | What the worktree is called below its project. |
-| Attached | The worktree, the sessions that live in it, and the branch it has checked out, with the branch a session was started from as its base. |
-| Under another row | When a session of it was started inside the worktree of another session. |
+| Its group | The [factory](workspaces.md#factory) of the workspace. |
+| Its title | The name of the workspace in its factory: `fix-inbox`. |
+| Attached | The workspace, its sessions with their status, and for each repository it touches its worktree and every branch of its stack, each with its base, and which branch is checked out. |
+| Under another row | When the workspace has a parent workspace: it was stacked on it, or dispatched from it. |
 
-- **One row for a worktree**, however many sessions live in it.
-- **A worktree with no branch, or of a clone whose remote names no repository, is a row with no branch attached.**
-- **It is stated when the data of the daemon's overview changed**, and once when it is first followed.
+- **One row for a workspace**, however many sessions it has, and also with none.
+- **A workspace has one change for each branch of its stack, in each repository it touches.**
+  A change is joined to a workspace by its repository and its branch, as a change is joined to any row.
+  A workspace of three repositories names a branch in each, and each is a change of its own, with a stack of its own.
+- **A worktree with no branch, or of a clone whose remote names no repository, attaches no branch.**
+- **It is stated when a workspace or one of its sessions changed**, and once when it is first followed.
   Nothing is searched for it, and nothing runs by the clock for it.
-- **It says where git finds the branch of a row**, once [a branch with no pull request](#a-branch-with-no-pull-request) shows its diff: the git directory of its clone, and the ref.
-  It reads nothing new for that.
+- **A workspace whose machine does not answer is stated as it last was**, with since when.
+- **It says where git finds each branch of a row**, once [a branch with no pull request](#a-branch-with-no-pull-request) shows its diff: the git directory of its clone, and the ref.
+  The machine of the workspace knows both already.
 
 ### What review hangs on a row
 
 - **A row that names a branch gets the pull request of that branch.**
   Its summary says how it concerns me: I opened it, or it asks for my review.
 - **A row of a group that names a branch gets its [stack](#stack) under it**: the branches below it, the nearest first, and the ones stacked on it, each under the one it is stacked on.
+  The branches of the stack of its own workspace are among them, each with its base, also before any of them is pushed.
   Each is a row with its branch and its pull request attached, called by the title of its pull request, or by its branch.
 - **A row that names a branch of a stack gets the [position](#stack) of that branch.**
   It says which rows under an item are below it and which are stacked on it: no badge does.
@@ -275,8 +288,9 @@ When each source last said something, or that a forge cannot be reached, is on [
 ### Groups
 
 A group is whatever its source says: a name that stays, and a title.
-The sessions put a worktree in the group of its [project](fleet.md#project).
-The aliases of a project find its group in a search, as they do in the session picker: that is a matter of [the app](hq.md#the-inbox-list).
+The workspaces put a workspace in the group of its [factory](workspaces.md#factory).
+A factory replaces the per-machine `[projects.<name>]` of the configuration, which is gone.
+The aliases of a factory find its group in a search, as they do in the session picker: that is a matter of [the app](hq.md#the-sidebar).
 
 Review lists the groups by their name, and the rows of a group in the order their source stated them.
 A group only groups: it says nothing of a source.
@@ -287,10 +301,10 @@ The inbox lists where its data comes from, and how current each source is, so an
 
 | Source | Says |
 |---|---|
-| A source of rows, as the sessions | Its rows. |
+| A source of rows, as the workspaces | Its rows. |
 | Each forge, by its host | The pull requests that concern me there, which are attached to the rows. |
 
-A source has a name that stays, `sessions` or `github.com`, and a title, `Sessions` or `GitHub`.
+A source has a name that stays, `workspaces` or `github.com`, and a title, `Workspaces` or `GitHub`.
 
 Each source has a **status**:
 
@@ -304,8 +318,8 @@ Each source has a **status**:
   It is kept with what the forge last delivered, so a run starts with the forge current as of its last delivery, or old since the failure that the run before it saw.
 
 - **A source of rows is current as of the moment its rows were stated for.**
-  For the sessions that is as current as the overview of the daemon, which rests while nothing reads it.
-  Following the inbox does not wake the overview: a worktree made while it rests shows with its next read.
+  For the workspaces that is as current as what the hub of each factory last said.
+  A factory whose hub does not answer keeps its rows as they last were, and says since when.
 - **A forge that never answered still says why**: `GitHub · not signed in` stands over an inbox whose rows have no pull request.
 
 ## Forges
@@ -358,7 +372,7 @@ A feed is a stream: review follows it, and never asks it for a value.
 - **A delivery is the whole of one forge.**
   It holds the summary of every open pull request that concerns me there, as the forge has them at that moment.
   Review replaces what it held, attaches each pull request to its row, builds the stacks again and tells its followers what changed.
-  It also keeps the delivery in the workspace, so the next run starts from it.
+  It also keeps the delivery in the archive, so the next run starts from it.
 - **A feed holds its set, and hands it over whole.**
   A delivery that arrives twice, late or out of order changes nothing wrong.
 - **A failure has a reason.**
@@ -546,11 +560,12 @@ Decided:
 
 - The inbox is generic: groups of rows, each with a name, a title and whatever is attached to it, and a row needs nothing attached.
   A source maps its own data into rows, and the inbox can be built without real data.
-- It shows what the session picker shows: under each project its sessions and worktrees, each with its pull request, and under each its stack.
+- A row is a workspace, and the inbox groups by factory: under each factory its workspaces, each with its sessions and its pull requests, and under each its stack.
+  A child workspace is listed under its parent.
   The pull requests that concern me, the ones I opened and the ones that ask for my review, are attached, and make no row of a group.
 - Things get into the inbox as a stream: a source states the whole of what it has, so each set can be taken twice, and nothing is loaded ad hoc.
 - The inbox lists its sources, each with how current it is, and a group only groups.
-- An agent is followed through its session, and the draft pull request it opens when it starts.
+- An agent is followed through its session, in its workspace, and the draft pull request it opens when it starts.
 - Everything reaches review as a stream, and work happens only while someone looks.
 - No webhook of GitHub is used, so GitHub is asked: on events alone, and what it said goes stale in between.
 - The pull requests that ask for my review are the ones that name me.
@@ -560,10 +575,10 @@ Decided:
   Review writes into no clone of mine.
 - Review fetches ahead, for a few unread changes.
 - A branch with no pull request shows its diff, from the commits that its clone on this machine has.
-- Following the inbox does not wake the daemon's overview.
+- The rows come from the feature `workspaces`, through the routing of the host, and no reporter of the daemon reads an overview for them.
 - What a forge last said is kept, and shown as old when the forge cannot be asked.
 - Review is generic over forges: GitHub now, Forgejo later, and a repository's forge follows from its remote.
-- A stack is built from the bases of pull requests, and from the branch a session was started from where there is none, at any depth.
+- A stack is built from the bases of pull requests, and from the bases that a workspace states for the branches of its stack where there is none, at any depth.
 - No working tree is read: an edit that is not committed is in no diff.
   Review reads commits, in its own clones.
 

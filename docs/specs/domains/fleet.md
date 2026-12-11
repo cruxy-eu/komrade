@@ -1,216 +1,291 @@
 # Fleet
 
-The fleet is every machine I run sessions on, with the sessions and worktrees on each.
-It exists today for one machine, and `komrade machine pair|add` already connects more.
+The fleet is my machines, under one trust list.
+Every machine runs a komrade daemon, and every machine holds a copy of the small fleet directory: which machines exist, which factory has its hub where, which Komrade lives where.
 
-Review needs little of it: where my branches are checked out.
-This document describes the concepts of the fleet, and what has to hold for them once sessions run on several machines.
-How they run is in [sessions, machines and the mesh](../architecture/fleet.md).
+This document describes the district "Fleet": machines, the mesh, trust, the fleet directory, hubs, placement, homes and forges.
+What runs on a machine, workspaces and sessions, is in [workspaces](workspaces.md).
+How the daemon, tmux and the mesh run is in [the daemon, tmux and the mesh](../architecture/fleet.md).
+
+Today the fleet is one machine, and `komrade machine pair|add` already connects more.
+The design is for several from the first step: an address names no machine and every factory has a hub, so moving a hub or a workspace to another machine redoes nothing.
+
+```mermaid
+flowchart LR
+  subgraph laptop["laptop"]
+    HQ["HQ · picker · CLI"] --> LD["daemon<br/>home of my clients<br/>hub of komrade"]
+  end
+  subgraph minipc["minipc"]
+    MD["daemon<br/>hub of gmq · home of yuri"]
+  end
+  subgraph devbox["devbox"]
+    DD["daemon<br/>runs what is placed on it"]
+  end
+  LD <-->|mesh| MD
+  LD <-->|mesh| DD
+  MD <-->|mesh| DD
+  R["iroh relay, at home"] -.- LD
+  R -.- MD
+  R -.- DD
+```
 
 ## Machine
 
-A machine is a computer that runs a komrade daemon: a laptop, a desktop, a rented server.
+A machine is a computer that runs a komrade daemon: a laptop, a desktop, a mini PC, a rented server.
 
 | Field | Meaning | Example |
 |---|---|---|
-| Name | What I call it, in `komrade machine add <name> <ticket>`. A daemon knows its own machine by its host name. | `devbox` |
-| ID | The public key of its daemon. | `ab12…` |
-| Outbound | My daemon added it, so my daemon reaches it. | |
-| Inbound | It added my daemon, so it may connect to mine. | |
-| Reachable | Whether it answered when it was last asked. | |
+| Name | What I call it. Every other district names a machine by it. | `devbox` |
+| Key | The public key of its daemon. It stays inside the mesh. | `ab12…` |
+| Labels | Words that [placement](#placement) can ask for. | `always-on`, `linux` |
+| Capacity | How many agents may run on it at once. A machine that is full gets nothing more placed on it. | `6` |
+| Reachable | Whether it answered when it was last asked, and since when. | |
 
-A name is how every other district names a machine.
-The ID stays inside the mesh.
+- **A machine is the only one that knows what runs on it**: its directories, its git worktrees, its tmux sessions, and what each agent is doing.
+- **A name is unique in the fleet**, and so is a key.
+
+A daemon has up to three roles, and the fleet directory says which:
+
+| Role | The daemon | Example |
+|---|---|---|
+| [Hub](#hub) of some factories | Keeps the state of each and is its one writer: its workspaces, its mail, its board, its reviews. | `minipc` is the hub of `gmq`. |
+| Machine for what is placed on it | Makes the workspaces bound to it true, runs their sessions, and reports what it has. | `devbox` runs workspaces of any factory. |
+| Home of some [Komrades](komrades.md) | Keeps each Komrade's home directory, its memory and its mailbox, and wakes it. | `minipc` is the home of `yuri`. |
+
+Every daemon is a machine for what is placed on it.
+A daemon may be a hub of nothing and a home of no Komrade, as `devbox` is.
 
 ## Mesh
 
-The mesh is the machines that reach each other, over iroh.
-Reaching goes one way: the machine that adds another one reaches it.
+The mesh is the machines that reach each other, over [iroh](https://iroh.computer).
 
 - **Daemons speak to daemons over the mesh, and to nothing else there.**
-  What they say is `komrade-protocol`, and `komrade-net` moves it.
+  Clients are never on the mesh: a client reaches the daemon of its own machine.
+- **The relay is my own, at home.**
+  It helps machines find each other and sees only ciphertext.
+  Machines at home connect to each other with nothing outside the house involved.
+- **The fleet works without the internet.**
+  Trust never needed the internet, and neither does reaching a machine on the home network.
+  Only a forge on the internet needs it, and a forge is [optional](#forge).
 - **A daemon without a relay is local.**
   It has no key and joins no mesh, and its fleet is its own machine.
 
-The **home** of the desktop app is the daemon of the machine the app runs on.
-The app talks to its home alone, over the [control plane](../architecture/control-plane.md).
-Its home reaches the other machines for it.
+## The trust list
+
+*Proposed: one trust list for the fleet.*
+See [the open question](../open-questions.md#one-trust-list).
+
+- **A machine is paired once, to the fleet.**
+  Pairing puts it into the fleet directory, with its key, and every member trusts it from then on.
+- **Trust is mutual.**
+  Every machine of the fleet may reach every other one.
+- **A machine that leaves the fleet is trusted by none.**
+  Removing it removes its entry from the directory, and every copy follows.
+
+This replaces one-way trust per pair, where the machine that added another one reached it and not the other way, and each machine kept its own list in `machines.toml`.
+
+## The fleet directory
+
+The fleet directory says who is where.
+
+| It holds | For each |
+|---|---|
+| Machines | Name, key, labels, capacity. |
+| Factories | The factory's [declaration](workspaces.md#factory), with its hub. |
+| Komrades | The Komrade's declaration, with its home machine. |
+
+- **Every machine holds a copy.**
+  A daemon reads its own copy to know its roles, and whom to ask about a factory or a Komrade.
+- **Any machine may write an entry, and the later write of an entry wins.**
+  Copies are settled entry by entry, so two machines that wrote two different entries both keep theirs.
+- **It is small and changes rarely.**
+  It holds no workspace, no session and no message: those have a hub or a home, and one writer.
+- **It is the only state that is merged.**
+  Everything else has one writer, so nothing else needs merging.
+- **A machine that was off goes on with its copy**, and takes the newer entries when it is back.
+
+## Hub
+
+A hub is the machine a factory's state lives on, and the one writer of that state.
+
+| A hub keeps, of its factory | See |
+|---|---|
+| The names, placement and specs of its workspaces | [Workspaces](workspaces.md#what-is-kept-and-what-is-found) |
+| Its missions, tasks, dispatches and gates | [Orchestration](orchestration.md) |
+| The mailboxes of its sessions, and its safehouses | [Walkie Talkie](walkie-talkie.md) |
+| Its reviews and marks, proposed | [Reviewing](reviewing.md#the-archive), and [the open question](../open-questions.md#where-reviews-live) |
+
+- **Every factory has one hub, and a fleet has several.**
+  Two factories may share a hub, or each have its own.
+- **The hub keeps its factory in its [archive](reviewing.md#the-archive).**
+- **A hub that is off stops only its own factory's mail and orchestration.**
+
+| When a hub is off | What happens |
+|---|---|
+| The factory's sessions | Keep running in tmux, where they are. I attach to them as before. |
+| Its mail and its board | Wait. Mail to it stays with its sender. |
+| A new workspace of it | Cannot be named or placed until the hub is back. |
+| HQ | Shows the factory as it last was, with since when. |
+| Other factories | Go on, at their own hubs. |
+
+Every factory's hub is the laptop while the fleet is one machine.
+A hub on a machine that stays on lets the laptop sleep while the factory works.
+
+## Placement
+
+A workspace says where it may run, and its hub binds it to one machine.
+
+| A workspace says | The hub binds it to |
+|---|---|
+| `anywhere` | A machine it picks. The default. |
+| A machine, `devbox` | That machine. |
+| A label, `always-on` | A machine that carries the label. |
+
+- **The hub binds once.**
+  A workspace's worktrees are on its machine, so it never moves.
+- **Only a machine that answers and has room is picked.**
+  A machine whose capacity is reached gets nothing more.
+- **A workspace that names a machine that is off waits** until that machine is back.
+- **What picks the machine for `anywhere` is [open](../open-questions.md#what-picks-the-machine)**: room, the clones a machine has, whether it is always on.
+
+Placement is one function of what the machines report, in `komrade_fleet`.
+
+## Home
+
+The **home** of a client is the daemon of the machine the client runs on.
+
+- **A client talks to its home alone**, on the Unix socket of its machine.
+  HQ, the picker, the CLI and the menu bar item are such clients.
+- **Its home reaches the hubs for it.**
+  An operation about a factory is passed on to that factory's hub, and the live state of every hub is followed for the client.
+  That is the [control plane over the mesh](../architecture/control-plane.md#over-the-mesh), which is proposed: see [the open question](../open-questions.md#the-control-plane-over-the-mesh).
+- **The terminal of a session is the exception.**
+  Its bytes come from the machine that runs the session, through my home.
+
+The home of a client is not the home of a [Komrade](komrades.md), which is the machine where a Komrade lives.
+
+## Fleet view
+
+The fleet view is what my home shows me: the merge of what every hub and every machine last said, each with since when.
+
+- **Every hub and every machine says its own part.**
+  A hub states its factories and their workspaces, and a machine states what runs on it.
+  Nothing is copied between them but what each states.
+- **A part that stops answering keeps what it last said, marked as old.**
+  A workspace whose machine does not answer is greyed, with since when.
+  A factory whose hub does not answer shows as it last was.
+- **Machines are hidden in the UI unless I group by them.**
+  HQ's sidebar and the picker have one view setting: machines hidden, the default, or grouped by machine.
+  With machines hidden, no machine is named on a workspace, on a factory or in the strip.
+- **Machines appear where they are the subject**: the Fleet place of HQ, the placement choice when I start a workspace, and the [journal](journal.md).
 
 ## Forge
 
-A forge is a place where repositories live, with their pull requests: GitHub, or a Forgejo in a homelab.
+A forge is a place where repositories live, with their pull requests: GitHub, or a Forgejo on the home network.
 Its identity is its host: `github.com`, `forgejo.home.lan`.
 
 - **A repository's forge is detected from its remote.**
-  The host of its `origin` remote says where it lives: `github.com/cruxy-eu/komrade` is on GitHub because its remote says so.
-  Nobody says it per repository, and nothing about a forge is in a repository's `.komrade.toml`.
+  The host of its `origin` remote says where it lives, and nothing about a forge is in a repository's `.komrade.toml`.
 - **A forge has a kind**, which says how it is spoken to: GitHub, Forgejo.
 
 | The host of the remote | The forge | Configured |
 |---|---|---|
 | `github.com` | GitHub, through `komrade-github`. | Nowhere. It is built in. |
-| A host named in the global configuration | The kind that the configuration says, such as a Forgejo on the home network. | Once, by host, with its kind and its token: `[review.forges."<host>"]` in `~/.config/komrade/config.toml`. |
+| A host named in the global configuration | The kind that the configuration says. | Once, by host, with its kind and its token: `[review.forges."<host>"]` in `~/.config/komrade/config.toml`. |
 | Any other host | None. The repository works from git alone. | Nowhere. |
 
-- **A machine can have several forges**, and a fleet can too.
-  Each repository is asked at its own.
+- **A forge is optional.**
+  It adds pull requests and checks to what review knows from git, and is asked only while I look.
 - **A forge that cannot be reached leaves what it said.**
-  Review keeps it, and a forge on the home network is reached without the internet.
-- **A host without a forge is only a name.**
-  Its repositories have no pull requests, so they have no [changes](changes.md#change).
+- **No review is ever posted to a forge.**
+- **A branch travels between machines through its forge.**
+  Each machine keeps its own clones, and fetches what another one pushed.
 
-The fleet only reads the host.
 What a forge can do, and how it is asked, is a matter of [review](changes.md#forges).
 
-## Repository
+## Who talks to whom
 
-A repository is a project's code on a [forge](#forge), the same from every machine.
-Its identity is the host, the owner and the name: `github.com/cruxy-eu/komrade`, `forgejo.home.lan/tom/notes`.
+| Between | Over | About |
+|---|---|---|
+| A hub and a machine | The mesh | The hub binds workspaces to the machine. The machine reports what is there: worktrees, sessions and their status. |
+| A hub and another hub | The mesh | Mail between sessions of two factories, handed over until the other hub has it. |
+| A hub and a Komrade's home | The mesh | Mail to and from the Komrade, and what the Komrade asks of the factory: a task, a dispatch. |
+| My machine and every hub | The mesh | The operations I send, and the live state I follow. |
+| My machine and every daemon | The mesh | The [journal](journal.md) of each, read from a number. |
+| My machine and the machine of a session | The mesh | The terminal of that session, while I attach to it. |
+| Any machine and any machine | The mesh | Entries of the fleet directory, as they change. |
 
-- **It is read from the remote of a clone.**
-  A worktree's repository is what the URL of its remote `origin` names, whether the URL is written for SSH or for HTTPS.
-  Case does not matter, and neither does a `.git` at the end.
-  The user and the port in the URL do not either, so an SSH and an HTTPS remote of one repository name the same one.
-- **The owner is everything between the host and the name.**
-  A forge with nested groups gives an owner of several segments: `gitlab.com/acme/tools/widgets` is owned by `acme/tools`.
-- **A path is never a repository.**
-  `/Users/tom/git/cruxy/komrade` on the laptop and `/home/tom/src/komrade` on a devbox are two clones of one repository.
-- **A clone without a remote has no repository.**
-  Its worktrees are listed, and its sessions name no [change](changes.md#change).
+- **Machines talk to each other for nothing else.**
+  Code goes through the forge.
+  A machine learns what runs on another one only through the hubs of the workspaces there.
 
-The repository is the [shared kernel](../townplan/README.md#the-repository-is-the-shared-kernel) between the fleet and review.
+## What komrade takes from Kubernetes, and what not
 
-## Worktree
+komrade takes the model of Kubernetes, through the kibernetika crates, and none of its runtime.
 
-A worktree is a directory on one machine with one branch of a repository checked out.
-Its identity is its machine and its path.
-
-| Field | Meaning |
+| Taken | In komrade |
 |---|---|
-| Machine | The machine it is on. |
-| Path | Where it is on that machine. |
-| Branch | What it has checked out. Absent when HEAD is detached. |
-| Repository | The [repository](#repository) of its clone. Absent when the clone has no remote. |
-| Project | The [project](#project) that holds it, when one does. |
+| A resource with a spec and a status | A workspace: what should be, and what is. |
+| One writer of a status | The machine that runs a workspace writes its status, and nobody else does. |
+| Labels | A machine's labels, which placement asks for. |
+| A scheduler that binds once | The hub binds a workspace to a machine, and it never moves. |
+| A reconcile loop on each node | Each machine compares what is bound to it with what is there, and acts, level-triggered. |
+| Finalizers | Removing a workspace waits until its machine has removed what it holds. |
 
-The overview of a machine does not carry the repository of a worktree, and it stays that way.
-The report of a machine to another daemon will carry it.
-
-## Session
-
-A session is a tmux session that works in a worktree, with the prompt it was started with.
-Its identity is its machine and its `SessionId`.
-Only its machine knows whether it is alive.
-
-| State | Meaning |
+| Not taken | Why |
 |---|---|
-| Live | Its tmux session runs. |
-| Down | Its tmux session is gone, and its worktree is there. |
-| Stale | Its worktree is gone. |
-
-A session knows the branch it was started on, so the fleet can say which change it works on: the [pull request](changes.md#pull-request) of that branch, in its repository.
-
-## Project
-
-A project is a set of directories on one machine, under a name I chose: `[projects.<name>]` in the configuration of that machine, with `paths` and `aliases`.
-A worktree in such a directory is called by the project's name and its path below it: `cruxy/komrade/control-api`, `gmq/main`.
-
-- **The name and the aliases are the project's.**
-  A directory has no name of its own: it is called by its project's name, or by one of its aliases, and what a `*` matched.
-- **A project is local to its machine.**
-  Two machines can name the same repository differently, or not at all.
-- **A project is not a repository.**
-  One project can hold clones of several repositories, and one repository can have clones in two projects.
-
-The session picker groups by project.
-The inbox groups by repository, and borrows the project's name: see [groups](changes.md#groups).
-
-## Fleet view
-
-The fleet view is what a daemon knows about its whole fleet at one moment: its own machine and every machine it added, each with its projects, its worktrees and its sessions.
-
-```mermaid
-flowchart LR
-  subgraph home["Home daemon"]
-    FV["Fleet view"]
-  end
-  own["Own machine<br/>registry · worktrees · tmux"] --> FV
-  dev["devbox<br/>over the mesh"] -.->|later| FV
-  FV -.->|which session works on which branch, later| RV["Review"]
-  FV -.->|live stream, later| APP["HQ"]
-```
-
-- **Every machine reports for itself.**
-  A machine is the source of truth for its own sessions and worktrees, and nothing is copied between machines but that report.
-- **The view is a merge of reports.**
-  It holds the last report of each machine, and whether the machine is reachable.
-  A machine that stops answering keeps its last report, marked as old.
-- **The view says which session works on which branch, as an event, later.**
-  The daemon [routes it](../architecture/events.md) to review, which shows the session next to the change of that branch.
-  Review needs nothing else from the fleet, and nothing at all in its first milestone: it is built from pull requests.
-
-Today a daemon knows one machine, its own.
-Its [overview](../architecture/fleet.md#worktrees-projects-and-the-overview), `GET /api/overview`, serves that to the session picker, and stays exactly as it is.
-The fleet view comes next to it, as a feature on the control plane with a live stream, [later](../architecture/control-plane.md#sessions-later).
-Reports from other machines come with [the fleet's own work](../architecture/fleet.md#what-is-still-to-build).
+| Containers and pods | A session is tmux in a real worktree, which I attach to. |
+| A cluster with one control plane | Each factory's state has its own hub, and a hub that is off stops only its factory. |
+| Nodes | The laptop is no node: it runs a daemon as every machine does, and may sleep. |
+| Moving work between machines | A workspace holds uncommitted work on its machine, so it stays there. |
 
 ## Aggregates
 
-The fleet's aggregates exist in code today, and this design changes none of them.
-Their stores are older than the [workspace](reviewing.md#the-workspace) and are not part of its context: each machine keeps its own, in files.
-They already keep to the rule that [a store works on a whole root](changes.md#aggregates).
-
-### Session
+### The fleet directory
 
 | | |
 |---|---|
-| **Root** | `Session`, in `komrade-session`. |
-| **Identifier** | Its `SessionId`, on its machine. Across the fleet: its machine and its `SessionId`. |
-| **Entities** | None. |
-| **Value objects** | The path of its worktree, its branch, its prompt, when it was made, the branch and the worktree it was started from, the name of its tmux session (`PtyName`), and its owner. |
-| **Store** | `SessionStore`, the port in `komrade-session`: save a session, get one, list them, find them by a loose query, remove one. `Registry` keeps one file for each session in the data directory of its machine. |
+| **Root** | `FleetDirectory`, in `komrade_fleet`. |
+| **Identifier** | The daemon that holds the copy. There is one. |
+| **Entities** | A machine entry, by its `MachineName`. A factory entry, by its `FactoryName`: the [factory](workspaces.md#factory) that the workspaces district declares. A Komrade entry, by its `KomradeName`. |
+| **Value objects** | The key, labels and capacity of a machine, the hub of a factory, the home of a Komrade, and when each entry was written. |
+| **Store** | One file on each machine, read and written whole. |
 
 Invariants:
 
-- A session has one worktree and one branch, which it names from the moment it is made.
-- A session with an owner is the only live session of that owner.
-- Whether it is live, down or stale is not kept: its machine works that out from tmux and the file system.
-
-### Machine
-
-| | |
-|---|---|
-| **Root** | The machines a daemon knows, in `komrade-net`: `Machines`. |
-| **Identifier** | The daemon that holds them. There is one. |
-| **Entities** | A machine entry, identified by its `MachineName`. |
-| **Value objects** | `MachineName`, `MachineId`, and whether the entry is outbound, inbound or both. |
-| **Store** | `Machines` itself reads and writes `machines.toml`, whole. |
-
-Invariants:
-
-- A name is there once, and so is a machine ID.
-- A daemon is not in its own list.
+- A machine's name is there once, and so is its key.
+- Every factory names a hub that is a machine of the directory, and every Komrade names a home that is one.
+- Of two copies of one entry, the later write is kept.
+- An entry that was removed stays removed when an older copy of it arrives.
 
 ### What is no aggregate
 
 | Thing | Why |
 |---|---|
-| Worktree | It is found, not kept: git and the file system are where it lives. |
-| Project, forge | They are definitions, in the configuration. |
-| Repository | It is a value object: two repositories with the same host, owner and name are the same. |
-| Overview, fleet view | They are live state, worked out again when asked. |
+| Reachable | It is live state: whether a machine answered, worked out again when asked. |
+| The report of a machine | It is live state: its machine states it again, and nothing keeps it. |
+| The fleet view | It is a merge of what the hubs and the machines last said, worked out again when asked. |
+| A binding | It is part of a workspace, kept by its hub: see [the workspace aggregate](workspaces.md#workspace-1). |
+| Forge | It is a definition, in the configuration. |
 
 ## Decided and open
 
 Decided:
 
-- Sessions and worktrees come from the daemon.
-- A daemon manages the fleet of sessions, and nothing else.
-- A session, its worktree and its pull request may be on different machines.
-- Later, sessions and factories are declared once for the fleet, a factory names its machine, and my own sessions can be placed on any machine: [a sketch](../architecture/fleet.md#the-declared-fleet-a-sketch).
-- tmux in a real worktree stays what runs.
-- The session picker, the overview behind it and the menu bar item are not changed.
+- Machines are abstracted away: placement is automatic, or on a named machine.
+- A factory runs on one machine, its hub, and its state lives there: a fleet has several hubs.
+- Every piece of state has one writer, and only the fleet directory is merged.
+- No machine labels in the UI: machines are hidden, or grouped by.
+- No Kubernetes: its model, through kibernetika, and none of its runtime.
+- One machine first, the fleet last.
+
+Proposed:
+
+- [One trust list for the fleet.](../open-questions.md#one-trust-list)
+- [The control plane over the mesh.](../open-questions.md#the-control-plane-over-the-mesh)
+- [Reviews and marks at the hub of the factory of the change.](../open-questions.md#where-reviews-live)
 
 Open:
 
-- [What opening a session from the app does.](../open-questions.md#opening-a-session-from-the-app)
+- [What picks the machine for `anywhere`.](../open-questions.md#what-picks-the-machine)
+- [How a machine finds the clones it has.](../open-questions.md#finding-the-clones-a-machine-has)

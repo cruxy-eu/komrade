@@ -1,0 +1,244 @@
+# Journal
+
+The journal is a kept, numbered stream of facts: who did what, when, on which machine.
+Every daemon keeps one, for what happened there.
+Anyone reads it from a number onward and misses nothing: HQ's journal place, a Komrade's trigger, an agent that waits for something to happen.
+
+*Target.* Nothing of it is built yet; [the plan](../plan.md) builds it in phase C.
+The design was first written as [issue #111](https://github.com/cruxy-eu/komrade/issues/111), which asked how many calls komrade makes to GitHub and where to see them.
+
+## Entry
+
+An entry is one fact, in komrade's words.
+
+| Field | Meaning | Example |
+|---|---|---|
+| Number | Its place in the journal of its machine, given by that journal. One more than the entry before it. | `4813` |
+| Machine | The machine whose daemon kept it. With the number, it identifies the entry. | `minipc` |
+| When | The moment it happened, by the clock of that machine. | `2026-12-11T13:58:02Z` |
+| Actor | Who did it. See [actor](#actor). | `claude@komrade/fix-inbox` |
+| Kind | What happened, from a closed set, with the fields of that kind. See [kinds](#kinds). | `message-sent` |
+| Subject | What it happened to, when it has one: a workspace, a session, a change, a task, a machine, a forge. | `komrade/fix-inbox` |
+| Conversation | What the entries of one exchange share, when there is one: the safehouse of a message, the dispatch of a worker. | the safehouse `kafka-4` |
+| Cause | The entry that led to this one, when it is known, by its machine and its number. | `minipc 4809` |
+
+- **An entry holds identifiers, counts and durations.**
+  It never holds a token, the text of a message or the text of a comment.
+  Text stays with the feature that owns it, and an entry names it by its identifier.
+- **An entry never changes once it is kept.**
+  What happened later is another entry, which may name it as its cause.
+- **Its fields borrow OpenTelemetry's words** (a time, an actor, a correlation, a cause), so an export to it is later one mapping in one adapter crate.
+
+## Actor
+
+Every entry says who did it.
+
+| Actor | Who | Example |
+|---|---|---|
+| Me | I did it: from HQ, the picker, the CLI in my own shell. | I gave a verdict. |
+| komrade | komrade did it by itself, of no one's asking: a reconcile, a forge asked because someone looks, a mail handed over. | komrade asked `github.com`. |
+| A machine | Another daemon asked, by its key on the mesh. | `devbox` reported its status. |
+| A session, by its address | The agent in a session did it, with the token it was started with. | `claude@komrade/fix-inbox` sent a message. |
+| A Komrade, by its name | A Komrade did it, from its home session. | `yuri` dispatched a worker. |
+
+The actor is what an operation of the [control plane](../architecture/control-plane.md) says of who asks, so every write of a session or a Komrade is in the journal under its own name.
+How each proves who it is, is in [who asks](../architecture/agents.md#who-asks).
+
+## Facts and traffic
+
+Every kind is of one of two classes, which differ only in how long they are kept.
+
+- **A fact is something someone did**: an operation, a review, a session that started, a message, a pairing.
+- **Traffic is komrade's own chatter**: a call to a forge, a delivery of a source, a message handed to another machine.
+
+Facts are kept for months, and traffic for days: see [retention](#retention).
+
+## Kinds
+
+The kinds are a closed set.
+Each kind has its own fields, and the feature that states it is the one that did it.
+
+| Kind | Class | Its fields | Stated by |
+|---|---|---|---|
+| `forge-asked` | traffic | The host, the question, why (someone looks, or I asked now), the outcome, how long, the cost, the budget left, its limit and when it resets | `komrade_review_github`, later the Forgejo adapter |
+| `source-stated` | traffic | The source, how many rows, as of when | `komrade_review` |
+| `change-appeared`, `change-moved`, `change-left` | fact | The change, and the commit it moved to | `komrade_review` |
+| `pull-request-changed` | fact | The pull request, and what changed: opened, merged, closed, its checks | `komrade_review` |
+| `verdict-given` | fact | The change, the verdict | `komrade_review` |
+| `operation-received` | fact | The feature, the operation, the outcome, how long | `komrade_control_server` |
+| `follower-joined`, `follower-left` | traffic | The feature, or the subject | `komrade_control_server` |
+| `workspace-placed` | fact | The workspace, the placement asked, the machine it was bound to | `komrade_workspaces`, at the hub |
+| `workspace-adopted`, `workspace-removed` | fact | The workspace, its machine | `komrade_workspaces`, at the hub |
+| `session-started`, `session-ended` | fact | The session, its agent CLI and model when it has one | `komrade_workspaces`, on the machine |
+| `session-status-changed` | fact | The session, the status it left, the status it took | `komrade_workspaces`, on the machine, only for changes that matter: into blocked, waiting, done or none |
+| `message-sent` | fact | The message's id, its sender, its recipients, its type, its safehouse | `komrade_walkie_talkie`, at the sender's side |
+| `message-handed-over` | traffic | The message's id, the machine it was handed to | `komrade_walkie_talkie` |
+| `task-ready` | fact | The task, its mission, its factory | `komrade_orchestration`, at the hub |
+| `task-dispatched` | fact | The task, the dispatch, its attempt, the worker's session | `komrade_orchestration`, at the hub |
+| `dispatch-ended` | fact | The dispatch, its outcome: completed, failed, or broken after three attempts | `komrade_orchestration`, at the hub |
+| `gate-opened`, `gate-resolved` | fact | The gate, its question, the answer when resolved | `komrade_orchestration`, at the hub |
+| `komrade-woke` | fact | The Komrade, the trigger that woke it | `komrade_komrades`, at its home |
+| `machine-paired`, `machine-refused` | fact | The machine, its key | `komrade_mesh` |
+| `machine-asked` | traffic | The machine, the question, the outcome, how long | `komrade_mesh` |
+| `machine-stopped-answering`, `machine-answered-again` | fact | The machine, since when | `komrade_fleet` |
+
+- **A kind that a reader does not know reads as unknown.**
+  An older HQ shows such an entry by its number, its time, its actor and its subject, and skips its fields.
+- **Not every status is an entry.**
+  A session goes from working to working at every tool call; only a change that someone would look for, such as a session that went blocked or done, is kept.
+- **The text of a message is never an entry.**
+  `message-sent` says that a message went from whom to whom, of which type, in which safehouse.
+  What it said is in [the Walkie Talkie](walkie-talkie.md).
+
+## How an entry gets there
+
+```mermaid
+flowchart LR
+  GH["komrade_review_github<br/>its events"] --> BUS
+  RV["komrade_review<br/>ReviewEvent"] --> BUS
+  WS["komrade_workspaces<br/>its events"] --> BUS
+  WT["komrade_walkie_talkie<br/>its events"] --> BUS
+  OR["komrade_orchestration<br/>its events"] --> BUS
+  BUS(["the bus of the host"]) --> ROUTE["route, in komrade_host<br/>one exhaustive match"]
+  ROUTE -->|an input| J["komrade_journal"]
+  J --> ST["the journal's live stream"] --> HQ["HQ, a Komrade, the CLI"]
+```
+
+- **Whoever does something states it, as an event of its own closed set.**
+  No feature names the journal.
+- **The routing of the host says which entry each event becomes, or that it becomes none.**
+  One exhaustive `match` in `komrade_host` forces a decision for every event of every feature.
+  See [events](../architecture/events.md).
+- **The journal states nothing about itself.**
+  Reading the journal, following it and dropping old days are no entries.
+- **The journal records while nobody follows.**
+  An entry asks nobody anything, so keeping it costs nothing that waits for a reader.
+
+## Reading
+
+- **A reader asks for the entries after a number.**
+  It holds the last number it read, of each machine, and asks for what comes after it.
+  A reader that was away, or whose machine was off, gets everything it missed, as far as retention reaches.
+- **The tail is live state.**
+  The journal's live stream sends the last entries, then each new one as it is kept, as every feature of the control plane does.
+  With it come the totals per kind and hour, and the last budget of each forge.
+- **A reader filters.**
+  By kind, actor, machine, subject, conversation, and words in any order.
+  A filter is the reader's own: the journal keeps everything and sends what is asked.
+
+The feature `journal` serves this on the control plane: the operation `read` (older entries, by a filter, from a number) and the live state (`tail`, `totals`, `budgets`).
+`komrade journal` prints the tail and follows it, for me, for scripts and for agents.
+
+## Retention
+
+| Setting | Default | What it keeps |
+|---|---|---|
+| `journal.tail` | 2000 | The entries held in memory, for the live stream. |
+| `journal.keep_facts` | 90 days | Facts on disk. |
+| `journal.keep_traffic` | 7 days | Traffic on disk. |
+
+- **Entries are kept as one file per day and class**, append only, as JSON lines in the state directory: `journal/facts/2026-12-11.jsonl`.
+  `jq` and scripts find them there.
+- **A day is dropped whole**, when the oldest entry of its file is older than its class keeps.
+  Numbers are never given again, so an entry that was dropped leaves a gap that a reader sees as such.
+- **The first slice keeps entries in memory alone**, the last `journal.tail`, and loses them when the daemon stops.
+
+## The fleet
+
+- **Every daemon keeps the journal of its own machine.**
+  An entry is kept where it happened: at the hub for what a factory decided, on the machine for what ran there, at the home of a Komrade for its wakes.
+- **A reader asks each daemon for what comes after the number it holds.**
+  My daemon follows the journal of every machine of the fleet for its clients, over [the mesh](../architecture/fleet.md#one-protocol-two-transports).
+  A machine that was off is read from where it was left when it is back, and nothing is lost.
+- **Within a machine the order is the number; across machines it is the time.**
+  Two clocks may disagree a little, so two entries of two machines in the same second may be shown in either order.
+  A cause always names its entry, so an answer never needs the clock to find its question.
+- **No bus runs between machines.**
+  The journal read from a number is how one machine learns what happened on another.
+
+## Triggers
+
+A [Komrade's trigger](komrades.md) is a filter on the journal.
+"A task became ready in `komrade`" is `task-ready` with the factory `komrade`; "a pull request opened in `gmq`" is `pull-request-changed`, opened, in a repository of `gmq`.
+
+- **A Komrade's home reads the journals that its triggers need, from the number it holds.**
+  A trigger that fired while its home was off is found when the home reads again, so nothing fires twice and nothing is missed.
+- **A trigger names the entry that woke the Komrade.**
+  The `komrade-woke` entry has it as its cause.
+
+## In HQ
+
+The journal is a place of HQ, with its own feature crate, `komrade_hq_journal`: the tail as the journal's wire types, the filter and the selection.
+
+```text
+┌ journal · forge-asked github.com ── 42 calls this hour · 57 points · 4 943 of 5 000 left · resets 14:00 ┐
+│ 13:58:02 minipc  claude@komrade/fix-inbox  sent a question to yuri          safehouse kafka-4           │
+│ 13:58:02 laptop  komrade   asked github.com   pull requests, page 1   1 point  412 ms                   │
+│ 13:57:40 laptop  tom       refresh            review                                                    │
+│ 13:41:10 devbox  komrade   asked github.com   refused: wait until 14:00                                 │
+└ / filter · J K · ⏎ details ─────────────────────────────────────────────────────────────────────────────┘
+```
+
+- **Machines are named here.**
+  The journal is one of the places where a machine is the subject, so every entry shows its machine.
+- **The palette offers the journal of what is selected**: of this workspace, of this session, of this change, of this task.
+- **A conversation is drawn as a thread**, with each entry under its cause.
+
+## What it is not
+
+- **It is no telemetry.**
+  `tracing` stays for what the code does, in the code's words, and is for debugging.
+  The journal holds facts in komrade's words, in a closed set of kinds that HQ draws; a view built on log lines breaks when someone rewords one, and nothing fails to compile.
+- **It is no event sourcing.**
+  No state is rebuilt from it.
+  Every feature keeps its own state in [the archive](reviewing.md#the-archive), and the journal only says what happened.
+- **It is no bus.**
+  A feature never reads the journal to learn what another did; the routing of the host hands it the event.
+  A Komrade's trigger reads it because a Komrade may live on another machine, and waits for its wake anyway.
+
+## Aggregates
+
+An aggregate is a set of things that change together and are kept together, behind one root.
+
+### The journal of a daemon
+
+| | |
+|---|---|
+| **Root** | `Journal` |
+| **Identifier** | The `MachineName` of its daemon. |
+| **Entities** | None. |
+| **Value objects** | Each `Entry`, with its number, its time, its `Actor`, its `Kind`, its subject, its conversation and its cause; the tail; the totals per kind and hour; the last budget of each forge. |
+| **Store** | `JournalStore`: append an entry, read a range of numbers, drop a day of one class. |
+
+The store is the one that does not load and save its root whole.
+A journal only grows, so the store appends to it and reads ranges of it, and `Journal` holds the tail and the totals in memory.
+
+Invariants:
+
+- Each entry has the number after the one before it; no number is given twice.
+- An entry never changes once it is kept.
+- An entry holds no token, no text of a message and no text of a comment.
+- Retention drops whole days of one class, and nothing else.
+
+| What is no aggregate | Why |
+|---|---|
+| The journal of the fleet | It is what a reader merges from the journals of every machine, by time, and nothing keeps it. |
+| The tail, the totals, a budget | They are worked out from the entries, and held for the live stream. |
+| A filter | It is the reader's own. |
+| A trigger | It belongs to its [Komrade](komrades.md#aggregates). |
+
+## Decided and open
+
+Decided:
+
+- The event stream is a kept journal of facts, in sans-IO crates, as issue #111 describes.
+- An entry says who did it, and the actor is one of me, komrade, a machine, a session or a Komrade.
+- Every daemon keeps its own journal, and a reader asks each for what comes after the number it holds.
+- The journal is no event sourcing, and `tracing` stays as it is.
+
+Open, and written here as [issue #111](https://github.com/cruxy-eu/komrade/issues/111) recommends:
+
+- Entries are kept in JSON-lines files, one per day and class, and in the archive only if queries outgrow them.
+- Facts are kept 90 days and traffic 7 days, both settings.
+- An entry holds no content: the text of a message stays with the Walkie Talkie.
+- OpenTelemetry comes later, if ever, as an export.

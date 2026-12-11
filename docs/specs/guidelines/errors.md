@@ -1,299 +1,261 @@
 # Errors
 
 An error says what went wrong, in the words of the code that failed, to a caller that has to decide what to do.
-komrade writes errors with two crates: `thiserror` for the types, and `exn` for carrying one error over the one that caused it.
+komrade writes its errors as gaslightmq does: plain types, one message each, and no chain of causes.
+`thiserror` derives the message of each type.
+The `exn` crate is not used: what it carried, a tree of causes, is text in one field.
 
-This document gives the rules, and then explains how they fit `exn`.
+This document gives the rules, with examples from komrade's own domain.
+`cargo xtask` holds the rules that a machine can decide: see [the checks](#the-checks).
 
 ## The rules
 
-1. **A value object has its own error.**
-   `BranchName` has `BranchNameError`, and `Repository` has `RepositoryError`.
-   The error is named after the type, and holds only what can be wrong with that value.
-2. **A module has its own errors at its boundary.**
-   What a module offers to others fails with an error that the module defines, in its own words.
-3. **An error does not wrap another error.**
-   An error type holds no other error as a field.
-   What caused it travels next to it, in `exn`.
-   This is the rule to prefer, and [one case](#when-an-error-may-hold-another) departs from it.
-4. **A caller decides on the error it was given, and on nothing below it.**
-   Every case a caller acts on is a variant of the error it gets.
-5. **`or_raise` joins two errors, and `#[from]` never does.**
+1. **A value object owns its error.**
+2. **A variant is something its caller decides on**, and the rest is text.
+3. **A contract holds its errors.**
+4. **A crate turns the errors it meets into its own**, with what a library or the system said as text in a field `reason`.
+5. **Every field of an error has a name.**
+6. **No error type is `#[non_exhaustive]`.**
+7. **Nothing names `dyn Error`.**
+8. **An error says everything in one message**, and writes no `source()`.
+9. **No `From` makes an error from a library's error.**
 
 The sections below take them one by one.
 
-## A value object has its own error
+## A value object owns its error
 
 A value object is a type that only holds valid values.
 Its constructor checks, and says what is wrong when the check fails.
 
 ```rust
-pub struct BranchName(String);
+pub struct WorkspaceName(String);
 
 #[derive(Debug, thiserror::Error)]
-pub enum BranchNameError {
-    #[error("a branch name is not empty")]
+pub enum WorkspaceNameError {
+    #[error("a workspace name is not empty")]
     Empty,
-    #[error("a branch name has no space: `{name}`")]
-    HasSpace { name: String },
+    #[error("a workspace name has no `/` or `@`: `{name}`")]
+    Reserved { name: String },
+    #[error("a workspace name is at most {max} characters: `{name}`")]
+    TooLong { name: String, max: usize },
 }
 
-impl BranchName {
-    pub fn new(name: &str) -> Result<Self, BranchNameError> { … }
+impl WorkspaceName {
+    pub fn new(name: &str) -> Result<Self, WorkspaceNameError> { … }
 }
 ```
 
-- **The error is named after its type**: `SomeValueObject` has `SomeValueObjectError`, in the same module.
+- **The error is named after its type**: `WorkspaceName` has `WorkspaceNameError`, and `FactoryName` has `FactoryNameError`, in the same module.
 - **Every way to make the value returns that error**: the constructor, `TryFrom`, `FromStr` and its `serde` form.
 - **A variant says what is wrong with the value**, and not where the value came from.
+  The path of a value in a file comes from whoever read the file: `factories.gmq.name: a factory name is not empty`.
+- **A type made of parts says which part failed, and keeps the error of that part.**
+  An address of a session is a session name, a factory name and a workspace name:
+
+  ```rust
+  #[derive(Debug, thiserror::Error)]
+  pub enum AddressError {
+      #[error("the session of `{text}`: {error}")]
+      Session { text: String, error: SessionNameError },
+      #[error("the workspace of `{text}`: {error}")]
+      Workspace { text: String, error: WorkspaceNameError },
+  }
+  ```
+
+  A whole that checks its members does the same.
 - **A type that checks nothing has no error type.**
-- **It is a plain `Result`.**
-  A constructor returns `Result<Self, SelfError>`, and not an `exn::Result`.
-  Nothing caused the failure but the value, so there is nothing to carry, and `TryFrom` and `FromStr` need the plain type.
+  Types may share their checks as private helpers.
 
-## A module has its own errors at its boundary
+## A variant is something its caller decides on
 
-A module is a crate, or a part of one that others call.
+What a crate does can fail too: it sends a message, opens a clone or reaches a machine.
+The crate has error types of its own for that.
 
-- **An operation has its error.**
-  It is named after what failed: `StartSessionError`, `FeedError`, `MarkStoreError`.
-  This is the naming of `AGENTS.md`: `<Domain>Error`, or `<Action><Domain>Error` for one operation.
-- **A variant is a case the caller does something about.**
-  It tries again, it asks me to sign in, it shows that a worktree is gone.
-  What went wrong beyond that is the cause, and the cause is not a variant.
+- **A variant is a case for which the caller does something else.**
+  It tries again, it tells me that an address is not known, it shows a machine as greyed.
+  The rest of what went wrong is text in the message.
 - **Operations that fail in different ways have an error each.**
-  Operations that fail in the same ways share one.
+  The Walkie Talkie sends and checks, and fails in other ways at each:
+
+  ```rust
+  #[derive(Debug, thiserror::Error)]
+  pub enum SendError {
+      #[error("no mailbox has the address `{address}`")]
+      UnknownAddress { address: Address },
+      #[error("`{actor}` cannot send as `{from}`")]
+      NotYours { actor: Address, from: Address },
+  }
+
+  #[derive(Debug, thiserror::Error)]
+  pub enum CheckError {
+      #[error("`{actor}` cannot read the mailbox of `{address}`")]
+      NotYours { actor: Address, address: Address },
+  }
+  ```
+
+- **Operations that fail in the same ways share one.**
   No caller writes an arm for a variant that cannot come from what it called.
-- **A contract holds its errors.**
-  A trait that an adapter implements comes with the errors of each thing it is asked, in the crate of the trait.
-  An adapter returns those, and none of its own.
-- **An error speaks the words of its module.**
-  It does not name the tool, the library or the mechanism behind a failure.
-  A forge that cannot be asked is `Unreachable`, and not an `IoError` or a `GhError`.
-- **No error type is `#[non_exhaustive]`.**
-  A new variant is a new decision for every caller, and the compiler should say so.
-- **A field has a name.**
-  A variant is `NotFound { repository }`, and not `NotFound(Repository)`.
+  An error that asks for such an arm is two errors.
+- **A crate that only holds value objects has no error of this kind.**
+- **A failure of the transport is not an error of the operation.**
+  A client of the [control plane](../architecture/control-plane.md#operations) gets the operation's own error inside, and a `SendError` of the control client outside.
 
-## An error does not wrap another error
+## A contract holds its errors
 
-An error type holds no field whose type is an error: no `#[from]`, no `#[source]`, and no `source()` of its own.
+A crate that holds a contract holds the errors of that contract, one for each thing the caller asks.
+Review's `Clones` is the model: a `fetch` fails with a `FetchError`, and a `read` with a `ReadError`.
+Review does something else with each one, and never handles two of them in one place.
+
+- **An implementation returns only the errors of its contract.**
+  `GitClones` and `MemoryClones` both return a `FetchError`, whatever they read or write to fetch.
+- **Those errors hold no error of what an implementation uses.**
+  A clone on gitoxide says `Unreachable { reason }`, and no error of gitoxide.
+- **A store is a contract too.**
+  `KnownPullRequestsStore` fails with a `KnownPullRequestsStoreError`, and the archive on SQLite returns that, with what SQLite said as its reason.
+
+## A crate turns the errors it meets into its own
+
+A crate handles an error where it calls what failed: another crate, a library or the system.
+It returns a variant of its own error, in the words of its own subject.
+
+- **No variant, field or type names the tool, the library or the mechanism behind a failure.**
+  A machine that does not answer is `MachineNotAnswering`, and the error is no `IrohError` or `IoError`.
+  A forge that cannot be asked is `Unreachable`, and not a `GhError`.
+- **What a library or the system said is text, in a field named `reason`.**
+
+  ```rust
+  #[derive(Debug, thiserror::Error)]
+  pub enum PassOnError {
+      #[error("`{machine}` does not answer: {reason}")]
+      MachineNotAnswering { machine: MachineName, reason: String },
+  }
+  ```
+
+- **A variant keeps the error of a crate of the workspace, in a field named `error`, in two cases.**
+  The error is the error of a part: an `AddressError` keeps the `WorkspaceNameError` of its workspace.
+  Or the caller reads it: the CLI's `MailError::Refused { error: SendError }` keeps what the hub answered, and `komrade mail send` reads from it that the address is not known.
+  In every other case, what the other crate said is text in a `reason`.
+- **No variant copies the variant below it.**
+  A crate says what the failure below it means for its own caller, and no more.
+  A workspace that cannot be made is `NotMade { reason }`, whichever of the clone, the worktree or the tmux session stood in the way, and what that one said is the reason.
+- **No error is made up to fill a field.**
+  A reconciler that finds a worktree on another branch has no error of git to show, so it does not build one.
 
 ```rust
 // Not this:
 #[derive(Debug, thiserror::Error)]
-pub enum ContentError {
+pub enum FetchError {
     #[error("git failed")]
-    Git(#[from] GitError),
+    Git(#[from] gix::remote::fetch::Error),
 }
 
 // This:
 #[derive(Debug, thiserror::Error)]
-pub enum ContentError {
-    #[error("the worktree of the checkout is gone")]
-    WorktreeGone,
-    #[error("the diff of the checkout could not be read")]
-    Unreadable,
+pub enum FetchError {
+    #[error("`{url}` cannot be reached: {reason}")]
+    Unreachable { url: String, reason: String },
+    #[error("`{url}` has no ref `{name}`")]
+    RefNotFound { url: String, name: String },
 }
 ```
 
-The first form makes `GitError` part of what every caller of the module sees and matches on.
-A change inside git's crate then changes this module's interface.
-The second form says what the failure means here, and leaves the cause to `exn`.
+The first form makes gitoxide's error part of what every caller of the contract sees and matches on.
+A change inside gitoxide then changes the contract.
+The second form says what the failure means here, and keeps what gitoxide said as text.
 
-### How `exn` carries the cause
+## Every field of an error has a name
 
-`exn` keeps the cause outside the error types.
-An `Exn<E>` is one error of type `E` on top of a tree of frames.
-Each frame holds an error, of any type, and the place in the code where it was raised.
+A variant is `MachineNotAnswering { machine, reason }`, and not `MachineNotAnswering(MachineName, String)`.
+A field named `error` holds an error of a crate of the workspace, and nothing else: no error of a library or of the system, and no text.
+A field named `reason` holds text.
+
+## No error type is `#[non_exhaustive]`
+
+A new variant is a new decision for every caller.
+With the attribute, every `match` outside the crate ends in an arm for whatever comes, and that arm takes the new variant without anyone deciding.
+Without it, a new variant breaks every `match` that decides on the error, and someone decides.
+The same holds for a variant.
+
+## Nothing names `dyn Error`
+
+No signature, no field, no test and no example in a doc comment names `dyn Error`, `Box<dyn Error>` or `anyhow`.
+A doc example returns one error type, by its name.
+A binary's `main` returns the error of what it runs, and prints its message.
+
+## An error says everything in one message
+
+A log line, the control plane, the CLI and HQ show one line, and not a chain of causes.
+
+- **A variant that holds another error names its own value first, and then writes that error, once.**
+  `` the workspace of `claude@komrade/`: a workspace name is not empty ``.
+- **A variant that holds a `reason` writes it the same way, once, at the end.**
+  `` `minipc` does not answer: connection timed out ``.
+- **A message names the value it is about**, in backticks when it is a name.
+- **The variant keeps the other error in its field `error`**, for code that wants to look at it.
+- **No error type writes `source()`.**
+  A reporter that walks the chain would print the cause twice.
+  `thiserror` writes no `source()` when no field is marked `#[source]` and no field is named `source`, and no field is.
+
+## No `From` makes an error from a library's error
+
+A `From` hides the place where a crate meets an error, and that place is where the crate says what the error means.
+So an error is made by a `map_err` at the call, in the words of the crate:
 
 ```rust
-use exn::{Result, ResultExt};
-
-fn diff(&self, checkout: &Checkout) -> Result<Diff, ContentError> {
-    let base = self.git.merge_base(&checkout.branch, &checkout.base)
-        .or_raise(|| ContentError::Unreadable)?;
-    …
-}
+let refs = remote.fetch(&names).map_err(|e| FetchError::Unreachable {
+    url: url.to_string(),
+    reason: e.to_string(),
+})?;
 ```
 
-`exn::Result<T, E>` is `Result<T, Exn<E>>`.
-`or_raise` takes the error that came back, makes it a child frame, and puts the new error on top.
-`ContentError::Unreadable` holds nothing, and the `GitError` is still there, one frame below, with its own cause below it.
+- **No `#[from]`, and no `impl From` from an error of a library or of the system.**
+- **A `From` between two errors of the workspace is allowed**, where one is the error of a part of the other.
+  It is rare, and a `map_err` that names the part is clearer.
 
-So the rule and the tool say the same thing.
-`exn`'s own documentation puts it this way: errors "notably don't need to chain source error", because the tree is kept for them.
-With `exn`, not wrapping is the ordinary way to write an error, and not an extra discipline.
-
-Printing an `Exn` with `{:?}` prints the tree, one line per frame, with where each was raised:
-
-```text
-the diff of the checkout could not be read, at komrade_review_git/src/diff.rs:41:14
-|
-|-> no merge base between `feature/x` and `main`, at komrade-git/src/gitoxide.rs:212:9
-```
-
-### Why `#[from]` and `#[source]` are out
-
-They wrap, and they also work against `exn`.
-When an error is raised, `exn` walks the `source()` of that error and turns every source into a frame that holds only its text.
-A wrapped source is then in the report twice, once as a field and once as text, and its type is gone where `exn` could have kept it.
-An error that holds nothing has no `source()`, and `or_raise` keeps the real cause, with its type and its place.
-
-Take a store that wraps what its database said:
-
-```rust
-#[derive(Debug, thiserror::Error)]
-pub enum MarkStoreError {
-    #[error("the marks could not be loaded: {0}")]
-    Unloadable(#[source] DatabaseError),
-}
-
-let marks = store.load()                       // Result<_, MarkStoreError>
-    .or_raise(|| ReviewError::MarksMissing)?;
-```
-
-`or_raise` builds the tree from the `MarkStoreError`, finds its `source()`, and writes it down as text:
-
-```text
-review has no marks, at komrade_review_server/src/task.rs:88:10
-|
-|-> the marks could not be loaded: database is locked, at komrade_review_server/src/task.rs:88:10
-|
-|-> database is locked, at komrade_review_server/src/task.rs:88:10
-```
-
-Three things went wrong.
-The cause is there twice, once in the message of its parent and once as a frame.
-Its frame holds only its text: the `DatabaseError` is gone from the tree, so nothing can ask what kind of failure it was.
-And every frame names the same line, the one of the `or_raise`, because that is where `exn` first saw any of them: where the database failed is lost.
-
-Write it without the wrapping, and raise where the failure happens:
-
-```rust
-#[derive(Debug, thiserror::Error)]
-pub enum MarkStoreError {
-    #[error("the marks could not be loaded")]
-    Unloadable,
-}
-
-// in the store
-let rows = self.database.query(…)
-    .or_raise(|| MarkStoreError::Unloadable)?;   // exn::Result<_, MarkStoreError>
-
-// in its caller
-let marks = store.load()
-    .or_raise(|| ReviewError::MarksMissing)?;
-```
-
-```text
-review has no marks, at komrade_review_server/src/task.rs:88:10
-|
-|-> the marks could not be loaded, at komrade_workspace_sqlite/src/marks.rs:52:14
-|
-|-> database is locked, at komrade_workspace_sqlite/src/marks.rs:52:14
-```
-
-Each error is there once, the database's error is a frame with its own type, and each line says where that error was raised.
-
-### When an error may hold another
-
-The rule is a preference, and one case departs from it.
-
-A value object made of parts may say which part failed, and keep the error of that part:
-
-```rust
-#[derive(Debug, thiserror::Error)]
-pub enum ChangeIdError {
-    #[error("the repository of a change: {error}")]
-    Repository { error: RepositoryError },
-    #[error("the branch of a change: {error}")]
-    Branch { error: BranchNameError },
-}
-```
-
-A value object's constructor returns a plain `Result`, so there is no `Exn` to carry the part's error, and the caller wants to know which part was wrong.
-The field is named `error`, it holds an error of this workspace, and the message writes it once.
-Nothing else holds an error.
-
-## A caller decides on the error it was given
-
-An `Exn<E>` derefs to its `E`, so a caller matches on the top error:
-
-```rust
-match review.content(&change).await {
-    Ok(content) => …,
-    Err(err) => match &*err {
-        ContentError::WorktreeGone => …,
-        ContentError::Unreadable => …,
-    },
-}
-```
-
-- **The frames below are for the report**, and for me when I read a log.
-  No code looks into a child frame to decide what to do.
-- **A cause that a caller must tell apart becomes a variant.**
-  If "the worktree is gone" and "git could not read the repository" lead to different actions, they are two variants of the error on top, and whoever raises picks the right one.
-- **Text that a person must see is a field.**
-  What a forge answered when it refused goes into `Refused { reason }`, because it is shown in the app, where no tree arrives.
-
-## Where an `Exn` stops
-
-An `Exn` travels inside one process, up to whoever reports it.
+## Where an error stops
 
 | The error reaches | What happens |
 |---|---|
-| A binary's `main`, or a task that logs | The whole tree is printed or logged. |
-| A state machine, as an input | The edge logs the tree and hands the state machine the error on top, as a value. `FeedFailed` carries a `FeedError`, and not an `Exn`. |
-| The control plane | The feature's `server` crate maps the error on top to the error of the [operation](../architecture/control-plane.md#operations), which is a type of the `api` crate. The tree is logged in the daemon, and does not travel. |
+| A binary's `main`, or a task that logs | Its message is printed or logged, as one line. |
+| A state machine, as an input | The edge hands the state machine the error, as a value. `FetchFailed` carries a `FetchError`. |
+| The control plane | The feature's `server` crate maps the error to the error of the [operation](../architecture/control-plane.md#operations), which is a type of the `api` crate. |
+| Another machine | It travels as the error of the operation, in the form of its `api` type, and nothing else of it. |
 
-`exn` needs no runtime, no file and no clock, so a sans-IO crate may use it.
-Most of a sans-IO crate returns plain `Result`s, because a state machine that is handed a wrong input says so in its outputs, and causes nothing to raise over.
+A sans-IO crate returns plain `Result`s.
+A state machine that is handed a wrong input says so in its outputs.
 
-## Messages
+## What changes from the rules before
 
-- **A message is one line about its own error.**
-  It does not say "caused by", and it does not repeat the message of what is below it: the tree shows that.
-- **A message names the value it is about**, in backticks when it is a name.
-- **A `reason` is written once**, at the end.
+komrade wrote its errors with `exn` until these rules, and carried each cause as a frame of a tree.
+These rules keep what that gave a reader in one line, and give up the tree: where a cause was raised is no longer kept.
 
-## What komrade's code does today
+| Before | Now |
+|---|---|
+| A value object has its own error. | The same. |
+| A module has its own errors at its boundary. | The same, as "a crate turns the errors it meets into its own". |
+| An error does not wrap another error, and `exn` carries the cause. | What the cause said is text in `reason`, and an error of the workspace is held in `error` when it is a part's or the caller reads it. |
+| `or_raise` joins two errors. | A `map_err` at the call makes the crate's own error. |
+| A message never writes its cause, because `exn` prints the tree. | A message writes its `reason` or its `error`, once. |
 
-The older crates were written before these rules.
-They use `or_raise` in most places, and about twenty of their variants still hold another error with `#[from]` or `#[source]`, most of them a `std::io::Error` or a parse error of `toml`.
-Several name the mechanism: `IoError`, `ParseError`.
-They are not changed for the sake of this document.
-New crates follow it from the start, and a crate that is touched for another reason may be brought along.
+- **The crates that use `exn` today drop it when [the plan](../plan.md) rewrites them.**
+  They are a list in `cargo xtask`, and the list only shrinks: a crate leaves it when it is rewritten, and none is added.
+  Today they are `komrade-agent`, `komrade-daemon`, `komrade-factory`, `komrade-git`, `komrade-github`, `komrade-machine`, `komrade-net`, `komrade-orchestrator`, `komrade-pty`, `komrade-session`, `komrade-tmux`, `komrade_control_client`, `komrade_control_server`, `komrade_events`, the crates of review, `komrade_workspace_sqlite`, `komrade_hq` and `xtask`.
+- **New crates follow these rules from the start.**
+  A crate that is touched for another reason may be brought along, and then leaves the list.
 
-## Compared with gaslightmq
+## The checks
 
-gaslightmq has its own rules for errors, which its `xtask` checks.
-It does not use `exn`, and that explains where the two differ.
-
-| gaslightmq's check | It says | In komrade |
-|---|---|---|
-| `error-conversions` | No `From` makes an error from an error of a library or of the system. | The same, and wider: no `#[from]` at all. |
-| `dyn-errors` | No code names `dyn Error`. | The same. `exn` holds `dyn Error` inside its frames, and komrade's code names none. |
-| `exhaustive-errors` | No error type is `#[non_exhaustive]`. | The same. |
-| `error-fields` | Every field of an error has a name, and a field `error` holds an error of the workspace. | The same, for the one case where an error is held. |
-| `wrapped-errors` | An error held by another is in a field named `error`, and `source()` returns nothing. | Stricter: an error is not held at all, except by a value object made of parts. `source()` returns nothing here too. |
-| `error-messages` | A message writes the error or the reason it holds, once, because nothing prints a chain. | The other way round for causes: a message never writes its cause, because `exn` prints the tree. A `reason` is written once, as there. |
-
-gaslightmq keeps what a library said as text, in a field named `reason`, because it has no tree.
-komrade keeps the library's error itself, as a frame, and uses `reason` only for text that a person must see in the app.
-
-## What a check could enforce
-
-No check of `xtask` reads errors today.
-These rules can be decided by reading names, and are candidates:
+The checks of `cargo xtask` read the names in the code, and not what the code does.
+They come with step A1 of [the plan](../plan.md), after gaslightmq's.
 
 | Check | Fails when |
 |---|---|
-| `error-conversions` | An error type has `#[from]`, or an `impl From` makes one from another error. |
-| `wrapped-errors` | An error type has `#[source]`, a `source()` that returns something, or a field whose type ends in `Error` that is not named `error`. |
-| `dyn-errors` | Code names `dyn Error`, `anyhow` or `Box<dyn Error>`. |
-| `exhaustive-errors` | An error type is `#[non_exhaustive]`. |
-| `error-fields` | A variant of an error type has a field without a name. |
-| `error-names` | A type that derives `thiserror::Error` does not end in `Error`. |
+| `wrapped-errors` | An error type holds another error in a field that is not named `error`, its `source()` returns something other than `None`, or it makes another error its source. |
+| `dyn-errors` | Code, a test, a benchmark, an example or an example in a doc comment names `dyn Error`. |
+| `exhaustive-errors` | An error type, or a variant of one, is `#[non_exhaustive]`. |
+| `error-fields` | An error type has a field without a name, or its field `error` holds something else than an error of a crate of the workspace: an error of a library or of the system, or text. |
+| `error-messages` | The message that an error type derives leaves out its `error` or its `reason`, or writes it more than once. |
+| `error-conversions` | A `From` makes an error type from an error of a library or of the system. |
 
-The rest needs a reviewer: whether a variant is a case its caller decides on, and whether a message speaks the words of its module.
+A crate on the list of `exn` is let off these checks until it is rewritten.
+The rest needs a reviewer: whether a variant is a case its caller decides on, and whether a message speaks the words of its crate.

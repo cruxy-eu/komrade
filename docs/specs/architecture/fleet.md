@@ -1,14 +1,12 @@
-# Sessions, machines and the mesh
+# The daemon, tmux and the mesh
 
-komrade runs sessions in tmux, in worktrees, on any number of machines.
-This document describes that part: what a daemon is, how a session lives in tmux, how machines find and trust each other, and what is still to build before a session runs on another machine.
+komrade runs sessions in tmux, in the workspaces of my factories, on any number of machines.
+This document describes how that runs: what a daemon is, how a session lives in tmux, how HQ shows its terminal, how a machine makes true what is bound to it, and how machines find and trust each other.
 
-Most of it exists today.
-What does not is marked *target*.
-The concepts are in [the fleet's domain](../domains/fleet.md); this document says how they run.
-
-It replaces the machine and transport parts of the former `docs/architecture.md`.
-See [what became of it](README.md#what-became-of-docsarchitecturemd).
+Some of it exists today.
+What does not is marked *Target.*
+The concepts are in [the fleet's domain](../domains/fleet.md) and [the workspaces' domain](../domains/workspaces.md); this document says how they run.
+What an agent in a session is to komrade, its hooks and its status, is in [agents, hooks and status](agents.md).
 
 ## Status
 
@@ -17,99 +15,212 @@ Built:
 - **Sessions in tmux.**
   Every session is a tmux session on the default server, named after its worktree.
   Session commands live under `komrade session`.
-- **The daemon.**
+- **The daemon as a per-user service.**
   `komrade daemon` runs one per machine and per user, as a launchd agent or a systemd user unit.
   The CLI reaches it over a Unix socket, and its HTTP port binds to `127.0.0.1`.
 - **The overview and the picker.**
   The daemon keeps an overview of the machine's worktrees and sessions fresh while someone reads it, and `komrade session pick` lists it.
-- **Machines pair.**
+- **Two machines pair.**
   Every daemon has a key, `komrade machine pair|add|list|rm` let one daemon reach another, and a machine that is reached can be asked whether it is there.
 
-Target:
-
-- A machine reports its sessions and worktrees to the daemons that added it.
-- A session starts on another machine, and `komrade attach` reaches it.
-- The [fleet view](../domains/fleet.md#fleet-view) becomes a feature on the control plane.
-- Later, what runs where is declared once for the whole fleet: [a sketch](#the-declared-fleet-a-sketch).
-
-The order is under [what is still to build](#what-is-still-to-build).
-
-## Vocabulary
-
-- **daemon**: the process, `komrade daemon`; one per machine and per user, managed by launchd or systemd.
-- **machine**: a host in the mesh; managed with `komrade machine pair|add|list|rm`.
-- **mesh**: the machines that reach each other.
-  Reaching goes one way: the machine that adds another reaches it.
-- **home**: the daemon of the machine a client runs on.
-  A client talks to its home alone.
+Target: everything else in this document.
+The daemon gets its roles from the fleet directory, a workspace replaces a project and the half of a session that was its path, a machine reconciles what a hub binds to it, HQ draws the terminal of a session, and daemons speak the control plane to each other.
+The order is in [the plan](../plan.md), phases A and F.
 
 ## The daemon
 
+*Target, on what is built.*
+
 A daemon runs as its own user, like tmux, and never as `root`.
-Two users on one machine run two daemons.
+There is one per machine and per user, so two users on one machine run two daemons.
+`komrade daemon install` runs it as a launchd agent or a systemd user unit.
 
 | It listens on | For | Who may connect |
 |---|---|---|
-| A Unix socket, `daemon.sock` in the runtime directory, mode 0600 | The CLI, the picker, and the [control plane](control-plane.md) with the desktop app. The whole API. | The user who owns the daemon. File permissions are the authentication. |
-| A TCP port, `127.0.0.1:5667` unless `--listen` says otherwise | The menu bar item's health probe, and local tools. The API without what decides who may connect to this machine. | Anyone on the machine. It has no authentication. |
-| The mesh, when `[daemon] relay_url` is set | Other daemons. | The machines in `machines.toml`. |
+| A Unix socket, `daemon.sock` in the runtime directory, mode 0600 | The clients of its machine: HQ, the picker, the CLI, the menu bar item, and `komrade hook` in the sessions it runs. The whole [control plane](control-plane.md). | The user who owns the daemon. File permissions are the authentication, and a session adds [the token it was started with](agents.md#who-asks). |
+| The mesh, when `[daemon] relay_url` is set | Other daemons of the fleet. | The machines of the [trust list](#trust-and-pairing). |
+| A TCP port, `127.0.0.1:5667` unless `--listen` says otherwise | Health alone: whether the daemon is up, active or idle. | Anyone on the machine. It has no authentication, so nothing else is served there. |
 
-- **Only the socket proves who asks.**
-  `/api/machines` and `/api/pair` are served there alone, and so is every feature of the control plane.
+- **Only the socket and the mesh prove who asks.**
+  No feature is mounted on the TCP port.
+  Today's API is still served there, next to health, until the picker, the CLI and the menu bar item read through features; then only health is left.
 - **The CLI never goes over the network to its own daemon.**
-- **The daemon is active while someone reads its overview.**
-  It goes idle once nobody has read it for `[daemon] idle_after`, 15 minutes by default, and then refreshes nothing.
-  `GET /api/health` says whether it is active or idle, and whether it polls GitHub.
-  The menu bar item shows that, and its menu starts and stops the polling.
 - **The daemon builds none of its parts.**
-  `komrade-daemon` assembles what a binary hands it: `komrade daemon` hands it the real machine client and the stores on disk, and `komrade-dev` hands it seeded ones.
+  `komrade_host` assembles what a binary hands it: `komrade daemon` hands it tmux, git and the stores on disk, and `komrade_dev` hands it seeded ones in memory.
+  It replaces `komrade-daemon`.
+- **It routes the events of its features.**
+  One exhaustive `match` in `komrade_host` says which input of which feature each event becomes, and which [journal](../domains/journal.md) entry.
+  See [events](events.md).
 
-## tmux sessions
+### Three roles
 
-A komrade session *is* a tmux session in the machine's default tmux server.
+Every machine runs the same daemon.
+What it does depends on what the [fleet directory](../domains/fleet.md#the-fleet-directory) says of it, and `komrade_host` mounts a part for each role the directory gives it.
 
-- Starting a session creates the worktree and a detached tmux session named after the worktree, rooted in it, running the agent or a shell.
-- A tmux session that komrade starts says which directory it belongs to, in its `@komrade_worktree` option.
-  The shell of a worktree is the session that says so, or else one that says nothing and was started in that directory.
-  Its name is only what it is listed as, since every repository has a `main`.
-- The session keeps running while I am elsewhere, detached or disconnected.
+| Role | When | What it mounts |
+|---|---|---|
+| Hub of a factory | The directory names this machine as the factory's hub. | The factory's state, with one writer: its workspaces and their placement, its Walkie Talkie, its orchestration and its reviews, all kept in [the archive](../domains/reviewing.md#the-archive). |
+| Machine | Always. | The reconcile loop for what the hubs bound to this machine: clones, worktrees, tmux sessions, agents. Its status, reported to each hub whose workspaces it hosts. |
+| Home of a Komrade | The directory names this machine as the Komrade's home. | The Komrade: its home directory with its memory, its mailbox, its triggers and its home session. |
+
+- **A role comes and goes with the directory.**
+  When an entry names this machine, the part is mounted; when the entry names another machine, the part stops and its state stays in the archive.
+  Moving a hub's state to another machine is not designed yet.
+- **One machine can hold every role.**
+  With one machine, which is where the plan starts, the laptop is the hub of every factory, the machine of every workspace and the home of every Komrade.
+- **A client's request goes to the role that answers it.**
+  A client talks to the daemon of its own machine, its **home**.
+  An operation that concerns a factory whose hub is another machine is passed on to that hub; see [one protocol, two transports](#one-protocol-two-transports).
+
+### Active and idle
+
+The daemon is active while someone reads it, and idle once nobody has for `[daemon] idle_after`, 15 minutes by default.
+An idle daemon asks no forge anything.
+It still reconciles, delivers mail and wakes Komrades: those are not reads, and a factory runs by itself while I am away.
+`GET /api/health` says whether it is active or idle, and whether it polls GitHub.
+The menu bar item shows that, with what needs me, and its menu starts and stops the polling.
+
+## tmux
+
+A session is a tmux session with my shell, in the directory of its workspace, on the machine's default tmux server.
+
+- **Proposed: one tmux session for each session**, named after its address in an order that tmux lists well: `komrade/fix-inbox/claude` for `claude@komrade/fix-inbox`.
+  Two panes of HQ then never fight over one tmux session's current window.
+  See [the open question](../open-questions.md#one-tmux-session-for-each-session).
+- **A tmux session that komrade starts says what it is**, in its options: the factory, the workspace and the session's name.
+  Its name is only what it is listed as.
+  This replaces `@komrade_worktree`, which named a directory.
+- **The session keeps running while I am elsewhere**, detached or disconnected, and with no daemon running.
   Killing that tmux session, or the tmux server, ends it.
-- Because it is an ordinary tmux session, it shows up in `C-b s` next to my own sessions.
-- The screen lives in tmux, so the machine can read it without attaching: the picker's preview does.
+- **It is an ordinary tmux session**, so it shows up in `C-b s` next to my own, and I attach to it from any terminal.
+- **The screen lives in tmux**, so the machine reads it without attaching, and can type a line into it from outside.
+  The picker's preview reads it, and an agent CLI with no hooks gets its mail as [one typed line](agents.md#how-mail-reaches-an-agent).
 
-Opening a session is one operation:
+### An agent inside the shell
+
+An agent is started inside my shell, never as the session's own process.
+
+- **The session's first process is my shell.**
+  When a session starts with an agent, the shell runs the agent and then stays interactive (`$SHELL -c '<agent>; exec $SHELL'`).
+  When the agent exits, the session is at my shell prompt, in the same directory, and its status is none.
+- **`komrade agent <cli>` starts an agent in a session that has none.**
+  I type it at the prompt, and it runs in the foreground of my shell.
+- **Only an agent komrade started has hooks and an address.**
+  An agent CLI that I start by hand, with its own name, runs as it would anywhere: komrade sees a process in front, and nothing more.
+  See [starting an agent](agents.md#starting-an-agent).
+- **Nothing is ever typed into my shell.**
+  A line is typed into an agent's prompt only for an agent CLI with no hooks, and only while it is idle.
+
+### Sessions I started by hand
+
+- **A tmux session that I started in a workspace's directory is a session of that workspace.**
+  The machine finds it by the directory of its first pane, and reports it with the workspace's other sessions.
+  It has no agent that komrade started, so it has no status from hooks.
+- **A tmux session in no workspace's directory is not komrade's.**
+  The picker lists it apart, with a preview of its pane, as it does today.
+
+### Opening a session
+
+Opening is one operation, wherever it is asked from:
 
 - inside tmux: `switch-client -t <name>`;
 - outside tmux: `tmux attach -t <name>`;
-- if the tmux session is gone: recreate it in the worktree, then switch.
+- in HQ: a [terminal pane](#a-terminal-in-hq);
+- when the workspace has no session: start a terminal session in it, then open that;
+- when the tmux session is gone and the workspace is there: start it again in the workspace, then open it.
 
-A session can have an `owner`, an opaque key.
-Starting again with the same owner returns the same session.
-A session runs commands in named windows that keep their output and their exit status.
+A session on another machine is opened through the mesh, as [a terminal in HQ](#a-terminal-in-hq) is.
 
-In code, `komrade-pty` declares the backend and the handle of a session's process, and `komrade-tmux` implements them over the default tmux server.
-`komrade-machine` starts, opens, lists and removes sessions over them, and names a new session's branch and worktree from its prompt.
-It never names tmux itself.
+### The seam
 
-## Worktrees, projects and the overview
+`komrade_pty` declares a terminal runtime as a contract: the backend that starts and finds sessions, and the handle of one.
+`komrade_tmux` implements it over the default tmux server.
+`komrade-machine` uses them to start, end, attach to and type into a session, and `komrade_workspaces` never names tmux.
+Another runtime would be another backend behind the same contract.
 
-A machine's worktrees are found in its [projects](../domains/fleet.md#project): `[projects.<name>]` in `config.toml`, with `paths` and `aliases`.
-`komrade-machine` searches them, and keeps what it found in a cache, so nobody who reads waits for the search.
-What it found is a `Workspace`: the projects, each with its name and aliases, the worktrees of every directory that a project's paths matched, and the worktrees in none.
-Such a directory only names its project, so the session picker, the overview and review each work out what they call it.
+## A terminal in HQ
 
-The **overview** is everything on one machine in one read: its projects, each worktree with its branch, its sessions, its build directories and the pull request of its branch, and the tmux sessions komrade did not start.
-The daemon serves it at `GET /api/overview`.
-`komrade session pick` reads it again every few seconds, and searches the workspace itself when no daemon answers.
+*Target.*
 
-The pull request of a worktree comes from `komrade-github`, which asks GitHub from inside the worktree and keeps the last answer per clone.
-The daemon keeps that fresh while it is active and polling GitHub is on.
+HQ is one more tmux client.
+A pane of HQ shows one session: the session's machine runs an attach to it, and HQ draws the bytes with a terminal emulator.
 
-None of this changes for komrade HQ.
-Review asks each forge on its own, through [its feed](../domains/changes.md#the-feed), and the two lookups live side by side.
-See [what Tom settled](../open-questions.md#by-tom).
+```mermaid
+sequenceDiagram
+  participant HQ as HQ, terminal pane
+  participant Home as my daemon
+  participant M as the session's machine
+  participant T as tmux
+  HQ->>Home: follow the terminal of claude@gmq/kafka-4-upgrade
+  Home->>M: the same stream, over the mesh
+  M->>T: attach, in a PTY of its own
+  T-->>M: bytes of the screen
+  M-->>Home: bytes
+  Home-->>HQ: bytes
+  HQ->>Home: keys, and the size of the pane
+  Home->>M: keys and size
+  M->>T: written to the PTY, resized
+```
 
-## Transport: iroh
+- **The terminal of a session is a subject of the feature `workspaces`.**
+  HQ follows its stream as it follows a change: bytes come out, keys and the size go in.
+  On my own machine the stream is on the Unix socket, and for a session elsewhere my daemon follows the same stream on that machine over the mesh.
+- **The session's machine runs the attach.**
+  It holds a PTY with `tmux attach` in it for as long as someone follows that terminal, and ends it when the last follower leaves.
+  HQ never runs tmux itself, so a session on another machine and one on mine are drawn the same way.
+- **HQ draws with a terminal emulator.**
+  `komrade_hq_terminal` turns the bytes into a grid and gpui draws it.
+  Which emulator, and its licence, is [open](../open-questions.md#the-terminal-emulator).
+- **Quitting HQ detaches.**
+  The attach ends, the session runs on, and `tmux attach` from a shell still reaches it.
+- **tmux decides the size.**
+  Each client has its own size, and tmux sizes the window as its `window-size` option says.
+  A pane in HQ and a terminal window on the same session are two clients, as two terminal windows are today.
+- **`komrade attach <address>` does the same from a shell.**
+  A local session switches or attaches the tmux client; a session on another machine opens the stream through my daemon and puts my terminal in raw mode.
+
+## The machine reconciles
+
+*Target.*
+
+The hub says what should be, and the machine makes it true.
+The model is Kubernetes', through the kibernetika crates, and none of its runtime: no containers, no cluster, no node, no scheduler process.
+
+- **What a hub keeps is resources.**
+  A workspace and its sessions each have a spec and a status, in the shape of `kibernetika_apimachinery`: metadata with finalizers, a spec that the hub writes, a status that one writer reports.
+  See [the workspaces' domain](../domains/workspaces.md).
+- **The hub binds a workspace to a machine once.**
+  The binding is part of its spec, written when the workspace is placed, and never changed: the worktree is on that machine, so the workspace does not move.
+  What picks the machine for `anywhere` is [open](../open-questions.md#what-picks-the-machine).
+- **Each machine runs one loop.**
+  `kibernetika_controller_runtime` runs it: level-triggered, nudged when what is bound to the machine changes and when a session ends, and every few minutes.
+  It compares what the hubs bound to this machine with what is there, and acts.
+- **What the loop does is decided sans-IO.**
+  `komrade_workspaces` takes what is bound and what was found, and says what to do; `komrade_workspaces_git` and `komrade-machine` do it.
+
+| What is bound | What the machine finds | What it does |
+|---|---|---|
+| A workspace | No clone of one of its repositories | Fetches a clone. |
+| A workspace | No directory | Makes the directory, with one worktree for each repository, on the workspace's branch. |
+| A workspace | Its directory and worktrees | Nothing. Reports each worktree's branch and stack. |
+| A session | No tmux session | Starts it in the workspace's directory, with my shell, and the agent and its hooks when the spec names one. |
+| A session | Its tmux session | Nothing. Reports it as live, with the status of its agent. |
+| Nothing | A worktree of a factory's repository | Reports it, so the hub adopts it as a workspace. |
+| Nothing | A tmux session in a workspace's directory | Reports it as a session of that workspace. |
+| A workspace being removed | Its sessions and worktrees | Ends the sessions and removes the worktrees, then removes its finalizer. It refuses when work would be lost, unless the removal is forced. |
+
+- **The machine alone writes the status.**
+  It says what is there: the directory, each worktree with its branch and its stack, each session with whether it is live and what its agent is doing.
+  Nothing of it is kept: tmux, git and the file system are the truth, and the status is found again after a restart.
+- **A worktree is found, never kept.**
+  A worktree I made by hand, which the machine finds next to a clone of a factory's repository, is adopted: the hub names it and keeps it as a workspace bound to this machine.
+  The worktrees per layer of a stack that exist today are adopted the same way, linked as parent and child from their base branches.
+  How a machine finds the clones it already has, with no list of directories in its configuration, is [open](../open-questions.md#finding-the-clones-a-machine-has).
+- **A machine that is off is shown as it last was.**
+  Its workspaces are greyed in HQ, with since when, and nothing new is placed on it.
+  Its tmux sessions run on if the machine does; when it is back, the loop finds them and reports again.
+
+## The mesh: iroh
 
 Daemons talk to each other over [iroh](https://iroh.computer).
 
@@ -117,23 +228,24 @@ Daemons talk to each other over [iroh](https://iroh.computer).
   Its public key is its machine ID, so there are no addresses to manage.
 - iroh uses QUIC with holepunching and falls back to relays, so machines behind NAT connect without port forwards or a VPN.
 - QUIC streams are independent, so a busy terminal never stalls other traffic.
-- What trusted machines speak is one ALPN, `komrade/machine/1`.
 - Traffic is end-to-end encrypted; relays only see ciphertext.
-- The relay is the `iroh-relay` that `[daemon] relay_url` names; machines that pair use the same one.
+- The relay is the `iroh-relay` that `[daemon] relay_url` names; the machines of a fleet use the same one.
 - A daemon without `relay_url` is local: it has no key, joins no mesh, connects to no machine and none connects to it.
+  Its fleet is its own machine, and it is the hub of every factory.
 
 There is no SSH in the architecture.
 iroh already provides identity, encryption and reachability, and a second trust system would have to be kept in sync.
 
 Two crates share the work:
 
-- `komrade-protocol` holds what machines say to each other and how it is written as bytes, with postcard.
+- `komrade_mesh_protocol` holds what two daemons say before they trust each other, and how a stream is opened and framed, written as bytes with postcard.
   It knows nothing of iroh.
-- `komrade-net` is the only crate that knows iroh: the endpoint, the key, the allowlist and pairing.
-  It moves the bytes of `komrade-protocol` and does not know what they say.
+  It replaces `komrade-protocol`.
+- `komrade_mesh` is the only crate that knows iroh: the key of a daemon, the trust list, pairing, and streams of bytes to a machine by its name.
+  It replaces `komrade-net`.
 
 Only daemons are on the mesh.
-A client, such as the desktop app or the CLI, reaches the daemon of its own machine, and that daemon reaches the others for it.
+A client, such as HQ or the CLI, reaches the daemon of its own machine, and that daemon reaches the others for it.
 
 ## Without the internet
 
@@ -141,107 +253,113 @@ The fleet is for my own machines, and it keeps working when the internet does no
 
 The relay that `[daemon] relay_url` names is my own, and it runs on the home network.
 Machines at home find each other through it and connect to each other with nothing outside the house involved.
-Trust is the allowlist in `machines.toml`, which never needed the internet.
+Trust is the trust list on each machine, which never needed the internet.
 
-So the mesh stays exactly as it is.
-Nothing in these specs changes how machines find, trust or reach each other.
+So the mesh stays as it is.
+Everything in these specs works on my machines and the network between them, and a forge adds pull requests and checks when it can be reached.
 
 ## Trust and pairing
 
 iroh provides identity, not authorization.
-Each daemon keeps an allowlist in `machines.toml`, in its configuration directory, and rejects unknown keys at connection time.
+Each daemon keeps a trust list and rejects unknown keys at connection time.
 
-Pairing uses tickets:
+What is built, pairing by ticket:
 
 1. `komrade machine pair` on the new machine prints a short-lived, single-use ticket containing its machine ID, its relay URL and a pairing secret.
 2. `komrade machine add <name> <ticket>` on another machine connects and proves the secret.
    The new machine then lets the adding machine in, and knows it under its host name (`inbound` in its `machines.toml`).
    The adding machine knows the new machine under `<name>` as one it reaches (`outbound`), and does not let it in.
 
-Trust goes one way, as with ssh: adding a devbox on a laptop lets the laptop reach the devbox, not the devbox the laptop.
-For both ways, each machine adds the other.
-What the devbox has to tell the laptop goes over the connection the laptop opened.
+Trust goes one way today, as with ssh: adding a devbox on a laptop lets the laptop reach the devbox, not the devbox the laptop.
 
 - A daemon starts when its relay does not answer, and serves before it has joined the mesh.
-- It exits with an error when `relay_url` is set and is not a URL, or when `machines.toml` cannot be read.
-- When it cannot join the mesh for another reason, it runs without it and refuses what concerns machines: `/api/machines` answers `503`.
+- It exits with an error when `relay_url` is set and is not a URL, or when its list of machines cannot be read.
+- When it cannot join the mesh for another reason, it runs without it and refuses what concerns machines.
 
-Installing and starting the daemon on a machine is the user's job.
+### One trust list
 
-## What is still to build
+*Target, and proposed.*
 
-*Target.*
-The fleet has one machine until these exist.
-They are the fleet's own work, and [the plan](../plan.md) lists them only where it waits for them: [step 27](../plan.md#27-the-fleet-in-the-inbox) waits for the first two.
+Proposed: one trust list for the fleet, mutual, in place of one-way trust per pair.
+See [the open question](../open-questions.md#one-trust-list).
 
-1. **A machine reports.**
-   `komrade-protocol` gains the report of a machine: its projects, its worktrees with their branch and their [repository](../domains/fleet.md#repository), and its sessions with whether each is alive.
-   Review needs nothing more of it: a pull request is the same wherever its session runs.
-   A daemon asks every machine it added, and keeps the last report of each.
-2. **The fleet view.**
-   The merged reports, served to clients as [the sessions feature](control-plane.md#sessions-later).
-3. **Sessions on other machines.**
-   `komrade session start --on <machine>` starts a session there, and a machine refuses a start beyond its capacity.
-4. **Attach from anywhere.**
-   `komrade attach <query>` searches the sessions of every machine, with today's matching: ID prefix, directory, branch, words of the prompt.
-   A local session switches the tmux client.
-   A session on another machine opens a stream over the mesh that carries input and resizes one way and the terminal's bytes the other.
-5. **Mirrors.**
-   Each session on another machine appears as a local tmux session whose window runs `komrade attach <id>`, so `C-b s` stays complete.
+- **A machine is paired once, to the fleet.**
+  The ticket flow stays: `komrade machine pair` on the new machine, `komrade machine add <name> <ticket>` on any machine of the fleet.
+  The machine that adds it writes it into the [fleet directory](../domains/fleet.md#the-fleet-directory), with its key.
+- **Every member trusts every machine in the directory**, both ways.
+  A hub on the minipc reaches the devbox it placed a workspace on, and the devbox reaches the hub to report, with no second pairing.
+- **The directory spreads over the mesh.**
+  Every machine holds a copy, and the later write of an entry wins.
+  Removing a machine is an entry too, so every member stops trusting it once its copy has the removal.
+- `machines.toml` becomes this machine's copy of the directory's machines.
 
-How requests, streams and terminal bytes are framed on the mesh is decided with the first of these.
-See [open questions](../open-questions.md#the-machine-protocol).
+Installing and starting the daemon on a machine is my job.
 
-## The declared fleet, a sketch
+## One protocol, two transports
 
-*Target, and not designed in full.*
-This is where the fleet is heading once sessions run on several machines.
-It is recorded so that nothing built before it works against it.
+*Target, and proposed.*
 
-- **I declare what runs where, once, for the whole fleet.**
-  From any machine, with the CLI or HQ.
-  No file on a machine says what the fleet should do.
-- **Three resources**: a `Machine`, a `Session` and a `Factory`.
-- **A resource has a spec and a status.**
-  The spec says what I want, and I write it.
-  The status says what is, and only the machine that runs the thing writes it.
-- **Placement.**
-  A factory names its machine, and its sessions run there.
-  A session of mine names a machine, or says "anywhere", and is bound to one machine once: its worktree is there, so it does not move.
-- **Every daemon reconciles.**
-  A level-triggered loop compares what is declared for its machine with what is there, and acts: a clone, a worktree, a tmux session, the status.
-  That is what `kibernetika-apimachinery` and `kibernetika-controller-runtime` are for.
-- **A session started by hand works as it does today**, and its machine declares it.
-  The session picker and the overview are not changed.
-- **A session names the factory that owns it.**
-  With its repository and its branch, that says which factory owns which [change](../domains/changes.md#change), so a [verdict](events.md#verdicts) finds its factory and the factory's machine.
-- **A session can be suspended**: its worktree stays, and its tmux session ends until I resume it.
-- **tmux in a real worktree is the runtime**, on every machine, and I can attach to it.
+Proposed: daemons speak the control plane to each other over the mesh, with the same operations and live streams that clients speak on the Unix socket.
+See [the open question](../open-questions.md#the-control-plane-over-the-mesh).
+It replaces what these specs said before: that the control plane stays on one machine, and that daemons speak `komrade-protocol` to each other.
 
-Not goals: containers, sandboxes, a Kubernetes cluster, and sessions that move between machines.
-Google's AX, an orchestrator that runs agents in containers on Kubernetes, is the comparison.
-komrade takes ideas that fit tmux from it, declared resources, suspend and resume, credentials that agents never see, and none of its runtime.
+- **The asking machine is the one who asks.**
+  An operation that arrives over the mesh has the machine as its actor, proved by its key.
+  When my daemon passes on an operation of mine, it says so: the actor is me, by way of my machine.
+- **`komrade_control_mesh` serves and reaches the control plane over `komrade_mesh`.**
+  On the serving side it is one more listener of the same features; on the asking side it is a client of the control plane whose transport is a stream to a machine by its name.
+- **`komrade_mesh_protocol` holds pairing and how a stream is opened.**
+  A stream says which feature, operation, live stream or subject it carries; what flows in it is the control plane's own JSON, or a terminal's raw bytes.
+- **`komrade_mesh` is the only crate that knows iroh.**
+  Each operation and each followed stream is a QUIC stream of its own.
 
-Where the declared state is kept, so that it is there when any one machine is off, is [open](../open-questions.md#where-the-declared-state-lives).
+What travels that way:
+
+- a home daemon passes an operation on to the hub of the factory it concerns;
+- a home daemon follows the live streams of every hub for its clients, and merges them into what it shows me, each part with since when;
+- a machine reports its status to each hub whose workspaces it hosts, and follows what each binds to it;
+- a hub hands a message to the machine where its recipient's mailbox is, until that machine says it has it;
+- a reader of the [journal](../domains/journal.md#the-fleet) asks each daemon for the entries after a number;
+- the terminal of a session on another machine.
+
+Events never cross machines as events.
+Between machines travel state, mail and the journal read from a number; see [events](events.md).
 
 ## Code between machines
 
 Each machine keeps its own clones and creates worktrees locally.
 A branch travels by being pushed to the forge and fetched on the other machine.
-The forge is the only channel through which code moves to be worked on, which is why a worktree and a pull request are joined by [repository and branch](../domains/fleet.md#repository).
+The forge is the only channel through which code moves to be worked on, which is why a workspace and a pull request are joined by [repository and branch](../domains/workspaces.md#repository).
+Review reads every diff in clones of its own, on the machine I review on.
 A diff that a daemon sends to another one is for reading: it is shown, and never applied.
 
 ## Who talks to whom
 
 | From → To | Channel | Carries |
 |---|---|---|
-| CLI, picker → own daemon | Unix socket, today's API | Sessions, the overview, machines, pairing |
-| HQ → own daemon | Unix socket, the [control plane](control-plane.md) | Review, later the fleet view |
-| Menu bar item → own daemon | TCP on loopback | Health, and what to poll |
-| Daemon → daemon | The mesh, `komrade-protocol` | Pairing and reachability today; reports, starts and attach later |
-| Daemon → GitHub | `komrade-github`, with my login | Pull requests, for the overview and for review: review asks when someone looks, and never at an interval. No review is sent. |
-| Daemon → Forgejo, later | Its adapter, with a token | Pull requests, once |
-| Forgejo → daemon, later | Webhooks, on a listener the home network reaches | What changed in a pull request |
-| Daemon → the git of a forge | `git fetch`, into review's own clones | The commits of a pull request, once for each head |
-| Feature → feature, in one daemon | The [event bus](events.md) | What happened: a change that moved, later which session works on which branch |
+| HQ, the picker, the CLI, the menu bar item → my daemon | Unix socket, the [control plane](control-plane.md) | Every feature: operations, live state, subjects such as a change or the terminal of a session |
+| `komrade hook` → its machine's daemon | Unix socket, the control plane, with the session's token | What the agent does, and the mail it is handed. See [agents](agents.md). |
+| The menu bar item → my daemon | TCP on loopback | Health |
+| My daemon → every hub | The mesh, the control plane | My operations on a factory, passed on; the live state of each factory, followed |
+| Hub ↔ machine | The mesh, the control plane | What is bound to the machine, one way; its status, the other |
+| Hub ↔ hub | The mesh, the control plane | Mail between addresses of two factories, handed over until it has arrived |
+| Hub ↔ a Komrade's home | The mesh, the control plane | Mail to and from the Komrade; the Komrade's operations on the factory |
+| My daemon → the machine of a session | The mesh, a subject stream | The terminal of the session: bytes one way, keys and size the other |
+| My daemon → every daemon | The mesh, the journal's operation | The entries after the number it holds |
+| Any daemon ↔ any daemon | The mesh, `komrade_mesh_protocol` | Pairing, and the fleet directory |
+| Daemon → GitHub | `komrade_github`, with my login | Pull requests, for review: asked when someone looks, and never at an interval. No review is sent. |
+| Daemon → Forgejo, later | Its adapter, with a token | Pull requests |
+| Daemon → the git of a forge | `git fetch`, into review's own clones and the clones of workspaces | Commits |
+| Feature → feature, in one daemon | The [event bus](events.md), routed by `komrade_host` | What happened: a session that stopped, a task that became ready, a verdict |
 | Machine ↔ machine, code | The forge | Branches |
+
+Machines talk only in these ways: never does one reach into another's tmux, files or git.
+
+## What is still to build
+
+The order is in [the plan](../plan.md).
+
+- **Phase A** builds the model on one machine: the fleet of one with its directory, workspaces with their git adapter, over the session and machine crates that stay, the feature and `komrade_host`, the clients on the control plane, and the terminal in HQ.
+- **Phase F** builds the fleet: one trust list, the control plane over the mesh, machines that report and reconcile, hubs on other machines, mail across machines, attach from anywhere, and one journal of the fleet.
+
+Nothing between them depends on a second machine: an address names no machine and every factory has a hub from the start, so phase F moves hubs and work to other machines and redoes nothing.

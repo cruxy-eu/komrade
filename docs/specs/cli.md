@@ -1,0 +1,170 @@
+# The CLI
+
+The `komrade` binary is one of four clients of the [control plane](architecture/control-plane.md), next to HQ, the picker and the menu bar item.
+Every command below is one operation of a feature, or a few, sent to the daemon of the machine it runs on.
+Nothing here reads a file of komrade, runs git or speaks to tmux itself, except the commands that open a terminal.
+
+These commands are a proposal: the names are suggestions, and the [plan](plan.md) builds them with the feature each belongs to.
+Three kinds of user type them: me, a script, and an agent in a session.
+
+## What a command names
+
+| It names | As | Examples |
+|---|---|---|
+| A factory | Its name or an alias. | `komrade`, `kp` |
+| A workspace | Its factory and its name. Inside a workspace: `.`. Loosely: words of its name, its branch or its prompt, as the picker matches them. | `komrade/fix-inbox`, `.`, `inbox selection` |
+| A session | Its name in its workspace. The factory may be left out when it is the one I am in, or when one factory alone has that workspace. Inside a session: nothing, it is this one. | `claude@komrade/fix-inbox`, `claude@fix-inbox`, `terminal@.` |
+| A Komrade | Its name. | `yuri` |
+| Me | My name. | `tom` |
+| A machine | Its name. Only where a machine is the subject. | `minipc` |
+
+An [address](domains/workspaces.md#address) is any of the first five.
+No command needs a machine to find a workspace, a session or a Komrade.
+
+Every command takes `--json`, which prints what the operation answered.
+A command that changes something takes `--request <id>`: sent twice with the same id, it happens once.
+
+## Inside a session
+
+komrade starts every session with two variables:
+
+| Variable | Holds |
+|---|---|
+| `KOMRADE_ADDRESS` | The address of the session: `claude@komrade/fix-inbox`. |
+| `KOMRADE_TOKEN` | What proves that a request comes from this session. |
+
+So a command typed in a session knows who asks, and an agent never passes its own address.
+
+| Command | Does |
+|---|---|
+| `komrade whoami` | Prints the address of this session, its workspace, its factory, and the dispatch it works on when it has one. |
+| `komrade agent <cli> [--model <m>] [--brief <text> \| --brief-file <f>] [--resume]` | Starts an agent in this session, with komrade's hooks and its skill, so that it has a status and gets its mail. `--resume` continues the conversation the last agent of this session had. |
+| `komrade agent list` | Lists the agent CLIs komrade knows, and which are installed here. |
+| `komrade hook <cli> <event>` | What a hook of an agent CLI runs. It reads the event of that CLI from its input, tells the daemon, and prints what the daemon answers for the hook. Nobody types it. |
+
+## Factories
+
+| Command | Does |
+|---|---|
+| `komrade factory list` | Lists the factories of the fleet, each with its repositories and who works its board. |
+| `komrade factory show <factory>` | One factory: its repositories, its aliases, its hub, its workspaces. |
+| `komrade factory add <name> --repo <url>... [--alias <a>]... [--hub <machine>]` | Declares a factory. Its hub is this machine unless one is named. |
+| `komrade factory set <factory> [--repo <url>]... [--alias <a>]... [--board nobody\|<komrade>]` | Changes its repositories, its aliases, or who works its board. |
+| `komrade factory move <factory> --hub <machine>` | Moves its state to another machine. |
+| `komrade factory rm <factory>` | Removes a factory that has no workspace left. |
+
+## Workspaces
+
+| Command | Does |
+|---|---|
+| `komrade workspace list [--factory <f>] [--needs-me]` | Lists workspaces as a tree: factory, workspace, sessions with their status. |
+| `komrade workspace show <workspace>` | One workspace: its worktrees, its stack, its pull requests, its sessions, its parent. |
+| `komrade workspace start [<factory>] <prompt>... [--name <n>] [--repo <r>]... [--base <branch>] [--parent <workspace>] [--on <machine> \| --label <l>] [--agent <cli> \| --terminal] [--model <m>]` | Makes a workspace from a prompt: a name, a branch, a worktree for each repository, and a first session. The factory is the one of the directory I am in when none is named. It is placed anywhere unless `--on` or `--label` says otherwise. `--parent` stacks it on another workspace. |
+| `komrade workspace adopt [<path>]` | Takes a worktree I made by hand as a workspace of the factory of its repository. |
+| `komrade workspace open <workspace>` | Switches my terminal to its last session, and starts a terminal session when it has none. |
+| `komrade workspace rename <workspace> --title <t>` | Changes what it is shown as. Its name stays. |
+| `komrade workspace archive <workspace>` | Removes its directory and keeps its branches, so it can be restored. |
+| `komrade workspace rm <workspace> [--force]` | Removes it. It refuses when work would be lost, unless forced. |
+| `komrade pick [--new]` | Opens the picker. `--new` opens it on the dialog that starts a workspace. |
+
+`komrade start <prompt>...` is short for `komrade workspace start`.
+
+## Sessions
+
+| Command | Does |
+|---|---|
+| `komrade session list [<workspace>]` | Lists the sessions of a workspace, or of all. |
+| `komrade session start [<workspace>] [--name <n>] [--agent <cli> [--model <m>] [--brief <text>]]` | Starts a session: a terminal, or a terminal with an agent in it. |
+| `komrade session open <session>` | Switches my terminal to it, on this machine. |
+| `komrade attach <session>` | Opens it wherever it runs: on another machine, its terminal comes over the mesh. |
+| `komrade session rename <session> <name>` | Renames it. |
+| `komrade session end <session>` | Ends it. Its workspace stays. |
+| `komrade session read <session> [--lines <n>]` | Prints what is on its screen. |
+
+## The Walkie Talkie
+
+For me and for agents.
+The [skill](architecture/agents.md#the-skill) teaches an agent these.
+
+| Command | Does |
+|---|---|
+| `komrade mail send --to <address> --subject <s> [--body <text> \| --body-file <f>] [--type note\|question\|escalation] [--in <safehouse>]` | Sends a message. |
+| `komrade mail ask --to <address> <question>... [--options <a,b,c>] [--wait [--timeout <t>]]` | Asks, and with `--wait` blocks until the answer is there. |
+| `komrade mail reply <message> [--body <text> \| --body-file <f>]` | Answers a message, in its safehouse. |
+| `komrade mail check [--wait] [--peek]` | Prints the unread mail of this address and marks it read. `--peek` leaves it unread. `--wait` blocks until there is some. |
+| `komrade mail list [--address <a>] [--unread] [--waits-for-me]` | Lists safehouses. |
+| `komrade mail show <safehouse>` | One safehouse, whole. |
+
+## Orchestration
+
+| Command | Does |
+|---|---|
+| `komrade mission create <factory> <objective>...` | Opens a mission, with whoever asks as its coordinator. |
+| `komrade mission list [<factory>]`, `komrade mission show <mission>` | Lists missions, or one with its tasks. |
+| `komrade mission close <mission>` | Closes a mission whose tasks are settled. |
+| `komrade task create [--mission <m>] [--title <t>] (--brief <text> \| --brief-file <f>) [--after <task>]...` | Adds a task. `--after` names the tasks it depends on. |
+| `komrade task list [<factory>] [--mission <m>] [--ready] [--status <s>]` | Lists tasks. `--ready` lists what can be dispatched now. |
+| `komrade task show <task>` | One task: its brief, its dependencies, its dispatches, its changes. |
+| `komrade task note <task> <text>...` | Adds a note of progress. It wakes nobody. |
+| `komrade dispatch start <task> [--agent <cli>] [--model <m>] [--on <machine> \| --label <l>] [--in <workspace>]` | Starts a worker for a task: a child workspace, a session, an agent, and the brief. `--in` uses a workspace that exists. |
+| `komrade dispatch list [--mission <m>] [--open]`, `komrade dispatch show <dispatch>` | Lists dispatches, or one with how it stands. |
+| `komrade dispatch read <dispatch> [--lines <n>]` | Prints what its worker's terminal shows. |
+| `komrade dispatch stop <dispatch>` | Stops its worker. The task goes back to ready. |
+| `komrade done [--failed] <summary>...` | A worker's one report on its dispatch: done, or that it could not finish. |
+| `komrade gate open <task> <question>... [--options <a,b,c>]` | Asks a human to decide. |
+| `komrade gate list [<factory>]`, `komrade gate resolve <gate> <resolution>...` | Lists the gates that wait, and settles one. |
+| `komrade board <factory> [--mission <m>]` | Prints the board: the tasks in their columns. |
+
+## Komrades
+
+| Command | Does |
+|---|---|
+| `komrade roster` | Lists the Komrades of the fleet: where each lives, what it is doing, what wakes it. |
+| `komrade roster show <komrade>` | One Komrade: its home, its triggers, its missions, when and why it last woke. |
+| `komrade roster add <name> --agent <cli> [--model <m>] [--home <machine>]` | Declares a Komrade. Its home is this machine unless one is named. |
+| `komrade roster trigger <komrade> --on mail \| --every <schedule> \| --when <kind> [--factory <f>]` | Adds a trigger. `--when` is a kind of journal entry, such as `task-ready` or `pull-request-opened`. |
+| `komrade roster untrigger <komrade> <trigger>` | Removes one. |
+| `komrade roster wake <komrade> [<brief>...]` | Wakes it now. |
+| `komrade roster pause <komrade>`, `komrade roster resume <komrade>` | Stops and restarts its triggers. Its mail is kept. |
+| `komrade roster rm <komrade> [--keep-home]` | Removes it. Its home directory is kept when asked. |
+
+`roster` is used because `komrade komrade` reads badly.
+
+## The journal
+
+| Command | Does |
+|---|---|
+| `komrade journal [--follow] [--since <number>] [--kind <k>] [--actor <address>] [--factory <f>] [--machine <m>] [<words>...]` | Prints the journal, newest last. `--follow` keeps printing. `--since` reads from a number onward. |
+| `komrade journal budget` | What each forge was asked this hour, what it cost, and what is left. |
+
+## The fleet
+
+| Command | Does |
+|---|---|
+| `komrade machine pair` | Prints a ticket on a machine that is to join. |
+| `komrade machine add <name> <ticket>` | Brings that machine into the fleet. |
+| `komrade machine list` | Lists the machines: which answer, what each is the hub of, how much runs on each. |
+| `komrade machine show <machine>` | One machine, with what is placed on it. |
+| `komrade machine label <machine> <label>... [--capacity <sessions>]` | Sets its labels and how many sessions it takes. |
+| `komrade machine rm <machine>` | Takes it out of the fleet. It refuses while it is the hub of a factory or the home of a Komrade. |
+
+## The daemon and its clients
+
+| Command | Does |
+|---|---|
+| `komrade daemon` | Runs the daemon. |
+| `komrade daemon install`, `komrade daemon uninstall` | Runs it as a service of my user, or stops doing so. |
+| `komrade daemon status` | Whether it runs, which roles it has, and what it listens on. |
+| `komrade menubar install`, `komrade menubar uninstall` | The menu bar item, on macOS. |
+| `komrade skill install [<agent-cli>]` | Puts komrade's skill where an agent CLI finds it, for agents I start by hand. |
+
+## What becomes of today's commands
+
+| Today | In the target |
+|---|---|
+| `komrade session start <prompt>` | `komrade workspace start <prompt>`, or `komrade start <prompt>`. |
+| `komrade session pick` | `komrade pick`. |
+| `komrade session open`, `ls`, `rm` | `komrade workspace open`, `list`, `rm` for the workspace, and `komrade session` for one terminal in it. |
+| `komrade machine pair`, `add`, `list`, `rm` | Stay. Adding a machine brings it into the fleet, both ways. |
+| `komrade daemon`, `daemon install`, `menubar install` | Stay. `--console` and `--orchestrator` go. |
+| `komrade start`, and the issue commands | Go, with the old factory. Work starts from `komrade task create` and `komrade dispatch start`. |
