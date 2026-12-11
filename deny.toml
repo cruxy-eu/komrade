@@ -1,0 +1,75 @@
+# cargo-deny: advisories, licenses, bans and sources. Run with `just deny`; the release workflow runs it before it builds.
+
+[graph]
+all-features = true
+
+[licenses]
+confidence-threshold = 0.8
+# Exhaustive: a license that is not listed is refused.
+# The list holds the licenses the graph uses, with one choice for each `OR`, and the workspace's own, MIT OR Apache-2.0;
+# add one with the crate that brings it.
+allow = [
+    "0BSD",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "CC0-1.0",
+    "CDLA-Permissive-2.0",
+    "ISC",
+    "MIT",
+    "MPL-2.0",
+    "NCSA",
+    "Unicode-3.0",
+    "Unicode-DFS-2016",
+    "Unlicense",
+    "WTFPL",
+    "Zlib",
+]
+
+# `cfg_block` names a license file rather than a license: the file is the header of Apache-2.0.
+[[licenses.clarify]]
+crate = "cfg_block"
+expression = "Apache-2.0"
+license-files = [{ path = "LICENSE", hash = 0x0fb72a18 }]
+
+[bans]
+multiple-versions = "warn"
+# The crates of the workspace are not published, and name each other by path with no version.
+wildcards = "warn"
+allow-wildcard-paths = true
+
+[advisories]
+version = 2
+yanked = "deny"
+# What has no fix that a semver-compatible update brings, each with what brings it.
+# Take one out once what brings it moves on.
+ignore = [
+    { id = "RUSTSEC-2026-0543", reason = "chrono is unmaintained; komrade uses it throughout, and has chosen no other yet" },
+    { id = "RUSTSEC-2026-0542", reason = "humantime is unmaintained; through humantime-serde, for the durations of the config" },
+    { id = "RUSTSEC-2024-0449", reason = "unsafe-libyaml is unmaintained; through serde_yaml, of the agent definitions and the checks" },
+    { id = "RUSTSEC-2023-0089", reason = "atomic-polyfill is unmaintained; through heapless 0.7 of postcard, for iroh and the mesh" },
+    { id = "RUSTSEC-2026-0574", reason = "heapless 0.7 and 0.8 are unsound, fixed in 0.9.4; 0.7 through postcard, for iroh and the mesh, and 0.8 through faster-hex of gix, for komrade_git in the binary, neither of which takes 0.9 yet" },
+    { id = "RUSTSEC-2026-0575", reason = "heapless 0.7 and 0.8 are unsound, fixed in 0.9.4; 0.7 through postcard, for iroh and the mesh, and 0.8 through faster-hex of gix, for komrade_git in the binary, neither of which takes 0.9 yet" },
+    { id = "RUSTSEC-2026-0576", reason = "heapless 0.7 and 0.8 are unsound, fixed in 0.9.4; 0.7 through postcard, for iroh and the mesh, and 0.8 through faster-hex of gix, for komrade_git in the binary, neither of which takes 0.9 yet" },
+    { id = "RUSTSEC-2026-0577", reason = "heapless 0.7 and 0.8 are unsound, fixed in 0.9.4; 0.7 through postcard, for iroh and the mesh, and 0.8 through faster-hex of gix, for komrade_git in the binary, neither of which takes 0.9 yet" },
+    { id = "RUSTSEC-2026-0578", reason = "heapless 0.7 and 0.8 are unsound, fixed in 0.9.4; 0.7 through postcard, for iroh and the mesh, and 0.8 through faster-hex of gix, for komrade_git in the binary, neither of which takes 0.9 yet" },
+    { id = "RUSTSEC-2026-0579", reason = "heapless 0.7 and 0.8 are unsound, fixed in 0.9.4; 0.7 through postcard, for iroh and the mesh, and 0.8 through faster-hex of gix, for komrade_git in the binary, neither of which takes 0.9 yet" },
+    { id = "RUSTSEC-2026-0580", reason = "heapless 0.7 and 0.8 are unsound, fixed in 0.9.4; 0.7 through postcard, for iroh and the mesh, and 0.8 through faster-hex of gix, for komrade_git in the binary, neither of which takes 0.9 yet" },
+    { id = "RUSTSEC-2026-0581", reason = "heapless 0.7 and 0.8 are unsound, fixed in 0.9.4; 0.7 through postcard, for iroh and the mesh, and 0.8 through faster-hex of gix, for komrade_git in the binary, neither of which takes 0.9 yet" },
+    { id = "RUSTSEC-2026-0582", reason = "heapless 0.7 and 0.8 are unsound, fixed in 0.9.4; 0.7 through postcard, for iroh and the mesh, and 0.8 through faster-hex of gix, for komrade_git in the binary, neither of which takes 0.9 yet" },
+    { id = "RUSTSEC-2026-0253", reason = "lru 0.16 is unsound; through tantivy of turso; the fix is 0.18, which tantivy does not take yet" },
+    { id = "RUSTSEC-2024-0436", reason = "paste is unmaintained; through gpui-component, for komrade HQ, and netlink-packet-core of iroh" },
+    { id = "RUSTSEC-2024-0384", reason = "instant is unmaintained; through gpui-component, for komrade HQ" },
+    { id = "RUSTSEC-2025-0134", reason = "rustls-pemfile is unmaintained; through the assets of gpui-component, for komrade HQ" },
+    { id = "RUSTSEC-2026-0192", reason = "ttf-parser is unmaintained; through the fonts of gpui-component, for komrade HQ" },
+    { id = "RUSTSEC-2026-0370", reason = "zvariant is unmaintained; through zbus of gpui-component on Linux" },
+    { id = "RUSTSEC-2026-0371", reason = "zbus_names is unmaintained; through zbus of gpui-component on Linux" },
+    { id = "RUSTSEC-2026-0372", reason = "zvariant_derive is unmaintained; through zbus of gpui-component on Linux" },
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
