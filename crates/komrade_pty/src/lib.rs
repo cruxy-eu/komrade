@@ -27,6 +27,8 @@ pub enum ConnectError {
 
     #[error("session unavailable")]
     Unavailable,
+    #[error("the PTY sessions could not be listed: {reason}")]
+    NotListed { reason: String },
 }
 
 #[derive(Error, Debug)]

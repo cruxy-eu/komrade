@@ -78,7 +78,7 @@ pub async fn open(args: OpenArgs) -> Result<(), CmdError> {
             }
             Refusal::RestartedNotKept { reason, .. } => {
                 bail!(CmdError::failed(format!(
-                    "Restarted the session, and failed to keep it: {reason}"
+                    "The session's tmux session was started again and runs, but the session could not be kept: {reason}"
                 )));
             }
             Refusal::TerminalsNotListed { reason, .. } => {

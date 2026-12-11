@@ -100,7 +100,9 @@ impl<C: Context + 'static> PtyBackend for TmuxPtyBackend<C> {
                 .map(|session| PtyName::new(session.name))
                 .collect()),
             Err(error) if says_no_server(&error) => Ok(Vec::new()),
-            Err(error) => Err(error).or_raise(|| ConnectError::Unavailable),
+            Err(error) => bail!(ConnectError::NotListed {
+                reason: listing_failed(&error),
+            }),
         }
     }
 
@@ -117,6 +119,15 @@ impl<C: Context + 'static> PtyBackend for TmuxPtyBackend<C> {
             self.belongs_to(&name, dir);
         }
         Ok(TmuxPty::new(name, Arc::clone(&self.ctx)))
+    }
+}
+
+/// What a user reads of a listing that failed: that tmux could not be run, when it could not.
+fn listing_failed(error: &TmuxError) -> String {
+    match error {
+        TmuxError::IoError(error) => format!("tmux could not be run: {error}"),
+        TmuxError::NotAvailable => "tmux could not be found".to_owned(),
+        other => format!("tmux failed: {}", other.to_string().trim()),
     }
 }
 
@@ -152,6 +163,17 @@ mod tests {
         assert_eq!(
             backend.names().unwrap(),
             [PtyName::new("fix-login"), PtyName::new("notes")]
+        );
+    }
+
+    #[test]
+    fn a_listing_that_failed_says_when_tmux_could_not_be_run() {
+        let missing = TmuxError::IoError(std::io::Error::from(std::io::ErrorKind::NotFound));
+
+        assert!(listing_failed(&missing).starts_with("tmux could not be run: "));
+        assert_eq!(
+            listing_failed(&TmuxError::NotAvailable),
+            "tmux could not be found"
         );
     }
 

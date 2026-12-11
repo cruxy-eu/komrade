@@ -61,9 +61,10 @@ fn refused_as(error: &OpenSessionError) -> api::OpenSessionError {
         OpenSessionError::Refused { error } => match error {
             Refusal::Unmatched { .. } => api::OpenSessionError::UnknownSession,
             Refusal::Gone { .. } => api::OpenSessionError::WorktreeGone,
-            Refusal::NotRestarted { .. }
-            | Refusal::RestartedNotKept { .. }
-            | Refusal::TerminalsNotListed { .. } => api::OpenSessionError::NotStarted,
+            Refusal::NotRestarted { .. } | Refusal::TerminalsNotListed { .. } => {
+                api::OpenSessionError::NotStarted
+            }
+            Refusal::RestartedNotKept { .. } => api::OpenSessionError::StartedNotKept,
             Refusal::NotShown { .. } => api::OpenSessionError::NoTerminal,
         },
         OpenSessionError::NotLoaded { .. } | OpenSessionError::NotAnswered { .. } => {
