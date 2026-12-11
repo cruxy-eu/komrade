@@ -10,15 +10,15 @@ The others are planned: a row of a crate that does not exist yet is a plan.
 
 ## Names
 
-A crate is named with underscores, never hyphens, and its name starts with `komrade_`.
+A crate is named with underscores, never hyphens, and its name starts with `komrade_`, or with `kibernetika_` for the Kubernetes-like crates.
+`komrade`, the binary of the CLI, carries the name of the product alone.
 The name in `Cargo.toml`, the directory and the path in code are then one string, so one search finds all three.
 The crates of one group share a directory, and every directory carries the full name of its crate: `crates/komrade_review/komrade_review_api` holds `komrade_review_api`.
 
-The 29 crates that were there before this rule keep their hyphenated names and their place until the plan touches them.
-No new crate gets such a name: the [`crate-names` check](#checks) knows those 29 by a list, and the list can only shrink.
-A crate of that list that the target keeps, such as `komrade_git`, is renamed with underscores in [step A1b](../plan.md#a1b-crate-names), early, so that one search finds every crate.
-Until then every row here names it as it is called today, because a row is held to what its crate builds with.
-The crates that leave keep their names until they go.
+The 29 crates that were there before this rule had hyphenated names.
+[Step A1b](../plan.md#a1b-crate-names) renamed those that the target keeps with underscores, and each has a row under [ground and applications](#ground-and-applications).
+The 15 that [leave](#leaves) keep their hyphenated names and their place until they go.
+No new crate gets such a name: the [`crate-names` check](#checks) knows those 15 by a list, and the list can only shrink.
 
 ## Principles
 
@@ -86,7 +86,7 @@ CI runs each check as a job of its own, so a pull request names the check that f
 | `sans-io` | [Sans-IO code](#sans-io-code) is async, or it names a runtime, a socket, the file system, a process, a thread, the system clock, the environment or global randomness, or a feature that does IO is on by default. |
 | `dependencies` | A crate depends on a workspace crate that its row in this document does not list, or its row lists one that it does not depend on. A listed crate that does not exist yet is a plan, and passes. |
 | `workspace-rules` | A crate builds with another edition than 2024, names a dependency without `workspace = true`, or depends on `async-trait`, or a directory under `crates/` holds a crate that is no member of the workspace. |
-| `crate-names` | A crate's name does not start with `komrade_`, is not in snake case, or is not the name of its directory. The only crates it lets pass are the 29 hyphenated ones, which it holds as a fixed list. A name on the list that is no crate any more fails too, so the list only shrinks. |
+| `crate-names` | A crate's name does not start with `komrade_` or `kibernetika_` and is not `komrade`, is not in snake case, or is not the name of its directory. The only crates it lets pass are the 15 hyphenated ones that leave, which it holds as a fixed list. A name on the list that is no crate any more fails too, so the list only shrinks. |
 | `wrapped-errors` | An error type holds another error in a field that is not named `error`, its `source()` returns something other than `None`, or it makes another error its source. It also holds the lists of the crates that the error checks let off: see below. |
 | `dyn-errors` | Code, a test, a benchmark, an example or an example in a doc comment names `dyn Error`. |
 | `exhaustive-errors` | An error type, or a variant of one, is `#[non_exhaustive]`. |
@@ -98,9 +98,9 @@ CI runs each check as a job of its own, so a pull request names the check that f
 
 A check reads the names in the code, and not what the code does.
 `crate-names` and `test-support` bind every crate of the workspace.
-`sans-io` reads every crate: a crate of the tables under [crates](#crates) as its row says, and a hyphenated crate as doing IO, except those that are sans-IO as a whole, which it holds as a list: `komrade_kernel` and `kibernetika_apimachinery`.
+`sans-io` reads every crate: a crate with a row as its row says, and a hyphenated crate as doing IO.
 A crate that does IO is read for the modules it declares sans-IO.
-`dependencies` covers the crates of the tables: the hyphenated crates were written before these rules, and the plan replaces most of them.
+`dependencies` covers every crate with a row: the hyphenated crates were written before these rules, and the plan removes them.
 
 The error checks hold every crate but those written before [the error rules](../guidelines/errors.md) that still break them.
 `cargo xtask` holds those as two lists that only shrink: the crates that use `exn`, and the older crates that break the rules without it.
@@ -243,8 +243,7 @@ See [the fleet](../domains/fleet.md) and [the daemon, tmux and the mesh](fleet.m
 | `komrade_mesh_protocol` | What two daemons say before they trust each other, and how a stream between them is opened: the pairing request and its answers, the kinds of stream (the control plane, the terminal of a session), their framing, and the ALPN they are spoken under. Bytes in and bytes out, with no connection. It replaces `komrade-protocol`. | `komrade_kernel` |
 | `komrade_mesh` | The mesh, and the only crate that knows iroh: the key of a daemon, the trust list, pairing with a ticket, and a stream of bytes to a machine by its name. It moves the bytes of `komrade_mesh_protocol` and does not know what a stream says. It replaces `komrade-net`. This crate does IO. | `komrade_mesh_protocol`, `komrade_kernel` |
 
-`komrade_fleet` builds its resources on `kibernetika_apimachinery`, and its row lists that crate from [step A1](../plan.md#a1-the-checks) on, which puts it under the `sans-io` check.
-Until then the check counts every hyphenated crate but the kernel as one that does IO, and a row of a sans-IO crate cannot list one.
+`komrade_fleet` builds its resources on `kibernetika_apimachinery`, which is sans-IO by its row, so the `sans-io` check holds `komrade_fleet` to it.
 The same holds for `komrade_workspaces`.
 
 ### Workspaces
@@ -279,17 +278,19 @@ Today `komrade_session` holds the domain and the registry on disk in one crate, 
 | Crate | Holds | Depends on |
 |---|---|---|
 | `komrade_agents` | Each [agent CLI](agents.md) that komrade knows, as data: how it is started in a session with a model and a brief, how its hooks and komrade's skill are handed to it for one session, what each of its hook events means for the [status](../domains/sessions.md#status) of a session, and what a hook may answer: hold a stop, hand over text, refuse a call with a reason. For an agent CLI without hooks: what the title of its terminal and the process in front say. It starts no process and writes no file. | `komrade_kernel` |
-| `komrade_session` | The sessions of one machine as a state machine, `handle(input, now) -> Vec<Output>`: a session with its name, its [place](../domains/sessions.md#its-place) (a workspace, the home of a Komrade, or none) and its directory, the agent in it, and its status, from what a hook reports, read through `komrade_agents`. What opening a session means: switch a client to it, attach to it, or start its terminal again first. Matching a loose query to a session, and the names it hands out. Its outputs ask for things: start a terminal in this directory, attach to it, type a line into it, end it, save or remove a record. Its [events](events.md), `SessionsEvent`, say what happened: a session started, ended, changed status, and the sessions of the machine as they are now. It declares its contracts, each with its errors: `SessionStore`, the records it keeps, and `Terminals`, the terminal runtime. Behind its feature `memory`, both in memory. It reads no file, starts no process and names no tmux. It is today's `komrade_session`, redesigned. | `komrade_kernel`, `komrade_agents` |
 | `komrade_session_files` | `SessionStore` over files: one file for each session, in the data directory. It reads the files of today's registry as they are. It is today's `Registry`, moved out of the core. This crate does IO. | `komrade_session`, `komrade_kernel` |
 | `komrade_session_conformance` | What every store of sessions does, as one check. `komrade_session_files` and the store in memory pass it. This crate is test support. This crate does IO. | `komrade_session` |
-| `komrade_machine` | The terminal runtime of one machine: it fills `Terminals` over `komrade_pty` and `komrade_tmux`. It starts a terminal with my shell in a directory, with an agent command when it is handed one, says which terminals are alive and what each shows, attaches to one as a stream of bytes, types a line into one, switches a client to one, and ends one. It holds no decision and is not git-aware. It is today's `komrade_machine`, with its decisions moved into `komrade_session` and its git parts into `komrade_workspaces_git`. This crate does IO. | `komrade_session`, `komrade_pty`, `komrade_tmux`, `komrade_kernel` |
 | `komrade_sessions_api` | What the feature `sessions` says over the control plane. Today the operation that opens a session, and no other, and a live state that holds nothing. In the target its operations (start, open, end and rename a session; start an agent in one; name the main session of a workspace; what a hook reports), the sessions of a machine as live state, each with its place, its agent and its status, and the terminal of one session as a subject whose stream is bytes. Its tests fix the JSON. | `komrade_control_api`, `komrade_kernel` |
-| `komrade_sessions_server` | The edge of the sessions inside a daemon: it mounts the feature, and carries out each operation through the sessions it is handed, `SessionsContext`, which the daemon fills over `komrade_machine`. In the target it is the one task that owns `komrade_session` on a machine: it tells the core the time, hands it one input at a time, and carries out its outputs through `komrade_machine` and the store it is handed. It hands what a hook reports to the core, which reads it through `komrade_agents`, and serves the terminal of a session as a stream. This crate does IO. | `komrade_sessions_api`, `komrade_control_server`, `komrade_control_api`, `komrade_kernel`, `komrade_session`, `komrade_machine`, `komrade_agents` |
+| `komrade_sessions_server` | The edge of the sessions inside a daemon: it mounts the feature, and carries out each operation through the sessions it is handed, `SessionsContext`, which the daemon fills over `komrade_machine`. In the target it is the one task that owns `komrade_session` on a machine: it tells the core the time, hands it one input at a time, and carries out its outputs through `komrade_machine` and the store it is handed. It hands what a hook reports to the core, which reads it through `komrade_agents`, and serves the terminal of a session as a stream. This crate does IO. | `komrade_sessions_api`, `komrade_control_server`, `komrade_control_api`, `komrade_kernel` |
 | `komrade_sessions_client` | A typed facade over `komrade_control_client` for the sessions: one method for each operation, and in the target the live state and the terminal of a session as a stream. This crate does IO. | `komrade_sessions_api`, `komrade_control_client` |
 
-The rows of `komrade_session` and `komrade_machine` are the crates after [step A4b](../plan.md#a4b-sessions-the-core).
-[Step A1b](../plan.md#a1b-crate-names) only renames `komrade_session` and `komrade_machine` to those names, and A4b redesigns them.
-In the target `komrade_sessions_client` also depends on `komrade_control_api`.
+`komrade_session` and `komrade_machine` have their rows under [ground](#ground), as they are today: [step A1b](../plan.md#a1b-crate-names) only renamed them.
+[Step A4b](../plan.md#a4b-sessions-the-core) redesigns them, and replaces those rows with these:
+
+- `komrade_session`. The sessions of one machine as a state machine, `handle(input, now) -> Vec<Output>`: a session with its name, its [place](../domains/sessions.md#its-place) (a workspace, the home of a Komrade, or none) and its directory, the agent in it, and its status, from what a hook reports, read through `komrade_agents`. What opening a session means: switch a client to it, attach to it, or start its terminal again first. Matching a loose query to a session, and the names it hands out. Its outputs ask for things: start a terminal in this directory, attach to it, type a line into it, end it, save or remove a record. Its [events](events.md), `SessionsEvent`, say what happened: a session started, ended, changed status, and the sessions of the machine as they are now. It declares its contracts, each with its errors: `SessionStore`, the records it keeps, and `Terminals`, the terminal runtime. Behind its feature `memory`, both in memory. It reads no file, starts no process and names no tmux. It is today's `komrade_session`, redesigned. Depends on `komrade_kernel`, `komrade_agents`.
+- `komrade_machine`. The terminal runtime of one machine: it fills `Terminals` over `komrade_pty` and `komrade_tmux`. It starts a terminal with my shell in a directory, with an agent command when it is handed one, says which terminals are alive and what each shows, attaches to one as a stream of bytes, types a line into one, switches a client to one, and ends one. It holds no decision and is not git-aware. It is today's `komrade_machine`, with its decisions moved into `komrade_session` and its git parts into `komrade_workspaces_git`. This crate does IO. Depends on `komrade_session`, `komrade_pty`, `komrade_tmux`, `komrade_kernel`.
+
+In the target `komrade_sessions_server` also depends on `komrade_session`, `komrade_machine` and `komrade_agents`, and `komrade_sessions_client` on `komrade_control_api`.
 
 ### Walkie Talkie
 
@@ -423,42 +424,44 @@ Their rows list it once they are built: the theme does IO, and the `sans-io` che
 | `komrade_host` | Everything a daemon embeds, assembled from injected parts: it mounts each feature on the control plane in the roles that the fleet directory gives this machine, serves the control plane on the Unix socket and to the fleet over the mesh, and is the [composition root of the events](events.md#who-wires-them): one exhaustive `match` says which input of which feature each event becomes, and which journal entry. It installs the daemon as a service and reports its health. It never builds its own parts. It replaces `komrade-daemon`. This crate does IO. | `komrade_control_api`, `komrade_control_server`, `komrade_control_mesh`, `komrade_events`, `komrade_fleet`, `komrade_fleet_server`, `komrade_workspaces`, `komrade_workspaces_server`, `komrade_session`, `komrade_sessions_server`, `komrade_walkie_talkie`, `komrade_walkie_talkie_server`, `komrade_orchestration`, `komrade_orchestration_server`, `komrade_komrades`, `komrade_komrades_server`, `komrade_journal`, `komrade_journal_server`, `komrade_review`, `komrade_review_server`, `komrade_kernel` |
 | `komrade_picker` | The picker as state, whole: the tree of factories, workspaces and sessions as review's inbox states it, the free sessions and the tmux sessions that komrade did not start, what was opened last, the search by words in any order, the marks, the dialog that starts a workspace or a session, and what each key asks for. Its view is drawn with ratatui behind the feature `ui`. Without that feature it is sans-IO. It replaces `komrade-session-picker`. | `komrade_review_api`, `komrade_workspaces_api`, `komrade_sessions_api`, `komrade_control_api`, `komrade_kernel` |
 
-## Existing crates
+## Ground and applications
 
-The hyphenated crates fall into three groups: the ground that the target stands on, the applications, and the ones that leave.
+The crates that were there before the rules and that the target keeps: the ground that the target stands on, and the applications.
+[Step A1b](../plan.md#a1b-crate-names) renamed them with underscores, and their binaries kept the names they are installed under.
+Each row says what the crate holds today, and what the plan changes in it.
 
 ### Ground
 
-Each does IO except the kernel and `kibernetika_apimachinery`.
-None is rewritten, except `komrade_session` and `komrade_machine`, which [step A4b](../plan.md#a4b-sessions-the-core) redesigns.
-[Step A1b](../plan.md#a1b-crate-names) renames each with underscores and gives it a row in the tables above; those two have theirs already, under [sessions](#sessions).
+None is rewritten, except `komrade_session` and `komrade_machine`, which [step A4b](../plan.md#a4b-sessions-the-core) redesigns; [sessions](#sessions) says into what.
 
-| Crate | Holds | What changes |
+| Crate | Holds | Depends on |
 |---|---|---|
-| `komrade_kernel` | The names that more than one district uses: `SessionId`, `MachineName`, `Repository`. | [Step A2](../plan.md#a2-names) adds `FactoryName`, `WorkspaceName`, `SessionName`, `KomradeName` and the `Address` built from them, each a value object with its own error, and takes `SessionId` out once nothing names it. |
-| `kibernetika_apimachinery` | Kubernetes-like resources: the `Resource` trait, and the `ObjectMeta` every resource carries, with its deletion time and its finalizers. | The resources of the fleet and of workspaces build on it. The `sans-io` check reads it. |
-| `kibernetika_controller_runtime` | Kubernetes-like controllers: the `Controller` trait, `run`, a level-triggered reconcile loop, and `Nudge`. | The reconcile loop of each machine runs on it. |
-| `komrade_session` | The session domain: `Session`, matching, the `SessionStore` contract and the registry on disk. | [Step A1b](../plan.md#a1b-crate-names) renames it to `komrade_session`, and nothing else. [Step A4b](../plan.md#a4b-sessions-the-core) redesigns it into the sans-IO core of the feature [`sessions`](#sessions): a state machine of the sessions of a machine, each a terminal in a place, a workspace, the home of a Komrade or none. Its worktree, its branch and its prompt move to the workspace, and it gains a name in its place and an agent that may run in it. Its registry on disk moves out, to `komrade_session_files`, and matching and naming move in from `komrade_machine`. |
-| `komrade_machine` | The application layer of one machine: it starts, opens, lists and removes sessions, over `komrade_pty`. | [Step A1b](../plan.md#a1b-crate-names) renames it to `komrade_machine`, and nothing else. [Step A4b](../plan.md#a4b-sessions-the-core) makes it the terminal runtime of the feature `sessions` alone: it fills the contract `Terminals` of `komrade_session`, and holds no decision. What it decides today, how a session is named and matched and what opening one does, moves into `komrade_session`. What it does with git, worktrees and branch names moves to `komrade_workspaces_git`, so that it is not git-aware. Its cache of worktrees and its projects go with the overview. |
-| `komrade_git` | Git behind a contract: `GitBackend`, with gitoxide, and `GitClone` for the bare clones komrade keeps. It is the only crate that reads a repository. | What `komrade_workspaces_git` needs for worktrees moves here from `komrade_machine`. |
-| `komrade_github` | GitHub: the one crate where GitHub lives in komrade. | Nothing. The cache that the overview reads goes with the overview. |
-| `komrade_pty` | A terminal runtime as a contract: `PtyBackend`, `Pty`, `PtyName`. | It gains attaching to a session as a stream of bytes, and typing a line into one. |
-| `komrade_tmux` | tmux behind that contract: the commands, `TmuxPtyBackend`, windows. | The same, over tmux. |
-| `komrade_dirs` | komrade's directories. | It names the archive, the journal, the homes of Komrades and the root of workspaces. |
-| `komrade_logging` | The setup of logging. | Nothing. |
+| `komrade_kernel` | The names that more than one district uses: `SessionId`, `MachineName`, `Repository`. [Step A2](../plan.md#a2-names) adds `FactoryName`, `WorkspaceName`, `SessionName`, `KomradeName` and the `Address` built from them, each a value object with its own error, and takes `SessionId` out once nothing names it. | — |
+| `kibernetika_apimachinery` | Kubernetes-like resources: the `Resource` trait, and the `ObjectMeta` every resource carries, with its deletion time and its finalizers. The resources of the fleet and of workspaces build on it. | — |
+| `kibernetika_controller_runtime` | Kubernetes-like controllers: the `Controller` trait, `run`, a level-triggered reconcile loop, and `Nudge`. The reconcile loop of each machine runs on it. This crate does IO. | — |
+| `komrade_session` | The session domain: `Session`, matching, the `SessionStore` contract and the registry on disk. [Step A4b](../plan.md#a4b-sessions-the-core) redesigns it into the sans-IO core of the feature [`sessions`](#sessions): a state machine of the sessions of a machine, each a terminal in a place, a workspace, the home of a Komrade or none. Its worktree, its branch and its prompt move to the workspace, and it gains a name in its place and an agent that may run in it. Its registry on disk moves out, to `komrade_session_files`, and matching and naming move in from `komrade_machine`. This crate does IO. | `komrade_kernel`, `komrade_pty` |
+| `komrade_machine` | The application layer of one machine: it starts, opens, lists and removes sessions, over `komrade_pty`. [Step A4b](../plan.md#a4b-sessions-the-core) makes it the terminal runtime of the feature `sessions` alone: it fills the contract `Terminals` of `komrade_session`, and holds no decision. What it decides today, how a session is named and matched and what opening one does, moves into `komrade_session`. What it does with git, worktrees and branch names moves to `komrade_workspaces_git`, so that it is not git-aware. Its cache of worktrees and its projects go with the overview. This crate does IO. | `komrade_session`, `komrade_pty`, `komrade_tmux`, `komrade_git`, `komrade_dirs`, `komrade_kernel` |
+| `komrade_git` | Git behind a contract: `GitBackend`, with gitoxide, and `GitClone` for the bare clones komrade keeps. It is the only crate that reads a repository. What `komrade_workspaces_git` needs for worktrees moves here from `komrade_machine`. This crate does IO. | — |
+| `komrade_github` | GitHub: the one crate where GitHub lives in komrade. The cache that the overview reads goes with the overview. This crate does IO. | — |
+| `komrade_pty` | A terminal runtime as a contract: `PtyBackend`, `Pty`, `PtyName`. It gains attaching to a session as a stream of bytes, and typing a line into one. This crate does IO. | — |
+| `komrade_tmux` | tmux behind that contract: the commands, `TmuxPtyBackend`, windows. It gains the same, over tmux. This crate does IO. | `komrade_pty` |
+| `komrade_dirs` | komrade's directories. It comes to name the archive, the journal, the homes of Komrades and the root of workspaces. This crate does IO. | — |
+| `komrade_logging` | The setup of logging. This crate does IO. | — |
 
 ### Applications
 
-| Crate | Holds | What changes |
+`komrade_hq` has its row [above](#hq).
+
+| Crate | Holds | Depends on |
 |---|---|---|
-| `komrade` | The binary: the CLI, and `komrade daemon`, which builds the real parts and runs the host. | Its commands are [the CLI](../cli.md), each a call of a feature's client. `komrade daemon` builds every adapter and hands them to `komrade_host`. `komrade hook` is what an agent's hook runs. It hosts the picker over `komrade_picker`. |
-| `komrade-dev` | The development daemon: the same host over seeded parts in memory. | It seeds factories, workspaces, sessions, mail and a board. |
-| `komrade-menubar` | The macOS menu bar item. | It reads the health of the daemon and what needs me, through the control plane. Its switch for polling GitHub goes: nothing polls. |
-| `komrade_hq` | The desktop app. It has a row [above](#hq). | |
+| `komrade` | The binary `komrade`: the CLI, and `komrade daemon`, which builds the real parts and runs the daemon. In the target its commands are [the CLI](../cli.md), each a call of a feature's client, `komrade daemon` builds every adapter and hands them to `komrade_host`, `komrade hook` is what an agent's hook runs, and it hosts the picker over `komrade_picker`. This crate does IO. | `komrade-daemon`, `komrade-api-client`, `komrade-net`, `komrade-session-picker`, `komrade-store-sqlite`, `komrade_control_server`, `komrade_events`, `komrade_review`, `komrade_review_server`, `komrade_review_git`, `komrade_review_github`, `komrade_workspace_sqlite`, `komrade_machine`, `komrade_git`, `komrade_github`, `komrade_pty`, `komrade_tmux`, `komrade_dirs`, `komrade_logging` |
+| `komrade_dev` | The binary `komrade-dev`, the development daemon: the same daemon over seeded parts in memory. In the target it seeds factories, workspaces, sessions, mail and a board. This crate does IO. | `komrade-daemon`, `komrade-api-server`, `komrade-api-spec`, `komrade-store-sqlite`, `komrade_control_server`, `komrade_events`, `komrade_review`, `komrade_review_inbox`, `komrade_review_memory`, `komrade_review_server`, `komrade_sessions_api`, `komrade_sessions_server`, `komrade_workspace`, `komrade_dirs`, `komrade_kernel`, `komrade_logging` |
+| `komrade_menubar` | The binary `komrade-menubar`, the macOS menu bar item. In the target it reads the health of the daemon and what needs me, through the control plane, and its switch for polling GitHub goes: nothing polls. This crate does IO. | `komrade-api-client`, `komrade_dirs` |
 
-### Leaves
+## Leaves
 
-The plan removes these, in the step named.
+The hyphenated crates that the target does not keep.
+They keep their names until the plan removes them, in the step named.
 
 | Crate | Goes to | Step |
 |---|---|---|
@@ -801,8 +804,9 @@ flowchart BT
 
 ```text
 crates/
-├── kibernetika-*/                    # resources and controllers
-├── komrade-*/                        # the hyphenated crates, until the plan touches them
+├── kibernetika_apimachinery/
+├── kibernetika_controller_runtime/
+├── komrade-*/                        # the hyphenated crates that leave, until they go
 ├── komrade_agents/
 ├── komrade_archive/                  # komrade_workspace/ until step A2
 │   ├── komrade_archive/
@@ -812,6 +816,7 @@ crates/
 │   ├── komrade_control_server/
 │   ├── komrade_control_client/
 │   └── komrade_control_mesh/
+├── komrade_dirs/
 ├── komrade_events/
 ├── komrade_fleet/
 │   ├── komrade_fleet/
@@ -821,6 +826,8 @@ crates/
 │   ├── komrade_fleet_conformance/
 │   ├── komrade_mesh_protocol/
 │   └── komrade_mesh/
+├── komrade_git/
+├── komrade_github/
 ├── komrade_host/
 ├── komrade_hq/
 │   ├── komrade_hq_shell/
@@ -840,9 +847,12 @@ crates/
 │   ├── komrade_journal_client/
 │   ├── komrade_journal_files/
 │   └── komrade_journal_conformance/
+├── komrade_kernel/
 ├── komrade_komrades/                 # the same five as the Walkie Talkie
+├── komrade_logging/
 ├── komrade_orchestration/            # the same five as the Walkie Talkie, and an adapter for each tracker
 ├── komrade_picker/
+├── komrade_pty/
 ├── komrade_review/
 │   ├── komrade_review/
 │   ├── komrade_review_inbox/
@@ -854,7 +864,7 @@ crates/
 │   ├── komrade_review_github/
 │   ├── komrade_review_memory/
 │   └── komrade_review_conformance/
-├── komrade_sessions/
+├── komrade_sessions/                 # komrade_session and komrade_machine sit in crates/ until step A4b
 │   ├── komrade_session/
 │   ├── komrade_session_files/
 │   ├── komrade_session_conformance/
@@ -862,6 +872,7 @@ crates/
 │   ├── komrade_sessions_api/
 │   ├── komrade_sessions_server/
 │   └── komrade_sessions_client/
+├── komrade_tmux/
 ├── komrade_walkie_talkie/
 │   ├── komrade_walkie_talkie/
 │   ├── komrade_walkie_talkie_api/
@@ -883,5 +894,5 @@ xtask/
 ```
 
 A group is a directory that holds crates and is no crate itself.
-The Cargo workspace lists the hyphenated crates by two globs that only their names match, `"crates/kibernetika-*"` and `"crates/komrade-*"`, and each group by its own.
+The Cargo workspace lists the hyphenated crates by one glob that only their names match, `"crates/komrade-*"`, the crates of `kibernetika` by `"crates/kibernetika_*"`, each crate directly in `crates/` by its directory, and each group by its own.
 `workspace-rules` fails when a directory under `crates/`, or a directory of a group below it, holds a `Cargo.toml` and is no member of the workspace, so a forgotten glob is caught instead of leaving a crate that nothing builds.

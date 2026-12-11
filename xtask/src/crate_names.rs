@@ -1,6 +1,7 @@
 //! The check that every new crate is named and placed as `crates.md` says, under "Names".
 //!
-//! A crate name starts with `komrade_` and uses lowercase letters, digits and underscores.
+//! A crate name starts with `komrade_`, or with `kibernetika_` for the Kubernetes-like crates, and uses lowercase
+//! letters, digits and underscores. `komrade`, the binary of the CLI, carries the name of the product alone.
 //! Its directory carries its full name: a deliverable lives at the top level, as `komrade_hq/`,
 //! a library in `crates/`, as `crates/komrade_events/`, and the crates of one group share a directory
 //! named after the group, as `crates/komrade_review/komrade_review_api/`.
@@ -8,7 +9,8 @@
 //! lives in that group's directory once the group has one.
 //! No crate lives inside the directory of another crate.
 //!
-//! The crates that exist today keep their names and their place: [`EXISTING`] lists them, and they pass.
+//! The hyphenated crates that the plan removes keep their names and their place until they go:
+//! [`EXISTING`] lists them, and they pass.
 //! The list only shrinks: a name on it that the workspace no longer holds fails, so that it is taken off.
 //! The tooling is an exception to where a crate lives, and not to its name: `xtask/` holds `komrade_checks`,
 //! and no other crate, as [`TOOLING`](crate::workspace::TOOLING) says.
@@ -25,16 +27,22 @@ use std::path::{Component, Path, PathBuf};
 
 use crate::workspace::{TOOLING, TOOLING_CRATE, Workspace};
 
-/// The prefix of every new crate name.
+/// The prefix of the crate names of komrade.
 pub const PREFIX: &str = "komrade_";
 
-/// The crates that exist today, which keep their hyphenated names and their place.
+/// The prefix of the Kubernetes-like crates.
+pub const KIBERNETIKA_PREFIX: &str = "kibernetika_";
+
+/// What a crate name starts with.
+pub const PREFIXES: [&str; 2] = [PREFIX, KIBERNETIKA_PREFIX];
+
+/// The name of the product, which the binary of the CLI carries alone.
+pub const PRODUCT: &str = "komrade";
+
+/// The hyphenated crates that the plan removes, which keep their names and their place until they go.
 ///
 /// No name joins this list: a new crate follows the rules.
-pub const EXISTING: [&str; 29] = [
-    "kibernetika_apimachinery",
-    "kibernetika_controller_runtime",
-    "komrade",
+pub const EXISTING: [&str; 15] = [
     "komrade-agent",
     "komrade-api-client",
     "komrade-api-server",
@@ -42,28 +50,17 @@ pub const EXISTING: [&str; 29] = [
     "komrade-check-git",
     "komrade-counter",
     "komrade-daemon",
-    "komrade_dev",
-    "komrade_dirs",
     "komrade-factory",
-    "komrade_git",
-    "komrade_github",
     "komrade-issue",
-    "komrade_kernel",
-    "komrade_logging",
-    "komrade_machine",
-    "komrade_menubar",
     "komrade-net",
     "komrade-orchestrator",
     "komrade-protocol",
-    "komrade_pty",
-    "komrade_session",
     "komrade-session-picker",
     "komrade-store-sqlite",
-    "komrade_tmux",
     "komrade-workflow",
 ];
 
-/// Whether a crate is one of those that exist today, and stand outside the rules of new crates.
+/// Whether a crate is one of the hyphenated crates that the plan removes, and stand outside the rules.
 pub fn is_existing(name: &str) -> bool {
     EXISTING.contains(&name)
 }
@@ -93,7 +90,7 @@ pub fn violations(workspace: &Workspace) -> Vec<NameViolation> {
         .filter(|member| !is_existing(&member.name))
     {
         let name = &member.name;
-        if !name.starts_with(PREFIX) {
+        if name != PRODUCT && !PREFIXES.iter().any(|prefix| name.starts_with(prefix)) {
             violations.push(NameViolation::NoPrefix { name: name.clone() });
         }
         if !name
@@ -237,7 +234,8 @@ impl fmt::Display for NameViolation {
         match self {
             Self::NoPrefix { name } => write!(
                 f,
-                "`{name}` does not start with `{PREFIX}`, and is not one of the crates that exist today"
+                "`{name}` starts with neither `{PREFIX}` nor `{KIBERNETIKA_PREFIX}`, \
+                 and is not one of the hyphenated crates that the plan removes"
             ),
             Self::NotSnakeCase { name } => write!(
                 f,
@@ -325,6 +323,32 @@ mod tests {
                     name: "komrade-review".to_owned()
                 },
             ]
+        );
+    }
+
+    #[test]
+    fn a_kibernetika_crate_passes() {
+        assert_eq!(
+            violations(&workspace(&[(
+                "kibernetika_apimachinery",
+                "crates/kibernetika_apimachinery"
+            )])),
+            []
+        );
+    }
+
+    #[test]
+    fn the_binary_of_the_cli_carries_the_name_of_the_product() {
+        assert_eq!(violations(&workspace(&[("komrade", "komrade")])), []);
+    }
+
+    #[test]
+    fn a_name_that_only_starts_like_the_product_fails() {
+        assert_eq!(
+            violations(&workspace(&[("komradeship", "crates/komradeship")])),
+            [NameViolation::NoPrefix {
+                name: "komradeship".to_owned()
+            }]
         );
     }
 
@@ -502,7 +526,7 @@ mod tests {
 
     #[test]
     fn a_crate_of_today_is_known() {
-        assert!(is_existing("komrade_kernel"));
-        assert!(!is_existing("komrade_review"));
+        assert!(is_existing("komrade-daemon"));
+        assert!(!is_existing("komrade_kernel"));
     }
 }

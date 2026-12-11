@@ -1,7 +1,7 @@
 //! The check that sans-IO code stays sans-IO, as `crates.md` says under "Sans-IO code".
 //!
 //! A crate whose row in `crates.md` does not say "This crate does IO" is sans-IO as a whole.
-//! Of the crates that exist today, [`SANS_IO_EXISTING`] are sans-IO as a whole, and every other one does IO.
+//! The hyphenated crates that the plan removes have no row, and do IO.
 //! A crate that does IO declares the modules it keeps sans-IO in its manifest:
 //!
 //! ```toml
@@ -67,10 +67,6 @@ use crate::crate_layout::{self, CrateLayout, DOES_IO};
 use crate::crate_names;
 use crate::source::{self, SourceError, SourceFile};
 use crate::workspace::{Member, Workspace};
-
-/// The crates that exist today and are sans-IO as a whole: sans-IO crates depend on them, and the check reads them.
-/// Every other crate of [`crate_names::EXISTING`] does IO.
-pub const SANS_IO_EXISTING: [&str; 2] = ["kibernetika_apimachinery", "komrade_kernel"];
 
 /// The packages that are async or do IO, each with its family:
 /// `tokio` stands for `tokio-util` and `tokio-stream` too, and `async` for `async-std` and `async-trait`.
@@ -195,11 +191,11 @@ fn reach_of(segments: &[&str]) -> Option<Reach> {
         .map(|&(_, reach)| reach)
 }
 
-/// Whether a crate does IO: its row says so, or it is a crate of today outside [`SANS_IO_EXISTING`].
+/// Whether a crate does IO: its row says so, or it is one of the hyphenated crates of [`crate_names::EXISTING`].
 /// `None` for a new crate without a row.
 fn does_io(layout: &CrateLayout, name: &str) -> Option<bool> {
     if crate_names::is_existing(name) {
-        return Some(!SANS_IO_EXISTING.contains(&name));
+        return Some(true);
     }
     layout.does_io(name)
 }
@@ -894,6 +890,8 @@ mod tests {
     const TABLES: &str = "\
 | Crate | Holds | Depends on |
 |---|---|---|
+| `komrade_kernel` | The shared kernel. | — |
+| `komrade_git` | Git. This crate does IO. | `komrade_kernel` |
 | `komrade_review_diff` | The diff. | — |
 | `komrade_review` | Review. | `komrade_review_diff`, `komrade_kernel` |
 | `komrade_review_server` | The edge of review. This crate does IO. | `komrade_review` |
@@ -1597,16 +1595,12 @@ mod tests {
     }
 
     #[test]
-    fn the_kernel_and_the_resources_are_the_crates_of_today_that_are_sans_io() {
+    fn a_crate_does_io_as_its_row_says_and_a_hyphenated_crate_does_io() {
         let layout = CrateLayout::parse(TABLES).unwrap();
 
         assert_eq!(does_io(&layout, "komrade_kernel"), Some(false));
-        assert_eq!(does_io(&layout, "kibernetika_apimachinery"), Some(false));
-        assert_eq!(
-            does_io(&layout, "kibernetika_controller_runtime"),
-            Some(true)
-        );
-        assert_eq!(does_io(&layout, "komrade_github"), Some(true));
+        assert_eq!(does_io(&layout, "komrade_git"), Some(true));
+        assert_eq!(does_io(&layout, "komrade-daemon"), Some(true));
         assert_eq!(does_io(&layout, "komrade_review"), Some(false));
         assert_eq!(does_io(&layout, "komrade_review_server"), Some(true));
         assert_eq!(does_io(&layout, "komrade_review_git"), None);

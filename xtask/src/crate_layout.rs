@@ -8,7 +8,8 @@
 //! So does a dependency that a row lists on such a crate: a crate cannot depend on what is not there yet.
 //! The planned crate has a row of its own, so a name that no row and no crate carries still fails.
 //!
-//! The crates that exist today have no such row, as `crates.md` says under "Checks", and the check passes over them.
+//! The hyphenated crates that the plan removes have no such row, as `crates.md` says under "Checks",
+//! and the check passes over them.
 //! The tooling in `xtask/` is not product code, and needs no row either.
 //!
 //! The middle cell of a row says "This crate does IO" for a crate of the IO edge.
@@ -209,6 +210,7 @@ mod tests {
 
 | Crate | Holds | Depends on |
 |---|---|---|
+| `komrade_kernel` | The shared kernel. | — |
 | `komrade_review_diff` | The diff. | — |
 | `komrade_review` | Review. | `komrade_review_diff`, `komrade_kernel` |
 
@@ -221,7 +223,7 @@ Some prose in between.
 
 | Crate | Holds | What changes |
 |---|---|---|
-| `komrade_kernel` | The shared kernel. | Not a table of new crates. |
+| `komrade-daemon` | The daemon. | Not a table of new crates. |
 ";
 
     fn member(name: &str, dependencies: &[&str]) -> Member {
@@ -384,7 +386,7 @@ Some prose in between.
 
         assert_eq!(layout.does_io("komrade_review_server"), Some(true));
         assert_eq!(layout.does_io("komrade_review"), Some(false));
-        assert_eq!(layout.does_io("komrade_kernel"), None);
+        assert_eq!(layout.does_io("komrade-daemon"), None);
     }
 
     #[test]
@@ -394,7 +396,9 @@ Some prose in between.
 
         assert_eq!(layout.does_io("komrade_review"), Some(false));
         assert_eq!(layout.does_io("komrade_review_server"), Some(true));
-        assert_eq!(layout.does_io("komrade_kernel"), None);
+        assert_eq!(layout.does_io("komrade_kernel"), Some(false));
+        assert_eq!(layout.does_io("komrade_git"), Some(true));
+        assert_eq!(layout.does_io("komrade-daemon"), None);
         assert_eq!(layout.does_io("komrade_hq_inbox"), Some(false));
         assert_eq!(layout.does_io("komrade_hq_theme"), Some(true));
     }
