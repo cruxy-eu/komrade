@@ -23,6 +23,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::path::{Path, PathBuf};
 
 use crate::source::{self, SourceError, SourceFile};
 use crate::workspace::{Member, Workspace};
@@ -64,8 +65,6 @@ pub const STILL_ON_EXN: [&str; 25] = [
 
 /// The crates of before the rules that break them without `exn`. No name joins this list.
 /// A crate leaves it when it is removed (A6, D6) or rewritten (A6), or as soon as it keeps the rules.
-///
-/// The plan removes all but the last two: the API of today, the session picker and the old factory.
 pub const OLDER_THAN_THE_RULES: [&str; 7] = [
     "komrade-api-client",
     "komrade-counter",
@@ -122,17 +121,41 @@ impl<'a> Holding<'a> {
 /// The source of some crates, one list of files per crate.
 pub type Sources = Vec<Vec<SourceFile>>;
 
-/// The crates of [`OLDER_THAN_THE_RULES`] that keep the rules: no line of `found` is about them.
-/// `found` holds what the checks of the error rules found in a run that held [`Holding::older`],
-/// each line starting with the path of the file it is about.
-pub fn keeping_the_rules(workspace: &Workspace, found: &[String]) -> Vec<LetOffViolation> {
+/// What a check of the error rules found in one file.
+pub trait InFile: fmt::Display {
+    /// The file, relative to the workspace root: `crates/komrade_review/src/error.rs`.
+    fn path(&self) -> &Path;
+}
+
+/// What a check of the error rules found: the file it is about, and the line the check prints.
+pub struct Found {
+    pub path: PathBuf,
+    pub line: String,
+}
+
+impl Found {
+    pub fn all(violations: &[impl InFile]) -> Vec<Found> {
+        violations
+            .iter()
+            .map(|violation| Found {
+                path: violation.path().to_path_buf(),
+                line: violation.to_string(),
+            })
+            .collect()
+    }
+}
+
+/// The crates of [`OLDER_THAN_THE_RULES`] in none of whose files the checks of the error rules found anything.
+/// `found` is what they found in a run that held [`Holding::older`].
+pub fn keeping_the_rules(workspace: &Workspace, found: &[Found]) -> Vec<LetOffViolation> {
     workspace
         .members
         .iter()
         .filter(|member| OLDER_THAN_THE_RULES.contains(&member.name.as_str()))
         .filter(|member| {
-            let dir = format!("{}/", member.dir.display());
-            !found.iter().any(|line| line.starts_with(&dir))
+            !found
+                .iter()
+                .any(|found| found.path.starts_with(&member.dir))
         })
         .map(|member| LetOffViolation::KeepsTheRules {
             name: member.name.clone(),
@@ -374,13 +397,13 @@ mod tests {
     #[test]
     fn an_older_crate_that_breaks_no_rule_fails() {
         let workspace = Workspace::of(as_listed());
-        let found: Vec<String> = OLDER_THAN_THE_RULES
+        // Only the file that a finding is about counts, and not the words of its line.
+        let found: Vec<Found> = OLDER_THAN_THE_RULES
             .iter()
             .filter(|name| **name != "komrade-dev")
-            .map(|name| {
-                format!(
-                    "crates/{name}/src/lib.rs:3: `ProbeError::Client` has fields without a name"
-                )
+            .map(|name| Found {
+                path: PathBuf::from("crates").join(name).join("src/lib.rs"),
+                line: "komrade-dev, in any words".to_owned(),
             })
             .collect();
 

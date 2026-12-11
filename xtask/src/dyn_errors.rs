@@ -32,7 +32,7 @@ use std::path::{Path, PathBuf};
 use proc_macro2::{Delimiter, TokenStream, TokenTree};
 use syn::Lit;
 
-use crate::let_off::Holding;
+use crate::let_off::{Holding, InFile};
 use crate::source::{self, SourceError};
 use crate::workspace::Workspace;
 
@@ -309,6 +309,12 @@ fn names_error(after_dyn: &[Piece], error_trait: &BTreeSet<String>) -> bool {
 pub struct DynError {
     path: PathBuf,
     line: usize,
+}
+
+impl InFile for DynError {
+    fn path(&self) -> &Path {
+        &self.path
+    }
 }
 
 impl fmt::Display for DynError {

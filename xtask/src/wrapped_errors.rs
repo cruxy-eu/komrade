@@ -26,12 +26,12 @@
 
 use std::collections::BTreeSet;
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use syn::{Attribute, Expr, Fields, ImplItem, Item, Stmt, Type};
 
 use crate::error_types::{self, Names, derives_error, implements_error, last_name};
-use crate::let_off::Holding;
+use crate::let_off::{Holding, InFile};
 use crate::source::{SourceError, SourceFile};
 use crate::workspace::Workspace;
 
@@ -277,6 +277,17 @@ pub enum WrappedErrorViolation {
         line: usize,
         holder: String,
     },
+}
+
+impl InFile for WrappedErrorViolation {
+    fn path(&self) -> &Path {
+        match self {
+            Self::WithoutName { path, .. }
+            | Self::NamedOtherwise { path, .. }
+            | Self::HasSource { path, .. }
+            | Self::PassesSourceOn { path, .. } => path,
+        }
+    }
 }
 
 impl fmt::Display for WrappedErrorViolation {

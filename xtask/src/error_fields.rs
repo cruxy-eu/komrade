@@ -22,12 +22,12 @@
 
 use std::collections::BTreeSet;
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use syn::Fields;
 
 use crate::error_types::{self, ErrorType, Holder, Names, Origin};
-use crate::let_off::Holding;
+use crate::let_off::{Holding, InFile};
 use crate::source::{SourceError, SourceFile};
 use crate::workspace::Workspace;
 
@@ -127,6 +127,14 @@ pub enum ErrorFieldViolation {
         holder: String,
         held: Option<String>,
     },
+}
+
+impl InFile for ErrorFieldViolation {
+    fn path(&self) -> &Path {
+        match self {
+            Self::WithoutName { path, .. } | Self::NotOfWorkspace { path, .. } => path,
+        }
+    }
 }
 
 impl fmt::Display for ErrorFieldViolation {

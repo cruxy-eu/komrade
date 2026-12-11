@@ -138,7 +138,7 @@ exclude = ["**/secrets.*", "**/*.key", "**/*.pem"]
 
 # Shell command that brings the terminal window to the foreground.
 # tmux can switch sessions but can't raise the emulator window, so set this
-# if you open sessions from somewhere outside the terminal (e.g. the console).
+# if you open sessions from somewhere outside the terminal (e.g. HQ).
 #
 # macOS:
 # focus = "open -a Alacritty"

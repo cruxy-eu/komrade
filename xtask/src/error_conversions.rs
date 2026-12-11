@@ -22,12 +22,12 @@
 
 use std::collections::BTreeSet;
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use syn::{GenericArgument, Item, ItemImpl, PathArguments, Type};
 
 use crate::error_types::{self, Names, Origin, last_name};
-use crate::let_off::Holding;
+use crate::let_off::{Holding, InFile};
 use crate::source::{SourceError, SourceFile};
 use crate::workspace::Workspace;
 
@@ -104,6 +104,12 @@ pub struct ErrorConversionViolation {
     line: usize,
     made: String,
     from: String,
+}
+
+impl InFile for ErrorConversionViolation {
+    fn path(&self) -> &Path {
+        &self.path
+    }
 }
 
 impl fmt::Display for ErrorConversionViolation {

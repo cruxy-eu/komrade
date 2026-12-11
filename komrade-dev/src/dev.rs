@@ -249,7 +249,7 @@ pub async fn seed_issues(issues: &CoreIssues) {
         ),
         (
             "Wire session start endpoint",
-            "Expose POST /sessions over the daemon so the console can start work.",
+            "Expose POST /sessions over the daemon so a client can start work.",
             "coding",
         ),
         (

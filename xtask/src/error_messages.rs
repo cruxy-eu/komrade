@@ -28,14 +28,14 @@
 
 use std::collections::BTreeSet;
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use proc_macro2::{Delimiter, TokenStream, TokenTree};
 use syn::parse::{Parse, ParseStream};
 use syn::{Attribute, LitStr};
 
 use crate::error_types::{self, ErrorType};
-use crate::let_off::Holding;
+use crate::let_off::{Holding, InFile};
 use crate::source::{self, SourceError, SourceFile};
 use crate::workspace::Workspace;
 
@@ -186,6 +186,12 @@ pub struct ErrorMessageViolation {
     holder: String,
     field: String,
     times: usize,
+}
+
+impl InFile for ErrorMessageViolation {
+    fn path(&self) -> &Path {
+        &self.path
+    }
 }
 
 impl fmt::Display for ErrorMessageViolation {

@@ -28,7 +28,7 @@ mod wrapped_errors;
 use std::process::ExitCode;
 
 use crate::crate_layout::CrateLayout;
-use crate::let_off::Holding;
+use crate::let_off::{Found, Holding};
 use crate::source::SourceError;
 use crate::workspace::Workspace;
 
@@ -47,8 +47,19 @@ enum Check {
     SansIo,
     /// Every new crate depends on what its row in `crates.md` lists.
     Dependencies,
+    /// One of the rules of `errors.md`.
+    Errors(ErrorRule),
+    /// No crate that ships builds with a test-support crate, and every test-support crate declares itself.
+    TestSupport,
+    /// CI runs every check and every recipe of `just ci`, and each of its jobs blocks a merge.
+    CiParity,
+}
+
+/// A check of the error rules, which the crates of before the rules are let off.
+#[derive(Clone, Copy, PartialEq)]
+enum ErrorRule {
     /// An error type keeps an error it holds in a field `error`, and its `source()` returns `None`,
-    /// and only the crates on the list of `exn` use it.
+    /// and the lists of the crates that are let off are what the workspace holds.
     WrappedErrors,
     /// Nothing names `dyn Error`: no code, no test and no doc example.
     DynErrors,
@@ -60,10 +71,6 @@ enum Check {
     ErrorMessages,
     /// No `From` makes an error type from the error of a library or of the system.
     ErrorConversions,
-    /// No crate that ships builds with a test-support crate, and every test-support crate declares itself.
-    TestSupport,
-    /// CI runs every check and every recipe of `just ci`, and each of its jobs blocks a merge.
-    CiParity,
 }
 
 impl Check {
@@ -72,12 +79,12 @@ impl Check {
         Check::CrateNames,
         Check::SansIo,
         Check::Dependencies,
-        Check::WrappedErrors,
-        Check::DynErrors,
-        Check::ExhaustiveErrors,
-        Check::ErrorFields,
-        Check::ErrorMessages,
-        Check::ErrorConversions,
+        Check::Errors(ErrorRule::WrappedErrors),
+        Check::Errors(ErrorRule::DynErrors),
+        Check::Errors(ErrorRule::ExhaustiveErrors),
+        Check::Errors(ErrorRule::ErrorFields),
+        Check::Errors(ErrorRule::ErrorMessages),
+        Check::Errors(ErrorRule::ErrorConversions),
         Check::TestSupport,
         Check::CiParity,
     ];
@@ -88,12 +95,12 @@ impl Check {
             Check::CrateNames => "crate-names",
             Check::SansIo => "sans-io",
             Check::Dependencies => "dependencies",
-            Check::WrappedErrors => "wrapped-errors",
-            Check::DynErrors => "dyn-errors",
-            Check::ExhaustiveErrors => "exhaustive-errors",
-            Check::ErrorFields => "error-fields",
-            Check::ErrorMessages => "error-messages",
-            Check::ErrorConversions => "error-conversions",
+            Check::Errors(ErrorRule::WrappedErrors) => "wrapped-errors",
+            Check::Errors(ErrorRule::DynErrors) => "dyn-errors",
+            Check::Errors(ErrorRule::ExhaustiveErrors) => "exhaustive-errors",
+            Check::Errors(ErrorRule::ErrorFields) => "error-fields",
+            Check::Errors(ErrorRule::ErrorMessages) => "error-messages",
+            Check::Errors(ErrorRule::ErrorConversions) => "error-conversions",
             Check::TestSupport => "test-support",
             Check::CiParity => "ci-parity",
         }
@@ -106,12 +113,12 @@ impl Check {
             Check::CrateNames => "new crate names start with komrade_",
             Check::SansIo => "sans-IO code does no IO",
             Check::Dependencies => "every new crate depends on what its row lists",
-            Check::WrappedErrors => "a held error is in a field error",
-            Check::DynErrors => "no dyn Error",
-            Check::ExhaustiveErrors => "no non_exhaustive error",
-            Check::ErrorFields => "error fields have names",
-            Check::ErrorMessages => "an error writes its error and reason once",
-            Check::ErrorConversions => "no From from the error of a library",
+            Check::Errors(ErrorRule::WrappedErrors) => "a held error is in a field error",
+            Check::Errors(ErrorRule::DynErrors) => "no dyn Error",
+            Check::Errors(ErrorRule::ExhaustiveErrors) => "no non_exhaustive error",
+            Check::Errors(ErrorRule::ErrorFields) => "error fields have names",
+            Check::Errors(ErrorRule::ErrorMessages) => "an error writes its error and reason once",
+            Check::Errors(ErrorRule::ErrorConversions) => "no From from the error of a library",
             Check::TestSupport => "nothing that ships builds with test support",
             Check::CiParity => "CI runs every check and recipe of just ci",
         }
@@ -142,23 +149,26 @@ impl Check {
                     CrateLayout::load(&workspace.root).map_err(|error| error.to_string())?;
                 Ok(lines(&layout.violations(workspace)))
             }
-            Check::WrappedErrors => {
-                let mut lines = lines(&let_off::violations(workspace));
-                let found_in_older = Check::error_rules(workspace, &Holding::older(workspace))?;
-                lines.extend(
-                    let_off::keeping_the_rules(workspace, &found_in_older)
-                        .iter()
-                        .map(ToString::to_string),
-                );
-                lines.extend(self.of_the_error_rules(workspace, &Holding::as_listed(workspace))?);
+            Check::Errors(rule) => {
+                let mut lines = Vec::new();
+                if rule == ErrorRule::WrappedErrors {
+                    lines.extend(
+                        let_off::violations(workspace)
+                            .iter()
+                            .map(ToString::to_string),
+                    );
+                    let in_older = ErrorRule::found_by_all(workspace, &Holding::older(workspace))?;
+                    lines.extend(
+                        let_off::keeping_the_rules(workspace, &in_older)
+                            .iter()
+                            .map(ToString::to_string),
+                    );
+                }
+                let found = rule
+                    .found(workspace, &Holding::as_listed(workspace))
+                    .map_err(|error| error.to_string())?;
+                lines.extend(found.into_iter().map(|found| found.line));
                 Ok(lines)
-            }
-            Check::DynErrors
-            | Check::ExhaustiveErrors
-            | Check::ErrorFields
-            | Check::ErrorMessages
-            | Check::ErrorConversions => {
-                self.of_the_error_rules(workspace, &Holding::as_listed(workspace))
             }
             Check::TestSupport => Ok(lines(&test_support::violations(workspace))),
             Check::CiParity => {
@@ -171,57 +181,49 @@ impl Check {
     }
 }
 
-impl Check {
-    /// The checks of the error rules.
-    const ERROR_RULES: [Check; 6] = [
-        Check::WrappedErrors,
-        Check::DynErrors,
-        Check::ExhaustiveErrors,
-        Check::ErrorFields,
-        Check::ErrorMessages,
-        Check::ErrorConversions,
+impl ErrorRule {
+    const ALL: [ErrorRule; 6] = [
+        ErrorRule::WrappedErrors,
+        ErrorRule::DynErrors,
+        ErrorRule::ExhaustiveErrors,
+        ErrorRule::ErrorFields,
+        ErrorRule::ErrorMessages,
+        ErrorRule::ErrorConversions,
     ];
 
     /// What every check of the error rules finds in the crates that `holding` holds.
-    fn error_rules(workspace: &Workspace, holding: &Holding<'_>) -> Result<Vec<String>, String> {
+    fn found_by_all(workspace: &Workspace, holding: &Holding<'_>) -> Result<Vec<Found>, String> {
         let mut found = Vec::new();
-        for check in Check::ERROR_RULES {
-            found.extend(check.of_the_error_rules(workspace, holding)?);
+        for rule in ErrorRule::ALL {
+            found.extend(
+                rule.found(workspace, holding)
+                    .map_err(|error| error.to_string())?,
+            );
         }
         Ok(found)
     }
 
-    /// What this check of the error rules finds in the crates that `holding` holds, each line starting with its path.
-    /// Any other check finds nothing.
-    fn of_the_error_rules(
+    /// What this check finds in the crates that `holding` holds, each with the file it is about.
+    fn found(
         self,
         workspace: &Workspace,
         holding: &Holding<'_>,
-    ) -> Result<Vec<String>, String> {
-        let reason = |error: SourceError| error.to_string();
+    ) -> Result<Vec<Found>, SourceError> {
         Ok(match self {
-            Check::WrappedErrors => {
-                lines(&wrapped_errors::violations(workspace, holding).map_err(reason)?)
+            ErrorRule::WrappedErrors => {
+                Found::all(&wrapped_errors::violations(workspace, holding)?)
             }
-            Check::DynErrors => lines(&dyn_errors::violations(workspace, holding).map_err(reason)?),
-            Check::ExhaustiveErrors => {
-                lines(&exhaustive_errors::violations(workspace, holding).map_err(reason)?)
+            ErrorRule::DynErrors => Found::all(&dyn_errors::violations(workspace, holding)?),
+            ErrorRule::ExhaustiveErrors => {
+                Found::all(&exhaustive_errors::violations(workspace, holding)?)
             }
-            Check::ErrorFields => {
-                lines(&error_fields::violations(workspace, holding).map_err(reason)?)
+            ErrorRule::ErrorFields => Found::all(&error_fields::violations(workspace, holding)?),
+            ErrorRule::ErrorMessages => {
+                Found::all(&error_messages::violations(workspace, holding)?)
             }
-            Check::ErrorMessages => {
-                lines(&error_messages::violations(workspace, holding).map_err(reason)?)
+            ErrorRule::ErrorConversions => {
+                Found::all(&error_conversions::violations(workspace, holding)?)
             }
-            Check::ErrorConversions => {
-                lines(&error_conversions::violations(workspace, holding).map_err(reason)?)
-            }
-            Check::WorkspaceRules
-            | Check::CrateNames
-            | Check::SansIo
-            | Check::Dependencies
-            | Check::TestSupport
-            | Check::CiParity => Vec::new(),
         })
     }
 }

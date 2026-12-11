@@ -15,12 +15,12 @@
 
 use std::collections::BTreeSet;
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use syn::Attribute;
 
 use crate::error_types::{self, ErrorType};
-use crate::let_off::Holding;
+use crate::let_off::{Holding, InFile};
 use crate::source::{self, SourceError, SourceFile};
 use crate::workspace::Workspace;
 
@@ -85,6 +85,12 @@ pub struct NonExhaustiveError {
     path: PathBuf,
     line: usize,
     holder: String,
+}
+
+impl InFile for NonExhaustiveError {
+    fn path(&self) -> &Path {
+        &self.path
+    }
 }
 
 impl fmt::Display for NonExhaustiveError {
