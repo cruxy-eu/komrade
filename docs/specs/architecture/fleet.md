@@ -195,7 +195,7 @@ They are the fleet's own work, and [the plan](../plan.md) lists them only where 
    Review needs nothing more of it: a pull request is the same wherever its session runs.
    A daemon asks every machine it added, and keeps the last report of each.
 2. **The fleet view.**
-   The merged reports, served to clients as [the sessions feature](control-plane.md#sessions-later).
+   The merged reports, served to clients as [the sessions feature](control-plane.md#sessions).
 3. **Sessions on other machines.**
    `komrade session start --on <machine>` starts a session there, and a machine refuses a start beyond its capacity.
 4. **Attach from anywhere.**

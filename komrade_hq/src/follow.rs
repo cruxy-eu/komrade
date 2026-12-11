@@ -1,5 +1,5 @@
-//! The tasks that do what the state asks of review: they follow the inbox for the head that counts and the stream
-//! of the change that the window looks at, and send its operations.
+//! The tasks that do what the state asks of the daemon: they follow the inbox for the head that counts and the
+//! stream of the change that the window looks at, send the operations of review, and ask the sessions to open one.
 //!
 //! They run on a Tokio runtime of their own thread, because the control plane's client speaks on Tokio and the
 //! window runs on gpui. Two channels join the two: effects go in, and inputs come out, each with its moment.
@@ -20,6 +20,7 @@ use komrade_review_client::{
     ChangeName, ChangeStream, CountedInboxStream, MarkRead, Refresh, ReviewClient, Timestamp,
     Unread,
 };
+use komrade_sessions_client::{OpenSession, SessionsClient};
 use tokio::sync::mpsc as from_the_window;
 use tokio::task::JoinHandle;
 
@@ -93,23 +94,32 @@ pub fn start(
         .or_raise(|| FollowError::Unavailable)?;
     let (effects, asked) = from_the_window::unbounded_channel();
     let (arrived, inputs) = to_the_window::unbounded();
-    let review = client(&configuration).or_raise(|| FollowError::Unavailable)?;
+    let clients = clients(&configuration).or_raise(|| FollowError::Unavailable)?;
     std::thread::Builder::new()
         .name("review".to_owned())
-        .spawn(move || runtime.block_on(serve(review, configuration, asked, arrived)))
+        .spawn(move || runtime.block_on(serve(clients, configuration, asked, arrived)))
         .or_raise(|| FollowError::Unavailable)?;
     Ok((Effects { sender: effects }, inputs))
 }
 
-fn client(configuration: &FollowConfiguration) -> exn::Result<ReviewClient, ControlClientError> {
+/// The features of the daemon that the app speaks to, over one client of its control plane.
+struct Clients {
+    review: ReviewClient,
+    sessions: SessionsClient,
+}
+
+fn clients(configuration: &FollowConfiguration) -> exn::Result<Clients, ControlClientError> {
     let control = ControlClient::new(ControlClientConfiguration::new(&configuration.socket))?;
-    Ok(ReviewClient::new(control))
+    Ok(Clients {
+        review: ReviewClient::new(control.clone()),
+        sessions: SessionsClient::new(control),
+    })
 }
 
 /// Does every effect that comes in, until the window lets go of its end.
 /// The inbox is followed by one stream at a time, and so is the change that the window looks at.
 async fn serve(
-    review: ReviewClient,
+    Clients { review, sessions }: Clients,
     configuration: FollowConfiguration,
     mut asked: from_the_window::UnboundedReceiver<Effect>,
     arrived: to_the_window::UnboundedSender<Arrived>,
@@ -169,6 +179,25 @@ async fn serve(
             Effect::Keep(_) => {
                 // The window keeps its settings itself: it hands this task nothing to keep.
                 tracing::error!("the tasks that reach review were handed settings to keep");
+            }
+            Effect::OpenSession { session } => {
+                let sessions = sessions.clone();
+                tokio::spawn(async move {
+                    match sessions
+                        .open_session(OpenSession {
+                            id: session.clone(),
+                        })
+                        .await
+                    {
+                        Ok(Ok(_)) => {}
+                        Ok(Err(refused)) => {
+                            tracing::warn!(%session, "the session was not opened: {refused}")
+                        }
+                        Err(error) => {
+                            tracing::warn!(%session, "the daemon was not asked to open a session: {error:?}")
+                        }
+                    }
+                });
             }
             Effect::Refresh => {
                 let review = review.clone();

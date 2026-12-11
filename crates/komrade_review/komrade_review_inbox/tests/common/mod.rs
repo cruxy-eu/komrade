@@ -267,7 +267,7 @@ fn write_row(f: &mut fmt::Formatter<'_>, row: &Row, depth: usize) -> fmt::Result
     }
     for attachment in &row.attachments {
         match attachment {
-            Attachment::Session { id } => write!(f, " | session {id}")?,
+            Attachment::Session { id, name } => write!(f, " | session {name} ({id})")?,
             Attachment::Worktree { path } => write!(f, " | worktree {}", path.display())?,
             Attachment::Branch { change, base } => {
                 write!(f, " | branch {}", change.branch)?;

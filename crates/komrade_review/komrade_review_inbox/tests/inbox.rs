@@ -273,6 +273,7 @@ fn a_row_under_another_is_listed_under_the_branch_of_the_stack_that_it_names() {
         attachments: [
             vec![Attachment::Session {
                 id: SessionId::from("a1b2c3d4"),
+                name: "widgets/one".to_owned(),
             }],
             scene.worktree(&widgets, "feature/one").attachments,
         ]
@@ -313,7 +314,7 @@ fn a_row_under_another_is_listed_under_the_branch_of_the_stack_that_it_names() {
 Sessions: current at 2026-11-30T09:00:00Z
 Example: current at 2026-11-30T09:00:00Z
 acme/widgets (project:widgets)
-  feature/one | session a1b2c3d4 | worktree /work/widgets/feature/one | branch feature/one onto main | pr #1 | stack 1/2
+  feature/one | session widgets/one (a1b2c3d4) | worktree /work/widgets/feature/one | branch feature/one onto main | pr #1 | stack 1/2
     feature/two | branch feature/two onto feature/one | stack 2/2
       an agent | branch feature/two onto feature/one | stack 2/2
     a note

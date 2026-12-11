@@ -170,6 +170,14 @@ pub struct StackView {
     pub size: u32,
 }
 
+/// A session of a row, which a click or `T` opens.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionView {
+    pub id: SessionId,
+    /// The name of its tmux session, or its ID when its source said none.
+    pub name: String,
+}
+
 /// Everything about the selected row on one line.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Strip {
@@ -187,7 +195,7 @@ pub struct Strip {
     pub branch: Option<BranchView>,
     /// The place of its branch in its stack.
     pub stack: Option<StackView>,
-    pub session: Option<SessionId>,
+    pub session: Option<SessionView>,
     /// The path of its worktree.
     pub worktree: Option<String>,
     pub badges: Vec<String>,
@@ -305,7 +313,7 @@ fn draw(row: &Row, guides: &[Guide], selected: Option<&str>, rows: &mut Vec<RowV
             .map(|pull_request| pull_request.title.clone()),
         badges: row.badges.clone(),
         outside: false,
-        session: row.session().cloned(),
+        session: row.session().map(|(id, _)| id.clone()),
         checks: pull_request
             .and_then(|pull_request| checks(pull_request.checks).map(|checks| checks.mark)),
     });
@@ -375,7 +383,10 @@ fn strip(row: &Row) -> Strip {
         stack: row
             .stack()
             .map(|(position, size)| StackView { position, size }),
-        session: row.session().cloned(),
+        session: row.session().map(|(id, name)| SessionView {
+            id: id.clone(),
+            name: name.map_or_else(|| id.to_string(), str::to_owned),
+        }),
         worktree: row.worktree().map(str::to_owned),
         badges: row.badges.clone(),
     }

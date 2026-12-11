@@ -1,16 +1,21 @@
 //! The strip: everything about the selected row that is not code, on one line.
 
+use std::rc::Rc;
+
 use gpui::{Div, FontWeight, IntoElement, div, prelude::*, px};
 use komrade_hq_theme::bits::{prop, toned_prop};
 use komrade_hq_theme::{Icon, Theme};
 use komrade_review_api::Concern;
 
+use super::Run;
 use super::list::{checks_icon, row_icon};
+use crate::state::InboxCommand;
 use crate::view::{ChecksMark, ChecksView, Strip};
 use crate::words;
 
 /// The strip of the selected row, or an empty one while no row is selected.
-pub fn strip(strip: Option<&Strip>, theme: &Theme) -> impl IntoElement + use<> {
+/// A click on its session opens that session, through `run`.
+pub fn strip(strip: Option<&Strip>, theme: &Theme, run: &Run) -> impl IntoElement + use<> {
     let bar = div()
         .h(px(46.))
         .flex_none()
@@ -65,7 +70,9 @@ pub fn strip(strip: Option<&Strip>, theme: &Theme) -> impl IntoElement + use<> {
                 .map(|badge| prop(theme).child(badge.clone())),
         )
         .children(strip.session.as_ref().map(|session| {
+            let run = Rc::clone(run);
             div()
+                .id("open-session")
                 .flex()
                 .flex_none()
                 .items_center()
@@ -77,8 +84,11 @@ pub fn strip(strip: Option<&Strip>, theme: &Theme) -> impl IntoElement + use<> {
                 .text_color(theme.text_2)
                 .font_family(theme.mono.clone())
                 .text_size(theme.fine_size)
+                .cursor_pointer()
+                .hover(|style| style.bg(theme.hover).text_color(theme.text))
+                .on_click(move |_, window, cx| run(InboxCommand::OpenSession, window, cx))
                 .child(Icon::Session.in_colour(theme.muted))
-                .child(session.to_string())
+                .child(session.name.clone())
         }))
         .children(strip.author.as_ref().and_then(|author| {
             (strip.concern != Some(Concern::OpenedByMe)).then(|| {

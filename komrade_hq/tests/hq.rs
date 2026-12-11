@@ -444,6 +444,45 @@ fn a_key_runs_the_command_of_the_feature_that_binds_it_and_is_text_in_the_search
 }
 
 #[test]
+fn choosing_the_session_of_a_row_asks_the_tasks_to_open_it() {
+    let session = komrade_kernel::SessionId::from("a1b2c3d4");
+
+    assert_eq!(
+        route(Event::Inbox(InboxEvent::SessionChosen(session.clone()))),
+        [Routed::Task(Effect::OpenSession { session })]
+    );
+}
+
+#[test]
+fn t_on_a_row_with_a_session_opens_that_session() {
+    let mut hq = over_the_fixtures();
+    let in_session = hq
+        .view()
+        .inbox
+        .groups
+        .iter()
+        .flat_map(|group| &group.rows)
+        .find(|row| row.session.is_some())
+        .map(|row| (row.id.clone(), row.session.clone()))
+        .expect("a row of the fixtures has a session");
+    let (row, session) = in_session;
+    hq.handle(
+        Input::Command(Command::Inbox(InboxCommand::SelectRow { row })),
+        morning(),
+    );
+
+    let command = hq.command_for("t").expect("T runs a command");
+    let effects = hq.handle(Input::Command(command), morning());
+
+    assert_eq!(
+        effects,
+        [Effect::OpenSession {
+            session: session.unwrap()
+        }]
+    );
+}
+
+#[test]
 fn no_key_is_bound_twice_where_the_keys_are() {
     let of_the_shell = komrade_hq_shell::KEYMAP.iter().map(|b| (b.key, b.focus));
     let of_the_inbox = komrade_hq_inbox::KEYMAP.iter().map(|b| (b.key, b.focus));

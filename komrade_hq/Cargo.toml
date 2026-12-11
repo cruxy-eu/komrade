@@ -27,7 +27,9 @@ komrade_control_client.workspace = true
 komrade_hq_change.workspace = true
 komrade_hq_inbox.workspace = true
 komrade_hq_shell.workspace = true
+komrade-kernel.workspace = true
 komrade_review_client.workspace = true
+komrade_sessions_client.workspace = true
 serde.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["rt", "sync", "time"] }
@@ -38,11 +40,11 @@ tracing.workspace = true
 # The tests follow review as `komrade-dev` serves it: mounted on a control server, over parts in memory.
 komrade_control_api.workspace = true
 komrade_control_server.workspace = true
-komrade-kernel.workspace = true
 komrade_review.workspace = true
 komrade_review_inbox.workspace = true
 komrade_review_memory.workspace = true
 komrade_review_server.workspace = true
+komrade_sessions_server.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "net"] }
 

@@ -746,6 +746,9 @@ Delivers:
 It stands next to today's API and removes nothing.
 `komrade-api-spec`, `komrade-api-server`, `komrade-api-client`, the overview, the session picker and the menu bar item are not touched.
 
+Built ahead of the rest of this step: `komrade_sessions_api`, `komrade_sessions_server` and `komrade_sessions_client` with one operation, `open-session`, which `komrade-daemon` carries out with `komrade-machine` (`MachineSessions`) and mounts with `Control::with_sessions`.
+Their live state, the fleet view, holds nothing yet; `komrade_sessions`, the events and the place of `CheckoutReporter` are still to build.
+
 Depends on: 6.
 It can be built at any moment after that.
 
@@ -754,7 +757,7 @@ It can be built at any moment after that.
 Delivers:
 
 - The session of a change in the strip, with whether it is alive, from the stream of the sessions feature.
-- `T` opens the session of a change.
+- `T` opens the session of a change. Built: `T`, or a click on the session in the strip, asks the daemon to `open-session`, and the strip names the session by its tmux session, which the session attachment of a row carries.
 - `⇧T` sends my review to its session, a draft or a finished one: the app asks review for the text and asks the fleet to send it.
 - Starting a session that addresses the comments of a change that has none.
 

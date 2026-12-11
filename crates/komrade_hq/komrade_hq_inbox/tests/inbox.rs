@@ -4,7 +4,7 @@ use komrade_control_api::{Change, Revision, RunId, Snapshot, StreamMessage};
 use komrade_hq_inbox::{
     BranchView, ChangedIn, ChecksMark, ChecksView, DisplayOptions, Dot, Empty, Filter, Guide,
     InboxCommand, InboxEvent, InboxInput, InboxMessage, InboxState, InboxView, KEYMAP, LEFT_OUT,
-    LeftOut, RowIcon, RowView, SearchView, SelectedRow, Show, StackView, fixtures,
+    LeftOut, RowIcon, RowView, SearchView, SelectedRow, SessionView, Show, StackView, fixtures,
 };
 use komrade_hq_shell::{ChangeRef, Focus, RowId, UnreadCounts, command_for};
 use komrade_kernel::SessionId;
@@ -981,6 +981,7 @@ fn a_row_shows_what_it_has_attached_and_nothing_it_lacks() {
                 vec![
                     Attachment::Session {
                         id: session.clone(),
+                        name: None,
                     },
                     branch("feat/two", None),
                 ],
@@ -992,6 +993,7 @@ fn a_row_shows_what_it_has_attached_and_nothing_it_lacks() {
                 vec![
                     Attachment::Session {
                         id: session.clone(),
+                        name: None,
                     },
                     Attachment::PullRequest(passed),
                 ],
@@ -1079,6 +1081,7 @@ fn the_strip_says_everything_about_the_selected_row_on_one_line() {
             },
             Attachment::Session {
                 id: session.clone(),
+                name: Some("widgets/login".to_owned()),
             },
             branch("feat/login", Some("feat/auth")),
             Attachment::PullRequest(asked),
@@ -1127,7 +1130,13 @@ fn the_strip_says_everything_about_the_selected_row_on_one_line() {
             size: 3,
         })
     );
-    assert_eq!(strip.session, Some(session));
+    assert_eq!(
+        strip.session,
+        Some(SessionView {
+            id: session,
+            name: "widgets/login".to_owned(),
+        })
+    );
     assert_eq!(strip.worktree.as_deref(), Some("/work/widgets/login"));
     assert_eq!(strip.badges, ["new"]);
 
@@ -1148,6 +1157,93 @@ fn the_strip_says_everything_about_the_selected_row_on_one_line() {
     assert_eq!(
         (strip.stack, strip.session, strip.worktree, strip.badges),
         (None, None, None, Vec::new())
+    );
+}
+
+/// The group of [`LOGIN`], whose session is `session`, and [`SCRATCH`], which has none.
+fn login_in_session(session: Attachment) -> Vec<Group> {
+    let login = Row {
+        attachments: vec![session, branch("feat/login", None)],
+        ..row(LOGIN)
+    };
+    vec![group(
+        WIDGETS_GROUP,
+        "acme/widgets",
+        vec![login, row(SCRATCH)],
+    )]
+}
+
+#[test]
+fn the_strip_names_a_session_by_its_tmux_session_and_by_its_id_when_its_source_names_none() {
+    let id = SessionId::from("a1b2c3d4");
+    let name = |session: Attachment| {
+        let inbox = holding(login_in_session(session));
+        let strip = inbox.view().strip.clone().expect("a row is selected");
+        strip.session.map(|session| session.name)
+    };
+
+    let named = name(Attachment::Session {
+        id: id.clone(),
+        name: Some("gmq/main".to_owned()),
+    });
+    let unnamed = name(Attachment::Session {
+        id: id.clone(),
+        name: None,
+    });
+
+    assert_eq!(named.as_deref(), Some("gmq/main"));
+    assert_eq!(unnamed.as_deref(), Some("a1b2c3d4"));
+}
+
+#[test]
+fn opening_the_session_of_the_selected_row_chooses_it_and_a_row_without_one_opens_nothing() {
+    let id = SessionId::from("a1b2c3d4");
+    let mut inbox = holding(login_in_session(Attachment::Session {
+        id: id.clone(),
+        name: Some("widgets/login".to_owned()),
+    }));
+    assert_eq!(selected(inbox.view()), Some(LOGIN));
+
+    assert_eq!(
+        command(&mut inbox, InboxCommand::OpenSession),
+        [InboxEvent::SessionChosen(id)]
+    );
+
+    command(&mut inbox, InboxCommand::NextRow);
+    assert_eq!(selected(inbox.view()), Some(SCRATCH));
+    assert_eq!(command(&mut inbox, InboxCommand::OpenSession), []);
+}
+
+#[test]
+fn t_opens_the_session_and_its_hint_shows_while_the_selected_row_has_one() {
+    let caps = |inbox: &InboxState| -> Vec<&'static str> {
+        inbox
+            .hints(Focus::Commands)
+            .iter()
+            .flat_map(|hint| hint.keys.iter().copied())
+            .collect()
+    };
+    let mut inbox = holding(login_in_session(Attachment::Session {
+        id: SessionId::from("a1b2c3d4"),
+        name: None,
+    }));
+
+    assert_eq!(
+        command_for(&KEYMAP, "t", Focus::Commands),
+        Some(InboxCommand::OpenSession)
+    );
+    assert_eq!(
+        command_for(&KEYMAP, "t", Focus::Text),
+        None,
+        "T is a letter of a search"
+    );
+    assert_eq!(caps(&inbox), ["J", "K", "/", "T"]);
+
+    command(&mut inbox, InboxCommand::NextRow);
+    assert_eq!(
+        caps(&inbox),
+        ["J", "K", "/"],
+        "the selected row has no session"
     );
 }
 

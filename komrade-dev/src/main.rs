@@ -10,10 +10,12 @@ use komrade_events::MemoryBus;
 
 mod dev;
 mod review;
+mod sessions;
 mod workspace;
 
 use dev::{DevServer, seed_issues};
 use review::DevReview;
+use sessions::DevSessions;
 
 #[derive(Debug, Parser)]
 struct Args {
@@ -49,7 +51,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         DevReview::seeded(),
         MemoryBus::default(),
     )
-    .await?;
+    .await?
+    .with_sessions(DevSessions::seeded(dev::seeded_sessions()))?;
 
     // A separate socket from the real daemon's, so both can run side by side.
     let socket = match args.socket {

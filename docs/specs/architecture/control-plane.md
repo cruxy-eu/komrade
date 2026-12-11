@@ -19,7 +19,7 @@ It brings its own operations, its own errors and its own live state.
 | Feature | Serves | When |
 |---|---|---|
 | `review` | Changes, stacks, the inbox, marks and content, and later my reviews. See [review on the control plane](#review-on-the-control-plane). | First. |
-| `sessions` | The fleet view: machines, projects, worktrees and sessions. See [sessions, later](#sessions-later). | Later. |
+| `sessions` | Opening a session, and later the fleet view: machines, projects, worktrees and sessions. See [sessions](#sessions). | Opening a session is built. The fleet view later. |
 
 - **The plumbing is shared, and knows no feature.**
   `komrade_control_api`, `komrade_control_server` and `komrade_control_client` carry any feature the same way.
@@ -178,7 +178,8 @@ The daemon's TCP listener has no authentication, and review holds my reviews and
 Today's routes of `komrade-api-server` stay next to them, on both listeners, exactly as they are.
 The control server gives the daemon its routes as one router, which the daemon merges into the router of its Unix socket.
 Each mounted feature is routed by its name, so its paths win over a path of `komrade-api-server` with a parameter in the same place, such as `/api/sessions/{id}`.
-A feature that is not mounted is answered with `501` by a route with a parameter, unless such a path of `komrade-api-server` takes the request first: until `sessions` is mounted, `/api/sessions/stream` is answered by `komrade-api-server`.
+A feature that is not mounted is answered with `501` by a route with a parameter, unless such a path of `komrade-api-server` takes the request first.
+`sessions` is mounted next to `/api/sessions`, `/api/sessions/{id}` and `/api/sessions/{id}/open` of `komrade-api-server`: a session ID is never `operations` or `stream`, so the two never take each other's requests.
 The session picker, the CLI and the menu bar item go on using them.
 
 ### Operations over HTTP
@@ -344,6 +345,8 @@ flowchart LR
 The inbox is generic: a row has a name, a title, badges, rows under it and whatever is attached to it, and it needs nothing attached.
 An attachment says its `kind`, and a client reads one of a kind it does not know as unknown, so a newer daemon can attach more.
 An attachment is a thing: a worktree, a session, a branch, a pull request, the place of a branch in its stack.
+A session says its ID, and its `name`: what its tmux session is called, as tmux and the session picker show it, `gmq/main`.
+A daemon that names none sends no `name`, or `null`, and the app shows the ID.
 A message holds a whole group, because a stack is only right as a whole: a row that moves under another changes two trees at once.
 When the inbox changes, review's server sends one message for its sources when they are not the same, and one for each group that is not the same, by the name of the group, each under the next revision.
 Its state holds them all before the first goes out, so a snapshot never shows half of them.
@@ -501,15 +504,38 @@ GET /api/review/subjects/change/stream?repository=github.com%2Fcruxy-eu%2Fkomrad
 The live stream is not the [event bus](events.md).
 The stream carries review's state to its clients, and the bus carries what happened between features inside the daemon.
 
-## Sessions, later
+## Sessions
 
-The desktop app will want the fleet next to review: which session works on a change, whether it is alive, which machine it is on, and a way to open it or send it text.
+The desktop app wants the fleet next to review: which session works on a change, whether it is alive, which machine it is on, and a way to open it or send it text.
 That is the feature `sessions`, in `komrade_sessions_api`, `komrade_sessions_server` and `komrade_sessions_client`.
 
-| It serves | As |
+| It serves | As | Built |
+|---|---|---|
+| The [fleet view](../domains/fleet.md#fleet-view): machines, projects, worktrees and sessions | Its live state, followed. | Not yet: its snapshot is `{}`, and nothing of it changes. |
+| Opening a session | The operation `open-session`. | Yes. |
+| Sending a session text, starting one | Operations. | Not yet. |
+
+`open-session` names a session by its ID, and shows it in my terminal: the daemon opens it with `komrade-machine`, as `komrade session open` and the console do.
+The terminal that shows tmux switches to it, and the command of `[terminal] focus` brings that terminal to the front.
+A session whose tmux session is gone is started again in its worktree first.
+
+```json
+{ "operation": "open-session", "id": "a1b2c3d4" }
+```
+
+| Answer | Means |
 |---|---|
-| The [fleet view](../domains/fleet.md#fleet-view): machines, projects, worktrees and sessions | Its live state, followed. |
-| Opening a session, sending it text, starting one | Operations. |
+| `"shown"` | Its tmux session was there, and the terminal shows it. |
+| `"started"` | Its tmux session was gone, was started again, and the terminal shows it. |
+
+| Error | Means |
+|---|---|
+| `unknown-session` | No session of the daemon's machine has that ID. |
+| `worktree-gone` | Its worktree is gone, so there is nowhere to start it again. |
+| `not-started` | Its tmux session was gone and could not be started. |
+| `no-terminal` | No terminal shows tmux, so there is none to switch. |
+
+Which session works on a row, and what its tmux session is called, the app reads from review: a row has the session [attached](#the-live-state-of-review), `{ "kind": "session", "id": "a1b2c3d4", "name": "widgets/one" }`.
 
 - **It stands next to today's API, and replaces nothing.**
   `komrade-api-spec`, `komrade-api-server` and `komrade-api-client` stay, with `GET /api/overview`, `POST /api/polling`, `/api/machines` and the rest.

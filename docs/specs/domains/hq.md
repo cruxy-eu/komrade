@@ -25,7 +25,7 @@ It holds what I look at, and this document describes that: the concepts of the a
 |---|---|
 | **Title bar** | Where the selection is, the [refresh](#connection) button, and how the stream of review stands. |
 | **Inbox** | The [inbox](changes.md#inbox) of review, as a narrow list. There is no other navigation. |
-| **Strip** | Everything about the selected change that is not code, on one line: the number, the title and the state of its pull request, whether it is a draft, its checks and whether that is old, its branch and its base, and its position in its stack. Later, its session and my last verdict. |
+| **Strip** | Everything about the selected change that is not code, on one line: the number, the title and the state of its pull request, whether it is a draft, its checks and whether that is old, its branch and its base, its position in its stack, and its session by the name of its tmux session. Later, whether that session is alive, and my last verdict. |
 | **File tree** | The files of the change, new ones first, with what is viewed. |
 | **Code** | The [diff](reviewing.md#diff) of one file, or of [every file](#every-file) one after the other. It gets all the room that is left. |
 | **Overview** | The description, the stack and the timeline. It slides over the code and goes away again. |
@@ -144,6 +144,17 @@ The choice is a [setting](#settings), kept in `hq.toml`.
 `N`, `P` and the hints still work while it is hidden.
 The dropdown of a hidden file tree in the strip is not built yet.
 
+## The session of a change
+
+The strip names the session of the selected row as tmux and the session picker name it, `widgets/one` or `gmq/main`, and never by its ID.
+A daemon that says no name has the ID shown instead.
+
+- **`T` or a click on it opens that session in my terminal.**
+  The app asks the [sessions](../architecture/control-plane.md#sessions) of the daemon to open it, and the daemon opens it as `komrade session open` does: the terminal that shows tmux switches to it, and `[terminal] focus` of my config brings that terminal to the front.
+  A session whose tmux session is gone is started again in its worktree first.
+- **A row without a session opens nothing**, and the hint `T` is shown only while the selected row has one.
+- **Opening is not undone**: it changes nothing that the app holds.
+
 ## The inbox list
 
 The app arranges what the inbox hands it: it orders the items, and leaves out the ones a filter does not keep.
@@ -153,7 +164,7 @@ An item is a row of a group, with everything under it, and it is judged whole.
 Inbox   Unread 3   All 4                          ⌕  ≡     ≡ is Display options. It is lit while it leaves something out.
 
 acme/widgets                                               the group with the newest item comes first
-  one · session a1b2 · #12                    ● 2    3 min   the agent just committed
+  one · session · #12                         ● 2    3 min   the agent just committed
       #11 the branch below it                 1/2            its stack moves with it, whole
   two · #14 draft                             ●      2 h
   #15 asks for my review                      ●      yesterday   a change with no checkout
@@ -278,7 +289,7 @@ It is one search field over three kinds of entries, in this order:
 
 | Kind | Entries |
 |---|---|
-| **Actions** | What I can do with the selected change: mark it seen, mark it unread, open it on its forge. Later: review, approve, request changes, open its session, send the review to its session, and merge it. |
+| **Actions** | What I can do with the selected change: mark it seen, mark it unread, open it on its forge, open its session. Later: review, approve, request changes, send the review to its session, and merge it. |
 | **Changes** | Every change of the inbox, to go to. |
 | **Go to** | Places to go: a view of the inbox such as *Needs my review*, a panel, the settings. |
 
@@ -452,7 +463,7 @@ The app holds it as features, each a crate of its own that has its state and the
 
 | Feature | Crate | Holds |
 |---|---|---|
-| **The inbox** | `komrade_hq_inbox` | The rows of the inbox as a list in the order of their last activity, the selection, the search, `Unread` and `All`, the filters of Display options with what they leave out, and the strip of the selected row. |
+| **The inbox** | `komrade_hq_inbox` | The rows of the inbox as a list in the order of their last activity, the selection, the search, `Unread` and `All`, the filters of Display options with what they leave out, the strip of the selected row, and the choice to open its session. |
 | **The change** | `komrade_hq_change` | What the selected row changes: its files as a tree, the file I am at, and the diff of that file in one column or two. |
 
 What belongs to no feature is the shell, `komrade_hq_shell`: which screen is in front, where the keys are, and the state of the connection of each stream.

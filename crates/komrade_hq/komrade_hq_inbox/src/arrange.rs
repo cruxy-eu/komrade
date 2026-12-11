@@ -87,7 +87,8 @@ pub(crate) trait Attached {
     /// The change it names: the repository and the branch that are attached to it. A row that names no branch
     /// names no change.
     fn change_ref(&self) -> Option<ChangeRef>;
-    fn session(&self) -> Option<&SessionId>;
+    /// The session it names, with the name of its tmux session when its source said one.
+    fn session(&self) -> Option<(&SessionId, Option<&str>)>;
     fn worktree(&self) -> Option<&str>;
     /// The branch it names, and the branch that one is compared with.
     fn branch(&self) -> Option<(&str, Option<&str>)>;
@@ -119,11 +120,11 @@ impl Attached for Row {
             })
     }
 
-    fn session(&self) -> Option<&SessionId> {
+    fn session(&self) -> Option<(&SessionId, Option<&str>)> {
         self.attachments
             .iter()
             .find_map(|attachment| match attachment {
-                Attachment::Session { id } => Some(id),
+                Attachment::Session { id, name } => Some((id, name.as_deref())),
                 _ => None,
             })
     }

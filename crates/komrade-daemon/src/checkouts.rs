@@ -53,6 +53,8 @@ struct Watch {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct LivingSession {
     id: SessionId,
+    /// The name of its tmux session, as tmux and the session picker show it.
+    name: String,
     /// The worktree it lives in, as the workspace cache names it.
     worktree: PathBuf,
     /// The branch it was started on.
@@ -176,6 +178,7 @@ fn living(entry: &SessionEntry) -> Option<LivingSession> {
     let worktree = session.path.canonicalize().ok()?;
     Some(LivingSession {
         id: session.id.clone(),
+        name: session.pty_name().to_string(),
         worktree,
         branch: session.branch.clone(),
         started_from: session.source_branch.clone(),
@@ -304,6 +307,7 @@ fn rows(
             let mut attachments = vec![Attachment::Worktree { path: path.clone() }];
             attachments.extend(living.iter().map(|session| Attachment::Session {
                 id: session.id.clone(),
+                name: session.name.clone(),
             }));
             attachments.extend(branch(worktree, &living, repositories));
             let (group, title) = match project {
@@ -452,6 +456,7 @@ mod tests {
     fn session(id: &str, worktree: &str) -> LivingSession {
         LivingSession {
             id: SessionId::from(id),
+            name: format!("widgets/{id}"),
             worktree: PathBuf::from(worktree),
             branch: "feature/one".to_owned(),
             started_from: Some("main".to_owned()),
@@ -523,6 +528,7 @@ mod tests {
                         },
                         Attachment::Session {
                             id: SessionId::from(SESSION),
+                            name: format!("widgets/{SESSION}"),
                         },
                         attached_branch("feature/one", Some("main")),
                     ],
@@ -719,6 +725,7 @@ mod tests {
                 },
                 Attachment::Session {
                     id: SessionId::from(SESSION),
+                    name: format!("widgets/{SESSION}"),
                 },
                 attached_branch("feature/other", None),
             ]
@@ -738,6 +745,33 @@ mod tests {
         );
 
         assert_eq!(repositories(&workspace, with_one_that_is_gone), known());
+    }
+
+    #[test]
+    fn a_session_is_named_as_its_tmux_session_is_and_by_its_worktree_without_one() {
+        let worktree = tempfile::tempdir().unwrap();
+        let path = worktree.path().join("one");
+        std::fs::create_dir(&path).unwrap();
+        let started = || {
+            komrade_machine::Session::builder()
+                .id(SESSION)
+                .path(&path)
+                .branch("feature/one")
+                .prompt("one")
+        };
+        let entry = |session| SessionEntry {
+            session,
+            checks: Vec::new(),
+        };
+
+        let named = living(&entry(started().pty_name("gmq/one").build())).unwrap();
+        let unnamed = living(&entry(started().build())).unwrap();
+
+        assert_eq!(named.name, "gmq/one");
+        assert_eq!(
+            unnamed.name, "one",
+            "a session without a tmux name of its own is named by its worktree"
+        );
     }
 
     #[test]

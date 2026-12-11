@@ -185,7 +185,7 @@ It does not know what a pull request is.
 A feature brings its own operations, its own errors and its own state, and the control plane treats them all the same.
 
 Review is the first feature.
-The fleet becomes the second, when the fleet view is [served on the control plane](../architecture/control-plane.md#sessions-later).
+The fleet becomes the second, when the fleet view is [served on the control plane](../architecture/control-plane.md#sessions).
 
 ### The daemon mounts, and decides nothing
 

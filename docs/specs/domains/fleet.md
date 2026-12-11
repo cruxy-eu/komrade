@@ -151,7 +151,7 @@ flowchart LR
 
 Today a daemon knows one machine, its own.
 Its [overview](../architecture/fleet.md#worktrees-projects-and-the-overview), `GET /api/overview`, serves that to the session picker, and stays exactly as it is.
-The fleet view comes next to it, as a feature on the control plane with a live stream, [later](../architecture/control-plane.md#sessions-later).
+The fleet view comes next to it, as a feature on the control plane with a live stream, [later](../architecture/control-plane.md#sessions).
 Reports from other machines come with [the fleet's own work](../architecture/fleet.md#what-is-still-to-build).
 
 ## Aggregates

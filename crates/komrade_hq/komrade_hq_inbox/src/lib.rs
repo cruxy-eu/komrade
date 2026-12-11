@@ -10,7 +10,7 @@
 //! |---|---|
 //! | [`InboxState`] | The inbox of one window. |
 //! | [`InboxInput`], [`InboxCommand`] | What reaches it: a message of review, and what I did. |
-//! | [`InboxEvent`], [`SelectedRow`] | What happened in it: the selection came to another row, the keys went into the search field or left it, a line of Display options changed. |
+//! | [`InboxEvent`], [`SelectedRow`] | What happened in it: the selection came to another row, the keys went into the search field or left it, a line of Display options changed, I chose to open the session of the selected row. |
 //! | [`Filter`], [`DisplayOptions`], [`Show`], [`ChangedIn`] | `Unread` or `All`, and the lines of Display options, which the app keeps. |
 //! | [`InboxView`] | What the window shows: the inbox as groups of rows, the strip of the selected row, where the selection is. |
 //! | [`KEYMAP`] | Which key runs which command of the inbox, and where. |
@@ -57,5 +57,5 @@ pub use state::{
 };
 pub use view::{
     BranchView, ChecksMark, ChecksView, DisplayView, Dot, Empty, GroupView, Guide, InboxView,
-    LeftOut, RowIcon, RowView, SearchView, StackView, Strip,
+    LeftOut, RowIcon, RowView, SearchView, SessionView, StackView, Strip,
 };

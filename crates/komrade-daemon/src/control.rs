@@ -10,6 +10,8 @@ use komrade_control_server::{ControlPlane, ControlServerConfiguration, ControlSt
 use komrade_events::{Bus, ReceiveError, Subscription};
 use komrade_review::ReviewEvent;
 use komrade_review_server::{ReviewContext, ReviewEvents, ReviewServer};
+use komrade_sessions_api::Sessions;
+use komrade_sessions_server::{SessionsContext, SessionsServer};
 
 /// Every event that the daemon's bus carries: what each feature states, under the feature's name.
 ///
@@ -37,6 +39,8 @@ pub enum ControlError {
 /// The TCP listener has no authentication, and review holds my reviews, so no feature is served there.
 pub struct Control {
     plane: ControlPlane,
+    /// The run of the daemon, which every feature it mounts states its live state in.
+    run: RunId,
 }
 
 /// A control plane that mounts no feature, with the default configuration.
@@ -51,6 +55,7 @@ impl Control {
     pub fn new(configuration: ControlServerConfiguration) -> Self {
         Self {
             plane: ControlPlane::new(configuration),
+            run: RunId::from_random_bits(rand::random()),
         }
     }
 
@@ -77,10 +82,9 @@ impl Control {
             .subscribe()
             .await
             .or_raise(|| ControlError::BusUnreachable)?;
-        let run = RunId::from_random_bits(rand::random());
+        let Self { mut plane, run } = Self::new(configuration);
         let (review, events) = ReviewServer::start(context, run);
         let not_mounted = || ControlError::NotMounted { feature: "review" };
-        let mut plane = ControlPlane::new(configuration);
         plane.mount(review.clone()).or_raise(not_mounted)?;
         plane
             .mount_subject(review.inboxes())
@@ -88,7 +92,27 @@ impl Control {
         plane.mount_subject(review).or_raise(not_mounted)?;
         tokio::spawn(put_on_bus(events, Arc::clone(&bus)));
         tokio::spawn(follow_bus(subscription));
-        Ok(Self { plane })
+        Ok(Self { plane, run })
+    }
+
+    /// The same control plane, which also mounts the sessions over `sessions`: opening a session.
+    ///
+    /// The sessions state no event yet, so nothing of them goes on the bus.
+    ///
+    /// # Errors
+    ///
+    /// [`ControlError::NotMounted`] when the sessions are mounted already.
+    pub fn with_sessions<C: SessionsContext>(
+        mut self,
+        sessions: C,
+    ) -> exn::Result<Self, ControlError> {
+        let not_mounted = || ControlError::NotMounted {
+            feature: <Sessions as komrade_control_api::Feature>::NAME,
+        };
+        self.plane
+            .mount(SessionsServer::new(sessions, self.run))
+            .or_raise(not_mounted)?;
+        Ok(self)
     }
 
     /// The routes of the mounted features, for the router of the Unix socket, and what ends their live streams.
@@ -399,5 +423,75 @@ mod tests {
             wire::SourceStatus::Current { .. }
         ));
         assert_eq!(the_forge(&opened), the_forge(&told));
+    }
+
+    /// Sessions that open every one they are asked to.
+    struct Opening;
+
+    impl SessionsContext for Opening {
+        async fn open(
+            &self,
+            _: komrade_kernel::SessionId,
+        ) -> Result<komrade_sessions_api::Opened, komrade_sessions_api::OpenSessionError> {
+            Ok(komrade_sessions_api::Opened::Shown)
+        }
+    }
+
+    #[tokio::test]
+    async fn the_sessions_are_served_next_to_the_paths_of_todays_api_under_the_same_name() {
+        use axum::body::Body;
+        use axum::http::{Request, StatusCode};
+        use tower::ServiceExt;
+
+        let control = Control::default().with_sessions(Opening).unwrap();
+        let (control, _streams) = control.into_router();
+        // The paths of `komrade-api-server` under `/api/sessions`, which the session picker and the CLI use.
+        let today = Router::new()
+            .route("/api/sessions", axum::routing::get(|| async { "listed" }))
+            .route(
+                "/api/sessions/{id}",
+                axum::routing::delete(|| async { "removed" }),
+            )
+            .route(
+                "/api/sessions/{id}/open",
+                axum::routing::post(|| async { "opened" }),
+            );
+        let router = today.merge(control);
+        let answer = |request: Request<Body>| {
+            let router = router.clone();
+            async move { router.oneshot(request).await.unwrap() }
+        };
+
+        let open = answer(
+            Request::post("/api/sessions/operations")
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    r#"{ "operation": "open-session", "id": "a1b2c3d4" }"#,
+                ))
+                .unwrap(),
+        )
+        .await;
+        let listed = answer(Request::get("/api/sessions").body(Body::empty()).unwrap()).await;
+        let removed = answer(
+            Request::delete("/api/sessions/a1b2c3d4")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        let opened = answer(
+            Request::post("/api/sessions/a1b2c3d4/open")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+
+        assert_eq!(open.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(open.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        assert_eq!(&body[..], br#""shown""#);
+        for today in [listed, removed, opened] {
+            assert_eq!(today.status(), StatusCode::OK);
+        }
     }
 }
