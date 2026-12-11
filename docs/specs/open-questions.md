@@ -20,15 +20,6 @@ In the control plane a run is one life of a daemon, so the word is taken.
 It says what it is, and it fits a Komrade.
 The crate is `komrade_orchestration` either way, so only the type and the commands carry the name.
 
-#### The name of the archive
-
-The stores of a daemon were called the workspace: `komrade_workspace`, `komrade_workspace_sqlite`, `workspace.db`.
-A workspace is now the core unit, so the stores need another name.
-
-**Recommendation: the archive**: `komrade_archive`, `komrade_archive_sqlite`, `ArchiveContext`, `archive.db`.
-It is where a komrade keeps what it must not lose.
-[Step A2](plan.md#a2-names) renames them, and waits for this.
-
 #### The control plane over the mesh
 
 The specs said that the control plane stays on one machine, and that daemons speak `komrade-protocol` to each other.
@@ -304,6 +295,7 @@ Where one differs from a row of the older tables below, it holds, and [what they
 | A session can live without a workspace: in a workspace, in the home of a Komrade, or free, in a plain directory. The lobby is such a session of komrade's own. | Tom: "free sessions will usually just be terminal sessions". | [Its place](domains/sessions.md#its-place) |
 | A free session has no address and gets no mail. An agent can run in one, with a status, and nobody can write to it. | Tom decided. | [The free session](domains/sessions.md#the-free-session), [addresses](architecture/addresses.md) |
 | Each session is a tmux session of its own, named after its address with the factory first, `komrade/fix-inbox/claude` for `claude@komrade/fix-inbox`, and not a window of one tmux session for each workspace. Two panes of HQ on two windows of one tmux session would fight over its current window, and `C-b s` lists every session sorted by factory and workspace. | Tom decided. | [Session](domains/sessions.md#session), [tmux](architecture/fleet.md#tmux) |
+| The stores of a daemon are the archive: `komrade_archive`, `komrade_archive_sqlite`, `ArchiveContext`, `SqliteArchive` and `archive.db`, to which a daemon moves `workspace.db` once. | A workspace is now the core unit, so the stores needed another name. The archive is where a komrade keeps what it must not lose. Tom chose it. | [The archive](domains/reviewing.md#the-archive), [the archive context](architecture/crates.md#the-archive-context) |
 
 ### What these replace
 
@@ -313,6 +305,7 @@ Where one differs from a row of the older tables below, it holds, and [what they
 | The agent software factory waits, and its crates stay in the repository. | Orchestration and Komrades are the factory, in phases D and E, and the seven old crates leave in [step D6](plan.md#d6-the-old-factory-leaves). |
 | The mesh stays exactly as it is. | Its relay and its transport stay. Trust is proposed to become [one list](#one-trust-list). |
 | The fleet model is a sketch, and the work now is the control plane with reviews. | The fleet is designed: [the fleet](domains/fleet.md). |
+| One workspace context, `WorkspaceContext` in `komrade_workspace`, defines all stores, over `workspace.db`. | One archive context, `ArchiveContext` in `komrade_archive`, over `archive.db`. |
 | Reviews live in the workspace of the daemon I review on, as these specs recommended for several factories. | Proposed: at [the hub of the factory](#where-reviews-live), as Tom first said. |
 | The app has no terminal, and `T` switches my tmux client. | HQ has terminal panes. |
 | The sessions feature stands next to today's API, and `workspaces` replaces it. | `sessions` is a [feature of its own](domains/sessions.md), next to `workspaces`: its crates grow, and do not leave. It owns sessions, their agents, their status and their terminals. |

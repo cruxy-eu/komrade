@@ -170,7 +170,6 @@ Delivers:
 - The stores become the archive: `komrade_workspace` and `komrade_workspace_sqlite` are renamed to `komrade_archive` and `komrade_archive_sqlite`, with `ArchiveContext`, `SqliteArchive` and `archive.db`. A daemon moves its database file once.
 
 Depends on: A1b.
-The second part waits for [the name](open-questions.md#the-name-of-the-archive).
 
 ### A3. The fleet of one
 

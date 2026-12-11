@@ -32,7 +32,7 @@ The host, its roles and the mount belong to the [architecture](../architecture/R
 | **Agent** | An agent CLI, such as Claude Code or Codex, with a model and a brief, running in a session of any place, a free one too. A session has one or none. |
 | **Aggregate** | A set of things that change together and are kept together, behind one root. Everything outside names the root, and a store loads and saves whole roots. |
 | **Anchor** | What a thread keeps of the place it was written on: the commit, the file, the lines and their text. |
-| **Archive** | Where a daemon keeps what it must not lose: the stores of every feature, in SQLite for now. It was called the workspace. The name is proposed. |
+| **Archive** | Where a daemon keeps what it must not lose: the stores of every feature, in SQLite for now. It was called the workspace. |
 | **Attachment** | Something a row of the inbox is about: a session, a worktree, a branch, a pull request, the position of a branch in its stack. |
 | **Board** | The tasks of one factory, in columns: backlog, ready, working, review, done, failed. |
 | **Brief** | What an agent is started with, or a worker is handed: the task, its rules, and who to report to. |

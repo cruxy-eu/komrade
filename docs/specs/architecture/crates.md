@@ -379,15 +379,13 @@ A source of rows, today the daemon's `CheckoutReporter` and the features `worksp
 
 ### Archive
 
-In `crates/komrade_workspace/` today, and `crates/komrade_archive/` from [step A2](../plan.md#a2-names).
+In `crates/komrade_archive/`.
 See [the archive context](#the-archive-context).
 
 | Crate | Holds | Depends on |
 |---|---|---|
-| `komrade_workspace` | The archive context under the name it has today, `WorkspaceContext`: one trait that defines the stores of every feature, by requiring the stores trait of each. Review's is the first. It holds no store, no logic and no implementation. [Step A2](../plan.md#a2-names) renames it to `komrade_archive`. | `komrade_review` |
-| `komrade_workspace_sqlite` | The stores of a daemon in one SQLite database, under the name it has today: `SqliteWorkspace` over `workspace.db`. It implements the store contracts of each feature, one aggregate root at a time, and the tables of one feature know nothing of another's. [Step A2](../plan.md#a2-names) renames it to `komrade_archive_sqlite`. This crate does IO. | `komrade_workspace`, `komrade_review`, `komrade_kernel` |
 | `komrade_archive` | The [archive context](#the-archive-context): one trait that requires the stores trait of every feature that keeps something in a daemon's database: review, workspaces, the Walkie Talkie, orchestration, Komrades and the fleet. It holds no store, no logic and no implementation: it is the one place that says what a komrade keeps. | `komrade_review`, `komrade_workspaces`, `komrade_walkie_talkie`, `komrade_orchestration`, `komrade_komrades`, `komrade_fleet` |
-| `komrade_archive_sqlite` | The stores of a daemon in one SQLite database, `archive.db`, at the path it is handed. It implements the store contracts of each feature, one aggregate root at a time, and the tables of one feature know nothing of another's. Its `SqliteArchive` is the archive context over that database. It passes the conformance check of each feature in its tests. This crate does IO. | `komrade_archive`, `komrade_review`, `komrade_workspaces`, `komrade_walkie_talkie`, `komrade_orchestration`, `komrade_komrades`, `komrade_fleet`, `komrade_kernel` |
+| `komrade_archive_sqlite` | The stores of a daemon in one SQLite database, `archive.db`, at the path it is handed. It implements the store contracts of each feature, one aggregate root at a time, and the tables of one feature know nothing of another's. Its `SqliteArchive` is the archive context over that database. It moves the database a daemon kept before the archive had its name, `workspace.db`, to `archive.db` once. It passes the conformance check of each feature in its tests. This crate does IO. | `komrade_archive`, `komrade_review`, `komrade_workspaces`, `komrade_walkie_talkie`, `komrade_orchestration`, `komrade_komrades`, `komrade_fleet`, `komrade_kernel` |
 
 The journal is not in the archive: its entries are files, where `jq` and scripts find them.
 
@@ -432,14 +430,14 @@ None is rewritten: `komrade_session` and `komrade_machine`, which [step A4b](../
 
 | Crate | Holds | Depends on |
 |---|---|---|
-| `komrade_kernel` | The names that more than one district uses: `SessionId`, `MachineName`, `Repository`. [Step A2](../plan.md#a2-names) adds `FactoryName`, `WorkspaceName`, `SessionName`, `KomradeName` and the `Address` built from them, each a value object with its own error, and takes `SessionId` out once nothing names it. | — |
+| `komrade_kernel` | The names that more than one district uses: `SessionId`, `MachineName`, `Repository`, and, since [step A2](../plan.md#a2-names), `FactoryName`, `WorkspaceName`, `SessionName`, `KomradeName` and the [`Address`](addresses.md) built from them, each a value object with its own error. A name of a factory, a workspace, a session or a Komrade follows the grammar of addresses, so it holds no `/`, `@`, `.` or `:`. `SessionId` leaves once nothing names it. | — |
 | `kibernetika_apimachinery` | Kubernetes-like resources: the `Resource` trait, and the `ObjectMeta` every resource carries, with its deletion time and its finalizers. The resources of the fleet and of workspaces build on it. | — |
 | `kibernetika_controller_runtime` | Kubernetes-like controllers: the `Controller` trait, `run`, a level-triggered reconcile loop, and `Nudge`. The reconcile loop of each machine runs on it. This crate does IO. | — |
 | `komrade_git` | Git behind a contract: `GitBackend`, with gitoxide, and `GitClone` for the bare clones komrade keeps. It is the only crate that reads a repository. What `komrade_workspaces_git` needs for worktrees moves here from `komrade_machine`. This crate does IO. | — |
 | `komrade_github` | GitHub: the one crate where GitHub lives in komrade. The cache that the overview reads goes with the overview. This crate does IO. | — |
 | `komrade_pty` | A terminal runtime as a contract: `PtyBackend`, `Pty`, `PtyName`. It gains attaching to a session as a stream of bytes, and typing a line into one. This crate does IO. | — |
 | `komrade_tmux` | tmux behind that contract: the commands, `TmuxPtyBackend`, windows. It gains the same, over tmux. This crate does IO. | `komrade_pty` |
-| `komrade_dirs` | komrade's directories. It comes to name the archive, the journal, the homes of Komrades and the root of workspaces. This crate does IO. | — |
+| `komrade_dirs` | komrade's directories, and the database of the archive, `archive.db`, with where it was before, `workspace.db`. It comes to name the journal, the homes of Komrades and the root of workspaces. This crate does IO. | — |
 | `komrade_logging` | The setup of logging. This crate does IO. | — |
 
 ### Applications
@@ -448,8 +446,8 @@ None is rewritten: `komrade_session` and `komrade_machine`, which [step A4b](../
 
 | Crate | Holds | Depends on |
 |---|---|---|
-| `komrade` | The binary `komrade`: the CLI, and `komrade daemon`, which builds the real parts and runs the daemon. In the target its commands are [the CLI](../cli.md), each a call of a feature's client, `komrade daemon` builds every adapter and hands them to `komrade_host`, `komrade hook` is what an agent's hook runs, and it hosts the picker over `komrade_picker`. This crate does IO. | `komrade-daemon`, `komrade-api-client`, `komrade-net`, `komrade-session-picker`, `komrade-store-sqlite`, `komrade_control_server`, `komrade_events`, `komrade_review`, `komrade_review_server`, `komrade_review_git`, `komrade_review_github`, `komrade_workspace_sqlite`, `komrade_machine`, `komrade_session`, `komrade_git`, `komrade_github`, `komrade_pty`, `komrade_tmux`, `komrade_dirs`, `komrade_logging` |
-| `komrade_dev` | The binary `komrade-dev`, the development daemon: the same daemon over seeded parts in memory. In the target it seeds factories, workspaces, sessions, mail and a board. This crate does IO. | `komrade-daemon`, `komrade-api-server`, `komrade-api-spec`, `komrade-store-sqlite`, `komrade_control_server`, `komrade_events`, `komrade_review`, `komrade_review_inbox`, `komrade_review_memory`, `komrade_review_server`, `komrade_sessions_api`, `komrade_sessions_server`, `komrade_workspace`, `komrade_dirs`, `komrade_kernel`, `komrade_logging` |
+| `komrade` | The binary `komrade`: the CLI, and `komrade daemon`, which builds the real parts and runs the daemon. In the target its commands are [the CLI](../cli.md), each a call of a feature's client, `komrade daemon` builds every adapter and hands them to `komrade_host`, `komrade hook` is what an agent's hook runs, and it hosts the picker over `komrade_picker`. This crate does IO. | `komrade-daemon`, `komrade-api-client`, `komrade-net`, `komrade-session-picker`, `komrade-store-sqlite`, `komrade_control_server`, `komrade_events`, `komrade_review`, `komrade_review_server`, `komrade_review_git`, `komrade_review_github`, `komrade_archive_sqlite`, `komrade_machine`, `komrade_session`, `komrade_git`, `komrade_github`, `komrade_pty`, `komrade_tmux`, `komrade_dirs`, `komrade_logging` |
+| `komrade_dev` | The binary `komrade-dev`, the development daemon: the same daemon over seeded parts in memory. In the target it seeds factories, workspaces, sessions, mail and a board. This crate does IO. | `komrade-daemon`, `komrade-api-server`, `komrade-api-spec`, `komrade-store-sqlite`, `komrade_control_server`, `komrade_events`, `komrade_review`, `komrade_review_inbox`, `komrade_review_memory`, `komrade_review_server`, `komrade_sessions_api`, `komrade_sessions_server`, `komrade_archive`, `komrade_dirs`, `komrade_kernel`, `komrade_logging` |
 | `komrade_menubar` | The binary `komrade-menubar`, the macOS menu bar item. In the target it reads the health of the daemon and what needs me, through the control plane, and its switch for polling GitHub goes: nothing polls. This crate does IO. | `komrade-api-client`, `komrade_dirs` |
 
 ## Leaves
@@ -575,11 +573,11 @@ The first of the table is the inbox's: `komrade_review_inbox` declares it, and r
 | `PullRequestContent` | The forge's part of the content of a pull request: its description, its checks and its timeline. | The adapter of each forge. |
 | `Clones` | Fetch this head, from this address and this ref, with the branch it merges into, and say which commit it is compared with. The commits and the diff between this base and this head. How many commits this head holds that this commit does not. | `komrade_review_git`. `komrade_review_memory`, from the heads it is told to hold. |
 | `PullRequestMerge`, later | Merge this pull request. | The adapter of a forge that can. An adapter may leave it out. |
-| `ChangeMarksStore` | Load the marks of every change. Save the marks of this change. Remove them. | `komrade_workspace_sqlite`. `komrade_review_memory`, for as long as it lives. |
-| `DiffStore` | Load the diff of this state. Save this diff. Remove it. | `komrade_workspace_sqlite`. |
-| `KnownPullRequestsStore` | Load what every forge last said. Save what this one said. Remove it. | `komrade_workspace_sqlite`. `komrade_review_memory`, for as long as it lives. |
-| `KnownContentStore` | Load what a forge last said of this pull request. Save it. Remove it. | `komrade_workspace_sqlite`. |
-| `ReviewStore`, later | Load the review log of this change. Save it. Remove it. | `komrade_workspace_sqlite`. |
+| `ChangeMarksStore` | Load the marks of every change. Save the marks of this change. Remove them. | `komrade_archive_sqlite`. `komrade_review_memory`, for as long as it lives. |
+| `DiffStore` | Load the diff of this state. Save this diff. Remove it. | `komrade_archive_sqlite`. |
+| `KnownPullRequestsStore` | Load what every forge last said. Save what this one said. Remove it. | `komrade_archive_sqlite`. `komrade_review_memory`, for as long as it lives. |
+| `KnownContentStore` | Load what a forge last said of this pull request. Save it. Remove it. | `komrade_archive_sqlite`. |
+| `ReviewStore`, later | Load the review log of this change. Save it. Remove it. | `komrade_archive_sqlite`. |
 
 `LocalChanges`, which step 7 built to read the git state of each worktree, is not in this table: step 10 of the first plan removed it.
 
@@ -633,10 +631,9 @@ No forge hands over a diff, and no worktree is read for one.
 
 ### The archive context
 
-The archive was called the workspace, and its crates still are: `komrade_workspace` holds `WorkspaceContext`, and `komrade_workspace_sqlite` fills it.
-[Step A2](../plan.md#a2-names) renames them to `komrade_archive` and `komrade_archive_sqlite`, with `ArchiveContext`, `SqliteArchive` and `archive.db`.
-The name is [proposed](../open-questions.md#the-name-of-the-archive).
-This section describes the context as it is built, under the names it has today.
+The archive was called the workspace, until that word came to name the [core unit](../domains/workspaces.md#workspace).
+[Step A2](../plan.md#a2-names) renamed its crates to `komrade_archive` and `komrade_archive_sqlite`, with `ArchiveContext`, `SqliteArchive` and `archive.db`, as [Tom decided](../open-questions.md#by-tom-on-2026-12-11).
+A daemon moves its database from `workspace.db` to `archive.db` once, when it opens the archive.
 
 What komrade must not lose is kept in stores, and one context defines them all.
 It follows the workspace context of gaslightmq.
@@ -645,16 +642,16 @@ It follows the workspace context of gaslightmq.
 |---|---|---|
 | A store contract | The sans-IO crate of the feature that needs it: `ChangeMarksStore`, `DiffStore`, `KnownPullRequestsStore`, `KnownContentStore` and `ReviewStore` in `komrade_review`. | What the feature asks of one store, and the errors of that. Each works on one [aggregate root](../domains/changes.md#aggregates): it loads, saves and removes whole roots. |
 | The stores of one feature | The same crate: `ReviewStores`, one trait with an associated type for each store of review. | Everything review keeps. Review reaches its stores through it, and names no store. |
-| The workspace context | `komrade_workspace`: `WorkspaceContext`, one trait that requires the stores trait of every feature. | Everything a komrade keeps. A context that lacks a store does not compile. |
-| An implementation | `komrade_workspace_sqlite` for a database, `komrade_review_memory` for memory. | How a store keeps what it is handed. |
-| The choice | The binary. | Which implementation is behind each store: `komrade daemon` opens `SqliteWorkspace`, the context over one database, and `komrade-dev` writes its own, `DevWorkspace`, over the stores in memory. A test takes the stores in memory as review's stores. |
+| The archive context | `komrade_archive`: `ArchiveContext`, one trait that requires the stores trait of every feature. | Everything a komrade keeps. A context that lacks a store does not compile. |
+| An implementation | `komrade_archive_sqlite` for a database, `komrade_review_memory` for memory. | How a store keeps what it is handed. |
+| The choice | The binary. | Which implementation is behind each store: `komrade daemon` opens `SqliteArchive`, the context over one database, and `komrade-dev` writes its own, `DevArchive`, over the stores in memory. A test takes the stores in memory as review's stores. |
 
 - **A feature sees its own stores, and no other feature's.**
-  `komrade_review_server` is handed the context as review's `ReviewStores`, and does not depend on `komrade_workspace`.
+  `komrade_review_server` is handed the context as review's `ReviewStores`, and does not depend on `komrade_archive`.
   The factory will get the same context as its own stores trait, for its issues.
 - **The context requires, and holds nothing.**
   gaslightmq's context has one set of stores, which it hands out.
-  komrade's has the stores trait of each feature as a supertrait, because each feature takes the context as its own stores: `WorkspaceContext: ReviewStores`, with no method of its own.
+  komrade's has the stores trait of each feature as a supertrait, because each feature takes the context as its own stores: `ArchiveContext: ReviewStores`, with no method of its own.
   Whoever owns a type that has every store says that it is a context, in one line.
   `komrade_review_memory` cannot: it does not know the context, and has review's stores alone.
 - **A contract is a signature.**
@@ -665,13 +662,13 @@ It follows the workspace context of gaslightmq.
   The invariants of an aggregate are kept by its root, in the sans-IO crate.
   A store is handed a root that is right, and hands back what it was given.
   A root is made again from what was kept through the constructor of the root, so what a database holds cannot break an invariant.
-- **There is one workspace context for all stores.**
-  When factories come, their stores of issues and of counters become stores of `WorkspaceContext`.
-  `komrade-store-sqlite` is then folded into `komrade_workspace_sqlite`: one crate, and one SQLite database for each daemon.
+- **There is one archive context for all stores.**
+  When factories come, their stores of issues and of counters become stores of `ArchiveContext`.
+  `komrade-store-sqlite` is then folded into `komrade_archive_sqlite`: one crate, and one SQLite database for each daemon.
   Until then the two stand side by side, and neither depends on the other.
-- **A daemon has one workspace.**
+- **A daemon has one archive.**
   It holds what that daemon makes: my reviews and marks where I review, and the issues of the factories a daemon hosts.
-  Nothing copies a workspace to another daemon.
+  Nothing copies an archive to another daemon.
   Whether reviews should live next to the factory of their change instead is [open](../open-questions.md#where-reviews-live), and the answer changes which daemon keeps them, and no contract.
 
 ## The IO edge
@@ -683,7 +680,7 @@ The crates that do IO are async, and run on Tokio.
 | `komrade_control_server` | HTTP and WebSocket, on the listener it is handed. |
 | `komrade_control_client` | HTTP and WebSocket, over a Unix socket. |
 | `komrade_review_server` | One task, its channels and the system clock. |
-| `komrade_workspace_sqlite` | One database file. |
+| `komrade_archive_sqlite` | One database file. |
 | `komrade_events` | None outside its process: the bus in memory awaits its own channels. |
 | `komrade_review_client` | Nothing of its own: it calls `komrade_control_client`. |
 | `komrade_review_github` | GitHub through `komrade_github`. No timer. |
@@ -802,7 +799,7 @@ crates/
 ├── kibernetika_controller_runtime/
 ├── komrade-*/                        # the hyphenated crates that leave, until they go
 ├── komrade_agents/
-├── komrade_archive/                  # komrade_workspace/ until step A2
+├── komrade_archive/
 │   ├── komrade_archive/
 │   └── komrade_archive_sqlite/
 ├── komrade_control/

@@ -226,4 +226,3 @@ Decided:
 Open:
 
 - Proposed: [a mission belongs to one factory](../open-questions.md#a-mission-belongs-to-one-factory), so a Komrade that works for two holds one mission in each.
-- Proposed: [the name of the archive](../open-questions.md#the-name-of-the-archive), where its root is kept.

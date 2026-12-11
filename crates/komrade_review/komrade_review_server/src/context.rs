@@ -22,7 +22,7 @@ pub trait ReviewContext: Send + Sync + 'static {
     type Clones: Clones + 'static;
 
     /// The stores of review: what it keeps from one run to the next.
-    /// A daemon hands review its workspace context here, of which review sees its own stores.
+    /// A daemon hands review its archive context here, of which review sees its own stores.
     type Stores: ReviewStores + 'static;
 
     /// The sources of rows, each by the name it has in the inbox. There may be none.

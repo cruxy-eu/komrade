@@ -1,11 +1,11 @@
 [package]
-name = "komrade_workspace_sqlite"
+name = "komrade_archive_sqlite"
 version.workspace = true
 edition.workspace = true
 authors.workspace = true
 license.workspace = true
 rust-version.workspace = true
-description = "The stores of a workspace in one SQLite database, `workspace.db`"
+description = "The archive of a daemon: the stores of every feature in one SQLite database, `archive.db`"
 
 # The modules that hold values and decide, and never wait: `cargo xtask sans-io` holds them to that.
 [package.metadata.komrade]
@@ -16,7 +16,7 @@ chrono.workspace = true
 exn.workspace = true
 komrade_kernel.workspace = true
 komrade_review.workspace = true
-komrade_workspace.workspace = true
+komrade_archive.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

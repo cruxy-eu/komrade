@@ -368,7 +368,7 @@ The whole picture on one page. <b>Tom approved it on 2026-12-04</b>, so its choi
       <td>GitHub, for one pull request.</td><td>Seeded content, in memory.</td>
       <td class="st"><span class="g-p">○</span> step 21</td></tr>
     <tr class="p"><td>The stores: the last delivery, the marks</td>
-      <td><span class="mono">workspace.db</span>, SQLite.</td><td>Stores in memory: gone when it stops.</td>
+      <td><span class="mono">archive.db</span>, SQLite.</td><td>Stores in memory: gone when it stops.</td>
       <td class="st"><span class="g-p">○</span> steps 16, 17</td></tr>
     <tr><td>Review, its server task, the control plane, the event bus, HQ</td>
       <td colspan="2">The same code in both. <span class="mono">komrade-dev</span> listens on a socket of its own, <span class="mono">komrade-dev.sock</span>, and HQ is pointed at it with <span class="mono">--socket</span>, so both daemons can run side by side.</td>
@@ -543,7 +543,7 @@ The whole picture on one page. <b>Tom approved it on 2026-12-04</b>, so its choi
       <td><b>The ones that name me.</b> Or also the ones that name a team I am in, which fills the inbox with requests meant for whoever takes them.</td>
       <td>The ones that name me.</td><td class="st"><span class="g-b">■</span> built as "me"</td></tr>
     <tr id="J"><td class="st"><span class="g-c">◆ J</span></td><td>What does review know when the daemon starts again?</td>
-      <td><b>Nothing</b>: the inbox has rows and no pull request until GitHub answers. Or <b>the last delivery of each forge</b>, kept in <span class="mono">workspace.db</span>, shown with the moment it is as of, also when GitHub is down.</td>
+      <td><b>Nothing</b>: the inbox has rows and no pull request until GitHub answers. Or <b>the last delivery of each forge</b>, kept in <span class="mono">archive.db</span>, shown with the moment it is as of, also when GitHub is down.</td>
       <td>Keep the last delivery (step 16). The rows of a source are not kept: it states them again.</td><td class="st"><span class="g-p">○</span> today: nothing</td></tr>
     <tr id="K"><td class="st"><span class="g-c">◆ K</span></td><td>What makes a row unread, and who keeps that?</td>
       <td><b>New commits</b>, against a mark that review keeps. Or also comments and red checks. Or the notifications of a forge, which say nothing of what I did myself, and an agent under my login is me.</td>
@@ -621,7 +621,7 @@ const NODES = {
 
   srv:    { x: 658, y: 146, w: 176, h: 76, c: 'io', t: 'komrade_review_server', s: ['the one task that owns review:', 'follows each source,', 'carries out what review returns'] },
   core:   { x: 658, y: 240, w: 176, h: 246, c: 'sans', t: 'komrade_review', s: ['sans-IO: handle(input, now)', '', 'holds', '· the rows each source stated', '· the pull requests each', '  forge delivered', '· how many follow', '· the inbox it works out', '', '○ planned: which changes', '  are followed, their heads,', '  my marks'] },
-  store:  { x: 646, y: 530, w: 200, h: 54, c: 'io prop', t: 'workspace.db', s: ['the last delivery · my marks'], tag: '○ planned', dev: { t: 'Stores in memory', s: ['gone when it stops'] } },
+  store:  { x: 646, y: 530, w: 200, h: 54, c: 'io prop', t: 'archive.db', s: ['the last delivery · my marks'], tag: '○ planned', dev: { t: 'Stores in memory', s: ['gone when it stops'] } },
 
   ops:      { x: 966, y: 122, w: 176, h: 62, c: 'io', t: 'Operations', s: ['POST /api/review/operations', 'refresh'] },
   instream: { x: 966, y: 226, w: 176, h: 74, c: 'io', t: 'Inbox stream', s: ['GET /api/review/stream', 'snapshot · change · resync', 'counts its followers'] },

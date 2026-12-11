@@ -36,7 +36,7 @@ Every operation, every message and every event names it that way.
   A forge never hands over a diff.
 - **What a forge said is kept.**
   Review keeps the last answer of every forge in the [archive](reviewing.md#the-archive).
-  The archive was called the workspace, and [its name is proposed](../open-questions.md#the-name-of-the-archive).
+  The archive was called the workspace, and [was renamed](../open-questions.md#by-tom-on-2026-12-11).
   When the forge cannot be asked, the change keeps what was last known, and the inbox says how old that is.
 - **Review reads commits, and never a working tree.**
   An edit that is not committed is in no diff.

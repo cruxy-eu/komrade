@@ -1,6 +1,6 @@
-//! The stores of a workspace in one SQLite database, `workspace.db`.
+//! The archive of a daemon in one SQLite database, `archive.db`: where it keeps what it must not lose.
 //!
-//! [`SqliteWorkspace::open`] opens the database at the path it is handed, and is the workspace context of a
+//! [`SqliteArchive::open`] opens the database at the path it is handed, and is the archive context of a
 //! daemon over it: a store for each kind of aggregate root that a feature keeps.
 //!
 //! | Store | Fills | Keeps | In the table |
@@ -22,12 +22,12 @@
 //! This crate is part of the IO edge: it reads and writes one database file.
 //! What a root is as a document, and how one is read back, is sans-IO code, in `kept` and `kept_marks`.
 
+mod archive;
 mod change_marks;
 mod kept;
 mod kept_marks;
 mod known_pull_requests;
-mod workspace;
 
+pub use archive::{OpenArchiveError, SqliteArchive};
 pub use change_marks::SqliteChangeMarksStore;
 pub use known_pull_requests::SqliteKnownPullRequestsStore;
-pub use workspace::{OpenWorkspaceError, SqliteWorkspace};

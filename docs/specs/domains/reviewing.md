@@ -274,8 +274,7 @@ Reviews are the one thing in review that cannot be read again from somewhere els
 ## The archive
 
 The archive is where komrade keeps what it must not lose.
-It was called the workspace (`komrade_workspace`, `workspace.db`), and that word now names the [core unit](workspaces.md#workspace).
-The name archive is [proposed](../open-questions.md#the-name-of-the-archive).
+It was called the workspace (`komrade_workspace`, `workspace.db`), and that word now names the [core unit](workspaces.md#workspace), so [Tom renamed it](../open-questions.md#by-tom-on-2026-12-11): `komrade_archive`, `komrade_archive_sqlite` and `archive.db`, to which a daemon moves `workspace.db` once.
 For review that is five kinds of thing, each an [aggregate](#aggregates) behind a store of its own:
 
 | Store | Keeps one root for | The root holds |
@@ -424,7 +423,6 @@ Open, and written here as its recommendation says:
 
 - [Where reviews live.](../open-questions.md#where-reviews-live)
   This document keeps them at the hub of the factory of the change.
-- [The name of the archive.](../open-questions.md#the-name-of-the-archive)
 
 Open:
 

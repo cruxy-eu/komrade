@@ -22,6 +22,27 @@ pub struct ServeOpts {
     pub socket: PathBuf,
 }
 
+/// The listeners of a daemon, bound and not yet served: once it holds them, no other daemon runs next to it.
+pub struct Listeners {
+    tcp: TcpListener,
+    unix: UnixListener,
+}
+
+impl Listeners {
+    /// Binds `opts.listen` over TCP and `opts.socket` for the CLI.
+    ///
+    /// # Errors
+    ///
+    /// Fails when either cannot be bound, also when another daemon answers on the socket.
+    pub async fn bind(opts: &ServeOpts) -> io::Result<Self> {
+        let tcp = TcpListener::bind(opts.listen).await?;
+        tracing::info!("listening on {}", opts.listen);
+        let unix = bind_socket(&opts.socket)?;
+        tracing::info!("listening on {}", opts.socket.display());
+        Ok(Self { tcp, unix })
+    }
+}
+
 /// Serve the API over `ops` until the server stops: on
 /// `opts.listen` over TCP, and on `opts.socket` for the CLI.
 ///
@@ -36,6 +57,20 @@ pub async fn serve<S: ServerOps>(
     control: Control,
     listening: impl FnOnce(),
 ) -> io::Result<()> {
+    let listeners = Listeners::bind(&opts).await?;
+    listening();
+    serve_on(ops, listeners, control).await
+}
+
+/// Serve the API over `ops` on listeners that this daemon already holds, until the server stops.
+///
+/// What must not start while another daemon may be running, such as opening the archive, is done between
+/// [`Listeners::bind`] and this.
+pub async fn serve_on<S: ServerOps>(
+    ops: Arc<S>,
+    listeners: Listeners,
+    control: Control,
+) -> io::Result<()> {
     // Held while the daemon serves: letting go of it ends the live streams.
     let (control, _streams) = control.into_router();
     let owner = komrade_api_server::router(Arc::clone(&ops))
@@ -43,13 +78,10 @@ pub async fn serve<S: ServerOps>(
         .layer(TraceLayer::new_for_http());
     let anyone = komrade_api_server::public_router(ops).layer(TraceLayer::new_for_http());
 
-    let tcp = TcpListener::bind(opts.listen).await?;
-    tracing::info!("listening on {}", opts.listen);
-    let unix = bind_socket(&opts.socket)?;
-    tracing::info!("listening on {}", opts.socket.display());
-    listening();
-
-    tokio::try_join!(axum::serve(tcp, anyone), axum::serve(unix, owner))?;
+    tokio::try_join!(
+        axum::serve(listeners.tcp, anyone),
+        axum::serve(listeners.unix, owner)
+    )?;
     Ok(())
 }
 

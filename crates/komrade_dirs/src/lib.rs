@@ -116,8 +116,14 @@ impl KomradeDirs {
         self.config.join("hq.toml")
     }
 
-    /// The workspace of the daemon: the database in which komrade keeps what it must not lose.
-    pub fn workspace_database(&self) -> PathBuf {
+    /// The archive of the daemon: the database in which komrade keeps what it must not lose.
+    pub fn archive_database(&self) -> PathBuf {
+        self.data.join("archive.db")
+    }
+
+    /// Where the archive was kept before it had its name, as `workspace.db`: a daemon moves it to
+    /// [`archive_database`](Self::archive_database) once.
+    pub fn former_workspace_database(&self) -> PathBuf {
         self.data.join("workspace.db")
     }
 
@@ -177,7 +183,11 @@ mod tests {
         assert_eq!(dirs.machines(), Path::new("/k/config/machines.toml"));
         assert_eq!(dirs.repo_codes(), Path::new("/k/state/repo-codes"));
         assert_eq!(dirs.review_clones(), Path::new("/k/data/review/clones"));
-        assert_eq!(dirs.workspace_database(), Path::new("/k/data/workspace.db"));
+        assert_eq!(dirs.archive_database(), Path::new("/k/data/archive.db"));
+        assert_eq!(
+            dirs.former_workspace_database(),
+            Path::new("/k/data/workspace.db")
+        );
         assert_eq!(dirs.hq_settings(), Path::new("/k/config/hq.toml"));
     }
 
