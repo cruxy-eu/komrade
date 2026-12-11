@@ -482,7 +482,7 @@ WantedBy=default.target
         let service = Service {
             args: vec![
                 "daemon".to_string(),
-                "--assets".to_string(),
+                "--socket".to_string(),
                 "/a&b/100% \"x\"".to_string(),
             ],
             ..service()

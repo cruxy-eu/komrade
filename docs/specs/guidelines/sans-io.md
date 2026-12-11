@@ -197,7 +197,7 @@ Whoever depends on the crate gets it sans-IO, and its tests build with the featu
 
 A crate is sans-IO unless its row says "This crate does IO".
 The check reads every such crate whole, and the `sans_io_modules` of a crate that does IO.
-Today it covers the crates with underscores in their names and `komrade-kernel`, and [step A1](../plan.md#a1-the-checks) widens it to every crate of the workspace.
+It reads every crate of the workspace: a hyphenated crate does IO, except `komrade-kernel` and `kibernetika-apimachinery`, which are sans-IO as a whole.
 
 What it cannot see needs a reviewer:
 

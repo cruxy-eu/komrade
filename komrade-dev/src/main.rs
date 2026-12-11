@@ -19,17 +19,13 @@ use sessions::DevSessions;
 
 #[derive(Debug, Parser)]
 struct Args {
-    /// Address for the console and the HTTP API.
+    /// Address for the HTTP API.
     #[clap(long, env = "KOMRADE_LISTEN", default_value = "127.0.0.1:5667")]
     listen: SocketAddr,
 
     /// Unix socket the CLI talks to [default: $XDG_RUNTIME_DIR/komrade/komrade-dev.sock]
     #[clap(long)]
     socket: Option<PathBuf>,
-
-    /// Directory holding the built console bundle to serve. API-only if unset.
-    #[clap(long, env = "KOMRADE_ASSETS")]
-    assets: Option<PathBuf>,
 }
 
 #[tokio::main]
@@ -62,8 +58,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let opts = ServeOpts {
         listen: args.listen,
         socket,
-        console: true,
-        assets: args.assets,
     };
     komrade_daemon::serve(ops, opts, control, || {}).await?;
     Ok(())

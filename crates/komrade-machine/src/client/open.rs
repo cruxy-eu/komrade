@@ -19,7 +19,7 @@ pub enum OpenMode {
 pub struct OpenSessionOpts {
     pub mode: OpenMode,
     /// Bring the terminal emulator to the foreground afterwards (see the
-    /// `[terminal]` config), e.g. when opening from the console.
+    /// `[terminal]` config), e.g. when opening from HQ.
     pub focus_terminal: bool,
 }
 

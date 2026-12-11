@@ -53,37 +53,6 @@ on_conflict = "error"
 #
 on_create = ["nvim ."]
 
-# Tmux Layouts (KDL format)
-#
-# Define custom pane layouts using KDL (https://kdl.dev) syntax.
-# Use either layout (inline) OR layout_file (external) - not both!
-#
-# KDL pane attributes:
-#   command="..."                      - Command to run (e.g., "nvim", "npm")
-#   args "x" "y"                       - Arguments for the command (child node)
-#   size="N%"                          - Percentage of parent size
-#   focus=true                         - This pane receives initial focus
-#   split_direction="vertical|horizontal" - How child panes are split
-
-# Option 1: External layout file (path relative to config directory)
-# layout_file = "layout.kdl"
-
-# Option 2: Inline KDL layout (wrapped in TOML triple-quoted string)
-layout = """
-layout {
-    pane command="nvim" size="60%" {
-        args "."
-        focus true
-    }
-    pane split_direction="vertical" {
-        pane command="cargo" size="50%" {
-            args "watch" "-x" "test"
-        }
-        pane
-    }
-}
-"""
-
 
 # Worktree Configuration
 #
@@ -169,7 +138,7 @@ exclude = ["**/secrets.*", "**/*.key", "**/*.pem"]
 
 # Shell command that brings the terminal window to the foreground.
 # tmux can switch sessions but can't raise the emulator window, so set this
-# if you open sessions from somewhere outside the terminal (e.g. the console).
+# if you open sessions from somewhere outside the terminal (e.g. HQ).
 #
 # macOS:
 # focus = "open -a Alacritty"

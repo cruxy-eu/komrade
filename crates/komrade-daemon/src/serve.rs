@@ -9,11 +9,10 @@ use tokio::net::{TcpListener, UnixListener};
 use tower_http::trace::TraceLayer;
 
 use crate::Control;
-use crate::console::Console;
 
 /// How the daemon serves.
 pub struct ServeOpts {
-    /// TCP address for the console and the HTTP API, without what decides
+    /// TCP address for the HTTP API, without what decides
     /// who may connect to this machine. Keep it on loopback (`127.0.0.1`)
     /// unless the API should be reachable from other hosts: it has no
     /// authentication.
@@ -21,15 +20,9 @@ pub struct ServeOpts {
     /// Unix socket the CLI talks to, for the whole API. Only the owning user
     /// can connect (0600).
     pub socket: PathBuf,
-    /// Whether to serve the console next to the API. When false the daemon is
-    /// API-only, whatever `assets` says and whether or not a bundle is embedded.
-    pub console: bool,
-    /// A console bundle directory to serve. When unset, the embedded bundle is
-    /// served if the binary was built with `embed-console`.
-    pub assets: Option<PathBuf>,
 }
 
-/// Serve the API over `ops`, plus the console, until the server stops: on
+/// Serve the API over `ops` until the server stops: on
 /// `opts.listen` over TCP, and on `opts.socket` for the CLI.
 ///
 /// Only the socket proves who asks, so only there machines are paired,
@@ -45,14 +38,10 @@ pub async fn serve<S: ServerOps>(
 ) -> io::Result<()> {
     // Held while the daemon serves: letting go of it ends the live streams.
     let (control, _streams) = control.into_router();
-    let mut owner = komrade_api_server::router(Arc::clone(&ops)).merge(control);
-    let mut anyone = komrade_api_server::public_router(ops);
-    if let (Some(for_owner), Some(for_anyone)) = (console(&opts), console(&opts)) {
-        owner = for_owner.mount(owner);
-        anyone = for_anyone.mount(anyone);
-    }
-    let owner = owner.layer(TraceLayer::new_for_http());
-    let anyone = anyone.layer(TraceLayer::new_for_http());
+    let owner = komrade_api_server::router(Arc::clone(&ops))
+        .merge(control)
+        .layer(TraceLayer::new_for_http());
+    let anyone = komrade_api_server::public_router(ops).layer(TraceLayer::new_for_http());
 
     let tcp = TcpListener::bind(opts.listen).await?;
     tracing::info!("listening on {}", opts.listen);
@@ -84,47 +73,9 @@ fn bind_socket(path: &Path) -> io::Result<UnixListener> {
     Ok(listener)
 }
 
-fn console(opts: &ServeOpts) -> Option<Console<'_>> {
-    if !opts.console {
-        return None;
-    }
-    if let Some(dir) = &opts.assets {
-        tracing::info!("serving console bundle from {}", dir.display());
-        return Some(Console::Dir(dir));
-    }
-    #[cfg(feature = "embed-console")]
-    {
-        tracing::info!("serving the embedded console bundle");
-        Some(Console::Embedded)
-    }
-    #[cfg(not(feature = "embed-console"))]
-    {
-        tracing::warn!("the console was asked for, but no bundle is embedded and no assets given");
-        None
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn opts(console: bool, assets: Option<PathBuf>) -> ServeOpts {
-        ServeOpts {
-            listen: "127.0.0.1:0".parse().unwrap(),
-            socket: PathBuf::from("/unused.sock"),
-            console,
-            assets,
-        }
-    }
-
-    #[test]
-    fn the_console_is_off_unless_asked_for() {
-        let off = opts(false, Some(PathBuf::from("/bundle")));
-        assert!(console(&off).is_none());
-
-        let on = opts(true, Some(PathBuf::from("/bundle")));
-        assert!(matches!(console(&on), Some(Console::Dir(_))));
-    }
 
     #[tokio::test]
     async fn bind_socket_replaces_a_stale_socket_file() {

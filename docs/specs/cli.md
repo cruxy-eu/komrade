@@ -168,5 +168,5 @@ The [skill](architecture/agents.md#the-skill) teaches an agent these.
 | `komrade session open`, `ls`, `rm` | `komrade workspace open`, `list`, `rm` for the workspace, and `komrade session` for one terminal in it. |
 | `komrade stop` | Stays, inside a session: it removes the workspace of the session I am in, or ends a free session, and drops me in the lobby. |
 | `komrade machine pair`, `add`, `list`, `rm` | Stay. Adding a machine brings it into the fleet, both ways. |
-| `komrade daemon`, `daemon install`, `menubar install` | Stay. `--console` and `--orchestrator` go. |
+| `komrade daemon`, `daemon install`, `menubar install` | Stay. `--orchestrator` goes. |
 | `komrade start`, and the issue commands | Go, with the old factory. Work starts from `komrade task create` and `komrade dispatch start`. |

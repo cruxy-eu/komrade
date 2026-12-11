@@ -23,8 +23,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::Path;
 
-use exn::{Result, ResultExt, bail};
-
 use crate::crate_names;
 use crate::table::{self, Row};
 use crate::workspace::Workspace;
@@ -55,8 +53,11 @@ struct CrateRow {
 
 impl CrateLayout {
     pub fn load(root: &Path) -> Result<Self, CrateLayoutError> {
-        let text =
-            std::fs::read_to_string(root.join(PATH)).or_raise(|| CrateLayoutError::Unreadable)?;
+        let text = std::fs::read_to_string(root.join(PATH)).map_err(|error| {
+            CrateLayoutError::Unreadable {
+                reason: error.to_string(),
+            }
+        })?;
         Self::parse(&text)
     }
 
@@ -65,14 +66,14 @@ impl CrateLayout {
         for row in table::rows(text, HEADER) {
             let (name, crate_row) = parse_row(&row)?;
             if rows.insert(name.clone(), crate_row).is_some() {
-                bail!(CrateLayoutError::TwoRows {
+                return Err(CrateLayoutError::TwoRows {
                     line: row.line,
-                    name
+                    name,
                 });
             }
         }
         if rows.is_empty() {
-            bail!(CrateLayoutError::NoTables);
+            return Err(CrateLayoutError::NoTables);
         }
         Ok(CrateLayout { rows })
     }
@@ -133,16 +134,16 @@ impl CrateLayout {
 fn parse_row(row: &Row<'_>) -> Result<(String, CrateRow), CrateLayoutError> {
     let malformed = || CrateLayoutError::MalformedRow { line: row.line };
     let [name, holds, dependencies] = row.cells[..] else {
-        bail!(malformed());
+        return Err(malformed());
     };
     let Some(name) = table::crate_name(name) else {
-        bail!(malformed());
+        return Err(malformed());
     };
     let dependencies = if dependencies == NONE {
         BTreeSet::new()
     } else {
         let Some(names) = table::crate_names(dependencies) else {
-            bail!(malformed());
+            return Err(malformed());
         };
         names.into_iter().collect()
     };
@@ -183,8 +184,8 @@ impl fmt::Display for LayoutViolation {
 /// Why the crate tables could not be read.
 #[derive(Debug, thiserror::Error)]
 pub enum CrateLayoutError {
-    #[error("{PATH} cannot be read")]
-    Unreadable,
+    #[error("{PATH} cannot be read: {reason}")]
+    Unreadable { reason: String },
     #[error("{PATH} has no table that starts with `{HEADER}`")]
     NoTables,
     #[error(
@@ -233,13 +234,6 @@ Some prose in between.
         }
     }
 
-    fn workspace(members: Vec<Member>) -> Workspace {
-        Workspace {
-            root: PathBuf::from("/repo"),
-            members,
-        }
-    }
-
     fn following_the_tables() -> Vec<Member> {
         vec![
             member("komrade-kernel", &[]),
@@ -253,7 +247,10 @@ Some prose in between.
     fn a_workspace_that_follows_the_tables_passes() {
         let layout = CrateLayout::parse(TABLES).unwrap();
 
-        assert_eq!(layout.violations(&workspace(following_the_tables())), []);
+        assert_eq!(
+            layout.violations(&Workspace::of(following_the_tables())),
+            []
+        );
     }
 
     #[test]
@@ -263,7 +260,7 @@ Some prose in between.
         members[1] = member("komrade_review_diff", &["komrade-kernel"]);
 
         assert_eq!(
-            layout.violations(&workspace(members)),
+            layout.violations(&Workspace::of(members)),
             [LayoutViolation::Unlisted {
                 name: "komrade_review_diff".to_owned(),
                 dependency: "komrade-kernel".to_owned()
@@ -277,7 +274,7 @@ Some prose in between.
         let mut members = following_the_tables();
         members[2] = member("komrade_review", &["komrade_review_diff"]);
 
-        let violations = layout.violations(&workspace(members));
+        let violations = layout.violations(&Workspace::of(members));
 
         assert_eq!(
             violations,
@@ -298,7 +295,7 @@ Some prose in between.
         let layout = CrateLayout::parse(TABLES).unwrap();
         let members = vec![member("komrade_review_server", &[])];
 
-        assert_eq!(layout.violations(&workspace(members)), []);
+        assert_eq!(layout.violations(&Workspace::of(members)), []);
     }
 
     #[test]
@@ -310,7 +307,7 @@ Some prose in between.
         .unwrap();
 
         assert_eq!(
-            layout.violations(&workspace(vec![member("komrade_review", &[])])),
+            layout.violations(&Workspace::of(vec![member("komrade_review", &[])])),
             [LayoutViolation::Missing {
                 name: "komrade_review".to_owned(),
                 dependency: "komrade-kernal".to_owned()
@@ -325,7 +322,7 @@ Some prose in between.
         members.push(member("komrade_review_git", &[]));
 
         assert_eq!(
-            layout.violations(&workspace(members)),
+            layout.violations(&Workspace::of(members)),
             [LayoutViolation::NoRow {
                 name: "komrade_review_git".to_owned()
             }]
@@ -342,7 +339,7 @@ Some prose in between.
             ..Member::alone("komrade_checks")
         });
 
-        assert_eq!(layout.violations(&workspace(members)), []);
+        assert_eq!(layout.violations(&Workspace::of(members)), []);
     }
 
     #[test]
@@ -351,7 +348,7 @@ Some prose in between.
 
         let error = CrateLayout::parse(text).err().unwrap();
 
-        assert!(matches!(*error, CrateLayoutError::MalformedRow { line: 3 }));
+        assert!(matches!(error, CrateLayoutError::MalformedRow { line: 3 }));
     }
 
     #[test]
@@ -361,7 +358,7 @@ Some prose in between.
 
         let error = CrateLayout::parse(text).err().unwrap();
 
-        assert!(matches!(*error, CrateLayoutError::MalformedRow { line: 3 }));
+        assert!(matches!(error, CrateLayoutError::MalformedRow { line: 3 }));
     }
 
     #[test]
@@ -371,14 +368,14 @@ Some prose in between.
 
         let error = CrateLayout::parse(text).err().unwrap();
 
-        assert!(matches!(*error, CrateLayoutError::TwoRows { line: 4, .. }));
+        assert!(matches!(error, CrateLayoutError::TwoRows { line: 4, .. }));
     }
 
     #[test]
     fn a_text_without_crate_tables_fails() {
         let error = CrateLayout::parse("# Crate layout\n").err().unwrap();
 
-        assert!(matches!(*error, CrateLayoutError::NoTables));
+        assert!(matches!(error, CrateLayoutError::NoTables));
     }
 
     #[test]

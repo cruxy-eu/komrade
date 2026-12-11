@@ -45,7 +45,7 @@ enum Commands {
         #[command(subcommand)]
         command: SessionCommands,
     },
-    /// Run the komrade daemon: the API server and, optionally, the console
+    /// Run the komrade daemon: the API server
     #[command(args_conflicts_with_subcommands = true)]
     Daemon {
         #[command(flatten)]

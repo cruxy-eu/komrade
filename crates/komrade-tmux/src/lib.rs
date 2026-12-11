@@ -21,10 +21,6 @@ pub enum TmuxError {
     NotAvailable,
     #[error("Not inside a tmux session")]
     NotInsideTmux,
-    #[error("Failed to parse layout: {0}")]
-    LayoutError(#[from] komrade_tmux_layout::LayoutError),
-    #[error("Failed to read layout file: {0}")]
-    LayoutFileError(String),
     #[error("Invalid window ID: {0}")]
     InvalidWindowId(String),
     #[error("{0}")]

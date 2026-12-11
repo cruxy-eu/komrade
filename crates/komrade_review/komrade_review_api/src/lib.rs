@@ -23,12 +23,11 @@
 //! use komrade_control_api::OperationRequest;
 //! use komrade_review_api::Refresh;
 //!
-//! let refresh = Refresh { repository: Some("github.com/acme/widgets".parse()?) };
+//! let refresh = Refresh { repository: Some("github.com/acme/widgets".parse().unwrap()) };
 //! assert_eq!(
-//!     serde_json::to_value(OperationRequest::new(&refresh))?,
+//!     serde_json::to_value(OperationRequest::new(&refresh)).unwrap(),
 //!     serde_json::json!({ "operation": "refresh", "repository": "github.com/acme/widgets" }),
 //! );
-//! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 
 mod change;

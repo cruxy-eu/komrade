@@ -2,7 +2,7 @@
 //!
 //! An [`Issue`] is the persistent record. The board's *ticket* — a card that
 //! also carries derived run-state — is a separate, view-side concept and lives
-//! in the console, not here.
+//! in a client, not here.
 
 mod number;
 pub mod numbers;

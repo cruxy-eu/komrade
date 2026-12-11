@@ -12,7 +12,6 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
-use exn::{Exn, Result, ResultExt};
 use syn::punctuated::Punctuated;
 use syn::{Attribute, Expr, ExprLit, Item, Lit, Meta, Token};
 
@@ -41,17 +40,41 @@ impl SourceFile {
                 path,
                 syntax,
             }),
-            Err(error) => Err(Exn::from(SourceError::NotRust {
+            Err(error) => Err(SourceError::NotRust {
                 path,
                 line: error.span().start().line,
                 reason: error.to_string(),
-            })),
+            }),
         }
     }
 
     /// Whether the whole file is test code: it starts with `#![cfg(test)]`.
     pub fn is_test(&self) -> bool {
         is_test(&self.syntax.attrs)
+    }
+
+    /// Every item outside test code, with the items of the modules that the file writes out in braces.
+    /// An item inside a function body is not among them.
+    pub fn items(&self) -> Vec<&Item> {
+        let mut items = Vec::new();
+        if !self.is_test() {
+            collect(&self.syntax.items, &mut items);
+        }
+        items
+    }
+}
+
+fn collect<'a>(from: &'a [Item], into: &mut Vec<&'a Item>) {
+    for item in from {
+        if is_test(attributes(item)) {
+            continue;
+        }
+        into.push(item);
+        if let Item::Mod(module) = item
+            && let Some((_, inner)) = &module.content
+        {
+            collect(inner, into);
+        }
     }
 }
 
@@ -80,21 +103,32 @@ pub fn of(root: &Path, member: &Member) -> Result<Vec<SourceFile>, SourceError> 
         .collect()
 }
 
+/// Every `.rs` file of a crate with its text, in the order of their paths:
+/// its source, and its `build.rs`, `tests/`, `benches/` and `examples/` too.
+/// Each path is relative to the workspace root.
+pub fn texts_of(root: &Path, member: &Member) -> Result<Vec<(PathBuf, String)>, SourceError> {
+    texts_below(root, &member.dir)
+}
+
 /// Every `.rs` file below a directory with its text, in the order of their paths.
 /// The directory and the paths are relative to the workspace root. A directory that does not exist holds no file.
 fn texts_below(root: &Path, dir: &Path) -> Result<Vec<(PathBuf, String)>, SourceError> {
+    let unreadable = |path: PathBuf| {
+        move |error: io::Error| SourceError::Unreadable {
+            path,
+            reason: error.to_string(),
+        }
+    };
     let mut found = Vec::new();
     if root.join(dir).is_dir() {
-        find(root, dir, &mut found).or_raise(|| SourceError::Unreadable {
-            path: dir.to_path_buf(),
-        })?;
+        find(root, dir, &mut found).map_err(unreadable(dir.to_path_buf()))?;
     }
     found.sort();
     found
         .into_iter()
         .map(|path| {
-            let text = std::fs::read_to_string(root.join(&path))
-                .or_raise(|| SourceError::Unreadable { path: path.clone() })?;
+            let text =
+                std::fs::read_to_string(root.join(&path)).map_err(unreadable(path.clone()))?;
             Ok((path, text))
         })
         .collect()
@@ -201,8 +235,8 @@ pub fn attributes(item: &Item) -> &[Attribute] {
 /// Why the source of a crate could not be read.
 #[derive(Debug, thiserror::Error)]
 pub enum SourceError {
-    #[error("{} cannot be read", .path.display())]
-    Unreadable { path: PathBuf },
+    #[error("{} cannot be read: {reason}", .path.display())]
+    Unreadable { path: PathBuf, reason: String },
     /// The file does not parse as Rust. `line` is where the parser stopped.
     #[error("{}:{line}: the checks cannot read this as Rust: {reason}", .path.display())]
     NotRust {
@@ -213,36 +247,100 @@ pub enum SourceError {
 }
 
 #[cfg(test)]
+impl SourceFile {
+    /// The file `src/<in_src>` of the crate in `crates/<krate>`, for the tests of the checks.
+    pub fn of_crate(krate: &str, in_src: &str, text: &str) -> SourceFile {
+        SourceFile::parse(&Path::new("crates").join(krate), Path::new(in_src), text).unwrap()
+    }
+
+    /// The file `src/error.rs` of the crate in `crates/<krate>`, where the tests of the error checks write.
+    pub fn of_crate_error(krate: &str, text: &str) -> SourceFile {
+        SourceFile::of_crate(krate, "error.rs", text)
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
-
-    fn file(in_src: &str, text: &str) -> SourceFile {
-        SourceFile::parse(Path::new("crates/komrade_review"), Path::new(in_src), text).unwrap()
-    }
 
     #[test]
     fn a_file_has_a_path_from_the_workspace_root() {
         assert_eq!(
-            file("logic/cluster.rs", "").path,
+            SourceFile::of_crate("komrade_review", "logic/cluster.rs", "").path,
             PathBuf::from("crates/komrade_review/src/logic/cluster.rs")
         );
     }
 
     #[test]
     fn a_file_holds_the_module_that_its_path_spells() {
-        assert_eq!(file("lib.rs", "").module, [""; 0]);
-        assert_eq!(file("main.rs", "").module, [""; 0]);
-        assert_eq!(file("logic.rs", "").module, ["logic"]);
-        assert_eq!(file("logic/mod.rs", "").module, ["logic"]);
-        assert_eq!(file("logic/cluster.rs", "").module, ["logic", "cluster"]);
-        assert_eq!(file("logic/lib.rs", "").module, ["logic", "lib"]);
+        assert_eq!(
+            SourceFile::of_crate("komrade_review", "lib.rs", "").module,
+            [""; 0]
+        );
+        assert_eq!(
+            SourceFile::of_crate("komrade_review", "main.rs", "").module,
+            [""; 0]
+        );
+        assert_eq!(
+            SourceFile::of_crate("komrade_review", "logic.rs", "").module,
+            ["logic"]
+        );
+        assert_eq!(
+            SourceFile::of_crate("komrade_review", "logic/mod.rs", "").module,
+            ["logic"]
+        );
+        assert_eq!(
+            SourceFile::of_crate("komrade_review", "logic/cluster.rs", "").module,
+            ["logic", "cluster"]
+        );
+        assert_eq!(
+            SourceFile::of_crate("komrade_review", "logic/lib.rs", "").module,
+            ["logic", "lib"]
+        );
+    }
+
+    #[test]
+    fn the_items_of_a_file_leave_test_code_out() {
+        let file = SourceFile::of_crate(
+            "komrade_review",
+            "lib.rs",
+            "struct Kept;
+             mod inner { struct Nested; }
+             #[cfg(test)] mod tests { struct Skipped; }
+             #[test] fn skipped() {}",
+        );
+
+        let names: Vec<String> = file
+            .items()
+            .into_iter()
+            .filter_map(|item| match item {
+                Item::Struct(item) => Some(item.ident.to_string()),
+                Item::Mod(item) => Some(item.ident.to_string()),
+                Item::Fn(item) => Some(item.sig.ident.to_string()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(names, ["Kept", "inner", "Nested"]);
+    }
+
+    #[test]
+    fn a_file_that_is_test_code_as_a_whole_has_no_items() {
+        assert!(
+            SourceFile::of_crate(
+                "komrade_review",
+                "fixtures.rs",
+                "#![cfg(test)]\nstruct Skipped;"
+            )
+            .items()
+            .is_empty()
+        );
     }
 
     #[test]
     fn code_is_behind_a_feature_when_its_cfg_asks_for_it_alone_or_among_all() {
         let ui = ["ui".to_owned()];
         let behind = |text: &str| {
-            let file = file("lib.rs", text);
+            let file = SourceFile::of_crate("komrade_review", "lib.rs", text);
             needs_a_feature(attributes(&file.syntax.items[0]), &ui)
         };
 
@@ -262,8 +360,16 @@ mod tests {
     fn a_module_behind_a_feature_is_named_from_the_crate_root() {
         let ui = ["ui".to_owned()];
         let files = [
-            file("lib.rs", "mod state; #[cfg(feature = \"ui\")] pub mod ui;"),
-            file("state.rs", "#[cfg(feature = \"ui\")] mod drawn { }"),
+            SourceFile::of_crate(
+                "komrade_review",
+                "lib.rs",
+                "mod state; #[cfg(feature = \"ui\")] pub mod ui;",
+            ),
+            SourceFile::of_crate(
+                "komrade_review",
+                "state.rs",
+                "#[cfg(feature = \"ui\")] mod drawn { }",
+            ),
         ];
 
         assert_eq!(

@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 /// An issue as shown in listings.
 ///
 /// The wire form of a persistent issue; run-state is not here — that is a
-/// board/ticket concern the console derives, not part of the record.
+/// board/ticket concern a client derives, not part of the record.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct IssueSummary {
     pub number: IssueNumber,

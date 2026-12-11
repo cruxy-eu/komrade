@@ -2,7 +2,6 @@
 members = [
     "komrade",
     "komrade-dev",
-    "komrade-console",
     "komrade-menubar",
     "komrade_hq",
     # The crates that exist today. A group directory has no `Cargo.toml`, and `crates/*` would take it for a crate.
@@ -47,17 +46,12 @@ tempfile = "3"
 globset = "0.4"
 humantime-serde = "1"
 axum = "0.8"
-tower-http = { version = "0.7", features = ["fs", "trace"] }
+tower-http = { version = "0.7", features = ["trace"] }
 turso = "0.6.1"
-rust-embed = { version = "8", features = ["mime-guess"] }
-dioxus = { version = "0.7.10", features = ["web", "router"] }
-komrade = { path = "komrade" }
 komrade-agent = { path = "crates/komrade-agent" }
 komrade-api-client = { path = "crates/komrade-api-client" }
 komrade-api-server = { path = "crates/komrade-api-server" }
 komrade-api-spec = { path = "crates/komrade-api-spec" }
-komrade-check-git = { path = "crates/komrade-check-git" }
-komrade-console = { path = "komrade-console" }
 komrade_control_api = { path = "crates/komrade_control/komrade_control_api" }
 komrade_control_client = { path = "crates/komrade_control/komrade_control_client" }
 komrade_control_server = { path = "crates/komrade_control/komrade_control_server" }
@@ -74,7 +68,6 @@ komrade-pty = { path = "crates/komrade-pty" }
 komrade-store-sqlite = { path = "crates/komrade-store-sqlite" }
 komrade-issue = { path = "crates/komrade-issue" }
 komrade-tmux = { path = "crates/komrade-tmux" }
-komrade-tmux-layout = { path = "crates/komrade-tmux-layout" }
 komrade-workflow = { path = "crates/komrade-workflow" }
 komrade-counter = { path = "crates/komrade-counter" }
 komrade-daemon = { path = "crates/komrade-daemon" }
@@ -106,7 +99,6 @@ serde_json = "1"
 serde_urlencoded = "0.7"
 serde_yaml = "0.9"
 proptest = "1"
-which = "7"
 ratatui = "0.30"
 gethostname = "1"
 # The window of `komrade_hq`. `gpui-component` builds on one exact release of gpui, so they are pinned together.
@@ -117,7 +109,6 @@ gpui-component = "=0.12.0"
 gpui_platform = { package = "gpui-pre-platform", version = "=0.3.15", default-features = false, features = ["font-kit", "runtime_shaders"] }
 iroh = { version = "1.4", default-features = false, features = ["tls-ring"] }
 iroh-tickets = "1"
-kdl = { version = "6", features = ["v1-fallback"] }
 objc2 = "0.6"
 # The members name the classes they use, so the workspace enables none.
 objc2-app-kit = { version = "0.3", default-features = false }
@@ -126,8 +117,6 @@ percent-encoding = "2"
 postcard = { version = "1", features = ["use-std"] }
 rand = "0.10"
 tower = "0.5"
-wasm-bindgen = "0.2"
-web-sys = "0.3"
 # For the checks in `xtask/`, which read Rust source and keep the line of what they find.
 proc-macro2 = { version = "1", default-features = false, features = ["span-locations"] }
 syn = { version = "3", default-features = false, features = ["full", "parsing", "visit"] }

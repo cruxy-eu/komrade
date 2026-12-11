@@ -14,8 +14,7 @@ pub use ops::{IssuesOps, MachinesOps, OverviewOps, ServerOps, SessionsOps, Workf
 /// Build the API router over a `ServerOps` implementation: everything,
 /// also what only the user the daemon runs as may ask.
 ///
-/// All API routes are nested under `/api`, leaving the root free for the
-/// composition root to serve the console bundle as a fallback.
+/// All API routes are nested under `/api`.
 pub fn router<S: ServerOps>(ops: Arc<S>) -> Router {
     let machines = Router::new()
         .route(
@@ -65,7 +64,7 @@ fn public<S: ServerOps>() -> Router<Arc<S>> {
 /// Bind `addr` and serve a composed [`Router`] until shutdown.
 ///
 /// Takes an already-built router so the composition root can layer extra
-/// services onto [`router`] (e.g. a static console bundle) before serving.
+/// services onto [`router`] before serving.
 pub async fn serve(addr: SocketAddr, app: Router) -> std::io::Result<()> {
     let listener = tokio::net::TcpListener::bind(addr).await?;
     tracing::info!("listening on {addr}");

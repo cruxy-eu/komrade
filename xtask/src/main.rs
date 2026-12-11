@@ -9,19 +9,27 @@
 mod ci_parity;
 mod crate_layout;
 mod crate_names;
+mod dyn_errors;
+mod error_conversions;
+mod error_fields;
+mod error_messages;
+mod error_types;
+mod exhaustive_errors;
+mod let_off;
 mod manifest;
 mod sans_io;
 mod source;
 mod table;
+mod test_support;
 mod workspace;
 mod workspace_rules;
+mod wrapped_errors;
 
-use std::error::Error;
 use std::process::ExitCode;
 
-use exn::{Exn, Result, ResultExt};
-
 use crate::crate_layout::CrateLayout;
+use crate::let_off::{Found, Holding};
+use crate::source::SourceError;
 use crate::workspace::Workspace;
 
 /// The argument that asks for the list of checks, instead of a check.
@@ -39,16 +47,45 @@ enum Check {
     SansIo,
     /// Every new crate depends on what its row in `crates.md` lists.
     Dependencies,
+    /// One of the rules of `errors.md`.
+    Errors(ErrorRule),
+    /// No crate that ships builds with a test-support crate, and every test-support crate declares itself.
+    TestSupport,
     /// CI runs every check and every recipe of `just ci`, and each of its jobs blocks a merge.
     CiParity,
 }
 
+/// A check of the error rules, which the crates of before the rules are let off.
+#[derive(Clone, Copy, PartialEq)]
+enum ErrorRule {
+    /// An error type keeps an error it holds in a field `error`, and its `source()` returns `None`,
+    /// and the lists of the crates that are let off are what the workspace holds.
+    WrappedErrors,
+    /// Nothing names `dyn Error`: no code, no test and no doc example.
+    DynErrors,
+    /// No error type is `#[non_exhaustive]`.
+    ExhaustiveErrors,
+    /// Every field of an error type has a name, and a field `error` holds an error type of the workspace.
+    ErrorFields,
+    /// The message of an error writes the `error` and the `reason` it holds, each once.
+    ErrorMessages,
+    /// No `From` makes an error type from the error of a library or of the system.
+    ErrorConversions,
+}
+
 impl Check {
-    const ALL: [Check; 5] = [
+    const ALL: [Check; 12] = [
         Check::WorkspaceRules,
         Check::CrateNames,
         Check::SansIo,
         Check::Dependencies,
+        Check::Errors(ErrorRule::WrappedErrors),
+        Check::Errors(ErrorRule::DynErrors),
+        Check::Errors(ErrorRule::ExhaustiveErrors),
+        Check::Errors(ErrorRule::ErrorFields),
+        Check::Errors(ErrorRule::ErrorMessages),
+        Check::Errors(ErrorRule::ErrorConversions),
+        Check::TestSupport,
         Check::CiParity,
     ];
 
@@ -58,6 +95,13 @@ impl Check {
             Check::CrateNames => "crate-names",
             Check::SansIo => "sans-io",
             Check::Dependencies => "dependencies",
+            Check::Errors(ErrorRule::WrappedErrors) => "wrapped-errors",
+            Check::Errors(ErrorRule::DynErrors) => "dyn-errors",
+            Check::Errors(ErrorRule::ExhaustiveErrors) => "exhaustive-errors",
+            Check::Errors(ErrorRule::ErrorFields) => "error-fields",
+            Check::Errors(ErrorRule::ErrorMessages) => "error-messages",
+            Check::Errors(ErrorRule::ErrorConversions) => "error-conversions",
+            Check::TestSupport => "test-support",
             Check::CiParity => "ci-parity",
         }
     }
@@ -69,6 +113,13 @@ impl Check {
             Check::CrateNames => "new crate names start with komrade_",
             Check::SansIo => "sans-IO code does no IO",
             Check::Dependencies => "every new crate depends on what its row lists",
+            Check::Errors(ErrorRule::WrappedErrors) => "a held error is in a field error",
+            Check::Errors(ErrorRule::DynErrors) => "no dyn Error",
+            Check::Errors(ErrorRule::ExhaustiveErrors) => "no non_exhaustive error",
+            Check::Errors(ErrorRule::ErrorFields) => "error fields have names",
+            Check::Errors(ErrorRule::ErrorMessages) => "an error writes its error and reason once",
+            Check::Errors(ErrorRule::ErrorConversions) => "no From from the error of a library",
+            Check::TestSupport => "nothing that ships builds with test support",
             Check::CiParity => "CI runs every check and recipe of just ci",
         }
     }
@@ -78,39 +129,103 @@ impl Check {
     }
 
     /// The violations it finds, one line each, or why it could not look.
-    fn run(self, workspace: &Workspace) -> Result<Vec<String>, CheckError> {
-        let could_not_look = || CheckError { check: self.name() };
+    fn run(self, workspace: &Workspace) -> Result<Vec<String>, String> {
         match self {
             Check::WorkspaceRules => {
-                let violations = workspace_rules::violations(workspace).or_raise(could_not_look)?;
+                let violations =
+                    workspace_rules::violations(workspace).map_err(|error| error.to_string())?;
                 Ok(lines(&violations))
             }
             Check::CrateNames => Ok(lines(&crate_names::violations(workspace))),
             Check::SansIo => {
-                let layout = CrateLayout::load(&workspace.root).or_raise(could_not_look)?;
+                let layout =
+                    CrateLayout::load(&workspace.root).map_err(|error| error.to_string())?;
                 let violations =
-                    sans_io::violations(&layout, workspace).or_raise(could_not_look)?;
+                    sans_io::violations(&layout, workspace).map_err(|error| error.to_string())?;
                 Ok(lines(&violations))
             }
             Check::Dependencies => {
-                let layout = CrateLayout::load(&workspace.root).or_raise(could_not_look)?;
+                let layout =
+                    CrateLayout::load(&workspace.root).map_err(|error| error.to_string())?;
                 Ok(lines(&layout.violations(workspace)))
             }
+            Check::Errors(rule) => {
+                let mut lines = Vec::new();
+                if rule == ErrorRule::WrappedErrors {
+                    lines.extend(
+                        let_off::violations(workspace)
+                            .iter()
+                            .map(ToString::to_string),
+                    );
+                    let in_older = ErrorRule::found_by_all(workspace, &Holding::older(workspace))?;
+                    lines.extend(
+                        let_off::keeping_the_rules(workspace, &in_older)
+                            .iter()
+                            .map(ToString::to_string),
+                    );
+                }
+                let found = rule
+                    .found(workspace, &Holding::as_listed(workspace))
+                    .map_err(|error| error.to_string())?;
+                lines.extend(found.into_iter().map(|found| found.line));
+                Ok(lines)
+            }
+            Check::TestSupport => Ok(lines(&test_support::violations(workspace))),
             Check::CiParity => {
                 let checks = Check::ALL.map(Check::name);
-                let violations =
-                    ci_parity::violations(&workspace.root, &checks).or_raise(could_not_look)?;
+                let violations = ci_parity::violations(&workspace.root, &checks)
+                    .map_err(|error| error.to_string())?;
                 Ok(lines(&violations))
             }
         }
     }
 }
 
-/// A check that could not read what it checks.
-#[derive(Debug, thiserror::Error)]
-#[error("the check `{check}` could not look")]
-struct CheckError {
-    check: &'static str,
+impl ErrorRule {
+    const ALL: [ErrorRule; 6] = [
+        ErrorRule::WrappedErrors,
+        ErrorRule::DynErrors,
+        ErrorRule::ExhaustiveErrors,
+        ErrorRule::ErrorFields,
+        ErrorRule::ErrorMessages,
+        ErrorRule::ErrorConversions,
+    ];
+
+    /// What every check of the error rules finds in the crates that `holding` holds.
+    fn found_by_all(workspace: &Workspace, holding: &Holding<'_>) -> Result<Vec<Found>, String> {
+        let mut found = Vec::new();
+        for rule in ErrorRule::ALL {
+            found.extend(
+                rule.found(workspace, holding)
+                    .map_err(|error| error.to_string())?,
+            );
+        }
+        Ok(found)
+    }
+
+    /// What this check finds in the crates that `holding` holds, each with the file it is about.
+    fn found(
+        self,
+        workspace: &Workspace,
+        holding: &Holding<'_>,
+    ) -> Result<Vec<Found>, SourceError> {
+        Ok(match self {
+            ErrorRule::WrappedErrors => {
+                Found::all(&wrapped_errors::violations(workspace, holding)?)
+            }
+            ErrorRule::DynErrors => Found::all(&dyn_errors::violations(workspace, holding)?),
+            ErrorRule::ExhaustiveErrors => {
+                Found::all(&exhaustive_errors::violations(workspace, holding)?)
+            }
+            ErrorRule::ErrorFields => Found::all(&error_fields::violations(workspace, holding)?),
+            ErrorRule::ErrorMessages => {
+                Found::all(&error_messages::violations(workspace, holding)?)
+            }
+            ErrorRule::ErrorConversions => {
+                Found::all(&error_conversions::violations(workspace, holding)?)
+            }
+        })
+    }
 }
 
 /// Every check, as a JSON array of its name and its title.
@@ -123,17 +238,6 @@ fn list() -> serde_json::Value {
 
 fn lines(violations: &[impl ToString]) -> Vec<String> {
     violations.iter().map(ToString::to_string).collect()
-}
-
-/// An error with what caused it, on one line: each error after the one it caused.
-fn reason<E: Error + Send + Sync>(error: &Exn<E>) -> String {
-    let mut frame = error.frame();
-    let mut parts = vec![frame.error().to_string()];
-    while let [cause, ..] = frame.children() {
-        parts.push(cause.error().to_string());
-        frame = cause;
-    }
-    parts.join(": ")
 }
 
 fn main() -> ExitCode {
@@ -162,7 +266,7 @@ fn main() -> ExitCode {
     let workspace = match Workspace::load() {
         Ok(workspace) => workspace,
         Err(error) => {
-            eprintln!("{}", reason(&error));
+            eprintln!("{error}");
             return ExitCode::from(2);
         }
     };
@@ -177,9 +281,9 @@ fn main() -> ExitCode {
                     println!("✗ {}: {violation}", check.name());
                 }
             }
-            Err(error) => {
+            Err(reason) => {
                 passed = false;
-                println!("✗ {}", reason(&error));
+                println!("✗ {}: {reason}", check.name());
             }
         }
     }
@@ -210,19 +314,6 @@ mod tests {
         assert_eq!(
             list[0]["title"],
             "edition 2024, workspace dependencies, every crate a member"
-        );
-    }
-
-    #[test]
-    fn a_reason_names_what_caused_it() {
-        let error: Result<String, CheckError> =
-            std::fs::read_to_string("/no/such/file").or_raise(|| CheckError { check: "sans-io" });
-
-        let reason = reason(&error.unwrap_err());
-
-        assert!(
-            reason.starts_with("the check `sans-io` could not look: "),
-            "{reason}"
         );
     }
 }

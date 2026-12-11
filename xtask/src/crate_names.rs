@@ -31,7 +31,7 @@ pub const PREFIX: &str = "komrade_";
 /// The crates that exist today, which keep their hyphenated names and their place.
 ///
 /// No name joins this list: a new crate follows the rules.
-pub const EXISTING: [&str; 31] = [
+pub const EXISTING: [&str; 29] = [
     "kibernetika-apimachinery",
     "kibernetika-controller-runtime",
     "komrade",
@@ -40,7 +40,6 @@ pub const EXISTING: [&str; 31] = [
     "komrade-api-server",
     "komrade-api-spec",
     "komrade-check-git",
-    "komrade-console",
     "komrade-counter",
     "komrade-daemon",
     "komrade-dev",
@@ -61,7 +60,6 @@ pub const EXISTING: [&str; 31] = [
     "komrade-session-picker",
     "komrade-store-sqlite",
     "komrade-tmux",
-    "komrade-tmux-layout",
     "komrade-workflow",
 ];
 
@@ -282,9 +280,8 @@ mod tests {
     /// A workspace with the crates of today, in their places, and the crates `members`.
     fn workspace(members: &[(&str, &str)]) -> Workspace {
         let existing = EXISTING.map(|name| (name, format!("{CRATES}/{name}")));
-        Workspace {
-            root: PathBuf::from("/repo"),
-            members: existing
+        Workspace::of(
+            existing
                 .iter()
                 .map(|(name, dir)| (*name, dir.as_str()))
                 .chain(members.iter().copied())
@@ -293,7 +290,7 @@ mod tests {
                     ..Member::alone(name)
                 })
                 .collect(),
-        }
+        )
     }
 
     #[test]
@@ -306,12 +303,12 @@ mod tests {
         let mut workspace = workspace(&[]);
         workspace
             .members
-            .retain(|member| member.name != "komrade-console");
+            .retain(|member| member.name != "komrade-counter");
 
         assert_eq!(
             violations(&workspace),
             [NameViolation::NoLongerExists {
-                name: "komrade-console".to_owned()
+                name: "komrade-counter".to_owned()
             }]
         );
     }

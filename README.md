@@ -118,7 +118,7 @@ exclude = ["**/secrets.json", "**/*.key"]
 
 [terminal]
 # Command to bring your terminal emulator to the foreground
-# (e.g. when opening a session from the console). macOS example:
+# (e.g. when opening a session from HQ). macOS example:
 focus = "open -a Alacritty"
 
 [daemon]

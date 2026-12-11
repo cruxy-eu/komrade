@@ -7,15 +7,10 @@ license.workspace = true
 rust-version.workspace = true
 description = "komrade: the CLI and the komrade daemon"
 
-[features]
-# Embed the release console bundle; see komrade-daemon.
-embed-console = ["komrade-daemon/embed-console"]
-
 [dependencies]
 chrono.workspace = true
 humantime-serde.workspace = true
 komrade-tmux.workspace = true
-komrade-tmux-layout.workspace = true
 komrade_control_server.workspace = true
 komrade-daemon.workspace = true
 komrade_events.workspace = true

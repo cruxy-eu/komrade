@@ -53,19 +53,6 @@ pub const DEFAULT_CONFIG: &str = r#"# Komrade configuration
 # default_type = "feat"
 
 [tmux]
-# Inline KDL layout (mutually exclusive with layout_file)
-# layout = """
-# layout {
-#     pane split_direction="vertical" {
-#         pane command="npm run dev" size="30%"
-#         pane
-#     }
-# }
-# """
-
-# Path to external KDL layout file
-# layout_file = "layout.kdl"
-
 # Scrollback buffer size (lines)
 # scrollback = 10000
 
@@ -465,8 +452,6 @@ impl Config {
                     },
                 },
                 tmux: TmuxConfig {
-                    layout: repo.tmux.layout.or(user.tmux.layout),
-                    layout_file: repo.tmux.layout_file.or(user.tmux.layout_file),
                     scrollback: repo.tmux.scrollback.or(user.tmux.scrollback),
                 },
                 worktree: WorktreeConfig {
@@ -552,6 +537,16 @@ mod tests {
         let config = Config::default();
         assert_eq!(config.branch.default_type, "feat");
         assert!(config.branch.components.is_empty());
+    }
+
+    #[test]
+    fn a_config_that_still_names_a_layout_loads() {
+        let config: Config = toml::from_str(
+            "[tmux]\nlayout = \"layout { pane }\"\nlayout_file = \"layout.kdl\"\nscrollback = 500\n",
+        )
+        .unwrap();
+
+        assert_eq!(config.tmux.scrollback, Some(500));
     }
 
     #[test]

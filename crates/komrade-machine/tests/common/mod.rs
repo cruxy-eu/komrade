@@ -1,5 +1,8 @@
 //! Test helpers for integration tests.
 
+// Each test binary compiles this module and uses a part of it.
+#![allow(dead_code)]
+
 use komrade_git::GitoxideBackend;
 use komrade_machine::config::{BranchConfig, WorktreeConfig};
 use komrade_machine::prelude::*;

@@ -2,8 +2,8 @@
 //! binaries build and inject.
 //!
 //! It holds the adapters that bind [`ServerOps`](komrade_api_server::ServerOps)
-//! to the machine and factory layers, the domain ⇄ wire mapping, and serving,
-//! including the console bundle. It serves the [control plane](Control) on
+//! to the machine and factory layers, the domain ⇄ wire mapping, and serving.
+//! It serves the [control plane](Control) on
 //! its Unix socket, mounts its features from the parts it is handed, and is
 //! the composition root of their events. It never opens stores or builds clients: the
 //! `komrade` and `komrade-dev` binaries do, and hand the finished parts in.
@@ -11,7 +11,6 @@
 mod activity;
 mod agents;
 mod checkouts;
-mod console;
 mod control;
 mod convert;
 mod error;

@@ -4,7 +4,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use exn::{Result, ResultExt, bail};
 use serde::Deserialize;
 
 /// The directory of the workspace's tooling, which is not product code: the checks themselves.
@@ -52,6 +51,10 @@ pub struct Member {
     /// The optional ones among what it builds with, from the workspace or from outside: the name of each package,
     /// with the name its manifest gives it, which is what a feature turns on.
     pub optional_dependencies: BTreeMap<String, String>,
+    /// Whether it declares itself test support in its manifest: only the tests of a crate depend on it.
+    ///
+    /// The manifest says `test_support = true` under `[package.metadata.komrade]`.
+    pub test_support: bool,
 }
 
 impl Member {
@@ -69,10 +72,12 @@ impl Workspace {
         let output = Command::new(cargo)
             .args(["metadata", "--no-deps", "--format-version", "1"])
             .output()
-            .or_raise(|| WorkspaceError::CargoDidNotStart)?;
+            .map_err(|error| WorkspaceError::CargoDidNotStart {
+                reason: error.to_string(),
+            })?;
         if !output.status.success() {
-            bail!(WorkspaceError::CargoFailed {
-                stderr: String::from_utf8_lossy(&output.stderr).trim().to_owned(),
+            return Err(WorkspaceError::CargoFailed {
+                reason: String::from_utf8_lossy(&output.stderr).trim().to_owned(),
             });
         }
         Self::from_metadata(&String::from_utf8_lossy(&output.stdout))
@@ -81,7 +86,9 @@ impl Workspace {
     /// Reads the output of `cargo metadata --no-deps --format-version 1`.
     pub fn from_metadata(json: &str) -> Result<Self, WorkspaceError> {
         let metadata: Metadata =
-            serde_json::from_str(json).or_raise(|| WorkspaceError::Unreadable)?;
+            serde_json::from_str(json).map_err(|error| WorkspaceError::Unreadable {
+                reason: error.to_string(),
+            })?;
         let names: BTreeSet<&str> = metadata
             .packages
             .iter()
@@ -134,6 +141,7 @@ impl Workspace {
                         .map_or_else(Vec::new, |declared| declared.io_features.clone()),
                     features: package.features.clone(),
                     optional_dependencies,
+                    test_support: declared.is_some_and(|declared| declared.test_support),
                 }
             })
             .collect();
@@ -178,6 +186,8 @@ struct Declared {
     sans_io_modules: Vec<String>,
     #[serde(default)]
     io_features: Vec<String>,
+    #[serde(default)]
+    test_support: bool,
 }
 
 #[derive(Deserialize)]
@@ -195,12 +205,23 @@ struct Dependency {
 /// Why the checks could not learn what the workspace holds.
 #[derive(Debug, thiserror::Error)]
 pub enum WorkspaceError {
-    #[error("`cargo metadata` did not start")]
-    CargoDidNotStart,
-    #[error("`cargo metadata` failed: {stderr}")]
-    CargoFailed { stderr: String },
-    #[error("`cargo metadata` printed what the checks cannot read")]
-    Unreadable,
+    #[error("`cargo metadata` did not start: {reason}")]
+    CargoDidNotStart { reason: String },
+    #[error("`cargo metadata` failed: {reason}")]
+    CargoFailed { reason: String },
+    #[error("`cargo metadata` printed what the checks cannot read: {reason}")]
+    Unreadable { reason: String },
+}
+
+#[cfg(test)]
+impl Workspace {
+    /// A workspace in `/repo` that holds `members`, for the tests of the checks.
+    pub fn of(members: Vec<Member>) -> Workspace {
+        Workspace {
+            root: PathBuf::from("/repo"),
+            members,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -218,6 +239,7 @@ impl Member {
             io_features: Vec::new(),
             features: BTreeMap::new(),
             optional_dependencies: BTreeMap::new(),
+            test_support: false,
         }
     }
 }
@@ -257,9 +279,10 @@ mod tests {
                 "dependencies": []
             },
             {
-                "name": "komrade_review_api",
-                "manifest_path": "/repo/crates/komrade_review/komrade_review_api/Cargo.toml",
+                "name": "komrade_review_conformance",
+                "manifest_path": "/repo/crates/komrade_review/komrade_review_conformance/Cargo.toml",
                 "edition": "2024",
+                "metadata": { "komrade": { "test_support": true } },
                 "dependencies": []
             },
             {
@@ -378,12 +401,25 @@ mod tests {
     }
 
     #[test]
+    fn a_member_declares_itself_test_support_in_its_manifest() {
+        let workspace = Workspace::from_metadata(METADATA).unwrap();
+
+        let declared: Vec<&str> = workspace
+            .members
+            .iter()
+            .filter(|member| member.test_support)
+            .map(|member| member.name.as_str())
+            .collect();
+        assert_eq!(declared, ["komrade_review_conformance"]);
+    }
+
+    #[test]
     fn a_declaration_that_the_checks_do_not_know_is_unreadable() {
         let json = METADATA.replace("sans_io_modules", "sans_io_module");
 
         let error = Workspace::from_metadata(&json).err().unwrap();
 
-        assert!(matches!(*error, WorkspaceError::Unreadable));
+        assert!(matches!(error, WorkspaceError::Unreadable { .. }));
     }
 
     #[test]
@@ -392,6 +428,6 @@ mod tests {
             .err()
             .unwrap();
 
-        assert!(matches!(*error, WorkspaceError::Unreadable));
+        assert!(matches!(error, WorkspaceError::Unreadable { .. }));
     }
 }
