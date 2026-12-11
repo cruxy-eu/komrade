@@ -206,4 +206,5 @@ komrade session start foo-bar
 
 ## License
 
-Apache-2.0
+komrade is licensed under either of the [Apache License, Version 2.0](LICENSE-APACHE) or the [MIT license](LICENSE-MIT), at your option.
+Unless you explicitly state otherwise, any contribution you intentionally submit for inclusion in komrade, as defined in the Apache-2.0 license, is dual licensed as above, without any additional terms or conditions.
