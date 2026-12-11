@@ -1,15 +1,15 @@
-//! The workspace context: the one place that says what a komrade keeps.
+//! The archive context: the one place that says what a komrade keeps.
 //!
-//! The workspace of a daemon is where komrade keeps what it must not lose.
+//! The archive of a daemon is where komrade keeps what it must not lose.
 //! Each feature declares the stores it needs as one trait of its own, next to its logic: review's is
-//! [`ReviewStores`]. [`WorkspaceContext`] requires the stores trait of every feature,
+//! [`ReviewStores`]. [`ArchiveContext`] requires the stores trait of every feature,
 //! so a context that lacks a store does not compile.
 //!
 //! | Part | Where |
 //! |---|---|
 //! | A store contract, and the stores of one feature as one trait | The sans-IO crate of the feature: `komrade_review`. |
-//! | The workspace context | Here. |
-//! | An implementation | `komrade_workspace_sqlite` for one database, `komrade_review_memory` for memory. |
+//! | The archive context | Here. |
+//! | An implementation | `komrade_archive_sqlite` for one database, `komrade_review_memory` for memory. |
 //! | The choice | The binary, which writes the context once and names the concrete stores there. |
 //!
 //! A feature is handed the context as its own stores trait, so it sees its own stores, and no other feature's.
@@ -27,7 +27,7 @@ use komrade_review::ReviewStores;
 ///
 /// ```
 /// use komrade_review::{ChangeMarksStore, KnownPullRequestsStore, ReviewStores};
-/// use komrade_workspace::WorkspaceContext;
+/// use komrade_archive::ArchiveContext;
 ///
 /// /// The context of a daemon: the stores it was started with.
 /// struct Started<K, M> {
@@ -48,6 +48,6 @@ use komrade_review::ReviewStores;
 ///     }
 /// }
 ///
-/// impl<K: KnownPullRequestsStore, M: ChangeMarksStore> WorkspaceContext for Started<K, M> {}
+/// impl<K: KnownPullRequestsStore, M: ChangeMarksStore> ArchiveContext for Started<K, M> {}
 /// ```
-pub trait WorkspaceContext: ReviewStores {}
+pub trait ArchiveContext: ReviewStores {}

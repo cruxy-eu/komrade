@@ -1,14 +1,14 @@
-//! What each forge last said, kept in the database file of a workspace and read back by the next opening of it.
+//! What each forge last said, kept in the database file of an archive and read back by the next opening of it.
 
 use std::path::{Path, PathBuf};
 
 use chrono::{TimeDelta, TimeZone};
+use komrade_archive_sqlite::{OpenArchiveError, SqliteArchive};
 use komrade_review::{
     BranchName, Checks, CommitId, Concern, FeedError, FetchSource, ForgeHost, ForgeStack,
     KnownPullRequests, KnownPullRequestsStore, PullRequestNumber, PullRequestSummary, ReviewStores,
     SourceStatus, Timestamp,
 };
-use komrade_workspace_sqlite::{OpenWorkspaceError, SqliteWorkspace};
 use tempfile::TempDir;
 
 const FORGE: &str = "example.com";
@@ -80,22 +80,22 @@ fn delivered(host: &str, pull_requests: Vec<PullRequestSummary>) -> KnownPullReq
     )
 }
 
-/// The database file of a workspace that nothing has opened yet, in a directory of its own.
+/// The database file of an archive that nothing has opened yet, in a directory of its own.
 fn new_database() -> (TempDir, PathBuf) {
     let directory = tempfile::tempdir().expect("a temporary directory");
-    let database = directory.path().join("workspace.db");
+    let database = directory.path().join("archive.db");
     (directory, database)
 }
 
-async fn open(database: &Path) -> SqliteWorkspace {
-    SqliteWorkspace::open(database)
+async fn open(database: &Path) -> SqliteArchive {
+    SqliteArchive::open(database)
         .await
-        .expect("the workspace opens")
+        .expect("the archive opens")
 }
 
-/// Every root that the workspace keeps, by the host of its forge.
-async fn kept(workspace: &SqliteWorkspace) -> Vec<KnownPullRequests> {
-    let mut known = workspace
+/// Every root that the archive keeps, by the host of its forge.
+async fn kept(archive: &SqliteArchive) -> Vec<KnownPullRequests> {
+    let mut known = archive
         .known_pull_requests()
         .load()
         .await
@@ -105,7 +105,7 @@ async fn kept(workspace: &SqliteWorkspace) -> Vec<KnownPullRequests> {
 }
 
 #[tokio::test]
-async fn what_a_forge_last_said_is_there_when_the_workspace_is_opened_again() {
+async fn what_a_forge_last_said_is_there_when_the_archive_is_opened_again() {
     let (_directory, database) = new_database();
     let said = delivered(
         FORGE,
@@ -115,8 +115,8 @@ async fn what_a_forge_last_said_is_there_when_the_workspace_is_opened_again() {
         ],
     );
     {
-        let workspace = open(&database).await;
-        workspace
+        let archive = open(&database).await;
+        archive
             .known_pull_requests()
             .save(&said)
             .await
@@ -129,21 +129,21 @@ async fn what_a_forge_last_said_is_there_when_the_workspace_is_opened_again() {
 }
 
 #[tokio::test]
-async fn a_new_workspace_is_made_with_its_directory_and_holds_nothing() {
+async fn a_new_archive_is_made_with_its_directory_and_holds_nothing() {
     let directory = tempfile::tempdir().expect("a temporary directory");
-    let database = directory.path().join("data").join("workspace.db");
+    let database = directory.path().join("data").join("archive.db");
 
-    let workspace = open(&database).await;
+    let archive = open(&database).await;
 
-    assert_eq!(kept(&workspace).await, []);
+    assert_eq!(kept(&archive).await, []);
     assert!(database.is_file());
 }
 
 #[tokio::test]
 async fn a_save_replaces_the_root_of_its_forge_whole_and_leaves_the_root_of_another_forge() {
     let (_directory, database) = new_database();
-    let workspace = open(&database).await;
-    let store = workspace.known_pull_requests();
+    let archive = open(&database).await;
+    let store = archive.known_pull_requests();
     let elsewhere = delivered(ANOTHER_FORGE, vec![pull_request(ANOTHER_FORGE, 7)]);
     let before = delivered(FORGE, vec![pull_request(FORGE, 1), pull_request(FORGE, 2)]);
     let after = delivered(FORGE, vec![pull_request(FORGE, 3)]);
@@ -152,13 +152,13 @@ async fn a_save_replaces_the_root_of_its_forge_whole_and_leaves_the_root_of_anot
 
     store.save(&after).await.expect("the root is saved");
 
-    assert_eq!(kept(&workspace).await, [elsewhere, after]);
+    assert_eq!(kept(&archive).await, [elsewhere, after]);
 }
 
 #[tokio::test]
 async fn how_the_last_question_ended_is_kept_with_what_was_delivered() {
     let (_directory, database) = new_database();
-    let workspace = open(&database).await;
+    let archive = open(&database).await;
     let since = delivered_at() + TimeDelta::minutes(1);
     let endings = [
         SourceStatus::Waiting,
@@ -183,21 +183,21 @@ async fn how_the_last_question_ended_is_kept_with_what_was_delivered() {
 
     for ending in endings {
         let known = KnownPullRequests::new(forge(FORGE), [pull_request(FORGE, 1)], ending);
-        workspace
+        archive
             .known_pull_requests()
             .save(&known)
             .await
             .expect("the root is saved");
 
-        assert_eq!(kept(&workspace).await, [known]);
+        assert_eq!(kept(&archive).await, [known]);
     }
 }
 
 #[tokio::test]
 async fn a_root_that_is_removed_is_not_loaded_and_removing_one_that_is_not_kept_changes_nothing() {
     let (_directory, database) = new_database();
-    let workspace = open(&database).await;
-    let store = workspace.known_pull_requests();
+    let archive = open(&database).await;
+    let store = archive.known_pull_requests();
     let stays = delivered(ANOTHER_FORGE, vec![pull_request(ANOTHER_FORGE, 7)]);
     store.save(&stays).await.expect("the root is saved");
     store
@@ -211,34 +211,81 @@ async fn a_root_that_is_removed_is_not_loaded_and_removing_one_that_is_not_kept_
         .await
         .expect("nothing to remove is no failure");
 
-    assert_eq!(kept(&workspace).await, [stays]);
+    assert_eq!(kept(&archive).await, [stays]);
 }
 
 #[tokio::test]
-async fn a_workspace_is_not_opened_where_its_directory_cannot_be_made() {
+async fn an_archive_is_not_opened_where_its_directory_cannot_be_made() {
     let directory = tempfile::tempdir().expect("a temporary directory");
     let a_file = directory.path().join("data");
     std::fs::write(&a_file, "a file where the directory would be").expect("the file is written");
 
-    let opened = SqliteWorkspace::open(a_file.join("workspace.db")).await;
+    let opened = SqliteArchive::open(a_file.join("archive.db")).await;
 
-    assert_eq!(
-        opened.err().as_deref(),
-        Some(&OpenWorkspaceError::NoDirectory)
-    );
+    assert!(matches!(
+        opened.err(),
+        Some(OpenArchiveError::NoDirectory { .. })
+    ));
 }
 
 #[tokio::test]
-async fn a_file_that_is_no_database_is_not_opened_as_a_workspace() {
+async fn a_file_that_is_no_database_is_not_opened_as_an_archive() {
     let (_directory, database) = new_database();
     let not_a_database = "this is a text file, and no database\n".repeat(200);
     std::fs::write(&database, &not_a_database).expect("the file is written");
 
-    let opened = SqliteWorkspace::open(&database).await;
+    let opened = SqliteArchive::open(&database).await;
 
     assert!(opened.is_err());
     assert_eq!(
         std::fs::read_to_string(&database).expect("the file is still there"),
         not_a_database
     );
+}
+
+#[tokio::test]
+async fn the_database_of_before_the_archive_is_moved_to_it_once() {
+    let directory = tempfile::tempdir().expect("a temporary directory");
+    let former = directory.path().join("workspace.db");
+    let database = directory.path().join("archive.db");
+    let said = delivered(FORGE, vec![pull_request(FORGE, 1)]);
+    {
+        let former = open(&former).await;
+        former
+            .known_pull_requests()
+            .save(&said)
+            .await
+            .expect("the root is saved");
+    }
+
+    let moved = SqliteArchive::open_moving(&database, &former)
+        .await
+        .expect("the archive opens");
+
+    assert_eq!(kept(&moved).await, [said]);
+    assert!(!former.exists());
+}
+
+#[tokio::test]
+async fn an_archive_that_is_there_is_not_replaced_by_the_database_of_before_it() {
+    let directory = tempfile::tempdir().expect("a temporary directory");
+    let former = directory.path().join("workspace.db");
+    let database = directory.path().join("archive.db");
+    let said = delivered(FORGE, vec![pull_request(FORGE, 1)]);
+    let said_before = delivered(ANOTHER_FORGE, vec![pull_request(ANOTHER_FORGE, 2)]);
+    for (path, root) in [(&database, &said), (&former, &said_before)] {
+        open(path)
+            .await
+            .known_pull_requests()
+            .save(root)
+            .await
+            .expect("the root is saved");
+    }
+
+    let opened = SqliteArchive::open_moving(&database, &former)
+        .await
+        .expect("the archive opens");
+
+    assert_eq!(kept(&opened).await, [said]);
+    assert!(former.exists());
 }

@@ -1,11 +1,11 @@
 [package]
-name = "komrade_workspace"
+name = "komrade_archive"
 version.workspace = true
 edition.workspace = true
 authors.workspace = true
 license.workspace = true
 rust-version.workspace = true
-description = "The workspace context: the stores of every feature of komrade, as one trait"
+description = "The archive context: the stores of every feature of komrade, as one trait"
 
 [dependencies]
 komrade_review.workspace = true

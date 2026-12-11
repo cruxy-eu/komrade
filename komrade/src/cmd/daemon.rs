@@ -210,7 +210,8 @@ pub async fn daemon(args: DaemonArgs) -> Result<(), CmdError> {
     let control = review::control(
         &dirs.config_file(),
         dirs.review_clones(),
-        &dirs.workspace_database(),
+        &dirs.archive_database(),
+        &dirs.former_workspace_database(),
         checkouts,
     )
     .await?

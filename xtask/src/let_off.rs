@@ -42,6 +42,7 @@ pub const STILL_ON_EXN: [&str; 24] = [
     "komrade-factory",
     "komrade-net",
     "komrade-orchestrator",
+    "komrade_archive_sqlite",
     "komrade_control_client",
     "komrade_control_server",
     "komrade_events",
@@ -59,7 +60,6 @@ pub const STILL_ON_EXN: [&str; 24] = [
     "komrade_sessions_client",
     "komrade_sessions_server",
     "komrade_tmux",
-    "komrade_workspace_sqlite",
 ];
 
 /// The crates of before the rules that break them without `exn`. No name joins this list.

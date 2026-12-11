@@ -290,4 +290,3 @@ Every piece of state has one writer, and lives on its writer's machine.
   This document says yes.
 - [Where reviews live](../open-questions.md#where-reviews-live), and with it which daemon gives the numbers of a review log.
 - [What a workspace is called across hubs](../open-questions.md#the-name-of-a-workspace-across-hubs).
-- [The name of the archive](../open-questions.md#the-name-of-the-archive).

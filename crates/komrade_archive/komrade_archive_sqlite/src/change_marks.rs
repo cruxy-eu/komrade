@@ -14,7 +14,7 @@ pub(crate) const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS review_change_marks 
     PRIMARY KEY (repository, branch)
 )";
 
-/// [`ChangeMarksStore`] in the database of a workspace: the marks of each change, one row for each change.
+/// [`ChangeMarksStore`] in the database of the archive: the marks of each change, one row for each change.
 ///
 /// A root is one row, so a save replaces it whole in one statement.
 /// A clone is the same store.
@@ -103,7 +103,7 @@ mod tests {
     use komrade_review::{BranchName, CommitId, ReviewStores};
 
     use super::*;
-    use crate::SqliteWorkspace;
+    use crate::SqliteArchive;
 
     const WIDGETS: &str = "example.com/acme/widgets";
 
@@ -120,10 +120,10 @@ mod tests {
     async fn the_marks_of_each_change_are_kept_until_they_are_removed_and_a_damaged_row_is_left_out()
      {
         let directory = tempfile::tempdir().expect("a temporary directory");
-        let workspace = SqliteWorkspace::open(directory.path().join("workspace.db"))
+        let archive = SqliteArchive::open(directory.path().join("archive.db"))
             .await
-            .expect("the workspace opens");
-        let store = workspace.change_marks();
+            .expect("the archive opens");
+        let store = archive.change_marks();
         let (first, last, other) = (
             marks("feature/one", '1'),
             marks("feature/one", '2'),

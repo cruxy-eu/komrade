@@ -8,10 +8,10 @@ use komrade_daemon::{Control, CoreIssues, EventBus, Nudge, ServeOpts};
 use komrade_dirs::KomradeDirs;
 use komrade_events::MemoryBus;
 
+mod archive;
 mod dev;
 mod review;
 mod sessions;
-mod workspace;
 
 use dev::{DevServer, seed_issues};
 use review::DevReview;

@@ -12,7 +12,7 @@
 //! The clones are in memory too: they hold the head of each pull request of `widgets`, with a commit or two
 //! and a patch that is written out in `seeds/`, so every one of them shows a diff and nothing is fetched.
 //!
-//! What review keeps is kept in the [workspace](DevWorkspace) of `komrade-dev`, in memory: it is gone when
+//! What review keeps is kept in the [archive](DevArchive) of `komrade-dev`, in memory: it is gone when
 //! `komrade-dev` stops, and the seeded forge says it all again.
 
 use std::collections::BTreeMap;
@@ -28,7 +28,7 @@ use komrade_review_inbox::{Attachment, GroupId, RowId, RowsStated, StatedGroup, 
 use komrade_review_memory::{MemoryClones, MemoryFeed, MemoryHead, MemoryRows};
 use komrade_review_server::{ReviewContext, Titled};
 
-use crate::workspace::DevWorkspace;
+use crate::archive::DevArchive;
 
 /// The host of the seeded forge.
 const FORGE: &str = "github.com";
@@ -44,22 +44,22 @@ pub struct DevReview {
     row_sources: BTreeMap<SourceId, Titled<MemoryRows>>,
     forges: BTreeMap<ForgeHost, Titled<MemoryFeed>>,
     clones: MemoryClones,
-    workspace: DevWorkspace,
+    archive: DevArchive,
 }
 
 impl ReviewContext for DevReview {
     type Rows = MemoryRows;
     type Forge = MemoryFeed;
     type Clones = MemoryClones;
-    /// The workspace context of `komrade-dev`, of which review sees its own stores.
-    type Stores = DevWorkspace;
+    /// The archive context of `komrade-dev`, of which review sees its own stores.
+    type Stores = DevArchive;
 
     fn clones(&self) -> &MemoryClones {
         &self.clones
     }
 
-    fn stores(&self) -> &DevWorkspace {
-        &self.workspace
+    fn stores(&self) -> &DevArchive {
+        &self.archive
     }
 
     fn row_sources(&self) -> &BTreeMap<SourceId, Titled<MemoryRows>> {
@@ -338,7 +338,7 @@ const SEEDS: [Seed; 6] = [
 
 impl DevReview {
     /// The seeded rows, stated once, and the forge of `github.com` with the seeded pull requests,
-    /// over a workspace that holds nothing.
+    /// over an archive that holds nothing.
     pub fn seeded() -> Self {
         let forge = ForgeHost::new(FORGE).expect("a host");
         let feed = MemoryFeed::new(forge.clone(), SEEDS.iter().map(pull_request));
@@ -350,7 +350,7 @@ impl DevReview {
             row_sources: BTreeMap::from([(SourceId::new("seeds"), Titled::new("Seeds", seeds))]),
             forges: BTreeMap::from([(forge, Titled::new("GitHub, seeded", feed))]),
             clones: MemoryClones::new(SEEDS.iter().filter_map(head)),
-            workspace: DevWorkspace::new(),
+            archive: DevArchive::new(),
         }
     }
 }

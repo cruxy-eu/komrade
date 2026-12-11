@@ -19,7 +19,7 @@ members = [
     "crates/komrade_hq/*",
     "crates/komrade_review/*",
     "crates/komrade_sessions/*",
-    "crates/komrade_workspace/*",
+    "crates/komrade_archive/*",
     "xtask",
 ]
 resolver = "2"
@@ -100,8 +100,8 @@ komrade_review_server = { path = "crates/komrade_review/komrade_review_server" }
 komrade_sessions_api = { path = "crates/komrade_sessions/komrade_sessions_api" }
 komrade_sessions_client = { path = "crates/komrade_sessions/komrade_sessions_client" }
 komrade_sessions_server = { path = "crates/komrade_sessions/komrade_sessions_server" }
-komrade_workspace = { path = "crates/komrade_workspace/komrade_workspace" }
-komrade_workspace_sqlite = { path = "crates/komrade_workspace/komrade_workspace_sqlite" }
+komrade_archive = { path = "crates/komrade_archive/komrade_archive" }
+komrade_archive_sqlite = { path = "crates/komrade_archive/komrade_archive_sqlite" }
 komrade-factory = { path = "crates/komrade-factory" }
 komrade-orchestrator = { path = "crates/komrade-orchestrator" }
 serde_json = "1"

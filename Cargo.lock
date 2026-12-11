@@ -5954,6 +5954,7 @@ dependencies = [
  "komrade-net",
  "komrade-session-picker",
  "komrade-store-sqlite",
+ "komrade_archive_sqlite",
  "komrade_control_server",
  "komrade_dirs",
  "komrade_events",
@@ -5968,7 +5969,6 @@ dependencies = [
  "komrade_review_server",
  "komrade_session",
  "komrade_tmux",
- "komrade_workspace_sqlite",
  "serde",
  "serde_json",
  "tempfile",
@@ -6071,6 +6071,7 @@ dependencies = [
  "komrade-orchestrator",
  "komrade-store-sqlite",
  "komrade-workflow",
+ "komrade_archive_sqlite",
  "komrade_control_api",
  "komrade_control_client",
  "komrade_control_server",
@@ -6090,7 +6091,6 @@ dependencies = [
  "komrade_sessions_api",
  "komrade_sessions_server",
  "komrade_tmux",
- "komrade_workspace_sqlite",
  "rand 0.10.3",
  "serde",
  "tempfile",
@@ -6209,6 +6209,31 @@ name = "komrade-workflow"
 version = "0.1.0"
 
 [[package]]
+name = "komrade_archive"
+version = "0.1.0"
+dependencies = [
+ "komrade_review",
+]
+
+[[package]]
+name = "komrade_archive_sqlite"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "exn",
+ "komrade_archive",
+ "komrade_kernel",
+ "komrade_review",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.17",
+ "tokio",
+ "tracing",
+ "turso",
+]
+
+[[package]]
 name = "komrade_checks"
 version = "0.1.0"
 dependencies = [
@@ -6275,6 +6300,7 @@ dependencies = [
  "komrade-api-spec",
  "komrade-daemon",
  "komrade-store-sqlite",
+ "komrade_archive",
  "komrade_control_server",
  "komrade_dirs",
  "komrade_events",
@@ -6286,7 +6312,6 @@ dependencies = [
  "komrade_review_server",
  "komrade_sessions_api",
  "komrade_sessions_server",
- "komrade_workspace",
  "tokio",
  "tracing",
 ]
@@ -6675,31 +6700,6 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.17",
  "tracing",
-]
-
-[[package]]
-name = "komrade_workspace"
-version = "0.1.0"
-dependencies = [
- "komrade_review",
-]
-
-[[package]]
-name = "komrade_workspace_sqlite"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "exn",
- "komrade_kernel",
- "komrade_review",
- "komrade_workspace",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror 2.0.17",
- "tokio",
- "tracing",
- "turso",
 ]
 
 [[package]]

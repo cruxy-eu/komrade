@@ -171,6 +171,7 @@ mod tests {
     use std::path::{Path, PathBuf};
 
     use chrono::TimeZone;
+    use komrade_archive_sqlite::SqliteArchive;
     use komrade_control_api::StreamMessage;
     use komrade_control_client::{ControlClient, ControlClientConfiguration};
     use komrade_events::MemoryBus;
@@ -182,7 +183,6 @@ mod tests {
     use komrade_review_inbox::{Attachment, RowId, RowsStated, StatedRow};
     use komrade_review_memory::{MemoryClones, MemoryFeed, MemoryRows, MemoryStores};
     use komrade_review_server::Titled;
-    use komrade_workspace_sqlite::SqliteWorkspace;
     use tokio::net::UnixListener;
 
     use super::*;
@@ -386,18 +386,18 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_run_over_the_workspace_of_the_run_before_opens_the_inbox_with_what_its_forge_last_delivered()
+    async fn a_run_over_the_archive_of_the_run_before_opens_the_inbox_with_what_its_forge_last_delivered()
      {
         let dir = tempfile::tempdir().unwrap();
         // One process has the database open once, and the tasks of the first run do not end inside this test:
-        // the next run is handed the same open workspace. That a file opened again holds what was saved
-        // is a test of `komrade_workspace_sqlite`.
-        let workspace = SqliteWorkspace::open(dir.path().join("workspace.db"))
+        // the next run is handed the same open archive. That a file opened again holds what was saved
+        // is a test of `komrade_archive_sqlite`.
+        let archive = SqliteArchive::open(dir.path().join("archive.db"))
             .await
             .unwrap();
         let first_run = Memory::with_the_worktree(
             [MemoryFeed::new(forge(), [pull_request()])],
-            workspace.clone(),
+            archive.clone(),
         );
         let first = served(
             first_run,
@@ -409,7 +409,7 @@ mod tests {
         drop(first);
         let a_forge_that_does_not_answer = MemoryFeed::silent(forge());
 
-        let next_run = Memory::with_the_worktree([a_forge_that_does_not_answer], workspace);
+        let next_run = Memory::with_the_worktree([a_forge_that_does_not_answer], archive);
         let next = served(
             next_run,
             MemoryBus::default(),

@@ -56,8 +56,8 @@ komrade_review_client.workspace = true
 komrade_review_memory.workspace = true
 # The records of sessions in files, for opening one.
 komrade_session_files.workspace = true
-# The workspace in a database, for the daemon that starts again over what it kept.
-komrade_workspace_sqlite.workspace = true
+# The archive in a database, for the daemon that starts again over what it kept.
+komrade_archive_sqlite.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 # Requests to the router of the socket, without a socket.

@@ -679,7 +679,7 @@ Two small things outlive the window, and each is a root of its own:
 | `RecentlyOpened` | The workspaces I opened last, in order. | `komrade_hq`, in a file in the data directory, whole. |
 
 They are the app's own files, and no stores of the [archive](reviewing.md#the-archive): the archive belongs to a daemon, and the app reaches a daemon only through the control plane.
-The archive was called the workspace, and [its name is proposed](../open-questions.md#the-name-of-the-archive).
+The archive was called the workspace, and [was renamed](../open-questions.md#by-tom-on-2026-12-11).
 
 Invariants:
 

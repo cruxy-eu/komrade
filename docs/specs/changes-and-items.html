@@ -505,8 +505,8 @@ This page takes the two apart, lists every event, and proposes an order for the 
       <td>It fetches a head from its forge, and reads its diff.</td>
       <td>It also fetches a local head, from the git directory of my clone, and counts the commits between two commits.</td>
       <td class="st"><span class="g-b">■</span> built · <span class="g-p">○</span> steps 17, 22</td></tr>
-    <tr><td>The workspace stores</td>
-      <td><code>komrade_workspace</code>, <code>komrade_workspace_sqlite</code>.</td>
+    <tr><td>The archive's stores</td>
+      <td><code>komrade_archive</code>, <code>komrade_archive_sqlite</code>.</td>
       <td>Aggregate root, store.</td>
       <td><code>KnownPullRequestsStore</code> keeps what each forge last said.</td>
       <td>From step 17 <code>MarkStore</code> keeps <code>ChangeMarks</code> under the change. No head and no unread is kept. A store is no listener: review says what to save in the same step.</td>
@@ -1521,7 +1521,7 @@ function drawHeads(el) {
 const CAUSES = {
   rows:   { y: 70,  title: 'A source states its checkouts', sub: 'CheckoutReporter · komrade-daemon', sub2: 'BranchesStated, each with its head', cls: 'io' },
   forge:  { y: 146, title: 'A forge delivers, or fails', sub: 'GitHubFeed · komrade_review_github', sub2: 'Delivered · FeedFailed', cls: 'io' },
-  kept:   { y: 222, title: 'The workspace, at the start', sub: 'komrade_workspace_sqlite', sub2: 'KnownPullRequestsLoaded', cls: 'io' },
+  kept:   { y: 222, title: 'The archive, at the start', sub: 'komrade_archive_sqlite', sub2: 'KnownPullRequestsLoaded', cls: 'io' },
   clones: { y: 298, title: 'Review’s clones answer', sub: 'komrade_review_git', sub2: 'Fetched', cls: 'io' },
   ops:    { y: 404, title: 'I do something in HQ', sub: 'an operation · komrade_review_api', sub2: 'mark-read · mark-seen · finish-review' }
 };

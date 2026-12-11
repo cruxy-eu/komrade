@@ -14,7 +14,7 @@ pub(crate) const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS review_known_pull_re
     root TEXT NOT NULL
 )";
 
-/// [`KnownPullRequestsStore`] in the database of a workspace: what each forge last said, one row for each forge.
+/// [`KnownPullRequestsStore`] in the database of the archive: what each forge last said, one row for each forge.
 ///
 /// A root is one row, so a save replaces it whole in one statement.
 /// A clone is the same store.
@@ -99,7 +99,7 @@ mod tests {
     use komrade_review::{ReviewStores, SourceStatus};
 
     use super::*;
-    use crate::SqliteWorkspace;
+    use crate::SqliteArchive;
 
     const FORGE: &str = "example.com";
     const FORGE_WITH_A_DAMAGED_ROW: &str = "elsewhere.example";
@@ -120,10 +120,10 @@ mod tests {
     #[tokio::test]
     async fn a_row_that_is_no_root_is_left_out_until_its_forge_is_saved_again() {
         let directory = tempfile::tempdir().expect("a temporary directory");
-        let workspace = SqliteWorkspace::open(directory.path().join("workspace.db"))
+        let archive = SqliteArchive::open(directory.path().join("archive.db"))
             .await
-            .expect("the workspace opens");
-        let store = workspace.known_pull_requests();
+            .expect("the archive opens");
+        let store = archive.known_pull_requests();
         store.save(&known(FORGE)).await.expect("the root is saved");
         store
             .database
