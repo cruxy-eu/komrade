@@ -8,6 +8,7 @@ rust-version.workspace = true
 description = "Core library for komrade"
 
 [dependencies]
+chrono.workspace = true
 komrade-dirs.workspace = true
 komrade-git.workspace = true
 komrade-pty.workspace = true

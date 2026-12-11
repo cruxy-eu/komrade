@@ -11,7 +11,7 @@ use komrade_factory::{Command, Dispatcher};
 use komrade_issue::{DeleteOptions, IssueRepository};
 use komrade_machine::workspace::WorkspaceCache;
 use komrade_machine::{
-    Client, DefaultContext, ListSessionsOpts, OpenMode, OpenSessionOpts, RemoveSessionOpts,
+    Caller, Client, DefaultContext, ListSessionsOpts, OpenMode, OpenSessionOpts, RemoveSessionOpts,
     SessionEntry,
 };
 use komrade_orchestrator::Orchestrator;
@@ -236,6 +236,7 @@ impl SessionsOps for CoreSessions {
                 let opts = RemoveSessionOpts {
                     force,
                     confirm: None,
+                    caller: Caller::Elsewhere,
                 };
                 client
                     .remove_session(&id, opts)

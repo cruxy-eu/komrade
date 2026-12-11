@@ -6,10 +6,15 @@ use komrade_git::{GitBackend, GitoxideBackend};
 use komrade_pty::PtyBackend;
 use std::sync::Arc;
 
+pub use crate::lobby::Lobby;
 mod remove;
 pub use remove::{
-    RemoveSessionError, RemoveSessionInfo, RemoveSessionOpts, RemoveSessionOutput, SessionInfo,
+    Caller, RemoveSessionError, RemoveSessionInfo, RemoveSessionOpts, RemoveSessionOutput,
+    SessionInfo,
 };
+
+mod stop;
+pub use stop::{AtRisk, StopSessionError, StopSessionOpts, StopSessionOutput, WhenWorkWouldBeLost};
 
 mod remove_worktree;
 pub use remove_worktree::{RemoveWorktreeError, RemoveWorktreeOpts};
@@ -384,6 +389,26 @@ impl<C: Context> Client<C> {
         opts: RemoveSessionOpts,
     ) -> Result<RemoveSessionOutput, RemoveSessionError> {
         remove::remove_session(&self.context, query, opts)
+    }
+
+    /// The komrade session the caller is in; what [`Self::stop_session`]
+    /// stops. Its worktree is where git should be opened to stop it.
+    pub fn session_of(&self, caller: &Caller) -> Result<Session, StopSessionError> {
+        stop::session_of(&self.context, caller)
+    }
+
+    /// Remove the session the caller is in, and send them to the lobby.
+    ///
+    /// # Errors
+    ///
+    /// - [`StopSessionError::OutsideAnySession`] — The caller is in no PTY session.
+    /// - [`StopSessionError::NotAKomradeSession`] — The caller's session is none of komrade's.
+    /// - [`StopSessionError::Cancelled`] — Work would be lost and the answer was no.
+    pub fn stop_session(
+        &self,
+        opts: StopSessionOpts,
+    ) -> Result<StopSessionOutput, StopSessionError> {
+        stop::stop_session(&self.context, opts)
     }
 
     /// Bring the local `branch` of this repository up to its remote: pulled

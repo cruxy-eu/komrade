@@ -191,6 +191,7 @@ pub struct TestClientBuilder<'a> {
     repo: &'a TempRepo,
     branch_config: BranchConfig,
     pty: bool,
+    git_at: Option<PathBuf>,
 }
 
 impl<'a> TestClientBuilder<'a> {
@@ -199,11 +200,19 @@ impl<'a> TestClientBuilder<'a> {
             repo,
             branch_config: BranchConfig::default(),
             pty: true,
+            git_at: None,
         }
     }
 
     pub fn branch_config(mut self, config: BranchConfig) -> Self {
         self.branch_config = config;
+        self
+    }
+
+    /// Open git at `dir` instead of the repository, as the CLI does when
+    /// it runs from there.
+    pub fn git_at(mut self, dir: &Path) -> Self {
+        self.git_at = Some(dir.to_path_buf());
         self
     }
 
@@ -220,7 +229,8 @@ impl<'a> TestClientBuilder<'a> {
             ..Config::default()
         };
 
-        let git = GitoxideBackend::open(Some(&self.repo.path), std::collections::HashMap::new())
+        let git_dir = self.git_at.unwrap_or_else(|| self.repo.path.clone());
+        let git = GitoxideBackend::open(Some(&git_dir), std::collections::HashMap::new())
             .expect("Failed to open git backend");
 
         let pty = if self.pty {

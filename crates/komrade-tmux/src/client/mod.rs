@@ -13,10 +13,13 @@ pub trait Operations<B: Backend> {
     fn is_available(&self) -> bool;
     fn attach_session(&self, target: &str) -> AttachSession<'_, B>;
     fn capture_pane(&self, target: &str) -> CapturePane<'_, B>;
+    fn display_message(&self, message: &str) -> DisplayMessage<'_, B>;
+    fn display_popup(&self, command: &str) -> DisplayPopup<'_, B>;
     fn find_window(&self, match_string: &str) -> FindWindow<'_, B>;
     fn has_session(&self, target: &str) -> HasSession<'_, B>;
     fn kill_session(&self, target: &str) -> KillSession<'_, B>;
     fn kill_window(&self) -> KillWindow<'_, B>;
+    fn list_clients(&self) -> ListClients<'_, B>;
     fn list_windows(&self) -> ListWindows<'_, B>;
     fn move_window(&self, source: &str, target: &str) -> MoveWindow<'_, B>;
     fn new_session(&self) -> NewSession<'_, B>;
@@ -46,6 +49,14 @@ impl<B: Backend> Operations<B> for Client<B> {
         AttachSession::new(&self.backend, target)
     }
 
+    fn display_message(&self, message: &str) -> DisplayMessage<'_, B> {
+        DisplayMessage::new(&self.backend, message)
+    }
+
+    fn display_popup(&self, command: &str) -> DisplayPopup<'_, B> {
+        DisplayPopup::new(&self.backend, command)
+    }
+
     fn find_window(&self, match_string: &str) -> FindWindow<'_, B> {
         FindWindow::new(&self.backend, match_string)
     }
@@ -64,6 +75,10 @@ impl<B: Backend> Operations<B> for Client<B> {
 
     fn kill_window(&self) -> KillWindow<'_, B> {
         KillWindow::new(&self.backend)
+    }
+
+    fn list_clients(&self) -> ListClients<'_, B> {
+        ListClients::new(&self.backend)
     }
 
     fn list_windows(&self) -> ListWindows<'_, B> {

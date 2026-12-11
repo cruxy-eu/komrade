@@ -112,6 +112,16 @@ impl TmuxSession {
     }
 }
 
+/// What a question asked in a popup came to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PopupAnswer {
+    Yes,
+    /// Any other answer, or the popup closed without one.
+    No,
+    /// No client shows the session, so nobody saw the question.
+    NobodyToAsk,
+}
+
 impl<C: Context> TmuxPtyBackend<C> {
     /// Every session on the tmux server, by name, with its windows.
     pub fn sessions(&self) -> Result<Vec<TmuxSession>, TmuxError> {
@@ -122,6 +132,48 @@ impl<C: Context> TmuxPtyBackend<C> {
             .format(TmuxSession::FORMAT)
             .execute()?;
         Ok(TmuxSession::parse(&output.lines))
+    }
+
+    /// The session that the pane `pane` (as `$TMUX_PANE` names it, `%3`)
+    /// is in.
+    pub fn session_of_pane(&self, pane: &str) -> Result<PtyName, TmuxError> {
+        let name = self
+            .client()
+            .display_message("#{session_name}")
+            .target(pane)
+            .execute()?;
+        Ok(PtyName::new(name))
+    }
+
+    /// Run `command` in a popup over a client that shows the session called
+    /// `session`, and wait for its answer: yes when it exits with success.
+    pub fn ask_in_popup(
+        &self,
+        session: &PtyName,
+        title: &str,
+        command: &str,
+    ) -> Result<PopupAnswer, TmuxError> {
+        let clients = self
+            .client()
+            .list_clients()
+            .format("#{client_name}")
+            .target_session(&format!("{}:", exact(session)))
+            .execute()?;
+        let Some(client) = clients.first() else {
+            return Ok(PopupAnswer::NobodyToAsk);
+        };
+        let yes = self
+            .client()
+            .display_popup(command)
+            .client(client)
+            .title(title)
+            .size(76, 12)
+            .execute()?;
+        Ok(if yes {
+            PopupAnswer::Yes
+        } else {
+            PopupAnswer::No
+        })
     }
 
     /// What the active pane of the session called `name` shows.
@@ -136,6 +188,51 @@ impl<C: Context> TmuxPtyBackend<C> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::MockContext;
+    use crate::client::test_helpers::MockBackend;
+    use std::sync::Arc;
+
+    #[test]
+    fn a_popup_asks_on_the_first_client_of_the_session() {
+        let ctx = Arc::new(MockContext::new(
+            MockBackend::new().with_responses(vec!["/dev/ttys004\n/dev/ttys009\n", ""]),
+        ));
+        let backend = TmuxPtyBackend::new(Arc::clone(&ctx));
+
+        let answer = backend
+            .ask_in_popup(&PtyName::new("gmq/fix-foo"), " KOMRADE ", "ask")
+            .unwrap();
+
+        assert_eq!(answer, PopupAnswer::Yes);
+        let calls = ctx.backend().all_args();
+        assert_eq!(
+            calls[0],
+            vec![
+                "list-clients",
+                "-F",
+                "#{client_name}",
+                "-t",
+                "=gmq/fix-foo:"
+            ]
+        );
+        assert_eq!(
+            &calls[1][..4],
+            ["display-popup", "-E", "-c", "/dev/ttys004"]
+        );
+    }
+
+    #[test]
+    fn a_session_nobody_shows_cannot_be_asked() {
+        let ctx = Arc::new(MockContext::new(MockBackend::new().with_stdout("")));
+        let backend = TmuxPtyBackend::new(Arc::clone(&ctx));
+
+        let answer = backend
+            .ask_in_popup(&PtyName::new("gmq/fix-foo"), " KOMRADE ", "ask")
+            .unwrap();
+
+        assert_eq!(answer, PopupAnswer::NobodyToAsk);
+        assert_eq!(ctx.backend().all_args().len(), 1);
+    }
 
     #[test]
     fn windows_are_grouped_by_session() {

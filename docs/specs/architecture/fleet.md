@@ -83,6 +83,22 @@ Opening a session is one operation:
 - outside tmux: `tmux attach -t <name>`;
 - if the tmux session is gone: recreate it in the worktree, then switch.
 
+Removing a session refuses first, when work would be lost and I did not force it, then removes the worktree and the session's entry, and ends its tmux session last.
+`komrade session rm` may run inside the very tmux session it ends, so a komrade that dies with it has already cleaned up.
+When it does, the terminal stays open: before the session ends, every client that shows it is switched to the lobby, `komrade-lobby`, a tmux session komrade owns.
+The lobby runs the session picker, and since the picker fills the screen, its status line, two lines high, says what happened in character:
+the masthead of the shift (morning, afternoon, evening or night, by the hour where I am), one of a few messages about the removed session (`Komrade, the session gmq/fix-foo has been liquidated. ☭`), the slogan of the day, the same all day, and how many sessions started that day are still in the registry.
+komrade keeps no record of removals and does not count lines, so the lobby says nothing of either.
+The words are chosen without IO, from the moment the CLI hands in.
+komrade starts the lobby when it is not there, and it ends when the picker does: after I pick a session the client is already there, and after I quit the picker the client detaches and the window closes, as quitting does.
+Removing a session from anywhere else, or through the daemon, sends nobody to the lobby.
+`komrade stop` removes the session I am in and drops me in the lobby; it refuses outside tmux and in a tmux session that is none of komrade's.
+Stopping a session from inside it is the intent, so nothing is asked when no work would be lost.
+When uncommitted changes or unpushed commits would be, it asks in a tmux popup over my client, which needs no terminal of its own, so `! komrade stop` works from an agent: `y` stops it anyway, anything else spares it.
+`komrade stop -f` asks nothing.
+Both `komrade stop` and `komrade session rm` open git at the worktree of the session they remove, not where they run, so an agent that left its worktree, or a session of another repository, is removed from its own repository.
+Killing a session by hand, `C-b x` among them, still closes its window: the lobby is komrade's, not a tmux setting such as `detach-on-destroy`.
+
 A session can have an `owner`, an opaque key.
 Starting again with the same owner returns the same session.
 A session runs commands in named windows that keep their output and their exit status.

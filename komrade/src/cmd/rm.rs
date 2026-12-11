@@ -1,5 +1,6 @@
 use crate::cmd::CmdError;
 use crate::cmd::global::{GlobalArgs, HasGlobalArgs, ToClient};
+use crate::cmd::lobby;
 use crate::fmt::list::WriteList;
 use crate::prompt;
 use clap::Args;
@@ -53,6 +54,17 @@ pub fn rm(args: RmArgs) -> Result<(), CmdError> {
     let client = args
         .client()
         .or_raise(|| CmdError::failed("Failed to create client"))?;
+    let opts = opts.caller(lobby::caller(&client));
+    // Git is opened at the session's own worktree, wherever this runs from:
+    // a session of another repository is removed from its own. When the
+    // query finds no one session, the cwd's client reports why.
+    let client = match client.context().sessions().find_one(&query) {
+        Ok(session) if !session.is_stale() => args
+            .global
+            .client_in(&session.path)
+            .or_raise(|| CmdError::failed("Failed to create client"))?,
+        _ => client,
+    };
 
     let output = match client.remove_session(&query, opts) {
         Ok(o) => o,
