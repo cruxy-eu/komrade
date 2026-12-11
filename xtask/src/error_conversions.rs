@@ -27,7 +27,7 @@ use std::path::PathBuf;
 use syn::{GenericArgument, Item, ItemImpl, PathArguments, Type};
 
 use crate::error_types::{self, Held, Names, Origin, last_name};
-use crate::let_off;
+use crate::let_off::Holding;
 use crate::source::{SourceError, SourceFile};
 use crate::workspace::Workspace;
 
@@ -35,8 +35,11 @@ use crate::workspace::Workspace;
 const FROM: &str = "From";
 
 /// Every error type of the workspace that a `From` makes from an error of a library or of the system.
-pub fn violations(workspace: &Workspace) -> Result<Vec<ErrorConversionViolation>, SourceError> {
-    let (held, let_off) = let_off::sources(workspace)?;
+pub fn violations(
+    workspace: &Workspace,
+    holding: &Holding<'_>,
+) -> Result<Vec<ErrorConversionViolation>, SourceError> {
+    let (held, let_off) = holding.sources(workspace)?;
     Ok(in_crates(&held, &let_off))
 }
 

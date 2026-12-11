@@ -20,7 +20,7 @@ use std::path::PathBuf;
 use syn::Attribute;
 
 use crate::error_types::{self, ErrorType};
-use crate::let_off;
+use crate::let_off::Holding;
 use crate::source::{self, SourceError, SourceFile};
 use crate::workspace::Workspace;
 
@@ -28,10 +28,12 @@ use crate::workspace::Workspace;
 const NON_EXHAUSTIVE: &str = "non_exhaustive";
 
 /// Every error type of the workspace that is `#[non_exhaustive]`.
-pub fn violations(workspace: &Workspace) -> Result<Vec<NonExhaustiveError>, SourceError> {
+pub fn violations(
+    workspace: &Workspace,
+    holding: &Holding<'_>,
+) -> Result<Vec<NonExhaustiveError>, SourceError> {
     let mut violations = Vec::new();
-    let (held, _) = let_off::held_and_let_off(workspace);
-    for member in held {
+    for member in &holding.held {
         violations.extend(in_files(&source::of(&workspace.root, member)?));
     }
     Ok(violations)

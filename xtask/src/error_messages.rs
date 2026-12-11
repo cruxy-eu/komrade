@@ -35,7 +35,7 @@ use syn::parse::{Parse, ParseStream};
 use syn::{Attribute, LitStr};
 
 use crate::error_types::{self, ErrorType};
-use crate::let_off;
+use crate::let_off::Holding;
 use crate::source::{self, SourceError, SourceFile};
 use crate::workspace::Workspace;
 
@@ -46,10 +46,12 @@ const WRITTEN_ONCE: [&str; 2] = ["error", "reason"];
 const MESSAGE_ATTRIBUTE: &str = "error";
 
 /// Every message of an error type of the workspace that leaves out what it holds, or writes it twice.
-pub fn violations(workspace: &Workspace) -> Result<Vec<ErrorMessageViolation>, SourceError> {
+pub fn violations(
+    workspace: &Workspace,
+    holding: &Holding<'_>,
+) -> Result<Vec<ErrorMessageViolation>, SourceError> {
     let mut violations = Vec::new();
-    let (held, _) = let_off::held_and_let_off(workspace);
-    for member in held {
+    for member in &holding.held {
         violations.extend(in_files(&source::of(&workspace.root, member)?));
     }
     Ok(violations)

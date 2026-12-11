@@ -12,13 +12,14 @@
 //! - A crate that depends on `exn` is on the first list.
 //! - A crate on the first list builds with `exn`: it depends on it, or on a crate of the workspace that does.
 //! - A name on either list is a crate of the workspace.
+//! - A crate on the second list breaks one of the rules: the checks of the error rules, run on it as on any other
+//!   crate, find something. See [`keeping_the_rules`].
 //!
 //! A name that fails is taken off its list, so the lists only shrink.
 //!
 //! What the check does not catch:
 //!
 //! - A crate on the first list that no longer uses `exn` itself, and still depends on a crate that does.
-//! - A crate on the second list that no longer breaks the rules.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -30,6 +31,7 @@ use crate::workspace::{Member, Workspace};
 const EXN: &str = "exn";
 
 /// The crates that write their errors with `exn` today. No name joins this list.
+/// A crate leaves it when the step of the plan that rewrites it drops `exn`, or when the crate is removed.
 ///
 /// `komrade` names `exn` through the prelude of `komrade-machine`, and every other crate depends on it.
 pub const STILL_ON_EXN: [&str; 25] = [
@@ -61,6 +63,7 @@ pub const STILL_ON_EXN: [&str; 25] = [
 ];
 
 /// The crates of before the rules that break them without `exn`. No name joins this list.
+/// A crate leaves it when it is removed (A6, D6) or rewritten (A6), or as soon as it keeps the rules.
 ///
 /// The plan removes all but the last two: the API of today, the session picker and the old factory.
 pub const OLDER_THAN_THE_RULES: [&str; 7] = [
@@ -78,28 +81,63 @@ pub fn is_let_off(name: &str) -> bool {
     STILL_ON_EXN.contains(&name) || OLDER_THAN_THE_RULES.contains(&name)
 }
 
-/// The crates that the checks of the error rules hold, and the ones they let off, in the order of the workspace.
-pub fn held_and_let_off(workspace: &Workspace) -> (Vec<&Member>, Vec<&Member>) {
-    workspace
-        .members
-        .iter()
-        .partition(|member| !is_let_off(&member.name))
+/// Which crates a run of the checks of the error rules holds, and which it lets off, in the order of the workspace.
+pub struct Holding<'a> {
+    pub held: Vec<&'a Member>,
+    pub let_off: Vec<&'a Member>,
+}
+
+impl<'a> Holding<'a> {
+    /// As the lists say: every crate on neither list is held.
+    pub fn as_listed(workspace: &'a Workspace) -> Self {
+        Self::split(workspace, |name| !is_let_off(name))
+    }
+
+    /// The crates of [`OLDER_THAN_THE_RULES`] alone, to learn which of them still break the rules.
+    pub fn older(workspace: &'a Workspace) -> Self {
+        Self::split(workspace, |name| OLDER_THAN_THE_RULES.contains(&name))
+    }
+
+    fn split(workspace: &'a Workspace, held: impl Fn(&str) -> bool) -> Self {
+        let (held, let_off) = workspace
+            .members
+            .iter()
+            .partition(|member| held(&member.name));
+        Holding { held, let_off }
+    }
+
+    /// The source of the crates it holds, and of the ones it lets off.
+    /// A check reads the error types of both, and holds the first alone to the rules.
+    pub fn sources(&self, workspace: &Workspace) -> Result<(Sources, Sources), SourceError> {
+        let read = |members: &[&Member]| {
+            members
+                .iter()
+                .map(|member| source::of(&workspace.root, member))
+                .collect::<Result<Vec<_>, _>>()
+        };
+        Ok((read(&self.held)?, read(&self.let_off)?))
+    }
 }
 
 /// The source of some crates, one list of files per crate.
 pub type Sources = Vec<Vec<SourceFile>>;
 
-/// The source of the crates that the checks of the error rules hold, and of the ones they let off.
-/// A check reads the error types of both, and holds the first alone to the rules.
-pub fn sources(workspace: &Workspace) -> Result<(Sources, Sources), SourceError> {
-    let (held, let_off) = held_and_let_off(workspace);
-    let read = |members: Vec<&Member>| {
-        members
-            .into_iter()
-            .map(|member| source::of(&workspace.root, member))
-            .collect::<Result<Vec<_>, _>>()
-    };
-    Ok((read(held)?, read(let_off)?))
+/// The crates of [`OLDER_THAN_THE_RULES`] that keep the rules: no line of `found` is about them.
+/// `found` holds what the checks of the error rules found in a run that held [`Holding::older`],
+/// each line starting with the path of the file it is about.
+pub fn keeping_the_rules(workspace: &Workspace, found: &[String]) -> Vec<LetOffViolation> {
+    workspace
+        .members
+        .iter()
+        .filter(|member| OLDER_THAN_THE_RULES.contains(&member.name.as_str()))
+        .filter(|member| {
+            let dir = format!("{}/", member.dir.display());
+            !found.iter().any(|line| line.starts_with(&dir))
+        })
+        .map(|member| LetOffViolation::KeepsTheRules {
+            name: member.name.clone(),
+        })
+        .collect()
 }
 
 /// Every way in which the list differs from the crates that use `exn`.
@@ -175,6 +213,8 @@ pub enum LetOffViolation {
     NoLongerOnExn { name: String },
     /// A crate on the list of the crates older than the rules is no crate of the workspace.
     NoLongerACrate { name: String },
+    /// A crate on the list of the crates older than the rules breaks none of them.
+    KeepsTheRules { name: String },
 }
 
 impl fmt::Display for LetOffViolation {
@@ -194,6 +234,11 @@ impl fmt::Display for LetOffViolation {
                 f,
                 "`{name}` is on the list of the crates older than the error rules, and is no crate: \
                  take it off the list"
+            ),
+            Self::KeepsTheRules { name } => write!(
+                f,
+                "`{name}` is on the list of the crates older than the error rules, and keeps them: \
+                 take it off the list, so that the checks of the error rules hold it"
             ),
         }
     }
@@ -230,7 +275,7 @@ mod tests {
         members.push(Member::alone("komrade_fleet"));
         let workspace = workspace(members);
 
-        let (held, let_off) = held_and_let_off(&workspace);
+        let Holding { held, let_off } = Holding::as_listed(&workspace);
 
         let held: Vec<&str> = held.iter().map(|member| member.name.as_str()).collect();
         assert_eq!(held, ["komrade_fleet"]);
@@ -319,6 +364,37 @@ mod tests {
             violations(&workspace(members)),
             [LetOffViolation::NoLongerACrate {
                 name: "komrade-counter".to_owned()
+            }]
+        );
+    }
+
+    #[test]
+    fn the_older_crates_alone_are_held_to_learn_which_still_break_the_rules() {
+        let workspace = workspace(as_listed());
+
+        let Holding { held, .. } = Holding::older(&workspace);
+
+        let held: Vec<&str> = held.iter().map(|member| member.name.as_str()).collect();
+        assert_eq!(held, OLDER_THAN_THE_RULES);
+    }
+
+    #[test]
+    fn an_older_crate_that_breaks_no_rule_fails() {
+        let workspace = workspace(as_listed());
+        let found: Vec<String> = OLDER_THAN_THE_RULES
+            .iter()
+            .filter(|name| **name != "komrade-dev")
+            .map(|name| {
+                format!(
+                    "crates/{name}/src/lib.rs:3: `ProbeError::Client` has fields without a name"
+                )
+            })
+            .collect();
+
+        assert_eq!(
+            keeping_the_rules(&workspace, &found),
+            [LetOffViolation::KeepsTheRules {
+                name: "komrade-dev".to_owned()
             }]
         );
     }

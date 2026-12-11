@@ -28,6 +28,8 @@ mod wrapped_errors;
 use std::process::ExitCode;
 
 use crate::crate_layout::CrateLayout;
+use crate::let_off::Holding;
+use crate::source::SourceError;
 use crate::workspace::Workspace;
 
 /// The argument that asks for the list of checks, instead of a check.
@@ -141,36 +143,22 @@ impl Check {
                 Ok(lines(&layout.violations(workspace)))
             }
             Check::WrappedErrors => {
-                let violations =
-                    wrapped_errors::violations(workspace).map_err(|error| error.to_string())?;
                 let mut lines = lines(&let_off::violations(workspace));
-                lines.extend(violations.iter().map(ToString::to_string));
+                let found_in_older = Check::error_rules(workspace, &Holding::older(workspace))?;
+                lines.extend(
+                    let_off::keeping_the_rules(workspace, &found_in_older)
+                        .iter()
+                        .map(ToString::to_string),
+                );
+                lines.extend(self.of_the_error_rules(workspace, &Holding::as_listed(workspace))?);
                 Ok(lines)
             }
-            Check::DynErrors => {
-                let violations =
-                    dyn_errors::violations(workspace).map_err(|error| error.to_string())?;
-                Ok(lines(&violations))
-            }
-            Check::ExhaustiveErrors => {
-                let violations =
-                    exhaustive_errors::violations(workspace).map_err(|error| error.to_string())?;
-                Ok(lines(&violations))
-            }
-            Check::ErrorFields => {
-                let violations =
-                    error_fields::violations(workspace).map_err(|error| error.to_string())?;
-                Ok(lines(&violations))
-            }
-            Check::ErrorMessages => {
-                let violations =
-                    error_messages::violations(workspace).map_err(|error| error.to_string())?;
-                Ok(lines(&violations))
-            }
-            Check::ErrorConversions => {
-                let violations =
-                    error_conversions::violations(workspace).map_err(|error| error.to_string())?;
-                Ok(lines(&violations))
+            Check::DynErrors
+            | Check::ExhaustiveErrors
+            | Check::ErrorFields
+            | Check::ErrorMessages
+            | Check::ErrorConversions => {
+                self.of_the_error_rules(workspace, &Holding::as_listed(workspace))
             }
             Check::TestSupport => Ok(lines(&test_support::violations(workspace))),
             Check::CiParity => {
@@ -180,6 +168,61 @@ impl Check {
                 Ok(lines(&violations))
             }
         }
+    }
+}
+
+impl Check {
+    /// The checks of the error rules.
+    const ERROR_RULES: [Check; 6] = [
+        Check::WrappedErrors,
+        Check::DynErrors,
+        Check::ExhaustiveErrors,
+        Check::ErrorFields,
+        Check::ErrorMessages,
+        Check::ErrorConversions,
+    ];
+
+    /// What every check of the error rules finds in the crates that `holding` holds.
+    fn error_rules(workspace: &Workspace, holding: &Holding<'_>) -> Result<Vec<String>, String> {
+        let mut found = Vec::new();
+        for check in Check::ERROR_RULES {
+            found.extend(check.of_the_error_rules(workspace, holding)?);
+        }
+        Ok(found)
+    }
+
+    /// What this check of the error rules finds in the crates that `holding` holds, each line starting with its path.
+    /// Any other check finds nothing.
+    fn of_the_error_rules(
+        self,
+        workspace: &Workspace,
+        holding: &Holding<'_>,
+    ) -> Result<Vec<String>, String> {
+        let reason = |error: SourceError| error.to_string();
+        Ok(match self {
+            Check::WrappedErrors => {
+                lines(&wrapped_errors::violations(workspace, holding).map_err(reason)?)
+            }
+            Check::DynErrors => lines(&dyn_errors::violations(workspace, holding).map_err(reason)?),
+            Check::ExhaustiveErrors => {
+                lines(&exhaustive_errors::violations(workspace, holding).map_err(reason)?)
+            }
+            Check::ErrorFields => {
+                lines(&error_fields::violations(workspace, holding).map_err(reason)?)
+            }
+            Check::ErrorMessages => {
+                lines(&error_messages::violations(workspace, holding).map_err(reason)?)
+            }
+            Check::ErrorConversions => {
+                lines(&error_conversions::violations(workspace, holding).map_err(reason)?)
+            }
+            Check::WorkspaceRules
+            | Check::CrateNames
+            | Check::SansIo
+            | Check::Dependencies
+            | Check::TestSupport
+            | Check::CiParity => Vec::new(),
+        })
     }
 }
 

@@ -104,7 +104,7 @@ A crate that does IO is read for the modules it declares sans-IO.
 
 The error checks hold every crate but those written before [the error rules](../guidelines/errors.md) that still break them.
 `cargo xtask` holds those as two lists that only shrink: the crates that use `exn`, and the older crates that break the rules without it.
-A crate that depends on `exn` and is not on the first list fails, and so does a name on either list that is no crate, or a crate on the first list that no longer builds with `exn`.
+A crate that depends on `exn` and is not on the first list fails, and so does a name on either list that is no crate, a crate on the first list that no longer builds with `exn`, and a crate on the second that breaks none of the rules.
 
 No check has an exception for one crate.
 Code that needs an async body is not sans-IO, and lives in a crate whose row says so.

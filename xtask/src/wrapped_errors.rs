@@ -31,7 +31,7 @@ use std::path::PathBuf;
 use syn::{Attribute, Expr, Fields, ImplItem, Item, Stmt, Type};
 
 use crate::error_types::{self, Held, derives_error, implements_error, last_name};
-use crate::let_off;
+use crate::let_off::Holding;
 use crate::source::{SourceError, SourceFile};
 use crate::workspace::Workspace;
 
@@ -51,8 +51,11 @@ const MESSAGE_ATTRIBUTE: &str = "error";
 const TRANSPARENT: &str = "transparent";
 
 /// Every error type of the workspace that holds another error the wrong way.
-pub fn violations(workspace: &Workspace) -> Result<Vec<WrappedErrorViolation>, SourceError> {
-    let (held, let_off) = let_off::sources(workspace)?;
+pub fn violations(
+    workspace: &Workspace,
+    holding: &Holding<'_>,
+) -> Result<Vec<WrappedErrorViolation>, SourceError> {
+    let (held, let_off) = holding.sources(workspace)?;
     Ok(in_crates(&held, &let_off))
 }
 

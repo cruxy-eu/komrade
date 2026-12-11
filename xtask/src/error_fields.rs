@@ -27,7 +27,7 @@ use std::path::PathBuf;
 use syn::Fields;
 
 use crate::error_types::{self, ErrorType, Held, Holder, Names, Origin};
-use crate::let_off;
+use crate::let_off::Holding;
 use crate::source::{SourceError, SourceFile};
 use crate::workspace::Workspace;
 
@@ -38,8 +38,11 @@ const ERROR_FIELD: &str = "error";
 const REASON_FIELD: &str = "reason";
 
 /// Every error type of the workspace with a field against the rule.
-pub fn violations(workspace: &Workspace) -> Result<Vec<ErrorFieldViolation>, SourceError> {
-    let (held, let_off) = let_off::sources(workspace)?;
+pub fn violations(
+    workspace: &Workspace,
+    holding: &Holding<'_>,
+) -> Result<Vec<ErrorFieldViolation>, SourceError> {
+    let (held, let_off) = holding.sources(workspace)?;
     Ok(in_crates(&held, &let_off))
 }
 

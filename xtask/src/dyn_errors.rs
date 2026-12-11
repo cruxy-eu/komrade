@@ -29,7 +29,7 @@ use std::path::{Path, PathBuf};
 use proc_macro2::{Delimiter, TokenStream, TokenTree};
 use syn::Lit;
 
-use crate::let_off;
+use crate::let_off::Holding;
 use crate::source::{self, SourceError};
 use crate::workspace::Workspace;
 
@@ -46,10 +46,12 @@ const DOC: &str = "doc";
 const FENCES: [&str; 2] = ["```", "~~~"];
 
 /// Every place of the workspace that names `dyn Error`.
-pub fn violations(workspace: &Workspace) -> Result<Vec<DynError>, SourceError> {
+pub fn violations(
+    workspace: &Workspace,
+    holding: &Holding<'_>,
+) -> Result<Vec<DynError>, SourceError> {
     let mut violations = Vec::new();
-    let (held, _) = let_off::held_and_let_off(workspace);
-    for member in held {
+    for member in &holding.held {
         for (path, text) in source::texts_of(&workspace.root, member)? {
             violations.extend(in_text(&path, &text)?);
         }

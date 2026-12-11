@@ -260,5 +260,5 @@ They came with step A1 of [the plan](../plan.md), after gaslightmq's.
 | `error-conversions` | A `From` makes an error type from an error of a library or of the system. |
 
 A crate on either list is let off these checks until it is rewritten.
-`wrapped-errors` holds the lists: a crate that depends on `exn` and is not on the first fails, and so does a name on either that is no crate, or a crate on the first that no longer builds with `exn`.
+`wrapped-errors` holds the lists: a crate that depends on `exn` and is not on the first fails, and so does a name on either that is no crate, a crate on the first that no longer builds with `exn`, and a crate on the second that breaks none of the rules.
 The rest needs a reviewer: whether a variant is a case its caller decides on, and whether a message speaks the words of its crate.
