@@ -207,6 +207,11 @@ pub async fn daemon(args: DaemonArgs) -> Result<(), CmdError> {
         listen: args.listen,
         socket,
     };
+    // Bound before the archive is opened: once the socket is this daemon's, no other daemon has the
+    // archive open, nor the database it is moved from.
+    let listeners = komrade_daemon::Listeners::bind(&opts)
+        .await
+        .or_raise(|| CmdError::failed("The daemon cannot listen"))?;
     let control = review::control(
         &dirs.config_file(),
         dirs.review_clones(),
@@ -220,14 +225,11 @@ pub async fn daemon(args: DaemonArgs) -> Result<(), CmdError> {
     // Joined once this daemon is the one listening, so a second daemon
     // never takes the first one's place on the relay, and while it already
     // serves, so nothing waits for it.
-    let joined = mesh.clone();
-    let listening = move || {
-        if let (Some(relay_url), Some(joined)) = (relay_url, joined) {
-            tokio::spawn(join_mesh(dirs, relay_url, joined));
-        }
-    };
+    if let (Some(relay_url), Some(joined)) = (relay_url, mesh.clone()) {
+        tokio::spawn(join_mesh(dirs, relay_url, joined));
+    }
     let served = tokio::select! {
-        served = komrade_daemon::serve(ops, opts, control, listening) => served,
+        served = komrade_daemon::serve_on(ops, listeners, control) => served,
         () = stopped() => Ok(()),
     };
     if let Some(mesh) = mesh.as_deref().and_then(OnceLock::get) {

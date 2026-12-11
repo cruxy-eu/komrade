@@ -125,7 +125,15 @@ fn make_directory(database: &Path) -> Result<(), OpenArchiveError> {
 
 /// Moves the database at `former` and the files next to it to `database`, unless `database` is there.
 fn move_former(former: &Path, database: &Path) -> Result<(), OpenArchiveError> {
-    if database.exists() || !former.exists() {
+    if !former.exists() {
+        return Ok(());
+    }
+    if database.exists() {
+        tracing::warn!(
+            former = %former.display(),
+            database = %database.display(),
+            "the archive is there, so the database of before it is left behind, and nothing reads it"
+        );
         return Ok(());
     }
     let next_to = |path: &Path, suffix: &str| {

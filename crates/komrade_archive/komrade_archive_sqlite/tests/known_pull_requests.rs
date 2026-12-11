@@ -289,3 +289,63 @@ async fn an_archive_that_is_there_is_not_replaced_by_the_database_of_before_it()
     assert_eq!(kept(&opened).await, [said]);
     assert!(former.exists());
 }
+
+/// What a daemon of before the archive left in `directory` when it stopped before its log was checkpointed:
+/// `workspace.db` with a `workspace.db-wal` that holds `said`.
+async fn former_with_its_log_holding(directory: &Path, said: &KnownPullRequests) -> PathBuf {
+    let writing = tempfile::tempdir().expect("a temporary directory");
+    let written = writing.path().join("workspace.db");
+    let archive = open(&written).await;
+    archive
+        .known_pull_requests()
+        .save(said)
+        .await
+        .expect("the root is saved");
+    let former = directory.join("workspace.db");
+    for suffix in ["", "-wal"] {
+        std::fs::copy(
+            format!("{}{suffix}", written.display()),
+            format!("{}{suffix}", former.display()),
+        )
+        .expect("the file is copied while the database is open");
+    }
+    drop(archive);
+    let log = std::fs::metadata(format!("{}-wal", former.display())).expect("a log");
+    assert!(log.len() > 0, "the log holds what was written");
+    former
+}
+
+#[tokio::test]
+async fn what_the_log_of_the_database_of_before_held_is_moved_with_it() {
+    let directory = tempfile::tempdir().expect("a temporary directory");
+    let said = delivered(FORGE, vec![pull_request(FORGE, 1)]);
+    let former = former_with_its_log_holding(directory.path(), &said).await;
+    let database = directory.path().join("archive.db");
+
+    let moved = SqliteArchive::open_moving(&database, &former)
+        .await
+        .expect("the archive opens");
+
+    assert_eq!(kept(&moved).await, [said]);
+    assert!(!former.exists());
+}
+
+#[tokio::test]
+async fn a_move_that_was_cut_off_is_finished_by_the_next_opening() {
+    let directory = tempfile::tempdir().expect("a temporary directory");
+    let said = delivered(FORGE, vec![pull_request(FORGE, 1)]);
+    let former = former_with_its_log_holding(directory.path(), &said).await;
+    let database = directory.path().join("archive.db");
+    std::fs::rename(
+        format!("{}-wal", former.display()),
+        format!("{}-wal", database.display()),
+    )
+    .expect("the log alone is moved");
+
+    let moved = SqliteArchive::open_moving(&database, &former)
+        .await
+        .expect("the archive opens");
+
+    assert_eq!(kept(&moved).await, [said]);
+    assert!(!former.exists());
+}
