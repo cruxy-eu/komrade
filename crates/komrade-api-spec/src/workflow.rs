@@ -9,7 +9,7 @@ pub enum PhaseAction {
     RunCmd { command: String },
 }
 
-/// A workflow phase as shown to the console.
+/// A workflow phase as shown to a client.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Phase {
     pub id: PhaseId,

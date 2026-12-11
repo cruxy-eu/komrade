@@ -53,7 +53,7 @@ The crates below exist today and keep their hyphenated names.
 
 - **komrade-api-spec** — Serde wire types (`SessionSummary`, `IssueSummary`, `Overview`, `Event`, `ErrorResponse`). Has its own copies of `IssueNumber`/`IssueTitle`/`PhaseId`; never shares domain types. Depends only on serde and kernel.
 - **komrade-api-server** — HTTP layer over a `ServerOps` port trait it owns; depends on api-spec only. Routes under `/api`, plus an SSE event stream.
-- **komrade-api-client** — Typed HTTP client (WASM-compatible) mirroring the server; re-exports the spec types so consumers depend on the client alone.
+- **komrade-api-client** — Typed HTTP client mirroring the server; re-exports the spec types so consumers depend on the client alone.
 
 **Control plane** (`crates/komrade_control/`; see `docs/specs/architecture/control-plane.md`; the daemon serves it on its Unix socket)
 

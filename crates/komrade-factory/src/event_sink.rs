@@ -5,7 +5,7 @@ use crate::UseCaseEvent;
 /// Publishes usecase events. Implemented by the composition root to bridge
 /// into whatever transport (event bus, log, etc.) the adapter uses.
 ///
-/// Publication is best-effort, in-process notification (e.g. for the console);
+/// Publication is best-effort, in-process notification (e.g. for a client);
 /// delivery is not guaranteed. Server-side automation must be driven from
 /// durable committed state, never from this sink.
 pub trait EventSink {
