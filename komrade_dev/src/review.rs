@@ -338,8 +338,8 @@ const SEEDS: [Seed; 6] = [
 
 impl DevReview {
     /// The seeded rows, stated once, and the forge of `github.com` with the seeded pull requests,
-    /// over an archive that holds nothing.
-    pub fn seeded() -> Self {
+    /// over `archive`.
+    pub fn seeded(archive: DevArchive) -> Self {
         let forge = ForgeHost::new(FORGE).expect("a host");
         let feed = MemoryFeed::new(forge.clone(), SEEDS.iter().map(pull_request));
         let seeds = MemoryRows::new(RowsStated {
@@ -350,7 +350,7 @@ impl DevReview {
             row_sources: BTreeMap::from([(SourceId::new("seeds"), Titled::new("Seeds", seeds))]),
             forges: BTreeMap::from([(forge, Titled::new("GitHub, seeded", feed))]),
             clones: MemoryClones::new(SEEDS.iter().filter_map(head)),
-            archive: DevArchive::new(),
+            archive,
         }
     }
 }
@@ -472,7 +472,7 @@ mod tests {
 
     #[tokio::test]
     async fn every_pull_request_of_a_seeded_row_has_files_that_review_reads() {
-        let seeded = DevReview::seeded();
+        let seeded = DevReview::seeded(DevArchive::new());
         let (mut review, _) = stated_and_delivered();
 
         let mut read = Vec::new();

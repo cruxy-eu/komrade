@@ -31,7 +31,7 @@ pub struct DirectoryStoreError {
 }
 
 /// Every store of the fleet, as one trait: what the fleet keeps in a daemon's archive.
-pub trait FleetStores: Send + Sync + 'static {
+pub trait FleetStores: Send + Sync {
     type DirectoryStore: DirectoryStore;
 
     fn directory(&self) -> &Self::DirectoryStore;

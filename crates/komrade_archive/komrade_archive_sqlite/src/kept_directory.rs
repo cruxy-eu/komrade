@@ -1,0 +1,123 @@
+//! What the database keeps of the fleet directory, as a document of its own, and how it is read back.
+//!
+//! The directory is kept whole, as one JSON document, so saving it is one statement.
+//! The document is this crate's own type: a change inside the fleet changes what is kept only where this module
+//! says so. A directory is made again through its constructor, so a document cannot break one of its invariants.
+
+use std::collections::BTreeSet;
+
+use komrade_fleet::{Factory, FleetDirectory, Machine};
+use komrade_kernel::{FactoryName, MachineName, Repository};
+use serde::{Deserialize, Serialize};
+
+/// What is kept is no directory that this build reads, or the directory could not be written.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("what is kept of the fleet directory is not what this build keeps of it: {reason}")]
+pub(crate) struct KeptDirectoryError {
+    reason: String,
+}
+
+/// The document of `directory`.
+pub(crate) fn write(directory: &FleetDirectory) -> Result<String, KeptDirectoryError> {
+    let document = KeptDirectory {
+        this_machine: directory.this_machine().clone(),
+        machines: directory
+            .machines()
+            .map(|machine| KeptMachine {
+                name: machine.name().clone(),
+            })
+            .collect(),
+        factories: directory
+            .factories()
+            .map(|factory| KeptFactory {
+                name: factory.name().clone(),
+                aliases: factory.aliases().clone(),
+                repositories: factory.repositories().clone(),
+                hub: factory.hub().clone(),
+            })
+            .collect(),
+    };
+    serde_json::to_string(&document).map_err(|error| KeptDirectoryError {
+        reason: error.to_string(),
+    })
+}
+
+/// The directory that `document` is.
+pub(crate) fn read(document: &str) -> Result<FleetDirectory, KeptDirectoryError> {
+    let unreadable = |reason: String| KeptDirectoryError { reason };
+    let document: KeptDirectory =
+        serde_json::from_str(document).map_err(|error| unreadable(error.to_string()))?;
+    let factories = document
+        .factories
+        .into_iter()
+        .map(|kept| Factory::new(kept.name, kept.aliases, kept.repositories, kept.hub))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|error| unreadable(error.to_string()))?;
+    FleetDirectory::restore(
+        document.this_machine,
+        document
+            .machines
+            .into_iter()
+            .map(|kept| Machine::new(kept.name)),
+        factories,
+    )
+    .map_err(|error| unreadable(error.to_string()))
+}
+
+#[derive(Serialize, Deserialize)]
+struct KeptDirectory {
+    this_machine: MachineName,
+    machines: Vec<KeptMachine>,
+    factories: Vec<KeptFactory>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct KeptMachine {
+    name: MachineName,
+}
+
+#[derive(Serialize, Deserialize)]
+struct KeptFactory {
+    name: FactoryName,
+    aliases: BTreeSet<FactoryName>,
+    repositories: BTreeSet<Repository>,
+    hub: MachineName,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const DOCUMENT: &str = r#"{"this_machine":"laptop","machines":[{"name":"laptop"}],"factories":[{"name":"komrade","aliases":["kp"],"repositories":["github.com/cruxy-eu/komrade"],"hub":"laptop"}]}"#;
+
+    fn directory() -> FleetDirectory {
+        let laptop = MachineName::new("laptop").expect("a machine name");
+        let mut directory = FleetDirectory::new(laptop.clone());
+        directory
+            .declare(
+                Factory::new(
+                    FactoryName::new("komrade").expect("a name"),
+                    BTreeSet::from([FactoryName::new("kp").expect("a name")]),
+                    BTreeSet::from(["github.com/cruxy-eu/komrade".parse().expect("a repository")]),
+                    laptop,
+                )
+                .expect("a factory"),
+            )
+            .expect("declared");
+        directory
+    }
+
+    #[test]
+    fn the_document_of_a_directory_is_fixed() {
+        assert_eq!(write(&directory()).expect("written"), DOCUMENT);
+        assert_eq!(read(DOCUMENT).expect("read"), directory());
+    }
+
+    #[test]
+    fn a_document_that_breaks_an_invariant_is_no_directory() {
+        let hub_elsewhere = DOCUMENT.replace(r#""hub":"laptop""#, r#""hub":"minipc""#);
+
+        assert!(read(&hub_elsewhere).is_err());
+        assert!(read("not a document").is_err());
+    }
+}

@@ -1,0 +1,101 @@
+//! The fleet directory, in the table `fleet_directory`: one row, which is the whole directory.
+
+use komrade_fleet::{DirectoryStore, DirectoryStoreError, FleetDirectory};
+use turso::Database;
+
+use crate::kept_directory;
+
+/// The table of this store: the document of the directory, in the one row whose `id` is [`ROW`].
+pub(crate) const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS fleet_directory (
+    id INTEGER PRIMARY KEY,
+    root TEXT NOT NULL
+)";
+
+/// The `id` of the row that holds the directory: a daemon holds one copy of it.
+const ROW: i64 = 1;
+
+/// [`DirectoryStore`] in the database of the archive: this daemon's copy of the fleet directory, as one row.
+///
+/// A save replaces the row whole, in one statement.
+/// A row that this build cannot read is an error, and never taken for no directory, so a daemon's first start
+/// never writes over a directory that a later build kept.
+/// A clone is the same store.
+#[derive(Clone)]
+pub struct SqliteDirectoryStore {
+    database: Database,
+}
+
+impl SqliteDirectoryStore {
+    pub(crate) fn new(database: Database) -> Self {
+        Self { database }
+    }
+}
+
+fn failed(reason: impl ToString) -> DirectoryStoreError {
+    DirectoryStoreError {
+        reason: reason.to_string(),
+    }
+}
+
+impl DirectoryStore for SqliteDirectoryStore {
+    async fn load(&self) -> Result<Option<FleetDirectory>, DirectoryStoreError> {
+        let connection = self.database.connect().map_err(failed)?;
+        let mut rows = connection
+            .query("SELECT root FROM fleet_directory WHERE id = ?1", [ROW])
+            .await
+            .map_err(failed)?;
+        let Some(row) = rows.next().await.map_err(failed)? else {
+            return Ok(None);
+        };
+        let value = row.get_value(0).map_err(failed)?;
+        let root = value
+            .as_text()
+            .ok_or_else(|| failed("the directory is kept as no text"))?;
+        kept_directory::read(root).map(Some).map_err(failed)
+    }
+
+    async fn save(&self, directory: &FleetDirectory) -> Result<(), DirectoryStoreError> {
+        let root = kept_directory::write(directory).map_err(failed)?;
+        let connection = self.database.connect().map_err(failed)?;
+        connection
+            .execute(
+                "INSERT INTO fleet_directory (id, root) VALUES (?1, ?2) \
+                 ON CONFLICT(id) DO UPDATE SET root = excluded.root",
+                (ROW, root),
+            )
+            .await
+            .map_err(failed)?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use komrade_fleet::FleetStores;
+
+    use super::*;
+    use crate::SqliteArchive;
+
+    #[tokio::test]
+    async fn a_row_that_is_no_directory_is_an_error_and_never_none() {
+        let directory = tempfile::tempdir().expect("a temporary directory");
+        let archive = SqliteArchive::open(directory.path().join("archive.db"))
+            .await
+            .expect("the archive opens");
+        let store = archive.directory();
+        store
+            .database
+            .connect()
+            .expect("a connection")
+            .execute(
+                "INSERT INTO fleet_directory (id, root) VALUES (?1, ?2)",
+                (ROW, "not a document"),
+            )
+            .await
+            .expect("the row is written");
+
+        let loaded = store.load().await;
+
+        assert!(loaded.is_err(), "{loaded:?}");
+    }
+}

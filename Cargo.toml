@@ -104,6 +104,7 @@ komrade_sessions_server = { path = "crates/komrade_sessions/komrade_sessions_ser
 komrade_archive = { path = "crates/komrade_archive/komrade_archive" }
 komrade_archive_sqlite = { path = "crates/komrade_archive/komrade_archive_sqlite" }
 komrade_fleet = { path = "crates/komrade_fleet/komrade_fleet" }
+komrade_fleet_conformance = { path = "crates/komrade_fleet/komrade_fleet_conformance" }
 komrade-factory = { path = "crates/komrade-factory" }
 komrade-orchestrator = { path = "crates/komrade-orchestrator" }
 serde_json = "1"

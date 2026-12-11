@@ -1,0 +1,19 @@
+[package]
+name = "komrade_fleet_conformance"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "What every store of the fleet directory does, as one check"
+
+[dependencies]
+komrade_fleet.workspace = true
+komrade_kernel.workspace = true
+
+[dev-dependencies]
+komrade_fleet = { workspace = true, features = ["memory"] }
+tokio = { workspace = true, features = ["macros", "rt"] }
+
+[package.metadata.komrade]
+test_support = true

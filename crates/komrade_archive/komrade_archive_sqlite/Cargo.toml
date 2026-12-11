@@ -9,11 +9,12 @@ description = "The archive of a daemon: the stores of every feature in one SQLit
 
 # The modules that hold values and decide, and never wait: `cargo xtask sans-io` holds them to that.
 [package.metadata.komrade]
-sans_io_modules = ["kept", "kept_marks"]
+sans_io_modules = ["kept", "kept_marks", "kept_directory"]
 
 [dependencies]
 chrono.workspace = true
 exn.workspace = true
+komrade_fleet.workspace = true
 komrade_kernel.workspace = true
 komrade_review.workspace = true
 komrade_archive.workspace = true
@@ -24,5 +25,6 @@ tracing.workspace = true
 turso.workspace = true
 
 [dev-dependencies]
+komrade_fleet_conformance.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "rt"] }

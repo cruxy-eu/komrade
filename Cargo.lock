@@ -6212,6 +6212,7 @@ version = "0.1.0"
 name = "komrade_archive"
 version = "0.1.0"
 dependencies = [
+ "komrade_fleet",
  "komrade_review",
 ]
 
@@ -6222,6 +6223,8 @@ dependencies = [
  "chrono",
  "exn",
  "komrade_archive",
+ "komrade_fleet",
+ "komrade_fleet_conformance",
  "komrade_kernel",
  "komrade_review",
  "serde",
@@ -6304,6 +6307,7 @@ dependencies = [
  "komrade_control_server",
  "komrade_dirs",
  "komrade_events",
+ "komrade_fleet",
  "komrade_kernel",
  "komrade_logging",
  "komrade_review",
@@ -6339,6 +6343,15 @@ version = "0.1.0"
 dependencies = [
  "komrade_kernel",
  "thiserror 2.0.17",
+]
+
+[[package]]
+name = "komrade_fleet_conformance"
+version = "0.1.0"
+dependencies = [
+ "komrade_fleet",
+ "komrade_kernel",
+ "tokio",
 ]
 
 [[package]]
