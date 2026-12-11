@@ -25,6 +25,9 @@ komrade-agent.workspace = true
 komrade_control_api.workspace = true
 komrade_control_server.workspace = true
 komrade_events.workspace = true
+komrade_fleet.workspace = true
+komrade_fleet_api.workspace = true
+komrade_fleet_server.workspace = true
 komrade_kernel.workspace = true
 komrade_review.workspace = true
 komrade_review_inbox.workspace = true
@@ -47,6 +50,9 @@ tracing.workspace = true
 dirs.workspace = true
 
 [dev-dependencies]
+# The fleet's stores in memory, and its client, for the fleet next to review.
+komrade_fleet = { workspace = true, features = ["memory"] }
+komrade_fleet_client.workspace = true
 # The git backend in memory, for the branches a clone reads.
 komrade_git = { workspace = true, features = ["test-support"] }
 komrade_control_client.workspace = true

@@ -8,6 +8,8 @@ use exn::ResultExt;
 use komrade_control_api::RunId;
 use komrade_control_server::{ControlPlane, ControlServerConfiguration, ControlStreams};
 use komrade_events::{Bus, ReceiveError, Subscription};
+use komrade_fleet::FleetEvent;
+use komrade_fleet_server::{FleetContext, FleetEvents, FleetServer};
 use komrade_review::ReviewEvent;
 use komrade_review_server::{ReviewContext, ReviewEvents, ReviewServer};
 use komrade_sessions_api::Sessions;
@@ -15,12 +17,13 @@ use komrade_sessions_server::{SessionsContext, SessionsServer};
 
 /// Every event that the daemon's bus carries: what each feature states, under the feature's name.
 ///
-/// Review is the one feature that states any today.
+/// Review and the fleet state events today.
 /// What review knows comes to it through contracts, a source of rows and the feeds of forges, and not over the bus.
 /// The inbox hears review's events before they are put on the bus, in review's own task: the bus may drop one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FeatureEvent {
     Review(ReviewEvent),
+    Fleet(FleetEvent),
 }
 
 /// Why the control plane was not made.
@@ -95,6 +98,30 @@ impl Control {
         Ok(Self { plane, run })
     }
 
+    /// The same control plane, which also mounts the fleet over `context`, with its events put on `bus`: the bus
+    /// that review's events go on, whose events are routed from when review was mounted.
+    ///
+    /// The fleet loads its directory as it starts, or makes it on the daemon's first start from the projects that
+    /// `context` finds.
+    ///
+    /// # Errors
+    ///
+    /// [`ControlError::NotMounted`] when the fleet is mounted already.
+    pub fn with_fleet<C, B>(mut self, context: C, bus: B) -> exn::Result<Self, ControlError>
+    where
+        C: FleetContext,
+        B: Bus<Event = FeatureEvent>,
+    {
+        let (fleet, events) = FleetServer::start(context, self.run);
+        self.plane
+            .mount(fleet)
+            .or_raise(|| ControlError::NotMounted {
+                feature: <komrade_fleet_api::Fleet as komrade_control_api::Feature>::NAME,
+            })?;
+        tokio::spawn(put_fleet_on_bus(events, bus));
+        Ok(self)
+    }
+
     /// The same control plane, which also mounts the sessions over `sessions`: opening a session.
     ///
     /// The sessions state no event yet, so nothing of them goes on the bus.
@@ -138,6 +165,12 @@ fn route(event: FeatureEvent) {
             | ReviewEvent::ChangeRead { .. }
             | ReviewEvent::ChangeMarkedUnread { .. },
         ) => {}
+        // For workspaces, which hold a factory's workspaces, from step A4 of the plan.
+        FeatureEvent::Fleet(
+            FleetEvent::FactoryDeclared { .. }
+            | FleetEvent::FactoryChanged { .. }
+            | FleetEvent::FactoryRemoved { .. },
+        ) => {}
     }
 }
 
@@ -146,6 +179,15 @@ async fn put_on_bus<B: Bus<Event = FeatureEvent>>(mut events: ReviewEvents, bus:
     while let Some(event) = events.next().await {
         if let Err(error) = bus.publish(FeatureEvent::Review(event)).await {
             tracing::warn!(error = ?error, "an event of review did not reach the bus");
+        }
+    }
+}
+
+/// Puts every event of the fleet on the bus, until the fleet is gone.
+async fn put_fleet_on_bus<B: Bus<Event = FeatureEvent>>(mut events: FleetEvents, bus: B) {
+    while let Some(event) = events.next().await {
+        if let Err(error) = bus.publish(FeatureEvent::Fleet(event)).await {
+            tracing::warn!(error = ?error, "an event of the fleet did not reach the bus");
         }
     }
 }
@@ -492,6 +534,68 @@ mod tests {
         assert_eq!(&body[..], br#""shown""#);
         for today in [listed, removed, opened] {
             assert_eq!(today.status(), StatusCode::OK);
+        }
+    }
+
+    /// The fleet of `laptop`, in memory, with no project: its first start makes a directory with no factory.
+    struct Fleet(komrade_fleet::MemoryFleetStores);
+
+    impl FleetContext for Fleet {
+        type Stores = komrade_fleet::MemoryFleetStores;
+
+        fn stores(&self) -> &komrade_fleet::MemoryFleetStores {
+            &self.0
+        }
+
+        fn this_machine(&self) -> komrade_kernel::MachineName {
+            komrade_kernel::MachineName::new("laptop").unwrap()
+        }
+
+        async fn projects(&self) -> Vec<komrade_fleet::ProjectFound> {
+            Vec::new()
+        }
+    }
+
+    #[tokio::test]
+    async fn the_fleet_is_mounted_next_to_review_and_its_events_go_on_the_bus() {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("daemon.sock");
+        let bus = MemoryBus::default();
+        let mut heard = bus.subscribe().await.unwrap();
+        let memory = Memory::with_the_worktree([], MemoryStores::new());
+        let control =
+            Control::with_review(ControlServerConfiguration::default(), memory, bus.clone())
+                .await
+                .unwrap()
+                .with_fleet(Fleet(komrade_fleet::MemoryFleetStores::new()), bus)
+                .unwrap();
+        let (router, _streams) = control.into_router();
+        let listener = UnixListener::bind(&socket).unwrap();
+        tokio::spawn(async move { axum::serve(listener, router).await });
+        let fleet = komrade_fleet_client::FleetClient::new(
+            ControlClient::new(ControlClientConfiguration::new(socket)).unwrap(),
+        );
+
+        let declared = fleet
+            .declare_factory(komrade_fleet_client::DeclareFactory {
+                name: komrade_kernel::FactoryName::new("widgets").unwrap(),
+                aliases: vec![],
+                repositories: vec![WIDGETS.parse().unwrap()],
+            })
+            .await
+            .unwrap()
+            .unwrap();
+
+        assert_eq!(declared.hub, "laptop");
+        loop {
+            match heard.next().await.unwrap() {
+                FeatureEvent::Fleet(FleetEvent::FactoryDeclared { factory }) => {
+                    assert_eq!(factory.name(), "widgets");
+                    break;
+                }
+                FeatureEvent::Review(_) => {}
+                other => panic!("no other event: {other:?}"),
+            }
         }
     }
 }

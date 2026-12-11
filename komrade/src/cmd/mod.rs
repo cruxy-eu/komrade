@@ -1,5 +1,7 @@
 mod config;
 mod daemon;
+mod factory;
+mod fleet;
 mod global;
 mod init;
 mod list;
@@ -19,6 +21,10 @@ mod stop;
 
 pub use config::{ConfigViewArgs, view};
 pub use daemon::{DaemonArgs, daemon, daemon_install, daemon_uninstall};
+pub use factory::{
+    FactoryAddArgs, FactoryArgs, FactoryRmArgs, FactorySetArgs, factory_add, factory_list,
+    factory_rm, factory_set,
+};
 pub use init::{InitArgs, init};
 pub use list::{ListArgs, list};
 pub use machine::{

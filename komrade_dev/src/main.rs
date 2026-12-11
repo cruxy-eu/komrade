@@ -10,11 +10,13 @@ use komrade_events::MemoryBus;
 
 mod archive;
 mod dev;
+mod fleet;
 mod review;
 mod sessions;
 
 use archive::DevArchive;
 use dev::{DevServer, seed_issues};
+use fleet::DevFleet;
 use review::DevReview;
 use sessions::DevSessions;
 
@@ -45,12 +47,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let ops = Arc::new(DevServer::new(events, issues));
 
     let archive = DevArchive::new();
+    let bus = MemoryBus::default();
     let control = Control::with_review(
         ControlServerConfiguration::default(),
         DevReview::seeded(archive.clone()),
-        MemoryBus::default(),
+        bus.clone(),
     )
     .await?
+    .with_fleet(DevFleet::seeded(archive), bus)?
     .with_sessions(DevSessions::seeded(dev::seeded_sessions()))?;
 
     // A separate socket from the real daemon's, so both can run side by side.

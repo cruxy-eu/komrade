@@ -17,6 +17,7 @@ komrade_control_server.workspace = true
 komrade-daemon.workspace = true
 komrade_events.workspace = true
 komrade_fleet = { workspace = true, features = ["memory"] }
+komrade_fleet_server.workspace = true
 komrade_kernel.workspace = true
 komrade_review.workspace = true
 komrade_review_inbox.workspace = true

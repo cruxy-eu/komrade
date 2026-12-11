@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use komrade_archive_sqlite::SqliteArchive;
 use komrade_control_server::ControlServerConfiguration;
-use komrade_daemon::{CheckoutReporter, Control};
+use komrade_daemon::{CheckoutReporter, Control, FeatureEvent};
 use komrade_events::MemoryBus;
 use komrade_git::GitoxideBackend;
 use komrade_github::{GitHubClient, GitHubClientConfig};
@@ -114,12 +114,10 @@ impl ReviewSettings {
 
 /// The control plane of the daemon, with review mounted over the worktrees and sessions of this machine,
 /// which `checkouts` states, over GitHub's feed, over review's own clones in the directory `clones`,
-/// and over the archive in the database file `archive`, to which the database file `former`, of before the
-/// archive had its name, is moved once.
+/// and over the daemon's `archive`, with its events put on `bus`.
 ///
 /// Review starts from what the archive kept of each forge, so the inbox opens with the pull requests that
 /// GitHub last delivered, as of that moment, also while GitHub cannot be reached.
-/// An archive that cannot be opened is an error: the daemon does not run with nowhere to keep what it must not lose.
 ///
 /// Nothing reaches GitHub here: the feed asks once someone follows review, and a head is fetched once someone
 /// follows its change. A fetch gets in to every forge as the user's own git does, with nothing that komrade adds:
@@ -128,14 +126,11 @@ impl ReviewSettings {
 pub async fn control(
     config_file: &Path,
     clones: PathBuf,
-    archive: &Path,
-    former: &Path,
+    archive: SqliteArchive,
     checkouts: CheckoutReporter,
+    bus: MemoryBus<FeatureEvent>,
 ) -> Result<Control, CmdError> {
     let settings = ReviewSettings::load(config_file)?;
-    let archive = SqliteArchive::open_moving(archive, former)
-        .await
-        .or_raise(|| CmdError::failed("The archive cannot be opened"))?;
     let github = GitHubClientConfig::default();
     let host = ForgeHost::new(&github.host)
         .or_raise(|| CmdError::failed("GitHub's host is no host of a forge"))?;
@@ -166,13 +161,9 @@ pub async fn control(
         archive,
         keep_marks,
     };
-    Control::with_review(
-        ControlServerConfiguration::default(),
-        sources,
-        MemoryBus::default(),
-    )
-    .await
-    .or_raise(|| CmdError::failed("Failed to mount review"))
+    Control::with_review(ControlServerConfiguration::default(), sources, bus)
+        .await
+        .or_raise(|| CmdError::failed("Failed to mount review"))
 }
 
 #[cfg(test)]

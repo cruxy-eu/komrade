@@ -53,6 +53,11 @@ enum Commands {
         #[command(subcommand)]
         command: Option<DaemonCommands>,
     },
+    /// The factories of the fleet: a name, the repositories it works on, and its hub
+    Factory {
+        #[command(subcommand)]
+        command: FactoryCommands,
+    },
     /// The other machines this one trusts and reaches
     Machine {
         #[command(subcommand)]
@@ -115,6 +120,32 @@ enum DaemonCommands {
     },
     /// Stop the daemon service and remove it
     Uninstall,
+}
+
+#[derive(Subcommand)]
+enum FactoryCommands {
+    /// Declare a factory, with this machine as its hub
+    Add {
+        #[command(flatten)]
+        args: cmd::FactoryAddArgs,
+    },
+    /// Change the repositories or the aliases of a factory
+    Set {
+        #[command(flatten)]
+        args: cmd::FactorySetArgs,
+    },
+    /// List the factories of the fleet
+    #[command(alias = "ls")]
+    List {
+        #[command(flatten)]
+        args: cmd::FactoryArgs,
+    },
+    /// Remove a factory
+    #[command(alias = "remove")]
+    Rm {
+        #[command(flatten)]
+        args: cmd::FactoryRmArgs,
+    },
 }
 
 #[derive(Subcommand)]
@@ -199,6 +230,12 @@ async fn main() -> ExitCode {
             None => run(cmd::daemon(args).await),
             Some(DaemonCommands::Install { args }) => run(cmd::daemon_install(args)),
             Some(DaemonCommands::Uninstall) => run(cmd::daemon_uninstall()),
+        },
+        Commands::Factory { command } => match command {
+            FactoryCommands::Add { args } => run(cmd::factory_add(args).await),
+            FactoryCommands::Set { args } => run(cmd::factory_set(args).await),
+            FactoryCommands::List { args } => run(cmd::factory_list(args).await),
+            FactoryCommands::Rm { args } => run(cmd::factory_rm(args).await),
         },
         Commands::Machine { command } => match command {
             MachineCommands::Pair { args } => run(cmd::machine_pair(args).await),
