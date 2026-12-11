@@ -7,6 +7,8 @@
 //! named after the group, as `crates/komrade_review/komrade_review_api/`.
 //! A crate whose name belongs to a group, because it is the group's name or starts with it and `_`,
 //! lives in that group's directory once the group has one.
+//! A crate whose name does not start with the group's may still be one of it, as `komrade_machine` is of
+//! `komrade_sessions`: it declares the group in its manifest, and then lives in that group's directory.
 //! No crate lives inside the directory of another crate.
 //!
 //! The hyphenated crates that the plan removes keep their names and their place until they go:
@@ -105,15 +107,21 @@ pub fn violations(workspace: &Workspace) -> Vec<NameViolation> {
             }
             continue;
         }
+        let declared = member.group.as_deref();
         match place(&member.dir) {
-            Some(place) if place.carries(name) => {
+            Some(place) if place.carries(name, declared) => {
                 if let Place::Crates(_) = place
-                    && let Some(group) = groups.iter().find(|group| belongs_to(name, group))
+                    && let Some(group) = declared.or_else(|| {
+                        groups
+                            .iter()
+                            .map(String::as_str)
+                            .find(|group| belongs_to(name, group))
+                    })
                 {
                     violations.push(NameViolation::OutsideGroup {
                         name: name.clone(),
                         dir: member.dir.clone(),
-                        group: group.clone(),
+                        group: group.to_owned(),
                     });
                 }
             }
@@ -166,12 +174,14 @@ enum Place<'a> {
 }
 
 impl Place<'_> {
-    /// Whether a crate of this name may live here: the last directory is its name,
-    /// and a group directory is the name of a group it belongs to.
-    fn carries(&self, crate_name: &str) -> bool {
+    /// Whether a crate of this name, which declares the group `declared` or none, may live here:
+    /// the last directory is its name, and a group directory is the name of a group it belongs to or declares.
+    fn carries(&self, crate_name: &str, declared: Option<&str>) -> bool {
         match *self {
             Place::TopLevel(name) | Place::Crates(name) => name == crate_name,
-            Place::Group { group, name } => name == crate_name && belongs_to(crate_name, group),
+            Place::Group { group, name } => {
+                name == crate_name && (belongs_to(crate_name, group) || declared == Some(group))
+            }
         }
     }
 }
@@ -207,7 +217,7 @@ pub enum NameViolation {
         name: String,
         dir: PathBuf,
     },
-    /// The crate lives directly in `crates/`, and belongs to a group that has a directory.
+    /// The crate lives directly in `crates/`, and belongs to a group that has a directory, or declares one.
     OutsideGroup {
         name: String,
         dir: PathBuf,
@@ -407,6 +417,66 @@ mod tests {
         ]);
 
         assert_eq!(violations(&workspace), []);
+    }
+
+    /// A workspace with the crates of today and the crates `members`, each with the group it declares.
+    fn declaring(members: &[(&str, &str, &str)]) -> Workspace {
+        let mut workspace = workspace(&[]);
+        workspace
+            .members
+            .extend(members.iter().map(|(name, dir, group)| Member {
+                dir: PathBuf::from(dir),
+                group: Some((*group).to_owned()),
+                ..Member::alone(name)
+            }));
+        workspace
+    }
+
+    #[test]
+    fn a_crate_that_declares_a_group_lives_in_its_directory() {
+        let mut workspace = declaring(&[(
+            "komrade_machine",
+            "crates/komrade_sessions/komrade_machine",
+            "komrade_sessions",
+        )]);
+        workspace.members.push(Member {
+            dir: PathBuf::from("crates/komrade_sessions/komrade_sessions_api"),
+            ..Member::alone("komrade_sessions_api")
+        });
+
+        assert_eq!(violations(&workspace), []);
+    }
+
+    #[test]
+    fn a_crate_that_declares_a_group_outside_its_directory_fails() {
+        let workspace = declaring(&[(
+            "komrade_machine",
+            "crates/komrade_machine",
+            "komrade_sessions",
+        )]);
+
+        assert_eq!(
+            violations(&workspace),
+            [NameViolation::OutsideGroup {
+                name: "komrade_machine".to_owned(),
+                dir: PathBuf::from("crates/komrade_machine"),
+                group: "komrade_sessions".to_owned(),
+            }]
+        );
+    }
+
+    #[test]
+    fn a_crate_in_a_group_it_neither_belongs_to_nor_declares_fails() {
+        let dir = "crates/komrade_sessions/komrade_machine";
+        let workspace = declaring(&[("komrade_machine", dir, "komrade_fleet")]);
+
+        assert_eq!(
+            violations(&workspace),
+            [NameViolation::Elsewhere {
+                name: "komrade_machine".to_owned(),
+                dir: PathBuf::from(dir)
+            }]
+        );
     }
 
     #[test]
