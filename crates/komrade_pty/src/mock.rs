@@ -273,6 +273,10 @@ impl PtyBackend for MockPtyBackend {
         Ok(self.handle(name))
     }
 
+    fn names(&self) -> Result<Vec<PtyName>, ConnectError> {
+        Ok(self.inner.lock().unwrap().alive.iter().cloned().collect())
+    }
+
     fn connect_at(&self, dir: &Path) -> Result<MockPty, ConnectError> {
         let mut inner = self.inner.lock().unwrap();
         inner.calls.push(MockPtyCall::ConnectAt {

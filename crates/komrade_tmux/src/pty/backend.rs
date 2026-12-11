@@ -92,6 +92,16 @@ impl<C: Context + 'static> PtyBackend for TmuxPtyBackend<C> {
         Ok(TmuxPty::new(name.clone(), Arc::clone(&self.ctx)))
     }
 
+    /// Without a server there are no sessions.
+    fn names(&self) -> exn::Result<Vec<PtyName>, ConnectError> {
+        Ok(self
+            .sessions()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|session| PtyName::new(session.name))
+            .collect())
+    }
+
     /// A session that was started in `dir` by hand says nothing about where
     /// it belongs; it is made to, so it stays that directory's.
     fn connect_at(&self, dir: &Path) -> exn::Result<TmuxPty<C>, ConnectError> {

@@ -100,6 +100,9 @@ pub trait PtyBackend: Debug + Send + Sync {
     /// Reconnect to an existing PTY session by name.
     fn connect(&self, name: &PtyName) -> Result<Self::Pty, ConnectError>;
 
+    /// The names of the PTY sessions that are alive, whoever started them.
+    fn names(&self) -> Result<Vec<PtyName>, ConnectError>;
+
     /// Reconnect to the PTY session that belongs to the directory `dir`,
     /// whatever it is called: the one started for it, or else one that was
     /// started in it. A name says nothing about that: two directories may
