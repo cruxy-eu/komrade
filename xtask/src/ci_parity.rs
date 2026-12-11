@@ -10,6 +10,8 @@
 //!   that recipe. The recipe `checks` is the exception: the matrix of checks runs it.
 //! - **A job that does not block a merge.** Branch protection requires the aggregate job alone, so its `needs`
 //!   names every other job.
+//! - **A workflow that is no check and does not say so.** Every workflow besides CI is in [`OTHER_WORKFLOWS`], with a
+//!   comment that says why it is not part of CI.
 //!
 //! What the check does not catch:
 //!
@@ -28,6 +30,15 @@ use serde::Deserialize;
 
 /// The workflow of CI, relative to the workspace root.
 pub const WORKFLOW: &str = ".github/workflows/ci.yml";
+
+/// The directory of the workflows, relative to the workspace root.
+const WORKFLOWS: &str = ".github/workflows";
+
+/// The workflows besides CI, by their file name in [`WORKFLOWS`], each with a comment that says why it is no check.
+const OTHER_WORKFLOWS: &[&str] = &[
+    // It publishes a tagged commit once `CI` passed on it.
+    "release.yml",
+];
 
 /// The justfile, relative to the workspace root.
 pub const JUSTFILE: &str = "justfile";
@@ -57,7 +68,37 @@ pub fn violations(root: &Path, checks: &[&str]) -> Result<Vec<ParityViolation>, 
     };
     let workflow = Workflow::parse(&read(WORKFLOW)?)?;
     let recipes = ci_recipes(&read(JUSTFILE)?).ok_or(CiFilesError::NoCiRecipe)?;
-    Ok(of(&workflow, &recipes, checks))
+    let mut violations = of(&workflow, &recipes, checks);
+    violations.extend(undeclared(&workflow_files(root)?));
+    Ok(violations)
+}
+
+/// The file names of the workflows: the YAML files of [`WORKFLOWS`].
+fn workflow_files(root: &Path) -> Result<Vec<String>, CiFilesError> {
+    let unlisted = |error: std::io::Error| CiFilesError::Unlisted {
+        path: WORKFLOWS,
+        reason: error.to_string(),
+    };
+    let mut names = Vec::new();
+    for entry in std::fs::read_dir(root.join(WORKFLOWS)).map_err(unlisted)? {
+        let name = entry.map_err(unlisted)?.file_name();
+        let name = name.to_string_lossy();
+        if name.ends_with(".yml") || name.ends_with(".yaml") {
+            names.push(name.into_owned());
+        }
+    }
+    names.sort();
+    Ok(names)
+}
+
+/// The workflows of `names` that are neither CI nor in [`OTHER_WORKFLOWS`].
+fn undeclared(names: &[String]) -> Vec<ParityViolation> {
+    let ci = WORKFLOW.rsplit('/').next().unwrap_or(WORKFLOW);
+    names
+        .iter()
+        .filter(|name| name.as_str() != ci && !OTHER_WORKFLOWS.contains(&name.as_str()))
+        .map(|name| ParityViolation::UndeclaredWorkflow { name: name.clone() })
+        .collect()
 }
 
 /// What `workflow` leaves out of the recipes of `just ci` and of the checks.
@@ -296,6 +337,8 @@ pub enum ParityViolation {
     NoAggregateJob,
     /// The aggregate job does not need this job, so its failure does not block a merge.
     JobNotNeeded { job: String },
+    /// A workflow besides CI that [`OTHER_WORKFLOWS`] does not declare.
+    UndeclaredWorkflow { name: String },
 }
 
 impl fmt::Display for ParityViolation {
@@ -319,6 +362,10 @@ impl fmt::Display for ParityViolation {
                 f,
                 "{WORKFLOW}: `{AGGREGATE_JOB}` does not need the job `{job}`, so a failure of it does not block a merge"
             ),
+            Self::UndeclaredWorkflow { name } => write!(
+                f,
+                "{WORKFLOWS}/{name} is not CI, and OTHER_WORKFLOWS in xtask/src/ci_parity.rs does not declare it as no check"
+            ),
         }
     }
 }
@@ -328,6 +375,8 @@ impl fmt::Display for ParityViolation {
 pub enum CiFilesError {
     #[error("{path} cannot be read: {reason}")]
     Unreadable { path: &'static str, reason: String },
+    #[error("{path} cannot be listed: {reason}")]
+    Unlisted { path: &'static str, reason: String },
     #[error("{WORKFLOW} is no workflow the checks can read: {reason}")]
     NotAWorkflow { reason: String },
     #[error("{JUSTFILE} has no recipe `{CI_RECIPE}`")]
@@ -524,6 +573,36 @@ jobs:
                  and which needs every other job"
             ]
         );
+    }
+
+    #[test]
+    fn ci_and_the_declared_workflows_pass() {
+        let names = ["ci.yml".to_owned(), "release.yml".to_owned()];
+
+        assert_eq!(undeclared(&names), []);
+    }
+
+    #[test]
+    fn a_workflow_that_is_not_declared_fails() {
+        let names = ["ci.yml".to_owned(), "nightly.yaml".to_owned()];
+
+        assert_eq!(
+            undeclared(&names)
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>(),
+            [
+                ".github/workflows/nightly.yaml is not CI, and OTHER_WORKFLOWS in xtask/src/ci_parity.rs \
+                 does not declare it as no check"
+            ]
+        );
+    }
+
+    #[test]
+    fn the_workflows_of_this_repository_are_declared() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+
+        assert_eq!(undeclared(&workflow_files(root).unwrap()), []);
     }
 
     #[test]

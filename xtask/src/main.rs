@@ -5,6 +5,8 @@
 //!
 //! `cargo xtask --list` runs no check.
 //! It prints every check as a JSON array of `{"name": …, "title": …}`, from which CI makes a job per check.
+//!
+//! `cargo xtask version` and `cargo xtask release-gate` are no checks either: the release workflow runs them.
 
 mod ci_parity;
 mod crate_layout;
@@ -17,6 +19,7 @@ mod error_types;
 mod exhaustive_errors;
 mod let_off;
 mod manifest;
+mod release;
 mod sans_io;
 mod source;
 mod table;
@@ -29,6 +32,7 @@ use std::process::ExitCode;
 
 use crate::crate_layout::CrateLayout;
 use crate::let_off::{Found, Holding};
+use crate::release::ReleaseTask;
 use crate::source::SourceError;
 use crate::workspace::Workspace;
 
@@ -245,6 +249,25 @@ fn main() -> ExitCode {
     if arguments == [LIST] {
         println!("{}", list());
         return ExitCode::SUCCESS;
+    }
+    match ReleaseTask::parse(&arguments) {
+        None => {}
+        Some(Err(usage)) => {
+            eprintln!("{usage}");
+            return ExitCode::from(2);
+        }
+        Some(Ok(task)) => {
+            let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .parent()
+                .unwrap_or(std::path::Path::new("."));
+            return match task.run(root) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!("{error}");
+                    ExitCode::FAILURE
+                }
+            };
+        }
     }
 
     let mut checks = Vec::new();

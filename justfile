@@ -85,3 +85,20 @@ dev *args:
 # Run `komrade daemon` with the orchestrator over your real sessions (default http://127.0.0.1:5667)
 run *args:
     cargo run --bin komrade -- daemon --orchestrator {{args}}
+
+# ── Releasing (no checks: `just ci` does not run these) ──────────────────────
+
+# The dry run of `cargo update` reads the index again, so a crate yanked since the last fetch is seen.
+# Supply chain: advisories, licenses, bans and sources (cargo-deny); the release workflow runs it before it builds.
+deny:
+    cargo update --dry-run --quiet
+    cargo deny check advisories bans licenses sources
+
+# Print the version of the workspace, the one a release tags.
+version:
+    cargo xtask version
+
+# It reads GITHUB_REF, GITHUB_SHA and GITHUB_REPOSITORY; `--report-only` is the dry run.
+# The gate of the release workflow: a tag `v<version>` on a commit of `main` on which CI passed.
+release-gate *args:
+    cargo xtask release-gate {{args}}
