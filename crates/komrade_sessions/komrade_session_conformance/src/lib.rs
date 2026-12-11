@@ -61,7 +61,7 @@ async fn a_saved_session_is_loaded_whole<T: StoreUnderTest>() {
         source_path: Some("/work/main".into()),
         source_branch: Some("main".to_owned()),
         terminal: Some(TerminalName::new("fix-2")),
-        owner: Some("issue/42".to_owned()),
+        owner: Some("issue/42".into()),
         ..session("fix", 10)
     };
 

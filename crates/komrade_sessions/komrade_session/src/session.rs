@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use chrono::{DateTime, Utc};
 use komrade_kernel::SessionId;
 
+use crate::owner::Owner;
 use crate::terminal::TerminalName;
 
 /// A session: a terminal in a directory, which runs on this machine.
@@ -29,8 +30,8 @@ pub struct Session {
     /// The name of its terminal, which it was handed when it started.
     /// `None` for a session that was kept before it had one: its terminal is then named after its directory.
     pub terminal: Option<TerminalName>,
-    /// Who started it, as an opaque key, as `issue/42`. Starting again with the same owner gives this session.
-    pub owner: Option<String>,
+    /// Who started it. Starting again with the same owner gives this session.
+    pub owner: Option<Owner>,
 }
 
 impl Session {
@@ -66,26 +67,7 @@ impl Session {
     }
 }
 
-/// What `komrade-session-picker` calls on a session, which it is not changed to stop calling: see the plan, step A6,
-/// where the picker is rebuilt on the control plane and this goes.
-///
-/// Nothing else calls it: the sessions know whether a directory is gone from what the machine says
-/// ([`Sight`](crate::Sight)), and [`Session::terminal`] is the name of a terminal.
-impl Session {
-    /// Whether its directory is gone. This asks the file system, and is the one call of this crate that does.
-    pub fn is_stale(&self) -> bool {
-        !self.path.exists()
-    }
-
-    /// The name of its terminal, as the picker calls it.
-    pub fn pty_name(&self) -> TerminalName {
-        self.terminal()
-    }
-}
-
-/// Builds a [`Session`]. Its directory and its branch are required.
-/// Its ID is empty and it started at the Unix epoch unless they are set: a session that the sessions start has both
-/// handed in.
+/// Builds a [`Session`]. Its ID, its directory, its branch and when it started are required.
 #[derive(Debug, Default)]
 pub struct SessionBuilder {
     id: Option<SessionId>,
@@ -96,7 +78,7 @@ pub struct SessionBuilder {
     source_path: Option<PathBuf>,
     source_branch: Option<String>,
     terminal: Option<TerminalName>,
-    owner: Option<String>,
+    owner: Option<Owner>,
 }
 
 impl SessionBuilder {
@@ -140,7 +122,7 @@ impl SessionBuilder {
         self
     }
 
-    pub fn owner(mut self, owner: impl Into<String>) -> Self {
+    pub fn owner(mut self, owner: impl Into<Owner>) -> Self {
         self.owner = Some(owner.into());
         self
     }
@@ -149,14 +131,14 @@ impl SessionBuilder {
     ///
     /// # Panics
     ///
-    /// When its directory or its branch is not set.
+    /// When its ID, its directory, its branch or when it started is not set.
     pub fn build(self) -> Session {
         Session {
-            id: self.id.unwrap_or_else(|| SessionId::from("")),
+            id: self.id.expect("a session has an ID"),
             path: self.path.expect("a session has a directory"),
             branch: self.branch.expect("a session has a branch"),
             prompt: self.prompt.unwrap_or_default(),
-            created_at: self.created_at.unwrap_or(DateTime::UNIX_EPOCH),
+            created_at: self.created_at.expect("a session has a moment it started"),
             source_path: self.source_path,
             source_branch: self.source_branch,
             terminal: self.terminal,

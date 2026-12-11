@@ -1,4 +1,5 @@
-//! What this machine says of a session: what its PTY session is called, and how its directory is shown here.
+//! What this machine says of a session: whether its directory is there, what its PTY session is called, and how its
+//! directory is shown here.
 
 use komrade_pty::PtyName;
 use komrade_session::Session;
@@ -7,6 +8,9 @@ use crate::terminals::pty_name;
 
 /// A session as this machine shows it.
 pub trait SessionOnMachine {
+    /// Whether its directory is gone.
+    fn is_stale(&self) -> bool;
+
     /// The name of its PTY session.
     fn pty(&self) -> PtyName;
 
@@ -15,6 +19,10 @@ pub trait SessionOnMachine {
 }
 
 impl SessionOnMachine for Session {
+    fn is_stale(&self) -> bool {
+        !self.path.exists()
+    }
+
     fn pty(&self) -> PtyName {
         pty_name(&self.terminal())
     }
@@ -75,6 +83,11 @@ mod tests {
         };
 
         assert_eq!(session.pty(), PtyName::new("fix-bug-2"));
+    }
+
+    #[test]
+    fn a_session_whose_directory_is_not_there_is_stale() {
+        assert!(session("/nonexistent/path").is_stale());
     }
 
     #[test]

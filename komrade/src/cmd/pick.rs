@@ -19,9 +19,9 @@ use komrade_machine::workspace::{BuildDirs, Workspace, WorkspaceCache, Workspace
 use komrade_machine::worktree_kind::WorktreeKind;
 use komrade_pty::PtyName;
 use komrade_session_picker::{
-    Choice, Picker, PickerActions, PickerBuildDir, PickerData, PickerProject, PickerPullRequest,
-    PickerPullRequestState, PickerRecent, PickerSession, PickerSource, PickerTmuxSession,
-    PickerTmuxWindow, PickerWorktree, PickerWorktreeKind, RecentlyOpened,
+    Choice, Directory, Picker, PickerActions, PickerBuildDir, PickerData, PickerProject,
+    PickerPullRequest, PickerPullRequestState, PickerRecent, PickerSession, PickerSource,
+    PickerTmuxSession, PickerTmuxWindow, PickerWorktree, PickerWorktreeKind, RecentlyOpened,
 };
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -401,6 +401,7 @@ impl PickerSource for MachineSource {
                     .into_iter()
                     .map(|entry| PickerSession {
                         live: machine.live_sessions.contains(&entry.session.id),
+                        directory: Directory::at(&entry.session.path),
                         session: entry.session,
                     })
                     .collect(),

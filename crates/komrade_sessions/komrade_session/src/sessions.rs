@@ -17,6 +17,7 @@ use crate::contracts::{
 };
 use crate::lobby::{Bulletin, Lobby};
 use crate::matcher::SessionMatch;
+use crate::owner::Owner;
 use crate::session::Session;
 use crate::terminal::TerminalName;
 
@@ -103,7 +104,7 @@ pub struct StartSession {
     pub prompt: String,
     pub source_path: Option<PathBuf>,
     pub source_branch: Option<String>,
-    pub owner: Option<String>,
+    pub owner: Option<Owner>,
     /// How to show it once it runs, or not at all.
     pub show: Option<Show>,
 }
@@ -382,9 +383,9 @@ impl Sessions {
     }
 
     /// The session that `owner` started, and whose directory is there.
-    pub fn by_owner(&self, owner: &str) -> Option<&Session> {
+    pub fn by_owner(&self, owner: &Owner) -> Option<&Session> {
         self.records.iter().find(|session| {
-            session.owner.as_deref() == Some(owner) && self.state_of(session) != TerminalState::Gone
+            session.owner.as_ref() == Some(owner) && self.state_of(session) != TerminalState::Gone
         })
     }
 

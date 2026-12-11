@@ -1,6 +1,6 @@
 use crate::rows::{
-    Group, PickerBuildDir, PickerData, PickerPullRequest, PickerPullRequestState, PickerSession,
-    PickerTmuxSession, PickerWorktree, PickerWorktreeKind, Row, Rows, tilde_path,
+    Directory, Group, PickerBuildDir, PickerData, PickerPullRequest, PickerPullRequestState,
+    PickerSession, PickerTmuxSession, PickerWorktree, PickerWorktreeKind, Row, Rows, tilde_path,
 };
 use crate::search::Query;
 use komrade_session::{Session, SessionId};
@@ -37,7 +37,11 @@ pub(crate) enum Action {
     },
     /// Remove a session: its worktree, its tmux session and its entry.
     /// Forced, uncommitted changes and unpushed commits go with it.
-    DeleteSession { session: Session, force: bool },
+    DeleteSession {
+        session: Session,
+        directory: Directory,
+        force: bool,
+    },
     /// Remove a worktree that has no session, and its tmux session.
     /// Forced, uncommitted changes and unpushed commits go with it.
     DeleteWorktree {
@@ -667,7 +671,7 @@ impl App {
 
     fn clean_action(&self, row: Row) -> Result<Action, Refusal> {
         if let Row::Session { session, .. } = row
-            && self.sessions[session].session.is_stale()
+            && self.sessions[session].directory == Directory::Gone
         {
             return Err(Refusal::Status("the worktree is gone".to_string()));
         }
@@ -695,6 +699,7 @@ impl App {
         match row {
             Row::Session { session, .. } => Ok(Action::DeleteSession {
                 session: self.sessions[session].session.clone(),
+                directory: self.sessions[session].directory,
                 force,
             }),
             Row::Worktree { worktree, .. } => {
@@ -917,8 +922,10 @@ mod tests {
                 .path(path)
                 .branch(branch)
                 .prompt(prompt)
+                .created_at(Default::default())
                 .build(),
             live,
+            directory: Directory::at(Path::new(path)),
         }
     }
 
@@ -1457,8 +1464,8 @@ mod tests {
         assert!(matches!(
             &actions[..],
             [
-                Action::DeleteSession { session: first, force: false },
-                Action::DeleteSession { session: second, force: false },
+                Action::DeleteSession { session: first, force: false, .. },
+                Action::DeleteSession { session: second, force: false, .. },
             ]
                 if first.branch == "feat/login" && second.branch == "fix/crash"
         ));
@@ -1513,7 +1520,7 @@ mod tests {
         let actions = app.take_actions();
         assert!(matches!(
             &actions[..],
-            [Action::DeleteSession { session, force: false }] if session.branch == "feat/login"
+            [Action::DeleteSession { session, force: false, .. }] if session.branch == "feat/login"
         ));
         assert_eq!(app.notice.as_deref(), Some("deleting feat-login…"));
         app.finish(&actions[0], Ok(Done::Deleted));
@@ -1542,7 +1549,7 @@ mod tests {
         let actions = app.take_actions();
         assert!(matches!(
             &actions[..],
-            [Action::DeleteSession { session, force: true }] if session.branch == "feat/login"
+            [Action::DeleteSession { session, force: true, .. }] if session.branch == "feat/login"
         ));
         assert_eq!(app.notice.as_deref(), Some("force deleting feat-login…"));
     }

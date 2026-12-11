@@ -2,6 +2,8 @@
 
 mod common;
 
+use komrade_machine::SessionOnMachine;
+
 use common::TempRepo;
 use komrade_machine::client::ListSessionsOpts;
 use komrade_machine::{PruneSessionsOpts, StartSessionOpts};

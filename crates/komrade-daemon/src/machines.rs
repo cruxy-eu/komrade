@@ -37,7 +37,7 @@ fn session_of(
     client: &Client<DefaultContext>,
     owner: &str,
 ) -> Result<Option<Session>, MachineError> {
-    block_on(client.find_session_by_owner(owner)).or_raise(|| MachineError)
+    block_on(client.find_session_by_owner(&owner.into())).or_raise(|| MachineError)
 }
 
 /// Runs what the client does with the sessions to its end, on the blocking thread of the call.
@@ -103,7 +103,11 @@ impl Machines for LocalMachine {
         self.blocking(|client| {
             let sessions =
                 block_on(client.context().sessions().load()).or_raise(|| MachineError)?;
-            Ok(sessions.into_iter().filter_map(|s| s.owner).collect())
+            Ok(sessions
+                .into_iter()
+                .filter_map(|s| s.owner)
+                .map(String::from)
+                .collect())
         })
         .await
     }

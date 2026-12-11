@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use komrade_git::GitBackend;
-use komrade_session::{Answer, Request, Session, SessionId, Show, StartSession};
+use komrade_session::{Answer, Owner, Request, Session, SessionId, Show, StartSession};
 use nanoid::nanoid;
 
 use crate::client::Context;
@@ -28,10 +28,10 @@ pub struct StartSessionOpts {
     pub cwd: Option<PathBuf>,
     /// Switch the active tmux client to the new session once it runs.
     pub switch: bool,
-    /// An opaque key naming who starts the session (e.g. `issue/42`). If a
-    /// session with this owner exists whose directory is there, it is
-    /// returned instead of starting another.
-    pub owner: Option<String>,
+    /// Who starts the session (e.g. `issue/42`). If a session with this
+    /// owner exists whose directory is there, it is returned instead of
+    /// starting another.
+    pub owner: Option<Owner>,
 }
 
 impl StartSessionOpts {
@@ -50,7 +50,7 @@ impl StartSessionOpts {
         self
     }
 
-    pub fn owner(mut self, owner: impl Into<String>) -> Self {
+    pub fn owner(mut self, owner: impl Into<Owner>) -> Self {
         self.owner = Some(owner.into());
         self
     }
@@ -134,7 +134,7 @@ pub(in crate::client) async fn start_session<C: Context>(
 /// The session started with `owner` whose directory is there, if any.
 pub(in crate::client) async fn find_by_owner<C: Context>(
     ctx: &C,
-    owner: &str,
+    owner: &Owner,
 ) -> Result<Option<Session>, StartSessionError> {
     let run = Run::load(ctx)
         .await

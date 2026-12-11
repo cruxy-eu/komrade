@@ -269,7 +269,7 @@ impl<C: Context> Client<C> {
     /// whose directory is there, if any.
     pub async fn find_session_by_owner(
         &self,
-        owner: &str,
+        owner: &komrade_session::Owner,
     ) -> std::result::Result<Option<Session>, StartSessionError> {
         start::find_by_owner(&self.context, owner).await
     }

@@ -90,7 +90,7 @@ pub async fn open(args: OpenArgs) -> Result<(), CmdError> {
         println!(
             "Restarted session {} ({})",
             session.short_id(),
-            session.pty_name()
+            session.terminal()
         );
     }
 

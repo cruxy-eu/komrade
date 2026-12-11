@@ -178,7 +178,7 @@ fn living(entry: &SessionEntry) -> Option<LivingSession> {
     let worktree = session.path.canonicalize().ok()?;
     Some(LivingSession {
         id: session.id.clone(),
-        name: session.pty_name().to_string(),
+        name: session.terminal().to_string(),
         worktree,
         branch: session.branch.clone(),
         started_from: session.source_branch.clone(),

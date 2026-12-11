@@ -12,7 +12,7 @@ use komrade_issue::{DeleteOptions, IssueRepository};
 use komrade_machine::workspace::WorkspaceCache;
 use komrade_machine::{
     Caller, Client, DefaultContext, ListSessionsOpts, OpenMode, OpenSessionOpts, RemoveSessionOpts,
-    SessionEntry,
+    SessionEntry, SessionOnMachine,
 };
 use komrade_orchestrator::Orchestrator;
 use komrade_store_sqlite::{SqliteCounters, SqliteIssueRepository, SqliteStore};

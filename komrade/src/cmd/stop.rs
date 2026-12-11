@@ -98,7 +98,7 @@ pub async fn stop(args: StopArgs) -> Result<(), CmdError> {
     // Seldom seen: the tmux session this runs in has ended by now.
     println!(
         "Komrade, the session `{}` is stopped. ☭",
-        stopped.session.pty_name()
+        stopped.session.terminal()
     );
     Ok(())
 }

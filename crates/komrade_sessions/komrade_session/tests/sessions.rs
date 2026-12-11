@@ -677,7 +677,7 @@ fn forgetting_a_session_that_is_not_known_forgets_none() {
 #[test]
 fn orphaning_a_session_lets_go_of_its_owner() {
     let owned = Session {
-        owner: Some("issue/42".to_owned()),
+        owner: Some("issue/42".into()),
         ..session("abc123", "fix-login")
     };
     let mut sessions = sessions(std::slice::from_ref(&owned), &[], &[]);
@@ -686,7 +686,7 @@ fn orphaning_a_session_lets_go_of_its_owner() {
         ..owned.clone()
     };
 
-    assert_eq!(sessions.by_owner("issue/42"), Some(&owned));
+    assert_eq!(sessions.by_owner(&"issue/42".into()), Some(&owned));
     assert_eq!(
         ask(
             &mut sessions,
@@ -703,18 +703,18 @@ fn orphaning_a_session_lets_go_of_its_owner() {
         saved(&mut sessions),
         [answer(Answer::Orphaned(Ok(orphaned)))]
     );
-    assert_eq!(sessions.by_owner("issue/42"), None);
+    assert_eq!(sessions.by_owner(&"issue/42".into()), None);
 }
 
 #[test]
 fn the_owner_of_a_session_whose_directory_is_gone_has_none() {
     let owned = Session {
-        owner: Some("issue/42".to_owned()),
+        owner: Some("issue/42".into()),
         ..session("abc123", "fix-login")
     };
     let sessions = sessions(&[owned], &[], &["/work/fix-login"]);
 
-    assert_eq!(sessions.by_owner("issue/42"), None);
+    assert_eq!(sessions.by_owner(&"issue/42".into()), None);
 }
 
 #[test]

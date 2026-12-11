@@ -88,7 +88,12 @@ mod tests {
     #[test]
     fn empty_registry_returns_no_results() {
         let registry = CheckRegistry::new();
-        let session = Session::builder().path("/tmp/test").branch("main").build();
+        let session = Session::builder()
+            .id("abc123")
+            .path("/tmp/test")
+            .branch("main")
+            .created_at(chrono::DateTime::UNIX_EPOCH)
+            .build();
         let results = registry.run_all(&session);
         assert!(results.is_empty());
     }
@@ -105,7 +110,12 @@ mod tests {
             name: "Check B",
         });
 
-        let session = Session::builder().path("/tmp/test").branch("main").build();
+        let session = Session::builder()
+            .id("abc123")
+            .path("/tmp/test")
+            .branch("main")
+            .created_at(chrono::DateTime::UNIX_EPOCH)
+            .build();
         let results = registry.run_all(&session);
 
         assert_eq!(results.len(), 2);

@@ -10,8 +10,9 @@ mod ui;
 pub use app::Choice;
 pub use recent::{PickerRecent, RecentError, RecentlyOpened};
 pub use rows::{
-    PickerBuildDir, PickerData, PickerProject, PickerPullRequest, PickerPullRequestState,
-    PickerSession, PickerTmuxSession, PickerTmuxWindow, PickerWorktree, PickerWorktreeKind,
+    Directory, PickerBuildDir, PickerData, PickerProject, PickerPullRequest,
+    PickerPullRequestState, PickerSession, PickerTmuxSession, PickerTmuxWindow, PickerWorktree,
+    PickerWorktreeKind,
 };
 
 use app::{Action, App, Done};
@@ -206,7 +207,7 @@ impl<S: PickerSource + PickerActions> Picker<S> {
     fn perform(actions: &S, action: &Action) -> Result<Done, String> {
         match action {
             Action::Clean { worktree, .. } => actions.clean(worktree).map(Done::Freed),
-            Action::DeleteSession { session, force } => actions
+            Action::DeleteSession { session, force, .. } => actions
                 .delete_session(session, *force)
                 .map(|()| Done::Deleted),
             Action::DeleteWorktree { worktree, force } => actions

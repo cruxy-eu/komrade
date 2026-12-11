@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use chrono::{DateTime, Utc};
-use komrade_session::{Session, TerminalName};
+use komrade_session::{Owner, Session, TerminalName};
 use serde::{Deserialize, Serialize};
 
 /// A session as its file has it. A key that it does not know, such as `pty_socket` of an older komrade, is let go.
@@ -48,7 +48,7 @@ pub fn read(text: &str) -> Result<Session, KeptError> {
         source_path: kept.source_path,
         source_branch: kept.source_branch,
         terminal: kept.pty_name.map(TerminalName::new),
-        owner: kept.owner,
+        owner: kept.owner.map(Owner::from),
     })
 }
 
@@ -66,7 +66,7 @@ pub fn write(session: &Session) -> Result<String, KeptError> {
             .terminal
             .as_ref()
             .map(|name| name.as_str().to_owned()),
-        owner: session.owner.clone(),
+        owner: session.owner.clone().map(String::from),
     };
     toml::to_string_pretty(&kept).map_err(|error| KeptError::NotWritten {
         reason: error.to_string(),
@@ -124,7 +124,7 @@ mod tests {
             source_path: Some(PathBuf::from("/project/main")),
             source_branch: Some("main".to_owned()),
             terminal: Some(TerminalName::new("fix-bug-2")),
-            owner: Some("issue/42".to_owned()),
+            owner: Some("issue/42".into()),
             ..session()
         };
 

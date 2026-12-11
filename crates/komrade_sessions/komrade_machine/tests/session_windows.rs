@@ -33,11 +33,14 @@ async fn starting_again_with_the_same_owner_returns_the_existing_session() {
     assert_eq!(again.session.id, first.session.id);
     assert_eq!(client.pty().unwrap().spawns().len(), 1);
 
-    let found = client.find_session_by_owner("issue/42").await.unwrap();
+    let found = client
+        .find_session_by_owner(&"issue/42".into())
+        .await
+        .unwrap();
     assert_eq!(found.map(|s| s.id), Some(first.session.id));
     assert!(
         client
-            .find_session_by_owner("issue/7")
+            .find_session_by_owner(&"issue/7".into())
             .await
             .unwrap()
             .is_none()
@@ -112,7 +115,7 @@ async fn an_orphaned_session_keeps_running_without_its_owner() {
     assert_eq!(orphaned.owner, None);
     assert!(
         client
-            .find_session_by_owner("issue/42")
+            .find_session_by_owner(&"issue/42".into())
             .await
             .unwrap()
             .is_none()
