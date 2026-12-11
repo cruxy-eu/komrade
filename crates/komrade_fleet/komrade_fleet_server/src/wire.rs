@@ -15,10 +15,12 @@ pub(crate) fn request(operation: FleetOperation) -> Request {
             name,
             aliases,
             repositories,
+            hub,
         }) => Request::DeclareFactory {
             name,
             aliases: aliases.into_iter().collect(),
             repositories: repositories.into_iter().collect(),
+            hub,
         },
         FleetOperation::ChangeFactory(ChangeFactory {
             factory,

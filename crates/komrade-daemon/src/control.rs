@@ -581,6 +581,7 @@ mod tests {
                 name: komrade_kernel::FactoryName::new("widgets").unwrap(),
                 aliases: vec![],
                 repositories: vec![WIDGETS.parse().unwrap()],
+                hub: None,
             })
             .await
             .unwrap()

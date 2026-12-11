@@ -152,6 +152,7 @@ fn a_declared_factory_has_this_machine_as_its_hub_and_is_removed_by_an_alias() {
             name: name("gmq"),
             aliases: BTreeSet::from([name("gaslightmq")]),
             repositories: BTreeSet::from([repository("github.com/cruxy/gaslightmq")]),
+            hub: None,
         },
     ));
     let removed = fleet.handle(asked(

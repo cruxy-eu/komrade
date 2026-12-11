@@ -37,11 +37,12 @@ impl RequestId {
 /// What a client asks of the fleet.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Request {
-    /// Declare the factory `name`, on `repositories`, with this machine as its hub.
+    /// Declare the factory `name`, on `repositories`, with its state at `hub`, or at this machine when none is named.
     DeclareFactory {
         name: FactoryName,
         aliases: BTreeSet<FactoryName>,
         repositories: BTreeSet<Repository>,
+        hub: Option<MachineName>,
     },
     /// Change the factory that `factory` finds, by its name or an alias.
     ChangeFactory {
@@ -152,8 +153,9 @@ impl Fleet {
                 name,
                 aliases,
                 repositories,
+                hub,
             } => {
-                let hub = self.directory.this_machine().clone();
+                let hub = hub.unwrap_or_else(|| self.directory.this_machine().clone());
                 let declared = Factory::new(name, aliases, repositories, hub)
                     .map_err(|error| DeclareFactoryError::Invalid { error })
                     .and_then(|factory| {

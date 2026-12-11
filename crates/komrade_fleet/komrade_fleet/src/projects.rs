@@ -79,6 +79,26 @@ pub enum LeftOut {
     },
 }
 
+impl LeftOut {
+    /// What to do about it, in a few words, for the log of the daemon: the projects become factories once.
+    pub fn remedy(&self) -> String {
+        match self {
+            Self::Name { project, .. } => format!(
+                "declare it under a name of lowercase letters, digits and `-` with `komrade factory add <name> --repo <url>`; `[projects.{project}]` is not read again"
+            ),
+            Self::Alias { project, .. } | Self::AliasTaken { project, .. } => format!(
+                "add another alias to the factory of `{project}` with `komrade factory set {project} --alias <alias>`"
+            ),
+            Self::NameTaken { project, .. } | Self::NotDeclared { project, .. } => format!(
+                "declare `{project}` under a name of its own with `komrade factory add <name> --repo <url>`"
+            ),
+            Self::NoRepository { project } => format!(
+                "declare it with `komrade factory add {project} --repo <url>`; `[projects.{project}]` is not read again"
+            ),
+        }
+    }
+}
+
 /// What a factory of a project is: its name, its aliases and its repositories, before it has a hub.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FactoryOfProject {
@@ -242,6 +262,59 @@ mod tests {
         assert_eq!(
             from.factories[0].repositories,
             BTreeSet::from([repository("github.com/cruxy/gaslightmq")])
+        );
+    }
+
+    #[test]
+    fn a_name_that_is_no_name_of_a_factory_is_left_out_with_its_text_and_never_panics() {
+        let long = "a".repeat(64);
+        let projects = [
+            project(
+                "cruxy.eu",
+                &[],
+                vec![clone("/c", "github.com/cruxy-eu/komrade")],
+            ),
+            project(&long, &[], vec![clone("/l", "github.com/acme/long")]),
+            project(
+                "ok",
+                &["with.dot", "", "UPPER"],
+                vec![clone("/o", "github.com/acme/ok")],
+            ),
+        ];
+
+        let from = factories_of(&projects);
+
+        assert_eq!(
+            from.factories
+                .iter()
+                .map(|factory| &factory.name)
+                .collect::<Vec<_>>(),
+            [&name("ok")]
+        );
+        assert!(from.factories[0].aliases.is_empty());
+        let texts: Vec<(&str, Option<&str>)> = from
+            .left_out
+            .iter()
+            .map(|left_out| match left_out {
+                LeftOut::Name { project, .. } => (project.as_str(), None),
+                LeftOut::Alias { project, alias, .. } => (project.as_str(), Some(alias.as_str())),
+                other => panic!("no other case: {other:?}"),
+            })
+            .collect();
+        assert_eq!(
+            texts,
+            [
+                ("cruxy.eu", None),
+                (long.as_str(), None),
+                ("ok", Some("with.dot")),
+                ("ok", Some("")),
+                ("ok", Some("UPPER")),
+            ]
+        );
+        assert!(
+            from.left_out
+                .iter()
+                .all(|left_out| !left_out.remedy().is_empty())
         );
     }
 

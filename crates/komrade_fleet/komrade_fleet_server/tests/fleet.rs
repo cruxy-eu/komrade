@@ -169,6 +169,7 @@ async fn each_operation_is_answered_kept_and_said() {
             name: name("gmq"),
             aliases: vec![],
             repositories: vec![repository("github.com/cruxy/gaslightmq")],
+            hub: None,
         })
         .await;
     let taken = served
@@ -177,6 +178,16 @@ async fn each_operation_is_answered_kept_and_said() {
             name: name("gaslightmq"),
             aliases: vec![name("gmq")],
             repositories: vec![repository("github.com/cruxy/gaslightmq")],
+            hub: None,
+        })
+        .await;
+    let elsewhere = served
+        .client
+        .declare_factory(DeclareFactory {
+            name: name("notes"),
+            aliases: vec![],
+            repositories: vec![repository("github.com/acme/notes")],
+            hub: Some(MachineName::new("minipc").expect("a machine name")),
         })
         .await;
     let changed = served
@@ -202,6 +213,12 @@ async fn each_operation_is_answered_kept_and_said() {
         Ok(Err(DeclareFactoryError::NameTaken {
             name: name("gmq"),
             factory: name("gmq"),
+        }))
+    );
+    assert_eq!(
+        elsewhere,
+        Ok(Err(DeclareFactoryError::UnknownHub {
+            hub: MachineName::new("minipc").expect("a machine name"),
         }))
     );
     assert_eq!(changed, Ok(Ok(renamed.clone())));

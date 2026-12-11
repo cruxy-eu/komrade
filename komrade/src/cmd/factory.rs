@@ -8,7 +8,8 @@ use clap::Args;
 use komrade_control_client::{ControlClient, ControlClientConfiguration, SendError, StreamError};
 use komrade_dirs::KomradeDirs;
 use komrade_fleet_client::{
-    ChangeFactory, DeclareFactory, Factory, FactoryName, FleetClient, RemoveFactory, Repository,
+    ChangeFactory, DeclareFactory, Factory, FactoryName, FleetClient, MachineName, RemoveFactory,
+    Repository,
 };
 use komrade_machine::prelude::*;
 
@@ -35,6 +36,10 @@ pub struct FactoryAddArgs {
     /// Another name that finds it
     #[arg(long = "alias")]
     pub aliases: Vec<String>,
+
+    /// The machine its state lives on [default: this machine]
+    #[arg(long)]
+    pub hub: Option<String>,
 
     #[command(flatten)]
     pub daemon: FactoryArgs,
@@ -141,6 +146,14 @@ pub async fn factory_add(args: FactoryAddArgs) -> Result<(), CmdError> {
         name: factory_name(&args.name)?,
         aliases: names(&args.aliases)?,
         repositories: repositories(&args.repositories)?,
+        hub: args
+            .hub
+            .as_deref()
+            .map(|hub| {
+                MachineName::new(hub)
+                    .or_raise(|| CmdError::failed(format!("`{hub}` is no machine name")))
+            })
+            .transpose()?,
     };
     let (fleet, socket) = fleet(args.daemon.socket)?;
     let declared = fleet

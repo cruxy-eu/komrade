@@ -225,7 +225,11 @@ impl Task {
                 }
                 Output::Answer { answer, .. } => reply = Some(answered(answer)),
                 Output::LeftOut(left_out) => {
-                    tracing::warn!(%left_out, "a project of the configuration did not become a factory");
+                    tracing::warn!(
+                        %left_out,
+                        remedy = left_out.remedy(),
+                        "a project of the configuration did not become a factory, and is not read again"
+                    );
                 }
             }
         }

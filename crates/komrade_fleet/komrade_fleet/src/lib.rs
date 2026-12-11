@@ -26,6 +26,7 @@
 //!         name: FactoryName::new("komrade").expect("a factory name"),
 //!         aliases: BTreeSet::new(),
 //!         repositories: BTreeSet::from(["github.com/cruxy-eu/komrade".parse().expect("a repository")]),
+//!         hub: None,
 //!     },
 //! });
 //!

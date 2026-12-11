@@ -125,6 +125,7 @@ fn the_operations_are_read_by_their_name() {
             name: name("komrade"),
             aliases: vec![],
             repositories: vec!["github.com/cruxy-eu/komrade".parse().expect("a repository")],
+            hub: None,
         })
     );
     assert_eq!(

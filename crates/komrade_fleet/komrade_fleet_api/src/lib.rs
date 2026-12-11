@@ -131,8 +131,8 @@ impl AnyOperation for FleetOperation {
     ];
 }
 
-/// `declare-factory`: declare a factory on `repositories`, known by `aliases` too, with the daemon's machine as its
-/// hub. Answered with the factory.
+/// `declare-factory`: declare a factory on `repositories`, known by `aliases` too, with its state at `hub`, or at the
+/// daemon's machine when none is named. Answered with the factory.
 ///
 /// `{ "operation": "declare-factory", "name": "komrade", "aliases": ["kp"], "repositories": ["github.com/cruxy-eu/komrade"] }`
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -141,6 +141,8 @@ pub struct DeclareFactory {
     #[serde(default)]
     pub aliases: Vec<FactoryName>,
     pub repositories: Vec<Repository>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hub: Option<MachineName>,
 }
 
 impl Operation for DeclareFactory {
