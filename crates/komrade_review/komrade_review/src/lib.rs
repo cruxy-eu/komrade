@@ -41,12 +41,13 @@ pub use content::{ChangeContent, ChangeHeads, ChangeSummary, ChangeUpdate, HeadA
 pub use contracts::{Clones, FeedError, FetchError, PullRequestFeed, ReadError};
 pub use event::{ChangeHead, ReviewEvent};
 pub use files::{ChangeFiles, ChangedFile, FilesAtHead};
-pub use forge::KnownPullRequests;
+pub use forge::{KnownMerges, KnownPullRequests};
 /// What happened to a file in a change, in the words of the diff: they are `komrade_review_diff`'s.
 pub use komrade_review_diff::FileStatus;
 pub use marks::{ChangeMarks, CommitsSince, ReadState, SinceMark};
 pub use pull_request::{
-    Checks, Concern, Delivery, FetchSource, ForgeStack, PullRequestId, PullRequestSummary,
+    Checks, Concern, Delivery, FeedNews, FetchSource, ForgeStack, MergedBranch, MergedPullRequest,
+    MergesFound, PullRequestId, PullRequestSummary,
 };
 pub use request::{Answer, MarkError, RefreshError, Request, RequestId};
 pub use review::{Changes, Input, Output, Review, ReviewConfig};

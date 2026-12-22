@@ -8,8 +8,9 @@ use chrono::{DateTime, Utc};
 use exn::{Result, ResultExt};
 use komrade_kernel::Repository;
 use komrade_review::{
-    BranchName, Checks, CommitId, Concern, FeedError, FetchSource, ForgeHost, ForgeStack,
-    KnownPullRequests, PullRequestNumber, PullRequestSummary, SourceStatus,
+    BranchName, ChangeId, Checks, CommitId, Concern, FeedError, FetchSource, ForgeHost, ForgeStack,
+    KnownMerges, KnownPullRequests, MergedBranch, MergedPullRequest, PullRequestNumber,
+    PullRequestSummary, SourceStatus,
 };
 use serde::{Deserialize, Serialize};
 
@@ -25,6 +26,7 @@ pub(crate) fn write(known: &KnownPullRequests) -> Result<String, KeptRootError> 
     let document = KeptKnownPullRequests {
         status: KeptStatus::of(known.status()),
         pull_requests: known.pull_requests().map(KeptPullRequest::of).collect(),
+        merges: known.merges().map(KeptMerges::of).collect(),
     };
     serde_json::to_string(&document).or_raise(|| KeptRootError {
         host: known.host().to_string(),
@@ -43,11 +45,15 @@ pub(crate) fn read(host: &str, document: &str) -> Result<KnownPullRequests, Kept
         .into_iter()
         .map(|kept| kept.into_summary().or_raise(unreadable))
         .collect::<Result<Vec<_>, _>>()?;
-    Ok(KnownPullRequests::new(
-        forge,
-        pull_requests,
-        document.status.into_status(),
-    ))
+    let merges = document
+        .merges
+        .into_iter()
+        .map(|kept| kept.into_merges().or_raise(unreadable))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(
+        KnownPullRequests::new(forge, pull_requests, document.status.into_status())
+            .with_merges(merges),
+    )
 }
 
 /// A part of a kept pull request that is no value of review.
@@ -61,6 +67,72 @@ struct KeptPartError {
 struct KeptKnownPullRequests {
     status: KeptStatus,
     pull_requests: Vec<KeptPullRequest>,
+    /// What was merged from the branches of checkouts. A document of a build that kept none of it has no such key.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    merges: Vec<KeptMerges>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct KeptMerges {
+    repository: String,
+    branch: String,
+    pull_requests: Vec<KeptMerge>,
+    gone_since: Option<DateTime<Utc>>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct KeptMerge {
+    number: u64,
+    head: String,
+    at: DateTime<Utc>,
+}
+
+impl KeptMerges {
+    fn of(known: &KnownMerges) -> Self {
+        Self {
+            repository: known.branch.change.repository.to_string(),
+            branch: known.branch.change.branch.as_str().to_owned(),
+            pull_requests: known
+                .branch
+                .pull_requests
+                .iter()
+                .map(|merged| KeptMerge {
+                    number: merged.number.get(),
+                    head: merged.head.as_str().to_owned(),
+                    at: merged.at,
+                })
+                .collect(),
+            gone_since: known.gone_since,
+        }
+    }
+
+    fn into_merges(self) -> Result<KnownMerges, KeptPartError> {
+        let not_valid = |part| move || KeptPartError { part };
+        let pull_requests = self
+            .pull_requests
+            .into_iter()
+            .map(|kept| {
+                Ok(MergedPullRequest {
+                    number: PullRequestNumber::new(kept.number).or_raise(not_valid("number"))?,
+                    head: CommitId::new(&kept.head).or_raise(not_valid("merged head"))?,
+                    at: kept.at,
+                })
+            })
+            .collect::<Result<Vec<_>, KeptPartError>>()?;
+        Ok(KnownMerges {
+            branch: MergedBranch {
+                change: ChangeId {
+                    repository: self
+                        .repository
+                        .parse::<Repository>()
+                        .or_raise(not_valid("repository"))?,
+                    branch: BranchName::new(&self.branch).or_raise(not_valid("merged branch"))?,
+                },
+                pull_requests,
+            },
+            gone_since: self.gone_since,
+        })
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -341,6 +413,51 @@ mod tests {
             json!({
                 "status": { "kind": "current", "at": "2026-11-30T09:02:00Z" },
                 "pull_requests": [kept_pull_request()],
+            })
+        );
+        assert_eq!(
+            read(FORGE, &document.to_string()).expect("the document reads"),
+            known
+        );
+    }
+
+    #[test]
+    fn what_was_merged_is_kept_by_its_branch_with_the_head_it_was_merged_at() {
+        let known = KnownPullRequests::new(
+            ForgeHost::new(FORGE).expect("a host"),
+            [],
+            SourceStatus::Waiting,
+        )
+        .with_merges([KnownMerges {
+            branch: MergedBranch {
+                change: ChangeId {
+                    repository: WIDGETS.parse().expect("a repository"),
+                    branch: BranchName::new("feature/login").expect("a branch name"),
+                },
+                pull_requests: vec![MergedPullRequest {
+                    number: PullRequestNumber::new(104).expect("a pull request number"),
+                    head: CommitId::new(HEAD).expect("a commit"),
+                    at: at(8, 45),
+                }],
+            },
+            gone_since: Some(at(9, 0)),
+        }]);
+
+        let document = written(&known);
+
+        assert_eq!(
+            document,
+            json!({
+                "status": { "kind": "waiting" },
+                "pull_requests": [],
+                "merges": [{
+                    "repository": WIDGETS,
+                    "branch": "feature/login",
+                    "pull_requests": [
+                        { "number": 104, "head": HEAD, "at": "2026-11-30T08:45:00Z" },
+                    ],
+                    "gone_since": "2026-11-30T09:00:00Z",
+                }],
             })
         );
         assert_eq!(

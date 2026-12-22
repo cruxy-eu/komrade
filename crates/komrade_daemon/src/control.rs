@@ -157,6 +157,7 @@ fn route(event: FeatureEvent) {
             ReviewEvent::ChangeAppeared { .. }
             | ReviewEvent::ChangeMoved { .. }
             | ReviewEvent::PullRequestChanged { .. }
+            | ReviewEvent::PullRequestMerged { .. }
             | ReviewEvent::BaseChanged { .. }
             | ReviewEvent::ChangeLeft { .. }
             | ReviewEvent::ForgeStatusChanged { .. }

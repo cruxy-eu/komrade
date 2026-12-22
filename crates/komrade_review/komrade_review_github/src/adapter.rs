@@ -6,20 +6,22 @@ use std::sync::Arc;
 use exn::Exn;
 use futures::StreamExt;
 use futures::stream::FuturesUnordered;
-use komrade_github::GitHubApi;
-use komrade_review::{Delivery, FeedError, PullRequestFeed, PullRequestId};
+use komrade_github::{GitHubApi, HeadBranch};
+use komrade_review::{ChangeId, FeedError, FeedNews, PullRequestFeed, PullRequestId};
 use tokio::sync::{Mutex, mpsc};
 
 use crate::feed::{Effect, Event, Feed, GitHubFeedConfig, Question};
 
 /// GitHub's feed: the open pull requests that I opened and the ones that ask for my review, as GitHub has them.
 ///
+/// Next to them, it brings what was merged from the branches that review looks for merges of.
+///
 /// It asks GitHub when it is told to work after a rest, when someone starts to look at a pull request and when it
 /// is asked to, and at no other moment: it has no timer. Each time, it hands review the whole set, or why GitHub could not be asked.
 /// It rests until it is told to work.
 pub struct GitHubFeed {
     events: mpsc::UnboundedSender<Event>,
-    delivered: Mutex<mpsc::UnboundedReceiver<Result<Delivery, FeedError>>>,
+    delivered: Mutex<mpsc::UnboundedReceiver<Result<FeedNews, FeedError>>>,
 }
 
 impl GitHubFeed {
@@ -58,7 +60,11 @@ impl PullRequestFeed for GitHubFeed {
         self.tell(Event::AskNow);
     }
 
-    async fn next(&self) -> exn::Result<Delivery, FeedError> {
+    async fn look_for_merges(&self, branches: Vec<ChangeId>) {
+        self.tell(Event::LookForMerges(branches.into_iter().collect()));
+    }
+
+    async fn next(&self) -> exn::Result<FeedNews, FeedError> {
         let mut delivered = self.delivered.lock().await;
         match delivered.recv().await {
             Some(delivered) => delivered.map_err(Exn::new),
@@ -77,7 +83,7 @@ async fn run<G: GitHubApi + 'static>(
     github: Arc<G>,
     mut feed: Feed,
     mut told: mpsc::UnboundedReceiver<Event>,
-    deliver: mpsc::UnboundedSender<Result<Delivery, FeedError>>,
+    deliver: mpsc::UnboundedSender<Result<FeedNews, FeedError>>,
 ) {
     let mut asked: FuturesUnordered<Asked> = FuturesUnordered::new();
     loop {
@@ -91,8 +97,18 @@ async fn run<G: GitHubApi + 'static>(
         for effect in feed.handle(event, chrono::Utc::now()) {
             match effect {
                 Effect::Ask(question) => asked.push(Box::pin(ask(Arc::clone(&github), question))),
+                Effect::AskForMerges { question, branches } => {
+                    asked.push(Box::pin(ask_for_merges(
+                        Arc::clone(&github),
+                        question,
+                        branches,
+                    )));
+                }
                 Effect::Deliver(delivery) => {
-                    let _ = deliver.send(Ok(delivery));
+                    let _ = deliver.send(Ok(FeedNews::PullRequests(delivery)));
+                }
+                Effect::DeliverMerges(found) => {
+                    let _ = deliver.send(Ok(FeedNews::Merges(found)));
                 }
                 Effect::Fail(error) => {
                     let _ = deliver.send(Err(error));
@@ -116,11 +132,28 @@ async fn ask<G: GitHubApi>(github: Arc<G>, question: Question) -> Event {
     }
 }
 
+/// Asks GitHub what was merged from `branches`, and returns its answer as the event that the feed takes.
+async fn ask_for_merges<G: GitHubApi>(
+    github: Arc<G>,
+    question: u64,
+    branches: Vec<HeadBranch>,
+) -> Event {
+    let answer = github.merged_from(&branches).await;
+    Event::MergesAnswered {
+        question,
+        answer: answer.map_err(|error| {
+            tracing::warn!(error = ?error, "GitHub did not say what was merged");
+            (*error).clone()
+        }),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use chrono::TimeZone;
     use komrade_github::{
-        AskError, CommitChecks, FoundPullRequests, ListPage, OpenPullRequest, Pages, RepositoryName,
+        AskError, CommitChecks, FoundPullRequests, ListPage, MergedBranch, OpenPullRequest, Pages,
+        RepositoryName,
     };
     use komrade_review::{Concern, ForgeHost};
 
@@ -172,6 +205,13 @@ mod tests {
                 }),
             })
         }
+
+        async fn merged_from(
+            &self,
+            _branches: &[HeadBranch],
+        ) -> exn::Result<Vec<MergedBranch>, AskError> {
+            Ok(Vec::new())
+        }
     }
 
     /// GitHub for a login that `gh` hands out no token for.
@@ -181,6 +221,13 @@ mod tests {
         async fn pull_requests(&self, _pages: &Pages) -> exn::Result<FoundPullRequests, AskError> {
             Err(Exn::new(AskError::NotSignedIn))
         }
+
+        async fn merged_from(
+            &self,
+            _branches: &[HeadBranch],
+        ) -> exn::Result<Vec<MergedBranch>, AskError> {
+            Err(Exn::new(AskError::NotSignedIn))
+        }
     }
 
     #[tokio::test]
@@ -188,7 +235,9 @@ mod tests {
         let feed = GitHubFeed::start(OnePullRequest, config());
 
         feed.work().await;
-        let delivery = feed.next().await.unwrap();
+        let FeedNews::PullRequests(delivery) = feed.next().await.unwrap() else {
+            panic!("the open pull requests come first");
+        };
 
         assert_eq!(delivery.host, config().host);
         let delivered: Vec<_> = delivery

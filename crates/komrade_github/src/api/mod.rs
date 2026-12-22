@@ -1,15 +1,17 @@
-//! GitHub's GraphQL API, asked one question: which open pull requests concern the login.
+//! GitHub's GraphQL API, asked two questions: which open pull requests concern the login, and which ones of some
+//! branches were merged.
 //!
 //! [`GitHubApi`] is the port; [`GitHubClient`] is the real thing: one HTTP client, with the token that `gh` hands out.
 //! It stands next to [`GhCli`](crate::GhCli) and shares nothing with it.
 //!
-//! One query answers the whole question: the pull requests the login opened and the ones that ask for its review,
+//! One query answers the first question whole: the pull requests the login opened and the ones that ask for its review,
 //! each whole, with how its checks stand.
 //! GitHub's REST API would need a search for each list, which it answers with no `ETag`, and then one request
 //! for each pull request and one for the checks of each head.
 
 mod answer;
 mod client;
+mod merged;
 
 use std::fmt;
 
@@ -17,7 +19,7 @@ use chrono::{DateTime, Utc};
 
 pub use client::{GitHubClient, GitHubClientConfig, GitHubClientError};
 
-/// GitHub as its login sees it: the one question that review's adapter asks.
+/// GitHub as its login sees it: the questions that review's adapter asks.
 pub trait GitHubApi: Send + Sync {
     /// The pages that `pages` names, of the two lists of open pull requests that concern the login:
     /// the ones it opened, and the ones that ask the login itself for a review, and no team it is in.
@@ -26,7 +28,17 @@ pub trait GitHubApi: Send + Sync {
         &self,
         pages: &Pages,
     ) -> impl Future<Output = exn::Result<FoundPullRequests, AskError>> + Send;
+
+    /// The pull requests that were merged from each of `branches`, [`BRANCHES_PER_QUESTION`] at most: the newest ten
+    /// of each, whoever opened them. A branch of a repository that the login cannot read is not in the answer.
+    fn merged_from(
+        &self,
+        branches: &[HeadBranch],
+    ) -> impl Future<Output = exn::Result<Vec<MergedBranch>, AskError>> + Send;
 }
+
+/// The most branches that are asked after in one question.
+pub const BRANCHES_PER_QUESTION: usize = 50;
 
 /// The most pull requests GitHub puts on one page of a list.
 pub const PAGE_SIZE: u32 = 100;
@@ -103,6 +115,29 @@ impl fmt::Display for RepositoryName {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}/{}", self.owner, self.name)
     }
+}
+
+/// A branch that pull requests come from, in the repository they merge into.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct HeadBranch {
+    pub repository: RepositoryName,
+    pub branch: String,
+}
+
+/// What GitHub says was merged from one branch.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MergedBranch {
+    pub branch: HeadBranch,
+    pub pull_requests: Vec<MergedPullRequest>,
+}
+
+/// One pull request that was merged.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MergedPullRequest {
+    pub number: u64,
+    /// The commit its head was at when it was merged, and not the commit that merged it.
+    pub head_commit: String,
+    pub merged_at: DateTime<Utc>,
 }
 
 /// One open pull request, as GitHub has it now.

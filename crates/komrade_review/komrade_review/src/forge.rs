@@ -1,11 +1,12 @@
 //! What review holds of each forge: the pull requests it last delivered, and how current that is.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use komrade_kernel::Repository;
 
+use crate::change::ChangeId;
 use crate::contracts::FeedError;
-use crate::pull_request::PullRequestSummary;
+use crate::pull_request::{MergedBranch, MergedPullRequest, PullRequestSummary};
 use crate::source::SourceStatus;
 use crate::vocabulary::{ForgeHost, PullRequestNumber, Timestamp};
 
@@ -16,11 +17,20 @@ use crate::vocabulary::{ForgeHost, PullRequestNumber, Timestamp};
 /// still shows what it last said, as of the moment it said it.
 ///
 /// It holds one delivery, whole, each pull request once, and none of a repository on another host.
+/// Next to it, it holds what was merged from the branches that checkouts have, which no delivery names any more.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KnownPullRequests {
     host: ForgeHost,
     pull_requests: BTreeMap<(Repository, PullRequestNumber), PullRequestSummary>,
     status: SourceStatus,
+    merges: BTreeMap<ChangeId, KnownMerges>,
+}
+
+/// What was merged from one branch, and since when no checkout has the branch, while none does.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KnownMerges {
+    pub branch: MergedBranch,
+    pub gone_since: Option<Timestamp>,
 }
 
 impl KnownPullRequests {
@@ -37,9 +47,77 @@ impl KnownPullRequests {
             host,
             pull_requests: BTreeMap::new(),
             status,
+            merges: BTreeMap::new(),
         };
         known.hold(pull_requests);
         known
+    }
+
+    /// The same root, with what was merged from these branches, as it was kept.
+    #[must_use]
+    pub fn with_merges(mut self, merges: impl IntoIterator<Item = KnownMerges>) -> Self {
+        self.merges = merges
+            .into_iter()
+            .filter(|known| ForgeHost::of(&known.branch.change.repository) == self.host)
+            .map(|known| (known.branch.change.clone(), known))
+            .collect();
+        self
+    }
+
+    /// What was merged from each branch that anything was merged from, by repository and then by branch.
+    pub fn merges(&self) -> impl Iterator<Item = &KnownMerges> {
+        self.merges.values()
+    }
+
+    /// What was merged from the branch of `change`, when anything was.
+    pub(crate) fn merged_from(&self, change: &ChangeId) -> Option<&MergedBranch> {
+        self.merges.get(change).map(|known| &known.branch)
+    }
+
+    /// The forge said what was merged from `branch`, which replaces what was held of it.
+    /// Returns what was not held before.
+    pub(crate) fn found(&mut self, branch: MergedBranch) -> Vec<MergedPullRequest> {
+        if ForgeHost::of(&branch.change.repository) != self.host {
+            return Vec::new();
+        }
+        let held = self.merges.remove(&branch.change);
+        let learned = branch
+            .pull_requests
+            .iter()
+            .filter(|found| {
+                !held
+                    .as_ref()
+                    .is_some_and(|held| held.branch.pull_requests.contains(found))
+            })
+            .cloned()
+            .collect();
+        if !branch.pull_requests.is_empty() {
+            self.merges.insert(
+                branch.change.clone(),
+                KnownMerges {
+                    branch,
+                    gone_since: None,
+                },
+            );
+        }
+        learned
+    }
+
+    /// Checkouts have `branches`, and no other: notes since when each other one is gone, and lets go of what was
+    /// merged from one that has been gone for `keep`.
+    pub(crate) fn follow_checkouts(
+        &mut self,
+        branches: &BTreeSet<ChangeId>,
+        keep: chrono::TimeDelta,
+        now: Timestamp,
+    ) {
+        self.merges.retain(|change, known| {
+            if branches.contains(change) {
+                known.gone_since = None;
+                return true;
+            }
+            *known.gone_since.get_or_insert(now) + keep > now
+        });
     }
 
     /// A forge that has said nothing, in this run or in one before it.

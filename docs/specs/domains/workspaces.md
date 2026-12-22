@@ -313,6 +313,14 @@ stateDiagram-v2
 - **Removing or archiving refuses when work would be lost**: a change that is not committed, or commits on no remote.
   It says what would be lost.
   Forced, it goes ahead.
+- **Commits that a merged pull request holds are not lost.**
+  A branch is safe to archive or remove when its forge says that a pull request of it was merged with its head at exactly the commit that is checked out.
+  I squash-merge, and once the branch is gone from the remote and pruned here, my commits are on no remote, although their work is.
+  - A commit after that one refuses, and so does a branch name that is used again for other work.
+  - A change that is not committed refuses, as always.
+  - Offline, what the forge [last said](changes.md#known-pull-requests) counts.
+    A merge that komrade never heard of refuses.
+  - A pull request from a fork does not count: its branch is in another repository.
 - **It refuses too when an ignored directory holds another git repository or worktree**, such as one below `.claude/worktrees`, whether it has unsaved work or not, and names its path.
   Git says nothing of what it ignores, so its work would go unseen.
   One that a tool put there counts as well.

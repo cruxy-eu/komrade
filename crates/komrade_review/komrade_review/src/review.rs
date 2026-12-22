@@ -15,7 +15,7 @@ use crate::event::{ChangeHead, ReviewEvent};
 use crate::files::{ChangeFiles, FilesAtHead};
 use crate::forge::KnownPullRequests;
 use crate::marks::{ChangeMarks, CommitsSince, ReadState, SinceMark};
-use crate::pull_request::{Delivery, PullRequestId, PullRequestSummary};
+use crate::pull_request::{Delivery, MergedBranch, MergesFound, PullRequestId, PullRequestSummary};
 use crate::request::{Answer, MarkError, RefreshError, Request, RequestId};
 use crate::source::{Source, SourceStatus};
 use crate::vocabulary::{CommitId, ForgeHost, SourceId, Timestamp};
@@ -35,6 +35,10 @@ impl ReviewConfig {
 
     /// For how many days review keeps the marks of a change that is gone, until someone sets it.
     pub const KEEP_MARKS_DAYS: i64 = 30;
+
+    /// For how many days review keeps what was merged from a branch that no checkout has any more: as long as
+    /// a checkout of it may come back while its forge cannot be asked.
+    pub const KEEP_MERGES_DAYS: i64 = 30;
 
     /// Review with a forge for each of these hosts, each under its title.
     pub fn new(forges: impl IntoIterator<Item = (ForgeHost, String)>) -> Self {
@@ -88,6 +92,8 @@ pub enum Input {
     ChangeMarksLoaded { marks: Vec<ChangeMarks> },
     /// A feed brought every open pull request that concerns me on its forge.
     Delivered(Delivery),
+    /// A feed brought what was merged from branches that review looks for merges of.
+    MergesFound(MergesFound),
     /// The feed of the forge of `host` could not ask it.
     FeedFailed { host: ForgeHost, error: FeedError },
     /// How many follow the live stream of review now.
@@ -131,6 +137,12 @@ pub enum Output {
     LookAt {
         host: ForgeHost,
         pull_requests: Vec<PullRequestId>,
+    },
+    /// Hand the feed of the forge of `host` the branches that checkouts have at a commit that no pull request was
+    /// merged at, as far as review knows: the whole set, which replaces the one it was handed before.
+    LookForMerges {
+        host: ForgeHost,
+        branches: Vec<ChangeId>,
     },
     /// Ask review's clones for the commits and the diff of one head of `change`, fetching it when it is not there,
     /// and for how many commits it has past `count_from`, the read mark, when there is one to count from,
@@ -200,6 +212,8 @@ pub struct Review {
     counted: BTreeMap<(ChangeId, CommitId), (CommitId, Option<CommitsSince>)>,
     /// The pull requests that the feed of each forge was last told someone looks at.
     looked_at: BTreeMap<ForgeHost, BTreeSet<PullRequestId>>,
+    /// The branches that the feed of each forge was last told to look for merges of.
+    looked_for: BTreeMap<ForgeHost, BTreeSet<ChangeId>>,
     /// The changes review knows: what its events are about.
     changes: KnownChanges,
     /// What each known change is now, with no head that counts, so with no read state.
@@ -260,6 +274,23 @@ impl<'a> Changes<'a> {
         self.review.read_state(change, &content.heads, unread)
     }
 
+    /// The pull requests that were merged from the branch of `change`, as far as its forge said. `None` when review
+    /// never heard of one, which does not say that there is none.
+    pub fn merged(self, change: &ChangeId) -> Option<&'a MergedBranch> {
+        let host = ForgeHost::of(&change.repository);
+        self.review.known.get(&host)?.merged_from(change)
+    }
+
+    /// Every branch that review knows a merged pull request of. It is what whoever may have missed a
+    /// [`PullRequestMerged`](ReviewEvent::PullRequestMerged) reads.
+    pub fn merges(self) -> impl Iterator<Item = &'a MergedBranch> {
+        self.review
+            .known
+            .values()
+            .flat_map(KnownPullRequests::merges)
+            .map(|known| &known.branch)
+    }
+
     /// Each forge, by its host, with how current what it said is.
     pub fn forges(self) -> impl Iterator<Item = Source> + 'a {
         let review = self.review;
@@ -293,6 +324,7 @@ impl Review {
             marks: BTreeMap::new(),
             counted: BTreeMap::new(),
             looked_at: BTreeMap::new(),
+            looked_for: BTreeMap::new(),
             changes: KnownChanges::default(),
             contents: BTreeMap::new(),
             files: BTreeMap::new(),
@@ -328,6 +360,33 @@ impl Review {
                 self.told_by(&host, &mut outputs, |known| {
                     known.delivered(pull_requests, now);
                 });
+            }
+            Input::MergesFound(MergesFound { host, branches }) => {
+                let checked_out = self.checked_out();
+                let mut learned = Vec::new();
+                self.told_by(&host, &mut outputs, |known| {
+                    for branch in branches {
+                        // A branch that no checkout has any more was asked after too late.
+                        if !checked_out.contains(&branch.change) {
+                            continue;
+                        }
+                        let change = branch.change.clone();
+                        learned.extend(
+                            known
+                                .found(branch)
+                                .into_iter()
+                                .map(|merged| (change.clone(), merged)),
+                        );
+                    }
+                });
+                outputs.extend(learned.into_iter().map(|(change, merged)| {
+                    Output::Emit(ReviewEvent::PullRequestMerged {
+                        change,
+                        pull_request: merged.number,
+                        head: merged.head,
+                        at: merged.at,
+                    })
+                }));
             }
             Input::FeedFailed { host, error } => {
                 self.told_by(&host, &mut outputs, |known| known.failed(error, now));
@@ -632,6 +691,7 @@ impl Review {
         let before = std::mem::replace(&mut self.changes, changes);
         self.follow_up_changes(outputs);
         self.follow_up_looks(outputs);
+        self.follow_up_merges(now, outputs);
         self.follow_up_marks(now, outputs);
         let mut events = events(&before, &self.changes);
         events.extend(self.forge_status_events());
@@ -850,6 +910,61 @@ impl Review {
                 pull_requests: looked_at.iter().cloned().collect(),
             });
             *held = looked_at;
+        }
+    }
+
+    /// Every branch that a checkout has.
+    fn checked_out(&self) -> BTreeSet<ChangeId> {
+        self.stated
+            .values()
+            .flat_map(StatedBranches::iter)
+            .map(|branch| branch.change.clone())
+            .collect()
+    }
+
+    /// Lets go of what was merged from branches that no checkout has for long enough, and hands each forge the
+    /// branches to look for merges of, when they are not the ones it was handed last.
+    ///
+    /// A branch is looked for until a pull request is known that was merged at the commit it is at. One that
+    /// several checkouts have is looked for until that holds for each of them.
+    fn follow_up_merges(&mut self, now: Timestamp, outputs: &mut Vec<Output>) {
+        if self.stated.is_empty() {
+            // No source of checkouts said anything yet, so nothing is known to be gone.
+            return;
+        }
+        let checked_out = self.checked_out();
+        let keep = chrono::TimeDelta::days(ReviewConfig::KEEP_MERGES_DAYS);
+        for known in self.known.values_mut() {
+            let before = known.clone();
+            known.follow_checkouts(&checked_out, keep, now);
+            if *known != before {
+                outputs.push(Output::SaveKnownPullRequests(known.clone()));
+            }
+        }
+        for (host, known) in &self.known {
+            let looked_for: BTreeSet<ChangeId> = self
+                .stated
+                .values()
+                .flat_map(StatedBranches::iter)
+                .filter(|branch| ForgeHost::of(&branch.change.repository) == *host)
+                .filter(|branch| {
+                    let merged = known
+                        .merged_from(&branch.change)
+                        .zip(branch.head.as_ref())
+                        .and_then(|(merged, local)| merged.at(&local.commit));
+                    merged.is_none()
+                })
+                .map(|branch| branch.change.clone())
+                .collect();
+            let held = self.looked_for.entry(host.clone()).or_default();
+            if *held == looked_for {
+                continue;
+            }
+            outputs.push(Output::LookForMerges {
+                host: host.clone(),
+                branches: looked_for.iter().cloned().collect(),
+            });
+            *held = looked_for;
         }
     }
 

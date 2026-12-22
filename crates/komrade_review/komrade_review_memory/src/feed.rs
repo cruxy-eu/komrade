@@ -1,11 +1,12 @@
 //! The feed of a forge in memory.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use exn::Exn;
 use komrade_review::{
-    Delivery, FeedError, ForgeHost, PullRequestFeed, PullRequestId, PullRequestSummary,
+    ChangeId, Delivery, FeedError, FeedNews, ForgeHost, MergedBranch, MergedPullRequest,
+    MergesFound, PullRequestFeed, PullRequestId, PullRequestSummary,
 };
 
 use crate::queue::Queue;
@@ -15,6 +16,7 @@ use crate::queue::Queue;
 /// It delivers its whole list when it is told to work after a rest, when it is asked now,
 /// when someone starts to look at one of its pull requests, as a forge that has to be asked,
 /// and when the list changes while it works, as a forge that tells.
+/// After each delivery it says what was [merged](Self::merge) from the branches that review looks for merges of.
 /// A [silent](Self::silent) feed delivers nothing, as a forge that never answers.
 ///
 /// A clone is the same feed, so a test keeps one while review uses another.
@@ -26,7 +28,7 @@ pub struct MemoryFeed {
 struct Shared {
     host: ForgeHost,
     forge: Mutex<Forge>,
-    delivered: Queue<Result<Delivery, FeedError>>,
+    delivered: Queue<Result<FeedNews, FeedError>>,
 }
 
 struct Forge {
@@ -35,6 +37,9 @@ struct Forge {
     silent: bool,
     /// The pull requests that review last said someone looks at.
     looked_at: BTreeSet<PullRequestId>,
+    merged: BTreeMap<ChangeId, Vec<MergedPullRequest>>,
+    /// The branches that review last said to look for merges of.
+    looked_for: BTreeSet<ChangeId>,
 }
 
 impl MemoryFeed {
@@ -60,6 +65,8 @@ impl MemoryFeed {
                     working: false,
                     silent,
                     looked_at: BTreeSet::new(),
+                    merged: BTreeMap::new(),
+                    looked_for: BTreeSet::new(),
                 }),
                 delivered: Queue::new(),
             }),
@@ -73,6 +80,16 @@ impl MemoryFeed {
         if forge.working {
             self.deliver(&forge);
         }
+    }
+
+    /// The forge has merged this pull request from the branch of `change`. It is said when the feed next answers.
+    pub fn merge(&self, change: ChangeId, merged: MergedPullRequest) {
+        self.forge().merged.entry(change).or_default().push(merged);
+    }
+
+    /// The branches that review last said to look for merges of.
+    pub fn looked_for(&self) -> Vec<ChangeId> {
+        self.forge().looked_for.iter().cloned().collect()
     }
 
     /// The pull requests that review last said someone looks at.
@@ -89,10 +106,30 @@ impl MemoryFeed {
         if forge.silent {
             return;
         }
-        self.shared.delivered.push(Ok(Delivery {
+        self.shared
+            .delivered
+            .push(Ok(FeedNews::PullRequests(Delivery {
+                host: self.shared.host.clone(),
+                pull_requests: forge.pull_requests.clone(),
+            })));
+        self.say_what_was_merged(forge, &forge.looked_for);
+    }
+
+    fn say_what_was_merged(&self, forge: &Forge, branches: &BTreeSet<ChangeId>) {
+        if forge.silent || branches.is_empty() {
+            return;
+        }
+        let branches = branches
+            .iter()
+            .map(|change| MergedBranch {
+                change: change.clone(),
+                pull_requests: forge.merged.get(change).cloned().unwrap_or_default(),
+            })
+            .collect();
+        self.shared.delivered.push(Ok(FeedNews::Merges(MergesFound {
             host: self.shared.host.clone(),
-            pull_requests: forge.pull_requests.clone(),
-        }));
+            branches,
+        })));
     }
 
     fn forge(&self) -> MutexGuard<'_, Forge> {
@@ -125,11 +162,21 @@ impl PullRequestFeed for MemoryFeed {
         }
     }
 
+    async fn look_for_merges(&self, branches: Vec<ChangeId>) {
+        let mut forge = self.forge();
+        let branches: BTreeSet<ChangeId> = branches.into_iter().collect();
+        let joined = branches.difference(&forge.looked_for).cloned().collect();
+        forge.looked_for = branches;
+        if forge.working {
+            self.say_what_was_merged(&forge, &joined);
+        }
+    }
+
     async fn ask_now(&self) {
         self.deliver(&self.forge());
     }
 
-    async fn next(&self) -> exn::Result<Delivery, FeedError> {
+    async fn next(&self) -> exn::Result<FeedNews, FeedError> {
         self.shared.delivered.next().await.map_err(Exn::new)
     }
 }
@@ -170,11 +217,11 @@ mod tests {
         }
     }
 
-    fn delivery(pull_requests: Vec<PullRequestSummary>) -> Delivery {
-        Delivery {
+    fn delivery(pull_requests: Vec<PullRequestSummary>) -> FeedNews {
+        FeedNews::PullRequests(Delivery {
             host: host(),
             pull_requests,
-        }
+        })
     }
 
     #[tokio::test]

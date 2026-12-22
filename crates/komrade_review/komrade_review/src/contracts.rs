@@ -7,9 +7,10 @@
 use exn::Exn;
 use komrade_kernel::Repository;
 
+use crate::change::ChangeId;
 use crate::commits::{ChangeDiff, CommitRange, HeadToFetch};
 use crate::marks::CommitsSince;
-use crate::pull_request::{Delivery, PullRequestId};
+use crate::pull_request::{FeedNews, PullRequestId};
 use crate::vocabulary::{CommitId, Timestamp};
 
 /// The feed of one forge: the open pull requests that concern me there, wherever on the forge they are.
@@ -29,11 +30,17 @@ pub trait PullRequestFeed: Send + Sync {
     /// The same set twice changes nothing.
     fn look_at(&self, pull_requests: Vec<PullRequestId>) -> impl Future<Output = ()> + Send;
 
+    /// Checkouts have these branches of the forge, and review knows of no pull request that was merged at the commit
+    /// they are at: the whole set, each time it changes. Each time a feed brings its forge up to date, it also asks
+    /// what was merged from the ones with no open pull request, and it asks for one that joins the set while it
+    /// works. A feed that rests asks nothing.
+    fn look_for_merges(&self, branches: Vec<ChangeId>) -> impl Future<Output = ()> + Send;
+
     /// Bring the forge up to date at once: I asked for a refresh, or came back to the window.
     fn ask_now(&self) -> impl Future<Output = ()> + Send;
 
-    /// The next delivery, or why the forge could not be asked.
-    fn next(&self) -> impl Future<Output = Result<Delivery, Exn<FeedError>>> + Send;
+    /// What the forge says next, or why it could not be asked.
+    fn next(&self) -> impl Future<Output = Result<FeedNews, Exn<FeedError>>> + Send;
 }
 
 /// Why a feed could not bring its forge. Each leaves what was known in place.

@@ -38,6 +38,14 @@ pub enum ReviewEvent {
         pull_request: Option<PullRequestNumber>,
         at: Option<Timestamp>,
     },
+    /// Review learned that a pull request of the change was merged, `at` that moment, with its head at `head`.
+    /// It says so once for each: what was merged is in [`Changes::merged`](crate::Changes::merged) from then on.
+    PullRequestMerged {
+        change: ChangeId,
+        pull_request: PullRequestNumber,
+        head: CommitId,
+        at: Timestamp,
+    },
     /// The change is compared with another branch now, or with none that anyone knows, so a stack may have moved.
     BaseChanged {
         change: ChangeId,

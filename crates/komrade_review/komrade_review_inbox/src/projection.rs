@@ -97,6 +97,8 @@ impl InboxProjection {
             ReviewEvent::HeadFetched { .. }
             | ReviewEvent::ChangeRead { .. }
             | ReviewEvent::ChangeMarkedUnread { .. } => self.stale = true,
+            // The inbox shows open pull requests alone.
+            ReviewEvent::PullRequestMerged { .. } => {}
         }
     }
 

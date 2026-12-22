@@ -11,9 +11,10 @@ use komrade_control_server::{
     SubjectSnapshotError,
 };
 use komrade_review::{
-    Answer, ChangeHead, ChangeId, ChangeMarksStore, Clones, CommitId, FetchError, ForgeHost,
-    HeadToFetch, Input, KnownPullRequestsStore, MarkError, Output, PullRequestFeed, Request,
-    RequestId, Review, ReviewConfig, ReviewEvent, ReviewStores, SinceMark, SourceId,
+    Answer, ChangeHead, ChangeId, ChangeMarksStore, Clones, CommitId, FeedNews, FetchError,
+    ForgeHost, HeadToFetch, Input, KnownPullRequestsStore, MarkError, MergedBranch, Output,
+    PullRequestFeed, Request, RequestId, Review, ReviewConfig, ReviewEvent, ReviewStores,
+    SinceMark, SourceId,
 };
 use komrade_review_api::{
     self as api, ChangeContent, ChangeName, Inbox, InboxChange, InboxName, MarkRead, MarkUnread,
@@ -69,6 +70,8 @@ enum Message {
     ),
     /// What the inbox is now for the head that counts, for a follower that starts.
     InboxSnapshot(ChangeHead, oneshot::Sender<Snapshot<Inbox>>),
+    /// Every branch that review knows a merged pull request of.
+    Merges(oneshot::Sender<Vec<MergedBranch>>),
 }
 
 /// The live state of review as it travels, under its revision, and where its changes are published.
@@ -158,6 +161,16 @@ impl ReviewServer {
         ReviewInboxes {
             review: self.clone(),
         }
+    }
+
+    /// Every branch that review knows a merged pull request of, with each one.
+    ///
+    /// [`ReviewEvent::PullRequestMerged`] says that one was learned, once, and a bus can lose it: whoever acts on
+    /// them reads them here when it starts, and after it missed an event. `None` when review is gone.
+    pub async fn merges(&self) -> Option<Vec<MergedBranch>> {
+        let (answer, answered) = oneshot::channel();
+        self.send(Message::Merges(answer));
+        answered.await.ok()
     }
 
     fn send(&self, message: Message) {
@@ -359,6 +372,11 @@ impl<C: ReviewContext> Task<C> {
                     let _ = answer.send(self.change_snapshot(&change, unread));
                     continue;
                 }
+                Message::Merges(answer) => {
+                    // Whoever asked and went away takes no answer.
+                    let _ = answer.send(self.review.changes().merges().cloned().collect());
+                    continue;
+                }
                 Message::InboxSnapshot(unread, answer) => {
                     let snapshot = self.inbox_snapshot(unread);
                     // A follower that went away takes no snapshot.
@@ -504,6 +522,11 @@ impl<C: ReviewContext> Task<C> {
             } => {
                 if let Some(forge) = context.forges().get(&host) {
                     forge.source.look_at(pull_requests).await;
+                }
+            }
+            Output::LookForMerges { host, branches } => {
+                if let Some(forge) = context.forges().get(&host) {
+                    forge.source.look_for_merges(branches).await;
                 }
             }
             Output::Fetch {
@@ -714,7 +737,8 @@ async fn follow_forge<C: ReviewContext>(
     };
     loop {
         let input = match forge.source.next().await {
-            Ok(delivery) => Input::Delivered(delivery),
+            Ok(FeedNews::PullRequests(delivery)) => Input::Delivered(delivery),
+            Ok(FeedNews::Merges(found)) => Input::MergesFound(found),
             Err(error) => {
                 tracing::warn!(%host, error = ?error, "a forge could not be asked");
                 Input::FeedFailed {

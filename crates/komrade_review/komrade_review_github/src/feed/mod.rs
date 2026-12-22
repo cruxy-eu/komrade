@@ -3,17 +3,22 @@
 //! It asks in rounds. A round starts when the feed is told to work or to ask now, and when someone starts to look
 //! at a pull request, and at no other moment.
 //! It asks GitHub for the two lists of pull requests that concern me, page after page up to its limit,
-//! and ends with one delivery of the whole set.
+//! and ends with one delivery of the whole set. After that it asks what was merged from the branches that review looks
+//! for merges of and that have no open pull request, many in one question.
 //! Nothing here waits or reads a clock: the adapter hands in what happened and when, and asks what it is told to.
 
+mod merges;
 mod summary;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, VecDeque};
 
 use komrade_github::{
-    AskError, Cursor, FoundPullRequests, OpenPullRequest, PAGE_SIZE, Page, Pages,
+    AskError, BRANCHES_PER_QUESTION, Cursor, FoundPullRequests, HeadBranch, MergedBranch,
+    OpenPullRequest, PAGE_SIZE, Page, Pages,
 };
-use komrade_review::{Concern, Delivery, FeedError, ForgeHost, PullRequestId, Timestamp};
+use komrade_review::{
+    ChangeId, Concern, Delivery, FeedError, ForgeHost, MergesFound, PullRequestId, Timestamp,
+};
 
 /// How GitHub's feed is set up.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -53,12 +58,19 @@ pub(crate) enum Event {
     Rest,
     /// These pull requests are open on a review screen, and no other.
     LookAt(BTreeSet<PullRequestId>),
+    /// Checkouts have these branches, and what was merged from them is not known.
+    LookForMerges(BTreeSet<ChangeId>),
     /// Review asks to be brought up to date at once.
     AskNow,
     /// GitHub answered the question of that number, or gave no answer.
     Answered {
         question: u64,
         answer: Result<FoundPullRequests, AskError>,
+    },
+    /// GitHub said what was merged from the branches of the question of that number, or gave no answer.
+    MergesAnswered {
+        question: u64,
+        answer: Result<Vec<MergedBranch>, AskError>,
     },
 }
 
@@ -67,8 +79,15 @@ pub(crate) enum Event {
 pub(crate) enum Effect {
     /// Ask GitHub, and hand the answer back as an event.
     Ask(Question),
+    /// Ask GitHub what was merged from these branches, and hand the answer back as an event.
+    AskForMerges {
+        question: u64,
+        branches: Vec<HeadBranch>,
+    },
     /// Hand review the whole set.
     Deliver(Delivery),
+    /// Hand review what was merged from some branches.
+    DeliverMerges(MergesFound),
     /// Tell review why GitHub could not be asked.
     Fail(FeedError),
 }
@@ -88,6 +107,16 @@ pub(crate) struct Feed {
     /// How many questions were asked, which numbers the next one.
     questions: u64,
     round: Option<Round>,
+    /// The branches that review looks for merges of.
+    looked_for: BTreeSet<ChangeId>,
+    look: Option<Look>,
+}
+
+/// The question about merges that is with GitHub, and the branches that are still to be asked after.
+#[derive(Debug)]
+struct Look {
+    asked: u64,
+    rest: VecDeque<ChangeId>,
 }
 
 /// One bringing up to date: the question that is with GitHub, and what the pages before it brought.
@@ -108,6 +137,8 @@ impl Feed {
             wait_until: None,
             questions: 0,
             round: None,
+            looked_for: BTreeSet::new(),
+            look: None,
         }
     }
 
@@ -123,6 +154,7 @@ impl Feed {
             Event::Rest => {
                 self.working = false;
                 self.round = None;
+                self.look = None;
                 Vec::new()
             }
             Event::LookAt(pull_requests) => {
@@ -132,8 +164,14 @@ impl Feed {
                 self.looked_at = pull_requests;
                 if joined { self.begin(now) } else { Vec::new() }
             }
+            Event::LookForMerges(branches) => {
+                let joined = branches.difference(&self.looked_for).cloned().collect();
+                self.looked_for = branches;
+                self.joined(joined, now)
+            }
             Event::AskNow => self.begin(now),
             Event::Answered { question, answer } => self.answered(question, answer),
+            Event::MergesAnswered { question, answer } => self.merges_answered(question, answer),
         }
     }
 
@@ -202,7 +240,21 @@ impl Feed {
         asking_review: Option<Page>,
     ) -> Vec<Effect> {
         if opened.is_none() && asking_review.is_none() {
-            return vec![Effect::Deliver(self.delivery(round))];
+            let delivery = self.delivery(round);
+            let open: BTreeSet<ChangeId> = delivery
+                .pull_requests
+                .iter()
+                .filter(|pull_request| !pull_request.from_fork)
+                .map(|pull_request| ChangeId {
+                    repository: pull_request.repository.clone(),
+                    branch: pull_request.head.clone(),
+                })
+                .collect();
+            let mut effects = vec![Effect::Deliver(delivery)];
+            // A look that is asking is given up for this one, which asks after its branches too.
+            self.look = None;
+            effects.extend(self.look_for(self.looked_for.difference(&open).cloned().collect()));
+            return effects;
         }
         self.questions += 1;
         round.asked = self.questions;
@@ -214,6 +266,71 @@ impl Feed {
                 asking_review,
             },
         })]
+    }
+
+    /// Review looks for merges of `branches` too now. A feed that rests waits for its next round, and so does one
+    /// whose round is asking: it asks after every branch when it ends.
+    fn joined(&mut self, branches: VecDeque<ChangeId>, now: Timestamp) -> Vec<Effect> {
+        let waits = self.wait_until.is_some_and(|until| now < until);
+        if !self.working || self.round.is_some() || waits {
+            return Vec::new();
+        }
+        if let Some(look) = &mut self.look {
+            look.rest.extend(branches);
+            return Vec::new();
+        }
+        self.look_for(branches).into_iter().collect()
+    }
+
+    /// Asks after the first of `branches`, as many as one question takes. `None` when there is none.
+    fn look_for(&mut self, mut branches: VecDeque<ChangeId>) -> Option<Effect> {
+        let asked: Vec<HeadBranch> = branches
+            .drain(..branches.len().min(BRANCHES_PER_QUESTION))
+            .map(|change| merges::head_branch(&change))
+            .collect();
+        if asked.is_empty() {
+            return None;
+        }
+        self.questions += 1;
+        self.look = Some(Look {
+            asked: self.questions,
+            rest: branches,
+        });
+        Some(Effect::AskForMerges {
+            question: self.questions,
+            branches: asked,
+        })
+    }
+
+    /// Takes the answer to the question about merges that is asking, and asks after the next branches.
+    ///
+    /// Without an answer the branches are asked after again in the next round. Review does not hear of it: the open
+    /// pull requests it was handed are as current as before.
+    fn merges_answered(
+        &mut self,
+        question: u64,
+        answer: Result<Vec<MergedBranch>, AskError>,
+    ) -> Vec<Effect> {
+        let Some(look) = self.look.take_if(|look| look.asked == question) else {
+            return Vec::new();
+        };
+        let found = match answer {
+            Ok(found) => found,
+            Err(error) => {
+                self.failed(error);
+                return Vec::new();
+            }
+        };
+        let found = MergesFound {
+            host: self.config.host.clone(),
+            branches: found
+                .iter()
+                .filter_map(|branch| merges::merged_branch(&self.config.host, branch))
+                .collect(),
+        };
+        let mut effects = vec![Effect::DeliverMerges(found)];
+        effects.extend(self.look_for(look.rest));
+        effects
     }
 
     /// The whole set: what I opened first, then what asks for my review, up to the limit.
