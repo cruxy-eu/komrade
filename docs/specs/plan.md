@@ -114,7 +114,7 @@ Phase F waits for the clients of A6 alone, so it can start early, and its later 
 | Read and unread: the read mark, the local head and the pushed head of a change, the count of new commits, `mark-read` and `mark-unread`, the inbox followed for the head that counts, and in HQ the dots, `Unread` and `All`, and "Unread counts". | Step 17 of the first plan. |
 | The order of the list: `changed_at` on each item, the list ordered by last activity, and Display options with "Changed in", "Unread counts" and "Show". | Step 30 of the first plan. |
 | In HQ: the file tree nests its folders and collapses them, and `⌘1` hides it. Every file in one scroll, `⌥A`, sideways scroll and zoom. Code selected with the mouse and copied with `⌘C`. A refresh button and `⌘R`. | Step 3 of the first plan, and later pull requests. |
-| `komrade_sessions_api`, `komrade_sessions_server` and `komrade_sessions_client` with one operation, `open-session`, which `komrade-daemon` carries out with `komrade_machine`. They grow into the feature `sessions` in phase A. In HQ, the strip names the session of a row by its tmux session, and `T` or a click opens it. | Ahead of steps 24 and 25 of the first plan, which phase A replaces. |
+| `komrade_sessions_api`, `komrade_sessions_server` and `komrade_sessions_client` with one operation, `open-session`, which `komrade_daemon` carries out with `komrade_machine`. They grow into the feature `sessions` in phase A. In HQ, the strip names the session of a row by its tmux session, and `T` or a click opens it. | Ahead of steps 24 and 25 of the first plan, which phase A replaces. |
 | A lobby with the picker when I remove the session I am in, and `komrade stop`. | After the first plan, outside it. |
 | The checks `sans-io`, `dependencies`, `crate-names`, `workspace-rules` and `ci-parity`. | Step 2 of the first plan. |
 
@@ -238,7 +238,7 @@ Delivers:
 - `komrade_session_conformance`, which the store in memory and `komrade_session_files` pass.
 - `komrade_machine` as the terminal runtime behind `Terminals`, over `komrade_pty` and `komrade_tmux`, with no decision left in it.
   Its git parts stay next to that until [A5](#a5-the-feature-and-the-host), [A6](#a6-the-clients) and [D6](#d6-the-old-factory-leaves) replace or delete them.
-- The CLI and `komrade-daemon` carry on over the new core: `komrade session` and `open-session` behave as before.
+- The CLI and `komrade_daemon` carry on over the new core: `komrade session` and `open-session` behave as before.
 
 Every session that this step knows is a free one, in the worktree it was started for: no workspace and no Komrade exists yet.
 The place of a session and its name in its place come with [A5](#a5-the-feature-and-the-host), where a session is first started in a workspace, and the agent in it and its status with [B1](#b1-hooks-and-status), which brings `komrade_agents` and the hooks that report it.
@@ -259,6 +259,8 @@ Delivers:
   They replace the rows that `CheckoutReporter` reads from the cache of worktrees of `komrade_machine`.
 - `komrade_machine` starts a session in a directory it is handed, next to making a worktree for one as today: the worktrees of a workspace come from `komrade_workspaces_git`.
 - `komrade-dev` seeds factories, workspaces and sessions.
+
+Built so far: `komrade_daemon` has its name.
 
 Depends on: A4 and A4b.
 

@@ -223,7 +223,7 @@ Some prose in between.
 
 | Crate | Holds | What changes |
 |---|---|---|
-| `komrade-daemon` | The daemon. | Not a table of new crates. |
+| `komrade-factory` | The old factory. | Not a table of new crates. |
 ";
 
     fn member(name: &str, dependencies: &[&str]) -> Member {
@@ -335,7 +335,10 @@ Some prose in between.
     fn the_crates_of_today_and_the_tooling_need_no_row() {
         let layout = CrateLayout::parse(TABLES).unwrap();
         let mut members = following_the_tables();
-        members.push(member("komrade-daemon", &["komrade_review", "komrade_git"]));
+        members.push(member(
+            "komrade-factory",
+            &["komrade_review", "komrade_git"],
+        ));
         members.push(Member {
             dir: PathBuf::from("xtask"),
             ..Member::alone("komrade_checks")
@@ -386,7 +389,7 @@ Some prose in between.
 
         assert_eq!(layout.does_io("komrade_review_server"), Some(true));
         assert_eq!(layout.does_io("komrade_review"), Some(false));
-        assert_eq!(layout.does_io("komrade-daemon"), None);
+        assert_eq!(layout.does_io("komrade-factory"), None);
     }
 
     #[test]
@@ -398,7 +401,7 @@ Some prose in between.
         assert_eq!(layout.does_io("komrade_review_server"), Some(true));
         assert_eq!(layout.does_io("komrade_kernel"), Some(false));
         assert_eq!(layout.does_io("komrade_git"), Some(true));
-        assert_eq!(layout.does_io("komrade-daemon"), None);
+        assert_eq!(layout.does_io("komrade-factory"), None);
         assert_eq!(layout.does_io("komrade_hq_inbox"), Some(false));
         assert_eq!(layout.does_io("komrade_hq_theme"), Some(true));
     }

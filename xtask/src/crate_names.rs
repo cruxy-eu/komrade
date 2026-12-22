@@ -46,13 +46,12 @@ pub const PRODUCT: &str = "komrade";
 /// The hyphenated crates that the plan removes, which keep their names and their place until they go.
 ///
 /// No name joins this list: a new crate follows the rules.
-pub const EXISTING: [&str; 14] = [
+pub const EXISTING: [&str; 13] = [
     "komrade-agent",
     "komrade-api-client",
     "komrade-api-server",
     "komrade-api-spec",
     "komrade-counter",
-    "komrade-daemon",
     "komrade-factory",
     "komrade-issue",
     "komrade-net",
@@ -686,7 +685,7 @@ mod tests {
 
     #[test]
     fn a_crate_of_today_is_known() {
-        assert!(is_existing("komrade-daemon"));
+        assert!(is_existing("komrade-factory"));
         assert!(!is_existing("komrade_kernel"));
     }
 }

@@ -7,6 +7,7 @@ members = [
     # The crates that exist today. A group directory has no `Cargo.toml`, and `crates/*` would take it for a crate.
     "crates/kibernetika_*",
     "crates/komrade-*",
+    "crates/komrade_daemon",
     "crates/komrade_dirs",
     "crates/komrade_git",
     "crates/komrade_github",
@@ -80,12 +81,12 @@ komrade-issue = { path = "crates/komrade-issue" }
 komrade_tmux = { path = "crates/komrade_tmux" }
 komrade-workflow = { path = "crates/komrade-workflow" }
 komrade-counter = { path = "crates/komrade-counter" }
-komrade-daemon = { path = "crates/komrade-daemon" }
 komrade_events = { path = "crates/komrade_events" }
 komrade_hq_change = { path = "crates/komrade_hq/komrade_hq_change" }
 komrade_hq_inbox = { path = "crates/komrade_hq/komrade_hq_inbox" }
 komrade_hq_shell = { path = "crates/komrade_hq/komrade_hq_shell" }
 komrade_hq_theme = { path = "crates/komrade_hq/komrade_hq_theme" }
+komrade_daemon = { path = "crates/komrade_daemon" }
 komrade_dirs = { path = "crates/komrade_dirs" }
 komrade_session = { path = "crates/komrade_sessions/komrade_session" }
 komrade_session_files = { path = "crates/komrade_sessions/komrade_session_files" }

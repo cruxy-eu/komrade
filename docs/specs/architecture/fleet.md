@@ -50,7 +50,6 @@ There is one per machine and per user, so two users on one machine run two daemo
 - **The CLI never goes over the network to its own daemon.**
 - **The daemon builds none of its parts.**
   `komrade_daemon` assembles what a binary hands it: `komrade daemon` hands it tmux, git and the stores on disk, and `komrade_dev` hands it seeded ones in memory.
-  It is the crate `komrade-daemon` of today, renamed and grown.
 - **It routes the events of its features.**
   One exhaustive `match` in `komrade_daemon` says which input of which feature each event becomes, and which [journal](../domains/journal.md) entry.
   See [events](events.md).

@@ -46,7 +46,7 @@ Only two of them are events.
 
 | The way | Between | Carried by | Can one get lost? | For example |
 |---|---|---|---|---|
-| An event on the bus | Two features. | `FeatureEvent`, on the `Bus` of `komrade_events`. `route` in the host turns it into an input of another feature: `komrade-daemon` today, renamed `komrade_daemon` in the target. | Yes. The bus in memory drops the oldest for a listener that falls behind. | Every `ReviewEvent`. Nothing listens today. |
+| An event on the bus | Two features. | `FeatureEvent`, on the `Bus` of `komrade_events`. `route` in the host turns it into an input of another feature: `komrade_daemon`. | Yes. The bus in memory drops the oldest for a listener that falls behind. | Every `ReviewEvent`. Nothing listens today. |
 | An event inside a feature | Review's changes and the inbox. | Review's server hands each event to the inbox, in order, before it puts it on the bus. It is the same value. | No. It is one task, one event after the other. | How the inbox hears that a change moved. |
 | An input | The edge, into a state machine. | `Review::handle(input, now)`. | No. | `Delivered`, `BranchesStated`, `Fetched`, an operation. |
 | An output | A state machine, out to the edge. | What `handle` returns. The server carries it out, mostly by calling a contract. | No. | `Fetch`, `AskNow`, `LookAt`, `SaveMarks`, `Emit`. |
@@ -158,7 +158,7 @@ flowchart LR
 - **The host routes.**
   `komrade_daemon` holds one function that takes every event and says which input of which feature it becomes.
   It is an exhaustive `match`: a new event does not compile until the host says what happens to it, even when that is nothing.
-  Today the host is `komrade-daemon`, and every event of review ends in an empty arm: nothing listens until a second feature exists.
+  Today every event of review ends in an empty arm: nothing listens until a second feature exists.
 - **A reaction is an input.**
   What a feature does about another feature's event goes through its own `handle`, like everything else it does.
 - **The app has a root too.**
@@ -166,7 +166,7 @@ flowchart LR
   The app listens to no event of the daemon: it follows streams.
 
 Today what review shows does not come over the bus: a source of rows and the feed of a forge are contracts, streams that the edge follows.
-`komrade-daemon` fills the first with the worktrees and sessions that its overview knows, as its `CheckoutReporter`: one statement, which review's server reads twice, as the branches for review and as the rows for the inbox.
+`komrade_daemon` fills the first with the worktrees and sessions that its overview knows, as its `CheckoutReporter`: one statement, which review's server reads twice, as the branches for review and as the rows for the inbox.
 In the target, `workspaces` states the tree of each factory as its events, and `sessions` the sessions of each machine, and the host's `match` maps them into the inputs of review and of the inbox, so no feature names another: see [the routes](#the-routes).
 
 Whatever states something states the whole of it, with its moment.
@@ -279,9 +279,9 @@ Then HQ reaches review on that hub over the mesh, and the verdict is stated wher
 
 | Before | Now |
 |---|---|
-| A contract of review, `Checkouts`, that the daemon filled, and then an event of the sessions, `CheckoutsChanged`. | A contract of the inbox, `RowSource`: a stream of rows, the whole set and its moment each time. Today `komrade-daemon` fills it, and in the target the events of `workspaces` and `sessions` do. Review hears the branches of each set as an input, `BranchesStated`, and knows no session and no row. |
+| A contract of review, `Checkouts`, that the daemon filled, and then an event of the sessions, `CheckoutsChanged`. | A contract of the inbox, `RowSource`: a stream of rows, the whole set and its moment each time. Today `komrade_daemon` fills it, and in the target the events of `workspaces` and `sessions` do. Review hears the branches of each set as an input, `BranchesStated`, and knows no session and no row. |
 | Review builds the inbox by reading its own maps after every input, and reads the changes back out of the inbox. | The inbox hears `ReviewEvent`, and reads the change that the event names. Review holds the changes, and no row. |
 | `ChangeAppeared` and `ChangeLeft` mean that a row names a branch, or that none does any more. | They mean that a change is known, or is not any more: by a checkout or by a pull request. |
 | Three verdict events. | One, `ChangeReviewed`, with the verdict in it. |
 | The app sends two operations to get a review to a session. | It still does, for the key I press. What happens by itself when a review is finished is a route of the host. |
-| The event bus of `komrade-daemon` that feeds `GET /api/events`. | It stays as it is, for today's API, until that API [leaves](control-plane.md#the-features). The new bus is beside it and does not use it. |
+| The event bus of `komrade_daemon` that feeds `GET /api/events`. | It stays as it is, for today's API, until that API [leaves](control-plane.md#the-features). The new bus is beside it and does not use it. |

@@ -470,7 +470,7 @@ This page takes the two apart, lists every event, and proposes an order for the 
   <table class="facts">
     <tr><th>Part</th><th>Crate</th><th>Its words</th><th>Today</th><th>With the decisions</th><th>Stands</th></tr>
     <tr class="d"><td>A source of checkouts</td>
-      <td><code>komrade-daemon</code>: <code>CheckoutReporter</code>, in <span class="mono">checkouts.rs</span>. In memory: <code>MemoryRows</code>.</td>
+      <td><code>komrade_daemon</code>: <code>CheckoutReporter</code>, in <span class="mono">checkouts.rs</span>. In memory: <code>MemoryRows</code>.</td>
       <td>Worktree, session, project. It maps them to items.</td>
       <td>It fills <code>RowSource</code>, a contract of review. It states every row it has, with the moment, when the overview says its data changed.</td>
       <td>It still maps its checkouts to items, for the inbox. It adds the head commit of each branch, and for the order the moments it knows (<a href="#order">section 5</a>). Review hears only the branches (<a href="#B" class="chip c">◆ B</a>).</td>
@@ -524,7 +524,7 @@ This page takes the two apart, lists every event, and proposes an order for the 
       <td>It gains Display options. Which head counts as unread goes with its follow of the inbox, and the back end answers. The order of the list and the time filter it does itself. It listens to no event of the daemon: it follows streams.</td>
       <td class="st"><span class="g-b">■</span> built<br><span class="g-n">✚</span> view options</td></tr>
     <tr><td>The composition root, and the bus</td>
-      <td><code>komrade-daemon</code>: <code>FeatureEvent</code> and <code>route</code>, in <span class="mono">control.rs</span>. <code>komrade_events</code>: <code>Bus</code>.</td>
+      <td><code>komrade_daemon</code>: <code>FeatureEvent</code> and <code>route</code>, in <span class="mono">control.rs</span>. <code>komrade_events</code>: <code>Bus</code>.</td>
       <td>Feature, event, route.</td>
       <td>Every event of review goes on the bus. <code>route</code> names the four and sends them nowhere.</td>
       <td>The same. <code>route</code> names the new ones too. Nothing listens until a second feature exists.</td>
@@ -556,7 +556,7 @@ This page takes the two apart, lists every event, and proposes an order for the 
     <tr><th>The way</th><th>Between</th><th>Carried by</th><th>Can one get lost?</th><th>For example</th></tr>
     <tr><td>An event on the bus</td>
       <td>Two features.</td>
-      <td><code>FeatureEvent</code>, on the <code>Bus</code> of <code>komrade_events</code>. <code>route</code> in <code>komrade-daemon</code> turns it into an input of another feature.</td>
+      <td><code>FeatureEvent</code>, on the <code>Bus</code> of <code>komrade_events</code>. <code>route</code> in <code>komrade_daemon</code> turns it into an input of another feature.</td>
       <td>Yes. The bus in memory drops the oldest for a listener that falls behind.</td>
       <td>Every <code>ReviewEvent</code>. Nothing listens today.</td></tr>
     <tr class="n"><td><span class="g-n">✚</span> An event inside a feature</td>
@@ -712,7 +712,7 @@ This page takes the two apart, lists every event, and proposes an order for the 
 
   <div class="notes">
     <div class="panel note-c"><b>Today no event has a listener</b>
-      <p><code>route</code> in <span class="mono">komrade-daemon/src/control.rs</span> names all four events, and each ends in an empty arm.
+      <p><code>route</code> in <span class="mono">komrade_daemon/src/control.rs</span> names all four events, and each ends in an empty arm.
       The inbox would be the first part that hears one.</p></div>
     <div class="panel note-c"><b>The inbox does not listen on the bus</b>
       <p>The bus in memory drops events for a listener that falls behind, and says so with <code>Missed</code>.
@@ -817,7 +817,7 @@ This page takes the two apart, lists every event, and proposes an order for the 
   <div class="panel" style="margin-top:8px;overflow-x:auto">
   <table class="facts">
     <tr><th>Where</th><th>What it orders</th><th>By</th></tr>
-    <tr><td><code>CheckoutReporter</code>, in <code>komrade-daemon</code></td>
+    <tr><td><code>CheckoutReporter</code>, in <code>komrade_daemon</code></td>
       <td>The checkouts, as it states them.</td>
       <td>"The overview's order": the directories of the projects, and then the rest, each sorted by path.</td></tr>
     <tr><td><code>Inbox::build</code>, in <code>komrade_review</code></td>
@@ -1111,7 +1111,7 @@ This page takes the two apart, lists every event, and proposes an order for the 
       <td><span class="mono">komrade_review_server/src/server.rs</span></td>
       <td>It hands the branches of a set to review, and then its items to the inbox. Each event of review goes to the inbox, and then out.</td></tr>
     <tr><td><code>route</code></td>
-      <td><span class="mono">komrade-daemon/src/control.rs</span></td>
+      <td><span class="mono">komrade_daemon/src/control.rs</span></td>
       <td>It names each new event. All still end in an empty arm.</td></tr>
     <tr><td><code>Row</code>, on the wire</td>
       <td><span class="mono">komrade_review_api/src/inbox.rs</span></td>
@@ -1136,7 +1136,7 @@ This page takes the two apart, lists every event, and proposes an order for the 
       <td><span class="mono">open-questions.md</span>, "By Tom"</td>
       <td>Local heads and the order now hang on the overview. With HQ open and no session picker, an agent's commit shows late. Worth asking again.</td></tr>
     <tr><td>The source of checkouts reads more.</td>
-      <td><span class="mono">komrade-daemon/src/checkouts.rs</span></td>
+      <td><span class="mono">komrade_daemon/src/checkouts.rs</span></td>
       <td>A ref and a commit for each checkout, and the sessions of tmux. The workspace of <code>komrade_machine</code> lists tmux already, and is not to be changed, so the reporter reads tmux itself.</td></tr>
     <tr><td>The specs name three verdict events. The decision names one, <code>ChangeReviewed</code>.</td>
       <td><span class="mono">events.md</span>, plan step 23</td>
@@ -1379,7 +1379,7 @@ This page takes the two apart, lists every event, and proposes an order for the 
   </table>
   </div>
 
-  <p class="lead" style="margin-top:14px">Read from: the code of <span class="mono">komrade_review</span>, <span class="mono">komrade_review_server</span>, <span class="mono">komrade-daemon</span>, <span class="mono">komrade_tmux</span> and the HQ crates as they are in <span class="mono">main</span>, and <span class="mono">events.md</span>, <span class="mono">crates.md</span>, <span class="mono">control-plane.md</span>, <span class="mono">changes.md</span>, <span class="mono">reviewing.md</span>, <span class="mono">hq.md</span>, <span class="mono">plan.md</span> and <span class="mono">open-questions.md</span>.</p>
+  <p class="lead" style="margin-top:14px">Read from: the code of <span class="mono">komrade_review</span>, <span class="mono">komrade_review_server</span>, <span class="mono">komrade_daemon</span>, <span class="mono">komrade_tmux</span> and the HQ crates as they are in <span class="mono">main</span>, and <span class="mono">events.md</span>, <span class="mono">crates.md</span>, <span class="mono">control-plane.md</span>, <span class="mono">changes.md</span>, <span class="mono">reviewing.md</span>, <span class="mono">hq.md</span>, <span class="mono">plan.md</span> and <span class="mono">open-questions.md</span>.</p>
 </section>
 </main>
 
@@ -1455,7 +1455,7 @@ function drawToday(el) {
   svg.append(edge({ x1: 588, y1: 85, x2: 640, y2: 85, dir: 'h', cls: 'k-stream' }));
   svg.append(edge({ x1: 588, y1: 221, x2: 640, y2: 221, dir: 'h' }));
   [
-    { x: 10, y: 60, w: 150, h: 50, title: 'CheckoutReporter', sub: 'komrade-daemon', cls: 'io' },
+    { x: 10, y: 60, w: 150, h: 50, title: 'CheckoutReporter', sub: 'komrade_daemon', cls: 'io' },
     { x: 10, y: 196, w: 150, h: 50, title: 'GitHub’s feed', sub: 'komrade_review_github', cls: 'io' },
     { x: 232, y: 60, w: 136, h: 50, title: 'Stated rows', sub: 'what each source said', cls: 'sans' },
     { x: 232, y: 196, w: 136, h: 50, title: 'Pull requests', sub: 'what each forge said', cls: 'sans' },
@@ -1481,7 +1481,7 @@ function drawProposed(el) {
   svg.append(edge({ x1: 588, y1: 85, x2: 640, y2: 85, dir: 'h', cls: 'k-stream' }));
   svg.append(edge({ x1: 588, y1: 231, x2: 640, y2: 231, dir: 'h' }));
   [
-    { x: 10, y: 60, w: 150, h: 50, title: 'CheckoutReporter', sub: 'komrade-daemon', cls: 'io' },
+    { x: 10, y: 60, w: 150, h: 50, title: 'CheckoutReporter', sub: 'komrade_daemon', cls: 'io' },
     { x: 10, y: 206, w: 150, h: 50, title: 'GitHub’s feed', sub: 'komrade_review_github', cls: 'io' },
     { x: 440, y: 60, w: 148, h: 50, title: 'The inbox', sub: 'groups · items', cls: 'sans prop' },
     { x: 232, y: 206, w: 160, h: 50, title: 'Changes', sub: 'each with its heads', cls: 'sans' },
@@ -1519,7 +1519,7 @@ function drawHeads(el) {
 
 /* 3 · The map of events. */
 const CAUSES = {
-  rows:   { y: 70,  title: 'A source states its checkouts', sub: 'CheckoutReporter · komrade-daemon', sub2: 'BranchesStated, each with its head', cls: 'io' },
+  rows:   { y: 70,  title: 'A source states its checkouts', sub: 'CheckoutReporter · komrade_daemon', sub2: 'BranchesStated, each with its head', cls: 'io' },
   forge:  { y: 146, title: 'A forge delivers, or fails', sub: 'GitHubFeed · komrade_review_github', sub2: 'Delivered · FeedFailed', cls: 'io' },
   kept:   { y: 222, title: 'The archive, at the start', sub: 'komrade_archive_sqlite', sub2: 'KnownPullRequestsLoaded', cls: 'io' },
   clones: { y: 298, title: 'Review’s clones answer', sub: 'komrade_review_git', sub2: 'Fetched', cls: 'io' },
@@ -1625,7 +1625,7 @@ function drawEvents(el) {
   svg.append(T(PX + PW / 2 + 12, busY - 8, 'every event, after the inbox heard it', 't-lbl', 'start'));
   svg.append(box({ x: PX, y: busY, w: PW, h: 52, title: 'The bus', sub: 'komrade_events · FeatureEvent::Review(event)' }));
   svg.append(edge({ x1: PX + PW, y1: busY + 26, x2: LX, y2: busY + 26, dir: 'h', cls: 'k-ev' }));
-  svg.append(box({ x: LX, y: busY, w: LW, h: 52, title: 'route', sub: 'komrade-daemon/src/control.rs', cls: 'io' }));
+  svg.append(box({ x: LX, y: busY, w: LW, h: 52, title: 'route', sub: 'komrade_daemon/src/control.rs', cls: 'io' }));
   svg.append(edge({ x1: LX + LW, y1: busY + 26, x2: QX, y2: busY + 26, dir: 'h', cls: 'k-call later-e' }));
   svg.append(box({ x: QX, y: busY, w: QW, h: 52, title: 'Today: nobody', sub: 'each event ends in an empty arm', cls: 'ext' }));
 
