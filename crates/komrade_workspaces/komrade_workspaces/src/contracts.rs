@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use komrade_kernel::{BranchName, FactoryName, WorkspaceAddress};
+use komrade_kernel::{BranchName, FactoryName, RemoteUrl, WorkspaceAddress};
 
 use crate::discovered::FoundCheckouts;
 use crate::workspace::Workspace;
@@ -76,6 +76,16 @@ pub trait Checkouts: Send + Sync {
         folder: &Path,
     ) -> impl Future<Output = Result<Taken, ReadTakenError>> + Send;
 
+    /// Makes a clone of `url` at `path`, as the user's own git does but never asking for anything, and returns the
+    /// branch it has checked out. A clone of the same repository that is there already is the one.
+    ///
+    /// What is at `path` is never half a clone, and nothing that was there changes.
+    fn make_clone(
+        &self,
+        url: &RemoteUrl,
+        path: &Path,
+    ) -> impl Future<Output = Result<Option<BranchName>, MakeCloneError>> + Send;
+
     /// Makes `worktree`, with the directories above it. It fetches nothing.
     fn make(
         &self,
@@ -115,6 +125,26 @@ pub struct Taken {
 pub struct ReadTakenError {
     pub path: PathBuf,
     pub reason: String,
+}
+
+/// Why a clone was not made.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum MakeCloneError {
+    #[error("there is something else at `{}` already", path.display())]
+    PathTaken { path: PathBuf },
+    #[error(
+        "`{url}` takes none of the keys of this machine: add the public key of one to the account there that may read \
+         it: {reason}"
+    )]
+    KeyRefused { url: String, reason: String },
+    /// I have to look at its key once: nobody else can say that it is the right one.
+    #[error(
+        "this machine does not know the host of `{url}`: connect to that host with `ssh` on this machine once, and \
+         accept its key: {reason}"
+    )]
+    HostUnknown { url: String, reason: String },
+    #[error("`{url}` was not cloned: {reason}")]
+    NotCloned { url: String, reason: String },
 }
 
 /// A worktree that is not there yet.

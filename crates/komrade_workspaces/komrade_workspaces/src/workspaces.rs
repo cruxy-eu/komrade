@@ -6,12 +6,13 @@ use std::path::{Path, PathBuf};
 use chrono::{DateTime, Utc};
 use kibernetika_apimachinery::Finalizer;
 use komrade_kernel::{
-    BranchName, FactoryName, MachineName, Repository, WorkspaceAddress, WorkspaceName,
+    BranchName, FactoryName, MachineName, NamedRepository, RemoteUrl, Repository, WorkspaceAddress,
+    WorkspaceName,
 };
 
 use crate::contracts::{
-    IfWorkIsLost, KeptWorkspaces, MakeWorktreeError, ReadTakenError, ReadWorktreeError,
-    RemoveWorktreeError, Taken, WorkAt, WorkspaceStoreError, WorktreeToMake,
+    IfWorkIsLost, KeptWorkspaces, MakeCloneError, MakeWorktreeError, ReadTakenError,
+    ReadWorktreeError, RemoveWorktreeError, Taken, WorkAt, WorkspaceStoreError, WorktreeToMake,
 };
 use crate::discovered::{self, Discovered, FoundCheckouts, FoundWorktree, WorktreeKind};
 use crate::naming::BranchNaming;
@@ -19,7 +20,7 @@ use crate::workspace::{Placement, WORKTREES, Workspace, WorkspaceDir, WorkspaceR
 
 mod starting;
 
-use starting::{Making, Starting};
+use starting::{Held, Making, Starting};
 pub use starting::{StartWorkspace, StartWorkspaceError};
 
 /// The workspaces of the factories that this daemon is the hub of, and the worktrees that its machine found.
@@ -29,6 +30,9 @@ pub use starting::{StartWorkspace, StartWorkspaceError};
 ///
 /// It carries out one request at a time, and the others wait: a workspace is there once it was kept
 /// ([`Output::Save`], [`Input::Saved`]), and when it could not be, the request is refused and nothing changed.
+///
+/// A workspace on a repository that this machine has no clone of is held until the clone is there ([`Output::Clone`],
+/// [`Input::Cloned`]), and is then asked for again. That can take minutes, so the other requests do not wait for it.
 ///
 /// Starting one first asks which names are taken, then keeps the workspace, and only then has its worktrees made.
 /// When one is not, the workspace stays as it was kept.
@@ -44,6 +48,10 @@ pub struct Workspaces {
     found: FoundCheckouts,
     pending: Option<Pending>,
     waiting: VecDeque<(RequestId, Request)>,
+    /// The clones that are being made, by their paths.
+    cloning: BTreeMap<PathBuf, RemoteUrl>,
+    /// The workspaces that wait for some of those.
+    held: Vec<Held>,
 }
 
 /// The request that is being carried out, and what it waits for.
@@ -96,7 +104,7 @@ pub enum End {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Factory {
     directory: Option<PathBuf>,
-    repositories: BTreeSet<Repository>,
+    repositories: BTreeSet<NamedRepository>,
     kept: Kept,
 }
 
@@ -119,7 +127,7 @@ pub struct HubFactory {
     pub name: FactoryName,
     pub directory: Option<PathBuf>,
     /// The repositories that were named for it. Those of the clones found below its directory are its own too.
-    pub repositories: BTreeSet<Repository>,
+    pub repositories: BTreeSet<NamedRepository>,
 }
 
 /// What names a request, so the edge knows which answer is whose.
@@ -269,6 +277,11 @@ pub enum Input {
         id: RequestId,
         saved: Result<(), WorkspaceStoreError>,
     },
+    /// The clone at `path` was made, with that branch checked out, or was not.
+    Cloned {
+        path: PathBuf,
+        cloned: Result<Option<BranchName>, MakeCloneError>,
+    },
     /// The names that the request `id` asked about.
     TakenRead {
         id: RequestId,
@@ -303,6 +316,8 @@ pub enum Output {
     Load { factory: FactoryName },
     /// Keep `workspace`, and answer with [`Input::Saved`].
     Save { id: RequestId, workspace: Workspace },
+    /// Clone `url` to `path` while everything else goes on, and answer with [`Input::Cloned`].
+    Clone { url: RemoteUrl, path: PathBuf },
     /// Read which names are taken in `clones` and in `folder`, and answer with [`Input::TakenRead`].
     ReadTaken {
         id: RequestId,
@@ -366,6 +381,8 @@ impl Workspaces {
             found: FoundCheckouts::default(),
             pending: None,
             waiting: VecDeque::new(),
+            cloning: BTreeMap::new(),
+            held: Vec::new(),
         }
     }
 
@@ -424,6 +441,7 @@ impl Workspaces {
                 Vec::new()
             }
             Input::Saved { id, saved } => self.saved(id, saved),
+            Input::Cloned { path, cloned } => self.cloned(&path, cloned),
             Input::TakenRead { id, taken } => self.taken_read(id, taken),
             Input::WorktreesMade { id, made } => self.worktrees_made(id, made),
             Input::WorkRead { id, work } => self.work_read(id, work, now),
@@ -434,7 +452,7 @@ impl Workspaces {
             let Some((id, request)) = self.waiting.pop_front() else {
                 break;
             };
-            outputs.push(match request {
+            let output = match request {
                 Request::Adopt { path, name } => match self.adopt(&path, name) {
                     Ok(workspace) => self.wait(
                         id,
@@ -446,7 +464,10 @@ impl Workspaces {
                         answer: Answer::Adopted(Err(error)),
                     },
                 },
-                Request::Start(asked) => self.start(id, asked),
+                Request::Start(asked) => {
+                    outputs.extend(self.start(id, asked));
+                    continue;
+                }
                 Request::End {
                     workspace,
                     how,
@@ -465,7 +486,8 @@ impl Workspaces {
                     },
                     Err(error) => not_ended(id, error),
                 },
-            });
+            };
+            outputs.push(output);
         }
         outputs
     }
@@ -829,8 +851,8 @@ impl Workspaces {
             return Err(AdoptError::NameTaken { workspace: address });
         }
         let repositories: Vec<_> = worktree
-            .repository
-            .iter()
+            .repository()
+            .into_iter()
             .map(|repository| WorkspaceRepository {
                 repository: repository.clone(),
                 branches: worktree.branch.iter().cloned().collect(),

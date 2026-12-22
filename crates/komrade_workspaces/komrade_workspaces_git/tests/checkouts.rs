@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use komrade_workspaces::{
-    BranchStart, Checkouts, FoundBareClone, FoundWorktree, IfWorkIsLost, MakeWorktreeError,
-    RemoveWorktreeError, Taken, WorkToLose, WorktreeKind, WorktreeToMake,
+    BranchStart, Checkouts, FoundBareClone, FoundWorktree, IfWorkIsLost, MakeCloneError,
+    MakeWorktreeError, RemoveWorktreeError, Taken, WorkToLose, WorktreeKind, WorktreeToMake,
 };
 use komrade_workspaces_git::GitCheckouts;
 use tempfile::TempDir;
@@ -106,21 +106,21 @@ async fn every_worktree_in_a_directory_is_found_with_its_repository_and_its_bran
 
     let found = GitCheckouts.find(&machine.factory).await;
 
-    let worktree = |path: &str, repository: Option<&str>, branch: Option<&str>| FoundWorktree {
+    let worktree = |path: &str, origin: Option<&str>, branch: Option<&str>| FoundWorktree {
         path: machine.at(path),
-        repository: repository.map(|text| text.parse().expect("a repository")),
+        origin: origin.map(|text| text.parse().expect("a URL")),
         branch: branch.map(|text| text.parse().expect("a branch")),
         kind: match path {
             "main" | "notes" => WorktreeKind::Clone,
             _ => WorktreeKind::Linked,
         },
     };
-    let platform = Some("github.com/acme/platform");
+    let platform = Some(origin);
     assert_eq!(
         found.bare_clones,
         [FoundBareClone {
             path: bare,
-            repository: "github.com/acme/platform".parse().expect("a repository"),
+            origin: origin.parse().expect("a URL"),
         }]
     );
     assert_eq!(
@@ -395,4 +395,33 @@ async fn the_directory_above_the_worktrees_goes_once_nothing_is_in_it() {
     fs::remove_file(above.join("notes")).expect("removed");
     GitCheckouts.remove_if_empty(&above).await;
     assert!(!above.exists());
+}
+
+#[tokio::test]
+async fn a_clone_that_is_there_is_the_one_and_anything_else_is_in_its_way() {
+    let machine = Machine::new();
+    let main = machine.at("main");
+    git(
+        &main,
+        &[
+            "remote",
+            "set-url",
+            "origin",
+            "git@github.com:acme/platform.git",
+        ],
+    );
+    fs::create_dir_all(machine.at("docs")).expect("a directory");
+    let url = |text: &str| text.parse().expect("a URL");
+
+    let platform = GitCheckouts
+        .make_clone(&url("https://github.com/acme/platform"), &main)
+        .await;
+    assert_eq!(platform, Ok(Some("main".parse().expect("a branch"))));
+
+    for path in [main, machine.at("docs")] {
+        let docs = GitCheckouts
+            .make_clone(&url("https://github.com/acme/docs"), &path)
+            .await;
+        assert_eq!(docs, Err(MakeCloneError::PathTaken { path }));
+    }
 }

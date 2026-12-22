@@ -13,10 +13,10 @@
 //! | [`WorkspacesEvent`] | What happened to a workspace, for the composition root to route. |
 //! | [`FoundWorktree`], [`Discovered`] | A worktree on this machine, and one below the directory of a factory that no workspace has. |
 //! | [`WorkspaceStore`], [`WorkspaceStores`] | Where workspaces are kept: the contract, and every store of the feature as one trait. |
-//! | [`Checkouts`] | The worktrees of this machine: the contract, which finds, makes and removes them. |
+//! | [`Checkouts`] | The worktrees of this machine: the contract, which finds, makes and removes them, and makes the clones they share. |
 //!
 //! Nothing is adopted by itself: a discovered worktree becomes a workspace when I ask for it.
-//! A workspace is started from a prompt, in the clones that this machine has: a repository with none is refused.
+//! A workspace is started from a prompt, in the clones that this machine has: a repository with none is cloned first.
 //!
 //! Behind the feature `memory`: the stores in memory, for tests and for `komrade-dev`.
 
@@ -32,9 +32,9 @@ mod workspaces;
 pub use kibernetika_apimachinery::{Finalizer, ObjectMeta};
 
 pub use contracts::{
-    BranchStart, Checkouts, IfWorkIsLost, KeptWorkspaces, MakeWorktreeError, ReadTakenError,
-    ReadWorktreeError, RemoveWorktreeError, Taken, WorkAt, WorkToLose, WorkspaceStore,
-    WorkspaceStoreError, WorkspaceStores, WorktreeToMake,
+    BranchStart, Checkouts, IfWorkIsLost, KeptWorkspaces, MakeCloneError, MakeWorktreeError,
+    ReadTakenError, ReadWorktreeError, RemoveWorktreeError, Taken, WorkAt, WorkToLose,
+    WorkspaceStore, WorkspaceStoreError, WorkspaceStores, WorktreeToMake,
 };
 pub use discovered::{Discovered, FoundBareClone, FoundCheckouts, FoundWorktree, WorktreeKind};
 #[cfg(feature = "memory")]
