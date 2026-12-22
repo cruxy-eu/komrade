@@ -1,11 +1,15 @@
+use std::path::Path;
+
 use komrade_git::GitBackend;
-use komrade_session::{Answer, Caller, FindSessionError, Request, Session, TerminalState};
+use komrade_session::{
+    Answer, Caller, FindSessionError, Request, Session, SessionStoreError, TerminalState,
+};
 
 use crate::client::run::{NotAnswered, Run};
 use crate::client::{Context, SessionConfirmFn};
 
 /// The names of the terminals of `sessions`, as a message lists them.
-fn names_of(sessions: &[Session]) -> String {
+pub(in crate::client) fn names_of(sessions: &[Session]) -> String {
     let names: Vec<String> = sessions
         .iter()
         .map(|session| format!("`{}`", session.terminal()))
@@ -153,6 +157,23 @@ pub(in crate::client) async fn find_session<C: Context>(
     query: &str,
 ) -> Result<Session, RemoveSessionError> {
     found(&load(ctx).await?, query)
+}
+
+/// The sessions that lose their directory when `directory` is removed.
+pub(in crate::client) async fn guests_in<C: Context>(
+    ctx: &C,
+    directory: &Path,
+) -> Result<Vec<Session>, SessionStoreError> {
+    let run = Run::load(ctx).await?;
+    let resolved = directory
+        .canonicalize()
+        .unwrap_or_else(|_| directory.to_owned());
+    Ok(run
+        .sessions
+        .guests_in(&resolved)
+        .into_iter()
+        .cloned()
+        .collect())
 }
 
 async fn load<C: Context>(ctx: &C) -> Result<Run<'_, C>, RemoveSessionError> {

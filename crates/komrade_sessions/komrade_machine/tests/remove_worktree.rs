@@ -3,7 +3,8 @@
 mod common;
 
 use common::TempRepo;
-use komrade_machine::{RemoveWorktreeError, RemoveWorktreeOpts};
+use komrade_machine::{RemoveWorktreeError, RemoveWorktreeOpts, StartInDirectoryOpts};
+use komrade_session::Place;
 use std::path::PathBuf;
 use std::process::Command;
 
@@ -19,22 +20,23 @@ fn add_worktree(repo: &TempRepo, name: &str) -> PathBuf {
     path
 }
 
-#[test]
-fn removes_a_clean_worktree_and_keeps_its_branch() {
+#[tokio::test]
+async fn removes_a_clean_worktree_and_keeps_its_branch() {
     let repo = TempRepo::new();
     let client = repo.client().build();
     let path = add_worktree(&repo, "spare");
 
     client
         .remove_worktree(&path, RemoveWorktreeOpts::default())
+        .await
         .expect("Failed to remove worktree");
 
     assert!(!path.exists());
     assert!(repo.branch_exists("spare"));
 }
 
-#[test]
-fn refuses_a_worktree_with_uncommitted_changes() {
+#[tokio::test]
+async fn refuses_a_worktree_with_uncommitted_changes() {
     let repo = TempRepo::new();
     let client = repo.client().build();
     let path = add_worktree(&repo, "dirty");
@@ -42,14 +44,15 @@ fn refuses_a_worktree_with_uncommitted_changes() {
 
     let err = client
         .remove_worktree(&path, RemoveWorktreeOpts::default())
+        .await
         .unwrap_err();
 
     assert!(matches!(&*err, RemoveWorktreeError::UncommittedChanges));
     assert!(path.exists());
 }
 
-#[test]
-fn force_removes_a_worktree_with_uncommitted_changes() {
+#[tokio::test]
+async fn force_removes_a_worktree_with_uncommitted_changes() {
     let repo = TempRepo::new();
     let client = repo.client().build();
     let path = add_worktree(&repo, "dirty");
@@ -57,19 +60,21 @@ fn force_removes_a_worktree_with_uncommitted_changes() {
 
     client
         .remove_worktree(&path, RemoveWorktreeOpts::default().force(true))
+        .await
         .expect("Failed to force remove worktree");
 
     assert!(!path.exists());
     assert!(repo.branch_exists("dirty"));
 }
 
-#[test]
-fn refuses_a_clone_even_when_forced() {
+#[tokio::test]
+async fn refuses_a_clone_even_when_forced() {
     let repo = TempRepo::new();
     let client = repo.client().build();
 
     let err = client
         .remove_worktree(&repo.path, RemoveWorktreeOpts::default().force(true))
+        .await
         .unwrap_err();
 
     assert!(matches!(&*err, RemoveWorktreeError::Clone), "{err:?}");
@@ -101,21 +106,22 @@ fn add_worktree_with_submodule(repo: &TempRepo, name: &str) -> PathBuf {
     path
 }
 
-#[test]
-fn removes_a_clean_worktree_with_submodules() {
+#[tokio::test]
+async fn removes_a_clean_worktree_with_submodules() {
     let repo = TempRepo::new();
     let client = repo.client().build();
     let path = add_worktree_with_submodule(&repo, "with-lib");
 
     client
         .remove_worktree(&path, RemoveWorktreeOpts::default())
+        .await
         .expect("Failed to remove worktree");
 
     assert!(!path.exists());
 }
 
-#[test]
-fn refuses_a_worktree_whose_submodule_has_unpushed_commits() {
+#[tokio::test]
+async fn refuses_a_worktree_whose_submodule_has_unpushed_commits() {
     let repo = TempRepo::new();
     let client = repo.client().build();
     let path = add_worktree_with_submodule(&repo, "lib-work");
@@ -134,6 +140,7 @@ fn refuses_a_worktree_whose_submodule_has_unpushed_commits() {
 
     let err = client
         .remove_worktree(&path, RemoveWorktreeOpts::default())
+        .await
         .unwrap_err();
 
     assert!(
@@ -143,8 +150,8 @@ fn refuses_a_worktree_whose_submodule_has_unpushed_commits() {
     assert!(path.join("lib/README.md").exists());
 }
 
-#[test]
-fn refuses_a_worktree_with_changes_in_a_submodule_that_git_ignores() {
+#[tokio::test]
+async fn refuses_a_worktree_with_changes_in_a_submodule_that_git_ignores() {
     let repo = TempRepo::new();
     let client = repo.client().build();
     let path = add_worktree_with_submodule(&repo, "ignored-lib");
@@ -158,6 +165,7 @@ fn refuses_a_worktree_with_changes_in_a_submodule_that_git_ignores() {
 
     let err = client
         .remove_worktree(&path, RemoveWorktreeOpts::default())
+        .await
         .unwrap_err();
 
     assert!(
@@ -165,4 +173,40 @@ fn refuses_a_worktree_with_changes_in_a_submodule_that_git_ignores() {
         "{err:?}"
     );
     assert!(path.join("lib/README.md").exists());
+}
+
+#[tokio::test]
+async fn refuses_while_a_session_that_was_handed_a_directory_in_it_lives_there() {
+    let repo = TempRepo::new();
+    let client = repo.client().build();
+    let path = add_worktree(&repo, "spare");
+    let directory = path.join("docs");
+    std::fs::create_dir(&directory).unwrap();
+    let guest = client
+        .start_in_directory(StartInDirectoryOpts {
+            directory: directory.clone(),
+            place: Place::Free,
+            name: Some("notes".parse().unwrap()),
+        })
+        .await
+        .unwrap()
+        .session;
+
+    let err = client
+        .remove_worktree(&path, RemoveWorktreeOpts::default().force(true))
+        .await
+        .unwrap_err();
+
+    assert_eq!(
+        err.to_string(),
+        "Sessions live in the worktree: `notes`; end them first"
+    );
+    assert!(directory.is_dir());
+
+    client.end_session(guest.id).await.unwrap();
+    client
+        .remove_worktree(&path, RemoveWorktreeOpts::default().force(true))
+        .await
+        .unwrap();
+    assert!(!path.exists());
 }

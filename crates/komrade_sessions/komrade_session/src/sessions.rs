@@ -572,11 +572,15 @@ impl Sessions {
         if !session.made_worktree() {
             return Vec::new();
         }
-        let worktree = self.directory_of(session);
+        self.guests_in(self.directory_of(session))
+    }
+
+    /// The sessions that were handed `directory`, or one in it, that is there. No symbolic link is in `directory`.
+    pub fn guests_in(&self, directory: &Path) -> Vec<&Session> {
         self.records
             .iter()
-            .filter(|other| other.id != session.id && !other.made_worktree())
-            .filter(|other| self.directory_of(other).starts_with(worktree))
+            .filter(|session| !session.made_worktree() && !self.gone.contains(&session.path))
+            .filter(|session| self.directory_of(session).starts_with(directory))
             .collect()
     }
 

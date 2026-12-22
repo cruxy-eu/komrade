@@ -218,6 +218,7 @@ Those that are built are described in [the control plane](../architecture/contro
   `komrade session rm` still removes the worktree that was made for the session, and leaves a directory that the session was handed.
 - **A worktree is not removed with its session while another session lives in it.**
   `komrade session rm` and `komrade stop` refuse, with `--force` too, and say which sessions are there.
+  So does the picker, when it deletes a worktree or a clone in which a session lives that was handed its directory.
 - **An older komrade does not see a session that was handed its directory.**
   It would take the directory for a worktree that was made for the session, and remove it, so the record has no `branch`, which an older komrade needs to read one.
 - **What the CLI, the picker or a hand on tmux did without the daemon is noticed by looking.**

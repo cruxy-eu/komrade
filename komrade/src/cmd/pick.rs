@@ -447,20 +447,8 @@ impl MachineSource {
         session: &Session,
         force: bool,
     ) -> std::result::Result<(), String> {
-        if !force && session.made_worktree() && !session.is_stale() {
-            let git = client.git().map_err(|err| err.to_string())?;
-            if git
-                .has_uncommitted_changes(&session.path)
-                .map_err(|err| err.to_string())?
-            {
-                return Err("it has uncommitted changes".to_string());
-            }
-            if git
-                .has_unpushed_commits(&session.path)
-                .map_err(|err| err.to_string())?
-            {
-                return Err("it has unpushed commits".to_string());
-            }
+        if !force {
+            refuse_lost_work(session, || client.git().map_err(|err| err.to_string()))?;
         }
         self.runtime
             .block_on(client.remove_session(
@@ -514,22 +502,48 @@ impl PickerActions for MachineSource {
     }
 
     fn delete_worktree(&self, worktree: &Path, force: bool) -> std::result::Result<(), String> {
-        self.global
+        let client = self
+            .global
             .client_in(worktree)
-            .map_err(|err| (*err).to_string())?
-            .remove_worktree(worktree, RemoveWorktreeOpts::default().force(force))
+            .map_err(|err| (*err).to_string())?;
+        self.runtime
+            .block_on(client.remove_worktree(worktree, RemoveWorktreeOpts::default().force(force)))
             .map_err(|err| (*err).to_string())?;
         self.refresh_daemon(Vec::new(), Vec::new());
         Ok(())
     }
 
     fn delete_clone(&self, clone: &Path) -> std::result::Result<(), String> {
-        self.client
-            .remove_clone(clone)
+        self.runtime
+            .block_on(self.client.remove_clone(clone))
             .map_err(|err| causes(&err))?;
         self.refresh_daemon(Vec::new(), Vec::new());
         Ok(())
     }
+}
+
+/// Says what removing `session` would lose, unless its directory stays or is gone: `git` is not opened then.
+fn refuse_lost_work<'a, G: GitBackend + 'a>(
+    session: &Session,
+    git: impl FnOnce() -> std::result::Result<&'a G, String>,
+) -> std::result::Result<(), String> {
+    if !session.made_worktree() || session.is_stale() {
+        return Ok(());
+    }
+    let git = git()?;
+    if git
+        .has_uncommitted_changes(&session.path)
+        .map_err(|err| err.to_string())?
+    {
+        return Err("it has uncommitted changes".to_string());
+    }
+    if git
+        .has_unpushed_commits(&session.path)
+        .map_err(|err| err.to_string())?
+    {
+        return Err("it has unpushed commits".to_string());
+    }
+    Ok(())
 }
 
 /// `err` followed by what caused it, as one message for the picker:
@@ -587,6 +601,27 @@ mod tests {
             is_stale: false,
             live,
         }
+    }
+
+    #[test]
+    fn git_is_asked_of_a_worktree_that_goes_with_its_session_and_not_of_a_directory_that_stays() {
+        let no_git = || Err::<&komrade_git::MockGitBackend, _>("no repository".to_string());
+        let made = Session::builder()
+            .id("a1b2c3d4")
+            .path(std::env::temp_dir())
+            .branch("feat/login")
+            .created_at(chrono::DateTime::UNIX_EPOCH)
+            .build();
+        let handed = Session {
+            branch: String::new(),
+            ..made.clone()
+        };
+
+        assert_eq!(
+            refuse_lost_work(&made, no_git),
+            Err("no repository".to_string())
+        );
+        assert_eq!(refuse_lost_work(&handed, no_git), Ok(()));
     }
 
     fn worktree(path: &str, shell_live: bool, sessions: Vec<OverviewSession>) -> OverviewWorktree {

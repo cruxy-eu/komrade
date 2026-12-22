@@ -1,4 +1,5 @@
 use crate::client::Context;
+use crate::client::remove::{guests_in, names_of};
 use crate::prelude::*;
 use crate::worktree_kind::WorktreeKind;
 use komrade_pty::{Pty, PtyBackend};
@@ -6,6 +7,13 @@ use std::path::Path;
 
 #[derive(thiserror::Error, Debug)]
 pub enum RemoveWorktreeError {
+    #[error(
+        "Sessions live in the worktree: {}; end them first",
+        names_of(sessions)
+    )]
+    SessionsInside { sessions: Vec<Session> },
+    #[error("The sessions could not be read: {reason}")]
+    SessionsNotLoaded { reason: String },
     #[error("The worktree has uncommitted changes")]
     UncommittedChanges,
     #[error("The worktree has unpushed commits")]
@@ -34,15 +42,25 @@ impl RemoveWorktreeOpts {
 
 /// Remove the worktree at `path`, one without a session, and the shell
 /// opened for it. Its branch stays. Refuses when work would be lost,
-/// unless forced, and refuses a repository's own clone.
+/// unless forced, and refuses a repository's own clone. Refuses, also when
+/// forced, while a session that was handed a directory in it lives there.
 #[tracing::instrument(skip_all, fields(path = %path.display(), force = opts.force))]
-pub fn remove_worktree<C: Context>(
+pub async fn remove_worktree<C: Context>(
     ctx: &C,
     path: &Path,
     opts: RemoveWorktreeOpts,
 ) -> Result<(), RemoveWorktreeError> {
     if WorktreeKind::at(path) == WorktreeKind::Clone {
         bail!(RemoveWorktreeError::Clone);
+    }
+    let sessions = guests_in(ctx, path).await.map_err(|error| {
+        RemoveWorktreeError::SessionsNotLoaded {
+            reason: error.reason,
+        }
+        .raise()
+    })?;
+    if !sessions.is_empty() {
+        bail!(RemoveWorktreeError::SessionsInside { sessions });
     }
     let git = ctx.git().or_raise(|| RemoveWorktreeError::GitRequired)?;
     let failed = |err: komrade_git::GitError| RemoveWorktreeError::WorktreeFailed(err.to_string());
