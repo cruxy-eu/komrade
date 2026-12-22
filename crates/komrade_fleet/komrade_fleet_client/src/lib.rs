@@ -29,7 +29,7 @@ pub use komrade_fleet_api::{
     ChangeFactory, ChangeFactoryError, DeclareFactory, DeclareFactoryError, Directory,
     DirectoryChange, Factory, Fleet, Machine, RemoveFactory, RemoveFactoryError,
 };
-pub use komrade_fleet_api::{FactoryName, MachineName, Repository};
+pub use komrade_fleet_api::{FactoryName, MachineName, NamedRepository, Repository};
 
 /// A client of the fleet, over a client of the control plane. A clone shares its connections.
 #[derive(Debug, Clone)]

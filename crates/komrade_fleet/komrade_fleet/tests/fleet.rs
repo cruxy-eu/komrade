@@ -5,8 +5,8 @@ use std::path::PathBuf;
 
 use komrade_fleet::{
     Answer, ChangeFactoryError, DeclareFactoryError, DirectoryStoreError, Factory, FactoryChange,
-    FactoryDir, FactoryDirsError, Fleet, FleetDirectory, FleetEvent, FoundClone, Input, Output,
-    RemoveFactoryError, Request, RequestId,
+    FactoryDir, FactoryDirsError, Fleet, FleetDirectory, FleetEvent, FoundClone, Input,
+    NamedRepositories, Output, RemoveFactoryError, Request, RequestId,
 };
 use komrade_kernel::{FactoryName, MachineName, Repository};
 
@@ -59,7 +59,7 @@ fn declare(called: &str, directory: Option<&str>) -> Request {
     Request::DeclareFactory {
         name: name(called),
         aliases: BTreeSet::new(),
-        repositories: BTreeSet::new(),
+        repositories: NamedRepositories::default(),
         hub: None,
         directory: directory.map(dir),
     }

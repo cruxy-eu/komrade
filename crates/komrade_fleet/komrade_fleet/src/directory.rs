@@ -3,10 +3,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use komrade_kernel::{FactoryName, MachineName, Repository};
+use komrade_kernel::{FactoryName, MachineName};
 
 use crate::contracts::DirectoryStoreError;
 use crate::factory_dir::FactoryDir;
+use crate::named_repositories::NamedRepositories;
 
 /// A machine of the fleet: a computer that runs a komrade daemon, with the directory of each factory on it.
 ///
@@ -71,7 +72,7 @@ impl Machine {
 pub struct Factory {
     name: FactoryName,
     aliases: BTreeSet<FactoryName>,
-    repositories: BTreeSet<Repository>,
+    repositories: NamedRepositories,
     hub: MachineName,
 }
 
@@ -92,7 +93,7 @@ impl Factory {
     pub fn new(
         name: FactoryName,
         aliases: BTreeSet<FactoryName>,
-        repositories: BTreeSet<Repository>,
+        repositories: NamedRepositories,
         hub: MachineName,
     ) -> Result<Self, FactoryError> {
         if aliases.contains(&name) {
@@ -116,7 +117,7 @@ impl Factory {
     }
 
     /// The repositories that were named for it, which may be none.
-    pub fn repositories(&self) -> &BTreeSet<Repository> {
+    pub fn repositories(&self) -> &NamedRepositories {
         &self.repositories
     }
 
@@ -140,7 +141,7 @@ impl Factory {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FactoryChange {
     pub aliases: Option<BTreeSet<FactoryName>>,
-    pub repositories: Option<BTreeSet<Repository>>,
+    pub repositories: Option<NamedRepositories>,
     /// Its directory on this machine.
     pub directory: Option<FactoryDir>,
 }
@@ -492,6 +493,8 @@ impl FleetDirectory {
 
 #[cfg(test)]
 mod tests {
+    use komrade_kernel::Repository;
+
     use super::*;
 
     fn name(text: &str) -> FactoryName {
@@ -537,13 +540,15 @@ mod tests {
         let none = Factory::new(
             name("gmq"),
             BTreeSet::new(),
-            BTreeSet::new(),
+            NamedRepositories::default(),
             machine("laptop"),
         );
         let itself = Factory::new(
             name("gmq"),
             BTreeSet::from([name("gmq")]),
-            BTreeSet::from([repository("github.com/cruxy-eu/gmq")]),
+            [repository("github.com/cruxy-eu/gmq")]
+                .into_iter()
+                .collect(),
             machine("laptop"),
         );
 
@@ -594,7 +599,9 @@ mod tests {
         let elsewhere = Factory::new(
             name("gmq"),
             BTreeSet::new(),
-            BTreeSet::from([repository("github.com/cruxy-eu/gmq")]),
+            [repository("github.com/cruxy-eu/gmq")]
+                .into_iter()
+                .collect(),
             machine("minipc"),
         )
         .expect("a factory");
@@ -709,7 +716,9 @@ mod tests {
         let elsewhere = Factory::new(
             name("gmq"),
             BTreeSet::new(),
-            BTreeSet::from([repository("github.com/cruxy-eu/gmq")]),
+            [repository("github.com/cruxy-eu/gmq")]
+                .into_iter()
+                .collect(),
             machine("minipc"),
         )
         .expect("a factory");

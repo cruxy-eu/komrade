@@ -8,8 +8,8 @@ use clap::Args;
 use komrade_control_client::{ControlClient, ControlClientConfiguration, SendError, StreamError};
 use komrade_dirs::KomradeDirs;
 use komrade_fleet_client::{
-    ChangeFactory, DeclareFactory, Factory, FactoryName, FleetClient, MachineName, RemoveFactory,
-    Repository,
+    ChangeFactory, DeclareFactory, Factory, FactoryName, FleetClient, MachineName, NamedRepository,
+    RemoveFactory,
 };
 use komrade_machine::prelude::*;
 
@@ -121,9 +121,8 @@ fn factory_name(text: &str) -> Result<FactoryName, CmdError> {
 }
 
 /// The repository that `text` names: the URL of a remote, or `host/owner/name`.
-fn repository(text: &str) -> Result<Repository, CmdError> {
-    Repository::from_remote_url(text)
-        .or_else(|_| text.parse())
+fn repository(text: &str) -> Result<NamedRepository, CmdError> {
+    text.parse::<NamedRepository>()
         .or_raise(|| CmdError::failed(format!("`{text}` names no repository")))
 }
 
@@ -131,7 +130,7 @@ fn names(texts: &[String]) -> Result<Vec<FactoryName>, CmdError> {
     texts.iter().map(|text| factory_name(text)).collect()
 }
 
-fn repositories(texts: &[String]) -> Result<Vec<Repository>, CmdError> {
+fn repositories(texts: &[String]) -> Result<Vec<NamedRepository>, CmdError> {
     texts.iter().map(|text| repository(text)).collect()
 }
 
@@ -272,18 +271,15 @@ mod tests {
 
     #[test]
     fn a_repository_is_a_remote_or_its_text() {
-        let komrade: Repository = "github.com/cruxy-eu/komrade".parse().unwrap();
-
-        assert_eq!(
-            repository("git@github.com:cruxy-eu/komrade.git").unwrap(),
-            komrade
-        );
-        assert_eq!(
-            repository("https://github.com/cruxy-eu/komrade").unwrap(),
-            komrade
-        );
-        assert_eq!(repository("github.com/cruxy-eu/komrade").unwrap(), komrade);
+        for text in [
+            "git@github.com:cruxy-eu/komrade.git",
+            "https://github.com/cruxy-eu/komrade",
+            "github.com/cruxy-eu/komrade",
+        ] {
+            assert_eq!(repository(text).unwrap().to_string(), text);
+        }
         assert!(repository("komrade").is_err());
+        assert!(repository("../cruxy-eu/komrade").is_err());
     }
 
     #[test]

@@ -8,7 +8,7 @@
 use std::collections::BTreeSet;
 
 use komrade_fleet::{DirectoryStore, Factory, FactoryDir, FleetDirectory};
-use komrade_kernel::{FactoryName, MachineName, Repository};
+use komrade_kernel::{FactoryName, MachineName, NamedRepository};
 
 /// A store to check, made empty for each part of the check.
 pub trait StoreUnderTest {
@@ -35,7 +35,7 @@ fn name(text: &str) -> FactoryName {
     FactoryName::new(text).expect("a factory name")
 }
 
-fn repository(text: &str) -> Repository {
+fn repository(text: &str) -> NamedRepository {
     text.parse().expect("a repository")
 }
 
@@ -49,7 +49,7 @@ fn directory() -> FleetDirectory {
             vec!["kp"],
             vec![
                 "github.com/cruxy-eu/komrade",
-                "github.com/cruxy-eu/komrade-docs",
+                "git@github.com:cruxy-eu/komrade-docs.git",
             ],
             Some("/home/tom/git/komrade"),
         ),

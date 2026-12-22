@@ -2,7 +2,9 @@
 
 use std::path::PathBuf;
 
-use komrade_fleet::{Factory, FactoryDir, FleetDirectory, FoundClone, MemoryFactoryDirs};
+use komrade_fleet::{
+    Factory, FactoryDir, FleetDirectory, FoundClone, MemoryFactoryDirs, NamedRepositories,
+};
 use komrade_fleet_server::FleetContext;
 use komrade_kernel::{FactoryName, MachineName, Repository};
 
@@ -38,7 +40,7 @@ pub fn directory() -> FleetDirectory {
         let factory = Factory::new(
             name(called),
             aliases.iter().copied().map(name).collect(),
-            [].into(),
+            NamedRepositories::default(),
             machine(),
         )
         .expect("a factory");

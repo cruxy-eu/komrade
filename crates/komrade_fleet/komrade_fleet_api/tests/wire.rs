@@ -146,6 +146,7 @@ fn the_operations_are_read_by_their_name() {
     let declared: FleetOperation = serde_json::from_value(json!({
         "operation": "declare-factory",
         "name": "komrade",
+        "repositories": ["github.com/cruxy-eu/komrade", "git@github.com:cruxy-eu/docs.git"],
         "directory": "/git/cruxy/komrade",
     }))
     .expect("read");
@@ -161,7 +162,12 @@ fn the_operations_are_read_by_their_name() {
         FleetOperation::DeclareFactory(DeclareFactory {
             name: name("komrade"),
             aliases: vec![],
-            repositories: vec![],
+            repositories: [
+                "github.com/cruxy-eu/komrade",
+                "git@github.com:cruxy-eu/docs.git"
+            ]
+            .map(|text| text.parse().expect("a repository"))
+            .into(),
             hub: None,
             directory: Some("/git/cruxy/komrade".into()),
         })

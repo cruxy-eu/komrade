@@ -10,6 +10,7 @@ use crate::directory::{
     RemoveFactoryError,
 };
 use crate::factory_dir::FactoryDir;
+use crate::named_repositories::NamedRepositories;
 
 /// The fleet of one daemon: its copy of the directory, which it changes as it is asked.
 ///
@@ -91,7 +92,7 @@ pub enum Request {
     DeclareFactory {
         name: FactoryName,
         aliases: BTreeSet<FactoryName>,
-        repositories: BTreeSet<Repository>,
+        repositories: NamedRepositories,
         hub: Option<MachineName>,
         directory: Option<FactoryDir>,
     },
@@ -209,7 +210,11 @@ impl Fleet {
     /// The repositories of `factory`: those that were named for it, and those of the clones found so far in its
     /// directory on this machine. A clone in the directory of another factory deeper down is that factory's.
     pub fn repositories_of(&self, factory: &Factory) -> BTreeSet<Repository> {
-        let mut repositories = factory.repositories().clone();
+        let mut repositories: BTreeSet<_> = factory
+            .repositories()
+            .iter()
+            .map(|named| named.repository().clone())
+            .collect();
         if let Some(here) = self.directory.here() {
             repositories.extend(
                 self.clones

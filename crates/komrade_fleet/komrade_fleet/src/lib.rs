@@ -9,6 +9,7 @@
 //! | [`Fleet`] | The state machine over it: [`Fleet::handle`] takes an [`Input`] and returns [`Output`]s. |
 //! | [`Request`], [`Answer`] | What a client asks, and what it is answered. |
 //! | [`FleetEvent`] | What happened to the directory, for the composition root to route. |
+//! | [`NamedRepositories`] | The repositories that were named for a factory, each with the URL it was named by. |
 //! | [`FactoryDir`] | The directory of a factory on a machine. |
 //! | [`FactoryDirs`] | Those of this machine, on its disk: the contract that makes one and finds the clones in it. |
 //! | [`DirectoryStore`], [`FleetStores`] | Where the directory is kept: the contract, and every store of the fleet as one trait. |
@@ -16,7 +17,9 @@
 //! ```
 //! use std::collections::BTreeSet;
 //!
-//! use komrade_fleet::{Answer, FactoryDir, Fleet, Input, Output, Request, RequestId};
+//! use komrade_fleet::{
+//!     Answer, FactoryDir, Fleet, Input, NamedRepositories, Output, Request, RequestId,
+//! };
 //! use komrade_kernel::{FactoryName, MachineName};
 //!
 //! let laptop = MachineName::new("laptop").expect("a machine name");
@@ -30,7 +33,7 @@
 //!     request: Request::DeclareFactory {
 //!         name: FactoryName::new("kp").expect("a factory name"),
 //!         aliases: BTreeSet::new(),
-//!         repositories: BTreeSet::new(),
+//!         repositories: NamedRepositories::default(),
 //!         hub: None,
 //!         directory: Some(kp.clone()),
 //!     },
@@ -56,6 +59,7 @@ mod factory_dir;
 mod fleet;
 #[cfg(feature = "memory")]
 mod memory;
+mod named_repositories;
 
 pub use contracts::{
     DirectoryStore, DirectoryStoreError, FactoryDirs, FactoryDirsError, FleetStores, FoundClone,
@@ -68,3 +72,4 @@ pub use factory_dir::{FactoryDir, FactoryDirError};
 pub use fleet::{Answer, Fleet, FleetEvent, Input, Output, Request, RequestId};
 #[cfg(feature = "memory")]
 pub use memory::{MemoryDirectoryStore, MemoryFactoryDirs, MemoryFleetStores};
+pub use named_repositories::NamedRepositories;

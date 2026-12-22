@@ -7,7 +7,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use komrade_fleet::{Factory, FactoryDir, FactoryDirError, FleetDirectory, Machine};
-use komrade_kernel::{FactoryName, MachineName, Repository};
+use komrade_kernel::{FactoryName, MachineName, NamedRepository};
 use serde::{Deserialize, Serialize};
 
 /// What is kept is no directory that this build reads, or the directory could not be written.
@@ -37,7 +37,7 @@ pub(crate) fn write(directory: &FleetDirectory) -> Result<String, KeptDirectoryE
             .map(|factory| KeptFactory {
                 name: factory.name().clone(),
                 aliases: factory.aliases().clone(),
-                repositories: factory.repositories().clone(),
+                repositories: factory.repositories().iter().cloned().collect(),
                 hub: factory.hub().clone(),
             })
             .collect(),
@@ -55,7 +55,14 @@ pub(crate) fn read(document: &str) -> Result<FleetDirectory, KeptDirectoryError>
     let factories = document
         .factories
         .into_iter()
-        .map(|kept| Factory::new(kept.name, kept.aliases, kept.repositories, kept.hub))
+        .map(|kept| {
+            Factory::new(
+                kept.name,
+                kept.aliases,
+                kept.repositories.into_iter().collect(),
+                kept.hub,
+            )
+        })
         .collect::<Result<Vec<_>, _>>()
         .map_err(|error| unreadable(error.to_string()))?;
     let machines = document
@@ -93,7 +100,8 @@ struct KeptMachine {
 struct KeptFactory {
     name: FactoryName,
     aliases: BTreeSet<FactoryName>,
-    repositories: BTreeSet<Repository>,
+    /// Each by the URL it was named by, or as `host/owner/name`.
+    repositories: Vec<NamedRepository>,
     hub: MachineName,
 }
 
@@ -101,7 +109,7 @@ struct KeptFactory {
 mod tests {
     use super::*;
 
-    const DOCUMENT: &str = r#"{"this_machine":"laptop","machines":[{"name":"laptop","directories":{"komrade":"/git/komrade"}}],"factories":[{"name":"komrade","aliases":["kp"],"repositories":["github.com/cruxy-eu/komrade"],"hub":"laptop"}]}"#;
+    const DOCUMENT: &str = r#"{"this_machine":"laptop","machines":[{"name":"laptop","directories":{"komrade":"/git/komrade"}}],"factories":[{"name":"komrade","aliases":["kp"],"repositories":["github.com/cruxy-eu/docs","git@github.com:cruxy-eu/komrade.git"],"hub":"laptop"}]}"#;
 
     fn directory() -> FleetDirectory {
         let laptop = MachineName::new("laptop").expect("a machine name");
@@ -111,7 +119,13 @@ mod tests {
                 Factory::new(
                     FactoryName::new("komrade").expect("a name"),
                     BTreeSet::from([FactoryName::new("kp").expect("a name")]),
-                    BTreeSet::from(["github.com/cruxy-eu/komrade".parse().expect("a repository")]),
+                    [
+                        "git@github.com:cruxy-eu/komrade.git",
+                        "github.com/cruxy-eu/docs",
+                    ]
+                    .map(|text| text.parse::<NamedRepository>().expect("a repository"))
+                    .into_iter()
+                    .collect(),
                     laptop,
                 )
                 .expect("a factory"),
