@@ -11,6 +11,7 @@ description = "The clones and the worktrees of a machine, through git: found, ma
 komrade_git.workspace = true
 komrade_kernel.workspace = true
 komrade_workspaces.workspace = true
+rustix.workspace = true
 tokio = { workspace = true, features = ["fs", "process", "rt"] }
 tracing.workspace = true
 
