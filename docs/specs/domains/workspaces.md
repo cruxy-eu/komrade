@@ -132,6 +132,7 @@ The first of these that is known is the URL it clones from:
   The [fleet directory](fleet.md#the-fleet-directory) keeps the one I named it by, and the `origin` of a clone is found and never kept.
 - **It holds no secret.**
   The user and the password of an HTTPS URL are dropped as it is read, and so is the password of an SSH one.
+  A URL in which a password cannot be told from the rest is refused, and no error repeats a URL that was refused.
 - **The clone goes in the directory of the factory, under the name of the repository**: `~/git/cruxy/komrade/docs`.
   A `.` that the name starts with is left out, because no hidden directory is looked into.
   It is a clone like any other, and is listed as [discovered](#made-by-komrade-or-adopted).
