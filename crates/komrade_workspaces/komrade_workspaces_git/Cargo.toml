@@ -1,0 +1,19 @@
+[package]
+name = "komrade_workspaces_git"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "The worktrees of a machine, through git: found, made and removed"
+
+[dependencies]
+komrade_git.workspace = true
+komrade_kernel.workspace = true
+komrade_workspaces.workspace = true
+tokio = { workspace = true, features = ["rt"] }
+tracing.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+tokio = { workspace = true, features = ["macros", "rt"] }

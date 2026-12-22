@@ -77,6 +77,21 @@ impl GitoxideBackend {
         Ok(Self::canonical(self.repo()?.common_dir().to_path_buf()))
     }
 
+    /// What is checked out where the backend was opened: `None` when HEAD is detached, and the branch that HEAD names
+    /// when it has no commit yet.
+    pub fn checked_out(&self) -> Result<Option<String>, GitError> {
+        Ok(Self::branch_name(&self.repo()?))
+    }
+
+    /// The URL of the remote `origin`, as the configuration of the repository writes it.
+    pub fn origin_url(&self) -> Result<Option<String>, GitError> {
+        Ok(self
+            .repo()?
+            .config_snapshot()
+            .string("remote.origin.url")
+            .map(|url| url.to_string()))
+    }
+
     fn canonical(path: PathBuf) -> PathBuf {
         path.canonicalize().unwrap_or(path)
     }

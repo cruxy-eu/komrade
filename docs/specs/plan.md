@@ -209,7 +209,6 @@ Delivers:
 - A workspace holds one worktree for each repository it touches, from the start, and a worktree may carry a [stack](domains/workspaces.md#a-stack-in-a-workspace).
 - [Adopting](domains/workspaces.md#made-by-komrade-or-adopted): a machine states the worktrees it finds below the directory of a factory as discovered.
   None is adopted by itself: I adopt one, under a name I may choose, and the sessions in its directory become sessions of it, so nothing I have today is made again.
-- `komrade workspace adopt <path> [--name <name>]`.
 - The [folders](domains/workspaces.md#folders) of a factory, made from its directory, such as `kp/0.19`.
   In `komrade_kernel`, `FolderName`, and an [`Address`](architecture/addresses.md) that holds the folders of its workspace; in `komrade_session`, the name of a terminal with them.
 
@@ -242,6 +241,7 @@ Depends on: A1b.
 Delivers:
 
 - `komrade_workspaces_api`, `komrade_workspaces_server`, `komrade_workspaces_client`: the feature `workspaces`, with the tree of every factory as live state.
+- `komrade workspace adopt <path> [--name <name>]`, over that feature.
 - The feature [`sessions`](domains/sessions.md) grows on `komrade_sessions_api`, `komrade_sessions_server` and `komrade_sessions_client`, which exist and serve `open-session`, over the core of [step A4b](#a4b-sessions-the-core): the place of a session and its name in its place, starting, ending and renaming a session in a workspace or in a plain directory, a free session, and the sessions of the machine as live state.
 - `komrade-daemon` is renamed `komrade_daemon`, as the other crates that stay were, and grows: it mounts fleet, workspaces, sessions and review, runs the reconcile loop of this machine on `kibernetika_controller_runtime`, and routes their events: a workspace that was made asks `sessions` for its first session.
   It carries the old factory until [step D6](#d6-the-old-factory-leaves).

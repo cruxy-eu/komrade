@@ -1,7 +1,7 @@
 //! The directories of the factories on this machine: made, and searched for clones.
 
 use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use komrade_fleet::{FactoryDir, FactoryDirs, FactoryDirsError, FoundClone};
 
@@ -21,7 +21,7 @@ impl FactoryDirs for MachineFactoryDirs {
 
     async fn clones_in(&self, directory: &FactoryDir) -> BTreeSet<FoundClone> {
         let path = directory.as_path().to_path_buf();
-        tokio::task::spawn_blocking(move || clones_in(path))
+        tokio::task::spawn_blocking(move || clones_in(&path))
             .await
             .unwrap_or_else(|error| {
                 tracing::error!(%error, %directory, "the directory of a factory could not be searched");
@@ -46,80 +46,23 @@ fn make(path: &Path) -> Result<FactoryDir, FactoryDirsError> {
     FactoryDir::new(text).map_err(failed)
 }
 
-/// What a directory is to the search.
-#[derive(Debug, PartialEq, Eq)]
-enum Kind {
-    /// A checkout or a bare clone: a clone, with nothing to look for in it.
-    Checkout,
-    /// A directory that has a clone hidden in it and its worktrees next to that, as `.bare` with a `.git` file
-    /// that names it: a clone, and a directory to look into.
-    AroundClone,
-    /// Any other directory, to look into.
-    Plain,
-}
-
-fn kind_of(directory: &Path) -> Kind {
-    let git = directory.join(".git");
-    if git.is_dir() {
-        return Kind::Checkout;
-    }
-    if let Ok(text) = std::fs::read_to_string(&git) {
-        let named = text.trim().trim_start_matches("gitdir:").trim();
-        let within = directory
-            .join(named)
-            .canonicalize()
-            .is_ok_and(|git_directory| git_directory.starts_with(directory));
-        return if within {
-            Kind::AroundClone
-        } else {
-            Kind::Checkout
-        };
-    }
-    let bare = directory.join("HEAD").is_file()
-        && directory.join("objects").is_dir()
-        && directory.join("refs").is_dir();
-    if bare { Kind::Checkout } else { Kind::Plain }
-}
-
 /// Every clone and worktree in `root`, itself among them, whose `origin` names a repository.
-///
-/// It looks into no hidden directory, into no checkout and through no symbolic link. What it cannot read has none.
-fn clones_in(root: PathBuf) -> BTreeSet<FoundClone> {
-    let mut found = BTreeSet::new();
-    let mut to_search = vec![root];
-    while let Some(directory) = to_search.pop() {
-        let kind = kind_of(&directory);
-        if kind != Kind::Checkout {
-            to_search.extend(visible_directories(&directory));
-        }
-        if kind != Kind::Plain
-            && let Some(repository) = repository_of(&directory)
-        {
-            found.insert(FoundClone {
-                path: directory,
-                repository,
-            });
-        }
-    }
-    found
-}
-
-/// The directories in `directory` whose names do not start with a dot.
-fn visible_directories(directory: &Path) -> Vec<PathBuf> {
-    let Ok(entries) = std::fs::read_dir(directory) else {
-        return Vec::new();
-    };
-    entries
-        .flatten()
-        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
-        .filter(|entry| !entry.file_name().to_string_lossy().starts_with('.'))
-        .map(|entry| entry.path())
+fn clones_in(root: &Path) -> BTreeSet<FoundClone> {
+    komrade_git::checkouts_in(root)
+        .into_iter()
+        .filter_map(|found| {
+            Some(FoundClone {
+                repository: repository_of(&found.path)?,
+                path: found.path,
+            })
+        })
         .collect()
 }
 
 #[cfg(test)]
 mod tests {
     use std::fs;
+    use std::path::PathBuf;
     use std::process::Command;
 
     use super::*;
@@ -173,7 +116,7 @@ mod tests {
         );
 
         assert_eq!(
-            clones_in(root.clone()),
+            clones_in(&root),
             BTreeSet::from([
                 found(root.join("api"), "github.com/acme/api"),
                 found(root.join("more/web.git"), "github.com/acme/web"),
@@ -198,7 +141,7 @@ mod tests {
         );
 
         assert_eq!(
-            clones_in(root.clone()),
+            clones_in(&root),
             BTreeSet::from([
                 found(root.clone(), "github.com/acme/kp"),
                 found(root.join("0.19/docs"), "github.com/acme/docs"),

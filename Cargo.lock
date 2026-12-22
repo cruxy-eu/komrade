@@ -6791,6 +6791,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "komrade_workspaces_git"
+version = "0.1.0"
+dependencies = [
+ "komrade_git",
+ "komrade_kernel",
+ "komrade_workspaces",
+ "tempfile",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "kqueue"
 version = "1.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
