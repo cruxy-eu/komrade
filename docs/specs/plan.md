@@ -204,7 +204,8 @@ Delivers:
 - `komrade_workspaces`: factory and workspace as resources on `kibernetika_apimachinery`, the side of the hub and the side of the machine, with its contracts `Checkouts` and `WorkspaceStore`, and its events.
   It names no session: a workspace says what its first session is started with, as an event.
 - `komrade_workspaces_git`, which fills `Checkouts`.
-  What `komrade_machine` does with git moves to it.
+  The git parts of `komrade_machine` do not move to it.
+  Steps [A5](#a5-the-feature-and-the-host), [A6](#a6-the-clients) and [D6](#d6-the-old-factory-leaves) replace or delete them, so moving them first would be wasted work, and `Checkouts` does not behave as they do, while `komrade session` stays as it is until A6.
 - `komrade_workspaces_conformance` for `WorkspaceStore`, which `komrade_archive_sqlite` passes.
 - A workspace holds one worktree for each repository it touches, from the start, and a worktree may carry a [stack](domains/workspaces.md#a-stack-in-a-workspace).
 - [Adopting](domains/workspaces.md#made-by-komrade-or-adopted): a machine states the worktrees it finds below the directory of a factory as discovered.
@@ -234,7 +235,7 @@ Delivers:
   It is today's registry, moved out of the core, and it reads today's registry files as they are, so no session of mine is lost.
 - `komrade_session_conformance`, which the store in memory and `komrade_session_files` pass.
 - `komrade_machine` as the terminal runtime behind `Terminals`, over `komrade_pty` and `komrade_tmux`, with no decision left in it.
-  Its git parts go to `komrade_workspaces_git` in [step A4](#a4-workspaces-the-core).
+  Its git parts stay next to that until [A5](#a5-the-feature-and-the-host), [A6](#a6-the-clients) and [D6](#d6-the-old-factory-leaves) replace or delete them.
 - The CLI and `komrade-daemon` carry on over the new core: `komrade session` and `open-session` behave as before.
 
 Every session that this step knows is a free one, in the worktree it was started for: no workspace and no Komrade exists yet.
@@ -253,6 +254,8 @@ Delivers:
 - `komrade-daemon` is renamed `komrade_daemon`, as the other crates that stay were, and grows: it mounts fleet, workspaces, sessions and review, runs the reconcile loop of this machine on `kibernetika_controller_runtime`, and routes their events: a workspace that was made asks `sessions` for its first session.
   It carries the old factory until [step D6](#d6-the-old-factory-leaves).
 - Review's rows are the workspaces, and the sessions are listed under them, each stated by its feature through the routing. The inbox groups by factory.
+  They replace the rows that `CheckoutReporter` reads from the cache of worktrees of `komrade_machine`.
+- `komrade_machine` starts a session in a directory it is handed, next to making a worktree for one as today: the worktrees of a workspace come from `komrade_workspaces_git`.
 - `komrade-dev` seeds factories, workspaces and sessions.
 
 Depends on: A4 and A4b.
@@ -270,7 +273,9 @@ Delivers:
   They call the pairing that is there, `komrade-net`, which stays as it is, one-way trust included, until [step F1](#f1-one-trust-list).
 - `komrade hq`, which opens the app, and `komrade_hq` in the release: a binary of its own, next to `komrade` in the archives for macOS.
 - The menu bar item reads health through the control plane.
-- The overview, `komrade-check-git` and `komrade-session-picker` leave.
+- The overview and `komrade-session-picker` leave.
+  With them go the git parts of `komrade_machine` that only they and the CLI use: its module `workspace`, with the projects and the cache of worktrees, removing a worktree or a clone that has no session, bringing a branch up to its remote after a merge, and what `komrade stop` and the list of sessions ask git.
+  `BuildDirs`, which finds, measures and cleans the build directories of a worktree, goes to `komrade_workspaces_git`, because the picker keeps cleaning them.
   `komrade-api-spec`, `komrade-api-server` and `komrade-api-client` keep the issues and the workflow of the old factory alone, until [step D6](#d6-the-old-factory-leaves).
   `komrade start` starts a workspace from here on, and an issue is started over `POST /api/issues/start`.
   `komrade_machine` and `komrade_session` stay.
@@ -421,6 +426,7 @@ Depends on: D2 and [step 23](#23-reviews) of the review track, which depends on 
 Delivers:
 
 - `komrade-factory`, `komrade-orchestrator`, `komrade-issue`, `komrade-workflow`, `komrade-counter`, `komrade-agent` and `komrade-store-sqlite` are removed, with `--orchestrator`, `/api/issues`, and `komrade-api-spec`, `komrade-api-server` and `komrade-api-client`, which served nothing else since [step A6](#a6-the-clients).
+- The last git parts of `komrade_machine` are deleted: making a worktree for a session, and removing it with the session, which the old factory still does until here.
 
 Depends on: D2.
 
