@@ -64,8 +64,8 @@ fn of_the_platform(path: &str, branch: &str, kind: core::WorktreeKind) -> FoundW
 }
 
 impl Checkouts for Disk {
-    async fn find(&self, directory: &Path) -> FoundCheckouts {
-        let found = self.checkouts.find(directory).await;
+    async fn find(&self, directory: &Path, factories: &[PathBuf]) -> FoundCheckouts {
+        let found = self.checkouts.find(directory, factories).await;
         self.looked.notify_one();
         let _until_let_go = self.searching.lock().await;
         found

@@ -153,7 +153,7 @@ fn hub(kept: &[Workspace], worktrees: Vec<FoundWorktree>) -> Workspaces {
 fn search(hub: &mut Workspaces, worktrees: Vec<FoundWorktree>) {
     let checkouts = FoundCheckouts {
         worktrees: clones().into_iter().chain(worktrees).collect(),
-        bare_clones: vec![],
+        ..FoundCheckouts::default()
     };
     hears(
         hub,

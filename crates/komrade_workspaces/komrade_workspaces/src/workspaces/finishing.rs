@@ -51,16 +51,15 @@ enum Resume {
 impl Workspaces {
     /// The workspaces of this machine that were cut off before this daemon started, and that it did not begin to finish
     /// or to end since: each is to be asked for with [`Request::Finish`], once. One is not listed any more from then
-    /// on, unless that request came to its turn when its factory was not searched.
+    /// on, unless that request came to its turn when its factory was not searched, or could not be.
     ///
     /// Those of a factory are known once it was read, and its directory was searched after it was stated.
     /// One that cannot be finished stays [`Unfinished`]: the next daemon lists it again, and it can be ended.
     pub fn unfinished(&self) -> impl Iterator<Item = &Workspace> {
         self.factories
             .values()
-            .filter(|factory| factory.is_searched)
-            .filter_map(|factory| factory.loaded())
-            .flat_map(BTreeMap::values)
+            .filter_map(|factory| factory.contents().ok())
+            .flat_map(|(workspaces, _)| workspaces.values())
             .filter(|workspace| {
                 workspace.machine == self.this_machine
                     && (workspace.unfinished.is_some() || workspace.is_ending())
@@ -70,7 +69,7 @@ impl Workspaces {
 
     pub(super) fn finish(&mut self, id: RequestId, address: WorkspaceAddress) -> Vec<Output> {
         let factory = self.factories.get(&address.factory);
-        if factory.is_some_and(|factory| factory.is_searched && factory.loaded().is_some()) {
+        if factory.is_some_and(|factory| factory.contents().is_ok()) {
             self.asked_about.insert(id, address.clone());
         } else {
             self.begun.remove(&address);
@@ -84,7 +83,10 @@ impl Workspaces {
                 vec![match self.ending_again(&workspace) {
                     // Also when its work may be lost: what is there now and cannot be read may be somebody's.
                     Ok(ending) => self.read_work(id, ending),
-                    Err(error @ EndWorkspaceError::NotLoaded { .. }) => not_ended(id, error),
+                    Err(
+                        error @ (EndWorkspaceError::NotLoaded { .. }
+                        | EndWorkspaceError::Unavailable { .. }),
+                    ) => not_ended(id, error),
                     Err(error) => self.give_up(id, &address, error),
                 }]
             }

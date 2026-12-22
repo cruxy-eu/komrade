@@ -16,7 +16,7 @@ mod cut_off;
 mod nested;
 mod partial;
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
@@ -37,13 +37,18 @@ use crate::nested::repository_in;
 pub struct GitCheckouts;
 
 impl Checkouts for GitCheckouts {
-    async fn find(&self, directory: &Path) -> FoundCheckouts {
-        let root = directory.to_path_buf();
-        tokio::task::spawn_blocking(move || find(&root))
+    async fn find(&self, directory: &Path, factories: &[PathBuf]) -> FoundCheckouts {
+        let (root, factories) = (directory.to_path_buf(), factories.to_vec());
+        tokio::task::spawn_blocking(move || find(&root, &factories))
             .await
             .unwrap_or_else(|error| {
-                tracing::error!(%error, directory = %directory.display(), "a directory could not be searched");
-                FoundCheckouts::default()
+                tracing::debug!(%error, directory = %directory.display(), "a search broke off");
+                // The same words each time, so that it is one failure for as long as it lasts.
+                let reason = "its search broke off".to_owned();
+                FoundCheckouts {
+                    unreadable: BTreeMap::from([(directory.into(), reason)]),
+                    ..FoundCheckouts::default()
+                }
             })
     }
 
@@ -123,9 +128,21 @@ fn open(path: &Path) -> Result<GitoxideBackend, GitError> {
     GitoxideBackend::open(Some(&path.to_path_buf()), HashMap::new())
 }
 
-fn find(root: &Path) -> FoundCheckouts {
-    let mut found = FoundCheckouts::default();
-    for checkout in komrade_git::checkouts_in(root) {
+fn find(root: &Path, factories: &[PathBuf]) -> FoundCheckouts {
+    let searched = komrade_git::checkouts_in(root);
+    let mut found = FoundCheckouts {
+        unreadable: searched.unreadable,
+        ..FoundCheckouts::default()
+    };
+    for factory in factories {
+        if let Err(error) = std::fs::read_dir(factory) {
+            found
+                .unreadable
+                .entry(factory.clone())
+                .or_insert_with(|| error.to_string());
+        }
+    }
+    for checkout in searched.checkouts {
         let path = checkout.path;
         let read = match checkout.kind {
             CheckoutKind::Checkout => read(&path).map(|worktree| found.worktrees.push(worktree)),
@@ -139,7 +156,7 @@ fn find(root: &Path) -> FoundCheckouts {
             }),
         };
         if let Err(error) = read {
-            tracing::warn!(%error, path = %path.display(), "a checkout could not be read");
+            found.broken.insert(path, error.to_string());
         }
     }
     found
@@ -226,8 +243,9 @@ fn make(worktree: &WorktreeToMake) -> Result<(), MakeWorktreeError> {
         at_path,
     } = worktree;
     let common = clone_of(clone).map_err(|error| not_made(worktree, error))?;
-    let at_work = match (at_path, path.symlink_metadata()) {
-        (_, Err(_)) => match Gone::from(&common, path) {
+    let there = is_there(path).map_err(|error| not_made(worktree, error))?;
+    let at_work = match (at_path, there) {
+        (_, false) => match Gone::from(&common, path).map_err(|error| not_made(worktree, error))? {
             None => AtWork::begin(&common),
             Some(gone) => {
                 let at_work = if gone.was_being_made() {
@@ -238,10 +256,10 @@ fn make(worktree: &WorktreeToMake) -> Result<(), MakeWorktreeError> {
                 at_work.and_then(|at_work| gone.forget(clone, branch).map(|()| at_work))
             }
         },
-        (AtPath::Nothing, Ok(_)) => {
+        (AtPath::Nothing, true) => {
             return Err(MakeWorktreeError::PathTaken { path: path.clone() });
         }
-        (AtPath::HalfMade { within }, Ok(_)) => {
+        (AtPath::HalfMade { within }, true) => {
             if let Some(link) = link_to(path, within) {
                 return Err(not_made(worktree, is_a_link(&link)));
             }
@@ -350,6 +368,37 @@ fn is_a_link(link: &Path) -> String {
     format!("`{}` is a symbolic link", link.display())
 }
 
+/// Whether something is at `path`. Not known when a directory around it cannot be read.
+fn is_there(path: &Path) -> std::io::Result<bool> {
+    match path.symlink_metadata() {
+        Ok(_) => Ok(true),
+        Err(error) if [ErrorKind::NotFound, ErrorKind::NotADirectory].contains(&error.kind()) => {
+            Ok(false)
+        }
+        Err(error) => Err(error),
+    }
+}
+
+/// Whether there is no worktree at `path`, which is `within` the directory of a factory.
+///
+/// # Errors
+///
+/// It is not known: that directory cannot be read, or is as empty as a place where no disk is mounted.
+fn is_gone(path: &Path, within: &Path) -> std::io::Result<bool> {
+    if is_there(&path.join(".git"))? {
+        return Ok(false);
+    }
+    let unknown = |reason: &str| {
+        let reason = format!("`{}` {reason}", within.display());
+        Err(std::io::Error::other(reason))
+    };
+    match std::fs::read_dir(within).map(|mut entries| entries.next()) {
+        Ok(Some(Ok(_))) => Ok(true),
+        Ok(None) => unknown("is empty, so its disk may be missing"),
+        Ok(Some(Err(error))) | Err(error) => unknown(&format!("cannot be read: {error}")),
+    }
+}
+
 fn work_in(path: &Path, within: &Path) -> Result<WorkAt, ReadWorktreeError> {
     let not_read = |reason: String| ReadWorktreeError {
         path: path.into(),
@@ -359,7 +408,7 @@ fn work_in(path: &Path, within: &Path) -> Result<WorkAt, ReadWorktreeError> {
         return Err(not_read(is_a_link(&link)));
     }
     // Without a `.git`, git would read whatever repository is above the directory.
-    if path.join(".git").symlink_metadata().is_err() {
+    if is_gone(path, within).map_err(|error| not_read(error.to_string()))? {
         return Ok(WorkAt {
             path: path.into(),
             repository: None,
@@ -407,18 +456,46 @@ fn work_in_whole(path: &Path) -> Result<WorkToLose, String> {
 /// Has git forget the worktree at `path`, where no `.git` is, when its making or its removal was cut off: git would
 /// keep its branch checked out there for ever.
 ///
-/// The clone is not known any more, so it is looked for `within` the directory of the factory.
+/// The clone is not known any more, so it is looked for `within` the directory of the factory. When none there knows
+/// the worktree, nothing is left to do, unless one could not be read: that may be the one.
 fn forget_gone(path: &Path, within: &Path) -> std::io::Result<()> {
-    let clones: BTreeSet<PathBuf> = komrade_git::checkouts_in(within)
-        .into_iter()
-        .filter_map(|checkout| clone_of(&checkout.path).ok())
-        .collect();
-    let cut_off = |gone: &Gone| gone.was_being_made() || gone.was_being_removed();
-    let Some((clone, gone)) = clones.into_iter().find_map(|clone| {
-        let gone = Gone::from(&clone, path).filter(cut_off)?;
-        Some((clone, gone))
-    }) else {
-        return Ok(());
+    let searched = komrade_git::checkouts_in(within);
+    let mut unread = searched.unreadable;
+    let mut clones = BTreeSet::new();
+    for checkout in searched.checkouts {
+        match clone_of(&checkout.path) {
+            Ok(clone) => {
+                clones.insert(clone);
+            }
+            Err(error) => {
+                // A linked worktree whose clone is gone is no clone itself.
+                if checkout.kind == CheckoutKind::Bare || checkout.path.join(".git").is_dir() {
+                    unread.insert(checkout.path, error.to_string());
+                }
+            }
+        }
+    }
+    let mut cut_off = None;
+    for clone in clones {
+        match Gone::from(&clone, path) {
+            Ok(Some(gone)) if gone.was_being_made() || gone.was_being_removed() => {
+                cut_off = Some((clone, gone));
+                break;
+            }
+            Ok(_) => {}
+            Err(error) => {
+                unread.insert(clone, error.to_string());
+            }
+        }
+    }
+    let Some((clone, gone)) = cut_off else {
+        return match unread.pop_first() {
+            None => Ok(()),
+            Some((place, reason)) => Err(std::io::Error::other(format!(
+                "its clone may be in `{}`, which cannot be read: {reason}",
+                place.display()
+            ))),
+        };
     };
     let _alone = gone
         .was_being_made()
@@ -443,7 +520,7 @@ fn remove(
         return Err(not_removed(path, is_a_link(&link)));
     }
     let git_link = path.join(".git");
-    if git_link.symlink_metadata().is_err() {
+    if is_gone(path, within).map_err(|error| not_removed(path, error))? {
         return forget_gone(path, within).map_err(|error| not_removed(path, error));
     }
     if git_link.is_dir() {

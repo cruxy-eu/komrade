@@ -1,15 +1,16 @@
 //! The workspaces of a hub as a state machine, driven by plain function calls.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Utc};
 use komrade_kernel::{Address, FactoryName, MachineName, WorkspaceAddress, WorkspaceName};
 use komrade_workspaces::{
-    AdoptError, Answer, BranchNaming, End, EndWorkspaceError, FoundCheckouts, FoundWorktree,
-    HubFactory, IfWorkIsLost, Input, KeptWorkspaces, Output, Placement, RemoveWorktreeError,
-    Request, RequestId, Unfinished, WorkAt, WorkToLose, Workspace, WorkspaceDir,
-    WorkspaceRepository, WorkspaceStoreError, Workspaces, WorkspacesEvent, WorktreeKind,
+    AdoptError, Answer, BranchNaming, End, EndWorkspaceError, FactoryUnavailable, FoundCheckouts,
+    FoundWorktree, HubFactory, IfWorkIsLost, Input, KeptWorkspaces, Output, Placement,
+    RemoveWorktreeError, Request, RequestId, Unfinished, WorkAt, WorkToLose, Workspace,
+    WorkspaceDir, WorkspaceRepository, WorkspaceStoreError, Workspaces, WorkspacesEvent,
+    WorktreeKind,
 };
 
 const PLATFORM: &str = "github.com/acme/platform";
@@ -109,7 +110,7 @@ fn found_in(directory: &str, worktrees: Vec<FoundWorktree>) -> Input {
         directory: directory.into(),
         checkouts: FoundCheckouts {
             worktrees,
-            bare_clones: vec![],
+            ..FoundCheckouts::default()
         },
     }
 }
@@ -117,6 +118,7 @@ fn found_in(directory: &str, worktrees: Vec<FoundWorktree>) -> Input {
 fn search(directory: &str) -> Output {
     Output::Search {
         directory: directory.into(),
+        factories: vec![directory.into()],
     }
 }
 
@@ -364,7 +366,69 @@ fn no_name_is_handed_out_before_what_was_kept_is_known() {
         unavailable,
         AdoptError::Unavailable {
             factory: name("kp"),
-            error: lost,
+            error: FactoryUnavailable::NotKept { error: lost },
+        }
+    );
+}
+
+#[test]
+fn a_worktree_that_cannot_be_read_is_not_said_to_be_missing() {
+    let mut hub = hub(KeptWorkspaces::default(), vec![]);
+    let mut adopted = |path: &str, checkouts: FoundCheckouts| {
+        assert_eq!(hub.hears(adopt(1, path, None)), [search("/git/kp")]);
+        let outputs = hub.hears(Input::Found {
+            directory: "/git/kp".into(),
+            checkouts,
+        });
+        match outputs.as_slice() {
+            [
+                Output::Answer {
+                    answer: Answer::Adopted(Err(error)),
+                    ..
+                },
+            ] => error.clone(),
+            other => panic!("not refused: {other:?}"),
+        }
+    };
+    let reason = "Permission denied".to_owned();
+    let unread = |path: &str| BTreeMap::from([(path.into(), reason.clone())]);
+    let below = |directory: &str| FoundCheckouts {
+        unreadable: unread(directory),
+        ..FoundCheckouts::default()
+    };
+
+    let closed = adopted("/git/kp/0.19/authz", below("/git/kp/0.19"));
+    let broken = adopted(
+        "/git/kp/authz",
+        FoundCheckouts {
+            broken: unread("/git/kp/authz"),
+            ..FoundCheckouts::default()
+        },
+    );
+    let missing = adopted("/git/kp/authz", below("/git/kp"));
+
+    assert_eq!(
+        closed,
+        AdoptError::NotRead {
+            path: "/git/kp/0.19".into(),
+            reason: reason.clone(),
+        }
+    );
+    assert_eq!(
+        broken,
+        AdoptError::NotRead {
+            path: "/git/kp/authz".into(),
+            reason: reason.clone(),
+        }
+    );
+    assert_eq!(
+        missing,
+        AdoptError::Unavailable {
+            factory: name("kp"),
+            error: FactoryUnavailable::NotSearched {
+                path: "/git/kp".into(),
+                reason: reason.clone(),
+            },
         }
     );
 }
@@ -789,7 +853,11 @@ fn a_directory_that_is_slow_holds_up_no_other_factory() {
     let due = hub.hears(Input::SearchDue);
     let goes_on = hub.hears(adopt(2, gmq, None));
 
-    assert_eq!(asked_for[3..], [search("/git/gmq"), search("/git/kp")]);
+    let of_both = Output::Search {
+        directory: "/git/kp".into(),
+        factories: vec!["/git/kp".into(), "/git/kp/docs".into()],
+    };
+    assert_eq!(asked_for[3..], [search("/git/gmq"), of_both]);
     assert_eq!(slow, []);
     assert_eq!(due, [search("/git/gmq")]);
     assert!(

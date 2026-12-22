@@ -21,6 +21,24 @@ pub(super) enum Search {
     Outdated,
 }
 
+/// Whether the directory of a factory was searched.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum Searched {
+    /// Not since that is its directory.
+    NotYet,
+    /// It was, or there is none to search.
+    Whole,
+    /// The last search could not read it, or a directory around it.
+    Unreadable { path: PathBuf, reason: String },
+}
+
+impl Searched {
+    /// Before the first search of `directory`.
+    pub(super) fn before(directory: Option<&Path>) -> Self {
+        directory.map_or(Self::Whole, |_| Self::NotYet)
+    }
+}
+
 /// A worktree that is adopted once it was looked for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct LookedFor {
@@ -48,13 +66,12 @@ impl Workspaces {
 
         let searched = self.searched();
         let is_searched = |path: &Path| searched.iter().any(|it| path.starts_with(it));
-        self.found.worktrees.retain(|it| is_searched(&it.path));
-        self.found.bare_clones.retain(|it| is_searched(&it.path));
+        self.found.retain(is_searched);
         for directory in &searched {
             let is_new = self
                 .factories
                 .values()
-                .any(|factory| !factory.is_searched && factory.is_in(directory));
+                .any(|factory| factory.searched == Searched::NotYet && factory.is_in(directory));
             if is_new {
                 outputs.extend(self.search(directory.clone()));
             }
@@ -89,13 +106,21 @@ impl Workspaces {
         if search == Some(Search::Outdated) {
             return self.search(directory.into()).into_iter().collect();
         }
-        let is_elsewhere = |path: &Path| !path.starts_with(directory);
-        self.found.worktrees.retain(|it| is_elsewhere(&it.path));
-        self.found.bare_clones.retain(|it| is_elsewhere(&it.path));
-        self.found.worktrees.extend(checkouts.worktrees);
-        self.found.bare_clones.extend(checkouts.bare_clones);
+        self.found.renew(directory, checkouts);
         for factory in self.factories.values_mut() {
-            factory.is_searched |= factory.is_in(directory);
+            let Some(own) = &factory.stated.directory else {
+                continue;
+            };
+            if !own.starts_with(directory) {
+                continue;
+            }
+            factory.searched = match self.found.unreadable_at(own) {
+                Some((path, reason)) => Searched::Unreadable {
+                    path: path.into(),
+                    reason: reason.into(),
+                },
+                None => Searched::Whole,
+            };
         }
         let (there, waits): (Vec<_>, Vec<_>) = mem::take(&mut self.looked_for)
             .into_iter()
@@ -117,8 +142,8 @@ impl Workspaces {
         }
     }
 
-    /// Has the request `id` wait until the worktree at `path`, which no search found, was looked for. None when it is
-    /// known, was looked for, or is in no directory that is searched.
+    /// Has the request `id` wait until the worktree at `path`, which no search found, was looked for, and until its
+    /// factory was searched. None when it is known, was looked for, or is in no directory that is searched.
     pub(super) fn look_for(
         &mut self,
         id: RequestId,
@@ -126,10 +151,13 @@ impl Workspaces {
         name: Option<&WorkspaceName>,
     ) -> Option<Vec<Output>> {
         let is_known = self
-            .found
-            .worktrees
-            .iter()
-            .any(|it| it.path == path && it.kind != WorktreeKind::HalfMade);
+            .factory_at(path)
+            .is_some_and(|(_, factory, _)| factory.searched == Searched::Whole)
+            && self
+                .found
+                .worktrees
+                .iter()
+                .any(|it| it.path == path && it.kind != WorktreeKind::HalfMade);
         if self.was_looked_for.remove(&id) || is_known {
             return None;
         }
@@ -173,6 +201,15 @@ impl Workspaces {
             return None;
         }
         self.searches.insert(directory.clone(), Search::Running);
-        Some(Output::Search { directory })
+        let factories: BTreeSet<_> = self
+            .factories
+            .values()
+            .filter(|factory| factory.is_in(&directory))
+            .filter_map(|factory| factory.stated.directory.clone())
+            .collect();
+        Some(Output::Search {
+            directory,
+            factories: factories.into_iter().collect(),
+        })
     }
 }

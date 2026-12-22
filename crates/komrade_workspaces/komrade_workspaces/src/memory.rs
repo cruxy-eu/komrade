@@ -140,12 +140,12 @@ impl MemoryCheckouts {
 }
 
 impl Checkouts for MemoryCheckouts {
-    async fn find(&self, directory: &Path) -> FoundCheckouts {
+    async fn find(&self, directory: &Path, _: &[PathBuf]) -> FoundCheckouts {
         let mut worktrees = self.worktrees().clone();
         worktrees.retain(|worktree| worktree.path.starts_with(directory));
         FoundCheckouts {
             worktrees,
-            bare_clones: Vec::new(),
+            ..FoundCheckouts::default()
         }
     }
 

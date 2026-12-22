@@ -262,6 +262,9 @@ pub enum StartWorkspaceError {
 pub enum AdoptWorktreeError {
     #[error("no worktree was found at `{}`", path.display())]
     UnknownWorktree { path: PathBuf },
+    /// It may be there: `path` is it, or a directory around it.
+    #[error("`{}` cannot be read: {reason}", path.display())]
+    NotRead { path: PathBuf, reason: String },
     #[error("`{}` is below the directory of no factory", path.display())]
     NoFactory { path: PathBuf },
     #[error("`{}` is the workspace `{workspace}` already", path.display())]

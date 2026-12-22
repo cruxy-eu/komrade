@@ -48,7 +48,12 @@ fn make(path: &Path) -> Result<FactoryDir, FactoryDirsError> {
 
 /// Every clone and worktree in `root`, itself among them, whose `origin` names a repository.
 fn clones_in(root: &Path) -> BTreeSet<FoundClone> {
-    komrade_git::checkouts_in(root)
+    let searched = komrade_git::checkouts_in(root);
+    for (path, reason) in &searched.unreadable {
+        tracing::warn!(path = %path.display(), reason, "no clones are known in a directory that cannot be read");
+    }
+    searched
+        .checkouts
         .into_iter()
         .filter_map(|found| {
             Some(FoundClone {

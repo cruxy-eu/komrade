@@ -23,8 +23,9 @@
 //! # IO
 //!
 //! This crate is part of the IO edge: it runs a task and its channels on Tokio.
-//! The mapping to the wire is sans-IO code.
+//! The mapping to the wire, and which failures of a search are new, are sans-IO code.
 
+mod unread;
 mod wire;
 
 use std::collections::BTreeMap;
@@ -47,6 +48,8 @@ use komrade_workspaces_api::{
 };
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinSet;
+
+use crate::unread::Unread;
 
 /// The parts the workspaces of a daemon are handed.
 pub trait WorkspacesContext: Send + Sync + 'static {
@@ -139,6 +142,7 @@ impl WorkspacesServer {
             context: Arc::new(context),
             work: JoinSet::new(),
             _background: background,
+            unread: Unread::default(),
             replies: BTreeMap::new(),
             emitted,
             publisher: Arc::clone(&publisher),
@@ -215,6 +219,8 @@ struct Task<C> {
     work: JoinSet<Box<Input>>,
     /// What tells when a search is due, which ends with this.
     _background: JoinSet<()>,
+    /// What no search could read, which is in the log.
+    unread: Unread,
     /// Who waits for the answer to each request.
     replies: BTreeMap<RequestId, oneshot::Sender<Reply>>,
     emitted: mpsc::UnboundedSender<WorkspacesEvent>,
@@ -282,6 +288,15 @@ impl<C: WorkspacesContext> Task<C> {
     /// Hands `input` to the workspaces, carries out what follows, and asks to finish what was cut off before this
     /// daemon started, which they list until they are asked.
     fn take(&mut self, input: Input) {
+        if let Input::Found {
+            directory,
+            checkouts,
+        } = &input
+        {
+            for (path, reason) in self.unread.news(directory, checkouts) {
+                tracing::warn!(path = %path.display(), reason, "what is there is not known");
+            }
+        }
         self.hand_over(input);
         while let Some(workspace) = self.cut_off() {
             tracing::info!(%workspace, "what was cut off of the workspace is finished");
@@ -313,8 +328,11 @@ impl<C: WorkspacesContext> Task<C> {
                 }
                 Input::Loaded { factory, loaded }
             }),
-            Output::Search { directory } => self.spawn(async move {
-                let checkouts = context.checkouts().find(&directory).await;
+            Output::Search {
+                directory,
+                factories,
+            } => self.spawn(async move {
+                let checkouts = context.checkouts().find(&directory, &factories).await;
                 Input::Found {
                     directory,
                     checkouts,

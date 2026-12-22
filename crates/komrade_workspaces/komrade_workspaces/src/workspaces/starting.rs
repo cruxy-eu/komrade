@@ -11,8 +11,8 @@ use komrade_kernel::{
 };
 
 use super::{
-    Factory, Kept, Output, Request, RequestId, Step, Workspaces, WorkspacesEvent, not_started,
-    owner_of,
+    Factory, FactoryUnavailable, NotReady, Output, Request, RequestId, Step, Workspaces,
+    WorkspacesEvent, not_started, owner_of,
 };
 use crate::contracts::{
     AtPath, BranchStart, MakeCloneError, MakeWorktreeError, ReadTakenError, Taken,
@@ -56,7 +56,7 @@ pub enum StartWorkspaceError {
     #[error("the workspaces of the factory `{factory}` are not known: {error}")]
     Unavailable {
         factory: FactoryName,
-        error: WorkspaceStoreError,
+        error: FactoryUnavailable,
     },
     #[error("the factory `{factory}` has no directory on this machine")]
     NoDirectory { factory: FactoryName },
@@ -499,22 +499,16 @@ impl Workspaces {
             .ok_or_else(|| StartWorkspaceError::NoFactory {
                 factory: name.clone(),
             })?;
-        match &factory.kept {
-            Kept::Loading => Err(StartWorkspaceError::NotLoaded {
+        // A clone that was not found yet would be made once more.
+        match factory.contents() {
+            Ok((workspaces, retired)) => Ok((factory, workspaces, retired)),
+            Err(NotReady::Reading) => Err(StartWorkspaceError::NotLoaded {
                 factory: name.clone(),
             }),
-            Kept::Unavailable { error } => Err(StartWorkspaceError::Unavailable {
+            Err(NotReady::Unavailable { error }) => Err(StartWorkspaceError::Unavailable {
                 factory: name.clone(),
-                error: error.clone(),
+                error,
             }),
-            // A clone that was not found yet would be made once more.
-            Kept::Loaded { .. } if !factory.is_searched => Err(StartWorkspaceError::NotLoaded {
-                factory: name.clone(),
-            }),
-            Kept::Loaded {
-                workspaces,
-                retired,
-            } => Ok((factory, workspaces, retired)),
         }
     }
 

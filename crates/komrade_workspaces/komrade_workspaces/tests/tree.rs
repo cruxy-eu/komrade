@@ -1,15 +1,16 @@
 //! The tree that the workspaces of a hub state, driven by plain function calls.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use chrono::{DateTime, TimeDelta, Utc};
 use komrade_kernel::{Repository, WorkspaceAddress};
 use komrade_workspaces::{
-    AdoptError, Answer, BranchNaming, Contents, End, FactoryStatus, FoundCheckouts, FoundWorktree,
-    HubFactory, IfWorkIsLost, Input, KeptWorkspaces, Output, Placement, RemoveWorktreeError,
-    Request, RequestId, Tree, Unfinished, Workspace, WorkspaceDir, WorkspaceRepository,
-    WorkspaceStoreError, Workspaces, WorkspacesEvent, WorktreeKind,
+    AdoptError, Answer, BranchNaming, Contents, End, EndWorkspaceError, FactoryStatus,
+    FactoryUnavailable, FoundCheckouts, FoundWorktree, HubFactory, IfWorkIsLost, Input,
+    KeptWorkspaces, Output, Placement, RemoveWorktreeError, Request, RequestId, Tree, Unfinished,
+    Workspace, WorkspaceDir, WorkspaceRepository, WorkspaceStoreError, Workspaces, WorkspacesEvent,
+    WorktreeKind,
 };
 
 const AUTHZ: &str = "/git/kp/0.19/authz";
@@ -83,7 +84,7 @@ fn found(worktrees: Vec<FoundWorktree>) -> Input {
         directory: "/git/kp".into(),
         checkouts: FoundCheckouts {
             worktrees,
-            bare_clones: vec![],
+            ..FoundCheckouts::default()
         },
     }
 }
@@ -215,7 +216,93 @@ fn a_factory_says_when_what_is_listed_is_everything() {
         "{early:?}"
     );
     assert_eq!(status(&hub), FactoryStatus::Ready);
-    assert_eq!(status(&lost), FactoryStatus::Unavailable { error });
+    assert_eq!(
+        status(&lost),
+        FactoryStatus::Unavailable {
+            error: FactoryUnavailable::NotKept { error }
+        }
+    );
+}
+
+/// A search of `/git/kp` that found `worktrees`, and could not read `unreadable`.
+fn searched(worktrees: Vec<FoundWorktree>, unreadable: &str) -> Input {
+    Input::Found {
+        directory: "/git/kp".into(),
+        checkouts: FoundCheckouts {
+            worktrees,
+            unreadable: BTreeMap::from([(unreadable.into(), "Device not configured".into())]),
+            ..FoundCheckouts::default()
+        },
+    }
+}
+
+#[test]
+fn a_factory_whose_directory_cannot_be_read_is_unavailable_and_keeps_what_was_known() {
+    let mut hub = hub_of(vec![authz()], vec![worktree(AUTHZ, "authz")]);
+
+    hub.handle(searched(vec![], "/git/kp"), now());
+    let missing = hub.tree();
+    let refused = hub.handle(
+        end("kp/0.19/authz", End::Remove, IfWorkIsLost::LoseIt),
+        now(),
+    );
+    hub.handle(found(vec![]), now());
+    let back = hub.tree();
+
+    let error = FactoryUnavailable::NotSearched {
+        path: "/git/kp".into(),
+        reason: "Device not configured".into(),
+    };
+    assert_eq!(
+        missing.factories[0].status,
+        FactoryStatus::Unavailable {
+            error: error.clone()
+        }
+    );
+    assert_eq!(
+        in_0_19(&missing).workspaces[0].worktrees,
+        [worktree(AUTHZ, "authz")]
+    );
+    assert_eq!(
+        refused,
+        [Output::Answer {
+            id: ID,
+            answer: Answer::Ended(Err(EndWorkspaceError::Unavailable {
+                factory: "kp".parse().expect("a factory name"),
+                error,
+            })),
+        }]
+    );
+    assert_eq!(back.factories[0].status, FactoryStatus::Ready);
+    assert_eq!(in_0_19(&back).workspaces[0].worktrees, []);
+}
+
+#[test]
+fn what_is_below_a_directory_that_cannot_be_read_stays_known_and_the_rest_is_renewed() {
+    let mut hub = hub_of(
+        vec![authz()],
+        vec![worktree(AUTHZ, "authz"), worktree("/git/kp/old", "old")],
+    );
+
+    hub.handle(
+        searched(vec![worktree("/git/kp/new", "new")], "/git/kp/0.19"),
+        now(),
+    );
+
+    let tree = hub.tree();
+    let kp = &tree.factories[0];
+    assert_eq!(kp.status, FactoryStatus::Ready);
+    assert_eq!(
+        in_0_19(&tree).workspaces[0].worktrees,
+        [worktree(AUTHZ, "authz")]
+    );
+    let paths: Vec<_> = kp
+        .contents
+        .discovered
+        .iter()
+        .map(|it| it.worktree.path.as_path())
+        .collect();
+    assert_eq!(paths, [Path::new("/git/kp/new")]);
 }
 
 #[test]

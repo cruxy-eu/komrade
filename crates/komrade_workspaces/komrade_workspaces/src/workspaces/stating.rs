@@ -4,7 +4,7 @@ use chrono::{DateTime, TimeDelta, Utc};
 use komrade_kernel::{FactoryName, WorkspaceAddress};
 
 use super::{
-    Answer, Factory, Kept, Output, Request, StartWorkspaceError, Workspaces, WorkspacesEvent,
+    Answer, Factory, NotReady, Output, Request, StartWorkspaceError, Workspaces, WorkspacesEvent,
 };
 use crate::discovered::{self, WorktreeKind};
 use crate::tree::{Contents, FactoryStatus, FactoryTree, ListedWorkspace, Tree};
@@ -171,12 +171,10 @@ impl Workspaces {
 
 impl Factory {
     fn status(&self) -> FactoryStatus {
-        match &self.kept {
-            Kept::Unavailable { error } => FactoryStatus::Unavailable {
-                error: error.clone(),
-            },
-            Kept::Loaded { .. } if self.is_searched => FactoryStatus::Ready,
-            Kept::Loading | Kept::Loaded { .. } => FactoryStatus::Reading,
+        match self.contents() {
+            Ok(_) => FactoryStatus::Ready,
+            Err(NotReady::Reading) => FactoryStatus::Reading,
+            Err(NotReady::Unavailable { error }) => FactoryStatus::Unavailable { error },
         }
     }
 }

@@ -371,4 +371,12 @@ fn the_errors_say_their_case_and_what_would_be_lost() {
         .expect("written"),
         json!({ "error": "no-name", "path": "/git/kp/104-control" })
     );
+    assert_eq!(
+        serde_json::to_value(AdoptWorktreeError::NotRead {
+            path: "/git/kp/0.19".into(),
+            reason: "Permission denied".into(),
+        })
+        .expect("written"),
+        json!({ "error": "not-read", "path": "/git/kp/0.19", "reason": "Permission denied" })
+    );
 }

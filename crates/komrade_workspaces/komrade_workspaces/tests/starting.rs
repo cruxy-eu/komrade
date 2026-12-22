@@ -113,7 +113,7 @@ fn hub(workspaces: Vec<Workspace>, retired: &[&str], worktrees: Vec<FoundWorktre
             directory: "/git/kp".into(),
             checkouts: FoundCheckouts {
                 worktrees,
-                bare_clones: vec![],
+                ..FoundCheckouts::default()
             },
         },
     );
@@ -477,6 +477,7 @@ fn a_clone_with_no_checkout_is_one_to_share() {
                     path: "/git/kp".into(),
                     origin: RemoteUrl::ssh(&repository(PLATFORM)),
                 }],
+                ..FoundCheckouts::default()
             },
         },
     );
@@ -841,16 +842,20 @@ fn what_cannot_be_started_is_refused_before_anything_is_read() {
 /// `kp`, at `/git/kp`, on the repositories `named`.
 fn kp_on(named: &[&str]) -> Input {
     Input::FactoriesStated {
-        factories: vec![HubFactory {
-            name: kp(),
-            aliases: BTreeSet::new(),
-            directory: Some("/git/kp".into()),
-            repositories: named
-                .iter()
-                .map(|text| text.parse::<NamedRepository>().expect("a repository"))
-                .collect(),
-            default_repositories: BTreeSet::new(),
-        }],
+        factories: vec![kp_with(named)],
+    }
+}
+
+fn kp_with(named: &[&str]) -> HubFactory {
+    HubFactory {
+        name: kp(),
+        aliases: BTreeSet::new(),
+        directory: Some("/git/kp".into()),
+        repositories: named
+            .iter()
+            .map(|text| text.parse::<NamedRepository>().expect("a repository"))
+            .collect(),
+        default_repositories: BTreeSet::new(),
     }
 }
 
@@ -937,14 +942,32 @@ fn a_repository_with_no_clone_is_cloned_while_other_requests_go_on() {
 fn a_clone_comes_from_the_real_url_or_the_form_of_the_other_clones_or_over_ssh() {
     let from = |named: &str, origins: &[&str]| {
         let found = origins.iter().enumerate().map(|(index, origin)| {
-            let path = format!("/elsewhere/{index}");
+            let path = format!("/git/other/{index}");
             FoundWorktree {
                 origin: Some(url(origin)),
                 ..clone(&path, PLATFORM)
             }
         });
-        let mut hub = hub(vec![], &[], found.collect());
-        hears(&mut hub, kp_on(&[named]));
+        let other = HubFactory {
+            name: "other".parse().expect("a factory name"),
+            aliases: BTreeSet::new(),
+            directory: Some("/git/other".into()),
+            repositories: BTreeSet::new(),
+            default_repositories: BTreeSet::new(),
+        };
+        let mut hub = hub(vec![], &[], vec![]);
+        let factories = vec![kp_with(&[named]), other];
+        hears(&mut hub, Input::FactoriesStated { factories });
+        hears(
+            &mut hub,
+            Input::Found {
+                directory: "/git/other".into(),
+                checkouts: FoundCheckouts {
+                    worktrees: found.collect(),
+                    ..FoundCheckouts::default()
+                },
+            },
+        );
         match ask(&mut hub, asking("fix links")).as_slice() {
             [Output::Clone { url, .. }] => url.to_string(),
             other => panic!("not cloned: {other:?}"),

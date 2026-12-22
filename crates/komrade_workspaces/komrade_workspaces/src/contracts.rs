@@ -64,9 +64,14 @@ pub trait Checkouts: Send + Sync {
     /// Every worktree in `directory`, itself among them: the main checkout of a clone, and each linked one. Next to
     /// them, the clones that have no checkout.
     ///
-    /// It looks into no hidden directory, into no checkout and through no symbolic link, and what it cannot read is
-    /// not listed. A worktree that git did not finish is listed as [half made](crate::WorktreeKind::HalfMade).
-    fn find(&self, directory: &Path) -> impl Future<Output = FoundCheckouts> + Send;
+    /// It looks into no hidden directory, into no checkout and through no symbolic link, and lists what it cannot read
+    /// as that. `factories` are the directories of factories in `directory`: one that is not there cannot be read.
+    /// A worktree that git did not finish is listed as [half made](crate::WorktreeKind::HalfMade).
+    fn find(
+        &self,
+        directory: &Path,
+        factories: &[PathBuf],
+    ) -> impl Future<Output = FoundCheckouts> + Send;
 
     /// What a new workspace in the directory `folder` cannot be called: the branches of each of `clones`, and what
     /// is in `folder`, which need not be there.

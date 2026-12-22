@@ -77,7 +77,7 @@ pub(crate) fn tree(tree: &core::Tree) -> api::Tree {
                     core::FactoryStatus::Reading => api::FactoryStatus::Reading,
                     core::FactoryStatus::Ready => api::FactoryStatus::Ready,
                     core::FactoryStatus::Unavailable { error } => api::FactoryStatus::Unavailable {
-                        reason: error.reason.clone(),
+                        reason: unavailable(error.clone()),
                     },
                 },
                 contents: contents(&factory.contents),
@@ -171,6 +171,14 @@ fn worktree(found: &core::FoundWorktree) -> Option<api::Worktree> {
     })
 }
 
+/// Why a factory is unavailable.
+fn unavailable(error: core::FactoryUnavailable) -> String {
+    match error {
+        core::FactoryUnavailable::NotKept { error } => error.reason,
+        error @ core::FactoryUnavailable::NotSearched { .. } => error.to_string(),
+    }
+}
+
 /// `path` for somebody to read, with a mark for what is no text in it.
 fn readable(path: &Path) -> PathBuf {
     path.to_string_lossy().into_owned().into()
@@ -184,7 +192,7 @@ pub(crate) fn start_error(error: core::StartWorkspaceError) -> api::StartWorkspa
         Core::NotLoaded { factory } => Wire::NotLoaded { factory },
         Core::Unavailable { factory, error } => Wire::Unavailable {
             factory,
-            reason: error.reason,
+            reason: unavailable(error),
         },
         Core::NoDirectory { factory } => Wire::NoDirectory { factory },
         Core::NoMachine { machine } => Wire::CannotPlace { machine },
@@ -240,6 +248,10 @@ pub(crate) fn adopt_error(error: core::AdoptError) -> api::AdoptWorktreeError {
         Core::NoWorktree { path } => Wire::UnknownWorktree {
             path: readable(&path),
         },
+        Core::NotRead { path, reason } => Wire::NotRead {
+            path: readable(&path),
+            reason,
+        },
         Core::NoFactory { path } => Wire::NoFactory {
             path: readable(&path),
         },
@@ -250,7 +262,7 @@ pub(crate) fn adopt_error(error: core::AdoptError) -> api::AdoptWorktreeError {
         Core::NotLoaded { factory } => Wire::NotLoaded { factory },
         Core::Unavailable { factory, error } => Wire::Unavailable {
             factory,
-            reason: error.reason,
+            reason: unavailable(error),
         },
         Core::NoFolderName { directory } => Wire::NoFolderName { directory },
         Core::NoName { path } => Wire::NoName {
@@ -272,7 +284,7 @@ pub(crate) fn end_error(error: core::EndWorkspaceError) -> api::EndWorkspaceErro
         Core::NotLoaded { factory } => Wire::NotLoaded { factory },
         Core::Unavailable { factory, error } => Wire::Unavailable {
             factory,
-            reason: error.reason,
+            reason: unavailable(error),
         },
         Core::OnOtherMachine { workspace, machine } => Wire::OnOtherMachine { workspace, machine },
         Core::NoDirectory { factory } => Wire::NoDirectory { factory },

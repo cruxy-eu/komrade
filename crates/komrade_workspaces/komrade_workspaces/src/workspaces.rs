@@ -27,7 +27,7 @@ mod starting;
 mod stating;
 
 use finishing::Resuming;
-use searching::{LookedFor, Search};
+use searching::{LookedFor, Search, Searched};
 use starting::{Held, Making, Starting};
 pub use starting::{StartWorkspace, StartWorkspaceError};
 
@@ -153,9 +153,28 @@ pub enum End {
 struct Factory {
     /// As it was stated last.
     stated: HubFactory,
-    /// Whether its directory was searched since that is what it is. One with none has nothing to search.
-    is_searched: bool,
+    searched: Searched,
     kept: Kept,
+}
+
+/// Why what is in a factory is not known.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum FactoryUnavailable {
+    /// What was kept of it could not be read.
+    #[error("{error}")]
+    NotKept { error: WorkspaceStoreError },
+    /// Its directory, or one around it, could not be searched: its disk may be gone. The next search may.
+    #[error("`{}` cannot be read: {reason}", path.display())]
+    NotSearched { path: PathBuf, reason: String },
+}
+
+/// Why nothing can be done in a factory now.
+enum NotReady {
+    /// Its workspaces are being read, or its directory was not searched yet.
+    Reading,
+    Unavailable {
+        error: FactoryUnavailable,
+    },
 }
 
 /// What was kept of the workspaces of a factory.
@@ -245,7 +264,7 @@ pub enum EndWorkspaceError {
     #[error("the workspaces of the factory `{factory}` are not known: {error}")]
     Unavailable {
         factory: FactoryName,
-        error: WorkspaceStoreError,
+        error: FactoryUnavailable,
     },
     #[error("the workspace `{workspace}` is on the machine `{machine}`")]
     OnOtherMachine {
@@ -300,6 +319,9 @@ pub enum EndWorkspaceError {
 pub enum AdoptError {
     #[error("no worktree was found at `{}`", path.display())]
     NoWorktree { path: PathBuf },
+    /// It may be there: `path` is it, or a directory around it.
+    #[error("`{}` cannot be read: {reason}", path.display())]
+    NotRead { path: PathBuf, reason: String },
     #[error("`{}` is below the directory of no factory", path.display())]
     NoFactory { path: PathBuf },
     #[error("`{}` is the workspace `{workspace}` already", path.display())]
@@ -312,7 +334,7 @@ pub enum AdoptError {
     #[error("the workspaces of the factory `{factory}` are not known: {error}")]
     Unavailable {
         factory: FactoryName,
-        error: WorkspaceStoreError,
+        error: FactoryUnavailable,
     },
     #[error("the directory `{directory}` gives no name of a folder")]
     NoFolderName { directory: String },
@@ -392,7 +414,12 @@ pub enum Output {
     /// Read what was kept of `factory`, and answer with [`Input::Loaded`].
     Load { factory: FactoryName },
     /// Find every worktree in `directory` while everything else goes on, and answer with [`Input::Found`].
-    Search { directory: PathBuf },
+    ///
+    /// `factories` are the directories of factories in it, itself among them, each of which should be there.
+    Search {
+        directory: PathBuf,
+        factories: Vec<PathBuf>,
+    },
     /// Keep `workspace`, and answer with [`Input::Saved`].
     Save { id: RequestId, workspace: Workspace },
     /// Clone `url` to `path` while everything else goes on, and answer with [`Input::Cloned`].
@@ -632,17 +659,18 @@ impl Workspaces {
     }
 
     fn factory_stated(&mut self, stated: HubFactory) -> Option<Output> {
-        let has_none = stated.directory.is_none();
+        let searched = Searched::before(stated.directory.as_deref());
         if let Some(known) = self.factories.get_mut(&stated.name) {
-            known.is_searched &= known.stated.directory == stated.directory;
-            known.is_searched |= has_none;
+            if known.stated.directory != stated.directory {
+                known.searched = searched;
+            }
             known.stated = stated;
             return None;
         }
         let name = stated.name.clone();
         let factory = Factory {
             stated,
-            is_searched: has_none,
+            searched,
             kept: Kept::Loading,
         };
         self.factories.insert(name.clone(), factory);
@@ -988,26 +1016,17 @@ impl Workspaces {
             workspace: address.clone(),
         };
         let factory = self.factories.get(&address.factory).ok_or_else(unknown)?;
-        let workspace = match &factory.kept {
-            Kept::Loading => {
-                return Err(EndWorkspaceError::NotLoaded {
-                    factory: address.factory.clone(),
-                });
-            }
-            // What is at the places of its worktrees may be somebody else's.
-            Kept::Loaded { .. } if !factory.is_searched => {
-                return Err(EndWorkspaceError::NotLoaded {
-                    factory: address.factory.clone(),
-                });
-            }
-            Kept::Unavailable { error } => {
-                return Err(EndWorkspaceError::Unavailable {
-                    factory: address.factory.clone(),
-                    error: error.clone(),
-                });
-            }
-            Kept::Loaded { workspaces, .. } => workspaces.get(address).ok_or_else(unknown)?,
-        };
+        // Before the search, what is at the places of its worktrees may be somebody else's.
+        let (workspaces, _) = factory.contents().map_err(|not_ready| match not_ready {
+            NotReady::Reading => EndWorkspaceError::NotLoaded {
+                factory: address.factory.clone(),
+            },
+            NotReady::Unavailable { error } => EndWorkspaceError::Unavailable {
+                factory: address.factory.clone(),
+                error,
+            },
+        })?;
+        let workspace = workspaces.get(address).ok_or_else(unknown)?;
         if workspace.machine != self.this_machine {
             return Err(EndWorkspaceError::OnOtherMachine {
                 workspace: address.clone(),
@@ -1067,29 +1086,21 @@ impl Workspaces {
         let (factory_name, factory, directory) = self
             .factory_at(path)
             .ok_or_else(|| AdoptError::NoFactory { path: path.into() })?;
+        let (workspaces, retired) = factory.contents().map_err(|not_ready| match not_ready {
+            NotReady::Reading => AdoptError::NotLoaded {
+                factory: factory_name.clone(),
+            },
+            NotReady::Unavailable { error } => AdoptError::Unavailable {
+                factory: factory_name.clone(),
+                error,
+            },
+        })?;
         let worktree = self
             .found
             .worktrees
             .iter()
             .find(|worktree| worktree.path == path && worktree.kind != WorktreeKind::HalfMade)
-            .ok_or_else(|| AdoptError::NoWorktree { path: path.into() })?;
-        let (workspaces, retired) = match &factory.kept {
-            Kept::Loading => {
-                return Err(AdoptError::NotLoaded {
-                    factory: factory_name.clone(),
-                });
-            }
-            Kept::Unavailable { error } => {
-                return Err(AdoptError::Unavailable {
-                    factory: factory_name.clone(),
-                    error: error.clone(),
-                });
-            }
-            Kept::Loaded {
-                workspaces,
-                retired,
-            } => (workspaces, retired),
-        };
+            .ok_or_else(|| self.not_found(path))?;
         if let Some(workspace) = self.workspace_at(path) {
             return Err(AdoptError::Adopted {
                 path: path.into(),
@@ -1137,6 +1148,21 @@ impl Workspaces {
         })
     }
 
+    /// Why no worktree is known at `path`: there is none, or it could not be read.
+    fn not_found(&self, path: &Path) -> AdoptError {
+        let broken = self.found.broken.get_key_value(path);
+        let unread = broken
+            .map(|(path, reason)| (path.as_path(), reason.as_str()))
+            .or_else(|| self.found.unreadable_at(path));
+        match unread {
+            Some((path, reason)) => AdoptError::NotRead {
+                path: path.into(),
+                reason: reason.into(),
+            },
+            None => AdoptError::NoWorktree { path: path.into() },
+        }
+    }
+
     /// The factory with the deepest directory around `path`, and where `path` is below it.
     fn factory_at(&self, path: &Path) -> Option<(&FactoryName, &Factory, WorkspaceDir)> {
         self.factories
@@ -1167,6 +1193,43 @@ impl Workspaces {
 }
 
 impl Factory {
+    /// Its workspaces, and the addresses that are not used again, once both what was kept and what is in its directory
+    /// are known.
+    fn contents(
+        &self,
+    ) -> Result<
+        (
+            &BTreeMap<WorkspaceAddress, Workspace>,
+            &BTreeSet<WorkspaceAddress>,
+        ),
+        NotReady,
+    > {
+        let (workspaces, retired) = match &self.kept {
+            Kept::Loading => return Err(NotReady::Reading),
+            Kept::Unavailable { error } => {
+                return Err(NotReady::Unavailable {
+                    error: FactoryUnavailable::NotKept {
+                        error: error.clone(),
+                    },
+                });
+            }
+            Kept::Loaded {
+                workspaces,
+                retired,
+            } => (workspaces, retired),
+        };
+        match &self.searched {
+            Searched::Whole => Ok((workspaces, retired)),
+            Searched::NotYet => Err(NotReady::Reading),
+            Searched::Unreadable { path, reason } => Err(NotReady::Unavailable {
+                error: FactoryUnavailable::NotSearched {
+                    path: path.clone(),
+                    reason: reason.clone(),
+                },
+            }),
+        }
+    }
+
     /// Whether its directory is `directory`, or below it.
     fn is_in(&self, directory: &Path) -> bool {
         let own = self.stated.directory.as_deref();
