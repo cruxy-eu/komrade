@@ -1,0 +1,95 @@
+//! Everything that is known of the workspaces of a hub, as one tree.
+
+use std::path::PathBuf;
+
+use komrade_kernel::{FactoryName, FolderName};
+
+use crate::contracts::WorkspaceStoreError;
+use crate::discovered::{Discovered, FoundWorktree};
+use crate::workspace::Workspace;
+
+/// Every factory with what is in it, and the worktrees that are in none.
+///
+/// It is always whole, so the last one says everything that any before it said.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Tree {
+    /// By name.
+    pub factories: Vec<FactoryTree>,
+    /// The worktrees below the directory of no factory, by path.
+    pub outside: Vec<FoundWorktree>,
+}
+
+/// One factory, with everything in it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FactoryTree {
+    pub name: FactoryName,
+    pub status: FactoryStatus,
+    pub contents: Contents,
+}
+
+/// How much is known of a factory. What is missing from one that is not [ready](Self::Ready) may be there all the same.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FactoryStatus {
+    /// Its workspaces are being read, or its directory was not searched yet.
+    Reading,
+    Ready,
+    /// What was kept of it could not be read.
+    Unavailable {
+        error: WorkspaceStoreError,
+    },
+}
+
+/// What is directly in a factory, or in one folder of it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Contents {
+    /// By name, the archived ones among them.
+    pub workspaces: Vec<ListedWorkspace>,
+    /// By path. One whose directories give no names of folders is in the factory itself.
+    pub discovered: Vec<Discovered>,
+    /// By name. None is empty.
+    pub folders: Vec<Folder>,
+}
+
+/// A folder of a factory, with everything in it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Folder {
+    pub name: FolderName,
+    pub contents: Contents,
+}
+
+/// A workspace, with what is known of it and not kept.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListedWorkspace {
+    pub workspace: Workspace,
+    /// Where it is on this machine. None when it is on another, or its factory has no directory here.
+    pub directory: Option<PathBuf>,
+    /// What the last search found where its worktrees are.
+    pub worktrees: Vec<FoundWorktree>,
+    /// Why the last try did not finish what is [unfinished](Workspace::unfinished) of it. A daemon that starts knows of
+    /// none.
+    pub not_finished: Option<String>,
+}
+
+impl Contents {
+    /// What is in the folder `folders`, from the top, which is there from now on.
+    pub(crate) fn within(&mut self, folders: &[FolderName]) -> &mut Contents {
+        let Some((first, rest)) = folders.split_first() else {
+            return self;
+        };
+        let at = match self
+            .folders
+            .binary_search_by(|folder| folder.name.cmp(first))
+        {
+            Ok(at) => at,
+            Err(at) => {
+                let folder = Folder {
+                    name: first.clone(),
+                    contents: Contents::default(),
+                };
+                self.folders.insert(at, folder);
+                at
+            }
+        };
+        self.folders[at].contents.within(rest)
+    }
+}

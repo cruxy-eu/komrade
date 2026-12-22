@@ -20,12 +20,16 @@ fn now() -> DateTime<Utc> {
 }
 
 trait Hears {
+    /// What follows from `input`, but for the tree, which `tests/tree.rs` looks at.
     fn hears(&mut self, input: Input) -> Vec<Output>;
 }
 
 impl Hears for Workspaces {
     fn hears(&mut self, input: Input) -> Vec<Output> {
-        self.handle(input, now())
+        let mut outputs = self.handle(input, now());
+        outputs
+            .retain(|output| !matches!(output, Output::Emit(WorkspacesEvent::TreeStated { .. })));
+        outputs
     }
 }
 
@@ -78,6 +82,7 @@ fn stated(factory: &str, directory: &str) -> Input {
     Input::FactoryStated {
         factory: HubFactory {
             name: name(factory),
+            aliases: BTreeSet::new(),
             directory: Some(directory.into()),
             repositories: BTreeSet::new(),
             default_repositories: BTreeSet::new(),

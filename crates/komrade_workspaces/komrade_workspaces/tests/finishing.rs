@@ -24,8 +24,11 @@ fn now() -> DateTime<Utc> {
     DateTime::from_timestamp(1_900_000_000, 0).expect("a moment")
 }
 
+/// What follows from `input`, but for the tree, which `tests/tree.rs` looks at.
 fn hears(hub: &mut Workspaces, input: Input) -> Vec<Output> {
-    hub.handle(input, now())
+    let mut outputs = hub.handle(input, now());
+    outputs.retain(|output| !matches!(output, Output::Emit(WorkspacesEvent::TreeStated { .. })));
+    outputs
 }
 
 fn kp() -> FactoryName {
@@ -112,31 +115,47 @@ fn going(if_work_is_lost: IfWorkIsLost) -> Workspace {
 /// The hub of a daemon that starts, where `kp`, at `/git/kp`, has `kept`, and has yet to search its directory.
 fn starts(kept: &[Workspace]) -> Workspaces {
     let mut hub = Workspaces::new(laptop(), BranchNaming::default());
-    let factory = HubFactory {
+    declare(&mut hub, kept);
+    hub
+}
+
+/// `kp`, with its `directory` on this machine.
+fn kp_in(directory: Option<&str>) -> HubFactory {
+    HubFactory {
         name: kp(),
-        directory: Some("/git/kp".into()),
+        aliases: BTreeSet::new(),
+        directory: directory.map(Into::into),
         repositories: BTreeSet::new(),
         default_repositories: BTreeSet::new(),
-    };
-    hears(&mut hub, Input::FactoryStated { factory });
+    }
+}
+
+/// `kp` is declared, at `/git/kp`, and has `kept`.
+fn declare(hub: &mut Workspaces, kept: &[Workspace]) {
+    let factory = kp_in(Some("/git/kp"));
+    hears(hub, Input::FactoryStated { factory });
     let loaded = Ok(KeptWorkspaces {
         workspaces: kept.to_vec(),
         retired: BTreeSet::new(),
     });
     let factory = kp();
-    hears(&mut hub, Input::Loaded { factory, loaded });
-    hub
+    hears(hub, Input::Loaded { factory, loaded });
 }
 
 /// The hub of a daemon that started, and found the clones and `worktrees`.
 fn hub(kept: &[Workspace], worktrees: Vec<FoundWorktree>) -> Workspaces {
     let mut hub = starts(kept);
+    search(&mut hub, worktrees);
+    hub
+}
+
+/// The search finds the clones and `worktrees`.
+fn search(hub: &mut Workspaces, worktrees: Vec<FoundWorktree>) {
     let checkouts = FoundCheckouts {
         worktrees: clones().into_iter().chain(worktrees).collect(),
         bare_clones: vec![],
     };
-    hears(&mut hub, Input::Found { checkouts });
-    hub
+    hears(hub, Input::Found { checkouts });
 }
 
 fn finish(hub: &mut Workspaces, workspace: &str) -> Vec<Output> {
@@ -817,4 +836,84 @@ fn what_was_cut_off_is_listed_once_its_directory_was_searched_and_until_it_was_t
         "{other:?}"
     );
     assert_eq!(unfinished(&hub), Vec::<String>::new());
+}
+
+#[test]
+fn a_request_that_comes_before_the_search_leaves_what_was_cut_off_to_be_finished_as_it_was_asked_for()
+ {
+    let forced = going(IfWorkIsLost::LoseIt);
+    let refused = [answer(Answer::Ended(Err(EndWorkspaceError::NotLoaded {
+        factory: kp(),
+    })))];
+
+    for request in [
+        Request::End {
+            workspace: at("kp/fix-links"),
+            how: End::Archive,
+            if_work_is_lost: IfWorkIsLost::Refuse,
+        },
+        Request::Finish {
+            workspace: at("kp/fix-links"),
+        },
+    ] {
+        let mut hub = starts(std::slice::from_ref(&forced));
+        let early = hears(&mut hub, Input::Asked { id: ID, request });
+        search(&mut hub, vec![links_worktree(PLATFORM, "fix/links")]);
+        let listed = unfinished(&hub);
+        finish(&mut hub, "kp/fix-links");
+        let goes_on = work_read(&mut hub, vec![work_at_links("fix/links", 1)]);
+
+        assert_eq!(early, refused);
+        assert_eq!(listed, ["kp/fix-links"]);
+        assert_eq!(
+            goes_on,
+            [Output::Save {
+                id: ID,
+                workspace: forced.clone(),
+            }]
+        );
+    }
+}
+
+#[test]
+fn an_end_that_is_refused_before_anything_was_tried_leaves_what_was_cut_off_as_it_is() {
+    let forced = going(IfWorkIsLost::LoseIt);
+    let mut hub = starts(std::slice::from_ref(&forced));
+    let factory = kp_in(None);
+    hears(&mut hub, Input::FactoryStated { factory });
+    search(&mut hub, vec![]);
+
+    let request = Request::End {
+        workspace: at("kp/fix-links"),
+        how: End::Remove,
+        if_work_is_lost: IfWorkIsLost::Refuse,
+    };
+    let refused = hears(&mut hub, Input::Asked { id: ID, request });
+
+    assert_eq!(
+        refused,
+        [answer(Answer::Ended(Err(EndWorkspaceError::NoDirectory {
+            factory: kp(),
+        })))]
+    );
+    assert_eq!(unfinished(&hub), ["kp/fix-links"]);
+    assert_eq!(hub.of_factory(&kp()).collect::<Vec<_>>(), [&forced]);
+}
+
+#[test]
+fn a_factory_that_comes_back_has_nothing_tried_a_second_time() {
+    let making = links(&[PLATFORM], Some(Unfinished::Making));
+    let mut hub = hub(
+        std::slice::from_ref(&making),
+        vec![links_worktree(DOCS, "main")],
+    );
+
+    finish(&mut hub, "kp/fix-links");
+    hears(&mut hub, Input::FactoryGone { name: kp() });
+    declare(&mut hub, std::slice::from_ref(&making));
+    search(&mut hub, vec![links_worktree(DOCS, "main")]);
+
+    assert_eq!(unfinished(&hub), Vec::<String>::new());
+    let listed = hub.listed(&making);
+    assert!(listed.not_finished.is_some(), "{listed:?}");
 }

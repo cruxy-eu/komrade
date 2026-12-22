@@ -15,7 +15,7 @@ An event is a fact that a feature states: something that happened in it.
 | Feature | Events, for example |
 |---|---|
 | `fleet` | `FactoryDeclared`, `FactoryChanged` and `FactoryRemoved`, with the factory: `FleetEvent` in `komrade_fleet`, built in [step A3](../plan.md#a3-the-fleet-of-one). Later `MachineJoined`, and `MachineStoppedAnswering`, with since when. |
-| `workspaces` | `WorkspacePlaced`, with its machine. `WorkspaceMade`, on its machine, with its directory and what its first session is started with. `WorkspaceArchived`, `WorkspaceRemoved`. |
+| `workspaces` | `WorkspacePlaced`, with its machine. `WorkspaceMade`, on its machine, with its directory and what its first session is started with. `WorkspaceArchived`, `WorkspaceRemoved`. `TreeStated`: every factory with what is in it, [whole](#the-tree-is-stated-whole). |
 | `sessions` | `SessionStarted`, with its place. `SessionEnded`. `SessionStatusChanged`, with the status it left and the one it has, where that matters: its agent stopped, or it waits for me. `SessionsStated`: the sessions of this machine, whole, each with its place and its status. |
 | `walkie-talkie` | `MessageSent`, with its sender, its recipient, its type and its safehouse, and never its text. `MessageArrived`, in a mailbox that this daemon keeps. `MessageDelivered`, to the agent of its recipient. |
 | `orchestration` | `TaskReady`. `DispatchEnded`, with its outcome. `GateOpened`. `GateResolved`. |
@@ -173,6 +173,19 @@ Whatever states something states the whole of it, with its moment.
 Whoever takes it holds the newest: the same set twice changes nothing, and an older one that arrives after a newer one is left out.
 So a stream or a bus may deliver twice, or late, and nothing is made twice.
 
+### The tree is stated whole
+
+`TreeStated` holds every factory, its folders, its workspaces and its discovered worktrees, and the worktrees outside every factory, each time any of it is another one.
+
+- **A later statement makes up for one that was missed.**
+  It says everything that the one before it said, and what is gone is not in it.
+  A listener therefore acts on what the tree is, and never on how it differs from the last one it heard.
+- **Each has a later moment than the one before**, also when the clock of the machine was set back, so a listener may leave out what is not later than what it has.
+- **Each factory says whether it is known**: it is still being read, it is there, or it cannot be read.
+  A workspace that is missing from a factory that is not known is not gone.
+- **It is stated when the daemon starts, with every factory in it**, also when there is none.
+- **The last statement is never the one that is missed**: the bus drops the oldest for a listener that falls behind.
+
 ## The bus
 
 The bus of a daemon carries one enum, `FeatureEvent`, with a variant for each feature that holds that feature's events.
@@ -206,7 +219,7 @@ Every other event goes to the journal, or to nobody.
 
 | Event | Of | Becomes an input of | So that |
 |---|---|---|---|
-| The tree of a factory changed | `workspaces` | `review` | Review hears the branches of each workspace and their heads, as `BranchesStated`, and its inbox states a row for each workspace, with the branches of its stack. This replaces the daemon's own `CheckoutReporter`. |
+| `TreeStated`: the tree of the factories changed | `workspaces` | `review` | Review hears the branches of each workspace and their heads, as `BranchesStated`, and its inbox states a row for each workspace, with the branches of its stack. This replaces the daemon's own `CheckoutReporter`. |
 | `SessionsStated`: the sessions of this machine changed | `sessions` | `review` | Its inbox lists each session under the row of its workspace, with its agent and its status, and works out the [roll-up](../domains/sessions.md#status) of the workspace. A free session is listed apart. Review hears nothing of it: a session names no branch. |
 | `WorkspaceMade`, with a first session | `workspaces` | `sessions` | The machine of the workspace starts that session in its directory, with the agent, the model and the brief it names. |
 | `WorkspaceArchived`, `WorkspaceRemoved` | `workspaces` | `sessions` | The sessions of the workspace end. |

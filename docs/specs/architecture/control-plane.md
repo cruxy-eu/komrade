@@ -21,7 +21,8 @@ It brings its own operations, its own errors and its own live state.
 |---|---|---|
 | `review` | Changes, stacks, the inbox, marks and content, and later my reviews. See [review on the control plane](#review-on-the-control-plane). | First. |
 | `fleet` | The fleet directory, and the factories declared in it. See [the features](#the-features). | The factories of one machine are built, in [step A3](../plan.md#a3-the-fleet-of-one). |
-| `workspaces`, `walkie-talkie`, `orchestration`, `komrades`, `journal` | The rest of komrade. See [the features](#the-features). | With the phases of [the plan](../plan.md). |
+| `workspaces` | The tree of every factory, and starting, adopting, archiving and removing a workspace. See [workspaces on the control plane](#workspaces-on-the-control-plane). | Its crates are built, and no daemon mounts it yet: [step A5](../plan.md#a5-the-feature-and-the-host). |
+| `walkie-talkie`, `orchestration`, `komrades`, `journal` | The rest of komrade. See [the features](#the-features). | With the phases of [the plan](../plan.md). |
 | `sessions` | The sessions of a machine, the agents in them and their status, and the terminal of each. Today: opening a session in my terminal. See [sessions](#sessions). | `open-session` is built, and the rest comes with phases A and B. |
 
 - **The plumbing is shared, and knows no feature.**
@@ -569,6 +570,61 @@ GET /api/review/subjects/change/stream?repository=github.com%2Fcruxy-eu%2Fkomrad
 The live stream is not the [event bus](events.md).
 The stream carries review's state to its clients, and the bus carries what happened between features inside the daemon.
 
+## Workspaces on the control plane
+
+`komrade_workspaces_api` holds what [workspaces](../domains/workspaces.md) say over the control plane.
+
+### The operations of workspaces
+
+| Operation | Does | Error |
+|---|---|---|
+| `start-workspace` | Starts a workspace in a factory, or in a folder of it, from a prompt. It answers once the worktrees are made, which takes minutes when a repository is cloned first. | What cannot be started, and why. `not-started` left nothing, and after `not-finished` the workspace is there and unfinished. |
+| `adopt-worktree` | Makes a discovered worktree, by its path, a workspace, under the name I set or the proposed one. | What cannot be adopted, and why: a name that is taken, a path that gives no name. |
+| `archive-workspace` | Removes the worktrees of a workspace, and keeps its branches and its record. | `work-would-be-lost`, with each worktree that holds such work, or `not-ended`. |
+| `remove-workspace` | Removes the worktrees and the record. | The same. |
+
+```json
+{ "operation": "start-workspace", "factory": "kp", "folders": ["0.19"], "prompt": "Fix the inbox", "placement": "anywhere" }
+{ "operation": "remove-workspace", "workspace": "kp/0.19/fix-inbox", "if_work_is_lost": "lose-it" }
+{ "error": "work-would-be-lost", "workspace": "kp/0.19/fix-inbox", "worktrees": [
+    { "path": "/git/kp/0.19/fix-inbox", "uncommitted": 2, "unpushed": 0, "holds": "/git/kp/0.19/fix-inbox/target/other" }] }
+```
+
+- **Each is answered with the workspace**, as the live state says it, and a removed one as it was last.
+- **An alias of a factory finds it** wherever an operation names a factory or a workspace.
+- **Archiving and removing refuse when work would be lost**, unless `if_work_is_lost` says `lose-it`.
+  `holds` is another git repository in a directory that git ignores.
+- **An operation goes on when its client stops waiting**, and the live state says what comes of it.
+
+### The live state of workspaces
+
+The live state is the tree of every factory that the daemon is the hub of.
+
+```json
+{ "factories": [
+    { "name": "kp", "status": "ready", "workspaces": [],
+      "discovered": [{ "path": "/git/kp/main", "kind": "clone", "repository": "github.com/cymo-eu/kp", "branch": "main", "proposed": "kp/main" }],
+      "folders": [{ "name": "0.19", "discovered": [], "folders": [], "workspaces": [
+        { "address": "kp/0.19/authz", "title": "Fix authz", "placement": "anywhere", "machine": "laptop", "directory": "/git/kp/0.19/authz",
+          "repositories": [{ "repository": "github.com/cymo-eu/kp", "branches": ["authz"] }],
+          "worktrees": [{ "path": "/git/kp/0.19/authz", "kind": "linked", "repository": "github.com/cymo-eu/kp", "branch": "authz" }],
+          "unfinished": { "work": "removing", "reason": "…" } }] }] }],
+  "outside": [] }
+```
+
+| Message | Says |
+|---|---|
+| `factory-changed` | What one factory is now, whole: its status, its workspaces, its discovered worktrees and its folders. |
+| `factory-removed` | The factory is not in the tree any more. |
+| `outside-changed` | The worktrees below the directory of no factory, every one. |
+
+- **The `status` of a factory is `reading`, `ready` or `unavailable`**, the last with why.
+- **`repositories` is what was kept, and `worktrees` what was found.**
+  A worktree that I deleted by hand is not in it.
+- **`archived_at` is on an archived workspace**, which a client leaves out of its list.
+- **`unfinished` says what is being done to the worktrees**: `making`, `archiving` or `removing`, with a `reason` once a try failed.
+- **What a factory is, its aliases, its hub and its directory, `fleet` says**, and not this.
+
 ## The features
 
 Every feature of the target, with the group of its crates under `crates/`.
@@ -577,7 +633,7 @@ Each has the same parts: a sans-IO core, its `api`, its `server` and its `client
 | Feature | Crates | Mounted on | Live state | Subjects | Operations, for example |
 |---|---|---|---|---|---|
 | `fleet` | `komrade_fleet` | Every daemon | The [fleet directory](../domains/fleet.md#the-fleet-directory), with what each machine last said and since when. Built: this machine and the factories. | None. | Built: `declare-factory`, `change-factory`, `remove-factory`. Later `pair`, `add`, `remove`, `declare-komrade` |
-| `workspaces` | `komrade_workspaces` | The hub of a factory, and the machine of a workspace for its directory and its worktrees | The tree of every factory: its workspaces, their stacks and their worktrees. | None. | `start`, `adopt`, `archive`, `remove` |
+| `workspaces` | `komrade_workspaces` | The hub of a factory, and the machine of a workspace for its directory and its worktrees | The tree of every factory: its workspaces, their stacks and their worktrees. | None. | `start-workspace`, `adopt-worktree`, `archive-workspace`, `remove-workspace` |
 | `sessions` | `komrade_sessions` | Every machine, for the sessions it runs. A hub follows it on the machines of its workspaces. | The sessions of the machine: each with its place, its name, whether it is live, its agent and its status. | `terminal`: the terminal of one session, its bytes out and my keys and its size in. | `start-session`, `open-session`, `end-session`, `rename-session`, `start-agent`, `report` |
 | `walkie-talkie` | `komrade_walkie_talkie` | The hub of a factory, and the home of a Komrade | The mailbox of the actor who follows: for me, what waits for me. | `safehouse`: one safehouse, with its messages. | `send`, `reply`, `check`, `ask` |
 | `orchestration` | `komrade_orchestration` | The hub of a factory | The missions of the factory, and the gates that wait. | `board`: the board of one factory, its tasks in columns. | `start-mission`, `add-task`, `dispatch`, `report-done`, `resolve-gate` |

@@ -8,6 +8,7 @@ use kibernetika_apimachinery::{Finalizer, ObjectMeta, Resource};
 use komrade_kernel::{BranchName, MachineName, Repository, WorkspaceAddress};
 
 use crate::contracts::IfWorkIsLost;
+use crate::workspaces::End;
 
 /// One directory on one machine for one piece of work.
 ///
@@ -101,6 +102,23 @@ impl Workspace {
     /// Whether its worktrees are to go, and that was not finished.
     pub fn is_ending(&self) -> bool {
         self.metadata.is_deleted() || matches!(self.unfinished, Some(Unfinished::Ending { .. }))
+    }
+
+    /// How it ends, when its worktrees are to go.
+    pub fn how_it_ends(&self) -> Option<End> {
+        if !self.is_ending() {
+            None
+        } else if self.archived_at.is_some() && !self.metadata.is_deleted() {
+            Some(End::Archive)
+        } else {
+            Some(End::Remove)
+        }
+    }
+
+    /// Whether there can be worktrees of it. Once it was archived there are none, and one that is made at their place
+    /// since is somebody's.
+    pub fn may_have_worktrees(&self) -> bool {
+        self.archived_at.is_none() || self.unfinished.is_some()
     }
 
     /// Whether its directory holds a worktree for each of its repositories, and is none itself.

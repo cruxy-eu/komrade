@@ -1,0 +1,18 @@
+[package]
+name = "komrade_workspaces_api"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "What workspaces say over komrade's control plane: their operations, and the tree of every factory as live state"
+
+[dependencies]
+chrono.workspace = true
+komrade_control_api.workspace = true
+komrade_kernel.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

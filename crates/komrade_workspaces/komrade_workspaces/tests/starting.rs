@@ -20,11 +20,12 @@ const PLATFORM: &str = "github.com/acme/platform";
 const DOCS: &str = "github.com/acme/docs";
 const ID: RequestId = RequestId::new(1);
 
+/// What follows from `input`, but for the tree, which `tests/tree.rs` looks at.
 fn hears(hub: &mut Workspaces, input: Input) -> Vec<Output> {
-    hub.handle(
-        input,
-        DateTime::from_timestamp(1_900_000_000, 0).expect("a moment"),
-    )
+    let now = DateTime::from_timestamp(1_900_000_000, 0).expect("a moment");
+    let mut outputs = hub.handle(input, now);
+    outputs.retain(|output| !matches!(output, Output::Emit(WorkspacesEvent::TreeStated { .. })));
+    outputs
 }
 
 fn kp() -> FactoryName {
@@ -89,6 +90,7 @@ fn hub(workspaces: Vec<Workspace>, retired: &[&str], worktrees: Vec<FoundWorktre
         Input::FactoryStated {
             factory: HubFactory {
                 name: kp(),
+                aliases: BTreeSet::new(),
                 directory: Some("/git/kp".into()),
                 repositories: BTreeSet::new(),
                 default_repositories: BTreeSet::new(),
@@ -839,6 +841,7 @@ fn kp_on(named: &[&str]) -> Input {
     Input::FactoryStated {
         factory: HubFactory {
             name: kp(),
+            aliases: BTreeSet::new(),
             directory: Some("/git/kp".into()),
             repositories: named
                 .iter()
@@ -1087,12 +1090,15 @@ fn a_workspace_that_waited_for_a_clone_is_looked_at_anew() {
         Input::FactoryStated {
             factory: HubFactory {
                 name: kp(),
+                aliases: BTreeSet::new(),
                 directory: Some("/work".into()),
                 repositories: BTreeSet::new(),
                 default_repositories: BTreeSet::new(),
             },
         },
     );
+    let checkouts = FoundCheckouts::default();
+    hears(&mut moved, Input::Found { checkouts });
     assert_eq!(
         hears(&mut moved, main()),
         [refusal(
@@ -1339,6 +1345,7 @@ fn a_workspace_takes_the_default_set_when_no_repository_is_named() {
             Input::FactoryStated {
                 factory: HubFactory {
                     name: kp(),
+                    aliases: BTreeSet::new(),
                     directory: Some("/git/kp".into()),
                     repositories: BTreeSet::new(),
                     default_repositories: default_set
@@ -1374,6 +1381,7 @@ fn a_repository_that_is_in_the_default_set_alone_is_cloned_from_the_url_there() 
         Input::FactoryStated {
             factory: HubFactory {
                 name: kp(),
+                aliases: BTreeSet::new(),
                 directory: Some("/git/kp".into()),
                 repositories: BTreeSet::new(),
                 default_repositories: BTreeSet::from([port.parse().expect("a repository")]),

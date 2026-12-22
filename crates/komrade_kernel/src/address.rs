@@ -41,7 +41,10 @@ pub enum Address {
 
 /// The address of a workspace, which is its identity: its factory, the folders it is in, the outermost first, and
 /// its name, unique in the last of them. `komrade/fix-inbox` is in no folder, and `kp/0.19/main` in `0.19`.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+///
+/// Its text is the one it has as an [`Address`], also in its serde form.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
 pub struct WorkspaceAddress {
     pub factory: FactoryName,
     pub folders: Vec<FolderName>,
@@ -164,6 +167,31 @@ impl From<Address> for String {
     }
 }
 
+impl FromStr for WorkspaceAddress {
+    type Err = AddressError;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        if text.is_empty() {
+            return Err(AddressError::Empty);
+        }
+        workspace_at(text, text)
+    }
+}
+
+impl TryFrom<String> for WorkspaceAddress {
+    type Error = AddressError;
+
+    fn try_from(text: String) -> Result<Self, Self::Error> {
+        text.parse()
+    }
+}
+
+impl From<WorkspaceAddress> for String {
+    fn from(address: WorkspaceAddress) -> Self {
+        address.to_string()
+    }
+}
+
 impl fmt::Display for Address {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -258,6 +286,30 @@ mod tests {
             assert_eq!(json, format!("\"{text}\""));
             assert_eq!(serde_json::from_str::<Address>(&json).unwrap(), address);
         }
+    }
+
+    #[test]
+    fn the_address_of_a_workspace_is_read_alone() {
+        let main = workspace("kp", &["0.19"], "main");
+
+        assert_eq!("kp/0.19/main".parse(), Ok(main.clone()));
+        let json = serde_json::to_string(&main).unwrap();
+        assert_eq!(json, "\"kp/0.19/main\"");
+        assert_eq!(
+            serde_json::from_str::<WorkspaceAddress>(&json).unwrap(),
+            main
+        );
+        assert_eq!("".parse::<WorkspaceAddress>(), Err(AddressError::Empty));
+        assert_eq!(
+            "yuri".parse::<WorkspaceAddress>(),
+            Err(AddressError::NoFactory {
+                text: "yuri".into()
+            })
+        );
+        assert!(matches!(
+            "claude@kp/0.19/main".parse::<WorkspaceAddress>(),
+            Err(AddressError::Factory { .. })
+        ));
     }
 
     #[test]

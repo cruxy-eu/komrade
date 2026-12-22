@@ -1,0 +1,317 @@
+//! The workspaces as they travel: each type of `komrade_workspaces` that the feature shows, as the wire's.
+
+use std::path::{Path, PathBuf};
+
+use komrade_workspaces::{self as core, End, Request};
+use komrade_workspaces_api::{
+    self as api, AdoptWorktree, ArchiveWorkspace, RemoveWorkspace, StartWorkspace,
+    WorkspacesOperation,
+};
+
+pub(crate) fn request(operation: WorkspacesOperation) -> Request {
+    match operation {
+        WorkspacesOperation::StartWorkspace(StartWorkspace {
+            factory,
+            folders,
+            prompt,
+            name,
+            repositories,
+            base,
+            parent,
+            placement,
+            first_session,
+        }) => Request::Start(core::StartWorkspace {
+            factory,
+            folders,
+            prompt,
+            name,
+            repositories,
+            base,
+            parent,
+            placement: match placement {
+                api::Placement::Anywhere => core::Placement::Anywhere,
+                api::Placement::Machine(machine) => core::Placement::Machine { machine },
+            },
+            first_session: first_session.map(|session| match session {
+                api::FirstSession::Shell => core::FirstSession::Shell,
+            }),
+        }),
+        WorkspacesOperation::AdoptWorktree(AdoptWorktree { path, name }) => {
+            Request::Adopt { path, name }
+        }
+        WorkspacesOperation::ArchiveWorkspace(ArchiveWorkspace {
+            workspace,
+            if_work_is_lost,
+        }) => Request::End {
+            workspace,
+            how: End::Archive,
+            if_work_is_lost: if_work_is_lost_of(if_work_is_lost),
+        },
+        WorkspacesOperation::RemoveWorkspace(RemoveWorkspace {
+            workspace,
+            if_work_is_lost,
+        }) => Request::End {
+            workspace,
+            how: End::Remove,
+            if_work_is_lost: if_work_is_lost_of(if_work_is_lost),
+        },
+    }
+}
+
+fn if_work_is_lost_of(asked: api::IfWorkIsLost) -> core::IfWorkIsLost {
+    match asked {
+        api::IfWorkIsLost::Refuse => core::IfWorkIsLost::Refuse,
+        api::IfWorkIsLost::LoseIt => core::IfWorkIsLost::LoseIt,
+    }
+}
+
+/// The live state.
+pub(crate) fn tree(tree: &core::Tree) -> api::Tree {
+    api::Tree {
+        factories: tree
+            .factories
+            .iter()
+            .map(|factory| api::FactoryTree {
+                name: factory.name.clone(),
+                status: match &factory.status {
+                    core::FactoryStatus::Reading => api::FactoryStatus::Reading,
+                    core::FactoryStatus::Ready => api::FactoryStatus::Ready,
+                    core::FactoryStatus::Unavailable { error } => api::FactoryStatus::Unavailable {
+                        reason: error.reason.clone(),
+                    },
+                },
+                contents: contents(&factory.contents),
+            })
+            .collect(),
+        outside: worktrees(&tree.outside),
+    }
+}
+
+fn contents(contents: &core::Contents) -> api::Contents {
+    api::Contents {
+        workspaces: contents.workspaces.iter().map(workspace).collect(),
+        discovered: contents
+            .discovered
+            .iter()
+            .filter_map(|discovered| {
+                Some(api::Discovered {
+                    worktree: worktree(&discovered.worktree)?,
+                    proposed: discovered.proposed.clone(),
+                })
+            })
+            .collect(),
+        folders: contents
+            .folders
+            .iter()
+            .map(|folder| api::Folder {
+                name: folder.name.clone(),
+                contents: self::contents(&folder.contents),
+            })
+            .collect(),
+    }
+}
+
+pub(crate) fn workspace(listed: &core::ListedWorkspace) -> api::Workspace {
+    let kept = &listed.workspace;
+    api::Workspace {
+        address: kept.address.clone(),
+        title: kept.title.clone(),
+        prompt: kept.prompt.clone(),
+        placement: match &kept.placement {
+            core::Placement::Anywhere => api::Placement::Anywhere,
+            core::Placement::Machine { machine } => api::Placement::Machine(machine.clone()),
+        },
+        machine: kept.machine.clone(),
+        directory: listed.directory.as_deref().map(readable),
+        parent: kept.parent.clone(),
+        first_session: kept.first_session.map(|session| match session {
+            core::FirstSession::Shell => api::FirstSession::Shell,
+        }),
+        repositories: kept
+            .repositories
+            .iter()
+            .map(|touched| api::WorkspaceRepository {
+                repository: touched.repository.clone(),
+                branches: touched.branches.clone(),
+                base: touched.base.clone(),
+            })
+            .collect(),
+        worktrees: worktrees(&listed.worktrees),
+        archived_at: kept.archived_at,
+        unfinished: unfinished_work(kept).map(|work| api::Unfinished {
+            work,
+            reason: listed.not_finished.clone(),
+        }),
+    }
+}
+
+fn unfinished_work(workspace: &core::Workspace) -> Option<api::UnfinishedWork> {
+    match workspace.how_it_ends() {
+        Some(End::Archive) => Some(api::UnfinishedWork::Archiving),
+        Some(End::Remove) => Some(api::UnfinishedWork::Removing),
+        None => workspace.unfinished.map(|_| api::UnfinishedWork::Making),
+    }
+}
+
+fn worktrees(found: &[core::FoundWorktree]) -> Vec<api::Worktree> {
+    found.iter().filter_map(worktree).collect()
+}
+
+/// None for a path that is no text: JSON has no form for it, and one that is changed would name something else.
+fn worktree(found: &core::FoundWorktree) -> Option<api::Worktree> {
+    found.path.to_str()?;
+    Some(api::Worktree {
+        path: found.path.clone(),
+        kind: match found.kind {
+            core::WorktreeKind::Clone => api::WorktreeKind::Clone,
+            core::WorktreeKind::Linked | core::WorktreeKind::HalfMade => api::WorktreeKind::Linked,
+        },
+        repository: found.repository().cloned(),
+        branch: found.branch.clone(),
+    })
+}
+
+/// `path` for somebody to read, with a mark for what is no text in it.
+fn readable(path: &Path) -> PathBuf {
+    path.to_string_lossy().into_owned().into()
+}
+
+pub(crate) fn start_error(error: core::StartWorkspaceError) -> api::StartWorkspaceError {
+    use api::StartWorkspaceError as Wire;
+    use core::StartWorkspaceError as Core;
+    match error {
+        Core::NoFactory { factory } => Wire::UnknownFactory { factory },
+        Core::NotLoaded { factory } => Wire::NotLoaded { factory },
+        Core::Unavailable { factory, error } => Wire::Unavailable {
+            factory,
+            reason: error.reason,
+        },
+        Core::NoDirectory { factory } => Wire::NoDirectory { factory },
+        Core::NoMachine { machine } => Wire::CannotPlace { machine },
+        Core::InCheckout { path } => Wire::InCheckout {
+            path: readable(&path),
+        },
+        Core::NoRepository { factory } => Wire::NoRepository { factory },
+        Core::NotOfFactory {
+            repository,
+            factory,
+        } => Wire::NotOfFactory {
+            repository,
+            factory,
+        },
+        Core::NotCloned { machine, error } => Wire::NotCloned {
+            machine,
+            reason: error.to_string(),
+        },
+        Core::SameDirectory { name } => Wire::SameDirectory { name },
+        Core::NoParent { parent, factory } => Wire::UnknownParent { parent, factory },
+        Core::NoBase { branch } => Wire::UnknownBase { branch },
+        Core::NoName => Wire::NoName,
+        Core::NameTaken { workspace } => Wire::NameTaken { workspace },
+        Core::PathTaken { path } => Wire::PathTaken {
+            path: readable(&path),
+        },
+        Core::BranchInTheWay { branch, other } => Wire::BranchInTheWay { branch, other },
+        Core::NotRead { error } => Wire::NotStarted {
+            reason: error.to_string(),
+        },
+        Core::NotKept { error } => Wire::NotStarted {
+            reason: error.to_string(),
+        },
+        // Only what was cut off meets it.
+        elsewhere @ Core::BranchElsewhere { .. } => Wire::NotStarted {
+            reason: elsewhere.to_string(),
+        },
+        Core::NotMade { workspace, error } => Wire::NotFinished {
+            workspace,
+            reason: error.to_string(),
+        },
+        Core::MadeNotKept { workspace, error } => Wire::NotFinished {
+            workspace,
+            reason: error.to_string(),
+        },
+    }
+}
+
+pub(crate) fn adopt_error(error: core::AdoptError) -> api::AdoptWorktreeError {
+    use api::AdoptWorktreeError as Wire;
+    use core::AdoptError as Core;
+    match error {
+        Core::NoWorktree { path } => Wire::UnknownWorktree {
+            path: readable(&path),
+        },
+        Core::NoFactory { path } => Wire::NoFactory {
+            path: readable(&path),
+        },
+        Core::Adopted { path, workspace } => Wire::Adopted {
+            path: readable(&path),
+            workspace,
+        },
+        Core::NotLoaded { factory } => Wire::NotLoaded { factory },
+        Core::Unavailable { factory, error } => Wire::Unavailable {
+            factory,
+            reason: error.reason,
+        },
+        Core::NoFolderName { directory } => Wire::NoFolderName { directory },
+        Core::NoName { path } => Wire::NoName {
+            path: readable(&path),
+        },
+        Core::NameTaken { workspace } => Wire::NameTaken { workspace },
+        Core::BranchTaken { branch, workspace } => Wire::BranchTaken { branch, workspace },
+        Core::NotKept { error } => Wire::NotKept {
+            reason: error.reason,
+        },
+    }
+}
+
+pub(crate) fn end_error(error: core::EndWorkspaceError) -> api::EndWorkspaceError {
+    use api::EndWorkspaceError as Wire;
+    use core::EndWorkspaceError as Core;
+    match error {
+        Core::NoWorkspace { workspace } => Wire::UnknownWorkspace { workspace },
+        Core::NotLoaded { factory } => Wire::NotLoaded { factory },
+        Core::Unavailable { factory, error } => Wire::Unavailable {
+            factory,
+            reason: error.reason,
+        },
+        Core::OnOtherMachine { workspace, machine } => Wire::OnOtherMachine { workspace, machine },
+        Core::NoDirectory { factory } => Wire::NoDirectory { factory },
+        Core::IsClone { workspace, path } => Wire::IsClone {
+            workspace,
+            path: readable(&path),
+        },
+        Core::WorkWouldBeLost {
+            workspace,
+            worktrees,
+        }
+        | Core::HoldsRepository {
+            workspace,
+            worktrees,
+            repository: _,
+        } => Wire::WorkWouldBeLost {
+            workspace,
+            worktrees: worktrees.iter().map(work_to_lose).collect(),
+        },
+        Core::NotRead { workspace, error } => Wire::NotEnded {
+            workspace,
+            reason: error.to_string(),
+        },
+        Core::NotKept { workspace, error } => Wire::NotEnded {
+            workspace,
+            reason: error.to_string(),
+        },
+        Core::WorktreeLeft { workspace, error } => Wire::NotEnded {
+            workspace,
+            reason: error.to_string(),
+        },
+    }
+}
+
+fn work_to_lose(at: &core::WorkAt) -> api::WorkToLose {
+    api::WorkToLose {
+        path: readable(&at.path),
+        uncommitted: at.work.uncommitted,
+        unpushed: at.work.unpushed,
+        holds: at.holds.as_deref().map(readable),
+    }
+}

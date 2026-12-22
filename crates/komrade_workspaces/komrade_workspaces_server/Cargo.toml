@@ -1,0 +1,30 @@
+[package]
+name = "komrade_workspaces_server"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "The one task that owns the workspaces in a daemon, and their feature on komrade's control plane"
+
+# The module that maps workspaces to the wire, and never waits: `cargo xtask sans-io` holds it to that.
+[package.metadata.komrade]
+sans_io_modules = ["wire"]
+
+[dependencies]
+chrono.workspace = true
+komrade_control_api.workspace = true
+komrade_control_server.workspace = true
+komrade_kernel.workspace = true
+komrade_workspaces.workspace = true
+komrade_workspaces_api.workspace = true
+tokio = { workspace = true, features = ["sync", "rt", "macros"] }
+tracing.workspace = true
+
+[dev-dependencies]
+# Every test speaks to the workspaces through their client, as the CLI does.
+komrade_control_client.workspace = true
+komrade_workspaces = { workspace = true, features = ["memory"] }
+komrade_workspaces_client.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["macros", "rt", "net", "time"] }

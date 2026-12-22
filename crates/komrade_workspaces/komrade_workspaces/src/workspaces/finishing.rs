@@ -8,7 +8,7 @@ use komrade_kernel::{BranchName, RemoteUrl, WorkspaceAddress};
 use super::starting::{Making, StartWorkspaceError, name_in, not_within};
 use super::{
     Answer, End, EndWorkspaceError, Ending, Output, Request, RequestId, Step, Workspaces,
-    not_started,
+    not_ended, not_started,
 };
 use crate::contracts::{AtPath, BranchStart, IfWorkIsLost, Taken, WorktreeToMake};
 use crate::discovered::WorktreeKind;
@@ -49,8 +49,9 @@ enum Resume {
 }
 
 impl Workspaces {
-    /// The workspaces of this machine that were cut off before this daemon started, and that nobody asked to finish
-    /// or to end since: each is to be asked for with [`Request::Finish`], once.
+    /// The workspaces of this machine that were cut off before this daemon started, and that it did not begin to finish
+    /// or to end since: each is to be asked for with [`Request::Finish`], once. One is not listed any more from then
+    /// on, unless that request came to its turn when its factory was not searched.
     ///
     /// Those of a factory are known once it was read, and its directory was searched after it was stated.
     /// One that cannot be finished stays [`Unfinished`]: the next daemon lists it again, and it can be ended.
@@ -60,14 +61,21 @@ impl Workspaces {
             .filter(|factory| factory.is_searched)
             .filter_map(|factory| factory.loaded())
             .flat_map(BTreeMap::values)
-            .filter(|workspace| self.cut_off.contains(&workspace.address))
+            .filter(|workspace| {
+                workspace.machine == self.this_machine
+                    && (workspace.unfinished.is_some() || workspace.is_ending())
+                    && !self.begun.contains(&workspace.address)
+            })
     }
 
     pub(super) fn finish(&mut self, id: RequestId, address: WorkspaceAddress) -> Vec<Output> {
-        self.cut_off.remove(&address);
-        let workspace = self
-            .factories
-            .get(&address.factory)
+        let factory = self.factories.get(&address.factory);
+        if factory.is_some_and(|factory| factory.is_searched && factory.loaded().is_some()) {
+            self.asked_about.insert(id, address.clone());
+        } else {
+            self.begun.remove(&address);
+        }
+        let workspace = factory
             .and_then(|factory| factory.loaded()?.get(&address))
             .filter(|workspace| workspace.machine == self.this_machine)
             .cloned();
@@ -76,6 +84,7 @@ impl Workspaces {
                 vec![match self.ending_again(&workspace) {
                     // Also when its work may be lost: what is there now and cannot be read may be somebody's.
                     Ok(ending) => self.read_work(id, ending),
+                    Err(error @ EndWorkspaceError::NotLoaded { .. }) => not_ended(id, error),
                     Err(error) => self.give_up(id, &address, error),
                 }]
             }
@@ -104,12 +113,7 @@ impl Workspaces {
     ///
     /// Its work is read again first, and lost only when that was asked for and each worktree is still the workspace's.
     fn ending_again(&self, workspace: &Workspace) -> Result<Ending, EndWorkspaceError> {
-        let how =
-            if workspace.archived_at.is_some() && workspace.metadata.deletion_timestamp.is_none() {
-                End::Archive
-            } else {
-                End::Remove
-            };
+        let how = workspace.how_it_ends().unwrap_or(End::Remove);
         let if_work_is_lost = match workspace.unfinished {
             Some(Unfinished::Ending { if_work_is_lost }) => if_work_is_lost,
             Some(Unfinished::Making) | None => IfWorkIsLost::Refuse,
@@ -258,13 +262,4 @@ impl Workspaces {
             origins,
         })
     }
-}
-
-/// The addresses of those of `workspaces` that were cut off.
-pub(super) fn cut_off<'a>(
-    workspaces: impl Iterator<Item = &'a Workspace>,
-) -> impl Iterator<Item = WorkspaceAddress> {
-    workspaces
-        .filter(|workspace| workspace.unfinished.is_some() || workspace.is_ending())
-        .map(|workspace| workspace.address.clone())
 }

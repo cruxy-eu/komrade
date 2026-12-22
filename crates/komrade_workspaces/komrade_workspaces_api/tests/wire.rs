@@ -1,0 +1,374 @@
+//! The JSON of workspaces on the control plane, fixed.
+
+use komrade_control_api::{AnyOperation, OperationRequest};
+use komrade_workspaces_api::{
+    AdoptWorktree, AdoptWorktreeError, ArchiveWorkspace, Contents, Discovered, EndWorkspaceError,
+    FactoryStatus, FactoryTree, FirstSession, Folder, IfWorkIsLost, Placement, StartWorkspace,
+    StartWorkspaceError, Tree, TreeChange, Unfinished, UnfinishedWork, WorkToLose, Workspace,
+    WorkspaceRepository, WorkspacesOperation, Worktree, WorktreeKind,
+};
+use serde_json::json;
+
+fn factory(name: &str, status: FactoryStatus, contents: Contents) -> FactoryTree {
+    FactoryTree {
+        name: name.parse().expect("a factory name"),
+        status,
+        contents,
+    }
+}
+
+fn worktree(path: &str, kind: WorktreeKind, branch: &str) -> Worktree {
+    Worktree {
+        path: path.into(),
+        kind,
+        repository: Some("github.com/cymo-eu/kp".parse().expect("a repository")),
+        branch: Some(branch.parse().expect("a branch")),
+    }
+}
+
+fn authz() -> Workspace {
+    Workspace {
+        address: "kp/0.19/authz".parse().expect("an address"),
+        title: "Fix authz".into(),
+        prompt: Some("Fix authz".into()),
+        placement: Placement::Anywhere,
+        machine: "laptop".parse().expect("a machine name"),
+        directory: Some("/git/kp/0.19/authz".into()),
+        parent: Some("kp/main".parse().expect("an address")),
+        first_session: Some(FirstSession::Shell),
+        repositories: vec![WorkspaceRepository {
+            repository: "github.com/cymo-eu/kp".parse().expect("a repository"),
+            branches: vec!["authz".parse().expect("a branch")],
+            base: Some("main".parse().expect("a branch")),
+        }],
+        worktrees: vec![worktree(
+            "/git/kp/0.19/authz",
+            WorktreeKind::Linked,
+            "authz",
+        )],
+        archived_at: None,
+        unfinished: None,
+    }
+}
+
+#[test]
+fn the_tree_is_its_factories_with_their_folders_and_what_is_outside() {
+    let tree = Tree {
+        factories: vec![
+            factory(
+                "gmq",
+                FactoryStatus::Unavailable {
+                    reason: "the disk is full".into(),
+                },
+                Contents::default(),
+            ),
+            factory(
+                "kp",
+                FactoryStatus::Ready,
+                Contents {
+                    workspaces: vec![],
+                    discovered: vec![Discovered {
+                        worktree: worktree("/git/kp/main", WorktreeKind::Clone, "main"),
+                        proposed: Some("kp/main".parse().expect("an address")),
+                    }],
+                    folders: vec![Folder {
+                        name: "0.19".parse().expect("a folder name"),
+                        contents: Contents {
+                            workspaces: vec![authz()],
+                            ..Contents::default()
+                        },
+                    }],
+                },
+            ),
+        ],
+        outside: vec![Worktree {
+            path: "/git/notes".into(),
+            kind: WorktreeKind::Clone,
+            repository: None,
+            branch: None,
+        }],
+    };
+
+    let written = serde_json::to_value(&tree).expect("written");
+
+    assert_eq!(
+        written,
+        json!({
+            "factories": [
+                {
+                    "name": "gmq",
+                    "status": "unavailable",
+                    "reason": "the disk is full",
+                    "workspaces": [],
+                    "discovered": [],
+                    "folders": [],
+                },
+                {
+                    "name": "kp",
+                    "status": "ready",
+                    "workspaces": [],
+                    "discovered": [{
+                        "path": "/git/kp/main",
+                        "kind": "clone",
+                        "repository": "github.com/cymo-eu/kp",
+                        "branch": "main",
+                        "proposed": "kp/main",
+                    }],
+                    "folders": [{
+                        "name": "0.19",
+                        "workspaces": [{
+                            "address": "kp/0.19/authz",
+                            "title": "Fix authz",
+                            "prompt": "Fix authz",
+                            "placement": "anywhere",
+                            "machine": "laptop",
+                            "directory": "/git/kp/0.19/authz",
+                            "parent": "kp/main",
+                            "first_session": "shell",
+                            "repositories": [{
+                                "repository": "github.com/cymo-eu/kp",
+                                "branches": ["authz"],
+                                "base": "main",
+                            }],
+                            "worktrees": [{
+                                "path": "/git/kp/0.19/authz",
+                                "kind": "linked",
+                                "repository": "github.com/cymo-eu/kp",
+                                "branch": "authz",
+                            }],
+                        }],
+                        "discovered": [],
+                        "folders": [],
+                    }],
+                },
+            ],
+            "outside": [{ "path": "/git/notes", "kind": "clone" }],
+        })
+    );
+    assert_eq!(serde_json::from_value::<Tree>(written).expect("read"), tree);
+}
+
+#[test]
+fn an_adopted_workspace_that_is_archived_and_unfinished_says_so() {
+    let archived = Workspace {
+        prompt: None,
+        placement: Placement::Machine("laptop".parse().expect("a machine name")),
+        directory: None,
+        parent: None,
+        first_session: None,
+        repositories: vec![],
+        worktrees: vec![],
+        archived_at: Some("2026-12-22T09:00:00Z".parse().expect("a moment")),
+        unfinished: Some(Unfinished {
+            work: UnfinishedWork::Archiving,
+            reason: Some("`/git/kp/0.19/authz` is locked".into()),
+        }),
+        ..authz()
+    };
+
+    let written = serde_json::to_value(&archived).expect("written");
+
+    assert_eq!(
+        written,
+        json!({
+            "address": "kp/0.19/authz",
+            "title": "Fix authz",
+            "placement": { "machine": "laptop" },
+            "machine": "laptop",
+            "repositories": [],
+            "worktrees": [],
+            "archived_at": "2026-12-22T09:00:00Z",
+            "unfinished": { "work": "archiving", "reason": "`/git/kp/0.19/authz` is locked" },
+        })
+    );
+    assert_eq!(
+        serde_json::from_value::<Workspace>(written).expect("read"),
+        archived
+    );
+}
+
+#[test]
+fn a_change_of_the_tree_says_which_part_it_is_about() {
+    let changed = TreeChange::FactoryChanged {
+        factory: factory("kp", FactoryStatus::Reading, Contents::default()),
+    };
+    let removed = TreeChange::FactoryRemoved {
+        name: "gmq".parse().expect("a factory name"),
+    };
+    let outside = TreeChange::OutsideChanged { worktrees: vec![] };
+
+    for (change, json) in [
+        (
+            changed,
+            json!({
+                "change": "factory-changed",
+                "factory": {
+                    "name": "kp",
+                    "status": "reading",
+                    "workspaces": [],
+                    "discovered": [],
+                    "folders": [],
+                },
+            }),
+        ),
+        (
+            removed,
+            json!({ "change": "factory-removed", "name": "gmq" }),
+        ),
+        (
+            outside,
+            json!({ "change": "outside-changed", "worktrees": [] }),
+        ),
+    ] {
+        assert_eq!(serde_json::to_value(&change).expect("written"), json);
+        assert_eq!(
+            serde_json::from_value::<TreeChange>(json).expect("read"),
+            change
+        );
+    }
+}
+
+#[test]
+fn the_changes_to_a_later_tree_make_it() {
+    let earlier = Tree {
+        factories: vec![
+            factory("gmq", FactoryStatus::Ready, Contents::default()),
+            factory("kp", FactoryStatus::Reading, Contents::default()),
+            factory("robin", FactoryStatus::Ready, Contents::default()),
+        ],
+        outside: vec![],
+    };
+    let later = Tree {
+        factories: vec![
+            factory("beta", FactoryStatus::Ready, Contents::default()),
+            factory("kp", FactoryStatus::Ready, Contents::default()),
+            factory("robin", FactoryStatus::Ready, Contents::default()),
+        ],
+        outside: vec![worktree("/git/notes", WorktreeKind::Clone, "main")],
+    };
+
+    let changes = earlier.changes_to(&later);
+    let mut changed = earlier.clone();
+    for change in changes.clone() {
+        changed.apply(change);
+    }
+
+    assert_eq!(changes.len(), 4);
+    assert_eq!(changed, later);
+    assert_eq!(later.changes_to(&later), []);
+}
+
+#[test]
+fn the_operations_are_read_by_their_name() {
+    let start: WorkspacesOperation = serde_json::from_value(json!({
+        "operation": "start-workspace",
+        "factory": "kp",
+        "prompt": "Fix authz",
+    }))
+    .expect("read");
+    let remove: WorkspacesOperation = serde_json::from_value(json!({
+        "operation": "remove-workspace",
+        "workspace": "kp/0.19/authz",
+        "if_work_is_lost": "lose-it",
+    }))
+    .expect("read");
+    let archive: WorkspacesOperation = serde_json::from_value(json!({
+        "operation": "archive-workspace",
+        "workspace": "kp/0.19/authz",
+    }))
+    .expect("read");
+    let adopt = AdoptWorktree {
+        path: "/git/kp/0.19/api_v2".into(),
+        name: Some("api".parse().expect("a name")),
+    };
+
+    assert_eq!(
+        start,
+        WorkspacesOperation::StartWorkspace(StartWorkspace {
+            factory: "kp".parse().expect("a factory name"),
+            folders: vec![],
+            prompt: "Fix authz".into(),
+            name: None,
+            repositories: vec![],
+            base: None,
+            parent: None,
+            placement: Placement::Anywhere,
+            first_session: None,
+        })
+    );
+    assert!(matches!(
+        remove,
+        WorkspacesOperation::RemoveWorkspace(remove) if remove.if_work_is_lost == IfWorkIsLost::LoseIt
+    ));
+    assert_eq!(
+        archive,
+        WorkspacesOperation::ArchiveWorkspace(ArchiveWorkspace {
+            workspace: "kp/0.19/authz".parse().expect("an address"),
+            if_work_is_lost: IfWorkIsLost::Refuse,
+        })
+    );
+    assert_eq!(
+        serde_json::to_value(OperationRequest::new(&adopt)).expect("written"),
+        json!({ "operation": "adopt-worktree", "path": "/git/kp/0.19/api_v2", "name": "api" })
+    );
+    assert_eq!(
+        WorkspacesOperation::NAMES,
+        [
+            "start-workspace",
+            "adopt-worktree",
+            "archive-workspace",
+            "remove-workspace"
+        ]
+    );
+}
+
+#[test]
+fn the_errors_say_their_case_and_what_would_be_lost() {
+    let lost = EndWorkspaceError::WorkWouldBeLost {
+        workspace: "kp/0.19/authz".parse().expect("an address"),
+        worktrees: vec![WorkToLose {
+            path: "/git/kp/0.19/authz".into(),
+            uncommitted: 2,
+            unpushed: 0,
+            holds: Some("/git/kp/0.19/authz/target/other".into()),
+        }],
+    };
+
+    assert_eq!(
+        lost.to_string(),
+        "work in the workspace `kp/0.19/authz` would be lost: `/git/kp/0.19/authz` has 2 files not committed and 0 \
+         commits on no remote, and holds the git repository `/git/kp/0.19/authz/target/other`"
+    );
+    assert_eq!(
+        serde_json::to_value(&lost).expect("written"),
+        json!({
+            "error": "work-would-be-lost",
+            "workspace": "kp/0.19/authz",
+            "worktrees": [{
+                "path": "/git/kp/0.19/authz",
+                "uncommitted": 2,
+                "unpushed": 0,
+                "holds": "/git/kp/0.19/authz/target/other",
+            }],
+        })
+    );
+    assert_eq!(
+        serde_json::to_value(StartWorkspaceError::NotFinished {
+            workspace: "kp/0.19/authz".parse().expect("an address"),
+            reason: "there is no branch `main`".into(),
+        })
+        .expect("written"),
+        json!({
+            "error": "not-finished",
+            "workspace": "kp/0.19/authz",
+            "reason": "there is no branch `main`",
+        })
+    );
+    assert_eq!(
+        serde_json::to_value(AdoptWorktreeError::NoName {
+            path: "/git/kp/104-control".into(),
+        })
+        .expect("written"),
+        json!({ "error": "no-name", "path": "/git/kp/104-control" })
+    );
+}

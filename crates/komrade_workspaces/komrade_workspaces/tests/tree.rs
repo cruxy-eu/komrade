@@ -1,0 +1,401 @@
+//! The tree that the workspaces of a hub state, driven by plain function calls.
+
+use std::collections::BTreeSet;
+use std::path::Path;
+
+use chrono::{DateTime, TimeDelta, Utc};
+use komrade_kernel::{Repository, WorkspaceAddress};
+use komrade_workspaces::{
+    AdoptError, Answer, BranchNaming, Contents, End, FactoryStatus, FoundCheckouts, FoundWorktree,
+    HubFactory, IfWorkIsLost, Input, KeptWorkspaces, Output, Placement, RemoveWorktreeError,
+    Request, RequestId, Tree, Unfinished, Workspace, WorkspaceDir, WorkspaceRepository,
+    WorkspaceStoreError, Workspaces, WorkspacesEvent, WorktreeKind,
+};
+
+const AUTHZ: &str = "/git/kp/0.19/authz";
+const ID: RequestId = RequestId::new(1);
+
+fn now() -> DateTime<Utc> {
+    DateTime::from_timestamp(1_900_000_000, 0).expect("a moment")
+}
+
+fn worktree(path: &str, branch: &str) -> FoundWorktree {
+    FoundWorktree {
+        path: path.into(),
+        origin: Some("git@github.com:acme/platform.git".parse().expect("a URL")),
+        branch: Some(branch.parse().expect("a branch")),
+        kind: WorktreeKind::Linked,
+    }
+}
+
+/// The workspace `kp/0.19/authz`, whose worktree is at [`AUTHZ`].
+fn authz() -> Workspace {
+    let repository: Repository = "github.com/acme/platform".parse().expect("a repository");
+    Workspace {
+        metadata: Workspace::with_worktrees(),
+        address: "kp/0.19/authz".parse().expect("an address"),
+        machine: "laptop".parse().expect("a machine name"),
+        directory: WorkspaceDir::new(Path::new("0.19/authz")).expect("a directory"),
+        title: "authz".into(),
+        prompt: None,
+        placement: Placement::Anywhere,
+        parent: None,
+        first_session: None,
+        repositories: vec![WorkspaceRepository {
+            repository,
+            branches: vec!["authz".parse().expect("a branch")],
+            base: None,
+        }],
+        archived_at: None,
+        unfinished: None,
+    }
+}
+
+/// `kp`, also called `platform`, at `/git/kp`.
+fn factory() -> HubFactory {
+    HubFactory {
+        name: "kp".parse().expect("a factory name"),
+        aliases: BTreeSet::from(["platform".parse().expect("a factory name")]),
+        directory: Some("/git/kp".into()),
+        repositories: BTreeSet::new(),
+        default_repositories: BTreeSet::new(),
+    }
+}
+
+fn kp() -> Input {
+    Input::FactoryStated { factory: factory() }
+}
+
+fn loaded(workspaces: Vec<Workspace>) -> Input {
+    Input::Loaded {
+        factory: "kp".parse().expect("a factory name"),
+        loaded: Ok(KeptWorkspaces {
+            workspaces,
+            retired: BTreeSet::new(),
+        }),
+    }
+}
+
+fn found(worktrees: Vec<FoundWorktree>) -> Input {
+    Input::Found {
+        checkouts: FoundCheckouts {
+            worktrees,
+            bare_clones: vec![],
+        },
+    }
+}
+
+fn hub() -> Workspaces {
+    Workspaces::new(
+        "laptop".parse().expect("a machine name"),
+        BranchNaming::default(),
+    )
+}
+
+/// The hub of `kp`, which keeps `workspaces`, on a machine that found `worktrees`.
+fn hub_of(workspaces: Vec<Workspace>, worktrees: Vec<FoundWorktree>) -> Workspaces {
+    let mut hub = hub();
+    for input in [kp(), loaded(workspaces), found(worktrees)] {
+        hub.handle(input, now());
+    }
+    hub
+}
+
+/// The tree that `outputs` state, which comes first.
+fn stated(outputs: &[Output]) -> Option<(&Tree, DateTime<Utc>)> {
+    match outputs.first() {
+        Some(Output::Emit(WorkspacesEvent::TreeStated { tree, as_of })) => Some((tree, *as_of)),
+        _ => None,
+    }
+}
+
+fn end(workspace: &str, how: End, if_work_is_lost: IfWorkIsLost) -> Input {
+    Input::Asked {
+        id: ID,
+        request: Request::End {
+            workspace: workspace.parse().expect("an address"),
+            how,
+            if_work_is_lost,
+        },
+    }
+}
+
+fn saved() -> Input {
+    Input::Saved {
+        id: ID,
+        saved: Ok(()),
+    }
+}
+
+/// What is in the folder `0.19` of `kp`.
+fn in_0_19(tree: &Tree) -> &Contents {
+    &tree.factories[0].contents.folders[0].contents
+}
+
+#[test]
+fn everything_in_a_factory_is_in_the_folder_that_its_directories_are() {
+    let hub = hub_of(
+        vec![authz()],
+        vec![
+            worktree("/git/notes", "main"),
+            worktree(AUTHZ, "other"),
+            worktree("/git/kp/日本/main", "a"),
+            worktree("/git/kp/0.19/104-control", "b"),
+            worktree("/git/kp/main", "main"),
+        ],
+    );
+
+    let tree = hub.tree();
+
+    let paths = |contents: &Contents| {
+        contents
+            .discovered
+            .iter()
+            .map(|it| it.worktree.path.display().to_string())
+            .collect::<Vec<_>>()
+    };
+    let kp = &tree.factories[0];
+    assert_eq!(tree.factories.len(), 1);
+    assert_eq!(kp.status, FactoryStatus::Ready);
+    assert_eq!(
+        paths(&kp.contents),
+        ["/git/kp/main", "/git/kp/日本/main"],
+        "a directory that gives no name is no folder"
+    );
+    assert_eq!(kp.contents.folders.len(), 1);
+    assert_eq!(paths(in_0_19(&tree)), ["/git/kp/0.19/104-control"]);
+    let [listed] = in_0_19(&tree).workspaces.as_slice() else {
+        panic!("not one workspace: {tree:?}");
+    };
+    assert_eq!(listed.workspace, authz());
+    assert_eq!(listed.directory.as_deref(), Some(Path::new(AUTHZ)));
+    assert_eq!(listed.worktrees, [worktree(AUTHZ, "other")]);
+    assert_eq!(tree.outside, [worktree("/git/notes", "main")]);
+}
+
+#[test]
+fn a_factory_says_when_what_is_listed_is_everything() {
+    let status = |hub: &Workspaces| hub.tree().factories[0].status.clone();
+    let mut hub = hub();
+    let error = WorkspaceStoreError {
+        reason: "the disk is gone".into(),
+    };
+
+    hub.handle(kp(), now());
+    let loading = status(&hub);
+    let mut lost = hub.clone();
+    hub.handle(loaded(vec![authz()]), now());
+    let unsearched = status(&hub);
+    let early = hub.handle(
+        end("kp/0.19/authz", End::Remove, IfWorkIsLost::Refuse),
+        now(),
+    );
+    hub.handle(found(vec![]), now());
+    lost.handle(
+        Input::Loaded {
+            factory: "kp".parse().expect("a factory name"),
+            loaded: Err(error.clone()),
+        },
+        now(),
+    );
+
+    assert_eq!(loading, FactoryStatus::Reading);
+    assert_eq!(unsearched, FactoryStatus::Reading);
+    assert!(
+        matches!(
+            early.as_slice(),
+            [Output::Answer {
+                answer: Answer::Ended(Err(_)),
+                ..
+            }]
+        ),
+        "{early:?}"
+    );
+    assert_eq!(status(&hub), FactoryStatus::Ready);
+    assert_eq!(status(&lost), FactoryStatus::Unavailable { error });
+}
+
+#[test]
+fn the_first_tree_has_every_factory_that_the_daemon_starts_with() {
+    let docs = HubFactory {
+        name: "docs".parse().expect("a factory name"),
+        aliases: BTreeSet::new(),
+        ..factory()
+    };
+    let factories = vec![factory(), docs];
+
+    let outputs = hub().handle(Input::Started { factories }, now());
+    let with_none = hub().handle(Input::Started { factories: vec![] }, now());
+
+    let (tree, _) = stated(&outputs).expect("stated");
+    let names: Vec<_> = tree.factories.iter().map(|it| it.name.as_str()).collect();
+    assert_eq!(names, ["docs", "kp"]);
+    assert!(
+        matches!(outputs[1..], [Output::Load { .. }, Output::Load { .. }]),
+        "{outputs:?}"
+    );
+    assert_eq!(stated(&with_none), Some((&Tree::default(), now())));
+}
+
+#[test]
+fn the_tree_is_stated_whole_when_it_is_another_one_and_each_time_with_a_later_moment() {
+    let mut hub = hub();
+    let later = now() + TimeDelta::seconds(5);
+
+    let first = hub.handle(found(vec![]), now());
+    let same = hub.handle(found(vec![]), later);
+    hub.handle(kp(), later);
+    // The clock was set back.
+    let missed = hub.handle(loaded(vec![authz()]), now());
+    let last = hub.handle(found(vec![worktree(AUTHZ, "authz")]), now());
+    let missed_at = stated(&missed).expect("stated").1;
+
+    assert_eq!(stated(&first), Some((&Tree::default(), now())));
+    assert_eq!(same, []);
+    assert!(missed_at > later, "{missed_at}");
+    let (tree, as_of) = stated(&last).expect("stated");
+    assert!(as_of > missed_at, "{as_of}");
+    assert_eq!(
+        tree,
+        &hub.tree(),
+        "whoever missed the others has everything"
+    );
+    assert_eq!(in_0_19(tree).workspaces[0].workspace, authz());
+}
+
+#[test]
+fn a_workspace_says_why_it_is_not_finished_until_it_is_tried_again() {
+    let mut hub = hub_of(vec![authz()], vec![worktree(AUTHZ, "authz")]);
+    let left = RemoveWorktreeError::NotRemoved {
+        path: AUTHZ.into(),
+        reason: "it is locked".into(),
+    };
+    let reason = |hub: &Workspaces| in_0_19(&hub.tree()).workspaces[0].not_finished.clone();
+    let ask = || end("kp/0.19/authz", End::Remove, IfWorkIsLost::LoseIt);
+
+    hub.handle(ask(), now());
+    hub.handle(saved(), now());
+    let while_removing = reason(&hub);
+    let removed = Err(left);
+    hub.handle(Input::WorktreesRemoved { id: ID, removed }, now());
+    // That the work may be lost is withdrawn, and then it is answered.
+    let answered = hub.handle(saved(), now());
+    let failed = reason(&hub);
+    hub.handle(ask(), now());
+    hub.handle(saved(), now());
+    let tried_again = reason(&hub);
+
+    assert_eq!(while_removing, None);
+    assert!(stated(&answered).is_some(), "{answered:?}");
+    assert!(
+        failed
+            .as_ref()
+            .is_some_and(|it| it.contains("it is locked")),
+        "{failed:?}"
+    );
+    assert_eq!(tried_again, None);
+}
+
+#[test]
+fn a_refusal_that_began_nothing_leaves_no_reason() {
+    let mut hub = hub_of(
+        vec![authz()],
+        vec![FoundWorktree {
+            kind: WorktreeKind::Clone,
+            ..worktree(AUTHZ, "authz")
+        }],
+    );
+
+    let refused = hub.handle(
+        end("kp/0.19/authz", End::Remove, IfWorkIsLost::Refuse),
+        now(),
+    );
+
+    assert!(
+        matches!(
+            refused.as_slice(),
+            [Output::Answer {
+                answer: Answer::Ended(Err(_)),
+                ..
+            }]
+        ),
+        "{refused:?}"
+    );
+    assert_eq!(in_0_19(&hub.tree()).workspaces[0].not_finished, None);
+}
+
+#[test]
+fn a_worktree_at_the_place_of_an_archived_workspace_is_somebodys() {
+    let archived = Workspace {
+        archived_at: Some(now()),
+        ..authz()
+    };
+    let again = worktree(AUTHZ, "again");
+    let mut hub = hub_of(vec![archived.clone()], vec![again.clone()]);
+
+    let tree = hub.tree();
+    let adopted = hub.handle(
+        Input::Asked {
+            id: ID,
+            request: Request::Adopt {
+                path: AUTHZ.into(),
+                name: None,
+            },
+        },
+        now(),
+    );
+    let removing = [
+        end("kp/0.19/authz", End::Remove, IfWorkIsLost::LoseIt),
+        saved(),
+    ]
+    .map(|input| hub.handle(input, now()));
+
+    let contents = in_0_19(&tree);
+    assert_eq!(contents.workspaces[0].workspace, archived);
+    assert_eq!(contents.workspaces[0].worktrees, []);
+    assert_eq!(contents.discovered[0].worktree, again);
+    assert_eq!(
+        adopted,
+        [Output::Answer {
+            id: ID,
+            answer: Answer::Adopted(Err(AdoptError::NameTaken {
+                workspace: archived.address.clone(),
+            })),
+        }]
+    );
+    let [saving, removing] = removing;
+    let [Output::Save { workspace, .. }] = saving.as_slice() else {
+        panic!("not kept: {saving:?}");
+    };
+    assert_eq!(workspace.unfinished, None);
+    let removes_nothing = removing.iter().any(|output| {
+        matches!(output, Output::RemoveWorktrees { worktrees, .. } if worktrees.is_empty())
+    });
+    assert!(removes_nothing, "{removing:?}");
+}
+
+#[test]
+fn an_alias_of_a_factory_finds_it_in_a_request() {
+    let making = Workspace {
+        unfinished: Some(Unfinished::Making),
+        ..authz()
+    };
+    let mut hub = hub_of(vec![making], vec![worktree(AUTHZ, "authz")]);
+    let workspace: WorkspaceAddress = "platform/0.19/authz".parse().expect("an address");
+
+    let finishing = hub.handle(
+        Input::Asked {
+            id: ID,
+            request: Request::Finish { workspace },
+        },
+        now(),
+    );
+
+    assert_eq!(
+        finishing,
+        [Output::Save {
+            id: ID,
+            workspace: authz(),
+        }]
+    );
+}
