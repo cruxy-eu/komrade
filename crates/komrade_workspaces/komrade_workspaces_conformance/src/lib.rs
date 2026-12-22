@@ -103,7 +103,7 @@ async fn each_workspace_is_loaded_whole_with_its_factory<T: StoreUnderTest>() {
 
     assert_eq!(
         load(store).await,
-        kept(vec![authz, main], &[]),
+        kept(vec![main, authz], &[]),
         "the workspaces of one factory are loaded whole, and no other's"
     );
 }
