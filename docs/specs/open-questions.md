@@ -87,7 +87,7 @@ A machine has to find the clones and the worktrees that are there, such as `~/gi
 Settled by Tom on 2026-12-22: **a factory has [a directory](domains/workspaces.md#its-directory) on each machine, and what is below it is what the machine finds.**
 The worktrees there, those made later among them, are listed as [discovered](domains/workspaces.md#made-by-komrade-or-adopted), and I adopt the ones I want.
 That holds for a worktree with a session in it too.
-A repository that a machine has no clone of is cloned in the directory of its factory.
+A repository that a machine has no clone of is [cloned](domains/workspaces.md#cloning-one) in the directory of its factory.
 
 Searching the home directory for clones is the other way.
 It is slow, it finds what I do not want listed, and it is a scan, which these specs avoid.
@@ -303,6 +303,7 @@ Where one differs from a row of the older tables below, it holds, and [what they
 | No worktree is adopted by itself, not even one with a session in it. The ones a machine finds are listed as discovered, each with Adopt. | Tom: "Worktrees are not adopted automatically." | [Adopting](domains/workspaces.md#made-by-komrade-or-adopted) |
 | Adopting a worktree takes a name. | Tom: "When adopting a worktree, we should be able to set a name." A directory may have a name that no workspace can have. | [Its name](domains/workspaces.md#its-name) |
 | A factory has a directory on each machine: one that I select, or one that komrade makes. Everything below it is that factory's. Two factories may share a repository. | Tom: "it can figure it out by the directory." It revises "a factory names repositories, never directories". | [Its directory](domains/workspaces.md#its-directory) |
+| A missing repository is cloned from its real URL: the one I named it by, or the `origin` of a clone that was seen, without credentials. Otherwise from one in the form of my other clones from that host, and otherwise over SSH. A clone never asks for anything, and a failure says which machine's keys were used. The fleet directory keeps the URL, and the identity of a repository stays its host, owner and name. | Tom decided. | [Cloning one](domains/workspaces.md#cloning-one) |
 | The directories between a factory's and a worktree are its folders. They group its workspaces and are part of their address: `kp/0.19/main`. | Tom: "kp/0.19, kp/0.20 are generated automatically as the grouping, and should be part of the same factory." | [Folders](domains/workspaces.md#folders) |
 | No `[projects.<name>]` is turned into a factory. I declare each factory, and it is kept in the archive, in SQLite. | Tom: "remove the automatic conversion of project tomls to factories. i think they should also live in sqlite". | [Step A3](plan.md#a3-the-fleet-of-one) |
 | `komrade-daemon` stays, as `komrade_daemon`, and no `komrade_host` replaces it. | It does that job already, and it carries the old factory until step D6. Tom left the choice to these specs. | [Step A5](plan.md#a5-the-feature-and-the-host) |
