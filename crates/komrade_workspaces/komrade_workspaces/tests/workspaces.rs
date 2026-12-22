@@ -79,6 +79,7 @@ fn stated(factory: &str, directory: &str) -> Input {
             name: name(factory),
             directory: Some(directory.into()),
             repositories: BTreeSet::new(),
+            default_repositories: BTreeSet::new(),
         },
     }
 }

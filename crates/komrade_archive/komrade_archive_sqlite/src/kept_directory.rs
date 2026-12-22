@@ -6,7 +6,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use komrade_fleet::{Factory, FactoryDir, FactoryDirError, FleetDirectory, Machine};
+use komrade_fleet::{Factory, FactoryDir, FactoryDirError, FactoryError, FleetDirectory, Machine};
 use komrade_kernel::{FactoryName, MachineName, NamedRepository, NamedRepositoryError};
 use serde::{Deserialize, Serialize};
 
@@ -42,6 +42,11 @@ pub(crate) fn write(directory: &FleetDirectory) -> Result<String, KeptDirectoryE
                     .iter()
                     .map(ToString::to_string)
                     .collect(),
+                default_repositories: factory
+                    .default_repositories()
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect(),
                 hub: factory.hub().clone(),
             })
             .collect(),
@@ -69,20 +74,25 @@ pub(crate) fn read(document: &str) -> Result<(FleetDirectory, Vec<LeftOut>), Kep
         .factories
         .into_iter()
         .map(|kept| {
-            let mut repositories = Vec::<NamedRepository>::new();
-            for text in kept.repositories {
-                match text.parse() {
-                    Ok(repository) => repositories.push(repository),
-                    Err(error) => left_out.push(LeftOut {
-                        factory: kept.name.clone(),
-                        error,
-                    }),
+            let mut readable = |texts: Vec<String>| {
+                let mut repositories = Vec::<NamedRepository>::new();
+                for text in texts {
+                    match text.parse() {
+                        Ok(repository) => repositories.push(repository),
+                        Err(error) => left_out.push(LeftOut {
+                            factory: kept.name.clone(),
+                            error,
+                        }),
+                    }
                 }
-            }
-            let repositories = repositories.into_iter().collect();
-            Factory::new(kept.name, kept.aliases, repositories, kept.hub)
+                repositories.into_iter().collect()
+            };
+            let repositories = readable(kept.repositories);
+            let default_repositories = readable(kept.default_repositories);
+            let factory = Factory::new(kept.name, kept.aliases, repositories, kept.hub)?;
+            Ok(factory.with_default_repositories(default_repositories))
         })
-        .collect::<Result<Vec<_>, _>>()
+        .collect::<Result<Vec<_>, FactoryError>>()
         .map_err(|error| unreadable(error.to_string()))?;
     let machines = document
         .machines
@@ -122,6 +132,9 @@ struct KeptFactory {
     aliases: BTreeSet<FactoryName>,
     /// Each by the URL it was named by, or as `host/owner/name`.
     repositories: Vec<String>,
+    /// Its default set, each written as those are. An earlier build kept none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    default_repositories: Vec<String>,
     hub: MachineName,
 }
 
@@ -159,6 +172,27 @@ mod tests {
     fn the_document_of_a_directory_is_fixed() {
         assert_eq!(write(&directory()).expect("written"), DOCUMENT);
         assert_eq!(read(DOCUMENT).expect("read"), (directory(), vec![]));
+    }
+
+    #[test]
+    fn a_default_set_is_kept_as_it_was_named() {
+        let document = DOCUMENT.replace(
+            r#""hub":"laptop""#,
+            r#""default_repositories":["git@github.com:cruxy-eu/komrade.git"],"hub":"laptop""#,
+        );
+
+        let (directory, left_out) = read(&document).expect("read");
+
+        let factory = directory.factories().next().expect("a factory");
+        assert_eq!(
+            factory.default_repositories(),
+            &["git@github.com:cruxy-eu/komrade.git"]
+                .map(|text| text.parse::<NamedRepository>().expect("a repository"))
+                .into_iter()
+                .collect()
+        );
+        assert_eq!(left_out, []);
+        assert_eq!(write(&directory).expect("written"), document);
     }
 
     #[test]

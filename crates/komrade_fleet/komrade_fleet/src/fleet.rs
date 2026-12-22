@@ -87,12 +87,14 @@ impl RequestId {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Request {
     /// Declare the factory `name`, on `repositories` and those of the clones in its directory, with its state at
-    /// `hub`, or at this machine when none is named. With no `directory`, it gets one of its name below the root of
+    /// `hub`, or at this machine when none is named. A new workspace takes its `default_repositories`, which are its
+    /// repositories too, or all of its repositories when there are none. With no `directory`, it gets one of its name below the root of
     /// the workspaces.
     DeclareFactory {
         name: FactoryName,
         aliases: BTreeSet<FactoryName>,
         repositories: NamedRepositories,
+        default_repositories: NamedRepositories,
         hub: Option<MachineName>,
         directory: Option<FactoryDir>,
     },
@@ -207,12 +209,13 @@ impl Fleet {
         &self.directory
     }
 
-    /// The repositories of `factory`: those that were named for it, and those of the clones found so far in its
+    /// The repositories of `factory`: those that were named for it or for its default set, and those of the clones found so far in its
     /// directory on this machine. A clone in the directory of another factory deeper down is that factory's.
     pub fn repositories_of(&self, factory: &Factory) -> BTreeSet<Repository> {
         let mut repositories: BTreeSet<_> = factory
             .repositories()
             .iter()
+            .chain(factory.default_repositories().iter())
             .map(|named| named.repository().clone())
             .collect();
         if let Some(here) = self.directory.here() {
@@ -357,6 +360,7 @@ impl Fleet {
                 name,
                 aliases,
                 repositories,
+                default_repositories,
                 hub,
                 directory: held,
             } => {
@@ -364,6 +368,7 @@ impl Fleet {
                 let factory = Factory::new(name, aliases, repositories, hub)
                     .map_err(|error| DeclareFactoryError::Invalid { error })
                     .and_then(|factory| {
+                        let factory = factory.with_default_repositories(default_repositories);
                         directory.declare(factory.clone(), held)?;
                         Ok(factory)
                     })
@@ -413,6 +418,7 @@ impl Fleet {
                 name,
                 aliases,
                 repositories,
+                default_repositories,
                 hub,
                 directory: None,
             } => Request::DeclareFactory {
@@ -420,6 +426,7 @@ impl Fleet {
                 name,
                 aliases,
                 repositories,
+                default_repositories,
                 hub,
             },
             request => request,

@@ -60,6 +60,7 @@ fn declare(called: &str, directory: Option<&str>) -> Request {
         name: name(called),
         aliases: BTreeSet::new(),
         repositories: NamedRepositories::default(),
+        default_repositories: NamedRepositories::default(),
         hub: None,
         directory: directory.map(dir),
     }
@@ -371,4 +372,44 @@ fn a_directory_that_changes_is_searched_and_what_was_found_in_the_old_one_is_gon
         })
     );
     assert_eq!(repositories_of(&fleet, "cruxy"), Vec::<String>::new());
+}
+
+#[test]
+fn a_default_set_is_kept_until_it_is_changed_and_is_of_the_factory() {
+    let set = |texts: &[&str]| texts.iter().copied().map(repository).collect();
+    let change = |default_repositories| Request::ChangeFactory {
+        factory: name("kp"),
+        change: FactoryChange {
+            repositories: Some(set(&["github.com/cruxy-eu/website"])),
+            default_repositories,
+            ..FactoryChange::default()
+        },
+    };
+    let default_set = |fleet: &Fleet| {
+        let factory = fleet.directory().factory(&name("kp")).expect("a factory");
+        factory.default_repositories().clone()
+    };
+    let docs = "github.com/cruxy-eu/docs";
+    let mut fleet = fleet();
+    let mut changed = |id, default_repositories| {
+        fleet.handle(asked(id, change(default_repositories)));
+        let id = RequestId::new(id);
+        fleet.handle(Input::Saved { id, saved: Ok(()) });
+        (default_set(&fleet), repositories_of(&fleet, "komrade"))
+    };
+
+    let given = changed(1, Some(set(&[docs])));
+    let left_alone = changed(2, None);
+    let taken_away = changed(3, Some(NamedRepositories::default()));
+
+    let both = vec![docs.to_owned(), "github.com/cruxy-eu/website".to_owned()];
+    assert_eq!(given, (set(&[docs]), both.clone()));
+    assert_eq!(left_alone, (set(&[docs]), both));
+    assert_eq!(
+        taken_away,
+        (
+            NamedRepositories::default(),
+            vec!["github.com/cruxy-eu/website".to_owned()]
+        )
+    );
 }

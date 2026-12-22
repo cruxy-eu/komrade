@@ -1,13 +1,18 @@
 //! Making a clone: next to where it goes, and there only once it is whole.
 
-use std::ffi::OsString;
 use std::io::ErrorKind;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+use std::pin::pin;
 use std::process::Stdio;
+use std::time::Duration;
 
 use komrade_git::command::run_git_at;
 use komrade_workspaces::MakeCloneError;
+use rustix::process::{Pid, Signal, kill_process_group};
 use tokio::process::Command;
+use tokio::time::timeout;
+
+use crate::partial::Partial;
 
 /// The seconds that a host may take to answer before it counts as gone.
 const PATIENCE: u32 = 60;
@@ -16,44 +21,54 @@ const PATIENCE: u32 = 60;
 /// on a large repository sends something every few seconds.
 const SILENCE: u32 = 300;
 
+/// How long ssh may take to say its settings: the user's configuration may have it run a program for that.
+const SETTINGS_WITHIN: Duration = Duration::from_secs(10);
+
 /// Clones `url` to `path`, where nothing is.
 pub(crate) async fn clone(url: &str, path: &Path) -> Result<(), MakeCloneError> {
-    let Some(partial) = partial(path) else {
-        let reason = format!("`{}` names no directory", path.display());
-        return Err(not_cloned(url, reason));
-    };
+    let wanted = path.to_owned();
+    let partial = blocking(move || Partial::make(&wanted))
+        .await
+        .map_err(|reason| not_cloned(url, reason))?;
     let made = clone_over(&partial, url, path).await;
-    if made.is_err()
-        && let Err(error) = remove(&partial).await
-    {
-        tracing::warn!(%error, path = %partial.display(), "what is left of a clone could not be removed");
+    let left = partial.directory().to_owned();
+    if let Err(reason) = blocking(move || partial.remove()).await {
+        tracing::warn!(%reason, path = %left.display(), "what is left of a clone could not be removed");
     }
     made
 }
 
-/// Clones `url` to `partial`, and moves that to `path`.
-async fn clone_over(partial: &Path, url: &str, path: &Path) -> Result<(), MakeCloneError> {
-    // What a clone left that was broken off.
-    remove(partial)
+/// Clones `url` in `partial`, and moves that to `path`.
+async fn clone_over(partial: &Partial, url: &str, path: &Path) -> Result<(), MakeCloneError> {
+    let clone = partial.clone_path();
+    let settings = Settings::read(&clone, url)
         .await
-        .map_err(|error| not_cloned(url, error))?;
-    let (at, from) = (partial.to_owned(), url.to_owned());
-    let settings = tokio::task::spawn_blocking(move || Settings::read(&at, &from))
-        .await
-        .map_err(|error| not_cloned(url, error))?
         .map_err(|reason| not_cloned(url, reason))?;
-    remove(partial)
+    tokio::fs::remove_dir_all(&clone)
         .await
         .map_err(|error| not_cloned(url, error))?;
 
-    let output = git_clone(url, partial, settings)
-        .output()
-        .await
+    let mut git = git_clone(url, &clone, settings);
+    partial
+        .hold_in(&mut git)
         .map_err(|error| not_cloned(url, error))?;
+    let output = git.output().await.map_err(|error| not_cloned(url, error))?;
     if !output.status.success() {
         return Err(refusal(url, &String::from_utf8_lossy(&output.stderr)));
     }
-    move_to(partial, url, path).await
+    move_to(&clone, url, path).await
+}
+
+/// What `work` gives, done on Tokio's blocking pool, or why it failed.
+async fn blocking<T, E>(work: impl FnOnce() -> Result<T, E> + Send + 'static) -> Result<T, String>
+where
+    T: Send + 'static,
+    E: ToString + Send + 'static,
+{
+    tokio::task::spawn_blocking(work)
+        .await
+        .map_err(|error| error.to_string())?
+        .map_err(|error| error.to_string())
 }
 
 fn not_cloned(url: &str, reason: impl ToString) -> MakeCloneError {
@@ -95,21 +110,6 @@ fn without_terminal(command: &mut Command) {
     }
 }
 
-/// Where the clone at `path` is while it is made: hidden, so that no search finds it.
-fn partial(path: &Path) -> Option<PathBuf> {
-    let mut name = OsString::from(".");
-    name.push(path.file_name()?);
-    name.push(".cloning");
-    Some(path.with_file_name(name))
-}
-
-async fn remove(directory: &Path) -> std::io::Result<()> {
-    match tokio::fs::remove_dir_all(directory).await {
-        Err(error) if error.kind() != ErrorKind::NotFound => Err(error),
-        _ => Ok(()),
-    }
-}
-
 /// Moves the clone of `url` at `partial` to `path`, unless something came there meanwhile: a move would replace a
 /// directory that is empty.
 async fn move_to(partial: &Path, url: &str, path: &Path) -> Result<(), MakeCloneError> {
@@ -136,44 +136,64 @@ struct Settings {
     git: Vec<String>,
 }
 
+/// What the user's own configuration says of reaching one URL.
+struct Configured {
+    /// The URL that git reaches, which the user may have it take in place of the one it is handed.
+    reached: String,
+    /// The `ssh` that reaches it and asks for nothing. None leaves git the program it takes itself.
+    ssh: Option<String>,
+    /// Whether it says how long git waits over HTTPS.
+    has_patience: bool,
+}
+
 impl Settings {
     /// Those for a clone of `url`: ssh asks for nothing, and a host that stops answering is given up, unless the user
     /// said how long to wait.
     ///
     /// What the user set may hold for the repositories in some directory or from some host only. So it is read in a
     /// repository at `directory`, where the clone is made, which this makes.
+    async fn read(directory: &Path, url: &str) -> Result<Self, String> {
+        let (at, from) = (directory.to_owned(), url.to_owned());
+        let configured = blocking(move || Configured::read(&at, &from)).await?;
+        let ssh = match (configured.ssh, ssh_destination(&configured.reached)) {
+            (Some(command), Some(destination)) => {
+                let settings = ssh_settings(&command, &destination, SETTINGS_WITHIN).await;
+                Some(with_patience(&command, settings.as_deref()))
+            }
+            (command, _) => command,
+        };
+        let git = if configured.has_patience {
+            Vec::new()
+        } else {
+            vec![
+                "http.lowSpeedLimit=1".into(),
+                format!("http.lowSpeedTime={SILENCE}"),
+            ]
+        };
+        Ok(Self { ssh, git })
+    }
+}
+
+impl Configured {
+    /// What it says of `url` in a repository at `directory`, which this makes.
     fn read(directory: &Path, url: &str) -> Result<Self, String> {
         let git = |args: &[&str]| run_git_at(directory, args).map_err(|error| error.to_string());
         std::fs::create_dir_all(directory).map_err(|error| error.to_string())?;
         git(&["init", "--quiet"])?;
         git(&["config", "remote.origin.url", url])?;
-        // The user may have git replace the URL. It asks no host for this.
+        // It asks no host for this.
         let reached = git(&["ls-remote", "--get-url", "origin"])?;
 
         // Reading a setting fails when it is not set.
         let is_set = |name| git(&["config", "--get-urlmatch", name, &reached]).is_ok();
-        let has_patience = is_set("http.lowSpeedLimit") || is_set("http.lowSpeedTime");
         let variable = |name| std::env::var(name).ok().filter(|text| !text.is_empty());
         let command = variable("GIT_SSH_COMMAND")
             .or_else(|| git(&["config", "--get", "core.sshCommand"]).ok())
             .or_else(|| variable("GIT_SSH").is_none().then(|| "ssh".to_owned()));
         Ok(Self {
-            ssh: command
-                .and_then(|command| without_questions(&command))
-                .map(|command| {
-                    match ssh_destination(&reached).and_then(|to| ssh_settings(&command, to)) {
-                        Some(settings) => with_patience(&command, &settings),
-                        None => command,
-                    }
-                }),
-            git: if has_patience {
-                Vec::new()
-            } else {
-                vec![
-                    "http.lowSpeedLimit=1".into(),
-                    format!("http.lowSpeedTime={SILENCE}"),
-                ]
-            },
+            has_patience: is_set("http.lowSpeedLimit") || is_set("http.lowSpeedTime"),
+            ssh: command.and_then(|command| without_questions(&command)),
+            reached,
         })
     }
 }
@@ -185,36 +205,64 @@ fn without_questions(command: &str) -> Option<String> {
     (Path::new(program).file_name()? == "ssh").then(|| format!("{command} -o BatchMode=yes"))
 }
 
-/// Where ssh connects to for `url`, as ssh takes it. None when git does not reach it over SSH.
-fn ssh_destination(url: &str) -> Option<&str> {
-    match url.split_once("://") {
-        Some((scheme, rest)) if scheme == "ssh" => {
+/// The arguments with which git has ssh connect for `url`. None when git does not reach it over SSH.
+///
+/// They are not the URL itself: ssh takes no IPv6 address in one.
+fn ssh_destination(url: &str) -> Option<Vec<String>> {
+    let (authority, port) = match url.split_once("://") {
+        Some(("ssh" | "git+ssh" | "ssh+git", rest)) => {
             let authority = rest
                 .split_once('/')
                 .map_or(rest, |(authority, _)| authority);
-            Some(&url[..scheme.len() + "://".len() + authority.len()])
+            let host_at = authority.rfind('@').map_or(0, |at| at + 1);
+            // An IPv6 address is in brackets, and has `:` in it.
+            let address_ends = authority.rfind(']').unwrap_or(host_at);
+            match authority[address_ends..].split_once(':') {
+                Some((host, port)) => (&authority[..address_ends + host.len()], port),
+                None => (authority, ""),
+            }
         }
-        Some(_) => None,
-        None => url
-            .split_once(':')
-            .map(|(host, _)| host)
-            .filter(|host| !host.contains('/')),
+        Some(_) => return None,
+        None => (
+            url.split_once(':')
+                .map(|(host, _)| host)
+                .filter(|host| !host.contains('/'))?,
+            "",
+        ),
+    };
+    let mut arguments = Vec::new();
+    if !port.is_empty() {
+        arguments.extend(["-p".to_owned(), port.to_owned()]);
     }
+    arguments.extend(["--".to_owned(), authority.replace(['[', ']'], "")]);
+    Some(arguments)
 }
 
-/// Every setting that `command`, an `ssh`, has for `destination`, one in a line. It connects to nothing.
-fn ssh_settings(command: &str, destination: &str) -> Option<String> {
-    let output = std::process::Command::new("sh")
-        .args([
-            "-c",
-            &format!("{command} -G \"$@\""),
-            "ssh",
-            "--",
-            destination,
-        ])
+/// Every setting that `command`, an `ssh`, has for `destination`, one in a line. It connects to nothing. None when it
+/// does not say them `within` that time.
+async fn ssh_settings(command: &str, destination: &[String], within: Duration) -> Option<String> {
+    let mut ssh = Command::new("sh");
+    ssh.args(["-c", &format!("{command} -G \"$@\""), "ssh"])
+        .args(destination)
         .stdin(Stdio::null())
-        .output()
-        .ok()?;
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .env("SSH_ASKPASS_REQUIRE", "never")
+        .kill_on_drop(true);
+    without_terminal(&mut ssh);
+    let ssh = ssh.spawn().ok()?;
+    let group = ssh
+        .id()
+        .and_then(|id| Pid::from_raw(i32::try_from(id).ok()?));
+    let mut output = pin!(ssh.wait_with_output());
+    let Ok(output) = timeout(within, &mut output).await else {
+        // With its session goes the program that the user's configuration had it run.
+        if let Some(Err(error)) = group.map(|group| kill_process_group(group, Signal::KILL)) {
+            tracing::debug!(%error, "an ssh that did not say its settings could not be ended");
+        }
+        return None;
+    };
+    let output = output.ok()?;
     output
         .status
         .success()
@@ -223,13 +271,16 @@ fn ssh_settings(command: &str, destination: &str) -> Option<String> {
 
 /// `command`, an `ssh`, with the options that have it give up a host which does not answer, where its `settings` do
 /// not say how long it waits. An option of a command wins over the user's own file, so none is added next to one there.
-fn with_patience(command: &str, settings: &str) -> String {
+///
+/// When its settings are not known both are added: a wait that is not the user's is better than one without an end.
+/// Of an option that `command` has already, ssh takes the first.
+fn with_patience(command: &str, settings: Option<&str>) -> String {
     let mut command = command.to_owned();
     for (option, unset) in [
         ("ConnectTimeout", "connecttimeout none"),
         ("ServerAliveInterval", "serveraliveinterval 0"),
     ] {
-        if settings.lines().any(|line| line.trim() == unset) {
+        if settings.is_none_or(|settings| settings.lines().any(|line| line.trim() == unset)) {
             command.push_str(&format!(" -o {option}={PATIENCE}"));
         }
     }
@@ -298,7 +349,7 @@ mod tests {
         let root = tempfile::tempdir().expect("a temporary directory");
         let origin = origin(root.path());
         let factory = root.path().join("kp");
-        fs::create_dir_all(factory.join(".docs.cloning/half")).expect("a directory");
+        fs::create_dir_all(&factory).expect("a directory");
 
         clone(&origin, &factory.join("docs")).await.expect("cloned");
 
@@ -391,25 +442,59 @@ mod tests {
         let own = "user git\nconnecttimeout 5\nserveraliveinterval 15\n";
 
         assert_eq!(
-            with_patience("ssh", settings),
+            with_patience("ssh", Some(settings)),
             "ssh -o ConnectTimeout=60 -o ServerAliveInterval=60"
         );
-        assert_eq!(with_patience("ssh", own), "ssh");
+        assert_eq!(with_patience("ssh", Some(own)), "ssh");
+        assert_eq!(
+            with_patience("ssh", None),
+            "ssh -o ConnectTimeout=60 -o ServerAliveInterval=60",
+            "an ssh that did not say its settings"
+        );
     }
 
     #[test]
-    fn the_destination_of_ssh_is_read_from_its_urls_alone() {
+    fn ssh_is_handed_the_destination_that_git_hands_it() {
+        let arguments = |url| ssh_destination(url).map(|arguments| arguments.join(" "));
+
         for (url, destination) in [
-            ("git@github.com:acme/docs.git", Some("git@github.com")),
+            ("git@github.com:acme/docs.git", "-- git@github.com"),
+            ("ssh://github.com/acme/docs", "-- github.com"),
             (
                 "ssh://git@github.com:2222/acme/docs",
-                Some("ssh://git@github.com:2222"),
+                "-p 2222 -- git@github.com",
             ),
-            ("https://github.com/acme/docs", None),
-            ("/srv/git/docs", None),
+            ("ssh://git@[::1]/acme/docs", "-- git@::1"),
+            ("ssh://git@[::1]:2222/acme/docs", "-p 2222 -- git@::1"),
         ] {
-            assert_eq!(ssh_destination(url), destination, "{url}");
+            assert_eq!(arguments(url).as_deref(), Some(destination), "{url}");
         }
+        assert_eq!(arguments("https://github.com/acme/docs"), None);
+        assert_eq!(arguments("/srv/git/docs"), None);
+    }
+
+    #[tokio::test]
+    async fn ssh_says_its_settings_for_an_ipv6_address_too() {
+        let destination = ssh_destination("ssh://git@[::1]:2222/acme/docs").expect("over SSH");
+
+        let settings = ssh_settings("ssh -F /dev/null", &destination, SETTINGS_WITHIN).await;
+
+        let settings = settings.expect("its settings");
+        assert!(settings.contains("hostname ::1\n"), "{settings}");
+        assert!(settings.contains("port 2222\n"), "{settings}");
+    }
+
+    #[tokio::test]
+    async fn an_ssh_that_does_not_say_its_settings_is_ended_with_what_it_started() {
+        let root = tempfile::tempdir().expect("a temporary directory");
+        let late = root.path().join("late");
+        let command = format!("(sleep 1; touch '{}'); true", late.display());
+
+        let settings = ssh_settings(&command, &[], Duration::from_millis(100)).await;
+        tokio::time::sleep(Duration::from_secs(2)).await;
+
+        assert_eq!(settings, None);
+        assert!(!late.exists());
     }
 
     #[test]

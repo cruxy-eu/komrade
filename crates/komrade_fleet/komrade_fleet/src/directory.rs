@@ -66,13 +66,13 @@ impl Machine {
 /// Its directory is in the entry of each [`Machine`], because it is another one on each.
 /// The repositories of the clones in that directory are its repositories too: see
 /// [`Fleet::repositories_of`](crate::Fleet::repositories_of).
-/// Who works its board comes with Komrades, milestone E of the plan, and the default set of its repositories with
-/// workspaces, step A4.
+/// Who works its board comes with Komrades, milestone E of the plan.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Factory {
     name: FactoryName,
     aliases: BTreeSet<FactoryName>,
     repositories: NamedRepositories,
+    default_repositories: NamedRepositories,
     hub: MachineName,
 }
 
@@ -85,7 +85,8 @@ pub enum FactoryError {
 }
 
 impl Factory {
-    /// The factory `name`, known by `aliases` too, on `repositories`, with its state at `hub`.
+    /// The factory `name`, known by `aliases` too, on `repositories`, with its state at `hub`. A new workspace takes
+    /// all of its repositories.
     ///
     /// # Errors
     ///
@@ -103,8 +104,17 @@ impl Factory {
             name,
             aliases,
             repositories,
+            default_repositories: NamedRepositories::default(),
             hub,
         })
+    }
+
+    /// The factory, with `repositories` as its default set, or with none when there are none.
+    pub fn with_default_repositories(self, repositories: NamedRepositories) -> Self {
+        Self {
+            default_repositories: repositories,
+            ..self
+        }
     }
 
     pub fn name(&self) -> &FactoryName {
@@ -119,6 +129,12 @@ impl Factory {
     /// The repositories that were named for it, which may be none.
     pub fn repositories(&self) -> &NamedRepositories {
         &self.repositories
+    }
+
+    /// Its default set: the repositories that a new workspace takes when none is named. None means all of them.
+    /// Each is a repository of the factory, also when it is not among [`repositories`](Self::repositories).
+    pub fn default_repositories(&self) -> &NamedRepositories {
+        &self.default_repositories
     }
 
     /// The machine its state lives on, and the one writer of that state.
@@ -142,6 +158,8 @@ impl Factory {
 pub struct FactoryChange {
     pub aliases: Option<BTreeSet<FactoryName>>,
     pub repositories: Option<NamedRepositories>,
+    /// Its default set, which none in it takes away.
+    pub default_repositories: Option<NamedRepositories>,
     /// Its directory on this machine.
     pub directory: Option<FactoryDir>,
 }
@@ -423,7 +441,12 @@ impl FleetDirectory {
                 .unwrap_or_else(|| current.repositories.clone()),
             current.hub.clone(),
         )
-        .map_err(|error| ChangeFactoryError::Invalid { error })?;
+        .map_err(|error| ChangeFactoryError::Invalid { error })?
+        .with_default_repositories(
+            change
+                .default_repositories
+                .unwrap_or_else(|| current.default_repositories.clone()),
+        );
         if let Some((name, owner)) = self.taken(&changed, Some(&changed.name)) {
             return Err(ChangeFactoryError::NameTaken {
                 name,
@@ -629,8 +652,7 @@ mod tests {
                 &name("kp"),
                 FactoryChange {
                     aliases: Some(BTreeSet::from([name("cx")])),
-                    repositories: None,
-                    directory: None,
+                    ..FactoryChange::default()
                 },
             )
             .cloned();
@@ -665,8 +687,7 @@ mod tests {
                 &name("gmq"),
                 FactoryChange {
                     aliases: Some(BTreeSet::from([name("komrade")])),
-                    repositories: None,
-                    directory: None,
+                    ..FactoryChange::default()
                 },
             )
             .cloned();

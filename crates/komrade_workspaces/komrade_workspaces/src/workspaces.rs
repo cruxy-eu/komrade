@@ -103,8 +103,8 @@ pub enum End {
 /// What is known of one factory.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Factory {
-    directory: Option<PathBuf>,
-    repositories: BTreeSet<NamedRepository>,
+    /// As it was stated last.
+    stated: HubFactory,
     kept: Kept,
 }
 
@@ -128,6 +128,9 @@ pub struct HubFactory {
     pub directory: Option<PathBuf>,
     /// The repositories that were named for it. Those of the clones found below its directory are its own too.
     pub repositories: BTreeSet<NamedRepository>,
+    /// Those that a new workspace takes when none is named, which are its own too. All of them when there are none
+    /// here.
+    pub default_repositories: BTreeSet<NamedRepository>,
 }
 
 /// What names a request, so the edge knows which answer is whose.
@@ -507,21 +510,14 @@ impl Workspaces {
 
     fn factory_stated(&mut self, stated: HubFactory) -> Vec<Output> {
         if let Some(known) = self.factories.get_mut(&stated.name) {
-            known.directory = stated.directory;
-            known.repositories = stated.repositories;
+            known.stated = stated;
             return Vec::new();
         }
-        self.factories.insert(
-            stated.name.clone(),
-            Factory {
-                directory: stated.directory,
-                repositories: stated.repositories,
-                kept: Kept::Loading,
-            },
-        );
-        vec![Output::Load {
-            factory: stated.name,
-        }]
+        let name = stated.name.clone();
+        let kept = Kept::Loading;
+        self.factories
+            .insert(name.clone(), Factory { stated, kept });
+        vec![Output::Load { factory: name }]
     }
 
     fn loaded(
@@ -786,6 +782,7 @@ impl Workspaces {
         }
         let directory =
             factory
+                .stated
                 .directory
                 .as_deref()
                 .ok_or_else(|| EndWorkspaceError::NoDirectory {
@@ -891,7 +888,7 @@ impl Workspaces {
         self.factories
             .iter()
             .filter_map(|(name, factory)| {
-                let directory = factory.directory.as_deref()?;
+                let directory = factory.stated.directory.as_deref()?;
                 let below = WorkspaceDir::new(path.strip_prefix(directory).ok()?).ok()?;
                 Some((name, factory, below))
             })
@@ -901,7 +898,7 @@ impl Workspaces {
     /// The workspace of this machine that has the worktree at `path`.
     fn workspace_at(&self, path: &Path) -> Option<&Workspace> {
         self.factories.values().find_map(|factory| {
-            let directory = factory.directory.as_deref()?;
+            let directory = factory.stated.directory.as_deref()?;
             let workspaces = factory.loaded()?;
             workspaces.values().find(|workspace| {
                 workspace.machine == self.this_machine
@@ -915,6 +912,15 @@ impl Workspaces {
 }
 
 impl Factory {
+    /// Each repository that was named for it or for its default set.
+    fn named(&self) -> impl Iterator<Item = &NamedRepository> {
+        let stated = &self.stated;
+        stated
+            .repositories
+            .iter()
+            .chain(&stated.default_repositories)
+    }
+
     /// Its workspaces, once they were read.
     fn loaded(&self) -> Option<&BTreeMap<WorkspaceAddress, Workspace>> {
         match &self.kept {

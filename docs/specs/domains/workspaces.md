@@ -42,7 +42,7 @@ Everything belongs to one factory, and the inbox groups by it.
 | Aliases | Other names that find it, in a search and in an address. | `kp` |
 | Directory | Where it is on a machine. Each machine has its own: see [its directory](#its-directory). | `~/git/cruxy/komrade` |
 | Repositories | The repositories it works on: those of the clones in its directory, and those I name, by URL or by host, owner and name. | `github.com/cruxy-eu/komrade` |
-| Default set | The repositories a new workspace takes when I name none. | All of them, unless it says less. |
+| Default set | The repositories a new workspace takes when I name none: see [the default set](#the-default-set). | All of them, unless it says less. |
 | Hub | The machine its state lives on, and the one writer of that state: see [hub](fleet.md#hub). | `minipc` |
 | Board worker | Who works its [board](orchestration.md#the-board): nobody, or a [Komrade](komrades.md). | Nobody |
 
@@ -60,6 +60,16 @@ Everything belongs to one factory, and the inbox groups by it.
   Where a worktree is says whose it is, and not its repository.
 - **A factory with several repositories is how komrade works on several repositories at once.**
   There is no other grouping of repositories.
+
+### The default set
+
+I set it with `komrade factory add` or `set`, and `--default <repo>` for each repository in it, by URL or by host, owner and name.
+With `--no-default` a new workspace takes every repository of the factory again.
+
+- **A repository that I name in it is the factory's**, as one is that I name with `--repo`.
+  So it can name one that the machine has no clone of yet, which is [cloned](#cloning-one) when a workspace takes it.
+- **Replacing the repositories with `--repo` leaves it alone.**
+  One that is still in it stays the factory's.
 
 ### Its directory
 
@@ -139,13 +149,14 @@ The first of these that is known is the URL it clones from:
   It is a clone like any other, and is listed as [discovered](#made-by-komrade-or-adopted).
   Two repositories whose clones would have one directory, `.github` and `github`, are refused before either is made.
 - **It never takes the place of something else**, and half a clone is never at its path.
+  It is made in a hidden directory of its own next to that, and what a clone that was broken off left there is removed by the next one, unless something still works on it.
   Its directory counts as taken from the moment the clone is asked for, so no workspace goes there meanwhile.
 - **It uses the keys of the machine it is on, and asks for nothing.**
   One that would have to ask fails, and says on which machine, and what to do there when a key was refused or the host is not known.
   Git and what it starts have no terminal to ask in.
 - **A host that stops answering is given up**, and a large clone may take as long as it needs.
   Over SSH that is a minute to connect, and then a few minutes in which the host does not answer; over HTTPS it is five minutes in which nothing arrives.
-  What my own configuration of ssh or git says of this goes first.
+  What my own configuration of ssh or git says of this goes first, unless ssh cannot say within ten seconds what that is.
   A program of my own that git runs in place of `ssh` is handed none of these options, so there komrade notices no stall.
 - **What can be refused without the clone is refused before it is made**: a prompt that gives no name, a name that is taken, and a name that is the directory of the clone.
   All of it is checked again once the clone is there.

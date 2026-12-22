@@ -67,6 +67,9 @@ pub struct Factory {
     /// Its repositories, sorted: those that were named for it, and those of the clones found in its directory.
     /// There may be none yet.
     pub repositories: Vec<Repository>,
+    /// Those of them that a new workspace takes when none is named, sorted. All of them when there are none here.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub default_repositories: Vec<Repository>,
     /// The machine its state lives on.
     pub hub: MachineName,
     /// Its directory on the machine of the daemon that serves it, when it has one there.
@@ -172,6 +175,10 @@ pub struct DeclareFactory {
     /// Each by the URL of its remote, which the factory keeps, or as `github.com/owner/name`.
     #[serde(default)]
     pub repositories: Vec<NamedRepository>,
+    /// Those that a new workspace takes when none is named, written as `repositories` are, and the factory's too. All
+    /// of its repositories when there are none here.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub default_repositories: Vec<NamedRepository>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hub: Option<MachineName>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -196,6 +203,9 @@ pub struct ChangeFactory {
     pub aliases: Option<Vec<FactoryName>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub repositories: Option<Vec<NamedRepository>>,
+    /// Those that a new workspace takes when none is named. With an empty list it takes all of them again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_repositories: Option<Vec<NamedRepository>>,
     /// Its directory on the daemon's machine, an absolute path, which is made when it is not there.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub directory: Option<PathBuf>,

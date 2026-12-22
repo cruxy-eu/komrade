@@ -40,10 +40,10 @@ fn repository(text: &str) -> NamedRepository {
 }
 
 /// The directory of `laptop`, with the factories `komrade`, known as `kp` too, on two repositories and with a
-/// directory, `gmq`, and `empty`, with neither.
+/// directory, `gmq`, and `empty`, with neither. The default set of `komrade` is one of its two.
 fn directory() -> FleetDirectory {
     let mut directory = FleetDirectory::new(machine("laptop"));
-    for (called, aliases, repositories, held) in [
+    for (called, aliases, repositories, default_repositories, held) in [
         (
             "komrade",
             vec!["kp"],
@@ -51,15 +51,17 @@ fn directory() -> FleetDirectory {
                 "github.com/cruxy-eu/komrade",
                 "git@github.com:cruxy-eu/komrade-docs.git",
             ],
+            vec!["github.com/cruxy-eu/komrade"],
             Some("/home/tom/git/komrade"),
         ),
         (
             "gmq",
             vec![],
             vec!["gitlab.com/acme/tools/gmq"],
+            vec![],
             Some("/home/tom/git/gmq"),
         ),
-        ("empty", vec![], vec![], None),
+        ("empty", vec![], vec![], vec![], None),
     ] {
         let factory = Factory::new(
             name(called),
@@ -67,7 +69,8 @@ fn directory() -> FleetDirectory {
             repositories.into_iter().map(repository).collect(),
             machine("laptop"),
         )
-        .expect("a factory");
+        .expect("a factory")
+        .with_default_repositories(default_repositories.into_iter().map(repository).collect());
         let held = held.map(|text| FactoryDir::new(text).expect("a directory"));
         directory.declare(factory, held).expect("declared");
     }

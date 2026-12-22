@@ -21,6 +21,7 @@ fn factory(called: &str, aliases: &[&str], repository: &str) -> Factory {
         name: name(called),
         aliases: aliases.iter().copied().map(name).collect(),
         repositories: vec![repository.parse().expect("a repository")],
+        default_repositories: vec![],
         hub: laptop(),
         directory: None,
     }
@@ -32,6 +33,7 @@ fn the_directory_is_its_machines_and_its_factories() {
         this_machine: laptop(),
         machines: vec![Machine { name: laptop() }],
         factories: vec![Factory {
+            default_repositories: vec!["github.com/cruxy-eu/komrade".parse().expect("one")],
             directory: Some("/git/cruxy/komrade".into()),
             ..factory("komrade", &["kp"], "github.com/cruxy-eu/komrade")
         }],
@@ -48,6 +50,7 @@ fn the_directory_is_its_machines_and_its_factories() {
                 "name": "komrade",
                 "aliases": ["kp"],
                 "repositories": ["github.com/cruxy-eu/komrade"],
+                "default_repositories": ["github.com/cruxy-eu/komrade"],
                 "hub": "laptop",
                 "directory": "/git/cruxy/komrade",
             }],
@@ -154,7 +157,13 @@ fn the_operations_are_read_by_their_name() {
         factory: name("kp"),
         aliases: Some(vec![]),
         repositories: None,
+        default_repositories: None,
         directory: None,
+    };
+    let to_all = ChangeFactory {
+        aliases: None,
+        default_repositories: Some(vec![]),
+        ..change.clone()
     };
 
     assert_eq!(
@@ -168,6 +177,7 @@ fn the_operations_are_read_by_their_name() {
             ]
             .map(|text| text.parse().expect("a repository"))
             .into(),
+            default_repositories: vec![],
             hub: None,
             directory: Some("/git/cruxy/komrade".into()),
         })
@@ -175,6 +185,10 @@ fn the_operations_are_read_by_their_name() {
     assert_eq!(
         serde_json::to_value(OperationRequest::new(&change)).expect("written"),
         json!({ "operation": "change-factory", "factory": "kp", "aliases": [] })
+    );
+    assert_eq!(
+        serde_json::to_value(OperationRequest::new(&to_all)).expect("written"),
+        json!({ "operation": "change-factory", "factory": "kp", "default_repositories": [] })
     );
 }
 
