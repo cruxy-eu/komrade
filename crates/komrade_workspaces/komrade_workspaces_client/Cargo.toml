@@ -1,0 +1,13 @@
+[package]
+name = "komrade_workspaces_client"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "A typed client of workspaces on komrade's control plane"
+
+[dependencies]
+komrade_control_api.workspace = true
+komrade_control_client.workspace = true
+komrade_workspaces_api.workspace = true
