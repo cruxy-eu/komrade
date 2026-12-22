@@ -3,6 +3,9 @@ use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 
+use crate::RemoteUrl;
+use crate::remote_url::without_suffix;
+
 /// A repository on a forge: its host, its owner and its name, as `github.com/cruxy-eu/komrade`.
 ///
 /// It is the same from every machine, whatever the path of a clone.
@@ -41,12 +44,6 @@ pub enum RepositoryError {
     HasSpace { text: String },
 }
 
-/// The schemes of a URL that git reaches a forge with.
-const SCHEMES: [&str; 6] = ["https", "http", "ssh", "git", "git+ssh", "ssh+git"];
-
-/// The suffix that a remote's URL may end in, and that names no part of the repository.
-const GIT_SUFFIX: &str = ".git";
-
 impl Repository {
     /// The repository that the URL of a remote names.
     ///
@@ -54,34 +51,7 @@ impl Repository {
     /// and the scp-like form of SSH, as `git@github.com:cruxy-eu/komrade.git`.
     /// A path or a `file://` URL is a clone on this machine, and names no repository.
     pub fn from_remote_url(url: &str) -> Result<Self, RepositoryError> {
-        let text = url.trim();
-        if text.is_empty() {
-            return Err(RepositoryError::Empty);
-        }
-        if text.chars().any(char::is_whitespace) {
-            return Err(RepositoryError::HasSpace { text: text.into() });
-        }
-        if let Some((scheme, rest)) = text.split_once("://") {
-            let scheme = scheme.to_lowercase();
-            if scheme == "file" {
-                return Err(RepositoryError::Local { text: text.into() });
-            }
-            if !SCHEMES.contains(&scheme.as_str()) {
-                return Err(RepositoryError::UnsupportedScheme {
-                    text: text.into(),
-                    scheme,
-                });
-            }
-            let (authority, path) = rest.split_once('/').unwrap_or((rest, ""));
-            return Self::from_parts(text, host_of(authority), path);
-        }
-        let scp_like = text.split_once(':').filter(|(host, _)| !host.contains('/'));
-        match scp_like {
-            Some((authority, path)) if !text.starts_with(['/', '.', '~']) => {
-                Self::from_parts(text, host_of(authority), path)
-            }
-            _ => Err(RepositoryError::Local { text: text.into() }),
-        }
+        url.parse().map(|url: RemoteUrl| url.repository().clone())
     }
 
     /// The host of its forge, as `github.com`.
@@ -99,20 +69,20 @@ impl Repository {
         &self.name
     }
 
-    fn from_parts(text: &str, host: &str, path: &str) -> Result<Self, RepositoryError> {
+    /// The repository at `path` on `host`, which `text` was read as.
+    pub(crate) fn from_parts(text: &str, host: &str, path: &str) -> Result<Self, RepositoryError> {
         if host.is_empty() {
             return Err(RepositoryError::NoHost { text: text.into() });
         }
-        let path = path.trim_end_matches('/');
-        let path = match path.len().checked_sub(GIT_SUFFIX.len()) {
-            Some(end) if path[end..].eq_ignore_ascii_case(GIT_SUFFIX) => &path[..end],
-            _ => path,
-        };
-        let segments: Vec<&str> = path.split('/').filter(|part| !part.is_empty()).collect();
+        let segments: Vec<&str> = without_suffix(path)
+            .split('/')
+            .filter(|part| !part.is_empty())
+            .collect();
         let [owner @ .., name] = segments.as_slice() else {
             return Err(RepositoryError::NoOwner { text: text.into() });
         };
-        if owner.is_empty() {
+        // Its name is that of a directory too, and these are other ones.
+        if owner.is_empty() || segments.iter().any(|part| matches!(*part, "." | "..")) {
             return Err(RepositoryError::NoOwner { text: text.into() });
         }
         Ok(Self {
@@ -120,17 +90,6 @@ impl Repository {
             owner: owner.join("/").to_lowercase(),
             name: name.to_lowercase(),
         })
-    }
-}
-
-/// The host of the authority of a URL, without its user and its port.
-fn host_of(authority: &str) -> &str {
-    let host = authority
-        .rsplit_once('@')
-        .map_or(authority, |(_, host)| host);
-    match host.strip_prefix('[') {
-        Some(bracketed) => bracketed.split_once(']').map_or(bracketed, |(ip, _)| ip),
-        None => host.split_once(':').map_or(host, |(name, _)| name),
     }
 }
 
@@ -241,6 +200,10 @@ mod tests {
         assert_eq!(Repository::from_remote_url(""), Err(RepositoryError::Empty));
         assert!(matches!(
             Repository::from_remote_url("https://example.com/widgets"),
+            Err(RepositoryError::NoOwner { .. })
+        ));
+        assert!(matches!(
+            Repository::from_remote_url("https://example.com/acme/.."),
             Err(RepositoryError::NoOwner { .. })
         ));
         assert!(matches!(

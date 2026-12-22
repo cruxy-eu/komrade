@@ -1,0 +1,131 @@
+use std::fmt;
+use std::str::FromStr;
+
+use serde::{Deserialize, Serialize};
+
+use crate::{RemoteUrl, Repository, RepositoryError};
+
+/// A [`Repository`] as I named it: by the URL of its remote, or as `host/owner/name`.
+///
+/// Its text is that URL or that name, which [`FromStr`] reads back and which is also its serde form.
+/// What is wrong with one is what is wrong with the repository it names.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub enum NamedRepository {
+    Url(RemoteUrl),
+    Name(Repository),
+}
+
+impl NamedRepository {
+    pub fn repository(&self) -> &Repository {
+        match self {
+            Self::Url(url) => url.repository(),
+            Self::Name(repository) => repository,
+        }
+    }
+
+    /// The URL it was named by. None when it was named without one.
+    pub fn url(&self) -> Option<&RemoteUrl> {
+        match self {
+            Self::Url(url) => Some(url),
+            Self::Name(_) => None,
+        }
+    }
+}
+
+impl FromStr for NamedRepository {
+    type Err = RepositoryError;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        match text.parse() {
+            Ok(url) => Ok(Self::Url(url)),
+            // To a URL, `github.com/cruxy-eu/komrade` is a path on this machine.
+            Err(RepositoryError::Local { text })
+                if !text.starts_with(['/', '.', '~']) && !text.contains("://") =>
+            {
+                text.parse().map(Self::Name)
+            }
+            Err(error) => Err(error),
+        }
+    }
+}
+
+impl TryFrom<String> for NamedRepository {
+    type Error = RepositoryError;
+
+    fn try_from(text: String) -> Result<Self, Self::Error> {
+        text.parse()
+    }
+}
+
+impl From<NamedRepository> for String {
+    fn from(named: NamedRepository) -> Self {
+        named.to_string()
+    }
+}
+
+impl From<RemoteUrl> for NamedRepository {
+    fn from(url: RemoteUrl) -> Self {
+        Self::Url(url)
+    }
+}
+
+impl From<Repository> for NamedRepository {
+    fn from(repository: Repository) -> Self {
+        Self::Name(repository)
+    }
+}
+
+impl fmt::Display for NamedRepository {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Url(url) => url.fmt(f),
+            Self::Name(repository) => repository.fmt(f),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn it_is_named_by_a_url_or_by_its_text_and_serializes_as_that() {
+        let widgets: Repository = "example.com/acme/widgets".parse().expect("a repository");
+        let ssh = RemoteUrl::ssh(&widgets);
+
+        for (text, named) in [
+            ("example.com/acme/widgets", NamedRepository::from(widgets)),
+            (
+                "git@example.com:acme/widgets.git",
+                NamedRepository::from(ssh),
+            ),
+        ] {
+            let json = serde_json::to_string(&named).expect("written");
+            assert_eq!(json, format!("\"{text}\""));
+            assert_eq!(
+                serde_json::from_str::<NamedRepository>(&json).expect("read"),
+                named
+            );
+        }
+    }
+
+    #[test]
+    fn a_path_on_this_machine_names_none() {
+        for path in [
+            "/srv/git/widgets",
+            "../acme/widgets",
+            "~/git/widgets",
+            "file:///srv/git/widgets",
+        ] {
+            assert!(
+                matches!(
+                    path.parse::<NamedRepository>(),
+                    Err(RepositoryError::Local { .. })
+                ),
+                "{path}"
+            );
+        }
+        assert!("widgets".parse::<NamedRepository>().is_err());
+    }
+}
