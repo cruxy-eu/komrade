@@ -75,10 +75,8 @@ pub enum StartWorkspaceError {
         machine: MachineName,
         error: MakeCloneError,
     },
-    /// The worktree of each is named after its repository.
-    #[error(
-        "two of the repositories are called `{name}`, and their worktrees would have one directory"
-    )]
+    /// The worktree of each is named after its repository, and so is a clone that is made.
+    #[error("two of the repositories would have one directory, called `{name}`")]
     SameDirectory { name: String },
     #[error("there is no workspace `{parent}` in the factory `{factory}`")]
     NoParent {
@@ -260,7 +258,14 @@ impl Workspaces {
         };
         let making = taken
             .map_err(|error| StartWorkspaceError::NotRead { error })
-            .and_then(|taken| self.named(starting, &taken));
+            .and_then(|taken| {
+                let checkouts = with_bases(starting.checkouts, &starting.asked, &taken)?;
+                let starting = Starting {
+                    checkouts,
+                    ..starting
+                };
+                self.named(starting, &taken)
+            });
         vec![match making {
             Ok(making) => {
                 let workspace = making.workspace.clone();
@@ -356,16 +361,8 @@ impl Workspaces {
         }
         let folder = self.directory_of(&asked.factory, workspaces, &asked.folders);
         let within = directory.join(&folder);
-        if let Some(checkout) = self
-            .found
-            .worktrees
-            .iter()
-            .find(|worktree| within.starts_with(&worktree.path))
-        {
-            return Err(StartWorkspaceError::InCheckout {
-                path: checkout.path.clone(),
-            });
-        }
+        let found = self.found.worktrees.iter().map(|worktree| &worktree.path);
+        not_within(&within, found.chain(self.cloning.keys()))?;
         let stacked_on = match &asked.parent {
             Some(parent) => {
                 Some(
@@ -382,10 +379,18 @@ impl Workspaces {
         let mut checkouts = Vec::new();
         let mut missing = BTreeMap::new();
         for repository in self.repositories(asked, factory)? {
-            let Some((clone, origin)) = self.clone_of(&asked.factory, &repository, &within) else {
-                let path = self.path_of_clone(&asked.factory, directory, &repository)?;
-                missing.insert(path, self.url_of(factory, &repository));
-                continue;
+            let (clone, origin) = match self.clone_of(&asked.factory, &repository, &within) {
+                Some((clone, origin)) => (clone.to_path_buf(), origin.clone()),
+                None => {
+                    let path = self.path_of_clone(&asked.factory, directory, &repository)?;
+                    let url = self.url_of(factory, &repository);
+                    if missing.insert(path.clone(), url.clone()).is_some() {
+                        return Err(StartWorkspaceError::SameDirectory {
+                            name: name_in(directory, &path).unwrap_or_default(),
+                        });
+                    }
+                    (path, url)
+                }
             };
             let base = asked.base.clone().or_else(|| {
                 stacked_on?
@@ -397,13 +402,10 @@ impl Workspaces {
                     .cloned()
             });
             checkouts.push(Checkout {
-                clone: clone.to_path_buf(),
-                origin: origin.clone(),
+                clone,
+                origin,
                 base,
             });
-        }
-        if !missing.is_empty() {
-            return Ok(Start::Cloned(missing));
         }
         // A workspace that starts from a branch of another is stacked on it.
         let parent = stacked_on
@@ -413,13 +415,27 @@ impl Workspaces {
                     .find_map(|it| owner_of(workspaces, it.repository(), it.base.as_ref()?))
             })
             .map(|parent| parent.address.clone());
-        Ok(Start::Named(Box::new(Starting {
+        let starting = Starting {
             factory: directory.to_path_buf(),
             folder,
             checkouts,
             parent,
             asked: asked.clone(),
-        })))
+        };
+        if missing.is_empty() {
+            return Ok(Start::Named(Box::new(starting)));
+        }
+        // What is refused whatever is in the clones is refused before they are made.
+        not_within(&within, missing.keys())?;
+        let taken = Taken {
+            entries: missing
+                .keys()
+                .filter_map(|path| name_in(&within, path))
+                .collect(),
+            ..Taken::default()
+        };
+        self.named(starting, &taken)?;
+        Ok(Start::Cloned(missing))
     }
 
     /// The factory `name` with its workspaces and the addresses that are not used again, once they were read.
@@ -653,7 +669,6 @@ impl Workspaces {
             parent,
         } = starting;
         let (_, workspaces, retired) = self.loaded_factory(&asked.factory)?;
-        let checkouts = with_bases(checkouts, &asked, taken)?;
 
         let mut branches: BTreeSet<&BranchName> = taken.branches.values().flatten().collect();
         // A workspace that is archived, or not made yet, has its branches too.
@@ -676,11 +691,19 @@ impl Workspaces {
         let is_used = |address: &WorkspaceAddress| {
             workspaces.contains_key(address) || retired.contains(address)
         };
+        let within = factory.join(&folder);
+        // A clone that is being made is not there yet, and goes there.
+        let cloning: Vec<String> = self
+            .cloning
+            .keys()
+            .filter_map(|path| name_in(&within, path))
+            .collect();
         // The file system may take two names for one that differ in case alone.
         let is_there = |name: &WorkspaceName| {
             taken
                 .entries
                 .iter()
+                .chain(&cloning)
                 .any(|entry| entry.eq_ignore_ascii_case(name.as_str()))
         };
 
@@ -720,7 +743,7 @@ impl Workspaces {
             }
             if is_there(&address.name) {
                 return Err(StartWorkspaceError::PathTaken {
-                    path: factory.join(&folder).join(address.name.as_str()),
+                    path: within.join(address.name.as_str()),
                 });
             }
             let branch = (1..)
@@ -787,6 +810,23 @@ impl Workspaces {
             origins,
         })
     }
+}
+
+/// Refuses a workspace in the directory `within` when that is in one of `checkouts`.
+fn not_within<'a>(
+    within: &Path,
+    mut checkouts: impl Iterator<Item = &'a PathBuf>,
+) -> Result<(), StartWorkspaceError> {
+    match checkouts.find(|checkout| within.starts_with(checkout)) {
+        Some(path) => Err(StartWorkspaceError::InCheckout { path: path.clone() }),
+        None => Ok(()),
+    }
+}
+
+/// The name of `path` in `directory`, when it is directly in it.
+fn name_in(directory: &Path, path: &Path) -> Option<String> {
+    let name = path.file_name()?.to_string_lossy();
+    (path.parent()? == directory).then(|| name.into_owned())
 }
 
 /// `checkouts`, each with a base that its clone has.

@@ -839,16 +839,21 @@ fn a_repository_with_no_clone_is_cloned_while_other_requests_go_on() {
             cloned: Ok(Some(branch("trunk"))),
         },
     );
-    let then = hears(
-        &mut hub,
-        Input::TakenRead {
-            id: other,
-            taken: Err(komrade_workspaces::ReadTakenError {
-                path: "/git/kp".into(),
-                reason: "enough".into(),
-            }),
-        },
-    );
+    let mut not_read = |id| {
+        let outputs = hears(
+            &mut hub,
+            Input::TakenRead {
+                id,
+                taken: Err(komrade_workspaces::ReadTakenError {
+                    path: "/git/kp".into(),
+                    reason: "enough".into(),
+                }),
+            },
+        );
+        outputs[1..].to_vec()
+    };
+    let then = not_read(other);
+    let at_last = not_read(first);
 
     assert_eq!(
         cloning,
@@ -864,12 +869,21 @@ fn a_repository_with_no_clone_is_cloned_while_other_requests_go_on() {
     );
     assert_eq!(while_naming, []);
     assert_eq!(
-        then[1..],
+        then,
         [Output::ReadTaken {
             id: first,
             clones: vec![docs.clone(), "/git/kp/main".into()],
             folder: "/git/kp".into(),
         }]
+    );
+    assert_eq!(
+        at_last,
+        [Output::ReadTaken {
+            id: second,
+            clones: vec![docs.clone()],
+            folder: "/git/kp".into(),
+        }],
+        "each that waited goes on"
     );
     let discovered = hub.discovered().find(|found| found.worktree.path == docs);
     assert_eq!(
@@ -1174,6 +1188,87 @@ fn a_clone_goes_where_it_is_found_and_never_where_another_one_goes() {
             error: MakeCloneError::PathTaken {
                 path: "/git/kp/github".into()
             },
+        }
+    );
+}
+
+#[test]
+fn a_workspace_never_goes_where_a_clone_is_being_made() {
+    let called_docs = |folders: Vec<FolderName>| StartWorkspace {
+        folders,
+        name: Some(WorkspaceName::new("docs").expect("a name")),
+        repositories: vec![repository(PLATFORM)],
+        ..asking("write docs")
+    };
+    let docs = PathBuf::from("/git/kp/docs");
+    let in_docs = vec![FolderName::new("docs").expect("a folder")];
+
+    let mut hub = hub_that_clones_the_docs();
+    ask(&mut hub, called_docs(vec![]));
+    let set = hears(&mut hub, taken(&[("/git/kp/main", &[])], &["main"]));
+    let below = refused(&mut hub_that_clones_the_docs(), called_docs(in_docs));
+
+    assert_eq!(
+        set,
+        [refusal(
+            ID,
+            StartWorkspaceError::PathTaken { path: docs.clone() }
+        )]
+    );
+    assert_eq!(below, StartWorkspaceError::InCheckout { path: docs });
+}
+
+#[test]
+fn what_no_clone_can_change_is_refused_before_one_is_made() {
+    let called = |name: &str| StartWorkspace {
+        name: Some(WorkspaceName::new(name).expect("a name")),
+        ..asking("fix links")
+    };
+    let mut hub = hub(vec![], &["kp/used"], vec![clone("/git/kp/main", PLATFORM)]);
+    hears(&mut hub, kp_on(&[DOCS]));
+
+    assert_eq!(
+        refused(&mut hub, asking("fix the")),
+        StartWorkspaceError::NoName
+    );
+    assert_eq!(
+        refused(&mut hub, called("used")),
+        StartWorkspaceError::NameTaken {
+            workspace: at("kp/used")
+        }
+    );
+    assert_eq!(
+        refused(&mut hub, called("docs")),
+        StartWorkspaceError::PathTaken {
+            path: "/git/kp/docs".into()
+        }
+    );
+    assert_eq!(
+        refused(
+            &mut hub,
+            StartWorkspace {
+                folders: vec![FolderName::new("docs").expect("a folder")],
+                ..asking("fix links")
+            }
+        ),
+        StartWorkspaceError::InCheckout {
+            path: "/git/kp/docs".into()
+        }
+    );
+}
+
+#[test]
+fn two_repositories_whose_clones_would_have_one_directory_are_refused() {
+    let mut hub = hub(vec![], &[], vec![]);
+    hears(
+        &mut hub,
+        kp_on(&["github.com/acme/.github", "github.com/acme/github"]),
+    );
+
+    assert_eq!(
+        refused(&mut hub, asking("fix links")),
+        StartWorkspaceError::SameDirectory {
+            name: "github".into()
         }
     );
 }
