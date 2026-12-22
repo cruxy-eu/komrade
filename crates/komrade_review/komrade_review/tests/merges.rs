@@ -196,3 +196,63 @@ fn an_answer_for_a_branch_that_no_checkout_has_any_more_is_left_out() {
     assert_eq!(outputs, []);
     assert_eq!(review.changes().merges().count(), 0);
 }
+
+#[test]
+fn a_checkout_that_comes_back_in_time_finds_the_merge_and_its_days_start_anew() {
+    let scene = Scene::new();
+    let mut review = run(&scene);
+    review.handle(
+        found(&scene, vec![merged(&scene, NUMBER, HEAD)]),
+        scene.at(4),
+    );
+    let keep = ReviewConfig::KEEP_MERGES_DAYS * DAY;
+    let head = CommitId::new(HEAD).unwrap();
+
+    review.handle(scene.stated(5, Vec::new()), scene.at(5));
+    let back = keep - DAY;
+    let returned = review.handle(
+        scene.stated(back, vec![at_commit(&scene, HEAD)]),
+        scene.at(back),
+    );
+    assert!(review.changes().merged_at(&one(&scene), &head).is_some());
+    assert_eq!(said(&returned), [0; 0]);
+
+    let gone_again = back + DAY;
+    review.handle(scene.stated(gone_again, Vec::new()), scene.at(gone_again));
+    let later = gone_again + keep - 1;
+    review.handle(scene.stated(later, Vec::new()), scene.at(later));
+    assert!(review.changes().merged_at(&one(&scene), &head).is_some());
+}
+
+#[test]
+fn an_old_merge_is_kept_while_a_checkout_is_at_it_and_no_merge_is_said_twice() {
+    let scene = Scene::new();
+    let mut review = run(&scene);
+    let old = merged(&scene, NUMBER, HEAD);
+    let bound = u64::try_from(KnownPullRequests::KEPT_MERGES).unwrap();
+    let newer: Vec<_> = (2..=bound + 2)
+        .map(|number| MergedPullRequest {
+            at: scene.at(MERGED + i64::try_from(number).unwrap()),
+            ..merged(&scene, number, NEXT_HEAD)
+        })
+        .collect();
+    let (first, others) = newer.split_first().unwrap();
+
+    let learned = review.handle(found(&scene, vec![old.clone()]), scene.at(60));
+    assert_eq!(said(&learned), [NUMBER]);
+    review.handle(found(&scene, newer.clone()), scene.at(61));
+
+    let known = review.changes().merged(&one(&scene)).unwrap();
+    assert_eq!(known.at(&old.head), Some(&old), "a checkout is at it");
+    assert_eq!(
+        known.pull_requests.len(),
+        KnownPullRequests::KEPT_MERGES + 1
+    );
+    assert!(others.iter().all(|it| known.pull_requests.contains(it)));
+
+    let after_a_comment = review.handle(
+        found(&scene, vec![first.clone(), old, others[0].clone()]),
+        scene.at(62),
+    );
+    assert_eq!(said(&after_a_comment), [0; 0]);
+}

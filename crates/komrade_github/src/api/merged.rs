@@ -24,7 +24,7 @@ pub(super) fn question(branches: &[HeadBranch]) -> Value {
         );
         let _ = writeln!(
             fields,
-            "  {}: repository(owner: $o{at}, name: $n{at}) {{ \
+            "  {}: repository(owner: $o{at}, name: $n{at}) {{ defaultBranchRef {{ name }} \
              pullRequests(headRefName: $b{at}, {NEWEST}) {{ ...merged }} }}",
             alias(at)
         );
@@ -63,7 +63,13 @@ pub(super) type Data = BTreeMap<String, Option<Repository>>;
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Repository {
+    default_branch_ref: Option<Ref>,
     pull_requests: PullRequests,
+}
+
+#[derive(Deserialize)]
+struct Ref {
+    name: String,
 }
 
 #[derive(Deserialize)]
@@ -108,6 +114,7 @@ pub(super) fn merged(branches: &[HeadBranch], mut data: Data) -> Vec<MergedBranc
                 .collect();
             Some(MergedBranch {
                 branch: branch.clone(),
+                default_branch: found.default_branch_ref.map(|found| found.name),
                 pull_requests,
             })
         })
@@ -163,11 +170,11 @@ mod tests {
         };
         let body = json!({
             "data": {
-                "branch0": { "pullRequests": { "nodes": [
+                "branch0": { "defaultBranchRef": { "name": "main" }, "pullRequests": { "nodes": [
                     node(7, "MERGED", false), node(6, "MERGED", true), node(5, "CLOSED", false), null,
                 ] } },
                 "branch1": null,
-                "branch2": { "pullRequests": { "nodes": [] } },
+                "branch2": { "defaultBranchRef": null, "pullRequests": { "nodes": [] } },
             },
             "errors": [{
                 "type": "NOT_FOUND",
@@ -179,9 +186,10 @@ mod tests {
             body: body.to_string().into_bytes(),
             ..Response::default()
         };
-        let (data, _) = answer
+        let (data, messages) = answer
             .data::<Data>(Utc::now(), std::time::Duration::from_secs(60))
             .expect("one repository that is not there does not fail the others");
+        assert_eq!(messages.len(), 1);
 
         let found = merged(&[branch("one"), branch("gone"), branch("two")], data);
 
@@ -190,6 +198,7 @@ mod tests {
             [
                 MergedBranch {
                     branch: branch("one"),
+                    default_branch: Some("main".into()),
                     pull_requests: vec![MergedPullRequest {
                         number: 7,
                         head_commit: "1".repeat(40),
@@ -198,6 +207,7 @@ mod tests {
                 },
                 MergedBranch {
                     branch: branch("two"),
+                    default_branch: None,
                     pull_requests: Vec::new(),
                 },
             ]

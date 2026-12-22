@@ -1,5 +1,6 @@
 //! GitHub's GraphQL API over one HTTP client, with the login of `gh`.
 
+use std::collections::BTreeSet;
 use std::time::Duration;
 
 use exn::{Exn, ResultExt};
@@ -53,6 +54,8 @@ pub struct GitHubClient {
     config: GitHubClientConfig,
     http: reqwest::Client,
     token: Mutex<Option<String>>,
+    /// What GitHub said went wrong with a part of an answer, so that each message is logged once.
+    logged: std::sync::Mutex<BTreeSet<String>>,
 }
 
 /// The query for the lists: a page of each list of open pull requests that concern the login, each pull request whole.
@@ -82,6 +85,7 @@ impl GitHubClient {
             config,
             http,
             token: Mutex::new(None),
+            logged: std::sync::Mutex::default(),
         })
     }
 
@@ -150,6 +154,20 @@ impl GitHubClient {
         Ok(response)
     }
 
+    /// Logs what GitHub said went wrong with a part of an answer. The same is said each time that part is asked for.
+    fn log_once(&self, messages: Vec<String>) {
+        let mut logged = self
+            .logged
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        for message in messages {
+            if !logged.contains(&message) {
+                tracing::warn!(%message, "GitHub left out a part of its answer");
+                logged.insert(message);
+            }
+        }
+    }
+
     /// `read` as it is, after letting go of the token when GitHub did not take it.
     async fn checked<T>(&self, read: exn::Result<T, AskError>) -> exn::Result<T, AskError> {
         if matches!(&read, Err(error) if **error == AskError::NotSignedIn) {
@@ -192,7 +210,8 @@ impl GitHubApi for GitHubClient {
         }
         let response = self.post(&merged::question(branches)).await?;
         let read = response.data(chrono::Utc::now(), self.config.wait_when_unsaid);
-        let (data, _) = self.checked(read).await?;
+        let (data, messages) = self.checked(read).await?;
+        self.log_once(messages);
         Ok(merged::merged(branches, data))
     }
 }

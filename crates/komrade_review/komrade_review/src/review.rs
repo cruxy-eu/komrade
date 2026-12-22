@@ -370,18 +370,18 @@ impl Review {
                 });
             }
             Input::MergesFound(MergesFound { host, branches }) => {
-                let checked_out = self.checked_out();
+                let checked_out = self.checked_out_at();
                 let mut learned = Vec::new();
                 self.told_by(&host, &mut outputs, |known| {
                     for branch in branches {
                         // A branch that no checkout has any more was asked after too late.
-                        if !checked_out.contains(&branch.change) {
+                        let Some(commits) = checked_out.get(&branch.change) else {
                             continue;
-                        }
+                        };
                         let change = branch.change.clone();
                         learned.extend(
                             known
-                                .found(branch)
+                                .found(branch, commits)
                                 .into_iter()
                                 .map(|merged| (change.clone(), merged)),
                         );
@@ -919,6 +919,16 @@ impl Review {
             });
             *held = looked_at;
         }
+    }
+
+    /// Every branch that a checkout has, with the commits that its checkouts are at, as far as their sources know.
+    fn checked_out_at(&self) -> BTreeMap<ChangeId, BTreeSet<CommitId>> {
+        let mut checked_out: BTreeMap<_, BTreeSet<_>> = BTreeMap::new();
+        for branch in self.stated.values().flat_map(StatedBranches::iter) {
+            let commits = checked_out.entry(branch.change.clone()).or_default();
+            commits.extend(branch.head.as_ref().map(|head| head.commit.clone()));
+        }
+        checked_out
     }
 
     /// Every branch that a checkout has.

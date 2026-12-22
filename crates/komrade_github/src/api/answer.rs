@@ -163,7 +163,7 @@ impl Response {
             (false, _) => Ok(None),
             (true, Some(list)) => list_page(list).or_raise(unreadable).map(Some),
             (true, None) => Err(Exn::new(UnreadableBody::ListMissing {
-                messages: messages.clone(),
+                messages: messages.join("; "),
             })
             .raise(unreadable())),
         };
@@ -183,7 +183,7 @@ impl Response {
         &self,
         now: DateTime<Utc>,
         wait_when_unsaid: Duration,
-    ) -> exn::Result<(T, String), AskError> {
+    ) -> exn::Result<(T, Vec<String>), AskError> {
         match self.status {
             status if (200..300).contains(&status) => {}
             UNAUTHORIZED => return Err(Exn::new(AskError::NotSignedIn)),
@@ -201,22 +201,22 @@ impl Response {
         let body: Body<T> = serde_json::from_slice(&self.body)
             .or_raise(|| UnreadableBody::NotTheJson)
             .or_raise(unreadable)?;
-        let messages: Vec<&str> = body
+        let messages: Vec<String> = body
             .errors
             .iter()
-            .map(|error| error.message.as_str())
+            .map(|error| error.message.clone())
             .collect();
-        let messages = messages.join("; ");
         let Some(data) = body.data else {
             let refused_for_a_limit = body.errors.iter().any(GraphError::names_a_rate_limit);
             if let Some(wait) = self.wait(now, wait_when_unsaid, refused_for_a_limit) {
                 return Err(Exn::new(wait));
             }
-            return Err(Exn::new(UnreadableBody::Refused { messages }).raise(
-                AskError::Unreachable {
-                    reason: "GitHub refused the question".into(),
-                },
-            ));
+            return Err(Exn::new(UnreadableBody::Refused {
+                messages: messages.join("; "),
+            })
+            .raise(AskError::Unreachable {
+                reason: "GitHub refused the question".into(),
+            }));
         };
         Ok((data, messages))
     }

@@ -6,13 +6,13 @@ use std::sync::Arc;
 use exn::Exn;
 use futures::StreamExt;
 use futures::stream::FuturesUnordered;
-use komrade_github::{GitHubApi, HeadBranch};
+use komrade_github::{AskError, GitHubApi, HeadBranch};
 use komrade_review::{
     ChangeId, FeedError, FeedNews, ForgeHost, MergedBranch, PullRequestFeed, PullRequestId,
 };
 use tokio::sync::{Mutex, mpsc, oneshot};
 
-use crate::feed::{Effect, Event, Feed, GitHubFeedConfig, Question, feed_error, merges};
+use crate::feed::{Effect, Event, Feed, GitHubFeedConfig, Question, merges};
 
 /// GitHub's feed: the open pull requests that I opened and the ones that ask for my review, as GitHub has them.
 ///
@@ -92,11 +92,26 @@ impl PullRequestFeed for GitHubFeed {
 enum Told {
     Event(Event),
     /// Someone waits for what was merged from the branch of this change.
-    MergedFrom(ChangeId, oneshot::Sender<Result<MergedBranch, FeedError>>),
+    MergedFrom(ChangeId, MergedReply),
 }
 
-/// A question that is with GitHub, as the event its answer becomes.
-type Asked = Pin<Box<dyn Future<Output = Event> + Send>>;
+/// Where the one who asked what was merged from one branch waits.
+type MergedReply = oneshot::Sender<Result<MergedBranch, FeedError>>;
+
+/// What GitHub answered.
+enum Answered {
+    /// The answer to a question of the feed.
+    ToTheFeed(Event),
+    /// The answer to someone who asked after one branch.
+    MergedFrom {
+        change: ChangeId,
+        answer: Result<Vec<komrade_github::MergedBranch>, AskError>,
+        reply: MergedReply,
+    },
+}
+
+/// A question that is with GitHub.
+type Asked = Pin<Box<dyn Future<Output = Answered> + Send>>;
 
 /// Hands the feed what it is told and what GitHub answers, and carries out what the feed returns, until the feed
 /// is dropped.
@@ -116,20 +131,28 @@ async fn run<G: GitHubApi + 'static>(
                         Some(error) => {
                             let _ = answer.send(Err(error));
                         }
-                        None => {
-                            tokio::spawn(answer_merged_from(
-                                Arc::clone(&github),
-                                feed.host().clone(),
-                                change,
-                                answer,
-                            ));
-                        }
+                        None => asked.push(Box::pin(ask_merged_from(
+                            Arc::clone(&github),
+                            change,
+                            answer,
+                        ))),
                     }
                     continue;
                 }
                 None => return,
             },
-            Some(answered) = asked.next() => answered,
+            Some(answered) = asked.next() => match answered {
+                Answered::ToTheFeed(event) => event,
+                Answered::MergedFrom { change, answer, reply } => {
+                    // The feed hears of a limit before whoever asked does, so nobody asks on.
+                    let merged = match answer {
+                        Ok(found) => read_merged_from(feed.host(), &change, &found),
+                        Err(error) => Err(feed.failed(error)),
+                    };
+                    let _ = reply.send(merged);
+                    continue;
+                }
+            },
         };
         for effect in feed.handle(event, chrono::Utc::now()) {
             match effect {
@@ -158,15 +181,15 @@ async fn run<G: GitHubApi + 'static>(
 /// Asks GitHub one question, and returns its answer as the event that the feed takes.
 ///
 /// The feed decides on the error on top. What caused it is logged here, where it stops.
-async fn ask<G: GitHubApi>(github: Arc<G>, question: Question) -> Event {
+async fn ask<G: GitHubApi>(github: Arc<G>, question: Question) -> Answered {
     let answer = github.pull_requests(&question.pages).await;
-    Event::Answered {
+    Answered::ToTheFeed(Event::Answered {
         question: question.number,
         answer: answer.map_err(|error| {
             tracing::warn!(error = ?error, "GitHub gave no answer");
             (*error).clone()
         }),
-    }
+    })
 }
 
 /// Asks GitHub what was merged from `branches`, and returns its answer as the event that the feed takes.
@@ -174,47 +197,60 @@ async fn ask_for_merges<G: GitHubApi>(
     github: Arc<G>,
     question: u64,
     branches: Vec<HeadBranch>,
-) -> Event {
+) -> Answered {
     let answer = github.merged_from(&branches).await;
-    Event::MergesAnswered {
+    Answered::ToTheFeed(Event::MergesAnswered {
         question,
         answer: answer.map_err(|error| {
             tracing::warn!(error = ?error, "GitHub did not say what was merged");
             (*error).clone()
         }),
+    })
+}
+
+/// Asks GitHub what was merged from the branch of `change`, for the one who waits for `reply`.
+async fn ask_merged_from<G: GitHubApi>(
+    github: Arc<G>,
+    change: ChangeId,
+    reply: MergedReply,
+) -> Answered {
+    let answer = github
+        .merged_from(&[merges::head_branch(&change)])
+        .await
+        .map_err(|error| {
+            tracing::warn!(error = ?error, "GitHub did not say what was merged");
+            (*error).clone()
+        });
+    Answered::MergedFrom {
+        change,
+        answer,
+        reply,
     }
 }
 
-/// Asks GitHub what was merged from the branch of `change`, and hands it to who waits for `answer`.
-async fn answer_merged_from<G: GitHubApi>(
-    github: Arc<G>,
-    host: ForgeHost,
-    change: ChangeId,
-    answer: oneshot::Sender<Result<MergedBranch, FeedError>>,
-) {
-    let branch = merges::head_branch(&change);
-    let merged = match github.merged_from(std::slice::from_ref(&branch)).await {
-        Ok(found) => found
-            .iter()
-            .find_map(|found| merges::merged_branch(&host, found))
-            .ok_or_else(|| FeedError::Unreachable {
-                reason: format!("GitHub said nothing of {}", branch.repository),
-            }),
-        Err(error) => {
-            tracing::warn!(error = ?error, "GitHub did not say what was merged");
-            Err(feed_error(&error))
-        }
-    };
-    let _ = answer.send(merged);
+/// What GitHub said was merged from the branch of `change`.
+fn read_merged_from(
+    host: &ForgeHost,
+    change: &ChangeId,
+    found: &[komrade_github::MergedBranch],
+) -> Result<MergedBranch, FeedError> {
+    found
+        .iter()
+        .find_map(|found| merges::merged_branch(host, found))
+        .ok_or_else(|| FeedError::Unreachable {
+            reason: format!("GitHub said nothing of {}", change.repository),
+        })
 }
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
     use chrono::TimeZone;
     use komrade_github::{
-        AskError, CommitChecks, FoundPullRequests, ListPage, OpenPullRequest, Pages, RepositoryName,
+        CommitChecks, FoundPullRequests, ListPage, OpenPullRequest, Pages, RepositoryName,
     };
-    use komrade_review::{BranchName, Concern};
+    use komrade_review::{BranchName, CommitId, Concern};
 
     use super::*;
 
@@ -353,5 +389,80 @@ mod tests {
 
         assert!(matches!(&*nothing, FeedError::Unreachable { .. }));
         assert_eq!(*not_signed_in, FeedError::NotSignedIn);
+    }
+
+    /// GitHub of which every question about merges has this answer, and which counts them.
+    struct Merges {
+        answer: Result<Vec<komrade_github::MergedBranch>, AskError>,
+        asked: Arc<AtomicUsize>,
+    }
+
+    impl Merges {
+        /// The feed over it, which rests, and how often it was asked.
+        fn feed(
+            answer: Result<Vec<komrade_github::MergedBranch>, AskError>,
+        ) -> (GitHubFeed, Arc<AtomicUsize>) {
+            let asked = Arc::new(AtomicUsize::new(0));
+            let github = Self {
+                answer,
+                asked: Arc::clone(&asked),
+            };
+            (GitHubFeed::start(github, config()), asked)
+        }
+    }
+
+    impl GitHubApi for Merges {
+        async fn pull_requests(&self, _pages: &Pages) -> exn::Result<FoundPullRequests, AskError> {
+            panic!("no list is asked for");
+        }
+
+        async fn merged_from(
+            &self,
+            _branches: &[HeadBranch],
+        ) -> exn::Result<Vec<komrade_github::MergedBranch>, AskError> {
+            self.asked.fetch_add(1, Ordering::SeqCst);
+            self.answer.clone().map_err(Exn::new)
+        }
+    }
+
+    fn login_form() -> ChangeId {
+        ChangeId {
+            repository: "github.com/acme/widgets".parse().unwrap(),
+            branch: BranchName::new("feature/login").unwrap(),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_resting_feed_answers_what_was_merged_from_one_branch() {
+        let merged_at = chrono::Utc.with_ymd_and_hms(2026, 11, 30, 9, 0, 0).unwrap();
+        let (feed, _) = Merges::feed(Ok(vec![komrade_github::MergedBranch {
+            branch: merges::head_branch(&login_form()),
+            default_branch: Some("main".into()),
+            pull_requests: vec![komrade_github::MergedPullRequest {
+                number: NUMBER,
+                head_commit: "1".repeat(40),
+                merged_at,
+            }],
+        }]));
+
+        let merged = feed.merged_from(login_form()).await.unwrap();
+
+        assert_eq!(merged.change, login_form());
+        let head = CommitId::new(&"1".repeat(40)).unwrap();
+        assert_eq!(merged.at(&head).map(|it| it.number.get()), Some(NUMBER));
+    }
+
+    #[tokio::test]
+    async fn after_github_asked_to_wait_neither_another_branch_nor_a_round_asks_it() {
+        let until = chrono::Utc::now() + chrono::TimeDelta::hours(1);
+        let (feed, asked) = Merges::feed(Err(AskError::AskedToWait { until }));
+        let wait = FeedError::AskedToWait { until };
+
+        assert_eq!(*feed.merged_from(login_form()).await.unwrap_err(), wait);
+        assert_eq!(*feed.merged_from(login_form()).await.unwrap_err(), wait);
+        feed.work().await;
+        assert_eq!(*feed.next().await.unwrap_err(), wait);
+
+        assert_eq!(asked.load(Ordering::SeqCst), 1);
     }
 }

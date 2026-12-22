@@ -664,6 +664,7 @@ fn a_round_ends_with_one_question_about_the_branches_that_have_no_open_pull_requ
                     repository: widgets,
                     branch: "feature/5".into(),
                 },
+                default_branch: None,
                 pull_requests: vec![MergedPullRequest {
                     number: 5,
                     head_commit: HEAD.into(),
@@ -757,4 +758,65 @@ fn without_an_answer_about_merges_the_delivery_stands_and_the_next_round_asks_ag
         github.at(2),
     );
     assert_eq!(after_resting, []);
+}
+
+#[test]
+fn looking_at_a_pull_request_asks_nothing_about_merges_unless_a_refresh_joins_its_round() {
+    let github = GitHub::new();
+    let widgets = github.widgets();
+    let look_at = |number| {
+        Event::LookAt(BTreeSet::from([github
+            .summary(&widgets, number, Concern::OpenedByMe)
+            .id()]))
+    };
+    let mut feed = Feed::new(GitHubFeedConfig::new(github.host()));
+    feed.handle(
+        Event::LookForMerges(BTreeSet::from([change("a")])),
+        github.at(0),
+    );
+
+    feed.handle(look_at(4), github.at(0));
+    let looked = feed.handle(lists(1, Vec::new()), github.at(0));
+    feed.handle(look_at(5), github.at(1));
+    feed.handle(Event::AskNow, github.at(1));
+    let refreshed = feed.handle(lists(2, Vec::new()), github.at(1));
+
+    assert!(matches!(looked[..], [Effect::Deliver(_)]), "{looked:?}");
+    assert_eq!(asks_after(&refreshed), Some((3, vec!["a".into()])));
+}
+
+#[test]
+fn the_default_branch_is_not_asked_after_once_github_named_it() {
+    let github = GitHub::new();
+    let mut feed = Feed::new(GitHubFeedConfig::new(github.host()));
+    feed.handle(
+        Event::LookForMerges(BTreeSet::from([change("a"), change("main")])),
+        github.at(0),
+    );
+    feed.handle(Event::Work, github.at(0));
+    let first = feed.handle(lists(1, Vec::new()), github.at(0));
+    let answer = Ok(vec![MergedBranch {
+        branch: HeadBranch {
+            repository: github.widgets(),
+            branch: "a".into(),
+        },
+        default_branch: Some("main".into()),
+        pull_requests: Vec::new(),
+    }]);
+    feed.handle(
+        Event::MergesAnswered {
+            question: 2,
+            answer,
+        },
+        github.at(0),
+    );
+
+    feed.handle(Event::AskNow, github.at(1));
+    let second = feed.handle(lists(3, Vec::new()), github.at(1));
+
+    assert_eq!(
+        asks_after(&first),
+        Some((2, vec!["a".into(), "main".into()]))
+    );
+    assert_eq!(asks_after(&second), Some((4, vec!["a".into()])));
 }

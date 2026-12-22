@@ -10,14 +10,16 @@
 pub(crate) mod merges;
 mod summary;
 
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use komrade_github::{
     AskError, BRANCHES_PER_QUESTION, Cursor, FoundPullRequests, HeadBranch, MergedBranch,
     OpenPullRequest, PAGE_SIZE, Page, Pages,
 };
+use komrade_kernel::Repository;
 use komrade_review::{
-    ChangeId, Concern, Delivery, FeedError, ForgeHost, MergesFound, PullRequestId, Timestamp,
+    BranchName, ChangeId, Concern, Delivery, FeedError, ForgeHost, MergesFound, PullRequestId,
+    Timestamp,
 };
 
 /// How GitHub's feed is set up.
@@ -110,6 +112,8 @@ pub(crate) struct Feed {
     /// The branches that review looks for merges of.
     looked_for: BTreeSet<ChangeId>,
     look: Option<Look>,
+    /// The default branch of each repository that GitHub named one of. No round asks what was merged from it.
+    default_branches: BTreeMap<Repository, BranchName>,
 }
 
 /// The question about merges that is with GitHub, and the branches that are still to be asked after.
@@ -119,10 +123,20 @@ struct Look {
     rest: VecDeque<ChangeId>,
 }
 
+/// What a round asks once it delivered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AfterDelivery {
+    /// What was merged from the branches that review looks for merges of.
+    WhatWasMerged,
+    /// Nothing: someone only looks at a pull request.
+    Nothing,
+}
+
 /// One bringing up to date: the question that is with GitHub, and what the pages before it brought.
 #[derive(Debug)]
 struct Round {
     asked: u64,
+    after: AfterDelivery,
     opened: Vec<OpenPullRequest>,
     asking_review: Vec<OpenPullRequest>,
 }
@@ -139,6 +153,7 @@ impl Feed {
             round: None,
             looked_for: BTreeSet::new(),
             look: None,
+            default_branches: BTreeMap::new(),
         }
     }
 
@@ -149,7 +164,7 @@ impl Feed {
                 if std::mem::replace(&mut self.working, true) {
                     return Vec::new();
                 }
-                self.begin(now)
+                self.begin(AfterDelivery::WhatWasMerged, now)
             }
             Event::Rest => {
                 self.working = false;
@@ -162,14 +177,18 @@ impl Feed {
                 // is asking brings them too.
                 let joined = !pull_requests.is_subset(&self.looked_at);
                 self.looked_at = pull_requests;
-                if joined { self.begin(now) } else { Vec::new() }
+                if joined {
+                    self.begin(AfterDelivery::Nothing, now)
+                } else {
+                    Vec::new()
+                }
             }
             Event::LookForMerges(branches) => {
                 let joined = branches.difference(&self.looked_for).cloned().collect();
                 self.looked_for = branches;
                 self.joined(joined, now)
             }
-            Event::AskNow => self.begin(now),
+            Event::AskNow => self.begin(AfterDelivery::WhatWasMerged, now),
             Event::Answered { question, answer } => self.answered(question, answer),
             Event::MergesAnswered { question, answer } => self.merges_answered(question, answer),
         }
@@ -181,8 +200,12 @@ impl Feed {
     }
 
     /// Starts a round, unless one is asking already or GitHub asked to wait.
-    fn begin(&mut self, now: Timestamp) -> Vec<Effect> {
-        if self.round.is_some() {
+    /// A round that is asking takes over what the new one would have asked after its delivery.
+    fn begin(&mut self, after: AfterDelivery, now: Timestamp) -> Vec<Effect> {
+        if let Some(round) = &mut self.round {
+            if after == AfterDelivery::WhatWasMerged {
+                round.after = after;
+            }
             return Vec::new();
         }
         if let Some(until) = self.wait_until {
@@ -193,6 +216,7 @@ impl Feed {
         }
         let round = Round {
             asked: 0,
+            after,
             opened: Vec::new(),
             asking_review: Vec::new(),
         };
@@ -240,7 +264,11 @@ impl Feed {
         asking_review: Option<Page>,
     ) -> Vec<Effect> {
         if opened.is_none() && asking_review.is_none() {
+            let after = round.after;
             let delivery = self.delivery(round);
+            if after == AfterDelivery::Nothing {
+                return vec![Effect::Deliver(delivery)];
+            }
             let open: BTreeSet<ChangeId> = delivery
                 .pull_requests
                 .iter()
@@ -269,10 +297,14 @@ impl Feed {
     }
 
     /// Review looks for merges of `branches` too now. A feed that rests waits for its next round, and so does one
-    /// whose round is asking: it asks after every branch when it ends.
+    /// whose round asks after every branch when it ends.
     fn joined(&mut self, branches: VecDeque<ChangeId>, now: Timestamp) -> Vec<Effect> {
         let waits = self.asked_to_wait(now).is_some();
-        if !self.working || self.round.is_some() || waits {
+        let round_asks = self
+            .round
+            .as_ref()
+            .is_some_and(|round| round.after == AfterDelivery::WhatWasMerged);
+        if !self.working || round_asks || waits {
             return Vec::new();
         }
         if let Some(look) = &mut self.look {
@@ -283,7 +315,11 @@ impl Feed {
     }
 
     /// Asks after the first of `branches`, as many as one question takes. `None` when there is none.
+    ///
+    /// The default branch of a repository is left out once GitHub said which it is: pull requests merge into it.
     fn look_for(&mut self, mut branches: VecDeque<ChangeId>) -> Option<Effect> {
+        branches
+            .retain(|change| self.default_branches.get(&change.repository) != Some(&change.branch));
         let asked: Vec<HeadBranch> = branches
             .drain(..branches.len().min(BRANCHES_PER_QUESTION))
             .map(|change| merges::head_branch(&change))
@@ -321,6 +357,12 @@ impl Feed {
                 return Vec::new();
             }
         };
+        self.default_branches.extend(
+            found
+                .iter()
+                .filter_map(|branch| merges::default_branch(&self.config.host, branch))
+                .map(|change| (change.repository, change.branch)),
+        );
         let found = MergesFound {
             host: self.config.host.clone(),
             branches: found
@@ -361,12 +403,16 @@ impl Feed {
         }
     }
 
-    /// The round is given up, and review hears why in its own words.
-    fn failed(&mut self, error: AskError) -> FeedError {
-        if let AskError::AskedToWait { until } = error {
-            self.wait_until = Some(until);
+    /// GitHub gave no answer: why, in review's words. When it asked to wait, the feed waits.
+    pub(crate) fn failed(&mut self, error: AskError) -> FeedError {
+        match error {
+            AskError::NotSignedIn => FeedError::NotSignedIn,
+            AskError::AskedToWait { until } => {
+                self.wait_until = Some(until);
+                FeedError::AskedToWait { until }
+            }
+            AskError::Unreachable { reason } => FeedError::Unreachable { reason },
         }
-        feed_error(&error)
     }
 
     /// The forge this feed is of.
@@ -378,17 +424,6 @@ impl Feed {
     pub(crate) fn asked_to_wait(&self, now: Timestamp) -> Option<FeedError> {
         let until = self.wait_until.filter(|until| now < *until)?;
         Some(FeedError::AskedToWait { until })
-    }
-}
-
-/// Why GitHub gave no answer, in review's words.
-pub(crate) fn feed_error(error: &AskError) -> FeedError {
-    match error {
-        AskError::NotSignedIn => FeedError::NotSignedIn,
-        AskError::AskedToWait { until } => FeedError::AskedToWait { until: *until },
-        AskError::Unreachable { reason } => FeedError::Unreachable {
-            reason: reason.clone(),
-        },
     }
 }
 

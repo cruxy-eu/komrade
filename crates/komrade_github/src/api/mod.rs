@@ -129,6 +129,8 @@ pub struct HeadBranch {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MergedBranch {
     pub branch: HeadBranch,
+    /// The default branch of its repository, when it has one.
+    pub default_branch: Option<String>,
     pub pull_requests: Vec<MergedPullRequest>,
 }
 

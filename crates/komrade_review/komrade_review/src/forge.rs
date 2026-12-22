@@ -8,7 +8,7 @@ use crate::change::ChangeId;
 use crate::contracts::FeedError;
 use crate::pull_request::{MergedBranch, MergedPullRequest, PullRequestSummary};
 use crate::source::SourceStatus;
-use crate::vocabulary::{ForgeHost, PullRequestNumber, Timestamp};
+use crate::vocabulary::{CommitId, ForgeHost, PullRequestNumber, Timestamp};
 
 /// What one forge last said of the pull requests that concern me, and how the last question to it ended.
 ///
@@ -74,28 +74,51 @@ impl KnownPullRequests {
         self.merges.get(change).map(|known| &known.branch)
     }
 
-    /// The forge said what was merged from `branch`, which replaces what was held of it.
-    /// Returns what was not held before.
-    pub(crate) fn found(&mut self, branch: MergedBranch) -> Vec<MergedPullRequest> {
+    /// The most merged pull requests kept of one branch, next to those that a checkout is at.
+    pub const KEPT_MERGES: usize = 20;
+
+    /// The forge named pull requests that were merged from `branch`. What was held of it stays: a forge names the
+    /// newest ones alone, and a merge is never taken back.
+    ///
+    /// The last [`KEPT_MERGES`](Self::KEPT_MERGES) to merge are kept, and every one that was merged at one of
+    /// `checked_out`, the commits that checkouts of the branch are at.
+    /// Returns what is kept and was not held before.
+    pub(crate) fn found(
+        &mut self,
+        branch: MergedBranch,
+        checked_out: &BTreeSet<CommitId>,
+    ) -> Vec<MergedPullRequest> {
         if ForgeHost::of(&branch.change.repository) != self.host {
             return Vec::new();
         }
-        let held = self.merges.remove(&branch.change);
-        let learned = branch
-            .pull_requests
-            .iter()
-            .filter(|found| {
-                !held
-                    .as_ref()
-                    .is_some_and(|held| held.branch.pull_requests.contains(found))
-            })
-            .cloned()
-            .collect();
-        if !branch.pull_requests.is_empty() {
+        let held = self
+            .merges
+            .remove(&branch.change)
+            .map(|known| known.branch.pull_requests)
+            .unwrap_or_default();
+        let is_held = |found: &MergedPullRequest| held.iter().any(|it| it.number == found.number);
+        let mut kept = held.clone();
+        kept.extend(
+            branch
+                .pull_requests
+                .into_iter()
+                .filter(|found| !is_held(found)),
+        );
+        kept.sort_by_key(|merged| std::cmp::Reverse((merged.at, merged.number)));
+        let mut newer = 0;
+        kept.retain(|merged| {
+            newer += 1;
+            newer <= Self::KEPT_MERGES || checked_out.contains(&merged.head)
+        });
+        let learned = kept.iter().filter(|it| !is_held(it)).cloned().collect();
+        if !kept.is_empty() {
             self.merges.insert(
                 branch.change.clone(),
                 KnownMerges {
-                    branch,
+                    branch: MergedBranch {
+                        change: branch.change,
+                        pull_requests: kept,
+                    },
                     gone_since: None,
                 },
             );

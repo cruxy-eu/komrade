@@ -136,7 +136,7 @@ impl MergedBranch {
 /// What the forge of `host` says was merged from some branches.
 ///
 /// It names each branch that the forge answered for, also when nothing was merged from it, and says nothing of any
-/// other. What it says of a branch replaces what review held of that branch.
+/// other. Review adds it to what it knows of that branch.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MergesFound {
     pub host: ForgeHost,
