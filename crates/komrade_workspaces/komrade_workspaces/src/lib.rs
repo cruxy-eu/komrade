@@ -34,9 +34,9 @@ mod workspaces;
 pub use kibernetika_apimachinery::{Finalizer, ObjectMeta};
 
 pub use contracts::{
-    BranchStart, Checkouts, IfWorkIsLost, KeptWorkspaces, MakeCloneError, MakeWorktreeError,
-    ReadTakenError, ReadWorktreeError, RemoveWorktreeError, Taken, WorkAt, WorkToLose,
-    WorkspaceStore, WorkspaceStoreError, WorkspaceStores, WorktreeToMake,
+    AtPath, BranchStart, Checkouts, IfWorkIsLost, KeptWorkspaces, MakeCloneError,
+    MakeWorktreeError, ReadTakenError, ReadWorktreeError, RemoveWorktreeError, Taken, WorkAt,
+    WorkToLose, WorkspaceStore, WorkspaceStoreError, WorkspaceStores, WorktreeToMake,
 };
 pub use discovered::{Discovered, FoundBareClone, FoundCheckouts, FoundWorktree, WorktreeKind};
 #[cfg(feature = "memory")]

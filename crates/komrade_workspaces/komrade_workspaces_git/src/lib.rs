@@ -12,6 +12,7 @@
 //! pool. A clone is a process that Tokio waits for, so that a daemon which stops does not wait for it.
 
 mod cloning;
+mod half_made;
 mod partial;
 
 use std::collections::{BTreeSet, HashMap};
@@ -22,10 +23,12 @@ use komrade_git::command::{self, run_git_at};
 use komrade_git::{CheckoutKind, GitBackend, GitError, GitoxideBackend};
 use komrade_kernel::{BranchName, RemoteUrl};
 use komrade_workspaces::{
-    BranchStart, Checkouts, FoundBareClone, FoundCheckouts, FoundWorktree, IfWorkIsLost,
+    AtPath, BranchStart, Checkouts, FoundBareClone, FoundCheckouts, FoundWorktree, IfWorkIsLost,
     MakeCloneError, MakeWorktreeError, ReadTakenError, ReadWorktreeError, RemoveWorktreeError,
     Taken, WorkToLose, WorktreeKind, WorktreeToMake,
 };
+
+use crate::half_made::{AtWork, HalfMade};
 
 /// [`Checkouts`] on this machine's disk.
 #[derive(Debug, Clone, Copy, Default)]
@@ -119,10 +122,6 @@ fn find(root: &Path) -> FoundCheckouts {
     let mut found = FoundCheckouts::default();
     for checkout in komrade_git::checkouts_in(root) {
         let path = checkout.path;
-        if is_half_made(&path) {
-            tracing::warn!(path = %path.display(), "git did not finish making a worktree");
-            continue;
-        }
         let read = match checkout.kind {
             CheckoutKind::Checkout => read(&path).map(|worktree| found.worktrees.push(worktree)),
             CheckoutKind::Bare => open(&path).and_then(|git| origin_of(&git)).map(|origin| {
@@ -145,19 +144,6 @@ fn find(root: &Path) -> FoundCheckouts {
         .bare_clones
         .sort_by(|one, other| one.path.cmp(&other.path));
     found
-}
-
-/// Whether git was cut off while it made the worktree at `path`: it locks one until it is whole, and writes the index
-/// last.
-fn is_half_made(path: &Path) -> bool {
-    let Ok(link) = std::fs::read_to_string(path.join(".git")) else {
-        return false;
-    };
-    let Some(directory) = link.trim().strip_prefix("gitdir: ") else {
-        return false;
-    };
-    let directory = path.join(directory);
-    directory.join("locked").exists() && !directory.join("index").exists()
 }
 
 /// The `origin` of `git`, when that is the URL of a repository.
@@ -218,6 +204,8 @@ fn read(path: &Path) -> Result<FoundWorktree, GitError> {
             .and_then(|branch| BranchName::new(&branch).ok()),
         kind: if path.join(".git").is_dir() {
             WorktreeKind::Clone
+        } else if HalfMade::at(path).is_some() {
+            WorktreeKind::HalfMade
         } else {
             WorktreeKind::Linked
         },
@@ -230,10 +218,21 @@ fn make(worktree: &WorktreeToMake) -> Result<(), MakeWorktreeError> {
         path,
         branch,
         start,
+        at_path,
     } = worktree;
-    if path.symlink_metadata().is_ok() {
-        return Err(MakeWorktreeError::PathTaken { path: path.clone() });
+    let common = clone_of(clone).map_err(|error| not_made(worktree, error))?;
+    let at_work = match (at_path, path.symlink_metadata()) {
+        (_, Err(_)) => AtWork::begin(&common),
+        (AtPath::Nothing, Ok(_)) => {
+            return Err(MakeWorktreeError::PathTaken { path: path.clone() });
+        }
+        (AtPath::HalfMade, Ok(_)) => {
+            let at_work = AtWork::alone(&common).map_err(|error| not_made(worktree, error))?;
+            clear_for(worktree, &common)?;
+            Ok(at_work)
+        }
     }
+    .map_err(|error| not_made(worktree, error))?;
     let target = path
         .to_str()
         .ok_or_else(|| not_made(worktree, "its path is no UTF-8 text"))?;
@@ -248,8 +247,8 @@ fn make(worktree: &WorktreeToMake) -> Result<(), MakeWorktreeError> {
                 });
             }
             // Git makes the branch from the one on `origin`, and has it follow that, when only `origin` has it.
-            return run_git_at(clone, &["worktree", "add", "--", target, branch.as_str()])
-                .map(|_| ())
+            return at_work
+                .add_worktree(clone, &["--", target, branch.as_str()])
                 .map_err(|error| not_made(worktree, error));
         }
         BranchStart::DefaultBranch => open(clone)
@@ -273,16 +272,8 @@ fn make(worktree: &WorktreeToMake) -> Result<(), MakeWorktreeError> {
     let Some(commit) = commit_of(clone, &bases) else {
         return Err(MakeWorktreeError::NoBranch { branch: base });
     };
-    let args = [
-        "worktree",
-        "add",
-        "-b",
-        branch.as_str(),
-        "--",
-        target,
-        &commit,
-    ];
-    run_git_at(clone, &args).map(|_| ()).map_err(|error| {
+    let args = ["-b", branch.as_str(), "--", target, &commit];
+    at_work.add_worktree(clone, &args).map_err(|error| {
         // Git makes the branch first, and leaves it when the worktree fails: a second try would find it taken.
         if !path.exists()
             && let Err(error) = run_git_at(clone, &["update-ref", "-d", &in_clone, &commit])
@@ -291,6 +282,32 @@ fn make(worktree: &WorktreeToMake) -> Result<(), MakeWorktreeError> {
         }
         not_made(worktree, error)
     })
+}
+
+/// Clears the way for `worktree`, whose own try to make it was cut off in the clone with the git directory `common`.
+///
+/// Anything else at its path stays, and so does one with a file in it that git did not put there.
+fn clear_for(worktree: &WorktreeToMake, common: &Path) -> Result<(), MakeWorktreeError> {
+    let path = &worktree.path;
+    let is_ours = |found: &FoundWorktree| {
+        found.branch.as_ref() == Some(&worktree.branch)
+            && clone_of(path).is_ok_and(|of_path| of_path == common)
+    };
+    let half_made = HalfMade::at(path)
+        .filter(|_| read(path).as_ref().is_ok_and(is_ours))
+        .ok_or_else(|| MakeWorktreeError::PathTaken { path: path.clone() })?;
+    match half_made.files_of_others() {
+        Ok(0) => half_made
+            .clear(&worktree.clone)
+            .map_err(|error| not_made(worktree, error)),
+        Ok(count) => {
+            let reason = format!(
+                "git was cut off while making it, and did not make {count} of the files there"
+            );
+            Err(not_made(worktree, reason))
+        }
+        Err(error) => Err(not_made(worktree, error)),
+    }
 }
 
 /// The commit of the first of `references` that the clone at `clone` has.
@@ -306,10 +323,25 @@ fn work_in(path: &Path) -> Result<WorkToLose, ReadWorktreeError> {
     if path.join(".git").symlink_metadata().is_err() {
         return Ok(WorkToLose::default());
     }
-    let work = command::unsaved_work(path).map_err(|error| ReadWorktreeError {
+    let not_read = |reason: String| ReadWorktreeError {
         path: path.into(),
-        reason: error.to_string(),
-    })?;
+        reason,
+    };
+    if let Some(half_made) = HalfMade::at(path) {
+        // Git wrote no index yet, so it would call every file a change.
+        let uncommitted = half_made
+            .files_of_others()
+            .map_err(|error| not_read(error.to_string()))?;
+        let unpushed = run_git_at(path, &["rev-list", "HEAD", "--not", "--remotes"])
+            .map_err(|error| not_read(error.to_string()))?
+            .lines()
+            .count();
+        return Ok(WorkToLose {
+            uncommitted,
+            unpushed,
+        });
+    }
+    let work = command::unsaved_work(path).map_err(|error| not_read(error.to_string()))?;
     Ok(WorkToLose {
         uncommitted: work.uncommitted,
         unpushed: work.unpushed,
@@ -338,6 +370,13 @@ fn remove(path: &Path, if_work_is_lost: IfWorkIsLost) -> Result<(), RemoveWorktr
     if clone.starts_with(path) {
         return Err(RemoveWorktreeError::IsClone { path: path.into() });
     }
+    let half_made = HalfMade::at(path);
+    // Held until it is gone.
+    let _alone = half_made
+        .is_some()
+        .then(|| AtWork::alone(&clone))
+        .transpose()
+        .map_err(|error| not_removed(path, error))?;
     if if_work_is_lost == IfWorkIsLost::Refuse {
         let work = work_in(path).map_err(|error| not_removed(path, error.reason))?;
         if !work.is_none() {
@@ -347,12 +386,10 @@ fn remove(path: &Path, if_work_is_lost: IfWorkIsLost) -> Result<(), RemoveWorktr
             });
         }
     }
-    if if_work_is_lost == IfWorkIsLost::LoseIt && is_half_made(path) {
-        let target = path
-            .to_str()
-            .ok_or_else(|| not_removed(path, "its path is no UTF-8 text"))?;
-        run_git_at(&clone, &["worktree", "unlock", target])
-            .map_err(|error| not_removed(path, error))?;
+    if let Some(half_made) = half_made {
+        return half_made
+            .clear(&clone)
+            .map_err(|error| not_removed(path, error));
     }
     command::remove_worktree(&clone, path, if_work_is_lost == IfWorkIsLost::LoseIt)
         .map_err(|error| not_removed(path, error))

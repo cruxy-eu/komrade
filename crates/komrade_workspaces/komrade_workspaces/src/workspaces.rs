@@ -433,7 +433,9 @@ impl Workspaces {
         self.found.worktrees.iter().filter_map(|worktree| {
             let (name, factory, directory) = self.factory_at(&worktree.path)?;
             factory.loaded()?;
-            if self.workspace_at(&worktree.path).is_some() {
+            if worktree.kind == WorktreeKind::HalfMade
+                || self.workspace_at(&worktree.path).is_some()
+            {
                 return None;
             }
             Some(Discovered {
@@ -446,10 +448,9 @@ impl Workspaces {
 
     /// The worktrees below the directory of no factory: they cannot be adopted.
     pub fn outside(&self) -> impl Iterator<Item = &FoundWorktree> {
-        self.found
-            .worktrees
-            .iter()
-            .filter(|worktree| self.factory_at(&worktree.path).is_none())
+        self.found.worktrees.iter().filter(|worktree| {
+            worktree.kind != WorktreeKind::HalfMade && self.factory_at(&worktree.path).is_none()
+        })
     }
 
     /// Takes one input, at the moment `now`, and returns everything that follows from it.
@@ -923,7 +924,7 @@ impl Workspaces {
             .found
             .worktrees
             .iter()
-            .find(|worktree| worktree.path == path)
+            .find(|worktree| worktree.path == path && worktree.kind != WorktreeKind::HalfMade)
             .ok_or_else(|| AdoptError::NoWorktree { path: path.into() })?;
         let (factory_name, factory, directory) = self
             .factory_at(path)

@@ -45,6 +45,8 @@ pub enum WorktreeKind {
     Clone,
     /// A linked worktree: its files alone, and its branch stays in the clone.
     Linked,
+    /// A linked worktree that git began and did not finish: it still works on it, or was cut off.
+    HalfMade,
 }
 
 /// A worktree below the directory of a factory that is no workspace: I may adopt it, and nothing of it is kept.

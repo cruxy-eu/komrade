@@ -10,7 +10,7 @@ use super::{
     Answer, End, EndWorkspaceError, Ending, Output, Request, RequestId, Step, Workspaces,
     not_ended, not_started,
 };
-use crate::contracts::{BranchStart, IfWorkIsLost, Taken, WorktreeToMake};
+use crate::contracts::{AtPath, BranchStart, IfWorkIsLost, Taken, WorktreeToMake};
 use crate::discovered::{FoundWorktree, WorktreeKind};
 use crate::workspace::{Unfinished, Workspace};
 
@@ -26,6 +26,7 @@ pub(super) struct Resuming {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Missing {
     path: PathBuf,
+    at_path: AtPath,
     clone: PathBuf,
     /// The `origin` of that clone.
     origin: RemoteUrl,
@@ -154,18 +155,29 @@ impl Workspaces {
             .zip(&workspace.repositories)
         {
             let is_of_repository = |repository: Option<&_>| repository == Some(&touched.repository);
-            if let Some(found) = self.found.worktrees.iter().find(|it| it.path == path) {
-                if found.kind == WorktreeKind::Linked && is_of_repository(found.repository()) {
-                    continue;
-                }
-                return Err(StartWorkspaceError::PathTaken { path });
-            }
             let Some(branch) = touched.branches.last() else {
                 continue;
             };
+            let at_path = match self.found.worktrees.iter().find(|it| it.path == path) {
+                None => AtPath::Nothing,
+                Some(found) if !is_of_repository(found.repository()) => {
+                    return Err(StartWorkspaceError::PathTaken { path });
+                }
+                Some(found) => match found.kind {
+                    WorktreeKind::Linked => continue,
+                    WorktreeKind::HalfMade if found.branch.as_ref() == Some(branch) => {
+                        AtPath::HalfMade
+                    }
+                    WorktreeKind::HalfMade | WorktreeKind::Clone => {
+                        return Err(StartWorkspaceError::PathTaken { path });
+                    }
+                },
+            };
             // I may have moved it there.
             if let Some(elsewhere) = self.found.worktrees.iter().find(|found| {
-                is_of_repository(found.repository()) && found.branch.as_ref() == Some(branch)
+                found.path != path
+                    && is_of_repository(found.repository())
+                    && found.branch.as_ref() == Some(branch)
             }) {
                 return Err(StartWorkspaceError::BranchElsewhere {
                     branch: branch.clone(),
@@ -187,6 +199,7 @@ impl Workspaces {
             };
             missing.push(Missing {
                 path,
+                at_path,
                 clone,
                 origin,
                 branch: branch.clone(),
@@ -222,13 +235,14 @@ impl Workspaces {
         let mut worktrees = Vec::new();
         let mut origins = Vec::new();
         for missing in resuming.missing {
-            let is_there = missing.path.file_name().is_some_and(|name| {
-                let name = name.to_string_lossy();
-                taken
-                    .entries
-                    .iter()
-                    .any(|entry| entry.eq_ignore_ascii_case(&name))
-            });
+            let is_there = missing.at_path == AtPath::Nothing
+                && missing.path.file_name().is_some_and(|name| {
+                    let name = name.to_string_lossy();
+                    taken
+                        .entries
+                        .iter()
+                        .any(|entry| entry.eq_ignore_ascii_case(&name))
+                });
             if is_there || self.cloning.contains_key(&missing.path) {
                 return Err(StartWorkspaceError::PathTaken { path: missing.path });
             }
@@ -250,6 +264,7 @@ impl Workspaces {
                 path: missing.path,
                 branch: missing.branch,
                 start,
+                at_path: missing.at_path,
             });
             origins.push(missing.origin);
         }

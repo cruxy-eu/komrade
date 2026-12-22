@@ -331,6 +331,11 @@ What it began is kept before it touches the first one, and the daemon that start
   It is lost only when the removal was forced, and only while every worktree that is left still has a branch of the workspace checked out.
 - **What is in the way stays as it is.**
   A directory at the path of a worktree, a worktree of another repository there, and a branch that is checked out elsewhere are neither overwritten nor removed.
+- **A worktree that git was cut off while making is cleared away, and made again.**
+  Git locks a worktree while it makes it, and komrade takes one for its own only when that lock is there, at the path, in the clone and on the branch of the workspace.
+  No git that komrade started may still work in that clone, also none that outlived its daemon, and every file there must be one that git put there, whole or cut off.
+  Otherwise it stays, and komrade says why.
+  Archiving and removing follow the same rules, but when they are forced the files of others go too.
 - **What cannot be finished is said once, with the reason**, and holds up no other workspace.
   It stays unfinished, and the next start of the daemon tries it once more.
   Meanwhile I can archive or remove the workspace, which leaves what is in the way where it is.

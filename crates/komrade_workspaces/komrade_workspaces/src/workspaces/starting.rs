@@ -15,8 +15,8 @@ use super::{
     owner_of,
 };
 use crate::contracts::{
-    BranchStart, MakeCloneError, MakeWorktreeError, ReadTakenError, Taken, WorkspaceStoreError,
-    WorktreeToMake,
+    AtPath, BranchStart, MakeCloneError, MakeWorktreeError, ReadTakenError, Taken,
+    WorkspaceStoreError, WorktreeToMake,
 };
 use crate::discovered::{self, FoundWorktree, WorktreeKind};
 use crate::workspace::{
@@ -576,13 +576,19 @@ impl Workspaces {
             .bare_clones
             .iter()
             .map(|clone| (clone.path.as_path(), WorktreeKind::Clone, &clone.origin));
-        let worktrees = self.found.worktrees.iter().filter_map(|worktree| {
-            Some((
-                worktree.path.as_path(),
-                worktree.kind,
-                worktree.origin.as_ref()?,
-            ))
-        });
+        let whole = |worktree: &&FoundWorktree| worktree.kind != WorktreeKind::HalfMade;
+        let worktrees = self
+            .found
+            .worktrees
+            .iter()
+            .filter(whole)
+            .filter_map(|worktree| {
+                Some((
+                    worktree.path.as_path(),
+                    worktree.kind,
+                    worktree.origin.as_ref()?,
+                ))
+            });
         bare.chain(worktrees).filter(move |(path, _, _)| {
             self.factory_at(path)
                 .is_some_and(|(name, _, _)| name == factory)
@@ -849,6 +855,7 @@ impl Workspaces {
                 start: checkout.base.map_or(BranchStart::DefaultBranch, |base| {
                     BranchStart::Branch { base }
                 }),
+                at_path: AtPath::Nothing,
             })
             .collect();
         Ok(Making {

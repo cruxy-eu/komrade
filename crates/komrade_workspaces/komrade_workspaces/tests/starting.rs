@@ -9,7 +9,7 @@ use komrade_kernel::{
     Repository, WorkspaceAddress, WorkspaceName,
 };
 use komrade_workspaces::{
-    Answer, BranchNaming, BranchStart, End, FirstSession, FoundBareClone, FoundCheckouts,
+    Answer, AtPath, BranchNaming, BranchStart, End, FirstSession, FoundBareClone, FoundCheckouts,
     FoundWorktree, HubFactory, IfWorkIsLost, Input, KeptWorkspaces, MakeCloneError,
     MakeWorktreeError, Output, Placement, Request, RequestId, StartWorkspace, StartWorkspaceError,
     Taken, Unfinished, Workspace, WorkspaceDir, WorkspaceRepository, Workspaces, WorkspacesEvent,
@@ -285,6 +285,7 @@ fn a_workspace_is_named_kept_and_then_made() {
                     path: "/git/kp/fix-inbox".into(),
                     branch: branch("fix/inbox"),
                     start: BranchStart::DefaultBranch,
+                    at_path: AtPath::Nothing,
                 }],
             },
         ]
@@ -554,6 +555,7 @@ fn a_workspace_of_several_repositories_has_one_branch_and_ends_with_the_director
         path: path.into(),
         branch: branch("fix/links-2"),
         start: BranchStart::DefaultBranch,
+        at_path: AtPath::Nothing,
     };
     assert_eq!(
         making[1],

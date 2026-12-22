@@ -65,7 +65,7 @@ pub trait Checkouts: Send + Sync {
     /// them, the clones that have no checkout.
     ///
     /// It looks into no hidden directory, into no checkout and through no symbolic link, and what it cannot read is
-    /// not listed. Neither is a worktree that git was cut off while making.
+    /// not listed. A worktree that git did not finish is listed as [half made](crate::WorktreeKind::HalfMade).
     fn find(&self, directory: &Path) -> impl Future<Output = FoundCheckouts> + Send;
 
     /// What a new workspace in the directory `folder` cannot be called: the branches of each of `clones`, and what
@@ -87,6 +87,9 @@ pub trait Checkouts: Send + Sync {
     ) -> impl Future<Output = Result<Option<BranchName>, MakeCloneError>> + Send;
 
     /// Makes `worktree`, with the directories above it. It fetches nothing.
+    ///
+    /// Nothing at its path is overwritten, but for a half-made worktree that is [expected](AtPath::HalfMade) there:
+    /// one of the same clone and branch, that no git works on, and with no file in it that git did not put there.
     fn make(
         &self,
         worktree: &WorktreeToMake,
@@ -159,6 +162,15 @@ pub struct WorktreeToMake {
     /// What it has checked out.
     pub branch: BranchName,
     pub start: BranchStart,
+    pub at_path: AtPath,
+}
+
+/// What is expected at the path of a worktree that is to be made.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AtPath {
+    Nothing,
+    /// The same worktree, which git was cut off while making.
+    HalfMade,
 }
 
 /// Where the branch of a new worktree comes from.
