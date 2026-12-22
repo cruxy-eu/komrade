@@ -238,7 +238,7 @@ fn the_first_tree_has_every_factory_that_the_daemon_starts_with() {
 }
 
 #[test]
-fn the_tree_is_stated_whole_when_it_is_another_one_and_never_with_an_earlier_moment() {
+fn the_tree_is_stated_whole_when_it_is_another_one_and_each_time_with_a_later_moment() {
     let mut hub = hub();
     let later = now() + TimeDelta::seconds(5);
 
@@ -248,12 +248,13 @@ fn the_tree_is_stated_whole_when_it_is_another_one_and_never_with_an_earlier_mom
     // The clock was set back.
     let missed = hub.handle(loaded(vec![authz()]), now());
     let last = hub.handle(found(vec![worktree(AUTHZ, "authz")]), now());
+    let missed_at = stated(&missed).expect("stated").1;
 
     assert_eq!(stated(&first), Some((&Tree::default(), now())));
     assert_eq!(same, []);
-    assert_eq!(stated(&missed).map(|(_, as_of)| as_of), Some(later));
+    assert!(missed_at > later, "{missed_at}");
     let (tree, as_of) = stated(&last).expect("stated");
-    assert_eq!(as_of, later);
+    assert!(as_of > missed_at, "{as_of}");
     assert_eq!(
         tree,
         &hub.tree(),

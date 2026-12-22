@@ -1,6 +1,6 @@
 //! Stating the tree: what is in every factory, each time that is something else.
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, TimeDelta, Utc};
 use komrade_kernel::{FactoryName, WorkspaceAddress};
 
 use super::{
@@ -76,13 +76,13 @@ impl Workspaces {
         }
     }
 
-    /// Says the tree when it is another one than was said last, or none was. Its moment never goes back, also when the
-    /// clock does: whoever hears it leaves out one that is older than the one they have.
+    /// Says the tree when it is another one than was said last, or none was. Its moment is later than the one before, also
+    /// when the clock was set back: whoever hears it may leave out what is not later than what they have.
     pub(super) fn state(&mut self, now: DateTime<Utc>) -> Option<Output> {
         let tree = self.tree();
         let as_of = match &self.stated {
             Some((stated, _)) if *stated == tree => return None,
-            Some((_, last)) => now.max(*last),
+            Some((_, last)) => now.max(*last + TimeDelta::microseconds(1)),
             None => now,
         };
         self.stated = Some((tree.clone(), as_of));
@@ -122,19 +122,16 @@ impl Workspaces {
                 self.not_finished.insert(workspace, reason);
             }
         }
-        let finished: Vec<_> = self
-            .not_finished
-            .keys()
-            .filter(|address| {
-                !self
-                    .kept(address)
+        let factories = &self.factories;
+        self.not_finished.retain(|address, _| {
+            let known = factories.get(&address.factory).and_then(Factory::loaded);
+            // A factory that went may come back.
+            known.is_none_or(|workspaces| {
+                workspaces
+                    .get(address)
                     .is_some_and(|it| it.unfinished.is_some() || it.is_ending())
             })
-            .cloned()
-            .collect();
-        for address in finished {
-            self.not_finished.remove(&address);
-        }
+        });
     }
 
     /// `request` with the name of a factory wherever it has an alias of one.

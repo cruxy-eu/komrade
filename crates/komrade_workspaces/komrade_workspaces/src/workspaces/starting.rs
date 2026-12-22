@@ -296,6 +296,7 @@ impl Workspaces {
         vec![match making {
             Ok(making) => {
                 let workspace = making.workspace.clone();
+                self.begun.insert(workspace.address.clone());
                 self.wait(id, Step::Placing(making), Output::Save { id, workspace })
             }
             Err(error) => not_started(id, error),

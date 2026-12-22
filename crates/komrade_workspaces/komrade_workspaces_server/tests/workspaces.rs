@@ -23,9 +23,13 @@ use komrade_workspaces_client::{
 use komrade_workspaces_server::{WorkspacesContext, WorkspacesEvents, WorkspacesServer};
 use tempfile::TempDir;
 use tokio::net::UnixListener;
+use tokio::sync::Notify;
 
 const PLATFORM: &str = "github.com/acme/platform";
 const DOCS: &str = "github.com/acme/docs";
+
+/// After this a test fails, instead of waiting for good.
+const LONG_ENOUGH: Duration = Duration::from_secs(10);
 
 /// The worktrees of a machine, in memory.
 #[derive(Default)]
@@ -37,6 +41,10 @@ struct Disk {
     is_full: Mutex<Option<String>>,
     /// How often a worktree was asked for.
     tries: Mutex<usize>,
+    /// Says that a clone was asked for.
+    clone_asked: Notify,
+    /// Says that a search looked in a directory.
+    looked: Notify,
     /// Whoever holds it holds up each clone.
     cloning: tokio::sync::Mutex<()>,
     /// Whoever holds it holds up each search, once that looked.
@@ -65,6 +73,7 @@ impl Checkouts for Disk {
     async fn find(&self, directory: &Path) -> FoundCheckouts {
         let mut worktrees = held(&self.worktrees).clone();
         worktrees.retain(|worktree| worktree.path.starts_with(directory));
+        self.looked.notify_one();
         let _until_let_go = self.searching.lock().await;
         FoundCheckouts {
             worktrees,
@@ -81,6 +90,7 @@ impl Checkouts for Disk {
         url: &RemoteUrl,
         path: &Path,
     ) -> Result<Option<BranchName>, MakeCloneError> {
+        self.clone_asked.notify_one();
         let _until_let_go = self.cloning.lock().await;
         let main: BranchName = "main".parse().expect("a branch");
         let clone = found(path, url, &main, core::WorktreeKind::Clone);
@@ -217,17 +227,25 @@ impl Daemon {
         daemon
     }
 
-    /// The tree once it is what `is_there` looks for.
+    /// The tree once it is what `is_there` looks for, as its live stream says it.
     async fn once(&self, is_there: impl Fn(&Tree) -> bool) -> Tree {
-        let mut last = Tree::default();
-        for _ in 0..200 {
-            last = self.client.tree().await.expect("the tree");
-            if is_there(&last) {
-                return last;
+        let mut stream = self.client.follow().await.expect("followed");
+        let mut tree = Tree::default();
+        let becomes_it = async {
+            loop {
+                match stream.next().await.expect("the stream goes on") {
+                    StreamMessage::Snapshot(snapshot) => tree = snapshot.state,
+                    StreamMessage::Change(change) => tree.apply(change.change),
+                    StreamMessage::Resync(snapshot) => tree = snapshot.state,
+                }
+                if is_there(&tree) {
+                    return;
+                }
             }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-        panic!("the tree did not become what was looked for: {last:?}");
+        };
+        let in_time = tokio::time::timeout(LONG_ENOUGH, becomes_it).await;
+        assert!(in_time.is_ok(), "the tree is something else: {tree:?}");
+        tree
     }
 
     async fn start(&self, repository: &str) -> Result<Workspace, StartWorkspaceError> {
@@ -411,6 +429,7 @@ async fn a_clone_that_takes_long_holds_up_nobody_else() {
     let cloning = daemon.machine.disk.cloning.lock().await;
 
     let (on_the_docs, on_the_platform) = tokio::join!(daemon.start(DOCS), async {
+        daemon.machine.disk.clone_asked.notified().await;
         let started = daemon.start(PLATFORM).await;
         drop(cloning);
         started
@@ -426,11 +445,14 @@ async fn a_clone_that_takes_long_holds_up_nobody_else() {
 #[tokio::test]
 async fn a_worktree_that_is_made_during_a_search_stays_in_the_tree() {
     let daemon = Daemon::of_kp(Machine::default()).await;
-    let searching = daemon.machine.disk.searching.lock().await;
+    let disk = &daemon.machine.disk;
+    // The search that the daemon started with.
+    disk.looked.notified().await;
+    let searching = disk.searching.lock().await;
 
-    // Searched after `kp`, in which the search has looked by the time the worktree is made.
+    // The search looks in `kp` first, and has done so before the worktree is made.
     daemon.workspaces.state_factory(factory("robin", &[]));
-    daemon.once(|tree| tree.factories.len() == 2).await;
+    disk.looked.notified().await;
     let started = daemon.start(PLATFORM).await.expect("started");
     drop(searching);
     let tree = daemon

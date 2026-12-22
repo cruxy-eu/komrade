@@ -359,6 +359,8 @@ What it began is kept before it touches the first one, and the daemon that start
   The workspace is reported as not finished, and the next start of the daemon tries it again.
 - **A worktree on which git did not write the branch yet is reported and stays**, because nothing says whose it is.
 - **What cannot be finished holds up no other workspace, and says why.**
+  It is tried once for each start of the daemon, also when its factory is removed and declared again meanwhile.
+  A request that is refused before anything was tried changes nothing about that.
   The workspace shows the reason of the last try, until it is finished, is tried again, or the daemon starts again: the reason is not kept.
   It stays unfinished, and the next start of the daemon tries it once more.
   Meanwhile I can archive or remove the workspace, which leaves what is in the way where it is.

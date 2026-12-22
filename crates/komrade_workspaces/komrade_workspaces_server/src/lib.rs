@@ -115,7 +115,6 @@ impl WorkspacesServer {
             replies: BTreeMap::new(),
             directories: BTreeMap::new(),
             search: Search::None,
-            asked_to_finish: BTreeSet::new(),
             emitted,
             publisher: Arc::clone(&publisher),
             run,
@@ -188,8 +187,6 @@ struct Task<C> {
     /// The directory of each factory on this machine.
     directories: BTreeMap<FactoryName, Option<PathBuf>>,
     search: Search,
-    /// What was cut off and is finished in this run, or was tried.
-    asked_to_finish: BTreeSet<WorkspaceAddress>,
     emitted: mpsc::UnboundedSender<WorkspacesEvent>,
     publisher: Arc<Publisher<TreeChange>>,
     run: RunId,
@@ -287,8 +284,24 @@ impl<C: WorkspacesContext> Task<C> {
         RequestId::new(self.next_request)
     }
 
-    /// Hands `input` to the workspaces, and carries out what follows.
+    /// Hands `input` to the workspaces, carries out what follows, and asks to finish what was cut off before this
+    /// daemon started, which they list until they are asked.
     fn take(&mut self, input: Input) {
+        self.hand_over(input);
+        while let Some(workspace) = self.cut_off() {
+            tracing::info!(%workspace, "what was cut off of the workspace is finished");
+            let id = self.next_id();
+            let request = Request::Finish { workspace };
+            self.hand_over(Input::Asked { id, request });
+        }
+    }
+
+    fn cut_off(&self) -> Option<WorkspaceAddress> {
+        let workspace = self.workspaces.unfinished().next()?;
+        Some(workspace.address.clone())
+    }
+
+    fn hand_over(&mut self, input: Input) {
         let changes_worktrees = matches!(
             input,
             Input::Cloned { .. } | Input::WorktreesMade { .. } | Input::WorktreesRemoved { .. }
@@ -298,24 +311,6 @@ impl<C: WorkspacesContext> Task<C> {
         }
         for output in self.workspaces.handle(input, Utc::now()) {
             self.carry_out(output);
-        }
-        self.finish_what_was_cut_off();
-    }
-
-    /// Asks to finish what was cut off before this daemon started, each once.
-    fn finish_what_was_cut_off(&mut self) {
-        let cut_off: Vec<_> = self
-            .workspaces
-            .unfinished()
-            .map(|workspace| workspace.address.clone())
-            .filter(|address| !self.asked_to_finish.contains(address))
-            .collect();
-        self.asked_to_finish.extend(cut_off.iter().cloned());
-        for workspace in cut_off {
-            tracing::info!(%workspace, "what was cut off of the workspace is finished");
-            let id = self.next_id();
-            let request = Request::Finish { workspace };
-            self.take(Input::Asked { id, request });
         }
     }
 

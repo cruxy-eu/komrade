@@ -64,8 +64,9 @@ pub struct Workspaces {
     cloning: BTreeMap<PathBuf, RemoteUrl>,
     /// The workspaces that wait for some of those.
     held: Vec<Held>,
-    /// Those that were cut off before this daemon started, until somebody asks to finish or to end them.
-    cut_off: BTreeSet<WorkspaceAddress>,
+    /// Those that this daemon began to make or to end, or was asked to finish. What is unfinished and not among them
+    /// was cut off before it started. They stay when their factory goes, which may come back.
+    begun: BTreeSet<WorkspaceAddress>,
     /// The workspaces that are to be finished or to end, by the requests that are not answered yet.
     asked_about: BTreeMap<RequestId, WorkspaceAddress>,
     /// Why the last try did not finish a workspace, of those that are unfinished.
@@ -437,7 +438,7 @@ pub enum WorkspacesEvent {
     WorkspaceRemoved { workspace: Workspace },
     /// What is known of every factory is `tree` now. It comes before what else followed from the same input.
     ///
-    /// It is whole, so one that is missed is made up for by the next. One with an earlier `as_of` than another is older.
+    /// It is whole, so one that is missed is made up for by the next. Each has a later `as_of` than the one before.
     TreeStated { tree: Tree, as_of: DateTime<Utc> },
 }
 
@@ -454,7 +455,7 @@ impl Workspaces {
             waiting: VecDeque::new(),
             cloning: BTreeMap::new(),
             held: Vec::new(),
-            cut_off: BTreeSet::new(),
+            begun: BTreeSet::new(),
             asked_about: BTreeMap::new(),
             not_finished: BTreeMap::new(),
             stated: None,
@@ -529,6 +530,10 @@ impl Workspaces {
                 Vec::new()
             }
             Input::Asked { id, request } => {
+                let request = self.by_name(request);
+                if let Request::Finish { workspace } = &request {
+                    self.begun.insert(workspace.clone());
+                }
                 self.waiting.push_back((id, request));
                 Vec::new()
             }
@@ -565,18 +570,19 @@ impl Workspaces {
                     how,
                     if_work_is_lost,
                 } => {
-                    self.cut_off.remove(&workspace);
-                    self.asked_about.insert(id, workspace.clone());
                     match self.ending(&workspace, how, if_work_is_lost) {
-                        Ok(ending) => match if_work_is_lost {
-                            IfWorkIsLost::Refuse => self.read_work(id, ending),
-                            IfWorkIsLost::LoseIt => self.mark(id, ending, now),
-                        },
-                        Err(error) => self.give_up(id, &workspace, error),
+                        Ok(ending) => {
+                            self.asked_about.insert(id, workspace);
+                            match if_work_is_lost {
+                                IfWorkIsLost::Refuse => self.read_work(id, ending),
+                                IfWorkIsLost::LoseIt => self.mark(id, ending, now),
+                            }
+                        }
+                        // Nothing was tried, so an end that was cut off stays as it was asked for.
+                        Err(error) => not_ended(id, error),
                     }
                 }
                 Request::Finish { workspace } => {
-                    self.asked_about.insert(id, workspace.clone());
                     outputs.extend(self.finish(id, workspace));
                     continue;
                 }
@@ -649,10 +655,6 @@ impl Workspaces {
                 for removed in &kept.retired {
                     leave_children(&mut workspaces, removed);
                 }
-                let here = workspaces
-                    .values()
-                    .filter(|workspace| workspace.machine == self.this_machine);
-                self.cut_off.extend(finishing::cut_off(here));
                 Kept::Loaded {
                     workspaces,
                     retired: kept.retired,
@@ -849,6 +851,7 @@ impl Workspaces {
             End::Remove => ending.workspace.metadata.delete(now),
         }
         let workspace = ending.workspace.clone();
+        self.begun.insert(workspace.address.clone());
         self.wait(id, Step::Marking(ending), Output::Save { id, workspace })
     }
 

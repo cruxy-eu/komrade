@@ -180,7 +180,7 @@ So a stream or a bus may deliver twice, or late, and nothing is made twice.
 - **A later statement makes up for one that was missed.**
   It says everything that the one before it said, and what is gone is not in it.
   A listener therefore acts on what the tree is, and never on how it differs from the last one it heard.
-- **Its moment never goes back**, also when the clock of the machine does, so a later statement is never left out as an older one.
+- **Each has a later moment than the one before**, also when the clock of the machine was set back, so a listener may leave out what is not later than what it has.
 - **Each factory says whether it is known**: it is still being read, it is there, or it cannot be read.
   A workspace that is missing from a factory that is not known is not gone.
 - **It is stated when the daemon starts, with every factory in it**, also when there is none.
