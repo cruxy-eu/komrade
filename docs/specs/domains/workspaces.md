@@ -320,6 +320,12 @@ stateDiagram-v2
   - A change that is not committed refuses, as always.
   - Offline, what the forge [last said](changes.md#known-pull-requests) counts.
     A merge that komrade never heard of refuses.
+  - Before it refuses, it asks the forge once, for that branch alone and with a short limit.
+    I caused that question, so it is asked also when polling the forge is switched off.
+    With no answer it refuses, and says that it could not ask.
+  - It compares the commit that is checked out at that moment, and not one that was stated before.
+  - It rests on a forge that keeps the head of a merged pull request where it was, whatever is pushed to the branch later.
+    GitHub does: that was seen on public repositories on 2026-12-22, and its documentation does not say it.
   - A pull request from a fork does not count: its branch is in another repository.
 - **It refuses too when an ignored directory holds another git repository or worktree**, such as one below `.claude/worktrees`, whether it has unsaved work or not, and names its path.
   Git says nothing of what it ignores, so its work would go unseen.

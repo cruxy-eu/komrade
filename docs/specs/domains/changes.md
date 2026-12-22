@@ -577,6 +577,8 @@ A round is one query, which asks for two lists, and for each pull request on the
 - **After its delivery, a round asks what was merged**: from each branch that a checkout has, that has no open pull request, and that review knows of no merge of at the commit it is at.
   They are asked by their names, 50 in one query, and the newest ten merged pull requests of each are read.
   So a merge is found that happened while the daemon was off, or before komrade knew the branch.
+  A merge that is older than those is not known, and nothing is ever taken for merged that was not found.
+  A repository that is not there, or that my login cannot see, has no answer, and the other branches have theirs.
   With no such branch there is no such query.
   A branch that joins them while the feed works is asked after by itself, and a feed that rests asks nothing.
   Without an answer the delivery stands, and the next round asks again.

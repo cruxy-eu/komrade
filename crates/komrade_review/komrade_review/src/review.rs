@@ -15,7 +15,9 @@ use crate::event::{ChangeHead, ReviewEvent};
 use crate::files::{ChangeFiles, FilesAtHead};
 use crate::forge::KnownPullRequests;
 use crate::marks::{ChangeMarks, CommitsSince, ReadState, SinceMark};
-use crate::pull_request::{Delivery, MergedBranch, MergesFound, PullRequestId, PullRequestSummary};
+use crate::pull_request::{
+    Delivery, MergedBranch, MergedPullRequest, MergesFound, PullRequestId, PullRequestSummary,
+};
 use crate::request::{Answer, MarkError, RefreshError, Request, RequestId};
 use crate::source::{Source, SourceStatus};
 use crate::vocabulary::{CommitId, ForgeHost, SourceId, Timestamp};
@@ -279,6 +281,12 @@ impl<'a> Changes<'a> {
     pub fn merged(self, change: &ChangeId) -> Option<&'a MergedBranch> {
         let host = ForgeHost::of(&change.repository);
         self.review.known.get(&host)?.merged_from(change)
+    }
+
+    /// The pull request of `change` that was merged with its head at exactly `commit`: the commit that is checked out
+    /// now, which can be a later one than a source of checkouts last stated. `None` when no such merge is known.
+    pub fn merged_at(self, change: &ChangeId, commit: &CommitId) -> Option<&'a MergedPullRequest> {
+        self.merged(change)?.at(commit)
     }
 
     /// Every branch that review knows a merged pull request of. It is what whoever may have missed a

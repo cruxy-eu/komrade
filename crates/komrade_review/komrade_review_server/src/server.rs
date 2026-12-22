@@ -12,9 +12,9 @@ use komrade_control_server::{
 };
 use komrade_review::{
     Answer, ChangeHead, ChangeId, ChangeMarksStore, Clones, CommitId, FeedNews, FetchError,
-    ForgeHost, HeadToFetch, Input, KnownPullRequestsStore, MarkError, MergedBranch, Output,
-    PullRequestFeed, Request, RequestId, Review, ReviewConfig, ReviewEvent, ReviewStores,
-    SinceMark, SourceId,
+    ForgeHost, HeadToFetch, Input, KnownPullRequestsStore, MarkError, MergedBranch,
+    MergedPullRequest, Output, PullRequestFeed, Request, RequestId, Review, ReviewConfig,
+    ReviewEvent, ReviewStores, SinceMark, SourceId,
 };
 use komrade_review_api::{
     self as api, ChangeContent, ChangeName, Inbox, InboxChange, InboxName, MarkRead, MarkUnread,
@@ -72,6 +72,12 @@ enum Message {
     InboxSnapshot(ChangeHead, oneshot::Sender<Snapshot<Inbox>>),
     /// Every branch that review knows a merged pull request of.
     Merges(oneshot::Sender<Vec<MergedBranch>>),
+    /// The pull request of a change that was merged at a commit.
+    MergedAt(
+        ChangeId,
+        CommitId,
+        oneshot::Sender<Option<MergedPullRequest>>,
+    ),
 }
 
 /// The live state of review as it travels, under its revision, and where its changes are published.
@@ -171,6 +177,14 @@ impl ReviewServer {
         let (answer, answered) = oneshot::channel();
         self.send(Message::Merges(answer));
         answered.await.ok()
+    }
+
+    /// The pull request of `change` that was merged with its head at exactly `commit`, the commit that is checked out.
+    /// `None` when review knows of no such merge, and when review is gone.
+    pub async fn merged_at(&self, change: ChangeId, commit: CommitId) -> Option<MergedPullRequest> {
+        let (answer, answered) = oneshot::channel();
+        self.send(Message::MergedAt(change, commit, answer));
+        answered.await.ok().flatten()
     }
 
     fn send(&self, message: Message) {
@@ -375,6 +389,11 @@ impl<C: ReviewContext> Task<C> {
                 Message::Merges(answer) => {
                     // Whoever asked and went away takes no answer.
                     let _ = answer.send(self.review.changes().merges().cloned().collect());
+                    continue;
+                }
+                Message::MergedAt(change, commit, answer) => {
+                    let merged = self.review.changes().merged_at(&change, &commit).cloned();
+                    let _ = answer.send(merged);
                     continue;
                 }
                 Message::InboxSnapshot(unread, answer) => {

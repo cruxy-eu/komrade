@@ -10,7 +10,7 @@ use komrade_kernel::Repository;
 use crate::change::ChangeId;
 use crate::commits::{ChangeDiff, CommitRange, HeadToFetch};
 use crate::marks::CommitsSince;
-use crate::pull_request::{FeedNews, PullRequestId};
+use crate::pull_request::{FeedNews, MergedBranch, PullRequestId};
 use crate::vocabulary::{CommitId, Timestamp};
 
 /// The feed of one forge: the open pull requests that concern me there, wherever on the forge they are.
@@ -35,6 +35,14 @@ pub trait PullRequestFeed: Send + Sync {
     /// what was merged from the ones with no open pull request, and it asks for one that joins the set while it
     /// works. A feed that rests asks nothing.
     fn look_for_merges(&self, branches: Vec<ChangeId>) -> impl Future<Output = ()> + Send;
+
+    /// What was merged from the branch of `change`, asked at once and for it alone: I do something that needs to know.
+    /// A feed that rests asks too. It fails when the forge gave no answer for that branch, and what it answers is
+    /// not in [`next`](Self::next).
+    fn merged_from(
+        &self,
+        change: ChangeId,
+    ) -> impl Future<Output = Result<MergedBranch, Exn<FeedError>>> + Send;
 
     /// Bring the forge up to date at once: I asked for a refresh, or came back to the window.
     fn ask_now(&self) -> impl Future<Output = ()> + Send;

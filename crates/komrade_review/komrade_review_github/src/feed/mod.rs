@@ -7,7 +7,7 @@
 //! for merges of and that have no open pull request, many in one question.
 //! Nothing here waits or reads a clock: the adapter hands in what happened and when, and asks what it is told to.
 
-mod merges;
+pub(crate) mod merges;
 mod summary;
 
 use std::collections::{BTreeSet, VecDeque};
@@ -271,7 +271,7 @@ impl Feed {
     /// Review looks for merges of `branches` too now. A feed that rests waits for its next round, and so does one
     /// whose round is asking: it asks after every branch when it ends.
     fn joined(&mut self, branches: VecDeque<ChangeId>, now: Timestamp) -> Vec<Effect> {
-        let waits = self.wait_until.is_some_and(|until| now < until);
+        let waits = self.asked_to_wait(now).is_some();
         if !self.working || self.round.is_some() || waits {
             return Vec::new();
         }
@@ -363,14 +363,32 @@ impl Feed {
 
     /// The round is given up, and review hears why in its own words.
     fn failed(&mut self, error: AskError) -> FeedError {
-        match error {
-            AskError::NotSignedIn => FeedError::NotSignedIn,
-            AskError::AskedToWait { until } => {
-                self.wait_until = Some(until);
-                FeedError::AskedToWait { until }
-            }
-            AskError::Unreachable { reason } => FeedError::Unreachable { reason },
+        if let AskError::AskedToWait { until } = error {
+            self.wait_until = Some(until);
         }
+        feed_error(&error)
+    }
+
+    /// The forge this feed is of.
+    pub(crate) fn host(&self) -> &ForgeHost {
+        &self.config.host
+    }
+
+    /// Why GitHub is not to be asked at `now`, when it asked to wait.
+    pub(crate) fn asked_to_wait(&self, now: Timestamp) -> Option<FeedError> {
+        let until = self.wait_until.filter(|until| now < *until)?;
+        Some(FeedError::AskedToWait { until })
+    }
+}
+
+/// Why GitHub gave no answer, in review's words.
+pub(crate) fn feed_error(error: &AskError) -> FeedError {
+    match error {
+        AskError::NotSignedIn => FeedError::NotSignedIn,
+        AskError::AskedToWait { until } => FeedError::AskedToWait { until: *until },
+        AskError::Unreachable { reason } => FeedError::Unreachable {
+            reason: reason.clone(),
+        },
     }
 }
 

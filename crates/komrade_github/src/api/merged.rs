@@ -68,7 +68,7 @@ pub(super) struct Repository {
 
 #[derive(Deserialize)]
 struct PullRequests {
-    nodes: Vec<Option<Node>>,
+    nodes: Option<Vec<Option<Node>>>,
 }
 
 #[derive(Deserialize)]
@@ -94,7 +94,7 @@ pub(super) fn merged(branches: &[HeadBranch], mut data: Data) -> Vec<MergedBranc
             let found = data.remove(&alias(at))??;
             let pull_requests = found
                 .pull_requests
-                .nodes
+                .nodes?
                 .into_iter()
                 .flatten()
                 .filter(|node| node.state == MERGED && !node.is_cross_repository)
@@ -119,6 +119,7 @@ mod tests {
     use chrono::TimeZone;
 
     use super::super::RepositoryName;
+    use super::super::answer::Response;
     use super::*;
 
     fn branch(name: &str) -> HeadBranch {
@@ -160,14 +161,27 @@ mod tests {
                 "mergedAt": "2026-11-30T09:00:00Z",
             })
         };
-        let data: Data = serde_json::from_value(json!({
-            "branch0": { "pullRequests": { "nodes": [
-                node(7, "MERGED", false), node(6, "MERGED", true), node(5, "CLOSED", false), null,
-            ] } },
-            "branch1": null,
-            "branch2": { "pullRequests": { "nodes": [] } },
-        }))
-        .unwrap();
+        let body = json!({
+            "data": {
+                "branch0": { "pullRequests": { "nodes": [
+                    node(7, "MERGED", false), node(6, "MERGED", true), node(5, "CLOSED", false), null,
+                ] } },
+                "branch1": null,
+                "branch2": { "pullRequests": { "nodes": [] } },
+            },
+            "errors": [{
+                "type": "NOT_FOUND",
+                "message": "Could not resolve to a Repository with the name 'acme/widgets'.",
+            }],
+        });
+        let answer = Response {
+            status: 200,
+            body: body.to_string().into_bytes(),
+            ..Response::default()
+        };
+        let (data, _) = answer
+            .data::<Data>(Utc::now(), std::time::Duration::from_secs(60))
+            .expect("one repository that is not there does not fail the others");
 
         let found = merged(&[branch("one"), branch("gone"), branch("two")], data);
 

@@ -147,8 +147,7 @@ fn a_commit_after_the_merge_is_not_in_it_and_the_branch_is_looked_for_again() {
     );
 
     let next_head = CommitId::new(NEXT_HEAD).unwrap();
-    let known = review.changes().merged(&one(&scene)).unwrap();
-    assert_eq!(known.at(&next_head), None);
+    assert_eq!(review.changes().merged_at(&one(&scene), &next_head), None);
     assert_eq!(looked_for(&moved), [vec![one(&scene)]]);
 
     let both = vec![merged(&scene, 2, NEXT_HEAD), merged(&scene, NUMBER, HEAD)];

@@ -596,7 +596,7 @@ async fn a_merge_that_the_forge_tells_is_an_event_and_is_known_to_the_next_run()
         ReviewEvent::PullRequestMerged {
             change,
             pull_request: merged.number,
-            head: merged.head,
+            head: merged.head.clone(),
             at: merged.at,
         }
     );
@@ -606,6 +606,15 @@ async fn a_merge_that_the_forge_tells_is_an_event_and_is_known_to_the_next_run()
     let silent = MemoryFeed::silent(forge());
     let next_run = Served::start(Memory::of(&rows, &silent).with_stores(&stores)).await;
     assert_eq!(next_run.review.merges().await.as_deref(), Some(&known[..]));
+    let at_commit = async |commit: &str| {
+        let commit = CommitId::new(commit).unwrap();
+        next_run
+            .review
+            .merged_at(known[0].change.clone(), commit)
+            .await
+    };
+    assert_eq!(at_commit(HEAD).await, Some(merged));
+    assert_eq!(at_commit(NEXT_HEAD).await, None);
     next_run.server.stop().await;
 }
 

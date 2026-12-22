@@ -172,6 +172,20 @@ impl PullRequestFeed for MemoryFeed {
         }
     }
 
+    async fn merged_from(&self, change: ChangeId) -> exn::Result<MergedBranch, FeedError> {
+        let forge = self.forge();
+        if forge.silent {
+            return Err(Exn::new(FeedError::Unreachable {
+                reason: "the forge is silent".into(),
+            }));
+        }
+        let pull_requests = forge.merged.get(&change).cloned().unwrap_or_default();
+        Ok(MergedBranch {
+            change,
+            pull_requests,
+        })
+    }
+
     async fn ask_now(&self) {
         self.deliver(&self.forge());
     }

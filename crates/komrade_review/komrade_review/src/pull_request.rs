@@ -105,6 +105,8 @@ pub enum FeedNews {
 pub struct MergedPullRequest {
     pub number: PullRequestNumber,
     /// The commit its head was at when it was merged, and not the commit that merged it: a squash makes another one.
+    /// A forge must not move it when the branch is pushed to after the merge: work that no one merged would count as
+    /// merged.
     pub head: CommitId,
     /// When it was merged.
     pub at: Timestamp,
@@ -120,8 +122,10 @@ pub struct MergedBranch {
 }
 
 impl MergedBranch {
-    /// The pull request that was merged at exactly `commit`.
-    /// Work that was committed after it is in none.
+    /// The pull request that was merged with its head at exactly `commit`. Work that was committed after it is in none.
+    ///
+    /// `None` says that no such merge is known, and not that there is none: a feed brings the newest ones of a
+    /// branch, and an older one may be missing.
     pub fn at(&self, commit: &CommitId) -> Option<&MergedPullRequest> {
         self.pull_requests
             .iter()

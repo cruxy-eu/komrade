@@ -30,7 +30,8 @@ pub trait GitHubApi: Send + Sync {
     ) -> impl Future<Output = exn::Result<FoundPullRequests, AskError>> + Send;
 
     /// The pull requests that were merged from each of `branches`, [`BRANCHES_PER_QUESTION`] at most: the newest ten
-    /// of each, whoever opened them. A branch of a repository that the login cannot read is not in the answer.
+    /// of each, whoever opened them. A branch of a repository that is not there, or that the login cannot read, is not
+    /// in the answer, and the others are.
     fn merged_from(
         &self,
         branches: &[HeadBranch],
@@ -136,6 +137,9 @@ pub struct MergedBranch {
 pub struct MergedPullRequest {
     pub number: u64,
     /// The commit its head was at when it was merged, and not the commit that merged it.
+    ///
+    /// GitHub documents only that `headRefOid` outlives the branch. That it does not follow a branch that was pushed
+    /// to after the merge was seen, on public repositories, and is not documented.
     pub head_commit: String,
     pub merged_at: DateTime<Utc>,
 }
