@@ -445,6 +445,8 @@ fn work_read(uncommitted: usize) -> Input {
 fn work_at_authz(uncommitted: usize) -> WorkAt {
     WorkAt {
         path: AUTHZ.into(),
+        repository: Some(PLATFORM.parse().expect("a repository")),
+        branch: Some("feat/authz".parse().expect("a branch")),
         work: WorkToLose {
             uncommitted,
             unpushed: 0,
@@ -494,6 +496,7 @@ fn a_workspace_is_removed_once_its_worktrees_are_and_its_name_stays_taken() {
             vec![Output::ReadWork {
                 id: END,
                 worktrees: vec![AUTHZ.into()],
+                within: "/git/kp".into(),
             }],
             vec![Output::Save {
                 id: END,
@@ -502,6 +505,7 @@ fn a_workspace_is_removed_once_its_worktrees_are_and_its_name_stays_taken() {
             vec![Output::RemoveWorktrees {
                 id: END,
                 worktrees: vec![AUTHZ.into()],
+                within: "/git/kp".into(),
                 directory_above: None,
                 if_work_is_lost: IfWorkIsLost::Refuse,
             }],
@@ -599,9 +603,13 @@ fn a_workspace_whose_worktree_stays_stays_too_and_asking_again_goes_on() {
         id: END,
         saved: Ok(()),
     });
-    let left = hub.hears(Input::WorktreesRemoved {
+    hub.hears(Input::WorktreesRemoved {
         id: END,
         removed: Err(error.clone()),
+    });
+    let left = hub.hears(Input::Saved {
+        id: END,
+        saved: Ok(()),
     });
     let kept = hub.of_factory(&name("kp")).cloned().collect::<Vec<_>>();
     let again = hub.hears(end(End::Remove, IfWorkIsLost::LoseIt));
@@ -619,7 +627,12 @@ fn a_workspace_whose_worktree_stays_stays_too_and_asking_again_goes_on() {
         again,
         [Output::Save {
             id: END,
-            workspace: kept[0].clone(),
+            workspace: Workspace {
+                unfinished: Some(Unfinished::Ending {
+                    if_work_is_lost: IfWorkIsLost::LoseIt,
+                }),
+                ..kept[0].clone()
+            },
         }]
     );
 }

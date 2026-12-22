@@ -25,10 +25,10 @@ use komrade_kernel::{BranchName, RemoteUrl};
 use komrade_workspaces::{
     AtPath, BranchStart, Checkouts, FoundBareClone, FoundCheckouts, FoundWorktree, IfWorkIsLost,
     MakeCloneError, MakeWorktreeError, ReadTakenError, ReadWorktreeError, RemoveWorktreeError,
-    Taken, WorkToLose, WorktreeKind, WorktreeToMake,
+    Taken, WorkAt, WorkToLose, WorktreeKind, WorktreeToMake,
 };
 
-use crate::cut_off::{AtWork, Begun, CutOff, remove_all_but_its_link};
+use crate::cut_off::{AtWork, Begun, CutOff, Gone, remove_all_but_its_link};
 
 /// [`Checkouts`] on this machine's disk.
 #[derive(Debug, Clone, Copy, Default)]
@@ -83,9 +83,10 @@ impl Checkouts for GitCheckouts {
             .unwrap_or_else(|error| Err(not_made(worktree, error)))
     }
 
-    async fn work_in(&self, path: &Path) -> Result<WorkToLose, ReadWorktreeError> {
+    async fn work_in(&self, path: &Path, within: &Path) -> Result<WorkAt, ReadWorktreeError> {
+        let within = within.to_path_buf();
         let worktree = path.to_path_buf();
-        tokio::task::spawn_blocking(move || work_in(&worktree))
+        tokio::task::spawn_blocking(move || work_in(&worktree, &within))
             .await
             .unwrap_or_else(|error| {
                 Err(ReadWorktreeError {
@@ -98,10 +99,12 @@ impl Checkouts for GitCheckouts {
     async fn remove(
         &self,
         path: &Path,
+        within: &Path,
         if_work_is_lost: IfWorkIsLost,
     ) -> Result<(), RemoveWorktreeError> {
+        let within = within.to_path_buf();
         let worktree = path.to_path_buf();
-        tokio::task::spawn_blocking(move || remove(&worktree, if_work_is_lost))
+        tokio::task::spawn_blocking(move || remove(&worktree, &within, if_work_is_lost))
             .await
             .unwrap_or_else(|error| Err(not_removed(path, error)))
     }
@@ -222,11 +225,24 @@ fn make(worktree: &WorktreeToMake) -> Result<(), MakeWorktreeError> {
     } = worktree;
     let common = clone_of(clone).map_err(|error| not_made(worktree, error))?;
     let at_work = match (at_path, path.symlink_metadata()) {
-        (_, Err(_)) => AtWork::begin(&common),
+        (_, Err(_)) => match Gone::from(&common, path) {
+            None => AtWork::begin(&common),
+            Some(gone) => {
+                let at_work = if gone.was_being_made() {
+                    AtWork::alone(&common)
+                } else {
+                    AtWork::begin(&common)
+                };
+                at_work.and_then(|at_work| gone.forget(clone, branch).map(|()| at_work))
+            }
+        },
         (AtPath::Nothing, Ok(_)) => {
             return Err(MakeWorktreeError::PathTaken { path: path.clone() });
         }
-        (AtPath::HalfMade, Ok(_)) => {
+        (AtPath::HalfMade { within }, Ok(_)) => {
+            if let Some(link) = link_to(path, within) {
+                return Err(not_made(worktree, is_a_link(&link)));
+            }
             let at_work = AtWork::alone(&common).map_err(|error| not_made(worktree, error))?;
             clear_for(worktree, &common)?;
             Ok(at_work)
@@ -318,22 +334,55 @@ fn commit_of(clone: &Path, references: &[&str]) -> Option<String> {
     })
 }
 
-fn work_in(path: &Path) -> Result<WorkToLose, ReadWorktreeError> {
-    // Without a `.git`, git would read whatever repository is above the directory.
-    if path.join(".git").symlink_metadata().is_err() {
-        return Ok(WorkToLose::default());
-    }
+/// The symbolic link at `path`, or between it and `within`: what is there is somewhere else, and may be another
+/// worktree.
+fn link_to(path: &Path, within: &Path) -> Option<PathBuf> {
+    path.ancestors()
+        .take_while(|part| *part != within)
+        .chain([path])
+        .find(|part| part.is_symlink())
+        .map(Path::to_path_buf)
+}
+
+fn is_a_link(link: &Path) -> String {
+    format!("`{}` is a symbolic link", link.display())
+}
+
+fn work_in(path: &Path, within: &Path) -> Result<WorkAt, ReadWorktreeError> {
     let not_read = |reason: String| ReadWorktreeError {
         path: path.into(),
         reason,
     };
+    if let Some(link) = link_to(path, within) {
+        return Err(not_read(is_a_link(&link)));
+    }
+    // Without a `.git`, git would read whatever repository is above the directory.
+    if path.join(".git").symlink_metadata().is_err() {
+        return Ok(WorkAt {
+            path: path.into(),
+            repository: None,
+            branch: None,
+            work: WorkToLose::default(),
+        });
+    }
+    let found = read(path).map_err(|error| not_read(error.to_string()))?;
+    Ok(WorkAt {
+        path: path.into(),
+        repository: found.repository().cloned(),
+        branch: found.branch,
+        work: work_to_lose(path).map_err(not_read)?,
+    })
+}
+
+/// The work in the worktree at `path`, or why it could not be read.
+fn work_to_lose(path: &Path) -> Result<WorkToLose, String> {
     if let Some(cut_off) = CutOff::at(path) {
         // Git would call every file that is not there a change.
         let uncommitted = cut_off
             .files_of_others()
-            .map_err(|error| not_read(error.to_string()))?;
+            .map_err(|error| error.to_string())?;
         let unpushed = run_git_at(path, &["rev-list", "HEAD", "--not", "--remotes"])
-            .map_err(|error| not_read(error.to_string()))?
+            .map_err(|error| error.to_string())?
             .lines()
             .count();
         return Ok(WorkToLose {
@@ -341,14 +390,21 @@ fn work_in(path: &Path) -> Result<WorkToLose, ReadWorktreeError> {
             unpushed,
         });
     }
-    let work = command::unsaved_work(path).map_err(|error| not_read(error.to_string()))?;
+    let work = command::unsaved_work(path).map_err(|error| error.to_string())?;
     Ok(WorkToLose {
         uncommitted: work.uncommitted,
         unpushed: work.unpushed,
     })
 }
 
-fn remove(path: &Path, if_work_is_lost: IfWorkIsLost) -> Result<(), RemoveWorktreeError> {
+fn remove(
+    path: &Path,
+    within: &Path,
+    if_work_is_lost: IfWorkIsLost,
+) -> Result<(), RemoveWorktreeError> {
+    if let Some(link) = link_to(path, within) {
+        return Err(not_removed(path, is_a_link(&link)));
+    }
     let git_link = path.join(".git");
     if git_link.symlink_metadata().is_err() {
         return Ok(());
@@ -381,7 +437,7 @@ fn remove(path: &Path, if_work_is_lost: IfWorkIsLost) -> Result<(), RemoveWorktr
         .transpose()
         .map_err(|error| not_removed(path, error))?;
     if if_work_is_lost == IfWorkIsLost::Refuse {
-        let work = work_in(path).map_err(|error| not_removed(path, error.reason))?;
+        let work = work_to_lose(path).map_err(|reason| not_removed(path, reason))?;
         if !work.is_none() {
             return Err(RemoveWorktreeError::WorkWouldBeLost {
                 path: path.into(),

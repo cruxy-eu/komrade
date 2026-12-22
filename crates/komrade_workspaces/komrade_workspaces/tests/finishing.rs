@@ -10,8 +10,8 @@ use komrade_kernel::{
 use komrade_workspaces::{
     Answer, AtPath, BranchNaming, BranchStart, End, EndWorkspaceError, FirstSession,
     FoundCheckouts, FoundWorktree, HubFactory, IfWorkIsLost, Input, KeptWorkspaces,
-    MakeWorktreeError, Output, Placement, ReadWorktreeError, Request, RequestId,
-    StartWorkspaceError, Taken, Unfinished, WorkAt, WorkToLose, Workspace, WorkspaceDir,
+    MakeWorktreeError, Output, Placement, ReadWorktreeError, RemoveWorktreeError, Request,
+    RequestId, StartWorkspaceError, Taken, Unfinished, WorkAt, WorkToLose, Workspace, WorkspaceDir,
     WorkspaceRepository, Workspaces, WorkspacesEvent, WorktreeKind, WorktreeToMake,
 };
 
@@ -146,9 +146,12 @@ fn finish(hub: &mut Workspaces, workspace: &str) -> Vec<Output> {
     hears(hub, Input::Asked { id: ID, request })
 }
 
-fn work_at_links(uncommitted: usize) -> WorkAt {
+/// The worktree of `kp/fix-links` as it is read, with `on` checked out.
+fn work_at_links(on: &str, uncommitted: usize) -> WorkAt {
     WorkAt {
         path: LINKS.into(),
+        repository: Some(repository(PLATFORM)),
+        branch: Some(branch(on)),
         work: WorkToLose {
             uncommitted,
             unpushed: 0,
@@ -380,7 +383,9 @@ fn a_worktree_that_git_was_cut_off_while_making_is_made_in_its_place_when_it_is_
                 path: LINKS.into(),
                 branch: branch("fix/links"),
                 start: BranchStart::Existing,
-                at_path: AtPath::HalfMade,
+                at_path: AtPath::HalfMade {
+                    within: "/git/kp".into(),
+                },
             }],
         }]
     );
@@ -438,30 +443,96 @@ fn a_clone_that_is_gone_is_made_before_the_missing_worktree() {
     );
 }
 
-#[test]
-fn a_removal_that_was_cut_off_loses_work_only_when_it_was_forced_and_the_branch_is_the_same() {
-    let work = vec![work_at_links(1)];
-    let answered = |if_work_is_lost, on| {
-        let kept = [going(if_work_is_lost)];
-        let mut hub = hub(&kept, vec![links_worktree(PLATFORM, on)]);
-        finish(&mut hub, "kp/fix-links");
-        work_read(&mut hub, work.clone())
-    };
-    let refused = [answer(Answer::Ended(Err(
-        EndWorkspaceError::WorkWouldBeLost {
-            workspace: at("kp/fix-links"),
-            worktrees: work.clone(),
-        },
-    )))];
-
-    assert_eq!(answered(IfWorkIsLost::Refuse, "fix/links"), refused);
-    assert_eq!(answered(IfWorkIsLost::LoseIt, "something/new"), refused);
+/// What the hub does once `outputs` withdrew that the work of `kp/fix-links` may be lost.
+fn withdrawn(hub: &mut Workspaces, outputs: &[Output]) -> Vec<Output> {
     assert_eq!(
-        answered(IfWorkIsLost::LoseIt, "fix/links"),
+        outputs,
+        [Output::Save {
+            id: ID,
+            workspace: going(IfWorkIsLost::Refuse),
+        }]
+    );
+    saved(hub)
+}
+
+#[test]
+fn a_removal_that_was_cut_off_loses_work_only_when_it_was_forced_and_the_branch_is_the_same_now() {
+    let read = |if_work_is_lost, on| {
+        let kept = [going(if_work_is_lost)];
+        let mut hub = hub(&kept, vec![links_worktree(PLATFORM, "fix/links")]);
+        finish(&mut hub, "kp/fix-links");
+        let outputs = work_read(&mut hub, vec![work_at_links(on, 1)]);
+        (hub, outputs)
+    };
+    let refused = |on| {
+        [answer(Answer::Ended(Err(
+            EndWorkspaceError::WorkWouldBeLost {
+                workspace: at("kp/fix-links"),
+                worktrees: vec![work_at_links(on, 1)],
+            },
+        )))]
+    };
+
+    let (_, careful) = read(IfWorkIsLost::Refuse, "fix/links");
+    let (mut switched, withdraws) = read(IfWorkIsLost::LoseIt, "something/new");
+    let (_, forced) = read(IfWorkIsLost::LoseIt, "fix/links");
+
+    assert_eq!(careful, refused("fix/links"));
+    assert_eq!(
+        withdrawn(&mut switched, &withdraws),
+        refused("something/new")
+    );
+    assert_eq!(
+        forced,
         [Output::Save {
             id: ID,
             workspace: going(IfWorkIsLost::LoseIt),
         }]
+    );
+}
+
+#[test]
+fn a_forced_removal_that_failed_is_not_forced_when_it_is_tried_again() {
+    let there = || vec![links_worktree(PLATFORM, "fix/links")];
+    let mut first = hub(&[links(&[PLATFORM], None)], there());
+    let request = Request::End {
+        workspace: at("kp/fix-links"),
+        how: End::Remove,
+        if_work_is_lost: IfWorkIsLost::LoseIt,
+    };
+    hears(&mut first, Input::Asked { id: ID, request });
+    saved(&mut first);
+    let error = RemoveWorktreeError::NotRemoved {
+        path: LINKS.into(),
+        reason: "it is locked".into(),
+    };
+    let removed = Err(error.clone());
+    let failed = hears(&mut first, Input::WorktreesRemoved { id: ID, removed });
+    let answered = withdrawn(&mut first, &failed);
+
+    let kept = first.of_factory(&kp()).cloned().collect::<Vec<_>>();
+    let mut next = hub(&kept, there());
+    finish(&mut next, "kp/fix-links");
+    let refused = work_read(&mut next, vec![work_at_links("fix/links", 1)]);
+
+    assert_eq!(
+        answered,
+        [answer(Answer::Ended(Err(
+            EndWorkspaceError::WorktreeLeft {
+                workspace: at("kp/fix-links"),
+                error,
+            }
+        )))]
+    );
+    assert!(
+        matches!(
+            refused.as_slice(),
+            [Output::Answer {
+                answer: Answer::Ended(Err(EndWorkspaceError::WorkWouldBeLost { .. })),
+                ..
+            }]
+        ),
+        "{refused:?}"
     );
 }
 
@@ -475,13 +546,15 @@ fn a_forced_removal_that_was_cut_off_leaves_what_cannot_be_read() {
 
     let reading = finish(&mut hub, "kp/fix-links");
     let work = Err(error.clone());
-    let left = hears(&mut hub, Input::WorkRead { id: ID, work });
+    let failed = hears(&mut hub, Input::WorkRead { id: ID, work });
+    let left = withdrawn(&mut hub, &failed);
 
     assert_eq!(
         reading,
         [Output::ReadWork {
             id: ID,
             worktrees: vec![LINKS.into()],
+            within: "/git/kp".into(),
         }]
     );
     assert_eq!(
@@ -503,6 +576,7 @@ fn a_removal_that_was_cut_off_never_touches_the_worktree_of_another_repository()
         [Output::ReadWork {
             id: ID,
             worktrees: vec![],
+            within: "/git/kp".into(),
         }]
     );
 }
@@ -536,6 +610,7 @@ fn what_could_not_be_finished_stays_unfinished_and_can_be_removed_around_what_is
             [Output::RemoveWorktrees {
                 id: ID,
                 worktrees: vec![],
+                within: "/git/kp".into(),
                 directory_above: None,
                 if_work_is_lost: IfWorkIsLost::LoseIt,
             }]
@@ -596,7 +671,7 @@ fn a_removal_that_was_cut_off_before_its_record_went_ends_with_that() {
     let mut hub = hub(&[going(IfWorkIsLost::LoseIt)], vec![]);
 
     finish(&mut hub, "kp/fix-links");
-    work_read(&mut hub, vec![work_at_links(0)]);
+    work_read(&mut hub, vec![work_at_links("fix/links", 0)]);
     saved(&mut hub);
     let removed = Ok(());
     let forgets = hears(&mut hub, Input::WorktreesRemoved { id: ID, removed });
@@ -630,7 +705,7 @@ fn an_archive_is_finished_when_it_was_cut_off_and_left_alone_when_it_ended() {
     let mut cut_off = hub(&[archived(ending(IfWorkIsLost::LoseIt))], there());
 
     finish(&mut cut_off, "kp/fix-links");
-    work_read(&mut cut_off, vec![work_at_links(1)]);
+    work_read(&mut cut_off, vec![work_at_links("fix/links", 1)]);
     let removing = saved(&mut cut_off);
     let removed = Ok(());
     let keeping = hears(&mut cut_off, Input::WorktreesRemoved { id: ID, removed });
@@ -646,6 +721,7 @@ fn an_archive_is_finished_when_it_was_cut_off_and_left_alone_when_it_ended() {
         [Output::RemoveWorktrees {
             id: ID,
             worktrees: vec![LINKS.into()],
+            within: "/git/kp".into(),
             directory_above: None,
             if_work_is_lost: IfWorkIsLost::LoseIt,
         }]

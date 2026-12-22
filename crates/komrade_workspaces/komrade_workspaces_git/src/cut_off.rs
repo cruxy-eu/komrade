@@ -4,6 +4,7 @@
 //! komrade locks one with another reason before it removes the first file, and removes the `.git` in it last.
 //! So one with either lock was cut off, unless somebody still works on it.
 
+use std::collections::BTreeSet;
 use std::ffi::OsStr;
 use std::fs::{self, File, TryLockError};
 use std::io::{Error, Result};
@@ -12,6 +13,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use komrade_git::command::run_git_at;
+use komrade_kernel::BranchName;
 
 use crate::partial::hold_in;
 
@@ -32,6 +34,8 @@ pub(crate) enum Begun {
 #[derive(Debug)]
 pub(crate) struct CutOff {
     path: PathBuf,
+    /// Where git keeps what it knows of it.
+    of_git: PathBuf,
     begun: Begun,
 }
 
@@ -50,6 +54,7 @@ impl CutOff {
             == path.join(".git").canonicalize().ok()?;
         is_there.then(|| Self {
             path: path.into(),
+            of_git,
             begun,
         })
     }
@@ -59,10 +64,7 @@ impl CutOff {
         let target = as_text(path)?;
         run_git_at(clone, &["worktree", "lock", "--reason", REMOVING, target])
             .map_err(|error| Error::other(error.to_string()))?;
-        Ok(Self {
-            path: path.into(),
-            begun: Begun::Removing,
-        })
+        Self::at(path).ok_or_else(|| Error::other("git did not lock it"))
     }
 
     pub(crate) fn begun(&self) -> Begun {
@@ -72,13 +74,31 @@ impl CutOff {
     /// How many files in it are neither git's nor known to be of no worth: none when it holds the files of its commit
     /// alone, and maybe not all of them.
     ///
-    /// While it was made, git may have cut a file off. When it was being removed, its files were looked at before, so
+    /// While it was made, git may have cut a file off, and one that somebody shortened looks the same. When it was being removed, its files were looked at before, so
     /// those that git ignores do not count, as they did not then.
     pub(crate) fn files_of_others(&self) -> Result<usize> {
         // Its own index is written last, so the files are compared with one of their commit.
         let directory = tempfile::tempdir()?;
         let index = directory.path().join("index");
         self.git(&index, &[OsStr::new("read-tree"), OsStr::new("HEAD")])?;
+        let its_own = self.of_git.join("index");
+        let staged = if its_own.exists() {
+            let list = [
+                "diff",
+                "--cached",
+                "--name-only",
+                "--no-renames",
+                "-z",
+                "HEAD",
+            ];
+            self.git(&its_own, &list.map(OsStr::new))?
+        } else {
+            Vec::new()
+        };
+        let mut of_others: BTreeSet<&[u8]> = staged
+            .split(|byte| *byte == 0)
+            .filter(|file| !file.is_empty())
+            .collect();
         if self.begun == Begun::Removing {
             self.restore_ignores(&index)?;
         }
@@ -96,7 +116,6 @@ impl CutOff {
         ]
         .map(OsStr::new);
         let status = self.git(&index, &status)?;
-        let mut count = 0;
         for entry in status.split(|byte| *byte == 0) {
             let is_gits = match entry {
                 [] | [b' ', b'D', b' ', ..] => true,
@@ -105,9 +124,11 @@ impl CutOff {
                 }
                 _ => false,
             };
-            count += usize::from(!is_gits);
+            if !is_gits {
+                of_others.insert(entry.get(3..).unwrap_or_default());
+            }
         }
-        Ok(count)
+        Ok(of_others.len())
     }
 
     /// Writes each `.gitignore` of its commit that is not there any more: without it, what it ignores looks like
@@ -174,6 +195,84 @@ pub(crate) fn remove_all_but_its_link(path: &Path) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// A worktree that git still knows, and that is not at its path any more: it was deleted or moved by hand.
+#[derive(Debug)]
+pub(crate) struct Gone {
+    path: PathBuf,
+    of_git: PathBuf,
+    lock: Option<String>,
+}
+
+impl Gone {
+    /// The one that was at `path`, where nothing is now, in the clone with the git directory `common`.
+    pub(crate) fn from(common: &Path, path: &Path) -> Option<Self> {
+        let wanted = real(&path.join(".git"));
+        fs::read_dir(common.join("worktrees"))
+            .ok()?
+            .flatten()
+            .map(|entry| entry.path())
+            .find(|of_git| {
+                fs::read_to_string(of_git.join("gitdir"))
+                    .is_ok_and(|link| real(&of_git.join(link.trim_end())) == wanted)
+            })
+            .map(|of_git| Self {
+                path: path.into(),
+                lock: fs::read_to_string(of_git.join("locked")).ok(),
+                of_git,
+            })
+    }
+
+    /// Whether it was gone before git had made it.
+    pub(crate) fn was_being_made(&self) -> bool {
+        self.lock.as_deref().map(str::trim) == Some(MAKING)
+    }
+
+    /// Has git forget it, when it was on `branch`. Refused when somebody locked it, and when git has something of it that is nowhere else.
+    pub(crate) fn forget(self, clone: &Path, branch: &BranchName) -> Result<()> {
+        let refused = |reason: &str| {
+            Err(Error::other(format!(
+                "git still knows the worktree that was there, and {reason}"
+            )))
+        };
+        if let Some(lock) = &self.lock
+            && ![MAKING, REMOVING].contains(&lock.trim())
+        {
+            return refused("it is locked");
+        }
+        let head = fs::read_to_string(self.of_git.join("HEAD"))?;
+        if head.trim_end().strip_prefix("ref: refs/heads/") != Some(branch.as_str()) {
+            return refused("it was not on the same branch");
+        }
+        if self.of_git.join("modules").exists() {
+            return refused("it has the clones of its submodules");
+        }
+        if self.of_git.join("index").exists() {
+            let output = Command::new("git")
+                .arg("--git-dir")
+                .arg(&self.of_git)
+                .args(["diff", "--cached", "--quiet", "HEAD"])
+                .output()?;
+            if output.status.code() == Some(1) {
+                return refused("changes are staged in it");
+            }
+            succeeded(output)?;
+        }
+        let target = as_text(&self.path)?;
+        run_git_at(clone, &["worktree", "remove", "--force", "--force", target])
+            .map(|_| ())
+            .map_err(|error| Error::other(error.to_string()))
+    }
+}
+
+/// `path` with no symbolic link in the part of it that is there.
+fn real(path: &Path) -> PathBuf {
+    path.canonicalize()
+        .unwrap_or_else(|_| match (path.parent(), path.file_name()) {
+            (Some(parent), Some(name)) => real(parent).join(name),
+            _ => path.into(),
+        })
 }
 
 fn as_text(path: &Path) -> Result<&str> {

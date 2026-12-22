@@ -96,6 +96,11 @@ enum Step {
     Clearing(Ending),
     /// That they were all removed is being kept, of a workspace that is archived.
     Archiving(Workspace),
+    /// That its work may be lost no more is being kept, because its end failed with `error`.
+    Withdrawing {
+        workspace: Workspace,
+        error: Box<EndWorkspaceError>,
+    },
     /// Its record is being removed.
     Forgetting(Ending),
 }
@@ -106,6 +111,8 @@ struct Ending {
     workspace: Workspace,
     how: End,
     worktrees: Vec<PathBuf>,
+    /// The directory of its factory.
+    within: PathBuf,
     directory_above: Option<PathBuf>,
     if_work_is_lost: IfWorkIsLost,
 }
@@ -364,12 +371,16 @@ pub enum Output {
     ReadWork {
         id: RequestId,
         worktrees: Vec<PathBuf>,
+        /// The directory of their factory.
+        within: PathBuf,
     },
     /// Remove `worktrees`, one after another up to the first that fails, then `directory_above` when nothing is left
     /// in it, and answer with [`Input::WorktreesRemoved`].
     RemoveWorktrees {
         id: RequestId,
         worktrees: Vec<PathBuf>,
+        /// The directory of their factory.
+        within: PathBuf,
         /// The directory that held them, when the workspace has several.
         directory_above: Option<PathBuf>,
         if_work_is_lost: IfWorkIsLost,
@@ -515,7 +526,7 @@ impl Workspaces {
                             IfWorkIsLost::Refuse => self.read_work(id, ending),
                             IfWorkIsLost::LoseIt => self.mark(id, ending, now),
                         },
-                        Err(error) => not_ended(id, error),
+                        Err(error) => self.give_up(id, &workspace, error),
                     }
                 }
                 Request::Finish { workspace } => {
@@ -544,7 +555,12 @@ impl Workspaces {
     /// Looks at the work in the worktrees of `ending`.
     fn read_work(&mut self, id: RequestId, ending: Ending) -> Output {
         let worktrees = ending.worktrees.clone();
-        let output = Output::ReadWork { id, worktrees };
+        let within = ending.within.clone();
+        let output = Output::ReadWork {
+            id,
+            worktrees,
+            within,
+        };
         self.wait(id, Step::Reading(ending), output)
     }
 
@@ -660,29 +676,35 @@ impl Workspaces {
                 ]
             }
             (Some(Step::Archiving(workspace)), Err(error)) => {
-                let workspace = workspace.address;
-                vec![not_ended(
-                    id,
-                    EndWorkspaceError::NotKept { workspace, error },
-                )]
+                let error = EndWorkspaceError::NotKept {
+                    workspace: workspace.address.clone(),
+                    error,
+                };
+                vec![self.give_up(id, &workspace.address, error)]
             }
             (Some(Step::Marking(ending)), Ok(())) => {
                 self.keep(&ending.workspace);
                 let output = Output::RemoveWorktrees {
                     id,
                     worktrees: ending.worktrees.clone(),
+                    within: ending.within.clone(),
                     directory_above: ending.directory_above.clone(),
                     if_work_is_lost: ending.if_work_is_lost,
                 };
                 vec![self.wait(id, Step::Clearing(ending), output)]
             }
-            (Some(Step::Marking(ending)), Err(error)) => vec![not_ended(
-                id,
-                EndWorkspaceError::NotKept {
-                    workspace: ending.workspace.address,
+            (Some(Step::Marking(ending)), Err(error)) => {
+                let workspace = ending.workspace.address;
+                let error = EndWorkspaceError::NotKept {
+                    workspace: workspace.clone(),
                     error,
-                },
-            )],
+                };
+                vec![self.give_up(id, &workspace, error)]
+            }
+            (Some(Step::Withdrawing { workspace, error }), _) => {
+                self.keep(&workspace);
+                vec![not_ended(id, *error)]
+            }
             (step, _) => self.not_now(id, step),
         }
     }
@@ -693,7 +715,7 @@ impl Workspaces {
         work: Result<Vec<WorkAt>, ReadWorktreeError>,
         now: DateTime<Utc>,
     ) -> Vec<Output> {
-        let ending = match self.take_step(id) {
+        let mut ending = match self.take_step(id) {
             Some(Step::Reading(ending)) => ending,
             step => return self.not_now(id, step),
         };
@@ -701,25 +723,61 @@ impl Workspaces {
         let mut worktrees = match work {
             Ok(worktrees) => worktrees,
             Err(error) => {
-                return vec![not_ended(
-                    id,
-                    EndWorkspaceError::NotRead { workspace, error },
-                )];
+                let error = EndWorkspaceError::NotRead {
+                    workspace: workspace.clone(),
+                    error,
+                };
+                return vec![self.give_up(id, &workspace, error)];
             }
         };
+        // Only the end that was cut off is read when its work may be lost, and much may have happened there since.
+        if !worktrees
+            .iter()
+            .all(|at| is_still_of(&ending.workspace, at))
+        {
+            ending.if_work_is_lost = IfWorkIsLost::Refuse;
+        }
         worktrees.retain(|worktree| !worktree.work.is_none());
         let goes_on = worktrees.is_empty() || ending.if_work_is_lost == IfWorkIsLost::LoseIt;
         vec![if goes_on {
             self.mark(id, ending, now)
         } else {
-            not_ended(
-                id,
-                EndWorkspaceError::WorkWouldBeLost {
-                    workspace,
-                    worktrees,
-                },
-            )
+            let error = EndWorkspaceError::WorkWouldBeLost {
+                workspace: workspace.clone(),
+                worktrees,
+            };
+            self.give_up(id, &workspace, error)
         }]
+    }
+
+    /// The answer that `workspace` did not end. That its work may be lost was said for this once: when it is kept, it is
+    /// taken back first, because the work there may be another one when the end is tried again.
+    fn give_up(
+        &mut self,
+        id: RequestId,
+        workspace: &WorkspaceAddress,
+        error: EndWorkspaceError,
+    ) -> Output {
+        let forced = Unfinished::Ending {
+            if_work_is_lost: IfWorkIsLost::LoseIt,
+        };
+        let kept = self
+            .factories
+            .get(&workspace.factory)
+            .and_then(|factory| factory.loaded()?.get(workspace))
+            .filter(|kept| kept.machine == self.this_machine && kept.unfinished == Some(forced));
+        let Some(mut workspace) = kept.cloned() else {
+            return not_ended(id, error);
+        };
+        workspace.unfinished = Some(Unfinished::Ending {
+            if_work_is_lost: IfWorkIsLost::Refuse,
+        });
+        let output = Output::Save {
+            id,
+            workspace: workspace.clone(),
+        };
+        let error = Box::new(error);
+        self.wait(id, Step::Withdrawing { workspace, error }, output)
     }
 
     /// Keeps that the workspace of `ending` goes, before anything of it does.
@@ -747,13 +805,12 @@ impl Workspaces {
             step => return self.not_now(id, step),
         };
         if let Err(error) = removed {
-            return vec![not_ended(
-                id,
-                EndWorkspaceError::WorktreeLeft {
-                    workspace: ending.workspace.address,
-                    error,
-                },
-            )];
+            let workspace = ending.workspace.address;
+            let error = EndWorkspaceError::WorktreeLeft {
+                workspace: workspace.clone(),
+                error,
+            };
+            return vec![self.give_up(id, &workspace, error)];
         }
         self.found
             .worktrees
@@ -793,13 +850,11 @@ impl Workspaces {
             step => return self.not_now(id, step),
         };
         if let Err(error) = forgotten {
-            return vec![not_ended(
-                id,
-                EndWorkspaceError::NotKept {
-                    workspace: workspace.address,
-                    error,
-                },
-            )];
+            let error = EndWorkspaceError::NotKept {
+                workspace: workspace.address.clone(),
+                error,
+            };
+            return vec![self.give_up(id, &workspace.address, error)];
         }
         if let Some(Factory {
             kept: Kept::Loaded {
@@ -897,6 +952,7 @@ impl Workspaces {
             workspace: workspace.clone(),
             how,
             worktrees,
+            within: directory.into(),
             directory_above: workspace
                 .has_directory_above()
                 .then(|| workspace.directory.below(directory)),
@@ -1069,6 +1125,19 @@ fn not_started(id: RequestId, error: StartWorkspaceError) -> Output {
         id,
         answer: Answer::Started(Err(error)),
     }
+}
+
+/// Whether what is `at` the path of a worktree of `workspace` is that worktree on one of its branches, or nothing.
+fn is_still_of(workspace: &Workspace, at: &WorkAt) -> bool {
+    let is_nothing = at.repository.is_none() && at.branch.is_none() && at.work.is_none();
+    is_nothing
+        || workspace.repositories.iter().any(|touched| {
+            at.repository.as_ref() == Some(&touched.repository)
+                && at
+                    .branch
+                    .as_ref()
+                    .is_some_and(|branch| touched.branches.contains(branch))
+        })
 }
 
 fn not_ended(id: RequestId, error: EndWorkspaceError) -> Output {

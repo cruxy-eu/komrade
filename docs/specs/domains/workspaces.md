@@ -328,12 +328,16 @@ What it began is kept before it touches the first one, and the daemon that start
 | A clone that a new workspace waited for | Nothing: the workspace was not kept yet, and I start it again. |
 
 - **Work that would be lost is looked at again.**
-  It is lost only when the removal was forced, and only while every worktree that is left still has a branch of the workspace checked out.
+  It is lost only when the removal was forced and really was cut off, and only while every worktree that is left still has a branch of the workspace checked out, which is read again right before.
+- **Forcing counts for one try.**
+  Once komrade said that a forced removal failed, the next try, also the one of the next start, refuses when work would be lost, until I force it again.
+- **Nothing is removed through a symbolic link**, at the path of a worktree or between it and the directory of its factory: it may lead to a worktree that I moved.
 - **What is in the way stays as it is.**
   A directory at the path of a worktree, a worktree of another repository there, and a branch that is checked out elsewhere are neither overwritten nor removed.
 - **A worktree that git was cut off while making is cleared away, and made again.**
   Git locks a worktree while it makes it, and komrade takes one for its own only when that lock is there, at the path, in the clone and on the branch of the workspace.
-  No git that komrade started may still work in that clone, also none that outlived its daemon, and every file there must be one that git put there, whole or cut off.
+  No git that komrade started may still work in that clone, also none that outlived its daemon, and every file there must be one that git put there, whole or cut off, with nothing else staged.
+  A file of the commit that I shortened or emptied there looks like one that git cut off, and is made whole again.
   Otherwise it stays, and komrade says why.
   Archiving and removing follow the same rules, but when they are forced the files of others go too.
 - **A worktree counts as removed once no file of it is left.**
@@ -352,6 +356,9 @@ What it began is kept before it touches the first one, and the daemon that start
   The workspace stays listed without its directory, until I archive or remove it.
 - **Only while its workspace was still being made is it made again**, because one that I deleted then looks like one that was never made.
   It gets the branch it had, with every commit on it, so nothing more is lost than what I deleted.
+  Git still knows the one that is gone, and komrade has it forget that one first.
+  It does not when I locked it, when it was on another branch, or when git still has staged changes or clones of submodules of it: then komrade says so.
+  One that I moved out of the directory of the factory without git's `worktree move` is forgotten too: its files stay, and are no worktree any more.
 - **A workspace that was kept before komrade kept this counts as finished**, unless its removal had begun: that is finished as one that was not forced.
 
 ## Worktree

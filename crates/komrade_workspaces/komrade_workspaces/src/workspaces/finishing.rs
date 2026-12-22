@@ -8,10 +8,10 @@ use komrade_kernel::{BranchName, RemoteUrl, WorkspaceAddress};
 use super::starting::{Making, StartWorkspaceError, name_in, not_within};
 use super::{
     Answer, End, EndWorkspaceError, Ending, Output, Request, RequestId, Step, Workspaces,
-    not_ended, not_started,
+    not_started,
 };
 use crate::contracts::{AtPath, BranchStart, IfWorkIsLost, Taken, WorktreeToMake};
-use crate::discovered::{FoundWorktree, WorktreeKind};
+use crate::discovered::WorktreeKind;
 use crate::workspace::{Unfinished, Workspace};
 
 /// A workspace whose missing worktrees are made.
@@ -76,7 +76,7 @@ impl Workspaces {
                 vec![match self.ending_again(&workspace) {
                     // Also when its work may be lost: what is there now and cannot be read may be somebody's.
                     Ok(ending) => self.read_work(id, ending),
-                    Err(error) => not_ended(id, error),
+                    Err(error) => self.give_up(id, &address, error),
                 }]
             }
             Some(workspace) if workspace.unfinished == Some(Unfinished::Making) => {
@@ -102,8 +102,7 @@ impl Workspaces {
 
     /// The end of `workspace` that was cut off.
     ///
-    /// Much may have happened at its paths since. So it loses the work in its worktrees only when that was asked for
-    /// and each that is there still has a branch of the workspace.
+    /// Its work is read again first, and lost only when that was asked for and each worktree is still the workspace's.
     fn ending_again(&self, workspace: &Workspace) -> Result<Ending, EndWorkspaceError> {
         let how =
             if workspace.archived_at.is_some() && workspace.metadata.deletion_timestamp.is_none() {
@@ -115,25 +114,7 @@ impl Workspaces {
             Some(Unfinished::Ending { if_work_is_lost }) => if_work_is_lost,
             Some(Unfinished::Making) | None => IfWorkIsLost::Refuse,
         };
-        let mut ending = self.ending(&workspace.address, how, if_work_is_lost)?;
-        let has_its_branch = |found: &FoundWorktree| {
-            workspace.repositories.iter().any(|touched| {
-                found.repository() == Some(&touched.repository)
-                    && found
-                        .branch
-                        .as_ref()
-                        .is_some_and(|branch| touched.branches.contains(branch))
-            })
-        };
-        let mut there = self
-            .found
-            .worktrees
-            .iter()
-            .filter(|found| ending.worktrees.contains(&found.path));
-        if !there.all(has_its_branch) {
-            ending.if_work_is_lost = IfWorkIsLost::Refuse;
-        }
-        Ok(ending)
+        self.ending(&workspace.address, how, if_work_is_lost)
     }
 
     /// What making the rest of `workspace` takes.
@@ -166,7 +147,9 @@ impl Workspaces {
                 Some(found) => match found.kind {
                     WorktreeKind::Linked => continue,
                     WorktreeKind::HalfMade if found.branch.as_ref() == Some(branch) => {
-                        AtPath::HalfMade
+                        AtPath::HalfMade {
+                            within: of_factory.into(),
+                        }
                     }
                     WorktreeKind::HalfMade | WorktreeKind::Clone => {
                         return Err(StartWorkspaceError::PathTaken { path });

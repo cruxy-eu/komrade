@@ -576,6 +576,7 @@ fn a_workspace_of_several_repositories_has_one_branch_and_ends_with_the_director
                 "/git/kp/fix-links-2/docs".into(),
                 "/git/kp/fix-links-2/platform".into(),
             ],
+            within: "/git/kp".into(),
             directory_above: Some("/git/kp/fix-links-2".into()),
             if_work_is_lost: IfWorkIsLost::LoseIt,
         }]
