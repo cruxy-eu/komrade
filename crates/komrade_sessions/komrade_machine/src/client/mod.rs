@@ -34,7 +34,8 @@ pub use start::{StartSessionError, StartSessionOpts, StartSessionOutput};
 
 mod handed;
 pub use handed::{
-    EndSessionError, RenameSessionError, StartInDirectoryError, StartInDirectoryOpts,
+    ChangedSession, EndSessionError, RenameSessionError, StartInDirectoryError,
+    StartInDirectoryOpts,
 };
 
 mod open;
@@ -261,7 +262,7 @@ impl<C: Context> Client<C> {
     pub async fn start_in_directory(
         &self,
         opts: StartInDirectoryOpts,
-    ) -> std::result::Result<Session, StartInDirectoryError> {
+    ) -> std::result::Result<ChangedSession, StartInDirectoryError> {
         handed::start(&self.context, opts).await
     }
 
@@ -270,7 +271,7 @@ impl<C: Context> Client<C> {
         &self,
         id: komrade_session::SessionId,
         name: komrade_session::SessionName,
-    ) -> std::result::Result<Session, RenameSessionError> {
+    ) -> std::result::Result<ChangedSession, RenameSessionError> {
         handed::rename(&self.context, id, name).await
     }
 

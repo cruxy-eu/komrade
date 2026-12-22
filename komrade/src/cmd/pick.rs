@@ -440,14 +440,14 @@ impl MachineSource {
     }
 
     /// Remove `session` with `client`, unless work would be lost and not
-    /// `force`.
+    /// `force`. None is when its directory stays.
     fn remove_session(
         &self,
         client: &Client<DefaultContext>,
         session: &Session,
         force: bool,
     ) -> std::result::Result<(), String> {
-        if !force && !session.is_stale() {
+        if !force && session.made_worktree() && !session.is_stale() {
             let git = client.git().map_err(|err| err.to_string())?;
             if git
                 .has_uncommitted_changes(&session.path)

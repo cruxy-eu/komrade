@@ -556,9 +556,28 @@ impl Sessions {
     /// place. So a session is one of a workspace as soon as its directory is, and stays one whoever writes it.
     pub fn place_of(&self, session: &Session) -> Place {
         match &session.place {
-            Place::Free => self.place_at(self.resolved.get(&session.path).unwrap_or(&session.path)),
+            Place::Free => self.place_at(self.directory_of(session)),
             place => place.clone(),
         }
+    }
+
+    /// The directory of `session`, with every symbolic link in it followed.
+    fn directory_of<'a>(&'a self, session: &'a Session) -> &'a Path {
+        self.resolved.get(&session.path).unwrap_or(&session.path)
+    }
+
+    /// The sessions that were handed the worktree that was made for `session`, or a directory in it.
+    /// They lose their directory when that worktree is removed.
+    pub fn guests_of(&self, session: &Session) -> Vec<&Session> {
+        if !session.made_worktree() {
+            return Vec::new();
+        }
+        let worktree = self.directory_of(session);
+        self.records
+            .iter()
+            .filter(|other| other.id != session.id && !other.made_worktree())
+            .filter(|other| self.directory_of(other).starts_with(worktree))
+            .collect()
     }
 
     /// What `session` is called in its place: its name, or what its terminal is called when it has none.
@@ -624,8 +643,12 @@ impl Sessions {
     }
 
     /// Whether another session than `but` has `name` in `place`, or a terminal has the one that follows from it.
+    /// The lobby's is taken, also while no lobby runs.
     fn is_taken(&self, place: &Place, name: &SessionName, but: Option<&SessionId>) -> bool {
         let terminal = place.terminal_of(name);
+        if terminal == Lobby::name() {
+            return true;
+        }
         let own = but.and_then(|id| self.record(id)).map(Session::terminal);
         let is_anothers = self
             .records

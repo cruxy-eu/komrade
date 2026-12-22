@@ -22,7 +22,7 @@ use tokio::sync::Mutex;
 /// Every call reads the records and tmux again, so what the CLI or the picker did a moment ago counts.
 pub struct MachineSessions<C: Context = DefaultContext> {
     client: Arc<Client<C>>,
-    /// Held while a session is started, renamed or ended, so that two requests never hand out one name.
+    /// Held while a session is started, opened, renamed or ended, so that two requests never hand out one name.
     changing: Mutex<()>,
 }
 
@@ -95,10 +95,7 @@ impl<C: Context + Send + Sync + 'static> SessionsContext for MachineSessions<C> 
                 }
                 other => not_started(other.to_string()),
             })?;
-        self.listed(&started.id)
-            .await
-            .map_err(not_started)?
-            .ok_or_else(|| not_started("it ended as soon as it started".to_owned()))
+        Ok(listed(&started.sessions, &started.session))
     }
 
     async fn rename(
@@ -120,10 +117,7 @@ impl<C: Context + Send + Sync + 'static> SessionsContext for MachineSessions<C> 
                 } => api::RenameSessionError::NameTaken { name },
                 other => not_renamed(other.to_string()),
             })?;
-        self.listed(&renamed.id)
-            .await
-            .map_err(not_renamed)?
-            .ok_or(api::RenameSessionError::UnknownSession)
+        Ok(listed(&renamed.sessions, &renamed.session))
     }
 
     async fn end(&self, id: SessionId) -> Result<api::Session, api::EndSessionError> {
@@ -147,6 +141,7 @@ impl<C: Context + Send + Sync + 'static> SessionsContext for MachineSessions<C> 
     }
 
     async fn open(&self, id: SessionId) -> Result<Opened, api::OpenSessionError> {
+        let _changing = self.changing.lock().await;
         let opts = OpenSessionOpts {
             mode: OpenMode::Switch,
             focus_terminal: true,

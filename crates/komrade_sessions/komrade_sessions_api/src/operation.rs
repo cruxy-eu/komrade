@@ -37,7 +37,8 @@ impl AnyOperation for SessionsOperation {
 pub struct StartSession {
     /// An absolute path on the machine of the daemon.
     pub directory: PathBuf,
-    /// Where it lives. When it is not there, its place is whose the directory is: a workspace, or nobody.
+    /// Where it lives. When it is not there, or `free`, its place is whose the directory is: a workspace, a Komrade,
+    /// or nobody. So no session is free in the directory of a workspace.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub place: Option<Place>,
     /// What to call it, `terminal` when it is not there. It gets a number when it is taken in its place: `claude-2`.

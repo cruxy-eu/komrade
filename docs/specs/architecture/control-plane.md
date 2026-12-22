@@ -702,7 +702,7 @@ The other operations answer the session as the live state has it, `end-session` 
 
 | Operation | Takes | Refuses with |
 |---|---|---|
-| `start-session` | A `directory` that is there, as an absolute path. Its `place`, free when it is left out, and its `name`, `terminal` when it is left out, with a number when that is taken. | `directory-unusable`, `not-started` |
+| `start-session` | A `directory` that is there, as an absolute path. Its `place`: when it is left out or `free`, whose the directory is, so a session is free only in a directory of no place. Its `name`, `terminal` when it is left out, with a number when that is taken. | `directory-unusable`, `not-started` |
 | `rename-session` | The `id` and the new `name`. Its tmux session is renamed with it, also while it runs. | `unknown-session`, `name-taken`, `not-renamed` |
 | `end-session` | The `id`. The directory stays. | `unknown-session`, `not-ended` |
 

@@ -109,6 +109,7 @@ Removing the session I am in drops me there, so my terminal stays open: see [rem
 - **It has no agent and no status.**
 - **It is not listed.**
   Nothing is done in it but picking.
+- **Its name is its own**, also while it does not run: no other session is called `komrade-lobby`.
 
 ### What the picker and HQ list
 
@@ -215,6 +216,10 @@ Those that are built are described in [the control plane](../architecture/contro
   `komrade session start` still makes a worktree for a prompt, as before.
 - **`end-session` leaves the directory.**
   `komrade session rm` still removes the worktree that was made for the session, and leaves a directory that the session was handed.
+- **A worktree is not removed with its session while another session lives in it.**
+  `komrade session rm` and `komrade stop` refuse, with `--force` too, and say which sessions are there.
+- **An older komrade does not see a session that was handed its directory.**
+  It would take the directory for a worktree that was made for the session, and remove it, so the record has no `branch`, which an older komrade needs to read one.
 - **What the CLI, the picker or a hand on tmux did without the daemon is noticed by looking.**
   Nothing tells the daemon of it, so it reads the records and lists the tmux sessions while someone follows: when they start, after each operation, and every five seconds.
   A look costs one short `tmux` process, and a record is read again only when its file changed, by its modification time and its length. Such a change is seen about five seconds late at most.

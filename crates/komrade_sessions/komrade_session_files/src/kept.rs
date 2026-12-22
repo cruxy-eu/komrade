@@ -1,5 +1,9 @@
 //! How a session is written in its file: the form of the registry of before, which an older komrade reads too.
 //!
+//! A session that was handed its directory is written without `branch`. An older komrade takes every session for one
+//! whose worktree was made for it, and removes that directory with it, so it may not know this one: it requires the
+//! key, and leaves a file without it out, as one that it cannot read.
+//!
 //! An older komrade lets go of the keys it does not know, `place` and `name`, when it writes a session again. The
 //! sessions then work both out: the place from the directory, and the name from `pty_name`.
 
@@ -15,6 +19,8 @@ use serde::{Deserialize, Serialize};
 struct Kept {
     id: String,
     path: PathBuf,
+    /// Not there for a session that was handed its directory: see the module.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     branch: String,
     prompt: String,
     created_at: DateTime<Utc>,
@@ -161,6 +167,42 @@ mod tests {
         ] {
             assert!(!text.contains(key), "{key} in {text}");
         }
+    }
+
+    /// What an older komrade requires of a file, as it declared it.
+    #[derive(Debug, Deserialize)]
+    #[expect(dead_code, reason = "only whether it can be read counts")]
+    struct KeptBefore {
+        id: String,
+        path: PathBuf,
+        branch: String,
+        prompt: String,
+        created_at: DateTime<Utc>,
+    }
+
+    #[test]
+    fn a_session_that_was_handed_its_directory_is_none_for_an_older_komrade() {
+        let handed = Session {
+            branch: String::new(),
+            prompt: String::new(),
+            terminal: Some(TerminalName::new("notes")),
+            ..session()
+        };
+
+        let written = write(&handed).unwrap();
+
+        assert_eq!(
+            written,
+            "id = \"abc123\"\n\
+             path = \"/project/fix-bug\"\n\
+             prompt = \"\"\n\
+             created_at = \"2026-01-01T00:00:00Z\"\n\
+             pty_name = \"notes\"\n"
+        );
+        let before = toml::from_str::<KeptBefore>(&written).unwrap_err();
+        assert!(before.to_string().contains("missing field `branch`"));
+        assert_eq!(read(&written).unwrap(), handed);
+        toml::from_str::<KeptBefore>(&write(&session()).unwrap()).unwrap();
     }
 
     #[test]

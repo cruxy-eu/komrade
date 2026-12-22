@@ -207,6 +207,34 @@ fn a_name_that_is_as_long_as_it_may_be_is_cut_for_its_number() {
 }
 
 #[test]
+fn a_session_that_is_started_free_in_the_directory_of_a_workspace_is_one_of_that_workspace() {
+    let mut sessions = sessions(&[], &[]);
+    adopt(&mut sessions);
+
+    let session = started(&mut sessions, start("a", Place::Free, Some("claude")));
+
+    assert_eq!(session.place, workspace("komrade/fix-inbox"));
+    assert_eq!(session.terminal(), terminal("komrade/fix-inbox/claude"));
+}
+
+#[test]
+fn no_session_takes_the_name_of_the_lobby() {
+    let mut sessions = sessions(&[], &[]);
+
+    let free = started(
+        &mut sessions,
+        start("a", Place::Free, Some("komrade-lobby")),
+    );
+    let outputs = ask(&mut sessions, rename("a", "komrade-lobby"));
+
+    assert_eq!(free.terminal(), terminal("komrade-lobby-2"));
+    assert!(matches!(
+        answered(&mut sessions, outputs),
+        Answer::Renamed(Err(RenameSessionError::NameTaken { .. }))
+    ));
+}
+
+#[test]
 fn a_session_was_made_no_worktree_when_it_was_handed_its_directory() {
     let mut sessions = sessions(&[], &[]);
 

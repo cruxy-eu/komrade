@@ -72,7 +72,7 @@ impl Session {
     /// A session that was handed its directory leaves it alone.
     ///
     /// Its branch says so, and not a key of its own, because an older komrade keeps the branch when it writes the
-    /// record again, and would drop the key.
+    /// record again, and would drop the key. A session with no branch is one that an older komrade does not read.
     pub fn made_worktree(&self) -> bool {
         !self.branch.is_empty()
     }

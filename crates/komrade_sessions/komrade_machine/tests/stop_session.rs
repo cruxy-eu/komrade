@@ -10,7 +10,7 @@ use komrade_machine::StartSessionOpts;
 use komrade_machine::client::{
     AtRisk, Caller, Lobby, StopSessionError, StopSessionOpts, WhenWorkWouldBeLost,
 };
-use komrade_pty::PtyName;
+use komrade_pty::{PtyBackend, PtyName};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
@@ -88,6 +88,53 @@ async fn work_that_would_be_lost_is_asked_about_and_a_yes_stops_it() {
     assert_eq!(asked.len(), 1);
     assert!(asked[0].uncommitted_changes);
     assert!(!started.path.exists());
+}
+
+#[tokio::test]
+async fn a_session_that_is_renamed_while_i_am_asked_ends_under_its_new_name() {
+    let repo = TempRepo::new();
+    let client = Arc::new(repo.client().build());
+    let started = client
+        .start_session("dirty renamed", StartSessionOpts::default())
+        .await
+        .unwrap()
+        .session;
+    std::fs::write(started.path.join("work.txt"), "not committed").unwrap();
+    let elsewhere = Arc::clone(&client);
+    let id = started.id.clone();
+    let ask = WhenWorkWouldBeLost::Ask(Box::new(move |_, _| {
+        // Another process renames it, while this one waits for the answer.
+        std::thread::spawn(move || {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .build()
+                .unwrap();
+            let name = komrade_session::SessionName::new("renamed").unwrap();
+            runtime
+                .block_on(elsewhere.rename_session(id, name))
+                .unwrap();
+        })
+        .join()
+        .unwrap();
+        true
+    }));
+
+    client
+        .stop_session(StopSessionOpts {
+            caller: in_session(&started.pty()),
+            when_work_would_be_lost: ask,
+        })
+        .await
+        .unwrap();
+
+    let pty = client.pty().unwrap();
+    assert!(pty.connect(&PtyName::new("renamed")).is_err());
+    assert_eq!(
+        pty.sent_clients(),
+        vec![(
+            PtyName::new("renamed"),
+            PtyName::new(Lobby::name().as_str())
+        )]
+    );
 }
 
 #[tokio::test]

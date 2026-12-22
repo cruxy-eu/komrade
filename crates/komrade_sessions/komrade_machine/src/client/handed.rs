@@ -12,6 +12,13 @@ use crate::client::Context;
 use crate::client::run::{NotAnswered, Run};
 use crate::client::start::new_session_id;
 
+/// A session that was started or renamed, and the sessions of the machine as that left them.
+#[derive(Debug)]
+pub struct ChangedSession {
+    pub session: Session,
+    pub sessions: Sessions,
+}
+
 /// A session to start in a directory that is there.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StartInDirectoryOpts {
@@ -70,7 +77,7 @@ pub(in crate::client) async fn sessions_now<C: Context>(
 pub(in crate::client) async fn start<C: Context>(
     ctx: &C,
     opts: StartInDirectoryOpts,
-) -> Result<Session, StartInDirectoryError> {
+) -> Result<ChangedSession, StartInDirectoryError> {
     let directory = usable(opts.directory)?;
     let mut run = Run::load(ctx)
         .await
@@ -92,7 +99,10 @@ pub(in crate::client) async fn start<C: Context>(
         show: None,
     });
     match run.ask(request).await {
-        Ok(Answer::Started(Ok(session))) => Ok(session),
+        Ok(Answer::Started(Ok(session))) => Ok(ChangedSession {
+            session,
+            sessions: run.sessions,
+        }),
         Ok(Answer::Started(Err(error))) => Err(StartInDirectoryError::Refused { error }),
         Ok(answer) => Err(StartInDirectoryError::NotAnswered {
             reason: NotAnswered::other(&answer).reason,
@@ -126,14 +136,17 @@ pub(in crate::client) async fn rename<C: Context>(
     ctx: &C,
     id: SessionId,
     name: SessionName,
-) -> Result<Session, RenameSessionError> {
+) -> Result<ChangedSession, RenameSessionError> {
     let mut run = Run::load(ctx)
         .await
         .map_err(|error| RenameSessionError::NotLoaded {
             reason: error.reason,
         })?;
     match run.ask(Request::Rename { id, name }).await {
-        Ok(Answer::Renamed(Ok(session))) => Ok(session),
+        Ok(Answer::Renamed(Ok(session))) => Ok(ChangedSession {
+            session,
+            sessions: run.sessions,
+        }),
         Ok(Answer::Renamed(Err(error))) => Err(RenameSessionError::Refused { error }),
         Ok(answer) => Err(RenameSessionError::NotAnswered {
             reason: NotAnswered::other(&answer).reason,

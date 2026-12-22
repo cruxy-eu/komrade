@@ -27,11 +27,31 @@ pub struct SessionFiles {
     read: Arc<Mutex<BTreeMap<PathBuf, ReadFile>>>,
 }
 
-/// A file as it was last read.
-#[derive(Debug, Clone)]
+/// What is known of a file.
+#[derive(Debug, Clone, Default)]
 struct ReadFile {
-    version: Version,
-    session: Session,
+    /// The session it held when it was last read, and the version that was.
+    read: Option<(Version, Session)>,
+    /// Why it cannot be read now.
+    problem: Option<Problem>,
+}
+
+/// Why a version of a file cannot be read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Problem {
+    /// `None` when not even that is known.
+    version: Option<Version>,
+    reason: String,
+}
+
+impl ReadFile {
+    /// What keeps the file from being read, when it did not already keep `before` from it: it is said once, and not
+    /// each time that someone looks.
+    fn new_problem(&self, before: &ReadFile) -> Option<&Problem> {
+        self.problem
+            .as_ref()
+            .filter(|problem| before.problem.as_ref() != Some(problem))
+    }
 }
 
 /// What tells one version of a file from the next, without reading it.
@@ -81,25 +101,36 @@ impl SessionFiles {
         self.dir.join(format!("{id}.toml"))
     }
 
-    /// The file at `path` as it is now, or as it was last read when it cannot be read: another process may be
-    /// writing it. `None` when it is gone, or was never read.
-    fn current(path: &Path, last: Option<ReadFile>) -> Option<ReadFile> {
+    /// The file at `path` as it is now, with the session that it last held when it cannot be read: another process
+    /// may be writing it. `None` when it is gone.
+    fn current(path: &Path, last: ReadFile) -> Option<ReadFile> {
         // The version is taken before the text, so a write in between makes the next load read again.
-        let read = match Version::of(path) {
-            Ok(version) => match last {
-                Some(last) if last.version == version => return Some(last),
-                _ => Self::read(path).map(|session| ReadFile { version, session }),
+        let (version, read) = match Version::of(path) {
+            Ok(version) => match &last.read {
+                Some((held, _)) if *held == version => {
+                    return Some(ReadFile {
+                        problem: None,
+                        ..last
+                    });
+                }
+                _ => (
+                    Some(version),
+                    Self::read(path).map(|session| (version, session)),
+                ),
             },
             Err(error) if error.kind() == ErrorKind::NotFound => return None,
-            Err(error) => Err(error.to_string()),
+            Err(error) => (None, Err(error.to_string())),
         };
-        match read {
-            Ok(read) => Some(read),
-            Err(reason) => {
-                tracing::warn!(path = %path.display(), %reason, "a session could not be read");
-                last
-            }
-        }
+        Some(match read {
+            Ok(read) => ReadFile {
+                read: Some(read),
+                problem: None,
+            },
+            Err(reason) => ReadFile {
+                read: last.read,
+                problem: Some(Problem { version, reason }),
+            },
+        })
     }
 
     fn read(path: &Path) -> Result<Session, String> {
@@ -122,11 +153,19 @@ impl SessionStore for SessionFiles {
                     .is_some_and(|extension| extension == "toml")
             })
             .filter_map(|path| {
-                let current = Self::current(&path, read.get(&path).cloned())?;
+                let last = read.get(&path).cloned().unwrap_or_default();
+                let current = Self::current(&path, last.clone())?;
+                if let Some(Problem { reason, .. }) = current.new_problem(&last) {
+                    tracing::warn!(path = %path.display(), %reason, "a session could not be read");
+                }
                 Some((path, current))
             })
             .collect();
-        let mut sessions: Vec<Session> = now.values().map(|file| file.session.clone()).collect();
+        let mut sessions: Vec<Session> = now
+            .values()
+            .filter_map(|file| file.read.as_ref())
+            .map(|(_, session)| session.clone())
+            .collect();
         *read = now;
         sessions.sort_by_key(|session| std::cmp::Reverse(session.created_at));
         Ok(sessions)
@@ -199,6 +238,7 @@ mod tests {
         let session = Session::builder()
             .id("abc123")
             .path("/project/fix-bug")
+            .branch("fix/api-bug")
             .prompt(prompt)
             .created_at(chrono::DateTime::UNIX_EPOCH)
             .build();
@@ -244,6 +284,23 @@ mod tests {
 
         fs::remove_file(&path).unwrap();
         assert!(prompts(&files).await.is_empty());
+    }
+
+    #[test]
+    fn a_problem_is_said_once_for_each_version_of_a_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("abc123.toml");
+        let look = |last: &ReadFile| SessionFiles::current(&path, last.clone()).unwrap();
+
+        fs::write(&path, "id = ").unwrap();
+        let first = look(&ReadFile::default());
+        let again = look(&first);
+        fs::write(&path, "another = ").unwrap();
+        let rewritten = look(&again);
+
+        assert!(first.new_problem(&ReadFile::default()).is_some());
+        assert!(again.new_problem(&first).is_none());
+        assert!(rewritten.new_problem(&again).is_some());
     }
 
     #[tokio::test]

@@ -4,6 +4,8 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::path::Path;
 
+use crate::lobby::Lobby;
+
 /// The name of a terminal on this machine: the tmux session of a session, as `fix-login` or `komrade-lobby`.
 ///
 /// It is what the terminal runtime knows a terminal by, and what `C-b s` lists.
@@ -31,14 +33,15 @@ impl TerminalName {
     }
 
     /// This name, or the first of `<name>-2`, `<name>-3`, … that is not `taken`:
-    /// another repository may have a worktree of the same name.
+    /// another repository may have a worktree of the same name. The lobby's name is never free.
     pub fn free_among<T>(&self, taken: &BTreeMap<TerminalName, T>) -> Self {
-        if !taken.contains_key(self) {
+        let is_free = |name: &Self| !taken.contains_key(name) && *name != Lobby::name();
+        if is_free(self) {
             return self.clone();
         }
         (2..)
             .map(|suffix| Self(format!("{}-{suffix}", self.0)))
-            .find(|name| !taken.contains_key(name))
+            .find(is_free)
             .expect("a finite set leaves a suffix free")
     }
 }
@@ -86,6 +89,14 @@ mod tests {
         let name = TerminalName::new("fix-login");
 
         assert_eq!(name.free_among(&BTreeMap::<_, ()>::new()), name);
+    }
+
+    #[test]
+    fn the_name_of_the_lobby_is_never_free() {
+        assert_eq!(
+            Lobby::name().free_among(&BTreeMap::<_, ()>::new()),
+            TerminalName::new("komrade-lobby-2")
+        );
     }
 
     #[test]

@@ -126,7 +126,9 @@ impl Machines for LocalMachine {
             match block_on(client.remove_session(session.id.as_str(), opts)) {
                 Ok(_) => Ok(Removal::Removed),
                 Err(
-                    RemoveSessionError::UncommittedChanges | RemoveSessionError::UnpushedCommits,
+                    RemoveSessionError::UncommittedChanges
+                    | RemoveSessionError::UnpushedCommits
+                    | RemoveSessionError::WorktreeShared { .. },
                 ) => Ok(Removal::Kept),
                 Err(err) => Err(err).or_raise(|| MachineError),
             }
