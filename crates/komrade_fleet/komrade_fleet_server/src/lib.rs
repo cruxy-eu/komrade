@@ -2,9 +2,8 @@
 //!
 //! One task owns the fleet's state machine, `komrade_fleet::Fleet`: it hands it one request at a time and carries
 //! out what it returns. Before it takes anything, it loads the directory that the store of its context kept.
-//! When the store kept none, the daemon starts for the first time: the task asks the context for the projects of
-//! the machine's configuration, and the fleet makes the directory of this machine with a factory of each.
-//! That happens once: from then on the store has a directory, and the projects are not asked again.
+//! When the store kept none, the daemon starts for the first time: the fleet makes the directory of this
+//! machine, with no factory in it, and the store has a directory from then on.
 //!
 //! It binds the operations of `komrade_fleet_api` to requests, maps the directory to the wire's, and publishes what
 //! is another one in it, each under the next revision. It makes the directory of a factory and saves the fleet
@@ -17,7 +16,7 @@
 //!
 //! | Type | Is |
 //! |---|---|
-//! | [`FleetContext`] | The parts the fleet is handed: its stores, the directories of the factories on disk, this machine's name, where new directories go, and the projects of a first start. |
+//! | [`FleetContext`] | The parts the fleet is handed: its stores, the directories of the factories on disk, this machine's name, and where new directories go. |
 //! | [`FleetServer`] | The handle of the task: what the control server mounts. |
 //! | [`FleetEvents`] | What the fleet tells without being asked, for the daemon to put on its bus. |
 //!
@@ -35,7 +34,7 @@ use komrade_control_api::{Revision, RunId, Snapshot};
 use komrade_control_server::{FeatureServer, Publisher, Reply, SnapshotError, SnapshotResult};
 use komrade_fleet::{
     Answer, DirectoryStore, FactoryDir, FactoryDirs, Fleet, FleetEvent, FleetStores, FoundClone,
-    Input, Output, ProjectFound, RequestId,
+    Input, Output, RequestId,
 };
 use komrade_fleet_api::{
     ChangeFactory, DeclareFactory, Directory, DirectoryChange, FleetOperation, RemoveFactory,
@@ -61,10 +60,6 @@ pub trait FleetContext: Send + Sync + 'static {
 
     /// What this machine is called, for the directory of a first start. A kept directory names its machine itself.
     fn this_machine(&self) -> MachineName;
-
-    /// The projects of the machine's configuration.
-    /// Asked once, on the first start, and never again.
-    fn projects(&self) -> impl Future<Output = Vec<ProjectFound>> + Send;
 }
 
 /// The fleet inside a daemon: the handle of the task that owns it. A clone reaches the same task.
@@ -178,13 +173,11 @@ async fn run_fleet<C: FleetContext>(
     let (fleet, outputs) = match context.stores().directory().load().await {
         Ok(Some(directory)) => Fleet::kept(directory, context.workspaces_root()),
         Ok(None) => {
-            let projects = context.projects().await;
             let (fleet, outputs) =
-                Fleet::founded(context.this_machine(), &projects, context.workspaces_root());
+                Fleet::founded(context.this_machine(), context.workspaces_root());
             tracing::info!(
                 machine = %fleet.directory().this_machine(),
-                factories = fleet.directory().factories().count(),
-                "the fleet directory is made, with a factory of each project of the configuration"
+                "the fleet directory is made, with no factory in it"
             );
             (fleet, outputs)
         }
@@ -205,8 +198,7 @@ async fn run_fleet<C: FleetContext>(
         revision: Revision::INITIAL,
         next_request: 0,
     };
-    // When the first save of a new directory fails, the store still keeps none, so the next start makes it again
-    // from the projects: the conversion is done once it is kept.
+    // When the first save of a new directory fails, the store still keeps none, so the next start makes it again.
     task.carry_out(outputs).await;
     loop {
         let message = tokio::select! {
@@ -292,13 +284,6 @@ impl<C: FleetContext> Task<C> {
                     let _ = self.emitted.send(event);
                 }
                 Output::Answer { answer, .. } => reply = Some(answered(&self.fleet, answer)),
-                Output::LeftOut(left_out) => {
-                    tracing::warn!(
-                        %left_out,
-                        remedy = left_out.remedy(),
-                        "a part of the projects of the configuration did not become a factory, and is not read again"
-                    );
-                }
             }
         }
         self.publish();

@@ -101,8 +101,7 @@ impl Control {
     /// The same control plane, which also mounts the fleet over `context`, with its events put on `bus`: the bus
     /// that review's events go on, whose events are routed from when review was mounted.
     ///
-    /// The fleet loads its directory as it starts, or makes it on the daemon's first start from the projects that
-    /// `context` finds.
+    /// The fleet loads its directory as it starts, or makes it, with no factory, on the daemon's first start.
     ///
     /// # Errors
     ///
@@ -537,7 +536,7 @@ mod tests {
         }
     }
 
-    /// The fleet of `laptop`, in memory, with no project: its first start makes a directory with no factory.
+    /// The fleet of `laptop`, in memory: its first start makes a directory with no factory.
     #[derive(Default)]
     struct Fleet {
         stores: komrade_fleet::MemoryFleetStores,
@@ -562,10 +561,6 @@ mod tests {
 
         fn this_machine(&self) -> komrade_kernel::MachineName {
             komrade_kernel::MachineName::new("laptop").unwrap()
-        }
-
-        async fn projects(&self) -> Vec<komrade_fleet::ProjectFound> {
-            Vec::new()
         }
     }
 

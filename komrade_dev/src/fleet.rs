@@ -1,10 +1,10 @@
-//! The fleet of `komrade-dev`: one machine, `dev`, and the seeded projects, which become its factories as it starts.
+//! The fleet of `komrade-dev`: one machine, `dev`, and the seeded factories, which its archive has kept.
 
 use std::path::PathBuf;
 
-use komrade_fleet::{FactoryDir, FoundClone, MemoryFactoryDirs, ProjectFound};
+use komrade_fleet::{Factory, FactoryDir, FleetDirectory, FoundClone, MemoryFactoryDirs};
 use komrade_fleet_server::FleetContext;
-use komrade_kernel::{MachineName, Repository};
+use komrade_kernel::{FactoryName, MachineName, Repository};
 
 use crate::archive::DevArchive;
 
@@ -14,27 +14,45 @@ const MACHINE: &str = "dev";
 /// Where the directories of its factories are, in memory: nothing of them is on disk.
 const ROOT: &str = "/dev/null";
 
-/// The seeded projects: each name, its aliases, and the repository of the one clone in its directory.
-const PROJECTS: [(&str, &[&str], &str); 2] = [
+/// The seeded factories: each name, its aliases, and the repository of the one clone in its directory.
+const FACTORIES: [(&str, &[&str], &str); 2] = [
     ("widgets", &["w"], "github.com/acme/widgets"),
     ("gadgets", &[], "github.com/acme/gadgets"),
 ];
 
-/// The fleet's parts in `komrade-dev`: its archive in memory, which keeps no directory when it starts, so the
-/// seeded projects become factories, as on a daemon's first start.
+/// The fleet's parts in `komrade-dev`: its archive in memory, and the clones in the directories of its factories.
 pub struct DevFleet {
     archive: DevArchive,
     dirs: MemoryFactoryDirs,
 }
 
-/// The directory of the factory `name`.
-fn directory(name: &str) -> FactoryDir {
-    FactoryDir::new(&format!("{ROOT}/{name}")).expect("a directory")
+fn machine() -> MachineName {
+    MachineName::new(MACHINE).expect("a machine name")
+}
+
+/// The fleet directory that the archive of `komrade-dev` has kept: its machine, with the seeded factories.
+pub fn directory() -> FleetDirectory {
+    let name = |text: &str| FactoryName::new(text).expect("a factory name");
+    let mut directory = FleetDirectory::new(machine());
+    for (called, aliases, _) in FACTORIES {
+        let factory = Factory::new(
+            name(called),
+            aliases.iter().copied().map(name).collect(),
+            [].into(),
+            machine(),
+        )
+        .expect("a factory");
+        let at = FactoryDir::new(&format!("{ROOT}/{called}")).expect("a directory");
+        directory
+            .declare(factory, Some(at))
+            .expect("the seeded factories share no name and no directory");
+    }
+    directory
 }
 
 impl DevFleet {
     pub fn seeded(archive: DevArchive) -> Self {
-        let clones = PROJECTS.iter().map(|(name, _, repository)| FoundClone {
+        let clones = FACTORIES.iter().map(|(name, _, repository)| FoundClone {
             path: PathBuf::from(format!("{ROOT}/{name}/main")),
             repository: repository.parse::<Repository>().expect("a repository"),
         });
@@ -62,18 +80,6 @@ impl FleetContext for DevFleet {
     }
 
     fn this_machine(&self) -> MachineName {
-        MachineName::new(MACHINE).expect("a machine name")
-    }
-
-    async fn projects(&self) -> Vec<ProjectFound> {
-        PROJECTS
-            .iter()
-            .map(|(name, aliases, _)| ProjectFound {
-                name: (*name).to_owned(),
-                aliases: aliases.iter().map(|alias| (*alias).to_owned()).collect(),
-                repository: None,
-                directories: vec![directory(name)],
-            })
-            .collect()
+        machine()
     }
 }

@@ -472,7 +472,7 @@ mod tests {
 
     #[tokio::test]
     async fn every_pull_request_of_a_seeded_row_has_files_that_review_reads() {
-        let seeded = DevReview::seeded(DevArchive::new());
+        let seeded = DevReview::seeded(DevArchive::default());
         let (mut review, _) = stated_and_delivered();
 
         let mut read = Vec::new();

@@ -4,18 +4,16 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use komrade_kernel::{FactoryName, MachineName, Repository};
 
-use crate::contracts::{DirectoryStoreError, FactoryDirsError};
+use crate::contracts::{DirectoryStoreError, FactoryDirsError, FoundClone};
 use crate::directory::{
     ChangeFactoryError, DeclareFactoryError, Factory, FactoryChange, FleetDirectory,
     RemoveFactoryError,
 };
 use crate::factory_dir::FactoryDir;
-use crate::projects::{self, FoundClone, LeftOut, ProjectFound};
 
 /// The fleet of one daemon: its copy of the directory, which it changes as it is asked.
 ///
-/// It is made from the directory that was kept, or, on a daemon's first start, from this machine and the projects
-/// of its configuration, which then become factories once.
+/// It is made from the directory that was kept, or, on a daemon's first start, with this machine and no factory.
 ///
 /// It carries out one request at a time, in steps that the edge answers, and the others wait:
 ///
@@ -157,14 +155,12 @@ pub enum Output {
     Emit(FleetEvent),
     /// Answer the request `id`.
     Answer { id: RequestId, answer: Answer },
-    /// A project of the configuration, or a part of one, did not become a factory: say so where I read it.
-    LeftOut(LeftOut),
 }
 
 /// What happened to the fleet directory. A moment is not in it: an entry is the same whenever it was written.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FleetEvent {
-    /// A factory was declared: by a client, or from a project of the configuration on the first start.
+    /// A factory was declared.
     FactoryDeclared { factory: Factory },
     /// A factory changed, and is now `factory`. Its directory on this machine may be what changed.
     FactoryChanged { factory: Factory },
@@ -192,45 +188,17 @@ impl Fleet {
         (fleet, searches)
     }
 
-    /// The fleet of a daemon that starts for the first time: `this_machine` in the directory, and a factory of each
-    /// of `projects` that can be one, with this machine as its hub.
+    /// The fleet of a daemon that starts for the first time: `this_machine` in the directory, and no factory.
     ///
-    /// The outputs save the directory, say each factory that was declared and what was left out, and ask for a
-    /// search of the directory of each factory.
-    pub fn founded(
-        this_machine: MachineName,
-        projects: &[ProjectFound],
-        workspaces_root: FactoryDir,
-    ) -> (Self, Vec<Output>) {
-        let mut directory = FleetDirectory::new(this_machine.clone());
-        let from = projects::factories_of(projects);
-        let mut said: Vec<Output> = from.left_out.into_iter().map(Output::LeftOut).collect();
-        for of_project in from.factories {
-            let project = of_project.name.to_string();
-            let declared = Factory::new(
-                of_project.name,
-                of_project.aliases,
-                of_project.repositories,
-                this_machine.clone(),
-            )
-            .map_err(|error| DeclareFactoryError::Invalid { error })
-            .and_then(|factory| {
-                directory.declare(factory.clone(), of_project.directory)?;
-                Ok(factory)
-            });
-            said.push(match declared {
-                Ok(factory) => Output::Emit(FleetEvent::FactoryDeclared { factory }),
-                Err(error) => Output::LeftOut(LeftOut::NotDeclared { project, error }),
-            });
-        }
-        let mut outputs = vec![Output::Save {
+    /// The output saves the directory.
+    pub fn founded(this_machine: MachineName, workspaces_root: FactoryDir) -> (Self, Vec<Output>) {
+        let directory = FleetDirectory::new(this_machine);
+        let save = Output::Save {
             id: None,
             directory: directory.clone(),
-        }];
-        outputs.extend(said);
-        let (fleet, searches) = Self::kept(directory, workspaces_root);
-        outputs.extend(searches);
-        (fleet, outputs)
+        };
+        let (fleet, _) = Self::kept(directory, workspaces_root);
+        (fleet, vec![save])
     }
 
     /// The directory as it is now: as it was last kept.

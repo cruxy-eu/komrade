@@ -12,7 +12,6 @@
 //! | [`FactoryDir`] | The directory of a factory on a machine. |
 //! | [`FactoryDirs`] | Those of this machine, on its disk: the contract that makes one and finds the clones in it. |
 //! | [`DirectoryStore`], [`FleetStores`] | Where the directory is kept: the contract, and every store of the fleet as one trait. |
-//! | [`ProjectFound`], [`factories_of`] | The projects of a machine's configuration, and the factories they become on a daemon's first start. |
 //!
 //! ```
 //! use std::collections::BTreeSet;
@@ -23,7 +22,7 @@
 //! let laptop = MachineName::new("laptop").expect("a machine name");
 //! let root = FactoryDir::new("/srv/factories").expect("a directory");
 //! let kp = FactoryDir::new("/git/kp").expect("a directory");
-//! let (mut fleet, _) = Fleet::founded(laptop, &[], root);
+//! let (mut fleet, _) = Fleet::founded(laptop, root);
 //! let id = RequestId::new(1);
 //!
 //! let asked = fleet.handle(Input::Asked {
@@ -57,10 +56,9 @@ mod factory_dir;
 mod fleet;
 #[cfg(feature = "memory")]
 mod memory;
-mod projects;
 
 pub use contracts::{
-    DirectoryStore, DirectoryStoreError, FactoryDirs, FactoryDirsError, FleetStores,
+    DirectoryStore, DirectoryStoreError, FactoryDirs, FactoryDirsError, FleetStores, FoundClone,
 };
 pub use directory::{
     ChangeFactoryError, DeclareFactoryError, Factory, FactoryChange, FactoryError, FleetDirectory,
@@ -70,6 +68,3 @@ pub use factory_dir::{FactoryDir, FactoryDirError};
 pub use fleet::{Answer, Fleet, FleetEvent, Input, Output, Request, RequestId};
 #[cfg(feature = "memory")]
 pub use memory::{MemoryDirectoryStore, MemoryFactoryDirs, MemoryFleetStores};
-pub use projects::{
-    FactoryOfProject, FoundClone, FromProjects, LeftOut, ProjectFound, factories_of,
-};
