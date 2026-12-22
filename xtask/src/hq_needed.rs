@@ -12,8 +12,10 @@
 //!   change that makes it.
 //! - **In a crate of the workspace**: it needs the job when the app uses that crate.
 //! - **`Cargo.lock`**: it needs the job when a package that the app uses is another one than before.
+//! - **The root `Cargo.toml`**: it needs the job, unless it differs in nothing but its members and its entries for
+//!   dependencies that no crate of the app names.
 //! - **Documentation**, `docs/` and Markdown outside every crate: it does not need the job.
-//! - **Anything else**, such as the root manifest, the toolchain, a workflow or the justfile: it needs the job.
+//! - **Anything else**, such as the toolchain, a workflow or the justfile: it needs the job.
 //!
 //! When it cannot tell, because git or cargo failed or `<base>` is not there, the answer is `true`.
 //!
@@ -36,6 +38,9 @@ const PACKAGE: &str = "--package";
 
 /// The versions that cargo locked, relative to the workspace root.
 const LOCK: &str = "Cargo.lock";
+
+/// The manifest of the workspace, relative to its root.
+const MANIFEST: &str = "Cargo.toml";
 
 /// The files that decide the answer, relative to the workspace root. A test holds that they are there.
 ///
@@ -123,8 +128,23 @@ struct Change {
     /// The files that are other ones than before, that are new or that are gone, relative to the workspace root.
     /// A file that moved is both the one that is gone and the one that is new.
     files: Vec<String>,
-    lock_before: String,
-    lock_after: String,
+    lock: Versions,
+    manifest: Versions,
+}
+
+/// The text of a file at the commit that `HEAD` is compared with, and at `HEAD`.
+struct Versions {
+    before: String,
+    after: String,
+}
+
+impl Versions {
+    fn of(root: &Path, base: &str, file: &str) -> Result<Self, UndecidedError> {
+        Ok(Self {
+            before: git(root, &["show", &format!("{base}:{file}")])?,
+            after: git(root, &["show", &format!("HEAD:{file}")])?,
+        })
+    }
 }
 
 impl Change {
@@ -148,8 +168,8 @@ impl Change {
                 .filter(|file| !file.is_empty())
                 .map(str::to_owned)
                 .collect(),
-            lock_before: git(root, &["show", &format!("{base}:{LOCK}")])?,
-            lock_after: git(root, &["show", &format!("HEAD:{LOCK}")])?,
+            lock: Versions::of(root, base, LOCK)?,
+            manifest: Versions::of(root, base, MANIFEST)?,
         })
     }
 }
@@ -197,14 +217,21 @@ fn reasons(
                 });
             }
         } else if file == LOCK {
-            let before = locked(&change.lock_before, &used)?;
-            let after = locked(&change.lock_after, &used)?;
+            let before = locked(&change.lock.before, &used)?;
+            let after = locked(&change.lock.after, &used)?;
             let names: BTreeSet<String> = before
                 .symmetric_difference(&after)
                 .map(|package| package.name.clone())
                 .collect();
             if !names.is_empty() {
                 reasons.push(Reason::UsedPackages { names });
+            }
+        } else if file == MANIFEST {
+            let named = named_dependencies(workspace, &used);
+            if reaching(&change.manifest.before, &named)?
+                != reaching(&change.manifest.after, &named)?
+            {
+                reasons.push(Reason::RootManifest);
             }
         } else if !is_documentation(file) {
             reasons.push(Reason::OutsideCrates { file: file.clone() });
@@ -243,6 +270,50 @@ fn used_crates<'a>(
         }
     }
     Ok(used)
+}
+
+/// The packages that the manifests of `crates` name as a dependency, from the workspace or from outside.
+fn named_dependencies<'a>(workspace: &'a Workspace, crates: &BTreeSet<&str>) -> BTreeSet<&'a str> {
+    workspace
+        .members
+        .iter()
+        .filter(|member| crates.contains(member.name.as_str()))
+        .flat_map(|member| {
+            member
+                .dependencies
+                .iter()
+                .chain(&member.outside_dependencies)
+                .chain(&member.dev_dependencies)
+        })
+        .map(String::as_str)
+        .collect()
+}
+
+/// The root manifest without what cannot reach crates that name the packages `named` alone: the list of the members,
+/// and the shared dependencies on other packages.
+///
+/// A shared dependency holds for the crates that name it, and all else in the manifest for every crate.
+fn reaching(manifest: &str, named: &BTreeSet<&str>) -> Result<toml::Table, UndecidedError> {
+    let mut manifest: toml::Table =
+        toml::from_str(manifest).map_err(|error| UndecidedError::NotAManifest {
+            reason: error.to_string(),
+        })?;
+    if let Some(workspace) = manifest
+        .get_mut("workspace")
+        .and_then(toml::Value::as_table_mut)
+    {
+        workspace.remove("members");
+        if let Some(dependencies) = workspace
+            .get_mut("dependencies")
+            .and_then(toml::Value::as_table_mut)
+        {
+            dependencies.retain(|key, dependency| {
+                let package = dependency.get("package").and_then(toml::Value::as_str);
+                named.contains(package.unwrap_or(key))
+            });
+        }
+    }
+    Ok(manifest)
 }
 
 /// The part of `Cargo.lock` that the answer reads.
@@ -296,6 +367,8 @@ enum Reason {
     UsedCrate { file: String, name: String },
     /// These packages, which the app uses, are other ones in `Cargo.lock`.
     UsedPackages { names: BTreeSet<String> },
+    /// The root manifest differs in a dependency that a crate of the app names, or in what holds for every crate.
+    RootManifest,
     /// The file is in no crate, and is no documentation.
     OutsideCrates { file: String },
     /// There is no telling what the change touches.
@@ -311,6 +384,10 @@ impl fmt::Display for Reason {
                 let names: Vec<&str> = names.iter().map(String::as_str).collect();
                 write!(f, "{LOCK}: komrade HQ uses {}", names.join(", "))
             }
+            Self::RootManifest => write!(
+                f,
+                "{MANIFEST}: it differs in a dependency that komrade HQ names, or for every crate"
+            ),
             Self::OutsideCrates { file } => {
                 write!(f, "{file}: it is in no crate, and may be for all of them")
             }
@@ -332,6 +409,8 @@ enum UndecidedError {
     GitFailed { command: String, reason: String },
     #[error("{LOCK} cannot be read: {reason}")]
     NotALock { reason: String },
+    #[error("{MANIFEST} cannot be read: {reason}")]
+    NotAManifest { reason: String },
 }
 
 #[cfg(test)]
@@ -372,6 +451,25 @@ version = "2.0.0"
 checksum = "two"
 "#;
 
+    const MANIFEST_BEFORE: &str = r#"
+[workspace]
+members = ["komrade_hq", "crates/*"]
+resolver = "2"
+
+[workspace.package]
+edition = "2024"
+
+[workspace.dependencies]
+gpui = { package = "gpui-pre", version = "1" }
+komrade_kernel = { path = "crates/komrade_kernel" }
+komrade_tmux = { path = "crates/komrade_tmux" }
+ratatui = "0.30"
+tempfile = "3"
+
+[profile.dev]
+opt-level = 1
+"#;
+
     fn names(names: &[&str]) -> BTreeSet<String> {
         names.iter().map(|&name| name.to_owned()).collect()
     }
@@ -386,6 +484,7 @@ checksum = "two"
         Workspace::of(vec![
             Member {
                 dependencies: names(&["komrade_kernel"]),
+                outside_dependencies: names(&["gpui-pre"]),
                 dev_dependencies: names(&["komrade_server", "tempfile"]),
                 dir: "komrade_hq".into(),
                 ..Member::alone("komrade_hq")
@@ -407,12 +506,30 @@ checksum = "two"
     }
 
     fn reasons_for(files: &[&str], lock_after: &str) -> Result<Vec<Reason>, UndecidedError> {
+        reasons_between(files, lock_after, MANIFEST_BEFORE)
+    }
+
+    fn reasons_between(
+        files: &[&str],
+        lock_after: &str,
+        manifest_after: &str,
+    ) -> Result<Vec<Reason>, UndecidedError> {
+        let versions = |before: &str, after: &str| Versions {
+            before: before.to_owned(),
+            after: after.to_owned(),
+        };
         let change = Change {
             files: arguments(files),
-            lock_before: LOCK_BEFORE.to_owned(),
-            lock_after: lock_after.to_owned(),
+            lock: versions(LOCK_BEFORE, lock_after),
+            manifest: versions(MANIFEST_BEFORE, manifest_after),
         };
         reasons(&workspace(), &names(&["komrade_hq"]), &change)
+    }
+
+    /// The reasons for a root manifest in which `new` takes the place of `old`.
+    fn reasons_for_manifest(old: &str, new: &str) -> Result<Vec<Reason>, UndecidedError> {
+        assert!(MANIFEST_BEFORE.contains(old), "{old}");
+        reasons_between(&[MANIFEST], LOCK_BEFORE, &MANIFEST_BEFORE.replace(old, new))
     }
 
     #[test]
@@ -478,7 +595,6 @@ checksum = "two"
     #[test]
     fn a_file_that_no_crate_holds_needs_the_job() {
         for file in [
-            "Cargo.toml",
             "rust-toolchain.toml",
             ".cargo/config.toml",
             ".github/workflows/ci.yml",
@@ -519,15 +635,75 @@ checksum = "two"
     }
 
     #[test]
+    fn members_and_dependencies_that_the_app_does_not_name_do_not_need_the_job() {
+        for (old, new) in [
+            (r#""crates/*""#, r#""crates/*", "crates/komrade_new/*""#),
+            ("[profile.dev]", "# A comment\n[profile.dev]"),
+            ("ratatui = \"0.30\"\n", ""),
+            (
+                "ratatui = \"0.30\"",
+                "ratatui = \"0.31\"\nkomrade_new = { path = \"crates/komrade_new\" }",
+            ),
+        ] {
+            assert_eq!(reasons_for_manifest(old, new).unwrap(), [], "{new}");
+        }
+    }
+
+    #[test]
+    fn a_dependency_that_the_app_names_needs_the_job() {
+        for (old, new) in [
+            // Its name in the manifest is another one than that of its package.
+            (r#"version = "1""#, r#"version = "1", features = ["x"]"#),
+            (r#"package = "gpui-pre""#, r#"package = "gpui-next""#),
+            ("crates/komrade_kernel", "crates/komrade_core"),
+            // Only its tests name it.
+            (r#"tempfile = "3""#, r#"tempfile = "4""#),
+        ] {
+            assert_eq!(
+                reasons_for_manifest(old, new).unwrap(),
+                [Reason::RootManifest],
+                "{new}"
+            );
+        }
+    }
+
+    #[test]
+    fn what_holds_for_every_crate_needs_the_job() {
+        for (old, new) in [
+            (r#"resolver = "2""#, r#"resolver = "3""#),
+            (r#"edition = "2024""#, r#"edition = "2027""#),
+            ("opt-level = 1", "opt-level = 0"),
+            (
+                "[profile.dev]",
+                "[workspace.lints.clippy]\nall = \"deny\"\n[profile.dev]",
+            ),
+            (
+                "[profile.dev]",
+                "[patch.crates-io]\nratatui = { path = \"x\" }\n[profile.dev]",
+            ),
+        ] {
+            assert_eq!(
+                reasons_for_manifest(old, new).unwrap(),
+                [Reason::RootManifest],
+                "{new}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_root_manifest_that_cannot_be_read_is_undecided() {
+        assert!(matches!(
+            reasons_for_manifest("[workspace]", "<<<<<<<"),
+            Err(UndecidedError::NotAManifest { .. })
+        ));
+    }
+
+    #[test]
     fn a_crate_that_is_not_there_is_undecided() {
-        let change = Change {
-            files: Vec::new(),
-            lock_before: String::new(),
-            lock_after: String::new(),
-        };
+        let workspace = workspace();
 
         assert_eq!(
-            reasons(&workspace(), &names(&["komrade_app"]), &change),
+            used_crates(&workspace, &names(&["komrade_app"])),
             Err(UndecidedError::NoSuchCrate {
                 name: "komrade_app".to_owned()
             })
