@@ -92,13 +92,16 @@ pub trait Checkouts: Send + Sync {
         worktree: &WorktreeToMake,
     ) -> impl Future<Output = Result<(), MakeWorktreeError>> + Send;
 
-    /// The work that would be lost with the worktree at `path`: none when nothing is there.
+    /// The work that would be lost with the worktree at `path`: none when nothing is there, or a directory that is
+    /// no checkout.
     fn work_in(
         &self,
         path: &Path,
     ) -> impl Future<Output = Result<WorkToLose, ReadWorktreeError>> + Send;
 
     /// Removes the linked worktree at `path`, and leaves its branch in the clone. One that is not there is removed.
+    ///
+    /// A directory that is no checkout is somebody else's, and stays.
     fn remove(
         &self,
         path: &Path,

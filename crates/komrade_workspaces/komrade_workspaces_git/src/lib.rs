@@ -302,7 +302,8 @@ fn commit_of(clone: &Path, references: &[&str]) -> Option<String> {
 }
 
 fn work_in(path: &Path) -> Result<WorkToLose, ReadWorktreeError> {
-    if path.symlink_metadata().is_err() {
+    // Without a `.git`, git would read whatever repository is above the directory.
+    if path.join(".git").symlink_metadata().is_err() {
         return Ok(WorkToLose::default());
     }
     let work = command::unsaved_work(path).map_err(|error| ReadWorktreeError {
@@ -316,14 +317,13 @@ fn work_in(path: &Path) -> Result<WorkToLose, ReadWorktreeError> {
 }
 
 fn remove(path: &Path, if_work_is_lost: IfWorkIsLost) -> Result<(), RemoveWorktreeError> {
-    if path.symlink_metadata().is_err() {
+    let git_link = path.join(".git");
+    if git_link.symlink_metadata().is_err() {
         return Ok(());
     }
-    let git_link = path.join(".git");
     if git_link.is_dir() {
         return Err(RemoveWorktreeError::IsClone { path: path.into() });
     }
-    // Without it, git would read, and change, whatever repository is above the directory.
     if !git_link.is_file() {
         return Err(not_removed(path, "it is no worktree"));
     }
@@ -346,6 +346,13 @@ fn remove(path: &Path, if_work_is_lost: IfWorkIsLost) -> Result<(), RemoveWorktr
                 work,
             });
         }
+    }
+    if if_work_is_lost == IfWorkIsLost::LoseIt && is_half_made(path) {
+        let target = path
+            .to_str()
+            .ok_or_else(|| not_removed(path, "its path is no UTF-8 text"))?;
+        run_git_at(&clone, &["worktree", "unlock", target])
+            .map_err(|error| not_removed(path, error))?;
     }
     command::remove_worktree(&clone, path, if_work_is_lost == IfWorkIsLost::LoseIt)
         .map_err(|error| not_removed(path, error))

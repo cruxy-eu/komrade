@@ -328,11 +328,17 @@ What it began is kept before it touches the first one, and the daemon that start
 | A clone that a new workspace waited for | Nothing: the workspace was not kept yet, and I start it again. |
 
 - **Work that would be lost is looked at again.**
-  It is lost only when the removal was forced, and only in a worktree that still has a branch of the workspace checked out.
+  It is lost only when the removal was forced, and only while every worktree that is left still has a branch of the workspace checked out.
 - **What is in the way stays as it is.**
   A directory at the path of a worktree, a worktree of another repository there, and a branch that is checked out elsewhere are neither overwritten nor removed.
 - **What cannot be finished is said once, with the reason**, and holds up no other workspace.
-  The next start of the daemon tries it again.
+  It stays unfinished, and the next start of the daemon tries it once more.
+  Meanwhile I can archive or remove the workspace, which leaves what is in the way where it is.
+- **A worktree that I delete by hand does not come back.**
+  The workspace stays listed without its directory, until I archive or remove it.
+- **Only while its workspace was still being made is it made again**, because one that I deleted then looks like one that was never made.
+  It gets the branch it had, with every commit on it, so nothing more is lost than what I deleted.
+- **A workspace that was kept before komrade kept this counts as finished**, unless its removal had begun: that is finished as one that was not forced.
 
 ## Worktree
 

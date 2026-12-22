@@ -261,7 +261,7 @@ mod tests {
     }
 
     #[test]
-    fn what_was_cut_off_is_kept_and_nothing_is_when_a_document_does_not_say() {
+    fn what_was_cut_off_is_kept() {
         let at = address("kp/main").expect("an address");
         let ending = |if_work_is_lost| Some(Unfinished::Ending { if_work_is_lost });
 
@@ -280,13 +280,21 @@ mod tests {
                 document
             );
         }
+    }
+
+    #[test]
+    fn a_document_of_before_what_was_cut_off_was_kept_reads_as_finished() {
         let mut earlier = document();
-        earlier
-            .as_object_mut()
-            .expect("an object")
-            .remove("unfinished");
+        let fields = earlier.as_object_mut().expect("an object");
+        for field in ["unfinished", "deletion_requested_at", "archived_at"] {
+            fields.remove(field);
+        }
+
+        let at = address("kp/main").expect("an address");
         let workspace = read(at, &earlier.to_string()).expect("it reads");
+
         assert_eq!(workspace.unfinished, None);
+        assert!(!workspace.is_ending());
     }
 
     #[test]

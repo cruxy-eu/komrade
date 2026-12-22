@@ -11,7 +11,7 @@ use super::{
     not_ended, not_started,
 };
 use crate::contracts::{BranchStart, IfWorkIsLost, Taken, WorktreeToMake};
-use crate::discovered::WorktreeKind;
+use crate::discovered::{FoundWorktree, WorktreeKind};
 use crate::workspace::{Unfinished, Workspace};
 
 /// A workspace whose missing worktrees are made.
@@ -52,6 +52,7 @@ impl Workspaces {
     /// or to end since: each is to be asked for with [`Request::Finish`], once.
     ///
     /// Those of a factory are known once it was read, and its directory was searched after it was stated.
+    /// One that cannot be finished stays [`Unfinished`]: the next daemon lists it again, and it can be ended.
     pub fn unfinished(&self) -> impl Iterator<Item = &Workspace> {
         self.factories
             .values()
@@ -100,8 +101,8 @@ impl Workspaces {
 
     /// The end of `workspace` that was cut off.
     ///
-    /// Much may have happened at its paths since. So it touches no worktree of another repository, and loses the work
-    /// in one only when that was asked for and the worktree still has a branch of the workspace.
+    /// Much may have happened at its paths since. So it loses the work in its worktrees only when that was asked for
+    /// and each that is there still has a branch of the workspace.
     fn ending_again(&self, workspace: &Workspace) -> Result<Ending, EndWorkspaceError> {
         let how =
             if workspace.archived_at.is_some() && workspace.metadata.deletion_timestamp.is_none() {
@@ -114,23 +115,22 @@ impl Workspaces {
             Some(Unfinished::Making) | None => IfWorkIsLost::Refuse,
         };
         let mut ending = self.ending(&workspace.address, how, if_work_is_lost)?;
-        for (index, path) in ending.worktrees.iter().enumerate() {
-            let Some(found) = self.found.worktrees.iter().find(|it| &it.path == path) else {
-                continue;
-            };
-            let touched = workspace.repositories.get(index);
-            if found.repository() != touched.map(|touched| &touched.repository) {
-                return Err(EndWorkspaceError::NotItsWorktree {
-                    workspace: workspace.address.clone(),
-                    path: path.clone(),
-                });
-            }
-            let has_its_branch = touched
-                .zip(found.branch.as_ref())
-                .is_some_and(|(touched, branch)| touched.branches.contains(branch));
-            if !has_its_branch {
-                ending.if_work_is_lost = IfWorkIsLost::Refuse;
-            }
+        let has_its_branch = |found: &FoundWorktree| {
+            workspace.repositories.iter().any(|touched| {
+                found.repository() == Some(&touched.repository)
+                    && found
+                        .branch
+                        .as_ref()
+                        .is_some_and(|branch| touched.branches.contains(branch))
+            })
+        };
+        let mut there = self
+            .found
+            .worktrees
+            .iter()
+            .filter(|found| ending.worktrees.contains(&found.path));
+        if !there.all(has_its_branch) {
+            ending.if_work_is_lost = IfWorkIsLost::Refuse;
         }
         Ok(ending)
     }

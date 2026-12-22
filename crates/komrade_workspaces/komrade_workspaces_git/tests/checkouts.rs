@@ -148,7 +148,14 @@ async fn a_worktree_that_git_did_not_finish_is_not_found_and_one_that_is_locked_
 
     let paths = found.iter().map(|it| &it.path).collect::<Vec<_>>();
     assert_eq!(paths, [&locked, &machine.at("main")]);
-    assert!(cut_off.exists());
+
+    let refused = GitCheckouts.remove(&cut_off, IfWorkIsLost::Refuse).await;
+    assert!(refused.is_err() && cut_off.exists(), "{refused:?}");
+    let forced = GitCheckouts.remove(&cut_off, IfWorkIsLost::LoseIt).await;
+    assert_eq!(forced, Ok(()));
+    assert!(!cut_off.exists());
+    let forced = GitCheckouts.remove(&locked, IfWorkIsLost::LoseIt).await;
+    assert!(forced.is_err() && locked.exists(), "{forced:?}");
 }
 
 #[tokio::test]
@@ -339,11 +346,9 @@ async fn neither_a_clone_nor_a_directory_that_is_no_worktree_is_removed() {
             path: clone.clone()
         })
     );
+    let work = GitCheckouts.work_in(&plain).await;
     let removed = GitCheckouts.remove(&plain, IfWorkIsLost::LoseIt).await;
-    assert!(
-        matches!(removed, Err(RemoveWorktreeError::NotRemoved { .. })),
-        "{removed:?}"
-    );
+    assert_eq!((work, removed), (Ok(WorkToLose::default()), Ok(())));
     assert!(clone.join(".git").is_dir() && plain.is_dir());
 }
 

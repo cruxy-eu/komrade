@@ -229,12 +229,6 @@ pub enum EndWorkspaceError {
         workspace: WorkspaceAddress,
         path: PathBuf,
     },
-    /// It was cut off, and a worktree of another repository is there now.
-    #[error("the worktree at `{}` is not the workspace `{workspace}`'s", path.display())]
-    NotItsWorktree {
-        workspace: WorkspaceAddress,
-        path: PathBuf,
-    },
     /// Nothing changed. Each worktree with such work is in `worktrees`.
     #[error("work in the workspace `{workspace}` is nowhere else, and would be lost")]
     WorkWouldBeLost {
@@ -887,7 +881,8 @@ impl Workspaces {
                 .ok_or_else(|| EndWorkspaceError::NoDirectory {
                     factory: address.factory.clone(),
                 })?;
-        let worktrees = workspace.worktrees(directory);
+        let mut worktrees = workspace.worktrees(directory);
+        worktrees.retain(|path| !self.is_in_the_way(workspace, path));
         let clone = self.found.worktrees.iter().find(|worktree| {
             worktree.kind == WorktreeKind::Clone && worktrees.contains(&worktree.path)
         });
@@ -906,6 +901,20 @@ impl Workspaces {
                 .then(|| workspace.directory.below(directory)),
             if_work_is_lost,
         })
+    }
+
+    /// Whether the checkout at `path`, where `workspace` has a worktree, is somebody else's: one of a repository that
+    /// the workspace does not touch, or a clone where the worktree was still to be made.
+    fn is_in_the_way(&self, workspace: &Workspace, path: &Path) -> bool {
+        let Some(found) = self.found.worktrees.iter().find(|it| it.path == path) else {
+            return false;
+        };
+        let touched = &workspace.repositories;
+        let is_of_another = !touched.is_empty()
+            && !touched
+                .iter()
+                .any(|touched| found.repository() == Some(&touched.repository));
+        is_of_another || (found.kind == WorktreeKind::Clone && workspace.unfinished.is_some())
     }
 
     /// The workspace that the worktree at `path` becomes, called `name` when one is set.
