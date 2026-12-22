@@ -9,7 +9,6 @@ use crate::{Repository, RepositoryError};
 /// is the password of an `ssh` one, whose user stays because it is part of the address.
 /// The case, the port and the suffix `.git` stay as they were written, because a forge may care.
 ///
-/// It checks what naming a repository takes and nothing else, so what is wrong with one is a [`RepositoryError`].
 /// A path or a `file://` URL is a clone on this machine, and is refused.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct RemoteUrl {
@@ -17,6 +16,23 @@ pub struct RemoteUrl {
     /// Where the owner starts in `text`. What is before it is the same for every repository of the host.
     owner_at: usize,
     repository: Repository,
+}
+
+/// What can be wrong with a [`RemoteUrl`].
+///
+/// None repeats the URL: it may hold a password, and what is wrong may be that this cannot be told from the rest.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum RemoteUrlError {
+    #[error("the URL of a remote is not empty")]
+    Empty,
+    #[error("the URL of a remote holds no space")]
+    HasSpace,
+    #[error("a path on this machine is no URL of a remote")]
+    Local,
+    #[error("the URL of a remote is one for https, http, ssh or git")]
+    UnsupportedScheme,
+    #[error("the URL of a remote names a repository: {error}")]
+    Repository { error: RepositoryError },
 }
 
 /// The schemes of a URL that git reaches a forge with over SSH.
@@ -70,26 +86,22 @@ impl RemoteUrl {
 }
 
 impl FromStr for RemoteUrl {
-    type Err = RepositoryError;
+    type Err = RemoteUrlError;
 
     /// Reads URLs for HTTPS, SSH and git, as `https://github.com/cruxy-eu/komrade.git`, and the scp-like form of SSH,
     /// as `git@github.com:cruxy-eu/komrade.git`.
     fn from_str(url: &str) -> Result<Self, Self::Err> {
         let text = url.trim();
         if text.is_empty() {
-            return Err(RepositoryError::Empty);
+            return Err(RemoteUrlError::Empty);
         }
         if text.chars().any(char::is_whitespace) {
-            return Err(RepositoryError::HasSpace { text: text.into() });
+            return Err(RemoteUrlError::HasSpace);
         }
-        let unsupported = |scheme: &str| RepositoryError::UnsupportedScheme {
-            text: text.into(),
-            scheme: scheme.into(),
-        };
         let (mut before, authority, path) = if let Some((scheme, rest)) = text.split_once("://") {
             let scheme = scheme.to_lowercase();
             if scheme == "file" {
-                return Err(RepositoryError::Local { text: text.into() });
+                return Err(RemoteUrlError::Local);
             }
             let (authority, path) = rest.split_once('/').unwrap_or((rest, ""));
             let public = if SSH_SCHEMES.contains(&scheme.as_str()) {
@@ -97,7 +109,7 @@ impl FromStr for RemoteUrl {
             } else if OTHER_SCHEMES.contains(&scheme.as_str()) {
                 without_user(authority).to_owned()
             } else {
-                return Err(unsupported(&scheme));
+                return Err(RemoteUrlError::UnsupportedScheme);
             };
             (format!("{scheme}://{public}/"), authority, path)
         } else {
@@ -105,18 +117,19 @@ impl FromStr for RemoteUrl {
                 .split_once(':')
                 .filter(|(host, _)| !host.contains('/') && !text.starts_with(['.', '~']));
             let Some((authority, path)) = scp_like else {
-                return Err(RepositoryError::Local { text: text.into() });
+                return Err(RemoteUrlError::Local);
             };
             // `ext::command` has git start a program, and reaches no host.
             if path.starts_with(':') {
-                return Err(unsupported(authority));
+                return Err(RemoteUrlError::UnsupportedScheme);
             }
             (format!("{authority}:"), authority, path)
         };
         let owner = path.trim_start_matches('/');
         before.push_str(&path[..path.len() - owner.len()]);
         Ok(Self {
-            repository: Repository::from_parts(text, host_of(authority), owner)?,
+            repository: Repository::from_parts(host_of(authority), owner)
+                .map_err(|error| RemoteUrlError::Repository { error })?,
             owner_at: before.len(),
             text: before + owner,
         })
@@ -174,6 +187,7 @@ impl fmt::Display for RemoteUrl {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::NamedRepository;
 
     fn url(text: &str) -> RemoteUrl {
         text.parse().expect("the URL of a remote")
@@ -247,23 +261,52 @@ mod tests {
     }
 
     #[test]
-    fn a_path_and_a_program_are_no_url_of_a_remote() {
-        for path in [
-            "/srv/git/widgets.git",
-            "../acme/widgets",
-            "file:///srv/widgets",
+    fn says_why_a_text_is_no_url_of_a_remote() {
+        let repository = |error| RemoteUrlError::Repository { error };
+        for (text, error) in [
+            ("", RemoteUrlError::Empty),
+            ("git@example.com:acme/my widgets", RemoteUrlError::HasSpace),
+            ("../acme/widgets", RemoteUrlError::Local),
+            ("file:///srv/widgets", RemoteUrlError::Local),
+            (
+                "ftp://example.com/acme/widgets",
+                RemoteUrlError::UnsupportedScheme,
+            ),
+            ("ext::run/acme/widgets", RemoteUrlError::UnsupportedScheme),
+            ("https:///acme/widgets", repository(RepositoryError::NoHost)),
+            (
+                "https://example.com/widgets",
+                repository(RepositoryError::NoOwner),
+            ),
         ] {
-            assert!(
-                matches!(
-                    path.parse::<RemoteUrl>(),
-                    Err(RepositoryError::Local { .. })
-                ),
-                "{path}"
-            );
+            assert_eq!(text.parse::<RemoteUrl>(), Err(error), "{text}");
         }
-        assert!(matches!(
-            "ext::run/acme/widgets".parse::<RemoteUrl>(),
-            Err(RepositoryError::UnsupportedScheme { .. })
-        ));
+    }
+
+    #[test]
+    fn a_secret_is_in_no_url_and_in_no_error() {
+        for text in [
+            "https://tom:hunter2@example.com/acme/widgets",
+            "https://hunter2@example.com/acme/widgets",
+            "ssh://tom:hunter2@example.com/acme/widgets",
+            "https://tom:hunter2@example.com/widgets",
+            "https://tom:hunter2@example.com/acme/my widgets",
+            "https://tom:/hunter2@example.com/acme/widgets",
+            "https://example.com/acme/widgets?private_token=hunter2",
+            "ftp://tom:hunter2@example.com/acme/widgets",
+            "tom:hunter2@example.com:acme/widgets",
+            "tom:hunter2://example.com/acme/widgets",
+            "hunter2@example.com/acme/widgets",
+        ] {
+            let url = text.parse::<RemoteUrl>();
+            let named = text.parse::<NamedRepository>();
+            let said = [
+                format!("{url:?}"),
+                url.map_or_else(|error| error.to_string(), |url| url.to_string()),
+                format!("{named:?}"),
+                named.map_or_else(|error| error.to_string(), |named| named.to_string()),
+            ];
+            assert!(!said.concat().contains("hunter2"), "{text}: {said:?}");
+        }
     }
 }

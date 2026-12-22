@@ -14,11 +14,11 @@ mod session;
 pub use address::{Address, AddressError, WorkspaceAddress};
 pub use branch::{BranchName, BranchNameError};
 pub use machine::{MachineName, MachineNameError};
-pub use named_repository::NamedRepository;
+pub use named_repository::{NamedRepository, NamedRepositoryError};
 pub use names::{
     FactoryName, FactoryNameError, FolderName, FolderNameError, KomradeName, KomradeNameError,
     SessionName, SessionNameError, WorkspaceName, WorkspaceNameError,
 };
-pub use remote_url::RemoteUrl;
+pub use remote_url::{RemoteUrl, RemoteUrlError};
 pub use repository::{Repository, RepositoryError};
 pub use session::SessionId;

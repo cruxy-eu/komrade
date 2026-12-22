@@ -3,17 +3,25 @@ use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{RemoteUrl, Repository, RepositoryError};
+use crate::{RemoteUrl, RemoteUrlError, Repository, RepositoryError};
 
 /// A [`Repository`] as I named it: by the URL of its remote, or as `host/owner/name`.
 ///
 /// Its text is that URL or that name, which [`FromStr`] reads back and which is also its serde form.
-/// What is wrong with one is what is wrong with the repository it names.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub enum NamedRepository {
     Url(RemoteUrl),
     Name(Repository),
+}
+
+/// What can be wrong with a [`NamedRepository`]. None repeats its text, which may hold a password.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum NamedRepositoryError {
+    #[error("the URL of a repository: {error}")]
+    Url { error: RemoteUrlError },
+    #[error("the name of a repository, as `host/owner/name`: {error}")]
+    Name { error: RepositoryError },
 }
 
 impl NamedRepository {
@@ -34,24 +42,26 @@ impl NamedRepository {
 }
 
 impl FromStr for NamedRepository {
-    type Err = RepositoryError;
+    type Err = NamedRepositoryError;
 
     fn from_str(text: &str) -> Result<Self, Self::Err> {
         match text.parse() {
             Ok(url) => Ok(Self::Url(url)),
             // To a URL, `github.com/cruxy-eu/komrade` is a path on this machine.
-            Err(RepositoryError::Local { text })
-                if !text.starts_with(['/', '.', '~']) && !text.contains("://") =>
+            Err(RemoteUrlError::Local)
+                if !text.trim().starts_with(['/', '.', '~']) && !text.contains("://") =>
             {
-                text.parse().map(Self::Name)
+                text.parse()
+                    .map(Self::Name)
+                    .map_err(|error| NamedRepositoryError::Name { error })
             }
-            Err(error) => Err(error),
+            Err(error) => Err(NamedRepositoryError::Url { error }),
         }
     }
 }
 
 impl TryFrom<String> for NamedRepository {
-    type Error = RepositoryError;
+    type Error = NamedRepositoryError;
 
     fn try_from(text: String) -> Result<Self, Self::Error> {
         text.parse()
@@ -121,7 +131,9 @@ mod tests {
             assert!(
                 matches!(
                     path.parse::<NamedRepository>(),
-                    Err(RepositoryError::Local { .. })
+                    Err(NamedRepositoryError::Url {
+                        error: RemoteUrlError::Local
+                    })
                 ),
                 "{path}"
             );

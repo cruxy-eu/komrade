@@ -3,8 +3,8 @@ use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 
-use crate::RemoteUrl;
 use crate::remote_url::without_suffix;
+use crate::{RemoteUrl, RemoteUrlError};
 
 /// A repository on a forge: its host, its owner and its name, as `github.com/cruxy-eu/komrade`.
 ///
@@ -28,20 +28,21 @@ pub struct Repository {
 }
 
 /// What can be wrong with the text of a [`Repository`].
+///
+/// None repeats the text: it may be a URL that was written wrong, with a password in it.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum RepositoryError {
     #[error("a repository is not empty")]
     Empty,
-    #[error("`{text}` is a path on this machine, and names no repository")]
-    Local { text: String },
-    #[error("`{text}` is written for `{scheme}`, which names no repository on a forge")]
-    UnsupportedScheme { text: String, scheme: String },
-    #[error("`{text}` names no host")]
-    NoHost { text: String },
-    #[error("`{text}` names no owner and name")]
-    NoOwner { text: String },
-    #[error("`{text}` holds a space")]
-    HasSpace { text: String },
+    #[error("a repository has a host")]
+    NoHost,
+    #[error("a repository has an owner and a name")]
+    NoOwner,
+    #[error("a repository holds no space")]
+    HasSpace,
+    /// In a URL, what is before an `@` or after a `?` may be a secret, and is no part of a repository.
+    #[error("a repository holds no `@`, `?` or `#`")]
+    Reserved,
 }
 
 impl Repository {
@@ -50,7 +51,7 @@ impl Repository {
     /// It reads URLs for HTTPS, SSH and git, as `https://github.com/cruxy-eu/komrade.git`,
     /// and the scp-like form of SSH, as `git@github.com:cruxy-eu/komrade.git`.
     /// A path or a `file://` URL is a clone on this machine, and names no repository.
-    pub fn from_remote_url(url: &str) -> Result<Self, RepositoryError> {
+    pub fn from_remote_url(url: &str) -> Result<Self, RemoteUrlError> {
         url.parse().map(|url: RemoteUrl| url.repository().clone())
     }
 
@@ -69,21 +70,27 @@ impl Repository {
         &self.name
     }
 
-    /// The repository at `path` on `host`, which `text` was read as.
-    pub(crate) fn from_parts(text: &str, host: &str, path: &str) -> Result<Self, RepositoryError> {
+    /// The repository at `path` on `host`.
+    pub(crate) fn from_parts(host: &str, path: &str) -> Result<Self, RepositoryError> {
         if host.is_empty() {
-            return Err(RepositoryError::NoHost { text: text.into() });
+            return Err(RepositoryError::NoHost);
+        }
+        if [host, path]
+            .iter()
+            .any(|part| part.contains(['@', '?', '#']))
+        {
+            return Err(RepositoryError::Reserved);
         }
         let segments: Vec<&str> = without_suffix(path)
             .split('/')
             .filter(|part| !part.is_empty())
             .collect();
         let [owner @ .., name] = segments.as_slice() else {
-            return Err(RepositoryError::NoOwner { text: text.into() });
+            return Err(RepositoryError::NoOwner);
         };
         // Its name is that of a directory too, and these are other ones.
         if owner.is_empty() || segments.iter().any(|part| matches!(*part, "." | "..")) {
-            return Err(RepositoryError::NoOwner { text: text.into() });
+            return Err(RepositoryError::NoOwner);
         }
         Ok(Self {
             host: host.to_lowercase(),
@@ -103,10 +110,10 @@ impl FromStr for Repository {
             return Err(RepositoryError::Empty);
         }
         if text.chars().any(char::is_whitespace) {
-            return Err(RepositoryError::HasSpace { text: text.into() });
+            return Err(RepositoryError::HasSpace);
         }
         let (host, path) = text.split_once('/').unwrap_or((text, ""));
-        Self::from_parts(text, host, path)
+        Self::from_parts(host, path)
     }
 }
 
@@ -186,10 +193,7 @@ mod tests {
             "widgets",
         ] {
             assert!(
-                matches!(
-                    Repository::from_remote_url(url),
-                    Err(RepositoryError::Local { .. })
-                ),
+                matches!(Repository::from_remote_url(url), Err(RemoteUrlError::Local)),
                 "{url}"
             );
         }
@@ -197,27 +201,16 @@ mod tests {
 
     #[test]
     fn says_what_is_missing() {
-        assert_eq!(Repository::from_remote_url(""), Err(RepositoryError::Empty));
-        assert!(matches!(
-            Repository::from_remote_url("https://example.com/widgets"),
-            Err(RepositoryError::NoOwner { .. })
-        ));
-        assert!(matches!(
-            Repository::from_remote_url("https://example.com/acme/.."),
-            Err(RepositoryError::NoOwner { .. })
-        ));
-        assert!(matches!(
-            Repository::from_remote_url("https:///acme/widgets"),
-            Err(RepositoryError::NoHost { .. })
-        ));
-        assert!(matches!(
-            Repository::from_remote_url("ftp://example.com/acme/widgets"),
-            Err(RepositoryError::UnsupportedScheme { .. })
-        ));
-        assert!(matches!(
-            Repository::from_remote_url("git@example.com:acme/my widgets"),
-            Err(RepositoryError::HasSpace { .. })
-        ));
+        for (text, error) in [
+            ("", RepositoryError::Empty),
+            ("example.com/widgets", RepositoryError::NoOwner),
+            ("example.com/acme/..", RepositoryError::NoOwner),
+            ("/acme/widgets", RepositoryError::NoHost),
+            ("example.com/acme/my widgets", RepositoryError::HasSpace),
+            ("token@example.com/acme/widgets", RepositoryError::Reserved),
+        ] {
+            assert_eq!(text.parse::<Repository>(), Err(error), "{text}");
+        }
     }
 
     #[test]
@@ -229,7 +222,7 @@ mod tests {
         );
         assert!(matches!(
             "example.com/widgets".parse::<Repository>(),
-            Err(RepositoryError::NoOwner { .. })
+            Err(RepositoryError::NoOwner)
         ));
     }
 

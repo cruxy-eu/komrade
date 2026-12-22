@@ -12,7 +12,7 @@ use tokio::process::Command;
 pub(crate) async fn clone(url: &str, path: &Path) -> Result<(), MakeCloneError> {
     let failed = |reason: String| MakeCloneError::NotCloned {
         url: url.into(),
-        reason,
+        reason: in_one_line(&reason),
     };
     let Some(partial) = partial(path) else {
         return Err(failed(format!("`{}` names no directory", path.display())));
@@ -111,14 +111,22 @@ fn without_questions(command: &str) -> Option<String> {
     (Path::new(program).file_name()? == "ssh").then(|| format!("{command} -o BatchMode=yes"))
 }
 
+/// What git `said`, in one line and with no user or password in a URL: the user's own configuration may have git
+/// replace the URL it is handed with one that has them.
+fn in_one_line(said: &str) -> String {
+    let words = said.split_whitespace().map(|word| {
+        let public = word.split_once("://").and_then(|(scheme, rest)| {
+            let (_, host) = rest.rsplit_once('@')?;
+            Some(format!("{scheme}://{host}"))
+        });
+        public.unwrap_or_else(|| word.to_owned())
+    });
+    words.collect::<Vec<_>>().join(" ")
+}
+
 /// Why `url` was not cloned, from what git `said`.
 fn refusal(url: &str, said: &str) -> MakeCloneError {
-    let lines: Vec<&str> = said
-        .lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty())
-        .collect();
-    let (url, reason) = (url.to_owned(), lines.join(" "));
+    let (url, reason) = (url.to_owned(), in_one_line(said));
     // A host whose key is another one than before may be another host, so nobody is told to accept that key.
     let is_unknown = reason.contains("Host key verification failed")
         && !reason.contains("IDENTIFICATION HAS CHANGED");
@@ -216,6 +224,27 @@ mod tests {
         ] {
             assert_eq!(without_questions(command).as_deref(), silent, "{command}");
         }
+    }
+
+    #[test]
+    fn what_git_said_repeats_no_secret() {
+        let url = "https://github.com/acme/docs.git";
+
+        let refused = refusal(
+            url,
+            "fatal: unable to access 'https://tom:hunter2@github.com/acme/docs.git/': no route\n\
+             fatal: could not read Password for 'https://hunter2@github.com': no terminal\n",
+        );
+
+        assert_eq!(
+            refused,
+            MakeCloneError::NotCloned {
+                url: url.into(),
+                reason: "fatal: unable to access 'https://github.com/acme/docs.git/': no route fatal: could not read \
+                         Password for 'https://github.com': no terminal"
+                    .into(),
+            }
+        );
     }
 
     #[test]

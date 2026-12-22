@@ -120,10 +120,15 @@ fn factory_name(text: &str) -> Result<FactoryName, CmdError> {
     FactoryName::new(text).or_raise(|| CmdError::failed(format!("`{text}` is no factory name")))
 }
 
-/// The repository that `text` names: the URL of a remote, or `host/owner/name`.
+/// The repository that `text` names: the URL of a remote, or `host/owner/name`. A text that names none is not
+/// repeated, because it may hold a password.
 fn repository(text: &str) -> Result<NamedRepository, CmdError> {
-    text.parse::<NamedRepository>()
-        .or_raise(|| CmdError::failed(format!("`{text}` names no repository")))
+    text.parse::<NamedRepository>().map_err(|error| {
+        CmdError::failed(format!(
+            "A repository that is named cannot be read: {error}"
+        ))
+        .into()
+    })
 }
 
 fn names(texts: &[String]) -> Result<Vec<FactoryName>, CmdError> {
@@ -280,6 +285,8 @@ mod tests {
         }
         assert!(repository("komrade").is_err());
         assert!(repository("../cruxy-eu/komrade").is_err());
+        let refused = repository("https://tom:hunter2@github.com/komrade").unwrap_err();
+        assert!(!format!("{refused:?}").contains("hunter2"));
     }
 
     #[test]
