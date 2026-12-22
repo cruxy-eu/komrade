@@ -185,7 +185,7 @@ pub(in crate::client) async fn remove<C: Context>(
     }
 }
 
-/// Git's part, which moves to the workspaces in step A4.
+/// Git's part, which goes with the old factory in step D6.
 fn remove_worktree<C: Context>(
     ctx: &C,
     session: &Session,

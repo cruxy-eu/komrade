@@ -117,7 +117,7 @@ fn in_session<C: Context>(run: &Run<'_, C>, caller: &Caller) -> Result<Session, 
     })
 }
 
-/// Git's part, which moves to the workspaces in step A4.
+/// Git's part, which the workspaces replace in step A6.
 fn at_risk<C: Context>(
     ctx: &C,
     run: &Run<'_, C>,
