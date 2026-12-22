@@ -6777,6 +6777,8 @@ dependencies = [
 name = "komrade_workspaces"
 version = "0.1.0"
 dependencies = [
+ "chrono",
+ "kibernetika_apimachinery",
  "komrade_kernel",
  "thiserror 2.0.17",
 ]
@@ -6785,6 +6787,7 @@ dependencies = [
 name = "komrade_workspaces_conformance"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "komrade_kernel",
  "komrade_workspaces",
  "tokio",

@@ -73,7 +73,7 @@ pub trait Checkouts: Send + Sync {
         worktree: &WorktreeToMake,
     ) -> impl Future<Output = Result<(), MakeWorktreeError>> + Send;
 
-    /// The work that would be lost with the worktree at `path`.
+    /// The work that would be lost with the worktree at `path`: none when nothing is there.
     fn work_in(
         &self,
         path: &Path,
@@ -136,6 +136,13 @@ impl WorkToLose {
     pub fn is_none(&self) -> bool {
         *self == Self::default()
     }
+}
+
+/// The work in the worktree at `path`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkAt {
+    pub path: PathBuf,
+    pub work: WorkToLose,
 }
 
 /// Why it is not known what a worktree holds.

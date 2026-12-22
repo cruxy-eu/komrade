@@ -6,7 +6,7 @@ use std::process::Command;
 
 use komrade_workspaces::{
     BranchStart, Checkouts, FoundWorktree, IfWorkIsLost, MakeWorktreeError, RemoveWorktreeError,
-    WorkToLose, WorktreeToMake,
+    WorkToLose, WorktreeKind, WorktreeToMake,
 };
 use komrade_workspaces_git::GitCheckouts;
 use tempfile::TempDir;
@@ -105,6 +105,10 @@ async fn every_worktree_in_a_directory_is_found_with_its_repository_and_its_bran
         path: machine.at(path),
         repository: repository.map(|text| text.parse().expect("a repository")),
         branch: branch.map(|text| text.parse().expect("a branch")),
+        kind: match path {
+            "main" | "notes" => WorktreeKind::Clone,
+            _ => WorktreeKind::Linked,
+        },
     };
     let platform = Some("github.com/acme/platform");
     assert_eq!(
@@ -283,6 +287,7 @@ async fn a_worktree_whose_work_is_pushed_is_removed_and_its_branch_stays() {
     let again = GitCheckouts.remove(&path, IfWorkIsLost::Refuse).await;
 
     assert_eq!((removed, again), (Ok(()), Ok(())));
+    assert_eq!(GitCheckouts.work_in(&path).await, Ok(WorkToLose::default()));
     assert!(!path.exists());
     let main = machine.at("main");
     assert_eq!(

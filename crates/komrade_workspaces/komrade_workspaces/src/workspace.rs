@@ -3,6 +3,8 @@
 use std::fmt;
 use std::path::{Component, Path, PathBuf};
 
+use chrono::{DateTime, Utc};
+use kibernetika_apimachinery::{Finalizer, ObjectMeta, Resource};
 use komrade_kernel::{BranchName, MachineName, Repository, WorkspaceAddress};
 
 /// One directory on one machine for one piece of work.
@@ -10,6 +12,8 @@ use komrade_kernel::{BranchName, MachineName, Repository, WorkspaceAddress};
 /// Which branch is checked out in it is found, and never kept.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Workspace {
+    /// When its removal was asked for, and what is to be cleaned up before it is gone.
+    pub metadata: ObjectMeta,
     /// Its identity: its factory, its folders and its name. It never changes, and is never used again.
     pub address: WorkspaceAddress,
     /// The machine it is bound to, for good.
@@ -18,6 +22,43 @@ pub struct Workspace {
     pub directory: WorkspaceDir,
     /// The repositories it touches, none of them twice. None when its clone names no repository.
     pub repositories: Vec<WorkspaceRepository>,
+    /// When it was archived: its worktrees go, and its branches and this record stay.
+    pub archived_at: Option<DateTime<Utc>>,
+}
+
+/// What holds a workspace back from being gone: its worktrees, which its machine removes.
+pub const WORKTREES: &str = "komrade.io/worktrees";
+
+impl Workspace {
+    /// The metadata of a workspace that has worktrees.
+    pub fn with_worktrees() -> ObjectMeta {
+        let mut metadata = ObjectMeta::default();
+        metadata.add_finalizer(Finalizer::new(WORKTREES));
+        metadata
+    }
+
+    /// Where its worktrees are on a machine on which its factory is at `factory`: its directory itself, and one in
+    /// it for each repository when it has several.
+    pub fn worktrees(&self, factory: &Path) -> Vec<PathBuf> {
+        let directory = self.directory.below(factory);
+        if self.repositories.len() < 2 {
+            return vec![directory];
+        }
+        self.repositories
+            .iter()
+            .map(|touched| directory.join(touched.repository.name()))
+            .collect()
+    }
+}
+
+impl Resource for Workspace {
+    fn metadata(&self) -> &ObjectMeta {
+        &self.metadata
+    }
+
+    fn metadata_mut(&mut self) -> &mut ObjectMeta {
+        &mut self.metadata
+    }
 }
 
 /// A repository that a workspace touches, with the stack of branches that its worktree carries, the lowest first.

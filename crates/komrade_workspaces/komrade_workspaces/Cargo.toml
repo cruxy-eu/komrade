@@ -11,6 +11,8 @@ description = "Workspaces, sans-IO: the workspaces of the factories of a hub, an
 memory = []
 
 [dependencies]
+chrono.workspace = true
+kibernetika_apimachinery.workspace = true
 komrade_kernel.workspace = true
 thiserror.workspace = true
 

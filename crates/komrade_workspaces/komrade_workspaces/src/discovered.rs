@@ -14,6 +14,16 @@ pub struct FoundWorktree {
     pub repository: Option<Repository>,
     /// What it has checked out. None when HEAD is detached.
     pub branch: Option<BranchName>,
+    pub kind: WorktreeKind,
+}
+
+/// What goes with a worktree when it is removed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WorktreeKind {
+    /// The main checkout of a clone: every branch of the clone, `.git` included.
+    Clone,
+    /// A linked worktree: its files alone, and its branch stays in the clone.
+    Linked,
 }
 
 /// A worktree below the directory of a factory that is no workspace: I may adopt it, and nothing of it is kept.
