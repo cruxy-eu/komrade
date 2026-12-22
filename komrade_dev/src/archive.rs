@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use komrade_archive::ArchiveContext;
-use komrade_fleet::{FleetStores, MemoryDirectoryStore, MemoryFleetStores};
+use komrade_fleet::{FleetDirectory, FleetStores, MemoryDirectoryStore, MemoryFleetStores};
 use komrade_review::ReviewStores;
 use komrade_review_memory::{MemoryChangeMarksStore, MemoryKnownPullRequestsStore, MemoryStores};
 
@@ -18,9 +18,14 @@ pub struct DevArchive {
 }
 
 impl DevArchive {
-    /// An archive that holds nothing.
-    pub fn new() -> Self {
-        Self::default()
+    /// An archive that has kept `directory` for the fleet, and nothing for review.
+    pub fn with(directory: FleetDirectory) -> Self {
+        Self {
+            review: Arc::default(),
+            fleet: Arc::new(MemoryFleetStores::over(MemoryDirectoryStore::with(
+                directory,
+            ))),
+        }
     }
 }
 

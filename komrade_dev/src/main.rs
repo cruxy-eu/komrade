@@ -46,7 +46,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     seed_issues(&issues).await;
     let ops = Arc::new(DevServer::new(events, issues));
 
-    let archive = DevArchive::new();
+    let archive = DevArchive::with(fleet::directory());
     let bus = MemoryBus::default();
     let control = Control::with_review(
         ControlServerConfiguration::default(),

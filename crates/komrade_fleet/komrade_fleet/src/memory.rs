@@ -4,11 +4,10 @@ use std::collections::BTreeSet;
 use std::sync::{Mutex, MutexGuard};
 
 use crate::contracts::{
-    DirectoryStore, DirectoryStoreError, FactoryDirs, FactoryDirsError, FleetStores,
+    DirectoryStore, DirectoryStoreError, FactoryDirs, FactoryDirsError, FleetStores, FoundClone,
 };
 use crate::directory::FleetDirectory;
 use crate::factory_dir::FactoryDir;
-use crate::projects::FoundClone;
 
 /// A [`DirectoryStore`] that keeps the directory in memory, for as long as it lives.
 #[derive(Debug, Default)]

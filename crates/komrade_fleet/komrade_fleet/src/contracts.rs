@@ -4,10 +4,21 @@
 //! The core calls none of it: it says what to do in its outputs, and the edge does it.
 
 use std::collections::BTreeSet;
+use std::path::PathBuf;
+
+use komrade_kernel::Repository;
 
 use crate::directory::FleetDirectory;
 use crate::factory_dir::FactoryDir;
-use crate::projects::FoundClone;
+
+/// A clone, or a worktree of one, that the edge found in the directory of a factory.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct FoundClone {
+    /// Where it was found: what says whose it is.
+    pub path: PathBuf,
+    /// The repository that its `origin` names.
+    pub repository: Repository,
+}
 
 /// Where a daemon keeps its copy of the fleet directory, whole.
 pub trait DirectoryStore: Send + Sync {

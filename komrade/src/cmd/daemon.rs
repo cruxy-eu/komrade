@@ -165,8 +165,7 @@ pub async fn daemon(args: DaemonArgs) -> Result<(), CmdError> {
     let config = ConfigResolver::load(None, &dirs, &current_repo())
         .or_raise(|| CmdError::failed("Failed to load config"))?;
     write_repo_codes(&dirs.repo_codes(), &config.projects.codes());
-    // The fleet reads `[projects]` once, on the daemon's first start, to declare a factory of each.
-    let fleet_config = config.clone();
+    let daemon_config = config.daemon.clone();
     let client = Client::from_config(config, &dirs)
         .or_raise(|| CmdError::failed("Failed to create client"))?;
     let store = komrade_store_sqlite::SqliteStore::open(dirs.database())
@@ -223,7 +222,7 @@ pub async fn daemon(args: DaemonArgs) -> Result<(), CmdError> {
         SqliteArchive::open_moving(dirs.archive_database(), dirs.former_workspace_database())
             .await
             .or_raise(|| CmdError::failed("The archive cannot be opened"))?;
-    let fleet = FleetParts::new(archive.clone(), &hostname(), fleet_config, &dirs)
+    let fleet = FleetParts::new(archive.clone(), &hostname(), &daemon_config, &dirs)
         .or_raise(|| CmdError::failed("`workspaces_root` in [daemon] is no directory"))?;
     let bus = MemoryBus::default();
     let control = review::control(

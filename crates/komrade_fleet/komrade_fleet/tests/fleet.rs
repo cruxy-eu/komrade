@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use komrade_fleet::{
     Answer, ChangeFactoryError, DeclareFactoryError, DirectoryStoreError, Factory, FactoryChange,
     FactoryDir, FactoryDirsError, Fleet, FleetDirectory, FleetEvent, FoundClone, Input, Output,
-    ProjectFound, RemoveFactoryError, Request, RequestId,
+    RemoveFactoryError, Request, RequestId,
 };
 use komrade_kernel::{FactoryName, MachineName, Repository};
 
@@ -104,40 +104,23 @@ fn repositories_of(fleet: &Fleet, called: &str) -> Vec<String> {
 }
 
 #[test]
-fn the_first_start_makes_the_directory_of_this_machine_with_a_factory_of_each_project() {
-    let projects = [ProjectFound {
-        name: "komrade".into(),
-        aliases: vec!["kp".into()],
-        repository: Some(repository("github.com/cruxy-eu/komrade")),
-        directories: vec![dir("/git/cruxy/komrade")],
-    }];
+fn the_first_start_makes_the_directory_of_this_machine_with_no_factory() {
+    let (fleet, outputs) = Fleet::founded(laptop(), root());
 
-    let (fleet, outputs) = Fleet::founded(laptop(), &projects, root());
-
-    let komrade = factory("komrade", &["kp"], &["github.com/cruxy-eu/komrade"]);
-    let mut directory = FleetDirectory::new(laptop());
-    directory
-        .declare(komrade.clone(), Some(dir("/git/cruxy/komrade")))
-        .expect("declared");
+    let directory = FleetDirectory::new(laptop());
     assert_eq!(fleet.directory(), &directory);
     assert_eq!(
         outputs,
-        [
-            Output::Save {
-                id: None,
-                directory
-            },
-            Output::Emit(FleetEvent::FactoryDeclared { factory: komrade }),
-            Output::Search {
-                directory: dir("/git/cruxy/komrade")
-            },
-        ]
+        [Output::Save {
+            id: None,
+            directory
+        }]
     );
 }
 
 #[test]
 fn a_factory_is_declared_once_its_directory_is_made_and_the_change_is_kept() {
-    let (mut fleet, _) = Fleet::founded(laptop(), &[], root());
+    let (mut fleet, _) = Fleet::founded(laptop(), root());
     let id = RequestId::new(1);
 
     let asked_for = fleet.handle(asked(1, declare("gmq", Some("/tmp/gmq"))));
@@ -187,7 +170,7 @@ fn a_factory_is_declared_once_its_directory_is_made_and_the_change_is_kept() {
 
 #[test]
 fn a_factory_with_no_directory_gets_one_of_its_name_below_the_root() {
-    let (mut fleet, _) = Fleet::founded(laptop(), &[], root());
+    let (mut fleet, _) = Fleet::founded(laptop(), root());
 
     let asked_for = fleet.handle(asked(1, declare("gmq", None)));
 
@@ -307,7 +290,7 @@ fn a_directory_that_cannot_be_made_or_reaches_another_factory_s_is_refused() {
 
 #[test]
 fn a_request_waits_until_the_one_before_it_is_answered() {
-    let (mut fleet, _) = Fleet::founded(laptop(), &[], root());
+    let (mut fleet, _) = Fleet::founded(laptop(), root());
 
     fleet.handle(asked(1, declare("gmq", Some("/git/gmq"))));
     let waits = fleet.handle(asked(
