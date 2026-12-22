@@ -445,6 +445,16 @@ pub(crate) struct AtWork {
     lock: File,
 }
 
+impl Drop for AtWork {
+    /// Lets go for every process that has the lock too: one that this daemon starts for something else has it for a
+    /// moment, until it runs its program. A daemon that is killed does not come here, and its git keeps the lock.
+    fn drop(&mut self) {
+        if let Err(error) = self.lock.unlock() {
+            tracing::debug!(%error, "the hold on a clone goes with its last process");
+        }
+    }
+}
+
 impl AtWork {
     /// Says that a worktree of the clone with the git directory `common` is being made.
     pub(crate) fn begin(common: &Path) -> Result<Self> {
@@ -486,5 +496,29 @@ pub(crate) fn succeeded(output: std::process::Output) -> Result<Vec<u8>> {
     } else {
         let reason = String::from_utf8_lossy(&output.stderr);
         Err(Error::other(reason.trim().to_owned()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_clone_is_free_once_the_work_is_done_whatever_process_still_has_its_lock() {
+        let clone = tempfile::tempdir().expect("a temporary directory");
+        let at_work = AtWork::begin(clone.path()).expect("held");
+        let mut command = Command::new("sleep");
+        command.arg("60");
+        hold_in(&at_work.lock, &mut command).expect("the lock is shared");
+        let mut other = command.spawn().expect("it runs");
+
+        let meanwhile = AtWork::alone(clone.path());
+        drop(at_work);
+        let then = AtWork::alone(clone.path());
+        other.kill().expect("killed");
+        other.wait().expect("it ended");
+
+        assert!(meanwhile.is_err());
+        assert!(then.is_ok(), "{then:?}");
     }
 }
