@@ -386,10 +386,7 @@ fn work_to_lose(path: &Path) -> Result<WorkToLose, String> {
         let uncommitted = cut_off
             .files_of_others()
             .map_err(|error| error.to_string())?;
-        let unpushed = run_git_at(path, &["rev-list", "HEAD", "--not", "--remotes"])
-            .map_err(|error| error.to_string())?
-            .lines()
-            .count();
+        let unpushed = command::unpushed_commits(path).map_err(|error| error.to_string())?;
         return Ok(WorkToLose {
             uncommitted,
             unpushed,

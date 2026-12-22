@@ -122,8 +122,19 @@ impl<'a> Files<'a> {
             index: directory.path().join("index"),
             _directory: directory,
         };
-        files.git(&["read-tree", "HEAD"])?;
+        let of_commit = if files.has_commit() {
+            "HEAD"
+        } else {
+            "--empty"
+        };
+        files.git(&["read-tree", of_commit])?;
         Ok(files)
+    }
+
+    /// Whether there is a commit: a new branch may have none yet.
+    fn has_commit(&self) -> bool {
+        self.git(&["rev-parse", "--verify", "--quiet", "HEAD"])
+            .is_ok()
     }
 
     /// Those that git did not put there, by their paths.
@@ -192,7 +203,8 @@ impl<'a> Files<'a> {
                 None => Ok(BTreeSet::new()),
             };
         }
-        if run_git_at(&path, &["rev-parse", "HEAD"]).map_err(as_io)? != commit {
+        let head = run_git_at(&path, &["rev-parse", "--verify", "--quiet", "HEAD"]);
+        if head.ok().as_deref() != Some(commit) {
             return itself();
         }
         Files::of(&path, &git_directory(&path)?)?.of_others(begun)
@@ -223,16 +235,21 @@ impl<'a> Files<'a> {
         if !self.its_own.exists() {
             return Ok(BTreeSet::new());
         }
-        let list = [
-            "diff",
-            "--cached",
-            "--name-only",
-            "--no-renames",
-            "--ignore-submodules=none",
-            "-z",
-            "HEAD",
-        ];
-        let staged = self.git_over(&self.its_own, &list.map(OsStr::new))?;
+        let list: &[&str] = if self.has_commit() {
+            &[
+                "diff",
+                "--cached",
+                "--name-only",
+                "--no-renames",
+                "--ignore-submodules=none",
+                "-z",
+                "HEAD",
+            ]
+        } else {
+            &["ls-files", "-z"]
+        };
+        let list: Vec<_> = list.iter().map(OsStr::new).collect();
+        let staged = self.git_over(&self.its_own, &list)?;
         Ok(entries(&staged)
             .map(|file| PathBuf::from(OsStr::from_bytes(file)))
             .collect())
