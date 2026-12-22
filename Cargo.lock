@@ -6038,18 +6038,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "komrade-check-git"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "komrade_git",
- "komrade_machine",
- "komrade_session",
- "tempfile",
- "thiserror 2.0.17",
-]
-
-[[package]]
 name = "komrade-counter"
 version = "0.1.0"
 dependencies = [

@@ -232,7 +232,7 @@ impl<C: Context> Client<C> {
     ///    there, that session is returned, and nothing is made.
     /// 2. **Branch and worktree** — Derives a branch name from the `prompt`
     ///    (or uses `opts.branch`) and creates its worktree. Git's part, which
-    ///    moves to the workspaces in step A4.
+    ///    goes with the old factory in step D6.
     /// 3. **Session** — The sessions keep it, start its terminal, named after
     ///    the worktree (with a number when that name is taken), and switch the
     ///    client to it when `opts.switch` asks.

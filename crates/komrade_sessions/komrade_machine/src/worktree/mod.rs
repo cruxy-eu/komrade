@@ -1,14 +1,11 @@
 //! Worktree management - git operations for creating and managing worktrees.
 #![allow(clippy::collapsible_if)]
-#![allow(clippy::module_inception)]
 
 mod copy;
 pub mod pattern;
-mod worktree;
 
 pub use copy::{CopyError, copy_files};
 pub use pattern::{PatternError, PatternSet};
-pub use worktree::Worktree;
 
 use crate::config::{BranchConfig, OnConflict, WorktreeConfig};
 use komrade_git::{GitBackend, GitError};
@@ -204,12 +201,6 @@ impl<'a, G: GitBackend> WorktreeManager<'a, G> {
             .parent()
             .map(|p| p.to_path_buf())
             .ok_or_else(|| WorktreeError::ParentNotFound(repo_root.display().to_string()))
-    }
-
-    /// Resolve target directory based on branch name pattern matching.
-    pub fn resolve_target_for_branch(&self, branch_name: &str) -> Option<PathBuf> {
-        let config_dir = self.config_dir?;
-        Some(resolve_target_dir(self.config, branch_name, config_dir))
     }
 }
 

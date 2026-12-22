@@ -1,9 +1,8 @@
 use crate::mock_clone::{MockClones, MockFetch, MockGitClone};
 use crate::{
-    Access, BranchHead, BranchHeadsError, CommitInfo, GitBackend, GitCloneError, GitError,
-    GitStatus, Worktree,
+    Access, BranchHead, BranchHeadsError, CommitInfo, GitBackend, GitCloneError, GitError, Worktree,
 };
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -19,7 +18,6 @@ pub struct MockGitBackend {
     unpushed_commits: Mutex<HashSet<PathBuf>>,
     removed_worktrees: Mutex<Vec<PathBuf>>,
     remove_error_paths: Mutex<HashSet<PathBuf>>,
-    status_map: Mutex<HashMap<PathBuf, GitStatus>>,
     ignored: Mutex<HashSet<PathBuf>>,
     clones: Arc<Mutex<MockClones>>,
     branch_heads: Mutex<Vec<BranchHead>>,
@@ -42,7 +40,6 @@ impl MockGitBackend {
             unpushed_commits: Mutex::new(HashSet::new()),
             removed_worktrees: Mutex::new(Vec::new()),
             remove_error_paths: Mutex::new(HashSet::new()),
-            status_map: Mutex::new(HashMap::new()),
             ignored: Mutex::new(HashSet::new()),
             clones: Arc::default(),
             branch_heads: Mutex::default(),
@@ -126,11 +123,6 @@ impl MockGitBackend {
         self
     }
 
-    pub fn with_status(self, path: impl Into<PathBuf>, status: GitStatus) -> Self {
-        locked(&self.status_map).insert(path.into(), status);
-        self
-    }
-
     /// Configure the mock to return an error when removing the specified worktree path.
     pub fn with_remove_error(self, path: impl Into<PathBuf>) -> Self {
         locked(&self.remove_error_paths).insert(path.into());
@@ -211,18 +203,6 @@ impl GitBackend for MockGitBackend {
 
     fn has_unpushed_commits(&self, worktree_path: &Path) -> Result<bool, GitError> {
         Ok(locked(&self.unpushed_commits).contains(worktree_path))
-    }
-
-    fn status(&self, path: &Path, _base_branch: Option<&str>) -> Result<GitStatus, GitError> {
-        Ok(locked(&self.status_map)
-            .get(path)
-            .cloned()
-            .unwrap_or(GitStatus {
-                uncommitted: 0,
-                unpushed: 0,
-                lines_added: 0,
-                lines_removed: 0,
-            }))
     }
 
     fn remove_worktree(&self, worktree_path: &Path, _force: bool) -> Result<(), GitError> {

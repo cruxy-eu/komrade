@@ -135,40 +135,6 @@ pub fn unsaved_work(worktree_path: &Path) -> Result<crate::UnsavedWork, GitError
     })
 }
 
-/// Gather aggregated git status for a working directory.
-///
-/// Uses at most 3 git subprocess calls:
-/// 1. `git status --porcelain` for uncommitted count
-/// 2. `git rev-list @{u}..HEAD --count` for unpushed count (skipped if no upstream)
-/// 3. `git diff --numstat <base>...HEAD` for line stats (skipped if no base branch)
-pub fn status(path: &Path, base_branch: Option<&str>) -> Result<crate::GitStatus, GitError> {
-    let porcelain = run_git_at(path, &["status", "--porcelain"])?;
-    let uncommitted = porcelain.lines().filter(|l| !l.is_empty()).count() as u32;
-
-    let unpushed = match run_git_at(path, &["rev-list", "@{u}..HEAD", "--count"]) {
-        Ok(count) => count.trim().parse().unwrap_or(0),
-        Err(_) => 0,
-    };
-
-    let (lines_added, lines_removed) = match base_branch {
-        Some(base) => {
-            let range = format!("{}...HEAD", base);
-            match run_git_at(path, &["diff", "--numstat", &range]) {
-                Ok(numstat) => parse_numstat(&numstat),
-                Err(_) => (0, 0),
-            }
-        }
-        None => (0, 0),
-    };
-
-    Ok(crate::GitStatus {
-        uncommitted,
-        unpushed,
-        lines_added,
-        lines_removed,
-    })
-}
-
 /// Parse `git diff --numstat` output into (added, removed) totals.
 fn parse_numstat(output: &str) -> (u32, u32) {
     let mut added = 0u32;
@@ -265,9 +231,12 @@ async fn run_git_at_async(path: PathBuf, args: Vec<String>) -> Result<String, Gi
     Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
 }
 
-/// Async version of [`status`] using `tokio::process::Command`.
+/// Gather aggregated git status for a working directory.
 ///
-/// Runs up to 3 git subprocess calls concurrently where possible.
+/// Uses at most 3 git subprocess calls, concurrently where possible:
+/// 1. `git status --porcelain` for uncommitted count
+/// 2. `git rev-list @{u}..HEAD --count` for unpushed count (0 when there is no upstream)
+/// 3. `git diff --numstat <base>...HEAD` for line stats (skipped if no base branch)
 pub async fn status_async(
     path: PathBuf,
     base_branch: Option<String>,

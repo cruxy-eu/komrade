@@ -3,9 +3,7 @@
 use crate::command::{self, run_git_at};
 use crate::gitoxide_clone::GitoxideClone;
 use crate::gitoxide_clone::said;
-use crate::{
-    Access, BranchHead, BranchHeadsError, GitBackend, GitCloneError, GitError, GitStatus, Worktree,
-};
+use crate::{Access, BranchHead, BranchHeadsError, GitBackend, GitCloneError, GitError, Worktree};
 use exn::ResultExt;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -295,10 +293,6 @@ impl GitBackend for GitoxideBackend {
 
     fn has_unpushed_commits(&self, worktree_path: &Path) -> Result<bool, GitError> {
         command::has_unpushed_commits(worktree_path)
-    }
-
-    fn status(&self, path: &Path, base_branch: Option<&str>) -> Result<GitStatus, GitError> {
-        command::status(path, base_branch)
     }
 
     fn remove_worktree(&self, worktree_path: &Path, force: bool) -> Result<(), GitError> {
