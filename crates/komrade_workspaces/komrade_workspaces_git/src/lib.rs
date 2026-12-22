@@ -10,15 +10,17 @@
 //! This crate is part of the IO edge: it reads with gitoxide and changes with the `git` command, on Tokio's blocking
 //! pool.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use komrade_git::command::{self, run_git_at};
 use komrade_git::{CheckoutKind, GitBackend, GitError, GitoxideBackend};
 use komrade_kernel::{BranchName, Repository};
 use komrade_workspaces::{
-    BranchStart, Checkouts, FoundWorktree, IfWorkIsLost, MakeWorktreeError, ReadWorktreeError,
-    RemoveWorktreeError, WorkToLose, WorktreeKind, WorktreeToMake,
+    BranchStart, Checkouts, FoundBareClone, FoundCheckouts, FoundWorktree, IfWorkIsLost,
+    MakeWorktreeError, ReadTakenError, ReadWorktreeError, RemoveWorktreeError, Taken, WorkToLose,
+    WorktreeKind, WorktreeToMake,
 };
 
 /// [`Checkouts`] on this machine's disk.
@@ -26,14 +28,21 @@ use komrade_workspaces::{
 pub struct GitCheckouts;
 
 impl Checkouts for GitCheckouts {
-    async fn find(&self, directory: &Path) -> Vec<FoundWorktree> {
+    async fn find(&self, directory: &Path) -> FoundCheckouts {
         let root = directory.to_path_buf();
         tokio::task::spawn_blocking(move || find(&root))
             .await
             .unwrap_or_else(|error| {
                 tracing::error!(%error, directory = %directory.display(), "a directory could not be searched");
-                Vec::new()
+                FoundCheckouts::default()
             })
+    }
+
+    async fn taken(&self, clones: &[PathBuf], folder: &Path) -> Result<Taken, ReadTakenError> {
+        let (clones, directory) = (clones.to_vec(), folder.to_path_buf());
+        tokio::task::spawn_blocking(move || taken(clones, &directory))
+            .await
+            .unwrap_or_else(|error| Err(not_read(folder, error)))
     }
 
     async fn make(&self, worktree: &WorktreeToMake) -> Result<(), MakeWorktreeError> {
@@ -65,35 +74,104 @@ impl Checkouts for GitCheckouts {
             .await
             .unwrap_or_else(|error| Err(not_removed(path, error)))
     }
+
+    async fn remove_if_empty(&self, directory: &Path) {
+        // It fails on a directory that holds something, which is what is asked.
+        if let Err(error) = tokio::fs::remove_dir(directory).await {
+            tracing::debug!(%error, directory = %directory.display(), "the directory of a workspace stays");
+        }
+    }
 }
 
 fn open(path: &Path) -> Result<GitoxideBackend, GitError> {
     GitoxideBackend::open(Some(&path.to_path_buf()), HashMap::new())
 }
 
-fn find(root: &Path) -> Vec<FoundWorktree> {
-    let mut found: Vec<_> = komrade_git::checkouts_in(root)
-        .into_iter()
-        .filter(|checkout| checkout.kind == CheckoutKind::Checkout)
-        .filter_map(|checkout| {
-            read(&checkout.path)
-                .inspect_err(|error| {
-                    tracing::warn!(%error, path = %checkout.path.display(), "a worktree could not be read");
-                })
-                .ok()
-        })
-        .collect();
-    found.sort_by(|one, other| one.path.cmp(&other.path));
+fn find(root: &Path) -> FoundCheckouts {
+    let mut found = FoundCheckouts::default();
+    for checkout in komrade_git::checkouts_in(root) {
+        let path = checkout.path;
+        let read = match checkout.kind {
+            CheckoutKind::Checkout => read(&path).map(|worktree| found.worktrees.push(worktree)),
+            CheckoutKind::Bare => open(&path)
+                .and_then(|git| repository_of(&git))
+                .map(|named| {
+                    found
+                        .bare_clones
+                        .extend(named.map(|repository| FoundBareClone {
+                            path: path.clone(),
+                            repository,
+                        }));
+                }),
+        };
+        if let Err(error) = read {
+            tracing::warn!(%error, path = %path.display(), "a checkout could not be read");
+        }
+    }
     found
+        .worktrees
+        .sort_by(|one, other| one.path.cmp(&other.path));
+    found
+        .bare_clones
+        .sort_by(|one, other| one.path.cmp(&other.path));
+    found
+}
+
+/// The repository that the `origin` of `git` names, when it names one.
+fn repository_of(git: &GitoxideBackend) -> Result<Option<Repository>, GitError> {
+    Ok(git
+        .origin_url()?
+        .and_then(|url| Repository::from_remote_url(&url).ok()))
+}
+
+fn taken(clones: Vec<PathBuf>, folder: &Path) -> Result<Taken, ReadTakenError> {
+    let mut taken = Taken::default();
+    for clone in clones {
+        let branches = branches_of(&clone).map_err(|error| not_read(&clone, error))?;
+        taken.branches.insert(clone, branches);
+    }
+    match std::fs::read_dir(folder) {
+        Ok(entries) => {
+            for entry in entries {
+                let entry = entry.map_err(|error| not_read(folder, error))?;
+                let name = entry.file_name();
+                taken.entries.insert(name.to_string_lossy().into_owned());
+            }
+        }
+        Err(error) if error.kind() == ErrorKind::NotFound => {}
+        Err(error) => return Err(not_read(folder, error)),
+    }
+    Ok(taken)
+}
+
+/// The branches of the clone at `path`, and those of its `origin` as last fetched.
+fn branches_of(path: &Path) -> Result<BTreeSet<BranchName>, GitError> {
+    let references = run_git_at(
+        path,
+        &[
+            "for-each-ref",
+            "--format=%(refname)",
+            "refs/heads",
+            "refs/remotes/origin",
+        ],
+    )?;
+    Ok(references
+        .lines()
+        .filter_map(|reference| {
+            reference
+                .strip_prefix("refs/heads/")
+                .or_else(|| reference.strip_prefix("refs/remotes/origin/"))
+        })
+        .filter(|name| *name != "HEAD")
+        .filter_map(|name| BranchName::new(name).ok())
+        .collect())
 }
 
 fn read(path: &Path) -> Result<FoundWorktree, GitError> {
     let git = open(path)?;
     Ok(FoundWorktree {
         path: path.into(),
-        repository: git
-            .origin_url()?
-            .and_then(|url| Repository::from_remote_url(&url).ok()),
+        repository: repository_of(&git)?,
         branch: git
             .checked_out()?
             .and_then(|branch| BranchName::new(&branch).ok()),
@@ -235,6 +313,13 @@ fn remove(path: &Path, if_work_is_lost: IfWorkIsLost) -> Result<(), RemoveWorktr
 /// The git directory that the worktree at `path` shares with the others of its clone.
 fn clone_of(path: &Path) -> Result<PathBuf, GitError> {
     open(path)?.common_dir()
+}
+
+fn not_read(path: &Path, reason: impl ToString) -> ReadTakenError {
+    ReadTakenError {
+        path: path.into(),
+        reason: reason.to_string(),
+    }
 }
 
 fn not_made(worktree: &WorktreeToMake, reason: impl ToString) -> MakeWorktreeError {

@@ -17,6 +17,21 @@ pub struct FoundWorktree {
     pub kind: WorktreeKind,
 }
 
+/// What a search of this machine found.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FoundCheckouts {
+    pub worktrees: Vec<FoundWorktree>,
+    pub bare_clones: Vec<FoundBareClone>,
+}
+
+/// A clone with no checkout of its own: a bare one, or the directory around one that is hidden in it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FoundBareClone {
+    pub path: PathBuf,
+    /// The repository that its `origin` names.
+    pub repository: Repository,
+}
+
 /// What goes with a worktree when it is removed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WorktreeKind {
@@ -42,10 +57,16 @@ pub struct Discovered {
 ///
 /// The first directory that gives no name of a folder.
 pub(crate) fn folders_of(directory: &Path) -> Result<Vec<FolderName>, String> {
-    let Some(above) = directory.parent() else {
-        return Ok(Vec::new());
-    };
-    above
+    directory.parent().map_or(Ok(Vec::new()), folder_names)
+}
+
+/// The folders that `directories` are, a path below the directory of a factory.
+///
+/// # Errors
+///
+/// The first directory that gives no name of a folder.
+pub(crate) fn folder_names(directories: &Path) -> Result<Vec<FolderName>, String> {
+    directories
         .components()
         .map(|part| {
             let text = part.as_os_str().to_string_lossy();

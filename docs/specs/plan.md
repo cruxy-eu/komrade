@@ -212,6 +212,11 @@ Delivers:
 - The [folders](domains/workspaces.md#folders) of a factory, made from its directory, such as `kp/0.19`.
   In `komrade_kernel`, `FolderName`, and an [`Address`](architecture/addresses.md) that holds the folders of its workspace; in `komrade_session`, the name of a terminal with them.
 
+Built so far: adopting, archiving, removing and starting a workspace in the core, with the git adapter and the store.
+A workspace is started in clones that the machine has, and takes every repository of its factory when none is named.
+Its first session is my shell: an agent, a model and a brief come with [B1](#b1-hooks-and-status).
+Still to build: cloning a repository that the machine lacks, the default set of a factory, the side of the machine that makes what is missing after a restart, and moving the rest of the git parts out of `komrade_machine`.
+
 Depends on: A3.
 How a machine finds its clones is [settled](open-questions.md#finding-the-clones-a-machine-has).
 

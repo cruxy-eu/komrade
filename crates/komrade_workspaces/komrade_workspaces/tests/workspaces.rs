@@ -6,10 +6,10 @@ use std::path::{Path, PathBuf};
 use chrono::{DateTime, Utc};
 use komrade_kernel::{Address, FactoryName, MachineName, WorkspaceAddress, WorkspaceName};
 use komrade_workspaces::{
-    AdoptError, Answer, End, EndWorkspaceError, FoundWorktree, HubFactory, IfWorkIsLost, Input,
-    KeptWorkspaces, Output, RemoveWorktreeError, Request, RequestId, WorkAt, WorkToLose, Workspace,
-    WorkspaceDir, WorkspaceRepository, WorkspaceStoreError, Workspaces, WorkspacesEvent,
-    WorktreeKind,
+    AdoptError, Answer, BranchNaming, End, EndWorkspaceError, FoundCheckouts, FoundWorktree,
+    HubFactory, IfWorkIsLost, Input, KeptWorkspaces, Output, Placement, RemoveWorktreeError,
+    Request, RequestId, WorkAt, WorkToLose, Workspace, WorkspaceDir, WorkspaceRepository,
+    WorkspaceStoreError, Workspaces, WorkspacesEvent, WorktreeKind,
 };
 
 const PLATFORM: &str = "github.com/acme/platform";
@@ -58,10 +58,16 @@ fn workspace(address: &str, directory: &str, branch: &str) -> Workspace {
         metadata: Workspace::with_worktrees(),
         address: at(address),
         machine: laptop(),
+        title: at(address).name.to_string(),
+        prompt: None,
+        placement: Placement::Machine { machine: laptop() },
+        parent: None,
+        first_session: None,
         directory: WorkspaceDir::new(Path::new(directory)).expect("a directory"),
         repositories: vec![WorkspaceRepository {
             repository: PLATFORM.parse().expect("a repository"),
             branches: vec![branch.parse().expect("a branch")],
+            base: None,
         }],
         archived_at: None,
     }
@@ -72,6 +78,7 @@ fn stated(factory: &str, directory: &str) -> Input {
         factory: HubFactory {
             name: name(factory),
             directory: Some(directory.into()),
+            repositories: BTreeSet::new(),
         },
     }
 }
@@ -80,6 +87,15 @@ fn loaded(factory: &str, kept: KeptWorkspaces) -> Input {
     Input::Loaded {
         factory: name(factory),
         loaded: Ok(kept),
+    }
+}
+
+fn found(worktrees: Vec<FoundWorktree>) -> Input {
+    Input::Found {
+        checkouts: FoundCheckouts {
+            worktrees,
+            bare_clones: vec![],
+        },
     }
 }
 
@@ -95,10 +111,10 @@ fn adopt(id: u64, path: &str, called: Option<&str>) -> Input {
 
 /// The hub of `kp`, at `/git/kp`, which keeps `kept`, on a machine that found `worktrees`.
 fn hub(kept: KeptWorkspaces, worktrees: Vec<FoundWorktree>) -> Workspaces {
-    let mut hub = Workspaces::new(laptop());
+    let mut hub = Workspaces::new(laptop(), BranchNaming::default());
     hub.hears(stated("kp", "/git/kp"));
     hub.hears(loaded("kp", kept));
-    hub.hears(Input::Found { worktrees });
+    hub.hears(found(worktrees));
     hub
 }
 
@@ -300,15 +316,13 @@ fn a_worktree_is_of_the_factory_with_the_deepest_directory_around_it() {
 
 #[test]
 fn no_name_is_handed_out_before_what_was_kept_is_known() {
-    let mut hub = Workspaces::new(laptop());
+    let mut hub = Workspaces::new(laptop(), BranchNaming::default());
     let lost = WorkspaceStoreError {
         reason: "the disk is gone".into(),
     };
 
     let asked_for = hub.hears(stated("kp", "/git/kp"));
-    hub.hears(Input::Found {
-        worktrees: vec![worktree("/git/kp/main", "main")],
-    });
+    hub.hears(found(vec![worktree("/git/kp/main", "main")]));
     let early = refused(&mut hub, "/git/kp/main", None);
     hub.hears(Input::Loaded {
         factory: name("kp"),
@@ -483,6 +497,7 @@ fn a_workspace_is_removed_once_its_worktrees_are_and_its_name_stays_taken() {
             vec![Output::RemoveWorktrees {
                 id: END,
                 worktrees: vec![AUTHZ.into()],
+                directory_above: None,
                 if_work_is_lost: IfWorkIsLost::Refuse,
             }],
             vec![Output::Forget {
@@ -499,9 +514,7 @@ fn a_workspace_is_removed_once_its_worktrees_are_and_its_name_stays_taken() {
     );
     assert_eq!(hub.of_factory(&name("kp")).count(), 0);
     assert_eq!(discovered(&hub), []);
-    hub.hears(Input::Found {
-        worktrees: vec![worktree(AUTHZ, "feat/again")],
-    });
+    hub.hears(found(vec![worktree(AUTHZ, "feat/again")]));
     assert_eq!(
         refused(&mut hub, AUTHZ, None),
         AdoptError::NameTaken {
@@ -653,6 +666,7 @@ fn a_workspace_of_several_repositories_has_a_worktree_for_each_in_its_directory(
     links.repositories.push(WorkspaceRepository {
         repository: "github.com/acme/docs".parse().expect("a repository"),
         branches: vec![],
+        base: None,
     });
 
     assert_eq!(

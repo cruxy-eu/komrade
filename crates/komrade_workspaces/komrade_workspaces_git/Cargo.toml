@@ -11,7 +11,7 @@ description = "The worktrees of a machine, through git: found, made and removed"
 komrade_git.workspace = true
 komrade_kernel.workspace = true
 komrade_workspaces.workspace = true
-tokio = { workspace = true, features = ["rt"] }
+tokio = { workspace = true, features = ["fs", "rt"] }
 tracing.workspace = true
 
 [dev-dependencies]

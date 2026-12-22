@@ -155,6 +155,8 @@ Its identity is its factory and its name: `komrade/fix-inbox`.
 
 A name is made from the prompt a workspace was started with, as komrade names a branch today: `fix-inbox`.
 When it is taken, or was taken once, a number follows: `fix-inbox-2`.
+Its branch gets the same number, and a branch or a directory that is there already counts as taken too.
+A name that I set myself is refused when it is taken, and only its branch gets a number.
 
 The name of an adopted workspace is mine to set.
 komrade proposes one from its directory, in the grammar of names: `api_v2` gives `api-v2`.
@@ -221,7 +223,7 @@ The hub of a workspace's factory keeps what I said and what komrade decided abou
 | Name | Its name in its factory. |
 | Title | What it is called in the inbox. It starts as its prompt, shortened, and I may change it. |
 | Prompt | What it was started with. Absent for an adopted workspace. |
-| Repositories | The repositories it touches, each with the branches of its stack. |
+| Repositories | The repositories it touches, each with the branches of its stack, and the branch that the lowest one was started from when that was not the default branch. |
 | Placement and binding | What it asked for, and the machine it was bound to. |
 | Directory | Where it is below the directory of its factory: `0.19/feat_authz`. An adopted worktree stays where it is, so its name need not be the one of its directory. |
 | Pinned | Whether I pinned it to the top of its factory. |

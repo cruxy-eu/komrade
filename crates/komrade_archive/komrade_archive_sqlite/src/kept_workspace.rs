@@ -7,7 +7,9 @@ use std::path::Path;
 
 use chrono::{DateTime, Utc};
 use komrade_kernel::{Address, BranchName, MachineName, Repository, WorkspaceAddress};
-use komrade_workspaces::{Finalizer, ObjectMeta, Workspace, WorkspaceDir, WorkspaceRepository};
+use komrade_workspaces::{
+    Finalizer, FirstSession, ObjectMeta, Placement, Workspace, WorkspaceDir, WorkspaceRepository,
+};
 use serde::{Deserialize, Serialize};
 
 /// What is kept is no workspace that this build reads, or a workspace could not be written.
@@ -38,6 +40,16 @@ pub(crate) fn write(workspace: &Workspace) -> Result<String, KeptWorkspaceError>
             .map(ToString::to_string)
             .collect(),
         archived_at: workspace.archived_at,
+        title: workspace.title.clone(),
+        prompt: workspace.prompt.clone(),
+        placement: match &workspace.placement {
+            Placement::Anywhere => KeptPlacement::Anywhere,
+            Placement::Machine { machine } => KeptPlacement::Machine(machine.to_string()),
+        },
+        parent: workspace.parent.as_ref().map(ToString::to_string),
+        first_session: workspace.first_session.map(|session| match session {
+            FirstSession::Shell => KeptFirstSession::Shell,
+        }),
         machine: workspace.machine.to_string(),
         directory: directory.to_owned(),
         repositories: workspace
@@ -46,6 +58,7 @@ pub(crate) fn write(workspace: &Workspace) -> Result<String, KeptWorkspaceError>
             .map(|touched| KeptRepository {
                 repository: touched.repository.to_string(),
                 branches: touched.branches.iter().map(ToString::to_string).collect(),
+                base: touched.base.as_ref().map(ToString::to_string),
             })
             .collect(),
     };
@@ -75,6 +88,7 @@ pub(crate) fn read(
         address: at.clone(),
         reason,
     };
+    let machine = |name: &str| MachineName::new(name).map_err(|failed| error(failed.to_string()));
     let document: KeptWorkspace =
         serde_json::from_str(document).map_err(|failed| error(failed.to_string()))?;
     let repositories = document
@@ -88,6 +102,12 @@ pub(crate) fn read(
                 .collect::<Result<_, _>>()
                 .map_err(|failed| error(failed.to_string()))?;
             Ok(WorkspaceRepository {
+                base: touched
+                    .base
+                    .as_deref()
+                    .map(BranchName::new)
+                    .transpose()
+                    .map_err(|failed| error(failed.to_string()))?,
                 repository: touched
                     .repository
                     .parse::<Repository>()
@@ -107,7 +127,24 @@ pub(crate) fn read(
         },
         archived_at: document.archived_at,
         address,
-        machine: MachineName::new(&document.machine).map_err(|failed| error(failed.to_string()))?,
+        title: document.title,
+        prompt: document.prompt,
+        placement: match document.placement {
+            KeptPlacement::Anywhere => Placement::Anywhere,
+            KeptPlacement::Machine(name) => Placement::Machine {
+                machine: machine(&name)?,
+            },
+        },
+        parent: document
+            .parent
+            .as_deref()
+            .map(self::address)
+            .transpose()
+            .map_err(|failed| error(failed.to_string()))?,
+        first_session: document.first_session.map(|session| match session {
+            KeptFirstSession::Shell => FirstSession::Shell,
+        }),
+        machine: machine(&document.machine)?,
         directory: WorkspaceDir::new(Path::new(&document.directory))
             .map_err(|failed| error(failed.to_string()))?,
         repositories,
@@ -121,15 +158,38 @@ struct KeptWorkspace {
     finalizers: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     archived_at: Option<DateTime<Utc>>,
+    title: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    prompt: Option<String>,
+    placement: KeptPlacement,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    parent: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    first_session: Option<KeptFirstSession>,
     machine: String,
     directory: String,
     repositories: Vec<KeptRepository>,
 }
 
 #[derive(Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum KeptPlacement {
+    Anywhere,
+    Machine(String),
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum KeptFirstSession {
+    Shell,
+}
+
+#[derive(Serialize, Deserialize)]
 struct KeptRepository {
     repository: String,
     branches: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    base: Option<String>,
 }
 
 #[cfg(test)]
@@ -143,10 +203,15 @@ mod tests {
             "deletion_requested_at": "2026-12-22T10:00:00Z",
             "finalizers": ["komrade.io/worktrees"],
             "archived_at": "2026-12-21T10:00:00Z",
+            "title": "authz for the platform",
+            "prompt": "authz for the platform, as in the design",
+            "placement": { "machine": "laptop" },
+            "parent": "kp/0.19/users",
+            "first_session": "shell",
             "machine": "laptop",
             "directory": "0.19/feat_authz",
             "repositories": [
-                { "repository": "github.com/acme/platform", "branches": ["feat/authz"] }
+                { "repository": "github.com/acme/platform", "branches": ["feat/authz"], "base": "feat/users" }
             ]
         })
     }
@@ -172,6 +237,8 @@ mod tests {
         for (field, value) in [
             ("machine", json!("My Laptop")),
             ("directory", json!("../kp")),
+            ("placement", json!("somewhere")),
+            ("parent", json!("yuri")),
             (
                 "repositories",
                 json!([{ "repository": "platform", "branches": [] }]),

@@ -10,7 +10,8 @@ use std::path::Path;
 use chrono::DateTime;
 use komrade_kernel::{Address, FactoryName, MachineName, WorkspaceAddress};
 use komrade_workspaces::{
-    KeptWorkspaces, Workspace, WorkspaceDir, WorkspaceRepository, WorkspaceStore,
+    FirstSession, KeptWorkspaces, Placement, Workspace, WorkspaceDir, WorkspaceRepository,
+    WorkspaceStore,
 };
 
 /// A store to check, made empty for each part of the check.
@@ -50,12 +51,20 @@ fn workspace(at: &str, directory: &str) -> Workspace {
             .iter()
             .map(|branch| branch.parse().expect("a branch"))
             .collect(),
+        base: branches
+            .first()
+            .map(|_| "feat/users".parse().expect("a branch")),
     };
     Workspace {
         metadata: Workspace::with_worktrees(),
         address: address(at),
         machine: MachineName::new("laptop").expect("a machine name"),
         directory: WorkspaceDir::new(Path::new(directory)).expect("a directory"),
+        title: "authz".into(),
+        prompt: Some("authz\nfor the platform".into()),
+        placement: Placement::Anywhere,
+        parent: Some(address("kp/0.19/users")),
+        first_session: Some(FirstSession::Shell),
         repositories: vec![
             touches("github.com/acme/platform", &["feat/authz", "feat/authz-ui"]),
             touches("gitlab.com/acme/tools/docs", &[]),
@@ -119,6 +128,13 @@ async fn saving_again_replaces_a_workspace<T: StoreUnderTest>() {
     metadata.delete(at(2_000_000_000));
     let later = Workspace {
         metadata,
+        title: "the main one".into(),
+        prompt: None,
+        placement: Placement::Machine {
+            machine: MachineName::new("laptop").expect("a machine name"),
+        },
+        parent: None,
+        first_session: None,
         repositories: vec![],
         archived_at: Some(at(1_900_000_000)),
         ..workspace("kp/main", "main")

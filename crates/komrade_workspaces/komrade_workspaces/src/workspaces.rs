@@ -5,14 +5,22 @@ use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Utc};
 use kibernetika_apimachinery::Finalizer;
-use komrade_kernel::{BranchName, FactoryName, MachineName, WorkspaceAddress, WorkspaceName};
+use komrade_kernel::{
+    BranchName, FactoryName, MachineName, Repository, WorkspaceAddress, WorkspaceName,
+};
 
 use crate::contracts::{
-    IfWorkIsLost, KeptWorkspaces, ReadWorktreeError, RemoveWorktreeError, WorkAt,
-    WorkspaceStoreError,
+    IfWorkIsLost, KeptWorkspaces, MakeWorktreeError, ReadTakenError, ReadWorktreeError,
+    RemoveWorktreeError, Taken, WorkAt, WorkspaceStoreError, WorktreeToMake,
 };
-use crate::discovered::{self, Discovered, FoundWorktree, WorktreeKind};
-use crate::workspace::{WORKTREES, Workspace, WorkspaceDir, WorkspaceRepository};
+use crate::discovered::{self, Discovered, FoundCheckouts, FoundWorktree, WorktreeKind};
+use crate::naming::BranchNaming;
+use crate::workspace::{Placement, WORKTREES, Workspace, WorkspaceDir, WorkspaceRepository};
+
+mod starting;
+
+use starting::{Making, Starting};
+pub use starting::{StartWorkspace, StartWorkspaceError};
 
 /// The workspaces of the factories that this daemon is the hub of, and the worktrees that its machine found.
 ///
@@ -22,14 +30,18 @@ use crate::workspace::{WORKTREES, Workspace, WorkspaceDir, WorkspaceRepository};
 /// It carries out one request at a time, and the others wait: a workspace is there once it was kept
 /// ([`Output::Save`], [`Input::Saved`]), and when it could not be, the request is refused and nothing changed.
 ///
+/// Starting one first asks which names are taken, then keeps the workspace, and only then has its worktrees made.
+/// When one is not, the workspace stays as it was kept.
+///
 /// Archiving and removing first look at the work in every worktree, then keep that it was asked, and only then remove
 /// the worktrees. When one of those stays, the workspace stays too, and asking again goes on from there.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Workspaces {
     this_machine: MachineName,
+    naming: BranchNaming,
     factories: BTreeMap<FactoryName, Factory>,
-    /// Every worktree of the last search.
-    found: Vec<FoundWorktree>,
+    /// What the last search found.
+    found: FoundCheckouts,
     pending: Option<Pending>,
     waiting: VecDeque<(RequestId, Request)>,
 }
@@ -45,6 +57,12 @@ struct Pending {
 enum Step {
     /// The adopted workspace is being kept.
     Adopting(Workspace),
+    /// Which names are taken is being read, and nothing changed yet.
+    Naming(Starting),
+    /// The new workspace is being kept.
+    Placing(Making),
+    /// Its worktrees are being made.
+    Making(Making),
     /// The worktrees are looked at, and nothing changed yet.
     Reading(Ending),
     /// That it goes is being kept.
@@ -61,6 +79,7 @@ struct Ending {
     workspace: Workspace,
     how: End,
     worktrees: Vec<PathBuf>,
+    directory_above: Option<PathBuf>,
     if_work_is_lost: IfWorkIsLost,
 }
 
@@ -77,6 +96,7 @@ pub enum End {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Factory {
     directory: Option<PathBuf>,
+    repositories: BTreeSet<Repository>,
     kept: Kept,
 }
 
@@ -98,6 +118,8 @@ enum Kept {
 pub struct HubFactory {
     pub name: FactoryName,
     pub directory: Option<PathBuf>,
+    /// The repositories that were named for it. Those of the clones found below its directory are its own too.
+    pub repositories: BTreeSet<Repository>,
 }
 
 /// What names a request, so the edge knows which answer is whose.
@@ -123,6 +145,8 @@ pub enum Request {
         path: PathBuf,
         name: Option<WorkspaceName>,
     },
+    /// Start a workspace.
+    Start(StartWorkspace),
     /// Archive or remove `workspace`. One that was asked for before, and did not end, goes on.
     End {
         workspace: WorkspaceAddress,
@@ -135,6 +159,8 @@ pub enum Request {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Answer {
     Adopted(Result<Workspace, AdoptError>),
+    /// The workspace, with its worktrees made.
+    Started(Result<Workspace, StartWorkspaceError>),
     /// The workspace as it was last.
     Ended(Result<Workspace, EndWorkspaceError>),
 }
@@ -234,14 +260,24 @@ pub enum Input {
         factory: FactoryName,
         loaded: Result<KeptWorkspaces, WorkspaceStoreError>,
     },
-    /// A search of this machine found `worktrees`: every one, in place of those found before.
-    Found { worktrees: Vec<FoundWorktree> },
+    /// A search of this machine found `checkouts`: every one, in place of those found before.
+    Found { checkouts: FoundCheckouts },
     /// A client asks something, under `id`.
     Asked { id: RequestId, request: Request },
     /// The workspace of the request `id` was kept, or was not.
     Saved {
         id: RequestId,
         saved: Result<(), WorkspaceStoreError>,
+    },
+    /// The names that the request `id` asked about.
+    TakenRead {
+        id: RequestId,
+        taken: Result<Taken, ReadTakenError>,
+    },
+    /// The worktrees of the request `id` were made, or the first that was not.
+    WorktreesMade {
+        id: RequestId,
+        made: Result<(), MakeWorktreeError>,
     },
     /// The work in each worktree that the request `id` asked about.
     WorkRead {
@@ -267,16 +303,29 @@ pub enum Output {
     Load { factory: FactoryName },
     /// Keep `workspace`, and answer with [`Input::Saved`].
     Save { id: RequestId, workspace: Workspace },
+    /// Read which names are taken in `clones` and in `folder`, and answer with [`Input::TakenRead`].
+    ReadTaken {
+        id: RequestId,
+        clones: Vec<PathBuf>,
+        folder: PathBuf,
+    },
+    /// Make `worktrees`, one after another up to the first that fails, and answer with [`Input::WorktreesMade`].
+    MakeWorktrees {
+        id: RequestId,
+        worktrees: Vec<WorktreeToMake>,
+    },
     /// Look at the work in each of `worktrees`, and answer with [`Input::WorkRead`].
     ReadWork {
         id: RequestId,
         worktrees: Vec<PathBuf>,
     },
-    /// Remove `worktrees`, one after another up to the first that fails, and answer with
-    /// [`Input::WorktreesRemoved`].
+    /// Remove `worktrees`, one after another up to the first that fails, then `directory_above` when nothing is left
+    /// in it, and answer with [`Input::WorktreesRemoved`].
     RemoveWorktrees {
         id: RequestId,
         worktrees: Vec<PathBuf>,
+        /// The directory that held them, when the workspace has several.
+        directory_above: Option<PathBuf>,
         if_work_is_lost: IfWorkIsLost,
     },
     /// Remove the record of `workspace` but for its name, and answer with [`Input::Forgotten`].
@@ -295,6 +344,11 @@ pub enum Output {
 pub enum WorkspacesEvent {
     /// A workspace has its name and its machine, for good.
     WorkspacePlaced { workspace: Workspace },
+    /// Its worktrees were made, and it is at `directory` on its machine: its first session can start.
+    WorkspaceMade {
+        workspace: Workspace,
+        directory: PathBuf,
+    },
     /// Its worktrees are gone, and its record stays.
     WorkspaceArchived { workspace: Workspace },
     /// It is gone, and its name is never used again.
@@ -302,12 +356,14 @@ pub enum WorkspacesEvent {
 }
 
 impl Workspaces {
-    /// The workspaces of a daemon on `this_machine`, which has heard of no factory yet.
-    pub fn new(this_machine: MachineName) -> Self {
+    /// The workspaces of a daemon on `this_machine`, which has heard of no factory yet, and calls the branches it
+    /// makes as `naming` says.
+    pub fn new(this_machine: MachineName, naming: BranchNaming) -> Self {
         Self {
             this_machine,
+            naming,
             factories: BTreeMap::new(),
-            found: Vec::new(),
+            found: FoundCheckouts::default(),
             pending: None,
             waiting: VecDeque::new(),
         }
@@ -325,7 +381,7 @@ impl Workspaces {
     /// The worktrees below the directory of a factory that no workspace has, in the order they were found.
     /// Those of a factory whose workspaces are not known are not listed: one of them may be a workspace.
     pub fn discovered(&self) -> impl Iterator<Item = Discovered> {
-        self.found.iter().filter_map(|worktree| {
+        self.found.worktrees.iter().filter_map(|worktree| {
             let (name, factory, directory) = self.factory_at(&worktree.path)?;
             factory.loaded()?;
             if self.workspace_at(&worktree.path).is_some() {
@@ -342,6 +398,7 @@ impl Workspaces {
     /// The worktrees below the directory of no factory: they cannot be adopted.
     pub fn outside(&self) -> impl Iterator<Item = &FoundWorktree> {
         self.found
+            .worktrees
             .iter()
             .filter(|worktree| self.factory_at(&worktree.path).is_none())
     }
@@ -358,8 +415,8 @@ impl Workspaces {
                 self.loaded(&factory, loaded);
                 Vec::new()
             }
-            Input::Found { worktrees } => {
-                self.found = worktrees;
+            Input::Found { checkouts } => {
+                self.found = checkouts;
                 Vec::new()
             }
             Input::Asked { id, request } => {
@@ -367,6 +424,8 @@ impl Workspaces {
                 Vec::new()
             }
             Input::Saved { id, saved } => self.saved(id, saved),
+            Input::TakenRead { id, taken } => self.taken_read(id, taken),
+            Input::WorktreesMade { id, made } => self.worktrees_made(id, made),
             Input::WorkRead { id, work } => self.work_read(id, work, now),
             Input::WorktreesRemoved { id, removed } => self.worktrees_removed(id, removed),
             Input::Forgotten { id, forgotten } => self.forgotten(id, forgotten),
@@ -387,6 +446,7 @@ impl Workspaces {
                         answer: Answer::Adopted(Err(error)),
                     },
                 },
+                Request::Start(asked) => self.start(id, asked),
                 Request::End {
                     workspace,
                     how,
@@ -426,12 +486,14 @@ impl Workspaces {
     fn factory_stated(&mut self, stated: HubFactory) -> Vec<Output> {
         if let Some(known) = self.factories.get_mut(&stated.name) {
             known.directory = stated.directory;
+            known.repositories = stated.repositories;
             return Vec::new();
         }
         self.factories.insert(
             stated.name.clone(),
             Factory {
                 directory: stated.directory,
+                repositories: stated.repositories,
                 kept: Kept::Loading,
             },
         );
@@ -453,14 +515,20 @@ impl Workspaces {
             return;
         }
         factory.kept = match loaded {
-            Ok(kept) => Kept::Loaded {
-                workspaces: kept
+            Ok(kept) => {
+                let mut workspaces: BTreeMap<_, _> = kept
                     .workspaces
                     .into_iter()
                     .map(|workspace| (workspace.address.clone(), workspace))
-                    .collect(),
-                retired: kept.retired,
-            },
+                    .collect();
+                for removed in &kept.retired {
+                    leave_children(&mut workspaces, removed);
+                }
+                Kept::Loaded {
+                    workspaces,
+                    retired: kept.retired,
+                }
+            }
             Err(error) => Kept::Unavailable { error },
         };
     }
@@ -483,11 +551,16 @@ impl Workspaces {
                 id,
                 answer: Answer::Adopted(Err(AdoptError::NotKept { error })),
             }],
+            (Some(Step::Placing(making)), Ok(())) => self.placed(id, making),
+            (Some(Step::Placing(_)), Err(error)) => {
+                vec![not_started(id, StartWorkspaceError::NotKept { error })]
+            }
             (Some(Step::Marking(ending)), Ok(())) => {
                 self.keep(&ending.workspace);
                 let output = Output::RemoveWorktrees {
                     id,
                     worktrees: ending.worktrees.clone(),
+                    directory_above: ending.directory_above.clone(),
                     if_work_is_lost: ending.if_work_is_lost,
                 };
                 vec![self.wait(id, Step::Clearing(ending), output)]
@@ -568,6 +641,7 @@ impl Workspaces {
             )];
         }
         self.found
+            .worktrees
             .retain(|worktree| !ending.worktrees.contains(&worktree.path));
         match ending.how {
             End::Archive => {
@@ -624,6 +698,7 @@ impl Workspaces {
         }) = self.factories.get_mut(&workspace.address.factory)
         {
             workspaces.remove(&workspace.address);
+            leave_children(workspaces, &workspace.address);
             retired.insert(workspace.address.clone());
         }
         vec![
@@ -695,7 +770,7 @@ impl Workspaces {
                     factory: address.factory.clone(),
                 })?;
         let worktrees = workspace.worktrees(directory);
-        let clone = self.found.iter().find(|worktree| {
+        let clone = self.found.worktrees.iter().find(|worktree| {
             worktree.kind == WorktreeKind::Clone && worktrees.contains(&worktree.path)
         });
         if let Some(clone) = clone {
@@ -708,6 +783,9 @@ impl Workspaces {
             workspace: workspace.clone(),
             how,
             worktrees,
+            directory_above: workspace
+                .has_directory_above()
+                .then(|| workspace.directory.below(directory)),
             if_work_is_lost,
         })
     }
@@ -716,6 +794,7 @@ impl Workspaces {
     fn adopt(&self, path: &Path, name: Option<WorkspaceName>) -> Result<Workspace, AdoptError> {
         let worktree = self
             .found
+            .worktrees
             .iter()
             .find(|worktree| worktree.path == path)
             .ok_or_else(|| AdoptError::NoWorktree { path: path.into() })?;
@@ -755,16 +834,12 @@ impl Workspaces {
             .map(|repository| WorkspaceRepository {
                 repository: repository.clone(),
                 branches: worktree.branch.iter().cloned().collect(),
+                base: None,
             })
             .collect();
         for wanted in &repositories {
             for branch in &wanted.branches {
-                let owner = workspaces.values().find(|workspace| {
-                    workspace.repositories.iter().any(|held| {
-                        held.repository == wanted.repository && held.branches.contains(branch)
-                    })
-                });
-                if let Some(owner) = owner {
+                if let Some(owner) = owner_of(workspaces, &wanted.repository, branch) {
                     return Err(AdoptError::BranchTaken {
                         branch: branch.clone(),
                         workspace: owner.address.clone(),
@@ -774,9 +849,16 @@ impl Workspaces {
         }
         Ok(Workspace {
             metadata: Workspace::with_worktrees(),
+            title: address.name.to_string(),
             address,
             machine: self.this_machine.clone(),
             directory,
+            prompt: None,
+            placement: Placement::Machine {
+                machine: self.this_machine.clone(),
+            },
+            parent: None,
+            first_session: None,
             repositories,
             archived_at: None,
         })
@@ -794,14 +876,17 @@ impl Workspaces {
             .min_by_key(|(_, _, below)| below.as_path().components().count())
     }
 
-    /// The workspace of this machine whose directory is `path`.
+    /// The workspace of this machine that has the worktree at `path`.
     fn workspace_at(&self, path: &Path) -> Option<&Workspace> {
         self.factories.values().find_map(|factory| {
             let directory = factory.directory.as_deref()?;
             let workspaces = factory.loaded()?;
             workspaces.values().find(|workspace| {
                 workspace.machine == self.this_machine
-                    && workspace.directory.below(directory) == path
+                    && workspace
+                        .worktrees(directory)
+                        .iter()
+                        .any(|worktree| worktree == path)
             })
         })
     }
@@ -814,6 +899,37 @@ impl Factory {
             Kept::Loaded { workspaces, .. } => Some(workspaces),
             Kept::Loading | Kept::Unavailable { .. } => None,
         }
+    }
+}
+
+/// The one of `workspaces` that has `branch` of `repository` in a stack.
+fn owner_of<'a>(
+    workspaces: &'a BTreeMap<WorkspaceAddress, Workspace>,
+    repository: &Repository,
+    branch: &BranchName,
+) -> Option<&'a Workspace> {
+    workspaces.values().find(|workspace| {
+        workspace
+            .repositories
+            .iter()
+            .any(|held| &held.repository == repository && held.branches.contains(branch))
+    })
+}
+
+/// The children of the workspace at `removed` have no parent any more.
+fn leave_children(
+    workspaces: &mut BTreeMap<WorkspaceAddress, Workspace>,
+    removed: &WorkspaceAddress,
+) {
+    for workspace in workspaces.values_mut() {
+        workspace.parent.take_if(|parent| parent == removed);
+    }
+}
+
+fn not_started(id: RequestId, error: StartWorkspaceError) -> Output {
+    Output::Answer {
+        id,
+        answer: Answer::Started(Err(error)),
     }
 }
 

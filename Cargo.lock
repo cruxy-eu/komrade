@@ -6545,6 +6545,7 @@ dependencies = [
  "komrade_session",
  "komrade_session_files",
  "komrade_tmux",
+ "komrade_workspaces",
  "nanoid",
  "serde",
  "tempfile",
