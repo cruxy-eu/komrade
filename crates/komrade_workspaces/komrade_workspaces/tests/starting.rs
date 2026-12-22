@@ -1219,6 +1219,30 @@ fn a_workspace_never_goes_where_a_clone_is_being_made() {
 }
 
 #[test]
+fn a_workspace_never_goes_where_a_clone_came_after_the_names_were_read() {
+    let mut hub = hub_that_clones_the_docs();
+    let called_docs = StartWorkspace {
+        name: Some(WorkspaceName::new("docs").expect("a name")),
+        repositories: vec![repository(PLATFORM)],
+        ..asking("write docs")
+    };
+
+    ask(&mut hub, called_docs);
+    hears(&mut hub, docs_cloned(Ok(Some(branch("main")))));
+    let answers = hears(&mut hub, taken(&[("/git/kp/main", &[])], &["main"]));
+
+    assert_eq!(
+        answers.first(),
+        Some(&refusal(
+            ID,
+            StartWorkspaceError::PathTaken {
+                path: "/git/kp/docs".into()
+            }
+        ))
+    );
+}
+
+#[test]
 fn what_no_clone_can_change_is_refused_before_one_is_made() {
     let called = |name: &str| StartWorkspace {
         name: Some(WorkspaceName::new(name).expect("a name")),

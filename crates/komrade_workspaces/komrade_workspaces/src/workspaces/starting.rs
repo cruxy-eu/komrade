@@ -692,10 +692,13 @@ impl Workspaces {
             workspaces.contains_key(address) || retired.contains(address)
         };
         let within = factory.join(&folder);
-        // A clone that is being made is not there yet, and goes there.
-        let cloning: Vec<String> = self
+        // A clone that is being made goes there, and one that was made may have come after `taken` was read.
+        let bare = self.found.bare_clones.iter().map(|clone| &clone.path);
+        let known: Vec<String> = self
             .cloning
             .keys()
+            .chain(self.found.worktrees.iter().map(|worktree| &worktree.path))
+            .chain(bare)
             .filter_map(|path| name_in(&within, path))
             .collect();
         // The file system may take two names for one that differ in case alone.
@@ -703,7 +706,7 @@ impl Workspaces {
             taken
                 .entries
                 .iter()
-                .chain(&cloning)
+                .chain(&known)
                 .any(|entry| entry.eq_ignore_ascii_case(name.as_str()))
         };
 
