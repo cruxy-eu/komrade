@@ -88,9 +88,13 @@ pub fn fast_forward_branch(worktrees: &[crate::Worktree], branch: &str) -> Resul
     Ok(())
 }
 
-/// Check if a worktree has uncommitted changes.
+/// Check if a worktree has uncommitted changes, also in a submodule that git is configured to ignore: they go with the
+/// worktree all the same.
 pub fn has_uncommitted_changes(worktree_path: &Path) -> Result<bool, GitError> {
-    let output = run_git_at(worktree_path, &["status", "--porcelain"])?;
+    let output = run_git_at(
+        worktree_path,
+        &["status", "--porcelain", "--ignore-submodules=none"],
+    )?;
     Ok(!output.is_empty())
 }
 
