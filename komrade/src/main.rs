@@ -58,6 +58,11 @@ enum Commands {
         #[command(subcommand)]
         command: FactoryCommands,
     },
+    /// The workspaces of the factories: one directory for one piece of work
+    Workspace {
+        #[command(subcommand)]
+        command: WorkspaceCommands,
+    },
     /// The other machines this one trusts and reaches
     Machine {
         #[command(subcommand)]
@@ -149,6 +154,15 @@ enum FactoryCommands {
 }
 
 #[derive(Subcommand)]
+enum WorkspaceCommands {
+    /// Make a worktree that is there already a workspace. Nothing on disk changes
+    Adopt {
+        #[command(flatten)]
+        args: cmd::WorkspaceAdoptArgs,
+    },
+}
+
+#[derive(Subcommand)]
 enum MachineCommands {
     /// Print a ticket another machine can add this one with
     Pair {
@@ -236,6 +250,9 @@ async fn main() -> ExitCode {
             FactoryCommands::Set { args } => run(cmd::factory_set(args).await),
             FactoryCommands::List { args } => run(cmd::factory_list(args).await),
             FactoryCommands::Rm { args } => run(cmd::factory_rm(args).await),
+        },
+        Commands::Workspace { command } => match command {
+            WorkspaceCommands::Adopt { args } => run(cmd::workspace_adopt(args).await),
         },
         Commands::Machine { command } => match command {
             MachineCommands::Pair { args } => run(cmd::machine_pair(args).await),
