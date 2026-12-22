@@ -39,6 +39,11 @@ pub struct FactoryAddArgs {
     #[arg(long = "repo")]
     pub repositories: Vec<String>,
 
+    /// A repository that a new workspace takes when none is named, written as for --repo. It is the factory's too
+    /// [default: every repository of the factory]
+    #[arg(long = "default")]
+    pub default_repositories: Vec<String>,
+
     /// Another name that finds it
     #[arg(long = "alias")]
     pub aliases: Vec<String>,
@@ -61,9 +66,18 @@ pub struct FactorySetArgs {
     #[arg(long = "dir")]
     pub directory: Option<PathBuf>,
 
-    /// The repositories that are named for it, in place of the ones that were
+    /// The repositories that are named for it, in place of the ones that were. Those that --default named stay
     #[arg(long = "repo")]
     pub repositories: Vec<String>,
+
+    /// The repositories that a new workspace takes when none is named, in place of the ones it took. They are the
+    /// factory's too
+    #[arg(long = "default", conflicts_with = "no_default")]
+    pub default_repositories: Vec<String>,
+
+    /// Have a new workspace take every repository of the factory again
+    #[arg(long)]
+    pub no_default: bool,
 
     /// The other names that find it, in place of the ones it has
     #[arg(long = "alias", conflicts_with = "no_aliases")]
@@ -149,7 +163,8 @@ fn absolute(directory: &Path) -> Result<PathBuf, CmdError> {
     Ok(path)
 }
 
-/// One line of a factory: its name, its aliases, its directory, its repositories and its hub.
+/// One line of a factory: its name, its aliases, its directory, its repositories, its hub, and its default set when it
+/// has one.
 fn line(factory: &Factory) -> String {
     let mut line = factory.name.to_string();
     if !factory.aliases.is_empty() {
@@ -167,16 +182,25 @@ fn line(factory: &Factory) -> String {
             .collect();
         line.push_str(&format!("  {}", repositories.join(", ")));
     }
-    format!("{line}  hub {}", factory.hub)
+    line.push_str(&format!("  hub {}", factory.hub));
+    if !factory.default_repositories.is_empty() {
+        let default_set: Vec<String> = factory
+            .default_repositories
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        line.push_str(&format!("  default {}", default_set.join(", ")));
+    }
+    line
 }
 
-/// Declare a factory.
-pub async fn factory_add(args: FactoryAddArgs) -> Result<(), CmdError> {
-    let declare = DeclareFactory {
+/// The operation that `args` ask for.
+fn declaration(args: &FactoryAddArgs) -> Result<DeclareFactory, CmdError> {
+    Ok(DeclareFactory {
         name: factory_name(&args.name)?,
         aliases: names(&args.aliases)?,
         repositories: repositories(&args.repositories)?,
-        default_repositories: Vec::new(),
+        default_repositories: repositories(&args.default_repositories)?,
         hub: args
             .hub
             .as_deref()
@@ -186,7 +210,52 @@ pub async fn factory_add(args: FactoryAddArgs) -> Result<(), CmdError> {
             })
             .transpose()?,
         directory: args.directory.as_deref().map(absolute).transpose()?,
+    })
+}
+
+/// The operation that `args` ask for, which changes something.
+fn change(args: &FactorySetArgs) -> Result<ChangeFactory, CmdError> {
+    let aliases = if args.no_aliases {
+        Some(Vec::new())
+    } else if args.aliases.is_empty() {
+        None
+    } else {
+        Some(names(&args.aliases)?)
     };
+    let default_repositories = if args.no_default {
+        Some(Vec::new())
+    } else if args.default_repositories.is_empty() {
+        None
+    } else {
+        Some(repositories(&args.default_repositories)?)
+    };
+    let repositories = if args.repositories.is_empty() {
+        None
+    } else {
+        Some(repositories(&args.repositories)?)
+    };
+    let directory = args.directory.as_deref().map(absolute).transpose()?;
+    if aliases.is_none()
+        && repositories.is_none()
+        && default_repositories.is_none()
+        && directory.is_none()
+    {
+        bail!(CmdError::failed(
+            "Nothing to change: name --dir, --repo, --default, --no-default, --alias or --no-aliases"
+        ));
+    }
+    Ok(ChangeFactory {
+        factory: factory_name(&args.factory)?,
+        aliases,
+        repositories,
+        default_repositories,
+        directory,
+    })
+}
+
+/// Declare a factory.
+pub async fn factory_add(args: FactoryAddArgs) -> Result<(), CmdError> {
+    let declare = declaration(&args)?;
     let (fleet, socket) = fleet(args.daemon.socket)?;
     let declared = fleet
         .declare_factory(declare)
@@ -199,33 +268,9 @@ pub async fn factory_add(args: FactoryAddArgs) -> Result<(), CmdError> {
     Ok(())
 }
 
-/// Change a factory's directory, repositories or aliases.
+/// Change a factory's directory, repositories, default set or aliases.
 pub async fn factory_set(args: FactorySetArgs) -> Result<(), CmdError> {
-    let aliases = if args.no_aliases {
-        Some(Vec::new())
-    } else if args.aliases.is_empty() {
-        None
-    } else {
-        Some(names(&args.aliases)?)
-    };
-    let repositories = if args.repositories.is_empty() {
-        None
-    } else {
-        Some(repositories(&args.repositories)?)
-    };
-    let directory = args.directory.as_deref().map(absolute).transpose()?;
-    if aliases.is_none() && repositories.is_none() && directory.is_none() {
-        bail!(CmdError::failed(
-            "Nothing to change: name --dir, --repo, --alias or --no-aliases"
-        ));
-    }
-    let change = ChangeFactory {
-        factory: factory_name(&args.factory)?,
-        aliases,
-        repositories,
-        default_repositories: None,
-        directory,
-    };
+    let change = change(&args)?;
     let (fleet, socket) = fleet(args.daemon.socket)?;
     let changed = fleet
         .change_factory(change)
@@ -291,6 +336,58 @@ mod tests {
         assert!(!format!("{refused:?}").contains("hunter2"));
     }
 
+    /// What clap makes of `arguments`, as those of `T`.
+    fn parsed<T: Args>(arguments: &[&str]) -> std::result::Result<T, clap::Error> {
+        let command = T::augment_args(clap::Command::new("factory").no_binary_name(true));
+        T::from_arg_matches(&command.try_get_matches_from(arguments)?)
+    }
+
+    fn named(texts: &[&str]) -> Vec<NamedRepository> {
+        texts.iter().map(|text| text.parse().unwrap()).collect()
+    }
+
+    #[test]
+    fn a_factory_is_declared_with_its_default_set() {
+        let docs = "git@github.com:acme/docs.git";
+        let platform = "github.com/acme/platform";
+        let with = |arguments: &[&str]| declaration(&parsed(arguments).unwrap()).unwrap();
+
+        let declared = with(&[
+            "kp",
+            "--repo",
+            platform,
+            "--default",
+            docs,
+            "--default",
+            platform,
+        ]);
+
+        assert_eq!(declared.repositories, named(&[platform]));
+        assert_eq!(declared.default_repositories, named(&[docs, platform]));
+        assert_eq!(with(&["kp"]).default_repositories, []);
+    }
+
+    #[test]
+    fn a_default_set_is_replaced_taken_away_or_left_alone() {
+        let docs = "github.com/acme/docs";
+        let default_set = |arguments: &[&str]| {
+            let change = change(&parsed(arguments).unwrap()).unwrap();
+            (change.default_repositories, change.repositories)
+        };
+
+        assert_eq!(
+            default_set(&["kp", "--default", docs]),
+            (Some(named(&[docs])), None)
+        );
+        assert_eq!(default_set(&["kp", "--no-default"]), (Some(vec![]), None));
+        assert_eq!(
+            default_set(&["kp", "--repo", docs]),
+            (None, Some(named(&[docs])))
+        );
+        assert!(change(&parsed(&["kp"]).unwrap()).is_err());
+        assert!(parsed::<FactorySetArgs>(&["kp", "--default", docs, "--no-default"]).is_err());
+    }
+
     #[test]
     fn a_line_says_what_a_factory_has() {
         let bare = Factory {
@@ -308,7 +405,19 @@ mod tests {
             ..bare.clone()
         };
 
+        let with_default_set = Factory {
+            default_repositories: vec![
+                "github.com/acme/docs".parse().unwrap(),
+                "github.com/acme/platform".parse().unwrap(),
+            ],
+            ..bare.clone()
+        };
+
         assert_eq!(line(&bare), "kp  hub laptop");
+        assert_eq!(
+            line(&with_default_set),
+            "kp  hub laptop  default github.com/acme/docs, github.com/acme/platform"
+        );
         assert_eq!(
             line(&whole),
             "kp (platform)  /git/kp  github.com/acme/platform  hub laptop"

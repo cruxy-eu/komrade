@@ -42,7 +42,7 @@ Everything belongs to one factory, and the inbox groups by it.
 | Aliases | Other names that find it, in a search and in an address. | `kp` |
 | Directory | Where it is on a machine. Each machine has its own: see [its directory](#its-directory). | `~/git/cruxy/komrade` |
 | Repositories | The repositories it works on: those of the clones in its directory, and those I name, by URL or by host, owner and name. | `github.com/cruxy-eu/komrade` |
-| Default set | The repositories a new workspace takes when I name none. | All of them, unless it says less. |
+| Default set | The repositories a new workspace takes when I name none: see [the default set](#the-default-set). | All of them, unless it says less. |
 | Hub | The machine its state lives on, and the one writer of that state: see [hub](fleet.md#hub). | `minipc` |
 | Board worker | Who works its [board](orchestration.md#the-board): nobody, or a [Komrade](komrades.md). | Nobody |
 
@@ -60,6 +60,16 @@ Everything belongs to one factory, and the inbox groups by it.
   Where a worktree is says whose it is, and not its repository.
 - **A factory with several repositories is how komrade works on several repositories at once.**
   There is no other grouping of repositories.
+
+### The default set
+
+I set it with `komrade factory add` or `set`, and `--default <repo>` for each repository in it, by URL or by host, owner and name.
+With `--no-default` a new workspace takes every repository of the factory again.
+
+- **A repository that I name in it is the factory's**, as one is that I name with `--repo`.
+  So it can name one that the machine has no clone of yet, which is [cloned](#cloning-one) when a workspace takes it.
+- **Replacing the repositories with `--repo` leaves it alone.**
+  One that is still in it stays the factory's.
 
 ### Its directory
 

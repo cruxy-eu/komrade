@@ -213,11 +213,12 @@ Delivers:
   In `komrade_kernel`, `FolderName`, and an [`Address`](architecture/addresses.md) that holds the folders of its workspace; in `komrade_session`, the name of a terminal with them.
 
 Built so far: adopting, archiving, removing and starting a workspace in the core, with the git adapter and the store.
-A workspace is started in clones that the machine has, and takes the [default set](domains/workspaces.md#factory) of its factory when none is named, or every repository of it when it has no such set.
+A workspace is started in clones that the machine has, and takes the [default set](domains/workspaces.md#the-default-set) of its factory when none is named, or every repository of it when it has no such set.
+I set it with `komrade factory add` and `set`.
 A repository that the machine lacks is [cloned](domains/workspaces.md#cloning-one) first, while other requests go on, from the URL it was named by, which the fleet directory keeps now.
 The `origin` of a clone on another machine is not known here until machines report theirs, in [F3](#f3-machines-report-and-reconcile).
 Its first session is my shell: an agent, a model and a brief come with [B1](#b1-hooks-and-status).
-Still to build: setting the default set from the CLI, and the side of the machine that makes what is missing after a restart.
+Still to build: the side of the machine that makes what is missing after a restart.
 
 Depends on: A3.
 How a machine finds its clones is [settled](open-questions.md#finding-the-clones-a-machine-has).
