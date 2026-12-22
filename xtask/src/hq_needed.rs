@@ -8,6 +8,8 @@
 //! What those crates use comes from cargo: the workspace crates they build with, for any system and with any feature,
 //! and those that their own tests need. A changed file counts as follows:
 //!
+//! - **The rule itself**, the files of [`RULE`]: it needs the job, so a mistake in the rule cannot skip the job on the
+//!   change that makes it.
 //! - **In a crate of the workspace**: it needs the job when the app uses that crate.
 //! - **`Cargo.lock`**: it needs the job when a package that the app uses is another one than before.
 //! - **Documentation**, `docs/` and Markdown outside every crate: it does not need the job.
@@ -34,6 +36,15 @@ const PACKAGE: &str = "--package";
 
 /// The versions that cargo locked, relative to the workspace root.
 const LOCK: &str = "Cargo.lock";
+
+/// The files that decide the answer, relative to the workspace root. A test holds that they are there.
+///
+/// The rest of `xtask/` does not count: the lists of its checks change with the crates of the workspace.
+const RULE: [&str; 3] = [
+    "xtask/src/hq_needed.rs",
+    "xtask/src/main.rs",
+    "xtask/src/workspace.rs",
+];
 
 /// The question whether the job `hq` has to run.
 #[derive(Debug, PartialEq)]
@@ -170,6 +181,10 @@ fn reasons(
     let used = used_crates(workspace, packages)?;
     let mut reasons = Vec::new();
     for file in &change.files {
+        if RULE.contains(&file.as_str()) {
+            reasons.push(Reason::Rule { file: file.clone() });
+            continue;
+        }
         let holder = workspace
             .members
             .iter()
@@ -275,6 +290,8 @@ fn locked(lock: &str, crates: &BTreeSet<&str>) -> Result<BTreeSet<LockedPackage>
 /// Why the job has to run.
 #[derive(Debug, PartialEq)]
 enum Reason {
+    /// The file decides whether the job runs.
+    Rule { file: String },
     /// The file is in a crate that the app uses.
     UsedCrate { file: String, name: String },
     /// These packages, which the app uses, are other ones in `Cargo.lock`.
@@ -288,6 +305,7 @@ enum Reason {
 impl fmt::Display for Reason {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Rule { file } => write!(f, "{file}: it decides whether the job runs"),
             Self::UsedCrate { file, name } => write!(f, "{file}: komrade HQ uses `{name}`"),
             Self::UsedPackages { names } => {
                 let names: Vec<&str> = names.iter().map(String::as_str).collect();
@@ -381,6 +399,10 @@ checksum = "two"
             Member::alone("komrade_wire"),
             Member::alone("komrade_fake"),
             Member::alone("komrade_tmux"),
+            Member {
+                dir: "xtask".into(),
+                ..Member::alone("komrade_checks")
+            },
         ])
     }
 
@@ -429,12 +451,28 @@ checksum = "two"
         let files = [
             "crates/komrade_tmux/src/lib.rs",
             "crates/komrade_fake/Cargo.toml",
+            "xtask/src/let_off.rs",
             "docs/specs/plan.md",
             "docs/specs/mockup.html",
             "AGENTS.md",
         ];
 
         assert_eq!(reasons_for(&files, LOCK_BEFORE).unwrap(), []);
+    }
+
+    #[test]
+    fn a_change_to_the_rule_itself_needs_the_job() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+
+        for file in RULE {
+            assert!(root.join(file).is_file(), "{file} moved: name it in RULE");
+            assert_eq!(
+                reasons_for(&[file], LOCK_BEFORE).unwrap(),
+                [Reason::Rule {
+                    file: file.to_owned()
+                }]
+            );
+        }
     }
 
     #[test]

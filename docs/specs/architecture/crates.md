@@ -124,6 +124,7 @@ It compares a pull request with its base branch, and a push to `main` with the c
 - A change to `Cargo.lock` counts when a package that the app uses is another one than before.
 - `docs/`, and Markdown outside every crate, do not count.
 - Any other file outside the crates counts: the root `Cargo.toml`, the toolchain, a workflow, the justfile.
+- The files of `xtask/` that hold this rule count, and the rest of `xtask/` does not.
 - When there is no telling, the job runs.
 
 The job `CI`, which branch protection requires, passes when `hq` was skipped for this reason, and fails when `hq` failed or was cancelled.
