@@ -3,8 +3,11 @@
 use std::fmt;
 use std::str::FromStr;
 
-/// A branch of a repository, as `feature/review/104-control`.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+use serde::{Deserialize, Serialize};
+
+/// A branch of a repository, as `feature/review/104-control`. With `serde` it is that text.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
 pub struct BranchName(String);
 
 /// What can be wrong with a [`BranchName`].
@@ -37,6 +40,20 @@ impl FromStr for BranchName {
 
     fn from_str(name: &str) -> Result<Self, Self::Err> {
         Self::new(name)
+    }
+}
+
+impl TryFrom<String> for BranchName {
+    type Error = BranchNameError;
+
+    fn try_from(name: String) -> Result<Self, Self::Error> {
+        name.parse()
+    }
+}
+
+impl From<BranchName> for String {
+    fn from(name: BranchName) -> Self {
+        name.0
     }
 }
 

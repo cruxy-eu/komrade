@@ -6773,6 +6773,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "komrade_workspaces_api"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "komrade_control_api",
+ "komrade_kernel",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.17",
+]
+
+[[package]]
 name = "komrade_workspaces_conformance"
 version = "0.1.0"
 dependencies = [

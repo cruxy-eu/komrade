@@ -112,6 +112,7 @@ komrade_fleet_client = { path = "crates/komrade_fleet/komrade_fleet_client" }
 komrade_fleet_conformance = { path = "crates/komrade_fleet/komrade_fleet_conformance" }
 komrade_fleet_server = { path = "crates/komrade_fleet/komrade_fleet_server" }
 komrade_workspaces = { path = "crates/komrade_workspaces/komrade_workspaces" }
+komrade_workspaces_api = { path = "crates/komrade_workspaces/komrade_workspaces_api" }
 komrade_workspaces_conformance = { path = "crates/komrade_workspaces/komrade_workspaces_conformance" }
 komrade-factory = { path = "crates/komrade-factory" }
 komrade-orchestrator = { path = "crates/komrade-orchestrator" }
