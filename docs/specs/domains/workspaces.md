@@ -344,6 +344,10 @@ What it began is kept before it touches the first one, and the daemon that start
   komrade locks it with a reason of its own before the first file goes, and its `.git` goes last, so what a removal that was cut off left is still known as that worktree.
   The next one goes on from there: what was committed or is ignored goes, and a file that came or changed since stays, unless the removal was forced.
   Then the workspace stays listed, and komrade says which directory is left.
+  A submodule goes the same way, its `.git` last, and one that lost its `.git` and still holds files is somebody's.
+  When I delete the directory by hand meanwhile, the next try only has git forget the worktree, so that its branch is free again.
+  For that komrade looks for the clone in the directory of the factory, and finds none elsewhere.
+- **The work is looked at twice**: before komrade locks the worktree, and once more before the first file goes.
 - **komrade knows only the git that it started.**
   It does not see a `git worktree add` that I run myself, at the same path and on the same branch.
 - **A git that outlives its daemon is left to end.**

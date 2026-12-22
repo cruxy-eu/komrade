@@ -115,7 +115,13 @@ pub fn unsaved_work(worktree_path: &Path) -> Result<crate::UnsavedWork, GitError
         run_git_at(worktree_path, args)
             .map(|output| output.lines().filter(|line| !line.is_empty()).count())
     };
-    let uncommitted = lines(&["status", "--porcelain", "--untracked-files=normal"])?;
+    // The user may have git say nothing of a submodule, and its changes go with the worktree all the same.
+    let uncommitted = lines(&[
+        "status",
+        "--porcelain",
+        "--untracked-files=normal",
+        "--ignore-submodules=none",
+    ])?;
     // HEAD names no commit in a repository that has none.
     let has_commit = run_git_at(worktree_path, &["rev-parse", "--verify", "--quiet", "HEAD"]);
     let own = match has_commit {

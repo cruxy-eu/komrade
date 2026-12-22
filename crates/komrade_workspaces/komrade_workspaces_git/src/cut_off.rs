@@ -7,14 +7,18 @@
 use std::collections::BTreeSet;
 use std::ffi::OsStr;
 use std::fs::{self, File, TryLockError};
-use std::io::{Error, Result};
+use std::io::{Error, ErrorKind, Result};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use komrade_git::GitError;
 use komrade_git::command::run_git_at;
 use komrade_kernel::BranchName;
 
+use tempfile::TempDir;
+
+use crate::link_to;
 use crate::partial::hold_in;
 
 /// Why git says that a worktree is locked while it makes it.
@@ -62,8 +66,7 @@ impl CutOff {
     /// Begins the removal of the worktree at `path`, which is whole. One that somebody locked is refused.
     pub(crate) fn begin_removal(clone: &Path, path: &Path) -> Result<Self> {
         let target = as_text(path)?;
-        run_git_at(clone, &["worktree", "lock", "--reason", REMOVING, target])
-            .map_err(|error| Error::other(error.to_string()))?;
+        run_git_at(clone, &["worktree", "lock", "--reason", REMOVING, target]).map_err(as_io)?;
         Self::at(path).ok_or_else(|| Error::other("git did not lock it"))
     }
 
@@ -74,79 +77,193 @@ impl CutOff {
     /// How many files in it are neither git's nor known to be of no worth: none when it holds the files of its commit
     /// alone, and maybe not all of them.
     ///
-    /// While it was made, git may have cut a file off, and one that somebody shortened looks the same. When it was being removed, its files were looked at before, so
-    /// those that git ignores do not count, as they did not then.
+    /// While it was made, git may have cut a file off, and one that somebody shortened looks the same. When it was
+    /// being removed, its files were looked at before, so those that git ignores do not count, as they did not then.
     pub(crate) fn files_of_others(&self) -> Result<usize> {
-        // Its own index is written last, so the files are compared with one of their commit.
+        let files = Files::of(&self.path, &self.of_git)?;
+        Ok(files.of_others(self.begun)?.len())
+    }
+
+    /// Takes the lock of a removal back that has removed nothing yet.
+    pub(crate) fn take_back(self, clone: &Path) -> Result<()> {
+        run_git_at(clone, &["worktree", "unlock", as_text(&self.path)?])
+            .map(|_| ())
+            .map_err(as_io)
+    }
+
+    /// Removes it, with everything in it. Its branch stays in `clone`.
+    pub(crate) fn clear(self, clone: &Path) -> Result<()> {
+        Files::of(&self.path, &self.of_git)?.empty_submodules()?;
+        remove_all_but_its_link(&self.path)?;
+        // Once for its files, and once for its lock.
+        let target = as_text(&self.path)?;
+        run_git_at(clone, &["worktree", "remove", "--force", "--force", target])
+            .map(|_| ())
+            .map_err(as_io)
+    }
+}
+
+/// The files of one checkout, a worktree or a submodule in one, next to those of its commit.
+struct Files<'a> {
+    path: &'a Path,
+    /// Its own index, which git writes last.
+    its_own: PathBuf,
+    /// One of its commit.
+    index: PathBuf,
+    _directory: TempDir,
+}
+
+impl<'a> Files<'a> {
+    fn of(path: &'a Path, of_git: &Path) -> Result<Self> {
         let directory = tempfile::tempdir()?;
-        let index = directory.path().join("index");
-        self.git(&index, &[OsStr::new("read-tree"), OsStr::new("HEAD")])?;
-        let its_own = self.of_git.join("index");
-        let staged = if its_own.exists() {
-            let list = [
-                "diff",
-                "--cached",
-                "--name-only",
-                "--no-renames",
-                "-z",
-                "HEAD",
-            ];
-            self.git(&its_own, &list.map(OsStr::new))?
-        } else {
-            Vec::new()
+        let files = Self {
+            path,
+            its_own: of_git.join("index"),
+            index: directory.path().join("index"),
+            _directory: directory,
         };
-        let mut of_others: BTreeSet<&[u8]> = staged
-            .split(|byte| *byte == 0)
-            .filter(|file| !file.is_empty())
-            .collect();
-        if self.begun == Begun::Removing {
-            self.restore_ignores(&index)?;
+        files.git(&["read-tree", "HEAD"])?;
+        Ok(files)
+    }
+
+    /// Those that git did not put there, by their paths.
+    fn of_others(&self, begun: Begun) -> Result<BTreeSet<PathBuf>> {
+        let mut of_others = self.staged()?;
+        if begun == Begun::Removing {
+            self.restore_ignores()?;
         }
-        let ignored = match self.begun {
+        let ignored = match begun {
             Begun::Making => "--ignored=traditional",
             Begun::Removing => "--ignored=no",
         };
-        let status = [
+        let status = self.git(&[
             "status",
             "--porcelain",
             "-z",
             "--untracked-files=all",
             ignored,
             "--no-renames",
-        ]
-        .map(OsStr::new);
-        let status = self.git(&index, &status)?;
-        for entry in status.split(|byte| *byte == 0) {
+            "--ignore-submodules=all",
+        ])?;
+        for entry in entries(&status) {
+            let file = Path::new(OsStr::from_bytes(entry.get(3..).unwrap_or_default()));
             let is_gits = match entry {
-                [] | [b' ', b'D', b' ', ..] => true,
-                [b' ', b'M', b' ', file @ ..] if self.begun == Begun::Making => {
-                    self.is_cut_off(&index, Path::new(OsStr::from_bytes(file)))?
-                }
+                [b' ', b'D', ..] => true,
+                [b' ', b'M', ..] if begun == Begun::Making => self.is_cut_off(file)?,
                 _ => false,
             };
             if !is_gits {
-                of_others.insert(entry.get(3..).unwrap_or_default());
+                of_others.insert(file.into());
             }
         }
-        Ok(of_others.len())
+        for (commit, submodule) in self.submodules()? {
+            of_others.extend(
+                self.of_others_in(&submodule, &commit, begun)?
+                    .into_iter()
+                    .map(|file| submodule.join(file)),
+            );
+        }
+        Ok(of_others)
     }
 
-    /// Writes each `.gitignore` of its commit that is not there any more: without it, what it ignores looks like
-    /// somebody's.
-    fn restore_ignores(&self, index: &Path) -> Result<()> {
-        let list = ["ls-files", "-z", "--deleted", "--", ":(glob)**/.gitignore"].map(OsStr::new);
-        for file in self.git(index, &list)?.split(|byte| *byte == 0) {
-            if !file.is_empty() {
-                let file = OsStr::from_bytes(file);
-                let args = [OsStr::new("checkout-index"), OsStr::new("--"), file];
-                self.git(index, &args)?;
+    /// Those in `submodule`, which the commit has at `commit`. Git says nothing of one whose `.git` is gone.
+    fn of_others_in(
+        &self,
+        submodule: &Path,
+        commit: &str,
+        begun: Begun,
+    ) -> Result<BTreeSet<PathBuf>> {
+        let path = self.path.join(submodule);
+        let itself = || Ok(BTreeSet::from([PathBuf::new()]));
+        if link_to(&path, self.path).is_some() {
+            return itself();
+        }
+        let is_directory = match path.symlink_metadata() {
+            Ok(there) => there.is_dir(),
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(BTreeSet::new()),
+            Err(error) => return Err(error),
+        };
+        if !is_directory {
+            return itself();
+        }
+        if path.join(".git").symlink_metadata().is_err() {
+            return match fs::read_dir(&path)?.next() {
+                Some(_) => itself(),
+                None => Ok(BTreeSet::new()),
+            };
+        }
+        if run_git_at(&path, &["rev-parse", "HEAD"]).map_err(as_io)? != commit {
+            return itself();
+        }
+        Files::of(&path, &git_directory(&path)?)?.of_others(begun)
+    }
+
+    /// Empties each submodule but for its `.git`, those in it first: for as long as a file is left in one, git can
+    /// tell whose it is.
+    fn empty_submodules(&self) -> Result<()> {
+        for (_, submodule) in self.submodules()? {
+            let path = self.path.join(submodule);
+            let is_one = link_to(&path, self.path).is_none() && path.join(".git").exists();
+            if is_one {
+                Files::of(&path, &git_directory(&path)?)?.empty_submodules()?;
+                remove_all_but_its_link(&path)?;
             }
         }
         Ok(())
     }
 
+    /// The commit and the path of each submodule.
+    fn submodules(&self) -> Result<Vec<(String, PathBuf)>> {
+        let list = self.git(&["ls-files", "--stage", "-z"])?;
+        Ok(entries(&list)
+            .filter_map(|entry| {
+                let of_link = entry.strip_prefix(b"160000 ")?;
+                let tab = of_link.iter().position(|byte| *byte == b'\t')?;
+                let (commit, path) = of_link.split_at(tab);
+                let commit = String::from_utf8_lossy(commit);
+                let commit = commit.split(' ').next()?.to_owned();
+                Some((commit, PathBuf::from(OsStr::from_bytes(path.get(1..)?))))
+            })
+            .collect())
+    }
+
+    /// What is staged, and not in its commit.
+    fn staged(&self) -> Result<BTreeSet<PathBuf>> {
+        if !self.its_own.exists() {
+            return Ok(BTreeSet::new());
+        }
+        let list = [
+            "diff",
+            "--cached",
+            "--name-only",
+            "--no-renames",
+            "--ignore-submodules=none",
+            "-z",
+            "HEAD",
+        ];
+        let staged = self.git_over(&self.its_own, &list.map(OsStr::new))?;
+        Ok(entries(&staged)
+            .map(|file| PathBuf::from(OsStr::from_bytes(file)))
+            .collect())
+    }
+
+    /// Writes each `.gitignore` of its commit that is not there any more: without it, what it ignores looks like
+    /// somebody's.
+    fn restore_ignores(&self) -> Result<()> {
+        let gone = self.git(&["ls-files", "-z", "--deleted", "--", ":(glob)**/.gitignore"])?;
+        for file in entries(&gone) {
+            let args = [
+                OsStr::new("checkout-index"),
+                OsStr::new("--"),
+                OsStr::from_bytes(file),
+            ];
+            self.git_over(&self.index, &args)?;
+        }
+        Ok(())
+    }
+
     /// Whether `file` is the start of what its commit has there.
-    fn is_cut_off(&self, index: &Path, file: &Path) -> Result<bool> {
+    fn is_cut_off(&self, file: &Path) -> Result<bool> {
         let path = self.path.join(file);
         if !path.symlink_metadata()?.is_file() {
             return Ok(false);
@@ -154,35 +271,54 @@ impl CutOff {
         let mut name = OsStr::new("HEAD:").to_owned();
         name.push(file);
         let args = [OsStr::new("cat-file"), OsStr::new("--filters"), &name];
-        let whole = self.git(index, &args)?;
+        let whole = self.git_over(&self.index, &args)?;
         Ok(whole.starts_with(&fs::read(path)?))
     }
 
-    fn git(&self, index: &Path, args: &[&OsStr]) -> Result<Vec<u8>> {
+    fn git(&self, args: &[&str]) -> Result<Vec<u8>> {
+        let args: Vec<_> = args.iter().map(OsStr::new).collect();
+        self.git_over(&self.index, &args)
+    }
+
+    fn git_over(&self, index: &Path, args: &[&OsStr]) -> Result<Vec<u8>> {
         let output = Command::new("git")
             .arg("-C")
-            .arg(&self.path)
+            .arg(self.path)
             .args(["-c", "core.fsmonitor=false"])
             .args(args)
             .env("GIT_INDEX_FILE", index)
             .output()?;
         succeeded(output)
     }
+}
 
-    /// Removes it, with everything in it. Its branch stays in `clone`.
-    pub(crate) fn clear(self, clone: &Path) -> Result<()> {
-        remove_all_but_its_link(&self.path)?;
-        // Once for its files, and once for its lock.
-        let target = as_text(&self.path)?;
-        run_git_at(clone, &["worktree", "remove", "--force", "--force", target])
-            .map(|_| ())
-            .map_err(|error| Error::other(error.to_string()))
-    }
+/// What git wrote with a NUL after each entry.
+fn entries(output: &[u8]) -> impl Iterator<Item = &[u8]> {
+    output
+        .split(|byte| *byte == 0)
+        .filter(|entry| !entry.is_empty())
+}
+
+/// Where git keeps what it knows of the checkout at `path`.
+fn git_directory(path: &Path) -> Result<PathBuf> {
+    run_git_at(path, &["rev-parse", "--absolute-git-dir"])
+        .map(PathBuf::from)
+        .map_err(as_io)
+}
+
+fn as_io(error: GitError) -> Error {
+    Error::other(error.to_string())
 }
 
 /// Removes everything in the worktree at `path` but its `.git`: for as long as a file is left, it is known as a
 /// worktree.
 pub(crate) fn remove_all_but_its_link(path: &Path) -> Result<()> {
+    if path.is_symlink() {
+        return Err(Error::other(format!(
+            "`{}` is a symbolic link",
+            path.display()
+        )));
+    }
     for entry in fs::read_dir(path)? {
         let entry = entry?;
         if entry.file_name() == ".git" {
@@ -229,7 +365,13 @@ impl Gone {
         self.lock.as_deref().map(str::trim) == Some(MAKING)
     }
 
-    /// Has git forget it, when it was on `branch`. Refused when somebody locked it, and when git has something of it that is nowhere else.
+    /// Whether it was gone before komrade had removed it.
+    pub(crate) fn was_being_removed(&self) -> bool {
+        self.lock.as_deref().map(str::trim) == Some(REMOVING)
+    }
+
+    /// Has git forget it, when it was on `branch`. Refused when somebody locked it, and when git has something of it
+    /// that is nowhere else.
     pub(crate) fn forget(self, clone: &Path, branch: &BranchName) -> Result<()> {
         let refused = |reason: &str| {
             Err(Error::other(format!(
@@ -252,17 +394,28 @@ impl Gone {
             let output = Command::new("git")
                 .arg("--git-dir")
                 .arg(&self.of_git)
-                .args(["diff", "--cached", "--quiet", "HEAD"])
+                .args([
+                    "diff",
+                    "--cached",
+                    "--quiet",
+                    "--ignore-submodules=none",
+                    "HEAD",
+                ])
                 .output()?;
             if output.status.code() == Some(1) {
                 return refused("changes are staged in it");
             }
             succeeded(output)?;
         }
+        self.clear(clone)
+    }
+
+    /// Has git forget it, whatever it has of it.
+    pub(crate) fn clear(self, clone: &Path) -> Result<()> {
         let target = as_text(&self.path)?;
         run_git_at(clone, &["worktree", "remove", "--force", "--force", target])
             .map(|_| ())
-            .map_err(|error| Error::other(error.to_string()))
+            .map_err(as_io)
     }
 }
 
