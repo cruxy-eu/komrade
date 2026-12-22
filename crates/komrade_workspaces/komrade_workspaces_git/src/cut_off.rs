@@ -215,16 +215,7 @@ impl<'a> Files<'a> {
     /// The commit and the path of each submodule.
     fn submodules(&self) -> Result<Vec<(String, PathBuf)>> {
         let list = self.git(&["ls-files", "--stage", "-z"])?;
-        Ok(entries(&list)
-            .filter_map(|entry| {
-                let of_link = entry.strip_prefix(b"160000 ")?;
-                let tab = of_link.iter().position(|byte| *byte == b'\t')?;
-                let (commit, path) = of_link.split_at(tab);
-                let commit = String::from_utf8_lossy(commit);
-                let commit = commit.split(' ').next()?.to_owned();
-                Some((commit, PathBuf::from(OsStr::from_bytes(path.get(1..)?))))
-            })
-            .collect())
+        Ok(submodules_in(&list))
     }
 
     /// What is staged, and not in its commit.
@@ -292,8 +283,22 @@ impl<'a> Files<'a> {
     }
 }
 
+/// The commit and the path of each submodule in `list`, which is what `git ls-files --stage -z` wrote.
+pub(crate) fn submodules_in(list: &[u8]) -> Vec<(String, PathBuf)> {
+    entries(list)
+        .filter_map(|entry| {
+            let of_link = entry.strip_prefix(b"160000 ")?;
+            let tab = of_link.iter().position(|byte| *byte == b'\t')?;
+            let (commit, path) = of_link.split_at(tab);
+            let commit = String::from_utf8_lossy(commit);
+            let commit = commit.split(' ').next()?.to_owned();
+            Some((commit, PathBuf::from(OsStr::from_bytes(path.get(1..)?))))
+        })
+        .collect()
+}
+
 /// What git wrote with a NUL after each entry.
-fn entries(output: &[u8]) -> impl Iterator<Item = &[u8]> {
+pub(crate) fn entries(output: &[u8]) -> impl Iterator<Item = &[u8]> {
     output
         .split(|byte| *byte == 0)
         .filter(|entry| !entry.is_empty())
@@ -475,7 +480,7 @@ impl AtWork {
     }
 }
 
-fn succeeded(output: std::process::Output) -> Result<Vec<u8>> {
+pub(crate) fn succeeded(output: std::process::Output) -> Result<Vec<u8>> {
     if output.status.success() {
         Ok(output.stdout)
     } else {

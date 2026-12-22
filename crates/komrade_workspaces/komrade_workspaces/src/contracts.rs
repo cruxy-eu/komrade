@@ -231,6 +231,9 @@ pub struct WorkAt {
     /// What it has checked out now. None when HEAD is detached, or nothing is there.
     pub branch: Option<BranchName>,
     pub work: WorkToLose,
+    /// Another git repository or worktree in a directory that git ignores, which `work` says nothing of: the first one
+    /// found. A submodule is none.
+    pub holds: Option<PathBuf>,
 }
 
 /// Why it is not known what a worktree holds.
@@ -260,6 +263,13 @@ pub enum RemoveWorktreeError {
         work.unpushed
     )]
     WorkWouldBeLost { path: PathBuf, work: WorkToLose },
+    /// It is in a directory that git ignores, so git says nothing of the work in it.
+    #[error(
+        "the worktree `{}` holds another git repository, which would go with it: `{}`",
+        path.display(),
+        repository.display()
+    )]
+    HoldsRepository { path: PathBuf, repository: PathBuf },
     /// Every branch of the clone would go with it.
     #[error("`{}` is a clone, and no worktree of one", path.display())]
     IsClone { path: PathBuf },

@@ -156,6 +156,7 @@ fn work_at_links(on: &str, uncommitted: usize) -> WorkAt {
             uncommitted,
             unpushed: 0,
         },
+        holds: None,
     }
 }
 
@@ -492,6 +493,42 @@ fn a_removal_that_was_cut_off_loses_work_only_when_it_was_forced_and_the_branch_
 }
 
 #[test]
+fn a_removal_that_was_cut_off_refuses_when_a_worktree_holds_another_repository_unless_it_was_forced()
+ {
+    let nested = PathBuf::from("/git/kp/fix-links/.claude/worktrees/one");
+    let at_links = WorkAt {
+        holds: Some(nested.clone()),
+        ..work_at_links("fix/links", 0)
+    };
+    let read = |if_work_is_lost| {
+        let mut hub = hub(
+            &[going(if_work_is_lost)],
+            vec![links_worktree(PLATFORM, "fix/links")],
+        );
+        finish(&mut hub, "kp/fix-links");
+        work_read(&mut hub, vec![at_links.clone()])
+    };
+
+    assert_eq!(
+        read(IfWorkIsLost::Refuse),
+        [answer(Answer::Ended(Err(
+            EndWorkspaceError::HoldsRepository {
+                workspace: at("kp/fix-links"),
+                repository: nested,
+                worktrees: vec![at_links.clone()],
+            }
+        )))]
+    );
+    assert_eq!(
+        read(IfWorkIsLost::LoseIt),
+        [Output::Save {
+            id: ID,
+            workspace: going(IfWorkIsLost::LoseIt),
+        }]
+    );
+}
+
+#[test]
 fn a_forced_removal_that_failed_is_not_forced_when_it_is_tried_again() {
     let there = || vec![links_worktree(PLATFORM, "fix/links")];
     let mut first = hub(&[links(&[PLATFORM], None)], there());
@@ -520,7 +557,7 @@ fn a_forced_removal_that_failed_is_not_forced_when_it_is_tried_again() {
         [answer(Answer::Ended(Err(
             EndWorkspaceError::WorktreeLeft {
                 workspace: at("kp/fix-links"),
-                error,
+                error: Box::new(error),
             }
         )))]
     );

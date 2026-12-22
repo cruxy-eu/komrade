@@ -242,6 +242,17 @@ pub enum EndWorkspaceError {
         workspace: WorkspaceAddress,
         worktrees: Vec<WorkAt>,
     },
+    /// Nothing changed. It is in a directory that git ignores, so git says nothing of the work in it. Each worktree
+    /// that holds one, or has work that is nowhere else, is in `worktrees`.
+    #[error(
+        "the workspace `{workspace}` holds another git repository, which would go with it: `{}`",
+        repository.display()
+    )]
+    HoldsRepository {
+        workspace: WorkspaceAddress,
+        repository: PathBuf,
+        worktrees: Vec<WorkAt>,
+    },
     #[error("it is not known what would be lost with the workspace `{workspace}`: {error}")]
     NotRead {
         workspace: WorkspaceAddress,
@@ -256,7 +267,7 @@ pub enum EndWorkspaceError {
     #[error("a worktree of the workspace `{workspace}` is still there: {error}")]
     WorktreeLeft {
         workspace: WorkspaceAddress,
-        error: RemoveWorktreeError,
+        error: Box<RemoveWorktreeError>,
     },
 }
 
@@ -737,14 +748,21 @@ impl Workspaces {
         {
             ending.if_work_is_lost = IfWorkIsLost::Refuse;
         }
-        worktrees.retain(|worktree| !worktree.work.is_none());
+        worktrees.retain(|at| !at.work.is_none() || at.holds.is_some());
         let goes_on = worktrees.is_empty() || ending.if_work_is_lost == IfWorkIsLost::LoseIt;
         vec![if goes_on {
             self.mark(id, ending, now)
         } else {
-            let error = EndWorkspaceError::WorkWouldBeLost {
-                workspace: workspace.clone(),
-                worktrees,
+            let error = match worktrees.iter().find_map(|at| at.holds.clone()) {
+                Some(repository) => EndWorkspaceError::HoldsRepository {
+                    workspace: workspace.clone(),
+                    repository,
+                    worktrees,
+                },
+                None => EndWorkspaceError::WorkWouldBeLost {
+                    workspace: workspace.clone(),
+                    worktrees,
+                },
             };
             self.give_up(id, &workspace, error)
         }]
@@ -808,7 +826,7 @@ impl Workspaces {
             let workspace = ending.workspace.address;
             let error = EndWorkspaceError::WorktreeLeft {
                 workspace: workspace.clone(),
-                error,
+                error: Box::new(error),
             };
             return vec![self.give_up(id, &workspace, error)];
         }

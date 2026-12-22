@@ -451,6 +451,7 @@ fn work_at_authz(uncommitted: usize) -> WorkAt {
             uncommitted,
             unpushed: 0,
         },
+        holds: None,
     }
 }
 
@@ -618,7 +619,7 @@ fn a_workspace_whose_worktree_stays_stays_too_and_asking_again_goes_on() {
         left,
         [ended(Err(EndWorkspaceError::WorktreeLeft {
             workspace: at("kp/0.19/authz"),
-            error,
+            error: Box::new(error),
         }))]
     );
     assert_eq!(kept.len(), 1);

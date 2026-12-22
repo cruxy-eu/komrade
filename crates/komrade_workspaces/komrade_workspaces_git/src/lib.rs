@@ -13,6 +13,7 @@
 
 mod cloning;
 mod cut_off;
+mod nested;
 mod partial;
 
 use std::collections::{BTreeSet, HashMap};
@@ -29,6 +30,7 @@ use komrade_workspaces::{
 };
 
 use crate::cut_off::{AtWork, Begun, CutOff, Gone, remove_all_but_its_link};
+use crate::nested::repository_in;
 
 /// [`Checkouts`] on this machine's disk.
 #[derive(Debug, Clone, Copy, Default)]
@@ -363,6 +365,7 @@ fn work_in(path: &Path, within: &Path) -> Result<WorkAt, ReadWorktreeError> {
             repository: None,
             branch: None,
             work: WorkToLose::default(),
+            holds: None,
         });
     }
     let found = read(path).map_err(|error| not_read(error.to_string()))?;
@@ -370,7 +373,9 @@ fn work_in(path: &Path, within: &Path) -> Result<WorkAt, ReadWorktreeError> {
         path: path.into(),
         repository: found.repository().cloned(),
         branch: found.branch,
+        // First, because it brings back what says which files are ignored.
         work: work_to_lose(path).map_err(not_read)?,
+        holds: repository_in(path).map_err(|error| not_read(error.to_string()))?,
     })
 }
 
@@ -474,26 +479,36 @@ fn remove(
     if if_work_is_lost == IfWorkIsLost::Refuse {
         is_none_lost(path, work_to_lose(path))?;
     }
-    let begun = match cut_off {
-        Some(cut_off) => cut_off,
-        None => {
-            let begun =
-                CutOff::begin_removal(&clone, path).map_err(|error| not_removed(path, error))?;
-            // Something may have been written since it was looked at.
-            if if_work_is_lost == IfWorkIsLost::Refuse
-                && let Err(refused) = is_none_lost(path, work_in_whole(path))
-            {
-                if let Err(error) = begun.take_back(&clone) {
-                    tracing::warn!(%error, path = %path.display(), "a worktree that stays is still locked");
-                }
-                return Err(refused);
-            }
-            begun
+    let was_whole = cut_off.is_none();
+    let begun = cut_off
+        .map_or_else(|| CutOff::begin_removal(&clone, path), Ok)
+        .map_err(|error| not_removed(path, error))?;
+    if if_work_is_lost == IfWorkIsLost::Refuse
+        && let Err(refused) = is_none_lost_now(path, was_whole)
+    {
+        if was_whole && let Err(error) = begun.take_back(&clone) {
+            tracing::warn!(%error, path = %path.display(), "a worktree that stays is still locked");
         }
-    };
+        return Err(refused);
+    }
     begun
         .clear(&clone)
         .map_err(|error| not_removed(path, error))
+}
+
+/// Whether the worktree at `path`, which is locked for its removal and `was_whole` before, can go without losing any
+/// work, also what came since it was looked at.
+fn is_none_lost_now(path: &Path, was_whole: bool) -> Result<(), RemoveWorktreeError> {
+    if was_whole {
+        is_none_lost(path, work_in_whole(path))?;
+    }
+    match repository_in(path).map_err(|error| not_removed(path, error))? {
+        None => Ok(()),
+        Some(repository) => Err(RemoveWorktreeError::HoldsRepository {
+            path: path.into(),
+            repository,
+        }),
+    }
 }
 
 /// Whether the worktree at `path`, with `work` in it, can go without losing any.

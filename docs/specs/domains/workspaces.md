@@ -313,6 +313,11 @@ stateDiagram-v2
 - **Removing or archiving refuses when work would be lost**: a change that is not committed, or commits on no remote.
   It says what would be lost.
   Forced, it goes ahead.
+- **It refuses too when an ignored directory holds another git repository or worktree**, such as one below `.claude/worktrees`, whether it has unsaved work or not, and names its path.
+  Git says nothing of what it ignores, so its work would go unseen.
+  One that a tool put there counts as well.
+  A submodule is none: its work is looked at with the worktree's.
+- **Every other ignored file goes without asking**: `.env`, `target`, `node_modules`.
 - **A machine that does not answer cannot remove what it holds.**
   The workspace stays as it was, greyed, until its machine is back.
 

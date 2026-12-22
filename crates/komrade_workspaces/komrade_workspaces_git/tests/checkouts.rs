@@ -514,6 +514,74 @@ async fn a_change_in_a_submodule_is_work_also_when_its_removal_stopped_half_way(
 }
 
 #[tokio::test]
+async fn a_repository_in_an_ignored_directory_is_only_removed_when_told_to_lose_it() {
+    let machine = Machine::new();
+    fs::write(machine.origin.join(".gitignore"), "/ignored/\n.env\n").expect("written");
+    fs::create_dir_all(machine.origin.join("held")).expect("a directory");
+    fs::write(machine.origin.join("held/file"), "text").expect("written");
+    git(&machine.origin, &["add", "--all"]);
+    commit(&machine.origin, "files");
+    let main = machine.at("main");
+    git(&main, &["fetch", "--quiet"]);
+
+    for (name, args) in [
+        ("worktree", &["worktree", "add", "--quiet", "--detach"][..]),
+        ("clone", &["init", "--quiet"]),
+        ("bare", &["init", "--quiet", "--bare"]),
+    ] {
+        let path = machine.make(name, &format!("feat/{name}")).await;
+        fs::write(path.join(".env"), "text").expect("written");
+        fs::create_dir_all(path.join("ignored/build")).expect("a directory");
+        fs::write(path.join("ignored/build/file"), "text").expect("written");
+        let before = GitCheckouts
+            .work_in(&path, &machine.factory)
+            .await
+            .map(|at| at.holds);
+        let nested = path.join("ignored/worktrees/one");
+        let target = nested.to_str().expect("a path");
+        git(&path, &[args, &[target]].concat());
+        let holds = || {
+            Err(RemoveWorktreeError::HoldsRepository {
+                path: path.clone(),
+                repository: nested.clone(),
+            })
+        };
+
+        let at = GitCheckouts
+            .work_in(&path, &machine.factory)
+            .await
+            .expect("read");
+        let refused = GitCheckouts
+            .remove(&path, &machine.factory, IfWorkIsLost::Refuse)
+            .await;
+        let locked = machine.at(&format!("main/.git/worktrees/{name}/locked"));
+
+        assert_eq!(before, Ok(None), "{name}");
+        assert_eq!(
+            (at.work, at.holds.as_ref()),
+            (WorkToLose::default(), Some(&nested))
+        );
+        assert_eq!(refused, holds());
+        assert!(nested.exists() && !locked.exists());
+
+        fs::rename(&nested, machine.at("aside")).expect("moved");
+        stop_removing(&machine, &path).await;
+        fs::create_dir_all(nested.parent().expect("a directory")).expect("a directory");
+        fs::rename(machine.at("aside"), &nested).expect("moved");
+        let resumed = GitCheckouts
+            .remove(&path, &machine.factory, IfWorkIsLost::Refuse)
+            .await;
+        let forced = GitCheckouts
+            .remove(&path, &machine.factory, IfWorkIsLost::LoseIt)
+            .await;
+
+        assert_eq!(resumed, holds());
+        assert_eq!(forced, Ok(()));
+        assert!(!path.exists());
+    }
+}
+
+#[tokio::test]
 async fn a_change_that_comes_while_the_work_is_looked_at_is_seen_before_anything_goes() {
     let machine = Machine::new();
     fs::write(machine.origin.join(".gitattributes"), "last filter=late\n").expect("written");
