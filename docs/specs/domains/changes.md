@@ -52,7 +52,7 @@ The same cases, one by one, for the repository `example.com/acme/widgets`:
 | A pull request from `feature/two` asks for my review, and I have no workspace on it. | A change like any other, with a pushed head. It [gets an item](#a-change-with-no-checkout). |
 | A pull request in the stack under my item, with no workspace of its own. | A change like any other. It is listed in that stack, and not a second time. |
 | I remove the workspace of `feature/one`, and its pull request stays open. | The change stays, and loses its local head. No event says that it left. |
-| The pull request merges, and the workspace stays. | `PullRequestChanged`, with no number. The change keeps its local head. |
+| The pull request merges, and the workspace stays. | `PullRequestChanged`, with no number, and then `PullRequestMerged`, with the commit it was merged at. The change keeps its local head. |
 | The workspace and the pull request are both gone. | `ChangeLeft`. The days of `review.keep_marks` count from it. |
 | A pull request from a fork. | No change: its head branch is in another repository. [Forks](../open-questions.md#pull-requests-from-forks) are open. |
 
@@ -110,6 +110,9 @@ Review holds a **summary** of every open pull request that concerns me:
 - **Review holds open pull requests only.**
   A pull request that is merged or closed leaves with the next delivery of its forge.
   Its change stays for as long as a worktree has its branch.
+- **Review learns which pull requests were merged from the branches that my checkouts have**, whoever opened them: the number, the moment, and the commit the head was at, which is not the commit that merged it.
+  It says `PullRequestMerged` once for each, and the inbox does not show them.
+  [Archiving a workspace](workspaces.md#the-life-of-a-workspace) needs it.
 - **A summary is cheap.**
   It is what an item of the inbox needs.
   The description, the checks one by one and the timeline are [content](reviewing.md#content), read for the pull request I have open.
@@ -548,17 +551,19 @@ A feed is a stream: review follows it, and never asks it for a value.
 GitHub can tell only through webhooks, and komrade uses none.
 So GitHub's adapter asks, when something says that I look, and never by the clock.
 
-It asks through `komrade_github`, with the login that crate has, and with one GraphQL query.
+It asks through `komrade_github`, with the login that crate has, and with two GraphQL queries: one for the open pull requests that concern me, and one for what was merged.
 
 | Event | It asks |
 |---|---|
 | The inbox gets its first follower: HQ opens | Which open pull requests I opened, and which ask for my review. |
 | The window of HQ comes to the front | The same. The app sends `refresh` for it. |
-| A change gets its first follower: I select its row | The same, unless a round runs: a round brings that pull request with every other one. |
+| A change gets its first follower: I select its row | The same, unless a round runs: a round brings that pull request with every other one. What was merged is not asked. |
 | I press refresh | Everything above, for what is followed. |
+| A checkout has a branch that it had not before, while the feed works | What was merged from that branch. |
+| Something I do needs to know it, as archiving a workspace does | What was merged from that one branch, at once, also while the feed rests. |
 
 Asking for the pull requests that concern me is one **round**, and a round ends with one delivery of the whole set.
-A round is one query, which asks for two lists, and for each pull request on them whole:
+A round starts with one query, which asks for two lists, and for each pull request on them whole:
 
 | List | Holds |
 |---|---|
@@ -571,6 +576,15 @@ A round is one query, which asks for two lists, and for each pull request on the
   What I opened is read first.
 - **A round reads everything again.**
   The feed holds nothing between two rounds: a pull request that left both lists, or that is not open any more, is not in the next delivery.
+- **After its delivery, a round asks what was merged**, unless it runs only because I select a row: from each branch that a checkout has, that has no open pull request, and that review knows of no merge of at the commit it is at.
+  They are asked by their names, 50 in one query, and the newest ten merged pull requests of each are read.
+  So a merge is found that happened while the daemon was off, or before komrade knew the branch.
+  A merge that is older than those is not known, and nothing is ever taken for merged that was not found.
+  A repository that is not there, or that my login cannot see, has no answer, and the other branches have theirs.
+  The default branch of a repository is not asked after, once an answer said which it is.
+  With no such branch there is no such query.
+  A feed that rests asks after one branch alone, when something I do needs to know it.
+  Without an answer the delivery stands, and the next round asks again.
 - **An event while a round runs starts no second round**, and a feed that is told to rest gives its round up.
 - **Why not REST with conditional requests**: GitHub tags no answer of its search with an `ETag`, so the lists would be read each time anyway, and each pull request and its checks would be a request of their own.
   [Where review gets its data](../architecture/sources.md#what-github-answers) has what was found.
@@ -587,6 +601,9 @@ sequenceDiagram
   A->>G: one query: what I opened, and what asks for my review?
   G-->>A: both lists, each pull request whole
   A->>R: Delivered, the whole set
+  A->>G: what was merged from these branches?
+  G-->>A: the newest of each
+  A->>R: MergesFound
   Note over Q,G: Nothing is asked while nothing happens.<br/>The inbox says: GitHub · as of 14:02
   Q->>R: refresh: the window came to the front
   R->>A: ask now
@@ -686,12 +703,14 @@ What a forge last said about the pull requests that concern me.
 | **Root** | `KnownPullRequests` |
 | **Identifier** | A `ForgeHost`: the host of the forge, in lowercase. |
 | **Entities** | None. |
-| **Value objects** | `PullRequestSummary` for every open pull request, the instant of the delivery, and how the last question ended. |
+| **Value objects** | `PullRequestSummary` for every open pull request, the instant of the delivery, and how the last question ended. `KnownMerges` for each branch that a pull request was merged from: the merged ones, and since when no checkout has the branch. |
 | **Store** | `KnownPullRequestsStore`: load every root, save one root, remove one root. |
 
 Invariants:
 
-- It holds one delivery, whole: a delivery replaces everything it held.
+- It holds one delivery, whole: a delivery replaces every open pull request it held.
+- What it holds of the merges of a branch is what every answer named: the last 20 to merge, and each one that a checkout is at. No delivery changes it.
+- The merges of a branch go 30 days after the last checkout of it is gone, counted from the first statement without it.
 - A pull request number is there once for each repository.
 - Every summary is of a repository of this forge.
 

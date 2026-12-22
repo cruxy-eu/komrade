@@ -1,7 +1,7 @@
 //! Scenarios that hand the feed what it is told and what GitHub answers, and compare what it asks and delivers.
 
 use chrono::{TimeDelta, TimeZone};
-use komrade_github::{CommitChecks, Cursor, ListPage, RepositoryName};
+use komrade_github::{CommitChecks, Cursor, ListPage, MergedPullRequest, RepositoryName};
 use komrade_review::{
     BranchName, Checks, CommitId, FetchSource, PullRequestNumber, PullRequestSummary,
 };
@@ -603,4 +603,220 @@ fn a_review_screen_asks_github_also_while_the_feed_rests_and_not_while_github_as
         feed.handle(looking_at(&github, &[4, 5, 6]), github.at(10)),
         [first_question(2)]
     );
+}
+
+/// The change of `branch` of `acme/widgets`.
+fn change(branch: &str) -> ChangeId {
+    ChangeId {
+        repository: "github.com/acme/widgets".parse().unwrap(),
+        branch: BranchName::new(branch).unwrap(),
+    }
+}
+
+/// Both lists, whole, with `opened` on the first one, as the answer to `question`.
+fn lists(question: u64, opened: Vec<OpenPullRequest>) -> Event {
+    Event::Answered {
+        question,
+        answer: Ok(FoundPullRequests {
+            opened: the_whole_list(opened),
+            asking_review: the_whole_list(Vec::new()),
+        }),
+    }
+}
+
+/// The branches that the effects ask after, and the number of that question.
+fn asks_after(effects: &[Effect]) -> Option<(u64, Vec<String>)> {
+    effects.iter().find_map(|effect| match effect {
+        Effect::AskForMerges { question, branches } => Some((
+            *question,
+            branches.iter().map(|it| it.branch.clone()).collect(),
+        )),
+        _ => None,
+    })
+}
+
+#[test]
+fn a_round_ends_with_one_question_about_the_branches_that_have_no_open_pull_request() {
+    let github = GitHub::new();
+    let widgets = github.widgets();
+    let mut feed = Feed::new(GitHubFeedConfig::new(github.host()));
+    let branches = BTreeSet::from([change("feature/4"), change("feature/5")]);
+
+    assert_eq!(
+        feed.handle(Event::LookForMerges(branches), github.at(0)),
+        [],
+        "a feed that rests asks nothing"
+    );
+    feed.handle(Event::Work, github.at(0));
+    let delivered = feed.handle(
+        lists(1, vec![github.pull_request(&widgets, 4)]),
+        github.at(0),
+    );
+
+    assert!(matches!(delivered[0], Effect::Deliver(_)));
+    assert_eq!(asks_after(&delivered), Some((2, vec!["feature/5".into()])));
+
+    let answered = feed.handle(
+        Event::MergesAnswered {
+            question: 2,
+            answer: Ok(vec![MergedBranch {
+                branch: HeadBranch {
+                    repository: widgets,
+                    branch: "feature/5".into(),
+                },
+                default_branch: None,
+                pull_requests: vec![MergedPullRequest {
+                    number: 5,
+                    head_commit: HEAD.into(),
+                    merged_at: github.at(-1),
+                }],
+            }]),
+        },
+        github.at(0),
+    );
+
+    assert_eq!(
+        answered,
+        [Effect::DeliverMerges(MergesFound {
+            host: github.host(),
+            branches: vec![komrade_review::MergedBranch {
+                change: change("feature/5"),
+                pull_requests: vec![komrade_review::MergedPullRequest {
+                    number: PullRequestNumber::new(5).unwrap(),
+                    head: CommitId::new(HEAD).unwrap(),
+                    at: github.at(-1),
+                }],
+            }],
+        })]
+    );
+}
+
+#[test]
+fn a_branch_that_joins_is_asked_after_alone_and_many_are_asked_after_in_turns() {
+    let github = GitHub::new();
+    let mut feed = Feed::new(GitHubFeedConfig::new(github.host()));
+    feed.handle(Event::Work, github.at(0));
+    let nothing_to_look_for = feed.handle(lists(1, Vec::new()), github.at(0));
+    assert_eq!(asks_after(&nothing_to_look_for), None);
+
+    let first = BTreeSet::from([change("a")]);
+    let joined = feed.handle(Event::LookForMerges(first.clone()), github.at(1));
+    assert_eq!(asks_after(&joined), Some((2, vec!["a".into()])));
+
+    let many: BTreeSet<ChangeId> = (0..=BRANCHES_PER_QUESTION)
+        .map(|number| change(&format!("b{number:02}")))
+        .chain(first)
+        .collect();
+    let while_asking = feed.handle(Event::LookForMerges(many), github.at(1));
+    assert_eq!(while_asking, [], "one question at a time");
+    let answered = |question| Event::MergesAnswered {
+        question,
+        answer: Ok(Vec::new()),
+    };
+    let (question, branches) = asks_after(&feed.handle(answered(2), github.at(1))).unwrap();
+    assert_eq!(branches.len(), BRANCHES_PER_QUESTION);
+    let (question, branches) = asks_after(&feed.handle(answered(question), github.at(1))).unwrap();
+    assert_eq!(branches, [format!("b{BRANCHES_PER_QUESTION}")]);
+    assert_eq!(
+        asks_after(&feed.handle(answered(question), github.at(1))),
+        None
+    );
+}
+
+#[test]
+fn without_an_answer_about_merges_the_delivery_stands_and_the_next_round_asks_again() {
+    let github = GitHub::new();
+    let mut feed = Feed::new(GitHubFeedConfig::new(github.host()));
+    feed.handle(
+        Event::LookForMerges(BTreeSet::from([change("a")])),
+        github.at(0),
+    );
+    feed.handle(Event::Work, github.at(0));
+    feed.handle(lists(1, Vec::new()), github.at(0));
+
+    let failed = feed.handle(
+        Event::MergesAnswered {
+            question: 2,
+            answer: Err(AskError::Unreachable {
+                reason: "the network is down".into(),
+            }),
+        },
+        github.at(0),
+    );
+    feed.handle(Event::AskNow, github.at(1));
+    let next_round = feed.handle(lists(3, Vec::new()), github.at(1));
+
+    assert_eq!(failed, []);
+    assert_eq!(asks_after(&next_round), Some((4, vec!["a".into()])));
+
+    feed.handle(Event::Rest, github.at(2));
+    let after_resting = feed.handle(
+        Event::MergesAnswered {
+            question: 4,
+            answer: Ok(Vec::new()),
+        },
+        github.at(2),
+    );
+    assert_eq!(after_resting, []);
+}
+
+#[test]
+fn looking_at_a_pull_request_asks_nothing_about_merges_unless_a_refresh_joins_its_round() {
+    let github = GitHub::new();
+    let widgets = github.widgets();
+    let look_at = |number| {
+        Event::LookAt(BTreeSet::from([github
+            .summary(&widgets, number, Concern::OpenedByMe)
+            .id()]))
+    };
+    let mut feed = Feed::new(GitHubFeedConfig::new(github.host()));
+    feed.handle(
+        Event::LookForMerges(BTreeSet::from([change("a")])),
+        github.at(0),
+    );
+
+    feed.handle(look_at(4), github.at(0));
+    let looked = feed.handle(lists(1, Vec::new()), github.at(0));
+    feed.handle(look_at(5), github.at(1));
+    feed.handle(Event::AskNow, github.at(1));
+    let refreshed = feed.handle(lists(2, Vec::new()), github.at(1));
+
+    assert!(matches!(looked[..], [Effect::Deliver(_)]), "{looked:?}");
+    assert_eq!(asks_after(&refreshed), Some((3, vec!["a".into()])));
+}
+
+#[test]
+fn the_default_branch_is_not_asked_after_once_github_named_it() {
+    let github = GitHub::new();
+    let mut feed = Feed::new(GitHubFeedConfig::new(github.host()));
+    feed.handle(
+        Event::LookForMerges(BTreeSet::from([change("a"), change("main")])),
+        github.at(0),
+    );
+    feed.handle(Event::Work, github.at(0));
+    let first = feed.handle(lists(1, Vec::new()), github.at(0));
+    let answer = Ok(vec![MergedBranch {
+        branch: HeadBranch {
+            repository: github.widgets(),
+            branch: "a".into(),
+        },
+        default_branch: Some("main".into()),
+        pull_requests: Vec::new(),
+    }]);
+    feed.handle(
+        Event::MergesAnswered {
+            question: 2,
+            answer,
+        },
+        github.at(0),
+    );
+
+    feed.handle(Event::AskNow, github.at(1));
+    let second = feed.handle(lists(3, Vec::new()), github.at(1));
+
+    assert_eq!(
+        asks_after(&first),
+        Some((2, vec!["a".into(), "main".into()]))
+    );
+    assert_eq!(asks_after(&second), Some((4, vec!["a".into()])));
 }

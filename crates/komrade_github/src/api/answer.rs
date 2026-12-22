@@ -5,6 +5,7 @@ use std::time::Duration;
 use chrono::{DateTime, TimeDelta, Utc};
 use exn::{Exn, ResultExt};
 use serde::Deserialize;
+use serde::de::DeserializeOwned;
 
 use super::{
     AskError, CommitChecks, Cursor, FoundPullRequests, ListPage, OpenPullRequest, Pages,
@@ -46,8 +47,8 @@ const RATE_LIMITED: &str = "RATE_LIMITED";
 
 /// The body of an answer to a GraphQL query.
 #[derive(Deserialize)]
-struct Body {
-    data: Option<Data>,
+struct Body<T> {
+    data: Option<T>,
     #[serde(default)]
     errors: Vec<GraphError>,
 }
@@ -151,17 +152,38 @@ struct Count {
 
 impl Response {
     /// What this answer says to the question for `pages`, read at `now`.
-    ///
-    /// GitHub says how long to wait in one of three ways, and they are read in its order:
-    /// a `Retry-After`, a rate limit that ran out with the moment it is reset,
-    /// and a refusal that names a rate limit and no time, which asks for `wait_when_unsaid`.
-    /// It refuses with a status, and also with the status `200` and an error in place of the data.
     pub(crate) fn read(
         &self,
         pages: &Pages,
         now: DateTime<Utc>,
         wait_when_unsaid: Duration,
     ) -> exn::Result<FoundPullRequests, AskError> {
+        let (data, messages) = self.data::<Data>(now, wait_when_unsaid)?;
+        let page = |asked: bool, list: Option<List>| match (asked, list) {
+            (false, _) => Ok(None),
+            (true, Some(list)) => list_page(list).or_raise(unreadable).map(Some),
+            (true, None) => Err(Exn::new(UnreadableBody::ListMissing {
+                messages: messages.join("; "),
+            })
+            .raise(unreadable())),
+        };
+        Ok(FoundPullRequests {
+            opened: page(pages.opened.is_some(), data.opened)?,
+            asking_review: page(pages.asking_review.is_some(), data.asking)?,
+        })
+    }
+
+    /// The data of this answer, read at `now`, and what GitHub said went wrong next to it.
+    ///
+    /// GitHub says how long to wait in one of three ways, and they are read in its order:
+    /// a `Retry-After`, a rate limit that ran out with the moment it is reset,
+    /// and a refusal that names a rate limit and no time, which asks for `wait_when_unsaid`.
+    /// It refuses with a status, and also with the status `200` and an error in place of the data.
+    pub(crate) fn data<T: DeserializeOwned>(
+        &self,
+        now: DateTime<Utc>,
+        wait_when_unsaid: Duration,
+    ) -> exn::Result<(T, Vec<String>), AskError> {
         match self.status {
             status if (200..300).contains(&status) => {}
             UNAUTHORIZED => return Err(Exn::new(AskError::NotSignedIn)),
@@ -176,44 +198,27 @@ impl Response {
             }
             status => return Err(Exn::new(answered(status))),
         }
-        let unreadable = || AskError::Unreachable {
-            reason: "GitHub's answer could not be read".into(),
-        };
-        let body: Body = serde_json::from_slice(&self.body)
+        let body: Body<T> = serde_json::from_slice(&self.body)
             .or_raise(|| UnreadableBody::NotTheJson)
             .or_raise(unreadable)?;
-        let messages = || {
-            let messages: Vec<&str> = body
-                .errors
-                .iter()
-                .map(|error| error.message.as_str())
-                .collect();
-            messages.join("; ")
-        };
+        let messages: Vec<String> = body
+            .errors
+            .iter()
+            .map(|error| error.message.clone())
+            .collect();
         let Some(data) = body.data else {
             let refused_for_a_limit = body.errors.iter().any(GraphError::names_a_rate_limit);
             if let Some(wait) = self.wait(now, wait_when_unsaid, refused_for_a_limit) {
                 return Err(Exn::new(wait));
             }
             return Err(Exn::new(UnreadableBody::Refused {
-                messages: messages(),
+                messages: messages.join("; "),
             })
             .raise(AskError::Unreachable {
                 reason: "GitHub refused the question".into(),
             }));
         };
-        let page = |asked: bool, list: Option<List>| match (asked, list) {
-            (false, _) => Ok(None),
-            (true, Some(list)) => list_page(list).or_raise(unreadable).map(Some),
-            (true, None) => Err(Exn::new(UnreadableBody::ListMissing {
-                messages: messages(),
-            })
-            .raise(unreadable())),
-        };
-        Ok(FoundPullRequests {
-            opened: page(pages.opened.is_some(), data.opened)?,
-            asking_review: page(pages.asking_review.is_some(), data.asking)?,
-        })
+        Ok((data, messages))
     }
 
     /// Until when GitHub asks to wait, when it does.
@@ -236,6 +241,12 @@ impl Response {
         refused_for_a_limit.then(|| AskError::AskedToWait {
             until: now + wait_when_unsaid,
         })
+    }
+}
+
+fn unreadable() -> AskError {
+    AskError::Unreachable {
+        reason: "GitHub's answer could not be read".into(),
     }
 }
 

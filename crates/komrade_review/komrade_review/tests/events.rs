@@ -123,7 +123,7 @@ fn a_checkout_that_goes_while_its_pull_request_stays_says_nothing_and_the_change
     );
 
     let without_the_checkout = review.handle(scene.stated(2, Vec::new()), scene.at(2));
-    assert_eq!(without_the_checkout, []);
+    assert_eq!(emitted(without_the_checkout), []);
     assert!(
         review.content(&one, ChangeHead::Pushed).is_some(),
         "its forge still has it"

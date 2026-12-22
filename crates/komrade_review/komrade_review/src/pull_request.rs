@@ -2,6 +2,7 @@
 
 use komrade_kernel::Repository;
 
+use crate::change::ChangeId;
 use crate::vocabulary::{BranchName, CommitId, ForgeHost, PullRequestNumber, Timestamp};
 
 /// A pull request, by its repository and its number there.
@@ -88,6 +89,58 @@ pub struct Checks {
     pub passed: u32,
     pub failed: u32,
     pub running: u32,
+}
+
+/// What a feed brings.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FeedNews {
+    /// Every open pull request that concerns me on the forge.
+    PullRequests(Delivery),
+    /// What was merged from the branches that the feed was asked to look for.
+    Merges(MergesFound),
+}
+
+/// A pull request that its forge says was merged.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MergedPullRequest {
+    pub number: PullRequestNumber,
+    /// The commit its head was at when it was merged, and not the commit that merged it: a squash makes another one.
+    /// A forge must not move it when the branch is pushed to after the merge: work that no one merged would count as
+    /// merged.
+    pub head: CommitId,
+    /// When it was merged.
+    pub at: Timestamp,
+}
+
+/// The pull requests that were merged from the branch of one change, in the repository that the change is in.
+///
+/// There can be several: a branch that merged into two others, or a name that was used again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MergedBranch {
+    pub change: ChangeId,
+    pub pull_requests: Vec<MergedPullRequest>,
+}
+
+impl MergedBranch {
+    /// The pull request that was merged with its head at exactly `commit`. Work that was committed after it is in none.
+    ///
+    /// `None` says that no such merge is known, and not that there is none: a feed brings the newest ones of a
+    /// branch, and an older one may be missing.
+    pub fn at(&self, commit: &CommitId) -> Option<&MergedPullRequest> {
+        self.pull_requests
+            .iter()
+            .find(|pull_request| pull_request.head == *commit)
+    }
+}
+
+/// What the forge of `host` says was merged from some branches.
+///
+/// It names each branch that the forge answered for, also when nothing was merged from it, and says nothing of any
+/// other. Review adds it to what it knows of that branch.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MergesFound {
+    pub host: ForgeHost,
+    pub branches: Vec<MergedBranch>,
 }
 
 /// One delivery of a feed: every open pull request that concerns me on one forge, as the forge has them now.

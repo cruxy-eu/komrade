@@ -10,9 +10,9 @@
 mod api;
 
 pub use api::{
-    AskError, CommitChecks, Cursor, FoundPullRequests, GitHubApi, GitHubClient, GitHubClientConfig,
-    GitHubClientError, ListPage, OpenPullRequest, PAGE_SIZE, Page, Pages, RepositoryName,
-    StackPlace,
+    AskError, BRANCHES_PER_QUESTION, CommitChecks, Cursor, FoundPullRequests, GitHubApi,
+    GitHubClient, GitHubClientConfig, GitHubClientError, HeadBranch, ListPage, MergedBranch,
+    MergedPullRequest, OpenPullRequest, PAGE_SIZE, Page, Pages, RepositoryName, StackPlace,
 };
 
 use serde::Deserialize;

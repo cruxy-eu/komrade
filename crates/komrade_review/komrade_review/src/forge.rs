@@ -1,13 +1,14 @@
 //! What review holds of each forge: the pull requests it last delivered, and how current that is.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use komrade_kernel::Repository;
 
+use crate::change::ChangeId;
 use crate::contracts::FeedError;
-use crate::pull_request::PullRequestSummary;
+use crate::pull_request::{MergedBranch, MergedPullRequest, PullRequestSummary};
 use crate::source::SourceStatus;
-use crate::vocabulary::{ForgeHost, PullRequestNumber, Timestamp};
+use crate::vocabulary::{CommitId, ForgeHost, PullRequestNumber, Timestamp};
 
 /// What one forge last said of the pull requests that concern me, and how the last question to it ended.
 ///
@@ -16,11 +17,20 @@ use crate::vocabulary::{ForgeHost, PullRequestNumber, Timestamp};
 /// still shows what it last said, as of the moment it said it.
 ///
 /// It holds one delivery, whole, each pull request once, and none of a repository on another host.
+/// Next to it, it holds what was merged from the branches that checkouts have, which no delivery names any more.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KnownPullRequests {
     host: ForgeHost,
     pull_requests: BTreeMap<(Repository, PullRequestNumber), PullRequestSummary>,
     status: SourceStatus,
+    merges: BTreeMap<ChangeId, KnownMerges>,
+}
+
+/// What was merged from one branch, and since when no checkout has the branch, while none does.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KnownMerges {
+    pub branch: MergedBranch,
+    pub gone_since: Option<Timestamp>,
 }
 
 impl KnownPullRequests {
@@ -37,9 +47,100 @@ impl KnownPullRequests {
             host,
             pull_requests: BTreeMap::new(),
             status,
+            merges: BTreeMap::new(),
         };
         known.hold(pull_requests);
         known
+    }
+
+    /// The same root, with what was merged from these branches, as it was kept.
+    #[must_use]
+    pub fn with_merges(mut self, merges: impl IntoIterator<Item = KnownMerges>) -> Self {
+        self.merges = merges
+            .into_iter()
+            .filter(|known| ForgeHost::of(&known.branch.change.repository) == self.host)
+            .map(|known| (known.branch.change.clone(), known))
+            .collect();
+        self
+    }
+
+    /// What was merged from each branch that anything was merged from, by repository and then by branch.
+    pub fn merges(&self) -> impl Iterator<Item = &KnownMerges> {
+        self.merges.values()
+    }
+
+    /// What was merged from the branch of `change`, when anything was.
+    pub(crate) fn merged_from(&self, change: &ChangeId) -> Option<&MergedBranch> {
+        self.merges.get(change).map(|known| &known.branch)
+    }
+
+    /// The most merged pull requests kept of one branch, next to those that a checkout is at.
+    pub const KEPT_MERGES: usize = 20;
+
+    /// The forge named pull requests that were merged from `branch`. What was held of it stays: a forge names the
+    /// newest ones alone, and a merge is never taken back.
+    ///
+    /// The last [`KEPT_MERGES`](Self::KEPT_MERGES) to merge are kept, and every one that was merged at one of
+    /// `checked_out`, the commits that checkouts of the branch are at.
+    /// Returns what is kept and was not held before.
+    pub(crate) fn found(
+        &mut self,
+        branch: MergedBranch,
+        checked_out: &BTreeSet<CommitId>,
+    ) -> Vec<MergedPullRequest> {
+        if ForgeHost::of(&branch.change.repository) != self.host {
+            return Vec::new();
+        }
+        let held = self
+            .merges
+            .remove(&branch.change)
+            .map(|known| known.branch.pull_requests)
+            .unwrap_or_default();
+        let is_held = |found: &MergedPullRequest| held.iter().any(|it| it.number == found.number);
+        let mut kept = held.clone();
+        kept.extend(
+            branch
+                .pull_requests
+                .into_iter()
+                .filter(|found| !is_held(found)),
+        );
+        kept.sort_by_key(|merged| std::cmp::Reverse((merged.at, merged.number)));
+        let mut newer = 0;
+        kept.retain(|merged| {
+            newer += 1;
+            newer <= Self::KEPT_MERGES || checked_out.contains(&merged.head)
+        });
+        let learned = kept.iter().filter(|it| !is_held(it)).cloned().collect();
+        if !kept.is_empty() {
+            self.merges.insert(
+                branch.change.clone(),
+                KnownMerges {
+                    branch: MergedBranch {
+                        change: branch.change,
+                        pull_requests: kept,
+                    },
+                    gone_since: None,
+                },
+            );
+        }
+        learned
+    }
+
+    /// Checkouts have `branches`, and no other: notes since when each other one is gone, and lets go of what was
+    /// merged from one that has been gone for `keep`.
+    pub(crate) fn follow_checkouts(
+        &mut self,
+        branches: &BTreeSet<ChangeId>,
+        keep: chrono::TimeDelta,
+        now: Timestamp,
+    ) {
+        self.merges.retain(|change, known| {
+            if branches.contains(change) {
+                known.gone_since = None;
+                return true;
+            }
+            *known.gone_since.get_or_insert(now) + keep > now
+        });
     }
 
     /// A forge that has said nothing, in this run or in one before it.

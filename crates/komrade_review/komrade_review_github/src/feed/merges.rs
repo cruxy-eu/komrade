@@ -1,0 +1,54 @@
+//! The branches that review looks for merges of, and what GitHub says of them, in the words of each.
+
+use komrade_github::{HeadBranch, RepositoryName};
+use komrade_review::{
+    BranchName, ChangeId, CommitId, ForgeHost, MergedBranch, MergedPullRequest, PullRequestNumber,
+};
+
+/// The branch of `change`, as GitHub names it.
+pub(crate) fn head_branch(change: &ChangeId) -> HeadBranch {
+    HeadBranch {
+        repository: RepositoryName {
+            owner: change.repository.owner().to_owned(),
+            name: change.repository.name().to_owned(),
+        },
+        branch: change.branch.as_str().to_owned(),
+    }
+}
+
+/// The default branch of the repository that `found` is about, as review names it, when GitHub said which it is.
+pub(crate) fn default_branch(
+    host: &ForgeHost,
+    found: &komrade_github::MergedBranch,
+) -> Option<ChangeId> {
+    Some(ChangeId {
+        repository: format!("{host}/{}", found.branch.repository).parse().ok()?,
+        branch: BranchName::new(found.default_branch.as_deref()?).ok()?,
+    })
+}
+
+/// What was merged from a branch on the forge of `host`.
+/// It is `None` when GitHub names something that review has no word for.
+pub(crate) fn merged_branch(
+    host: &ForgeHost,
+    found: &komrade_github::MergedBranch,
+) -> Option<MergedBranch> {
+    let pull_requests = found
+        .pull_requests
+        .iter()
+        .map(|merged| {
+            Some(MergedPullRequest {
+                number: PullRequestNumber::new(merged.number).ok()?,
+                head: CommitId::new(&merged.head_commit).ok()?,
+                at: merged.merged_at,
+            })
+        })
+        .collect::<Option<_>>()?;
+    Some(MergedBranch {
+        change: ChangeId {
+            repository: format!("{host}/{}", found.branch.repository).parse().ok()?,
+            branch: BranchName::new(&found.branch.branch).ok()?,
+        },
+        pull_requests,
+    })
+}

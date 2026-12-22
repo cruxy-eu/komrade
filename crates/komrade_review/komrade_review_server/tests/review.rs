@@ -10,8 +10,8 @@ use komrade_control_server::{ControlPlane, ControlServer, ControlServerConfigura
 use komrade_kernel::{Repository, SessionId};
 use komrade_review::{
     BranchName, ChangeDiff, ChangeId, Checks, Commit, CommitId, CommitRange, Concern, FeedError,
-    FetchSource, ForgeHost, PullRequestNumber, PullRequestSummary, ReviewEvent, SourceId,
-    Timestamp,
+    FetchSource, ForgeHost, MergedBranch, MergedPullRequest, PullRequestNumber, PullRequestSummary,
+    ReviewEvent, SourceId, Timestamp,
 };
 use komrade_review_client::{self as wire, InboxStream, ReviewClient};
 use komrade_review_inbox::{Attachment, GroupId, RowId, RowsStated, StatedGroup, StatedRow};
@@ -95,6 +95,7 @@ impl Memory {
 
 /// Review on a control server of its own, on a Unix socket in a directory of the test's own.
 struct Served {
+    review: ReviewServer,
     server: ControlServer,
     events: ReviewEvents,
     client: ReviewClient,
@@ -109,10 +110,11 @@ impl Served {
         let mut plane = ControlPlane::new(ControlServerConfiguration::default());
         plane.mount(review.clone()).unwrap();
         plane.mount_subject(review.inboxes()).unwrap();
-        plane.mount_subject(review).unwrap();
+        plane.mount_subject(review.clone()).unwrap();
         let server = ControlServer::start(plane, UnixListener::bind(&socket).unwrap());
         let control = ControlClient::new(ControlClientConfiguration::new(socket)).unwrap();
         Self {
+            review,
             server,
             events,
             client: ReviewClient::new(control),
@@ -559,6 +561,61 @@ async fn review_that_starts_again_opens_with_what_its_forge_last_delivered_as_of
     ));
     assert_eq!(follower.inbox.sources[1], forge_in_the_run_before);
     served.server.stop().await;
+}
+
+#[tokio::test]
+async fn a_merge_that_the_forge_tells_is_an_event_and_is_known_to_the_next_run() {
+    let stores = MemoryStores::new();
+    let change = ChangeId {
+        repository: widgets(),
+        branch: BranchName::new(BRANCH).unwrap(),
+    };
+    let merged = MergedPullRequest {
+        number: PullRequestNumber::new(NUMBER).unwrap(),
+        head: CommitId::new(HEAD).unwrap(),
+        at: at(1),
+    };
+    let feed = MemoryFeed::new(forge(), []);
+    feed.merge(change.clone(), merged.clone());
+    let rows = MemoryRows::new(stated(0, vec![worktree()]));
+    let mut served = Served::start(Memory::of(&rows, &feed).with_stores(&stores)).await;
+    let _follower = Follower::follow(&served.client).await;
+
+    let told = loop {
+        let event = served.events.next().await.expect("review runs");
+        if matches!(event, ReviewEvent::PullRequestMerged { .. }) {
+            break event;
+        }
+    };
+    let known = [MergedBranch {
+        change: change.clone(),
+        pull_requests: vec![merged.clone()],
+    }];
+    assert_eq!(
+        told,
+        ReviewEvent::PullRequestMerged {
+            change,
+            pull_request: merged.number,
+            head: merged.head.clone(),
+            at: merged.at,
+        }
+    );
+    assert_eq!(served.review.merges().await.as_deref(), Some(&known[..]));
+    served.server.stop().await;
+
+    let silent = MemoryFeed::silent(forge());
+    let next_run = Served::start(Memory::of(&rows, &silent).with_stores(&stores)).await;
+    assert_eq!(next_run.review.merges().await.as_deref(), Some(&known[..]));
+    let at_commit = async |commit: &str| {
+        let commit = CommitId::new(commit).unwrap();
+        next_run
+            .review
+            .merged_at(known[0].change.clone(), commit)
+            .await
+    };
+    assert_eq!(at_commit(HEAD).await, Some(merged));
+    assert_eq!(at_commit(NEXT_HEAD).await, None);
+    next_run.server.stop().await;
 }
 
 #[tokio::test]

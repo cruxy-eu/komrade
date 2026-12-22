@@ -1,0 +1,216 @@
+//! The question which pull requests of some branches were merged, and what its answer means.
+//!
+//! Each branch is one field of one query, under an alias, so many branches are one request.
+
+use std::collections::BTreeMap;
+use std::fmt::Write;
+
+use chrono::{DateTime, Utc};
+use serde::Deserialize;
+use serde_json::{Map, Value, json};
+
+use super::{HeadBranch, MergedBranch, MergedPullRequest};
+
+/// The question for `branches`: a query with one field for each, and the variables that name them.
+pub(super) fn question(branches: &[HeadBranch]) -> Value {
+    let mut parameters = String::new();
+    let mut fields = String::new();
+    let mut variables = Map::new();
+    for (at, branch) in branches.iter().enumerate() {
+        // Writing into a `String` does not fail.
+        let _ = write!(
+            parameters,
+            "$o{at}: String!, $n{at}: String!, $b{at}: String!, "
+        );
+        let _ = writeln!(
+            fields,
+            "  {}: repository(owner: $o{at}, name: $n{at}) {{ defaultBranchRef {{ name }} \
+             pullRequests(headRefName: $b{at}, {NEWEST}) {{ ...merged }} }}",
+            alias(at)
+        );
+        variables.insert(format!("o{at}"), json!(branch.repository.owner));
+        variables.insert(format!("n{at}"), json!(branch.repository.name));
+        variables.insert(format!("b{at}"), json!(branch.branch));
+    }
+    json!({
+        "query": format!("query ({parameters}) {{\n{fields}}}\n{MERGED}"),
+        "variables": variables,
+    })
+}
+
+fn alias(at: usize) -> String {
+    format!("branch{at}")
+}
+
+/// Which pull requests of a branch are read: a name such as `develop` can have had any number of them.
+const NEWEST: &str = "states: MERGED, first: 10, orderBy: { field: UPDATED_AT, direction: DESC }";
+
+/// What is read of each pull request.
+const MERGED: &str = "fragment merged on PullRequestConnection {
+  nodes {
+    number
+    state
+    headRefOid
+    isCrossRepository
+    mergedAt
+  }
+}";
+
+/// The data of an answer: each branch by its alias, and `null` for one of a repository that is not there, or that the
+/// login may not read.
+pub(super) type Data = BTreeMap<String, Option<Repository>>;
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Repository {
+    default_branch_ref: Option<Ref>,
+    pull_requests: PullRequests,
+}
+
+#[derive(Deserialize)]
+struct Ref {
+    name: String,
+}
+
+#[derive(Deserialize)]
+struct PullRequests {
+    nodes: Option<Vec<Option<Node>>>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Node {
+    number: u64,
+    state: String,
+    head_ref_oid: String,
+    is_cross_repository: bool,
+    merged_at: Option<DateTime<Utc>>,
+}
+
+/// What `data` says of each of `branches` that it answers.
+///
+/// A pull request from a fork has its branch in another repository, one of the same name, and is left out.
+pub(super) fn merged(branches: &[HeadBranch], mut data: Data) -> Vec<MergedBranch> {
+    const MERGED: &str = "MERGED";
+
+    branches
+        .iter()
+        .enumerate()
+        .filter_map(|(at, branch)| {
+            let found = data.remove(&alias(at))??;
+            let pull_requests = found
+                .pull_requests
+                .nodes?
+                .into_iter()
+                .flatten()
+                .filter(|node| node.state == MERGED && !node.is_cross_repository)
+                .filter_map(|node| {
+                    Some(MergedPullRequest {
+                        number: node.number,
+                        head_commit: node.head_ref_oid,
+                        merged_at: node.merged_at?,
+                    })
+                })
+                .collect();
+            Some(MergedBranch {
+                branch: branch.clone(),
+                default_branch: found.default_branch_ref.map(|found| found.name),
+                pull_requests,
+            })
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use chrono::TimeZone;
+
+    use super::super::RepositoryName;
+    use super::super::answer::Response;
+    use super::*;
+
+    fn branch(name: &str) -> HeadBranch {
+        HeadBranch {
+            repository: RepositoryName {
+                owner: "acme".into(),
+                name: "widgets".into(),
+            },
+            branch: name.into(),
+        }
+    }
+
+    #[test]
+    fn each_branch_is_a_field_of_one_query_and_is_named_in_the_variables_alone() {
+        let question = question(&[branch("feature/one"), branch("feature/two")]);
+        let query = question["query"].as_str().unwrap();
+
+        assert!(query.contains("branch0: repository(owner: $o0, name: $n0)"));
+        assert!(query.contains("pullRequests(headRefName: $b1, states: MERGED, first: 10"));
+        assert!(!query.contains("feature"));
+        assert_eq!(query.matches('{').count(), query.matches('}').count());
+        assert_eq!(
+            question["variables"],
+            json!({
+                "o0": "acme", "n0": "widgets", "b0": "feature/one",
+                "o1": "acme", "n1": "widgets", "b1": "feature/two",
+            })
+        );
+    }
+
+    #[test]
+    fn a_branch_has_what_was_merged_from_it_and_one_that_cannot_be_read_has_no_answer() {
+        let node = |number: u64, state: &str, from_fork: bool| {
+            json!({
+                "number": number,
+                "state": state,
+                "headRefOid": "1".repeat(40),
+                "isCrossRepository": from_fork,
+                "mergedAt": "2026-11-30T09:00:00Z",
+            })
+        };
+        let body = json!({
+            "data": {
+                "branch0": { "defaultBranchRef": { "name": "main" }, "pullRequests": { "nodes": [
+                    node(7, "MERGED", false), node(6, "MERGED", true), node(5, "CLOSED", false), null,
+                ] } },
+                "branch1": null,
+                "branch2": { "defaultBranchRef": null, "pullRequests": { "nodes": [] } },
+            },
+            "errors": [{
+                "type": "NOT_FOUND",
+                "message": "Could not resolve to a Repository with the name 'acme/widgets'.",
+            }],
+        });
+        let answer = Response {
+            status: 200,
+            body: body.to_string().into_bytes(),
+            ..Response::default()
+        };
+        let (data, messages) = answer
+            .data::<Data>(Utc::now(), std::time::Duration::from_secs(60))
+            .expect("one repository that is not there does not fail the others");
+        assert_eq!(messages.len(), 1);
+
+        let found = merged(&[branch("one"), branch("gone"), branch("two")], data);
+
+        assert_eq!(
+            found,
+            [
+                MergedBranch {
+                    branch: branch("one"),
+                    default_branch: Some("main".into()),
+                    pull_requests: vec![MergedPullRequest {
+                        number: 7,
+                        head_commit: "1".repeat(40),
+                        merged_at: Utc.with_ymd_and_hms(2026, 11, 30, 9, 0, 0).unwrap(),
+                    }],
+                },
+                MergedBranch {
+                    branch: branch("two"),
+                    default_branch: None,
+                    pull_requests: Vec::new(),
+                },
+            ]
+        );
+    }
+}

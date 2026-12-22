@@ -1,5 +1,6 @@
 //! GitHub's GraphQL API over one HTTP client, with the login of `gh`.
 
+use std::collections::BTreeSet;
 use std::time::Duration;
 
 use exn::{Exn, ResultExt};
@@ -9,7 +10,9 @@ use tokio::process::Command;
 use tokio::sync::Mutex;
 
 use super::answer::Response;
-use super::{AskError, Cursor, FoundPullRequests, GitHubApi, Page, Pages};
+use super::{
+    AskError, Cursor, FoundPullRequests, GitHubApi, HeadBranch, MergedBranch, Page, Pages, merged,
+};
 
 /// How [`GitHubClient`] reaches GitHub.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -51,9 +54,11 @@ pub struct GitHubClient {
     config: GitHubClientConfig,
     http: reqwest::Client,
     token: Mutex<Option<String>>,
+    /// What GitHub said went wrong with a part of an answer, so that each message is logged once.
+    logged: std::sync::Mutex<BTreeSet<String>>,
 }
 
-/// The one query: a page of each list of open pull requests that concern the login, each pull request whole.
+/// The query for the lists: a page of each list of open pull requests that concern the login, each pull request whole.
 const QUERY: &str = include_str!("pull_requests.graphql");
 
 /// What each list searches for. `@me` is the login of the token, and `user-review-requested` names no team.
@@ -80,6 +85,7 @@ impl GitHubClient {
             config,
             http,
             token: Mutex::new(None),
+            logged: std::sync::Mutex::default(),
         })
     }
 
@@ -117,32 +123,16 @@ fn unanswered(error: reqwest::Error) -> Exn<AskError> {
     })
 }
 
-impl GitHubApi for GitHubClient {
-    async fn pull_requests(&self, pages: &Pages) -> exn::Result<FoundPullRequests, AskError> {
+impl GitHubClient {
+    /// Sends GitHub `question`, and returns its answer as it arrived.
+    async fn post(&self, question: &serde_json::Value) -> exn::Result<Response, AskError> {
         let token = self.token().await?;
-        let (opened, asking) = (pages.opened.as_ref(), pages.asking_review.as_ref());
-        fn cursor(page: Option<&Page>) -> Option<&str> {
-            page?.after.as_ref().map(Cursor::as_str)
-        }
-        let question = json!({
-            "query": QUERY,
-            "variables": {
-                "opened": OPENED,
-                "asking": ASKING_REVIEW,
-                "withOpened": opened.is_some(),
-                "withAsking": asking.is_some(),
-                "firstOpened": opened.map(|page| page.first),
-                "firstAsking": asking.map(|page| page.first),
-                "afterOpened": cursor(opened),
-                "afterAsking": cursor(asking),
-            },
-        });
         let answered = self
             .http
             .post(format!("{}/graphql", self.config.api_url))
             .header(USER_AGENT, AGENT)
             .header(AUTHORIZATION, format!("Bearer {token}"))
-            .json(&question)
+            .json(question)
             .send()
             .await
             .map_err(unanswered)?;
@@ -161,10 +151,67 @@ impl GitHubApi for GitHubClient {
             body: Vec::new(),
         };
         response.body = answered.bytes().await.map_err(unanswered)?.to_vec();
-        let read = response.read(pages, chrono::Utc::now(), self.config.wait_when_unsaid);
+        Ok(response)
+    }
+
+    /// Logs what GitHub said went wrong with a part of an answer. The same is said each time that part is asked for.
+    fn log_once(&self, messages: Vec<String>) {
+        let mut logged = self
+            .logged
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        for message in messages {
+            if !logged.contains(&message) {
+                tracing::warn!(%message, "GitHub left out a part of its answer");
+                logged.insert(message);
+            }
+        }
+    }
+
+    /// `read` as it is, after letting go of the token when GitHub did not take it.
+    async fn checked<T>(&self, read: exn::Result<T, AskError>) -> exn::Result<T, AskError> {
         if matches!(&read, Err(error) if **error == AskError::NotSignedIn) {
             *self.token.lock().await = None;
         }
         read
+    }
+}
+
+impl GitHubApi for GitHubClient {
+    async fn pull_requests(&self, pages: &Pages) -> exn::Result<FoundPullRequests, AskError> {
+        let (opened, asking) = (pages.opened.as_ref(), pages.asking_review.as_ref());
+        fn cursor(page: Option<&Page>) -> Option<&str> {
+            page?.after.as_ref().map(Cursor::as_str)
+        }
+        let question = json!({
+            "query": QUERY,
+            "variables": {
+                "opened": OPENED,
+                "asking": ASKING_REVIEW,
+                "withOpened": opened.is_some(),
+                "withAsking": asking.is_some(),
+                "firstOpened": opened.map(|page| page.first),
+                "firstAsking": asking.map(|page| page.first),
+                "afterOpened": cursor(opened),
+                "afterAsking": cursor(asking),
+            },
+        });
+        let response = self.post(&question).await?;
+        self.checked(response.read(pages, chrono::Utc::now(), self.config.wait_when_unsaid))
+            .await
+    }
+
+    async fn merged_from(
+        &self,
+        branches: &[HeadBranch],
+    ) -> exn::Result<Vec<MergedBranch>, AskError> {
+        if branches.is_empty() {
+            return Ok(Vec::new());
+        }
+        let response = self.post(&merged::question(branches)).await?;
+        let read = response.data(chrono::Utc::now(), self.config.wait_when_unsaid);
+        let (data, messages) = self.checked(read).await?;
+        self.log_once(messages);
+        Ok(merged::merged(branches, data))
     }
 }
