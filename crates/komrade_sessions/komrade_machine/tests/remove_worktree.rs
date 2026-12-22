@@ -142,3 +142,27 @@ fn refuses_a_worktree_whose_submodule_has_unpushed_commits() {
     );
     assert!(path.join("lib/README.md").exists());
 }
+
+#[test]
+fn refuses_a_worktree_with_changes_in_a_submodule_that_git_ignores() {
+    let repo = TempRepo::new();
+    let client = repo.client().build();
+    let path = add_worktree_with_submodule(&repo, "ignored-lib");
+    let status = Command::new("git")
+        .args(["config", "submodule.lib.ignore", "all"])
+        .current_dir(&path)
+        .status()
+        .expect("Failed to run git config");
+    assert!(status.success());
+    std::fs::write(path.join("lib/README.md"), "local work\n").unwrap();
+
+    let err = client
+        .remove_worktree(&path, RemoveWorktreeOpts::default())
+        .unwrap_err();
+
+    assert!(
+        matches!(&*err, RemoveWorktreeError::UncommittedChanges),
+        "{err:?}"
+    );
+    assert!(path.join("lib/README.md").exists());
+}
