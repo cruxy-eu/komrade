@@ -15,12 +15,14 @@ pub(crate) fn request(operation: FleetOperation) -> Result<Request, Reply> {
             name,
             aliases,
             repositories,
+            default_repositories,
             hub,
             directory,
         }) => Request::DeclareFactory {
             name,
             aliases: aliases.into_iter().collect(),
             repositories: repositories.into_iter().collect(),
+            default_repositories: default_repositories.into_iter().collect(),
             hub,
             directory: factory_dir(directory).map_err(|(directory, reason)| {
                 Reply::of::<DeclareFactory>(Err(api::DeclareFactoryError::DirectoryUnusable {
@@ -33,12 +35,15 @@ pub(crate) fn request(operation: FleetOperation) -> Result<Request, Reply> {
             factory,
             aliases,
             repositories,
+            default_repositories,
             directory,
         }) => Request::ChangeFactory {
             factory,
             change: FactoryChange {
                 aliases: aliases.map(|aliases| aliases.into_iter().collect()),
                 repositories: repositories.map(|repositories| repositories.into_iter().collect()),
+                default_repositories: default_repositories
+                    .map(|repositories| repositories.into_iter().collect()),
                 directory: factory_dir(directory).map_err(|(directory, reason)| {
                     Reply::of::<ChangeFactory>(Err(api::ChangeFactoryError::DirectoryUnusable {
                         directory,
@@ -88,6 +93,11 @@ pub(crate) fn factory(fleet: &Fleet, factory: &fleet::Factory) -> api::Factory {
         name: factory.name().clone(),
         aliases: factory.aliases().iter().cloned().collect(),
         repositories: fleet.repositories_of(factory).into_iter().collect(),
+        default_repositories: factory
+            .default_repositories()
+            .iter()
+            .map(|named| named.repository().clone())
+            .collect(),
         hub: factory.hub().clone(),
         directory: fleet
             .directory()

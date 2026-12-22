@@ -192,7 +192,7 @@ A directory is kept as the path that every symbolic link in it leads to, so two 
 The daemon searches the directory of each factory for clones as it starts, and when a factory gets another directory, and the repositories it finds are live state, which nothing keeps.
 A clone that is made later is seen at the next start, until [A4](#a4-workspaces-the-core) has a machine state its worktrees.
 The picker, `komrade session`, review's rows and `repo-codes` still read `[projects]` as before, until steps A4 to A6 replace them.
-A machine's key, labels and capacity wait for [F1](#f1-one-trust-list) and [F3](#f3-machines-report-and-reconcile), who works a board for [E3](#e3-who-works-the-board), and the default set of a factory's repositories for [A4](#a4-workspaces-the-core).
+A machine's key, labels and capacity wait for [F1](#f1-one-trust-list) and [F3](#f3-machines-report-and-reconcile), and who works a board for [E3](#e3-who-works-the-board).
 The search finds each clone with its path and the repository of its `origin` (`FoundClone`), which A4 takes to learn the clones a machine has.
 
 Depends on: A2.
@@ -213,11 +213,11 @@ Delivers:
   In `komrade_kernel`, `FolderName`, and an [`Address`](architecture/addresses.md) that holds the folders of its workspace; in `komrade_session`, the name of a terminal with them.
 
 Built so far: adopting, archiving, removing and starting a workspace in the core, with the git adapter and the store.
-A workspace is started in clones that the machine has, and takes every repository of its factory when none is named.
+A workspace is started in clones that the machine has, and takes the [default set](domains/workspaces.md#factory) of its factory when none is named, or every repository of it when it has no such set.
 A repository that the machine lacks is [cloned](domains/workspaces.md#cloning-one) first, while other requests go on, from the URL it was named by, which the fleet directory keeps now.
 The `origin` of a clone on another machine is not known here until machines report theirs, in [F3](#f3-machines-report-and-reconcile).
 Its first session is my shell: an agent, a model and a brief come with [B1](#b1-hooks-and-status).
-Still to build: the default set of a factory, the side of the machine that makes what is missing after a restart, and moving the rest of the git parts out of `komrade_machine`.
+Still to build: setting the default set from the CLI, the side of the machine that makes what is missing after a restart, and moving the rest of the git parts out of `komrade_machine`.
 
 Depends on: A3.
 How a machine finds its clones is [settled](open-questions.md#finding-the-clones-a-machine-has).

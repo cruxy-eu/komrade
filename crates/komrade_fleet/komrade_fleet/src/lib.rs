@@ -34,6 +34,7 @@
 //!         name: FactoryName::new("kp").expect("a factory name"),
 //!         aliases: BTreeSet::new(),
 //!         repositories: NamedRepositories::default(),
+//!         default_repositories: NamedRepositories::default(),
 //!         hub: None,
 //!         directory: Some(kp.clone()),
 //!     },

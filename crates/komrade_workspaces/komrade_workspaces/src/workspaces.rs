@@ -105,6 +105,7 @@ pub enum End {
 struct Factory {
     directory: Option<PathBuf>,
     repositories: BTreeSet<NamedRepository>,
+    default_repositories: BTreeSet<NamedRepository>,
     kept: Kept,
 }
 
@@ -128,6 +129,9 @@ pub struct HubFactory {
     pub directory: Option<PathBuf>,
     /// The repositories that were named for it. Those of the clones found below its directory are its own too.
     pub repositories: BTreeSet<NamedRepository>,
+    /// Those that a new workspace takes when none is named, which are its own too. All of them when there are none
+    /// here.
+    pub default_repositories: BTreeSet<NamedRepository>,
 }
 
 /// What names a request, so the edge knows which answer is whose.
@@ -516,6 +520,7 @@ impl Workspaces {
             Factory {
                 directory: stated.directory,
                 repositories: stated.repositories,
+                default_repositories: stated.default_repositories,
                 kept: Kept::Loading,
             },
         );
@@ -915,6 +920,11 @@ impl Workspaces {
 }
 
 impl Factory {
+    /// Each repository that was named for it or for its default set.
+    fn named(&self) -> impl Iterator<Item = &NamedRepository> {
+        self.repositories.iter().chain(&self.default_repositories)
+    }
+
     /// Its workspaces, once they were read.
     fn loaded(&self) -> Option<&BTreeMap<WorkspaceAddress, Workspace>> {
         match &self.kept {

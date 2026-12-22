@@ -91,7 +91,7 @@ The fleet directory says who is where.
 | It holds | For each |
 |---|---|
 | Machines | Name, key, labels, capacity, and the [directory](workspaces.md#its-directory) of each factory on it, which that machine alone writes. |
-| Factories | The factory's [declaration](workspaces.md#factory), with its hub, and with the URL of each repository that I named by one, so that every machine [clones](workspaces.md#cloning-one) from it. |
+| Factories | The factory's [declaration](workspaces.md#factory), with its hub, with its default set, and with the URL of each repository that I named by one, so that every machine [clones](workspaces.md#cloning-one) from it. |
 | Komrades | The Komrade's declaration, with its home machine. |
 
 - **Every machine holds a copy.**

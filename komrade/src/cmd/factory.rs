@@ -176,6 +176,7 @@ pub async fn factory_add(args: FactoryAddArgs) -> Result<(), CmdError> {
         name: factory_name(&args.name)?,
         aliases: names(&args.aliases)?,
         repositories: repositories(&args.repositories)?,
+        default_repositories: Vec::new(),
         hub: args
             .hub
             .as_deref()
@@ -222,6 +223,7 @@ pub async fn factory_set(args: FactorySetArgs) -> Result<(), CmdError> {
         factory: factory_name(&args.factory)?,
         aliases,
         repositories,
+        default_repositories: None,
         directory,
     };
     let (fleet, socket) = fleet(args.daemon.socket)?;
@@ -295,6 +297,7 @@ mod tests {
             name: FactoryName::new("kp").unwrap(),
             aliases: vec![],
             repositories: vec![],
+            default_repositories: vec![],
             hub: MachineName::new("laptop").unwrap(),
             directory: None,
         };

@@ -90,6 +90,7 @@ fn hub(workspaces: Vec<Workspace>, retired: &[&str], worktrees: Vec<FoundWorktre
                 name: kp(),
                 directory: Some("/git/kp".into()),
                 repositories: BTreeSet::new(),
+                default_repositories: BTreeSet::new(),
             },
         },
     );
@@ -814,6 +815,7 @@ fn kp_on(named: &[&str]) -> Input {
                 .iter()
                 .map(|text| text.parse::<NamedRepository>().expect("a repository"))
                 .collect(),
+            default_repositories: BTreeSet::new(),
         },
     }
 }
@@ -1058,6 +1060,7 @@ fn a_workspace_that_waited_for_a_clone_is_looked_at_anew() {
                 name: kp(),
                 directory: Some("/work".into()),
                 repositories: BTreeSet::new(),
+                default_repositories: BTreeSet::new(),
             },
         },
     );
@@ -1294,5 +1297,66 @@ fn two_repositories_whose_clones_would_have_one_directory_are_refused() {
         StartWorkspaceError::SameDirectory {
             name: "github".into()
         }
+    );
+}
+
+#[test]
+fn a_workspace_takes_the_default_set_when_no_repository_is_named() {
+    let touched = |default_set: &[&str], named: &[&str]| {
+        let docs = clone("/git/kp/docs", DOCS);
+        let mut hub = hub(vec![], &[], vec![clone("/git/kp/main", PLATFORM), docs]);
+        hears(
+            &mut hub,
+            Input::FactoryStated {
+                factory: HubFactory {
+                    name: kp(),
+                    directory: Some("/git/kp".into()),
+                    repositories: BTreeSet::new(),
+                    default_repositories: default_set
+                        .iter()
+                        .map(|text| text.parse().expect("a repository"))
+                        .collect(),
+                },
+            },
+        );
+        match hears(&mut hub, start_on(ID, named)).as_slice() {
+            [Output::ReadTaken { clones, .. }] => clones.clone(),
+            other => panic!("not started: {other:?}"),
+        }
+    };
+    let (platform, docs) = (Path::new("/git/kp/main"), Path::new("/git/kp/docs"));
+
+    assert_eq!(touched(&[DOCS], &[]), [docs]);
+    assert_eq!(
+        touched(&[DOCS, "git@github.com:acme/docs.git"], &[]),
+        [docs],
+        "a repository that is named twice is one"
+    );
+    assert_eq!(touched(&[DOCS], &[PLATFORM]), [platform]);
+    assert_eq!(touched(&[], &[]), [docs, platform]);
+}
+
+#[test]
+fn a_repository_that_is_in_the_default_set_alone_is_cloned_from_the_url_there() {
+    let mut hub = hub_with_a_clone();
+    let port = "ssh://git@github.com:2222/acme/docs.git";
+    hears(
+        &mut hub,
+        Input::FactoryStated {
+            factory: HubFactory {
+                name: kp(),
+                directory: Some("/git/kp".into()),
+                repositories: BTreeSet::new(),
+                default_repositories: BTreeSet::from([port.parse().expect("a repository")]),
+            },
+        },
+    );
+
+    assert_eq!(
+        ask(&mut hub, asking("fix links")),
+        [Output::Clone {
+            url: url(port),
+            path: "/git/kp/docs".into(),
+        }]
     );
 }

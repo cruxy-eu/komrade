@@ -40,6 +40,7 @@ fn factory(called: &str, aliases: &[&str], repositories: &[&str]) -> Factory {
         name: name(called),
         aliases: aliases.iter().copied().map(name).collect(),
         repositories: repositories.iter().copied().map(repository).collect(),
+        default_repositories: vec![],
         hub: laptop(),
         directory: Some(format!("/git/{called}").into()),
     }
@@ -51,6 +52,7 @@ fn declare(called: &str) -> DeclareFactory {
         name: name(called),
         aliases: vec![],
         repositories: vec![],
+        default_repositories: vec![],
         hub: None,
         directory: Some(format!("/git/{called}").into()),
     }
@@ -221,6 +223,7 @@ async fn each_operation_is_answered_kept_and_said() {
             factory: name("notes"),
             aliases: Some(vec![name("n")]),
             repositories: Some(vec![repository("github.com/acme/notes").into()]),
+            default_repositories: Some(vec![repository("github.com/acme/notes").into()]),
             directory: None,
         })
         .await;
@@ -243,7 +246,10 @@ async fn each_operation_is_answered_kept_and_said() {
             hub: MachineName::new("minipc").expect("a machine name"),
         }))
     );
-    let renamed = factory("notes", &["n"], &["github.com/acme/notes"]);
+    let renamed = Factory {
+        default_repositories: vec![repository("github.com/acme/notes")],
+        ..factory("notes", &["n"], &["github.com/acme/notes"])
+    };
     assert_eq!(changed, Ok(Ok(renamed.clone())));
     assert_eq!(
         removed,
@@ -293,6 +299,7 @@ async fn a_factory_gets_its_directory_and_the_repositories_of_the_clones_in_it()
             factory: name("gmq"),
             aliases: None,
             repositories: None,
+            default_repositories: None,
             directory: Some("git/gmq".into()),
         })
         .await;

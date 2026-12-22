@@ -33,7 +33,7 @@ pub struct StartWorkspace {
     /// What it is for: its branch is named after it, and its name too when `name` sets none.
     pub prompt: String,
     pub name: Option<WorkspaceName>,
-    /// The repositories it touches: every one of its factory when none is named.
+    /// The repositories it touches: the default set of its factory when none is named, or every one when it has none.
     pub repositories: Vec<Repository>,
     /// The branch that its own starts from, in each repository that has it: the default branch in the others.
     pub base: Option<BranchName>,
@@ -479,8 +479,7 @@ impl Workspaces {
         factory: &Factory,
     ) -> Result<Vec<Repository>, StartWorkspaceError> {
         let mut known: BTreeSet<Repository> = factory
-            .repositories
-            .iter()
+            .named()
             .map(|named| named.repository().clone())
             .collect();
         known.extend(
@@ -500,7 +499,16 @@ impl Workspaces {
             }
         }
         if touched.is_empty() {
-            touched.extend(known);
+            let default_set: BTreeSet<Repository> = factory
+                .default_repositories
+                .iter()
+                .map(|named| named.repository().clone())
+                .collect();
+            touched.extend(if default_set.is_empty() {
+                known
+            } else {
+                default_set
+            });
         }
         if touched.is_empty() {
             return Err(StartWorkspaceError::NoRepository {
@@ -606,8 +614,7 @@ impl Workspaces {
             bare.chain(worktrees.filter_map(|worktree| worktree.origin.as_ref()))
         };
         let real = factory
-            .repositories
-            .iter()
+            .named()
             .filter_map(NamedRepository::url)
             .chain(origins())
             .find(|url| url.repository() == repository);
