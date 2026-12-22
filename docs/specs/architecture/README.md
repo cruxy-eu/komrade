@@ -290,7 +290,7 @@ What is left in `~/.config/komrade/config.toml` is about this machine alone, and
 
 Nothing tunable is a constant in the code.
 `[projects.<name>]` is gone: a factory replaced it.
-How a machine then finds the clones it already has is [open](../open-questions.md#finding-the-clones-a-machine-has).
+A machine then learns the clones it already has once: see [how that was settled](../open-questions.md#finding-the-clones-a-machine-has).
 
 ## Processes
 

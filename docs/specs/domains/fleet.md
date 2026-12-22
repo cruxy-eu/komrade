@@ -288,4 +288,3 @@ Proposed:
 Open:
 
 - [What picks the machine for `anywhere`.](../open-questions.md#what-picks-the-machine)
-- [How a machine finds the clones it has.](../open-questions.md#finding-the-clones-a-machine-has)

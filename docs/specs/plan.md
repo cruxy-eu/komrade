@@ -86,6 +86,7 @@ flowchart LR
   A5 --> B1
   A5 --> B2
   A5 --> C1
+  A7 --> B3
   B3 --> D1
   B1 --> D3
   C2 --> E2
@@ -94,10 +95,13 @@ flowchart LR
   A6 --> F1
   B3 --> F5
   C3 --> F7
-  R23["23 reviews"] --> D5
+  R18["18 new since<br/>my last look"] --> R23["23 reviews"]
+  R23 --> D5
 ```
 
 Phases B and C start side by side once A5 is in.
+B3 waits for A7 too, which brings typing a line into a terminal.
+D5 waits for steps 18 and 23 of the review track, so those two are built before phase D ends, and `v0.5.0` holds them.
 Phase F waits for the clients of A6 alone, so it can start early, and its later steps take in what B and C built.
 
 ## What is built
@@ -127,7 +131,7 @@ Delivers:
 - `just version` and `just release-gate`, which the workflow runs, and the workflow declared in `xtask` as one that is no check.
 - `v0.1.0`: komrade as it is today, as the first release.
 
-`komrade_hq` and the menu bar item join the release when they can be built on a runner.
+`komrade_hq` joins the release in [step A6](#a6-the-clients), and the menu bar item when it can be built on a runner.
 
 Depends on: nothing.
 
@@ -177,6 +181,7 @@ Delivers:
 
 - `komrade_fleet`, `komrade_fleet_api`, `komrade_fleet_server`, `komrade_fleet_client`, `komrade_fleet_conformance`: the [fleet directory](domains/fleet.md#the-fleet-directory) with this machine in it, kept in the archive, and the feature `fleet` on the control plane.
 - [Factories](domains/workspaces.md#factory) declared in the directory: `komrade factory add`, `set`, `list`, `rm`.
+  A repository belongs to one factory at most, so declaring it in a second one is refused.
 - A daemon turns each `[projects.<name>]` of its configuration into a factory once, from the remotes of the clones it finds there, and reads that section no more.
 
 Depends on: A2.
@@ -191,10 +196,12 @@ Delivers:
   What `komrade_machine` does with git moves to it.
 - `komrade_workspaces_conformance` for `WorkspaceStore`, which `komrade_archive_sqlite` passes.
 - A workspace holds one worktree for each repository it touches, from the start, and a worktree may carry a [stack](domains/workspaces.md#a-stack-in-a-workspace).
-- [Adopting](domains/workspaces.md#workspace): the worktrees that are there become workspaces, and the tmux sessions in their directories sessions of them, so nothing I have today is made again.
+- [Adopting](domains/workspaces.md#made-by-komrade-or-adopted): a machine learns its clones once, and states the worktrees it finds in them as discovered.
+  None is adopted by itself: I adopt one, under a name I may choose, and the sessions in its directory become sessions of it, so nothing I have today is made again.
+- `komrade workspace adopt <path> [--name <name>]`.
 
 Depends on: A3.
-How a machine finds its clones is [open](open-questions.md#finding-the-clones-a-machine-has).
+How a machine finds its clones is [settled](open-questions.md#finding-the-clones-a-machine-has).
 
 ### A4b. Sessions, the core
 
@@ -234,8 +241,13 @@ Depends on: A4 and A4b.
 Delivers:
 
 - HQ's sidebar: factory, workspace with its stack, sessions. Its view setting for machines, hidden or grouped. Panels, focus mode and `⌘K`, which the first plan had as step 4, but for `⌘1`, which is built. The dialog that starts a workspace.
+- The discovered worktrees in HQ's sidebar and in the picker, each with Adopt, which asks for its name.
+  The worktrees of no factory, listed apart.
 - The CLI of [workspaces and sessions](cli.md#workspaces): `komrade workspace`, `komrade session`, `komrade start`, `komrade attach`.
-- `komrade_picker`, over the clients of the control plane, with everything the picker does today.
+- `komrade_picker`, over the clients of the control plane, with everything the picker does today but merging a pull request, which [step 26](#26-merging-through-a-forge) brings back.
+- `pair`, `add`, `list` and `remove` of machines as operations of the feature `fleet`, and `komrade machine` over them.
+  They call the pairing that is there, `komrade-net`, which stays as it is, one-way trust included, until [step F1](#f1-one-trust-list).
+- `komrade hq`, which opens the app, and `komrade_hq` in the release: a binary of its own, next to `komrade` in the archives for macOS.
 - The menu bar item reads health through the control plane.
 - `komrade-api-spec`, `komrade-api-server`, `komrade-api-client`, the overview, `komrade-check-git` and `komrade-session-picker` leave.
   `komrade_machine` and `komrade_session` stay.
@@ -283,7 +295,7 @@ Delivers:
 - A session with no agent keeps its mail.
 - Proposed: the agent's [own send-message tool](open-questions.md#the-agents-own-send-message-tool) is caught by a hook.
 
-Depends on: B1 and B2.
+Depends on: B1 and B2, and on A7 for the typed line.
 
 ### B4. The Walkie Talkie in HQ
 
@@ -379,7 +391,7 @@ Delivers:
 - The host routes a verdict of review to orchestration: approved completes a task, and changes requested dispatches it again with the review as its brief.
 - A review reaches the session that wrote the code as mail.
 
-Depends on: D2 and step 23 of the review track.
+Depends on: D2 and [step 23](#23-reviews) of the review track, which depends on [step 18](#18-new-since-my-last-look).
 
 ### D6. The old factory leaves
 
@@ -512,6 +524,7 @@ These are the steps of the first plan that are not built.
 They keep their numbers, and they build on what is there.
 Steps 4 and 5 of the first plan are in A6 and A1.
 Steps 17, 29 and 30 are [built](#what-is-built), and step 18 waits for nothing that is not built.
+Steps 18 and 23 are due before [step D5](#d5-review-closes-the-loop), and the others at any moment that what they depend on allows.
 Steps 24, 25 and 27, the sessions feature and the fleet in the inbox, are replaced by phases A and F.
 What steps 24 and 25 built ahead of themselves, `open-session` and `T`, is [built](#what-is-built), and phase A takes it in.
 

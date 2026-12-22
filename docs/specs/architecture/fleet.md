@@ -238,7 +238,7 @@ The model is Kubernetes', through the kibernetika crates, and none of its runtim
 | A workspace | No directory | Makes the directory, with one worktree for each repository, on the workspace's branch. |
 | A workspace | Its directory and worktrees | Nothing. Reports each worktree's branch and stack. |
 | A workspace, just made | Its directory and worktrees | Says so, with the first session it asks for: `sessions` starts it, with my shell, and the agent and its hooks when the spec names one. |
-| Nothing | A worktree of a factory's repository | Reports it, so the hub adopts it as a workspace. |
+| Nothing | A worktree of a factory's repository | Reports it as discovered, and does nothing more. It is a workspace once I adopt it. |
 | A workspace being removed | Its worktrees | Says so, and `sessions` ends its sessions. Removes the worktrees, then its finalizer. It refuses when work would be lost, unless the removal is forced. |
 
 `sessions` finds the tmux sessions of the machine by itself: one in a workspace's directory that komrade did not start is a session of that workspace, and it reports each as live or down, with the status of its agent.
@@ -248,9 +248,10 @@ The model is Kubernetes', through the kibernetika crates, and none of its runtim
   `sessions` says the same of each session: whether it is live, and what its agent is doing.
   Nothing of it is kept: tmux, git and the file system are the truth, and the status is found again after a restart.
 - **A worktree is found, never kept.**
-  A worktree I made by hand, which the machine finds next to a clone of a factory's repository, is adopted: the hub names it and keeps it as a workspace bound to this machine.
-  The worktrees per layer of a stack that exist today are adopted the same way, linked as parent and child from their base branches.
-  How a machine finds the clones it already has, with no list of directories in its configuration, is [open](../open-questions.md#finding-the-clones-a-machine-has).
+  A worktree I made by hand, which the machine finds next to a clone of a factory's repository, is stated as discovered.
+  Once I adopt it, the hub keeps it as a workspace bound to this machine, under the name I set or the one komrade proposed.
+  The worktrees per layer of a stack that exist today are discovered the same way, and those I adopt are linked as parent and child from their base branches.
+  A machine learns each clone once, with no list of directories in its configuration: see [how that was settled](../open-questions.md#finding-the-clones-a-machine-has).
 - **A machine that is off is shown as it last was.**
   Its workspaces are greyed in HQ, with since when, and nothing new is placed on it.
   Its tmux sessions run on if the machine does; when it is back, the loop finds them and reports again.

@@ -58,10 +58,10 @@ So a command typed in a session knows who asks, and an agent never passes its ow
 
 | Command | Does |
 |---|---|
-| `komrade workspace list [--factory <f>] [--needs-me]` | Lists workspaces as a tree: factory, workspace, sessions with their status. |
+| `komrade workspace list [--factory <f>] [--needs-me]` | Lists workspaces as a tree: factory, workspace, sessions with their status. The discovered worktrees of each factory follow its workspaces. |
 | `komrade workspace show <workspace>` | One workspace: its worktrees, its stack, its pull requests, its sessions, its parent. |
 | `komrade workspace start [<factory>] <prompt>... [--name <n>] [--repo <r>]... [--base <branch>] [--parent <workspace>] [--on <machine> \| --label <l>] [--agent <cli> \| --terminal] [--model <m>]` | Makes a workspace from a prompt: a name, a branch, a worktree for each repository, and a first session. The factory is the one of the directory I am in when none is named. It is placed anywhere unless `--on` or `--label` says otherwise. `--parent` stacks it on another workspace. |
-| `komrade workspace adopt [<path>]` | Takes a worktree I made by hand as a workspace of the factory of its repository. |
+| `komrade workspace adopt [<path>] [--name <n>]` | Takes a worktree I made by hand as a workspace of the factory of its repository, and remembers its clone. Its name is made from its directory unless `--name` says one; a name that is taken is refused. The path of a bare clone adopts nothing, and the machine remembers the clone. |
 | `komrade workspace open <workspace>` | Switches my terminal to its last session, and starts a terminal session when it has none. |
 | `komrade workspace rename <workspace> --title <t>` | Changes what it is shown as. Its name stays. |
 | `komrade workspace archive <workspace>` | Removes its directory and keeps its branches, so it can be restored. |
@@ -156,6 +156,7 @@ The [skill](architecture/agents.md#the-skill) teaches an agent these.
 | `komrade daemon` | Runs the daemon. |
 | `komrade daemon install`, `komrade daemon uninstall` | Runs it as a service of my user, or stops doing so. |
 | `komrade daemon status` | Whether it runs, which roles it has, and what it listens on. |
+| `komrade hq` | Opens komrade HQ, the app `komrade_hq`, on macOS. It says so when the app is not installed. |
 | `komrade menubar install`, `komrade menubar uninstall` | The menu bar item, on macOS. |
 | `komrade skill install [<agent-cli>]` | Puts komrade's skill where an agent CLI finds it, for agents I start by hand. |
 

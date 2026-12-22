@@ -47,7 +47,7 @@ See [workspaces](../domains/workspaces.md).
 |---|---|---|---|
 | Factory | Defined | Its name, a `FactoryName`, unique in the fleet. An alias names it too. It replaces the project, which a name in `[projects.<name>]` named on one machine. | `komrade`, `gmq` |
 | Repository | Found | A `Repository`: the host of its forge, its owner and its name, read from the `origin` remote. | `github.com/cruxy-eu/komrade` |
-| Workspace | Made, or found and adopted | Its factory and its `WorkspaceName`, which its hub gives. A name is unique in its factory and never used again. | `komrade/fix-inbox` |
+| Workspace | Made, or adopted | Its factory and its `WorkspaceName`, which its hub gives, or I set when I adopt it. A name is unique in its factory and never used again. | `komrade/fix-inbox` |
 | Worktree | Found | Its machine and its path. Within its workspace, its repository: a workspace has one worktree per repository. | `laptop`, `/Users/tom/git/cruxy/komrade/fix-inbox` |
 | Address | Made of the names above | What it reaches: a Komrade, a workspace, a session, or me. | `yuri`, `komrade/fix-inbox`, `claude@komrade/fix-inbox`, `tom` |
 

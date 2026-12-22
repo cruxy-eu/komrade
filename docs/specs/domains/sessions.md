@@ -62,7 +62,7 @@ Each session is a tmux session of its own, named by its factory, its workspace a
 
 ### Its place
 
-A session lives in one of three places, and its place never changes.
+A session lives in one of three places, and its place never changes, but for one case: when I adopt the [worktree](workspaces.md#made-by-komrade-or-adopted) a free session runs in, it becomes a session of that workspace.
 
 | Place | Example | It starts in | Its address |
 |---|---|---|---|
@@ -221,7 +221,7 @@ The names of the operations are not final.
 Invariants:
 
 - Its name is there once in its place.
-- Its place never changes.
+- Its place never changes, but from none to a workspace, when its worktree is adopted.
 - A workspace has one main session at most.
 - A free session has no address.
 

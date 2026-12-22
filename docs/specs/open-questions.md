@@ -83,12 +83,13 @@ The reason has to say plainly that the message went out, and the first build mea
 #### Finding the clones a machine has
 
 A factory names its repositories by URL, and no file on a machine lists directories any more.
-A machine still has to find the clones and the worktrees that are there, such as `~/git/cruxy/komrade`, so that they are adopted and not cloned again.
+A machine still has to find the clones and the worktrees that are there, such as `~/git/cruxy/komrade`, so that they are used and not cloned again.
 
-**Recommendation: `komrade workspace adopt <path>` once for a clone, and the machine remembers it.**
-Adopting a clone adopts every worktree of it, and a worktree made later in the same clone is found by itself.
+Settled by Tom on 2026-12-11, and again on 2026-12-22: **a machine learns a clone once, and adopts no worktree by itself.**
+It learns a clone from `komrade workspace adopt <path>`, and remembers it, or from the `[projects.<name>]` section it finds on its first start.
+The other worktrees of a clone it knows, those made later among them, are listed as [discovered](domains/workspaces.md#made-by-komrade-or-adopted), and I adopt the ones I want.
+That holds for a worktree with a session in it too.
 A repository that a machine has no clone of is cloned under `[daemon] workspaces_root`.
-The first daemon that starts with a `[projects.<name>]` section adopts what it finds there, once.
 
 Searching the home directory for clones is the other way.
 It is slow, it finds what I do not want listed, and it is a scan, which these specs avoid.
@@ -296,6 +297,18 @@ Where one differs from a row of the older tables below, it holds, and [what they
 | A free session has no address and gets no mail. An agent can run in one, with a status, and nobody can write to it. | Tom decided. | [The free session](domains/sessions.md#the-free-session), [addresses](architecture/addresses.md) |
 | Each session is a tmux session of its own, named after its address with the factory first, `komrade/fix-inbox/claude` for `claude@komrade/fix-inbox`, and not a window of one tmux session for each workspace. Two panes of HQ on two windows of one tmux session would fight over its current window, and `C-b s` lists every session sorted by factory and workspace. | Tom decided. | [Session](domains/sessions.md#session), [tmux](architecture/fleet.md#tmux) |
 | The stores of a daemon are the archive: `komrade_archive`, `komrade_archive_sqlite`, `ArchiveContext`, `SqliteArchive` and `archive.db`, to which a daemon moves `workspace.db` once. | A workspace is now the core unit, so the stores needed another name. The archive is where a komrade keeps what it must not lose. Tom chose it. | [The archive](domains/reviewing.md#the-archive), [the archive context](architecture/crates.md#the-archive-context) |
+
+### By Tom, on 2026-12-22
+
+| Decision | Reason | Spec |
+|---|---|---|
+| No worktree is adopted by itself, not even one with a session in it. The ones a machine finds are listed as discovered, each with Adopt. | Tom: "Worktrees are not adopted automatically." | [Adopting](domains/workspaces.md#made-by-komrade-or-adopted) |
+| Adopting a worktree takes a name. | Tom: "When adopting a worktree, we should be able to set a name." A directory may have a name that no workspace can have. | [Its name](domains/workspaces.md#its-name) |
+| A repository belongs to one factory at most. | A worktree is found by its repository, so with two factories nothing would say whose it is. Tom agreed. | [Factory](domains/workspaces.md#factory) |
+| The worktrees of a clone that belongs to no factory, such as one with no remote, are listed apart, under the factories. | The session picker lists them today, and they would be gone. Tom agreed. | [Worktree](domains/workspaces.md#worktree) |
+| The picker goes without merging from step A6 to step 26. | Tom: "I can live without merge for a while." | [Step A6](plan.md#a6-the-clients) |
+| `komrade_hq` stays a binary of its own, released next to `komrade` for macOS, and `komrade hq` opens it. | It is for macOS alone and brings a graphics stack, and `komrade` runs on Linux and in every session. Tom agreed. | [The CLI](cli.md#the-daemon-and-its-clients) |
+| Pairing moves to the feature `fleet` in step A6, over today's `komrade-net`. | Step A6 removes the API that `komrade machine` calls, and step F1 comes later. Tom agreed. | [Step A6](plan.md#a6-the-clients) |
 
 ### What these replace
 

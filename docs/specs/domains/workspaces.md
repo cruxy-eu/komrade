@@ -55,11 +55,13 @@ Everything belongs to one factory, and the inbox groups by it.
   Its hub hands out their names, so no two workspaces of one factory share a name.
 - **A factory orchestrates by itself only when it says so.**
   With nobody on its board, its tasks wait for me or for a session I start.
+- **A repository belongs to one factory at most.**
+  A worktree is found by its repository, so that says whose it is.
 - **A factory with several repositories is how komrade works on several repositories at once.**
   There is no other grouping of repositories.
 
 A machine finds the clones it already has of a factory's repositories without a list of directories in its configuration.
-How it does is [open](../open-questions.md#finding-the-clones-a-machine-has).
+It learns each clone once: see [how that was settled](../open-questions.md#finding-the-clones-a-machine-has).
 
 ## Repository
 
@@ -76,6 +78,7 @@ Its identity is the host, the owner and the name: `github.com/cruxy-eu/komrade`,
   `/Users/tom/git/cruxy/komrade` on the laptop and `/home/tom/src/komrade` on a devbox are two clones of one repository.
 - **A clone without a remote has no repository.**
   Its worktrees belong to no factory, so they are no workspace, and name no [change](changes.md#change).
+  They are [listed apart](#worktree).
 
 The repository is the [shared kernel](../townplan/README.md#districts) between workspaces and review.
 
@@ -116,6 +119,10 @@ Its identity is its factory and its name: `komrade/fix-inbox`.
 A name is made from the prompt a workspace was started with, as komrade names a branch today: `fix-inbox`.
 When it is taken, or was taken once, a number follows: `fix-inbox-2`.
 
+The name of an adopted workspace is mine to set.
+komrade proposes one from its directory, in the grammar of names: `api_v2` gives `api-v2`.
+A name that is taken, or was taken once, is refused, and I choose another: two repositories of one factory can each have a `main`.
+
 ### Placement
 
 A workspace says where it may run, and its hub [binds](fleet.md#placement) it to one machine.
@@ -135,18 +142,24 @@ A workspace says where it may run, and its hub [binds](fleet.md#placement) it to
 | How | What happens |
 |---|---|
 | Made | I start a workspace in a factory, with a prompt. Its hub names it and binds it, and its machine makes its worktrees. |
-| Adopted | A machine finds a worktree of a factory's repository that I made by hand. It reports it, and the hub names it after its directory and keeps it as a workspace of that factory. |
+| Adopted | A machine finds a worktree of a factory's repository that I made by hand, and states it as discovered. I adopt it, under [a name](#its-name) I may set, and the hub keeps it as a workspace of that factory. |
 
 - **An adopted workspace is a workspace like any other.**
   Its sessions, its changes and its address work the same.
+- **Nothing is adopted by itself.**
+  A worktree that a machine finds in a clone it knows is a **discovered worktree** until I adopt it, also when a session runs in it.
+  HQ, the picker and `komrade workspace list` list the discovered worktrees of a factory after its workspaces, each with Adopt.
+- **A discovered worktree is no workspace.**
+  It has no name, no address and no mail, and the hub keeps nothing of it.
+  A session in it is a [free session](sessions.md#the-free-session), and becomes a session of the workspace when I adopt it.
 - **Nothing is made again that exists.**
-  A worktree that a machine finds is adopted, and never made a second time.
+  Adopting takes the worktree as it is, where it is.
 
 ### The primary workspace
 
 The main checkout of a repository, the clone itself, is the **primary workspace** of that repository on its machine: `komrade/main`.
 
-- **It is adopted like every other worktree**, and lists with the rest of its factory.
+- **It is discovered and adopted like every other worktree**, and then lists with the rest of its factory.
 - **Removing it deletes the clone, `.git` included**, and only once I type its name, as the session picker asks today.
 
 ### The parent workspace
@@ -186,9 +199,9 @@ What is on disk and which branch is checked out is not kept: see [what is kept a
 ```mermaid
 stateDiagram-v2
   [*] --> Asked: I start one, or a dispatch does
-  [*] --> Found: a machine finds a worktree
+  [*] --> Discovered: a machine finds a worktree
   Asked --> Named: its hub names it
-  Found --> Named: its hub names it after its directory
+  Discovered --> Named: I adopt it, under a name
   Named --> Bound: its hub binds it to a machine
   Bound --> Made: that machine makes its worktrees
   Made --> InUse: a session starts, or none yet
@@ -201,6 +214,7 @@ stateDiagram-v2
 | State | Means |
 |---|---|
 | Asked | A workspace was asked for: its factory, a prompt, its repositories and its placement. |
+| Discovered | A machine found a worktree, and I did not adopt it. It is no workspace yet, and nothing of it is kept. |
 | Named | Its hub gave it a name. |
 | Bound | Its hub chose its machine. That never changes. |
 | Made | Its machine made its worktrees, and says so in its status. |
@@ -228,7 +242,9 @@ Its identity is its machine and its path.
 - **A worktree is found, never kept.**
   Git and the file system are where it lives, and its machine reads it again when asked.
 - **A worktree belongs to one workspace.**
-  A worktree of a repository that no factory works on belongs to none, and komrade does not list it.
+  A [discovered](#made-by-komrade-or-adopted) one belongs to none until I adopt it.
+- **A worktree that no factory can have is listed apart, under the factories**: its clone has no remote, or no factory works on its repository.
+  It cannot be adopted, and a session in it is a [free session](sessions.md#the-free-session).
 
 ## A stack in a workspace
 
@@ -247,9 +263,8 @@ A stack can also run across workspaces: a child workspace stacked on a branch of
 | Inside one workspace | One session works the layers one after another: it splits its own work, or rebases a layer below it. |
 | Across a parent and its children | Several sessions work on layers at the same time, each in a workspace of its own. |
 
-- **Today's worktrees, one for each layer of a stack, are adopted as workspaces.**
-  Each becomes a workspace of its own.
-  The one whose branch is the base branch of another becomes that one's parent, so the stack shows nested as before.
+- **Today's worktrees, one for each layer of a stack, are discovered, and each that I adopt becomes a workspace of its own.**
+  The one whose branch is the base branch of another becomes that one's parent once both are adopted, so the stack shows nested as before.
 
 ## Several repositories
 
@@ -340,6 +355,7 @@ Invariants:
 
 - It names at least one repository, and its default set is among them.
 - A name or an alias belongs to one factory of the fleet.
+- A repository belongs to one factory of the fleet at most.
 - It has one hub.
 
 ### Workspace
@@ -378,9 +394,10 @@ Decided:
 - Its sessions belong to the feature [`sessions`](sessions.md), and neither feature names the other.
 - A workspace has one worktree for each repository, which may carry a stack, and review reads every layer of it from git.
 - A machine never appears in a name.
+- No worktree is adopted by itself, and adopting one takes a name.
+- A repository belongs to one factory at most.
 
 Open:
 
-- [How a machine finds the clones it has.](../open-questions.md#finding-the-clones-a-machine-has)
 - [What picks the machine for `anywhere`.](../open-questions.md#what-picks-the-machine)
 - [The name of a workspace across hubs.](../open-questions.md#the-name-of-a-workspace-across-hubs)
