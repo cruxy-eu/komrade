@@ -110,6 +110,7 @@ Its identity is the host, the owner and the name: `github.com/cruxy-eu/komrade`,
   A worktree's repository is what the URL of its remote `origin` names, whether the URL is written for SSH or for HTTPS.
   Case does not matter, and neither does a `.git` at the end.
   The user and the port in the URL do not either, so an SSH and an HTTPS remote of one repository name the same one.
+  A clone whose `origin` is refused, because its path has an `@`, a `?` or a `#` in it, counts as having no repository: review shows no change of its branches, and the daemon logs why once, without the URL.
 - **The owner is everything between the host and the name.**
   A forge with nested groups gives an owner of several segments: `gitlab.com/acme/tools/widgets` is owned by `acme/tools`.
 - **A path is never a repository.**
@@ -137,7 +138,7 @@ The first of these that is known is the URL it clones from:
   A `.` that the name starts with is left out, because no hidden directory is looked into.
   It is a clone like any other, and is listed as [discovered](#made-by-komrade-or-adopted).
   Two repositories whose clones would have one directory, `.github` and `github`, are refused before either is made.
-- **It never takes the place of something else**, and half a clone is never there.
+- **It never takes the place of something else**, and half a clone is never at its path.
   Its directory counts as taken from the moment the clone is asked for, so no workspace goes there meanwhile.
 - **It uses the keys of the machine it is on, and asks for nothing.**
   One that would have to ask fails, and says on which machine, and what to do there when a key was refused or the host is not known.

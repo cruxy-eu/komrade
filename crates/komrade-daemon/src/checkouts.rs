@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 use komrade_api_spec::Event;
 use komrade_git::{GitBackend, GitoxideBackend};
-use komrade_kernel::{Repository, SessionId};
+use komrade_kernel::{RemoteUrlError, Repository, SessionId};
 use komrade_machine::workspace::{ProjectDir, Workspace, WorkspaceCache, WorkspaceWorktree};
 use komrade_machine::{Client, DefaultContext, ListSessionsOpts, SessionEntry};
 use komrade_review::{BranchName, ChangeId, CommitId, FetchSource, LocalHead, Timestamp};
@@ -44,9 +44,27 @@ struct Watch {
     changed: broadcast::Receiver<Event>,
     /// Whether a set was stated: the first one waits for nothing.
     stated: bool,
-    /// The repository that the remote of each clone names, by the clone's git directory.
-    /// A remote is read once: the overview knows a clone by its directory, and not what it is a clone of.
+    origins: Origins,
+}
+
+/// What the `origin` of each clone says, by the clone's git directory.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct Origins {
+    /// The repository that it names.
+    /// It is read once: the overview knows a clone by its directory, and not what it is a clone of.
     repositories: HashMap<PathBuf, Repository>,
+    /// Why it names none. It is read each time, since the user may set another.
+    refused: HashMap<PathBuf, RemoteUrlError>,
+}
+
+impl Origins {
+    /// The clones that are refused, and were not for the same reason `before`.
+    fn refused_since(&self, before: &Self) -> Vec<(&PathBuf, &RemoteUrlError)> {
+        self.refused
+            .iter()
+            .filter(|(clone, error)| before.refused.get(*clone) != Some(*error))
+            .collect()
+    }
 }
 
 /// A session, as far as a row says something of it.
@@ -80,7 +98,7 @@ impl CheckoutReporter {
             watch: Mutex::new(Watch {
                 changed: events.subscribe(),
                 stated: false,
-                repositories: HashMap::new(),
+                origins: Origins::default(),
             }),
         }
     }
@@ -102,24 +120,27 @@ impl CheckoutReporter {
         };
         let cache = Arc::clone(&self.cache);
         let client = Arc::clone(&self.client);
-        let known = std::mem::take(&mut watch.repositories);
+        let known = std::mem::take(&mut watch.origins);
         let read = tokio::task::spawn_blocking(move || {
             let workspace = cache.workspace(Vec::new());
             let sessions: Vec<LivingSession> = entries.iter().filter_map(living).collect();
-            let repositories = repositories(&workspace, known);
-            let heads = heads(&repositories);
+            let origins = origins(&workspace, &known);
+            for (clone, error) in origins.refused_since(&known) {
+                tracing::warn!(clone = %clone.display(), %error, "a clone counts as having no repository");
+            }
+            let heads = heads(&origins.repositories);
             // Without a tmux server no session did anything.
             let tmux = client
                 .pty()
                 .and_then(|backend| backend.sessions().ok())
                 .unwrap_or_default();
-            let rows = rows(&workspace, &sessions, &repositories, &heads, &tmux);
-            (repositories, rows)
+            let rows = rows(&workspace, &sessions, &origins.repositories, &heads, &tmux);
+            (origins, rows)
         })
         .await;
         match read {
-            Ok((repositories, rows)) => {
-                watch.repositories = repositories;
+            Ok((origins, rows)) => {
+                watch.origins = origins;
                 Some(RowsStated { as_of, rows })
             }
             Err(error) => {
@@ -190,22 +211,29 @@ fn living(entry: &SessionEntry) -> Option<LivingSession> {
     })
 }
 
-/// The repository of each clone of `workspace`: the ones in `known`, and for a clone that is new, what its
-/// `origin` names. A clone that is gone is forgotten, and one whose `origin` names no repository is left out.
-fn repositories(
-    workspace: &Workspace,
-    mut known: HashMap<PathBuf, Repository>,
-) -> HashMap<PathBuf, Repository> {
+/// What the `origin` of each clone of `workspace` says: the repositories in `known`, and for any other clone what is
+/// read now. A clone that is gone is forgotten, and one with no `origin`, or with a path as its `origin`, is left out.
+fn origins(workspace: &Workspace, known: &Origins) -> Origins {
     let clones: BTreeSet<&PathBuf> = worktrees(workspace)
         .filter_map(|(_, worktree)| worktree.repository.as_ref())
         .collect();
-    clones
-        .into_iter()
-        .filter_map(|clone| {
-            let repository = known.remove(clone).or_else(|| repository_of(clone))?;
-            Some((clone.clone(), repository))
-        })
-        .collect()
+    let mut origins = Origins::default();
+    for clone in clones {
+        let named = match known.repositories.get(clone) {
+            Some(repository) => Some(Ok(repository.clone())),
+            None => origin_of(clone),
+        };
+        match named {
+            Some(Ok(repository)) => {
+                origins.repositories.insert(clone.clone(), repository);
+            }
+            None | Some(Err(RemoteUrlError::Local)) => {}
+            Some(Err(error)) => {
+                origins.refused.insert(clone.clone(), error);
+            }
+        }
+    }
+    origins
 }
 
 /// The commit that a branch of a clone is at, and when that commit was made.
@@ -249,9 +277,14 @@ fn branch_heads(git: &impl GitBackend) -> HashMap<String, BranchHead> {
 
 /// The repository that the `origin` of the clone with the git directory `clone` names.
 pub(crate) fn repository_of(clone: &Path) -> Option<Repository> {
+    origin_of(clone)?.ok()
+}
+
+/// What the `origin` of the clone with the git directory `clone` names, when it has one.
+fn origin_of(clone: &Path) -> Option<Result<Repository, RemoteUrlError>> {
     let url =
         komrade_git::command::run_git_at(clone, &["config", "--get", "remote.origin.url"]).ok()?;
-    Repository::from_remote_url(&url).ok()
+    Some(Repository::from_remote_url(&url))
 }
 
 /// Every worktree of `workspace`, with the project it is in, when it is in one.
@@ -743,8 +776,55 @@ mod tests {
             PathBuf::from("/work/gadgets/.git"),
             "example.com/acme/gadgets".parse().unwrap(),
         );
+        let before = Origins {
+            repositories: with_one_that_is_gone,
+            refused: HashMap::new(),
+        };
 
-        assert_eq!(repositories(&workspace, with_one_that_is_gone), known());
+        let after = origins(&workspace, &before);
+
+        assert_eq!(after.repositories, known());
+        assert_eq!(after.refused, HashMap::new());
+    }
+
+    #[test]
+    fn an_origin_that_is_refused_is_news_once_and_is_read_again() {
+        let clone = tempfile::tempdir().unwrap();
+        let git =
+            |args: &[&str]| komrade_git::command::run_git_at(clone.path(), args).expect("git runs");
+        let workspace = in_widgets(vec![WorkspaceWorktree {
+            repository: Some(clone.path().to_owned()),
+            ..worktree("/work/widgets/main", Some("main"))
+        }]);
+        git(&["init", "--quiet"]);
+
+        git(&["config", "remote.origin.url", "/srv/git/widgets"]);
+        let a_path = origins(&workspace, &Origins::default());
+        git(&[
+            "config",
+            "remote.origin.url",
+            "https://example.com/acme/wid@gets",
+        ]);
+        let refused = origins(&workspace, &a_path);
+        let again = origins(&workspace, &refused);
+        git(&[
+            "config",
+            "remote.origin.url",
+            "https://example.com/acme/widgets",
+        ]);
+        let named = origins(&workspace, &again);
+
+        assert_eq!(a_path, Origins::default(), "a path is no mistake");
+        assert_eq!(refused.repositories, HashMap::new());
+        assert_eq!(refused.refused_since(&a_path).len(), 1);
+        assert_eq!(again.refused_since(&refused), []);
+        assert_eq!(
+            named,
+            Origins {
+                repositories: HashMap::from([(clone.path().to_owned(), WIDGETS.parse().unwrap())]),
+                refused: HashMap::new(),
+            }
+        );
     }
 
     #[test]
