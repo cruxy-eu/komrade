@@ -7,7 +7,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use komrade_fleet::{Factory, FactoryDir, FactoryDirError, FleetDirectory, Machine};
-use komrade_kernel::{FactoryName, MachineName, NamedRepository};
+use komrade_kernel::{FactoryName, MachineName, NamedRepository, NamedRepositoryError};
 use serde::{Deserialize, Serialize};
 
 /// What is kept is no directory that this build reads, or the directory could not be written.
@@ -37,7 +37,11 @@ pub(crate) fn write(directory: &FleetDirectory) -> Result<String, KeptDirectoryE
             .map(|factory| KeptFactory {
                 name: factory.name().clone(),
                 aliases: factory.aliases().clone(),
-                repositories: factory.repositories().iter().cloned().collect(),
+                repositories: factory
+                    .repositories()
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect(),
                 hub: factory.hub().clone(),
             })
             .collect(),
@@ -47,21 +51,36 @@ pub(crate) fn write(directory: &FleetDirectory) -> Result<String, KeptDirectoryE
     })
 }
 
-/// The directory that `document` is.
-pub(crate) fn read(document: &str) -> Result<FleetDirectory, KeptDirectoryError> {
+/// A repository of `factory` that was kept and that this build does not read.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct LeftOut {
+    pub(crate) factory: FactoryName,
+    pub(crate) error: NamedRepositoryError,
+}
+
+/// The directory that `document` is, and the repositories that are left out of it: one that cannot be read does not
+/// take the fleet with it.
+pub(crate) fn read(document: &str) -> Result<(FleetDirectory, Vec<LeftOut>), KeptDirectoryError> {
     let unreadable = |reason: String| KeptDirectoryError { reason };
     let document: KeptDirectory =
         serde_json::from_str(document).map_err(|error| unreadable(error.to_string()))?;
+    let mut left_out = Vec::new();
     let factories = document
         .factories
         .into_iter()
         .map(|kept| {
-            Factory::new(
-                kept.name,
-                kept.aliases,
-                kept.repositories.into_iter().collect(),
-                kept.hub,
-            )
+            let mut repositories = Vec::<NamedRepository>::new();
+            for text in kept.repositories {
+                match text.parse() {
+                    Ok(repository) => repositories.push(repository),
+                    Err(error) => left_out.push(LeftOut {
+                        factory: kept.name.clone(),
+                        error,
+                    }),
+                }
+            }
+            let repositories = repositories.into_iter().collect();
+            Factory::new(kept.name, kept.aliases, repositories, kept.hub)
         })
         .collect::<Result<Vec<_>, _>>()
         .map_err(|error| unreadable(error.to_string()))?;
@@ -78,8 +97,9 @@ pub(crate) fn read(document: &str) -> Result<FleetDirectory, KeptDirectoryError>
         })
         .collect::<Result<Vec<_>, FactoryDirError>>()
         .map_err(|error| unreadable(error.to_string()))?;
-    FleetDirectory::restore(document.this_machine, machines, factories)
-        .map_err(|error| unreadable(error.to_string()))
+    let directory = FleetDirectory::restore(document.this_machine, machines, factories)
+        .map_err(|error| unreadable(error.to_string()))?;
+    Ok((directory, left_out))
 }
 
 #[derive(Serialize, Deserialize)]
@@ -101,7 +121,7 @@ struct KeptFactory {
     name: FactoryName,
     aliases: BTreeSet<FactoryName>,
     /// Each by the URL it was named by, or as `host/owner/name`.
-    repositories: Vec<NamedRepository>,
+    repositories: Vec<String>,
     hub: MachineName,
 }
 
@@ -138,7 +158,29 @@ mod tests {
     #[test]
     fn the_document_of_a_directory_is_fixed() {
         assert_eq!(write(&directory()).expect("written"), DOCUMENT);
-        assert_eq!(read(DOCUMENT).expect("read"), directory());
+        assert_eq!(read(DOCUMENT).expect("read"), (directory(), vec![]));
+    }
+
+    #[test]
+    fn a_repository_that_is_none_any_more_is_left_out_of_its_factory() {
+        // An earlier build took the path `../acme/widgets` for a repository on the host `..`.
+        let earlier = DOCUMENT.replace(
+            r#""repositories":["#,
+            r#""repositories":["../acme/widgets","#,
+        );
+
+        let (read, left_out) = read(&earlier).expect("read");
+
+        assert_eq!(read, directory());
+        assert_eq!(
+            left_out,
+            [LeftOut {
+                factory: FactoryName::new("komrade").expect("a name"),
+                error: NamedRepositoryError::Url {
+                    error: komrade_kernel::RemoteUrlError::Local
+                },
+            }]
+        );
     }
 
     #[test]

@@ -1,4 +1,5 @@
 use std::fmt;
+use std::net::Ipv6Addr;
 use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
@@ -45,18 +46,21 @@ impl FromStr for NamedRepository {
     type Err = NamedRepositoryError;
 
     fn from_str(text: &str) -> Result<Self, Self::Err> {
-        match text.parse() {
-            Ok(url) => Ok(Self::Url(url)),
-            // To a URL, `github.com/cruxy-eu/komrade` is a path on this machine.
-            Err(RemoteUrlError::Local)
-                if !text.trim().starts_with(['/', '.', '~']) && !text.contains("://") =>
-            {
-                text.parse()
-                    .map(Self::Name)
-                    .map_err(|error| NamedRepositoryError::Name { error })
+        let text = text.trim();
+        let host = text.split_once('/').map_or(text, |(host, _)| host);
+        // An IPv6 address reads as a URL too, of the host before its first `:`.
+        if host.parse::<Ipv6Addr>().is_err() {
+            match text.parse() {
+                Ok(url) => return Ok(Self::Url(url)),
+                // To a URL, `github.com/cruxy-eu/komrade` is a path on this machine.
+                Err(RemoteUrlError::Local)
+                    if !text.starts_with(['/', '.', '~']) && !text.contains("://") => {}
+                Err(error) => return Err(NamedRepositoryError::Url { error }),
             }
-            Err(error) => Err(NamedRepositoryError::Url { error }),
         }
+        text.parse()
+            .map(Self::Name)
+            .map_err(|error| NamedRepositoryError::Name { error })
     }
 }
 
@@ -102,10 +106,15 @@ mod tests {
     #[test]
     fn it_is_named_by_a_url_or_by_its_text_and_serializes_as_that() {
         let widgets: Repository = "example.com/acme/widgets".parse().expect("a repository");
+        let by_address: Repository = "2001:db8::1/acme/widgets".parse().expect("a repository");
         let ssh = RemoteUrl::ssh(&widgets);
 
         for (text, named) in [
             ("example.com/acme/widgets", NamedRepository::from(widgets)),
+            (
+                "2001:db8::1/acme/widgets",
+                NamedRepository::from(by_address),
+            ),
             (
                 "git@example.com:acme/widgets.git",
                 NamedRepository::from(ssh),

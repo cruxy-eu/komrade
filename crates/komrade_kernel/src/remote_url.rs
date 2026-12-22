@@ -46,12 +46,16 @@ const GIT_SUFFIX: &str = ".git";
 
 impl RemoteUrl {
     /// The URL of `repository` over SSH, as most forges have it: `git@github.com:cruxy-eu/komrade.git`.
+    ///
+    /// A host that is an IPv6 address has `:` in it, and needs the longer form: `ssh://git@[::1]/cruxy-eu/komrade.git`.
     pub fn ssh(repository: &Repository) -> Self {
-        Self::over(
-            &format!("git@{}:", repository.host()),
-            repository,
-            GIT_SUFFIX,
-        )
+        let host = repository.host();
+        let before = if host.contains(':') {
+            format!("ssh://git@[{host}]/")
+        } else {
+            format!("git@{host}:")
+        };
+        Self::over(&before, repository, GIT_SUFFIX)
     }
 
     /// The URL of `repository` in the form of this one: with its scheme, its user, its port and its suffix.
@@ -257,6 +261,11 @@ mod tests {
         assert_eq!(
             RemoteUrl::ssh(&widgets),
             url("git@example.com:acme/widgets.git")
+        );
+        let by_address: Repository = "::1/acme/widgets".parse().expect("a repository");
+        assert_eq!(
+            RemoteUrl::ssh(&by_address),
+            url("ssh://git@[::1]/acme/widgets.git")
         );
     }
 
