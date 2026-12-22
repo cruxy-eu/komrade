@@ -345,13 +345,11 @@ impl Workspaces {
     /// What starting the workspace that is `asked` for takes, when it can start.
     fn starting(&self, asked: &StartWorkspace) -> Result<Start, StartWorkspaceError> {
         let (factory, workspaces, _) = self.loaded_factory(&asked.factory)?;
-        let directory =
-            factory
-                .directory
-                .as_deref()
-                .ok_or_else(|| StartWorkspaceError::NoDirectory {
-                    factory: asked.factory.clone(),
-                })?;
+        let directory = factory.stated.directory.as_deref().ok_or_else(|| {
+            StartWorkspaceError::NoDirectory {
+                factory: asked.factory.clone(),
+            }
+        })?;
         if let Placement::Machine { machine } = &asked.placement
             && machine != &self.this_machine
         {
@@ -500,6 +498,7 @@ impl Workspaces {
         }
         if touched.is_empty() {
             let default_set: BTreeSet<Repository> = factory
+                .stated
                 .default_repositories
                 .iter()
                 .map(|named| named.repository().clone())
