@@ -214,8 +214,10 @@ Delivers:
 
 Built so far: adopting, archiving, removing and starting a workspace in the core, with the git adapter and the store.
 A workspace is started in clones that the machine has, and takes every repository of its factory when none is named.
+A repository that the machine lacks is [cloned](domains/workspaces.md#cloning-one) first, while other requests go on, from the URL it was named by, which the fleet directory keeps now.
+The `origin` of a clone on another machine is not known here until machines report theirs, in [F3](#f3-machines-report-and-reconcile).
 Its first session is my shell: an agent, a model and a brief come with [B1](#b1-hooks-and-status).
-Still to build: cloning a repository that the machine lacks, the default set of a factory, the side of the machine that makes what is missing after a restart, and moving the rest of the git parts out of `komrade_machine`.
+Still to build: the default set of a factory, the side of the machine that makes what is missing after a restart, and moving the rest of the git parts out of `komrade_machine`.
 
 Depends on: A3.
 How a machine finds its clones is [settled](open-questions.md#finding-the-clones-a-machine-has).

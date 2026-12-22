@@ -7,7 +7,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use komrade_fleet::{Factory, FactoryDir, FactoryDirError, FleetDirectory, Machine};
-use komrade_kernel::{FactoryName, MachineName, Repository};
+use komrade_kernel::{FactoryName, MachineName, NamedRepository, NamedRepositoryError};
 use serde::{Deserialize, Serialize};
 
 /// What is kept is no directory that this build reads, or the directory could not be written.
@@ -37,7 +37,11 @@ pub(crate) fn write(directory: &FleetDirectory) -> Result<String, KeptDirectoryE
             .map(|factory| KeptFactory {
                 name: factory.name().clone(),
                 aliases: factory.aliases().clone(),
-                repositories: factory.repositories().clone(),
+                repositories: factory
+                    .repositories()
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect(),
                 hub: factory.hub().clone(),
             })
             .collect(),
@@ -47,15 +51,37 @@ pub(crate) fn write(directory: &FleetDirectory) -> Result<String, KeptDirectoryE
     })
 }
 
-/// The directory that `document` is.
-pub(crate) fn read(document: &str) -> Result<FleetDirectory, KeptDirectoryError> {
+/// A repository of `factory` that was kept and that this build does not read.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct LeftOut {
+    pub(crate) factory: FactoryName,
+    pub(crate) error: NamedRepositoryError,
+}
+
+/// The directory that `document` is, and the repositories that are left out of it: one that cannot be read does not
+/// take the fleet with it.
+pub(crate) fn read(document: &str) -> Result<(FleetDirectory, Vec<LeftOut>), KeptDirectoryError> {
     let unreadable = |reason: String| KeptDirectoryError { reason };
     let document: KeptDirectory =
         serde_json::from_str(document).map_err(|error| unreadable(error.to_string()))?;
+    let mut left_out = Vec::new();
     let factories = document
         .factories
         .into_iter()
-        .map(|kept| Factory::new(kept.name, kept.aliases, kept.repositories, kept.hub))
+        .map(|kept| {
+            let mut repositories = Vec::<NamedRepository>::new();
+            for text in kept.repositories {
+                match text.parse() {
+                    Ok(repository) => repositories.push(repository),
+                    Err(error) => left_out.push(LeftOut {
+                        factory: kept.name.clone(),
+                        error,
+                    }),
+                }
+            }
+            let repositories = repositories.into_iter().collect();
+            Factory::new(kept.name, kept.aliases, repositories, kept.hub)
+        })
         .collect::<Result<Vec<_>, _>>()
         .map_err(|error| unreadable(error.to_string()))?;
     let machines = document
@@ -71,8 +97,9 @@ pub(crate) fn read(document: &str) -> Result<FleetDirectory, KeptDirectoryError>
         })
         .collect::<Result<Vec<_>, FactoryDirError>>()
         .map_err(|error| unreadable(error.to_string()))?;
-    FleetDirectory::restore(document.this_machine, machines, factories)
-        .map_err(|error| unreadable(error.to_string()))
+    let directory = FleetDirectory::restore(document.this_machine, machines, factories)
+        .map_err(|error| unreadable(error.to_string()))?;
+    Ok((directory, left_out))
 }
 
 #[derive(Serialize, Deserialize)]
@@ -93,7 +120,8 @@ struct KeptMachine {
 struct KeptFactory {
     name: FactoryName,
     aliases: BTreeSet<FactoryName>,
-    repositories: BTreeSet<Repository>,
+    /// Each by the URL it was named by, or as `host/owner/name`.
+    repositories: Vec<String>,
     hub: MachineName,
 }
 
@@ -101,7 +129,7 @@ struct KeptFactory {
 mod tests {
     use super::*;
 
-    const DOCUMENT: &str = r#"{"this_machine":"laptop","machines":[{"name":"laptop","directories":{"komrade":"/git/komrade"}}],"factories":[{"name":"komrade","aliases":["kp"],"repositories":["github.com/cruxy-eu/komrade"],"hub":"laptop"}]}"#;
+    const DOCUMENT: &str = r#"{"this_machine":"laptop","machines":[{"name":"laptop","directories":{"komrade":"/git/komrade"}}],"factories":[{"name":"komrade","aliases":["kp"],"repositories":["github.com/cruxy-eu/docs","git@github.com:cruxy-eu/komrade.git"],"hub":"laptop"}]}"#;
 
     fn directory() -> FleetDirectory {
         let laptop = MachineName::new("laptop").expect("a machine name");
@@ -111,7 +139,13 @@ mod tests {
                 Factory::new(
                     FactoryName::new("komrade").expect("a name"),
                     BTreeSet::from([FactoryName::new("kp").expect("a name")]),
-                    BTreeSet::from(["github.com/cruxy-eu/komrade".parse().expect("a repository")]),
+                    [
+                        "git@github.com:cruxy-eu/komrade.git",
+                        "github.com/cruxy-eu/docs",
+                    ]
+                    .map(|text| text.parse::<NamedRepository>().expect("a repository"))
+                    .into_iter()
+                    .collect(),
                     laptop,
                 )
                 .expect("a factory"),
@@ -124,7 +158,39 @@ mod tests {
     #[test]
     fn the_document_of_a_directory_is_fixed() {
         assert_eq!(write(&directory()).expect("written"), DOCUMENT);
-        assert_eq!(read(DOCUMENT).expect("read"), directory());
+        assert_eq!(read(DOCUMENT).expect("read"), (directory(), vec![]));
+    }
+
+    #[test]
+    fn a_repository_that_is_none_any_more_is_left_out_of_its_factory() {
+        // An earlier build took the path `../acme/widgets` for a repository on the host `..`, and `@`, `?` and `#`
+        // for a part of a name.
+        let earlier = DOCUMENT.replace(
+            r#""repositories":["#,
+            r#""repositories":["../acme/widgets","example.com/acme/wid@gets","example.com/acme/widgets?a","example.com/acme/widgets#a","#,
+        );
+
+        let (read, left_out) = read(&earlier).expect("read");
+
+        assert_eq!(read, directory());
+        let reserved = NamedRepositoryError::Name {
+            error: komrade_kernel::RepositoryError::Reserved,
+        };
+        let errors = [
+            NamedRepositoryError::Url {
+                error: komrade_kernel::RemoteUrlError::Local,
+            },
+            reserved.clone(),
+            reserved.clone(),
+            reserved,
+        ];
+        assert_eq!(
+            left_out,
+            errors.map(|error| LeftOut {
+                factory: FactoryName::new("komrade").expect("a name"),
+                error,
+            })
+        );
     }
 
     #[test]

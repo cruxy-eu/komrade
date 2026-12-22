@@ -27,7 +27,7 @@ use std::path::PathBuf;
 
 use komrade_control_api::{AnyOperation, Feature, Operation};
 /// The names that the fleet speaks of, which its types carry.
-pub use komrade_kernel::{FactoryName, MachineName, Repository};
+pub use komrade_kernel::{FactoryName, MachineName, NamedRepository, Repository};
 use serde::{Deserialize, Serialize};
 
 /// The fleet, as a feature of the control plane: `/api/fleet/operations` and `/api/fleet/stream`.
@@ -169,8 +169,9 @@ pub struct DeclareFactory {
     pub name: FactoryName,
     #[serde(default)]
     pub aliases: Vec<FactoryName>,
+    /// Each by the URL of its remote, which the factory keeps, or as `github.com/owner/name`.
     #[serde(default)]
-    pub repositories: Vec<Repository>,
+    pub repositories: Vec<NamedRepository>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hub: Option<MachineName>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -194,7 +195,7 @@ pub struct ChangeFactory {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub aliases: Option<Vec<FactoryName>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub repositories: Option<Vec<Repository>>,
+    pub repositories: Option<Vec<NamedRepository>>,
     /// Its directory on the daemon's machine, an absolute path, which is made when it is not there.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub directory: Option<PathBuf>,

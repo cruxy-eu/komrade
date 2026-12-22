@@ -41,7 +41,7 @@ Everything belongs to one factory, and the inbox groups by it.
 | Name | What every workspace of it is named under. | `komrade` |
 | Aliases | Other names that find it, in a search and in an address. | `kp` |
 | Directory | Where it is on a machine. Each machine has its own: see [its directory](#its-directory). | `~/git/cruxy/komrade` |
-| Repositories | The repositories it works on, by URL: those of the clones in its directory, and those I name. | `github.com/cruxy-eu/komrade` |
+| Repositories | The repositories it works on: those of the clones in its directory, and those I name, by URL or by host, owner and name. | `github.com/cruxy-eu/komrade` |
 | Default set | The repositories a new workspace takes when I name none. | All of them, unless it says less. |
 | Hub | The machine its state lives on, and the one writer of that state: see [hub](fleet.md#hub). | `minipc` |
 | Board worker | Who works its [board](orchestration.md#the-board): nobody, or a [Komrade](komrades.md). | Nobody |
@@ -110,12 +110,47 @@ Its identity is the host, the owner and the name: `github.com/cruxy-eu/komrade`,
   A worktree's repository is what the URL of its remote `origin` names, whether the URL is written for SSH or for HTTPS.
   Case does not matter, and neither does a `.git` at the end.
   The user and the port in the URL do not either, so an SSH and an HTTPS remote of one repository name the same one.
+  A clone whose `origin` is refused, because its path has an `@`, a `?` or a `#` in it, counts as having no repository: review shows no change of its branches, and the daemon logs why once, without the URL.
 - **The owner is everything between the host and the name.**
   A forge with nested groups gives an owner of several segments: `gitlab.com/acme/tools/widgets` is owned by `acme/tools`.
 - **A path is never a repository.**
   `/Users/tom/git/cruxy/komrade` on the laptop and `/home/tom/src/komrade` on a devbox are two clones of one repository.
 - **A clone without a remote has no repository.**
   Its worktrees belong to the factory they are below, and can be workspaces, and they name no [change](changes.md#change).
+
+### Cloning one
+
+A machine that has no clone of a repository makes one when a workspace on it needs one.
+The first of these that is known is the URL it clones from:
+
+| The URL | Example |
+|---|---|
+| The one I named the repository by, or else the `origin` of a clone that the machine found, in whichever factory. | `ssh://git@forgejo.home.lan:2222/tom/notes.git` |
+| One in the form that most checkouts from the same host have on the machine. | `https://github.com/cruxy-eu/komrade`, where the others are over HTTPS |
+| The one over SSH. | `git@github.com:cruxy-eu/komrade.git` |
+
+- **The URL is no part of the identity of a repository.**
+  The [fleet directory](fleet.md#the-fleet-directory) keeps the one I named it by, and the `origin` of a clone is found and never kept.
+- **It holds no secret.**
+  The user and the password of an HTTPS URL are dropped as it is read, and so is the password of an SSH one.
+  A URL in which a password cannot be told from the rest is refused, and no error repeats a URL that was refused.
+- **The clone goes in the directory of the factory, under the name of the repository**: `~/git/cruxy/komrade/docs`.
+  A `.` that the name starts with is left out, because no hidden directory is looked into.
+  It is a clone like any other, and is listed as [discovered](#made-by-komrade-or-adopted).
+  Two repositories whose clones would have one directory, `.github` and `github`, are refused before either is made.
+- **It never takes the place of something else**, and half a clone is never at its path.
+  Its directory counts as taken from the moment the clone is asked for, so no workspace goes there meanwhile.
+- **It uses the keys of the machine it is on, and asks for nothing.**
+  One that would have to ask fails, and says on which machine, and what to do there when a key was refused or the host is not known.
+  Git and what it starts have no terminal to ask in.
+- **A host that stops answering is given up**, and a large clone may take as long as it needs.
+  Over SSH that is a minute to connect, and then a few minutes in which the host does not answer; over HTTPS it is five minutes in which nothing arrives.
+  What my own configuration of ssh or git says of this goes first.
+  A program of my own that git runs in place of `ssh` is handed none of these options, so there komrade notices no stall.
+- **What can be refused without the clone is refused before it is made**: a prompt that gives no name, a name that is taken, and a name that is the directory of the clone.
+  All of it is checked again once the clone is there.
+- **The workspace waits for it, and nothing else does.**
+  When it fails, the workspace is not started, and nothing of it is kept.
 
 The repository is the [shared kernel](../townplan/README.md#districts) between workspaces and review.
 
@@ -142,7 +177,7 @@ Its identity is its factory and its name: `komrade/fix-inbox`.
 - **A session starts in the workspace's directory.**
   In a workspace of several repositories that is the directory above the worktrees, so an agent sees them side by side.
 - **The worktrees of one repository share the machine's clone of it**, as git worktrees do.
-  A machine that has no clone of a repository makes one when a workspace bound to it needs one.
+  A machine that has no clone of a repository [makes one](#cloning-one) when a workspace bound to it needs one.
 
 ### Its name
 
@@ -389,7 +424,7 @@ The hub of a factory keeps its workspaces as resources, on the model of [kiberne
 | **Root** | The [fleet directory](fleet.md#the-fleet-directory), `FleetDirectory` in `komrade_fleet`, of which a factory, `Factory`, is an entity. `komrade_workspaces` hears of each factory through the fleet's events. |
 | **Identifier** | Its `FactoryName`. |
 | **Entities** | None. |
-| **Value objects** | Its aliases, each a `FactoryName`; its directory on each machine, in the entry of that machine; its repositories, each a `Repository`, and the default set among them; its hub, a `MachineName`; its board worker, nobody or a `KomradeName`. |
+| **Value objects** | Its aliases, each a `FactoryName`; its directory on each machine, in the entry of that machine; its repositories, each a `Repository`, with the URL I named it by when I did, and the default set among them; its hub, a `MachineName`; its board worker, nobody or a `KomradeName`. |
 | **Store** | The [fleet directory](fleet.md#the-fleet-directory), where it is one entry, saved whole and copied to every machine. |
 
 Invariants:

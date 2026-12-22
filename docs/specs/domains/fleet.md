@@ -91,7 +91,7 @@ The fleet directory says who is where.
 | It holds | For each |
 |---|---|
 | Machines | Name, key, labels, capacity, and the [directory](workspaces.md#its-directory) of each factory on it, which that machine alone writes. |
-| Factories | The factory's [declaration](workspaces.md#factory), with its hub. |
+| Factories | The factory's [declaration](workspaces.md#factory), with its hub, and with the URL of each repository that I named by one, so that every machine [clones](workspaces.md#cloning-one) from it. |
 | Komrades | The Komrade's declaration, with its home machine. |
 
 - **Every machine holds a copy.**
@@ -199,7 +199,7 @@ Its identity is its host: `github.com`, `forgejo.home.lan`.
 - **A forge that cannot be reached leaves what it said.**
 - **No review is ever posted to a forge.**
 - **A branch travels between machines through its forge.**
-  Each machine keeps its own clones, and fetches what another one pushed.
+  Each machine keeps its own clones, with its own keys, and fetches what another one pushed.
 
 What a forge can do, and how it is asked, is a matter of [review](changes.md#forges).
 

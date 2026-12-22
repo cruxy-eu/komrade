@@ -3,7 +3,7 @@
 use komrade_fleet::{DirectoryStore, DirectoryStoreError, FleetDirectory};
 use turso::Database;
 
-use crate::kept_directory;
+use crate::kept_directory::{self, LeftOut};
 
 /// The table of this store: the document of the directory, in the one row whose `id` is [`ROW`].
 pub(crate) const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS fleet_directory (
@@ -18,7 +18,8 @@ const ROW: i64 = 1;
 ///
 /// A save replaces the row whole, in one statement.
 /// A row that this build cannot read is an error, and never taken for no directory, so a daemon's first start
-/// never writes over a directory that a later build kept.
+/// never writes over a directory that a later build kept. One repository in it that cannot be read is left out, and
+/// logged without its text, which may hold a secret.
 /// A clone is the same store.
 #[derive(Clone)]
 pub struct SqliteDirectoryStore {
@@ -51,7 +52,11 @@ impl DirectoryStore for SqliteDirectoryStore {
         let root = value
             .as_text()
             .ok_or_else(|| failed("the directory is kept as no text"))?;
-        kept_directory::read(root).map(Some).map_err(failed)
+        let (directory, left_out) = kept_directory::read(root).map_err(failed)?;
+        for LeftOut { factory, error } in left_out {
+            tracing::warn!(%factory, %error, "a repository that was kept of a factory is left out");
+        }
+        Ok(Some(directory))
     }
 
     async fn save(&self, directory: &FleetDirectory) -> Result<(), DirectoryStoreError> {

@@ -8,7 +8,7 @@ use komrade_control_client::{ControlClient, ControlClientConfiguration, SendErro
 use komrade_control_server::{ControlPlane, ControlServer, ControlServerConfiguration};
 use komrade_fleet::{
     FactoryDir, FleetDirectory, FleetEvent, FleetStores, FoundClone, MemoryDirectoryStore,
-    MemoryFactoryDirs, MemoryFleetStores,
+    MemoryFactoryDirs, MemoryFleetStores, NamedRepositories,
 };
 use komrade_fleet_client::{
     ChangeFactory, ChangeFactoryError, DeclareFactory, DeclareFactoryError, Directory, Factory,
@@ -152,9 +152,13 @@ async fn once(client: &FleetClient, expected: &[Factory]) -> Directory {
 
 /// Stores that have kept the directory of `laptop` with the factory `komrade`, at `/git/komrade`.
 fn stores_with_komrade() -> Arc<MemoryFleetStores> {
-    let komrade =
-        komrade_fleet::Factory::new(name("komrade"), [name("kp")].into(), [].into(), laptop())
-            .expect("a factory");
+    let komrade = komrade_fleet::Factory::new(
+        name("komrade"),
+        [name("kp")].into(),
+        NamedRepositories::default(),
+        laptop(),
+    )
+    .expect("a factory");
     let mut directory = FleetDirectory::new(laptop());
     directory
         .declare(komrade, Some(dir("/git/komrade")))
@@ -216,7 +220,7 @@ async fn each_operation_is_answered_kept_and_said() {
         .change_factory(ChangeFactory {
             factory: name("notes"),
             aliases: Some(vec![name("n")]),
-            repositories: Some(vec![repository("github.com/acme/notes")]),
+            repositories: Some(vec![repository("github.com/acme/notes").into()]),
             directory: None,
         })
         .await;

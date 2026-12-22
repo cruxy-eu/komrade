@@ -5,14 +5,15 @@ use std::path::{Path, PathBuf};
 
 use chrono::DateTime;
 use komrade_kernel::{
-    Address, BranchName, FactoryName, FolderName, MachineName, Repository, WorkspaceAddress,
-    WorkspaceName,
+    Address, BranchName, FactoryName, FolderName, MachineName, NamedRepository, RemoteUrl,
+    Repository, WorkspaceAddress, WorkspaceName,
 };
 use komrade_workspaces::{
     Answer, BranchNaming, BranchStart, End, FirstSession, FoundBareClone, FoundCheckouts,
-    FoundWorktree, HubFactory, IfWorkIsLost, Input, KeptWorkspaces, MakeWorktreeError, Output,
-    Placement, Request, RequestId, StartWorkspace, StartWorkspaceError, Taken, Workspace,
-    WorkspaceDir, WorkspaceRepository, Workspaces, WorkspacesEvent, WorktreeKind, WorktreeToMake,
+    FoundWorktree, HubFactory, IfWorkIsLost, Input, KeptWorkspaces, MakeCloneError,
+    MakeWorktreeError, Output, Placement, Request, RequestId, StartWorkspace, StartWorkspaceError,
+    Taken, Workspace, WorkspaceDir, WorkspaceRepository, Workspaces, WorkspacesEvent, WorktreeKind,
+    WorktreeToMake,
 };
 
 const PLATFORM: &str = "github.com/acme/platform";
@@ -52,7 +53,7 @@ fn repository(text: &str) -> Repository {
 fn clone(path: &str, of: &str) -> FoundWorktree {
     FoundWorktree {
         path: path.into(),
-        repository: Some(repository(of)),
+        origin: Some(RemoteUrl::ssh(&repository(of))),
         branch: Some(branch("main")),
         kind: WorktreeKind::Clone,
     }
@@ -449,7 +450,7 @@ fn a_clone_with_no_checkout_is_one_to_share() {
                 worktrees: vec![],
                 bare_clones: vec![FoundBareClone {
                     path: "/git/kp".into(),
-                    repository: repository(PLATFORM),
+                    origin: RemoteUrl::ssh(&repository(PLATFORM)),
                 }],
             },
         },
@@ -803,24 +804,471 @@ fn what_cannot_be_started_is_refused_before_anything_is_read() {
     );
 }
 
+/// `kp`, at `/git/kp`, on the repositories `named`.
+fn kp_on(named: &[&str]) -> Input {
+    Input::FactoryStated {
+        factory: HubFactory {
+            name: kp(),
+            directory: Some("/git/kp".into()),
+            repositories: named
+                .iter()
+                .map(|text| text.parse::<NamedRepository>().expect("a repository"))
+                .collect(),
+        },
+    }
+}
+
+fn url(text: &str) -> RemoteUrl {
+    text.parse().expect("the URL of a remote")
+}
+
 #[test]
-fn a_repository_that_the_factory_names_and_this_machine_has_no_clone_of_is_refused() {
+fn a_repository_with_no_clone_is_cloned_while_other_requests_go_on() {
     let mut hub = hub_with_a_clone();
-    hears(
+    hears(&mut hub, kp_on(&["https://github.com/acme/docs.git"]));
+    let (first, second, other) = (ID, RequestId::new(2), RequestId::new(3));
+    let docs = PathBuf::from("/git/kp/docs");
+
+    let cloning = hears(&mut hub, start_on(first, &[DOCS, PLATFORM]));
+    let waits = hears(&mut hub, start_on(second, &[DOCS]));
+    let goes_on = hears(&mut hub, start_on(other, &[PLATFORM]));
+    let while_naming = hears(
         &mut hub,
+        Input::Cloned {
+            path: docs.clone(),
+            cloned: Ok(Some(branch("trunk"))),
+        },
+    );
+    let mut not_read = |id| {
+        let outputs = hears(
+            &mut hub,
+            Input::TakenRead {
+                id,
+                taken: Err(komrade_workspaces::ReadTakenError {
+                    path: "/git/kp".into(),
+                    reason: "enough".into(),
+                }),
+            },
+        );
+        outputs[1..].to_vec()
+    };
+    let then = not_read(other);
+    let at_last = not_read(first);
+
+    assert_eq!(
+        cloning,
+        [Output::Clone {
+            url: url("https://github.com/acme/docs.git"),
+            path: docs.clone(),
+        }]
+    );
+    assert_eq!(waits, [], "it is cloned once");
+    assert!(
+        matches!(goes_on.as_slice(), [Output::ReadTaken { id, .. }] if *id == other),
+        "{goes_on:?}"
+    );
+    assert_eq!(while_naming, []);
+    assert_eq!(
+        then,
+        [Output::ReadTaken {
+            id: first,
+            clones: vec![docs.clone(), "/git/kp/main".into()],
+            folder: "/git/kp".into(),
+        }]
+    );
+    assert_eq!(
+        at_last,
+        [Output::ReadTaken {
+            id: second,
+            clones: vec![docs.clone()],
+            folder: "/git/kp".into(),
+        }],
+        "each that waited goes on"
+    );
+    let discovered = hub.discovered().find(|found| found.worktree.path == docs);
+    assert_eq!(
+        discovered.map(|found| found.worktree),
+        Some(FoundWorktree {
+            path: docs,
+            origin: Some(url("https://github.com/acme/docs.git")),
+            branch: Some(branch("trunk")),
+            kind: WorktreeKind::Clone,
+        })
+    );
+}
+
+#[test]
+fn a_clone_comes_from_the_real_url_or_the_form_of_the_other_clones_or_over_ssh() {
+    let from = |named: &str, origins: &[&str]| {
+        let found = origins.iter().enumerate().map(|(index, origin)| {
+            let path = format!("/elsewhere/{index}");
+            FoundWorktree {
+                origin: Some(url(origin)),
+                ..clone(&path, PLATFORM)
+            }
+        });
+        let mut hub = hub(vec![], &[], found.collect());
+        hears(&mut hub, kp_on(&[named]));
+        match ask(&mut hub, asking("fix links")).as_slice() {
+            [Output::Clone { url, .. }] => url.to_string(),
+            other => panic!("not cloned: {other:?}"),
+        }
+    };
+    let over_https = "https://github.com/acme/platform";
+    let over_ssh = "git@github.com:acme/platform.git";
+    let port = "ssh://git@github.com:2222/acme/docs.git";
+
+    assert_eq!(from(port, &["https://github.com/acme/docs"]), port);
+    assert_eq!(from(DOCS, &[over_https, port]), port, "one that was seen");
+    assert_eq!(
+        from(
+            DOCS,
+            &[over_ssh, over_https, "https://github.com/tom/notes"]
+        ),
+        "https://github.com/acme/docs",
+        "the form that most have"
+    );
+    assert_eq!(
+        from(DOCS, &["https://gitlab.com/acme/platform"]),
+        "git@github.com:acme/docs.git"
+    );
+}
+
+/// The request `id` for a workspace on `repositories`.
+fn start_on(id: RequestId, repositories: &[&str]) -> Input {
+    Input::Asked {
+        id,
+        request: Request::Start(StartWorkspace {
+            repositories: repositories.iter().copied().map(repository).collect(),
+            ..asking("fix links")
+        }),
+    }
+}
+
+fn key_refused() -> MakeCloneError {
+    MakeCloneError::KeyRefused {
+        url: "git@github.com:acme/docs.git".into(),
+        reason: "Permission denied (publickey).".into(),
+    }
+}
+
+/// The clone of the docs in `kp`, which was made or was not.
+fn docs_cloned(cloned: Result<Option<BranchName>, MakeCloneError>) -> Input {
+    Input::Cloned {
+        path: "/git/kp/docs".into(),
+        cloned,
+    }
+}
+
+/// The answer that refuses the request `id` with `error`.
+fn refusal(id: RequestId, error: StartWorkspaceError) -> Output {
+    Output::Answer {
+        id,
+        answer: Answer::Started(Err(error)),
+    }
+}
+
+/// The hub of `kp`, named with the docs, which are being cloned for the request [`ID`].
+fn hub_that_clones_the_docs() -> Workspaces {
+    let mut hub = hub_with_a_clone();
+    hears(&mut hub, kp_on(&[DOCS]));
+    let cloning = hears(&mut hub, start_on(ID, &[DOCS]));
+    assert!(
+        matches!(cloning.as_slice(), [Output::Clone { .. }]),
+        "{cloning:?}"
+    );
+    hub
+}
+
+#[test]
+fn a_clone_that_is_not_made_refuses_the_workspaces_that_wait_for_it() {
+    let mut hub = hub_with_a_clone();
+    hears(&mut hub, kp_on(&[DOCS]));
+    let second = RequestId::new(2);
+
+    let cloning = hears(&mut hub, start_on(ID, &[DOCS]));
+    let waits = hears(&mut hub, start_on(second, &[DOCS, PLATFORM]));
+    let refused = hears(&mut hub, docs_cloned(Err(key_refused())));
+
+    assert_eq!(
+        cloning,
+        [Output::Clone {
+            url: url("git@github.com:acme/docs.git"),
+            path: "/git/kp/docs".into(),
+        }]
+    );
+    assert_eq!(waits, [], "it is cloned once");
+    let not_cloned = StartWorkspaceError::NotCloned {
+        machine: laptop(),
+        error: key_refused(),
+    };
+    let said = not_cloned.to_string();
+    assert!(said.contains("`laptop`"), "{said}");
+    assert_eq!(
+        refused,
+        [refusal(ID, not_cloned.clone()), refusal(second, not_cloned)]
+    );
+    assert_eq!(hub.of_factory(&kp()).count(), 0);
+}
+
+#[test]
+fn a_second_report_of_a_clone_does_nothing() {
+    for cloned in [Ok(Some(branch("main"))), Err(key_refused())] {
+        let mut hub = hub_that_clones_the_docs();
+        hears(&mut hub, docs_cloned(cloned.clone()));
+        let before = hub.clone();
+
+        assert_eq!(hears(&mut hub, docs_cloned(cloned)), []);
+        assert_eq!(hub, before);
+    }
+}
+
+#[test]
+fn asking_again_after_a_clone_failed_clones_again() {
+    let mut hub = hub_that_clones_the_docs();
+    hears(&mut hub, docs_cloned(Err(key_refused())));
+
+    let again = hears(&mut hub, start_on(ID, &[DOCS]));
+
+    assert!(
+        matches!(again.as_slice(), [Output::Clone { .. }]),
+        "{again:?}"
+    );
+}
+
+#[test]
+fn a_workspace_that_waited_for_a_clone_is_looked_at_anew() {
+    let main = || docs_cloned(Ok(Some(branch("main"))));
+
+    let mut gone = hub_that_clones_the_docs();
+    hears(&mut gone, Input::FactoryGone { name: kp() });
+    assert_eq!(
+        hears(&mut gone, main()),
+        [refusal(
+            ID,
+            StartWorkspaceError::NoFactory { factory: kp() }
+        )]
+    );
+
+    let mut moved = hub_that_clones_the_docs();
+    hears(
+        &mut moved,
         Input::FactoryStated {
             factory: HubFactory {
                 name: kp(),
-                directory: Some("/git/kp".into()),
-                repositories: BTreeSet::from([repository(DOCS)]),
+                directory: Some("/work".into()),
+                repositories: BTreeSet::new(),
             },
         },
     );
+    assert_eq!(
+        hears(&mut moved, main()),
+        [refusal(
+            ID,
+            StartWorkspaceError::NotOfFactory {
+                repository: repository(DOCS),
+                factory: kp(),
+            }
+        )],
+        "neither named nor below the new directory"
+    );
+}
+
+#[test]
+fn a_name_that_was_taken_while_a_clone_was_made_is_refused() {
+    let mut hub = hub_with_a_clone();
+    hears(&mut hub, kp_on(&[DOCS]));
+    let (adopting, links) = (RequestId::new(2), at("kp/links"));
+    ask(
+        &mut hub,
+        StartWorkspace {
+            name: Some(links.name.clone()),
+            ..asking("fix links")
+        },
+    );
+    hears(
+        &mut hub,
+        Input::Asked {
+            id: adopting,
+            request: Request::Adopt {
+                path: "/git/kp/main".into(),
+                name: Some(links.name.clone()),
+            },
+        },
+    );
+    hears(
+        &mut hub,
+        Input::Saved {
+            id: adopting,
+            saved: Ok(()),
+        },
+    );
+
+    hears(&mut hub, docs_cloned(Ok(Some(branch("main")))));
+    let refused = hears(
+        &mut hub,
+        taken(&[("/git/kp/docs", &[]), ("/git/kp/main", &[])], &[]),
+    );
 
     assert_eq!(
-        refused(&mut hub, asking("fix inbox")),
-        StartWorkspaceError::NoClone {
-            repository: repository(DOCS)
+        refused,
+        [refusal(
+            ID,
+            StartWorkspaceError::NameTaken { workspace: links }
+        )]
+    );
+}
+
+#[test]
+fn a_workspace_with_two_clones_is_refused_once_and_the_late_one_is_discovered() {
+    let web = "github.com/acme/web";
+    let mut hub = hub_with_a_clone();
+    hears(&mut hub, kp_on(&[DOCS, web]));
+
+    let cloning = hears(&mut hub, start_on(ID, &[DOCS, web]));
+    let refused = hears(&mut hub, docs_cloned(Err(key_refused())));
+    let late = hears(
+        &mut hub,
+        Input::Cloned {
+            path: "/git/kp/web".into(),
+            cloned: Ok(Some(branch("main"))),
+        },
+    );
+    let goes_on = hears(&mut hub, start_on(ID, &[web]));
+
+    assert_eq!(cloning.len(), 2, "{cloning:?}");
+    assert_eq!(
+        refused,
+        [refusal(
+            ID,
+            StartWorkspaceError::NotCloned {
+                machine: laptop(),
+                error: key_refused(),
+            }
+        )]
+    );
+    assert_eq!(late, []);
+    let discovered: Vec<_> = hub.discovered().map(|found| found.worktree.path).collect();
+    assert_eq!(
+        discovered,
+        [Path::new("/git/kp/main"), Path::new("/git/kp/web")]
+    );
+    assert!(
+        matches!(goes_on.as_slice(), [Output::ReadTaken { clones, .. }] if *clones == [Path::new("/git/kp/web")]),
+        "{goes_on:?}"
+    );
+}
+
+#[test]
+fn a_clone_goes_where_it_is_found_and_never_where_another_one_goes() {
+    let mut hub = hub(vec![], &[], vec![]);
+    hears(
+        &mut hub,
+        kp_on(&["github.com/acme/.github", "github.com/tom/github"]),
+    );
+    let on = |of: &str| StartWorkspace {
+        repositories: vec![repository(of)],
+        ..asking("fix links")
+    };
+
+    let hidden = ask(&mut hub, on("github.com/acme/.github"));
+    let same_path = refused(&mut hub, on("github.com/tom/github"));
+
+    assert_eq!(
+        hidden,
+        [Output::Clone {
+            url: url("git@github.com:acme/.github.git"),
+            path: "/git/kp/github".into(),
+        }]
+    );
+    assert_eq!(
+        same_path,
+        StartWorkspaceError::NotCloned {
+            machine: laptop(),
+            error: MakeCloneError::PathTaken {
+                path: "/git/kp/github".into()
+            },
+        }
+    );
+}
+
+#[test]
+fn a_workspace_never_goes_where_a_clone_is_being_made() {
+    let called_docs = |folders: Vec<FolderName>| StartWorkspace {
+        folders,
+        name: Some(WorkspaceName::new("docs").expect("a name")),
+        repositories: vec![repository(PLATFORM)],
+        ..asking("write docs")
+    };
+    let docs = PathBuf::from("/git/kp/docs");
+    let in_docs = vec![FolderName::new("docs").expect("a folder")];
+
+    let mut hub = hub_that_clones_the_docs();
+    ask(&mut hub, called_docs(vec![]));
+    let set = hears(&mut hub, taken(&[("/git/kp/main", &[])], &["main"]));
+    let below = refused(&mut hub_that_clones_the_docs(), called_docs(in_docs));
+
+    assert_eq!(
+        set,
+        [refusal(
+            ID,
+            StartWorkspaceError::PathTaken { path: docs.clone() }
+        )]
+    );
+    assert_eq!(below, StartWorkspaceError::InCheckout { path: docs });
+}
+
+#[test]
+fn what_no_clone_can_change_is_refused_before_one_is_made() {
+    let called = |name: &str| StartWorkspace {
+        name: Some(WorkspaceName::new(name).expect("a name")),
+        ..asking("fix links")
+    };
+    let mut hub = hub(vec![], &["kp/used"], vec![clone("/git/kp/main", PLATFORM)]);
+    hears(&mut hub, kp_on(&[DOCS]));
+
+    assert_eq!(
+        refused(&mut hub, asking("fix the")),
+        StartWorkspaceError::NoName
+    );
+    assert_eq!(
+        refused(&mut hub, called("used")),
+        StartWorkspaceError::NameTaken {
+            workspace: at("kp/used")
+        }
+    );
+    assert_eq!(
+        refused(&mut hub, called("docs")),
+        StartWorkspaceError::PathTaken {
+            path: "/git/kp/docs".into()
+        }
+    );
+    assert_eq!(
+        refused(
+            &mut hub,
+            StartWorkspace {
+                folders: vec![FolderName::new("docs").expect("a folder")],
+                ..asking("fix links")
+            }
+        ),
+        StartWorkspaceError::InCheckout {
+            path: "/git/kp/docs".into()
+        }
+    );
+}
+
+#[test]
+fn two_repositories_whose_clones_would_have_one_directory_are_refused() {
+    let mut hub = hub(vec![], &[], vec![]);
+    hears(
+        &mut hub,
+        kp_on(&["github.com/acme/.github", "github.com/acme/github"]),
+    );
+
+    assert_eq!(
+        refused(&mut hub, asking("fix links")),
+        StartWorkspaceError::SameDirectory {
+            name: "github".into()
         }
     );
 }

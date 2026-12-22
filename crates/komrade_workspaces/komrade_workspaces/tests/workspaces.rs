@@ -47,7 +47,7 @@ fn at(text: &str) -> WorkspaceAddress {
 fn worktree(path: &str, branch: &str) -> FoundWorktree {
     FoundWorktree {
         path: path.into(),
-        repository: Some(PLATFORM.parse().expect("a repository")),
+        origin: Some("git@github.com:acme/platform.git".parse().expect("a URL")),
         branch: Some(branch.parse().expect("a branch")),
         kind: WorktreeKind::Linked,
     }

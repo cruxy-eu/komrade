@@ -3,18 +3,25 @@
 use std::path::{Path, PathBuf};
 
 use komrade_kernel::{
-    BranchName, FactoryName, FolderName, Repository, WorkspaceAddress, WorkspaceName,
+    BranchName, FactoryName, FolderName, RemoteUrl, Repository, WorkspaceAddress, WorkspaceName,
 };
 
 /// A worktree on this machine: one checkout of one repository, as git says it is now.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FoundWorktree {
     pub path: PathBuf,
-    /// The repository that the `origin` of its clone names, when it names one.
-    pub repository: Option<Repository>,
+    /// The `origin` of its clone, when that is the URL of a repository.
+    pub origin: Option<RemoteUrl>,
     /// What it has checked out. None when HEAD is detached.
     pub branch: Option<BranchName>,
     pub kind: WorktreeKind,
+}
+
+impl FoundWorktree {
+    /// The repository that the `origin` of its clone names, when it names one.
+    pub fn repository(&self) -> Option<&Repository> {
+        self.origin.as_ref().map(RemoteUrl::repository)
+    }
 }
 
 /// What a search of this machine found.
@@ -28,8 +35,7 @@ pub struct FoundCheckouts {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FoundBareClone {
     pub path: PathBuf,
-    /// The repository that its `origin` names.
-    pub repository: Repository,
+    pub origin: RemoteUrl,
 }
 
 /// What goes with a worktree when it is removed.

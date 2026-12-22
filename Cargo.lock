@@ -6801,6 +6801,7 @@ dependencies = [
  "komrade_git",
  "komrade_kernel",
  "komrade_workspaces",
+ "rustix 1.1.6",
  "tempfile",
  "tokio",
  "tracing",
