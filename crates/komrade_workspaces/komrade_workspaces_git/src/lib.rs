@@ -119,6 +119,10 @@ fn find(root: &Path) -> FoundCheckouts {
     let mut found = FoundCheckouts::default();
     for checkout in komrade_git::checkouts_in(root) {
         let path = checkout.path;
+        if is_half_made(&path) {
+            tracing::warn!(path = %path.display(), "git did not finish making a worktree");
+            continue;
+        }
         let read = match checkout.kind {
             CheckoutKind::Checkout => read(&path).map(|worktree| found.worktrees.push(worktree)),
             CheckoutKind::Bare => open(&path).and_then(|git| origin_of(&git)).map(|origin| {
@@ -141,6 +145,19 @@ fn find(root: &Path) -> FoundCheckouts {
         .bare_clones
         .sort_by(|one, other| one.path.cmp(&other.path));
     found
+}
+
+/// Whether git was cut off while it made the worktree at `path`: it locks one until it is whole, and writes the index
+/// last.
+fn is_half_made(path: &Path) -> bool {
+    let Ok(link) = std::fs::read_to_string(path.join(".git")) else {
+        return false;
+    };
+    let Some(directory) = link.trim().strip_prefix("gitdir: ") else {
+        return false;
+    };
+    let directory = path.join(directory);
+    directory.join("locked").exists() && !directory.join("index").exists()
 }
 
 /// The `origin` of `git`, when that is the URL of a repository.

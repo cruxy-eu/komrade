@@ -65,7 +65,7 @@ pub trait Checkouts: Send + Sync {
     /// them, the clones that have no checkout.
     ///
     /// It looks into no hidden directory, into no checkout and through no symbolic link, and what it cannot read is
-    /// not listed.
+    /// not listed. Neither is a worktree that git was cut off while making.
     fn find(&self, directory: &Path) -> impl Future<Output = FoundCheckouts> + Send;
 
     /// What a new workspace in the directory `folder` cannot be called: the branches of each of `clones`, and what

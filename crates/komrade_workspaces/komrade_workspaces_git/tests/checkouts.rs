@@ -135,6 +135,23 @@ async fn every_worktree_in_a_directory_is_found_with_its_repository_and_its_bran
 }
 
 #[tokio::test]
+async fn a_worktree_that_git_did_not_finish_is_not_found_and_one_that_is_locked_is() {
+    let machine = Machine::new();
+    let cut_off = machine.make("cut-off", "feat/cut-off").await;
+    let locked = machine.make("locked", "feat/locked").await;
+    let kept_by_git = machine.at("main/.git/worktrees/cut-off");
+    fs::write(kept_by_git.join("locked"), "initializing").expect("written");
+    fs::remove_file(kept_by_git.join("index")).expect("removed");
+    git(&machine.at("main"), &["worktree", "lock", "../locked"]);
+
+    let found = GitCheckouts.find(&machine.factory).await.worktrees;
+
+    let paths = found.iter().map(|it| &it.path).collect::<Vec<_>>();
+    assert_eq!(paths, [&locked, &machine.at("main")]);
+    assert!(cut_off.exists());
+}
+
+#[tokio::test]
 async fn a_new_branch_starts_at_the_default_branch_of_origin_and_follows_none() {
     let machine = Machine::new();
     commit(&machine.origin, "second");
