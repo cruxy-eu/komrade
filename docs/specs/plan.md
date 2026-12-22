@@ -217,7 +217,7 @@ A workspace is started in clones that the machine has, and takes the [default se
 A repository that the machine lacks is [cloned](domains/workspaces.md#cloning-one) first, while other requests go on, from the URL it was named by, which the fleet directory keeps now.
 The `origin` of a clone on another machine is not known here until machines report theirs, in [F3](#f3-machines-report-and-reconcile).
 Its first session is my shell: an agent, a model and a brief come with [B1](#b1-hooks-and-status).
-Still to build: setting the default set from the CLI, the side of the machine that makes what is missing after a restart, and moving the rest of the git parts out of `komrade_machine`.
+Still to build: setting the default set from the CLI, and the side of the machine that makes what is missing after a restart.
 
 Depends on: A3.
 How a machine finds its clones is [settled](open-questions.md#finding-the-clones-a-machine-has).
