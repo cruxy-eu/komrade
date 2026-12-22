@@ -7,12 +7,13 @@ name: Release
 #   deny     `just deny`, cargo-deny (an advisory can appear after CI ran)
 #   build    `komrade` for each target, from the tagged commit with the toolchain that rust-toolchain.toml pins, on a
 #            runner of its own system; `komrade-<target>.tar.gz`
+#   hq       `just hq-checks` on the tagged commit: `CI` may have passed without it, see the job `hq` of ci.yml
 #   package  SHA256SUMS over the archives, in a job with no permissions
 #   attest   build provenance for the archives
 #   release  the GitHub Release: the archives and SHA256SUMS, with notes generated from what changed since the
 #            release before
 #
-# A manual run is a dry run: gate (report only), deny, build and package, and then it stops. No input makes it
+# A manual run is a dry run: gate (report only), deny, build, hq and package, and then it stops. No input makes it
 # publish.
 #
 # No rust-cache here: a cache that another workflow wrote must not reach a release build.
@@ -153,9 +154,28 @@ jobs:
           path: dist/*.tar.gz
           if-no-files-found: error
 
+  # CI skips its macOS job when a push changes nothing that komrade HQ uses, also when that job never passed on the
+  # push before. So the checks of the app run here, whatever CI did, and nothing is published unless they pass.
+  hq:
+    name: komrade HQ
+    needs: gate
+    runs-on: macos-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4.0.0
+        with:
+          just-version: "1.58.0"
+      - run: just hq-checks
+
   package:
     name: Checksums
-    needs: [deny, build]
+    needs: [deny, build, hq]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions: {}
