@@ -179,20 +179,20 @@ Depends on: A1b.
 
 Delivers:
 
-- `komrade_fleet`, `komrade_fleet_api`, `komrade_fleet_server`, `komrade_fleet_client`, `komrade_fleet_conformance`: the [fleet directory](domains/fleet.md#the-fleet-directory) with this machine in it, kept in the archive, and the feature `fleet` on the control plane.
+- `komrade_fleet`, `komrade_fleet_api`, `komrade_fleet_server`, `komrade_fleet_client`, `komrade_fleet_conformance`: the [fleet directory](domains/fleet.md#the-fleet-directory) with this machine in it, and the feature `fleet` on the control plane.
+  The directory, and every factory in it, is kept in SQLite: in the archive, `archive.db`, and in no TOML file.
 - [Factories](domains/workspaces.md#factory) declared in the directory: `komrade factory add`, `set`, `list`, `rm`.
   A factory has [a directory](domains/workspaces.md#its-directory) on this machine: one that is there, or one that komrade makes.
   Its repositories are read from the clones below it, and there may be none yet.
-- A daemon turns each `[projects.<name>]` of its configuration into a factory once, with the part of its paths before a `*` as its directory, and reads that section no more.
+- No project becomes a factory by itself: I declare each factory, and a daemon's first start makes a directory with this machine and no factory.
 
 Built so: the directory holds this machine by its name, kept in the document of the directory, with the directory of each factory on it, and each factory its name, its aliases, the repositories I named and its hub, which is this machine.
 Declaring a factory makes its directory, keeps the change, and only then answers: a change that cannot be kept is refused, and nothing changed.
 A directory is kept as the path that every symbolic link in it leads to, so two factories never share one under two names.
 The daemon searches the directory of each factory for clones as it starts, and when a factory gets another directory, and the repositories it finds are live state, which nothing keeps.
 A clone that is made later is seen at the next start, until [A4](#a4-workspaces-the-core) has a machine state its worktrees.
-"Once" is when the archive keeps no directory: the daemon's first start makes it, with a factory of each project, and says in its log what it left out and what to do about it.
-A project whose paths have several parts before a `*`, none below another, gives its factory the first.
-When that first save fails, the archive still keeps no directory, and the next start makes it again from the projects.
+As first built, a daemon's first start also made a factory of each `[projects.<name>]`.
+Tom decided against that on 2026-12-22, and [A4](#a4-workspaces-the-core) begins by removing it.
 The picker, `komrade session`, review's rows and `repo-codes` still read `[projects]` as before, until steps A4 to A6 replace them.
 A machine's key, labels and capacity wait for [F1](#f1-one-trust-list) and [F3](#f3-machines-report-and-reconcile), who works a board for [E3](#e3-who-works-the-board), and the default set of a factory's repositories for [A4](#a4-workspaces-the-core).
 The search finds each clone with its path and the repository of its `origin` (`FoundClone`), which A4 takes to learn the clones a machine has.
@@ -203,6 +203,7 @@ Depends on: A2.
 
 Delivers:
 
+- The conversion of `[projects]` into factories, which [A3](#a3-the-fleet-of-one) built, is removed first: `[projects]` is then read only by what still needs it, until A6.
 - `komrade_workspaces`: factory and workspace as resources on `kibernetika_apimachinery`, the side of the hub and the side of the machine, with its contracts `Checkouts` and `WorkspaceStore`, and its events.
   It names no session: a workspace says what its first session is started with, as an event.
 - `komrade_workspaces_git`, which fills `Checkouts`.

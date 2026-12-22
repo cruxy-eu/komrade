@@ -290,7 +290,7 @@ What is left in `~/.config/komrade/config.toml` is about this machine alone, and
 
 Nothing tunable is a constant in the code.
 `[projects.<name>]` is gone: a factory replaced it.
-A daemon turns it into factories once, on its first start, as [step A3](../plan.md#a3-the-fleet-of-one) built.
+No project is turned into a factory: I declare each one, and it is kept in the archive, in SQLite.
 Where a factory is on a machine is in the [fleet directory](../domains/fleet.md#the-fleet-directory), and in no file I edit.
 
 ## Processes
