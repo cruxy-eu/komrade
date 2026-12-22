@@ -113,6 +113,22 @@ Code that needs an async body is not sans-IO, and lives in a crate whose row say
 The checks live in `xtask/`, which is tooling and not product code.
 `cargo xtask --list` prints every check, and CI makes one job of each.
 
+### The macOS job
+
+The window of `komrade_hq` and the views of its features build on macOS alone, so CI lints and tests them in a job of their own, `hq`, on a macOS machine.
+GitHub often has no free one, so the job runs only when a change touches something that komrade HQ uses.
+`just hq-needed <base>` decides that, on `cargo xtask hq-needed`, in the job on Linux that builds the checks.
+It compares a pull request with its base branch, and a push to `main` with the commit before the push.
+
+- What the app uses comes from cargo: the workspace crates that the crates of `just hq-checks` build with, for any system and with any feature, and those that their own tests need.
+- A change to `Cargo.lock` counts when a package that the app uses is another one than before.
+- `docs/`, and Markdown outside every crate, do not count.
+- Any other file outside the crates counts: the root `Cargo.toml`, the toolchain, a workflow, the justfile.
+- When there is no telling, the job runs.
+
+The job `CI`, which branch protection requires, passes when `hq` was skipped for this reason, and fails when `hq` failed or was cancelled.
+A crate of the app that reads a file of `docs/`, or of a crate it does not depend on, would go unseen, so none may.
+
 ### Checks to come
 
 | Check | Fails when |

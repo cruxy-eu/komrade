@@ -211,7 +211,7 @@ struct Dependency {
 }
 
 /// Why the checks could not learn what the workspace holds.
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug, PartialEq, thiserror::Error)]
 pub enum WorkspaceError {
     #[error("`cargo metadata` did not start: {reason}")]
     CargoDidNotStart { reason: String },

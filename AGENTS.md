@@ -14,6 +14,7 @@ cargo clippy                          # lint
 cargo fmt                             # format
 cargo xtask                           # the checks of docs/specs/architecture/crates.md the compiler cannot see
 cargo xtask sans-io                   # one check; `cargo xtask --list` names them all
+just hq-needed origin/main            # whether CI runs its macOS job, `hq`, for what HEAD changes
 cargo install --path komrade          # install binary
 ```
 

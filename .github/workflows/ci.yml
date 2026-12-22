@@ -4,6 +4,7 @@ name: CI
 # The `checks` recipe is split: the `xtask` job builds the checks once and lists them,
 # and the `check` job runs that binary once per check, as `cargo xtask <name>` does.
 # Branch protection requires the `CI` job alone, which passes only when every other job passed.
+# The `hq` job alone may be skipped, when the `xtask` job says that komrade HQ uses nothing that changed.
 # The `ci-parity` check fails when a check or a recipe of `just ci` has no job here, or `CI` does not need a job.
 on:
   pull_request:
@@ -36,16 +37,26 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       checks: ${{ steps.list.outputs.checks }}
+      hq: ${{ steps.hq.outputs.needed }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # The commit that `just hq-needed` compares with.
+          fetch-depth: 0
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo build --release --package komrade_checks
       # The list comes from the checks themselves, so a new check gets its job without a change here.
       - id: list
         run: echo "checks=$(target/release/komrade_checks --list)" >> "$GITHUB_OUTPUT"
+      - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4
+      # A pull request is checked out as its merge into the base branch, whose first parent is that branch.
+      # When this fails there is no answer, and the `hq` job runs.
+      - id: hq
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.before }}
+        run: echo "needed=$(just hq-needed "$BASE")" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: xtask
@@ -106,7 +117,10 @@ jobs:
   # The window of komrade HQ and the views of its features build on macOS alone: on another system `komrade_hq`
   # and the feature `ui` of its feature crates hold none of it, so the jobs above lint and test the rest of
   # those crates, and this one the window and the views.
+  # GitHub often has no free macOS machine, so it runs only for a change to something that komrade HQ uses.
   hq:
+    needs: xtask
+    if: needs.xtask.outputs.hq != 'false'
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -117,7 +131,8 @@ jobs:
       - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4
       - run: just hq-checks
 
-  # GitHub reads a skipped required job as passed, so this job runs always and fails unless every job succeeded.
+  # GitHub reads a skipped required job as passed, so this job runs always and fails unless every job succeeded,
+  # or was `hq` and skipped because the `xtask` job said so.
   ci-success:
     name: CI
     if: always()
@@ -126,11 +141,13 @@ jobs:
     steps:
       - name: Every job passed
         env:
-          RESULTS: ${{ join(needs.*.result, ' ') }}
+          NEEDS: ${{ toJSON(needs) }}
         run: |
-          for result in $RESULTS; do
-            if [ "$result" != success ]; then
-              echo "a job ended with: $result"
-              exit 1
-            fi
-          done
+          jq --raw-output '
+            .xtask.outputs.hq as $hq
+            | to_entries
+            | map(select(.value.result != "success"))
+            | map(select((.key == "hq" and .value.result == "skipped" and $hq == "false") | not))
+            | map("the job \(.key) ended with: \(.value.result)")
+            | if length == 0 then "every job passed" else join("\n") | halt_error(1) end
+          ' <<< "$NEEDS"

@@ -7,6 +7,7 @@
 //! It prints every check as a JSON array of `{"name": …, "title": …}`, from which CI makes a job per check.
 //!
 //! `cargo xtask version` and `cargo xtask release-gate` are no checks either: the release workflow runs them.
+//! Nor is `cargo xtask hq-needed`, by which CI decides whether its macOS job runs.
 
 mod ci_parity;
 mod crate_layout;
@@ -17,6 +18,7 @@ mod error_fields;
 mod error_messages;
 mod error_types;
 mod exhaustive_errors;
+mod hq_needed;
 mod let_off;
 mod manifest;
 mod release;
@@ -31,6 +33,7 @@ mod wrapped_errors;
 use std::process::ExitCode;
 
 use crate::crate_layout::CrateLayout;
+use crate::hq_needed::HqNeeded;
 use crate::let_off::{Found, Holding};
 use crate::release::ReleaseTask;
 use crate::source::SourceError;
@@ -249,6 +252,17 @@ fn main() -> ExitCode {
     if arguments == [LIST] {
         println!("{}", list());
         return ExitCode::SUCCESS;
+    }
+    match HqNeeded::parse(&arguments) {
+        None => {}
+        Some(Err(usage)) => {
+            eprintln!("{usage}");
+            return ExitCode::from(2);
+        }
+        Some(Ok(question)) => {
+            question.run();
+            return ExitCode::SUCCESS;
+        }
     }
     match ReleaseTask::parse(&arguments) {
         None => {}

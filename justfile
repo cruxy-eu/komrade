@@ -1,5 +1,7 @@
-# komrade HQ and its features, each with its view
-hq_with_views := "--package komrade_hq --package komrade_hq_inbox --package komrade_hq_change --features komrade_hq_inbox/ui,komrade_hq_change/ui"
+# The crates of komrade HQ that `hq-checks` tests, those that it lints, and the feature that builds their views
+hq_tested := "--package komrade_hq --package komrade_hq_inbox --package komrade_hq_change"
+hq_linted := hq_tested + " --package komrade_hq_theme"
+hq_views := "--features komrade_hq_inbox/ui,komrade_hq_change/ui"
 
 default:
     @just --list
@@ -41,8 +43,13 @@ hq-screenshot file *args:
 
 # Lint and test komrade HQ with the views of its features, which build on macOS alone; CI runs it there
 hq-checks:
-    cargo clippy {{hq_with_views}} --package komrade_hq_theme --all-targets
-    cargo test {{hq_with_views}}
+    cargo clippy {{hq_linted}} {{hq_views}} --all-targets
+    cargo test {{hq_tested}} {{hq_views}}
+
+# It prints `true` or `false`, and why on the standard error; CI runs `hq-checks` only when it does not print `false`.
+# Whether what HEAD changes since the commit `base` touches something that komrade HQ uses
+hq-needed base:
+    @cargo run --quiet --release --package komrade_checks -- hq-needed {{quote(base)}} {{hq_linted}}
 
 # Install komrade
 install:
