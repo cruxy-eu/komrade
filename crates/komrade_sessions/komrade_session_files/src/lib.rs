@@ -4,20 +4,51 @@
 //! [`SessionFiles`] fills [`SessionStore`] of `komrade_session`. It reads the files of the registry that
 //! komrade kept before the sessions had a core, as they are, and writes them in the same form, so that no session
 //! is lost and an older komrade reads what this one wrote. What it writes is the module [`kept`].
+//!
+//! Other processes write the files too, so [`SessionFiles`] looks at the directory for each load. It reads a file
+//! again only when its modification time or its length is another one.
 
 mod kept;
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::SystemTime;
 
 use komrade_kernel::SessionId;
 use komrade_session::{Session, SessionStore, SessionStoreError};
 
-/// The records of the sessions, one file for each in one directory.
+/// The records of the sessions, one file for each in one directory. A clone shares what was read.
 #[derive(Debug, Clone)]
 pub struct SessionFiles {
     dir: PathBuf,
+    read: Arc<Mutex<BTreeMap<PathBuf, ReadFile>>>,
+}
+
+/// A file as it was last read.
+#[derive(Debug, Clone)]
+struct ReadFile {
+    version: Version,
+    session: Session,
+}
+
+/// What tells one version of a file from the next, without reading it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Version {
+    modified: SystemTime,
+    length: u64,
+}
+
+impl Version {
+    fn of(path: &Path) -> std::io::Result<Self> {
+        let metadata = fs::metadata(path)?;
+        Ok(Self {
+            modified: metadata.modified()?,
+            length: metadata.len(),
+        })
+    }
 }
 
 /// Why the directory of the records could not be opened.
@@ -35,7 +66,10 @@ impl SessionFiles {
             dir: dir.clone(),
             reason: error.to_string(),
         })?;
-        Ok(Self { dir })
+        Ok(Self {
+            dir,
+            read: Arc::default(),
+        })
     }
 
     /// Where the records are.
@@ -45,6 +79,27 @@ impl SessionFiles {
 
     fn file_of(&self, id: &SessionId) -> PathBuf {
         self.dir.join(format!("{id}.toml"))
+    }
+
+    /// The file at `path` as it is now, or as it was last read when it cannot be read: another process may be
+    /// writing it. `None` when it is gone, or was never read.
+    fn current(path: &Path, last: Option<ReadFile>) -> Option<ReadFile> {
+        // The version is taken before the text, so a write in between makes the next load read again.
+        let read = match Version::of(path) {
+            Ok(version) => match last {
+                Some(last) if last.version == version => return Some(last),
+                _ => Self::read(path).map(|session| ReadFile { version, session }),
+            },
+            Err(error) if error.kind() == ErrorKind::NotFound => return None,
+            Err(error) => Err(error.to_string()),
+        };
+        match read {
+            Ok(read) => Some(read),
+            Err(reason) => {
+                tracing::warn!(path = %path.display(), %reason, "a session could not be read");
+                last
+            }
+        }
     }
 
     fn read(path: &Path) -> Result<Session, String> {
@@ -58,18 +113,21 @@ impl SessionStore for SessionFiles {
         let entries = fs::read_dir(&self.dir).map_err(|error| SessionStoreError {
             reason: format!("`{}`: {error}", self.dir.display()),
         })?;
-        let mut sessions: Vec<Session> = entries
+        let mut read = self.read.lock().unwrap_or_else(PoisonError::into_inner);
+        let now: BTreeMap<PathBuf, ReadFile> = entries
             .flatten()
             .map(|entry| entry.path())
-            .filter(|path| path.extension().is_some_and(|extension| extension == "toml"))
-            .filter_map(|path| match Self::read(&path) {
-                Ok(session) => Some(session),
-                Err(reason) => {
-                    tracing::warn!(path = %path.display(), %reason, "a session that cannot be read is left out");
-                    None
-                }
+            .filter(|path| {
+                path.extension()
+                    .is_some_and(|extension| extension == "toml")
+            })
+            .filter_map(|path| {
+                let current = Self::current(&path, read.get(&path).cloned())?;
+                Some((path, current))
             })
             .collect();
+        let mut sessions: Vec<Session> = now.values().map(|file| file.session.clone()).collect();
+        *read = now;
         sessions.sort_by_key(|session| std::cmp::Reverse(session.created_at));
         Ok(sessions)
     }
@@ -135,6 +193,57 @@ mod tests {
         let files = SessionFiles::open(dir.path().to_path_buf()).unwrap();
 
         assert_eq!(files.load().await.unwrap(), []);
+    }
+
+    fn written(dir: &Path, prompt: &str) -> PathBuf {
+        let session = Session::builder()
+            .id("abc123")
+            .path("/project/fix-bug")
+            .prompt(prompt)
+            .created_at(chrono::DateTime::UNIX_EPOCH)
+            .build();
+        let path = dir.join("abc123.toml");
+        fs::write(&path, kept::write(&session).unwrap()).unwrap();
+        path
+    }
+
+    async fn prompts(files: &SessionFiles) -> Vec<String> {
+        let sessions = files.load().await.unwrap();
+        sessions.into_iter().map(|session| session.prompt).collect()
+    }
+
+    #[tokio::test]
+    async fn a_file_is_read_again_only_when_it_is_another_version() {
+        let dir = tempfile::tempdir().unwrap();
+        let files = SessionFiles::open(dir.path().to_path_buf()).unwrap();
+        let path = written(dir.path(), "one");
+        assert_eq!(prompts(&files).await, ["one"]);
+        let version = Version::of(&path).unwrap();
+        let set_modified = |modified| {
+            let file = fs::File::options().write(true).open(&path).unwrap();
+            file.set_modified(modified).unwrap();
+        };
+
+        written(dir.path(), "two");
+        set_modified(version.modified);
+        assert_eq!(prompts(&files).await, ["one"]);
+
+        set_modified(version.modified + std::time::Duration::from_secs(1));
+        assert_eq!(prompts(&files).await, ["two"]);
+    }
+
+    #[tokio::test]
+    async fn a_file_that_cannot_be_read_for_once_keeps_its_session_and_one_that_is_gone_does_not() {
+        let dir = tempfile::tempdir().unwrap();
+        let files = SessionFiles::open(dir.path().to_path_buf()).unwrap();
+        let path = written(dir.path(), "one");
+        assert_eq!(prompts(&files).await, ["one"]);
+
+        fs::write(&path, "id = ").unwrap();
+        assert_eq!(prompts(&files).await, ["one"]);
+
+        fs::remove_file(&path).unwrap();
+        assert!(prompts(&files).await.is_empty());
     }
 
     #[tokio::test]

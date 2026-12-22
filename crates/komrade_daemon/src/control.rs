@@ -473,9 +473,9 @@ mod tests {
     impl SessionsContext for Opening {
         async fn list(
             &self,
-        ) -> Result<komrade_sessions_api::SessionList, komrade_sessions_server::ListSessionsError>
+        ) -> Result<komrade_sessions_server::SessionsSeen, komrade_sessions_server::ListSessionsError>
         {
-            Ok(komrade_sessions_api::SessionList::default())
+            Ok(komrade_sessions_server::SessionsSeen::default())
         }
 
         async fn start(

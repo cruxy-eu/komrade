@@ -570,11 +570,14 @@ impl Sessions {
     }
 
     /// The terminals that I started by hand in the directory of a workspace, or of a Komrade, by name.
-    pub fn found(&self) -> Vec<FoundTerminal> {
+    ///
+    /// `None` when the terminals could not be listed: that says nothing of what runs.
+    pub fn found(&self) -> Option<Vec<FoundTerminal>> {
         let LiveTerminals::Listed(live) = &self.live else {
-            return Vec::new();
+            return None;
         };
-        live.iter()
+        let found = live
+            .iter()
             .filter(|(name, _)| **name != Lobby::name() && self.of_terminal(name).is_none())
             .filter_map(|(name, directory)| match self.place_at(directory) {
                 Place::Free => None,
@@ -584,7 +587,8 @@ impl Sessions {
                     place,
                 }),
             })
-            .collect()
+            .collect();
+        Some(found)
     }
 
     /// Whose `directory` is: that of the nearest directory above it, or itself, that was stated.

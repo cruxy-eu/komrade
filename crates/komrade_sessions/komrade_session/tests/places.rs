@@ -8,7 +8,7 @@ use komrade_kernel::{Address, WorkspaceAddress};
 use komrade_session::{
     Answer, Called, FoundTerminal, Input, LiveTerminals, Output, Place, RenameSessionError,
     RenameTerminalError, Request, Runs, Session, SessionName, SessionStoreError, Sessions, Show,
-    Sight, StartSession, StartTerminal, TerminalName, Ticket,
+    Sight, StartSession, StartTerminal, TerminalName, TerminalState, Ticket,
 };
 
 const TICKET: Ticket = Ticket(1);
@@ -362,18 +362,41 @@ fn a_terminal_that_i_started_in_a_workspace_is_found_there_and_no_other() {
             ("komrade-lobby", WORKTREE),
         ],
     );
-    assert_eq!(sessions.found(), []);
+    assert_eq!(sessions.found(), Some(Vec::new()));
 
     adopt(&mut sessions);
 
     assert_eq!(
         sessions.found(),
-        [FoundTerminal {
+        Some(vec![FoundTerminal {
             terminal: terminal("Scratch"),
             directory: PathBuf::from(WORKTREE),
             place: workspace("komrade/fix-inbox"),
-        }]
+        }])
     );
+}
+
+#[test]
+fn terminals_that_cannot_be_listed_are_unknown_and_not_down_or_gone() {
+    let mut sessions = sessions(&[session(ID, "fix-inbox")], &[("fix-inbox", WORKTREE)]);
+    sessions.handle(
+        Input::Seen {
+            sight: Sight {
+                live: LiveTerminals::NotListed {
+                    reason: "tmux failed".to_owned(),
+                },
+                gone: Default::default(),
+                resolved: Default::default(),
+            },
+        },
+        now(),
+    );
+
+    assert_eq!(
+        sessions.state_of(&sessions.records()[0]),
+        TerminalState::Unknown
+    );
+    assert_eq!(sessions.found(), None);
 }
 
 #[test]

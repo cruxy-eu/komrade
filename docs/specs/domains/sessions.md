@@ -78,7 +78,8 @@ A session lives in one of three places, and its place never changes, but for one
   An older komrade drops the place and the name of a session when it writes the record again: the place comes back from the directory, and the name from the name of its tmux session.
 - **A session that comes along when a worktree is adopted keeps the name of its running tmux session until its terminal is started again.**
   Tom decided it on 2026-12-22.
-  Its tmux session is then named after its place, as any other of that workspace: `fix-inbox` becomes `komrade/fix-inbox/terminal`, with a number when that is taken.
+  Its tmux session is then named after its place, and it takes its name by the rule for every session: the one I gave it, else that of the agent CLI it runs, else `terminal`, with a number when it is taken.
+  No record says yet which agent CLI a session runs, so today `fix-inbox` becomes `komrade/fix-inbox/terminal`, and a second session of that workspace becomes `komrade/fix-inbox/terminal-2`.
 - **A session of a workspace is listed under it**, in HQ, in the picker and in the CLI.
 - **A home session is the Komrade's own.**
   Its wakes run there, one after the other: see [its home session](komrades.md#its-home-session).
@@ -124,7 +125,9 @@ Removing the session I am in drops me there, so my terminal stays open: see [rem
 
 - **A tmux session that I started by hand in a workspace's directory is a session of that workspace.**
   komrade started no agent in it, so it is a terminal until I start one there with `komrade agent <cli>`.
-  The live state lists it with its place and with no ID, because komrade keeps nothing of it: `open-session` cannot open it yet.
+  The live state lists it with its place and with no ID, because komrade keeps nothing of it.
+  Its tmux name, its place and its directory are enough to show it.
+  Opening one over the control plane comes later: `open-session` takes an ID. The picker opens it as before.
 - **A home session is listed with its Komrade**, in the place Komrades of HQ.
 
 ## Agent
@@ -214,7 +217,11 @@ Those that are built are described in [the control plane](../architecture/contro
   `komrade session rm` still removes the worktree that was made for the session, and leaves a directory that the session was handed.
 - **What the CLI, the picker or a hand on tmux did without the daemon is noticed by looking.**
   Nothing tells the daemon of it, so it reads the records and lists the tmux sessions while someone follows: when they start, after each operation, and every five seconds.
-  That costs one short `tmux` process and the reading of the records each time, and such a change is seen five seconds late at most.
+  A look costs one short `tmux` process, and a record is read again only when its file changed, by its modification time and its length. Such a change is seen about five seconds late at most.
+  A look that finds nothing new publishes nothing, and none starts before the one before it ended.
+- **What cannot be read takes nothing off the list.**
+  When tmux cannot list its sessions, the state of each is `unknown`, never `down`, and the tmux sessions komrade did not start stay listed as they were.
+  A record that cannot be read for once keeps what it last said.
   While nobody follows, nothing runs, and looking is no activity of the daemon: an idle daemon stays idle.
 
 - **It names no other feature.**

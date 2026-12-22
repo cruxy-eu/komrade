@@ -465,9 +465,9 @@ struct Opening {
 impl SessionsContext for Opening {
     async fn list(
         &self,
-    ) -> Result<komrade_sessions_client::SessionList, komrade_sessions_server::ListSessionsError>
+    ) -> Result<komrade_sessions_server::SessionsSeen, komrade_sessions_server::ListSessionsError>
     {
-        Ok(komrade_sessions_client::SessionList::default())
+        Ok(komrade_sessions_server::SessionsSeen::default())
     }
 
     async fn start(

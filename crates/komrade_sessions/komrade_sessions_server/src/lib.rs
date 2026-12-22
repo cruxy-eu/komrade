@@ -11,6 +11,9 @@
 //! Nothing tells the daemon, so it looks while someone follows the live state: when they start,
 //! after each operation, and every [`LOOK_EVERY`]. What changed outside the daemon is seen that much later at
 //! most. When nobody follows it never looks, and no look counts as activity of the daemon.
+//! A look that finds nothing new publishes nothing, and one never starts before the one before it ended.
+//! What could not be read says nothing: when tmux cannot list its sessions, each state is unknown, and no session
+//! and no terminal leaves the list.
 //! Nothing is decided on what a look saw: an operation reads the sessions itself.
 //!
 //! # IO
@@ -26,17 +29,50 @@ use komrade_kernel::SessionId;
 use komrade_sessions_api::{
     EndSession, EndSessionError, OpenSession, OpenSessionError, Opened, RenameSession,
     RenameSessionError, Session, SessionList, SessionListChange, Sessions, SessionsOperation,
-    StartSession, StartSessionError,
+    StartSession, StartSessionError, Terminal,
 };
 use tokio::task::JoinHandle;
 
 /// How long the sessions are not looked at while someone follows them.
 pub const LOOK_EVERY: Duration = Duration::from_secs(5);
 
+/// When the sessions are looked at again while someone follows them. A test hands in its own.
+pub trait Ticks: Send + Sync + 'static {
+    /// Returns when the next look is due.
+    fn next(&self) -> impl Future<Output = ()> + Send;
+}
+
+/// A look every [`LOOK_EVERY`], counted from the end of the one before it.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Regularly;
+
+impl Ticks for Regularly {
+    async fn next(&self) {
+        tokio::time::sleep(LOOK_EVERY).await;
+    }
+}
+
+/// What one look at a machine saw.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SessionsSeen {
+    /// Every session, sorted by ID.
+    pub sessions: Vec<Session>,
+    pub terminals: TerminalsSeen,
+}
+
+/// The terminals that are no session of komrade's, in the directory of a place.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum TerminalsSeen {
+    Listed(Vec<Terminal>),
+    /// They could not be listed, so what is known of them stands.
+    #[default]
+    NotListed,
+}
+
 /// The sessions of a machine, as the feature reaches them.
 pub trait SessionsContext: Send + Sync + 'static {
-    /// The sessions as they are now, read again each time, and sorted by ID.
-    fn list(&self) -> impl Future<Output = Result<SessionList, ListSessionsError>> + Send;
+    /// The sessions as they are now.
+    fn list(&self) -> impl Future<Output = Result<SessionsSeen, ListSessionsError>> + Send;
 
     /// Starts a session in a directory that is there. Nothing shows it.
     ///
@@ -82,9 +118,9 @@ pub struct ListSessionsError {
 }
 
 /// The sessions on the control plane, over the context `C`. A clone shares its context and its live state.
-pub struct SessionsServer<C> {
+pub struct SessionsServer<C, T = Regularly> {
     shared: Arc<Shared<C>>,
-    look_every: Duration,
+    ticks: Arc<T>,
 }
 
 struct Shared<C> {
@@ -92,22 +128,22 @@ struct Shared<C> {
     run: RunId,
     publisher: Publisher<SessionListChange>,
     /// Held during a look, so that looks and their revisions follow each other.
-    seen: tokio::sync::Mutex<Seen>,
+    published: tokio::sync::Mutex<Published>,
     /// The task that looks, while someone follows.
     looking: Mutex<Option<JoinHandle<()>>>,
 }
 
 /// The live state as it was last published.
-struct Seen {
+struct Published {
     list: SessionList,
     revision: Revision,
 }
 
-impl<C> Clone for SessionsServer<C> {
+impl<C, T> Clone for SessionsServer<C, T> {
     fn clone(&self) -> Self {
         Self {
             shared: Arc::clone(&self.shared),
-            look_every: self.look_every,
+            ticks: Arc::clone(&self.ticks),
         }
     }
 }
@@ -115,27 +151,25 @@ impl<C> Clone for SessionsServer<C> {
 impl<C: SessionsContext> SessionsServer<C> {
     /// The feature over `context`, in the run `run` of the daemon.
     pub fn new(context: C, run: RunId) -> Self {
+        Self::with_ticks(context, run, Regularly)
+    }
+}
+
+impl<C: SessionsContext, T: Ticks> SessionsServer<C, T> {
+    /// The feature over `context`, which looks at the sessions when `ticks` says so.
+    pub fn with_ticks(context: C, run: RunId, ticks: T) -> Self {
         Self {
             shared: Arc::new(Shared {
                 context,
                 run,
                 publisher: Publisher::new(),
-                seen: tokio::sync::Mutex::new(Seen {
+                published: tokio::sync::Mutex::new(Published {
                     list: SessionList::default(),
                     revision: Revision::INITIAL,
                 }),
                 looking: Mutex::new(None),
             }),
-            look_every: LOOK_EVERY,
-        }
-    }
-
-    /// The same feature, which looks at the sessions every `interval` while someone follows, for a test that does
-    /// not wait for [`LOOK_EVERY`].
-    pub fn looking_every(self, interval: Duration) -> Self {
-        Self {
-            look_every: interval,
-            ..self
+            ticks: Arc::new(ticks),
         }
     }
 }
@@ -143,18 +177,25 @@ impl<C: SessionsContext> SessionsServer<C> {
 impl<C: SessionsContext> Shared<C> {
     /// Reads the sessions, publishes what is another one, and returns the live state.
     async fn look(&self) -> Result<Snapshot<SessionList>, ListSessionsError> {
-        let mut seen = self.seen.lock().await;
-        let now = self.context.list().await?;
-        let changes = seen.list.changes_to(&now);
-        seen.list = now;
+        let mut published = self.published.lock().await;
+        let seen = self.context.list().await?;
+        let now = SessionList {
+            sessions: seen.sessions,
+            terminals: match seen.terminals {
+                TerminalsSeen::Listed(terminals) => terminals,
+                TerminalsSeen::NotListed => published.list.terminals.clone(),
+            },
+        };
+        let changes = published.list.changes_to(&now);
+        published.list = now;
         for change in changes {
-            seen.revision = seen.revision.next();
-            self.publisher.publish(seen.revision, change);
+            published.revision = published.revision.next();
+            self.publisher.publish(published.revision, change);
         }
         Ok(Snapshot {
             run: self.run,
-            revision: seen.revision,
-            state: seen.list.clone(),
+            revision: published.revision,
+            state: published.list.clone(),
         })
     }
 
@@ -170,7 +211,7 @@ impl<C: SessionsContext> Shared<C> {
     }
 }
 
-impl<C: SessionsContext> FeatureServer for SessionsServer<C> {
+impl<C: SessionsContext, T: Ticks> FeatureServer for SessionsServer<C, T> {
     type Feature = Sessions;
 
     async fn carry_out(&self, operation: SessionsOperation) -> Reply {
@@ -216,10 +257,10 @@ impl<C: SessionsContext> FeatureServer for SessionsServer<C> {
         } else if looking.is_none() {
             // The first look is that of the snapshot.
             let shared = Arc::downgrade(&self.shared);
-            let interval = self.look_every;
+            let ticks = Arc::clone(&self.ticks);
             *looking = Some(tokio::spawn(async move {
                 loop {
-                    tokio::time::sleep(interval).await;
+                    ticks.next().await;
                     let Some(shared) = shared.upgrade() else {
                         return;
                     };

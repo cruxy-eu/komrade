@@ -12,7 +12,7 @@ use komrade_session::{
     RenameSessionError as RenameRefusal, Session, Sessions, TerminalState,
 };
 use komrade_sessions_api::{self as api, Opened};
-use komrade_sessions_server::{ListSessionsError, SessionsContext};
+use komrade_sessions_server::{ListSessionsError, SessionsContext, SessionsSeen, TerminalsSeen};
 use tokio::sync::Mutex;
 
 /// The sessions of this machine, over `komrade_machine`.
@@ -63,12 +63,12 @@ impl<C: Context + Send + Sync + 'static> MachineSessions<C> {
 }
 
 impl<C: Context + Send + Sync + 'static> SessionsContext for MachineSessions<C> {
-    async fn list(&self) -> Result<api::SessionList, ListSessionsError> {
+    async fn list(&self) -> Result<SessionsSeen, ListSessionsError> {
         let now = self
             .carry_out(|client| async move { client.sessions_now().await })
             .await
             .map_err(|reason| ListSessionsError { reason })?;
-        now.map(|sessions| list_of(&sessions))
+        now.map(|sessions| seen(&sessions))
             .map_err(|error| ListSessionsError {
                 reason: error.reason,
             })
@@ -165,24 +165,28 @@ impl<C: Context + Send + Sync + 'static> SessionsContext for MachineSessions<C> 
     }
 }
 
-/// The live state that `sessions` are.
-fn list_of(sessions: &Sessions) -> api::SessionList {
+/// What `sessions` say of the machine, in the words of the wire.
+fn seen(sessions: &Sessions) -> SessionsSeen {
     let mut listed: Vec<api::Session> = sessions
         .records()
         .iter()
         .map(|session| listed(sessions, session))
         .collect();
     listed.sort_by(|a, b| a.id.as_str().cmp(b.id.as_str()));
-    let terminals = sessions
-        .found()
-        .into_iter()
-        .map(|found| api::Terminal {
-            name: found.terminal.to_string(),
-            place: place_to(found.place),
-            directory: found.directory,
-        })
-        .collect();
-    api::SessionList {
+    let terminals = match sessions.found() {
+        Some(found) => TerminalsSeen::Listed(
+            found
+                .into_iter()
+                .map(|found| api::Terminal {
+                    name: found.terminal.to_string(),
+                    place: place_to(found.place),
+                    directory: found.directory,
+                })
+                .collect(),
+        ),
+        None => TerminalsSeen::NotListed,
+    };
+    SessionsSeen {
         sessions: listed,
         terminals,
     }
@@ -397,7 +401,7 @@ mod tests {
                 directory: dir.path().join("one"),
             }]
         );
-        assert!(list.terminals.is_empty());
+        assert_eq!(list.terminals, TerminalsSeen::Listed(Vec::new()));
     }
 
     #[tokio::test]

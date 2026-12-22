@@ -3,9 +3,9 @@
 use komrade_kernel::SessionId;
 use komrade_sessions_api::{
     EndSessionError, OpenSessionError, Opened, Place, RenameSession, RenameSessionError, Session,
-    SessionList, StartSession, StartSessionError, TerminalState,
+    StartSession, StartSessionError, TerminalState,
 };
-use komrade_sessions_server::{ListSessionsError, SessionsContext};
+use komrade_sessions_server::{ListSessionsError, SessionsContext, SessionsSeen, TerminalsSeen};
 
 /// Why nothing but opening is done with a seeded session.
 const RUNS_NOTHING: &str = "komrade-dev runs no sessions";
@@ -38,10 +38,10 @@ impl DevSessions {
 }
 
 impl SessionsContext for DevSessions {
-    async fn list(&self) -> Result<SessionList, ListSessionsError> {
-        Ok(SessionList {
+    async fn list(&self) -> Result<SessionsSeen, ListSessionsError> {
+        Ok(SessionsSeen {
             sessions: self.seeded.clone(),
-            terminals: Vec::new(),
+            terminals: TerminalsSeen::Listed(Vec::new()),
         })
     }
 
