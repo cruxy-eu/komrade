@@ -37,8 +37,11 @@ impl Partial {
         let directory = tempfile::Builder::new()
             .prefix(&prefix)
             .tempdir_in(parent)?;
-        let lock = File::create_new(directory.path().join(LOCK))?;
+        // It has its name only once it is locked, so the cleanup of another clone never takes it first.
+        let unnamed = directory.path().join("lock");
+        let lock = File::create_new(&unnamed)?;
         lock.try_lock()?;
+        fs::rename(unnamed, directory.path().join(LOCK))?;
         Ok(Self {
             directory: directory.keep(),
             lock,
@@ -138,6 +141,25 @@ mod tests {
         assert!(!leftover.exists());
         assert!(in_use.directory().exists());
         assert!(of_the_user.exists());
+    }
+
+    #[test]
+    fn clones_that_begin_at_once_do_not_take_each_others_lock() {
+        let factory = tempfile::tempdir().expect("a temporary directory");
+        let docs = factory.path().join("docs");
+
+        let made: Vec<Result<Partial>> = std::thread::scope(|scope| {
+            let begun: Vec<_> = (0..16)
+                .map(|_| scope.spawn(|| Partial::make(&docs)))
+                .collect();
+            let ended = begun.into_iter().map(|begun| begun.join());
+            ended.map(|made| made.expect("no panic")).collect()
+        });
+
+        for partial in made {
+            let partial = partial.expect("a directory");
+            assert!(partial.directory().exists());
+        }
     }
 
     #[tokio::test]
