@@ -1,7 +1,8 @@
 //! The worktrees of a machine, over repositories in a temporary directory.
 
 use std::collections::BTreeSet;
-use std::fs;
+use std::fs::{self, Permissions};
+use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -314,6 +315,97 @@ async fn a_worktree_that_git_still_makes_is_left_to_it() {
     );
     assert_eq!(made, Ok(()));
     assert!(path.join("slow").exists());
+}
+
+/// Names the worktree that [`removes_a_worktree_until_it_is_killed`] removes.
+const TO_REMOVE: &str = "KOMRADE_TEST_REMOVES";
+
+/// The process that the test below kills. It does nothing in a run of the tests.
+#[tokio::test]
+async fn removes_a_worktree_until_it_is_killed() {
+    if let Some(path) = std::env::var_os(TO_REMOVE) {
+        let removed = GitCheckouts.remove(Path::new(&path), IfWorkIsLost::Refuse);
+        removed.await.expect("removed");
+    }
+}
+
+#[tokio::test]
+async fn a_removal_that_was_killed_leaves_a_worktree_for_as_long_as_it_leaves_a_file() {
+    let machine = Machine::new();
+    let files = machine.origin.join("files");
+    fs::create_dir_all(&files).expect("a directory");
+    for number in 0..5_000 {
+        fs::write(files.join(number.to_string()), "text").expect("written");
+    }
+    git(&machine.origin, &["add", "--all"]);
+    commit(&machine.origin, "files");
+    git(&machine.at("main"), &["fetch", "--quiet"]);
+    let path = machine.make("authz", "feat/authz").await;
+    let lock = machine.at("main/.git/worktrees/authz/locked");
+
+    let mut removing = Command::new(std::env::current_exe().expect("this program"))
+        .args(["--exact", "removes_a_worktree_until_it_is_killed"])
+        .env(TO_REMOVE, &path)
+        .spawn()
+        .expect("it runs");
+    while !lock.exists() && removing.try_wait().expect("a status").is_none() {
+        std::thread::yield_now();
+    }
+    removing.kill().expect("killed");
+    removing.wait().expect("it ended");
+
+    // Where the kill hits is up to the machine, and each moment leaves one of these.
+    assert!(path.join(".git").exists() || !path.join("files").exists());
+    assert_eq!(GitCheckouts.work_in(&path).await, Ok(WorkToLose::default()));
+    let removed = GitCheckouts.remove(&path, IfWorkIsLost::Refuse).await;
+    assert_eq!(removed, Ok(()));
+    assert!(!path.join("files").exists());
+}
+
+#[tokio::test]
+async fn a_removal_that_stopped_half_way_goes_on_and_keeps_a_file_that_came_since() {
+    let machine = Machine::new();
+    fs::write(machine.origin.join(".gitignore"), "target\n").expect("written");
+    fs::write(machine.origin.join("first"), "text").expect("written");
+    git(&machine.origin, &["add", "--all"]);
+    commit(&machine.origin, "files");
+    git(&machine.at("main"), &["fetch", "--quiet"]);
+    let path = machine.make("authz", "feat/authz").await;
+    let target = path.join("target");
+    fs::create_dir_all(&target).expect("a directory");
+    fs::write(target.join("built"), "text").expect("written");
+    fs::set_permissions(&target, Permissions::from_mode(0o555)).expect("read-only");
+
+    let stopped = GitCheckouts.remove(&path, IfWorkIsLost::Refuse).await;
+    fs::set_permissions(&target, Permissions::from_mode(0o755)).expect("writable");
+    for file in [".gitignore", "first"] {
+        // Which of them went before it stopped is up to the file system.
+        let _ = fs::remove_file(path.join(file));
+    }
+    let ignored = GitCheckouts.work_in(&path).await;
+    fs::write(path.join("mine"), "text").expect("written");
+    let refused = GitCheckouts.remove(&path, IfWorkIsLost::Refuse).await;
+    let is_kept = path.join("mine").exists();
+    let forced = GitCheckouts.remove(&path, IfWorkIsLost::LoseIt).await;
+
+    assert!(
+        matches!(stopped, Err(RemoveWorktreeError::NotRemoved { .. })),
+        "{stopped:?}"
+    );
+    assert_eq!(ignored, Ok(WorkToLose::default()));
+    assert_eq!(
+        refused,
+        Err(RemoveWorktreeError::WorkWouldBeLost {
+            path: path.clone(),
+            work: WorkToLose {
+                uncommitted: 1,
+                unpushed: 0,
+            },
+        })
+    );
+    assert!(is_kept);
+    assert_eq!(forced, Ok(()));
+    assert!(!path.exists());
 }
 
 #[tokio::test]

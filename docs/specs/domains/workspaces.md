@@ -336,6 +336,15 @@ What it began is kept before it touches the first one, and the daemon that start
   No git that komrade started may still work in that clone, also none that outlived its daemon, and every file there must be one that git put there, whole or cut off.
   Otherwise it stays, and komrade says why.
   Archiving and removing follow the same rules, but when they are forced the files of others go too.
+- **A worktree counts as removed once no file of it is left.**
+  komrade locks it with a reason of its own before the first file goes, and its `.git` goes last, so what a removal that was cut off left is still known as that worktree.
+  The next one goes on from there: what was committed or is ignored goes, and a file that came or changed since stays, unless the removal was forced.
+  Then the workspace stays listed, and komrade says which directory is left.
+- **komrade knows only the git that it started.**
+  It does not see a `git worktree add` that I run myself, at the same path and on the same branch.
+- **A git that outlives its daemon is left to end.**
+  The workspace is reported as not finished, and the next start of the daemon tries it again.
+- **A worktree on which git did not write the branch yet is reported and stays**, because nothing says whose it is.
 - **What cannot be finished is said once, with the reason**, and holds up no other workspace.
   It stays unfinished, and the next start of the daemon tries it once more.
   Meanwhile I can archive or remove the workspace, which leaves what is in the way where it is.

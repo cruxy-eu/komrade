@@ -12,7 +12,7 @@
 //! pool. A clone is a process that Tokio waits for, so that a daemon which stops does not wait for it.
 
 mod cloning;
-mod half_made;
+mod cut_off;
 mod partial;
 
 use std::collections::{BTreeSet, HashMap};
@@ -28,7 +28,7 @@ use komrade_workspaces::{
     Taken, WorkToLose, WorktreeKind, WorktreeToMake,
 };
 
-use crate::half_made::{AtWork, HalfMade};
+use crate::cut_off::{AtWork, Begun, CutOff, remove_all_but_its_link};
 
 /// [`Checkouts`] on this machine's disk.
 #[derive(Debug, Clone, Copy, Default)]
@@ -204,7 +204,7 @@ fn read(path: &Path) -> Result<FoundWorktree, GitError> {
             .and_then(|branch| BranchName::new(&branch).ok()),
         kind: if path.join(".git").is_dir() {
             WorktreeKind::Clone
-        } else if HalfMade::at(path).is_some() {
+        } else if CutOff::at(path).is_some_and(|it| it.begun() == Begun::Making) {
             WorktreeKind::HalfMade
         } else {
             WorktreeKind::Linked
@@ -293,8 +293,8 @@ fn clear_for(worktree: &WorktreeToMake, common: &Path) -> Result<(), MakeWorktre
         found.branch.as_ref() == Some(&worktree.branch)
             && clone_of(path).is_ok_and(|of_path| of_path == common)
     };
-    let half_made = HalfMade::at(path)
-        .filter(|_| read(path).as_ref().is_ok_and(is_ours))
+    let half_made = CutOff::at(path)
+        .filter(|it| it.begun() == Begun::Making && read(path).as_ref().is_ok_and(is_ours))
         .ok_or_else(|| MakeWorktreeError::PathTaken { path: path.clone() })?;
     match half_made.files_of_others() {
         Ok(0) => half_made
@@ -327,9 +327,9 @@ fn work_in(path: &Path) -> Result<WorkToLose, ReadWorktreeError> {
         path: path.into(),
         reason,
     };
-    if let Some(half_made) = HalfMade::at(path) {
-        // Git wrote no index yet, so it would call every file a change.
-        let uncommitted = half_made
+    if let Some(cut_off) = CutOff::at(path) {
+        // Git would call every file that is not there a change.
+        let uncommitted = cut_off
             .files_of_others()
             .map_err(|error| not_read(error.to_string()))?;
         let unpushed = run_git_at(path, &["rev-list", "HEAD", "--not", "--remotes"])
@@ -364,16 +364,19 @@ fn remove(path: &Path, if_work_is_lost: IfWorkIsLost) -> Result<(), RemoveWorktr
         (Err(error), IfWorkIsLost::Refuse) => return Err(not_removed(path, error)),
         // Its clone does not know it any more, so git cannot remove it.
         (Err(_), IfWorkIsLost::LoseIt) => {
-            return std::fs::remove_dir_all(path).map_err(|error| not_removed(path, error));
+            return remove_all_but_its_link(path)
+                .and_then(|()| std::fs::remove_dir_all(path))
+                .map_err(|error| not_removed(path, error));
         }
     };
     if clone.starts_with(path) {
         return Err(RemoveWorktreeError::IsClone { path: path.into() });
     }
-    let half_made = HalfMade::at(path);
+    let cut_off = CutOff::at(path);
     // Held until it is gone.
-    let _alone = half_made
-        .is_some()
+    let _alone = cut_off
+        .as_ref()
+        .is_some_and(|it| it.begun() == Begun::Making)
         .then(|| AtWork::alone(&clone))
         .transpose()
         .map_err(|error| not_removed(path, error))?;
@@ -386,12 +389,9 @@ fn remove(path: &Path, if_work_is_lost: IfWorkIsLost) -> Result<(), RemoveWorktr
             });
         }
     }
-    if let Some(half_made) = half_made {
-        return half_made
-            .clear(&clone)
-            .map_err(|error| not_removed(path, error));
-    }
-    command::remove_worktree(&clone, path, if_work_is_lost == IfWorkIsLost::LoseIt)
+    cut_off
+        .map_or_else(|| CutOff::begin_removal(&clone, path), Ok)
+        .and_then(|begun| begun.clear(&clone))
         .map_err(|error| not_removed(path, error))
 }
 
