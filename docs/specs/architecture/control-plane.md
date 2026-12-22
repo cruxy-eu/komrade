@@ -579,7 +579,7 @@ The stream carries review's state to its clients, and the bus carries what happe
 | Operation | Does | Error |
 |---|---|---|
 | `start-workspace` | Starts a workspace in a factory, or in a folder of it, from a prompt. It answers once the worktrees are made, which takes minutes when a repository is cloned first. | What cannot be started, and why. `not-started` left nothing, and after `not-finished` the workspace is there and unfinished. |
-| `adopt-worktree` | Makes a discovered worktree, by its path, a workspace, under the name I set or the proposed one. One that is not known is [looked for](../domains/workspaces.md#how-a-worktree-is-found) first, which takes as long as the search. | What cannot be adopted, and why: a name that is taken, a path that gives no name. |
+| `adopt-worktree` | Makes a discovered worktree, by its path, a workspace, under the name I set or the proposed one. One that is not known is [looked for](../domains/workspaces.md#how-a-worktree-is-found) first, which takes as long as the search. | What cannot be adopted, and why: a name that is taken, a path that gives no name. `unknown-worktree` when there is none, and `not-read` when a directory there cannot be read. |
 | `archive-workspace` | Removes the worktrees of a workspace, and keeps its branches and its record. | `work-would-be-lost`, with each worktree that holds such work, or `not-ended`. |
 | `remove-workspace` | Removes the worktrees and the record. | The same. |
 
@@ -596,6 +596,7 @@ The stream carries review's state to its clients, and the bus carries what happe
   `holds` is another git repository in a directory that git ignores.
 - **An operation goes on when its client stops waiting**, and the live state says what comes of it.
 - **`archive-workspace` and `remove-workspace` know nothing of sessions yet.**
+  They will end every session of the workspace, whether its agent is busy or not.
   They remove the directory of a workspace also when a session runs in it, until `WorkspaceArchived` and `WorkspaceRemoved` are routed to `sessions` and end its sessions, later in [step A5](../plan.md#a5-the-feature-and-the-host).
   Until then no client calls them, and `komrade` has no command for them.
 - **A daemon whose fleet does not run answers `503`** to each of them: which factories there are is not known.
@@ -623,7 +624,7 @@ The live state is the tree of every factory that the daemon is the hub of.
 | `factory-removed` | The factory is not in the tree any more. |
 | `outside-changed` | The worktrees below the directory of no factory, every one. |
 
-- **The `status` of a factory is `reading`, `ready` or `unavailable`**, the last with why.
+- **The `status` of a factory is `reading`, `ready` or `unavailable`**, the last with why: what was kept of it could not be read, or its directory cannot be.
 - **`repositories` is what was kept, and `worktrees` what was found.**
   A worktree that I deleted by hand is not in it.
 - **`archived_at` is on an archived workspace**, which a client leaves out of its list.

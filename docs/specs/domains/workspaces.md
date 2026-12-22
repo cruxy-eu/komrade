@@ -241,6 +241,7 @@ A workspace says where it may run, and its hub [binds](fleet.md#placement) it to
   Adopting takes the worktree as it is, where it is.
 - **A directory in a worktree stands for that worktree.**
   `komrade workspace adopt` takes the nearest worktree around the path I name, so one inside another is never mistaken for the outer one, and says which it adopted.
+  A submodule is part of the worktree it is in, and stands for that one.
 
 ### How a worktree is found
 
@@ -259,6 +260,13 @@ A machine searches the directories of its factories for worktrees, and tells the
 - **Each directory is searched by itself**, and never twice at once.
   One that is slow, or on a disk that is gone, holds up only the factories in it.
   The directory of a factory below that of another is searched with the outer one.
+- **A directory that cannot be read is not an empty one.**
+  What was known in it stays known, and the next search that can read it says what is there.
+  When it is the directory of a factory, or one around that, the factory is unavailable and says why, and nothing in it is started, adopted or removed.
+  A directory that is not there cannot be read either: its disk may be missing.
+  A search that breaks off counts as one that could read nothing.
+- **What cannot be read is in the log once**, until it can be, or cannot for another reason.
+  That goes for a checkout that git cannot read too.
 - **What komrade makes or removes meanwhile counts.**
   A search that ran while a clone or a worktree came or went is done again, and what it found is left out.
 - **Five minutes is no setting.**
@@ -356,6 +364,9 @@ stateDiagram-v2
   One that a tool put there counts as well.
   A submodule is none: its work is looked at with the worktree's.
 - **Every other ignored file goes without asking**: `.env`, `target`, `node_modules`.
+- **Archiving or removing a workspace ends all its sessions**, whether an agent in one is busy or not.
+  That is so until [step B1](../plan.md#b1-hooks-and-status), which is the first to know whether one is.
+- **Ending a session ends that session alone**: its workspace and its worktrees stay, also those of a worktree that I adopted.
 - **A machine that does not answer cannot remove what it holds.**
   The workspace stays as it was, greyed, until its machine is back.
 
@@ -390,6 +401,8 @@ What it began is kept before it touches the first one, and the daemon that start
   A submodule goes the same way, its `.git` last, and one that lost its `.git` and still holds files is somebody's.
   When I delete the directory by hand meanwhile, the next try only has git forget the worktree, so that its branch is free again.
   For that komrade looks for the clone in the directory of the factory, and finds none elsewhere.
+- **That a worktree is gone needs proof**: the directory of the factory can be read and is not empty, as the place of a missing disk is, and so can every clone in it, unless the one that knew the worktree is found.
+  Otherwise the workspace stays unfinished, with that reason.
 - **The work is looked at twice**: before komrade locks the worktree, and once more before the first file goes.
 - **komrade knows only the git that it started.**
   It does not see a `git worktree add` that I run myself, at the same path and on the same branch.
@@ -421,6 +434,7 @@ The live state of `workspaces` is the tree of every factory: its folders, and in
   I made it since, so it is discovered, and removing the archived workspace leaves it alone.
 - **A factory says whether what is listed is everything.**
   Until its workspaces were read and its directory was searched, nothing in it is started, adopted or removed.
+  One that is unavailable lists what was known last.
 
 The operations and the form are in [the control plane](../architecture/control-plane.md#workspaces-on-the-control-plane).
 

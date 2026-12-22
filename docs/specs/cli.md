@@ -64,8 +64,8 @@ So a command typed in a session knows who asks, and an agent never passes its ow
 | `komrade workspace adopt [<path>] [--name <n>]` | Takes a worktree I made by hand, the one around the path, or around the directory I am in, as a workspace of the factory whose directory it is below. It prints the address, the directory and the branch of the workspace. Its name is made from its directory unless `--name` says one; a name that is taken is refused. |
 | `komrade workspace open <workspace>` | Switches my terminal to its last session, and starts a terminal session when it has none. |
 | `komrade workspace rename <workspace> --title <t>` | Changes what it is shown as. Its name stays. |
-| `komrade workspace archive <workspace>` | Removes its directory and keeps its branches, so it can be restored. |
-| `komrade workspace rm <workspace> [--force]` | Removes it. It refuses when work would be lost, unless forced. |
+| `komrade workspace archive <workspace>` | Removes its directory and keeps its branches, so it can be restored. It ends all its sessions, busy or not. |
+| `komrade workspace rm <workspace> [--force]` | Removes it, and ends all its sessions, busy or not. It refuses when work would be lost, unless forced. |
 | `komrade pick [--new]` | Opens the picker. `--new` opens it on the dialog that starts a workspace. |
 
 `komrade start <prompt>...` is short for `komrade workspace start`.

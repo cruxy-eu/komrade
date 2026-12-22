@@ -274,7 +274,10 @@ Still to build, next to the rest of what it delivers:
 
 - The host tells the feature `sessions` which directory is which workspace.
 - Archiving and removing a workspace [ends its sessions](architecture/control-plane.md#the-operations-of-workspaces).
+  All of them, whether an agent is busy or not, until [step B1](#b1-hooks-and-status).
   Until then nothing may call either.
+- `komrade session rm`, and `d` on a session in the picker, end only the session when its worktree is adopted: the workspace and its worktree stay.
+  Today they remove the worktree with it.
 - `komrade factory rm` refuses while the factory has a workspace left, before [step A6](#a6-the-clients).
   Until then the workspaces of a factory that was removed stay kept, and are there again when it is declared again.
 
