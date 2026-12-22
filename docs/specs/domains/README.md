@@ -28,7 +28,8 @@ The host, its roles and the mount belong to the [architecture](../architecture/R
 |---|---|
 | **Actor** | Who did what an entry of the journal records, and who a request comes from: me, a session by its address, a Komrade, a machine, or komrade itself. |
 | **Address** | What names someone who can be written to: `tom`, `yuri`, `komrade/fix-inbox`, `claude@komrade/fix-inbox`. It names no machine. A free session has none. |
-| **Adopted** | Said of a workspace or a session that komrade did not make: a worktree I made by hand, a tmux session I started in a workspace's directory. A machine finds it, and it is listed like any other. |
+| **Adopted** | Said of a workspace or a session that komrade did not make: a worktree I made by hand, once I adopt it, a tmux session I started in a workspace's directory. It is then listed like any other. |
+| **Discovered worktree** | A worktree that a machine found below the directory of a factory, and that I did not adopt. It is no workspace. |
 | **Agent** | An agent CLI, such as Claude Code or Codex, with a model and a brief, running in a session of any place, a free one too. A session has one or none. |
 | **Aggregate** | A set of things that change together and are kept together, behind one root. Everything outside names the root, and a store loads and saves whole roots. |
 | **Anchor** | What a thread keeps of the place it was written on: the commit, the file, the lines and their text. |
@@ -39,14 +40,14 @@ The host, its roles and the mount belong to the [architecture](../architecture/R
 | **Change** | The work on one branch of one repository. Review knows it while a worktree of a workspace has its branch, or a forge has an open pull request of it. A pull request, a diff, a mark and a review hang off it. A workspace has one for each branch of its stack, in each repository. |
 | **Command palette** | The search field over actions, workspaces and places to go, opened with `⌘K`. |
 | **Coordinator** | Whoever holds a mission and hands out its tasks: me, a session or a Komrade. |
-| **Daemon** | The komrade process of one machine. `komrade_host` builds it. |
+| **Daemon** | The komrade process of one machine. `komrade_daemon` builds it. |
 | **Delivery** | For mail: how a kept message reaches its recipient, given what the recipient is doing. For a forge: what a feed hands review, the summary of every open pull request that concerns me there. |
 | **Dispatch** | One attempt at a task, by one worker session in a workspace. A task that failed gets another, three at most. |
 | **Display options** | The menu of the inbox in HQ: "Changed in", which head counts as unread, and whether only items with a pull request are shown. Kept in `hq.toml`. |
 | **Draft** | A pull request that is not ready yet. |
 | **Entry** | One fact in the journal: its number, its machine, when, who, what kind, about what. |
 | **Event** | A fact that a feature states: something that happened in it. The host routes it to the features that react, and to the journal. |
-| **Factory** | A name, one or more repositories, the machine its state lives on, and who works its board. Everything belongs to one factory. It replaces the project. |
+| **Factory** | A name, a directory on each machine, its repositories, the machine its state lives on, and who works its board. Everything belongs to one factory. It replaces the project. |
 | **Feature** | A named part that a daemon mounts on its control plane, with its own operations and its own live state: `fleet`, `workspaces`, `sessions`, `walkie-talkie`, `orchestration`, `komrades`, `journal`, `review`. |
 | **Feed** | The contract through which pull requests reach review, as a stream. The adapter of each forge fills it. |
 | **Fleet** | My machines, under one trust list. |
@@ -55,6 +56,7 @@ The host, its roles and the mount belong to the [architecture](../architecture/R
 | **Free session** | A session in a plain directory, of no workspace and no Komrade, identified by its machine and its name. It has no address and gets no mail, and an agent can run in it. |
 | **Forge** | A place where repositories and their pull requests live: GitHub, a Forgejo. Named by its host. Optional. |
 | **Gate** | A decision that waits for a human, with a question and its options. |
+| **Folder** | A directory between the directory of a factory and a worktree. It groups workspaces, and is part of their address: `0.19` in `kp/0.19/main`. |
 | **Group** | The part of the inbox that belongs to one factory. |
 | **Head** | The commit a change is at. A change has a local head, the commit a worktree on this machine has its branch at, a pushed head, the head of its pull request, or both. |
 | **Home** | Of a client: the daemon of the machine it runs on, which it talks to alone. Of a Komrade: the machine and the directory it lives in, with its memory. |

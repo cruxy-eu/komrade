@@ -384,7 +384,7 @@ A pull request that asks for my review, or one of mine with no workspace, is a c
 The inbox gives it an item too.
 
 - **It is listed in the group of the factory that holds its repository.**
-  When several factories do, it is the first of them by name.
+  When several factories do, it is the first of them, by name, that has a workspace of that repository, and the first by name when none has.
   With no such factory, it is in a group named after its repository.
   Today, with no factories, it is the group that holds a worktree of its repository.
 - **One that is listed in the stack of an item gets no item of its own.**

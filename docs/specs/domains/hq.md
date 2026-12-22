@@ -75,6 +75,9 @@ komrade  kp                                     5     a factory, its alias, and 
 - **A draft pull request is marked as a draft**, and is a row like any other.
   An agent's work is in the sidebar from the draft it opens when it starts.
 - **A workspace whose machine does not answer is greyed**, with since when, and shows what it last was.
+- **The discovered worktrees of a factory follow its workspaces**, each with Adopt, which asks for a name and proposes one: see [adopting](workspaces.md#made-by-komrade-or-adopted).
+- **A [folder](workspaces.md#folders) of a factory is a line of its own**, with its workspaces and its discovered worktrees under it, and collapses.
+- **The worktrees outside every factory's directory are listed apart, under the factories**: see [worktree](workspaces.md#worktree).
 - **Free sessions are listed apart, under the factories**, each by its name, with its agent and its status when it has one, next to the tmux sessions that komrade did not start.
   A free session belongs to no workspace: see [the free session](sessions.md#the-free-session).
   The lobby is not listed.

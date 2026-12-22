@@ -12,7 +12,7 @@ Three kinds of user type them: me, a script, and an agent in a session.
 | It names | As | Examples |
 |---|---|---|
 | A factory | Its name or an alias. | `komrade`, `kp` |
-| A workspace | Its factory and its name. Inside a workspace: `.`. Loosely: words of its name, its branch or its prompt, as the picker matches them. | `komrade/fix-inbox`, `.`, `inbox selection` |
+| A workspace | Its factory, its folders and its name. Inside a workspace: `.`. Loosely: words of its name, its branch or its prompt, as the picker matches them. | `komrade/fix-inbox`, `kp/0.19/main`, `.`, `inbox selection` |
 | A session | Its name in its workspace. The factory may be left out when it is the one I am in, or when one factory alone has that workspace. A free session: its name on this machine. Inside a session: nothing, it is this one. | `claude@komrade/fix-inbox`, `claude@fix-inbox`, `terminal@.`, `notes` |
 | A Komrade | Its name. | `yuri` |
 | Me | My name. | `tom` |
@@ -49,8 +49,8 @@ So a command typed in a session knows who asks, and an agent never passes its ow
 |---|---|
 | `komrade factory list` | Lists the factories of the fleet, each with its repositories and who works its board. |
 | `komrade factory show <factory>` | One factory: its repositories, its aliases, its hub, its workspaces. |
-| `komrade factory add <name> --repo <url>... [--alias <a>]... [--hub <machine>]` | Declares a factory. Its hub is this machine unless one is named. |
-| `komrade factory set <factory> [--repo <url>]... [--alias <a>]... [--no-aliases] [--board nobody\|<komrade>]` | Changes its repositories, its aliases, or who works its board. What it names replaces what the factory had; `--no-aliases` takes every alias away. |
+| `komrade factory add <name> [--dir <path>] [--repo <url>]... [--alias <a>]... [--hub <machine>]` | Declares a factory, with its directory on this machine, which is made when it is not there. With no `--dir` it is below `[daemon] workspaces_root`. Its repositories are those of the clones in its directory, and those that `--repo` names. Its hub is this machine unless one is named. |
+| `komrade factory set <factory> [--dir <path>] [--repo <url>]... [--alias <a>]... [--no-aliases] [--board nobody\|<komrade>]` | Changes its directory on this machine, its repositories, its aliases, or who works its board. What it names replaces what the factory had; `--no-aliases` takes every alias away. |
 | `komrade factory move <factory> --hub <machine>` | Moves its state to another machine. |
 | `komrade factory rm <factory>` | Removes a factory that has no workspace left. |
 
@@ -58,10 +58,10 @@ So a command typed in a session knows who asks, and an agent never passes its ow
 
 | Command | Does |
 |---|---|
-| `komrade workspace list [--factory <f>] [--needs-me]` | Lists workspaces as a tree: factory, workspace, sessions with their status. |
+| `komrade workspace list [--factory <f>] [--needs-me]` | Lists workspaces as a tree: factory, workspace, sessions with their status. The discovered worktrees of each factory follow its workspaces. |
 | `komrade workspace show <workspace>` | One workspace: its worktrees, its stack, its pull requests, its sessions, its parent. |
-| `komrade workspace start [<factory>] <prompt>... [--name <n>] [--repo <r>]... [--base <branch>] [--parent <workspace>] [--on <machine> \| --label <l>] [--agent <cli> \| --terminal] [--model <m>]` | Makes a workspace from a prompt: a name, a branch, a worktree for each repository, and a first session. The factory is the one of the directory I am in when none is named. It is placed anywhere unless `--on` or `--label` says otherwise. `--parent` stacks it on another workspace. |
-| `komrade workspace adopt [<path>]` | Takes a worktree I made by hand as a workspace of the factory of its repository. |
+| `komrade workspace start [<factory>[/<folder>]] <prompt>... [--name <n>] [--repo <r>]... [--base <branch>] [--parent <workspace>] [--on <machine> \| --label <l>] [--agent <cli> \| --terminal] [--model <m>]` | Makes a workspace from a prompt: a name, a branch, a worktree for each repository, and a first session. The factory and the folder are those of the directory I am in when none is named. It is placed anywhere unless `--on` or `--label` says otherwise. `--parent` stacks it on another workspace. |
+| `komrade workspace adopt [<path>] [--name <n>]` | Takes a worktree I made by hand as a workspace of the factory whose directory it is below. Its name is made from its directory unless `--name` says one; a name that is taken is refused. |
 | `komrade workspace open <workspace>` | Switches my terminal to its last session, and starts a terminal session when it has none. |
 | `komrade workspace rename <workspace> --title <t>` | Changes what it is shown as. Its name stays. |
 | `komrade workspace archive <workspace>` | Removes its directory and keeps its branches, so it can be restored. |
@@ -156,6 +156,7 @@ The [skill](architecture/agents.md#the-skill) teaches an agent these.
 | `komrade daemon` | Runs the daemon. |
 | `komrade daemon install`, `komrade daemon uninstall` | Runs it as a service of my user, or stops doing so. |
 | `komrade daemon status` | Whether it runs, which roles it has, and what it listens on. |
+| `komrade hq` | Opens komrade HQ, the app `komrade_hq`, on macOS. It says so when the app is not installed. |
 | `komrade menubar install`, `komrade menubar uninstall` | The menu bar item, on macOS. |
 | `komrade skill install [<agent-cli>]` | Puts komrade's skill where an agent CLI finds it, for agents I start by hand. |
 

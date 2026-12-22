@@ -34,7 +34,7 @@ flowchart LR
     PK["The picker · the CLI<br/>the menu bar item"]
   end
 
-  subgraph daemon["A daemon: komrade_host"]
+  subgraph daemon["A daemon: komrade_daemon"]
     CP["Control plane<br/>operations · live streams · who asks"]
     RT["Event routing<br/>one exhaustive match"]
     JO["Journal"]
@@ -145,12 +145,12 @@ Every one of these but the control plane, the archive and the adapters to tmux, 
 
 ## The host
 
-`komrade_host` is everything a daemon embeds, assembled from parts that a binary hands it.
+`komrade_daemon` is everything a daemon embeds, assembled from parts that a binary hands it.
 
 ```mermaid
 flowchart TB
   BIN["komrade daemon<br/>the binary"] -->|builds| PARTS["the archive over SQLite · the mesh · the git adapter and the machine layer<br/>the agent CLIs it knows · review's clones · the adapter of each forge<br/>the journal's files · each feature's configuration"]
-  subgraph H["komrade_host: the composition root"]
+  subgraph H["komrade_daemon: the composition root"]
     M["mounts each feature, in the roles of this machine"]
     R["routes every event to the inputs it becomes, and to the journal"]
     S["serves the control plane: the Unix socket, and the mesh"]
@@ -283,7 +283,7 @@ What is left in `~/.config/komrade/config.toml` is about this machine alone, and
 | Setting | Meaning |
 |---|---|
 | `[daemon] relay_url` | The relay of the mesh. Without it a daemon is local: a fleet of one. |
-| `[daemon] workspaces_root` | Where komrade makes the directories of workspaces. |
+| `[daemon] workspaces_root` | Where komrade makes the directory of a factory that I select none for. |
 | `[review]` | As today: `pull_request_limit`, `keep_marks`, and the forges other than GitHub. |
 | `[journal]` | The tail, and how long facts and traffic are kept. |
 | `[agents.<cli>]` | Where an agent CLI is, and its default model. |
@@ -291,7 +291,7 @@ What is left in `~/.config/komrade/config.toml` is about this machine alone, and
 Nothing tunable is a constant in the code.
 `[projects.<name>]` is gone: a factory replaced it.
 A daemon turns it into factories once, on its first start, as [step A3](../plan.md#a3-the-fleet-of-one) built.
-How a machine then finds the clones it already has is [open](../open-questions.md#finding-the-clones-a-machine-has).
+Where a factory is on a machine is in the [fleet directory](../domains/fleet.md#the-fleet-directory), and in no file I edit.
 
 ## Processes
 

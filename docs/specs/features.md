@@ -36,7 +36,8 @@ A workspace is where one piece of work happens: `komrade/fix-inbox`.
 - I start one from a prompt in a factory, and get a directory with a branch checked out and a first session in it.
 - komrade names it, and never hands that name out again.
 - I say nothing about where it runs, or I name a machine.
-- A worktree that I made by hand is found and adopted, so what I have today is there from the first day.
+- A factory is a directory I select, or a new one, and the folders below it group its workspaces: `kp/0.19/main`.
+- A worktree that I made by hand below it is found and listed as discovered, and I adopt it with one action, under a name I choose.
 - A workspace can be stacked on another one, and it can carry a stack of branches itself.
 - I archive one to free its directory and keep its branches, and I remove one when its work is merged or abandoned.
   Removing refuses when work would be lost.

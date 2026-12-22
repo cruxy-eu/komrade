@@ -86,6 +86,7 @@ flowchart LR
   A5 --> B1
   A5 --> B2
   A5 --> C1
+  A7 --> B3
   B3 --> D1
   B1 --> D3
   C2 --> E2
@@ -94,10 +95,13 @@ flowchart LR
   A6 --> F1
   B3 --> F5
   C3 --> F7
-  R23["23 reviews"] --> D5
+  R18["18 new since<br/>my last look"] --> R23["23 reviews"]
+  R23 --> D5
 ```
 
 Phases B and C start side by side once A5 is in.
+B3 waits for A7 too, which brings typing a line into a terminal.
+D5 waits for steps 18 and 23 of the review track, so those two are built before phase D ends, and `v0.5.0` holds them.
 Phase F waits for the clients of A6 alone, so it can start early, and its later steps take in what B and C built.
 
 ## What is built
@@ -127,7 +131,7 @@ Delivers:
 - `just version` and `just release-gate`, which the workflow runs, and the workflow declared in `xtask` as one that is no check.
 - `v0.1.0`: komrade as it is today, as the first release.
 
-`komrade_hq` and the menu bar item join the release when they can be built on a runner.
+`komrade_hq` joins the release in [step A6](#a6-the-clients), and the menu bar item when it can be built on a runner.
 
 Depends on: nothing.
 
@@ -177,7 +181,9 @@ Delivers:
 
 - `komrade_fleet`, `komrade_fleet_api`, `komrade_fleet_server`, `komrade_fleet_client`, `komrade_fleet_conformance`: the [fleet directory](domains/fleet.md#the-fleet-directory) with this machine in it, kept in the archive, and the feature `fleet` on the control plane.
 - [Factories](domains/workspaces.md#factory) declared in the directory: `komrade factory add`, `set`, `list`, `rm`.
-- A daemon turns each `[projects.<name>]` of its configuration into a factory once, from the remotes of the clones it finds there, and reads that section no more.
+  A factory has [a directory](domains/workspaces.md#its-directory) on this machine: one that is there, or one that komrade makes.
+  Its repositories are read from the clones below it, and there may be none yet.
+- A daemon turns each `[projects.<name>]` of its configuration into a factory once, with the part of its paths before a `*` as its directory, and reads that section no more.
 
 Built so: the directory holds this machine by its name, kept in the document of the directory, and each factory its name, its aliases, its repositories and its hub, which is this machine.
 "Once" is when the archive keeps no directory: the daemon's first start makes it, with a factory of each project, and says in its log what it left out and what to do about it.
@@ -198,10 +204,14 @@ Delivers:
   What `komrade_machine` does with git moves to it.
 - `komrade_workspaces_conformance` for `WorkspaceStore`, which `komrade_archive_sqlite` passes.
 - A workspace holds one worktree for each repository it touches, from the start, and a worktree may carry a [stack](domains/workspaces.md#a-stack-in-a-workspace).
-- [Adopting](domains/workspaces.md#workspace): the worktrees that are there become workspaces, and the tmux sessions in their directories sessions of them, so nothing I have today is made again.
+- [Adopting](domains/workspaces.md#made-by-komrade-or-adopted): a machine states the worktrees it finds below the directory of a factory as discovered.
+  None is adopted by itself: I adopt one, under a name I may choose, and the sessions in its directory become sessions of it, so nothing I have today is made again.
+- `komrade workspace adopt <path> [--name <name>]`.
+- The [folders](domains/workspaces.md#folders) of a factory, made from its directory, such as `kp/0.19`.
+  In `komrade_kernel`, `FolderName`, and an [`Address`](architecture/addresses.md) that holds the folders of its workspace; in `komrade_session`, the name of a terminal with them.
 
 Depends on: A3.
-How a machine finds its clones is [open](open-questions.md#finding-the-clones-a-machine-has).
+How a machine finds its clones is [settled](open-questions.md#finding-the-clones-a-machine-has).
 
 ### A4b. Sessions, the core
 
@@ -230,7 +240,8 @@ Delivers:
 
 - `komrade_workspaces_api`, `komrade_workspaces_server`, `komrade_workspaces_client`: the feature `workspaces`, with the tree of every factory as live state.
 - The feature [`sessions`](domains/sessions.md) grows on `komrade_sessions_api`, `komrade_sessions_server` and `komrade_sessions_client`, which exist and serve `open-session`, over the core of [step A4b](#a4b-sessions-the-core): the place of a session and its name in its place, starting, ending and renaming a session in a workspace or in a plain directory, a free session, and the sessions of the machine as live state.
-- `komrade_host`, which mounts fleet, workspaces, sessions and review, runs the reconcile loop of this machine on `kibernetika_controller_runtime`, and routes their events: a workspace that was made asks `sessions` for its first session. `komrade-daemon` leaves.
+- `komrade-daemon` is renamed `komrade_daemon`, as the other crates that stay were, and grows: it mounts fleet, workspaces, sessions and review, runs the reconcile loop of this machine on `kibernetika_controller_runtime`, and routes their events: a workspace that was made asks `sessions` for its first session.
+  It carries the old factory until [step D6](#d6-the-old-factory-leaves).
 - Review's rows are the workspaces, and the sessions are listed under them, each stated by its feature through the routing. The inbox groups by factory.
 - `komrade-dev` seeds factories, workspaces and sessions.
 
@@ -240,11 +251,18 @@ Depends on: A4 and A4b.
 
 Delivers:
 
-- HQ's sidebar: factory, workspace with its stack, sessions. Its view setting for machines, hidden or grouped. Panels, focus mode and `⌘K`, which the first plan had as step 4, but for `⌘1`, which is built. The dialog that starts a workspace.
+- HQ's sidebar: factory, folder, workspace with its stack, sessions. Its view setting for machines, hidden or grouped. Panels, focus mode and `⌘K`, which the first plan had as step 4, but for `⌘1`, which is built. The dialog that starts a workspace.
+- The discovered worktrees in HQ's sidebar and in the picker, each with Adopt, which asks for its name.
+  The worktrees outside every factory's directory, listed apart.
 - The CLI of [workspaces and sessions](cli.md#workspaces): `komrade workspace`, `komrade session`, `komrade start`, `komrade attach`.
-- `komrade_picker`, over the clients of the control plane, with everything the picker does today.
+- `komrade_picker`, over the clients of the control plane, with everything the picker does today but merging a pull request, which [step 26](#26-merging-through-a-forge) brings back.
+- `pair`, `add`, `list` and `remove` of machines as operations of the feature `fleet`, and `komrade machine` over them.
+  They call the pairing that is there, `komrade-net`, which stays as it is, one-way trust included, until [step F1](#f1-one-trust-list).
+- `komrade hq`, which opens the app, and `komrade_hq` in the release: a binary of its own, next to `komrade` in the archives for macOS.
 - The menu bar item reads health through the control plane.
-- `komrade-api-spec`, `komrade-api-server`, `komrade-api-client`, the overview, `komrade-check-git` and `komrade-session-picker` leave.
+- The overview, `komrade-check-git` and `komrade-session-picker` leave.
+  `komrade-api-spec`, `komrade-api-server` and `komrade-api-client` keep the issues and the workflow of the old factory alone, until [step D6](#d6-the-old-factory-leaves).
+  `komrade start` starts a workspace from here on, and an issue is started over `POST /api/issues/start`.
   `komrade_machine` and `komrade_session` stay.
 
 Depends on: A5.
@@ -290,7 +308,7 @@ Delivers:
 - A session with no agent keeps its mail.
 - Proposed: the agent's [own send-message tool](open-questions.md#the-agents-own-send-message-tool) is caught by a hook.
 
-Depends on: B1 and B2.
+Depends on: B1 and B2, and on A7 for the typed line.
 
 ### B4. The Walkie Talkie in HQ
 
@@ -386,13 +404,13 @@ Delivers:
 - The host routes a verdict of review to orchestration: approved completes a task, and changes requested dispatches it again with the review as its brief.
 - A review reaches the session that wrote the code as mail.
 
-Depends on: D2 and step 23 of the review track.
+Depends on: D2 and [step 23](#23-reviews) of the review track, which depends on [step 18](#18-new-since-my-last-look).
 
 ### D6. The old factory leaves
 
 Delivers:
 
-- `komrade-factory`, `komrade-orchestrator`, `komrade-issue`, `komrade-workflow`, `komrade-counter`, `komrade-agent` and `komrade-store-sqlite` are removed, with `komrade start` for issues, `--orchestrator` and `/api/issues`.
+- `komrade-factory`, `komrade-orchestrator`, `komrade-issue`, `komrade-workflow`, `komrade-counter`, `komrade-agent` and `komrade-store-sqlite` are removed, with `--orchestrator`, `/api/issues`, and `komrade-api-spec`, `komrade-api-server` and `komrade-api-client`, which served nothing else since [step A6](#a6-the-clients).
 
 Depends on: D2.
 
@@ -519,6 +537,7 @@ These are the steps of the first plan that are not built.
 They keep their numbers, and they build on what is there.
 Steps 4 and 5 of the first plan are in A6 and A1.
 Steps 17, 29 and 30 are [built](#what-is-built), and step 18 waits for nothing that is not built.
+Steps 18 and 23 are due before [step D5](#d5-review-closes-the-loop), and the others at any moment that what they depend on allows.
 Steps 24, 25 and 27, the sessions feature and the fleet in the inbox, are replaced by phases A and F.
 What steps 24 and 25 built ahead of themselves, `open-session` and `T`, is [built](#what-is-built), and phase A takes it in.
 
@@ -655,7 +674,7 @@ Delivers:
 - `komrade_review_forgejo`: Forgejo as a forge of review.
   Its [feed](domains/changes.md#forgejos-feed) is told: it asks once when it starts to work, and applies the webhooks of its forge after that.
   It fills the content over Forgejo's API.
-- `komrade_host` serves one route for the webhooks of a forge, on a listener of its own that the home network reaches, checks the signature of each delivery, and hands it to the adapter of its forge.
+- `komrade_daemon` serves one route for the webhooks of a forge, on a listener of its own that the home network reaches, checks the signature of each delivery, and hands it to the adapter of its forge.
 - `[review.forges."<host>"]` in the global `~/.config/komrade/config.toml`: the kind of a host, its token, and the secret of its webhook.
 - `komrade daemon` builds an adapter for each such host.
 

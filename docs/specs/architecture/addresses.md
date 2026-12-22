@@ -8,7 +8,7 @@ An address names no machine and no path.
 It is the same from every machine of the fleet, and it stays the same for as long as what it names exists.
 A random handle that belongs to one process goes stale when that process restarts, and a name does not.
 
-The type is `Address`, in `komrade_kernel`, built from `FactoryName`, `WorkspaceName`, `SessionName` and `KomradeName`.
+The type is `Address`, in `komrade_kernel`, built from `FactoryName`, `FolderName`, `WorkspaceName`, `SessionName` and `KomradeName`.
 
 ## The four forms
 
@@ -16,17 +16,18 @@ The type is `Address`, in `komrade_kernel`, built from `FactoryName`, `Workspace
 |---|---|---|
 | A name | `tom` | Me: the one person the fleet belongs to. |
 | A name | `yuri` | A [Komrade](../domains/komrades.md), at home. |
-| `factory/workspace` | `komrade/fix-inbox` | A [workspace](../domains/workspaces.md#workspace). |
-| `session@factory/workspace` | `claude@komrade/fix-inbox` | One [session](../domains/sessions.md#session) in a workspace. |
+| `factory/workspace` | `komrade/fix-inbox`, `kp/0.19/main` | A [workspace](../domains/workspaces.md#workspace), with the [folders](../domains/workspaces.md#folders) it is in. |
+| `session@factory/workspace` | `claude@komrade/fix-inbox`, `claude@kp/0.19/main` | One [session](../domains/sessions.md#session) in a workspace. |
 
 ```text
 address   = person | komrade | workspace | session
 person    = name
 komrade   = name
-workspace = factory "/" name
-session   = name "@" factory "/" name
+workspace = factory "/" { folder "/" } name
+session   = name "@" workspace
 short     = name "@" name            ; typed only: a session in a workspace of the sender's factory
 factory   = name
+folder    = a lowercase letter or a digit, then lowercase letters, digits, hyphens and dots
 name      = a lowercase letter, then lowercase letters, digits and hyphens
 ```
 
@@ -34,6 +35,8 @@ name      = a lowercase letter, then lowercase letters, digits and hyphens
   Both are entries of the [fleet directory](../domains/fleet.md#the-fleet-directory), in one namespace, so a Komrade cannot take my name.
 - **The factory is the namespace of everything that works in it.**
   A workspace and a session are named inside their factory, so two factories can each have a `main`.
+- **What stands between the factory and the last name is folders.**
+  `kp/0.19/main` and `kp/0.20/main` are two workspaces of one factory.
 - **An alias of a factory works wherever its name does.**
   `kp/fix-inbox` is `komrade/fix-inbox`.
   The name is what is kept and shown.
@@ -51,10 +54,12 @@ A session can be written without its factory: `claude@fix-inbox`.
 | `claude@fix-inbox` | A session of the factory `komrade` | `claude@komrade/fix-inbox`: a workspace of the sender's own factory. |
 | `claude@fix-inbox` | Me, in a workspace | The same, in the factory of that workspace. |
 | `claude@fix-inbox` | Me, in no workspace: in HQ, or in a shell elsewhere | The one workspace of that name, when exactly one factory has one. Otherwise it is refused, and the candidates are listed. |
+| `claude@main` | A session of `kp/0.19/feat-authz` | `claude@kp/0.19/main`: the folder of the sender is looked in first, and then the whole factory, where one workspace alone may have that name. Otherwise it is refused, and the candidates are listed. |
 | `claude@.` | Anyone in a workspace | A session of this workspace. |
 
 - **The short form is what is typed, and never what is kept.**
-  The daemon that takes a message fills in the factory when the message is sent.
+  It is what I and an agent type most, so the skill teaches it.
+  The daemon that takes a message fills in the factory and the folders when the message is sent.
   The message, the journal and HQ carry the full address, so a message means the same wherever it is read.
 - **It is unambiguous.**
   `name@x` with no slash in `x` is a session in a workspace, and nothing else has an `@`.
@@ -69,7 +74,7 @@ A session can be written without its factory: `claude@fix-inbox`.
 |---|---|---|---|
 | My name, a Komrade's name | The fleet | Whoever declares it, in the fleet directory. | A Komrade's name is free again once the Komrade is removed. |
 | A factory's name, and its aliases | The fleet | Whoever declares the factory. | No, while the factory exists. |
-| A workspace's name | Its factory | The hub of the factory, from the prompt or from what I asked for. | Never. A name that was used is retired, so old mail and an old directory never reach a newcomer. |
+| A workspace's name | Its folder of its factory | The hub of the factory, from the prompt or from what I asked for. | Never. A name that was used is retired, so old mail and an old directory never reach a newcomer. |
 | A session's name | Its workspace | The machine of the workspace, when the session starts: the name I gave, or the name of the agent CLI it was started with (`claude`, `codex`), or `terminal`. A second one of a kind gets a number: `claude-2`. | Not while its workspace lives. |
 
 One writer hands out each name, so no two machines can give the same name to two things.
@@ -162,7 +167,7 @@ An address is also who a request comes from, and nobody states their own.
 | Where | The address is |
 |---|---|
 | The CLI | Any argument that names a recipient or a session. `.` is the workspace of the directory I am in, so `terminal@.` works. See [the CLI](../cli.md#what-a-command-names). |
-| tmux | The name of the tmux session of a session: `komrade/fix-inbox/claude`, the same three names in the order tmux sorts well. |
+| tmux | The name of the tmux session of a session: `komrade/fix-inbox/claude`, the same names in the order tmux sorts well. tmux takes no dot in a name, so a dot is written `_`, which no name of an address holds: `kp/0_19/main/claude`. |
 | The journal | The actor of an entry, and its subject. |
 | Orchestration | The coordinator of a mission, and the worker of a dispatch. |
 | HQ | What a pane's header and a message show, in the mono font. |
@@ -182,7 +187,7 @@ An address is also who a request comes from, and nobody states their own.
 Decided:
 
 - An address is a stable name that names no machine.
-- A workspace is addressable, and the factory is its namespace.
+- A workspace is addressable, and the factory and its folders are its namespace.
 - A Komrade is addressed by its name alone, and belongs to no factory.
 
 Open:

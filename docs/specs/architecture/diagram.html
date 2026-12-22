@@ -212,7 +212,7 @@ ul.plain li b{color:var(--text);font-weight:500}
     </div>
     <div class="wire"><div>operations<br>live streams<br><span class="mono">Unix socket</span></div></div>
     <div class="daemon">
-      <header><b>A komrade daemon</b><span>one on every machine, as its user · <code>komrade_host</code> builds it from parts and routes events</span></header>
+      <header><b>A komrade daemon</b><span>one on every machine, as its user · <code>komrade_daemon</code> builds it from parts and routes events</span></header>
       <div class="row">
         <div class="box io"><b>Control plane</b><small>Operations in, live state out, per feature. Says who asks: me, a session, a Komrade, a machine.</small></div>
         <div class="box sans"><b>Event routing</b><small>Each feature states a closed set of events. One exhaustive match says which input of which feature each becomes.</small></div>
@@ -320,7 +320,7 @@ ul.plain li b{color:var(--text);font-weight:500}
   <p class="lead">Cut as gaslightmq is: <b>vocabulary, logic, the IO edge, applications</b>. Every crate outside the IO edge is sans-IO, a state machine that takes inputs and the time and returns what should happen, and <code>cargo xtask sans-io</code> holds every crate of the workspace to it. Each feature is the same parts: a core, its wire types, the task that owns it in a daemon, a typed client, and a check that every store of it passes.</p>
   <div class="panel layers" style="margin-bottom:12px">
     <div class="layer"><b>Applications</b><span>komrade · komrade_dev · komrade_hq · komrade_picker · komrade_menubar</span></div>
-    <div class="layer e"><b>Host</b><span>komrade_host</span></div>
+    <div class="layer e"><b>Host</b><span>komrade_daemon</span></div>
     <div class="layer e"><b>IO edge</b><span>*_server · *_client · komrade_control_server · _client · _mesh · komrade_mesh · komrade_workspaces_git · komrade_machine · komrade_session_files · _tmux · komrade_archive_sqlite · komrade_journal_files · komrade_review_git · _github · komrade_events · komrade_hq_theme</span></div>
     <div class="layer s"><b>App state</b><span>komrade_hq_shell · _inbox · _terminal · _change · _mail · _board · _komrades · _journal · _fleet</span></div>
     <div class="layer s"><b>Feature APIs</b><span>komrade_control_api · komrade_fleet_api · _workspaces_api · _sessions_api · _walkie_talkie_api · _orchestration_api · _komrades_api · _journal_api · _review_api</span></div>
@@ -388,7 +388,7 @@ ul.plain li b{color:var(--text);font-weight:500}
       <div class="cr"><code>komrade_hq_mail · _board · _komrades · _journal · _fleet</code><span class="tag sans">sans-IO + ui</span><p>One feature crate for each place of the app, each with its state and its view, none naming another.</p></div>
     </div>
     <div class="cg"><h3>Host and applications</h3>
-      <div class="cr"><code>komrade_host</code><span class="tag io">IO</span><p>Everything a daemon embeds, built from injected parts: it mounts each feature in the roles the directory gives this machine, and holds the one match that routes events. Replaces <code>komrade-daemon</code>.</p></div>
+      <div class="cr"><code>komrade_daemon</code><span class="tag io">IO</span><p>Everything a daemon embeds, built from injected parts: it mounts each feature in the roles the directory gives this machine, and holds the one match that routes events. It is <code>komrade-daemon</code>, renamed and grown.</p></div>
       <div class="cr"><code>komrade</code><span class="tag io">binary</span><p>The CLI and <code>komrade daemon</code>.</p></div>
       <div class="cr"><code>komrade_dev</code><span class="tag io">binary</span><p>The same daemon over seeded parts in memory.</p></div>
       <div class="cr"><code>komrade_hq</code><span class="tag io">binary</span><p>The desktop app, and the composition root of its features.</p></div>
@@ -404,7 +404,7 @@ ul.plain li b{color:var(--text);font-weight:500}
     <div class="cg"><h3>Leaves <span>removed by the plan</span></h3>
       <div class="cr"><code>komrade-check-git</code><span class="tag gone">→ workspaces</span><p>Its checks move to the git adapter of workspaces.</p></div>
       <div class="cr"><code>komrade-api-spec · -server · -client</code><span class="tag gone">→ control plane</span><p>Once the picker, the CLI and the menu bar item read through features.</p></div>
-      <div class="cr"><code>komrade-daemon · -net · -protocol · -session-picker</code><span class="tag gone">replaced</span><p>By <code>komrade_host</code>, <code>komrade_mesh</code>, <code>komrade_mesh_protocol</code> and <code>komrade_picker</code>.</p></div>
+      <div class="cr"><code>komrade-net · -protocol · -session-picker</code><span class="tag gone">replaced</span><p>By <code>komrade_mesh</code>, <code>komrade_mesh_protocol</code> and <code>komrade_picker</code>.</p></div>
       <div class="cr"><code>komrade-factory · -orchestrator · -issue · -workflow · -counter · -agent · -store-sqlite</code><span class="tag gone">→ orchestration</span><p>Issues, workflows and agent definitions are redone as tasks, dispatches and Komrades.</p></div>
       <div class="cr"><code>komrade-console · komrade-tmux-layout</code><span class="tag gone">dropped</span><p>Already marked.</p></div>
     </div>
@@ -435,7 +435,7 @@ ul.plain li b{color:var(--text);font-weight:500}
       <div class="step"><b><i>A3</i>The fleet of one</b><p><code>komrade_fleet</code>: the directory with this machine, and factories declared in it in place of <code>[projects]</code>.</p></div>
       <div class="step"><b><i>A4</i>Workspaces, the core</b><p><code>komrade_workspaces</code> with a git adapter: several repositories from the start, and the worktrees of today adopted.</p></div>
       <div class="step"><b><i>A4b</i>Sessions, the core</b><p><code>komrade_session</code> as a sans-IO state machine with its place, <code>komrade_session_files</code> reading today's registry as it is, its conformance check, and <code>komrade_machine</code> as the terminal runtime behind <code>Terminals</code>.</p></div>
-      <div class="step"><b><i>A5</i>The feature and the host</b><p><code>workspaces</code> on the control plane, <code>sessions</code> grown on its three crates over the core of A4b, free sessions among them, <code>komrade_host</code>, and review's rows from both.</p></div>
+      <div class="step"><b><i>A5</i>The feature and the host</b><p><code>workspaces</code> on the control plane, <code>sessions</code> grown on its three crates over the core of A4b, free sessions among them, <code>komrade_daemon</code>, and review's rows from both.</p></div>
       <div class="step"><b><i>A6</i>The clients</b><p>HQ's sidebar, <code>komrade workspace</code> and <code>session</code>, the picker and the menu bar item on the control plane. The old API, the overview and two crates leave.</p></div>
       <div class="step"><b><i>A7</i>The terminal in HQ</b><p><code>komrade_hq_terminal</code>: a pane for each session of the selected workspace, from the subject <code>terminal</code> of <code>sessions</code>.</p></div>
       <div class="result">I start, find and work in every workspace from HQ, with no other terminal window.</div>

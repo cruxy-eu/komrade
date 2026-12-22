@@ -52,7 +52,7 @@ Its identity is its place and its name: `claude@komrade/fix-inbox`.
 - **It keeps running with nothing attached**, and with no daemon running: tmux holds it.
 
 How a session lives in tmux is in [the daemon, tmux and the mesh](../architecture/fleet.md#tmux).
-Each session is a tmux session of its own, named by its factory, its workspace and its name, `komrade/fix-inbox/claude`: Tom decided it on 2026-12-11 (see [settled](../open-questions.md#by-tom-on-2026-12-11)).
+Each session is a tmux session of its own, named by its factory, the [folders](workspaces.md#folders) of its workspace, its workspace and its name, `komrade/fix-inbox/claude`: Tom decided it on 2026-12-11 (see [settled](../open-questions.md#by-tom-on-2026-12-11)).
 
 | As a terminal, a session is | Means |
 |---|---|
@@ -62,7 +62,7 @@ Each session is a tmux session of its own, named by its factory, its workspace a
 
 ### Its place
 
-A session lives in one of three places, and its place never changes.
+A session lives in one of three places, and its place never changes, but for one case: when I adopt the [worktree](workspaces.md#made-by-komrade-or-adopted) a free session runs in, it becomes a session of that workspace.
 
 | Place | Example | It starts in | Its address |
 |---|---|---|---|
@@ -221,7 +221,7 @@ The names of the operations are not final.
 Invariants:
 
 - Its name is there once in its place.
-- Its place never changes.
+- Its place never changes, but from none to a workspace, when its worktree is adopted.
 - A workspace has one main session at most.
 - A free session has no address.
 
