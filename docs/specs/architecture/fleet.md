@@ -234,8 +234,9 @@ The model is Kubernetes', through the kibernetika crates, and none of its runtim
 
 | What is bound | What the machine finds | What it does |
 |---|---|---|
-| A workspace | No clone of one of its repositories | Fetches a clone. |
-| A workspace | No directory | Makes the directory, with one worktree for each repository, on the workspace's branch. |
+| A workspace whose worktrees were not all made yet | No clone of one of its repositories | Fetches a clone. |
+| A workspace whose worktrees were not all made yet | No directory, or not every worktree | Makes the directory, with one worktree for each repository, on the workspace's branch. |
+| A workspace that was made | No directory, or not every worktree | Makes nothing: I [deleted it by hand](../domains/workspaces.md#what-was-cut-off). Reports what is missing. |
 | A workspace | Its directory and worktrees | Nothing. Reports each worktree's branch and stack. |
 | A workspace, just made | Its directory and worktrees | Says so, with the first session it asks for: `sessions` starts it, with my shell, and the agent and its hooks when the spec names one. |
 | Nothing | A worktree below the directory of a factory | Reports it as discovered, and does nothing more. It is a workspace once I adopt it. |

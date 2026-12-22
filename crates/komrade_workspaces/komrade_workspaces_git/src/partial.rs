@@ -3,6 +3,7 @@
 use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions};
 use std::io::{Error, ErrorKind, Result};
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 
 use rustix::io::{FdFlags, fcntl_setfd};
@@ -60,20 +61,25 @@ impl Partial {
     /// Has the process of `command` hold the lock too, with all that it starts, so that the directory is in use for
     /// as long as one of them runs, also when this daemon is gone.
     pub(crate) fn hold_in(&self, command: &mut Command) -> Result<()> {
-        let lock = self.lock.try_clone()?;
-        let keep_open = move || fcntl_setfd(&lock, FdFlags::empty()).map_err(Into::into);
-        // SAFETY: between the fork and the exec only what is safe in a signal handler may run, and this is one system
-        // call, which allocates nothing and takes no lock of this process.
-        unsafe {
-            command.pre_exec(keep_open);
-        }
-        Ok(())
+        hold_in(&self.lock, command.as_std_mut())
     }
 
     /// Removes the directory, with what is still in it.
     pub(crate) fn remove(self) -> Result<()> {
         remove(&self.directory)
     }
+}
+
+/// Has the process of `command` hold `lock` too, with all that it starts.
+pub(crate) fn hold_in(lock: &File, command: &mut std::process::Command) -> Result<()> {
+    let lock = lock.try_clone()?;
+    let keep_open = move || fcntl_setfd(&lock, FdFlags::empty()).map_err(Into::into);
+    // SAFETY: between the fork and the exec only what is safe in a signal handler may run, and this is one system
+    // call, which allocates nothing and takes no lock of this process.
+    unsafe {
+        command.pre_exec(keep_open);
+    }
+    Ok(())
 }
 
 /// Removes what clones that were broken off left in `parent`: each directory of komrade's that nothing works on.

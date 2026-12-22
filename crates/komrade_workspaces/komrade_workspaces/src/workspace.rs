@@ -7,6 +7,8 @@ use chrono::{DateTime, Utc};
 use kibernetika_apimachinery::{Finalizer, ObjectMeta, Resource};
 use komrade_kernel::{BranchName, MachineName, Repository, WorkspaceAddress};
 
+use crate::contracts::IfWorkIsLost;
+
 /// One directory on one machine for one piece of work.
 ///
 /// Which branch is checked out in it is found, and never kept.
@@ -34,6 +36,22 @@ pub struct Workspace {
     pub repositories: Vec<WorkspaceRepository>,
     /// When it was archived: its worktrees go, and its branches and this record stay.
     pub archived_at: Option<DateTime<Utc>>,
+    /// What its machine began and did not finish. None once its worktrees were all made, and once they were all
+    /// removed: one that is missing then was not cut off, and one that is there then is somebody's.
+    pub unfinished: Option<Unfinished>,
+}
+
+/// What a machine does to the worktrees of a workspace. It is kept before the first is touched, so that a daemon
+/// which starts knows what was cut off.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unfinished {
+    /// They are being made.
+    Making,
+    /// They are being removed, because the workspace is archived or removed.
+    Ending {
+        /// What was asked for the work in them that is nowhere else.
+        if_work_is_lost: IfWorkIsLost,
+    },
 }
 
 /// Where a workspace may run.
@@ -78,6 +96,11 @@ impl Workspace {
             .iter()
             .map(|touched| directory.join(touched.repository.name()))
             .collect()
+    }
+
+    /// Whether its worktrees are to go, and that was not finished.
+    pub fn is_ending(&self) -> bool {
+        self.metadata.is_deleted() || matches!(self.unfinished, Some(Unfinished::Ending { .. }))
     }
 
     /// Whether its directory holds a worktree for each of its repositories, and is none itself.

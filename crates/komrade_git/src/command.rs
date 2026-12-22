@@ -115,28 +115,44 @@ pub fn has_unpushed_commits(worktree_path: &Path) -> Result<bool, GitError> {
 /// A commit counts when no branch of a remote, as last fetched, has it: also on a branch that follows none, which
 /// [`has_unpushed_commits`] lets pass. In a submodule every branch counts, because its clone goes with the worktree.
 pub fn unsaved_work(worktree_path: &Path) -> Result<crate::UnsavedWork, GitError> {
-    let lines = |args: &[&str]| {
-        run_git_at(worktree_path, args)
-            .map(|output| output.lines().filter(|line| !line.is_empty()).count())
-    };
-    let uncommitted = lines(&["status", "--porcelain", "--untracked-files=normal"])?;
+    // The user may have git say nothing of a submodule, and its changes go with the worktree all the same.
+    let status = [
+        "status",
+        "--porcelain",
+        "--untracked-files=normal",
+        "--ignore-submodules=none",
+    ];
+    Ok(crate::UnsavedWork {
+        uncommitted: lines_of(worktree_path, &status)?,
+        unpushed: unpushed_commits(worktree_path)?,
+    })
+}
+
+/// The commits in the worktree at `worktree_path` that are on no remote, as [`unsaved_work`] counts them. It also
+/// counts them when files of the worktree are missing.
+pub fn unpushed_commits(worktree_path: &Path) -> Result<usize, GitError> {
     // HEAD names no commit in a repository that has none.
     let has_commit = run_git_at(worktree_path, &["rev-parse", "--verify", "--quiet", "HEAD"]);
     let own = match has_commit {
-        Ok(_) => lines(&["rev-list", "HEAD", "--not", "--remotes"])?,
+        Ok(_) => lines_of(worktree_path, &["rev-list", "HEAD", "--not", "--remotes"])?,
         Err(_) => 0,
     };
-    let in_submodules = lines(&[
-        "submodule",
-        "foreach",
-        "--recursive",
-        "--quiet",
-        "git rev-list HEAD --branches --not --remotes",
-    ])?;
-    Ok(crate::UnsavedWork {
-        uncommitted,
-        unpushed: own + in_submodules,
-    })
+    let in_submodules = lines_of(
+        worktree_path,
+        &[
+            "submodule",
+            "foreach",
+            "--recursive",
+            "--quiet",
+            "git rev-list HEAD --branches --not --remotes",
+        ],
+    )?;
+    Ok(own + in_submodules)
+}
+
+fn lines_of(worktree_path: &Path, args: &[&str]) -> Result<usize, GitError> {
+    run_git_at(worktree_path, args)
+        .map(|output| output.lines().filter(|line| !line.is_empty()).count())
 }
 
 /// Parse `git diff --numstat` output into (added, removed) totals.

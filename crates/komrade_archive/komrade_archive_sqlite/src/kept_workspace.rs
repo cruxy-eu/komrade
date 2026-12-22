@@ -8,7 +8,8 @@ use std::path::Path;
 use chrono::{DateTime, Utc};
 use komrade_kernel::{Address, BranchName, MachineName, Repository, WorkspaceAddress};
 use komrade_workspaces::{
-    Finalizer, FirstSession, ObjectMeta, Placement, Workspace, WorkspaceDir, WorkspaceRepository,
+    Finalizer, FirstSession, IfWorkIsLost, ObjectMeta, Placement, Unfinished, Workspace,
+    WorkspaceDir, WorkspaceRepository,
 };
 use serde::{Deserialize, Serialize};
 
@@ -40,6 +41,15 @@ pub(crate) fn write(workspace: &Workspace) -> Result<String, KeptWorkspaceError>
             .map(ToString::to_string)
             .collect(),
         archived_at: workspace.archived_at,
+        unfinished: workspace.unfinished.map(|unfinished| match unfinished {
+            Unfinished::Making => KeptUnfinished::Making,
+            Unfinished::Ending {
+                if_work_is_lost: IfWorkIsLost::Refuse,
+            } => KeptUnfinished::Ending,
+            Unfinished::Ending {
+                if_work_is_lost: IfWorkIsLost::LoseIt,
+            } => KeptUnfinished::EndingLosingWork,
+        }),
         title: workspace.title.clone(),
         prompt: workspace.prompt.clone(),
         placement: match &workspace.placement {
@@ -126,6 +136,15 @@ pub(crate) fn read(
                 .collect(),
         },
         archived_at: document.archived_at,
+        unfinished: document.unfinished.map(|unfinished| match unfinished {
+            KeptUnfinished::Making => Unfinished::Making,
+            KeptUnfinished::Ending => Unfinished::Ending {
+                if_work_is_lost: IfWorkIsLost::Refuse,
+            },
+            KeptUnfinished::EndingLosingWork => Unfinished::Ending {
+                if_work_is_lost: IfWorkIsLost::LoseIt,
+            },
+        }),
         address,
         title: document.title,
         prompt: document.prompt,
@@ -158,6 +177,8 @@ struct KeptWorkspace {
     finalizers: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     archived_at: Option<DateTime<Utc>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    unfinished: Option<KeptUnfinished>,
     title: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     prompt: Option<String>,
@@ -185,6 +206,14 @@ enum KeptFirstSession {
 }
 
 #[derive(Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum KeptUnfinished {
+    Making,
+    Ending,
+    EndingLosingWork,
+}
+
+#[derive(Serialize, Deserialize)]
 struct KeptRepository {
     repository: String,
     branches: Vec<String>,
@@ -203,6 +232,7 @@ mod tests {
             "deletion_requested_at": "2026-12-22T10:00:00Z",
             "finalizers": ["komrade.io/worktrees"],
             "archived_at": "2026-12-21T10:00:00Z",
+            "unfinished": "ending",
             "title": "authz for the platform",
             "prompt": "authz for the platform, as in the design",
             "placement": { "machine": "laptop" },
@@ -228,6 +258,43 @@ mod tests {
             serde_json::from_str::<Value>(&written).expect("JSON"),
             document()
         );
+    }
+
+    #[test]
+    fn what_was_cut_off_is_kept() {
+        let at = address("kp/main").expect("an address");
+        let ending = |if_work_is_lost| Some(Unfinished::Ending { if_work_is_lost });
+
+        for (kept, unfinished) in [
+            (json!("making"), Some(Unfinished::Making)),
+            (json!("ending"), ending(IfWorkIsLost::Refuse)),
+            (json!("ending-losing-work"), ending(IfWorkIsLost::LoseIt)),
+        ] {
+            let mut document = document();
+            document["unfinished"] = kept;
+            let workspace = read(at.clone(), &document.to_string()).expect("it reads");
+            assert_eq!(workspace.unfinished, unfinished);
+            let written = write(&workspace).expect("it is written");
+            assert_eq!(
+                serde_json::from_str::<Value>(&written).expect("JSON"),
+                document
+            );
+        }
+    }
+
+    #[test]
+    fn a_document_of_before_what_was_cut_off_was_kept_reads_as_finished() {
+        let mut earlier = document();
+        let fields = earlier.as_object_mut().expect("an object");
+        for field in ["unfinished", "deletion_requested_at", "archived_at"] {
+            fields.remove(field);
+        }
+
+        let at = address("kp/main").expect("an address");
+        let workspace = read(at, &earlier.to_string()).expect("it reads");
+
+        assert_eq!(workspace.unfinished, None);
+        assert!(!workspace.is_ending());
     }
 
     #[test]

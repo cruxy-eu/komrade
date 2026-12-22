@@ -1,15 +1,19 @@
 //! The worktrees of a machine, over repositories in a temporary directory.
 
 use std::collections::BTreeSet;
-use std::fs;
+use std::fs::{self, Permissions};
+use std::os::unix::fs::{PermissionsExt, symlink};
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::Duration;
 
 use komrade_workspaces::{
-    BranchStart, Checkouts, FoundBareClone, FoundWorktree, IfWorkIsLost, MakeCloneError,
+    AtPath, BranchStart, Checkouts, FoundBareClone, FoundWorktree, IfWorkIsLost, MakeCloneError,
     MakeWorktreeError, RemoveWorktreeError, Taken, WorkToLose, WorktreeKind, WorktreeToMake,
 };
 use komrade_workspaces_git::GitCheckouts;
+use rustix::process::{Pid, Signal, kill_process_group};
 use tempfile::TempDir;
 
 /// A factory's directory with the clone `main` in it, whose `origin` is a repository next to it.
@@ -46,6 +50,7 @@ impl Machine {
             path: self.at(path),
             branch: branch.parse().expect("a branch"),
             start,
+            at_path: AtPath::Nothing,
         }
     }
 
@@ -132,6 +137,713 @@ async fn every_worktree_in_a_directory_is_found_with_its_repository_and_its_bran
             worktree("notes", None, Some("draft")),
         ]
     );
+}
+
+/// The origin of a [`Machine`] with a file whose checkout stops until the test lets it go on, so that git can be cut
+/// off in the middle of making a worktree.
+struct SlowCheckout {
+    machine: Machine,
+    started: PathBuf,
+    go_on: PathBuf,
+}
+
+impl SlowCheckout {
+    fn new() -> Self {
+        let machine = Machine::new();
+        let above = machine.factory.parent().expect("a directory").to_owned();
+        let (started, go_on) = (above.join("started"), above.join("go-on"));
+        fs::write(machine.origin.join(".gitattributes"), "slow filter=slow\n").expect("written");
+        fs::write(machine.origin.join(".gitignore"), "ignored\n").expect("written");
+        fs::write(machine.origin.join("first"), "a file\n").expect("written");
+        fs::write(machine.origin.join("slow"), "a slow file\n").expect("written");
+        git(&machine.origin, &["add", "--all"]);
+        commit(&machine.origin, "files");
+        let main = machine.at("main");
+        git(&main, &["fetch", "--quiet"]);
+        let filter = format!(
+            "cat; touch '{}'; while [ ! -e '{}' ]; do sleep 0.02; done",
+            started.display(),
+            go_on.display()
+        );
+        git(&main, &["config", "filter.slow.smudge", &filter]);
+        Self {
+            machine,
+            started,
+            go_on,
+        }
+    }
+
+    /// The worktree `authz`, to be made again.
+    fn again(&self) -> WorktreeToMake {
+        WorktreeToMake {
+            at_path: AtPath::HalfMade {
+                within: self.machine.factory.clone(),
+            },
+            ..self
+                .machine
+                .worktree("authz", "feat/authz", BranchStart::Existing)
+        }
+    }
+
+    async fn has_started(&self) {
+        while !self.started.exists() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
+
+    /// Kills git, with all that it started, while it makes the worktree `authz`.
+    async fn cut_off(&self) -> PathBuf {
+        let mut git = Command::new("git")
+            .arg("-C")
+            .arg(self.machine.at("main"))
+            .args(["worktree", "add", "--quiet", "-b", "feat/authz"])
+            .args(["../authz", "origin/main"])
+            .process_group(0)
+            .spawn()
+            .expect("git runs");
+        self.has_started().await;
+        kill_process_group(Pid::from_child(&git), Signal::KILL).expect("killed");
+        git.wait().expect("it ended");
+        fs::write(&self.go_on, "").expect("written");
+        self.machine.at("authz")
+    }
+}
+
+#[tokio::test]
+async fn a_worktree_that_git_was_cut_off_while_making_is_found_as_that_and_made_again() {
+    let slow = SlowCheckout::new();
+    let path = slow.cut_off().await;
+    fs::write(path.join("first"), "a fi").expect("written");
+
+    let found = GitCheckouts.find(&slow.machine.factory).await.worktrees;
+    let unexpected = WorktreeToMake {
+        at_path: AtPath::Nothing,
+        ..slow.again()
+    };
+    let refused = GitCheckouts.make(&unexpected).await;
+    let made = GitCheckouts.make(&slow.again()).await;
+
+    let kinds = found.iter().map(|it| (&it.path, it.kind));
+    assert_eq!(
+        kinds.collect::<Vec<_>>(),
+        [
+            (&path, WorktreeKind::HalfMade),
+            (&slow.machine.at("main"), WorktreeKind::Clone),
+        ]
+    );
+    assert_eq!(
+        refused,
+        Err(MakeWorktreeError::PathTaken { path: path.clone() })
+    );
+    assert_eq!(made, Ok(()));
+    let first = fs::read_to_string(path.join("first")).expect("a file");
+    assert_eq!(first, "a file\n");
+    assert_eq!(git(&path, &["branch", "--show-current"]), "feat/authz");
+    assert_eq!(
+        GitCheckouts
+            .work_in(&path, &slow.machine.factory)
+            .await
+            .map(|at| at.work),
+        Ok(WorkToLose::default())
+    );
+    let found = GitCheckouts.find(&slow.machine.factory).await.worktrees;
+    assert_eq!(found[0].kind, WorktreeKind::Linked);
+}
+
+#[tokio::test]
+async fn a_half_made_worktree_with_a_file_or_a_branch_of_somebody_else_stays() {
+    let slow = SlowCheckout::new();
+    let path = slow.cut_off().await;
+    let other = WorktreeToMake {
+        branch: "feat/other".parse().expect("a branch"),
+        ..slow.again()
+    };
+
+    assert_eq!(
+        GitCheckouts.make(&other).await,
+        Err(MakeWorktreeError::PathTaken { path: path.clone() })
+    );
+    for (file, text) in [("ignored", "mine"), ("first", "mine")] {
+        let before = fs::read(path.join(file)).ok();
+        fs::write(path.join(file), text).expect("written");
+        let work = WorkToLose {
+            uncommitted: 1,
+            unpushed: 0,
+        };
+
+        let made = GitCheckouts.make(&slow.again()).await;
+        let removed = GitCheckouts
+            .remove(&path, &slow.machine.factory, IfWorkIsLost::Refuse)
+            .await;
+
+        assert!(
+            matches!(made, Err(MakeWorktreeError::NotMade { .. })),
+            "{made:?}"
+        );
+        assert_eq!(
+            removed,
+            Err(RemoveWorktreeError::WorkWouldBeLost {
+                path: path.clone(),
+                work
+            })
+        );
+        let kept = fs::read_to_string(path.join(file)).expect("a file");
+        assert_eq!(kept, text);
+        match before {
+            Some(before) => fs::write(path.join(file), before).expect("written"),
+            None => fs::remove_file(path.join(file)).expect("removed"),
+        }
+    }
+
+    let removed = GitCheckouts
+        .remove(&path, &slow.machine.factory, IfWorkIsLost::Refuse)
+        .await;
+    assert_eq!(removed, Ok(()));
+    assert!(!path.exists());
+}
+
+#[tokio::test]
+async fn a_worktree_that_git_still_makes_is_left_to_it() {
+    let slow = SlowCheckout::new();
+    let new = slow
+        .machine
+        .worktree("authz", "feat/authz", BranchStart::DefaultBranch);
+    let path = new.path.clone();
+    let making = tokio::spawn(async move { GitCheckouts.make(&new).await });
+    slow.has_started().await;
+
+    let again = GitCheckouts.make(&slow.again()).await;
+    let removed = GitCheckouts
+        .remove(&path, &slow.machine.factory, IfWorkIsLost::LoseIt)
+        .await;
+    fs::write(&slow.go_on, "").expect("written");
+    let made = making.await.expect("it ends");
+
+    assert!(
+        matches!(again, Err(MakeWorktreeError::NotMade { .. })),
+        "{again:?}"
+    );
+    assert!(
+        matches!(removed, Err(RemoveWorktreeError::NotRemoved { .. })),
+        "{removed:?}"
+    );
+    assert_eq!(made, Ok(()));
+    assert!(path.join("slow").exists());
+}
+
+/// Names the worktree that [`removes_a_worktree_until_it_is_killed`] removes.
+const TO_REMOVE: &str = "KOMRADE_TEST_REMOVES";
+
+/// The process that the test below kills. It does nothing in a run of the tests.
+#[tokio::test]
+async fn removes_a_worktree_until_it_is_killed() {
+    if let Some(path) = std::env::var_os(TO_REMOVE) {
+        let path = Path::new(&path);
+        let within = path.parent().expect("a directory");
+        let removed = GitCheckouts.remove(path, within, IfWorkIsLost::Refuse);
+        removed.await.expect("removed");
+    }
+}
+
+#[tokio::test]
+async fn a_removal_that_was_killed_leaves_a_worktree_for_as_long_as_it_leaves_a_file() {
+    let machine = Machine::new();
+    let files = machine.origin.join("files");
+    fs::create_dir_all(&files).expect("a directory");
+    for number in 0..5_000 {
+        fs::write(files.join(number.to_string()), "text").expect("written");
+    }
+    git(&machine.origin, &["add", "--all"]);
+    commit(&machine.origin, "files");
+    git(&machine.at("main"), &["fetch", "--quiet"]);
+    let path = machine.make("authz", "feat/authz").await;
+    let lock = machine.at("main/.git/worktrees/authz/locked");
+
+    let mut removing = Command::new(std::env::current_exe().expect("this program"))
+        .args(["--exact", "removes_a_worktree_until_it_is_killed"])
+        .env(TO_REMOVE, &path)
+        .spawn()
+        .expect("it runs");
+    while !lock.exists() && removing.try_wait().expect("a status").is_none() {
+        std::thread::yield_now();
+    }
+    removing.kill().expect("killed");
+    removing.wait().expect("it ended");
+
+    // Where the kill hits is up to the machine, and each moment leaves one of these.
+    assert!(path.join(".git").exists() || !path.join("files").exists());
+    assert_eq!(
+        GitCheckouts
+            .work_in(&path, &machine.factory)
+            .await
+            .map(|at| at.work),
+        Ok(WorkToLose::default())
+    );
+    let removed = GitCheckouts
+        .remove(&path, &machine.factory, IfWorkIsLost::Refuse)
+        .await;
+    assert_eq!(removed, Ok(()));
+    assert!(!path.exists());
+    let main = machine.at("main");
+    assert_eq!(git(&main, &["worktree", "list"]).lines().count(), 1);
+}
+
+/// Has the removal of the worktree at `path` stop at its directory `held`, which cannot be emptied meanwhile.
+async fn stop_removing(machine: &Machine, path: &Path) {
+    let held = path.join("held");
+    fs::set_permissions(&held, Permissions::from_mode(0o555)).expect("read-only");
+    let stopped = GitCheckouts
+        .remove(path, &machine.factory, IfWorkIsLost::Refuse)
+        .await;
+    fs::set_permissions(&held, Permissions::from_mode(0o755)).expect("writable");
+    assert!(
+        matches!(stopped, Err(RemoveWorktreeError::NotRemoved { .. })),
+        "{stopped:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_removal_that_stopped_and_was_finished_by_hand_frees_the_branch() {
+    let machine = Machine::new();
+    fs::create_dir_all(machine.origin.join("held")).expect("a directory");
+    fs::write(machine.origin.join("held/file"), "text").expect("written");
+    git(&machine.origin, &["add", "--all"]);
+    commit(&machine.origin, "files");
+    let main = machine.at("main");
+    git(&main, &["fetch", "--quiet"]);
+
+    for (name, left) in [
+        ("gone", None),
+        ("empty", Some(None)),
+        ("mine", Some(Some("mine"))),
+    ] {
+        let path = machine.make(name, &format!("feat/{name}")).await;
+        stop_removing(&machine, &path).await;
+        fs::remove_dir_all(&path).expect("removed");
+        if let Some(file) = left {
+            fs::create_dir_all(&path).expect("a directory");
+            if let Some(file) = file {
+                fs::write(path.join(file), "text").expect("written");
+            }
+        }
+
+        let removed = GitCheckouts
+            .remove(&path, &machine.factory, IfWorkIsLost::Refuse)
+            .await;
+
+        if left == Some(Some("mine")) {
+            assert!(
+                matches!(removed, Err(RemoveWorktreeError::NotRemoved { .. })),
+                "{removed:?}"
+            );
+            assert!(path.join("mine").exists());
+        } else {
+            assert_eq!(removed, Ok(()), "{name}");
+            assert!(!path.exists());
+            git(&main, &["switch", "--quiet", &format!("feat/{name}")]);
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_change_in_a_submodule_is_work_also_when_its_removal_stopped_half_way() {
+    let machine = Machine::new();
+    let lib = machine.factory.with_file_name("lib");
+    fs::create_dir_all(&lib).expect("a directory");
+    git(&lib, &["init", "--quiet", "--initial-branch", "main"]);
+    fs::write(lib.join("file"), "text").expect("written");
+    git(&lib, &["add", "--all"]);
+    commit(&lib, "a library");
+    fs::create_dir_all(machine.origin.join("held")).expect("a directory");
+    fs::write(machine.origin.join("held/file"), "text").expect("written");
+    let url = lib.to_str().expect("a path");
+    let from_disk = ["-c", "protocol.file.allow=always", "submodule", "--quiet"];
+    git(
+        &machine.origin,
+        &[&from_disk[..], &["add", url, "lib"]].concat(),
+    );
+    git(&machine.origin, &["add", "--all"]);
+    commit(&machine.origin, "files");
+    let main = machine.at("main");
+    git(&main, &["fetch", "--quiet"]);
+    let path = machine.make("authz", "feat/authz").await;
+    git(&path, &[&from_disk[..], &["update", "--init"]].concat());
+    git(&main, &["config", "submodule.lib.ignore", "all"]);
+    let lib = path.join("lib");
+    let one = WorkToLose {
+        uncommitted: 1,
+        unpushed: 0,
+    };
+    let would_be_lost = || {
+        Err(RemoveWorktreeError::WorkWouldBeLost {
+            path: path.clone(),
+            work: one,
+        })
+    };
+
+    fs::write(lib.join("file"), "changed").expect("written");
+    let changed = GitCheckouts
+        .remove(&path, &machine.factory, IfWorkIsLost::Refuse)
+        .await;
+    fs::write(lib.join("file"), "text").expect("written");
+    stop_removing(&machine, &path).await;
+    let left = GitCheckouts
+        .work_in(&path, &machine.factory)
+        .await
+        .map(|at| at.work);
+    if lib.exists() {
+        fs::remove_dir_all(&lib).expect("removed");
+    }
+    fs::create_dir_all(&lib).expect("a directory");
+    fs::write(lib.join("mine"), "text").expect("written");
+    let refused = GitCheckouts
+        .remove(&path, &machine.factory, IfWorkIsLost::Refuse)
+        .await;
+    let is_kept = lib.join("mine").exists();
+    fs::remove_file(lib.join("mine")).expect("removed");
+    let removed = GitCheckouts
+        .remove(&path, &machine.factory, IfWorkIsLost::Refuse)
+        .await;
+
+    assert_eq!(changed, would_be_lost());
+    assert_eq!(left, Ok(WorkToLose::default()));
+    assert_eq!(refused, would_be_lost());
+    assert!(is_kept);
+    assert_eq!(removed, Ok(()));
+    assert!(!path.exists());
+}
+
+#[tokio::test]
+async fn a_commit_in_a_submodule_since_its_removal_stopped_is_work_when_no_remote_has_it() {
+    let machine = Machine::new();
+    let lib = machine.factory.with_file_name("lib");
+    fs::create_dir_all(&lib).expect("a directory");
+    git(&lib, &["init", "--quiet", "--initial-branch", "main"]);
+    commit(&lib, "a library");
+    fs::create_dir_all(machine.origin.join("held")).expect("a directory");
+    fs::write(machine.origin.join("held/file"), "text").expect("written");
+    let url = lib.to_str().expect("a path");
+    let from_disk = ["-c", "protocol.file.allow=always", "submodule", "--quiet"];
+    git(
+        &machine.origin,
+        &[&from_disk[..], &["add", url, "lib"]].concat(),
+    );
+    git(&machine.origin, &["add", "--all"]);
+    commit(&machine.origin, "files");
+    git(&machine.at("main"), &["fetch", "--quiet"]);
+    let path = machine.make("authz", "feat/authz").await;
+    git(&path, &[&from_disk[..], &["update", "--init"]].concat());
+
+    stop_removing(&machine, &path).await;
+    git(&path, &["reset", "--quiet", "--hard"]);
+    git(&path, &[&from_disk[..], &["update", "--init"]].concat());
+    commit(&path.join("lib"), "on no remote");
+    git(&path, &["add", "lib"]);
+    commit(&path, "its pointer");
+    let without_check = ["push", "--quiet", "--recurse-submodules=no", "origin"];
+    git(&path, &[&without_check[..], &["feat/authz"]].concat());
+    let refused = GitCheckouts
+        .remove(&path, &machine.factory, IfWorkIsLost::Refuse)
+        .await;
+
+    assert_eq!(
+        refused,
+        Err(RemoveWorktreeError::WorkWouldBeLost {
+            path: path.clone(),
+            work: WorkToLose {
+                uncommitted: 0,
+                unpushed: 1,
+            },
+        })
+    );
+    assert!(path.join("lib/.git").exists());
+}
+
+#[tokio::test]
+async fn a_worktree_on_a_branch_without_commits_is_only_removed_when_told_to_lose_it() {
+    let machine = Machine::new();
+    let path = machine.make("authz", "feat/authz").await;
+    git(&path, &["switch", "--quiet", "--orphan", "feat/new"]);
+    fs::write(path.join("mine"), "text").expect("written");
+    git(&path, &["add", "mine"]);
+
+    let refused = GitCheckouts
+        .remove(&path, &machine.factory, IfWorkIsLost::Refuse)
+        .await;
+    let is_kept = path.join("mine").exists();
+    let forced = GitCheckouts
+        .remove(&path, &machine.factory, IfWorkIsLost::LoseIt)
+        .await;
+
+    assert!(
+        matches!(refused, Err(RemoveWorktreeError::WorkWouldBeLost { .. })),
+        "{refused:?}"
+    );
+    assert!(is_kept);
+    assert_eq!(forced, Ok(()));
+    assert!(!path.exists());
+}
+
+#[tokio::test]
+async fn a_repository_in_an_ignored_directory_is_only_removed_when_told_to_lose_it() {
+    let machine = Machine::new();
+    fs::write(machine.origin.join(".gitignore"), "/ignored/\n.env\n").expect("written");
+    fs::create_dir_all(machine.origin.join("held")).expect("a directory");
+    fs::write(machine.origin.join("held/file"), "text").expect("written");
+    git(&machine.origin, &["add", "--all"]);
+    commit(&machine.origin, "files");
+    let main = machine.at("main");
+    git(&main, &["fetch", "--quiet"]);
+
+    for (name, args) in [
+        ("worktree", &["worktree", "add", "--quiet", "--detach"][..]),
+        ("clone", &["init", "--quiet"]),
+        ("bare", &["init", "--quiet", "--bare"]),
+    ] {
+        let path = machine.make(name, &format!("feat/{name}")).await;
+        fs::write(path.join(".env"), "text").expect("written");
+        fs::create_dir_all(path.join("ignored/build")).expect("a directory");
+        fs::write(path.join("ignored/build/file"), "text").expect("written");
+        let before = GitCheckouts
+            .work_in(&path, &machine.factory)
+            .await
+            .map(|at| at.holds);
+        let nested = path.join("ignored/worktrees/one");
+        let target = nested.to_str().expect("a path");
+        git(&path, &[args, &[target]].concat());
+        let holds = || {
+            Err(RemoveWorktreeError::HoldsRepository {
+                path: path.clone(),
+                repository: nested.clone(),
+            })
+        };
+
+        let at = GitCheckouts
+            .work_in(&path, &machine.factory)
+            .await
+            .expect("read");
+        let refused = GitCheckouts
+            .remove(&path, &machine.factory, IfWorkIsLost::Refuse)
+            .await;
+        let locked = machine.at(&format!("main/.git/worktrees/{name}/locked"));
+
+        assert_eq!(before, Ok(None), "{name}");
+        assert_eq!(
+            (at.work, at.holds.as_ref()),
+            (WorkToLose::default(), Some(&nested))
+        );
+        assert_eq!(refused, holds());
+        assert!(nested.exists() && !locked.exists());
+
+        fs::rename(&nested, machine.at("aside")).expect("moved");
+        stop_removing(&machine, &path).await;
+        fs::create_dir_all(nested.parent().expect("a directory")).expect("a directory");
+        fs::rename(machine.at("aside"), &nested).expect("moved");
+        let resumed = GitCheckouts
+            .remove(&path, &machine.factory, IfWorkIsLost::Refuse)
+            .await;
+        let forced = GitCheckouts
+            .remove(&path, &machine.factory, IfWorkIsLost::LoseIt)
+            .await;
+
+        assert_eq!(resumed, holds());
+        assert_eq!(forced, Ok(()));
+        assert!(!path.exists());
+    }
+}
+
+#[tokio::test]
+async fn a_change_that_comes_while_the_work_is_looked_at_is_seen_before_anything_goes() {
+    let machine = Machine::new();
+    fs::write(machine.origin.join(".gitattributes"), "last filter=late\n").expect("written");
+    fs::write(machine.origin.join("first"), "text").expect("written");
+    fs::write(machine.origin.join("last"), "text").expect("written");
+    git(&machine.origin, &["add", "--all"]);
+    commit(&machine.origin, "files");
+    let main = machine.at("main");
+    git(&main, &["fetch", "--quiet"]);
+    let path = machine.make("authz", "feat/authz").await;
+    // Git runs it when it compares `last`, once it is done with `first`.
+    let filter = "echo mine >> first; cat";
+    git(&main, &["config", "filter.late.clean", filter]);
+    fs::write(path.join("last"), "text").expect("written");
+
+    let removed = GitCheckouts
+        .remove(&path, &machine.factory, IfWorkIsLost::Refuse)
+        .await;
+
+    assert!(
+        matches!(removed, Err(RemoveWorktreeError::WorkWouldBeLost { .. })),
+        "{removed:?}"
+    );
+    assert!(path.join("first").exists() && path.join("last").exists());
+    assert!(!machine.at("main/.git/worktrees/authz/locked").exists());
+}
+
+#[tokio::test]
+async fn a_removal_that_stopped_half_way_goes_on_and_keeps_a_file_that_came_since() {
+    let machine = Machine::new();
+    fs::write(machine.origin.join(".gitignore"), "target\n").expect("written");
+    fs::write(machine.origin.join("first"), "text").expect("written");
+    git(&machine.origin, &["add", "--all"]);
+    commit(&machine.origin, "files");
+    git(&machine.at("main"), &["fetch", "--quiet"]);
+    let path = machine.make("authz", "feat/authz").await;
+    let target = path.join("target");
+    fs::create_dir_all(&target).expect("a directory");
+    fs::write(target.join("built"), "text").expect("written");
+    fs::set_permissions(&target, Permissions::from_mode(0o555)).expect("read-only");
+
+    let stopped = GitCheckouts
+        .remove(&path, &machine.factory, IfWorkIsLost::Refuse)
+        .await;
+    fs::set_permissions(&target, Permissions::from_mode(0o755)).expect("writable");
+    for file in [".gitignore", "first"] {
+        // Which of them went before it stopped is up to the file system.
+        let _ = fs::remove_file(path.join(file));
+    }
+    let ignored = GitCheckouts
+        .work_in(&path, &machine.factory)
+        .await
+        .map(|at| at.work);
+    fs::write(path.join("mine"), "text").expect("written");
+    let refused = GitCheckouts
+        .remove(&path, &machine.factory, IfWorkIsLost::Refuse)
+        .await;
+    let is_kept = path.join("mine").exists();
+    let forced = GitCheckouts
+        .remove(&path, &machine.factory, IfWorkIsLost::LoseIt)
+        .await;
+
+    assert!(
+        matches!(stopped, Err(RemoveWorktreeError::NotRemoved { .. })),
+        "{stopped:?}"
+    );
+    assert_eq!(ignored, Ok(WorkToLose::default()));
+    assert_eq!(
+        refused,
+        Err(RemoveWorktreeError::WorkWouldBeLost {
+            path: path.clone(),
+            work: WorkToLose {
+                uncommitted: 1,
+                unpushed: 0,
+            },
+        })
+    );
+    assert!(is_kept);
+    assert_eq!(forced, Ok(()));
+    assert!(!path.exists());
+}
+
+#[tokio::test]
+async fn a_worktree_is_never_removed_through_a_symbolic_link() {
+    let machine = Machine::new();
+    let path = machine.make("0.19/authz", "feat/authz").await;
+    let moved = machine.at("moved");
+    git(
+        &machine.at("main"),
+        &["worktree", "move", "../0.19/authz", "../moved"],
+    );
+    fs::write(moved.join("mine"), "text").expect("written");
+    symlink(&moved, &path).expect("a link");
+    let folder = machine.at("0.20");
+    symlink(&machine.factory, &folder).expect("a link");
+
+    for path in [path, folder.join("moved")] {
+        let work = GitCheckouts.work_in(&path, &machine.factory).await;
+        let removed = GitCheckouts
+            .remove(&path, &machine.factory, IfWorkIsLost::LoseIt)
+            .await;
+
+        assert!(work.is_err(), "{work:?}");
+        assert!(
+            matches!(removed, Err(RemoveWorktreeError::NotRemoved { .. })),
+            "{removed:?}"
+        );
+        assert!(moved.join("mine").exists());
+    }
+}
+
+#[tokio::test]
+async fn a_worktree_that_was_deleted_by_hand_can_be_made_again_unless_it_was_locked() {
+    let machine = Machine::new();
+    let path = machine.make("authz", "feat/authz").await;
+    let again = machine.worktree("authz", "feat/authz", BranchStart::Existing);
+    let main = machine.at("main");
+    commit(&path, "mine");
+    let mine = head(&path);
+    git(&main, &["worktree", "lock", "../authz"]);
+    fs::remove_dir_all(&path).expect("removed");
+
+    let locked = GitCheckouts.make(&again).await;
+    git(&main, &["worktree", "unlock", "../authz"]);
+    let made = GitCheckouts.make(&again).await;
+
+    assert!(
+        matches!(locked, Err(MakeWorktreeError::NotMade { .. })),
+        "{locked:?}"
+    );
+    assert_eq!(made, Ok(()));
+    assert_eq!(head(&path), mine);
+}
+
+#[tokio::test]
+async fn a_worktree_that_was_moved_by_hand_with_staged_changes_stays_known() {
+    let machine = Machine::new();
+    let path = machine.make("authz", "feat/authz").await;
+    let moved = machine.at("moved");
+    fs::write(path.join("mine"), "text").expect("written");
+    git(&path, &["add", "mine"]);
+    fs::rename(&path, &moved).expect("moved");
+    let again = machine.worktree("authz", "feat/authz", BranchStart::Existing);
+
+    let made = GitCheckouts.make(&again).await;
+
+    assert!(
+        matches!(made, Err(MakeWorktreeError::NotMade { .. })),
+        "{made:?}"
+    );
+    assert_eq!(git(&moved, &["diff", "--cached", "--name-only"]), "mine");
+
+    git(&moved, &["reset", "--quiet"]);
+    assert_eq!(GitCheckouts.make(&again).await, Ok(()));
+    assert!(moved.join("mine").exists());
+}
+
+#[tokio::test]
+async fn a_change_that_is_only_staged_in_a_half_made_worktree_is_somebodys() {
+    let slow = SlowCheckout::new();
+    let path = slow.cut_off().await;
+    // Git left it, and stages nothing for as long as it is there.
+    let lock = slow.machine.at("main/.git/worktrees/authz/index.lock");
+    fs::remove_file(lock).expect("removed");
+    git(&path, &["read-tree", "HEAD"]);
+    fs::write(path.join("mine"), "text").expect("written");
+    git(&path, &["add", "mine"]);
+    fs::remove_file(path.join("mine")).expect("removed");
+
+    let made = GitCheckouts.make(&slow.again()).await;
+
+    assert!(
+        matches!(made, Err(MakeWorktreeError::NotMade { .. })),
+        "{made:?}"
+    );
+    assert_eq!(git(&path, &["show", ":mine"]), "text");
+}
+
+#[tokio::test]
+async fn a_worktree_that_the_user_locked_is_whole_and_stays() {
+    let machine = Machine::new();
+    let locked = machine.make("locked", "feat/locked").await;
+    git(&machine.at("main"), &["worktree", "lock", "../locked"]);
+
+    let found = GitCheckouts.find(&machine.factory).await.worktrees;
+    let forced = GitCheckouts
+        .remove(&locked, &machine.factory, IfWorkIsLost::LoseIt)
+        .await;
+
+    assert_eq!(found[0].kind, WorktreeKind::Linked);
+    assert!(forced.is_err() && locked.exists(), "{forced:?}");
 }
 
 #[tokio::test]
@@ -270,9 +982,17 @@ async fn a_worktree_with_work_that_is_nowhere_else_is_only_removed_when_told_to_
         unpushed: 1,
     };
 
-    assert_eq!(GitCheckouts.work_in(&path).await, Ok(work));
     assert_eq!(
-        GitCheckouts.remove(&path, IfWorkIsLost::Refuse).await,
+        GitCheckouts
+            .work_in(&path, &machine.factory)
+            .await
+            .map(|at| at.work),
+        Ok(work)
+    );
+    assert_eq!(
+        GitCheckouts
+            .remove(&path, &machine.factory, IfWorkIsLost::Refuse)
+            .await,
         Err(RemoveWorktreeError::WorkWouldBeLost {
             path: path.clone(),
             work
@@ -281,7 +1001,9 @@ async fn a_worktree_with_work_that_is_nowhere_else_is_only_removed_when_told_to_
     assert!(path.join("new").exists());
 
     assert_eq!(
-        GitCheckouts.remove(&path, IfWorkIsLost::LoseIt).await,
+        GitCheckouts
+            .remove(&path, &machine.factory, IfWorkIsLost::LoseIt)
+            .await,
         Ok(())
     );
     assert!(!path.exists());
@@ -294,12 +1016,28 @@ async fn a_worktree_whose_work_is_pushed_is_removed_and_its_branch_stays() {
     commit(&path, "pushed");
     git(&path, &["push", "--quiet", "origin", "feat/authz"]);
 
-    assert_eq!(GitCheckouts.work_in(&path).await, Ok(WorkToLose::default()));
-    let removed = GitCheckouts.remove(&path, IfWorkIsLost::Refuse).await;
-    let again = GitCheckouts.remove(&path, IfWorkIsLost::Refuse).await;
+    assert_eq!(
+        GitCheckouts
+            .work_in(&path, &machine.factory)
+            .await
+            .map(|at| at.work),
+        Ok(WorkToLose::default())
+    );
+    let removed = GitCheckouts
+        .remove(&path, &machine.factory, IfWorkIsLost::Refuse)
+        .await;
+    let again = GitCheckouts
+        .remove(&path, &machine.factory, IfWorkIsLost::Refuse)
+        .await;
 
     assert_eq!((removed, again), (Ok(()), Ok(())));
-    assert_eq!(GitCheckouts.work_in(&path).await, Ok(WorkToLose::default()));
+    assert_eq!(
+        GitCheckouts
+            .work_in(&path, &machine.factory)
+            .await
+            .map(|at| at.work),
+        Ok(WorkToLose::default())
+    );
     assert!(!path.exists());
     let main = machine.at("main");
     assert_eq!(
@@ -315,18 +1053,23 @@ async fn neither_a_clone_nor_a_directory_that_is_no_worktree_is_removed() {
     let (clone, plain) = (machine.at("main"), machine.at("main/src"));
     fs::create_dir_all(&plain).expect("a directory");
 
-    let removed = GitCheckouts.remove(&clone, IfWorkIsLost::LoseIt).await;
+    let removed = GitCheckouts
+        .remove(&clone, &machine.factory, IfWorkIsLost::LoseIt)
+        .await;
     assert_eq!(
         removed,
         Err(RemoveWorktreeError::IsClone {
             path: clone.clone()
         })
     );
-    let removed = GitCheckouts.remove(&plain, IfWorkIsLost::LoseIt).await;
-    assert!(
-        matches!(removed, Err(RemoveWorktreeError::NotRemoved { .. })),
-        "{removed:?}"
-    );
+    let work = GitCheckouts
+        .work_in(&plain, &machine.factory)
+        .await
+        .map(|at| at.work);
+    let removed = GitCheckouts
+        .remove(&plain, &machine.factory, IfWorkIsLost::LoseIt)
+        .await;
+    assert_eq!((work, removed), (Ok(WorkToLose::default()), Ok(())));
     assert!(clone.join(".git").is_dir() && plain.is_dir());
 }
 
@@ -336,7 +1079,9 @@ async fn a_worktree_that_its_clone_does_not_know_is_only_removed_when_told_to_lo
     let path = machine.make("authz", "feat/authz").await;
     fs::remove_dir_all(machine.at("main/.git/worktrees/authz")).expect("removed");
 
-    let refused = GitCheckouts.remove(&path, IfWorkIsLost::Refuse).await;
+    let refused = GitCheckouts
+        .remove(&path, &machine.factory, IfWorkIsLost::Refuse)
+        .await;
     assert!(
         matches!(refused, Err(RemoveWorktreeError::NotRemoved { .. })),
         "{refused:?}"
@@ -344,7 +1089,9 @@ async fn a_worktree_that_its_clone_does_not_know_is_only_removed_when_told_to_lo
     assert!(path.exists());
 
     assert_eq!(
-        GitCheckouts.remove(&path, IfWorkIsLost::LoseIt).await,
+        GitCheckouts
+            .remove(&path, &machine.factory, IfWorkIsLost::LoseIt)
+            .await,
         Ok(())
     );
     assert!(!path.exists());

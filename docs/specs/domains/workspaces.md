@@ -276,6 +276,7 @@ The hub of a workspace's factory keeps what I said and what komrade decided abou
 | Mission and dispatch | The [mission](orchestration.md#mission) and the [dispatch](orchestration.md#dispatch) that made it, when one did. |
 | Parent | Its parent workspace, when it has one. |
 | First session | What its first session is started with: an agent CLI, a model and a brief, or my shell alone. |
+| Unfinished | What its machine began and did not finish: making its worktrees, or removing them, and whether that was forced. See [what was cut off](#what-was-cut-off). |
 
 Its sessions are not kept here: the machine that runs them keeps them, for the feature [`sessions`](sessions.md).
 The names of removed workspaces are kept too, so that none is handed out again.
@@ -312,8 +313,62 @@ stateDiagram-v2
 - **Removing or archiving refuses when work would be lost**: a change that is not committed, or commits on no remote.
   It says what would be lost.
   Forced, it goes ahead.
+- **It refuses too when an ignored directory holds another git repository or worktree**, such as one below `.claude/worktrees`, whether it has unsaved work or not, and names its path.
+  Git says nothing of what it ignores, so its work would go unseen.
+  One that a tool put there counts as well.
+  A submodule is none: its work is looked at with the worktree's.
+- **Every other ignored file goes without asking**: `.env`, `target`, `node_modules`.
 - **A machine that does not answer cannot remove what it holds.**
   The workspace stays as it was, greyed, until its machine is back.
+
+### What was cut off
+
+A daemon can end while it makes the worktrees of a workspace, or removes them.
+What it began is kept before it touches the first one, and the daemon that starts next finishes it.
+
+| Cut off | What is finished |
+|---|---|
+| Making the worktrees | The ones that are missing are made, on the branch of the workspace: the one that is there, or a new one from the base that was kept. A clone that is gone is made first. |
+| Archiving or removing | The worktrees that are left are removed, and then the record of a removed workspace. |
+| A clone that a new workspace waited for | Nothing: the workspace was not kept yet, and I start it again. |
+
+- **Work that would be lost is looked at again.**
+  It is lost only when the removal was forced and really was cut off, and only while every worktree that is left still has a branch of the workspace checked out, which is read again right before.
+- **Forcing counts for one try.**
+  Once komrade said that a forced removal failed, the next try, also the one of the next start, refuses when work would be lost, until I force it again.
+- **Nothing is removed through a symbolic link**, at the path of a worktree or between it and the directory of its factory: it may lead to a worktree that I moved.
+- **What is in the way stays as it is.**
+  A directory at the path of a worktree, a worktree of another repository there, and a branch that is checked out elsewhere are neither overwritten nor removed.
+- **A worktree that git was cut off while making is cleared away, and made again.**
+  Git locks a worktree while it makes it, and komrade takes one for its own only when that lock is there, at the path, in the clone and on the branch of the workspace.
+  No git that komrade started may still work in that clone, also none that outlived its daemon, and every file there must be one that git put there, whole or cut off, with nothing else staged.
+  A file of the commit that I shortened or emptied there looks like one that git cut off, and is made whole again.
+  Otherwise it stays, and komrade says why.
+  Archiving and removing follow the same rules, but when they are forced the files of others go too.
+- **A worktree counts as removed once no file of it is left.**
+  komrade locks it with a reason of its own before the first file goes, and its `.git` goes last, so what a removal that was cut off left is still known as that worktree.
+  The next one goes on from there: what was committed or is ignored goes, and a file that came or changed since stays, unless the removal was forced.
+  Then the workspace stays listed, and komrade says which directory is left.
+  A submodule goes the same way, its `.git` last, and one that lost its `.git` and still holds files is somebody's.
+  When I delete the directory by hand meanwhile, the next try only has git forget the worktree, so that its branch is free again.
+  For that komrade looks for the clone in the directory of the factory, and finds none elsewhere.
+- **The work is looked at twice**: before komrade locks the worktree, and once more before the first file goes.
+- **komrade knows only the git that it started.**
+  It does not see a `git worktree add` that I run myself, at the same path and on the same branch.
+- **A git that outlives its daemon is left to end.**
+  The workspace is reported as not finished, and the next start of the daemon tries it again.
+- **A worktree on which git did not write the branch yet is reported and stays**, because nothing says whose it is.
+- **What cannot be finished is said once, with the reason**, and holds up no other workspace.
+  It stays unfinished, and the next start of the daemon tries it once more.
+  Meanwhile I can archive or remove the workspace, which leaves what is in the way where it is.
+- **A worktree that I delete by hand does not come back.**
+  The workspace stays listed without its directory, until I archive or remove it.
+- **Only while its workspace was still being made is it made again**, because one that I deleted then looks like one that was never made.
+  It gets the branch it had, with every commit on it, so nothing more is lost than what I deleted.
+  Git still knows the one that is gone, and komrade has it forget that one first.
+  It does not when I locked it, when it was on another branch, or when git still has staged changes or clones of submodules of it: then komrade says so.
+  One that I moved out of the directory of the factory without git's `worktree move` is forgotten too: its files stay, and are no worktree any more.
+- **A workspace that was kept before komrade kept this counts as finished**, unless its removal had begun: that is finished as one that was not forced.
 
 ## Worktree
 

@@ -12,6 +12,8 @@
 //! pool. A clone is a process that Tokio waits for, so that a daemon which stops does not wait for it.
 
 mod cloning;
+mod cut_off;
+mod nested;
 mod partial;
 
 use std::collections::{BTreeSet, HashMap};
@@ -22,10 +24,13 @@ use komrade_git::command::{self, run_git_at};
 use komrade_git::{CheckoutKind, GitBackend, GitError, GitoxideBackend};
 use komrade_kernel::{BranchName, RemoteUrl};
 use komrade_workspaces::{
-    BranchStart, Checkouts, FoundBareClone, FoundCheckouts, FoundWorktree, IfWorkIsLost,
+    AtPath, BranchStart, Checkouts, FoundBareClone, FoundCheckouts, FoundWorktree, IfWorkIsLost,
     MakeCloneError, MakeWorktreeError, ReadTakenError, ReadWorktreeError, RemoveWorktreeError,
-    Taken, WorkToLose, WorktreeKind, WorktreeToMake,
+    Taken, WorkAt, WorkToLose, WorktreeKind, WorktreeToMake,
 };
+
+use crate::cut_off::{AtWork, Begun, CutOff, Gone, remove_all_but_its_link};
+use crate::nested::repository_in;
 
 /// [`Checkouts`] on this machine's disk.
 #[derive(Debug, Clone, Copy, Default)]
@@ -80,9 +85,10 @@ impl Checkouts for GitCheckouts {
             .unwrap_or_else(|error| Err(not_made(worktree, error)))
     }
 
-    async fn work_in(&self, path: &Path) -> Result<WorkToLose, ReadWorktreeError> {
+    async fn work_in(&self, path: &Path, within: &Path) -> Result<WorkAt, ReadWorktreeError> {
+        let within = within.to_path_buf();
         let worktree = path.to_path_buf();
-        tokio::task::spawn_blocking(move || work_in(&worktree))
+        tokio::task::spawn_blocking(move || work_in(&worktree, &within))
             .await
             .unwrap_or_else(|error| {
                 Err(ReadWorktreeError {
@@ -95,10 +101,12 @@ impl Checkouts for GitCheckouts {
     async fn remove(
         &self,
         path: &Path,
+        within: &Path,
         if_work_is_lost: IfWorkIsLost,
     ) -> Result<(), RemoveWorktreeError> {
+        let within = within.to_path_buf();
         let worktree = path.to_path_buf();
-        tokio::task::spawn_blocking(move || remove(&worktree, if_work_is_lost))
+        tokio::task::spawn_blocking(move || remove(&worktree, &within, if_work_is_lost))
             .await
             .unwrap_or_else(|error| Err(not_removed(path, error)))
     }
@@ -201,6 +209,8 @@ fn read(path: &Path) -> Result<FoundWorktree, GitError> {
             .and_then(|branch| BranchName::new(&branch).ok()),
         kind: if path.join(".git").is_dir() {
             WorktreeKind::Clone
+        } else if CutOff::at(path).is_some_and(|it| it.begun() == Begun::Making) {
+            WorktreeKind::HalfMade
         } else {
             WorktreeKind::Linked
         },
@@ -213,10 +223,34 @@ fn make(worktree: &WorktreeToMake) -> Result<(), MakeWorktreeError> {
         path,
         branch,
         start,
+        at_path,
     } = worktree;
-    if path.symlink_metadata().is_ok() {
-        return Err(MakeWorktreeError::PathTaken { path: path.clone() });
+    let common = clone_of(clone).map_err(|error| not_made(worktree, error))?;
+    let at_work = match (at_path, path.symlink_metadata()) {
+        (_, Err(_)) => match Gone::from(&common, path) {
+            None => AtWork::begin(&common),
+            Some(gone) => {
+                let at_work = if gone.was_being_made() {
+                    AtWork::alone(&common)
+                } else {
+                    AtWork::begin(&common)
+                };
+                at_work.and_then(|at_work| gone.forget(clone, branch).map(|()| at_work))
+            }
+        },
+        (AtPath::Nothing, Ok(_)) => {
+            return Err(MakeWorktreeError::PathTaken { path: path.clone() });
+        }
+        (AtPath::HalfMade { within }, Ok(_)) => {
+            if let Some(link) = link_to(path, within) {
+                return Err(not_made(worktree, is_a_link(&link)));
+            }
+            let at_work = AtWork::alone(&common).map_err(|error| not_made(worktree, error))?;
+            clear_for(worktree, &common)?;
+            Ok(at_work)
+        }
     }
+    .map_err(|error| not_made(worktree, error))?;
     let target = path
         .to_str()
         .ok_or_else(|| not_made(worktree, "its path is no UTF-8 text"))?;
@@ -231,8 +265,8 @@ fn make(worktree: &WorktreeToMake) -> Result<(), MakeWorktreeError> {
                 });
             }
             // Git makes the branch from the one on `origin`, and has it follow that, when only `origin` has it.
-            return run_git_at(clone, &["worktree", "add", "--", target, branch.as_str()])
-                .map(|_| ())
+            return at_work
+                .add_worktree(clone, &["--", target, branch.as_str()])
                 .map_err(|error| not_made(worktree, error));
         }
         BranchStart::DefaultBranch => open(clone)
@@ -256,16 +290,8 @@ fn make(worktree: &WorktreeToMake) -> Result<(), MakeWorktreeError> {
     let Some(commit) = commit_of(clone, &bases) else {
         return Err(MakeWorktreeError::NoBranch { branch: base });
     };
-    let args = [
-        "worktree",
-        "add",
-        "-b",
-        branch.as_str(),
-        "--",
-        target,
-        &commit,
-    ];
-    run_git_at(clone, &args).map(|_| ()).map_err(|error| {
+    let args = ["-b", branch.as_str(), "--", target, &commit];
+    at_work.add_worktree(clone, &args).map_err(|error| {
         // Git makes the branch first, and leaves it when the worktree fails: a second try would find it taken.
         if !path.exists()
             && let Err(error) = run_git_at(clone, &["update-ref", "-d", &in_clone, &commit])
@@ -276,6 +302,32 @@ fn make(worktree: &WorktreeToMake) -> Result<(), MakeWorktreeError> {
     })
 }
 
+/// Clears the way for `worktree`, whose own try to make it was cut off in the clone with the git directory `common`.
+///
+/// Anything else at its path stays, and so does one with a file in it that git did not put there.
+fn clear_for(worktree: &WorktreeToMake, common: &Path) -> Result<(), MakeWorktreeError> {
+    let path = &worktree.path;
+    let is_ours = |found: &FoundWorktree| {
+        found.branch.as_ref() == Some(&worktree.branch)
+            && clone_of(path).is_ok_and(|of_path| of_path == common)
+    };
+    let half_made = CutOff::at(path)
+        .filter(|it| it.begun() == Begun::Making && read(path).as_ref().is_ok_and(is_ours))
+        .ok_or_else(|| MakeWorktreeError::PathTaken { path: path.clone() })?;
+    match half_made.files_of_others() {
+        Ok(0) => half_made
+            .clear(&worktree.clone)
+            .map_err(|error| not_made(worktree, error)),
+        Ok(count) => {
+            let reason = format!(
+                "git was cut off while making it, and did not make {count} of the files there"
+            );
+            Err(not_made(worktree, reason))
+        }
+        Err(error) => Err(not_made(worktree, error)),
+    }
+}
+
 /// The commit of the first of `references` that the clone at `clone` has.
 fn commit_of(clone: &Path, references: &[&str]) -> Option<String> {
     references.iter().find_map(|reference| {
@@ -284,29 +336,119 @@ fn commit_of(clone: &Path, references: &[&str]) -> Option<String> {
     })
 }
 
-fn work_in(path: &Path) -> Result<WorkToLose, ReadWorktreeError> {
-    if path.symlink_metadata().is_err() {
-        return Ok(WorkToLose::default());
-    }
-    let work = command::unsaved_work(path).map_err(|error| ReadWorktreeError {
+/// The symbolic link at `path`, or between it and `within`: what is there is somewhere else, and may be another
+/// worktree.
+fn link_to(path: &Path, within: &Path) -> Option<PathBuf> {
+    path.ancestors()
+        .take_while(|part| *part != within)
+        .chain([path])
+        .find(|part| part.is_symlink())
+        .map(Path::to_path_buf)
+}
+
+fn is_a_link(link: &Path) -> String {
+    format!("`{}` is a symbolic link", link.display())
+}
+
+fn work_in(path: &Path, within: &Path) -> Result<WorkAt, ReadWorktreeError> {
+    let not_read = |reason: String| ReadWorktreeError {
         path: path.into(),
-        reason: error.to_string(),
-    })?;
+        reason,
+    };
+    if let Some(link) = link_to(path, within) {
+        return Err(not_read(is_a_link(&link)));
+    }
+    // Without a `.git`, git would read whatever repository is above the directory.
+    if path.join(".git").symlink_metadata().is_err() {
+        return Ok(WorkAt {
+            path: path.into(),
+            repository: None,
+            branch: None,
+            work: WorkToLose::default(),
+            holds: None,
+        });
+    }
+    let found = read(path).map_err(|error| not_read(error.to_string()))?;
+    Ok(WorkAt {
+        path: path.into(),
+        repository: found.repository().cloned(),
+        branch: found.branch,
+        // First, because it brings back what says which files are ignored.
+        work: work_to_lose(path).map_err(not_read)?,
+        holds: repository_in(path).map_err(|error| not_read(error.to_string()))?,
+    })
+}
+
+/// The work in the worktree at `path`, or why it could not be read.
+fn work_to_lose(path: &Path) -> Result<WorkToLose, String> {
+    if let Some(cut_off) = CutOff::at(path) {
+        // Git would call every file that is not there a change.
+        let uncommitted = cut_off
+            .files_of_others()
+            .map_err(|error| error.to_string())?;
+        let unpushed = command::unpushed_commits(path).map_err(|error| error.to_string())?;
+        return Ok(WorkToLose {
+            uncommitted,
+            unpushed,
+        });
+    }
+    work_in_whole(path)
+}
+
+/// The work in the worktree at `path`, which has all its files.
+fn work_in_whole(path: &Path) -> Result<WorkToLose, String> {
+    let work = command::unsaved_work(path).map_err(|error| error.to_string())?;
     Ok(WorkToLose {
         uncommitted: work.uncommitted,
         unpushed: work.unpushed,
     })
 }
 
-fn remove(path: &Path, if_work_is_lost: IfWorkIsLost) -> Result<(), RemoveWorktreeError> {
-    if path.symlink_metadata().is_err() {
+/// Has git forget the worktree at `path`, where no `.git` is, when its making or its removal was cut off: git would
+/// keep its branch checked out there for ever.
+///
+/// The clone is not known any more, so it is looked for `within` the directory of the factory.
+fn forget_gone(path: &Path, within: &Path) -> std::io::Result<()> {
+    let clones: BTreeSet<PathBuf> = komrade_git::checkouts_in(within)
+        .into_iter()
+        .filter_map(|checkout| clone_of(&checkout.path).ok())
+        .collect();
+    let cut_off = |gone: &Gone| gone.was_being_made() || gone.was_being_removed();
+    let Some((clone, gone)) = clones.into_iter().find_map(|clone| {
+        let gone = Gone::from(&clone, path).filter(cut_off)?;
+        Some((clone, gone))
+    }) else {
         return Ok(());
+    };
+    let _alone = gone
+        .was_being_made()
+        .then(|| AtWork::alone(&clone))
+        .transpose()?;
+    match std::fs::remove_dir(path) {
+        Err(error) if error.kind() != ErrorKind::NotFound => {
+            let reason = format!("files are left there, and its `.git` is gone: {error}");
+            return Err(std::io::Error::other(reason));
+        }
+        _ => {}
+    }
+    gone.clear(&clone)
+}
+
+fn remove(
+    path: &Path,
+    within: &Path,
+    if_work_is_lost: IfWorkIsLost,
+) -> Result<(), RemoveWorktreeError> {
+    if let Some(link) = link_to(path, within) {
+        return Err(not_removed(path, is_a_link(&link)));
     }
     let git_link = path.join(".git");
+    if git_link.symlink_metadata().is_err() {
+        return forget_gone(path, within).map_err(|error| not_removed(path, error));
+    }
     if git_link.is_dir() {
         return Err(RemoveWorktreeError::IsClone { path: path.into() });
     }
-    // Without it, git would read, and change, whatever repository is above the directory.
     if !git_link.is_file() {
         return Err(not_removed(path, "it is no worktree"));
     }
@@ -315,23 +457,67 @@ fn remove(path: &Path, if_work_is_lost: IfWorkIsLost) -> Result<(), RemoveWorktr
         (Err(error), IfWorkIsLost::Refuse) => return Err(not_removed(path, error)),
         // Its clone does not know it any more, so git cannot remove it.
         (Err(_), IfWorkIsLost::LoseIt) => {
-            return std::fs::remove_dir_all(path).map_err(|error| not_removed(path, error));
+            return remove_all_but_its_link(path)
+                .and_then(|()| std::fs::remove_dir_all(path))
+                .map_err(|error| not_removed(path, error));
         }
     };
     if clone.starts_with(path) {
         return Err(RemoveWorktreeError::IsClone { path: path.into() });
     }
+    let cut_off = CutOff::at(path);
+    // Held until it is gone.
+    let _alone = cut_off
+        .as_ref()
+        .is_some_and(|it| it.begun() == Begun::Making)
+        .then(|| AtWork::alone(&clone))
+        .transpose()
+        .map_err(|error| not_removed(path, error))?;
     if if_work_is_lost == IfWorkIsLost::Refuse {
-        let work = work_in(path).map_err(|error| not_removed(path, error.reason))?;
-        if !work.is_none() {
-            return Err(RemoveWorktreeError::WorkWouldBeLost {
-                path: path.into(),
-                work,
-            });
-        }
+        is_none_lost(path, work_to_lose(path))?;
     }
-    command::remove_worktree(&clone, path, if_work_is_lost == IfWorkIsLost::LoseIt)
+    let was_whole = cut_off.is_none();
+    let begun = cut_off
+        .map_or_else(|| CutOff::begin_removal(&clone, path), Ok)
+        .map_err(|error| not_removed(path, error))?;
+    if if_work_is_lost == IfWorkIsLost::Refuse
+        && let Err(refused) = is_none_lost_now(path, was_whole)
+    {
+        if was_whole && let Err(error) = begun.take_back(&clone) {
+            tracing::warn!(%error, path = %path.display(), "a worktree that stays is still locked");
+        }
+        return Err(refused);
+    }
+    begun
+        .clear(&clone)
         .map_err(|error| not_removed(path, error))
+}
+
+/// Whether the worktree at `path`, which is locked for its removal and `was_whole` before, can go without losing any
+/// work, also what came since it was looked at.
+fn is_none_lost_now(path: &Path, was_whole: bool) -> Result<(), RemoveWorktreeError> {
+    if was_whole {
+        is_none_lost(path, work_in_whole(path))?;
+    }
+    match repository_in(path).map_err(|error| not_removed(path, error))? {
+        None => Ok(()),
+        Some(repository) => Err(RemoveWorktreeError::HoldsRepository {
+            path: path.into(),
+            repository,
+        }),
+    }
+}
+
+/// Whether the worktree at `path`, with `work` in it, can go without losing any.
+fn is_none_lost(path: &Path, work: Result<WorkToLose, String>) -> Result<(), RemoveWorktreeError> {
+    let work = work.map_err(|reason| not_removed(path, reason))?;
+    if work.is_none() {
+        return Ok(());
+    }
+    Err(RemoveWorktreeError::WorkWouldBeLost {
+        path: path.into(),
+        work,
+    })
 }
 
 /// The git directory that the worktree at `path` shares with the others of its clone.

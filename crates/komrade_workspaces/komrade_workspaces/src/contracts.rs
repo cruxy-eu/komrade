@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use komrade_kernel::{BranchName, FactoryName, RemoteUrl, WorkspaceAddress};
+use komrade_kernel::{BranchName, FactoryName, RemoteUrl, Repository, WorkspaceAddress};
 
 use crate::discovered::FoundCheckouts;
 use crate::workspace::Workspace;
@@ -65,7 +65,7 @@ pub trait Checkouts: Send + Sync {
     /// them, the clones that have no checkout.
     ///
     /// It looks into no hidden directory, into no checkout and through no symbolic link, and what it cannot read is
-    /// not listed.
+    /// not listed. A worktree that git did not finish is listed as [half made](crate::WorktreeKind::HalfMade).
     fn find(&self, directory: &Path) -> impl Future<Output = FoundCheckouts> + Send;
 
     /// What a new workspace in the directory `folder` cannot be called: the branches of each of `clones`, and what
@@ -87,21 +87,33 @@ pub trait Checkouts: Send + Sync {
     ) -> impl Future<Output = Result<Option<BranchName>, MakeCloneError>> + Send;
 
     /// Makes `worktree`, with the directories above it. It fetches nothing.
+    ///
+    /// Nothing at its path is overwritten, but for a half-made worktree that is [expected](AtPath::HalfMade) there:
+    /// one of the same clone and branch, that no git works on, and with no file in it that git did not put there.
     fn make(
         &self,
         worktree: &WorktreeToMake,
     ) -> impl Future<Output = Result<(), MakeWorktreeError>> + Send;
 
-    /// The work that would be lost with the worktree at `path`: none when nothing is there.
+    /// The work that would be lost with the worktree at `path`: none when nothing is there, or a directory that is
+    /// no checkout.
+    ///
+    /// A symbolic link at `path`, or between it and `within`, the directory of its factory, is an error: what it
+    /// leads to is another worktree.
     fn work_in(
         &self,
         path: &Path,
-    ) -> impl Future<Output = Result<WorkToLose, ReadWorktreeError>> + Send;
+        within: &Path,
+    ) -> impl Future<Output = Result<WorkAt, ReadWorktreeError>> + Send;
 
     /// Removes the linked worktree at `path`, and leaves its branch in the clone. One that is not there is removed.
+    ///
+    /// A directory that is no checkout is somebody else's, and stays. A symbolic link is refused, as it is by
+    /// [`work_in`](Self::work_in).
     fn remove(
         &self,
         path: &Path,
+        within: &Path,
         if_work_is_lost: IfWorkIsLost,
     ) -> impl Future<Output = Result<(), RemoveWorktreeError>> + Send;
 
@@ -156,6 +168,18 @@ pub struct WorktreeToMake {
     /// What it has checked out.
     pub branch: BranchName,
     pub start: BranchStart,
+    pub at_path: AtPath,
+}
+
+/// What is expected at the path of a worktree that is to be made.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AtPath {
+    Nothing,
+    /// The same worktree, which git was cut off while making, with no symbolic link between it and `within`, the
+    /// directory of its factory.
+    HalfMade {
+        within: PathBuf,
+    },
 }
 
 /// Where the branch of a new worktree comes from.
@@ -202,7 +226,14 @@ impl WorkToLose {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorkAt {
     pub path: PathBuf,
+    /// The repository that the `origin` of its clone names now. None when nothing is there.
+    pub repository: Option<Repository>,
+    /// What it has checked out now. None when HEAD is detached, or nothing is there.
+    pub branch: Option<BranchName>,
     pub work: WorkToLose,
+    /// Another git repository or worktree in a directory that git ignores, which `work` says nothing of: the first one
+    /// found. A submodule is none.
+    pub holds: Option<PathBuf>,
 }
 
 /// Why it is not known what a worktree holds.
@@ -232,6 +263,13 @@ pub enum RemoveWorktreeError {
         work.unpushed
     )]
     WorkWouldBeLost { path: PathBuf, work: WorkToLose },
+    /// It is in a directory that git ignores, so git says nothing of the work in it.
+    #[error(
+        "the worktree `{}` holds another git repository, which would go with it: `{}`",
+        path.display(),
+        repository.display()
+    )]
+    HoldsRepository { path: PathBuf, repository: PathBuf },
     /// Every branch of the clone would go with it.
     #[error("`{}` is a clone, and no worktree of one", path.display())]
     IsClone { path: PathBuf },

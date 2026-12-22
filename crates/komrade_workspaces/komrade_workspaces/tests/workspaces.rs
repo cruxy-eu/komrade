@@ -8,8 +8,8 @@ use komrade_kernel::{Address, FactoryName, MachineName, WorkspaceAddress, Worksp
 use komrade_workspaces::{
     AdoptError, Answer, BranchNaming, End, EndWorkspaceError, FoundCheckouts, FoundWorktree,
     HubFactory, IfWorkIsLost, Input, KeptWorkspaces, Output, Placement, RemoveWorktreeError,
-    Request, RequestId, WorkAt, WorkToLose, Workspace, WorkspaceDir, WorkspaceRepository,
-    WorkspaceStoreError, Workspaces, WorkspacesEvent, WorktreeKind,
+    Request, RequestId, Unfinished, WorkAt, WorkToLose, Workspace, WorkspaceDir,
+    WorkspaceRepository, WorkspaceStoreError, Workspaces, WorkspacesEvent, WorktreeKind,
 };
 
 const PLATFORM: &str = "github.com/acme/platform";
@@ -70,6 +70,7 @@ fn workspace(address: &str, directory: &str, branch: &str) -> Workspace {
             base: None,
         }],
         archived_at: None,
+        unfinished: None,
     }
 }
 
@@ -444,10 +445,13 @@ fn work_read(uncommitted: usize) -> Input {
 fn work_at_authz(uncommitted: usize) -> WorkAt {
     WorkAt {
         path: AUTHZ.into(),
+        repository: Some(PLATFORM.parse().expect("a repository")),
+        branch: Some("feat/authz".parse().expect("a branch")),
         work: WorkToLose {
             uncommitted,
             unpushed: 0,
         },
+        holds: None,
     }
 }
 
@@ -463,6 +467,9 @@ fn a_workspace_is_removed_once_its_worktrees_are_and_its_name_stays_taken() {
     let (mut hub, authz) = hub_of_authz(WorktreeKind::Linked);
     let mut going = authz;
     going.metadata.delete(now());
+    going.unfinished = Some(Unfinished::Ending {
+        if_work_is_lost: IfWorkIsLost::Refuse,
+    });
     let mut gone = going.clone();
     gone.metadata.finalizers.clear();
 
@@ -490,6 +497,7 @@ fn a_workspace_is_removed_once_its_worktrees_are_and_its_name_stays_taken() {
             vec![Output::ReadWork {
                 id: END,
                 worktrees: vec![AUTHZ.into()],
+                within: "/git/kp".into(),
             }],
             vec![Output::Save {
                 id: END,
@@ -498,6 +506,7 @@ fn a_workspace_is_removed_once_its_worktrees_are_and_its_name_stays_taken() {
             vec![Output::RemoveWorktrees {
                 id: END,
                 worktrees: vec![AUTHZ.into()],
+                within: "/git/kp".into(),
                 directory_above: None,
                 if_work_is_lost: IfWorkIsLost::Refuse,
             }],
@@ -538,9 +547,13 @@ fn an_archived_workspace_loses_its_worktrees_and_stays_at_its_hub() {
         id: END,
         saved: Ok(()),
     });
-    let done = hub.hears(Input::WorktreesRemoved {
+    hub.hears(Input::WorktreesRemoved {
         id: END,
         removed: Ok(()),
+    });
+    let done = hub.hears(Input::Saved {
+        id: END,
+        saved: Ok(()),
     });
 
     assert_eq!(
@@ -591,9 +604,13 @@ fn a_workspace_whose_worktree_stays_stays_too_and_asking_again_goes_on() {
         id: END,
         saved: Ok(()),
     });
-    let left = hub.hears(Input::WorktreesRemoved {
+    hub.hears(Input::WorktreesRemoved {
         id: END,
         removed: Err(error.clone()),
+    });
+    let left = hub.hears(Input::Saved {
+        id: END,
+        saved: Ok(()),
     });
     let kept = hub.of_factory(&name("kp")).cloned().collect::<Vec<_>>();
     let again = hub.hears(end(End::Remove, IfWorkIsLost::LoseIt));
@@ -602,7 +619,7 @@ fn a_workspace_whose_worktree_stays_stays_too_and_asking_again_goes_on() {
         left,
         [ended(Err(EndWorkspaceError::WorktreeLeft {
             workspace: at("kp/0.19/authz"),
-            error,
+            error: Box::new(error),
         }))]
     );
     assert_eq!(kept.len(), 1);
@@ -611,7 +628,12 @@ fn a_workspace_whose_worktree_stays_stays_too_and_asking_again_goes_on() {
         again,
         [Output::Save {
             id: END,
-            workspace: kept[0].clone(),
+            workspace: Workspace {
+                unfinished: Some(Unfinished::Ending {
+                    if_work_is_lost: IfWorkIsLost::LoseIt,
+                }),
+                ..kept[0].clone()
+            },
         }]
     );
 }
