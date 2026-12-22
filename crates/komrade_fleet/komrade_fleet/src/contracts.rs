@@ -1,8 +1,13 @@
-//! What the fleet needs from outside: a store for its directory.
+//! What the fleet needs from outside: a store for its directory, and the directories of the factories on this
+//! machine.
 //!
-//! The core calls none of it: it says what to save in its outputs, and the edge saves it.
+//! The core calls none of it: it says what to do in its outputs, and the edge does it.
+
+use std::collections::BTreeSet;
 
 use crate::directory::FleetDirectory;
+use crate::factory_dir::FactoryDir;
+use crate::projects::FoundClone;
 
 /// Where a daemon keeps its copy of the fleet directory, whole.
 pub trait DirectoryStore: Send + Sync {
@@ -35,4 +40,32 @@ pub trait FleetStores: Send + Sync {
     type DirectoryStore: DirectoryStore;
 
     fn directory(&self) -> &Self::DirectoryStore;
+}
+
+/// The directories of the factories on this machine, on its disk.
+pub trait FactoryDirs: Send + Sync {
+    /// Makes `directory`, with those above it, when it is not there, and returns it as this machine knows it, with
+    /// every symbolic link in it followed. A directory that is there stays as it is.
+    ///
+    /// # Errors
+    ///
+    /// [`FactoryDirsError`] when it cannot be made, or something else than a directory is there.
+    fn make(
+        &self,
+        directory: &FactoryDir,
+    ) -> impl Future<Output = Result<FactoryDir, FactoryDirsError>> + Send;
+
+    /// Every clone and worktree in `directory`, itself among them, of which `origin` names a repository.
+    /// It looks into no hidden directory and into no checkout, and changes nothing.
+    fn clones_in(
+        &self,
+        directory: &FactoryDir,
+    ) -> impl Future<Output = BTreeSet<FoundClone>> + Send;
+}
+
+/// Why a directory was not made.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("the directory could not be made: {reason}")]
+pub struct FactoryDirsError {
+    pub reason: String,
 }

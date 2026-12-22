@@ -283,7 +283,7 @@ What is left in `~/.config/komrade/config.toml` is about this machine alone, and
 | Setting | Meaning |
 |---|---|
 | `[daemon] relay_url` | The relay of the mesh. Without it a daemon is local: a fleet of one. |
-| `[daemon] workspaces_root` | Where komrade makes the directory of a factory that I select none for. |
+| `[daemon] workspaces_root` | Where komrade makes the directory of a factory that I select none for. `factories` in the data directory when it is not set. |
 | `[review]` | As today: `pull_request_limit`, `keep_marks`, and the forges other than GitHub. |
 | `[journal]` | The tail, and how long facts and traffic are kept. |
 | `[agents.<cli>]` | Where an agent CLI is, and its default model. |

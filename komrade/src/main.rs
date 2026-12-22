@@ -124,12 +124,12 @@ enum DaemonCommands {
 
 #[derive(Subcommand)]
 enum FactoryCommands {
-    /// Declare a factory, with its hub on this machine unless --hub names another
+    /// Declare a factory, with its directory and its hub on this machine unless --hub names another
     Add {
         #[command(flatten)]
         args: cmd::FactoryAddArgs,
     },
-    /// Change the repositories or the aliases of a factory
+    /// Change the directory, the repositories or the aliases of a factory
     Set {
         #[command(flatten)]
         args: cmd::FactorySetArgs,

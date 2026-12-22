@@ -4,9 +4,9 @@
 //! The document is this crate's own type: a change inside the fleet changes what is kept only where this module
 //! says so. A directory is made again through its constructor, so a document cannot break one of its invariants.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
-use komrade_fleet::{Factory, FleetDirectory, Machine};
+use komrade_fleet::{Factory, FactoryDir, FactoryDirError, FleetDirectory, Machine};
 use komrade_kernel::{FactoryName, MachineName, Repository};
 use serde::{Deserialize, Serialize};
 
@@ -25,6 +25,11 @@ pub(crate) fn write(directory: &FleetDirectory) -> Result<String, KeptDirectoryE
             .machines()
             .map(|machine| KeptMachine {
                 name: machine.name().clone(),
+                directories: machine
+                    .directories()
+                    .iter()
+                    .map(|(factory, directory)| (factory.clone(), directory.to_string()))
+                    .collect(),
             })
             .collect(),
         factories: directory
@@ -53,15 +58,21 @@ pub(crate) fn read(document: &str) -> Result<FleetDirectory, KeptDirectoryError>
         .map(|kept| Factory::new(kept.name, kept.aliases, kept.repositories, kept.hub))
         .collect::<Result<Vec<_>, _>>()
         .map_err(|error| unreadable(error.to_string()))?;
-    FleetDirectory::restore(
-        document.this_machine,
-        document
-            .machines
-            .into_iter()
-            .map(|kept| Machine::new(kept.name)),
-        factories,
-    )
-    .map_err(|error| unreadable(error.to_string()))
+    let machines = document
+        .machines
+        .into_iter()
+        .map(|kept| {
+            let directories = kept
+                .directories
+                .into_iter()
+                .map(|(factory, directory)| Ok((factory, FactoryDir::new(&directory)?)))
+                .collect::<Result<_, FactoryDirError>>()?;
+            Ok(Machine::with_directories(kept.name, directories))
+        })
+        .collect::<Result<Vec<_>, FactoryDirError>>()
+        .map_err(|error| unreadable(error.to_string()))?;
+    FleetDirectory::restore(document.this_machine, machines, factories)
+        .map_err(|error| unreadable(error.to_string()))
 }
 
 #[derive(Serialize, Deserialize)]
@@ -74,6 +85,8 @@ struct KeptDirectory {
 #[derive(Serialize, Deserialize)]
 struct KeptMachine {
     name: MachineName,
+    /// The directory of each factory on it, by the factory's name.
+    directories: BTreeMap<FactoryName, String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -88,7 +101,7 @@ struct KeptFactory {
 mod tests {
     use super::*;
 
-    const DOCUMENT: &str = r#"{"this_machine":"laptop","machines":[{"name":"laptop"}],"factories":[{"name":"komrade","aliases":["kp"],"repositories":["github.com/cruxy-eu/komrade"],"hub":"laptop"}]}"#;
+    const DOCUMENT: &str = r#"{"this_machine":"laptop","machines":[{"name":"laptop","directories":{"komrade":"/git/komrade"}}],"factories":[{"name":"komrade","aliases":["kp"],"repositories":["github.com/cruxy-eu/komrade"],"hub":"laptop"}]}"#;
 
     fn directory() -> FleetDirectory {
         let laptop = MachineName::new("laptop").expect("a machine name");
@@ -102,6 +115,7 @@ mod tests {
                     laptop,
                 )
                 .expect("a factory"),
+                Some(FactoryDir::new("/git/komrade").expect("a directory")),
             )
             .expect("declared");
         directory
@@ -117,7 +131,10 @@ mod tests {
     fn a_document_that_breaks_an_invariant_is_no_directory() {
         let hub_elsewhere = DOCUMENT.replace(r#""hub":"laptop""#, r#""hub":"minipc""#);
 
+        let relative = DOCUMENT.replace("/git/komrade", "git/komrade");
+
         assert!(read(&hub_elsewhere).is_err());
+        assert!(read(&relative).is_err());
         assert!(read("not a document").is_err());
     }
 }

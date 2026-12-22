@@ -22,6 +22,7 @@ fn factory(called: &str, aliases: &[&str], repository: &str) -> Factory {
         aliases: aliases.iter().copied().map(name).collect(),
         repositories: vec![repository.parse().expect("a repository")],
         hub: laptop(),
+        directory: None,
     }
 }
 
@@ -30,7 +31,10 @@ fn the_directory_is_its_machines_and_its_factories() {
     let directory = Directory {
         this_machine: laptop(),
         machines: vec![Machine { name: laptop() }],
-        factories: vec![factory("komrade", &["kp"], "github.com/cruxy-eu/komrade")],
+        factories: vec![Factory {
+            directory: Some("/git/cruxy/komrade".into()),
+            ..factory("komrade", &["kp"], "github.com/cruxy-eu/komrade")
+        }],
     };
 
     let written = serde_json::to_value(&directory).expect("written");
@@ -45,6 +49,7 @@ fn the_directory_is_its_machines_and_its_factories() {
                 "aliases": ["kp"],
                 "repositories": ["github.com/cruxy-eu/komrade"],
                 "hub": "laptop",
+                "directory": "/git/cruxy/komrade",
             }],
         })
     );
@@ -106,17 +111,49 @@ fn changes_keep_the_factories_by_name() {
 }
 
 #[test]
+fn the_changes_to_a_later_directory_make_it() {
+    let earlier = Directory {
+        this_machine: laptop(),
+        machines: vec![Machine { name: laptop() }],
+        factories: vec![
+            factory("gmq", &[], "github.com/cruxy/gaslightmq"),
+            factory("komrade", &[], "github.com/cruxy-eu/komrade"),
+            factory("robin", &[], "github.com/cruxy-eu/robin"),
+        ],
+    };
+    let later = Directory {
+        factories: vec![
+            factory("beta", &[], "github.com/cruxy-eu/beta"),
+            factory("komrade", &["kp"], "github.com/cruxy-eu/komrade"),
+            factory("robin", &[], "github.com/cruxy-eu/robin"),
+        ],
+        ..earlier.clone()
+    };
+
+    let changes = earlier.changes_to(&later);
+    let mut changed = earlier.clone();
+    for change in changes.clone() {
+        changed.apply(change);
+    }
+
+    assert_eq!(changes.len(), 3);
+    assert_eq!(changed, later);
+    assert_eq!(later.changes_to(&later), []);
+}
+
+#[test]
 fn the_operations_are_read_by_their_name() {
     let declared: FleetOperation = serde_json::from_value(json!({
         "operation": "declare-factory",
         "name": "komrade",
-        "repositories": ["github.com/cruxy-eu/komrade"],
+        "directory": "/git/cruxy/komrade",
     }))
     .expect("read");
     let change = ChangeFactory {
         factory: name("kp"),
         aliases: Some(vec![]),
         repositories: None,
+        directory: None,
     };
 
     assert_eq!(
@@ -124,8 +161,9 @@ fn the_operations_are_read_by_their_name() {
         FleetOperation::DeclareFactory(DeclareFactory {
             name: name("komrade"),
             aliases: vec![],
-            repositories: vec!["github.com/cruxy-eu/komrade".parse().expect("a repository")],
+            repositories: vec![],
             hub: None,
+            directory: Some("/git/cruxy/komrade".into()),
         })
     );
     assert_eq!(
@@ -145,8 +183,27 @@ fn the_errors_say_their_case() {
         json!({ "error": "name-taken", "name": "kp", "factory": "komrade" })
     );
     assert_eq!(
-        serde_json::to_value(ChangeFactoryError::NoRepository).expect("written"),
-        json!({ "error": "no-repository" })
+        serde_json::to_value(ChangeFactoryError::DirectoryTaken {
+            directory: "/git/kp".into(),
+            factory: name("kp"),
+        })
+        .expect("written"),
+        json!({ "error": "directory-taken", "directory": "/git/kp", "factory": "kp" })
+    );
+    assert_eq!(
+        serde_json::to_value(DeclareFactoryError::DirectoryUnusable {
+            directory: "/etc/hosts".into(),
+            reason: "it is a file".into(),
+        })
+        .expect("written"),
+        json!({ "error": "directory-unusable", "directory": "/etc/hosts", "reason": "it is a file" })
+    );
+    assert_eq!(
+        serde_json::to_value(RemoveFactoryError::NotKept {
+            reason: "the disk is full".into(),
+        })
+        .expect("written"),
+        json!({ "error": "not-kept", "reason": "the disk is full" })
     );
     assert_eq!(
         serde_json::to_value(RemoveFactoryError::UnknownFactory { name: name("gmq") })

@@ -2,7 +2,7 @@
 //!
 //! Every command asks the local daemon, through the feature `fleet` of its control plane.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use clap::Args;
 use komrade_control_client::{ControlClient, ControlClientConfiguration, SendError, StreamError};
@@ -29,8 +29,14 @@ pub struct FactoryAddArgs {
     /// What to call the factory, as `komrade`
     pub name: String,
 
-    /// A repository it works on, by the URL of a remote or as `github.com/owner/name`. One at least.
-    #[arg(long = "repo", required = true)]
+    /// Its directory on this machine, made when it is not there. Everything below it is the factory's
+    /// [default: a directory of its name below `workspaces_root` in `[daemon]`]
+    #[arg(long = "dir")]
+    pub directory: Option<PathBuf>,
+
+    /// A repository it works on, by the URL of a remote or as `github.com/owner/name`, next to those of the clones
+    /// in its directory
+    #[arg(long = "repo")]
     pub repositories: Vec<String>,
 
     /// Another name that finds it
@@ -51,7 +57,11 @@ pub struct FactorySetArgs {
     /// The factory, by its name or an alias
     pub factory: String,
 
-    /// The repositories it works on, in place of the ones it has
+    /// Its directory on this machine, made when it is not there. The one it had stays on disk
+    #[arg(long = "dir")]
+    pub directory: Option<PathBuf>,
+
+    /// The repositories that are named for it, in place of the ones that were
     #[arg(long = "repo")]
     pub repositories: Vec<String>,
 
@@ -125,19 +135,35 @@ fn repositories(texts: &[String]) -> Result<Vec<Repository>, CmdError> {
     texts.iter().map(|text| repository(text)).collect()
 }
 
-/// One line of a factory: its name, its aliases, its repositories and its hub.
+/// The absolute path of `directory`, which the daemon does not run in. A `..` in it goes up as it does on disk.
+fn absolute(directory: &Path) -> Result<PathBuf, CmdError> {
+    let failed = || CmdError::failed(format!("`{}` is no directory", directory.display()));
+    let path = std::path::absolute(directory).or_raise(failed)?;
+    if let Ok(there) = path.canonicalize() {
+        return Ok(there);
+    }
+    Ok(path)
+}
+
+/// One line of a factory: its name, its aliases, its directory, its repositories and its hub.
 fn line(factory: &Factory) -> String {
     let mut line = factory.name.to_string();
     if !factory.aliases.is_empty() {
         let aliases: Vec<String> = factory.aliases.iter().map(ToString::to_string).collect();
         line.push_str(&format!(" ({})", aliases.join(", ")));
     }
-    let repositories: Vec<String> = factory
-        .repositories
-        .iter()
-        .map(ToString::to_string)
-        .collect();
-    format!("{line}  {}  hub {}", repositories.join(", "), factory.hub)
+    if let Some(directory) = &factory.directory {
+        line.push_str(&format!("  {}", directory.display()));
+    }
+    if !factory.repositories.is_empty() {
+        let repositories: Vec<String> = factory
+            .repositories
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        line.push_str(&format!("  {}", repositories.join(", ")));
+    }
+    format!("{line}  hub {}", factory.hub)
 }
 
 /// Declare a factory.
@@ -154,6 +180,7 @@ pub async fn factory_add(args: FactoryAddArgs) -> Result<(), CmdError> {
                     .or_raise(|| CmdError::failed(format!("`{hub}` is no machine name")))
             })
             .transpose()?,
+        directory: args.directory.as_deref().map(absolute).transpose()?,
     };
     let (fleet, socket) = fleet(args.daemon.socket)?;
     let declared = fleet
@@ -167,7 +194,7 @@ pub async fn factory_add(args: FactoryAddArgs) -> Result<(), CmdError> {
     Ok(())
 }
 
-/// Change a factory's repositories or aliases.
+/// Change a factory's directory, repositories or aliases.
 pub async fn factory_set(args: FactorySetArgs) -> Result<(), CmdError> {
     let aliases = if args.no_aliases {
         Some(Vec::new())
@@ -181,15 +208,17 @@ pub async fn factory_set(args: FactorySetArgs) -> Result<(), CmdError> {
     } else {
         Some(repositories(&args.repositories)?)
     };
-    if aliases.is_none() && repositories.is_none() {
+    let directory = args.directory.as_deref().map(absolute).transpose()?;
+    if aliases.is_none() && repositories.is_none() && directory.is_none() {
         bail!(CmdError::failed(
-            "Nothing to change: name --repo, --alias or --no-aliases"
+            "Nothing to change: name --dir, --repo, --alias or --no-aliases"
         ));
     }
     let change = ChangeFactory {
         factory: factory_name(&args.factory)?,
         aliases,
         repositories,
+        directory,
     };
     let (fleet, socket) = fleet(args.daemon.socket)?;
     let changed = fleet
@@ -211,7 +240,7 @@ pub async fn factory_list(args: FactoryArgs) -> Result<(), CmdError> {
         error => CmdError::failed(error.to_string()),
     })?;
     if directory.factories.is_empty() {
-        println!("No factories. Declare one with `komrade factory add <name> --repo <url>`.");
+        println!("No factories. Declare one with `komrade factory add <name> --dir <path>`.");
         return Ok(());
     }
     for factory in &directory.factories {
@@ -255,6 +284,29 @@ mod tests {
         );
         assert_eq!(repository("github.com/cruxy-eu/komrade").unwrap(), komrade);
         assert!(repository("komrade").is_err());
+    }
+
+    #[test]
+    fn a_line_says_what_a_factory_has() {
+        let bare = Factory {
+            name: FactoryName::new("kp").unwrap(),
+            aliases: vec![],
+            repositories: vec![],
+            hub: MachineName::new("laptop").unwrap(),
+            directory: None,
+        };
+        let whole = Factory {
+            aliases: vec![FactoryName::new("platform").unwrap()],
+            repositories: vec!["github.com/acme/platform".parse().unwrap()],
+            directory: Some("/git/kp".into()),
+            ..bare.clone()
+        };
+
+        assert_eq!(line(&bare), "kp  hub laptop");
+        assert_eq!(
+            line(&whole),
+            "kp (platform)  /git/kp  github.com/acme/platform  hub laptop"
+        );
     }
 
     #[tokio::test]

@@ -174,7 +174,6 @@ impl ProjectsConfig {
     /// directory. Symlinked directories are not followed.
     fn matching_dirs(pattern: &str) -> (PathBuf, Vec<PathBuf>) {
         let mut dirs = vec![PathBuf::new()];
-        let mut base = None;
         for component in expand_path(pattern, Path::new("/")).components() {
             let name = match component {
                 Component::Normal(name) => name.to_string_lossy().into_owned(),
@@ -191,9 +190,6 @@ impl ProjectsConfig {
                 }
                 continue;
             }
-            if base.is_none() {
-                base = dirs.first().cloned();
-            }
             let Ok(glob) = Glob::new(&name) else {
                 return (PathBuf::new(), Vec::new());
             };
@@ -209,7 +205,7 @@ impl ProjectsConfig {
                 })
                 .collect();
         }
-        let base = base.or_else(|| dirs.first().cloned()).unwrap_or_default();
+        let base = pattern_base(pattern);
         let base = base.canonicalize().unwrap_or(base);
         let dirs = dirs
             .into_iter()
@@ -218,6 +214,14 @@ impl ProjectsConfig {
             .collect();
         (base, dirs)
     }
+}
+
+/// The part of `pattern`, a path of a project, before the first directory with a `*` in its name.
+pub fn pattern_base(pattern: &str) -> PathBuf {
+    expand_path(pattern, Path::new("/"))
+        .components()
+        .take_while(|component| !component.as_os_str().to_string_lossy().contains('*'))
+        .collect()
 }
 
 fn child_dirs(dir: &Path) -> Vec<PathBuf> {
@@ -887,6 +891,13 @@ mod tests {
         );
         let names: Vec<String> = config.dirs().iter().map(ProjectDir::name).collect();
         assert_eq!(names, ["kp/0.19", "kp/0.20"]);
+    }
+
+    #[test]
+    fn the_base_of_a_pattern_is_what_is_before_the_first_star() {
+        assert_eq!(pattern_base("/git/kp"), Path::new("/git/kp"));
+        assert_eq!(pattern_base("/git/kp/*"), Path::new("/git/kp"));
+        assert_eq!(pattern_base("/git/k*/0.19/*"), Path::new("/git"));
     }
 
     #[test]

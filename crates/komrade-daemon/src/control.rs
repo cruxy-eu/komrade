@@ -538,13 +538,26 @@ mod tests {
     }
 
     /// The fleet of `laptop`, in memory, with no project: its first start makes a directory with no factory.
-    struct Fleet(komrade_fleet::MemoryFleetStores);
+    #[derive(Default)]
+    struct Fleet {
+        stores: komrade_fleet::MemoryFleetStores,
+        dirs: komrade_fleet::MemoryFactoryDirs,
+    }
 
     impl FleetContext for Fleet {
         type Stores = komrade_fleet::MemoryFleetStores;
+        type Dirs = komrade_fleet::MemoryFactoryDirs;
 
         fn stores(&self) -> &komrade_fleet::MemoryFleetStores {
-            &self.0
+            &self.stores
+        }
+
+        fn dirs(&self) -> &komrade_fleet::MemoryFactoryDirs {
+            &self.dirs
+        }
+
+        fn workspaces_root(&self) -> komrade_fleet::FactoryDir {
+            komrade_fleet::FactoryDir::new("/srv/factories").unwrap()
         }
 
         fn this_machine(&self) -> komrade_kernel::MachineName {
@@ -567,7 +580,7 @@ mod tests {
             Control::with_review(ControlServerConfiguration::default(), memory, bus.clone())
                 .await
                 .unwrap()
-                .with_fleet(Fleet(komrade_fleet::MemoryFleetStores::new()), bus)
+                .with_fleet(Fleet::default(), bus)
                 .unwrap();
         let (router, _streams) = control.into_router();
         let listener = UnixListener::bind(&socket).unwrap();
@@ -582,6 +595,7 @@ mod tests {
                 aliases: vec![],
                 repositories: vec![WIDGETS.parse().unwrap()],
                 hub: None,
+                directory: None,
             })
             .await
             .unwrap()

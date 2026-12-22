@@ -223,16 +223,18 @@ pub async fn daemon(args: DaemonArgs) -> Result<(), CmdError> {
         SqliteArchive::open_moving(dirs.archive_database(), dirs.former_workspace_database())
             .await
             .or_raise(|| CmdError::failed("The archive cannot be opened"))?;
+    let fleet = FleetParts::new(archive.clone(), &hostname(), fleet_config, &dirs)
+        .or_raise(|| CmdError::failed("`workspaces_root` in [daemon] is no directory"))?;
     let bus = MemoryBus::default();
     let control = review::control(
         &dirs.config_file(),
         dirs.review_clones(),
-        archive.clone(),
+        archive,
         checkouts,
         bus.clone(),
     )
     .await?
-    .with_fleet(FleetParts::new(archive, &hostname(), fleet_config), bus)
+    .with_fleet(fleet, bus)
     .or_raise(|| CmdError::failed("Failed to mount the fleet"))?
     .with_sessions(ops.sessions())
     .or_raise(|| CmdError::failed("Failed to mount the sessions"))?;

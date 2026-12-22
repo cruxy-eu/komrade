@@ -111,6 +111,11 @@ impl KomradeDirs {
         self.data.join("review").join("clones")
     }
 
+    /// Where the directories of the factories are made that name none, unless the configuration says where.
+    pub fn factories(&self) -> PathBuf {
+        self.data.join("factories")
+    }
+
     /// The settings of komrade HQ, the desktop app: its Display options among them.
     pub fn hq_settings(&self) -> PathBuf {
         self.config.join("hq.toml")
@@ -183,6 +188,7 @@ mod tests {
         assert_eq!(dirs.machines(), Path::new("/k/config/machines.toml"));
         assert_eq!(dirs.repo_codes(), Path::new("/k/state/repo-codes"));
         assert_eq!(dirs.review_clones(), Path::new("/k/data/review/clones"));
+        assert_eq!(dirs.factories(), Path::new("/k/data/factories"));
         assert_eq!(dirs.archive_database(), Path::new("/k/data/archive.db"));
         assert_eq!(
             dirs.former_workspace_database(),

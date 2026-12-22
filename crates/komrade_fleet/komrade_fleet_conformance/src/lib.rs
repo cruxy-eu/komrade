@@ -7,7 +7,7 @@
 
 use std::collections::BTreeSet;
 
-use komrade_fleet::{DirectoryStore, Factory, FleetDirectory};
+use komrade_fleet::{DirectoryStore, Factory, FactoryDir, FleetDirectory};
 use komrade_kernel::{FactoryName, MachineName, Repository};
 
 /// A store to check, made empty for each part of the check.
@@ -39,10 +39,11 @@ fn repository(text: &str) -> Repository {
     text.parse().expect("a repository")
 }
 
-/// The directory of `laptop`, with the factories `komrade`, known as `kp` too, on two repositories, and `gmq`.
+/// The directory of `laptop`, with the factories `komrade`, known as `kp` too, on two repositories and with a
+/// directory, `gmq`, and `empty`, with neither.
 fn directory() -> FleetDirectory {
     let mut directory = FleetDirectory::new(machine("laptop"));
-    for (called, aliases, repositories) in [
+    for (called, aliases, repositories, held) in [
         (
             "komrade",
             vec!["kp"],
@@ -50,8 +51,15 @@ fn directory() -> FleetDirectory {
                 "github.com/cruxy-eu/komrade",
                 "github.com/cruxy-eu/komrade-docs",
             ],
+            Some("/home/tom/git/komrade"),
         ),
-        ("gmq", vec![], vec!["gitlab.com/acme/tools/gmq"]),
+        (
+            "gmq",
+            vec![],
+            vec!["gitlab.com/acme/tools/gmq"],
+            Some("/home/tom/git/gmq"),
+        ),
+        ("empty", vec![], vec![], None),
     ] {
         let factory = Factory::new(
             name(called),
@@ -60,7 +68,8 @@ fn directory() -> FleetDirectory {
             machine("laptop"),
         )
         .expect("a factory");
-        directory.declare(factory).expect("declared");
+        let held = held.map(|text| FactoryDir::new(text).expect("a directory"));
+        directory.declare(factory, held).expect("declared");
     }
     directory
 }

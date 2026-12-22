@@ -8,12 +8,12 @@ use komrade_control_api::RunId;
 use komrade_control_client::{ControlClient, ControlClientConfiguration, SendError};
 use komrade_control_server::{ControlPlane, ControlServer, ControlServerConfiguration};
 use komrade_fleet::{
-    FleetDirectory, FleetEvent, FleetStores, FoundClone, MemoryDirectoryStore, MemoryFleetStores,
-    ProjectFound,
+    FactoryDir, FleetDirectory, FleetEvent, FleetStores, FoundClone, MemoryDirectoryStore,
+    MemoryFactoryDirs, MemoryFleetStores, ProjectFound,
 };
 use komrade_fleet_client::{
-    ChangeFactory, DeclareFactory, DeclareFactoryError, Factory, FactoryName, FleetClient,
-    MachineName, RemoveFactory, Repository,
+    ChangeFactory, ChangeFactoryError, DeclareFactory, DeclareFactoryError, Directory, Factory,
+    FactoryName, FleetClient, MachineName, RemoveFactory, RemoveFactoryError, Repository,
 };
 use komrade_fleet_server::{FleetContext, FleetEvents, FleetServer};
 use tempfile::TempDir;
@@ -31,12 +31,29 @@ fn repository(text: &str) -> Repository {
     text.parse().expect("a repository")
 }
 
+fn dir(text: &str) -> FactoryDir {
+    FactoryDir::new(text).expect("a directory")
+}
+
+/// The factory `called` as the wire has it, in the directory of its name below `/git`.
 fn factory(called: &str, aliases: &[&str], repositories: &[&str]) -> Factory {
     Factory {
         name: name(called),
         aliases: aliases.iter().copied().map(name).collect(),
         repositories: repositories.iter().copied().map(repository).collect(),
         hub: laptop(),
+        directory: Some(format!("/git/{called}").into()),
+    }
+}
+
+/// The operation that declares `called` in the directory of its name below `/git`, on no named repository.
+fn declare(called: &str) -> DeclareFactory {
+    DeclareFactory {
+        name: name(called),
+        aliases: vec![],
+        repositories: vec![],
+        hub: None,
+        directory: Some(format!("/git/{called}").into()),
     }
 }
 
@@ -51,18 +68,29 @@ impl FleetStores for Shared {
     }
 }
 
-/// The parts of a fleet in memory: its stores, and the projects of a configuration, which it counts the asks for.
+/// The parts of a fleet in memory: its stores, the clones on its disk, and the projects of a configuration, which
+/// it counts the asks for. `/git/refused` cannot be made.
 struct Parts {
     stores: Shared,
+    dirs: MemoryFactoryDirs,
     projects: Vec<ProjectFound>,
     asked: Arc<AtomicUsize>,
 }
 
 impl FleetContext for Parts {
     type Stores = Shared;
+    type Dirs = MemoryFactoryDirs;
 
     fn stores(&self) -> &Shared {
         &self.stores
+    }
+
+    fn dirs(&self) -> &MemoryFactoryDirs {
+        &self.dirs
+    }
+
+    fn workspaces_root(&self) -> FactoryDir {
+        dir("/git")
     }
 
     fn this_machine(&self) -> MachineName {
@@ -86,11 +114,16 @@ struct Served {
 
 impl Served {
     fn start(stores: Arc<MemoryFleetStores>, projects: Vec<ProjectFound>) -> Self {
-        let dir = TempDir::new().expect("a temporary directory");
-        let socket = dir.path().join("daemon.sock");
+        let held = TempDir::new().expect("a temporary directory");
+        let socket = held.path().join("daemon.sock");
         let asked = Arc::new(AtomicUsize::new(0));
         let parts = Parts {
             stores: Shared(stores),
+            dirs: MemoryFactoryDirs::holding([
+                clone("/git/komrade/main", "github.com/cruxy-eu/komrade"),
+                clone("/git/gmq/main", "github.com/cruxy/gaslightmq"),
+            ])
+            .refusing(dir("/git/refused")),
             projects,
             asked: Arc::clone(&asked),
         };
@@ -105,8 +138,15 @@ impl Served {
             client: FleetClient::new(control),
             events,
             asked,
-            _dir: dir,
+            _dir: held,
         }
+    }
+}
+
+fn clone(path: &str, of: &str) -> FoundClone {
+    FoundClone {
+        path: PathBuf::from(path),
+        repository: repository(of),
     }
 }
 
@@ -115,11 +155,22 @@ fn komrade_project() -> ProjectFound {
         name: "komrade".into(),
         aliases: vec!["kp".into()],
         repository: None,
-        clones: vec![FoundClone {
-            path: PathBuf::from("/git/cruxy/komrade/main"),
-            repository: repository("github.com/cruxy-eu/komrade"),
-        }],
+        directories: vec![dir("/git/komrade")],
     }
+}
+
+/// The directory once it is `expected`, which the end of a search makes it.
+async fn once(client: &FleetClient, expected: &[Factory]) -> Directory {
+    let mut last = None;
+    for _ in 0..200 {
+        let directory = client.directory().await.expect("the directory");
+        if directory.factories == expected {
+            return directory;
+        }
+        last = Some(directory);
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    panic!("the factories are not {expected:?}: {last:?}");
 }
 
 #[tokio::test]
@@ -127,17 +178,10 @@ async fn the_first_start_turns_the_projects_into_factories_and_keeps_the_directo
     let stores = Arc::new(MemoryFleetStores::new());
     let served = Served::start(Arc::clone(&stores), vec![komrade_project()]);
 
-    let directory = served.client.directory().await.expect("the directory");
+    let komrade = factory("komrade", &["kp"], &["github.com/cruxy-eu/komrade"]);
+    let directory = once(&served.client, &[komrade]).await;
 
     assert_eq!(directory.this_machine, laptop());
-    assert_eq!(
-        directory.factories,
-        [factory(
-            "komrade",
-            &["kp"],
-            &["github.com/cruxy-eu/komrade"]
-        )]
-    );
     assert_eq!(served.asked.load(Ordering::SeqCst), 1);
     let kept = stores.directory().kept().expect("the directory is kept");
     assert_eq!(kept.factories().count(), 1);
@@ -163,56 +207,41 @@ async fn each_operation_is_answered_kept_and_said() {
     let stores = Arc::new(MemoryFleetStores::new());
     let mut served = Served::start(Arc::clone(&stores), vec![]);
 
-    let declared = served
-        .client
-        .declare_factory(DeclareFactory {
-            name: name("gmq"),
-            aliases: vec![],
-            repositories: vec![repository("github.com/cruxy/gaslightmq")],
-            hub: None,
-        })
-        .await;
+    let declared = served.client.declare_factory(declare("notes")).await;
     let taken = served
         .client
         .declare_factory(DeclareFactory {
-            name: name("gaslightmq"),
-            aliases: vec![name("gmq")],
-            repositories: vec![repository("github.com/cruxy/gaslightmq")],
-            hub: None,
+            aliases: vec![name("notes")],
+            ..declare("journal")
         })
         .await;
     let elsewhere = served
         .client
         .declare_factory(DeclareFactory {
-            name: name("notes"),
-            aliases: vec![],
-            repositories: vec![repository("github.com/acme/notes")],
             hub: Some(MachineName::new("minipc").expect("a machine name")),
+            ..declare("journal")
         })
         .await;
     let changed = served
         .client
         .change_factory(ChangeFactory {
-            factory: name("gmq"),
-            aliases: Some(vec![name("gaslightmq")]),
-            repositories: None,
+            factory: name("notes"),
+            aliases: Some(vec![name("n")]),
+            repositories: Some(vec![repository("github.com/acme/notes")]),
+            directory: None,
         })
         .await;
     let removed = served
         .client
-        .remove_factory(RemoveFactory {
-            factory: name("gaslightmq"),
-        })
+        .remove_factory(RemoveFactory { factory: name("n") })
         .await;
 
-    let gmq = factory("gmq", &[], &["github.com/cruxy/gaslightmq"]);
-    let renamed = factory("gmq", &["gaslightmq"], &["github.com/cruxy/gaslightmq"]);
-    assert_eq!(declared, Ok(Ok(gmq)));
+    assert_eq!(declared, Ok(Ok(factory("notes", &[], &[]))));
     assert_eq!(
         taken,
         Ok(Err(DeclareFactoryError::NameTaken {
-            name: name("gmq"),
-            factory: name("gmq"),
+            name: name("notes"),
+            factory: name("notes"),
         }))
     );
     assert_eq!(
@@ -221,8 +250,15 @@ async fn each_operation_is_answered_kept_and_said() {
             hub: MachineName::new("minipc").expect("a machine name"),
         }))
     );
+    let renamed = factory("notes", &["n"], &["github.com/acme/notes"]);
     assert_eq!(changed, Ok(Ok(renamed.clone())));
-    assert_eq!(removed, Ok(Ok(renamed)));
+    assert_eq!(
+        removed,
+        Ok(Ok(Factory {
+            directory: None,
+            ..renamed
+        }))
+    );
     let mut said = Vec::new();
     for _ in 0..3 {
         said.push(served.events.next().await.expect("an event"));
@@ -237,6 +273,95 @@ async fn each_operation_is_answered_kept_and_said() {
     ));
     let kept = stores.directory().kept().expect("the directory is kept");
     assert_eq!(kept.factories().count(), 0);
+    served.server.stop().await;
+}
+
+#[tokio::test]
+async fn a_factory_gets_its_directory_and_the_repositories_of_the_clones_in_it() {
+    let served = Served::start(Arc::new(MemoryFleetStores::new()), vec![]);
+
+    let declared = served
+        .client
+        .declare_factory(DeclareFactory {
+            directory: None,
+            ..declare("gmq")
+        })
+        .await;
+    let taken = served
+        .client
+        .declare_factory(DeclareFactory {
+            directory: Some("/git/gmq/".into()),
+            ..declare("other")
+        })
+        .await;
+    let relative = served
+        .client
+        .change_factory(ChangeFactory {
+            factory: name("gmq"),
+            aliases: None,
+            repositories: None,
+            directory: Some("git/gmq".into()),
+        })
+        .await;
+    let refused = served.client.declare_factory(declare("refused")).await;
+
+    let declared = declared.expect("answered").expect("declared");
+    assert_eq!(declared.directory, Some("/git/gmq".into()));
+    assert_eq!(
+        taken,
+        Ok(Err(DeclareFactoryError::DirectoryTaken {
+            directory: "/git/gmq".into(),
+            factory: name("gmq"),
+        }))
+    );
+    assert!(
+        matches!(
+            relative,
+            Ok(Err(ChangeFactoryError::DirectoryUnusable { .. }))
+        ),
+        "{relative:?}"
+    );
+    assert!(
+        matches!(
+            refused,
+            Ok(Err(DeclareFactoryError::DirectoryUnusable { .. }))
+        ),
+        "{refused:?}"
+    );
+    once(
+        &served.client,
+        &[factory("gmq", &[], &["github.com/cruxy/gaslightmq"])],
+    )
+    .await;
+    served.server.stop().await;
+}
+
+#[tokio::test]
+async fn an_operation_that_cannot_be_kept_is_refused_and_changes_nothing() {
+    let stores = Arc::new(MemoryFleetStores::new());
+    let served = Served::start(Arc::clone(&stores), vec![komrade_project()]);
+    let komrade = factory("komrade", &["kp"], &["github.com/cruxy-eu/komrade"]);
+    once(&served.client, std::slice::from_ref(&komrade)).await;
+
+    stores.directory().fail();
+    let declared = served.client.declare_factory(declare("notes")).await;
+    let removed = served
+        .client
+        .remove_factory(RemoveFactory {
+            factory: name("komrade"),
+        })
+        .await;
+
+    assert!(
+        matches!(declared, Ok(Err(DeclareFactoryError::NotKept { .. }))),
+        "{declared:?}"
+    );
+    assert!(
+        matches!(removed, Ok(Err(RemoveFactoryError::NotKept { .. }))),
+        "{removed:?}"
+    );
+    let directory = served.client.directory().await.expect("the directory");
+    assert_eq!(directory.factories, [komrade]);
     served.server.stop().await;
 }
 
