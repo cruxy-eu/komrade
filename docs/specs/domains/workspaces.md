@@ -223,12 +223,14 @@ The hub of a workspace's factory keeps what I said and what komrade decided abou
 | Prompt | What it was started with. Absent for an adopted workspace. |
 | Repositories | The repositories it touches, each with the branches of its stack. |
 | Placement and binding | What it asked for, and the machine it was bound to. |
+| Directory | Where it is below the directory of its factory: `0.19/feat_authz`. An adopted worktree stays where it is, so its name need not be the one of its directory. |
 | Pinned | Whether I pinned it to the top of its factory. |
 | Mission and dispatch | The [mission](orchestration.md#mission) and the [dispatch](orchestration.md#dispatch) that made it, when one did. |
 | Parent | Its parent workspace, when it has one. |
 | First session | What its first session is started with: an agent CLI, a model and a brief, or my shell alone. |
 
 Its sessions are not kept here: the machine that runs them keeps them, for the feature [`sessions`](sessions.md).
+The names of removed workspaces are kept too, so that none is handed out again.
 What is on disk and which branch is checked out is not kept: see [what is kept and what is found](#what-is-kept-and-what-is-found).
 
 ### The life of a workspace

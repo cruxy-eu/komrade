@@ -1,0 +1,19 @@
+[package]
+name = "komrade_workspaces_conformance"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "What every store of workspaces does, as one check"
+
+[dependencies]
+komrade_kernel.workspace = true
+komrade_workspaces.workspace = true
+
+[dev-dependencies]
+komrade_workspaces = { workspace = true, features = ["memory"] }
+tokio = { workspace = true, features = ["macros", "rt"] }
+
+[package.metadata.komrade]
+test_support = true

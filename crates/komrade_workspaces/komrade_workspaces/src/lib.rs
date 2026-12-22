@@ -1,0 +1,35 @@
+//! Workspaces, sans-IO: the workspaces of the factories that this daemon is the hub of, and the worktrees that its
+//! machine found and that are none yet.
+//!
+//! `docs/specs/domains/workspaces.md` describes both.
+//! While the fleet is one machine, the hub and the machine of every workspace are this one.
+//!
+//! | Type | Is |
+//! |---|---|
+//! | [`Workspace`] | The aggregate root: what the hub keeps of one, under its [`WorkspaceAddress`](komrade_kernel::WorkspaceAddress). |
+//! | [`Workspaces`] | The state machine over them: [`Workspaces::handle`] takes an [`Input`] and returns [`Output`]s. |
+//! | [`Request`], [`Answer`] | What a client asks, and what it is answered. |
+//! | [`WorkspacesEvent`] | What happened to a workspace, for the composition root to route. |
+//! | [`FoundWorktree`], [`Discovered`] | A worktree on this machine, and one below the directory of a factory that no workspace has. |
+//! | [`WorkspaceStore`], [`WorkspaceStores`] | Where workspaces are kept: the contract, and every store of the feature as one trait. |
+//!
+//! Nothing is adopted by itself: a discovered worktree becomes a workspace when I ask for it.
+//! Starting, archiving and removing a workspace come with the adapter for git.
+//!
+//! Behind the feature `memory`: the stores in memory, for tests and for `komrade-dev`.
+
+mod contracts;
+mod discovered;
+#[cfg(feature = "memory")]
+mod memory;
+mod workspace;
+mod workspaces;
+
+pub use contracts::{KeptWorkspaces, WorkspaceStore, WorkspaceStoreError, WorkspaceStores};
+pub use discovered::{Discovered, FoundWorktree};
+#[cfg(feature = "memory")]
+pub use memory::{MemoryWorkspaceStore, MemoryWorkspaceStores};
+pub use workspace::{Workspace, WorkspaceDir, WorkspaceDirError, WorkspaceRepository};
+pub use workspaces::{
+    AdoptError, Answer, HubFactory, Input, Output, Request, RequestId, Workspaces, WorkspacesEvent,
+};

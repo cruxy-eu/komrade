@@ -1,0 +1,161 @@
+//! What the database keeps of a workspace, as a document of its own, and how it is read back.
+//!
+//! The document is this crate's own type: a change inside `komrade_workspaces` changes what is kept only where this
+//! module says so.
+
+use std::path::Path;
+
+use komrade_kernel::{Address, BranchName, MachineName, Repository, WorkspaceAddress};
+use komrade_workspaces::{Workspace, WorkspaceDir, WorkspaceRepository};
+use serde::{Deserialize, Serialize};
+
+/// What is kept is no workspace that this build reads, or a workspace could not be written.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("what is kept of the workspace `{address}` is not what this build keeps of one: {reason}")]
+pub(crate) struct KeptWorkspaceError {
+    address: String,
+    reason: String,
+}
+
+/// The document of `workspace`: everything of it but its address.
+pub(crate) fn write(workspace: &Workspace) -> Result<String, KeptWorkspaceError> {
+    let error = |reason: String| KeptWorkspaceError {
+        address: workspace.address.to_string(),
+        reason,
+    };
+    let directory = workspace
+        .directory
+        .as_path()
+        .to_str()
+        .ok_or_else(|| error("its directory is not UTF-8".into()))?;
+    let document = KeptWorkspace {
+        machine: workspace.machine.to_string(),
+        directory: directory.to_owned(),
+        repositories: workspace
+            .repositories
+            .iter()
+            .map(|touched| KeptRepository {
+                repository: touched.repository.to_string(),
+                branches: touched.branches.iter().map(ToString::to_string).collect(),
+            })
+            .collect(),
+    };
+    serde_json::to_string(&document).map_err(|failed| error(failed.to_string()))
+}
+
+/// The address of a workspace that `text` is.
+pub(crate) fn address(text: &str) -> Result<WorkspaceAddress, KeptWorkspaceError> {
+    let error = |reason: String| KeptWorkspaceError {
+        address: text.to_owned(),
+        reason,
+    };
+    match text.parse::<Address>() {
+        Ok(Address::Workspace { workspace }) => Ok(workspace),
+        Ok(_) => Err(error("it is the address of no workspace".into())),
+        Err(failed) => Err(error(failed.to_string())),
+    }
+}
+
+/// The workspace that `document` is, at `address`.
+pub(crate) fn read(
+    address: WorkspaceAddress,
+    document: &str,
+) -> Result<Workspace, KeptWorkspaceError> {
+    let at = address.to_string();
+    let error = |reason: String| KeptWorkspaceError {
+        address: at.clone(),
+        reason,
+    };
+    let document: KeptWorkspace =
+        serde_json::from_str(document).map_err(|failed| error(failed.to_string()))?;
+    let repositories = document
+        .repositories
+        .iter()
+        .map(|touched| {
+            let branches = touched
+                .branches
+                .iter()
+                .map(|branch| BranchName::new(branch))
+                .collect::<Result<_, _>>()
+                .map_err(|failed| error(failed.to_string()))?;
+            Ok(WorkspaceRepository {
+                repository: touched
+                    .repository
+                    .parse::<Repository>()
+                    .map_err(|failed| error(failed.to_string()))?,
+                branches,
+            })
+        })
+        .collect::<Result<_, _>>()?;
+    Ok(Workspace {
+        address,
+        machine: MachineName::new(&document.machine).map_err(|failed| error(failed.to_string()))?,
+        directory: WorkspaceDir::new(Path::new(&document.directory))
+            .map_err(|failed| error(failed.to_string()))?,
+        repositories,
+    })
+}
+
+#[derive(Serialize, Deserialize)]
+struct KeptWorkspace {
+    machine: String,
+    directory: String,
+    repositories: Vec<KeptRepository>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct KeptRepository {
+    repository: String,
+    branches: Vec<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::{Value, json};
+
+    use super::*;
+
+    fn document() -> Value {
+        json!({
+            "machine": "laptop",
+            "directory": "0.19/feat_authz",
+            "repositories": [
+                { "repository": "github.com/acme/platform", "branches": ["feat/authz"] }
+            ]
+        })
+    }
+
+    #[test]
+    fn a_workspace_is_one_document_under_its_address() {
+        let at = address("kp/0.19/authz").expect("an address");
+
+        let workspace = read(at.clone(), &document().to_string()).expect("it reads");
+        let written = write(&workspace).expect("it is written");
+
+        assert_eq!(workspace.address, at);
+        assert_eq!(
+            serde_json::from_str::<Value>(&written).expect("JSON"),
+            document()
+        );
+    }
+
+    #[test]
+    fn a_document_that_is_no_workspace_is_not_read() {
+        let at = address("kp/main").expect("an address");
+
+        for (field, value) in [
+            ("machine", json!("My Laptop")),
+            ("directory", json!("../kp")),
+            (
+                "repositories",
+                json!([{ "repository": "platform", "branches": [] }]),
+            ),
+        ] {
+            let mut wrong = document();
+            wrong[field] = value;
+            assert!(read(at.clone(), &wrong.to_string()).is_err(), "{wrong}");
+        }
+        assert!(read(at, "not a document").is_err());
+        assert!(address("yuri").is_err());
+    }
+}

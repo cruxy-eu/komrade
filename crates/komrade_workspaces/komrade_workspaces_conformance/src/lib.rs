@@ -1,0 +1,178 @@
+//! What every [`WorkspaceStore`] does, as one check: the store in memory and the archive on SQLite both pass it.
+//!
+//! ```ignore
+//! komrade_workspaces_conformance::check::<MyStoreUnderTest>().await;
+//! ```
+
+use std::collections::BTreeSet;
+use std::path::Path;
+
+use komrade_kernel::{Address, FactoryName, MachineName, WorkspaceAddress};
+use komrade_workspaces::{
+    KeptWorkspaces, Workspace, WorkspaceDir, WorkspaceRepository, WorkspaceStore,
+};
+
+/// A store to check, made empty for each part of the check.
+pub trait StoreUnderTest {
+    type Store: WorkspaceStore;
+
+    /// A new store that has kept nothing, with whatever it needs to live.
+    fn new() -> impl Future<Output = Self>;
+
+    fn store(&self) -> &Self::Store;
+}
+
+/// Runs every part of the check, each on a store of its own, and panics at the first that fails.
+pub async fn check<T: StoreUnderTest>() {
+    an_empty_store_holds_nothing::<T>().await;
+    each_workspace_is_loaded_whole_with_its_factory::<T>().await;
+    saving_again_replaces_a_workspace::<T>().await;
+    a_removed_workspace_leaves_its_address::<T>().await;
+}
+
+fn kp() -> FactoryName {
+    FactoryName::new("kp").expect("a factory name")
+}
+
+fn address(text: &str) -> WorkspaceAddress {
+    match text.parse().expect("an address") {
+        Address::Workspace { workspace } => workspace,
+        other => panic!("no workspace: {other}"),
+    }
+}
+
+/// The workspace at `at`, in `directory`, on two repositories, the first with a stack.
+fn workspace(at: &str, directory: &str) -> Workspace {
+    let touches = |repository: &str, branches: &[&str]| WorkspaceRepository {
+        repository: repository.parse().expect("a repository"),
+        branches: branches
+            .iter()
+            .map(|branch| branch.parse().expect("a branch"))
+            .collect(),
+    };
+    Workspace {
+        address: address(at),
+        machine: MachineName::new("laptop").expect("a machine name"),
+        directory: WorkspaceDir::new(Path::new(directory)).expect("a directory"),
+        repositories: vec![
+            touches("github.com/acme/platform", &["feat/authz", "feat/authz-ui"]),
+            touches("gitlab.com/acme/tools/docs", &[]),
+        ],
+    }
+}
+
+fn kept(workspaces: Vec<Workspace>, retired: &[&str]) -> KeptWorkspaces {
+    KeptWorkspaces {
+        workspaces,
+        retired: retired.iter().copied().map(address).collect(),
+    }
+}
+
+async fn load<S: WorkspaceStore>(store: &S) -> KeptWorkspaces {
+    let mut loaded = store.load(&kp()).await.expect("loaded");
+    loaded
+        .workspaces
+        .sort_by(|one, other| one.address.cmp(&other.address));
+    loaded
+}
+
+async fn an_empty_store_holds_nothing<T: StoreUnderTest>() {
+    let under_test = T::new().await;
+
+    assert_eq!(
+        load(under_test.store()).await,
+        KeptWorkspaces {
+            workspaces: vec![],
+            retired: BTreeSet::new()
+        },
+        "an empty store holds nothing"
+    );
+}
+
+async fn each_workspace_is_loaded_whole_with_its_factory<T: StoreUnderTest>() {
+    let under_test = T::new().await;
+    let store = under_test.store();
+    let (authz, main) = (
+        workspace("kp/0.19/authz", "0.19/feat_authz"),
+        workspace("kp/main", ""),
+    );
+
+    for workspace in [&main, &authz, &workspace("kp-docs/main", "main")] {
+        store.save(workspace).await.expect("saved");
+    }
+
+    assert_eq!(
+        load(store).await,
+        kept(vec![authz, main], &[]),
+        "the workspaces of one factory are loaded whole, and no other's"
+    );
+}
+
+async fn saving_again_replaces_a_workspace<T: StoreUnderTest>() {
+    let under_test = T::new().await;
+    let store = under_test.store();
+    let later = Workspace {
+        repositories: vec![],
+        ..workspace("kp/main", "main")
+    };
+
+    store
+        .save(&workspace("kp/main", "main"))
+        .await
+        .expect("saved");
+    store.save(&later).await.expect("saved again");
+
+    assert_eq!(
+        load(store).await,
+        kept(vec![later], &[]),
+        "the later workspace replaces the one before"
+    );
+}
+
+async fn a_removed_workspace_leaves_its_address<T: StoreUnderTest>() {
+    let under_test = T::new().await;
+    let store = under_test.store();
+    let main = workspace("kp/main", "main");
+
+    store.save(&main).await.expect("saved");
+    store
+        .save(&workspace("kp/0.19/main", "0.19/main"))
+        .await
+        .expect("saved");
+    store
+        .remove(&address("kp/0.19/main"))
+        .await
+        .expect("removed");
+
+    assert_eq!(
+        load(store).await,
+        kept(vec![main], &["kp/0.19/main"]),
+        "a workspace that was removed is gone, and its address stays used"
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use komrade_workspaces::MemoryWorkspaceStore;
+
+    use super::*;
+
+    struct InMemory(MemoryWorkspaceStore);
+
+    impl StoreUnderTest for InMemory {
+        type Store = MemoryWorkspaceStore;
+
+        async fn new() -> Self {
+            Self(MemoryWorkspaceStore::new())
+        }
+
+        fn store(&self) -> &MemoryWorkspaceStore {
+            &self.0
+        }
+    }
+
+    #[tokio::test]
+    async fn the_store_in_memory_passes() {
+        check::<InMemory>().await;
+    }
+}
