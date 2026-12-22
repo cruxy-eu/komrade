@@ -127,6 +127,8 @@ It compares a pull request with its base branch, and a push to `main` with the c
 - When there is no telling, the job runs.
 
 The job `CI`, which branch protection requires, passes when `hq` was skipped for this reason, and fails when `hq` failed or was cancelled.
+On `main` it can therefore pass although `hq` did not pass on an earlier push.
+So the release workflow runs `just hq-checks` on the tagged commit itself, always, and publishes nothing unless it passes.
 A crate of the app that reads a file of `docs/`, or of a crate it does not depend on, would go unseen, so none may.
 
 ### Checks to come
