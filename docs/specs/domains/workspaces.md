@@ -139,13 +139,14 @@ The first of these that is known is the URL it clones from:
   It is a clone like any other, and is listed as [discovered](#made-by-komrade-or-adopted).
   Two repositories whose clones would have one directory, `.github` and `github`, are refused before either is made.
 - **It never takes the place of something else**, and half a clone is never at its path.
+  It is made in a hidden directory of its own next to that, and what a clone that was broken off left there is removed by the next one, unless something still works on it.
   Its directory counts as taken from the moment the clone is asked for, so no workspace goes there meanwhile.
 - **It uses the keys of the machine it is on, and asks for nothing.**
   One that would have to ask fails, and says on which machine, and what to do there when a key was refused or the host is not known.
   Git and what it starts have no terminal to ask in.
 - **A host that stops answering is given up**, and a large clone may take as long as it needs.
   Over SSH that is a minute to connect, and then a few minutes in which the host does not answer; over HTTPS it is five minutes in which nothing arrives.
-  What my own configuration of ssh or git says of this goes first.
+  What my own configuration of ssh or git says of this goes first, unless ssh cannot say within ten seconds what that is.
   A program of my own that git runs in place of `ssh` is handed none of these options, so there komrade notices no stall.
 - **What can be refused without the clone is refused before it is made**: a prompt that gives no name, a name that is taken, and a name that is the directory of the clone.
   All of it is checked again once the clone is there.

@@ -12,6 +12,7 @@
 //! pool. A clone is a process that Tokio waits for, so that a daemon which stops does not wait for it.
 
 mod cloning;
+mod partial;
 
 use std::collections::{BTreeSet, HashMap};
 use std::io::ErrorKind;

@@ -12,9 +12,9 @@ komrade_git.workspace = true
 komrade_kernel.workspace = true
 komrade_workspaces.workspace = true
 rustix.workspace = true
-tokio = { workspace = true, features = ["fs", "process", "rt"] }
+tempfile.workspace = true
+tokio = { workspace = true, features = ["fs", "process", "rt", "time"] }
 tracing.workspace = true
 
 [dev-dependencies]
-tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "rt"] }
