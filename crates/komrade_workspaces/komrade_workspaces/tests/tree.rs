@@ -63,7 +63,9 @@ fn factory() -> HubFactory {
 }
 
 fn kp() -> Input {
-    Input::FactoryStated { factory: factory() }
+    Input::FactoriesStated {
+        factories: vec![factory()],
+    }
 }
 
 fn loaded(workspaces: Vec<Workspace>) -> Input {
@@ -78,6 +80,7 @@ fn loaded(workspaces: Vec<Workspace>) -> Input {
 
 fn found(worktrees: Vec<FoundWorktree>) -> Input {
     Input::Found {
+        directory: "/git/kp".into(),
         checkouts: FoundCheckouts {
             worktrees,
             bare_clones: vec![],
@@ -224,14 +227,21 @@ fn the_first_tree_has_every_factory_that_the_daemon_starts_with() {
     };
     let factories = vec![factory(), docs];
 
-    let outputs = hub().handle(Input::Started { factories }, now());
-    let with_none = hub().handle(Input::Started { factories: vec![] }, now());
+    let outputs = hub().handle(Input::FactoriesStated { factories }, now());
+    let with_none = hub().handle(Input::FactoriesStated { factories: vec![] }, now());
 
     let (tree, _) = stated(&outputs).expect("stated");
     let names: Vec<_> = tree.factories.iter().map(|it| it.name.as_str()).collect();
     assert_eq!(names, ["docs", "kp"]);
     assert!(
-        matches!(outputs[1..], [Output::Load { .. }, Output::Load { .. }]),
+        matches!(
+            outputs[1..],
+            [
+                Output::Load { .. },
+                Output::Load { .. },
+                Output::Search { .. }
+            ]
+        ),
         "{outputs:?}"
     );
     assert_eq!(stated(&with_none), Some((&Tree::default(), now())));

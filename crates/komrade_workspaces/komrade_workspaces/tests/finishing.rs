@@ -132,8 +132,8 @@ fn kp_in(directory: Option<&str>) -> HubFactory {
 
 /// `kp` is declared, at `/git/kp`, and has `kept`.
 fn declare(hub: &mut Workspaces, kept: &[Workspace]) {
-    let factory = kp_in(Some("/git/kp"));
-    hears(hub, Input::FactoryStated { factory });
+    let factories = vec![kp_in(Some("/git/kp"))];
+    hears(hub, Input::FactoriesStated { factories });
     let loaded = Ok(KeptWorkspaces {
         workspaces: kept.to_vec(),
         retired: BTreeSet::new(),
@@ -155,7 +155,13 @@ fn search(hub: &mut Workspaces, worktrees: Vec<FoundWorktree>) {
         worktrees: clones().into_iter().chain(worktrees).collect(),
         bare_clones: vec![],
     };
-    hears(hub, Input::Found { checkouts });
+    hears(
+        hub,
+        Input::Found {
+            directory: "/git/kp".into(),
+            checkouts,
+        },
+    );
 }
 
 fn finish(hub: &mut Workspaces, workspace: &str) -> Vec<Output> {
@@ -879,9 +885,8 @@ fn a_request_that_comes_before_the_search_leaves_what_was_cut_off_to_be_finished
 fn an_end_that_is_refused_before_anything_was_tried_leaves_what_was_cut_off_as_it_is() {
     let forced = going(IfWorkIsLost::LoseIt);
     let mut hub = starts(std::slice::from_ref(&forced));
-    let factory = kp_in(None);
-    hears(&mut hub, Input::FactoryStated { factory });
-    search(&mut hub, vec![]);
+    let factories = vec![kp_in(None)];
+    hears(&mut hub, Input::FactoriesStated { factories });
 
     let request = Request::End {
         workspace: at("kp/fix-links"),
@@ -909,7 +914,7 @@ fn a_factory_that_comes_back_has_nothing_tried_a_second_time() {
     );
 
     finish(&mut hub, "kp/fix-links");
-    hears(&mut hub, Input::FactoryGone { name: kp() });
+    hears(&mut hub, Input::FactoriesStated { factories: vec![] });
     declare(&mut hub, std::slice::from_ref(&making));
     search(&mut hub, vec![links_worktree(DOCS, "main")]);
 

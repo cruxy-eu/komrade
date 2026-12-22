@@ -239,12 +239,36 @@ A workspace says where it may run, and its hub [binds](fleet.md#placement) it to
   A session in it is a [free session](sessions.md#the-free-session), and becomes a session of the workspace when I adopt it.
 - **Nothing is made again that exists.**
   Adopting takes the worktree as it is, where it is.
+- **A directory in a worktree stands for that worktree.**
+  `komrade workspace adopt` takes the nearest worktree around the path I name, so one inside another is never mistaken for the outer one, and says which it adopted.
+
+### How a worktree is found
+
+A machine searches the directories of its factories for worktrees, and tells the hub what is there.
+
+| When | Why |
+|---|---|
+| The daemon starts, a factory is declared, or its directory is another one. | Nothing is known of it yet. |
+| Every five minutes. | I make and remove worktrees by hand. |
+| I adopt a worktree that is not known. | I made it since the last search, so the request waits for one that began after I asked. |
+
+- **It searches also while nobody looks**, because it costs little: some twenty checkouts take about ten milliseconds, and a hundred and fifty about a second.
+  It reads directories and git's own files, starts no process, and asks no forge.
+- **A search that finds the same says nothing**: nothing is stated, published or written.
+- **Without a factory there is no search**, and none in a factory without a directory on this machine.
+- **Each directory is searched by itself**, and never twice at once.
+  One that is slow, or on a disk that is gone, holds up only the factories in it.
+  The directory of a factory below that of another is searched with the outer one.
+- **What komrade makes or removes meanwhile counts.**
+  A search that ran while a clone or a worktree came or went is done again, and what it found is left out.
+- **Five minutes is no setting.**
 
 ### The primary workspace
 
 The main checkout of a repository, the clone itself, is the **primary workspace** of that repository on its machine: `komrade/main`.
 
 - **It is discovered and adopted like every other worktree**, and then lists with the rest of its factory.
+- **komrade says that it is the clone itself** when I adopt it, because removing it is not like removing another.
 - **Removing it deletes the clone, `.git` included**, and only once I type its name, as the session picker asks today.
 
 ### The parent workspace

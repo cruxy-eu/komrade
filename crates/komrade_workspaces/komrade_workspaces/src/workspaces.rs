@@ -22,17 +22,22 @@ use crate::workspace::{
 };
 
 mod finishing;
+mod searching;
 mod starting;
 mod stating;
 
 use finishing::Resuming;
+use searching::{LookedFor, Search};
 use starting::{Held, Making, Starting};
 pub use starting::{StartWorkspace, StartWorkspaceError};
 
 /// The workspaces of the factories that this daemon is the hub of, and the worktrees that its machine found.
 ///
-/// It hears of each factory ([`Input::Started`], [`Input::FactoryStated`]), asks for what was kept of it
-/// ([`Output::Load`]), and hands out no name in it before it knows that.
+/// It hears of every factory ([`Input::FactoriesStated`]), asks for what was kept of each ([`Output::Load`]), and
+/// hands out no name in it before it knows that.
+///
+/// It has the directory of a factory searched ([`Output::Search`]) once it is stated, each time that is due
+/// ([`Input::SearchDue`]), and when a worktree is to be adopted that no search found: that request waits for it.
 ///
 /// It carries out one request at a time, and the others wait: a workspace is there once it was kept
 /// ([`Output::Save`], [`Input::Saved`]), and when it could not be, the request is refused and nothing changed.
@@ -56,8 +61,14 @@ pub struct Workspaces {
     this_machine: MachineName,
     naming: BranchNaming,
     factories: BTreeMap<FactoryName, Factory>,
-    /// What the last search found.
+    /// What the last search of each directory found.
     found: FoundCheckouts,
+    /// The searches that run, by their directories.
+    searches: BTreeMap<PathBuf, Search>,
+    /// What waits for one of them to find it.
+    looked_for: Vec<LookedFor>,
+    /// Those of them that a search came back for, until they are carried out.
+    was_looked_for: BTreeSet<RequestId>,
     pending: Option<Pending>,
     waiting: VecDeque<(RequestId, Request)>,
     /// The clones that are being made, by their paths.
@@ -142,7 +153,7 @@ pub enum End {
 struct Factory {
     /// As it was stated last.
     stated: HubFactory,
-    /// Whether its directory was searched since that is what it is.
+    /// Whether its directory was searched since that is what it is. One with none has nothing to search.
     is_searched: bool,
     kept: Kept,
 }
@@ -321,19 +332,21 @@ pub enum AdoptError {
 /// What the workspaces are handed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Input {
-    /// The daemon starts, as the hub of `factories`: the first tree has them all, so none looks gone meanwhile.
-    Started { factories: Vec<HubFactory> },
-    /// This daemon is the hub of `factory`: it was declared, or it changed.
-    FactoryStated { factory: HubFactory },
-    /// The factory was removed, or has another hub.
-    FactoryGone { name: FactoryName },
+    /// This daemon is the hub of `factories`, and of no other. It comes first, and again when one of them is another
+    /// one. The same factories again change nothing.
+    FactoriesStated { factories: Vec<HubFactory> },
     /// What was kept of `factory`, or why it could not be read.
     Loaded {
         factory: FactoryName,
         loaded: Result<KeptWorkspaces, WorkspaceStoreError>,
     },
-    /// A search of this machine found `checkouts`: every one, in place of those found before.
-    Found { checkouts: FoundCheckouts },
+    /// A search of `directory` found `checkouts`: every one there, in place of those found before.
+    Found {
+        directory: PathBuf,
+        checkouts: FoundCheckouts,
+    },
+    /// Some time went by since the directories were searched.
+    SearchDue,
     /// A client asks something, under `id`.
     Asked { id: RequestId, request: Request },
     /// The workspace of the request `id` was kept, or was not.
@@ -378,6 +391,8 @@ pub enum Input {
 pub enum Output {
     /// Read what was kept of `factory`, and answer with [`Input::Loaded`].
     Load { factory: FactoryName },
+    /// Find every worktree in `directory` while everything else goes on, and answer with [`Input::Found`].
+    Search { directory: PathBuf },
     /// Keep `workspace`, and answer with [`Input::Saved`].
     Save { id: RequestId, workspace: Workspace },
     /// Clone `url` to `path` while everything else goes on, and answer with [`Input::Cloned`].
@@ -451,6 +466,9 @@ impl Workspaces {
             naming,
             factories: BTreeMap::new(),
             found: FoundCheckouts::default(),
+            searches: BTreeMap::new(),
+            looked_for: Vec::new(),
+            was_looked_for: BTreeSet::new(),
             pending: None,
             waiting: VecDeque::new(),
             cloning: BTreeMap::new(),
@@ -509,26 +527,16 @@ impl Workspaces {
 
     fn decide(&mut self, input: Input, now: DateTime<Utc>) -> Vec<Output> {
         let mut outputs = match input {
-            Input::Started { factories } => factories
-                .into_iter()
-                .flat_map(|factory| self.factory_stated(factory))
-                .collect(),
-            Input::FactoryStated { factory } => self.factory_stated(factory),
-            Input::FactoryGone { name } => {
-                self.factories.remove(&name);
-                Vec::new()
-            }
+            Input::FactoriesStated { factories } => self.factories_stated(factories),
             Input::Loaded { factory, loaded } => {
                 self.loaded(&factory, loaded);
                 Vec::new()
             }
-            Input::Found { checkouts } => {
-                self.found = checkouts;
-                for factory in self.factories.values_mut() {
-                    factory.is_searched = true;
-                }
-                Vec::new()
-            }
+            Input::Found {
+                directory,
+                checkouts,
+            } => self.found(&directory, checkouts),
+            Input::SearchDue => self.search_all(),
             Input::Asked { id, request } => {
                 let request = self.by_name(request);
                 if let Request::Finish { workspace } = &request {
@@ -550,17 +558,23 @@ impl Workspaces {
                 break;
             };
             let output = match self.by_name(request) {
-                Request::Adopt { path, name } => match self.adopt(&path, name) {
-                    Ok(workspace) => self.wait(
-                        id,
-                        Step::Adopting(workspace.clone()),
-                        Output::Save { id, workspace },
-                    ),
-                    Err(error) => Output::Answer {
-                        id,
-                        answer: Answer::Adopted(Err(error)),
-                    },
-                },
+                Request::Adopt { path, name } => {
+                    if let Some(searching) = self.look_for(id, &path, name.as_ref()) {
+                        outputs.extend(searching);
+                        continue;
+                    }
+                    match self.adopt(&path, name) {
+                        Ok(workspace) => self.wait(
+                            id,
+                            Step::Adopting(workspace.clone()),
+                            Output::Save { id, workspace },
+                        ),
+                        Err(error) => Output::Answer {
+                            id,
+                            answer: Answer::Adopted(Err(error)),
+                        },
+                    }
+                }
                 Request::Start(asked) => {
                     outputs.extend(self.start(id, asked));
                     continue;
@@ -617,20 +631,22 @@ impl Workspaces {
         self.wait(id, Step::Reading(ending), output)
     }
 
-    fn factory_stated(&mut self, stated: HubFactory) -> Vec<Output> {
+    fn factory_stated(&mut self, stated: HubFactory) -> Option<Output> {
+        let has_none = stated.directory.is_none();
         if let Some(known) = self.factories.get_mut(&stated.name) {
             known.is_searched &= known.stated.directory == stated.directory;
+            known.is_searched |= has_none;
             known.stated = stated;
-            return Vec::new();
+            return None;
         }
         let name = stated.name.clone();
         let factory = Factory {
             stated,
-            is_searched: false,
+            is_searched: has_none,
             kept: Kept::Loading,
         };
         self.factories.insert(name.clone(), factory);
-        vec![Output::Load { factory: name }]
+        Some(Output::Load { factory: name })
     }
 
     fn loaded(
@@ -864,6 +880,9 @@ impl Workspaces {
             Some(Step::Clearing(ending)) => ending,
             step => return self.not_now(id, step),
         };
+        for path in &ending.worktrees {
+            self.outdate(path);
+        }
         if let Err(error) = removed {
             let workspace = ending.workspace.address;
             let error = EndWorkspaceError::WorktreeLeft {
@@ -1045,20 +1064,15 @@ impl Workspaces {
 
     /// The workspace that the worktree at `path` becomes, called `name` when one is set.
     fn adopt(&self, path: &Path, name: Option<WorkspaceName>) -> Result<Workspace, AdoptError> {
+        let (factory_name, factory, directory) = self
+            .factory_at(path)
+            .ok_or_else(|| AdoptError::NoFactory { path: path.into() })?;
         let worktree = self
             .found
             .worktrees
             .iter()
             .find(|worktree| worktree.path == path && worktree.kind != WorktreeKind::HalfMade)
-            .ok_or_else(|| match self.factory_at(path) {
-                Some((factory, known, _)) if !known.is_searched => AdoptError::NotLoaded {
-                    factory: factory.clone(),
-                },
-                _ => AdoptError::NoWorktree { path: path.into() },
-            })?;
-        let (factory_name, factory, directory) = self
-            .factory_at(path)
-            .ok_or_else(|| AdoptError::NoFactory { path: path.into() })?;
+            .ok_or_else(|| AdoptError::NoWorktree { path: path.into() })?;
         let (workspaces, retired) = match &factory.kept {
             Kept::Loading => {
                 return Err(AdoptError::NotLoaded {
@@ -1153,6 +1167,12 @@ impl Workspaces {
 }
 
 impl Factory {
+    /// Whether its directory is `directory`, or below it.
+    fn is_in(&self, directory: &Path) -> bool {
+        let own = self.stated.directory.as_deref();
+        own.is_some_and(|own| own.starts_with(directory))
+    }
+
     /// Each repository that was named for it or for its default set.
     fn named(&self) -> impl Iterator<Item = &NamedRepository> {
         let stated = &self.stated;

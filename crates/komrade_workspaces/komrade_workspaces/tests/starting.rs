@@ -87,14 +87,14 @@ fn hub(workspaces: Vec<Workspace>, retired: &[&str], worktrees: Vec<FoundWorktre
     let mut hub = Workspaces::new(laptop(), BranchNaming::default());
     hears(
         &mut hub,
-        Input::FactoryStated {
-            factory: HubFactory {
+        Input::FactoriesStated {
+            factories: vec![HubFactory {
                 name: kp(),
                 aliases: BTreeSet::new(),
                 directory: Some("/git/kp".into()),
                 repositories: BTreeSet::new(),
                 default_repositories: BTreeSet::new(),
-            },
+            }],
         },
     );
     hears(
@@ -110,6 +110,7 @@ fn hub(workspaces: Vec<Workspace>, retired: &[&str], worktrees: Vec<FoundWorktre
     hears(
         &mut hub,
         Input::Found {
+            directory: "/git/kp".into(),
             checkouts: FoundCheckouts {
                 worktrees,
                 bare_clones: vec![],
@@ -469,6 +470,7 @@ fn a_clone_with_no_checkout_is_one_to_share() {
     hears(
         &mut hub,
         Input::Found {
+            directory: "/git/kp".into(),
             checkouts: FoundCheckouts {
                 worktrees: vec![],
                 bare_clones: vec![FoundBareClone {
@@ -838,8 +840,8 @@ fn what_cannot_be_started_is_refused_before_anything_is_read() {
 
 /// `kp`, at `/git/kp`, on the repositories `named`.
 fn kp_on(named: &[&str]) -> Input {
-    Input::FactoryStated {
-        factory: HubFactory {
+    Input::FactoriesStated {
+        factories: vec![HubFactory {
             name: kp(),
             aliases: BTreeSet::new(),
             directory: Some("/git/kp".into()),
@@ -848,7 +850,7 @@ fn kp_on(named: &[&str]) -> Input {
                 .map(|text| text.parse::<NamedRepository>().expect("a repository"))
                 .collect(),
             default_repositories: BTreeSet::new(),
-        },
+        }],
     }
 }
 
@@ -1075,7 +1077,7 @@ fn a_workspace_that_waited_for_a_clone_is_looked_at_anew() {
     let main = || docs_cloned(Ok(Some(branch("main"))));
 
     let mut gone = hub_that_clones_the_docs();
-    hears(&mut gone, Input::FactoryGone { name: kp() });
+    hears(&mut gone, Input::FactoriesStated { factories: vec![] });
     assert_eq!(
         hears(&mut gone, main()),
         [refusal(
@@ -1087,18 +1089,24 @@ fn a_workspace_that_waited_for_a_clone_is_looked_at_anew() {
     let mut moved = hub_that_clones_the_docs();
     hears(
         &mut moved,
-        Input::FactoryStated {
-            factory: HubFactory {
+        Input::FactoriesStated {
+            factories: vec![HubFactory {
                 name: kp(),
                 aliases: BTreeSet::new(),
                 directory: Some("/work".into()),
                 repositories: BTreeSet::new(),
                 default_repositories: BTreeSet::new(),
-            },
+            }],
         },
     );
     let checkouts = FoundCheckouts::default();
-    hears(&mut moved, Input::Found { checkouts });
+    hears(
+        &mut moved,
+        Input::Found {
+            directory: "/work".into(),
+            checkouts,
+        },
+    );
     assert_eq!(
         hears(&mut moved, main()),
         [refusal(
@@ -1342,8 +1350,8 @@ fn a_workspace_takes_the_default_set_when_no_repository_is_named() {
         let mut hub = hub(vec![], &[], vec![clone("/git/kp/main", PLATFORM), docs]);
         hears(
             &mut hub,
-            Input::FactoryStated {
-                factory: HubFactory {
+            Input::FactoriesStated {
+                factories: vec![HubFactory {
                     name: kp(),
                     aliases: BTreeSet::new(),
                     directory: Some("/git/kp".into()),
@@ -1352,7 +1360,7 @@ fn a_workspace_takes_the_default_set_when_no_repository_is_named() {
                         .iter()
                         .map(|text| text.parse().expect("a repository"))
                         .collect(),
-                },
+                }],
             },
         );
         match hears(&mut hub, start_on(ID, named)).as_slice() {
@@ -1378,14 +1386,14 @@ fn a_repository_that_is_in_the_default_set_alone_is_cloned_from_the_url_there() 
     let port = "ssh://git@github.com:2222/acme/docs.git";
     hears(
         &mut hub,
-        Input::FactoryStated {
-            factory: HubFactory {
+        Input::FactoriesStated {
+            factories: vec![HubFactory {
                 name: kp(),
                 aliases: BTreeSet::new(),
                 directory: Some("/git/kp".into()),
                 repositories: BTreeSet::new(),
                 default_repositories: BTreeSet::from([port.parse().expect("a repository")]),
-            },
+            }],
         },
     );
 

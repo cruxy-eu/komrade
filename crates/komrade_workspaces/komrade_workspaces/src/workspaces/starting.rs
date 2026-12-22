@@ -243,6 +243,7 @@ impl Workspaces {
                     .collect();
             }
         };
+        self.outdate(path);
         // A search that ran meanwhile may have found it.
         self.found
             .worktrees
@@ -353,6 +354,9 @@ impl Workspaces {
             Some(Step::Making(making)) => making,
             step => return self.not_now(id, step),
         };
+        for worktree in &worktrees {
+            self.outdate(&worktree.path);
+        }
         if let Err(error) = made {
             return vec![not_started(
                 id,

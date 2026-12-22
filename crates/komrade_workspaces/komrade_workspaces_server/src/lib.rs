@@ -5,18 +5,18 @@
 //! and its end is the next input. So a clone that takes minutes holds up no other request, and nothing holds up a
 //! snapshot.
 //!
-//! It starts with the factories that this daemon is the hub of, and is told what becomes of them
-//! ([`WorkspacesServer::state_factory`], [`WorkspacesServer::factory_gone`]).
-//! When one is new, or has another directory, it searches the directories of all of them once.
-//! What was cut off before the daemon started is finished after that, once for each workspace, and how that went is
-//! logged.
+//! It starts with the factories that this daemon is the hub of, and is told all of them again when one is another one
+//! ([`WorkspacesServer::state_factories`]).
+//! It searches their directories when the state machine says so, and tells it every few minutes that a search is due.
+//! What was cut off before the daemon started is finished after the first, once for each workspace, and how that went
+//! is logged.
 //!
 //! Each time the tree is another one, it publishes what is, each part under the next revision, before the request that
 //! made it so is answered.
 //!
 //! | Type | Is |
 //! |---|---|
-//! | [`WorkspacesContext`] | The parts the workspaces are handed: their stores, the worktrees of this machine, its name, and how branches are named. |
+//! | [`WorkspacesContext`] | The parts the workspaces are handed: their stores, the worktrees of this machine, how branches are named, and how often it is searched. |
 //! | [`WorkspacesServer`] | The handle of the task: what the control server mounts. |
 //! | [`WorkspacesEvents`] | What the workspaces tell without being asked, for the daemon to put on its bus. |
 //!
@@ -27,19 +27,20 @@
 
 mod wire;
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::mem;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 use chrono::Utc;
+use kibernetika_controller_runtime::{Controller, Nudge, run};
 use komrade_control_api::{Revision, RunId, Snapshot};
 use komrade_control_server::{FeatureServer, Publisher, Reply, SnapshotError, SnapshotResult};
-use komrade_kernel::{FactoryName, MachineName, WorkspaceAddress};
+use komrade_kernel::{MachineName, WorkspaceAddress};
 use komrade_workspaces::{
-    Answer, BranchNaming, Checkouts, FoundCheckouts, HubFactory, IfWorkIsLost, Input, Output,
-    ReadWorktreeError, RemoveWorktreeError, Request, RequestId, WorkAt, WorkspaceStore,
-    WorkspaceStores, Workspaces, WorkspacesEvent,
+    Answer, BranchNaming, Checkouts, HubFactory, IfWorkIsLost, Input, Output, ReadWorktreeError,
+    RemoveWorktreeError, Request, RequestId, WorkAt, WorkspaceStore, WorkspaceStores, Workspaces,
+    WorkspacesEvent,
 };
 use komrade_workspaces_api::{
     AdoptWorktree, RemoveWorkspace, StartWorkspace, Tree, TreeChange, WorkspacesOperation,
@@ -59,11 +60,17 @@ pub trait WorkspacesContext: Send + Sync + 'static {
 
     fn checkouts(&self) -> &Self::Checkouts;
 
-    fn this_machine(&self) -> MachineName;
-
     /// How the branch of a new workspace is named after its prompt.
     fn branch_naming(&self) -> BranchNaming;
+
+    /// How long after a search the next is due, which finds the worktrees that I made and removed by hand.
+    fn search_every(&self) -> Duration {
+        SEARCH_EVERY
+    }
 }
+
+/// A search of twenty checkouts takes milliseconds, and one of a hundred and fifty a second.
+const SEARCH_EVERY: Duration = Duration::from_mins(5);
 
 /// The workspaces inside a daemon: the handle of the task that owns them. A clone reaches the same task.
 #[derive(Clone)]
@@ -88,36 +95,54 @@ impl WorkspacesEvents {
 
 /// What the task of the workspaces takes, one at a time.
 enum Message {
-    Operation(WorkspacesOperation, oneshot::Sender<Reply>),
+    Operation(Box<WorkspacesOperation>, oneshot::Sender<Reply>),
     Snapshot(oneshot::Sender<Snapshot<Tree>>),
-    FactoryStated(HubFactory),
-    FactoryGone(FactoryName),
+    FactoriesStated(Vec<HubFactory>),
+    SearchDue,
+}
+
+/// Tells the task that a search is due, for as long as somebody holds the workspaces.
+struct Searches {
+    messages: mpsc::WeakUnboundedSender<Message>,
+}
+
+impl Controller for Searches {
+    async fn reconcile_all(&self) {
+        if let Some(messages) = self.messages.upgrade() {
+            let _ = messages.send(Message::SearchDue);
+        }
+    }
 }
 
 impl WorkspacesServer {
-    /// Starts the task that owns the workspaces over `context`, on the runtime that the caller runs on, as the hub of
-    /// `factories`: every one, because the first tree that is stated has these alone.
+    /// Starts the task that owns the workspaces over `context`, on the runtime that the caller runs on, for
+    /// `this_machine`, the hub of `factories`: every one, because the first tree that is stated has these alone.
     ///
-    /// The snapshots of its live state name `run`, the run of the daemon.
+    /// The snapshots of its live state name `run_id`, the run of the daemon.
     /// Its events come out of the [`WorkspacesEvents`] it returns.
     pub fn start<C: WorkspacesContext>(
         context: C,
+        this_machine: MachineName,
         factories: Vec<HubFactory>,
-        run: RunId,
+        run_id: RunId,
     ) -> (Self, WorkspacesEvents) {
         let (messages, inbox) = mpsc::unbounded_channel();
         let (emitted, events) = mpsc::unbounded_channel();
         let publisher = Arc::new(Publisher::new());
+        let searches = Searches {
+            messages: messages.downgrade(),
+        };
+        let mut background = JoinSet::new();
+        background.spawn(run(searches, Nudge::new(), context.search_every()));
         let task = Task {
-            workspaces: Workspaces::new(context.this_machine(), context.branch_naming()),
+            workspaces: Workspaces::new(this_machine, context.branch_naming()),
             context: Arc::new(context),
             work: JoinSet::new(),
+            _background: background,
             replies: BTreeMap::new(),
-            directories: BTreeMap::new(),
-            search: Search::None,
             emitted,
             publisher: Arc::clone(&publisher),
-            run,
+            run: run_id,
             published: Tree::default(),
             revision: Revision::INITIAL,
             next_request: 0,
@@ -132,15 +157,21 @@ impl WorkspacesServer {
         )
     }
 
-    /// This daemon is the hub of `factory`: it was declared, or changed.
-    pub fn state_factory(&self, factory: HubFactory) {
-        // The task is gone when it failed, which it logged, and every operation says so.
-        let _ = self.messages.send(Message::FactoryStated(factory));
+    /// Workspaces that are not running, because of what the daemon found as it started: every operation and every
+    /// snapshot is told so.
+    pub fn unavailable() -> Self {
+        let (messages, _) = mpsc::unbounded_channel();
+        Self {
+            messages,
+            publisher: Arc::new(Publisher::new()),
+        }
     }
 
-    /// The factory `name` was removed, or has another hub. Its worktrees and what was kept of it stay as they are.
-    pub fn factory_gone(&self, name: FactoryName) {
-        let _ = self.messages.send(Message::FactoryGone(name));
+    /// This daemon is the hub of `factories` now, and of no other. The worktrees of one that is not among them, and
+    /// what was kept of it, stay as they are.
+    pub fn state_factories(&self, factories: Vec<HubFactory>) {
+        // The task is gone when it failed, which it logged, and every operation says so.
+        let _ = self.messages.send(Message::FactoriesStated(factories));
     }
 }
 
@@ -151,7 +182,7 @@ impl FeatureServer for WorkspacesServer {
         let (answer, answered) = oneshot::channel();
         if self
             .messages
-            .send(Message::Operation(operation, answer))
+            .send(Message::Operation(Box::new(operation), answer))
             .is_err()
         {
             return Reply::unavailable();
@@ -180,13 +211,12 @@ impl FeatureServer for WorkspacesServer {
 struct Task<C> {
     context: Arc<C>,
     workspaces: Workspaces,
-    /// What outputs asked for, and the search.
-    work: JoinSet<Done>,
+    /// What outputs asked for: each ends as the input that answers it.
+    work: JoinSet<Box<Input>>,
+    /// What tells when a search is due, which ends with this.
+    _background: JoinSet<()>,
     /// Who waits for the answer to each request.
     replies: BTreeMap<RequestId, oneshot::Sender<Reply>>,
-    /// The directory of each factory on this machine.
-    directories: BTreeMap<FactoryName, Option<PathBuf>>,
-    search: Search,
     emitted: mpsc::UnboundedSender<WorkspacesEvent>,
     publisher: Arc<Publisher<TreeChange>>,
     run: RunId,
@@ -197,22 +227,6 @@ struct Task<C> {
     next_request: u64,
 }
 
-/// The end of a piece of work.
-enum Done {
-    /// What an output asked for, as the input that answers it.
-    Asked(Box<Input>),
-    Searched(FoundCheckouts),
-}
-
-/// The search for worktrees, of which one runs at a time.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Search {
-    None,
-    Running,
-    /// It runs, and what it finds may be wrong already: worktrees came or went, or a directory did. It is done again.
-    Outdated,
-}
-
 impl<C: WorkspacesContext> Task<C> {
     /// Starts with `factories`, then takes one message or the end of one piece of work at a time until every handle is
     /// gone.
@@ -221,13 +235,7 @@ impl<C: WorkspacesContext> Task<C> {
         factories: Vec<HubFactory>,
         mut inbox: mpsc::UnboundedReceiver<Message>,
     ) {
-        self.directories.extend(
-            factories
-                .iter()
-                .map(|factory| (factory.name.clone(), factory.directory.clone())),
-        );
-        self.take(Input::Started { factories });
-        self.search();
+        self.take(Input::FactoriesStated { factories });
         loop {
             tokio::select! {
                 message = inbox.recv() => match message {
@@ -235,8 +243,7 @@ impl<C: WorkspacesContext> Task<C> {
                     None => return,
                 },
                 Some(done) = self.work.join_next() => match done {
-                    Ok(Done::Asked(input)) => self.take(*input),
-                    Ok(Done::Searched(checkouts)) => self.searched(checkouts),
+                    Ok(input) => self.take(*input),
                     Err(error) => {
                         // The request that waits for it would wait for good, and hold up all the others.
                         tracing::error!(%error, "work on the workspaces broke off, so they are unavailable");
@@ -252,7 +259,7 @@ impl<C: WorkspacesContext> Task<C> {
             Message::Operation(operation, reply) => {
                 let id = self.next_id();
                 self.replies.insert(id, reply);
-                let request = wire::request(operation);
+                let request = wire::request(*operation);
                 self.take(Input::Asked { id, request });
             }
             Message::Snapshot(answer) => {
@@ -262,20 +269,8 @@ impl<C: WorkspacesContext> Task<C> {
                     state: self.published.clone(),
                 });
             }
-            Message::FactoryStated(factory) => {
-                let known = self
-                    .directories
-                    .insert(factory.name.clone(), factory.directory.clone());
-                let is_to_be_searched = known.as_ref() != Some(&factory.directory);
-                self.take(Input::FactoryStated { factory });
-                if is_to_be_searched {
-                    self.search();
-                }
-            }
-            Message::FactoryGone(name) => {
-                self.directories.remove(&name);
-                self.take(Input::FactoryGone { name });
-            }
+            Message::FactoriesStated(factories) => self.take(Input::FactoriesStated { factories }),
+            Message::SearchDue => self.take(Input::SearchDue),
         }
     }
 
@@ -302,56 +297,8 @@ impl<C: WorkspacesContext> Task<C> {
     }
 
     fn hand_over(&mut self, input: Input) {
-        let changes_worktrees = matches!(
-            input,
-            Input::Cloned { .. } | Input::WorktreesMade { .. } | Input::WorktreesRemoved { .. }
-        );
-        if changes_worktrees && self.search == Search::Running {
-            self.search = Search::Outdated;
-        }
         for output in self.workspaces.handle(input, Utc::now()) {
             self.carry_out(output);
-        }
-    }
-
-    /// Searches the directories of the factories, or does so again when it is at it.
-    fn search(&mut self) {
-        if self.search != Search::None {
-            self.search = Search::Outdated;
-            return;
-        }
-        self.search = Search::Running;
-        let all: BTreeSet<PathBuf> = self.directories.values().flatten().cloned().collect();
-        // What is below another is searched with that one.
-        let outermost: Vec<_> = all
-            .iter()
-            .filter(|directory| {
-                !directory
-                    .ancestors()
-                    .skip(1)
-                    .any(|above| all.contains(above))
-            })
-            .cloned()
-            .collect();
-        let context = Arc::clone(&self.context);
-        self.work.spawn(async move {
-            let mut found = FoundCheckouts::default();
-            for directory in outermost {
-                let FoundCheckouts {
-                    worktrees,
-                    bare_clones,
-                } = context.checkouts().find(&directory).await;
-                found.worktrees.extend(worktrees);
-                found.bare_clones.extend(bare_clones);
-            }
-            Done::Searched(found)
-        });
-    }
-
-    fn searched(&mut self, checkouts: FoundCheckouts) {
-        match mem::replace(&mut self.search, Search::None) {
-            Search::Outdated => self.search(),
-            Search::Running | Search::None => self.take(Input::Found { checkouts }),
         }
     }
 
@@ -365,6 +312,13 @@ impl<C: WorkspacesContext> Task<C> {
                     tracing::error!(%factory, %error, "the workspaces of the factory are not known");
                 }
                 Input::Loaded { factory, loaded }
+            }),
+            Output::Search { directory } => self.spawn(async move {
+                let checkouts = context.checkouts().find(&directory).await;
+                Input::Found {
+                    directory,
+                    checkouts,
+                }
             }),
             Output::Save { id, workspace } => self.spawn(async move {
                 let saved = context.stores().workspaces().save(&workspace).await;
@@ -432,8 +386,7 @@ impl<C: WorkspacesContext> Task<C> {
     }
 
     fn spawn(&mut self, work: impl Future<Output = Input> + Send + 'static) {
-        self.work
-            .spawn(async move { Done::Asked(Box::new(work.await)) });
+        self.work.spawn(async move { Box::new(work.await) });
     }
 
     /// Publishes each part of the tree that is another one than when this was last called.

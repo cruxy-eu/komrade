@@ -13,6 +13,7 @@ sans_io_modules = ["wire"]
 
 [dependencies]
 chrono.workspace = true
+kibernetika_controller_runtime.workspace = true
 komrade_control_api.workspace = true
 komrade_control_server.workspace = true
 komrade_kernel.workspace = true

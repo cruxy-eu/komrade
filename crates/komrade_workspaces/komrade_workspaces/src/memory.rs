@@ -1,11 +1,17 @@
-//! The stores of workspaces in memory: for tests, and for `komrade-dev`.
+//! The contracts of workspaces in memory: for tests, and for `komrade-dev`.
 
 use std::collections::BTreeMap;
-use std::sync::{Mutex, PoisonError};
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use komrade_kernel::{FactoryName, WorkspaceAddress};
+use komrade_kernel::{BranchName, FactoryName, RemoteUrl, WorkspaceAddress};
 
-use crate::contracts::{KeptWorkspaces, WorkspaceStore, WorkspaceStoreError, WorkspaceStores};
+use crate::contracts::{
+    Checkouts, IfWorkIsLost, KeptWorkspaces, MakeCloneError, MakeWorktreeError, ReadTakenError,
+    ReadWorktreeError, RemoveWorktreeError, Taken, WorkAt, WorkToLose, WorkspaceStore,
+    WorkspaceStoreError, WorkspaceStores, WorktreeToMake,
+};
+use crate::discovered::{FoundCheckouts, FoundWorktree, WorktreeKind};
 use crate::workspace::Workspace;
 
 /// A [`WorkspaceStore`] that keeps workspaces in memory, for as long as it lives.
@@ -19,6 +25,16 @@ impl MemoryWorkspaceStore {
     /// A store that has kept nothing.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// A store that has kept `workspaces`.
+    pub fn holding(workspaces: impl IntoIterator<Item = Workspace>) -> Self {
+        let kept = workspaces
+            .into_iter()
+            .map(|workspace| (workspace.address.clone(), Some(workspace)));
+        Self {
+            kept: Mutex::new(kept.collect()),
+        }
     }
 
     fn keep(&self, address: WorkspaceAddress, workspace: Option<Workspace>) {
@@ -69,6 +85,11 @@ impl MemoryWorkspaceStores {
     pub fn new() -> Self {
         Self::default()
     }
+
+    /// Stores over `workspaces`.
+    pub fn over(workspaces: MemoryWorkspaceStore) -> Self {
+        Self { workspaces }
+    }
 }
 
 impl WorkspaceStores for MemoryWorkspaceStores {
@@ -77,4 +98,143 @@ impl WorkspaceStores for MemoryWorkspaceStores {
     fn workspaces(&self) -> &MemoryWorkspaceStore {
         &self.workspaces
     }
+}
+
+/// [`Checkouts`] in memory: the worktrees that it is told are there, and those it makes. Nothing of them is on disk.
+#[derive(Debug, Default)]
+pub struct MemoryCheckouts {
+    worktrees: Mutex<Vec<FoundWorktree>>,
+    /// The work that is nowhere else, by the worktree it is in.
+    work: Mutex<BTreeMap<PathBuf, WorkToLose>>,
+}
+
+impl MemoryCheckouts {
+    /// A machine with these `worktrees`.
+    pub fn holding(worktrees: impl IntoIterator<Item = FoundWorktree>) -> Self {
+        Self {
+            worktrees: Mutex::new(worktrees.into_iter().collect()),
+            work: Mutex::default(),
+        }
+    }
+
+    /// Somebody makes `worktree`.
+    pub fn put(&self, worktree: FoundWorktree) {
+        self.worktrees().push(worktree);
+    }
+
+    /// Somebody works in the worktree at `path`, and `work` is what would be lost with it.
+    pub fn work_on(&self, path: impl Into<PathBuf>, work: WorkToLose) {
+        let mut held = self.work.lock().unwrap_or_else(PoisonError::into_inner);
+        held.insert(path.into(), work);
+    }
+
+    fn worktrees(&self) -> MutexGuard<'_, Vec<FoundWorktree>> {
+        self.worktrees
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn at(&self, path: &Path) -> Option<FoundWorktree> {
+        self.worktrees().iter().find(|it| it.path == path).cloned()
+    }
+}
+
+impl Checkouts for MemoryCheckouts {
+    async fn find(&self, directory: &Path) -> FoundCheckouts {
+        let mut worktrees = self.worktrees().clone();
+        worktrees.retain(|worktree| worktree.path.starts_with(directory));
+        FoundCheckouts {
+            worktrees,
+            bare_clones: Vec::new(),
+        }
+    }
+
+    async fn taken(&self, clones: &[PathBuf], folder: &Path) -> Result<Taken, ReadTakenError> {
+        let mut taken = Taken::default();
+        for clone in clones {
+            let origin = self.at(clone).and_then(|it| it.origin);
+            let branches = self
+                .worktrees()
+                .iter()
+                .filter(|worktree| worktree.origin == origin)
+                .filter_map(|worktree| worktree.branch.clone())
+                .collect();
+            taken.branches.insert(clone.clone(), branches);
+        }
+        for worktree in self.worktrees().iter() {
+            let below = worktree.path.strip_prefix(folder).ok();
+            let entry = below.and_then(|below| below.components().next());
+            taken
+                .entries
+                .extend(entry.map(|entry| entry.as_os_str().to_string_lossy().into_owned()));
+        }
+        Ok(taken)
+    }
+
+    async fn make_clone(
+        &self,
+        url: &RemoteUrl,
+        path: &Path,
+    ) -> Result<Option<BranchName>, MakeCloneError> {
+        if let Some(there) = self.at(path) {
+            return if there.repository() == Some(url.repository()) {
+                Ok(there.branch)
+            } else {
+                Err(MakeCloneError::PathTaken { path: path.into() })
+            };
+        }
+        let branch = BranchName::new("main").ok();
+        self.put(FoundWorktree {
+            path: path.into(),
+            origin: Some(url.clone()),
+            branch: branch.clone(),
+            kind: WorktreeKind::Clone,
+        });
+        Ok(branch)
+    }
+
+    async fn make(&self, worktree: &WorktreeToMake) -> Result<(), MakeWorktreeError> {
+        if self.at(&worktree.path).is_some() {
+            return Err(MakeWorktreeError::PathTaken {
+                path: worktree.path.clone(),
+            });
+        }
+        let Some(clone) = self.at(&worktree.clone) else {
+            return Err(MakeWorktreeError::NotMade {
+                path: worktree.path.clone(),
+                reason: format!("there is no clone at `{}`", worktree.clone.display()),
+            });
+        };
+        self.put(FoundWorktree {
+            path: worktree.path.clone(),
+            origin: clone.origin,
+            branch: Some(worktree.branch.clone()),
+            kind: WorktreeKind::Linked,
+        });
+        Ok(())
+    }
+
+    async fn work_in(&self, path: &Path, _: &Path) -> Result<WorkAt, ReadWorktreeError> {
+        let there = self.at(path);
+        let work = self.work.lock().unwrap_or_else(PoisonError::into_inner);
+        Ok(WorkAt {
+            path: path.into(),
+            repository: there.as_ref().and_then(|it| it.repository().cloned()),
+            branch: there.and_then(|it| it.branch),
+            work: work.get(path).copied().unwrap_or_default(),
+            holds: None,
+        })
+    }
+
+    async fn remove(
+        &self,
+        path: &Path,
+        _: &Path,
+        _: IfWorkIsLost,
+    ) -> Result<(), RemoveWorktreeError> {
+        self.worktrees().retain(|worktree| worktree.path != path);
+        Ok(())
+    }
+
+    async fn remove_if_empty(&self, _: &Path) {}
 }

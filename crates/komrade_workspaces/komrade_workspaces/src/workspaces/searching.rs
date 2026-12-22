@@ -1,0 +1,178 @@
+//! Which directories are searched for worktrees, and when: once a factory has one, from time to time, and when I adopt
+//! a worktree that no search found.
+//!
+//! Each directory is searched by itself, so one that is slow holds up the factories in it alone.
+
+use std::collections::BTreeSet;
+use std::mem;
+use std::path::{Path, PathBuf};
+
+use komrade_kernel::WorkspaceName;
+
+use super::{HubFactory, Output, Request, RequestId, Workspaces};
+use crate::discovered::{FoundCheckouts, WorktreeKind};
+
+/// The search of one directory.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Search {
+    Running,
+    /// What it finds may be wrong already, because a worktree came or went, or one was asked for that it may have
+    /// passed. It is done again.
+    Outdated,
+}
+
+/// A worktree that is adopted once it was looked for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct LookedFor {
+    id: RequestId,
+    path: PathBuf,
+    name: Option<WorkspaceName>,
+}
+
+impl LookedFor {
+    fn asked(self) -> (RequestId, Request) {
+        let Self { id, path, name } = self;
+        (id, Request::Adopt { path, name })
+    }
+}
+
+impl Workspaces {
+    /// Takes `factories` in place of those there were.
+    pub(super) fn factories_stated(&mut self, factories: Vec<HubFactory>) -> Vec<Output> {
+        let names: BTreeSet<_> = factories.iter().map(|it| it.name.clone()).collect();
+        self.factories.retain(|name, _| names.contains(name));
+        let mut outputs: Vec<_> = factories
+            .into_iter()
+            .filter_map(|factory| self.factory_stated(factory))
+            .collect();
+
+        let searched = self.searched();
+        let is_searched = |path: &Path| searched.iter().any(|it| path.starts_with(it));
+        self.found.worktrees.retain(|it| is_searched(&it.path));
+        self.found.bare_clones.retain(|it| is_searched(&it.path));
+        for directory in &searched {
+            let is_new = self
+                .factories
+                .values()
+                .any(|factory| !factory.is_searched && factory.is_in(directory));
+            if is_new {
+                outputs.extend(self.search(directory.clone()));
+            }
+        }
+        // The directory that one waited for may be none any more.
+        let (waits, asked_anew): (Vec<_>, Vec<_>) =
+            mem::take(&mut self.looked_for).into_iter().partition(|it| {
+                searched
+                    .iter()
+                    .any(|directory| it.path.starts_with(directory) && self.is_running(directory))
+            });
+        self.looked_for = waits;
+        self.waiting
+            .extend(asked_anew.into_iter().map(LookedFor::asked));
+        outputs
+    }
+
+    /// Searches every directory that is not being searched.
+    pub(super) fn search_all(&mut self) -> Vec<Output> {
+        self.searched()
+            .into_iter()
+            .filter_map(|directory| self.search(directory))
+            .collect()
+    }
+
+    /// Takes what a search of `directory` found, in place of what was known there.
+    pub(super) fn found(&mut self, directory: &Path, checkouts: FoundCheckouts) -> Vec<Output> {
+        let search = self.searches.remove(directory);
+        if !self.searched().contains(directory) {
+            return Vec::new();
+        }
+        if search == Some(Search::Outdated) {
+            return self.search(directory.into()).into_iter().collect();
+        }
+        let is_elsewhere = |path: &Path| !path.starts_with(directory);
+        self.found.worktrees.retain(|it| is_elsewhere(&it.path));
+        self.found.bare_clones.retain(|it| is_elsewhere(&it.path));
+        self.found.worktrees.extend(checkouts.worktrees);
+        self.found.bare_clones.extend(checkouts.bare_clones);
+        for factory in self.factories.values_mut() {
+            factory.is_searched |= factory.is_in(directory);
+        }
+        let (there, waits): (Vec<_>, Vec<_>) = mem::take(&mut self.looked_for)
+            .into_iter()
+            .partition(|it| it.path.starts_with(directory));
+        self.looked_for = waits;
+        for looked_for in there {
+            self.was_looked_for.insert(looked_for.id);
+            self.waiting.push_back(looked_for.asked());
+        }
+        Vec::new()
+    }
+
+    /// A worktree at `path` came or went: a search that runs there may have seen it or not.
+    pub(super) fn outdate(&mut self, path: &Path) {
+        for (directory, search) in &mut self.searches {
+            if path.starts_with(directory) {
+                *search = Search::Outdated;
+            }
+        }
+    }
+
+    /// Has the request `id` wait until the worktree at `path`, which no search found, was looked for. None when it is
+    /// known, was looked for, or is in no directory that is searched.
+    pub(super) fn look_for(
+        &mut self,
+        id: RequestId,
+        path: &Path,
+        name: Option<&WorkspaceName>,
+    ) -> Option<Vec<Output>> {
+        let is_known = self
+            .found
+            .worktrees
+            .iter()
+            .any(|it| it.path == path && it.kind != WorktreeKind::HalfMade);
+        if self.was_looked_for.remove(&id) || is_known {
+            return None;
+        }
+        let directory = self
+            .searched()
+            .into_iter()
+            .find(|directory| path.starts_with(directory))?;
+        self.looked_for.push(LookedFor {
+            id,
+            path: path.into(),
+            name: name.cloned(),
+        });
+        // One that runs may have passed it already.
+        self.outdate(path);
+        Some(self.search(directory).into_iter().collect())
+    }
+
+    /// The directories to search: those of the factories, but for one below another, which is searched with that one.
+    fn searched(&self) -> BTreeSet<PathBuf> {
+        let all: BTreeSet<_> = self
+            .factories
+            .values()
+            .filter_map(|factory| factory.stated.directory.clone())
+            .collect();
+        let is_outermost = |directory: &PathBuf| {
+            !directory
+                .ancestors()
+                .skip(1)
+                .any(|above| all.contains(above))
+        };
+        all.iter().filter(|it| is_outermost(it)).cloned().collect()
+    }
+
+    fn is_running(&self, directory: &Path) -> bool {
+        self.searches.contains_key(directory)
+    }
+
+    /// Searches `directory`, unless that is being done.
+    fn search(&mut self, directory: PathBuf) -> Option<Output> {
+        if self.is_running(&directory) {
+            return None;
+        }
+        self.searches.insert(directory.clone(), Search::Running);
+        Some(Output::Search { directory })
+    }
+}
