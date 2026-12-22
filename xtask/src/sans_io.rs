@@ -1600,7 +1600,7 @@ mod tests {
 
         assert_eq!(does_io(&layout, "komrade_kernel"), Some(false));
         assert_eq!(does_io(&layout, "komrade_git"), Some(true));
-        assert_eq!(does_io(&layout, "komrade-daemon"), Some(true));
+        assert_eq!(does_io(&layout, "komrade-factory"), Some(true));
         assert_eq!(does_io(&layout, "komrade_review"), Some(false));
         assert_eq!(does_io(&layout, "komrade_review_server"), Some(true));
         assert_eq!(does_io(&layout, "komrade_review_git"), None);

@@ -35,7 +35,7 @@ pub const ERROR_TRAIT: &str = "Error";
 const WRAPPERS: [&str; 4] = ["Arc", "Box", "Option", "Rc"];
 
 /// What the name of a crate of the workspace starts with, as a path in code writes it:
-/// `komrade_review`, `komrade_daemon` for `komrade-daemon`, and `kibernetika_apimachinery`.
+/// `komrade_review`, `komrade_net` for `komrade-net`, and `kibernetika_apimachinery`.
 const WORKSPACE_PREFIXES: [&str; 2] = crate_names::PREFIXES;
 
 /// The first names of a path that stays in the crate of the file: `crate::error::ReadError`, `Self::Error`.

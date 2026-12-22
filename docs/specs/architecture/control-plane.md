@@ -636,7 +636,7 @@ Which session works on a row, and what its tmux session is called, the app reads
   The session picker, its sources and the menu bar item go on using today's API.
 - **It carries no pull requests.**
   The app gets those from review.
-- **Today `komrade-daemon` is the inbox's source of rows itself**: it states the worktrees and sessions that its overview knows.
+- **Today `komrade_daemon` is the inbox's source of rows itself**: it states the worktrees and sessions that its overview knows.
   In the target, the rows come from `workspaces`, and the sessions under them from `sessions`, as events.
 
 ## What is left out

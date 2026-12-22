@@ -14,7 +14,7 @@ path = "src/main.rs"
 [dependencies]
 chrono.workspace = true
 komrade_control_server.workspace = true
-komrade-daemon.workspace = true
+komrade_daemon.workspace = true
 komrade_events.workspace = true
 komrade_fleet = { workspace = true, features = ["memory"] }
 komrade_workspaces = { workspace = true, features = ["memory"] }

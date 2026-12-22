@@ -1,5 +1,5 @@
 [package]
-name = "komrade-daemon"
+name = "komrade_daemon"
 version.workspace = true
 edition.workspace = true
 authors.workspace = true
