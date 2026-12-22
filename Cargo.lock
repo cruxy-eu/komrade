@@ -5974,6 +5974,10 @@ dependencies = [
  "komrade_review_server",
  "komrade_session",
  "komrade_tmux",
+ "komrade_workspaces",
+ "komrade_workspaces_client",
+ "komrade_workspaces_git",
+ "komrade_workspaces_server",
  "serde",
  "serde_json",
  "tempfile",
@@ -6282,6 +6286,10 @@ dependencies = [
  "komrade_sessions_api",
  "komrade_sessions_server",
  "komrade_tmux",
+ "komrade_workspaces",
+ "komrade_workspaces_api",
+ "komrade_workspaces_client",
+ "komrade_workspaces_server",
  "rand 0.10.3",
  "serde",
  "tempfile",
@@ -6318,6 +6326,7 @@ dependencies = [
  "komrade_sessions_api",
  "komrade_sessions_server",
  "komrade_workspaces",
+ "komrade_workspaces_server",
  "tokio",
  "tracing",
 ]
@@ -6825,6 +6834,7 @@ name = "komrade_workspaces_server"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "kibernetika_controller_runtime",
  "komrade_control_api",
  "komrade_control_client",
  "komrade_control_server",

@@ -1,7 +1,7 @@
 //! The control plane a daemon serves on its Unix socket, the features it mounts there,
 //! and the composition root of their events: the bus it is handed, and the one function that routes them.
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use axum::Router;
 use exn::ResultExt;
@@ -14,16 +14,22 @@ use komrade_review::ReviewEvent;
 use komrade_review_server::{ReviewContext, ReviewEvents, ReviewServer};
 use komrade_sessions_api::Sessions;
 use komrade_sessions_server::{SessionsContext, SessionsServer};
+use komrade_workspaces::WorkspacesEvent;
+use komrade_workspaces_api::Workspaces;
+use komrade_workspaces_server::{WorkspacesContext, WorkspacesEvents, WorkspacesServer};
+
+use crate::workspaces::hub_factories;
 
 /// Every event that the daemon's bus carries: what each feature states, under the feature's name.
 ///
-/// Review and the fleet state events today.
+/// Review, the fleet and the workspaces state events today.
 /// What review knows comes to it through contracts, a source of rows and the feeds of forges, and not over the bus.
 /// The inbox hears review's events before they are put on the bus, in review's own task: the bus may drop one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FeatureEvent {
     Review(ReviewEvent),
     Fleet(FleetEvent),
+    Workspaces(Box<WorkspacesEvent>),
 }
 
 /// Why the control plane was not made.
@@ -44,6 +50,10 @@ pub struct Control {
     plane: ControlPlane,
     /// The run of the daemon, which every feature it mounts states its live state in.
     run: RunId,
+    /// The fleet, once it is mounted: the workspaces start with the factories that it knows.
+    fleet: Option<FleetServer>,
+    /// The workspaces, once they run: the events of the fleet are routed to them.
+    workspaces: Arc<OnceLock<WorkspacesServer>>,
 }
 
 /// A control plane that mounts no feature, with the default configuration.
@@ -59,6 +69,8 @@ impl Control {
         Self {
             plane: ControlPlane::new(configuration),
             run: RunId::from_random_bits(rand::random()),
+            fleet: None,
+            workspaces: Arc::default(),
         }
     }
 
@@ -85,8 +97,9 @@ impl Control {
             .subscribe()
             .await
             .or_raise(|| ControlError::BusUnreachable)?;
-        let Self { mut plane, run } = Self::new(configuration);
-        let (review, events) = ReviewServer::start(context, run);
+        let mut control = Self::new(configuration);
+        let plane = &mut control.plane;
+        let (review, events) = ReviewServer::start(context, control.run);
         let not_mounted = || ControlError::NotMounted { feature: "review" };
         plane.mount(review.clone()).or_raise(not_mounted)?;
         plane
@@ -94,8 +107,8 @@ impl Control {
             .or_raise(not_mounted)?;
         plane.mount_subject(review).or_raise(not_mounted)?;
         tokio::spawn(put_on_bus(events, Arc::clone(&bus)));
-        tokio::spawn(follow_bus(subscription));
-        Ok(Self { plane, run })
+        tokio::spawn(follow_bus(subscription, Arc::clone(&control.workspaces)));
+        Ok(control)
     }
 
     /// The same control plane, which also mounts the fleet over `context`, with its events put on `bus`: the bus
@@ -113,11 +126,58 @@ impl Control {
     {
         let (fleet, events) = FleetServer::start(context, self.run);
         self.plane
-            .mount(fleet)
+            .mount(fleet.clone())
             .or_raise(|| ControlError::NotMounted {
                 feature: <komrade_fleet_api::Fleet as komrade_control_api::Feature>::NAME,
             })?;
         tokio::spawn(put_fleet_on_bus(events, bus));
+        self.fleet = Some(fleet);
+        Ok(self)
+    }
+
+    /// The same control plane, which also mounts the workspaces over `context`, with their events put on `bus`: the
+    /// bus that the fleet's events go on, which tell the workspaces of each change of a factory.
+    ///
+    /// They start with every factory that this machine is the hub of, so the fleet is mounted first. When the fleet
+    /// is not there, or cannot read its directory, the workspaces are mounted and say that they do not run: the
+    /// daemon goes on without them.
+    ///
+    /// # Errors
+    ///
+    /// [`ControlError::NotMounted`] when the workspaces are mounted already.
+    pub async fn with_workspaces<C, B>(
+        mut self,
+        context: C,
+        bus: B,
+    ) -> exn::Result<Self, ControlError>
+    where
+        C: WorkspacesContext,
+        B: Bus<Event = FeatureEvent>,
+    {
+        let directory = match &self.fleet {
+            Some(fleet) => fleet.directory().await,
+            None => None,
+        };
+        let workspaces = if let Some(directory) = directory {
+            let (workspaces, events) = WorkspacesServer::start(
+                context,
+                directory.this_machine().clone(),
+                hub_factories(&directory),
+                self.run,
+            );
+            tokio::spawn(put_workspaces_on_bus(events, bus));
+            self.workspaces.get_or_init(|| workspaces).clone()
+        } else {
+            tracing::error!(
+                "the workspaces do not run: which factories there are is not known, because the fleet does not run"
+            );
+            WorkspacesServer::unavailable()
+        };
+        self.plane
+            .mount(workspaces)
+            .or_raise(|| ControlError::NotMounted {
+                feature: <Workspaces as komrade_control_api::Feature>::NAME,
+            })?;
         Ok(self)
     }
 
@@ -150,7 +210,7 @@ impl Control {
 /// Which input of which feature each event becomes.
 ///
 /// It names every event: a new one does not compile until it is routed here, even when it goes nowhere.
-fn route(event: FeatureEvent) {
+fn route(event: FeatureEvent, workspaces: Option<&WorkspacesServer>) {
     match event {
         // For whoever comes: the factory of a change, a notification.
         FeatureEvent::Review(
@@ -165,12 +225,25 @@ fn route(event: FeatureEvent) {
             | ReviewEvent::ChangeRead { .. }
             | ReviewEvent::ChangeMarkedUnread { .. },
         ) => {}
-        // For workspaces, which hold a factory's workspaces, from step A4 of the plan.
+        FeatureEvent::Fleet(FleetEvent::DirectoryStated { directory }) => {
+            if let Some(workspaces) = workspaces {
+                workspaces.state_factories(hub_factories(&directory));
+            }
+        }
+        // For whoever tells me of it: the workspaces take the directory whole, so that a lost event is made up for.
         FeatureEvent::Fleet(
             FleetEvent::FactoryDeclared { .. }
             | FleetEvent::FactoryChanged { .. }
             | FleetEvent::FactoryRemoved { .. },
         ) => {}
+        // For the sessions, which start in a workspace that was made and end with it, and for the rows of the inbox.
+        FeatureEvent::Workspaces(event) => match *event {
+            WorkspacesEvent::WorkspacePlaced { .. }
+            | WorkspacesEvent::WorkspaceMade { .. }
+            | WorkspacesEvent::WorkspaceArchived { .. }
+            | WorkspacesEvent::WorkspaceRemoved { .. }
+            | WorkspacesEvent::TreeStated { .. } => {}
+        },
     }
 }
 
@@ -192,11 +265,23 @@ async fn put_fleet_on_bus<B: Bus<Event = FeatureEvent>>(mut events: FleetEvents,
     }
 }
 
-/// Routes every event of the bus, until the bus is gone.
-async fn follow_bus<S: Subscription<Event = FeatureEvent>>(mut subscription: S) {
+/// Puts every event of the workspaces on the bus, until they are gone.
+async fn put_workspaces_on_bus<B: Bus<Event = FeatureEvent>>(mut events: WorkspacesEvents, bus: B) {
+    while let Some(event) = events.next().await {
+        if let Err(error) = bus.publish(FeatureEvent::Workspaces(Box::new(event))).await {
+            tracing::warn!(error = ?error, "an event of the workspaces did not reach the bus");
+        }
+    }
+}
+
+/// Routes every event of the bus, until the bus is gone: to the `workspaces` from when they run.
+async fn follow_bus<S: Subscription<Event = FeatureEvent>>(
+    mut subscription: S,
+    workspaces: Arc<OnceLock<WorkspacesServer>>,
+) {
     loop {
         match subscription.next().await {
-            Ok(event) => route(event),
+            Ok(event) => route(event, workspaces.get()),
             Err(error) => match &*error {
                 ReceiveError::Missed { .. } => {
                     tracing::warn!(error = ?error, "the routing of events fell behind the bus");
@@ -595,6 +680,121 @@ mod tests {
         fn this_machine(&self) -> komrade_kernel::MachineName {
             komrade_kernel::MachineName::new("laptop").unwrap()
         }
+    }
+
+    /// The workspaces of a machine, in memory.
+    #[derive(Default)]
+    struct InMemory {
+        stores: komrade_workspaces::MemoryWorkspaceStores,
+        checkouts: komrade_workspaces::MemoryCheckouts,
+    }
+
+    impl WorkspacesContext for InMemory {
+        type Stores = komrade_workspaces::MemoryWorkspaceStores;
+        type Checkouts = komrade_workspaces::MemoryCheckouts;
+
+        fn stores(&self) -> &komrade_workspaces::MemoryWorkspaceStores {
+            &self.stores
+        }
+
+        fn checkouts(&self) -> &komrade_workspaces::MemoryCheckouts {
+            &self.checkouts
+        }
+
+        fn branch_naming(&self) -> komrade_workspaces::BranchNaming {
+            komrade_workspaces::BranchNaming::default()
+        }
+    }
+
+    #[tokio::test]
+    async fn the_workspaces_hear_of_each_factory_that_the_fleet_gets_and_loses() {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("daemon.sock");
+        let bus = MemoryBus::default();
+        let memory = Memory::with_the_worktree([], MemoryStores::new());
+        let control =
+            Control::with_review(ControlServerConfiguration::default(), memory, bus.clone())
+                .await
+                .unwrap()
+                .with_fleet(Fleet::default(), bus.clone())
+                .unwrap()
+                .with_workspaces(InMemory::default(), bus)
+                .await
+                .unwrap();
+        let (router, _streams) = control.into_router();
+        let listener = UnixListener::bind(&socket).unwrap();
+        tokio::spawn(async move { axum::serve(listener, router).await });
+        let client = ControlClient::new(ControlClientConfiguration::new(socket)).unwrap();
+        let fleet = komrade_fleet_client::FleetClient::new(client.clone());
+        let mut followed = komrade_workspaces_client::WorkspacesClient::new(client)
+            .follow()
+            .await
+            .unwrap();
+        let StreamMessage::Snapshot(snapshot) = followed.next().await.unwrap() else {
+            panic!("the stream starts with a snapshot");
+        };
+        let mut tree = snapshot.state;
+        let widgets = komrade_kernel::FactoryName::new("widgets").unwrap();
+
+        assert_eq!(tree.factories, []);
+        fleet
+            .declare_factory(komrade_fleet_client::DeclareFactory {
+                name: widgets.clone(),
+                aliases: vec![],
+                repositories: vec![],
+                default_repositories: vec![],
+                hub: None,
+                directory: None,
+            })
+            .await
+            .unwrap()
+            .unwrap();
+        while !tree.factories.iter().any(|it| it.name == widgets) {
+            let StreamMessage::Change(change) = followed.next().await.unwrap() else {
+                panic!("only changes follow the snapshot");
+            };
+            tree.apply(change.change);
+        }
+        fleet
+            .remove_factory(komrade_fleet_client::RemoveFactory { factory: widgets })
+            .await
+            .unwrap()
+            .unwrap();
+        while !tree.factories.is_empty() {
+            let StreamMessage::Change(change) = followed.next().await.unwrap() else {
+                panic!("only changes follow the snapshot");
+            };
+            tree.apply(change.change);
+        }
+    }
+
+    #[tokio::test]
+    async fn workspaces_without_a_fleet_do_not_run_and_the_daemon_does() {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("daemon.sock");
+        let control = Control::default()
+            .with_workspaces(InMemory::default(), MemoryBus::default())
+            .await
+            .unwrap();
+        let (router, _streams) = control.into_router();
+        let listener = UnixListener::bind(&socket).unwrap();
+        tokio::spawn(async move { axum::serve(listener, router).await });
+        let client = ControlClient::new(ControlClientConfiguration::new(socket)).unwrap();
+
+        let answer = komrade_workspaces_client::WorkspacesClient::new(client)
+            .adopt_worktree(komrade_workspaces_client::AdoptWorktree {
+                path: "/git/kp/main".into(),
+                name: None,
+            })
+            .await;
+
+        assert!(
+            matches!(
+                answer,
+                Err(komrade_control_client::SendError::Unavailable { .. })
+            ),
+            "{answer:?}"
+        );
     }
 
     #[tokio::test]

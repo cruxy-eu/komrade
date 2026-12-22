@@ -21,7 +21,7 @@ It brings its own operations, its own errors and its own live state.
 |---|---|---|
 | `review` | Changes, stacks, the inbox, marks and content, and later my reviews. See [review on the control plane](#review-on-the-control-plane). | First. |
 | `fleet` | The fleet directory, and the factories declared in it. See [the features](#the-features). | The factories of one machine are built, in [step A3](../plan.md#a3-the-fleet-of-one). |
-| `workspaces` | The tree of every factory, and starting, adopting, archiving and removing a workspace. See [workspaces on the control plane](#workspaces-on-the-control-plane). | Its crates are built, and no daemon mounts it yet: [step A5](../plan.md#a5-the-feature-and-the-host). |
+| `workspaces` | The tree of every factory, and starting, adopting, archiving and removing a workspace. See [workspaces on the control plane](#workspaces-on-the-control-plane). | Built, for a hub that is the machine of its workspaces too. Its sessions come with the rest of [step A5](../plan.md#a5-the-feature-and-the-host). |
 | `walkie-talkie`, `orchestration`, `komrades`, `journal` | The rest of komrade. See [the features](#the-features). | With the phases of [the plan](../plan.md). |
 | `sessions` | The sessions of a machine, the agents in them and their status, and the terminal of each. Today: the sessions, starting, opening, renaming and ending one. See [sessions](#sessions). | The sessions and those operations are built, and the rest comes with phases A and B. |
 
@@ -579,7 +579,7 @@ The stream carries review's state to its clients, and the bus carries what happe
 | Operation | Does | Error |
 |---|---|---|
 | `start-workspace` | Starts a workspace in a factory, or in a folder of it, from a prompt. It answers once the worktrees are made, which takes minutes when a repository is cloned first. | What cannot be started, and why. `not-started` left nothing, and after `not-finished` the workspace is there and unfinished. |
-| `adopt-worktree` | Makes a discovered worktree, by its path, a workspace, under the name I set or the proposed one. | What cannot be adopted, and why: a name that is taken, a path that gives no name. |
+| `adopt-worktree` | Makes a discovered worktree, by its path, a workspace, under the name I set or the proposed one. One that is not known is [looked for](../domains/workspaces.md#how-a-worktree-is-found) first, which takes as long as the search. | What cannot be adopted, and why: a name that is taken, a path that gives no name. |
 | `archive-workspace` | Removes the worktrees of a workspace, and keeps its branches and its record. | `work-would-be-lost`, with each worktree that holds such work, or `not-ended`. |
 | `remove-workspace` | Removes the worktrees and the record. | The same. |
 
@@ -595,6 +595,11 @@ The stream carries review's state to its clients, and the bus carries what happe
 - **Archiving and removing refuse when work would be lost**, unless `if_work_is_lost` says `lose-it`.
   `holds` is another git repository in a directory that git ignores.
 - **An operation goes on when its client stops waiting**, and the live state says what comes of it.
+- **`archive-workspace` and `remove-workspace` know nothing of sessions yet.**
+  They remove the directory of a workspace also when a session runs in it, until `WorkspaceArchived` and `WorkspaceRemoved` are routed to `sessions` and end its sessions, later in [step A5](../plan.md#a5-the-feature-and-the-host).
+  Until then no client calls them, and `komrade` has no command for them.
+- **A daemon whose fleet does not run answers `503`** to each of them: which factories there are is not known.
+  It logs why, and serves everything else.
 
 ### The live state of workspaces
 

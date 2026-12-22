@@ -259,15 +259,18 @@ async fn each_operation_is_answered_kept_and_said() {
         }))
     );
     let mut said = Vec::new();
-    for _ in 0..3 {
+    for _ in 0..6 {
         said.push(served.events.next().await.expect("an event"));
     }
     assert!(matches!(
         said.as_slice(),
         [
             FleetEvent::FactoryDeclared { .. },
+            FleetEvent::DirectoryStated { .. },
             FleetEvent::FactoryChanged { .. },
+            FleetEvent::DirectoryStated { .. },
             FleetEvent::FactoryRemoved { .. },
+            FleetEvent::DirectoryStated { .. },
         ]
     ));
     let kept = stores.directory().kept().expect("the directory is kept");

@@ -6,7 +6,7 @@ use komrade_archive::ArchiveContext;
 use komrade_fleet::{FleetDirectory, FleetStores, MemoryDirectoryStore, MemoryFleetStores};
 use komrade_review::ReviewStores;
 use komrade_review_memory::{MemoryChangeMarksStore, MemoryKnownPullRequestsStore, MemoryStores};
-use komrade_workspaces::{MemoryWorkspaceStore, MemoryWorkspaceStores, WorkspaceStores};
+use komrade_workspaces::{MemoryWorkspaceStore, MemoryWorkspaceStores, Workspace, WorkspaceStores};
 
 /// What `komrade-dev` keeps: a store in memory for everything a komrade keeps, gone when it stops.
 ///
@@ -20,11 +20,17 @@ pub struct DevArchive {
 }
 
 impl DevArchive {
-    /// An archive that has kept `directory` for the fleet, and nothing else.
-    pub fn with(directory: FleetDirectory) -> Self {
+    /// An archive that has kept `directory` for the fleet and `workspaces` of its factories, and nothing else.
+    pub fn with(
+        directory: FleetDirectory,
+        workspaces: impl IntoIterator<Item = Workspace>,
+    ) -> Self {
         Self {
             fleet: Arc::new(MemoryFleetStores::over(MemoryDirectoryStore::with(
                 directory,
+            ))),
+            workspaces: Arc::new(MemoryWorkspaceStores::over(MemoryWorkspaceStore::holding(
+                workspaces,
             ))),
             ..Self::default()
         }

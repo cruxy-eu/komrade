@@ -169,6 +169,9 @@ pub enum FleetEvent {
     FactoryChanged { factory: Factory },
     /// The factory `name` was removed.
     FactoryRemoved { name: FactoryName },
+    /// The directory is `directory` now, after one of the others. It is whole, so one that is missed is made up for
+    /// by the next.
+    DirectoryStated { directory: FleetDirectory },
 }
 
 impl Fleet {
@@ -339,6 +342,9 @@ impl Fleet {
         self.clones.retain(|directory, _| now.contains(directory));
         let mut outputs = vec![
             Output::Emit(change.event),
+            Output::Emit(FleetEvent::DirectoryStated {
+                directory: self.directory.clone(),
+            }),
             Output::Answer {
                 id,
                 answer: change.answer,

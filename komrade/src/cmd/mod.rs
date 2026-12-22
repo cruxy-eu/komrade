@@ -18,6 +18,7 @@ mod service;
 mod session_start;
 mod start;
 mod stop;
+mod workspaces;
 
 pub use config::{ConfigViewArgs, view};
 pub use daemon::{DaemonArgs, daemon, daemon_install, daemon_uninstall};

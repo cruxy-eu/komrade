@@ -154,6 +154,9 @@ fn a_factory_is_declared_once_its_directory_is_made_and_the_change_is_kept() {
             Output::Emit(FleetEvent::FactoryDeclared {
                 factory: gmq.clone()
             }),
+            Output::Emit(FleetEvent::DirectoryStated {
+                directory: fleet.directory().clone()
+            }),
             Output::Answer {
                 id,
                 answer: Answer::FactoryDeclared(Ok(gmq))
@@ -307,7 +310,8 @@ fn a_request_waits_until_the_one_before_it_is_answered() {
         matches!(
             then.as_slice(),
             [
-                Output::Emit(_),
+                Output::Emit(FleetEvent::FactoryDeclared { .. }),
+                Output::Emit(FleetEvent::DirectoryStated { .. }),
                 Output::Answer { .. },
                 Output::Search { .. },
                 Output::Save { id: Some(id), .. },

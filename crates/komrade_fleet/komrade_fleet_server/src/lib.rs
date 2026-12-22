@@ -33,8 +33,8 @@ use std::sync::Arc;
 use komrade_control_api::{Revision, RunId, Snapshot};
 use komrade_control_server::{FeatureServer, Publisher, Reply, SnapshotError, SnapshotResult};
 use komrade_fleet::{
-    Answer, DirectoryStore, FactoryDir, FactoryDirs, Fleet, FleetEvent, FleetStores, FoundClone,
-    Input, Output, RequestId,
+    Answer, DirectoryStore, FactoryDir, FactoryDirs, Fleet, FleetDirectory, FleetEvent,
+    FleetStores, FoundClone, Input, Output, RequestId,
 };
 use komrade_fleet_api::{
     ChangeFactory, DeclareFactory, Directory, DirectoryChange, FleetOperation, RemoveFactory,
@@ -87,6 +87,7 @@ impl FleetEvents {
 enum Message {
     Operation(FleetOperation, oneshot::Sender<Reply>),
     Snapshot(oneshot::Sender<Snapshot<Directory>>),
+    Directory(oneshot::Sender<FleetDirectory>),
 }
 
 impl FleetServer {
@@ -112,6 +113,13 @@ impl FleetServer {
             },
             FleetEvents { events },
         )
+    }
+
+    /// The fleet directory as it is kept, once it was loaded. None when it could not be: the fleet is unavailable.
+    pub async fn directory(&self) -> Option<FleetDirectory> {
+        let (answer, answered) = oneshot::channel();
+        self.messages.send(Message::Directory(answer)).ok()?;
+        answered.await.ok()
     }
 }
 
@@ -225,6 +233,9 @@ async fn run_fleet<C: FleetContext>(
                     revision: task.revision,
                     state: task.published.clone(),
                 });
+            }
+            Some(Message::Directory(answer)) => {
+                let _ = answer.send(task.fleet.directory().clone());
             }
             None => return,
         }
