@@ -3,14 +3,17 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
 use clap::Args;
+use komrade_archive_sqlite::SqliteArchive;
 use komrade_daemon::{AgentDirs, CoreServer, ServeOpts, Service, ServiceKind};
 use komrade_dirs::{KomradeDirs, RepoDir};
+use komrade_events::MemoryBus;
 use komrade_machine::prelude::*;
 use komrade_machine::workspace::RepoCode;
 use komrade_machine::{Client, ConfigResolver};
 use komrade_net::{Identity, Machines, Mesh, MeshOpts};
 
 use crate::cmd::CmdError;
+use crate::cmd::fleet::{FALLBACK_MACHINE, FleetParts};
 use crate::cmd::global::current_repo;
 use crate::cmd::review;
 use crate::cmd::service::UserServices;
@@ -153,7 +156,7 @@ fn hostname() -> String {
     let name = gethostname::gethostname();
     match name.to_string_lossy().split('.').next() {
         Some(short) if !short.is_empty() => short.to_string(),
-        _ => "machine".to_string(),
+        _ => FALLBACK_MACHINE.to_string(),
     }
 }
 
@@ -162,6 +165,8 @@ pub async fn daemon(args: DaemonArgs) -> Result<(), CmdError> {
     let config = ConfigResolver::load(None, &dirs, &current_repo())
         .or_raise(|| CmdError::failed("Failed to load config"))?;
     write_repo_codes(&dirs.repo_codes(), &config.projects.codes());
+    // The fleet reads `[projects]` once, on the daemon's first start, to declare a factory of each.
+    let fleet_config = config.clone();
     let client = Client::from_config(config, &dirs)
         .or_raise(|| CmdError::failed("Failed to create client"))?;
     let store = komrade_store_sqlite::SqliteStore::open(dirs.database())
@@ -212,14 +217,25 @@ pub async fn daemon(args: DaemonArgs) -> Result<(), CmdError> {
     let listeners = komrade_daemon::Listeners::bind(&opts)
         .await
         .or_raise(|| CmdError::failed("The daemon cannot listen"))?;
+    // An archive that cannot be opened is an error: the daemon does not run with nowhere to keep what it must not
+    // lose.
+    let archive =
+        SqliteArchive::open_moving(dirs.archive_database(), dirs.former_workspace_database())
+            .await
+            .or_raise(|| CmdError::failed("The archive cannot be opened"))?;
+    let fleet = FleetParts::new(archive.clone(), &hostname(), fleet_config, &dirs)
+        .or_raise(|| CmdError::failed("`workspaces_root` in [daemon] is no directory"))?;
+    let bus = MemoryBus::default();
     let control = review::control(
         &dirs.config_file(),
         dirs.review_clones(),
-        &dirs.archive_database(),
-        &dirs.former_workspace_database(),
+        archive,
         checkouts,
+        bus.clone(),
     )
     .await?
+    .with_fleet(fleet, bus)
+    .or_raise(|| CmdError::failed("Failed to mount the fleet"))?
     .with_sessions(ops.sessions())
     .or_raise(|| CmdError::failed("Failed to mount the sessions"))?;
     // Joined once this daemon is the one listening, so a second daemon

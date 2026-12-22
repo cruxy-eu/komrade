@@ -185,6 +185,18 @@ Delivers:
   Its repositories are read from the clones below it, and there may be none yet.
 - A daemon turns each `[projects.<name>]` of its configuration into a factory once, with the part of its paths before a `*` as its directory, and reads that section no more.
 
+Built so: the directory holds this machine by its name, kept in the document of the directory, with the directory of each factory on it, and each factory its name, its aliases, the repositories I named and its hub, which is this machine.
+Declaring a factory makes its directory, keeps the change, and only then answers: a change that cannot be kept is refused, and nothing changed.
+A directory is kept as the path that every symbolic link in it leads to, so two factories never share one under two names.
+The daemon searches the directory of each factory for clones as it starts, and when a factory gets another directory, and the repositories it finds are live state, which nothing keeps.
+A clone that is made later is seen at the next start, until [A4](#a4-workspaces-the-core) has a machine state its worktrees.
+"Once" is when the archive keeps no directory: the daemon's first start makes it, with a factory of each project, and says in its log what it left out and what to do about it.
+A project whose paths have several parts before a `*`, none below another, gives its factory the first.
+When that first save fails, the archive still keeps no directory, and the next start makes it again from the projects.
+The picker, `komrade session`, review's rows and `repo-codes` still read `[projects]` as before, until steps A4 to A6 replace them.
+A machine's key, labels and capacity wait for [F1](#f1-one-trust-list) and [F3](#f3-machines-report-and-reconcile), who works a board for [E3](#e3-who-works-the-board), and the default set of a factory's repositories for [A4](#a4-workspaces-the-core).
+The search finds each clone with its path and the repository of its `origin` (`FoundClone`), which A4 takes to learn the clones a machine has.
+
 Depends on: A2.
 
 ### A4. Workspaces, the core

@@ -50,7 +50,7 @@ So a command typed in a session knows who asks, and an agent never passes its ow
 | `komrade factory list` | Lists the factories of the fleet, each with its repositories and who works its board. |
 | `komrade factory show <factory>` | One factory: its repositories, its aliases, its hub, its workspaces. |
 | `komrade factory add <name> [--dir <path>] [--repo <url>]... [--alias <a>]... [--hub <machine>]` | Declares a factory, with its directory on this machine, which is made when it is not there. With no `--dir` it is below `[daemon] workspaces_root`. Its repositories are those of the clones in its directory, and those that `--repo` names. Its hub is this machine unless one is named. |
-| `komrade factory set <factory> [--dir <path>] [--repo <url>]... [--alias <a>]... [--board nobody\|<komrade>]` | Changes its directory on this machine, its repositories, its aliases, or who works its board. |
+| `komrade factory set <factory> [--dir <path>] [--repo <url>]... [--alias <a>]... [--no-aliases] [--board nobody\|<komrade>]` | Changes its directory on this machine, its repositories, its aliases, or who works its board. What it names replaces what the factory had; `--no-aliases` takes every alias away. |
 | `komrade factory move <factory> --hub <machine>` | Moves its state to another machine. |
 | `komrade factory rm <factory>` | Removes a factory that has no workspace left. |
 

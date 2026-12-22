@@ -4,6 +4,12 @@ use komrade_control_api::{Feature, Operation, Snapshot};
 
 use crate::{Publisher, SnapshotError};
 
+/// What [`FeatureServer::snapshot`] returns: the live state of a feature `S`, or why there is none.
+///
+/// A feature names its snapshot by this alias, and makes its error with `SnapshotError::Unavailable.into()`, so a
+/// feature that writes its errors without `exn` names no type of `exn`.
+pub type SnapshotResult<S> = exn::Result<Snapshot<S>, SnapshotError>;
+
 /// The three things a feature gives the control server to be mounted.
 ///
 /// | The feature gives | The control server does with it |
@@ -33,9 +39,7 @@ pub trait FeatureServer: Send + Sync + 'static {
     /// The server ends the stream with `1011 Internal Error`.
     fn snapshot(
         &self,
-    ) -> impl Future<
-        Output = exn::Result<Snapshot<<Self::Feature as Feature>::State>, SnapshotError>,
-    > + Send;
+    ) -> impl Future<Output = SnapshotResult<<Self::Feature as Feature>::State>> + Send;
 
     /// Where the feature publishes every change of its live state.
     fn publisher(&self) -> &Publisher<<Self::Feature as Feature>::Change>;

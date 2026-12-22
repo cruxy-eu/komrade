@@ -248,7 +248,7 @@ fn branch_heads(git: &impl GitBackend) -> HashMap<String, BranchHead> {
 }
 
 /// The repository that the `origin` of the clone with the git directory `clone` names.
-fn repository_of(clone: &Path) -> Option<Repository> {
+pub(crate) fn repository_of(clone: &Path) -> Option<Repository> {
     let url =
         komrade_git::command::run_git_at(clone, &["config", "--get", "remote.origin.url"]).ok()?;
     Repository::from_remote_url(&url).ok()

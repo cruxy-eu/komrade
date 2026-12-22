@@ -382,7 +382,7 @@ The hub of a factory keeps its workspaces as resources, on the model of [kiberne
 
 | | |
 |---|---|
-| **Root** | `Factory`, in `komrade_workspaces`. |
+| **Root** | The [fleet directory](fleet.md#the-fleet-directory), `FleetDirectory` in `komrade_fleet`, of which a factory, `Factory`, is an entity. `komrade_workspaces` hears of each factory through the fleet's events. |
 | **Identifier** | Its `FactoryName`. |
 | **Entities** | None. |
 | **Value objects** | Its aliases, each a `FactoryName`; its directory on each machine, in the entry of that machine; its repositories, each a `Repository`, and the default set among them; its hub, a `MachineName`; its board worker, nobody or a `KomradeName`. |

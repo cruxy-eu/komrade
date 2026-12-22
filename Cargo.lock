@@ -5955,11 +5955,16 @@ dependencies = [
  "komrade-session-picker",
  "komrade-store-sqlite",
  "komrade_archive_sqlite",
+ "komrade_control_client",
  "komrade_control_server",
  "komrade_dirs",
  "komrade_events",
+ "komrade_fleet",
+ "komrade_fleet_client",
+ "komrade_fleet_server",
  "komrade_git",
  "komrade_github",
+ "komrade_kernel",
  "komrade_logging",
  "komrade_machine",
  "komrade_pty",
@@ -6076,6 +6081,10 @@ dependencies = [
  "komrade_control_client",
  "komrade_control_server",
  "komrade_events",
+ "komrade_fleet",
+ "komrade_fleet_api",
+ "komrade_fleet_client",
+ "komrade_fleet_server",
  "komrade_git",
  "komrade_github",
  "komrade_kernel",
@@ -6212,6 +6221,7 @@ version = "0.1.0"
 name = "komrade_archive"
 version = "0.1.0"
 dependencies = [
+ "komrade_fleet",
  "komrade_review",
 ]
 
@@ -6222,6 +6232,8 @@ dependencies = [
  "chrono",
  "exn",
  "komrade_archive",
+ "komrade_fleet",
+ "komrade_fleet_conformance",
  "komrade_kernel",
  "komrade_review",
  "serde",
@@ -6304,6 +6316,8 @@ dependencies = [
  "komrade_control_server",
  "komrade_dirs",
  "komrade_events",
+ "komrade_fleet",
+ "komrade_fleet_server",
  "komrade_kernel",
  "komrade_logging",
  "komrade_review",
@@ -6331,6 +6345,59 @@ dependencies = [
  "exn",
  "thiserror 2.0.17",
  "tokio",
+]
+
+[[package]]
+name = "komrade_fleet"
+version = "0.1.0"
+dependencies = [
+ "komrade_kernel",
+ "thiserror 2.0.17",
+]
+
+[[package]]
+name = "komrade_fleet_api"
+version = "0.1.0"
+dependencies = [
+ "komrade_control_api",
+ "komrade_kernel",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.17",
+]
+
+[[package]]
+name = "komrade_fleet_client"
+version = "0.1.0"
+dependencies = [
+ "komrade_control_api",
+ "komrade_control_client",
+ "komrade_fleet_api",
+]
+
+[[package]]
+name = "komrade_fleet_conformance"
+version = "0.1.0"
+dependencies = [
+ "komrade_fleet",
+ "komrade_kernel",
+ "tokio",
+]
+
+[[package]]
+name = "komrade_fleet_server"
+version = "0.1.0"
+dependencies = [
+ "komrade_control_api",
+ "komrade_control_client",
+ "komrade_control_server",
+ "komrade_fleet",
+ "komrade_fleet_api",
+ "komrade_fleet_client",
+ "komrade_kernel",
+ "tempfile",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]

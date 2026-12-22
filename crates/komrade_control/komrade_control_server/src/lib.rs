@@ -69,7 +69,7 @@ pub use error::{
     MountError, MountSubjectError, PingIntervalError, RequestSizeLimitError, SnapshotError,
     StreamBacklogError, SubjectSnapshotError,
 };
-pub use feature::{FeatureServer, Reply};
+pub use feature::{FeatureServer, Reply, SnapshotResult};
 pub use plane::ControlPlane;
 pub use publisher::{Publisher, SubjectPublisher};
 pub use server::{ControlServer, ControlStreams};

@@ -133,6 +133,10 @@ idle_after = "15m"
 # User config only. Default: none
 relay_url = "https://relay.example.com"
 
+# Where `komrade factory add` makes the directory of a factory without --dir.
+# User config only. Default: `factories` in komrade's data directory
+workspaces_root = "~/komrade"
+
 [picker]
 # How many of the sessions, worktrees and tmux sessions opened last
 # `komrade session pick` lists on top. 0 lists none.

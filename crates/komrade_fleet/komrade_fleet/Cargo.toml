@@ -1,0 +1,18 @@
+[package]
+name = "komrade_fleet"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "The fleet directory, sans-IO: the machines of the fleet and the factories declared in it"
+
+[features]
+memory = []
+
+[dependencies]
+komrade_kernel.workspace = true
+thiserror.workspace = true
+
+[package.metadata.komrade]
+io_features = ["memory"]

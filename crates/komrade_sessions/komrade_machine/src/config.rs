@@ -104,6 +104,10 @@ pub const DEFAULT_CONFIG: &str = r#"# Komrade configuration
 # connects to it.
 # relay_url = "https://relay.example.com"
 
+# Where `komrade factory add` makes the directory of a factory without --dir.
+# Read from the user config only.
+# workspaces_root = "~/komrade"
+
 [picker]
 # How many of the sessions and worktrees opened last `komrade session pick`
 # lists on top. 0 lists none.
@@ -233,6 +237,11 @@ pub struct DaemonConfig {
     /// connects to no machine and none connects to it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub relay_url: Option<String>,
+
+    /// Where the directory of a factory is made that is declared with none,
+    /// `~/...` or absolute. Without one it is komrade's own data directory.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspaces_root: Option<String>,
 }
 
 impl DaemonConfig {
@@ -246,6 +255,7 @@ impl Default for DaemonConfig {
         Self {
             idle_after: Self::default_idle_after(),
             relay_url: None,
+            workspaces_root: None,
         }
     }
 }
