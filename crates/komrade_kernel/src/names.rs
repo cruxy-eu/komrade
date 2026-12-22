@@ -1,10 +1,12 @@
-//! The names that an [address](crate::Address) is built from: of a factory, a workspace, a session and a Komrade.
+//! The names that an [address](crate::Address) is built from: of a factory, a folder, a workspace, a session and a
+//! Komrade.
 //!
-//! Each is a name of the grammar of addresses: a lowercase letter, then lowercase letters, digits and `-`,
+//! Each but a folder's is a name of the grammar of addresses: a lowercase letter, then lowercase letters, digits and `-`,
 //! as `komrade`, `fix-inbox`, `claude-2` and `yuri`.
 //! So no name holds the `/` and the `@` that join them, nor the `.` and the `:` that tmux takes from the name of a
 //! tmux session, and each is one segment of a path and of a URL.
-//! Each type checks the same, and says what is wrong in its own words, with an error of its own.
+//! A folder is named after its directory, so its name may also start with a digit and hold a `.`: `0.19`.
+//! Each type says what is wrong in its own words, with an error of its own.
 
 use std::fmt;
 use std::str::FromStr;
@@ -31,7 +33,29 @@ pub enum FactoryNameError {
     Invalid { name: String },
 }
 
-/// What a workspace is called in its factory, as `fix-inbox`: the hub of the factory hands it out, once.
+/// What a folder of a factory is called, as `0.19`: a directory between the factory's and a worktree, which groups
+/// the workspaces in it and is part of their address.
+///
+/// It is named after that directory, so it may start with a digit and hold a `.`.
+/// It never starts with a `.`, so it is no hidden directory, and never `.` or `..`.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct FolderName(String);
+
+/// What can be wrong with a [`FolderName`].
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum FolderNameError {
+    #[error("a folder name is not empty")]
+    Empty,
+    #[error("a folder name is at most {longest} characters: `{name}`", longest = LONGEST)]
+    TooLong { name: String },
+    #[error(
+        "a folder name starts with a lowercase letter or a digit, and goes on with lowercase letters, digits, `-` and `.`: `{name}`"
+    )]
+    Invalid { name: String },
+}
+
+/// What a workspace is called in its folder of its factory, as `fix-inbox`: the hub of the factory hands it out, once.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub struct WorkspaceName(String);
@@ -99,29 +123,42 @@ enum Fault {
     Invalid,
 }
 
-fn check(name: &str) -> Result<(), Fault> {
+/// Which characters a name is of.
+#[derive(Clone, Copy)]
+enum Grammar {
+    /// A lowercase letter, then lowercase letters, digits and `-`.
+    Name,
+    /// A lowercase letter or a digit, then those and `.`.
+    Folder,
+}
+
+fn check(name: &str, grammar: Grammar) -> Result<(), Fault> {
     let Some(first) = name.chars().next() else {
         return Err(Fault::Empty);
     };
     if name.len() > LONGEST {
         return Err(Fault::TooLong);
     }
-    let valid = first.is_ascii_lowercase()
-        && name
-            .chars()
-            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
+    let common = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-';
+    let valid = match grammar {
+        Grammar::Name => first.is_ascii_lowercase() && name.chars().all(common),
+        Grammar::Folder => {
+            (first.is_ascii_lowercase() || first.is_ascii_digit())
+                && name.chars().all(|c| common(c) || c == '.')
+        }
+    };
     if valid { Ok(()) } else { Err(Fault::Invalid) }
 }
 
 /// What every name has besides its check: how it is made, read and written.
 macro_rules! name {
-    ($name:ident, $error:ident) => {
+    ($name:ident, $error:ident, $grammar:expr) => {
         impl $name {
             /// As long as a name may be.
             pub const LONGEST: usize = LONGEST;
 
             pub fn new(name: &str) -> Result<Self, $error> {
-                match check(name) {
+                match check(name, $grammar) {
                     Ok(()) => Ok(Self(name.into())),
                     Err(Fault::Empty) => Err($error::Empty),
                     Err(Fault::TooLong) => Err($error::TooLong { name: name.into() }),
@@ -176,10 +213,11 @@ macro_rules! name {
     };
 }
 
-name!(FactoryName, FactoryNameError);
-name!(WorkspaceName, WorkspaceNameError);
-name!(SessionName, SessionNameError);
-name!(KomradeName, KomradeNameError);
+name!(FactoryName, FactoryNameError, Grammar::Name);
+name!(FolderName, FolderNameError, Grammar::Folder);
+name!(WorkspaceName, WorkspaceNameError, Grammar::Name);
+name!(SessionName, SessionNameError, Grammar::Name);
+name!(KomradeName, KomradeNameError, Grammar::Name);
 
 #[cfg(test)]
 mod tests {
@@ -205,6 +243,20 @@ mod tests {
             assert_eq!(
                 WorkspaceName::new(name),
                 Err(WorkspaceNameError::Invalid { name: name.into() }),
+                "{name:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_folder_may_start_with_a_digit_and_hold_a_dot() {
+        for name in ["0.19", "releases", "2026-q1", "v1.2.x"] {
+            assert_eq!(FolderName::new(name).unwrap(), name);
+        }
+        for name in [".", "..", ".git", "-x", "V1", "a/b", "a_b", "a:b", "a@b"] {
+            assert_eq!(
+                FolderName::new(name),
+                Err(FolderNameError::Invalid { name: name.into() }),
                 "{name:?}"
             );
         }
