@@ -7,6 +7,7 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
+use chrono::DateTime;
 use komrade_kernel::{Address, FactoryName, MachineName, WorkspaceAddress};
 use komrade_workspaces::{
     KeptWorkspaces, Workspace, WorkspaceDir, WorkspaceRepository, WorkspaceStore,
@@ -51,6 +52,7 @@ fn workspace(at: &str, directory: &str) -> Workspace {
             .collect(),
     };
     Workspace {
+        metadata: Workspace::with_worktrees(),
         address: address(at),
         machine: MachineName::new("laptop").expect("a machine name"),
         directory: WorkspaceDir::new(Path::new(directory)).expect("a directory"),
@@ -58,6 +60,7 @@ fn workspace(at: &str, directory: &str) -> Workspace {
             touches("github.com/acme/platform", &["feat/authz", "feat/authz-ui"]),
             touches("gitlab.com/acme/tools/docs", &[]),
         ],
+        archived_at: None,
     }
 }
 
@@ -111,8 +114,13 @@ async fn each_workspace_is_loaded_whole_with_its_factory<T: StoreUnderTest>() {
 async fn saving_again_replaces_a_workspace<T: StoreUnderTest>() {
     let under_test = T::new().await;
     let store = under_test.store();
+    let at = |seconds| DateTime::from_timestamp(seconds, 0).expect("a moment");
+    let mut metadata = Workspace::with_worktrees();
+    metadata.delete(at(2_000_000_000));
     let later = Workspace {
+        metadata,
         repositories: vec![],
+        archived_at: Some(at(1_900_000_000)),
         ..workspace("kp/main", "main")
     };
 

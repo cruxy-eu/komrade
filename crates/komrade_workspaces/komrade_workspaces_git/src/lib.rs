@@ -18,7 +18,7 @@ use komrade_git::{CheckoutKind, GitBackend, GitError, GitoxideBackend};
 use komrade_kernel::{BranchName, Repository};
 use komrade_workspaces::{
     BranchStart, Checkouts, FoundWorktree, IfWorkIsLost, MakeWorktreeError, ReadWorktreeError,
-    RemoveWorktreeError, WorkToLose, WorktreeToMake,
+    RemoveWorktreeError, WorkToLose, WorktreeKind, WorktreeToMake,
 };
 
 /// [`Checkouts`] on this machine's disk.
@@ -97,6 +97,11 @@ fn read(path: &Path) -> Result<FoundWorktree, GitError> {
         branch: git
             .checked_out()?
             .and_then(|branch| BranchName::new(&branch).ok()),
+        kind: if path.join(".git").is_dir() {
+            WorktreeKind::Clone
+        } else {
+            WorktreeKind::Linked
+        },
     })
 }
 
@@ -178,6 +183,9 @@ fn commit_of(clone: &Path, references: &[&str]) -> Option<String> {
 }
 
 fn work_in(path: &Path) -> Result<WorkToLose, ReadWorktreeError> {
+    if path.symlink_metadata().is_err() {
+        return Ok(WorkToLose::default());
+    }
     let work = command::unsaved_work(path).map_err(|error| ReadWorktreeError {
         path: path.into(),
         reason: error.to_string(),

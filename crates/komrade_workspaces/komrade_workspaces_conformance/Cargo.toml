@@ -8,6 +8,7 @@ rust-version.workspace = true
 description = "What every store of workspaces does, as one check"
 
 [dependencies]
+chrono.workspace = true
 komrade_kernel.workspace = true
 komrade_workspaces.workspace = true
 

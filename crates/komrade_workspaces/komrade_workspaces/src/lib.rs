@@ -15,7 +15,7 @@
 //! | [`Checkouts`] | The worktrees of this machine: the contract, which finds, makes and removes them. |
 //!
 //! Nothing is adopted by itself: a discovered worktree becomes a workspace when I ask for it.
-//! Starting, archiving and removing a workspace are not built yet.
+//! Starting a workspace is not built yet.
 //!
 //! Behind the feature `memory`: the stores in memory, for tests and for `komrade-dev`.
 
@@ -26,15 +26,19 @@ mod memory;
 mod workspace;
 mod workspaces;
 
+/// The metadata of a [`Workspace`], for whoever keeps one.
+pub use kibernetika_apimachinery::{Finalizer, ObjectMeta};
+
 pub use contracts::{
     BranchStart, Checkouts, IfWorkIsLost, KeptWorkspaces, MakeWorktreeError, ReadWorktreeError,
-    RemoveWorktreeError, WorkToLose, WorkspaceStore, WorkspaceStoreError, WorkspaceStores,
+    RemoveWorktreeError, WorkAt, WorkToLose, WorkspaceStore, WorkspaceStoreError, WorkspaceStores,
     WorktreeToMake,
 };
-pub use discovered::{Discovered, FoundWorktree};
+pub use discovered::{Discovered, FoundWorktree, WorktreeKind};
 #[cfg(feature = "memory")]
 pub use memory::{MemoryWorkspaceStore, MemoryWorkspaceStores};
-pub use workspace::{Workspace, WorkspaceDir, WorkspaceDirError, WorkspaceRepository};
+pub use workspace::{WORKTREES, Workspace, WorkspaceDir, WorkspaceDirError, WorkspaceRepository};
 pub use workspaces::{
-    AdoptError, Answer, HubFactory, Input, Output, Request, RequestId, Workspaces, WorkspacesEvent,
+    AdoptError, Answer, End, EndWorkspaceError, HubFactory, Input, Output, Request, RequestId,
+    Workspaces, WorkspacesEvent,
 };

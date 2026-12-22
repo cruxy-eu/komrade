@@ -5,8 +5,9 @@
 
 use std::path::Path;
 
+use chrono::{DateTime, Utc};
 use komrade_kernel::{Address, BranchName, MachineName, Repository, WorkspaceAddress};
-use komrade_workspaces::{Workspace, WorkspaceDir, WorkspaceRepository};
+use komrade_workspaces::{Finalizer, ObjectMeta, Workspace, WorkspaceDir, WorkspaceRepository};
 use serde::{Deserialize, Serialize};
 
 /// What is kept is no workspace that this build reads, or a workspace could not be written.
@@ -29,6 +30,14 @@ pub(crate) fn write(workspace: &Workspace) -> Result<String, KeptWorkspaceError>
         .to_str()
         .ok_or_else(|| error("its directory is not UTF-8".into()))?;
     let document = KeptWorkspace {
+        deletion_requested_at: workspace.metadata.deletion_timestamp,
+        finalizers: workspace
+            .metadata
+            .finalizers
+            .iter()
+            .map(ToString::to_string)
+            .collect(),
+        archived_at: workspace.archived_at,
         machine: workspace.machine.to_string(),
         directory: directory.to_owned(),
         repositories: workspace
@@ -88,6 +97,15 @@ pub(crate) fn read(
         })
         .collect::<Result<_, _>>()?;
     Ok(Workspace {
+        metadata: ObjectMeta {
+            deletion_timestamp: document.deletion_requested_at,
+            finalizers: document
+                .finalizers
+                .into_iter()
+                .map(Finalizer::new)
+                .collect(),
+        },
+        archived_at: document.archived_at,
         address,
         machine: MachineName::new(&document.machine).map_err(|failed| error(failed.to_string()))?,
         directory: WorkspaceDir::new(Path::new(&document.directory))
@@ -98,6 +116,11 @@ pub(crate) fn read(
 
 #[derive(Serialize, Deserialize)]
 struct KeptWorkspace {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    deletion_requested_at: Option<DateTime<Utc>>,
+    finalizers: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    archived_at: Option<DateTime<Utc>>,
     machine: String,
     directory: String,
     repositories: Vec<KeptRepository>,
@@ -117,6 +140,9 @@ mod tests {
 
     fn document() -> Value {
         json!({
+            "deletion_requested_at": "2026-12-22T10:00:00Z",
+            "finalizers": ["komrade.io/worktrees"],
+            "archived_at": "2026-12-21T10:00:00Z",
             "machine": "laptop",
             "directory": "0.19/feat_authz",
             "repositories": [
