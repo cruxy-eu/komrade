@@ -3,8 +3,8 @@ use std::path::Path;
 use std::sync::Arc;
 
 use komrade_pty::{
-    AliveError, AnnounceError, AttachError, KillError, Pty, PtyName, PtyWindow, WindowError,
-    WindowState,
+    AliveError, AnnounceError, AttachError, KillError, Pty, PtyName, PtyWindow, RenameError,
+    WindowError, WindowState,
 };
 
 use crate::client::{Client, Execute, Operations};
@@ -142,6 +142,15 @@ impl<C: Context + 'static> Pty for TmuxPty<C> {
                 .execute()
                 .map_err(|_| AnnounceError::Failed)?;
         }
+        Ok(())
+    }
+
+    fn rename(&self, to: &PtyName) -> exn::Result<(), RenameError> {
+        self.client()
+            .rename_session(to.as_str())
+            .target(&exact(&self.name))
+            .execute()
+            .map_err(|_| RenameError::Failed(to.clone()))?;
         Ok(())
     }
 
@@ -319,6 +328,16 @@ mod tests {
                     " slogan"
                 ],
             ]
+        );
+    }
+
+    #[test]
+    fn rename_names_the_exact_session() {
+        let pty = mock_pty();
+        pty.rename(&PtyName::new("komrade/fix/claude")).unwrap();
+        assert_eq!(
+            last_args(&pty),
+            vec!["rename-session", "-t", "=fix-login", "komrade/fix/claude"]
         );
     }
 

@@ -73,6 +73,12 @@ A session lives in one of three places, and its place never changes, but for one
 - **A session names its place, and reads nothing of it.**
   It holds the name of its workspace or of its Komrade, and its directory.
   `sessions` never asks the feature `workspaces` or the feature `komrades` anything: the host routes what they tell each other.
+- **Its place follows from its directory when it is not kept.**
+  The host tells `sessions` which directory is which place, and a session in one of them, or below it, has that place.
+  An older komrade drops the place and the name of a session when it writes the record again: the place comes back from the directory, and the name from the name of its tmux session.
+- **A session that comes along when a worktree is adopted keeps the name of its running tmux session until its terminal is started again.**
+  Tom decided it on 2026-12-22.
+  Its tmux session is then named after its place, as any other of that workspace: `fix-inbox` becomes `komrade/fix-inbox/terminal`, with a number when that is taken.
 - **A session of a workspace is listed under it**, in HQ, in the picker and in the CLI.
 - **A home session is the Komrade's own.**
   Its wakes run there, one after the other: see [its home session](komrades.md#its-home-session).
@@ -118,6 +124,7 @@ Removing the session I am in drops me there, so my terminal stays open: see [rem
 
 - **A tmux session that I started by hand in a workspace's directory is a session of that workspace.**
   komrade started no agent in it, so it is a terminal until I start one there with `komrade agent <cli>`.
+  The live state lists it with its place and with no ID, because komrade keeps nothing of it: `open-session` cannot open it yet.
 - **A home session is listed with its Komrade**, in the place Komrades of HQ.
 
 ## Agent
@@ -189,17 +196,26 @@ Its crates are `komrade_sessions_api`, `komrade_sessions_server` and `komrade_se
 | It serves | As | Built |
 |---|---|---|
 | Opening a session in my terminal | The operation `open-session`. | Yes. |
-| Starting a session in a place and a directory, with an agent or with none | `start-session` | Not yet. |
-| Ending one, renaming one | `end-session`, `rename-session` | Not yet. |
+| Starting a session in a place and a directory, with an agent or with none | `start-session` | Yes, with no agent. |
+| Ending one, renaming one | `end-session`, `rename-session` | Yes. |
 | Starting an agent in a session | `start-agent` | Not yet. |
 | Naming the main session of a workspace | `set-main-session` | Not yet. |
 | What a hook reports | `report`, from `komrade hook`, with the session's token | Not yet. |
 | What is on the screen of a session | `read-session` | Not yet. |
-| The sessions of the machine, each with its place, its name, whether it is live, its agent and its status | Its live state, followed. | Not yet: its snapshot is `{}`. |
+| The sessions of the machine, each with its place, its name, whether it is live, its agent and its status | Its live state, followed. | Yes, without the agent and the status. |
 | The terminal of one session | The subject `terminal`. | Not yet. |
 
 The names of the operations are not final.
-`open-session` is described in [the control plane](../architecture/control-plane.md#sessions).
+Those that are built are described in [the control plane](../architecture/control-plane.md#sessions).
+
+- **`start-session` starts a session in a directory that is there**, and makes no worktree.
+  `komrade session start` still makes a worktree for a prompt, as before.
+- **`end-session` leaves the directory.**
+  `komrade session rm` still removes the worktree that was made for the session, and leaves a directory that the session was handed.
+- **What the CLI, the picker or a hand on tmux did without the daemon is noticed by looking.**
+  Nothing tells the daemon of it, so it reads the records and lists the tmux sessions while someone follows: when they start, after each operation, and every five seconds.
+  That costs one short `tmux` process and the reading of the records each time, and such a change is seen five seconds late at most.
+  While nobody follows, nothing runs, and looking is no activity of the daemon: an idle daemon stays idle.
 
 - **It names no other feature.**
   What it tells, it tells as [events](../architecture/events.md): a session started, a session ended, the status of a session changed, and the sessions of this machine changed.

@@ -121,7 +121,7 @@ impl Control {
         Ok(self)
     }
 
-    /// The same control plane, which also mounts the sessions over `sessions`: opening a session.
+    /// The same control plane, which also mounts the sessions over `sessions`.
     ///
     /// The sessions state no event yet, so nothing of them goes on the bus.
     ///
@@ -471,6 +471,38 @@ mod tests {
     struct Opening;
 
     impl SessionsContext for Opening {
+        async fn list(
+            &self,
+        ) -> Result<komrade_sessions_api::SessionList, komrade_sessions_server::ListSessionsError>
+        {
+            Ok(komrade_sessions_api::SessionList::default())
+        }
+
+        async fn start(
+            &self,
+            _: komrade_sessions_api::StartSession,
+        ) -> Result<komrade_sessions_api::Session, komrade_sessions_api::StartSessionError>
+        {
+            Err(komrade_sessions_api::StartSessionError::NotStarted {
+                reason: "these sessions are only opened".to_owned(),
+            })
+        }
+
+        async fn rename(
+            &self,
+            _: komrade_sessions_api::RenameSession,
+        ) -> Result<komrade_sessions_api::Session, komrade_sessions_api::RenameSessionError>
+        {
+            Err(komrade_sessions_api::RenameSessionError::UnknownSession)
+        }
+
+        async fn end(
+            &self,
+            _: komrade_kernel::SessionId,
+        ) -> Result<komrade_sessions_api::Session, komrade_sessions_api::EndSessionError> {
+            Err(komrade_sessions_api::EndSessionError::UnknownSession)
+        }
+
         async fn open(
             &self,
             _: komrade_kernel::SessionId,

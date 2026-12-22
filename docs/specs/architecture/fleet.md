@@ -90,6 +90,7 @@ A session is a tmux session with my shell, in the directory of its [place](../do
   Two panes of HQ then never fight over one tmux session's current window.
   Tom decided it on 2026-12-11: see [settled](../open-questions.md#by-tom-on-2026-12-11).
 - **A tmux session that komrade starts says what it is**, in its options: its place, the factory and the workspace or the Komrade, and the session's name.
+  Today it says its directory alone.
   Its name is only what it is listed as.
   This replaces `@komrade_worktree`, which named a directory.
 - **The session keeps running while I am elsewhere**, detached or disconnected, and with no daemon running.

@@ -123,7 +123,7 @@ fn at_risk<C: Context>(
     run: &Run<'_, C>,
     session: &Session,
 ) -> Result<AtRisk, StopSessionError> {
-    if run.sessions.state_of(session) == TerminalState::Gone {
+    if !session.made_worktree() || run.sessions.state_of(session) == TerminalState::Gone {
         return Ok(AtRisk {
             uncommitted_changes: false,
             unpushed_commits: false,

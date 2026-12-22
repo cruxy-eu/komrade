@@ -4,17 +4,15 @@ use komrade_kernel::{KomradeName, SessionName, WorkspaceAddress};
 
 use crate::terminal::TerminalName;
 
-/// Where a session lives. Its place never changes.
-///
-/// Step A5 hands each session its place and its name in it; until then every session is a free one, named by its
-/// terminal.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+/// Where a session lives. Its place never changes, but from none to a workspace, when its directory is adopted.
+#[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Place {
     /// In a workspace of a factory: `claude@komrade/fix-inbox`, or `claude@kp/0.19/main` in a folder.
     Workspace { workspace: WorkspaceAddress },
     /// In the home of a Komrade: `yuri`.
     Home { komrade: KomradeName },
     /// In a plain directory, of no workspace and no Komrade: `notes`.
+    #[default]
     Free,
 }
 
@@ -36,6 +34,14 @@ impl Place {
             Place::Home { komrade } => TerminalName::new(format!("{komrade}/{name}")),
             Place::Free => TerminalName::new(name.as_str()),
         }
+    }
+
+    /// The name of the session here whose terminal is `terminal`, or `None` for a terminal that no name here gives.
+    pub fn name_of(&self, terminal: &TerminalName) -> Option<SessionName> {
+        let last = terminal.as_str().rsplit('/').next()?;
+        SessionName::new(last)
+            .ok()
+            .filter(|name| self.terminal_of(name) == *terminal)
     }
 }
 
@@ -88,6 +94,19 @@ mod tests {
             place.terminal_of(&name("yuri")),
             TerminalName::new("yuri/yuri")
         );
+    }
+
+    #[test]
+    fn a_name_is_read_back_from_the_terminal_that_it_gives_and_from_no_other() {
+        let main = workspace("kp", &["0.19"], "main");
+
+        assert_eq!(
+            main.name_of(&TerminalName::new("kp/0_19/main/claude")),
+            Some(name("claude"))
+        );
+        assert_eq!(main.name_of(&TerminalName::new("main")), None);
+        assert_eq!(main.name_of(&TerminalName::new("kp/main/claude")), None);
+        assert_eq!(Place::Free.name_of(&TerminalName::new("Notes")), None);
     }
 
     #[test]

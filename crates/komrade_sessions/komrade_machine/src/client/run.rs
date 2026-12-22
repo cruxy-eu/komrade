@@ -40,9 +40,21 @@ impl<'a, C: Context> Run<'a, C> {
             .filter(|session| !session.path.exists())
             .map(|session| session.path.clone())
             .collect();
+        let resolved = sessions
+            .records()
+            .iter()
+            .filter_map(|session| {
+                let resolved = session.path.canonicalize().ok()?;
+                (resolved != session.path).then(|| (session.path.clone(), resolved))
+            })
+            .collect();
         sessions.handle(
             Input::Seen {
-                sight: Sight { live, gone },
+                sight: Sight {
+                    live,
+                    gone,
+                    resolved,
+                },
             },
             Utc::now(),
         );
@@ -99,6 +111,10 @@ impl<'a, C: Context> Run<'a, C> {
                 Output::Show { ticket, name, how } => Input::Shown {
                     ticket,
                     result: terminals.show(&name, how).await,
+                },
+                Output::Rename { ticket, from, to } => Input::Renamed {
+                    ticket,
+                    result: terminals.rename(&from, &to).await,
                 },
                 Output::End { ticket, name } => {
                     let result = terminals.end(&name).await;

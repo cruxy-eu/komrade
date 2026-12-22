@@ -165,7 +165,7 @@ pub(in crate::client) async fn remove<C: Context>(
     if_work_is_lost: IfWorkIsLost,
     caller: Caller,
 ) -> Result<RemoveSessionOutput, RemoveSessionError> {
-    if run.sessions.state_of(&session) != TerminalState::Gone {
+    if session.made_worktree() && run.sessions.state_of(&session) != TerminalState::Gone {
         remove_worktree(ctx, &session, if_work_is_lost)?;
     }
 

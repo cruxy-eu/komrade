@@ -260,7 +260,11 @@ Delivers:
 - `komrade_machine` starts a session in a directory it is handed, next to making a worktree for one as today: the worktrees of a workspace come from `komrade_workspaces_git`.
 - `komrade-dev` seeds factories, workspaces and sessions.
 
-Built so far: `komrade_daemon` has its name.
+Built so far:
+
+- `komrade_daemon` has its name.
+- The feature `sessions` has its live state, and starts, renames and ends a session, each with its place and its name, in a directory that `komrade_machine` is handed.
+  Which directory is which place is handed in by the host, which nothing does until the workspaces are mounted: until then a session has the place it was started with, or none.
 
 Depends on: A4 and A4b.
 

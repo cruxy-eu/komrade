@@ -463,6 +463,36 @@ struct Opening {
 }
 
 impl SessionsContext for Opening {
+    async fn list(
+        &self,
+    ) -> Result<komrade_sessions_client::SessionList, komrade_sessions_server::ListSessionsError>
+    {
+        Ok(komrade_sessions_client::SessionList::default())
+    }
+
+    async fn start(
+        &self,
+        _: komrade_sessions_client::StartSession,
+    ) -> Result<komrade_sessions_client::Session, komrade_sessions_client::StartSessionError> {
+        Err(komrade_sessions_client::StartSessionError::NotStarted {
+            reason: "these sessions are only opened".to_owned(),
+        })
+    }
+
+    async fn rename(
+        &self,
+        _: komrade_sessions_client::RenameSession,
+    ) -> Result<komrade_sessions_client::Session, komrade_sessions_client::RenameSessionError> {
+        Err(komrade_sessions_client::RenameSessionError::UnknownSession)
+    }
+
+    async fn end(
+        &self,
+        _: komrade_kernel::SessionId,
+    ) -> Result<komrade_sessions_client::Session, komrade_sessions_client::EndSessionError> {
+        Err(komrade_sessions_client::EndSessionError::UnknownSession)
+    }
+
     async fn open(&self, id: SessionId) -> Result<Opened, OpenSessionError> {
         let _ = self.opened.send(id);
         Ok(Opened::Shown)

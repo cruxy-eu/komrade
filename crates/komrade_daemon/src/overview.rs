@@ -98,7 +98,8 @@ impl CoreOverview {
         let session = &entry.session;
         WorkspaceWorktree {
             path: Self::session_path(entry),
-            branch: (!session.is_stale()).then(|| session.branch.clone()),
+            branch: (session.made_worktree() && !session.is_stale())
+                .then(|| session.branch.clone()),
             shell_live: false,
             build_dirs: None,
             repository: None,

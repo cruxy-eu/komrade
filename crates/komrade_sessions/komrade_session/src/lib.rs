@@ -21,10 +21,11 @@ mod sessions;
 mod terminal;
 
 pub use contracts::{
-    AnnounceError, EndTerminalError, ListTerminalsError, Runs, SendClientsError, SessionStore,
-    SessionStoreError, Show, ShowTerminalError, StartTerminal, StartTerminalError, Terminals,
+    AnnounceError, EndTerminalError, ListTerminalsError, RenameTerminalError, Runs,
+    SendClientsError, SessionStore, SessionStoreError, Show, ShowTerminalError, StartTerminal,
+    StartTerminalError, Terminals,
 };
-pub use komrade_kernel::SessionId;
+pub use komrade_kernel::{SessionId, SessionName};
 pub use lobby::{Bulletin, Lobby, Shift};
 pub use matcher::SessionMatch;
 #[cfg(feature = "memory")]
@@ -33,8 +34,9 @@ pub use owner::Owner;
 pub use place::Place;
 pub use session::{Session, SessionBuilder};
 pub use sessions::{
-    Answer, Caller, EndSessionError, EnterLobby, FindSessionError, ForgetSessionsError, Input,
-    LiveTerminals, OpenSessionError, Opened, OrphanSessionError, Output, RefusedRequest, Request,
-    Sessions, SessionsEvent, Sight, StartSession, StartSessionError, TerminalState, Ticket,
+    Answer, Called, Caller, EndSessionError, EnterLobby, FindSessionError, ForgetSessionsError,
+    FoundTerminal, Input, LiveTerminals, OpenSessionError, Opened, OrphanSessionError, Output,
+    RefusedRequest, RenameSessionError, Request, Sessions, SessionsEvent, Sight, StartSession,
+    StartSessionError, TerminalState, Ticket,
 };
 pub use terminal::TerminalName;

@@ -9,7 +9,7 @@ pub use name::PtyName;
 
 use exn::Result;
 use std::fmt::Debug;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use thiserror::Error;
 
 #[derive(Error, Debug)]
@@ -40,6 +40,12 @@ pub enum AttachError {
     Failed,
     #[error("the backend cannot switch clients")]
     Unsupported,
+}
+
+#[derive(Error, Debug)]
+pub enum RenameError {
+    #[error("failed to rename the session to '{0}'")]
+    Failed(PtyName),
 }
 
 #[derive(Error, Debug)]
@@ -88,6 +94,14 @@ pub enum WindowState {
     Exited(i32),
 }
 
+/// A PTY session that is alive.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AlivePty {
+    pub name: PtyName,
+    /// The directory it belongs to: the one it was started for, or else the one it was started in.
+    pub directory: PathBuf,
+}
+
 /// Factory for creating and reconnecting to PTY sessions.
 pub trait PtyBackend: Debug + Send + Sync {
     type Pty: Pty;
@@ -102,8 +116,8 @@ pub trait PtyBackend: Debug + Send + Sync {
     /// Reconnect to an existing PTY session by name.
     fn connect(&self, name: &PtyName) -> Result<Self::Pty, ConnectError>;
 
-    /// The names of the PTY sessions that are alive, whoever started them.
-    fn names(&self) -> Result<Vec<PtyName>, ConnectError>;
+    /// The PTY sessions that are alive, whoever started them.
+    fn alive(&self) -> Result<Vec<AlivePty>, ConnectError>;
 
     /// Reconnect to the PTY session that belongs to the directory `dir`,
     /// whatever it is called: the one started for it, or else one that was
@@ -131,6 +145,9 @@ pub trait Pty: Debug {
     /// in place of what it showed. Backends without a status line return
     /// [`AnnounceError::Unsupported`].
     fn announce(&self, lines: &[String]) -> Result<(), AnnounceError>;
+
+    /// Call this session `to`. What runs in it and the clients that show it stay. This handle has the old name.
+    fn rename(&self, to: &PtyName) -> Result<(), RenameError>;
 
     /// Check if the process is still alive.
     fn is_alive(&self) -> Result<bool, AliveError>;

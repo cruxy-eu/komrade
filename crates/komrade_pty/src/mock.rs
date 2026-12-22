@@ -1,6 +1,6 @@
 use crate::{
-    AliveError, AnnounceError, AttachError, ConnectError, KillError, Pty, PtyBackend, PtyName,
-    PtyWindow, SpawnError, WindowError, WindowState,
+    AliveError, AlivePty, AnnounceError, AttachError, ConnectError, KillError, Pty, PtyBackend,
+    PtyName, PtyWindow, RenameError, SpawnError, WindowError, WindowState,
 };
 use exn::{Result, bail};
 use std::collections::{HashMap, HashSet};
@@ -38,6 +38,10 @@ pub enum MockPtyCall {
     Announce {
         name: PtyName,
         lines: Vec<String>,
+    },
+    Rename {
+        name: PtyName,
+        to: PtyName,
     },
     IsAlive {
         name: PtyName,
@@ -273,8 +277,22 @@ impl PtyBackend for MockPtyBackend {
         Ok(self.handle(name))
     }
 
-    fn names(&self) -> Result<Vec<PtyName>, ConnectError> {
-        Ok(self.inner.lock().unwrap().alive.iter().cloned().collect())
+    /// A session that was only marked alive belongs to no directory: its path is empty.
+    fn alive(&self) -> Result<Vec<AlivePty>, ConnectError> {
+        let inner = self.inner.lock().unwrap();
+        Ok(inner
+            .alive
+            .iter()
+            .map(|name| AlivePty {
+                name: name.clone(),
+                directory: inner
+                    .dirs
+                    .iter()
+                    .find(|(_, of)| *of == name)
+                    .map(|(directory, _)| directory.clone())
+                    .unwrap_or_default(),
+            })
+            .collect())
     }
 
     fn connect_at(&self, dir: &Path) -> Result<MockPty, ConnectError> {
@@ -332,6 +350,27 @@ impl Pty for MockPty {
             name: self.name.clone(),
             lines: lines.to_vec(),
         });
+        Ok(())
+    }
+
+    fn rename(&self, to: &PtyName) -> Result<(), RenameError> {
+        self.record(MockPtyCall::Rename {
+            name: self.name.clone(),
+            to: to.clone(),
+        });
+        let mut inner = self.inner.lock().unwrap();
+        if inner.alive.contains(to) || !inner.alive.remove(&self.name) {
+            bail!(RenameError::Failed(to.clone()));
+        }
+        inner.alive.insert(to.clone());
+        for name in inner.dirs.values_mut() {
+            if *name == self.name {
+                *name = to.clone();
+            }
+        }
+        if let Some(windows) = inner.windows.remove(&self.name) {
+            inner.windows.insert(to.clone(), windows);
+        }
         Ok(())
     }
 
@@ -458,6 +497,22 @@ mod tests {
         assert!(mock.connect_at(Path::new("/git/herdr/main")).is_err());
         found.kill().unwrap();
         assert!(mock.connect_at(Path::new("/git/komrade/main")).is_err());
+    }
+
+    #[test]
+    fn a_renamed_session_is_alive_under_its_new_name_in_the_same_directory() {
+        let backend = MockPtyBackend::new().with_alive_at("/work/fix", "fix");
+        let pty = backend.connect(&PtyName::new("fix")).unwrap();
+
+        pty.rename(&PtyName::new("komrade/fix/claude")).unwrap();
+
+        assert_eq!(
+            backend.alive().unwrap(),
+            [AlivePty {
+                name: PtyName::new("komrade/fix/claude"),
+                directory: PathBuf::from("/work/fix"),
+            }]
+        );
     }
 
     #[test]

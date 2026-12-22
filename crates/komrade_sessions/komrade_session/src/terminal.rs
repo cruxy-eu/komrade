@@ -1,6 +1,6 @@
 //! What a terminal is called, and the names that the sessions hand out.
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::fmt;
 use std::path::Path;
 
@@ -32,13 +32,13 @@ impl TerminalName {
 
     /// This name, or the first of `<name>-2`, `<name>-3`, … that is not `taken`:
     /// another repository may have a worktree of the same name.
-    pub fn free_among(&self, taken: &BTreeSet<TerminalName>) -> Self {
-        if !taken.contains(self) {
+    pub fn free_among<T>(&self, taken: &BTreeMap<TerminalName, T>) -> Self {
+        if !taken.contains_key(self) {
             return self.clone();
         }
         (2..)
             .map(|suffix| Self(format!("{}-{suffix}", self.0)))
-            .find(|name| !taken.contains(name))
+            .find(|name| !taken.contains_key(name))
             .expect("a finite set leaves a suffix free")
     }
 }
@@ -85,14 +85,14 @@ mod tests {
     fn a_name_that_is_free_is_kept() {
         let name = TerminalName::new("fix-login");
 
-        assert_eq!(name.free_among(&BTreeSet::new()), name);
+        assert_eq!(name.free_among(&BTreeMap::<_, ()>::new()), name);
     }
 
     #[test]
     fn a_name_that_is_taken_gets_the_first_free_number() {
-        let taken = BTreeSet::from([
-            TerminalName::new("fix-login"),
-            TerminalName::new("fix-login-2"),
+        let taken = BTreeMap::from([
+            (TerminalName::new("fix-login"), ()),
+            (TerminalName::new("fix-login-2"), ()),
         ]);
 
         assert_eq!(
