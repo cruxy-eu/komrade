@@ -205,6 +205,7 @@ mod tests {
             ("", RepositoryError::Empty),
             ("example.com/widgets", RepositoryError::NoOwner),
             ("example.com/acme/..", RepositoryError::NoOwner),
+            ("example.com/../../widgets", RepositoryError::NoOwner),
             ("/acme/widgets", RepositoryError::NoHost),
             ("example.com/acme/my widgets", RepositoryError::HasSpace),
             ("token@example.com/acme/widgets", RepositoryError::Reserved),

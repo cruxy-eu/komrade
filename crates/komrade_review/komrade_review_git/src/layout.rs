@@ -69,13 +69,9 @@ mod tests {
     }
 
     #[test]
-    fn a_repository_whose_name_leaves_the_directory_has_no_clone() {
+    fn a_repository_whose_host_leaves_the_directory_has_no_clone() {
         let directory = Path::new("/data/review/clones");
 
-        assert_eq!(
-            clone_path(directory, &repository("example.com/../../widgets")),
-            None
-        );
         assert_eq!(clone_path(directory, &repository("../acme/widgets")), None);
     }
 
