@@ -104,12 +104,7 @@ impl Workspaces {
     ///
     /// Its work is read again first, and lost only when that was asked for and each worktree is still the workspace's.
     fn ending_again(&self, workspace: &Workspace) -> Result<Ending, EndWorkspaceError> {
-        let how =
-            if workspace.archived_at.is_some() && workspace.metadata.deletion_timestamp.is_none() {
-                End::Archive
-            } else {
-                End::Remove
-            };
+        let how = workspace.how_it_ends().unwrap_or(End::Remove);
         let if_work_is_lost = match workspace.unfinished {
             Some(Unfinished::Ending { if_work_is_lost }) => if_work_is_lost,
             Some(Unfinished::Making) | None => IfWorkIsLost::Refuse,

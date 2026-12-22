@@ -24,8 +24,11 @@ fn now() -> DateTime<Utc> {
     DateTime::from_timestamp(1_900_000_000, 0).expect("a moment")
 }
 
+/// What follows from `input`, but for the tree, which `tests/tree.rs` looks at.
 fn hears(hub: &mut Workspaces, input: Input) -> Vec<Output> {
-    hub.handle(input, now())
+    let mut outputs = hub.handle(input, now());
+    outputs.retain(|output| !matches!(output, Output::Emit(WorkspacesEvent::TreeStated { .. })));
+    outputs
 }
 
 fn kp() -> FactoryName {
@@ -114,6 +117,7 @@ fn starts(kept: &[Workspace]) -> Workspaces {
     let mut hub = Workspaces::new(laptop(), BranchNaming::default());
     let factory = HubFactory {
         name: kp(),
+        aliases: BTreeSet::new(),
         directory: Some("/git/kp".into()),
         repositories: BTreeSet::new(),
         default_repositories: BTreeSet::new(),

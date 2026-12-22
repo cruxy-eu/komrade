@@ -11,6 +11,7 @@
 //! | [`Request`], [`Answer`] | What a client asks, and what it is answered. |
 //! | [`StartWorkspace`], [`BranchNaming`] | A workspace that is asked for, and how its branch is named after its prompt. |
 //! | [`WorkspacesEvent`] | What happened to a workspace, for the composition root to route. |
+//! | [`Tree`] | Everything that is known of them, whole: stated each time it is another one. |
 //! | [`FoundWorktree`], [`Discovered`] | A worktree on this machine, and one below the directory of a factory that no workspace has. |
 //! | [`WorkspaceStore`], [`WorkspaceStores`] | Where workspaces are kept: the contract, and every store of the feature as one trait. |
 //! | [`Checkouts`] | The worktrees of this machine: the contract, which finds, makes and removes them, and makes the clones they share. |
@@ -27,6 +28,7 @@ mod discovered;
 #[cfg(feature = "memory")]
 mod memory;
 mod naming;
+mod tree;
 mod workspace;
 mod workspaces;
 
@@ -42,6 +44,7 @@ pub use discovered::{Discovered, FoundBareClone, FoundCheckouts, FoundWorktree, 
 #[cfg(feature = "memory")]
 pub use memory::{MemoryWorkspaceStore, MemoryWorkspaceStores};
 pub use naming::{BranchNaming, PromptWords};
+pub use tree::{Contents, FactoryStatus, FactoryTree, Folder, ListedWorkspace, Tree};
 pub use workspace::{
     FirstSession, Placement, Unfinished, WORKTREES, Workspace, WorkspaceDir, WorkspaceDirError,
     WorkspaceRepository,

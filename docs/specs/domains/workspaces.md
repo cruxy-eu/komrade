@@ -358,7 +358,8 @@ What it began is kept before it touches the first one, and the daemon that start
 - **A git that outlives its daemon is left to end.**
   The workspace is reported as not finished, and the next start of the daemon tries it again.
 - **A worktree on which git did not write the branch yet is reported and stays**, because nothing says whose it is.
-- **What cannot be finished is said once, with the reason**, and holds up no other workspace.
+- **What cannot be finished holds up no other workspace, and says why.**
+  The workspace shows the reason of the last try, until it is finished, is tried again, or the daemon starts again: the reason is not kept.
   It stays unfinished, and the next start of the daemon tries it once more.
   Meanwhile I can archive or remove the workspace, which leaves what is in the way where it is.
 - **A worktree that I delete by hand does not come back.**
@@ -369,6 +370,19 @@ What it began is kept before it touches the first one, and the daemon that start
   It does not when I locked it, when it was on another branch, or when git still has staged changes or clones of submodules of it: then komrade says so.
   One that I moved out of the directory of the factory without git's `worktree move` is forgotten too: its files stay, and are no worktree any more.
 - **A workspace that was kept before komrade kept this counts as finished**, unless its removal had begun: that is finished as one that was not forced.
+
+### What a client is shown
+
+The live state of `workspaces` is the tree of every factory: its folders, and in each its workspaces with the worktrees that were found of them, and its discovered worktrees.
+
+- **An archived workspace is in it, and says since when**, because its name stays taken and its record stays.
+  A client leaves it out of its list, unless I ask for it.
+- **A worktree at the place of an archived workspace is not that workspace's.**
+  I made it since, so it is discovered, and removing the archived workspace leaves it alone.
+- **A factory says whether what is listed is everything.**
+  Until its workspaces were read and its directory was searched, nothing in it is started, adopted or removed.
+
+The operations and the form are in [the control plane](../architecture/control-plane.md#workspaces-on-the-control-plane).
 
 ## Worktree
 

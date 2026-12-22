@@ -50,6 +50,7 @@ pub struct StartWorkspace {
 pub enum StartWorkspaceError {
     #[error("there is no factory `{factory}`")]
     NoFactory { factory: FactoryName },
+    /// Or its directory was not searched yet.
     #[error("the workspaces of the factory `{factory}` are still being read")]
     NotLoaded { factory: FactoryName },
     #[error("the workspaces of the factory `{factory}` are not known: {error}")]
@@ -500,6 +501,10 @@ impl Workspaces {
             Kept::Unavailable { error } => Err(StartWorkspaceError::Unavailable {
                 factory: name.clone(),
                 error: error.clone(),
+            }),
+            // A clone that was not found yet would be made once more.
+            Kept::Loaded { .. } if !factory.is_searched => Err(StartWorkspaceError::NotLoaded {
+                factory: name.clone(),
             }),
             Kept::Loaded {
                 workspaces,
