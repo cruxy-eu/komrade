@@ -276,6 +276,7 @@ The hub of a workspace's factory keeps what I said and what komrade decided abou
 | Mission and dispatch | The [mission](orchestration.md#mission) and the [dispatch](orchestration.md#dispatch) that made it, when one did. |
 | Parent | Its parent workspace, when it has one. |
 | First session | What its first session is started with: an agent CLI, a model and a brief, or my shell alone. |
+| Unfinished | What its machine began and did not finish: making its worktrees, or removing them, and whether that was forced. See [what was cut off](#what-was-cut-off). |
 
 Its sessions are not kept here: the machine that runs them keeps them, for the feature [`sessions`](sessions.md).
 The names of removed workspaces are kept too, so that none is handed out again.
@@ -314,6 +315,24 @@ stateDiagram-v2
   Forced, it goes ahead.
 - **A machine that does not answer cannot remove what it holds.**
   The workspace stays as it was, greyed, until its machine is back.
+
+### What was cut off
+
+A daemon can end while it makes the worktrees of a workspace, or removes them.
+What it began is kept before it touches the first one, and the daemon that starts next finishes it.
+
+| Cut off | What is finished |
+|---|---|
+| Making the worktrees | The ones that are missing are made, on the branch of the workspace: the one that is there, or a new one from the base that was kept. A clone that is gone is made first. |
+| Archiving or removing | The worktrees that are left are removed, and then the record of a removed workspace. |
+| A clone that a new workspace waited for | Nothing: the workspace was not kept yet, and I start it again. |
+
+- **Work that would be lost is looked at again.**
+  It is lost only when the removal was forced, and only in a worktree that still has a branch of the workspace checked out.
+- **What is in the way stays as it is.**
+  A directory at the path of a worktree, a worktree of another repository there, and a branch that is checked out elsewhere are neither overwritten nor removed.
+- **What cannot be finished is said once, with the reason**, and holds up no other workspace.
+  The next start of the daemon tries it again.
 
 ## Worktree
 

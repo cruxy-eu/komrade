@@ -1,0 +1,272 @@
+//! Finishing what was cut off: a workspace whose worktrees were being made, or removed, when its daemon ended.
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+use komrade_kernel::{BranchName, RemoteUrl, WorkspaceAddress};
+
+use super::starting::{Making, StartWorkspaceError, name_in, not_within};
+use super::{
+    Answer, End, EndWorkspaceError, Ending, Output, Request, RequestId, Step, Workspaces,
+    not_ended, not_started,
+};
+use crate::contracts::{BranchStart, IfWorkIsLost, Taken, WorktreeToMake};
+use crate::discovered::WorktreeKind;
+use crate::workspace::{Unfinished, Workspace};
+
+/// A workspace whose missing worktrees are made.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Resuming {
+    workspace: Workspace,
+    directory: PathBuf,
+    missing: Vec<Missing>,
+}
+
+/// A worktree that is not there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Missing {
+    path: PathBuf,
+    clone: PathBuf,
+    /// The `origin` of that clone.
+    origin: RemoteUrl,
+    branch: BranchName,
+    /// What the branch starts from when it is not there either.
+    base: Option<BranchName>,
+}
+
+/// What making the rest of a workspace takes first.
+enum Resume {
+    /// Nothing: every worktree is there.
+    Made { directory: PathBuf },
+    /// These clones, by their paths.
+    Cloned(BTreeMap<PathBuf, RemoteUrl>),
+    /// To know the names in `folder`, which the worktrees go in.
+    Named {
+        resuming: Box<Resuming>,
+        folder: PathBuf,
+    },
+}
+
+impl Workspaces {
+    /// The workspaces of this machine that were cut off before this daemon started, and that nobody asked to finish
+    /// or to end since: each is to be asked for with [`Request::Finish`], once.
+    ///
+    /// Those of a factory are known once it was read, and its directory was searched after it was stated.
+    pub fn unfinished(&self) -> impl Iterator<Item = &Workspace> {
+        self.factories
+            .values()
+            .filter(|factory| factory.is_searched)
+            .filter_map(|factory| factory.loaded())
+            .flat_map(BTreeMap::values)
+            .filter(|workspace| self.cut_off.contains(&workspace.address))
+    }
+
+    pub(super) fn finish(&mut self, id: RequestId, address: WorkspaceAddress) -> Vec<Output> {
+        self.cut_off.remove(&address);
+        let workspace = self
+            .factories
+            .get(&address.factory)
+            .and_then(|factory| factory.loaded()?.get(&address))
+            .filter(|workspace| workspace.machine == self.this_machine)
+            .cloned();
+        match workspace {
+            Some(workspace) if workspace.is_ending() => {
+                vec![match self.ending_again(&workspace) {
+                    // Also when its work may be lost: what is there now and cannot be read may be somebody's.
+                    Ok(ending) => self.read_work(id, ending),
+                    Err(error) => not_ended(id, error),
+                }]
+            }
+            Some(workspace) if workspace.unfinished == Some(Unfinished::Making) => {
+                match self.resume(&workspace) {
+                    Ok(Resume::Made { directory }) => vec![self.settle(id, workspace, directory)],
+                    Ok(Resume::Cloned(clones)) => {
+                        self.hold(id, Request::Finish { workspace: address }, clones)
+                    }
+                    Ok(Resume::Named { resuming, folder }) => {
+                        let clones = resuming.missing.iter().map(|it| it.clone.clone()).collect();
+                        let output = Output::ReadTaken { id, clones, folder };
+                        vec![self.wait(id, Step::Resuming(*resuming), output)]
+                    }
+                    Err(error) => vec![not_started(id, error)],
+                }
+            }
+            _ => vec![Output::Answer {
+                id,
+                answer: Answer::NothingToFinish { workspace: address },
+            }],
+        }
+    }
+
+    /// The end of `workspace` that was cut off.
+    ///
+    /// Much may have happened at its paths since. So it touches no worktree of another repository, and loses the work
+    /// in one only when that was asked for and the worktree still has a branch of the workspace.
+    fn ending_again(&self, workspace: &Workspace) -> Result<Ending, EndWorkspaceError> {
+        let how =
+            if workspace.archived_at.is_some() && workspace.metadata.deletion_timestamp.is_none() {
+                End::Archive
+            } else {
+                End::Remove
+            };
+        let if_work_is_lost = match workspace.unfinished {
+            Some(Unfinished::Ending { if_work_is_lost }) => if_work_is_lost,
+            Some(Unfinished::Making) | None => IfWorkIsLost::Refuse,
+        };
+        let mut ending = self.ending(&workspace.address, how, if_work_is_lost)?;
+        for (index, path) in ending.worktrees.iter().enumerate() {
+            let Some(found) = self.found.worktrees.iter().find(|it| &it.path == path) else {
+                continue;
+            };
+            let touched = workspace.repositories.get(index);
+            if found.repository() != touched.map(|touched| &touched.repository) {
+                return Err(EndWorkspaceError::NotItsWorktree {
+                    workspace: workspace.address.clone(),
+                    path: path.clone(),
+                });
+            }
+            let has_its_branch = touched
+                .zip(found.branch.as_ref())
+                .is_some_and(|(touched, branch)| touched.branches.contains(branch));
+            if !has_its_branch {
+                ending.if_work_is_lost = IfWorkIsLost::Refuse;
+            }
+        }
+        Ok(ending)
+    }
+
+    /// What making the rest of `workspace` takes.
+    fn resume(&self, workspace: &Workspace) -> Result<Resume, StartWorkspaceError> {
+        let name = &workspace.address.factory;
+        let (factory, _, _) = self.loaded_factory(name)?;
+        let of_factory = factory.stated.directory.as_deref().ok_or_else(|| {
+            StartWorkspaceError::NoDirectory {
+                factory: name.clone(),
+            }
+        })?;
+        let directory = workspace.directory.below(of_factory);
+        let within = directory.parent().unwrap_or(of_factory);
+        let mut missing = Vec::new();
+        let mut clones = BTreeMap::new();
+        for (path, touched) in workspace
+            .worktrees(of_factory)
+            .into_iter()
+            .zip(&workspace.repositories)
+        {
+            let is_of_repository = |repository: Option<&_>| repository == Some(&touched.repository);
+            if let Some(found) = self.found.worktrees.iter().find(|it| it.path == path) {
+                if found.kind == WorktreeKind::Linked && is_of_repository(found.repository()) {
+                    continue;
+                }
+                return Err(StartWorkspaceError::PathTaken { path });
+            }
+            let Some(branch) = touched.branches.last() else {
+                continue;
+            };
+            // I may have moved it there.
+            if let Some(elsewhere) = self.found.worktrees.iter().find(|found| {
+                is_of_repository(found.repository()) && found.branch.as_ref() == Some(branch)
+            }) {
+                return Err(StartWorkspaceError::BranchElsewhere {
+                    branch: branch.clone(),
+                    path: elsewhere.path.clone(),
+                });
+            }
+            let (clone, origin) = match self.clone_of(name, &touched.repository, within) {
+                Some((clone, origin)) => (clone.to_path_buf(), origin.clone()),
+                None => {
+                    let path = self.path_of_clone(name, of_factory, &touched.repository)?;
+                    let url = self.url_of(factory, &touched.repository);
+                    if clones.insert(path.clone(), url.clone()).is_some() {
+                        return Err(StartWorkspaceError::SameDirectory {
+                            name: name_in(of_factory, &path).unwrap_or_default(),
+                        });
+                    }
+                    (path, url)
+                }
+            };
+            missing.push(Missing {
+                path,
+                clone,
+                origin,
+                branch: branch.clone(),
+                base: touched.base.clone(),
+            });
+        }
+        if missing.is_empty() {
+            return Ok(Resume::Made { directory });
+        }
+        let folder = if workspace.has_directory_above() {
+            directory.clone()
+        } else {
+            within.to_path_buf()
+        };
+        not_within(&folder, self.found.worktrees.iter().map(|it| &it.path))?;
+        if !clones.is_empty() {
+            return Ok(Resume::Cloned(clones));
+        }
+        let resuming = Box::new(Resuming {
+            workspace: workspace.clone(),
+            directory,
+            missing,
+        });
+        Ok(Resume::Named { resuming, folder })
+    }
+
+    /// The worktrees to make for `resuming`, once it is known what is `taken`.
+    pub(super) fn made_again(
+        &self,
+        resuming: Resuming,
+        taken: &Taken,
+    ) -> Result<Making, StartWorkspaceError> {
+        let mut worktrees = Vec::new();
+        let mut origins = Vec::new();
+        for missing in resuming.missing {
+            let is_there = missing.path.file_name().is_some_and(|name| {
+                let name = name.to_string_lossy();
+                taken
+                    .entries
+                    .iter()
+                    .any(|entry| entry.eq_ignore_ascii_case(&name))
+            });
+            if is_there || self.cloning.contains_key(&missing.path) {
+                return Err(StartWorkspaceError::PathTaken { path: missing.path });
+            }
+            let has = |branch: &BranchName| {
+                taken
+                    .branches
+                    .get(&missing.clone)
+                    .is_some_and(|branches| branches.contains(branch))
+            };
+            let start = match missing.base {
+                // Git makes the branch before the worktree, so the one of a try that was cut off is there.
+                _ if has(&missing.branch) => BranchStart::Existing,
+                Some(base) if has(&base) => BranchStart::Branch { base },
+                Some(branch) => return Err(StartWorkspaceError::NoBase { branch }),
+                None => BranchStart::DefaultBranch,
+            };
+            worktrees.push(WorktreeToMake {
+                clone: missing.clone,
+                path: missing.path,
+                branch: missing.branch,
+                start,
+            });
+            origins.push(missing.origin);
+        }
+        Ok(Making {
+            workspace: resuming.workspace,
+            directory: resuming.directory,
+            worktrees,
+            origins,
+        })
+    }
+}
+
+/// The addresses of those of `workspaces` that were cut off.
+pub(super) fn cut_off<'a>(
+    workspaces: impl Iterator<Item = &'a Workspace>,
+) -> impl Iterator<Item = WorkspaceAddress> {
+    workspaces
+        .filter(|workspace| workspace.unfinished.is_some() || workspace.is_ending())
+        .map(|workspace| workspace.address.clone())
+}

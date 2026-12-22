@@ -10,8 +10,8 @@ use std::path::Path;
 use chrono::DateTime;
 use komrade_kernel::{Address, FactoryName, MachineName, WorkspaceAddress};
 use komrade_workspaces::{
-    FirstSession, KeptWorkspaces, Placement, Workspace, WorkspaceDir, WorkspaceRepository,
-    WorkspaceStore,
+    FirstSession, IfWorkIsLost, KeptWorkspaces, Placement, Unfinished, Workspace, WorkspaceDir,
+    WorkspaceRepository, WorkspaceStore,
 };
 
 /// A store to check, made empty for each part of the check.
@@ -70,6 +70,7 @@ fn workspace(at: &str, directory: &str) -> Workspace {
             touches("gitlab.com/acme/tools/docs", &[]),
         ],
         archived_at: None,
+        unfinished: Some(Unfinished::Making),
     }
 }
 
@@ -137,6 +138,9 @@ async fn saving_again_replaces_a_workspace<T: StoreUnderTest>() {
         first_session: None,
         repositories: vec![],
         archived_at: Some(at(1_900_000_000)),
+        unfinished: Some(Unfinished::Ending {
+            if_work_is_lost: IfWorkIsLost::Refuse,
+        }),
         ..workspace("kp/main", "main")
     };
 

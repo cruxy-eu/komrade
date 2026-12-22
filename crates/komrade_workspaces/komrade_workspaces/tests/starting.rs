@@ -12,8 +12,8 @@ use komrade_workspaces::{
     Answer, BranchNaming, BranchStart, End, FirstSession, FoundBareClone, FoundCheckouts,
     FoundWorktree, HubFactory, IfWorkIsLost, Input, KeptWorkspaces, MakeCloneError,
     MakeWorktreeError, Output, Placement, Request, RequestId, StartWorkspace, StartWorkspaceError,
-    Taken, Workspace, WorkspaceDir, WorkspaceRepository, Workspaces, WorkspacesEvent, WorktreeKind,
-    WorktreeToMake,
+    Taken, Unfinished, Workspace, WorkspaceDir, WorkspaceRepository, Workspaces, WorkspacesEvent,
+    WorktreeKind, WorktreeToMake,
 };
 
 const PLATFORM: &str = "github.com/acme/platform";
@@ -77,6 +77,7 @@ fn kept(address: &str, directory: &str, carries: &[&str]) -> Workspace {
             base: None,
         }],
         archived_at: None,
+        unfinished: None,
     }
 }
 
@@ -219,6 +220,10 @@ fn a_workspace_is_named_kept_and_then_made() {
         first_session: Some(FirstSession::Shell),
         ..kept("kp/fix-inbox", "fix-inbox", &["fix/inbox"])
     };
+    let making_it = Workspace {
+        unfinished: Some(Unfinished::Making),
+        ..expected.clone()
+    };
 
     let reading = ask(
         &mut hub,
@@ -236,11 +241,18 @@ fn a_workspace_is_named_kept_and_then_made() {
             saved: Ok(()),
         },
     );
-    let made = hears(
+    let keeping = hears(
         &mut hub,
         Input::WorktreesMade {
             id: ID,
             made: Ok(()),
+        },
+    );
+    let made = hears(
+        &mut hub,
+        Input::Saved {
+            id: ID,
+            saved: Ok(()),
         },
     );
 
@@ -256,7 +268,7 @@ fn a_workspace_is_named_kept_and_then_made() {
         saving,
         [Output::Save {
             id: ID,
-            workspace: expected.clone(),
+            workspace: making_it.clone(),
         }]
     );
     assert_eq!(while_saving, 0);
@@ -264,7 +276,7 @@ fn a_workspace_is_named_kept_and_then_made() {
         making,
         [
             Output::Emit(WorkspacesEvent::WorkspacePlaced {
-                workspace: expected.clone(),
+                workspace: making_it,
             }),
             Output::MakeWorktrees {
                 id: ID,
@@ -276,6 +288,13 @@ fn a_workspace_is_named_kept_and_then_made() {
                 }],
             },
         ]
+    );
+    assert_eq!(
+        keeping,
+        [Output::Save {
+            id: ID,
+            workspace: expected.clone(),
+        }]
     );
     assert_eq!(
         made,
@@ -500,6 +519,13 @@ fn a_workspace_of_several_repositories_has_one_branch_and_ends_with_the_director
         Input::WorktreesMade {
             id: ID,
             made: Ok(()),
+        },
+    );
+    hears(
+        &mut hub,
+        Input::Saved {
+            id: ID,
+            saved: Ok(()),
         },
     );
     let discovered = hub.discovered().count();

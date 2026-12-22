@@ -8,8 +8,8 @@ use komrade_kernel::{Address, FactoryName, MachineName, WorkspaceAddress, Worksp
 use komrade_workspaces::{
     AdoptError, Answer, BranchNaming, End, EndWorkspaceError, FoundCheckouts, FoundWorktree,
     HubFactory, IfWorkIsLost, Input, KeptWorkspaces, Output, Placement, RemoveWorktreeError,
-    Request, RequestId, WorkAt, WorkToLose, Workspace, WorkspaceDir, WorkspaceRepository,
-    WorkspaceStoreError, Workspaces, WorkspacesEvent, WorktreeKind,
+    Request, RequestId, Unfinished, WorkAt, WorkToLose, Workspace, WorkspaceDir,
+    WorkspaceRepository, WorkspaceStoreError, Workspaces, WorkspacesEvent, WorktreeKind,
 };
 
 const PLATFORM: &str = "github.com/acme/platform";
@@ -70,6 +70,7 @@ fn workspace(address: &str, directory: &str, branch: &str) -> Workspace {
             base: None,
         }],
         archived_at: None,
+        unfinished: None,
     }
 }
 
@@ -463,6 +464,9 @@ fn a_workspace_is_removed_once_its_worktrees_are_and_its_name_stays_taken() {
     let (mut hub, authz) = hub_of_authz(WorktreeKind::Linked);
     let mut going = authz;
     going.metadata.delete(now());
+    going.unfinished = Some(Unfinished::Ending {
+        if_work_is_lost: IfWorkIsLost::Refuse,
+    });
     let mut gone = going.clone();
     gone.metadata.finalizers.clear();
 
@@ -538,9 +542,13 @@ fn an_archived_workspace_loses_its_worktrees_and_stays_at_its_hub() {
         id: END,
         saved: Ok(()),
     });
-    let done = hub.hears(Input::WorktreesRemoved {
+    hub.hears(Input::WorktreesRemoved {
         id: END,
         removed: Ok(()),
+    });
+    let done = hub.hears(Input::Saved {
+        id: END,
+        saved: Ok(()),
     });
 
     assert_eq!(

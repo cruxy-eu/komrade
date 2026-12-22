@@ -17,6 +17,8 @@
 //!
 //! Nothing is adopted by itself: a discovered worktree becomes a workspace when I ask for it.
 //! A workspace is started from a prompt, in the clones that this machine has: a repository with none is cloned first.
+//! One whose worktrees were being made or removed when its daemon ended is [unfinished](Workspaces::unfinished), and
+//! is finished when that is asked for.
 //!
 //! Behind the feature `memory`: the stores in memory, for tests and for `komrade-dev`.
 
@@ -41,7 +43,7 @@ pub use discovered::{Discovered, FoundBareClone, FoundCheckouts, FoundWorktree, 
 pub use memory::{MemoryWorkspaceStore, MemoryWorkspaceStores};
 pub use naming::{BranchNaming, PromptWords};
 pub use workspace::{
-    FirstSession, Placement, WORKTREES, Workspace, WorkspaceDir, WorkspaceDirError,
+    FirstSession, Placement, Unfinished, WORKTREES, Workspace, WorkspaceDir, WorkspaceDirError,
     WorkspaceRepository,
 };
 pub use workspaces::{

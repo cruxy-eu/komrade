@@ -11,15 +11,17 @@ use komrade_kernel::{
 };
 
 use super::{
-    Answer, Factory, Kept, Output, Request, RequestId, Step, Workspaces, WorkspacesEvent,
-    not_started, owner_of,
+    Factory, Kept, Output, Request, RequestId, Step, Workspaces, WorkspacesEvent, not_started,
+    owner_of,
 };
 use crate::contracts::{
     BranchStart, MakeCloneError, MakeWorktreeError, ReadTakenError, Taken, WorkspaceStoreError,
     WorktreeToMake,
 };
 use crate::discovered::{self, FoundWorktree, WorktreeKind};
-use crate::workspace::{FirstSession, Placement, Workspace, WorkspaceDir, WorkspaceRepository};
+use crate::workspace::{
+    FirstSession, Placement, Unfinished, Workspace, WorkspaceDir, WorkspaceRepository,
+};
 
 /// The most characters of a prompt in a title.
 const LONGEST_TITLE: usize = 60;
@@ -99,6 +101,9 @@ pub enum StartWorkspaceError {
         branch: BranchName,
         other: BranchName,
     },
+    /// It was cut off, and I may have moved its worktree, or made one of my own.
+    #[error("the branch `{branch}` is checked out at `{}`", path.display())]
+    BranchElsewhere { branch: BranchName, path: PathBuf },
     #[error("the workspace was not kept: {error}")]
     NotKept { error: WorkspaceStoreError },
     /// The workspace is kept, with the worktrees that were made before the one that failed.
@@ -106,6 +111,14 @@ pub enum StartWorkspaceError {
     NotMade {
         workspace: WorkspaceAddress,
         error: MakeWorktreeError,
+    },
+    /// The next daemon that starts says that it was made.
+    #[error(
+        "the worktrees of the workspace `{workspace}` are there, and that was not kept: {error}"
+    )]
+    MadeNotKept {
+        workspace: WorkspaceAddress,
+        error: WorkspaceStoreError,
     },
 }
 
@@ -125,7 +138,7 @@ pub(super) struct Starting {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Held {
     id: RequestId,
-    asked: StartWorkspace,
+    request: Request,
     /// The paths of the clones that are not there yet.
     clones: BTreeSet<PathBuf>,
 }
@@ -149,11 +162,11 @@ struct Checkout {
 /// A workspace that has its name, and no worktrees yet.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Making {
-    workspace: Workspace,
-    directory: PathBuf,
-    worktrees: Vec<WorktreeToMake>,
+    pub(super) workspace: Workspace,
+    pub(super) directory: PathBuf,
+    pub(super) worktrees: Vec<WorktreeToMake>,
     /// The `origin` of each worktree.
-    origins: Vec<RemoteUrl>,
+    pub(super) origins: Vec<RemoteUrl>,
 }
 
 impl Checkout {
@@ -177,22 +190,30 @@ impl Workspaces {
                 };
                 vec![self.wait(id, Step::Naming(*starting), output)]
             }
-            Ok(Start::Cloned(clones)) => {
-                self.held.push(Held {
-                    id,
-                    asked,
-                    clones: clones.keys().cloned().collect(),
-                });
-                let mut outputs = Vec::new();
-                for (path, url) in clones {
-                    if self.cloning.insert(path.clone(), url.clone()).is_none() {
-                        outputs.push(Output::Clone { url, path });
-                    }
-                }
-                outputs
-            }
+            Ok(Start::Cloned(clones)) => self.hold(id, Request::Start(asked), clones),
             Err(error) => vec![not_started(id, error)],
         }
+    }
+
+    /// Holds `request` until `clones` are there, and asks for those that are not being made yet.
+    pub(super) fn hold(
+        &mut self,
+        id: RequestId,
+        request: Request,
+        clones: BTreeMap<PathBuf, RemoteUrl>,
+    ) -> Vec<Output> {
+        self.held.push(Held {
+            id,
+            request,
+            clones: clones.keys().cloned().collect(),
+        });
+        let mut outputs = Vec::new();
+        for (path, url) in clones {
+            if self.cloning.insert(path.clone(), url.clone()).is_none() {
+                outputs.push(Output::Clone { url, path });
+            }
+        }
+        outputs
     }
 
     /// The clone at `path` is there, or could not be made.
@@ -239,11 +260,8 @@ impl Workspaces {
             .partition(|held| held.clones.is_empty());
         self.held = held;
         // Much may have changed since it was asked, so it is looked at anew.
-        self.waiting.extend(
-            ready
-                .into_iter()
-                .map(|held| (held.id, Request::Start(held.asked))),
-        );
+        self.waiting
+            .extend(ready.into_iter().map(|held| (held.id, held.request)));
         Vec::new()
     }
 
@@ -252,20 +270,28 @@ impl Workspaces {
         id: RequestId,
         taken: Result<Taken, ReadTakenError>,
     ) -> Vec<Output> {
-        let starting = match self.take_step(id) {
-            Some(Step::Naming(starting)) => starting,
+        let making = match self.take_step(id) {
+            Some(Step::Naming(starting)) => taken
+                .map_err(|error| StartWorkspaceError::NotRead { error })
+                .and_then(|taken| {
+                    let checkouts = with_bases(starting.checkouts, &starting.asked, &taken)?;
+                    let starting = Starting {
+                        checkouts,
+                        ..starting
+                    };
+                    self.named(starting, &taken)
+                }),
+            Some(Step::Resuming(resuming)) => {
+                let making = taken
+                    .map_err(|error| StartWorkspaceError::NotRead { error })
+                    .and_then(|taken| self.made_again(resuming, &taken));
+                return vec![match making {
+                    Ok(making) => self.make(id, making),
+                    Err(error) => not_started(id, error),
+                }];
+            }
             step => return self.not_now(id, step),
         };
-        let making = taken
-            .map_err(|error| StartWorkspaceError::NotRead { error })
-            .and_then(|taken| {
-                let checkouts = with_bases(starting.checkouts, &starting.asked, &taken)?;
-                let starting = Starting {
-                    checkouts,
-                    ..starting
-                };
-                self.named(starting, &taken)
-            });
         vec![match making {
             Ok(making) => {
                 let workspace = making.workspace.clone();
@@ -279,15 +305,36 @@ impl Workspaces {
     pub(super) fn placed(&mut self, id: RequestId, making: Making) -> Vec<Output> {
         self.keep(&making.workspace);
         let workspace = making.workspace.clone();
-        let worktrees = making.worktrees.clone();
         vec![
             Output::Emit(WorkspacesEvent::WorkspacePlaced { workspace }),
-            self.wait(
-                id,
-                Step::Making(making),
-                Output::MakeWorktrees { id, worktrees },
-            ),
+            self.make(id, making),
         ]
+    }
+
+    /// Has the worktrees of `making` made.
+    fn make(&mut self, id: RequestId, making: Making) -> Output {
+        let worktrees = making.worktrees.clone();
+        let output = Output::MakeWorktrees { id, worktrees };
+        self.wait(id, Step::Making(making), output)
+    }
+
+    /// Keeps that every worktree of `workspace` was made.
+    pub(super) fn settle(
+        &mut self,
+        id: RequestId,
+        mut workspace: Workspace,
+        directory: PathBuf,
+    ) -> Output {
+        workspace.unfinished = None;
+        let output = Output::Save {
+            id,
+            workspace: workspace.clone(),
+        };
+        let step = Step::Settling {
+            workspace,
+            directory,
+        };
+        self.wait(id, step, output)
     }
 
     pub(super) fn worktrees_made(
@@ -330,16 +377,7 @@ impl Workspaces {
                         kind: WorktreeKind::Linked,
                     }),
             );
-        vec![
-            Output::Emit(WorkspacesEvent::WorkspaceMade {
-                workspace: workspace.clone(),
-                directory,
-            }),
-            Output::Answer {
-                id,
-                answer: Answer::Started(Ok(workspace)),
-            },
-        ]
+        vec![self.settle(id, workspace, directory)]
     }
 
     /// What starting the workspace that is `asked` for takes, when it can start.
@@ -438,7 +476,7 @@ impl Workspaces {
 
     /// The factory `name` with its workspaces and the addresses that are not used again, once they were read.
     #[expect(clippy::type_complexity, reason = "three views of one factory")]
-    fn loaded_factory(
+    pub(super) fn loaded_factory(
         &self,
         name: &FactoryName,
     ) -> Result<
@@ -553,7 +591,7 @@ impl Workspaces {
 
     /// The clone of `repository` that a worktree in `within` shares: the nearest one, because a folder may have a
     /// clone of its own, and of those the one nearest to the top. With its `origin`.
-    fn clone_of(
+    pub(super) fn clone_of(
         &self,
         factory: &FactoryName,
         repository: &Repository,
@@ -579,7 +617,7 @@ impl Workspaces {
     }
 
     /// Where the clone of `repository` goes that this machine lacks: in `directory`, the one of `factory`.
-    fn path_of_clone(
+    pub(super) fn path_of_clone(
         &self,
         factory: &FactoryName,
         directory: &Path,
@@ -606,7 +644,7 @@ impl Workspaces {
 
     /// The URL to clone `repository` from: the one it was named by for `factory`, or the `origin` of a clone
     /// elsewhere on this machine. Otherwise one in the form that most checkouts of its host have here, or over SSH.
-    fn url_of(&self, factory: &Factory, repository: &Repository) -> RemoteUrl {
+    pub(super) fn url_of(&self, factory: &Factory, repository: &Repository) -> RemoteUrl {
         let origins = || {
             let bare = self.found.bare_clones.iter().map(|clone| &clone.origin);
             let worktrees = self.found.worktrees.iter();
@@ -797,6 +835,7 @@ impl Workspaces {
                 })
                 .collect(),
             archived_at: None,
+            unfinished: Some(Unfinished::Making),
         };
         let origins = checkouts.iter().map(|it| it.origin.clone()).collect();
         let worktrees = workspace
@@ -822,7 +861,7 @@ impl Workspaces {
 }
 
 /// Refuses a workspace in the directory `within` when that is in one of `checkouts`.
-fn not_within<'a>(
+pub(super) fn not_within<'a>(
     within: &Path,
     mut checkouts: impl Iterator<Item = &'a PathBuf>,
 ) -> Result<(), StartWorkspaceError> {
@@ -833,7 +872,7 @@ fn not_within<'a>(
 }
 
 /// The name of `path` in `directory`, when it is directly in it.
-fn name_in(directory: &Path, path: &Path) -> Option<String> {
+pub(super) fn name_in(directory: &Path, path: &Path) -> Option<String> {
     let name = path.file_name()?.to_string_lossy();
     (path.parent()? == directory).then(|| name.into_owned())
 }

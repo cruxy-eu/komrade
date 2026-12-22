@@ -219,7 +219,9 @@ I set it with `komrade factory add` and `set`.
 A repository that the machine lacks is [cloned](domains/workspaces.md#cloning-one) first, while other requests go on, from the URL it was named by, which the fleet directory keeps now.
 The `origin` of a clone on another machine is not known here until machines report theirs, in [F3](#f3-machines-report-and-reconcile).
 Its first session is my shell: an agent, a model and a brief come with [B1](#b1-hooks-and-status).
-Still to build: the side of the machine that makes what is missing after a restart.
+What a daemon was making or removing when it ended is [finished](domains/workspaces.md#what-was-cut-off) by the next one, when the loop of [A5](#a5-the-feature-and-the-host) asks for it.
+Not decided: whether a worktree that was made, and that I then removed by hand, is made again.
+Today it is not.
 
 Depends on: A3.
 How a machine finds its clones is [settled](open-questions.md#finding-the-clones-a-machine-has).

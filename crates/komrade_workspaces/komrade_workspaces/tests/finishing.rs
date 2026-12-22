@@ -1,0 +1,589 @@
+//! What was cut off when a daemon ended, finished by the one that starts next, driven by plain function calls.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+
+use chrono::{DateTime, Utc};
+use komrade_kernel::{
+    Address, BranchName, FactoryName, MachineName, RemoteUrl, Repository, WorkspaceAddress,
+};
+use komrade_workspaces::{
+    Answer, BranchNaming, BranchStart, EndWorkspaceError, FirstSession, FoundCheckouts,
+    FoundWorktree, HubFactory, IfWorkIsLost, Input, KeptWorkspaces, MakeWorktreeError, Output,
+    Placement, ReadWorktreeError, Request, RequestId, StartWorkspaceError, Taken, Unfinished,
+    WorkAt, WorkToLose, Workspace, WorkspaceDir, WorkspaceRepository, Workspaces, WorkspacesEvent,
+    WorktreeKind, WorktreeToMake,
+};
+
+const PLATFORM: &str = "github.com/acme/platform";
+const DOCS: &str = "github.com/acme/docs";
+const LINKS: &str = "/git/kp/fix-links";
+const ID: RequestId = RequestId::new(1);
+
+fn now() -> DateTime<Utc> {
+    DateTime::from_timestamp(1_900_000_000, 0).expect("a moment")
+}
+
+fn hears(hub: &mut Workspaces, input: Input) -> Vec<Output> {
+    hub.handle(input, now())
+}
+
+fn kp() -> FactoryName {
+    FactoryName::new("kp").expect("a factory name")
+}
+
+fn laptop() -> MachineName {
+    MachineName::new("laptop").expect("a machine name")
+}
+
+fn at(text: &str) -> WorkspaceAddress {
+    match text.parse().expect("an address") {
+        Address::Workspace { workspace } => workspace,
+        other => panic!("no workspace: {other}"),
+    }
+}
+
+fn branch(text: &str) -> BranchName {
+    text.parse().expect("a branch")
+}
+
+fn repository(text: &str) -> Repository {
+    text.parse().expect("a repository")
+}
+
+fn found(path: &str, of: &str, on: &str, kind: WorktreeKind) -> FoundWorktree {
+    FoundWorktree {
+        path: path.into(),
+        origin: Some(RemoteUrl::ssh(&repository(of))),
+        branch: Some(branch(on)),
+        kind,
+    }
+}
+
+/// The worktree of `kp/fix-links` when it touches the platform alone, with `on` checked out.
+fn links_worktree(of: &str, on: &str) -> FoundWorktree {
+    found(LINKS, of, on, WorktreeKind::Linked)
+}
+
+/// The clones of the platform and of the docs.
+fn clones() -> Vec<FoundWorktree> {
+    vec![
+        found("/git/kp/docs", DOCS, "main", WorktreeKind::Clone),
+        found("/git/kp/main", PLATFORM, "main", WorktreeKind::Clone),
+    ]
+}
+
+/// The workspace `kp/fix-links` on `repositories`, as it was kept with `unfinished`.
+fn links(repositories: &[&str], unfinished: Option<Unfinished>) -> Workspace {
+    Workspace {
+        metadata: Workspace::with_worktrees(),
+        address: at("kp/fix-links"),
+        machine: laptop(),
+        directory: WorkspaceDir::new(Path::new("fix-links")).expect("a directory"),
+        title: "fix links".into(),
+        prompt: Some("fix links".into()),
+        placement: Placement::Anywhere,
+        parent: None,
+        first_session: Some(FirstSession::Shell),
+        repositories: repositories
+            .iter()
+            .map(|text| WorkspaceRepository {
+                repository: repository(text),
+                branches: vec![branch("fix/links")],
+                base: None,
+            })
+            .collect(),
+        archived_at: None,
+        unfinished,
+    }
+}
+
+fn ending(if_work_is_lost: IfWorkIsLost) -> Option<Unfinished> {
+    Some(Unfinished::Ending { if_work_is_lost })
+}
+
+/// `kp/fix-links` on the platform, whose removal was cut off.
+fn going(if_work_is_lost: IfWorkIsLost) -> Workspace {
+    let mut workspace = links(&[PLATFORM], ending(if_work_is_lost));
+    workspace.metadata.delete(now());
+    workspace
+}
+
+/// The hub of a daemon that starts, where `kp`, at `/git/kp`, has `kept`, and has yet to search its directory.
+fn starts(kept: &[Workspace]) -> Workspaces {
+    let mut hub = Workspaces::new(laptop(), BranchNaming::default());
+    let factory = HubFactory {
+        name: kp(),
+        directory: Some("/git/kp".into()),
+        repositories: BTreeSet::new(),
+        default_repositories: BTreeSet::new(),
+    };
+    hears(&mut hub, Input::FactoryStated { factory });
+    let loaded = Ok(KeptWorkspaces {
+        workspaces: kept.to_vec(),
+        retired: BTreeSet::new(),
+    });
+    let factory = kp();
+    hears(&mut hub, Input::Loaded { factory, loaded });
+    hub
+}
+
+/// The hub of a daemon that started, and found the clones and `worktrees`.
+fn hub(kept: &[Workspace], worktrees: Vec<FoundWorktree>) -> Workspaces {
+    let mut hub = starts(kept);
+    let checkouts = FoundCheckouts {
+        worktrees: clones().into_iter().chain(worktrees).collect(),
+        bare_clones: vec![],
+    };
+    hears(&mut hub, Input::Found { checkouts });
+    hub
+}
+
+fn finish(hub: &mut Workspaces, workspace: &str) -> Vec<Output> {
+    let request = Request::Finish {
+        workspace: at(workspace),
+    };
+    hears(hub, Input::Asked { id: ID, request })
+}
+
+fn work_at_links(uncommitted: usize) -> WorkAt {
+    WorkAt {
+        path: LINKS.into(),
+        work: WorkToLose {
+            uncommitted,
+            unpushed: 0,
+        },
+    }
+}
+
+fn work_read(hub: &mut Workspaces, work: Vec<WorkAt>) -> Vec<Output> {
+    let work = Ok(work);
+    hears(hub, Input::WorkRead { id: ID, work })
+}
+
+fn saved(hub: &mut Workspaces) -> Vec<Output> {
+    let saved = Ok(());
+    hears(hub, Input::Saved { id: ID, saved })
+}
+
+/// What was read of the clone of the platform, which has `branches`, and of the directory of the factory.
+fn taken(branches: &[&str], entries: &[&str]) -> Input {
+    let branches = branches.iter().copied().map(branch).collect();
+    Input::TakenRead {
+        id: ID,
+        taken: Ok(Taken {
+            branches: BTreeMap::from([("/git/kp/main".into(), branches)]),
+            entries: entries.iter().map(ToString::to_string).collect(),
+        }),
+    }
+}
+
+fn answer(answer: Answer) -> Output {
+    Output::Answer { id: ID, answer }
+}
+
+fn not_started(error: StartWorkspaceError) -> [Output; 1] {
+    [answer(Answer::Started(Err(error)))]
+}
+
+fn unfinished(hub: &Workspaces) -> Vec<String> {
+    hub.unfinished()
+        .map(|workspace| workspace.address.to_string())
+        .collect()
+}
+
+#[test]
+fn a_start_that_was_cut_off_between_two_worktrees_makes_the_other_one_once() {
+    let platform = found(
+        "/git/kp/fix-links/platform",
+        PLATFORM,
+        "fix/links",
+        WorktreeKind::Linked,
+    );
+    let making = links(&[PLATFORM, DOCS], Some(Unfinished::Making));
+    let made = links(&[PLATFORM, DOCS], None);
+    let mut hub = hub(&[making], vec![platform]);
+
+    let listed = unfinished(&hub);
+    let reading = finish(&mut hub, "kp/fix-links");
+    let making = hears(
+        &mut hub,
+        Input::TakenRead {
+            id: ID,
+            taken: Ok(Taken {
+                branches: BTreeMap::from([("/git/kp/docs".into(), [branch("main")].into())]),
+                entries: ["platform".to_owned()].into(),
+            }),
+        },
+    );
+    let made_all = Ok(());
+    let keeping = hears(
+        &mut hub,
+        Input::WorktreesMade {
+            id: ID,
+            made: made_all,
+        },
+    );
+    let done = saved(&mut hub);
+    let again = finish(&mut hub, "kp/fix-links");
+
+    assert_eq!(listed, ["kp/fix-links"]);
+    assert_eq!(
+        reading,
+        [Output::ReadTaken {
+            id: ID,
+            clones: vec!["/git/kp/docs".into()],
+            folder: LINKS.into(),
+        }]
+    );
+    assert_eq!(
+        making,
+        [Output::MakeWorktrees {
+            id: ID,
+            worktrees: vec![WorktreeToMake {
+                clone: "/git/kp/docs".into(),
+                path: "/git/kp/fix-links/docs".into(),
+                branch: branch("fix/links"),
+                start: BranchStart::DefaultBranch,
+            }],
+        }]
+    );
+    assert_eq!(
+        keeping,
+        [Output::Save {
+            id: ID,
+            workspace: made.clone(),
+        }]
+    );
+    assert_eq!(
+        done,
+        [
+            Output::Emit(WorkspacesEvent::WorkspaceMade {
+                workspace: made.clone(),
+                directory: LINKS.into(),
+            }),
+            answer(Answer::Started(Ok(made))),
+        ]
+    );
+    assert_eq!(
+        again,
+        [answer(Answer::NothingToFinish {
+            workspace: at("kp/fix-links")
+        })]
+    );
+    assert_eq!(unfinished(&hub), Vec::<String>::new());
+}
+
+#[test]
+fn a_start_that_was_cut_off_after_its_last_worktree_only_says_so() {
+    let making = links(&[PLATFORM], Some(Unfinished::Making));
+    let mut hub = hub(&[making], vec![links_worktree(PLATFORM, "other")]);
+
+    let keeping = finish(&mut hub, "kp/fix-links");
+
+    assert_eq!(
+        keeping,
+        [Output::Save {
+            id: ID,
+            workspace: links(&[PLATFORM], None),
+        }]
+    );
+}
+
+#[test]
+fn a_missing_worktree_has_its_branch_when_that_is_there_and_makes_it_from_its_base_otherwise() {
+    let start = |base: Option<&str>, branches: &[&str]| {
+        let mut making = links(&[PLATFORM], Some(Unfinished::Making));
+        making.repositories[0].base = base.map(branch);
+        let mut hub = hub(&[making], vec![]);
+        finish(&mut hub, "kp/fix-links");
+        match hears(&mut hub, taken(branches, &["main"])).as_slice() {
+            [Output::MakeWorktrees { worktrees, .. }] => Ok(worktrees[0].start.clone()),
+            [
+                Output::Answer {
+                    answer: Answer::Started(Err(error)),
+                    ..
+                },
+            ] => Err(error.clone()),
+            other => panic!("neither made nor refused: {other:?}"),
+        }
+    };
+    let users = || branch("feat/users");
+
+    assert_eq!(start(None, &["main"]), Ok(BranchStart::DefaultBranch));
+    assert_eq!(
+        start(Some("feat/users"), &["main", "feat/users"]),
+        Ok(BranchStart::Branch { base: users() })
+    );
+    assert_eq!(
+        start(Some("feat/users"), &["main", "fix/links"]),
+        Ok(BranchStart::Existing),
+        "its base may be gone by then"
+    );
+    assert_eq!(
+        start(Some("feat/users"), &["main"]),
+        Err(StartWorkspaceError::NoBase { branch: users() })
+    );
+}
+
+#[test]
+fn what_is_in_the_place_of_a_missing_worktree_is_left_alone() {
+    let making = [links(&[PLATFORM], Some(Unfinished::Making))];
+    let taken_path = || StartWorkspaceError::PathTaken { path: LINKS.into() };
+
+    let mut with_a_directory = hub(&making, vec![]);
+    finish(&mut with_a_directory, "kp/fix-links");
+    let directory = hears(
+        &mut with_a_directory,
+        taken(&["main"], &["main", "fix-links"]),
+    );
+    let other = finish(
+        &mut hub(&making, vec![links_worktree(DOCS, "fix/links")]),
+        "kp/fix-links",
+    );
+    let moved_to = "/git/kp/moved";
+    let moved = found(moved_to, PLATFORM, "fix/links", WorktreeKind::Linked);
+    let moved = finish(&mut hub(&making, vec![moved]), "kp/fix-links");
+
+    assert_eq!(directory, not_started(taken_path()));
+    assert_eq!(other, not_started(taken_path()));
+    assert_eq!(
+        moved,
+        not_started(StartWorkspaceError::BranchElsewhere {
+            branch: branch("fix/links"),
+            path: moved_to.into(),
+        })
+    );
+}
+
+#[test]
+fn a_worktree_that_was_made_and_removed_by_hand_is_not_made_again() {
+    let mut hub = hub(&[links(&[PLATFORM], None)], vec![]);
+
+    assert_eq!(unfinished(&hub), Vec::<String>::new());
+    assert_eq!(
+        finish(&mut hub, "kp/fix-links"),
+        [answer(Answer::NothingToFinish {
+            workspace: at("kp/fix-links")
+        })]
+    );
+}
+
+#[test]
+fn a_clone_that_is_gone_is_made_before_the_missing_worktree() {
+    let api = "github.com/acme/api";
+    let mut hub = hub(&[links(&[api], Some(Unfinished::Making))], vec![]);
+    let path = PathBuf::from("/git/kp/api");
+
+    let cloning = finish(&mut hub, "kp/fix-links");
+    let cloned = Ok(Some(branch("main")));
+    let then = hears(
+        &mut hub,
+        Input::Cloned {
+            path: path.clone(),
+            cloned,
+        },
+    );
+
+    assert_eq!(
+        cloning,
+        [Output::Clone {
+            url: RemoteUrl::ssh(&repository(api)),
+            path: path.clone(),
+        }]
+    );
+    assert_eq!(
+        then,
+        [Output::ReadTaken {
+            id: ID,
+            clones: vec![path],
+            folder: "/git/kp".into(),
+        }]
+    );
+}
+
+#[test]
+fn a_removal_that_was_cut_off_loses_work_only_when_it_was_forced_and_the_branch_is_the_same() {
+    let work = vec![work_at_links(1)];
+    let answered = |if_work_is_lost, on| {
+        let kept = [going(if_work_is_lost)];
+        let mut hub = hub(&kept, vec![links_worktree(PLATFORM, on)]);
+        finish(&mut hub, "kp/fix-links");
+        work_read(&mut hub, work.clone())
+    };
+    let refused = [answer(Answer::Ended(Err(
+        EndWorkspaceError::WorkWouldBeLost {
+            workspace: at("kp/fix-links"),
+            worktrees: work.clone(),
+        },
+    )))];
+
+    assert_eq!(answered(IfWorkIsLost::Refuse, "fix/links"), refused);
+    assert_eq!(answered(IfWorkIsLost::LoseIt, "something/new"), refused);
+    assert_eq!(
+        answered(IfWorkIsLost::LoseIt, "fix/links"),
+        [Output::Save {
+            id: ID,
+            workspace: going(IfWorkIsLost::LoseIt),
+        }]
+    );
+}
+
+#[test]
+fn a_forced_removal_that_was_cut_off_leaves_what_cannot_be_read() {
+    let mut hub = hub(&[going(IfWorkIsLost::LoseIt)], vec![]);
+    let error = ReadWorktreeError {
+        path: LINKS.into(),
+        reason: "its clone does not know it".into(),
+    };
+
+    let reading = finish(&mut hub, "kp/fix-links");
+    let work = Err(error.clone());
+    let left = hears(&mut hub, Input::WorkRead { id: ID, work });
+
+    assert_eq!(
+        reading,
+        [Output::ReadWork {
+            id: ID,
+            worktrees: vec![LINKS.into()],
+        }]
+    );
+    assert_eq!(
+        left,
+        [answer(Answer::Ended(Err(EndWorkspaceError::NotRead {
+            workspace: at("kp/fix-links"),
+            error,
+        })))]
+    );
+}
+
+#[test]
+fn a_removal_that_was_cut_off_never_touches_the_worktree_of_another_repository() {
+    let kept = [going(IfWorkIsLost::LoseIt)];
+    let mut hub = hub(&kept, vec![links_worktree(DOCS, "fix/links")]);
+
+    assert_eq!(
+        finish(&mut hub, "kp/fix-links"),
+        [answer(Answer::Ended(Err(
+            EndWorkspaceError::NotItsWorktree {
+                workspace: at("kp/fix-links"),
+                path: LINKS.into(),
+            }
+        )))]
+    );
+}
+
+#[test]
+fn a_removal_that_was_cut_off_before_its_record_went_ends_with_that() {
+    let mut hub = hub(&[going(IfWorkIsLost::LoseIt)], vec![]);
+
+    finish(&mut hub, "kp/fix-links");
+    work_read(&mut hub, vec![work_at_links(0)]);
+    saved(&mut hub);
+    let removed = Ok(());
+    let forgets = hears(&mut hub, Input::WorktreesRemoved { id: ID, removed });
+    let forgotten = Ok(());
+    hears(&mut hub, Input::Forgotten { id: ID, forgotten });
+
+    assert_eq!(
+        forgets,
+        [Output::Forget {
+            id: ID,
+            workspace: at("kp/fix-links"),
+        }]
+    );
+    assert_eq!(hub.of_factory(&kp()).count(), 0);
+    assert_eq!(
+        finish(&mut hub, "kp/fix-links"),
+        [answer(Answer::NothingToFinish {
+            workspace: at("kp/fix-links")
+        })]
+    );
+}
+
+#[test]
+fn an_archive_is_finished_when_it_was_cut_off_and_left_alone_when_it_ended() {
+    let archived = |unfinished| Workspace {
+        archived_at: Some(now()),
+        ..links(&[PLATFORM], unfinished)
+    };
+    let there = || vec![links_worktree(PLATFORM, "fix/links")];
+    let ended = hub(&[archived(None)], there());
+    let mut cut_off = hub(&[archived(ending(IfWorkIsLost::LoseIt))], there());
+
+    finish(&mut cut_off, "kp/fix-links");
+    work_read(&mut cut_off, vec![work_at_links(1)]);
+    let removing = saved(&mut cut_off);
+    let removed = Ok(());
+    let keeping = hears(&mut cut_off, Input::WorktreesRemoved { id: ID, removed });
+    let done = saved(&mut cut_off);
+
+    assert_eq!(
+        unfinished(&ended),
+        Vec::<String>::new(),
+        "the worktree there was made by hand since"
+    );
+    assert_eq!(
+        removing,
+        [Output::RemoveWorktrees {
+            id: ID,
+            worktrees: vec![LINKS.into()],
+            directory_above: None,
+            if_work_is_lost: IfWorkIsLost::LoseIt,
+        }]
+    );
+    assert_eq!(
+        keeping,
+        [Output::Save {
+            id: ID,
+            workspace: archived(None),
+        }]
+    );
+    assert_eq!(
+        done,
+        [
+            Output::Emit(WorkspacesEvent::WorkspaceArchived {
+                workspace: archived(None),
+            }),
+            answer(Answer::Ended(Ok(archived(None)))),
+        ]
+    );
+}
+
+#[test]
+fn what_was_cut_off_is_listed_once_its_directory_was_searched_and_until_it_was_tried() {
+    let making = links(&[PLATFORM], Some(Unfinished::Making));
+    let authz = Workspace {
+        address: at("kp/authz"),
+        directory: WorkspaceDir::new(Path::new("authz")).expect("a directory"),
+        ..making.clone()
+    };
+    let before = unfinished(&starts(std::slice::from_ref(&making)));
+    let mut hub = hub(&[making, authz], vec![]);
+    let error = MakeWorktreeError::NotMade {
+        path: LINKS.into(),
+        reason: "the disk is full".into(),
+    };
+
+    let both = unfinished(&hub);
+    finish(&mut hub, "kp/fix-links");
+    hears(&mut hub, taken(&["main"], &["main"]));
+    let made = Err(error.clone());
+    let failed = hears(&mut hub, Input::WorktreesMade { id: ID, made });
+    let other = finish(&mut hub, "kp/authz");
+
+    assert_eq!(before, Vec::<String>::new());
+    assert_eq!(both, ["kp/authz", "kp/fix-links"]);
+    assert_eq!(
+        failed,
+        not_started(StartWorkspaceError::NotMade {
+            workspace: at("kp/fix-links"),
+            error,
+        })
+    );
+    assert!(
+        matches!(other.as_slice(), [Output::ReadTaken { .. }]),
+        "{other:?}"
+    );
+    assert_eq!(unfinished(&hub), Vec::<String>::new());
+}
