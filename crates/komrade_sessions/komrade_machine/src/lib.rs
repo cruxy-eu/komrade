@@ -5,7 +5,6 @@
 //! Its git parts, the worktrees, the branch names, the projects and the configuration, move to the workspaces in
 //! step A4.
 
-pub mod branch;
 pub mod client;
 pub mod config;
 pub mod config_resolver;

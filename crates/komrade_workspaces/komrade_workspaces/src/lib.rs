@@ -9,13 +9,14 @@
 //! | [`Workspace`] | The aggregate root: what the hub keeps of one, under its [`WorkspaceAddress`](komrade_kernel::WorkspaceAddress). |
 //! | [`Workspaces`] | The state machine over them: [`Workspaces::handle`] takes an [`Input`] and returns [`Output`]s. |
 //! | [`Request`], [`Answer`] | What a client asks, and what it is answered. |
+//! | [`StartWorkspace`], [`BranchNaming`] | A workspace that is asked for, and how its branch is named after its prompt. |
 //! | [`WorkspacesEvent`] | What happened to a workspace, for the composition root to route. |
 //! | [`FoundWorktree`], [`Discovered`] | A worktree on this machine, and one below the directory of a factory that no workspace has. |
 //! | [`WorkspaceStore`], [`WorkspaceStores`] | Where workspaces are kept: the contract, and every store of the feature as one trait. |
 //! | [`Checkouts`] | The worktrees of this machine: the contract, which finds, makes and removes them. |
 //!
 //! Nothing is adopted by itself: a discovered worktree becomes a workspace when I ask for it.
-//! Starting a workspace is not built yet.
+//! A workspace is started from a prompt, in the clones that this machine has: a repository with none is refused.
 //!
 //! Behind the feature `memory`: the stores in memory, for tests and for `komrade-dev`.
 
@@ -23,6 +24,7 @@ mod contracts;
 mod discovered;
 #[cfg(feature = "memory")]
 mod memory;
+mod naming;
 mod workspace;
 mod workspaces;
 
@@ -30,15 +32,19 @@ mod workspaces;
 pub use kibernetika_apimachinery::{Finalizer, ObjectMeta};
 
 pub use contracts::{
-    BranchStart, Checkouts, IfWorkIsLost, KeptWorkspaces, MakeWorktreeError, ReadWorktreeError,
-    RemoveWorktreeError, WorkAt, WorkToLose, WorkspaceStore, WorkspaceStoreError, WorkspaceStores,
-    WorktreeToMake,
+    BranchStart, Checkouts, IfWorkIsLost, KeptWorkspaces, MakeWorktreeError, ReadTakenError,
+    ReadWorktreeError, RemoveWorktreeError, Taken, WorkAt, WorkToLose, WorkspaceStore,
+    WorkspaceStoreError, WorkspaceStores, WorktreeToMake,
 };
-pub use discovered::{Discovered, FoundWorktree, WorktreeKind};
+pub use discovered::{Discovered, FoundBareClone, FoundCheckouts, FoundWorktree, WorktreeKind};
 #[cfg(feature = "memory")]
 pub use memory::{MemoryWorkspaceStore, MemoryWorkspaceStores};
-pub use workspace::{WORKTREES, Workspace, WorkspaceDir, WorkspaceDirError, WorkspaceRepository};
+pub use naming::{BranchNaming, PromptWords};
+pub use workspace::{
+    FirstSession, Placement, WORKTREES, Workspace, WorkspaceDir, WorkspaceDirError,
+    WorkspaceRepository,
+};
 pub use workspaces::{
     AdoptError, Answer, End, EndWorkspaceError, HubFactory, Input, Output, Request, RequestId,
-    Workspaces, WorkspacesEvent,
+    StartWorkspace, StartWorkspaceError, Workspaces, WorkspacesEvent,
 };

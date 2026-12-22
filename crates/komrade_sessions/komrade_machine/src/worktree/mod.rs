@@ -12,6 +12,7 @@ pub use worktree::Worktree;
 
 use crate::config::{BranchConfig, OnConflict, WorktreeConfig};
 use komrade_git::{GitBackend, GitError};
+use komrade_workspaces::BranchNaming;
 use std::path::{Path, PathBuf};
 use thiserror::Error;
 
@@ -99,7 +100,7 @@ impl<'a, G: GitBackend> WorktreeManager<'a, G> {
 
     /// Create a worktree from a natural-language prompt.
     ///
-    /// Uses [`BranchNameBuilder`] to derive the branch name and directory name
+    /// Uses [`BranchNaming`] to derive the branch name and directory name
     /// from the prompt. Branch conflicts are resolved according to `opts.on_conflict`.
     #[tracing::instrument(skip_all, fields(prompt))]
     pub fn create_from_prompt(
@@ -107,10 +108,12 @@ impl<'a, G: GitBackend> WorktreeManager<'a, G> {
         prompt: &str,
         opts: CreateOpts,
     ) -> Result<WorktreeResult, WorktreeError> {
-        let mut builder = crate::branch::BranchNameBuilder::new(self.branch_config);
-        builder.parse_input(prompt);
-        let branch = builder.build();
-        let dir_name = builder.worktree_dir_name();
+        let naming = BranchNaming {
+            components: self.branch_config.components.clone(),
+            default_type: self.branch_config.default_type.clone(),
+        };
+        let words = naming.words_of(prompt);
+        let (branch, dir_name) = (words.branch(), words.directory());
         let (branch_name, dir_name) = self.resolve_conflict(&branch, &dir_name, &opts)?;
         self.create(&branch_name, &dir_name, &opts)
     }

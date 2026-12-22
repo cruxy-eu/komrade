@@ -1,12 +1,13 @@
 //! The worktrees of a machine, over repositories in a temporary directory.
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use komrade_workspaces::{
-    BranchStart, Checkouts, FoundWorktree, IfWorkIsLost, MakeWorktreeError, RemoveWorktreeError,
-    WorkToLose, WorktreeKind, WorktreeToMake,
+    BranchStart, Checkouts, FoundBareClone, FoundWorktree, IfWorkIsLost, MakeWorktreeError,
+    RemoveWorktreeError, Taken, WorkToLose, WorktreeKind, WorktreeToMake,
 };
 use komrade_workspaces_git::GitCheckouts;
 use tempfile::TempDir;
@@ -98,6 +99,10 @@ async fn every_worktree_in_a_directory_is_found_with_its_repository_and_its_bran
     fs::create_dir_all(machine.at("notes")).expect("a directory");
     git(&machine.at("notes"), &["init", "--quiet", "-b", "draft"]);
     git(&machine.factory, &["init", "--quiet", "--bare", "bare.git"]);
+    let bare = machine.at("bare.git");
+    let found = GitCheckouts.find(&machine.factory).await;
+    assert_eq!(found.bare_clones, [], "one that names no repository");
+    git(&bare, &["remote", "add", "origin", origin]);
 
     let found = GitCheckouts.find(&machine.factory).await;
 
@@ -112,7 +117,14 @@ async fn every_worktree_in_a_directory_is_found_with_its_repository_and_its_bran
     };
     let platform = Some("github.com/acme/platform");
     assert_eq!(
-        found,
+        found.bare_clones,
+        [FoundBareClone {
+            path: bare,
+            repository: "github.com/acme/platform".parse().expect("a repository"),
+        }]
+    );
+    assert_eq!(
+        found.worktrees,
         [
             worktree("0.19/authz", platform, Some("feat/authz")),
             worktree("detached", platform, None),
@@ -186,7 +198,7 @@ async fn a_worktree_is_made_in_a_clone_that_is_hidden_in_its_directory() {
 
     GitCheckouts.make(&worktree).await.expect("made");
 
-    let found = GitCheckouts.find(&around).await;
+    let found = GitCheckouts.find(&around).await.worktrees;
     assert_eq!(found.len(), 1, "{found:?}");
     assert_eq!(found[0].path, worktree.path);
 }
@@ -336,4 +348,51 @@ async fn a_worktree_that_its_clone_does_not_know_is_only_removed_when_told_to_lo
         Ok(())
     );
     assert!(!path.exists());
+}
+
+#[tokio::test]
+async fn the_branches_of_a_clone_and_of_its_origin_are_taken_and_what_is_in_the_directory() {
+    let machine = Machine::new();
+    git(&machine.origin, &["branch", "feat/theirs"]);
+    git(&machine.at("main"), &["fetch", "--quiet"]);
+    machine.make("0.19/authz", "feat/authz").await;
+    let clone = machine.at("main");
+    let names = |names: BTreeSet<String>| names.into_iter().collect::<Vec<_>>();
+
+    let taken = GitCheckouts
+        .taken(std::slice::from_ref(&clone), &machine.factory)
+        .await
+        .expect("read");
+    let no_folder = GitCheckouts.taken(&[], &machine.at("0.20")).await;
+    let no_clone = GitCheckouts
+        .taken(&[machine.at("gone")], &machine.factory)
+        .await;
+
+    assert_eq!(
+        names(
+            taken.branches[&clone]
+                .iter()
+                .map(ToString::to_string)
+                .collect()
+        ),
+        ["feat/authz", "feat/theirs", "main"]
+    );
+    assert_eq!(names(taken.entries), ["0.19", "main"]);
+    assert_eq!(no_folder, Ok(Taken::default()));
+    assert!(no_clone.is_err());
+}
+
+#[tokio::test]
+async fn the_directory_above_the_worktrees_goes_once_nothing_is_in_it() {
+    let machine = Machine::new();
+    let above = machine.at("fix-links");
+    fs::create_dir_all(&above).expect("a directory");
+    fs::write(above.join("notes"), "text").expect("written");
+
+    GitCheckouts.remove_if_empty(&above).await;
+    assert!(above.join("notes").exists());
+
+    fs::remove_file(above.join("notes")).expect("removed");
+    GitCheckouts.remove_if_empty(&above).await;
+    assert!(!above.exists());
 }

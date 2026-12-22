@@ -1,0 +1,826 @@
+//! Starting a workspace, driven by plain function calls.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+
+use chrono::DateTime;
+use komrade_kernel::{
+    Address, BranchName, FactoryName, FolderName, MachineName, Repository, WorkspaceAddress,
+    WorkspaceName,
+};
+use komrade_workspaces::{
+    Answer, BranchNaming, BranchStart, End, FirstSession, FoundBareClone, FoundCheckouts,
+    FoundWorktree, HubFactory, IfWorkIsLost, Input, KeptWorkspaces, MakeWorktreeError, Output,
+    Placement, Request, RequestId, StartWorkspace, StartWorkspaceError, Taken, Workspace,
+    WorkspaceDir, WorkspaceRepository, Workspaces, WorkspacesEvent, WorktreeKind, WorktreeToMake,
+};
+
+const PLATFORM: &str = "github.com/acme/platform";
+const DOCS: &str = "github.com/acme/docs";
+const ID: RequestId = RequestId::new(1);
+
+fn hears(hub: &mut Workspaces, input: Input) -> Vec<Output> {
+    hub.handle(
+        input,
+        DateTime::from_timestamp(1_900_000_000, 0).expect("a moment"),
+    )
+}
+
+fn kp() -> FactoryName {
+    FactoryName::new("kp").expect("a factory name")
+}
+
+fn laptop() -> MachineName {
+    MachineName::new("laptop").expect("a machine name")
+}
+
+fn at(text: &str) -> WorkspaceAddress {
+    match text.parse().expect("an address") {
+        Address::Workspace { workspace } => workspace,
+        other => panic!("no workspace: {other}"),
+    }
+}
+
+fn branch(text: &str) -> BranchName {
+    text.parse().expect("a branch")
+}
+
+fn repository(text: &str) -> Repository {
+    text.parse().expect("a repository")
+}
+
+fn clone(path: &str, of: &str) -> FoundWorktree {
+    FoundWorktree {
+        path: path.into(),
+        repository: Some(repository(of)),
+        branch: Some(branch("main")),
+        kind: WorktreeKind::Clone,
+    }
+}
+
+/// A workspace that is kept, on `carries` of the platform.
+fn kept(address: &str, directory: &str, carries: &[&str]) -> Workspace {
+    Workspace {
+        metadata: Workspace::with_worktrees(),
+        address: at(address),
+        machine: laptop(),
+        directory: WorkspaceDir::new(Path::new(directory)).expect("a directory"),
+        title: "kept".into(),
+        prompt: None,
+        placement: Placement::Anywhere,
+        parent: None,
+        first_session: None,
+        repositories: vec![WorkspaceRepository {
+            repository: repository(PLATFORM),
+            branches: carries.iter().copied().map(branch).collect(),
+            base: None,
+        }],
+        archived_at: None,
+    }
+}
+
+/// The hub of `kp`, at `/git/kp`, on a machine that found `worktrees`.
+fn hub(workspaces: Vec<Workspace>, retired: &[&str], worktrees: Vec<FoundWorktree>) -> Workspaces {
+    let mut hub = Workspaces::new(laptop(), BranchNaming::default());
+    hears(
+        &mut hub,
+        Input::FactoryStated {
+            factory: HubFactory {
+                name: kp(),
+                directory: Some("/git/kp".into()),
+                repositories: BTreeSet::new(),
+            },
+        },
+    );
+    hears(
+        &mut hub,
+        Input::Loaded {
+            factory: kp(),
+            loaded: Ok(KeptWorkspaces {
+                workspaces,
+                retired: retired.iter().copied().map(at).collect(),
+            }),
+        },
+    );
+    hears(
+        &mut hub,
+        Input::Found {
+            checkouts: FoundCheckouts {
+                worktrees,
+                bare_clones: vec![],
+            },
+        },
+    );
+    hub
+}
+
+/// The hub of `kp` with the clone `main` of the platform, and nothing else.
+fn hub_with_a_clone() -> Workspaces {
+    hub(vec![], &[], vec![clone("/git/kp/main", PLATFORM)])
+}
+
+fn asking(prompt: &str) -> StartWorkspace {
+    StartWorkspace {
+        factory: kp(),
+        folders: vec![],
+        prompt: prompt.into(),
+        name: None,
+        repositories: vec![],
+        base: None,
+        parent: None,
+        placement: Placement::Anywhere,
+        first_session: None,
+    }
+}
+
+fn ask(hub: &mut Workspaces, asked: StartWorkspace) -> Vec<Output> {
+    hears(
+        hub,
+        Input::Asked {
+            id: ID,
+            request: Request::Start(asked),
+        },
+    )
+}
+
+/// Each clone with its branches, and what is in the directory.
+fn taken(clones: &[(&str, &[&str])], entries: &[&str]) -> Input {
+    Input::TakenRead {
+        id: ID,
+        taken: Ok(Taken {
+            branches: clones
+                .iter()
+                .map(|(path, branches)| {
+                    (
+                        PathBuf::from(path),
+                        branches.iter().copied().map(branch).collect(),
+                    )
+                })
+                .collect::<BTreeMap<_, _>>(),
+            entries: entries.iter().map(ToString::to_string).collect(),
+        }),
+    }
+}
+
+/// The workspace that is kept for `asked`, with `branches` in the clone at `/git/kp/main`.
+fn placed(
+    hub: &mut Workspaces,
+    asked: StartWorkspace,
+    branches: &[&str],
+    entries: &[&str],
+) -> Result<Workspace, StartWorkspaceError> {
+    let reading = ask(hub, asked);
+    assert!(
+        matches!(reading.as_slice(), [Output::ReadTaken { .. }]),
+        "{reading:?}"
+    );
+    let outputs = hears(hub, taken(&[("/git/kp/main", branches)], entries));
+    match outputs.as_slice() {
+        [Output::Save { workspace, .. }] => Ok(workspace.clone()),
+        [
+            Output::Answer {
+                answer: Answer::Started(Err(error)),
+                ..
+            },
+        ] => Err(error.clone()),
+        other => panic!("neither kept nor refused: {other:?}"),
+    }
+}
+
+/// The error that `asked` is refused with at once.
+fn refused(hub: &mut Workspaces, asked: StartWorkspace) -> StartWorkspaceError {
+    match ask(hub, asked).as_slice() {
+        [
+            Output::Answer {
+                answer: Answer::Started(Err(error)),
+                ..
+            },
+        ] => error.clone(),
+        other => panic!("not refused: {other:?}"),
+    }
+}
+
+/// The address of a workspace and its one branch.
+fn names(workspace: &Workspace) -> (String, String) {
+    (
+        workspace.address.to_string(),
+        workspace.repositories[0].branches[0].to_string(),
+    )
+}
+
+#[test]
+fn a_workspace_is_named_kept_and_then_made() {
+    let mut hub = hub_with_a_clone();
+    let expected = Workspace {
+        title: "fix the inbox".into(),
+        prompt: Some("fix the inbox".into()),
+        first_session: Some(FirstSession::Shell),
+        ..kept("kp/fix-inbox", "fix-inbox", &["fix/inbox"])
+    };
+
+    let reading = ask(
+        &mut hub,
+        StartWorkspace {
+            first_session: Some(FirstSession::Shell),
+            ..asking("fix the inbox")
+        },
+    );
+    let saving = hears(&mut hub, taken(&[("/git/kp/main", &["main"])], &["main"]));
+    let while_saving = hub.of_factory(&kp()).count();
+    let making = hears(
+        &mut hub,
+        Input::Saved {
+            id: ID,
+            saved: Ok(()),
+        },
+    );
+    let made = hears(
+        &mut hub,
+        Input::WorktreesMade {
+            id: ID,
+            made: Ok(()),
+        },
+    );
+
+    assert_eq!(
+        reading,
+        [Output::ReadTaken {
+            id: ID,
+            clones: vec!["/git/kp/main".into()],
+            folder: "/git/kp".into(),
+        }]
+    );
+    assert_eq!(
+        saving,
+        [Output::Save {
+            id: ID,
+            workspace: expected.clone(),
+        }]
+    );
+    assert_eq!(while_saving, 0);
+    assert_eq!(
+        making,
+        [
+            Output::Emit(WorkspacesEvent::WorkspacePlaced {
+                workspace: expected.clone(),
+            }),
+            Output::MakeWorktrees {
+                id: ID,
+                worktrees: vec![WorktreeToMake {
+                    clone: "/git/kp/main".into(),
+                    path: "/git/kp/fix-inbox".into(),
+                    branch: branch("fix/inbox"),
+                    start: BranchStart::DefaultBranch,
+                }],
+            },
+        ]
+    );
+    assert_eq!(
+        made,
+        [
+            Output::Emit(WorkspacesEvent::WorkspaceMade {
+                workspace: expected.clone(),
+                directory: "/git/kp/fix-inbox".into(),
+            }),
+            Output::Answer {
+                id: ID,
+                answer: Answer::Started(Ok(expected.clone())),
+            },
+        ]
+    );
+    assert_eq!(hub.of_factory(&kp()).collect::<Vec<_>>(), [&expected]);
+    assert_eq!(hub.discovered().count(), 1, "the clone alone");
+}
+
+#[test]
+fn a_number_follows_a_name_when_it_its_branch_or_its_directory_is_taken() {
+    let next = |workspaces, retired: &[&str], branches: &[&str], entries: &[&str]| {
+        let mut hub = hub(workspaces, retired, vec![clone("/git/kp/main", PLATFORM)]);
+        let workspace =
+            placed(&mut hub, asking("fix inbox"), branches, entries).expect("a workspace");
+        names(&workspace)
+    };
+    let second = ("kp/fix-inbox-2".to_owned(), "fix/inbox-2".to_owned());
+
+    assert_eq!(
+        next(
+            vec![kept("kp/fix-inbox", "elsewhere", &["other"])],
+            &[],
+            &[],
+            &[]
+        ),
+        second
+    );
+    assert_eq!(next(vec![], &["kp/fix-inbox"], &[], &[]), second);
+    assert_eq!(next(vec![], &[], &["Fix/Inbox"], &[]), second);
+    assert_eq!(next(vec![], &[], &["fix/inbox/ui"], &[]), second);
+    assert_eq!(next(vec![], &[], &[], &["Fix-Inbox"]), second);
+    assert_eq!(
+        next(vec![kept("kp/old", "old", &["fix/inbox"])], &[], &[], &[]),
+        second,
+        "a branch that another workspace has, and the clone does not"
+    );
+    assert_eq!(
+        next(vec![], &["kp/fix-inbox-2"], &["fix/inbox"], &[]),
+        ("kp/fix-inbox-3".to_owned(), "fix/inbox-3".to_owned())
+    );
+}
+
+#[test]
+fn a_name_that_i_set_is_refused_when_it_is_taken_and_its_branch_gets_a_number() {
+    let start = |called: &str, prompt: &str| StartWorkspace {
+        name: Some(WorkspaceName::new(called).expect("a name")),
+        ..asking(prompt)
+    };
+    let mut hub = hub(vec![], &["kp/authz"], vec![clone("/git/kp/main", PLATFORM)]);
+
+    assert_eq!(
+        placed(&mut hub, start("authz", "add login"), &[], &[]),
+        Err(StartWorkspaceError::NameTaken {
+            workspace: at("kp/authz")
+        })
+    );
+    assert_eq!(
+        placed(&mut hub, start("login", "add login"), &[], &["login"]),
+        Err(StartWorkspaceError::PathTaken {
+            path: "/git/kp/login".into()
+        })
+    );
+    let workspace =
+        placed(&mut hub, start("login", "add login"), &["feat/login"], &[]).expect("a workspace");
+    assert_eq!(
+        names(&workspace),
+        ("kp/login".into(), "feat/login-2".into())
+    );
+}
+
+#[test]
+fn a_prompt_with_no_words_needs_a_name_which_is_the_branch_then() {
+    let silent = StartWorkspace {
+        name: Some(WorkspaceName::new("spike").expect("a name")),
+        ..asking("")
+    };
+
+    let unnamed = placed(&mut hub_with_a_clone(), asking("fix the"), &[], &[]);
+    let named = placed(&mut hub_with_a_clone(), silent, &[], &[]).expect("a workspace");
+
+    assert_eq!(unnamed, Err(StartWorkspaceError::NoName));
+    assert_eq!(names(&named), ("kp/spike".into(), "spike".into()));
+    assert_eq!(named.title, "spike");
+}
+
+#[test]
+fn a_branch_above_the_new_one_is_in_its_way_whatever_its_number() {
+    let refused = placed(&mut hub_with_a_clone(), asking("fix inbox"), &["fix"], &[]);
+
+    assert_eq!(
+        refused,
+        Err(StartWorkspaceError::BranchInTheWay {
+            branch: branch("fix/inbox"),
+            other: branch("fix"),
+        })
+    );
+}
+
+#[test]
+fn a_workspace_goes_in_the_directory_of_its_folder_and_shares_the_clone_that_is_nearest() {
+    let mut hub = hub(
+        vec![],
+        &[],
+        vec![
+            clone("/git/kp/main", PLATFORM),
+            clone("/git/kp/My_Releases/0.19/main", PLATFORM),
+        ],
+    );
+    let folders = |names: &[&str]| {
+        names
+            .iter()
+            .map(|name| FolderName::new(name).expect("a folder"))
+            .collect::<Vec<_>>()
+    };
+    let mut reads = |names: &[&str]| {
+        let reading = ask(
+            &mut hub,
+            StartWorkspace {
+                folders: folders(names),
+                ..asking("fix inbox")
+            },
+        );
+        hears(
+            &mut hub,
+            Input::TakenRead {
+                id: ID,
+                taken: Err(komrade_workspaces::ReadTakenError {
+                    path: "/git/kp".into(),
+                    reason: "enough".into(),
+                }),
+            },
+        );
+        match reading.as_slice() {
+            [Output::ReadTaken { clones, folder, .. }] => (clones[0].clone(), folder.clone()),
+            other => panic!("nothing is read: {other:?}"),
+        }
+    };
+
+    assert_eq!(
+        reads(&["my-releases", "0.19"]),
+        (
+            "/git/kp/My_Releases/0.19/main".into(),
+            "/git/kp/My_Releases/0.19".into()
+        )
+    );
+    assert_eq!(
+        reads(&["my-releases", "0.20"]).1,
+        Path::new("/git/kp/My_Releases/0.20")
+    );
+    assert_eq!(
+        reads(&["next"]),
+        ("/git/kp/main".into(), "/git/kp/next".into())
+    );
+}
+
+#[test]
+fn a_clone_with_no_checkout_is_one_to_share() {
+    let mut hub = hub(vec![], &[], vec![]);
+    hears(
+        &mut hub,
+        Input::Found {
+            checkouts: FoundCheckouts {
+                worktrees: vec![],
+                bare_clones: vec![FoundBareClone {
+                    path: "/git/kp".into(),
+                    repository: repository(PLATFORM),
+                }],
+            },
+        },
+    );
+
+    let reading = ask(&mut hub, asking("fix inbox"));
+
+    assert_eq!(
+        reading,
+        [Output::ReadTaken {
+            id: ID,
+            clones: vec!["/git/kp".into()],
+            folder: "/git/kp".into(),
+        }]
+    );
+}
+
+#[test]
+fn a_workspace_of_several_repositories_has_one_branch_and_ends_with_the_directory_above() {
+    let mut hub = hub(
+        vec![],
+        &[],
+        vec![
+            clone("/git/kp/docs", DOCS),
+            clone("/git/kp/platform", PLATFORM),
+        ],
+    );
+
+    ask(&mut hub, asking("fix links"));
+    let saving = hears(
+        &mut hub,
+        taken(
+            &[("/git/kp/docs", &["fix/links"]), ("/git/kp/platform", &[])],
+            &[],
+        ),
+    );
+    let making = hears(
+        &mut hub,
+        Input::Saved {
+            id: ID,
+            saved: Ok(()),
+        },
+    );
+    hears(
+        &mut hub,
+        Input::WorktreesMade {
+            id: ID,
+            made: Ok(()),
+        },
+    );
+    let discovered = hub.discovered().count();
+    hears(
+        &mut hub,
+        Input::Asked {
+            id: ID,
+            request: Request::End {
+                workspace: at("kp/fix-links-2"),
+                how: End::Remove,
+                if_work_is_lost: IfWorkIsLost::LoseIt,
+            },
+        },
+    );
+    let removing = hears(
+        &mut hub,
+        Input::Saved {
+            id: ID,
+            saved: Ok(()),
+        },
+    );
+
+    assert!(matches!(saving.as_slice(), [Output::Save { .. }]));
+    let worktree = |clone: &str, path: &str| WorktreeToMake {
+        clone: clone.into(),
+        path: path.into(),
+        branch: branch("fix/links-2"),
+        start: BranchStart::DefaultBranch,
+    };
+    assert_eq!(
+        making[1],
+        Output::MakeWorktrees {
+            id: ID,
+            worktrees: vec![
+                worktree("/git/kp/docs", "/git/kp/fix-links-2/docs"),
+                worktree("/git/kp/platform", "/git/kp/fix-links-2/platform"),
+            ],
+        }
+    );
+    assert_eq!(discovered, 2, "the clones alone");
+    assert_eq!(
+        removing,
+        [Output::RemoveWorktrees {
+            id: ID,
+            worktrees: vec![
+                "/git/kp/fix-links-2/docs".into(),
+                "/git/kp/fix-links-2/platform".into(),
+            ],
+            directory_above: Some("/git/kp/fix-links-2".into()),
+            if_work_is_lost: IfWorkIsLost::LoseIt,
+        }]
+    );
+}
+
+#[test]
+fn a_child_starts_from_the_top_branch_of_its_parent_and_a_base_finds_the_parent_that_has_it() {
+    let authz = || {
+        hub(
+            vec![kept("kp/authz", "authz", &["feat/authz", "feat/authz-ui"])],
+            &[],
+            vec![clone("/git/kp/main", PLATFORM)],
+        )
+    };
+    let there: &[&str] = &["main", "feat/authz", "feat/authz-ui"];
+    let of_parent = StartWorkspace {
+        parent: Some(at("kp/authz")),
+        ..asking("add roles")
+    };
+    let of_base = |base: &str| StartWorkspace {
+        base: Some(branch(base)),
+        ..asking("add roles")
+    };
+
+    let child = placed(&mut authz(), of_parent.clone(), there, &[]).expect("a workspace");
+    let based = placed(&mut authz(), of_base("feat/authz"), there, &[]).expect("a workspace");
+    let gone = placed(&mut authz(), of_parent, &["main"], &[]);
+    let nowhere = placed(&mut authz(), of_base("feat/gone"), there, &[]);
+
+    assert_eq!(child.parent, Some(at("kp/authz")));
+    assert_eq!(child.repositories[0].base, Some(branch("feat/authz-ui")));
+    assert_eq!(based.parent, Some(at("kp/authz")));
+    assert_eq!(based.repositories[0].base, Some(branch("feat/authz")));
+    assert_eq!(
+        gone,
+        Err(StartWorkspaceError::NoBase {
+            branch: branch("feat/authz-ui")
+        })
+    );
+    assert_eq!(
+        nowhere,
+        Err(StartWorkspaceError::NoBase {
+            branch: branch("feat/gone")
+        })
+    );
+}
+
+#[test]
+fn a_base_that_one_repository_has_leaves_the_others_on_their_default_branch() {
+    let mut hub = hub(
+        vec![],
+        &[],
+        vec![
+            clone("/git/kp/docs", DOCS),
+            clone("/git/kp/platform", PLATFORM),
+        ],
+    );
+
+    ask(
+        &mut hub,
+        StartWorkspace {
+            base: Some(branch("next")),
+            ..asking("fix links")
+        },
+    );
+    let saving = hears(
+        &mut hub,
+        taken(
+            &[("/git/kp/docs", &["main"]), ("/git/kp/platform", &["next"])],
+            &[],
+        ),
+    );
+
+    let [Output::Save { workspace, .. }] = saving.as_slice() else {
+        panic!("not kept: {saving:?}");
+    };
+    let bases: Vec<_> = workspace
+        .repositories
+        .iter()
+        .map(|touched| touched.base.clone())
+        .collect();
+    assert_eq!(bases, [None, Some(branch("next"))]);
+}
+
+#[test]
+fn removing_a_parent_leaves_its_children_with_none() {
+    let child = Workspace {
+        parent: Some(at("kp/authz")),
+        ..kept("kp/roles", "roles", &["feat/roles"])
+    };
+    let parents = |hub: &Workspaces| {
+        hub.of_factory(&kp())
+            .map(|workspace| workspace.parent.clone())
+            .collect::<Vec<_>>()
+    };
+    let mut removing = hub(
+        vec![kept("kp/authz", "authz", &["feat/authz"]), child.clone()],
+        &[],
+        vec![],
+    );
+
+    let before = parents(&removing);
+    hears(
+        &mut removing,
+        Input::Asked {
+            id: ID,
+            request: Request::End {
+                workspace: at("kp/authz"),
+                how: End::Remove,
+                if_work_is_lost: IfWorkIsLost::LoseIt,
+            },
+        },
+    );
+    for input in [
+        Input::Saved {
+            id: ID,
+            saved: Ok(()),
+        },
+        Input::WorktreesRemoved {
+            id: ID,
+            removed: Ok(()),
+        },
+        Input::Forgotten {
+            id: ID,
+            forgotten: Ok(()),
+        },
+    ] {
+        hears(&mut removing, input);
+    }
+    let after_a_restart = hub(vec![child], &["kp/authz"], vec![]);
+
+    assert_eq!(before, [None, Some(at("kp/authz"))]);
+    assert_eq!(parents(&removing), [None]);
+    assert_eq!(parents(&after_a_restart), [None]);
+}
+
+#[test]
+fn a_workspace_whose_worktree_was_not_made_stays_and_says_so() {
+    let mut hub = hub_with_a_clone();
+    let error = MakeWorktreeError::NotMade {
+        path: "/git/kp/fix-inbox".into(),
+        reason: "the disk is full".into(),
+    };
+
+    placed(&mut hub, asking("fix inbox"), &[], &[]).expect("a workspace");
+    hears(
+        &mut hub,
+        Input::Saved {
+            id: ID,
+            saved: Ok(()),
+        },
+    );
+    let failed = hears(
+        &mut hub,
+        Input::WorktreesMade {
+            id: ID,
+            made: Err(error.clone()),
+        },
+    );
+
+    assert_eq!(
+        failed,
+        [Output::Answer {
+            id: ID,
+            answer: Answer::Started(Err(StartWorkspaceError::NotMade {
+                workspace: at("kp/fix-inbox"),
+                error,
+            })),
+        }]
+    );
+    assert_eq!(hub.of_factory(&kp()).count(), 1);
+}
+
+#[test]
+fn what_cannot_be_started_is_refused_before_anything_is_read() {
+    let mut machine = hub_with_a_clone();
+    let devbox = MachineName::new("devbox").expect("a machine name");
+    let other = FactoryName::new("other").expect("a factory name");
+
+    assert_eq!(
+        refused(
+            &mut machine,
+            StartWorkspace {
+                factory: other.clone(),
+                ..asking("fix inbox")
+            }
+        ),
+        StartWorkspaceError::NoFactory { factory: other }
+    );
+    assert_eq!(
+        refused(
+            &mut machine,
+            StartWorkspace {
+                placement: Placement::Machine {
+                    machine: devbox.clone()
+                },
+                ..asking("fix inbox")
+            }
+        ),
+        StartWorkspaceError::NoMachine { machine: devbox }
+    );
+    assert_eq!(
+        refused(
+            &mut machine,
+            StartWorkspace {
+                repositories: vec![repository(DOCS)],
+                ..asking("fix inbox")
+            }
+        ),
+        StartWorkspaceError::NotOfFactory {
+            repository: repository(DOCS),
+            factory: kp(),
+        }
+    );
+    assert_eq!(
+        refused(
+            &mut machine,
+            StartWorkspace {
+                parent: Some(at("kp/gone")),
+                ..asking("fix inbox")
+            }
+        ),
+        StartWorkspaceError::NoParent {
+            parent: at("kp/gone"),
+            factory: kp(),
+        }
+    );
+    assert_eq!(
+        refused(&mut hub(vec![], &[], vec![]), asking("fix inbox")),
+        StartWorkspaceError::NoRepository { factory: kp() }
+    );
+    assert_eq!(
+        refused(
+            &mut hub(vec![], &[], vec![clone("/git/kp", PLATFORM)]),
+            asking("fix inbox")
+        ),
+        StartWorkspaceError::InCheckout {
+            path: "/git/kp".into()
+        }
+    );
+    let fork = "github.com/tom/platform";
+    assert_eq!(
+        refused(
+            &mut hub(
+                vec![],
+                &[],
+                vec![clone("/git/kp/main", PLATFORM), clone("/git/kp/fork", fork)]
+            ),
+            asking("fix inbox")
+        ),
+        StartWorkspaceError::SameDirectory {
+            name: "platform".into()
+        }
+    );
+}
+
+#[test]
+fn a_repository_that_the_factory_names_and_this_machine_has_no_clone_of_is_refused() {
+    let mut hub = hub_with_a_clone();
+    hears(
+        &mut hub,
+        Input::FactoryStated {
+            factory: HubFactory {
+                name: kp(),
+                directory: Some("/git/kp".into()),
+                repositories: BTreeSet::from([repository(DOCS)]),
+            },
+        },
+    );
+
+    assert_eq!(
+        refused(&mut hub, asking("fix inbox")),
+        StartWorkspaceError::NoClone {
+            repository: repository(DOCS)
+        }
+    );
+}

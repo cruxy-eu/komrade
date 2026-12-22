@@ -2,12 +2,12 @@
 //!
 //! The core calls none of it: it says what to do in its outputs, and the edge does it.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use komrade_kernel::{BranchName, FactoryName, WorkspaceAddress};
 
-use crate::discovered::FoundWorktree;
+use crate::discovered::FoundCheckouts;
 use crate::workspace::Workspace;
 
 /// Where the hub of a factory keeps its workspaces, each whole.
@@ -61,11 +61,20 @@ pub trait WorkspaceStores: Send + Sync {
 
 /// The worktrees of this machine, as git has them.
 pub trait Checkouts: Send + Sync {
-    /// Every worktree in `directory`, itself among them: the main checkout of a clone, and each linked one.
+    /// Every worktree in `directory`, itself among them: the main checkout of a clone, and each linked one. Next to
+    /// them, the clones that have no checkout.
     ///
     /// It looks into no hidden directory, into no checkout and through no symbolic link, and what it cannot read is
     /// not listed.
-    fn find(&self, directory: &Path) -> impl Future<Output = Vec<FoundWorktree>> + Send;
+    fn find(&self, directory: &Path) -> impl Future<Output = FoundCheckouts> + Send;
+
+    /// What a new workspace in the directory `folder` cannot be called: the branches of each of `clones`, and what
+    /// is in `folder`, which need not be there.
+    fn taken(
+        &self,
+        clones: &[PathBuf],
+        folder: &Path,
+    ) -> impl Future<Output = Result<Taken, ReadTakenError>> + Send;
 
     /// Makes `worktree`, with the directories above it. It fetches nothing.
     fn make(
@@ -85,6 +94,27 @@ pub trait Checkouts: Send + Sync {
         path: &Path,
         if_work_is_lost: IfWorkIsLost,
     ) -> impl Future<Output = Result<(), RemoveWorktreeError>> + Send;
+
+    /// Removes `directory`, which held the worktrees of a workspace of several repositories, when nothing is left in
+    /// it. One that holds something else stays.
+    fn remove_if_empty(&self, directory: &Path) -> impl Future<Output = ()> + Send;
+}
+
+/// The names that a new workspace cannot have.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Taken {
+    /// The branches of each clone, by its path: its own, and those of its `origin` as last fetched.
+    pub branches: BTreeMap<PathBuf, BTreeSet<BranchName>>,
+    /// The names of everything in the directory it goes in.
+    pub entries: BTreeSet<String>,
+}
+
+/// Why it is not known which names are taken.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("`{}` could not be read: {reason}", path.display())]
+pub struct ReadTakenError {
+    pub path: PathBuf,
+    pub reason: String,
 }
 
 /// A worktree that is not there yet.

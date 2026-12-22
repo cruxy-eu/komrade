@@ -1,0 +1,750 @@
+//! Starting a workspace: its name and its branch from a prompt, and a worktree for each of its repositories.
+
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+
+use komrade_kernel::{
+    BranchName, FactoryName, FolderName, MachineName, Repository, WorkspaceAddress, WorkspaceName,
+};
+
+use super::{
+    Answer, Factory, Kept, Output, RequestId, Step, Workspaces, WorkspacesEvent, not_started,
+    owner_of,
+};
+use crate::contracts::{
+    BranchStart, MakeWorktreeError, ReadTakenError, Taken, WorkspaceStoreError, WorktreeToMake,
+};
+use crate::discovered::{self, FoundWorktree, WorktreeKind};
+use crate::workspace::{FirstSession, Placement, Workspace, WorkspaceDir, WorkspaceRepository};
+
+/// The most characters of a prompt in a title.
+const LONGEST_TITLE: usize = 60;
+
+/// A workspace that a client asks for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StartWorkspace {
+    pub factory: FactoryName,
+    /// The folder of the factory that it goes in, from the top. None of them need be there.
+    pub folders: Vec<FolderName>,
+    /// What it is for: its branch is named after it, and its name too when `name` sets none.
+    pub prompt: String,
+    pub name: Option<WorkspaceName>,
+    /// The repositories it touches: every one of its factory when none is named.
+    pub repositories: Vec<Repository>,
+    /// The branch that its own starts from, in each repository that has it: the default branch in the others.
+    pub base: Option<BranchName>,
+    /// The workspace it belongs under. Without a `base`, it is stacked on the top branch of that one.
+    pub parent: Option<WorkspaceAddress>,
+    pub placement: Placement,
+    pub first_session: Option<FirstSession>,
+}
+
+/// Why a workspace was not started.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum StartWorkspaceError {
+    #[error("there is no factory `{factory}`")]
+    NoFactory { factory: FactoryName },
+    #[error("the workspaces of the factory `{factory}` are still being read")]
+    NotLoaded { factory: FactoryName },
+    #[error("the workspaces of the factory `{factory}` are not known: {error}")]
+    Unavailable {
+        factory: FactoryName,
+        error: WorkspaceStoreError,
+    },
+    #[error("the factory `{factory}` has no directory on this machine")]
+    NoDirectory { factory: FactoryName },
+    #[error("nothing can be placed on the machine `{machine}`")]
+    NoMachine { machine: MachineName },
+    /// A worktree in a checkout is one that no search finds.
+    #[error("a workspace cannot be made in the checkout `{}`", path.display())]
+    InCheckout { path: PathBuf },
+    #[error("the factory `{factory}` has no repository yet")]
+    NoRepository { factory: FactoryName },
+    #[error("`{repository}` is no repository of the factory `{factory}`")]
+    NotOfFactory {
+        repository: Repository,
+        factory: FactoryName,
+    },
+    #[error("this machine has no clone of `{repository}` in the directory of its factory")]
+    NoClone { repository: Repository },
+    /// The worktree of each is named after its repository.
+    #[error(
+        "two of the repositories are called `{name}`, and their worktrees would have one directory"
+    )]
+    SameDirectory { name: String },
+    #[error("there is no workspace `{parent}` in the factory `{factory}`")]
+    NoParent {
+        parent: WorkspaceAddress,
+        factory: FactoryName,
+    },
+    #[error("it is not known which names are taken: {error}")]
+    NotRead { error: ReadTakenError },
+    #[error("there is no branch `{branch}` to start from")]
+    NoBase { branch: BranchName },
+    #[error("the prompt gives no name of a workspace: choose one")]
+    NoName,
+    #[error("the name `{workspace}` is taken, or was once: choose another")]
+    NameTaken { workspace: WorkspaceAddress },
+    #[error("there is something at `{}` already: choose another name", path.display())]
+    PathTaken { path: PathBuf },
+    /// Git keeps no branch below another.
+    #[error("there can be no branch `{branch}` next to the branch `{other}`")]
+    BranchInTheWay {
+        branch: BranchName,
+        other: BranchName,
+    },
+    #[error("the workspace was not kept: {error}")]
+    NotKept { error: WorkspaceStoreError },
+    /// The workspace is kept, with the worktrees that were made before the one that failed.
+    #[error("the workspace `{workspace}` is there, and not all of its worktrees: {error}")]
+    NotMade {
+        workspace: WorkspaceAddress,
+        error: MakeWorktreeError,
+    },
+}
+
+/// A workspace that has no name yet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Starting {
+    asked: StartWorkspace,
+    /// The directory of its factory.
+    factory: PathBuf,
+    /// The directory it goes in, below that.
+    folder: PathBuf,
+    checkouts: Vec<Checkout>,
+    parent: Option<WorkspaceAddress>,
+}
+
+/// One repository of a new workspace.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Checkout {
+    repository: Repository,
+    clone: PathBuf,
+    base: Option<BranchName>,
+}
+
+/// A workspace that has its name, and no worktrees yet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Making {
+    workspace: Workspace,
+    directory: PathBuf,
+    worktrees: Vec<WorktreeToMake>,
+}
+
+impl Workspaces {
+    pub(super) fn start(&mut self, id: RequestId, asked: StartWorkspace) -> Output {
+        match self.starting(asked) {
+            Ok(starting) => {
+                let output = Output::ReadTaken {
+                    id,
+                    clones: starting
+                        .checkouts
+                        .iter()
+                        .map(|checkout| checkout.clone.clone())
+                        .collect(),
+                    folder: starting.factory.join(&starting.folder),
+                };
+                self.wait(id, Step::Naming(starting), output)
+            }
+            Err(error) => not_started(id, error),
+        }
+    }
+
+    pub(super) fn taken_read(
+        &mut self,
+        id: RequestId,
+        taken: Result<Taken, ReadTakenError>,
+    ) -> Vec<Output> {
+        let starting = match self.take_step(id) {
+            Some(Step::Naming(starting)) => starting,
+            step => return self.not_now(id, step),
+        };
+        let making = taken
+            .map_err(|error| StartWorkspaceError::NotRead { error })
+            .and_then(|taken| self.named(starting, &taken));
+        vec![match making {
+            Ok(making) => {
+                let workspace = making.workspace.clone();
+                self.wait(id, Step::Placing(making), Output::Save { id, workspace })
+            }
+            Err(error) => not_started(id, error),
+        }]
+    }
+
+    /// The workspace of `making` was kept.
+    pub(super) fn placed(&mut self, id: RequestId, making: Making) -> Vec<Output> {
+        self.keep(&making.workspace);
+        let workspace = making.workspace.clone();
+        let worktrees = making.worktrees.clone();
+        vec![
+            Output::Emit(WorkspacesEvent::WorkspacePlaced { workspace }),
+            self.wait(
+                id,
+                Step::Making(making),
+                Output::MakeWorktrees { id, worktrees },
+            ),
+        ]
+    }
+
+    pub(super) fn worktrees_made(
+        &mut self,
+        id: RequestId,
+        made: Result<(), MakeWorktreeError>,
+    ) -> Vec<Output> {
+        let Making {
+            workspace,
+            directory,
+            worktrees,
+        } = match self.take_step(id) {
+            Some(Step::Making(making)) => making,
+            step => return self.not_now(id, step),
+        };
+        if let Err(error) = made {
+            return vec![not_started(
+                id,
+                StartWorkspaceError::NotMade {
+                    workspace: workspace.address,
+                    error,
+                },
+            )];
+        }
+        // A search that ran meanwhile may have found them.
+        self.found
+            .worktrees
+            .retain(|found| worktrees.iter().all(|made| made.path != found.path));
+        self.found
+            .worktrees
+            .extend(
+                workspace
+                    .repositories
+                    .iter()
+                    .zip(worktrees)
+                    .map(|(touched, made)| FoundWorktree {
+                        path: made.path,
+                        repository: Some(touched.repository.clone()),
+                        branch: Some(made.branch),
+                        kind: WorktreeKind::Linked,
+                    }),
+            );
+        vec![
+            Output::Emit(WorkspacesEvent::WorkspaceMade {
+                workspace: workspace.clone(),
+                directory,
+            }),
+            Output::Answer {
+                id,
+                answer: Answer::Started(Ok(workspace)),
+            },
+        ]
+    }
+
+    /// What starting the workspace that is `asked` for takes, when it can start.
+    fn starting(&self, asked: StartWorkspace) -> Result<Starting, StartWorkspaceError> {
+        let (factory, workspaces, _) = self.loaded_factory(&asked.factory)?;
+        let directory =
+            factory
+                .directory
+                .as_deref()
+                .ok_or_else(|| StartWorkspaceError::NoDirectory {
+                    factory: asked.factory.clone(),
+                })?;
+        if let Placement::Machine { machine } = &asked.placement
+            && machine != &self.this_machine
+        {
+            return Err(StartWorkspaceError::NoMachine {
+                machine: machine.clone(),
+            });
+        }
+        let folder = self.directory_of(&asked.factory, workspaces, &asked.folders);
+        let within = directory.join(&folder);
+        if let Some(checkout) = self
+            .found
+            .worktrees
+            .iter()
+            .find(|worktree| within.starts_with(&worktree.path))
+        {
+            return Err(StartWorkspaceError::InCheckout {
+                path: checkout.path.clone(),
+            });
+        }
+        let stacked_on = match &asked.parent {
+            Some(parent) => {
+                Some(
+                    workspaces
+                        .get(parent)
+                        .ok_or_else(|| StartWorkspaceError::NoParent {
+                            parent: parent.clone(),
+                            factory: asked.factory.clone(),
+                        })?,
+                )
+            }
+            None => None,
+        };
+        let checkouts = self
+            .repositories(&asked, factory)?
+            .into_iter()
+            .map(|repository| {
+                let base = asked.base.clone().or_else(|| {
+                    stacked_on?
+                        .repositories
+                        .iter()
+                        .find(|touched| touched.repository == repository)?
+                        .branches
+                        .last()
+                        .cloned()
+                });
+                Ok(Checkout {
+                    clone: self.clone_of(&asked.factory, &repository, &within)?,
+                    repository,
+                    base,
+                })
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        // A workspace that starts from a branch of another is stacked on it.
+        let parent = stacked_on
+            .or_else(|| {
+                checkouts
+                    .iter()
+                    .find_map(|it| owner_of(workspaces, &it.repository, it.base.as_ref()?))
+            })
+            .map(|parent| parent.address.clone());
+        Ok(Starting {
+            factory: directory.to_path_buf(),
+            folder,
+            checkouts,
+            parent,
+            asked,
+        })
+    }
+
+    /// The factory `name` with its workspaces and the addresses that are not used again, once they were read.
+    #[expect(clippy::type_complexity, reason = "three views of one factory")]
+    fn loaded_factory(
+        &self,
+        name: &FactoryName,
+    ) -> Result<
+        (
+            &Factory,
+            &BTreeMap<WorkspaceAddress, Workspace>,
+            &BTreeSet<WorkspaceAddress>,
+        ),
+        StartWorkspaceError,
+    > {
+        let factory = self
+            .factories
+            .get(name)
+            .ok_or_else(|| StartWorkspaceError::NoFactory {
+                factory: name.clone(),
+            })?;
+        match &factory.kept {
+            Kept::Loading => Err(StartWorkspaceError::NotLoaded {
+                factory: name.clone(),
+            }),
+            Kept::Unavailable { error } => Err(StartWorkspaceError::Unavailable {
+                factory: name.clone(),
+                error: error.clone(),
+            }),
+            Kept::Loaded {
+                workspaces,
+                retired,
+            } => Ok((factory, workspaces, retired)),
+        }
+    }
+
+    /// The repositories that the workspace that is `asked` for touches, each once.
+    fn repositories(
+        &self,
+        asked: &StartWorkspace,
+        factory: &Factory,
+    ) -> Result<Vec<Repository>, StartWorkspaceError> {
+        let mut known = factory.repositories.clone();
+        known.extend(
+            self.clones(&asked.factory)
+                .map(|(_, _, repository)| repository.clone()),
+        );
+        let mut touched = Vec::<Repository>::new();
+        for repository in &asked.repositories {
+            if !known.contains(repository) {
+                return Err(StartWorkspaceError::NotOfFactory {
+                    repository: repository.clone(),
+                    factory: asked.factory.clone(),
+                });
+            }
+            if !touched.contains(repository) {
+                touched.push(repository.clone());
+            }
+        }
+        if touched.is_empty() {
+            touched.extend(known);
+        }
+        if touched.is_empty() {
+            return Err(StartWorkspaceError::NoRepository {
+                factory: asked.factory.clone(),
+            });
+        }
+        for (index, one) in touched.iter().enumerate() {
+            if touched[index + 1..]
+                .iter()
+                .any(|other| other.name().eq_ignore_ascii_case(one.name()))
+            {
+                return Err(StartWorkspaceError::SameDirectory {
+                    name: one.name().to_owned(),
+                });
+            }
+        }
+        Ok(touched)
+    }
+
+    /// Every place below the directory of `factory` that a worktree can be made from, with its repository: the
+    /// clones, and the worktrees of one, which may be elsewhere.
+    fn clones(
+        &self,
+        factory: &FactoryName,
+    ) -> impl Iterator<Item = (&Path, WorktreeKind, &Repository)> {
+        let bare = self
+            .found
+            .bare_clones
+            .iter()
+            .map(|clone| (clone.path.as_path(), WorktreeKind::Clone, &clone.repository));
+        let worktrees = self.found.worktrees.iter().filter_map(|worktree| {
+            Some((
+                worktree.path.as_path(),
+                worktree.kind,
+                worktree.repository.as_ref()?,
+            ))
+        });
+        bare.chain(worktrees).filter(move |(path, _, _)| {
+            self.factory_at(path)
+                .is_some_and(|(name, _, _)| name == factory)
+        })
+    }
+
+    /// The clone of `repository` that a worktree in `within` shares: the nearest one, because a folder may have a
+    /// clone of its own, and of those the one nearest to the top.
+    fn clone_of(
+        &self,
+        factory: &FactoryName,
+        repository: &Repository,
+        within: &Path,
+    ) -> Result<PathBuf, StartWorkspaceError> {
+        let shared = |path: &Path| {
+            path.components()
+                .zip(within.components())
+                .take_while(|(one, other)| one == other)
+                .count()
+        };
+        self.clones(factory)
+            .filter(|(_, _, of)| *of == repository)
+            .min_by_key(|(path, kind, _)| {
+                (
+                    Reverse(shared(path)),
+                    *kind != WorktreeKind::Clone,
+                    path.components().count(),
+                    *path,
+                )
+            })
+            .map(|(path, _, _)| path.to_path_buf())
+            .ok_or_else(|| StartWorkspaceError::NoClone {
+                repository: repository.clone(),
+            })
+    }
+
+    /// The directory of `folders`, below the one of `factory`: the one that is there, whose name need not be the
+    /// folder's, and one called after the folder where none is.
+    fn directory_of(
+        &self,
+        factory: &FactoryName,
+        workspaces: &BTreeMap<WorkspaceAddress, Workspace>,
+        folders: &[FolderName],
+    ) -> PathBuf {
+        let found = self.found.worktrees.iter().filter_map(|worktree| {
+            let (name, _, directory) = self.factory_at(&worktree.path)?;
+            (name == factory).then_some(directory)
+        });
+        let known: Vec<WorkspaceDir> = workspaces
+            .values()
+            .filter(|workspace| workspace.machine == self.this_machine)
+            .map(|workspace| workspace.directory.clone())
+            .chain(found)
+            .collect();
+        let (depth, nearest) = known
+            .iter()
+            .filter_map(|directory| directory.as_path().parent())
+            .flat_map(Path::ancestors)
+            .filter_map(|directory| {
+                let names = discovered::folder_names(directory).ok()?;
+                folders
+                    .starts_with(&names)
+                    .then_some((names.len(), directory))
+            })
+            .max_by_key(|(depth, _)| *depth)
+            .unwrap_or((0, Path::new("")));
+        let mut directory = nearest.to_path_buf();
+        directory.extend(folders[depth..].iter().map(FolderName::as_str));
+        directory
+    }
+
+    /// The workspace of `starting` under a name and on a branch that are not `taken`.
+    fn named(&self, starting: Starting, taken: &Taken) -> Result<Making, StartWorkspaceError> {
+        let Starting {
+            asked,
+            factory,
+            folder,
+            checkouts,
+            parent,
+        } = starting;
+        let (_, workspaces, retired) = self.loaded_factory(&asked.factory)?;
+        let checkouts = with_bases(checkouts, &asked, taken)?;
+
+        let mut branches: BTreeSet<&BranchName> = taken.branches.values().flatten().collect();
+        // A workspace that is archived, or not made yet, has its branches too.
+        branches.extend(
+            workspaces
+                .values()
+                .flat_map(|workspace| &workspace.repositories)
+                .filter(|held| checkouts.iter().any(|it| it.repository == held.repository))
+                .flat_map(|held| &held.branches),
+        );
+        let address = |name: WorkspaceName| WorkspaceAddress {
+            factory: asked.factory.clone(),
+            folders: asked.folders.clone(),
+            name,
+        };
+        let is_used = |address: &WorkspaceAddress| {
+            workspaces.contains_key(address) || retired.contains(address)
+        };
+        // The file system may take two names for one that differ in case alone.
+        let is_there = |name: &WorkspaceName| {
+            taken
+                .entries
+                .iter()
+                .any(|entry| entry.eq_ignore_ascii_case(name.as_str()))
+        };
+
+        let words = self.naming.words_of(&asked.prompt);
+        let (branch, proposed) = if words.is_none() {
+            (None, None)
+        } else {
+            (
+                BranchName::new(&words.branch()).ok(),
+                discovered::proposed_name(&words.directory()),
+            )
+        };
+        let name = asked
+            .name
+            .clone()
+            .or_else(|| proposed.filter(|_| branch.is_some()))
+            .ok_or(StartWorkspaceError::NoName)?;
+        let branch = match branch {
+            Some(branch) => branch,
+            None => BranchName::new(name.as_str()).map_err(|_| StartWorkspaceError::NoName)?,
+        };
+        if let Some(other) = branches.iter().find(|other| is_below(&branch, other)) {
+            return Err(StartWorkspaceError::BranchInTheWay {
+                branch,
+                other: (*other).clone(),
+            });
+        }
+        let is_free = |branch: &BranchName| {
+            !branches
+                .iter()
+                .any(|other| is_same(branch, other) || is_below(other, branch))
+        };
+        let (address, branch) = if asked.name.is_some() {
+            let address = address(name);
+            if is_used(&address) {
+                return Err(StartWorkspaceError::NameTaken { workspace: address });
+            }
+            if is_there(&address.name) {
+                return Err(StartWorkspaceError::PathTaken {
+                    path: factory.join(&folder).join(address.name.as_str()),
+                });
+            }
+            let branch = (1..)
+                .filter_map(|number| numbered_branch(&branch, number))
+                .find(is_free);
+            (address, branch)
+        } else {
+            // One number for both, so that a workspace and its branch are found by each other.
+            (1..)
+                .filter_map(|number| {
+                    Some((
+                        address(numbered_name(&name, number)?),
+                        numbered_branch(&branch, number)?,
+                    ))
+                })
+                .find(|(address, branch)| {
+                    !is_used(address) && !is_there(&address.name) && is_free(branch)
+                })
+                .map(|(address, branch)| (address, Some(branch)))
+                .ok_or(StartWorkspaceError::NoName)?
+        };
+        let branch = branch.ok_or(StartWorkspaceError::NoName)?;
+
+        let directory = WorkspaceDir::new(&folder.join(address.name.as_str()))
+            .map_err(|_| StartWorkspaceError::NoName)?;
+        let workspace = Workspace {
+            metadata: Workspace::with_worktrees(),
+            title: title_of(&asked.prompt).unwrap_or_else(|| address.name.to_string()),
+            address,
+            machine: self.this_machine.clone(),
+            directory,
+            prompt: Some(asked.prompt),
+            placement: asked.placement,
+            parent,
+            first_session: asked.first_session,
+            repositories: checkouts
+                .iter()
+                .map(|checkout| WorkspaceRepository {
+                    repository: checkout.repository.clone(),
+                    branches: vec![branch.clone()],
+                    base: checkout.base.clone(),
+                })
+                .collect(),
+            archived_at: None,
+        };
+        let worktrees = workspace
+            .worktrees(&factory)
+            .into_iter()
+            .zip(checkouts)
+            .map(|(path, checkout)| WorktreeToMake {
+                clone: checkout.clone,
+                path,
+                branch: branch.clone(),
+                start: checkout.base.map_or(BranchStart::DefaultBranch, |base| {
+                    BranchStart::Branch { base }
+                }),
+            })
+            .collect();
+        Ok(Making {
+            directory: workspace.directory.below(&factory),
+            workspace,
+            worktrees,
+        })
+    }
+}
+
+/// `checkouts`, each with a base that its clone has.
+///
+/// A base that I named may be in some of the repositories alone, and the others start from their default branch. The
+/// branch of a parent is in each repository for which that one lists it.
+fn with_bases(
+    mut checkouts: Vec<Checkout>,
+    asked: &StartWorkspace,
+    taken: &Taken,
+) -> Result<Vec<Checkout>, StartWorkspaceError> {
+    let has = |checkout: &Checkout, base: &BranchName| {
+        taken
+            .branches
+            .get(&checkout.clone)
+            .is_some_and(|branches| branches.contains(base))
+    };
+    let missing = match &asked.base {
+        Some(base) => (!checkouts.iter().any(|it| has(it, base))).then_some(base),
+        None => checkouts
+            .iter()
+            .find_map(|it| it.base.as_ref().filter(|base| !has(it, base))),
+    };
+    if let Some(branch) = missing {
+        return Err(StartWorkspaceError::NoBase {
+            branch: branch.clone(),
+        });
+    }
+    for checkout in &mut checkouts {
+        if checkout
+            .base
+            .as_ref()
+            .is_some_and(|base| !has(checkout, base))
+        {
+            checkout.base = None;
+        }
+    }
+    Ok(checkouts)
+}
+
+/// Whether git may keep `one` and `other` in one file: the file system need not tell them apart by case.
+fn is_same(one: &BranchName, other: &BranchName) -> bool {
+    one.as_str().eq_ignore_ascii_case(other.as_str())
+}
+
+/// Whether `branch` is below `other`, as `feat/login` is below `feat`: git cannot have both.
+fn is_below(branch: &BranchName, other: &BranchName) -> bool {
+    let (branch, other) = (branch.as_str(), other.as_str());
+    branch
+        .split_at_checked(other.len())
+        .is_some_and(|(above, rest)| rest.starts_with('/') && above.eq_ignore_ascii_case(other))
+}
+
+fn numbered_branch(branch: &BranchName, number: usize) -> Option<BranchName> {
+    match number {
+        1 => Some(branch.clone()),
+        _ => BranchName::new(&format!("{branch}-{number}")).ok(),
+    }
+}
+
+/// `name` with `number` after it, cut so that it is no longer than a name may be.
+fn numbered_name(name: &WorkspaceName, number: usize) -> Option<WorkspaceName> {
+    if number == 1 {
+        return Some(name.clone());
+    }
+    let suffix = format!("-{number}");
+    let mut text = name.as_str().to_owned();
+    text.truncate(WorkspaceName::LONGEST - suffix.len());
+    WorkspaceName::new(&format!("{}{suffix}", text.trim_end_matches('-'))).ok()
+}
+
+/// The first line of `prompt` that says something, cut after a word when it is long.
+fn title_of(prompt: &str) -> Option<String> {
+    let line = prompt.lines().find(|line| !line.trim().is_empty())?;
+    let line = line.split_whitespace().collect::<Vec<_>>().join(" ");
+    let Some((end, _)) = line.char_indices().nth(LONGEST_TITLE) else {
+        return Some(line);
+    };
+    let cut = &line[..end];
+    let cut = match cut.rfind(' ') {
+        Some(space) if !line[end..].starts_with(' ') => &cut[..space],
+        _ => cut,
+    };
+    Some(format!("{cut}…"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_title_is_the_first_line_of_a_prompt_cut_after_a_word() {
+        assert_eq!(
+            title_of("\n  fix   the inbox \nand more").as_deref(),
+            Some("fix the inbox")
+        );
+        assert_eq!(title_of(" \n "), None);
+        let long = title_of(&"word ".repeat(30)).expect("a title");
+        assert_eq!(long, format!("{}…", ["word"; 12].join(" ")));
+        assert_eq!(
+            title_of(&"é".repeat(80)).expect("a title").chars().count(),
+            LONGEST_TITLE + 1
+        );
+    }
+
+    #[test]
+    fn a_name_with_a_number_is_no_longer_than_a_name_may_be() {
+        let long = WorkspaceName::new(&"a".repeat(WorkspaceName::LONGEST)).expect("a name");
+
+        let second = numbered_name(&long, 12).expect("a name");
+
+        assert_eq!(second.as_str().len(), WorkspaceName::LONGEST);
+        assert!(second.as_str().ends_with("a-12"));
+    }
+
+    #[test]
+    fn a_branch_is_below_another_only_after_a_slash() {
+        let branch = |text: &str| BranchName::new(text).expect("a branch");
+
+        assert!(is_below(&branch("feat/login"), &branch("Feat")));
+        assert!(!is_below(&branch("feature"), &branch("feat")));
+        assert!(!is_below(&branch("feat"), &branch("feat")));
+        assert!(!is_below(&branch("é/x"), &branch("a")));
+    }
+}

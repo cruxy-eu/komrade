@@ -14,6 +14,7 @@ komrade_git.workspace = true
 komrade_pty.workspace = true
 komrade_session.workspace = true
 komrade_session_files.workspace = true
+komrade_workspaces.workspace = true
 nanoid.workspace = true
 komrade_kernel.workspace = true
 serde.workspace = true

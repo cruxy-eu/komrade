@@ -20,10 +20,40 @@ pub struct Workspace {
     pub machine: MachineName,
     /// Where it is on that machine, below the directory of its factory there.
     pub directory: WorkspaceDir,
+    /// What it is called in a list. It starts as its prompt, shortened, or as its name.
+    pub title: String,
+    /// What it was started with. None for an adopted one.
+    pub prompt: Option<String>,
+    /// What it asked for. [`machine`](Self::machine) is what it got.
+    pub placement: Placement,
+    /// The workspace it was started from, in the same factory. None once that one is removed.
+    pub parent: Option<WorkspaceAddress>,
+    /// What its first session is started with, when it asks for one.
+    pub first_session: Option<FirstSession>,
     /// The repositories it touches, none of them twice. None when its clone names no repository.
     pub repositories: Vec<WorkspaceRepository>,
     /// When it was archived: its worktrees go, and its branches and this record stay.
     pub archived_at: Option<DateTime<Utc>>,
+}
+
+/// Where a workspace may run.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum Placement {
+    /// Its hub picks a machine.
+    #[default]
+    Anywhere,
+    Machine {
+        machine: MachineName,
+    },
+}
+
+/// What the first session of a workspace is started with.
+///
+/// Agents come with step B1 of the plan.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FirstSession {
+    /// My shell alone.
+    Shell,
 }
 
 /// What holds a workspace back from being gone: its worktrees, which its machine removes.
@@ -41,13 +71,18 @@ impl Workspace {
     /// it for each repository when it has several.
     pub fn worktrees(&self, factory: &Path) -> Vec<PathBuf> {
         let directory = self.directory.below(factory);
-        if self.repositories.len() < 2 {
+        if !self.has_directory_above() {
             return vec![directory];
         }
         self.repositories
             .iter()
             .map(|touched| directory.join(touched.repository.name()))
             .collect()
+    }
+
+    /// Whether its directory holds a worktree for each of its repositories, and is none itself.
+    pub fn has_directory_above(&self) -> bool {
+        self.repositories.len() > 1
     }
 }
 
@@ -66,6 +101,9 @@ impl Resource for Workspace {
 pub struct WorkspaceRepository {
     pub repository: Repository,
     pub branches: Vec<BranchName>,
+    /// The branch that the lowest one was started from. None when that was the default branch, or is not known: the
+    /// branch of an adopted worktree does not say.
+    pub base: Option<BranchName>,
 }
 
 /// The directory of a workspace, from the directory of its factory: `0.19/feat_authz`.
