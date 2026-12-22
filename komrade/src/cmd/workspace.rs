@@ -63,21 +63,40 @@ pub async fn workspace_adopt(args: WorkspaceAdoptArgs) -> Result<(), CmdError> {
     Ok(())
 }
 
-/// The worktree that `path` is in: the nearest directory with a `.git`, so that one inside another is itself. Its
-/// path is as it is on disk, because the daemon runs elsewhere.
+/// The worktree that `path` is in: the nearest directory with a `.git`, so that one inside another is itself, but for
+/// a submodule, which is part of the one around it. Its path is as it is on disk, because the daemon runs elsewhere.
 fn worktree_around(path: &Path) -> Result<PathBuf, CmdError> {
     let there = path
         .canonicalize()
         .or_raise(|| CmdError::failed(format!("`{}` is no directory", path.display())))?;
     there
         .ancestors()
-        .find(|directory| directory.join(".git").exists())
+        .find(|directory| directory.join(".git").exists() && !is_submodule(directory))
         .map(Path::to_path_buf)
         .ok_or_raise(|| {
             CmdError::failed(format!(
                 "`{}` is in no worktree of git. Name one, or a directory in it.",
                 there.display()
             ))
+        })
+}
+
+/// Whether the checkout at `directory` is a submodule: its `.git` names a git directory below the `modules` of another
+/// one. A linked worktree of a submodule stands by itself, and git keeps a `commondir` for it.
+fn is_submodule(directory: &Path) -> bool {
+    let Ok(link) = std::fs::read_to_string(directory.join(".git")) else {
+        return false;
+    };
+    let named = link.trim().trim_start_matches("gitdir:").trim();
+    let Ok(git_directory) = directory.join(named).canonicalize() else {
+        return false;
+    };
+    !git_directory.join("commondir").exists()
+        && git_directory.ancestors().skip(1).any(|above| {
+            above.ends_with("modules")
+                && above
+                    .parent()
+                    .is_some_and(|around| around.join("HEAD").is_file())
         })
 }
 
@@ -157,6 +176,42 @@ mod tests {
         assert_eq!(worktree_around(&clone.join("worktrees")).unwrap(), clone);
         assert_eq!(worktree_around(&nested.join("src")).unwrap(), nested);
         assert!(worktree_around(&root.join("nowhere")).is_err());
+    }
+
+    #[test]
+    fn a_directory_in_a_submodule_is_the_worktree_around_that() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let clone = root.join("main");
+        let linked = root.join("authz");
+        let of_linked = clone.join(".git/worktrees/authz");
+        let of_its_own = clone.join(".git/modules/vendor/lib/worktrees/fix");
+        for (worktree, git_directory) in [
+            (&clone, clone.join(".git/modules/vendor/lib")),
+            (&linked, of_linked.join("modules/vendor/lib")),
+        ] {
+            let submodule = worktree.join("vendor/lib");
+            fs::create_dir_all(submodule.join("src")).unwrap();
+            fs::create_dir_all(&git_directory).unwrap();
+            let link = format!("gitdir: {}\n", git_directory.display());
+            fs::write(submodule.join(".git"), link).unwrap();
+        }
+        let fix = root.join("fix");
+        for (worktree, git_directory) in [(&linked, &of_linked), (&fix, &of_its_own)] {
+            fs::create_dir_all(worktree).unwrap();
+            fs::create_dir_all(git_directory).unwrap();
+            fs::write(git_directory.join("commondir"), "../..\n").unwrap();
+            let link = format!("gitdir: {}\n", git_directory.display());
+            fs::write(worktree.join(".git"), link).unwrap();
+        }
+        for git_directory in [clone.join(".git"), of_linked] {
+            fs::write(git_directory.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+        }
+
+        let around = |path: PathBuf| worktree_around(&path).unwrap();
+        assert_eq!(around(clone.join("vendor/lib/src")), clone);
+        assert_eq!(around(linked.join("vendor/lib")), linked);
+        assert_eq!(around(fix.clone()), fix);
     }
 
     #[test]

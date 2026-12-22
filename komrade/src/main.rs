@@ -4,6 +4,7 @@ mod log;
 mod prompt;
 
 use std::process::ExitCode;
+use std::time::Duration;
 
 use clap::{Parser, Subcommand};
 use cmd::CmdError;
@@ -218,10 +219,25 @@ fn run(result: std::result::Result<(), komrade_machine::prelude::Exn<CmdError>>)
     }
 }
 
-#[tokio::main]
-async fn main() -> ExitCode {
-    let cli = Cli::parse();
+/// How long work on a disk may go on once the command or the daemon is done: a read of a disk that does not answer
+/// has no end.
+const STOP_WAIT: Duration = Duration::from_secs(10);
 
+fn main() -> ExitCode {
+    let cli = Cli::parse();
+    let runtime = match tokio::runtime::Runtime::new() {
+        Ok(runtime) => runtime,
+        Err(error) => {
+            eprintln!("Failed to start: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let code = runtime.block_on(carry_out(cli));
+    runtime.shutdown_timeout(STOP_WAIT);
+    code
+}
+
+async fn carry_out(cli: Cli) -> ExitCode {
     match cli.command {
         Commands::Daemon { command: None, .. } => komrade_logging::init(),
         _ => log::init(),
