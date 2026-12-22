@@ -9,6 +9,7 @@ It is the same from every machine of the fleet, and it stays the same for as lon
 A random handle that belongs to one process goes stale when that process restarts, and a name does not.
 
 The type is `Address`, in `komrade_kernel`, built from `FactoryName`, `FolderName`, `WorkspaceName`, `SessionName` and `KomradeName`.
+The part of it that names a workspace is a `WorkspaceAddress`, which is also the workspace's identity.
 
 ## The four forms
 

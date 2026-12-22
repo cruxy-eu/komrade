@@ -8,11 +8,11 @@ mod names;
 mod repository;
 mod session;
 
-pub use address::{Address, AddressError};
+pub use address::{Address, AddressError, WorkspaceAddress};
 pub use machine::{MachineName, MachineNameError};
 pub use names::{
-    FactoryName, FactoryNameError, KomradeName, KomradeNameError, SessionName, SessionNameError,
-    WorkspaceName, WorkspaceNameError,
+    FactoryName, FactoryNameError, FolderName, FolderNameError, KomradeName, KomradeNameError,
+    SessionName, SessionNameError, WorkspaceName, WorkspaceNameError,
 };
 pub use repository::{Repository, RepositoryError};
 pub use session::SessionId;
