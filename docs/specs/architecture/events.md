@@ -46,7 +46,7 @@ Only two of them are events.
 
 | The way | Between | Carried by | Can one get lost? | For example |
 |---|---|---|---|---|
-| An event on the bus | Two features. | `FeatureEvent`, on the `Bus` of `komrade_events`. `route` in the host turns it into an input of another feature: `komrade-daemon` today, `komrade_host` in the target. | Yes. The bus in memory drops the oldest for a listener that falls behind. | Every `ReviewEvent`. Nothing listens today. |
+| An event on the bus | Two features. | `FeatureEvent`, on the `Bus` of `komrade_events`. `route` in the host turns it into an input of another feature: `komrade-daemon` today, renamed `komrade_daemon` in the target. | Yes. The bus in memory drops the oldest for a listener that falls behind. | Every `ReviewEvent`. Nothing listens today. |
 | An event inside a feature | Review's changes and the inbox. | Review's server hands each event to the inbox, in order, before it puts it on the bus. It is the same value. | No. It is one task, one event after the other. | How the inbox hears that a change moved. |
 | An input | The edge, into a state machine. | `Review::handle(input, now)`. | No. | `Delivered`, `BranchesStated`, `Fetched`, an operation. |
 | An output | A state machine, out to the edge. | What `handle` returns. The server carries it out, mostly by calling a contract. | No. | `Fetch`, `AskNow`, `LookAt`, `SaveMarks`, `Emit`. |
@@ -134,7 +134,7 @@ flowchart LR
     IN["The inbox<br/>komrade_review_inbox"]
     RV -->|each event, first| IN
   end
-  subgraph host["The host: komrade_host"]
+  subgraph host["The host: komrade_daemon"]
     BUS(["Event bus"])
     ROUTE["route<br/>an exhaustive match"]
     BUS --> ROUTE
@@ -156,7 +156,7 @@ flowchart LR
 - **Features never name each other.**
   Review does not depend on the crates of `workspaces` or of `sessions`, `sessions` does not depend on those of `workspaces`, and `orchestration` does not depend on review's.
 - **The host routes.**
-  `komrade_host` holds one function that takes every event and says which input of which feature it becomes.
+  `komrade_daemon` holds one function that takes every event and says which input of which feature it becomes.
   It is an exhaustive `match`: a new event does not compile until the host says what happens to it, even when that is nothing.
   Today the host is `komrade-daemon`, and every event of review ends in an empty arm: nothing listens until a second feature exists.
 - **A reaction is an input.**

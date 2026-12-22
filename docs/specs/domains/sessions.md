@@ -52,7 +52,7 @@ Its identity is its place and its name: `claude@komrade/fix-inbox`.
 - **It keeps running with nothing attached**, and with no daemon running: tmux holds it.
 
 How a session lives in tmux is in [the daemon, tmux and the mesh](../architecture/fleet.md#tmux).
-Each session is a tmux session of its own, named by its factory, its workspace and its name, `komrade/fix-inbox/claude`: Tom decided it on 2026-12-11 (see [settled](../open-questions.md#by-tom-on-2026-12-11)).
+Each session is a tmux session of its own, named by its factory, the [folders](workspaces.md#folders) of its workspace, its workspace and its name, `komrade/fix-inbox/claude`: Tom decided it on 2026-12-11 (see [settled](../open-questions.md#by-tom-on-2026-12-11)).
 
 | As a terminal, a session is | Means |
 |---|---|

@@ -188,7 +188,7 @@ flowchart BT
   A["Feature APIs<br/>komrade_fleet_api · komrade_workspaces_api · komrade_sessions_api · komrade_walkie_talkie_api<br/>komrade_orchestration_api · komrade_komrades_api · komrade_journal_api · komrade_review_api"]
   S["App state<br/>komrade_hq_shell · komrade_hq_inbox · komrade_hq_terminal · komrade_hq_change<br/>komrade_hq_mail · komrade_hq_board · komrade_hq_komrades · komrade_hq_journal · komrade_hq_fleet · komrade_picker"]
   IO["IO edge<br/>every _server and _client · komrade_control_server · komrade_control_client · komrade_control_mesh<br/>komrade_mesh · komrade_workspaces_git · komrade_machine · komrade_session_files · komrade_journal_files<br/>komrade_review_git · komrade_review_github · komrade_review_memory · komrade_archive_sqlite<br/>komrade_events · komrade_hq_theme · komrade_git · komrade_github · komrade_pty · komrade_tmux"]
-  H["Host<br/>komrade_host"]
+  H["Host<br/>komrade_daemon"]
   B["Applications<br/>komrade · komrade_dev · komrade_hq · komrade_menubar"]
 
   L --> V
@@ -415,7 +415,7 @@ Their rows list it once they are built: the theme does IO, and the `sans-io` che
 
 | Crate | Holds | Depends on |
 |---|---|---|
-| `komrade_host` | Everything a daemon embeds, assembled from injected parts: it mounts each feature on the control plane in the roles that the fleet directory gives this machine, serves the control plane on the Unix socket and to the fleet over the mesh, and is the [composition root of the events](events.md#who-wires-them): one exhaustive `match` says which input of which feature each event becomes, and which journal entry. It installs the daemon as a service and reports its health. It never builds its own parts. It replaces `komrade-daemon`. This crate does IO. | `komrade_control_api`, `komrade_control_server`, `komrade_control_mesh`, `komrade_events`, `komrade_fleet`, `komrade_fleet_server`, `komrade_workspaces`, `komrade_workspaces_server`, `komrade_session`, `komrade_sessions_server`, `komrade_walkie_talkie`, `komrade_walkie_talkie_server`, `komrade_orchestration`, `komrade_orchestration_server`, `komrade_komrades`, `komrade_komrades_server`, `komrade_journal`, `komrade_journal_server`, `komrade_review`, `komrade_review_server`, `komrade_kernel` |
+| `komrade_daemon` | Everything a daemon embeds, assembled from injected parts: it mounts each feature on the control plane in the roles that the fleet directory gives this machine, serves the control plane on the Unix socket and to the fleet over the mesh, and is the [composition root of the events](events.md#who-wires-them): one exhaustive `match` says which input of which feature each event becomes, and which journal entry. It installs the daemon as a service and reports its health. It never builds its own parts. It is `komrade-daemon`, renamed and grown. This crate does IO. | `komrade_control_api`, `komrade_control_server`, `komrade_control_mesh`, `komrade_events`, `komrade_fleet`, `komrade_fleet_server`, `komrade_workspaces`, `komrade_workspaces_server`, `komrade_session`, `komrade_sessions_server`, `komrade_walkie_talkie`, `komrade_walkie_talkie_server`, `komrade_orchestration`, `komrade_orchestration_server`, `komrade_komrades`, `komrade_komrades_server`, `komrade_journal`, `komrade_journal_server`, `komrade_review`, `komrade_review_server`, `komrade_kernel` |
 | `komrade_picker` | The picker as state, whole: the tree of factories, workspaces and sessions as review's inbox states it, the free sessions and the tmux sessions that komrade did not start, what was opened last, the search by words in any order, the marks, the dialog that starts a workspace or a session, and what each key asks for. Its view is drawn with ratatui behind the feature `ui`. Without that feature it is sans-IO. It replaces `komrade-session-picker`. | `komrade_review_api`, `komrade_workspaces_api`, `komrade_sessions_api`, `komrade_control_api`, `komrade_kernel` |
 
 ## Ground and applications
@@ -430,7 +430,7 @@ None is rewritten: `komrade_session` and `komrade_machine`, which [step A4b](../
 
 | Crate | Holds | Depends on |
 |---|---|---|
-| `komrade_kernel` | The names that more than one district uses: `SessionId`, `MachineName`, `Repository`, and, since [step A2](../plan.md#a2-names), `FactoryName`, `WorkspaceName`, `SessionName`, `KomradeName` and the [`Address`](addresses.md) built from them, each a value object with its own error. A name of a factory, a workspace, a session or a Komrade follows the grammar of addresses, so it holds no `/`, `@`, `.` or `:`. `SessionId` leaves once nothing names it. | — |
+| `komrade_kernel` | The names that more than one district uses: `SessionId`, `MachineName`, `Repository`, and, since [step A2](../plan.md#a2-names), `FactoryName`, `WorkspaceName`, `SessionName`, `KomradeName` and the [`Address`](addresses.md) built from them (with `FolderName` from [step A4](../plan.md#a4-workspaces-the-core), which may hold a `.`), each a value object with its own error. A name of a factory, a workspace, a session or a Komrade follows the grammar of addresses, so it holds no `/`, `@`, `.` or `:`. `SessionId` leaves once nothing names it. | — |
 | `kibernetika_apimachinery` | Kubernetes-like resources: the `Resource` trait, and the `ObjectMeta` every resource carries, with its deletion time and its finalizers. The resources of the fleet and of workspaces build on it. | — |
 | `kibernetika_controller_runtime` | Kubernetes-like controllers: the `Controller` trait, `run`, a level-triggered reconcile loop, and `Nudge`. The reconcile loop of each machine runs on it. This crate does IO. | — |
 | `komrade_git` | Git behind a contract: `GitBackend`, with gitoxide, and `GitClone` for the bare clones komrade keeps. It is the only crate that reads a repository. What `komrade_workspaces_git` needs for worktrees moves here from `komrade_machine`. This crate does IO. | — |
@@ -446,7 +446,7 @@ None is rewritten: `komrade_session` and `komrade_machine`, which [step A4b](../
 
 | Crate | Holds | Depends on |
 |---|---|---|
-| `komrade` | The binary `komrade`: the CLI, and `komrade daemon`, which builds the real parts and runs the daemon. In the target its commands are [the CLI](../cli.md), each a call of a feature's client, `komrade daemon` builds every adapter and hands them to `komrade_host`, `komrade hook` is what an agent's hook runs, and it hosts the picker over `komrade_picker`. This crate does IO. | `komrade-daemon`, `komrade-api-client`, `komrade-net`, `komrade-session-picker`, `komrade-store-sqlite`, `komrade_control_server`, `komrade_events`, `komrade_review`, `komrade_review_server`, `komrade_review_git`, `komrade_review_github`, `komrade_archive_sqlite`, `komrade_machine`, `komrade_session`, `komrade_git`, `komrade_github`, `komrade_pty`, `komrade_tmux`, `komrade_dirs`, `komrade_logging` |
+| `komrade` | The binary `komrade`: the CLI, and `komrade daemon`, which builds the real parts and runs the daemon. In the target its commands are [the CLI](../cli.md), each a call of a feature's client, `komrade daemon` builds every adapter and hands them to `komrade_daemon`, `komrade hook` is what an agent's hook runs, and it hosts the picker over `komrade_picker`. This crate does IO. | `komrade-daemon`, `komrade-api-client`, `komrade-net`, `komrade-session-picker`, `komrade-store-sqlite`, `komrade_control_server`, `komrade_events`, `komrade_review`, `komrade_review_server`, `komrade_review_git`, `komrade_review_github`, `komrade_archive_sqlite`, `komrade_machine`, `komrade_session`, `komrade_git`, `komrade_github`, `komrade_pty`, `komrade_tmux`, `komrade_dirs`, `komrade_logging` |
 | `komrade_dev` | The binary `komrade-dev`, the development daemon: the same daemon over seeded parts in memory. In the target it seeds factories, workspaces, sessions, mail and a board. This crate does IO. | `komrade-daemon`, `komrade-api-server`, `komrade-api-spec`, `komrade-store-sqlite`, `komrade_control_server`, `komrade_events`, `komrade_review`, `komrade_review_inbox`, `komrade_review_memory`, `komrade_review_server`, `komrade_sessions_api`, `komrade_sessions_server`, `komrade_archive`, `komrade_dirs`, `komrade_kernel`, `komrade_logging` |
 | `komrade_menubar` | The binary `komrade-menubar`, the macOS menu bar item. In the target it reads the health of the daemon and what needs me, through the control plane, and its switch for polling GitHub goes: nothing polls. This crate does IO. | `komrade-api-client`, `komrade_dirs` |
 
@@ -458,9 +458,9 @@ They keep their names until the plan removes them, in the step named.
 | Crate | Goes to | Step |
 |---|---|---|
 | `komrade-check-git` | `komrade_workspaces_git`. | [A6](../plan.md#a6-the-clients) |
-| `komrade-api-spec`, `komrade-api-server`, `komrade-api-client` | The control plane, once the picker, the CLI and the menu bar item read through features. | [A6](../plan.md#a6-the-clients) |
+| `komrade-api-spec`, `komrade-api-server`, `komrade-api-client` | The control plane, once the picker, the CLI and the menu bar item read through features. From [A6](../plan.md#a6-the-clients) they serve the issues of the old factory alone. | [D6](../plan.md#d6-the-old-factory-leaves) |
 | `komrade-session-picker` | `komrade_picker`. | [A6](../plan.md#a6-the-clients) |
-| `komrade-daemon` | `komrade_host`. | [A5](../plan.md#a5-the-feature-and-the-host) |
+| `komrade-daemon` | `komrade_daemon`: renamed, and not replaced. | [A5](../plan.md#a5-the-feature-and-the-host) |
 | `komrade-net`, `komrade-protocol` | `komrade_mesh`, `komrade_mesh_protocol`. | [F1](../plan.md#f1-one-trust-list) |
 | `komrade-factory`, `komrade-orchestrator`, `komrade-issue`, `komrade-workflow`, `komrade-counter`, `komrade-agent`, `komrade-store-sqlite` | `komrade_orchestration` and `komrade_komrades`: issues and workflows are redone as tasks and dispatches, and agent definitions are gone. | [D6](../plan.md#d6-the-old-factory-leaves) |
 
@@ -470,7 +470,7 @@ The crates arrive in the order of [the plan](../plan.md).
 
 | Phase | Crates | Result |
 |---|---|---|
-| A · The model | `komrade_fleet`, `komrade_fleet_api`, `komrade_fleet_server`, `komrade_fleet_client`, `komrade_fleet_conformance`, `komrade_workspaces`, `komrade_workspaces_api`, `komrade_workspaces_server`, `komrade_workspaces_client`, `komrade_workspaces_git`, `komrade_workspaces_conformance`, `komrade_archive`, `komrade_archive_sqlite`, `komrade_host`, `komrade_picker`, `komrade_hq_terminal`, `komrade_session`, `komrade_session_files`, `komrade_session_conformance`, `komrade_machine`, and `komrade_sessions_api`, `komrade_sessions_server` and `komrade_sessions_client`, which exist and grow | Factories, workspaces and sessions on one machine, in HQ, the picker and the CLI. |
+| A · The model | `komrade_fleet`, `komrade_fleet_api`, `komrade_fleet_server`, `komrade_fleet_client`, `komrade_fleet_conformance`, `komrade_workspaces`, `komrade_workspaces_api`, `komrade_workspaces_server`, `komrade_workspaces_client`, `komrade_workspaces_git`, `komrade_workspaces_conformance`, `komrade_archive`, `komrade_archive_sqlite`, `komrade_daemon`, `komrade_picker`, `komrade_hq_terminal`, `komrade_session`, `komrade_session_files`, `komrade_session_conformance`, `komrade_machine`, and `komrade_sessions_api`, `komrade_sessions_server` and `komrade_sessions_client`, which exist and grow | Factories, workspaces and sessions on one machine, in HQ, the picker and the CLI. |
 | B · Status and the Walkie Talkie | `komrade_agents`, `komrade_walkie_talkie`, `komrade_walkie_talkie_api`, `komrade_walkie_talkie_server`, `komrade_walkie_talkie_client`, `komrade_walkie_talkie_conformance`, `komrade_hq_mail` | Sessions say what they do, and mail each other and me. |
 | C · The journal | `komrade_journal`, `komrade_journal_api`, `komrade_journal_server`, `komrade_journal_client`, `komrade_journal_files`, `komrade_journal_conformance`, `komrade_hq_journal` | What happened, live and kept. |
 | D · Orchestration | `komrade_orchestration`, `komrade_orchestration_api`, `komrade_orchestration_server`, `komrade_orchestration_client`, `komrade_orchestration_conformance`, `komrade_hq_board`, and later `komrade_orchestration_linear` and `komrade_orchestration_github` | Tasks, dispatches and the board. |
@@ -819,7 +819,7 @@ crates/
 │   └── komrade_mesh/
 ├── komrade_git/
 ├── komrade_github/
-├── komrade_host/
+├── komrade_daemon/
 ├── komrade_hq/
 │   ├── komrade_hq_shell/
 │   ├── komrade_hq_inbox/

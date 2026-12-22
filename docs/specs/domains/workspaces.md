@@ -33,14 +33,15 @@ erDiagram
 
 ## Factory
 
-A factory is a name, one or more repositories, its hub, and who works its board.
+A factory is a name, a directory on each machine that works on it, its repositories, its hub, and who works its board.
 Everything belongs to one factory, and the inbox groups by it.
 
 | Field | Meaning | Example |
 |---|---|---|
 | Name | What every workspace of it is named under. | `komrade` |
 | Aliases | Other names that find it, in a search and in an address. | `kp` |
-| Repositories | The repositories it works on, by URL. | `github.com/cruxy-eu/komrade` |
+| Directory | Where it is on a machine. Each machine has its own: see [its directory](#its-directory). | `~/git/cruxy/komrade` |
+| Repositories | The repositories it works on, by URL: those of the clones in its directory, and those I name. | `github.com/cruxy-eu/komrade` |
 | Default set | The repositories a new workspace takes when I name none. | All of them, unless it says less. |
 | Hub | The machine its state lives on, and the one writer of that state: see [hub](fleet.md#hub). | `minipc` |
 | Board worker | Who works its [board](orchestration.md#the-board): nobody, or a [Komrade](komrades.md). | Nobody |
@@ -50,18 +51,55 @@ Everything belongs to one factory, and the inbox groups by it.
   No file on one machine defines it.
 - **A factory replaces the project.**
   The per-machine `[projects.<name>]`, with its `paths` and `aliases`, is gone.
-  A factory names repositories, never directories, so two machines agree on what it holds.
+  Its name, its aliases, its repositories and its hub are the same on every machine, and only its directory is a machine's own.
 - **A factory is the namespace of its workspaces.**
-  Its hub hands out their names, so no two workspaces of one factory share a name.
+  Its hub hands out their names, so no two workspaces of one [folder](#folders) share a name.
 - **A factory orchestrates by itself only when it says so.**
   With nobody on its board, its tasks wait for me or for a session I start.
-- **A repository belongs to one factory at most.**
-  A worktree is found by its repository, so that says whose it is.
+- **Two factories may share a repository.**
+  Where a worktree is says whose it is, and not its repository.
 - **A factory with several repositories is how komrade works on several repositories at once.**
   There is no other grouping of repositories.
 
-A machine finds the clones it already has of a factory's repositories without a list of directories in its configuration.
-It learns each clone once: see [how that was settled](../open-questions.md#finding-the-clones-a-machine-has).
+### Its directory
+
+I create a factory by selecting a directory that is there, or by having komrade make one.
+
+- **Everything below the directory belongs to the factory.**
+  The deepest directory wins: with a factory at `~/git/cruxy` and one at `~/git/cruxy/komrade`, a worktree below the second belongs to the second.
+- **Each machine remembers its own**, in its entry of the [fleet directory](fleet.md#the-fleet-directory), because a directory of the laptop need not be there on a devbox.
+  A machine that has none for a factory makes one below `[daemon] workspaces_root` when the first workspace of it is bound there.
+- **No two factories have the same directory on one machine.**
+- **The clones and the worktrees below it are what the machine works with.**
+  It lists the worktrees as [discovered](#made-by-komrade-or-adopted), and reads the repositories from the clones.
+  It looks into no hidden directory and no checkout.
+- **A factory may have no repository yet**, when its directory is empty or its clones have no remote.
+
+### Folders
+
+The directories between a factory's directory and a worktree are its **folders**.
+They group its workspaces, and nobody declares them.
+
+```text
+~/git/cymo/kp             the factory kp
+  main                    kp/main
+  0.19                    a folder
+    main                  kp/0.19/main
+    feat-authz            kp/0.19/feat-authz
+  0.20                    a folder
+    main                  kp/0.20/main
+```
+
+- **A folder is there while something is in it.**
+  A worktree in `~/git/cymo/kp/0.21` makes the folder `0.21`.
+- **A folder is part of the name of its workspaces**, and so of their [address](#address).
+  Three workspaces of `kp` can be called `main`, each in a folder of its own.
+- **A workspace started in a folder gets its worktree there**, on whichever machine it is bound to.
+- **A workspace does not move to another folder**: that would change its address.
+- **A folder is no factory.**
+  The workspaces of every folder share the factory's hub, its mail and its board.
+- **It is named after its directory**, in the grammar of [addresses](../architecture/addresses.md#the-four-forms), which lets a folder start with a digit and hold a `.`.
+- **The directory of a workspace of several repositories is that workspace**, and no folder.
 
 ## Repository
 
@@ -77,8 +115,7 @@ Its identity is the host, the owner and the name: `github.com/cruxy-eu/komrade`,
 - **A path is never a repository.**
   `/Users/tom/git/cruxy/komrade` on the laptop and `/home/tom/src/komrade` on a devbox are two clones of one repository.
 - **A clone without a remote has no repository.**
-  Its worktrees belong to no factory, so they are no workspace, and name no [change](changes.md#change).
-  They are [listed apart](#worktree).
+  Its worktrees belong to the factory they are below, and can be workspaces, and they name no [change](changes.md#change).
 
 The repository is the [shared kernel](../townplan/README.md#districts) between workspaces and review.
 
@@ -111,7 +148,7 @@ Its identity is its factory and its name: `komrade/fix-inbox`.
 
 | Rule | Why |
 |---|---|
-| It is unique in its factory. | The factory and the name are its identity, and its address. |
+| It is unique in its folder of its factory. | The factory, the folders and the name are its identity, and its address. |
 | It is never reused. | Mail, the journal and old reviews name it, and must not reach a new workspace by mistake. |
 | It names no machine. | A workspace is found by what it is for, wherever it runs. |
 | Its hub hands it out. | A factory has one writer, so two machines never hand out one name. |
@@ -121,7 +158,7 @@ When it is taken, or was taken once, a number follows: `fix-inbox-2`.
 
 The name of an adopted workspace is mine to set.
 komrade proposes one from its directory, in the grammar of names: `api_v2` gives `api-v2`.
-A name that is taken, or was taken once, is refused, and I choose another: two repositories of one factory can each have a `main`.
+A name that is taken, or was taken once, is refused, and I choose another.
 
 ### Placement
 
@@ -142,13 +179,13 @@ A workspace says where it may run, and its hub [binds](fleet.md#placement) it to
 | How | What happens |
 |---|---|
 | Made | I start a workspace in a factory, with a prompt. Its hub names it and binds it, and its machine makes its worktrees. |
-| Adopted | A machine finds a worktree of a factory's repository that I made by hand, and states it as discovered. I adopt it, under [a name](#its-name) I may set, and the hub keeps it as a workspace of that factory. |
+| Adopted | A machine finds a worktree below the directory of a factory that I made by hand, and states it as discovered. I adopt it, under [a name](#its-name) I may set, and the hub keeps it as a workspace of that factory. |
 
 - **An adopted workspace is a workspace like any other.**
   Its sessions, its changes and its address work the same.
 - **Nothing is adopted by itself.**
-  A worktree that a machine finds in a clone it knows is a **discovered worktree** until I adopt it, also when a session runs in it.
-  HQ, the picker and `komrade workspace list` list the discovered worktrees of a factory after its workspaces, each with Adopt.
+  A worktree that a machine finds below the directory of a factory is a **discovered worktree** until I adopt it, also when a session runs in it.
+  HQ, the picker and `komrade workspace list` list the discovered worktrees of a factory after its workspaces, in their folders, each with Adopt.
 - **A discovered worktree is no workspace.**
   It has no name, no address and no mail, and the hub keeps nothing of it.
   A session in it is a [free session](sessions.md#the-free-session), and becomes a session of the workspace when I adopt it.
@@ -243,7 +280,7 @@ Its identity is its machine and its path.
   Git and the file system are where it lives, and its machine reads it again when asked.
 - **A worktree belongs to one workspace.**
   A [discovered](#made-by-komrade-or-adopted) one belongs to none until I adopt it.
-- **A worktree that no factory can have is listed apart, under the factories**: its clone has no remote, or no factory works on its repository.
+- **A worktree outside the directory of every factory is listed apart, under the factories.**
   It cannot be adopted, and a session in it is a [free session](sessions.md#the-free-session).
 
 ## A stack in a workspace
@@ -310,7 +347,7 @@ It names no machine.
 | Form | Example | Names |
 |---|---|---|
 | A name | `tom`, `yuri` | Me, or a [Komrade](komrades.md). |
-| `factory/workspace` | `komrade/fix-inbox` | A workspace. Its mail goes to its [main session](sessions.md#session). |
+| `factory/workspace` | `komrade/fix-inbox`, or `kp/0.19/main` in a [folder](#folders) | A workspace. Its mail goes to its [main session](sessions.md#session). |
 | `session@factory/workspace` | `claude@komrade/fix-inbox` | One session in a workspace. |
 | `komrade@factory/workspace` | `yuri@komrade/fix-inbox` | The session in which a Komrade sits in a workspace. |
 
@@ -348,14 +385,14 @@ The hub of a factory keeps its workspaces as resources, on the model of [kiberne
 | **Root** | `Factory`, in `komrade_workspaces`. |
 | **Identifier** | Its `FactoryName`. |
 | **Entities** | None. |
-| **Value objects** | Its aliases, each a `FactoryName`; its repositories, each a `Repository`, and the default set among them; its hub, a `MachineName`; its board worker, nobody or a `KomradeName`. |
+| **Value objects** | Its aliases, each a `FactoryName`; its directory on each machine, in the entry of that machine; its repositories, each a `Repository`, and the default set among them; its hub, a `MachineName`; its board worker, nobody or a `KomradeName`. |
 | **Store** | The [fleet directory](fleet.md#the-fleet-directory), where it is one entry, saved whole and copied to every machine. |
 
 Invariants:
 
-- It names at least one repository, and its default set is among them.
+- Its default set is among its repositories, of which there may be none yet.
 - A name or an alias belongs to one factory of the fleet.
-- A repository belongs to one factory of the fleet at most.
+- Its directory on a machine is no other factory's there.
 - It has one hub.
 
 ### Workspace
@@ -363,7 +400,7 @@ Invariants:
 | | |
 |---|---|
 | **Root** | `Workspace`, in `komrade_workspaces`. |
-| **Identifier** | Its `FactoryName` and its `WorkspaceName`. |
+| **Identifier** | Its `FactoryName`, its folders, each a `FolderName`, and its `WorkspaceName`. |
 | **Entities** | None. |
 | **Value objects** | Its title and prompt, its repositories with the branches of each stack, its placement and binding, pinned, its mission and dispatch, its parent, and what its first session is started with: an agent CLI, a model and a brief, or nothing. |
 | **Store** | `WorkspaceStore`, at the hub of its factory, in the archive: load every root of a factory, save one, remove one. |
@@ -372,7 +409,7 @@ Invariants:
 
 - It has one worktree for each repository it touches, and never two of one repository.
 - Each of its repositories is one of its factory's.
-- Its name is unique in its factory, and was never used before.
+- Its name is unique in its folder of its factory, and was never used there before.
 - It is bound once, and its binding never changes.
 - Its parent is in the same factory, and it is not its parent's ancestor.
 - A branch of a repository belongs to one workspace of its factory at most.
@@ -395,7 +432,8 @@ Decided:
 - A workspace has one worktree for each repository, which may carry a stack, and review reads every layer of it from git.
 - A machine never appears in a name.
 - No worktree is adopted by itself, and adopting one takes a name.
-- A repository belongs to one factory at most.
+- A factory has a directory on each machine, and everything below it is that factory's.
+- The folders below it group its workspaces, and are part of their address.
 
 Open:
 

@@ -57,7 +57,7 @@ flowchart LR
   FJ(["Forgejo, at home<br/>pushes"])
 
   subgraph daemon["komrade daemon"]
-    OV["The workspaces, a source of rows<br/>the feature workspaces<br/>through the routing of komrade_host"]
+    OV["The workspaces, a source of rows<br/>the feature workspaces<br/>through the routing of komrade_daemon"]
     AG["GitHub's adapter<br/>komrade_review_github<br/>asks when I look"]
     AF["Forgejo's adapter, later<br/>komrade_review_forgejo<br/>takes webhooks"]
     CL["Review's clones<br/>komrade_review_git<br/>one bare clone for each repository"]
@@ -90,7 +90,7 @@ A dotted arrow is a question that komrade asks, and what triggers it is named on
 
 ```text
  the workspaces, a source of rows ══ RowsStated, when a workspace or a session changed ═══════════════════▶ Review
- (the feature workspaces, routed by komrade_host)                                                  makes the rows
+ (the feature workspaces, routed by komrade_daemon)                                                  makes the rows
  GitHub ◀┄┄ one query, on each named event: no timer ┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄ GitHub's adapter ══ Delivered ══╗
  (cannot push)                                                                 (komrade_review_github)        ║
  Forgejo ══ webhook, over the home network ══▶ Forgejo's adapter, later ══ Delivered ═════════════════════════╣
@@ -148,7 +148,7 @@ Review follows it, and never asks it for a value.
 ### The workspaces are the source of rows
 
 A row of the inbox is a [workspace](../domains/workspaces.md#workspace).
-The feature `workspaces` states them, and the routing of `komrade_host` hands what it states to review, which follows it through its contract, `RowSource`.
+The feature `workspaces` states them, and the routing of `komrade_daemon` hands what it states to review, which follows it through its contract, `RowSource`.
 The feature [`sessions`](../domains/sessions.md) states the sessions of each machine the same way, and the inbox lists them under their workspace.
 The daemon's own reporter, `CheckoutReporter`, which stated the worktrees and sessions of its overview, goes.
 
@@ -460,7 +460,7 @@ What goes is reading the git state of a worktree, and what changes is shape.
 | `komrade_control_api`, `_server`, `_client` | One live stream for each feature. | Also a live stream for each subject of a feature: see [how HQ says which review is open](#how-hq-says-which-review-is-open). |
 | The specs | `review.checkout_interval`, `review.local_change_interval`, `review.poll_interval`. | All three are gone. Review has no interval. |
 
-`CheckoutReporter` was the source of rows until the feature `workspaces` states them: [phase A of the plan](../plan.md) replaces it, as `komrade_host` replaces `komrade-daemon`.
+`CheckoutReporter` was the source of rows until the feature `workspaces` states them: [phase A of the plan](../plan.md) replaces it.
 
 [Step 10](../plan.md#what-is-built) makes these changes, but for what a followed change needs.
 The subject streams of the control plane arrive with [step 11](../plan.md#what-is-built).
@@ -479,7 +479,7 @@ GitHub's feed brings none.
 | `PullRequestFeed` as a stream, with `work`, `rest` and `next` | It is what lets one adapter ask and another be told. |
 | How branches are stacked, and `ReviewEvent` | Unchanged. |
 | The inbox as the live state of review, sent part by part | Unchanged: a part is a group now. |
-| `komrade_events`, the bus in the daemon, and `route` | They carry review's events for whoever comes, and those of the features `workspaces` and `sessions`, in `komrade_host`. |
+| `komrade_events`, the bus in the daemon, and `route` | They carry review's events for whoever comes, and those of the features `workspaces` and `sessions`, in `komrade_daemon`. |
 | Operations, revisions, backlogs and followers of the control plane | Unchanged. A subject stream uses them as they are. |
 
 ### What is new

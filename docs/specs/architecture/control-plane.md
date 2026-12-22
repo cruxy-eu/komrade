@@ -585,7 +585,7 @@ Each has the same parts: a sans-IO core, its `api`, its `server` and its `client
 | `review` | `komrade_review` | Proposed: the hub of the factory of the change ([open](../open-questions.md#where-reviews-live)) | The [inbox](#the-live-state-of-review), with no read state in it. | `inbox`: [the inbox for one head](#the-live-state-of-the-inbox), with how I stand with each row. `change`: [one change](#the-live-state-of-a-change). | `refresh`, `mark-read`, `mark-seen`, `mark-viewed`, `finish-review`, `merge` |
 
 - **A daemon mounts a feature in the roles the fleet directory gives its machine.**
-  `komrade_host` does the mounting, and a daemon with no role for a feature answers it with `501`, as for any feature it does not mount.
+  `komrade_daemon` does the mounting, and a daemon with no role for a feature answers it with `501`, as for any feature it does not mount.
 - **A feature names no other feature.**
   What one tells another is an [event](events.md), and the host routes it.
   Review's rows come from `workspaces` that way: a row of the inbox is a workspace.

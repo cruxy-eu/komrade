@@ -100,7 +100,7 @@ flowchart LR
   SE["komrade_session<br/>its events"] --> BUS
   WT["komrade_walkie_talkie<br/>its events"] --> BUS
   OR["komrade_orchestration<br/>its events"] --> BUS
-  BUS(["the bus of the host"]) --> ROUTE["route, in komrade_host<br/>one exhaustive match"]
+  BUS(["the bus of the host"]) --> ROUTE["route, in komrade_daemon<br/>one exhaustive match"]
   ROUTE -->|an input| J["komrade_journal"]
   J --> ST["the journal's live stream"] --> HQ["HQ, a Komrade, the CLI"]
 ```
@@ -108,7 +108,7 @@ flowchart LR
 - **Whoever does something states it, as an event of its own closed set.**
   No feature names the journal.
 - **The routing of the host says which entry each event becomes, or that it becomes none.**
-  One exhaustive `match` in `komrade_host` forces a decision for every event of every feature.
+  One exhaustive `match` in `komrade_daemon` forces a decision for every event of every feature.
   See [events](../architecture/events.md).
 - **The journal states nothing about itself.**
   Reading the journal, following it and dropping old days are no entries.

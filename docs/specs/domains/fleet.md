@@ -90,7 +90,7 @@ The fleet directory says who is where.
 
 | It holds | For each |
 |---|---|
-| Machines | Name, key, labels, capacity. |
+| Machines | Name, key, labels, capacity, and the [directory](workspaces.md#its-directory) of each factory on it, which that machine alone writes. |
 | Factories | The factory's [declaration](workspaces.md#factory), with its hub. |
 | Komrades | The Komrade's declaration, with its home machine. |
 
@@ -248,7 +248,7 @@ komrade takes the model of Kubernetes, through the kibernetika crates, and none 
 | **Root** | `FleetDirectory`, in `komrade_fleet`. |
 | **Identifier** | The daemon that holds the copy. There is one. |
 | **Entities** | A machine entry, by its `MachineName`. A factory entry, by its `FactoryName`: the [factory](workspaces.md#factory) that the workspaces district declares. A Komrade entry, by its `KomradeName`. |
-| **Value objects** | The key, labels and capacity of a machine, the hub of a factory, the home of a Komrade, and when each entry was written. |
+| **Value objects** | The key, labels and capacity of a machine, and the directory of each factory on it, the hub of a factory, the home of a Komrade, and when each entry was written. |
 | **Store** | One file on each machine, read and written whole. |
 
 Invariants:
