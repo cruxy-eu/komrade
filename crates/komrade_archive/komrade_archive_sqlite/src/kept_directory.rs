@@ -163,23 +163,33 @@ mod tests {
 
     #[test]
     fn a_repository_that_is_none_any_more_is_left_out_of_its_factory() {
-        // An earlier build took the path `../acme/widgets` for a repository on the host `..`.
+        // An earlier build took the path `../acme/widgets` for a repository on the host `..`, and `@`, `?` and `#`
+        // for a part of a name.
         let earlier = DOCUMENT.replace(
             r#""repositories":["#,
-            r#""repositories":["../acme/widgets","#,
+            r#""repositories":["../acme/widgets","example.com/acme/wid@gets","example.com/acme/widgets?a","example.com/acme/widgets#a","#,
         );
 
         let (read, left_out) = read(&earlier).expect("read");
 
         assert_eq!(read, directory());
+        let reserved = NamedRepositoryError::Name {
+            error: komrade_kernel::RepositoryError::Reserved,
+        };
+        let errors = [
+            NamedRepositoryError::Url {
+                error: komrade_kernel::RemoteUrlError::Local,
+            },
+            reserved.clone(),
+            reserved.clone(),
+            reserved,
+        ];
         assert_eq!(
             left_out,
-            [LeftOut {
+            errors.map(|error| LeftOut {
                 factory: FactoryName::new("komrade").expect("a name"),
-                error: NamedRepositoryError::Url {
-                    error: komrade_kernel::RemoteUrlError::Local
-                },
-            }]
+                error,
+            })
         );
     }
 
