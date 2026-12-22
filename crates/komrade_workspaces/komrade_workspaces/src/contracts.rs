@@ -1,11 +1,13 @@
-//! What workspaces need from outside: a store.
+//! What workspaces need from outside: a store, and the worktrees of this machine.
 //!
 //! The core calls none of it: it says what to do in its outputs, and the edge does it.
 
 use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
 
-use komrade_kernel::{FactoryName, WorkspaceAddress};
+use komrade_kernel::{BranchName, FactoryName, WorkspaceAddress};
 
+use crate::discovered::FoundWorktree;
 use crate::workspace::Workspace;
 
 /// Where the hub of a factory keeps its workspaces, each whole.
@@ -55,4 +57,117 @@ pub trait WorkspaceStores: Send + Sync {
     type WorkspaceStore: WorkspaceStore;
 
     fn workspaces(&self) -> &Self::WorkspaceStore;
+}
+
+/// The worktrees of this machine, as git has them.
+pub trait Checkouts: Send + Sync {
+    /// Every worktree in `directory`, itself among them: the main checkout of a clone, and each linked one.
+    ///
+    /// It looks into no hidden directory, into no checkout and through no symbolic link, and what it cannot read is
+    /// not listed.
+    fn find(&self, directory: &Path) -> impl Future<Output = Vec<FoundWorktree>> + Send;
+
+    /// Makes `worktree`, with the directories above it. It fetches nothing.
+    fn make(
+        &self,
+        worktree: &WorktreeToMake,
+    ) -> impl Future<Output = Result<(), MakeWorktreeError>> + Send;
+
+    /// The work that would be lost with the worktree at `path`.
+    fn work_in(
+        &self,
+        path: &Path,
+    ) -> impl Future<Output = Result<WorkToLose, ReadWorktreeError>> + Send;
+
+    /// Removes the linked worktree at `path`, and leaves its branch in the clone. One that is not there is removed.
+    fn remove(
+        &self,
+        path: &Path,
+        if_work_is_lost: IfWorkIsLost,
+    ) -> impl Future<Output = Result<(), RemoveWorktreeError>> + Send;
+}
+
+/// A worktree that is not there yet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorktreeToMake {
+    /// The clone it shares: where that is, or any worktree of it.
+    pub clone: PathBuf,
+    pub path: PathBuf,
+    /// What it has checked out.
+    pub branch: BranchName,
+    pub start: BranchStart,
+}
+
+/// Where the branch of a new worktree comes from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BranchStart {
+    /// It is there already, in the clone or on its `origin` as last fetched.
+    Existing,
+    /// It is new, from the default branch: as `origin` had it when last fetched, because the one in the clone is
+    /// often behind.
+    DefaultBranch,
+    /// It is new, from `base`: as the clone has it, because a branch it is stacked on may not be pushed yet.
+    Branch { base: BranchName },
+}
+
+/// Why a worktree was not made.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum MakeWorktreeError {
+    #[error("there is no branch `{branch}`")]
+    NoBranch { branch: BranchName },
+    #[error("there is a branch `{branch}` already")]
+    BranchTaken { branch: BranchName },
+    #[error("there is something at `{}` already", path.display())]
+    PathTaken { path: PathBuf },
+    #[error("the worktree `{}` was not made: {reason}", path.display())]
+    NotMade { path: PathBuf, reason: String },
+}
+
+/// The work in a worktree that is nowhere else, its submodules among it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct WorkToLose {
+    /// The files that are changed or new, and not committed. One that git ignores does not count.
+    pub uncommitted: usize,
+    /// The commits of what is checked out that are on no remote.
+    pub unpushed: usize,
+}
+
+impl WorkToLose {
+    pub fn is_none(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// Why it is not known what a worktree holds.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("the worktree `{}` could not be read: {reason}", path.display())]
+pub struct ReadWorktreeError {
+    pub path: PathBuf,
+    pub reason: String,
+}
+
+/// What to do with a worktree that holds work that is nowhere else.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IfWorkIsLost {
+    /// Leave it as it is.
+    Refuse,
+    /// Remove it, and the work with it.
+    LoseIt,
+}
+
+/// Why a worktree was not removed.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum RemoveWorktreeError {
+    #[error(
+        "work in `{}` would be lost: {} files not committed, {} commits on no remote",
+        path.display(),
+        work.uncommitted,
+        work.unpushed
+    )]
+    WorkWouldBeLost { path: PathBuf, work: WorkToLose },
+    /// Every branch of the clone would go with it.
+    #[error("`{}` is a clone, and no worktree of one", path.display())]
+    IsClone { path: PathBuf },
+    #[error("the worktree `{}` was not removed: {reason}", path.display())]
+    NotRemoved { path: PathBuf, reason: String },
 }

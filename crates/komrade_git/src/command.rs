@@ -106,6 +106,35 @@ pub fn has_unpushed_commits(worktree_path: &Path) -> Result<bool, GitError> {
     Ok(!output.is_empty())
 }
 
+/// The work in the worktree at `worktree_path` that is nowhere else.
+///
+/// A commit counts when no branch of a remote, as last fetched, has it: also on a branch that follows none, which
+/// [`has_unpushed_commits`] lets pass. In a submodule every branch counts, because its clone goes with the worktree.
+pub fn unsaved_work(worktree_path: &Path) -> Result<crate::UnsavedWork, GitError> {
+    let lines = |args: &[&str]| {
+        run_git_at(worktree_path, args)
+            .map(|output| output.lines().filter(|line| !line.is_empty()).count())
+    };
+    let uncommitted = lines(&["status", "--porcelain", "--untracked-files=normal"])?;
+    // HEAD names no commit in a repository that has none.
+    let has_commit = run_git_at(worktree_path, &["rev-parse", "--verify", "--quiet", "HEAD"]);
+    let own = match has_commit {
+        Ok(_) => lines(&["rev-list", "HEAD", "--not", "--remotes"])?,
+        Err(_) => 0,
+    };
+    let in_submodules = lines(&[
+        "submodule",
+        "foreach",
+        "--recursive",
+        "--quiet",
+        "git rev-list HEAD --branches --not --remotes",
+    ])?;
+    Ok(crate::UnsavedWork {
+        uncommitted,
+        unpushed: own + in_submodules,
+    })
+}
+
 /// Gather aggregated git status for a working directory.
 ///
 /// Uses at most 3 git subprocess calls:

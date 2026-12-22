@@ -4,6 +4,7 @@ pub mod command;
 mod gitoxide;
 mod gitoxide_clone;
 mod repo_url;
+mod search;
 
 #[cfg(any(test, feature = "test-support"))]
 mod mock;
@@ -19,6 +20,7 @@ pub use clone::{Access, CommitInfo, FetchError, FetchRef, GitClone, GitCloneErro
 pub use gitoxide::GitoxideBackend;
 pub use gitoxide_clone::GitoxideClone;
 pub use repo_url::{GitRepoUrl, InvalidGitRepoUrl};
+pub use search::{CheckoutKind, FoundCheckout, checkouts_in};
 
 use std::fmt::Debug;
 use std::path::{Path, PathBuf};
@@ -51,6 +53,15 @@ pub struct GitStatus {
     pub unpushed: u32,
     pub lines_added: u32,
     pub lines_removed: u32,
+}
+
+/// The work in a worktree that is nowhere else, its submodules among it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UnsavedWork {
+    /// The files that are changed or new, and not committed.
+    pub uncommitted: usize,
+    /// The commits of what is checked out that no remote is known to have.
+    pub unpushed: usize,
 }
 
 /// A worktree of a repository: the main one, if the repository is not bare,

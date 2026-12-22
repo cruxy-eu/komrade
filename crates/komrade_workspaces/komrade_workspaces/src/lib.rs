@@ -12,9 +12,10 @@
 //! | [`WorkspacesEvent`] | What happened to a workspace, for the composition root to route. |
 //! | [`FoundWorktree`], [`Discovered`] | A worktree on this machine, and one below the directory of a factory that no workspace has. |
 //! | [`WorkspaceStore`], [`WorkspaceStores`] | Where workspaces are kept: the contract, and every store of the feature as one trait. |
+//! | [`Checkouts`] | The worktrees of this machine: the contract, which finds, makes and removes them. |
 //!
 //! Nothing is adopted by itself: a discovered worktree becomes a workspace when I ask for it.
-//! Starting, archiving and removing a workspace come with the adapter for git.
+//! Starting, archiving and removing a workspace are not built yet.
 //!
 //! Behind the feature `memory`: the stores in memory, for tests and for `komrade-dev`.
 
@@ -25,7 +26,11 @@ mod memory;
 mod workspace;
 mod workspaces;
 
-pub use contracts::{KeptWorkspaces, WorkspaceStore, WorkspaceStoreError, WorkspaceStores};
+pub use contracts::{
+    BranchStart, Checkouts, IfWorkIsLost, KeptWorkspaces, MakeWorktreeError, ReadWorktreeError,
+    RemoveWorktreeError, WorkToLose, WorkspaceStore, WorkspaceStoreError, WorkspaceStores,
+    WorktreeToMake,
+};
 pub use discovered::{Discovered, FoundWorktree};
 #[cfg(feature = "memory")]
 pub use memory::{MemoryWorkspaceStore, MemoryWorkspaceStores};
