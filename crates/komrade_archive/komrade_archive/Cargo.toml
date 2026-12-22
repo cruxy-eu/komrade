@@ -10,3 +10,4 @@ description = "The archive context: the stores of every feature of komrade, as o
 [dependencies]
 komrade_fleet.workspace = true
 komrade_review.workspace = true
+komrade_workspaces.workspace = true

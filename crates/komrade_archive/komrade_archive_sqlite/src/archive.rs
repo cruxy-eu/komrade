@@ -5,16 +5,18 @@ use std::path::{Path, PathBuf};
 use komrade_archive::ArchiveContext;
 use komrade_fleet::FleetStores;
 use komrade_review::ReviewStores;
+use komrade_workspaces::WorkspaceStores;
 use turso::Builder;
 
 use crate::change_marks::{self, SqliteChangeMarksStore};
 use crate::fleet_directory::{self, SqliteDirectoryStore};
 use crate::known_pull_requests::{self, SqliteKnownPullRequestsStore};
+use crate::workspaces::{self, SqliteWorkspaceStore};
 
 /// The archive of a daemon in one SQLite database: the stores of every feature, over one file.
 ///
 /// It is an [`ArchiveContext`], so it has a store for everything a komrade keeps, and a feature takes it as
-/// its own stores: review as [`ReviewStores`], the fleet as [`FleetStores`].
+/// its own stores: review as [`ReviewStores`], the fleet as [`FleetStores`], workspaces as [`WorkspaceStores`].
 /// The tables of one feature know nothing of another's: each store has its own, named after its feature.
 ///
 /// One process has the file open at a time. A clone is the same archive.
@@ -23,6 +25,7 @@ pub struct SqliteArchive {
     known_pull_requests: SqliteKnownPullRequestsStore,
     change_marks: SqliteChangeMarksStore,
     directory: SqliteDirectoryStore,
+    workspaces: SqliteWorkspaceStore,
 }
 
 /// Why the database of an archive was not opened.
@@ -104,6 +107,7 @@ impl SqliteArchive {
             known_pull_requests::SCHEMA,
             change_marks::SCHEMA,
             fleet_directory::SCHEMA,
+            workspaces::SCHEMA,
         ] {
             connection
                 .execute(schema, ())
@@ -116,7 +120,8 @@ impl SqliteArchive {
         Ok(Self {
             known_pull_requests: SqliteKnownPullRequestsStore::new(opened.clone()),
             change_marks: SqliteChangeMarksStore::new(opened.clone()),
-            directory: SqliteDirectoryStore::new(opened),
+            directory: SqliteDirectoryStore::new(opened.clone()),
+            workspaces: SqliteWorkspaceStore::new(opened),
         })
     }
 }
@@ -187,6 +192,14 @@ impl FleetStores for SqliteArchive {
 
     fn directory(&self) -> &SqliteDirectoryStore {
         &self.directory
+    }
+}
+
+impl WorkspaceStores for SqliteArchive {
+    type WorkspaceStore = SqliteWorkspaceStore;
+
+    fn workspaces(&self) -> &SqliteWorkspaceStore {
+        &self.workspaces
     }
 }
 

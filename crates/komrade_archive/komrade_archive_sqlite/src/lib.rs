@@ -8,6 +8,7 @@
 //! | [`SqliteKnownPullRequestsStore`] | `komrade_review::KnownPullRequestsStore` | What each forge last said: one root for each forge, by its host. | `review_known_pull_requests` |
 //! | [`SqliteChangeMarksStore`] | `komrade_review::ChangeMarksStore` | The marks of each change: one root for each change, by its repository and its branch. | `review_change_marks` |
 //! | [`SqliteDirectoryStore`] | `komrade_fleet::DirectoryStore` | This daemon's copy of the fleet directory: one root, in one row. | `fleet_directory` |
+//! | [`SqliteWorkspaceStore`] | `komrade_workspaces::WorkspaceStore` | The workspaces of each factory: one root for each, by its address, which stays when it is removed. | `workspaces` |
 //!
 //! A store works on whole roots. A root is one row, written as one JSON document that is this crate's own,
 //! so a save is one statement and a root is never kept in part.
@@ -21,8 +22,8 @@
 //! # IO
 //!
 //! This crate is part of the IO edge: it reads and writes one database file.
-//! What a root is as a document, and how one is read back, is sans-IO code, in `kept`, `kept_marks` and
-//! `kept_directory`.
+//! What a root is as a document, and how one is read back, is sans-IO code, in `kept`, `kept_marks`,
+//! `kept_directory` and `kept_workspace`.
 
 mod archive;
 mod change_marks;
@@ -30,9 +31,12 @@ mod fleet_directory;
 mod kept;
 mod kept_directory;
 mod kept_marks;
+mod kept_workspace;
 mod known_pull_requests;
+mod workspaces;
 
 pub use archive::{OpenArchiveError, SqliteArchive};
 pub use change_marks::SqliteChangeMarksStore;
 pub use fleet_directory::SqliteDirectoryStore;
 pub use known_pull_requests::SqliteKnownPullRequestsStore;
+pub use workspaces::SqliteWorkspaceStore;

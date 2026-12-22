@@ -6223,6 +6223,7 @@ version = "0.1.0"
 dependencies = [
  "komrade_fleet",
  "komrade_review",
+ "komrade_workspaces",
 ]
 
 [[package]]
@@ -6236,6 +6237,8 @@ dependencies = [
  "komrade_fleet_conformance",
  "komrade_kernel",
  "komrade_review",
+ "komrade_workspaces",
+ "komrade_workspaces_conformance",
  "serde",
  "serde_json",
  "tempfile",
@@ -6326,6 +6329,7 @@ dependencies = [
  "komrade_review_server",
  "komrade_sessions_api",
  "komrade_sessions_server",
+ "komrade_workspaces",
  "tokio",
  "tracing",
 ]
@@ -6767,6 +6771,23 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.17",
  "tracing",
+]
+
+[[package]]
+name = "komrade_workspaces"
+version = "0.1.0"
+dependencies = [
+ "komrade_kernel",
+ "thiserror 2.0.17",
+]
+
+[[package]]
+name = "komrade_workspaces_conformance"
+version = "0.1.0"
+dependencies = [
+ "komrade_kernel",
+ "komrade_workspaces",
+ "tokio",
 ]
 
 [[package]]
