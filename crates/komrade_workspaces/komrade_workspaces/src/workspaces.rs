@@ -1029,7 +1029,8 @@ impl Workspaces {
     }
 
     /// Whether the checkout at `path`, where `workspace` has a worktree, is somebody else's: one of a repository that
-    /// the workspace does not touch, or a clone where the worktree was still to be made.
+    /// the workspace does not touch, or a clone where a worktree was still to be made or to go: a workspace that is a
+    /// clone itself never begins either.
     fn is_in_the_way(&self, workspace: &Workspace, path: &Path) -> bool {
         let Some(found) = self.found.worktrees.iter().find(|it| it.path == path) else {
             return false;

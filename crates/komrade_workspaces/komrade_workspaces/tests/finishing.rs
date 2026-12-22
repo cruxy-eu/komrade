@@ -119,15 +119,20 @@ fn starts(kept: &[Workspace]) -> Workspaces {
     hub
 }
 
-/// `kp` is declared, at `/git/kp`, and has `kept`.
-fn declare(hub: &mut Workspaces, kept: &[Workspace]) {
-    let factory = HubFactory {
+/// `kp`, with its `directory` on this machine.
+fn kp_in(directory: Option<&str>) -> HubFactory {
+    HubFactory {
         name: kp(),
         aliases: BTreeSet::new(),
-        directory: Some("/git/kp".into()),
+        directory: directory.map(Into::into),
         repositories: BTreeSet::new(),
         default_repositories: BTreeSet::new(),
-    };
+    }
+}
+
+/// `kp` is declared, at `/git/kp`, and has `kept`.
+fn declare(hub: &mut Workspaces, kept: &[Workspace]) {
+    let factory = kp_in(Some("/git/kp"));
     hears(hub, Input::FactoryStated { factory });
     let loaded = Ok(KeptWorkspaces {
         workspaces: kept.to_vec(),
@@ -873,8 +878,10 @@ fn a_request_that_comes_before_the_search_leaves_what_was_cut_off_to_be_finished
 #[test]
 fn an_end_that_is_refused_before_anything_was_tried_leaves_what_was_cut_off_as_it_is() {
     let forced = going(IfWorkIsLost::LoseIt);
-    let clone = found(LINKS, PLATFORM, "main", WorktreeKind::Clone);
-    let mut hub = hub(std::slice::from_ref(&forced), vec![clone]);
+    let mut hub = starts(std::slice::from_ref(&forced));
+    let factory = kp_in(None);
+    hears(&mut hub, Input::FactoryStated { factory });
+    search(&mut hub, vec![]);
 
     let request = Request::End {
         workspace: at("kp/fix-links"),
@@ -885,9 +892,8 @@ fn an_end_that_is_refused_before_anything_was_tried_leaves_what_was_cut_off_as_i
 
     assert_eq!(
         refused,
-        [answer(Answer::Ended(Err(EndWorkspaceError::IsClone {
-            workspace: at("kp/fix-links"),
-            path: LINKS.into(),
+        [answer(Answer::Ended(Err(EndWorkspaceError::NoDirectory {
+            factory: kp(),
         })))]
     );
     assert_eq!(unfinished(&hub), ["kp/fix-links"]);
