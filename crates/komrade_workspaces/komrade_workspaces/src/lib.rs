@@ -15,6 +15,7 @@
 //! | [`FoundWorktree`], [`Discovered`] | A worktree on this machine, and one below the directory of a factory that no workspace has. |
 //! | [`WorkspaceStore`], [`WorkspaceStores`] | Where workspaces are kept: the contract, and every store of the feature as one trait. |
 //! | [`Checkouts`] | The worktrees of this machine: the contract, which finds, makes and removes them, and makes the clones they share. |
+//! | [`Occupants`] | What runs in a workspace: the contract, which ends it before the worktrees go. |
 //!
 //! Nothing is adopted by itself: a discovered worktree becomes a workspace when I ask for it.
 //! A workspace is started from a prompt, in the clones that this machine has: a repository with none is cloned first.
@@ -37,8 +38,9 @@ pub use kibernetika_apimachinery::{Finalizer, ObjectMeta};
 
 pub use contracts::{
     AtPath, BranchStart, Checkouts, IfWorkIsLost, KeptWorkspaces, MakeCloneError,
-    MakeWorktreeError, ReadTakenError, ReadWorktreeError, RemoveWorktreeError, Taken, WorkAt,
-    WorkToLose, WorkspaceStore, WorkspaceStoreError, WorkspaceStores, WorktreeToMake,
+    MakeWorktreeError, Occupants, ReadTakenError, ReadWorktreeError, RemoveWorktreeError, Taken,
+    VacateError, WorkAt, WorkToLose, WorkspaceStore, WorkspaceStoreError, WorkspaceStores,
+    WorktreeToMake,
 };
 pub use discovered::{Discovered, FoundBareClone, FoundCheckouts, FoundWorktree, WorktreeKind};
 #[cfg(feature = "memory")]

@@ -158,6 +158,13 @@ fn saved() -> Input {
     }
 }
 
+fn vacated() -> Input {
+    Input::Vacated {
+        id: ID,
+        vacated: Ok(()),
+    }
+}
+
 /// What is in the folder `0.19` of `kp`.
 fn in_0_19(tree: &Tree) -> &Contents {
     &tree.factories[0].contents.folders[0].contents
@@ -395,6 +402,7 @@ fn a_workspace_says_why_it_is_not_finished_until_it_is_tried_again() {
     hub.handle(work_read(1), now());
     hub.handle(saved(), now());
     let while_removing = reason(&hub);
+    hub.handle(vacated(), now());
     let failed = vec![left];
     hub.handle(Input::WorktreesRemoved { id: ID, failed }, now());
     // That the work may be lost is withdrawn, and then it is answered.
@@ -468,6 +476,7 @@ fn a_worktree_at_the_place_of_an_archived_workspace_is_somebodys() {
             work: vec![],
         },
         saved(),
+        vacated(),
     ]
     .map(|input| hub.handle(input, now()));
 
@@ -484,7 +493,7 @@ fn a_worktree_at_the_place_of_an_archived_workspace_is_somebodys() {
             })),
         }]
     );
-    let [reading, saving, removing] = removing;
+    let [reading, saving, vacating, removing] = removing;
     assert!(
         matches!(reading.as_slice(), [Output::ReadWork { worktrees, .. }] if worktrees.is_empty()),
         "{reading:?}"
@@ -493,6 +502,12 @@ fn a_worktree_at_the_place_of_an_archived_workspace_is_somebodys() {
         panic!("not kept: {saving:?}");
     };
     assert_eq!(workspace.unfinished, None);
+    let vacates = Output::Vacate {
+        id: ID,
+        workspace: archived.address,
+        directory: None,
+    };
+    assert!(vacating.contains(&vacates), "{vacating:?}");
     let removes_nothing = removing.iter().any(|output| {
         matches!(output, Output::RemoveWorktrees { worktrees, .. } if worktrees.is_empty())
     });

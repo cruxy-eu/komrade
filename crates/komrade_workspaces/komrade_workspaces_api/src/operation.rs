@@ -347,8 +347,8 @@ pub enum EndWorkspaceError {
         path: PathBuf,
     },
     /// Asking again ends it, with the [`Consent`] to lose the work in each worktree of `work` and `not_read`, and to
-    /// forget each of `not_found`: all of them, also those that were agreed to. Nothing went, unless a worktree was
-    /// there when all were looked at, and was not found any more when it was to go.
+    /// forget each of `not_found`: all of them, also those that were agreed to. Nothing went, and no session ended,
+    /// unless a worktree was there when all were looked at, and was not found any more when it was to go.
     #[error("the workspace `{workspace}` did not end. {to_give_up}")]
     ConsentNeeded {
         workspace: WorkspaceAddress,
@@ -365,8 +365,8 @@ pub enum EndWorkspaceError {
         workspace: WorkspaceAddress,
         path: PathBuf,
     },
-    /// The live state says whether its end was begun, and is unfinished. Then asking again goes on, and so does the next
-    /// start of the daemon.
+    /// The live state says whether its end was begun, and is unfinished. Then its sessions may have ended, asking again
+    /// goes on, and so does the next start of the daemon.
     #[error("the workspace `{workspace}` did not end: {reason}")]
     NotEnded {
         workspace: WorkspaceAddress,

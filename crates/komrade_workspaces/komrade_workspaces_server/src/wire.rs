@@ -308,6 +308,10 @@ pub(crate) fn end_error(error: core::EndWorkspaceError) -> api::EndWorkspaceErro
             workspace,
             reason: error.to_string(),
         },
+        Core::Occupied { workspace, error } => Wire::NotEnded {
+            workspace,
+            reason: error.to_string(),
+        },
         Core::WorktreeLeft { workspace, error } => Wire::NotEnded {
             workspace,
             reason: error.to_string(),

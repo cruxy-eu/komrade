@@ -11,9 +11,9 @@ use komrade_workspaces::{
     Answer, AtPath, BranchNaming, BranchStart, Consent, End, EndWorkspaceError, FactoryUnavailable,
     FirstSession, FoundCheckouts, FoundWorktree, HubFactory, IfWorkIsLost, Input, KeptWorkspaces,
     MakeWorktreeError, Output, Placement, ReadWorktreeError, RemoveWorktreeError, Request,
-    RequestId, StartWorkspace, StartWorkspaceError, Taken, ToGiveUp, Unfinished, Unknown, WorkAt,
-    WorkToLose, Workspace, WorkspaceDir, WorkspaceRepository, Workspaces, WorkspacesEvent,
-    WorktreeKind, WorktreeToMake, WorktreeToRemove,
+    RequestId, StartWorkspace, StartWorkspaceError, Taken, ToGiveUp, Unfinished, Unknown,
+    VacateError, WorkAt, WorkToLose, Workspace, WorkspaceDir, WorkspaceRepository, Workspaces,
+    WorkspacesEvent, WorktreeKind, WorktreeToMake, WorktreeToRemove,
 };
 
 const PLATFORM: &str = "github.com/acme/platform";
@@ -218,6 +218,25 @@ fn work_read(hub: &mut Workspaces, work: Vec<WorkAt>) -> Vec<Output> {
 fn saved(hub: &mut Workspaces) -> Vec<Output> {
     let saved = Ok(());
     hears(hub, Input::Saved { id: ID, saved })
+}
+
+fn vacated(hub: &mut Workspaces, vacated: Result<(), VacateError>) -> Vec<Output> {
+    hears(hub, Input::Vacated { id: ID, vacated })
+}
+
+/// That `kp/fix-links` goes was kept, and what komrade ran there ended.
+fn marked_and_vacated(hub: &mut Workspaces) -> Vec<Output> {
+    let vacating = saved(hub);
+    assert_eq!(vacating, [vacates_links()]);
+    vacated(hub, Ok(()))
+}
+
+fn vacates_links() -> Output {
+    Output::Vacate {
+        id: ID,
+        workspace: at("kp/fix-links"),
+        directory: Some(LINKS.into()),
+    }
 }
 
 /// What was read of the clone of the platform, which has `branches`, and of the directory of the factory.
@@ -576,7 +595,7 @@ fn a_forced_removal_that_failed_is_not_forced_when_it_is_tried_again() {
     };
     hears(&mut first, Input::Asked { id: ID, request });
     work_read(&mut first, vec![work_at_links("fix/links", 1)]);
-    saved(&mut first);
+    marked_and_vacated(&mut first);
     let error = RemoveWorktreeError::NotRemoved {
         path: LINKS.into(),
         reason: "it is locked".into(),
@@ -744,7 +763,7 @@ fn a_removal_that_finds_nothing_and_no_proof_ends_only_when_i_agree_to_forget() 
 
     remove_links(&mut hub, to_forget(&[LINKS]));
     work_not_found(&mut hub, &[LINKS]);
-    let removing = saved(&mut hub);
+    let removing = marked_and_vacated(&mut hub);
     worktrees_removed(&mut hub, &[]);
     let ended = forgotten(&mut hub);
 
@@ -819,7 +838,7 @@ fn every_worktree_that_is_not_found_is_said() {
     let not_forgotten = work_not_found(&mut hub, &[platform, docs]);
     remove_links(&mut hub, to_forget(&[platform, docs]));
     work_not_found(&mut hub, &[platform, docs]);
-    saved(&mut hub);
+    marked_and_vacated(&mut hub);
     worktrees_removed(&mut hub, &[]);
     let ended = forgotten(&mut hub);
 
@@ -917,7 +936,7 @@ fn the_consents_to_forget_one_and_to_lose_the_work_of_another_end_a_workspace_to
         },
     );
     let marking = platform_missing(&mut hub);
-    let removing = saved(&mut hub);
+    let removing = marked_and_vacated(&mut hub);
     worktrees_removed(&mut hub, &[]);
     let ended = forgotten(&mut hub);
 
@@ -949,7 +968,7 @@ fn a_worktree_whose_work_i_did_not_agree_to_lose_goes_only_as_long_as_it_has_non
 
     remove_links(&mut hub, to_lose(&[docs]));
     let marking = work_read(&mut hub, vec![work_at(platform, 0), work_at(docs, 2)]);
-    let removing = saved(&mut hub);
+    let removing = marked_and_vacated(&mut hub);
 
     assert!(
         matches!(
@@ -1046,7 +1065,7 @@ fn archiving_forgets_what_is_not_found_too() {
     };
     hears(&mut hub, Input::Asked { id: ID, request });
     work_not_found(&mut hub, &[LINKS]);
-    saved(&mut hub);
+    marked_and_vacated(&mut hub);
     worktrees_removed(&mut hub, &[]);
     let ended = saved(&mut hub);
 
@@ -1077,7 +1096,7 @@ fn an_adopted_clone_is_forgotten_while_its_factory_is_empty_and_refused_once_it_
     let refused = remove_links(&mut back, to_forget(&[LINKS]));
     remove_links(&mut hub, to_forget(&[LINKS]));
     work_not_found(&mut hub, &[LINKS]);
-    saved(&mut hub);
+    marked_and_vacated(&mut hub);
     worktrees_removed(&mut hub, &[]);
     let ended = forgotten(&mut hub);
 
@@ -1264,7 +1283,7 @@ fn a_factory_that_komrade_emptied_itself_goes_on() {
     looked(&mut hub, vec![links_worktree(PLATFORM, "fix/links")]);
     remove_links(&mut hub, Consent::default());
     work_read(&mut hub, vec![work_at_links("fix/links", 0)]);
-    saved(&mut hub);
+    marked_and_vacated(&mut hub);
     worktrees_removed(&mut hub, &[]);
     forgotten(&mut hub);
     search_that_finds_it_empty(&mut hub);
@@ -1309,7 +1328,7 @@ fn what_could_not_be_finished_stays_unfinished_and_can_be_removed_around_what_is
         };
         hears(&mut hub, Input::Asked { id: ID, request });
         work_read(&mut hub, vec![]);
-        let removing = saved(&mut hub);
+        let removing = marked_and_vacated(&mut hub);
 
         assert_eq!(
             failed,
@@ -1569,4 +1588,67 @@ fn a_factory_that_comes_back_has_nothing_tried_a_second_time() {
     assert_eq!(unfinished(&hub), Vec::<String>::new());
     let listed = hub.listed(&making);
     assert!(listed.not_finished.is_some(), "{listed:?}");
+}
+
+fn occupied() -> VacateError {
+    VacateError {
+        reason: "the terminal `kp/fix-links/claude` did not end".into(),
+    }
+}
+
+#[test]
+fn nothing_goes_before_what_runs_in_the_workspace_ended() {
+    let there = || vec![links_worktree(PLATFORM, "fix/links")];
+    let mut hub = hub(&[links(&[PLATFORM], None)], there());
+
+    remove_links(&mut hub, to_lose(&[LINKS]));
+    let marking = work_read(&mut hub, vec![work_at_links("fix/links", 1)]);
+    let vacating = saved(&mut hub);
+    let left = vacated(&mut hub, Err(occupied()));
+    let refused = withdrawn(&mut hub, &left);
+    remove_links(&mut hub, to_lose(&[LINKS]));
+    work_read(&mut hub, vec![work_at_links("fix/links", 1)]);
+    let again = marked_and_vacated(&mut hub);
+
+    assert!(
+        matches!(marking.as_slice(), [Output::Save { .. }]),
+        "{marking:?}"
+    );
+    assert_eq!(vacating, [vacates_links()]);
+    assert_eq!(
+        refused,
+        [answer(Answer::Ended(Err(EndWorkspaceError::Occupied {
+            workspace: at("kp/fix-links"),
+            error: occupied(),
+        })))]
+    );
+    assert_eq!(
+        again,
+        [Output::RemoveWorktrees {
+            id: ID,
+            worktrees: vec![removes(LINKS, IfWorkIsLost::LoseIt)],
+            within: "/git/kp".into(),
+            directory_above: None,
+        }]
+    );
+}
+
+#[test]
+fn an_end_that_was_cut_off_once_it_was_kept_ends_what_runs_there_before_the_worktrees_go() {
+    let archiving = Workspace {
+        archived_at: Some(now()),
+        ..links(&[PLATFORM], ending(IfWorkIsLost::Refuse))
+    };
+    for kept in [going(IfWorkIsLost::Refuse), archiving] {
+        let mut hub = hub(&[kept], vec![links_worktree(PLATFORM, "fix/links")]);
+
+        finish(&mut hub, "kp/fix-links");
+        work_read(&mut hub, vec![work_at_links("fix/links", 0)]);
+        let removing = marked_and_vacated(&mut hub);
+
+        assert!(
+            matches!(removing.as_slice(), [Output::RemoveWorktrees { .. }]),
+            "{removing:?}"
+        );
+    }
 }

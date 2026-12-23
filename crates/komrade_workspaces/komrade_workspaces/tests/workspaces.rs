@@ -568,6 +568,10 @@ fn a_workspace_is_removed_once_its_worktrees_are_and_its_name_stays_taken() {
             id: END,
             saved: Ok(()),
         },
+        Input::Vacated {
+            id: END,
+            vacated: Ok(()),
+        },
         Input::WorktreesRemoved {
             id: END,
             failed: vec![],
@@ -590,6 +594,11 @@ fn a_workspace_is_removed_once_its_worktrees_are_and_its_name_stays_taken() {
             vec![Output::Save {
                 id: END,
                 workspace: going,
+            }],
+            vec![Output::Vacate {
+                id: END,
+                workspace: at("kp/0.19/authz"),
+                directory: Some(AUTHZ.into()),
             }],
             vec![Output::RemoveWorktrees {
                 id: END,
@@ -636,6 +645,10 @@ fn an_archived_workspace_loses_its_worktrees_and_stays_at_its_hub() {
     hub.hears(Input::Saved {
         id: END,
         saved: Ok(()),
+    });
+    hub.hears(Input::Vacated {
+        id: END,
+        vacated: Ok(()),
     });
     hub.hears(Input::WorktreesRemoved {
         id: END,
@@ -698,6 +711,10 @@ fn a_workspace_whose_worktree_stays_stays_too_and_asking_again_goes_on() {
     hub.hears(Input::Saved {
         id: END,
         saved: Ok(()),
+    });
+    hub.hears(Input::Vacated {
+        id: END,
+        vacated: Ok(()),
     });
     hub.hears(Input::WorktreesRemoved {
         id: END,

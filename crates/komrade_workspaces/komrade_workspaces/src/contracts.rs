@@ -1,4 +1,4 @@
-//! What workspaces need from outside: a store, and the worktrees of this machine.
+//! What workspaces need from outside: a store, the worktrees of this machine, and the end of what runs in one.
 //!
 //! The core calls none of it: it says what to do in its outputs, and the edge does it.
 
@@ -125,6 +125,30 @@ pub trait Checkouts: Send + Sync {
     /// Removes `directory`, which held the worktrees of a workspace of several repositories, when nothing is left in
     /// it. One that holds something else stays.
     fn remove_if_empty(&self, directory: &Path) -> impl Future<Output = ()> + Send;
+}
+
+/// What runs in the workspaces of this machine.
+pub trait Occupants: Send + Sync {
+    /// Ends everything that komrade runs in `workspace`, busy or not. When nothing runs there, that is done.
+    ///
+    /// `directory` is where the workspace is, when it has one: its worktrees go next. A terminal that I started there
+    /// by hand is no part of the workspace, and goes on.
+    ///
+    /// # Errors
+    ///
+    /// [`VacateError`] when something may still run there. What ended before that has ended.
+    fn vacate(
+        &self,
+        workspace: &WorkspaceAddress,
+        directory: Option<&Path>,
+    ) -> impl Future<Output = Result<(), VacateError>> + Send;
+}
+
+/// Why something may still run in a workspace.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("{reason}")]
+pub struct VacateError {
+    pub reason: String,
 }
 
 /// The names that a new workspace cannot have.

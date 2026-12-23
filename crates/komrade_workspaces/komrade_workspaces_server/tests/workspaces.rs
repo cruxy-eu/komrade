@@ -8,12 +8,12 @@ use std::time::Duration;
 use komrade_control_api::{RunId, StreamMessage};
 use komrade_control_client::{ControlClient, ControlClientConfiguration, SendError};
 use komrade_control_server::{ControlPlane, ControlServer, ControlServerConfiguration};
-use komrade_kernel::{BranchName, MachineName, RemoteUrl};
+use komrade_kernel::{BranchName, MachineName, RemoteUrl, WorkspaceAddress};
 use komrade_workspaces::{
     self as core, BranchNaming, Checkouts, FoundCheckouts, FoundWorktree, HubFactory,
-    MakeCloneError, MakeWorktreeError, MemoryCheckouts, MemoryWorkspaceStores, ReadTakenError,
-    ReadWorktreeError, RemoveWorktreeError, Taken, WorkAt, WorkspaceDir, WorkspaceStore,
-    WorkspaceStores, WorkspacesEvent, WorktreeToMake,
+    MakeCloneError, MakeWorktreeError, MemoryCheckouts, MemoryWorkspaceStores, Occupants,
+    ReadTakenError, ReadWorktreeError, RemoveWorktreeError, Taken, VacateError, WorkAt,
+    WorkspaceDir, WorkspaceStore, WorkspaceStores, WorkspacesEvent, WorktreeToMake,
 };
 use komrade_workspaces_client::{
     AdoptWorktree, AdoptWorktreeError, ArchiveWorkspace, Consent, EndWorkspaceError, FactoryStatus,
@@ -130,11 +130,37 @@ impl Checkouts for Disk {
 struct Machine {
     stores: MemoryWorkspaceStores,
     disk: Disk,
+    /// Each workspace that was to be vacated, with the worktrees that were there then.
+    vacated: Mutex<Vec<(WorkspaceAddress, Vec<PathBuf>)>>,
+    /// Why what runs in a workspace does not end, when it does not.
+    stays: Mutex<Option<String>>,
     /// How often its daemon searches, when not as often as any does.
     search_every: Option<Duration>,
 }
 
 struct Parts(Arc<Machine>);
+
+/// What runs in the workspaces of a machine: nothing, or what does not end.
+struct Running(Arc<Machine>);
+
+impl Occupants for Running {
+    async fn vacate(
+        &self,
+        workspace: &WorkspaceAddress,
+        directory: Option<&Path>,
+    ) -> Result<(), VacateError> {
+        let mut worktrees = Vec::new();
+        if let Some(directory) = directory {
+            let found = self.0.disk.checkouts.find(directory, &[]).await;
+            worktrees.extend(found.worktrees.into_iter().map(|found| found.path));
+        }
+        held(&self.0.vacated).push((workspace.clone(), worktrees));
+        match held(&self.0.stays).clone() {
+            Some(reason) => Err(VacateError { reason }),
+            None => Ok(()),
+        }
+    }
+}
 
 impl WorkspacesContext for Parts {
     type Stores = MemoryWorkspaceStores;
@@ -174,8 +200,10 @@ impl Daemon {
         let dir = TempDir::new().expect("a temporary directory");
         let socket = dir.path().join("daemon.sock");
         let parts = Parts(Arc::clone(&machine));
+        let running = Running(Arc::clone(&machine));
+        let run = RunId::from_random_bits(7);
         let (workspaces, events) =
-            WorkspacesServer::start(parts, laptop(), factories, RunId::from_random_bits(7));
+            WorkspacesServer::start(parts, running, laptop(), factories, run);
         let mut plane = ControlPlane::new(ControlServerConfiguration::default());
         plane.mount(workspaces.clone()).expect("mounted");
         let server = ControlServer::start(plane, UnixListener::bind(&socket).expect("bound"));
@@ -463,6 +491,55 @@ async fn remove(
     let remove = RemoveWorkspace { workspace, consent };
     let answer = daemon.client.remove_workspace(remove).await;
     answer.expect("answered")
+}
+
+#[tokio::test]
+async fn the_worktrees_go_once_what_runs_there_ended_and_a_refused_end_ends_nothing() {
+    let daemon = Daemon::of_kp(Machine::default()).await;
+    let started = daemon.start(PLATFORM).await.expect("started");
+    let (workspace, path) = (started.address, started.directory.expect("a directory"));
+    let checkouts = &daemon.machine.disk.checkouts;
+    let work = |uncommitted| core::WorkToLose {
+        uncommitted,
+        unpushed: 0,
+    };
+    let end = || async {
+        let remove = RemoveWorkspace {
+            workspace: workspace.clone(),
+            consent: Consent::default(),
+        };
+        let answer = daemon.client.remove_workspace(remove).await;
+        answer.expect("answered")
+    };
+
+    checkouts.work_on(&path, work(2));
+    let refused = end().await;
+    let ended_nothing = held(&daemon.machine.vacated).is_empty();
+    checkouts.work_on(&path, work(0));
+    *held(&daemon.machine.stays) = Some("tmux did not answer".into());
+    let occupied = end().await;
+    let left = checkouts.find(&path, &[]).await.worktrees.len();
+    *held(&daemon.machine.stays) = None;
+    let removed = end().await;
+
+    assert!(
+        matches!(refused, Err(EndWorkspaceError::ConsentNeeded { .. })),
+        "{refused:?}"
+    );
+    assert!(ended_nothing);
+    assert_eq!(
+        occupied,
+        Err(EndWorkspaceError::NotEnded {
+            workspace: workspace.clone(),
+            reason: "tmux did not answer".into(),
+        })
+    );
+    assert_eq!(left, 1);
+    assert!(removed.is_ok(), "{removed:?}");
+    assert_eq!(checkouts.find(&path, &[]).await.worktrees, []);
+    // The worktree was there each time.
+    let vacated = (workspace, vec![path]);
+    assert_eq!(*held(&daemon.machine.vacated), [vacated.clone(), vacated]);
 }
 
 #[tokio::test]

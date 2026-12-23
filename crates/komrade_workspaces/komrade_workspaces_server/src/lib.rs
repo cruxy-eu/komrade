@@ -8,6 +8,7 @@
 //! It starts with the factories that this daemon is the hub of, and is told all of them again when one is another one
 //! ([`WorkspacesServer::state_factories`]).
 //! It searches their directories when the state machine says so, and tells it every few minutes that a search is due.
+//! The worktrees of a workspace go once its [`Occupants`] say that nothing komrade runs there does any more.
 //! What was cut off before the daemon started is finished after the first, once for each workspace, and how that went
 //! is logged.
 //!
@@ -39,7 +40,7 @@ use komrade_control_api::{Revision, RunId, Snapshot};
 use komrade_control_server::{FeatureServer, Publisher, Reply, SnapshotError, SnapshotResult};
 use komrade_kernel::{MachineName, WorkspaceAddress};
 use komrade_workspaces::{
-    Answer, BranchNaming, Checkouts, HubFactory, Input, Output, ReadWorktreeError,
+    Answer, BranchNaming, Checkouts, HubFactory, Input, Occupants, Output, ReadWorktreeError,
     RemoveWorktreeError, Request, RequestId, WorkAt, WorkspaceStore, WorkspaceStores, Workspaces,
     WorkspacesEvent, WorktreeToRemove,
 };
@@ -121,10 +122,13 @@ impl WorkspacesServer {
     /// Starts the task that owns the workspaces over `context`, on the runtime that the caller runs on, for
     /// `this_machine`, the hub of `factories`: every one, because the first tree that is stated has these alone.
     ///
+    /// The `occupants` are not in the context, because another feature runs them.
+    ///
     /// The snapshots of its live state name `run_id`, the run of the daemon.
     /// Its events come out of the [`WorkspacesEvents`] it returns.
     pub fn start<C: WorkspacesContext>(
         context: C,
+        occupants: impl Occupants + 'static,
         this_machine: MachineName,
         factories: Vec<HubFactory>,
         run_id: RunId,
@@ -140,6 +144,7 @@ impl WorkspacesServer {
         let task = Task {
             workspaces: Workspaces::new(this_machine, context.branch_naming()),
             context: Arc::new(context),
+            occupants: Arc::new(occupants),
             work: JoinSet::new(),
             _background: background,
             unread: Unread::default(),
@@ -212,8 +217,9 @@ impl FeatureServer for WorkspacesServer {
 }
 
 /// What the task holds.
-struct Task<C> {
+struct Task<C, O> {
     context: Arc<C>,
+    occupants: Arc<O>,
     workspaces: Workspaces,
     /// What outputs asked for: each ends as the input that answers it.
     work: JoinSet<Box<Input>>,
@@ -233,7 +239,7 @@ struct Task<C> {
     next_request: u64,
 }
 
-impl<C: WorkspacesContext> Task<C> {
+impl<C: WorkspacesContext, O: Occupants + 'static> Task<C, O> {
     /// Starts with `factories`, then takes one message or the end of one piece of work at a time until every handle is
     /// gone.
     async fn run(
@@ -378,6 +384,20 @@ impl<C: WorkspacesContext> Task<C> {
                 let work = read_work(context.checkouts(), &worktrees, &within).await;
                 Input::WorkRead { id, work }
             }),
+            Output::Vacate {
+                id,
+                workspace,
+                directory,
+            } => {
+                let occupants = Arc::clone(&self.occupants);
+                self.spawn(async move {
+                    let vacated = occupants.vacate(&workspace, directory.as_deref()).await;
+                    if let Err(error) = &vacated {
+                        tracing::error!(%workspace, %error, "something still runs in the workspace, so its worktrees stay");
+                    }
+                    Input::Vacated { id, vacated }
+                });
+            }
             Output::RemoveWorktrees {
                 id,
                 worktrees,

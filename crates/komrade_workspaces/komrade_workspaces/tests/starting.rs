@@ -589,13 +589,15 @@ fn a_workspace_of_several_repositories_has_one_branch_and_ends_with_the_director
     });
     let work = work.into();
     hears(&mut hub, Input::WorkRead { id: ID, work });
-    let removing = hears(
+    hears(
         &mut hub,
         Input::Saved {
             id: ID,
             saved: Ok(()),
         },
     );
+    let vacated = Ok(());
+    let removing = hears(&mut hub, Input::Vacated { id: ID, vacated });
 
     assert!(matches!(saving.as_slice(), [Output::Save { .. }]));
     let worktree = |clone: &str, path: &str| WorktreeToMake {
@@ -748,6 +750,10 @@ fn removing_a_parent_leaves_its_children_with_none() {
         Input::Saved {
             id: ID,
             saved: Ok(()),
+        },
+        Input::Vacated {
+            id: ID,
+            vacated: Ok(()),
         },
         Input::WorktreesRemoved {
             id: ID,

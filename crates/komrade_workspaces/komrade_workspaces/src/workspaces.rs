@@ -13,7 +13,8 @@ use komrade_kernel::{
 
 use crate::contracts::{
     IfWorkIsLost, KeptWorkspaces, MakeCloneError, MakeWorktreeError, ReadTakenError,
-    ReadWorktreeError, RemoveWorktreeError, Taken, WorkAt, WorkspaceStoreError, WorktreeToMake,
+    ReadWorktreeError, RemoveWorktreeError, Taken, VacateError, WorkAt, WorkspaceStoreError,
+    WorktreeToMake,
 };
 use crate::discovered::{self, Discovered, FoundCheckouts, FoundWorktree, WorktreeKind};
 use crate::naming::BranchNaming;
@@ -49,8 +50,10 @@ pub use starting::{StartWorkspace, StartWorkspaceError};
 /// Starting one first asks which names are taken, then keeps the workspace, and only then has its worktrees made.
 /// When one is not, the workspace stays as it was kept. That all were made is kept too.
 ///
-/// Archiving and removing first look at the work in every worktree, then keep that it was asked, and only then remove
-/// the worktrees. When one of those stays, the workspace stays too, and asking again goes on from there.
+/// Archiving and removing first look at the work in every worktree, then keep that it was asked, then have everything
+/// end that komrade runs there ([`Output::Vacate`]), and only then remove the worktrees. So what is refused before it
+/// was kept has ended nothing. When something still runs there, no worktree goes. When a worktree stays, the
+/// workspace stays too, and asking again goes on from there.
 ///
 /// A daemon may end in the middle of either. The one that starts next finishes what was kept as [`Unfinished`]
 /// ([`Workspaces::unfinished`], [`Request::Finish`]), and touches the worktrees of no other workspace: one that is
@@ -115,6 +118,8 @@ enum Step {
     Reading(Ending),
     /// That it goes is being kept.
     Marking(Ending),
+    /// What komrade runs in it is ending.
+    Vacating(Ending),
     /// Its worktrees are being removed.
     Clearing(Ending),
     /// That they were all removed is being kept, of a workspace that is archived.
@@ -134,6 +139,8 @@ struct Ending {
     workspace: Workspace,
     how: End,
     worktrees: Vec<PathBuf>,
+    /// Where it is. None once it was archived: what is there since is somebody else's.
+    directory: Option<PathBuf>,
     /// The directory of its factory.
     within: PathBuf,
     directory_above: Option<PathBuf>,
@@ -333,8 +340,8 @@ pub enum EndWorkspaceError {
         path: PathBuf,
     },
     /// It ends with the [`Consent`] to lose the work in each worktree of `work` and `not_read`, and to forget each of
-    /// `not_found`: all of them, also those that were agreed to. Nothing went, unless a worktree was there when all
-    /// were looked at, and was not found any more when it was to go.
+    /// `not_found`: all of them, also those that were agreed to. Nothing went, and nothing that runs there ended, unless
+    /// a worktree was there when all were looked at, and was not found any more when it was to go.
     #[error("the workspace `{workspace}` did not end: {to_give_up}")]
     ConsentNeeded {
         workspace: WorkspaceAddress,
@@ -355,7 +362,13 @@ pub enum EndWorkspaceError {
         workspace: WorkspaceAddress,
         error: WorkspaceStoreError,
     },
-    /// It is kept that it goes, and asking again goes on.
+    /// It is kept that it goes, and asking again goes on. No worktree went.
+    #[error("not everything that komrade runs in the workspace `{workspace}` ended: {error}")]
+    Occupied {
+        workspace: WorkspaceAddress,
+        error: VacateError,
+    },
+    /// It is kept that it goes, and asking again goes on. What komrade ran there may have ended.
     #[error("a worktree of the workspace `{workspace}` is still there: {error}")]
     WorktreeLeft {
         workspace: WorkspaceAddress,
@@ -488,6 +501,11 @@ pub enum Input {
         id: RequestId,
         work: Vec<Result<WorkAt, ReadWorktreeError>>,
     },
+    /// Everything that komrade ran in the workspace of the request `id` ended, or something may still run.
+    Vacated {
+        id: RequestId,
+        vacated: Result<(), VacateError>,
+    },
     /// The worktrees of the request `id` were removed, but for those in `failed`: each where nothing was found, and
     /// the first that stayed.
     WorktreesRemoved {
@@ -534,6 +552,13 @@ pub enum Output {
         worktrees: Vec<PathBuf>,
         /// The directory of their factory.
         within: PathBuf,
+    },
+    /// End everything that komrade runs in `workspace`, which is at `directory` when it has one, and answer with
+    /// [`Input::Vacated`].
+    Vacate {
+        id: RequestId,
+        workspace: WorkspaceAddress,
+        directory: Option<PathBuf>,
     },
     /// Remove `worktrees`, one after another up to the first that stays, then `directory_above` when nothing is left
     /// in it, and answer with [`Input::WorktreesRemoved`]. One where [nothing is found] holds up no other.
@@ -671,6 +696,7 @@ impl Workspaces {
             Input::TakenRead { id, taken } => self.taken_read(id, taken),
             Input::WorktreesMade { id, made } => self.worktrees_made(id, made),
             Input::WorkRead { id, work } => self.work_read(id, work, now),
+            Input::Vacated { id, vacated } => self.vacated(id, vacated),
             Input::WorktreesRemoved { id, failed } => self.worktrees_removed(id, failed),
             Input::Forgotten { id, forgotten } => self.forgotten(id, forgotten),
         };
@@ -870,13 +896,12 @@ impl Workspaces {
             (Some(Step::Marking(ending)), Ok(())) => {
                 self.keep(&ending.workspace);
                 self.not_finished.remove(&ending.workspace.address);
-                let output = Output::RemoveWorktrees {
+                let output = Output::Vacate {
                     id,
-                    worktrees: ending.to_remove(),
-                    within: ending.within.clone(),
-                    directory_above: ending.directory_above.clone(),
+                    workspace: ending.workspace.address.clone(),
+                    directory: ending.directory.clone(),
                 };
-                vec![self.wait(id, Step::Clearing(ending), output)]
+                vec![self.wait(id, Step::Vacating(ending), output)]
             }
             (Some(Step::Marking(ending)), Err(error)) => {
                 let workspace = ending.workspace.address;
@@ -1013,6 +1038,29 @@ impl Workspaces {
         let workspace = ending.workspace.clone();
         self.begun.insert(workspace.address.clone());
         self.wait(id, Step::Marking(ending), Output::Save { id, workspace })
+    }
+
+    /// Removes the worktrees, once nothing that komrade ran in them does any more.
+    fn vacated(&mut self, id: RequestId, vacated: Result<(), VacateError>) -> Vec<Output> {
+        let ending = match self.take_step(id) {
+            Some(Step::Vacating(ending)) => ending,
+            step => return self.not_now(id, step),
+        };
+        if let Err(error) = vacated {
+            let workspace = ending.workspace.address;
+            let error = EndWorkspaceError::Occupied {
+                workspace: workspace.clone(),
+                error,
+            };
+            return vec![self.give_up(id, &workspace, error)];
+        }
+        let output = Output::RemoveWorktrees {
+            id,
+            worktrees: ending.to_remove(),
+            within: ending.within.clone(),
+            directory_above: ending.directory_above.clone(),
+        };
+        vec![self.wait(id, Step::Clearing(ending), output)]
     }
 
     fn worktrees_removed(
@@ -1195,15 +1243,16 @@ impl Workspaces {
                 path: clone.path.clone(),
             });
         }
+        let own = workspace
+            .may_have_worktrees()
+            .then(|| workspace.directory.below(directory));
         Ok(Ending {
             workspace: workspace.clone(),
             how,
             worktrees,
             within: directory.into(),
-            directory_above: workspace
-                .has_directory_above()
-                .then(|| workspace.directory.below(directory))
-                .filter(|_| workspace.may_have_worktrees()),
+            directory_above: own.clone().filter(|_| workspace.has_directory_above()),
+            directory: own,
             consent,
             tried: Tried::AsAsked,
             nothing_at: BTreeSet::new(),
