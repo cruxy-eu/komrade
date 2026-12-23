@@ -37,7 +37,7 @@ So a command typed in a session knows who asks, and an agent never passes its ow
 
 | Command | Does |
 |---|---|
-| `komrade stop [-f]` | Removes the workspace of this session, as `komrade workspace rm .` does, or ends this session when it is a free one, and switches my terminal to the [lobby](architecture/fleet.md#removing-a-session-and-the-lobby), which runs the picker. When work would be lost it asks in a tmux popup over my client, so an agent can run it too. `-f` asks nothing. |
+| `komrade stop [-f]` | Removes the workspace of this session, as `komrade workspace rm .` does, with every other session of komrade's in it. In an adopted clone it ends only this session. A free session goes with the worktree that was made for it, when there is one. It switches my terminal to the [lobby](architecture/fleet.md#removing-a-session-and-the-lobby), which runs the picker. When work would be lost it asks in a tmux popup over my client, so an agent can run it too. `-f` asks nothing. |
 | `komrade whoami` | Prints the address of this session, its workspace, its factory, and the dispatch it works on when it has one. |
 | `komrade agent <cli> [--model <m>] [--brief <text> \| --brief-file <f>] [--resume]` | Starts an agent in this session, with komrade's hooks and its skill, so that it has a status and gets its mail. `--resume` continues the conversation the last agent of this session had. |
 | `komrade agent list` | Lists the agent CLIs komrade knows, and which are installed here. |
@@ -177,7 +177,7 @@ The [skill](architecture/agents.md#the-skill) teaches an agent these.
 | `komrade session pick` | `komrade pick`. |
 | `komrade session open`, `ls` | `komrade workspace open`, `list` for the workspace, and `komrade session` for one terminal in it. |
 | `komrade session rm` | It ends the session, and leaves the workspace and its worktree, as it does today in a worktree that I adopted. `komrade workspace rm` removes the workspace. |
-| `komrade stop` | Stays, inside a session: it removes the workspace of the session I am in, or ends a free session, and drops me in the lobby. |
+| `komrade stop` | Stays, inside a session, and drops me in the lobby. In a worktree that I adopted it removes the workspace, from [step A6](plan.md#a6-the-clients) on: today it ends only the session there. In one that I did not adopt it does what it does today. |
 | `komrade machine pair`, `add`, `list`, `rm` | Stay. Adding a machine brings it into the fleet, both ways. |
 | `komrade daemon`, `daemon install`, `menubar install` | Stay. `--orchestrator` goes. |
 | `komrade start`, and the issue commands | Go, with the old factory. Work starts from `komrade task create` and `komrade dispatch start`. |

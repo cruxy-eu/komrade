@@ -75,7 +75,7 @@ A session can be written without its factory: `claude@fix-inbox`.
 |---|---|---|---|
 | My name, a Komrade's name | The fleet | Whoever declares it, in the fleet directory. | A Komrade's name is free again once the Komrade is removed. |
 | A factory's name, and its aliases | The fleet | Whoever declares the factory. | No, while the factory exists. |
-| A workspace's name | Its folder of its factory | The hub of the factory, from the prompt or from what I asked for. | Never. A name that was used is retired, so old mail and an old directory never reach a newcomer. |
+| A workspace's name | Its folder of its factory | The hub of the factory, from the prompt or from what I asked for. | Never. A name that was used is retired, so old mail and an old directory never reach a newcomer. Only a clone that was [forgotten with its factory](../domains/workspaces.md#removing-a-factory) gets its own back, in the same directory. |
 | A session's name | Its workspace | The machine of the workspace, when the session starts: the name I gave, or the name of the agent CLI it was started with (`claude`, `codex`), or `terminal`. A second one of a kind gets a number: `claude-2`. | Not while its workspace lives. |
 
 One writer hands out each name, so no two machines can give the same name to two things.

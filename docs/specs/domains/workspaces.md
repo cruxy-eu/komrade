@@ -117,7 +117,7 @@ What is in its directory stays.
 - **An adopted clone does not hold it back.**
   When only clones are left, the factory goes, and komrade forgets them as workspaces.
   Nothing on a disk is touched: neither the clone nor a worktree of it.
-  Their names stay taken, so when I declare the factory again, each is discovered, and I adopt it under another name.
+  When I declare the factory again, each is discovered, and komrade proposes the name it had: the same directory may have it again, and no other.
 - **A workspace that is started just as its factory goes is kept**, but not listed.
   It comes back when I declare the factory again with the same directory.
 - **An archived workspace does not hold it back**, because it has nothing on a disk.
@@ -235,7 +235,7 @@ Its identity is its factory and its name: `komrade/fix-inbox`.
 | Rule | Why |
 |---|---|
 | It is unique in its folder of its factory. | The factory, the folders and the name are its identity, and its address. |
-| It is never reused. | Mail, the journal and old reviews name it, and must not reach a new workspace by mistake. |
+| It is never reused, but by a clone that was [forgotten with its factory](#removing-a-factory), in the same directory. | Mail, the journal and old reviews name it, and must not reach a new workspace by mistake. That clone is no new one: it never went. |
 | It names no machine. | A workspace is found by what it is for, wherever it runs. |
 | Its hub hands it out. | A factory has one writer, so two machines never hand out one name. |
 
@@ -388,6 +388,12 @@ stateDiagram-v2
 | Archived | Its sessions ended and its worktrees were removed. Its branches stay in the clone, and its record stays at its hub. |
 | Removed | Its worktrees, its sessions and its record are gone. Its name stays taken. |
 
+- **`komrade stop` removes the workspace of the session I am in**, with every other session of komrade's in it.
+  It asks first when work would be lost.
+  A tmux session that I started there by hand goes on.
+  In an adopted clone, [which is not removed](#the-primary-workspace), it ends only the session.
+  It does this from [step A6](../plan.md#a6-the-clients) on: until then it ends only the session in every workspace.
+- **`komrade session rm`, and `d` on a session in the picker, end only the session**, and the workspace stays.
 - **Removing or archiving refuses when work would be lost**: a change that is not committed, or commits on no remote.
   It says what would be lost, worktree by worktree, and goes ahead once I agree to lose [exactly that](#what-was-cut-off).
   Forcing it skips the question, and covers only the paths that komrade just reported.

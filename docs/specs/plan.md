@@ -270,6 +270,7 @@ Built so far:
 - Archiving and removing a workspace [ends its sessions](domains/workspaces.md#the-life-of-a-workspace) before its worktrees go.
   All of them, whether an agent is busy or not, until [step B1](#b1-hooks-and-status).
 - `komrade session rm`, `komrade stop`, and `d` on a session in the picker, end only the session when its worktree is adopted: the workspace and its worktree stay.
+  For `komrade stop` that is so until [step A6](#a6-the-clients).
 - The feature `workspaces`, its three crates, and the daemon that mounts it over the archive and `komrade_workspaces_git`.
   The fleet tells it of every factory, and it [searches](domains/workspaces.md#how-a-worktree-is-found) their directories.
 - `komrade workspace adopt`.
@@ -288,6 +289,9 @@ Delivers:
   The worktrees outside every factory's directory, listed apart.
 - The CLI of [workspaces and sessions](cli.md#workspaces): `komrade workspace`, `komrade session`, `komrade start`, `komrade attach`.
 - The commands that archive and remove a workspace, and with them the final words of the refusal of `komrade factory rm`, which says until then that no command does either.
+- `komrade stop` removes the [workspace](domains/workspaces.md#the-life-of-a-workspace) of the session I am in, over `remove-workspace`, and my terminal lands in the lobby.
+  In an adopted clone it ends only the session, and in a worktree that I did not adopt it does what it did before.
+  Owed for it: `remove-workspace` takes who asks, as `end-session` does, so that the clients of their tmux session go to the lobby before it ends.
 - The picker's `d` and `D` over the control plane: they still delete a worktree that nobody adopted, and a whole clone once I typed its name.
 - `komrade_picker`, over the clients of the control plane, with everything the picker does today but merging a pull request, which [step 26](#26-merging-through-a-forge) brings back.
 - `pair`, `add`, `list` and `remove` of machines as operations of the feature `fleet`, and `komrade machine` over them.
