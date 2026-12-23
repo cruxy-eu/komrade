@@ -244,6 +244,9 @@ mod tests {
             devbox.list().await,
             Ok(vec![(heard[0].clone(), Reach::NotAsked)])
         );
+        for state in [laptop.state().await, devbox.state().await] {
+            assert!(!format!("{state:?}").contains(ticket.as_str()));
+        }
     }
 
     #[tokio::test(flavor = "multi_thread")]

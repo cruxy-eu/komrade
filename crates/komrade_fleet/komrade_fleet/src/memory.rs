@@ -250,8 +250,7 @@ impl<T: Clone + PartialEq> Told<T> {
     }
 }
 
-/// Pairing in memory: there is no other machine, and every ticket but its [own](Self::OWN_TICKET) and
-/// [`WRONG_TICKET`](Self::WRONG_TICKET) is one of a machine that pairs, whose ID is the text of the ticket.
+/// Pairing in memory: there is no other machine, and the [ticket of](Self::ticket_of) any but this one pairs.
 /// A clone is the same machine.
 #[derive(Debug, Clone)]
 pub struct MemoryPairing {
@@ -259,11 +258,13 @@ pub struct MemoryPairing {
 }
 
 impl MemoryPairing {
-    /// The ticket it hands out.
-    pub const OWN_TICKET: &str = "own-ticket";
+    /// What every ticket starts with, before the ID of the machine that handed it out.
+    const TICKET: &str = "secret-of-";
 
-    /// A text that is no ticket.
-    pub const WRONG_TICKET: &str = "wrong-ticket";
+    /// The ticket that the machine `id` hands out.
+    pub fn ticket_of(id: &str) -> PairingTicket {
+        PairingTicket::new(format!("{}{id}", Self::TICKET))
+    }
 
     /// The pairing of a machine that stands so on the mesh.
     pub fn with(state: MeshState) -> Self {
@@ -280,10 +281,10 @@ impl MemoryPairing {
     fn changed<T, E>(
         &self,
         off: impl FnOnce(OffMesh) -> E,
-        change: impl FnOnce(&mut Vec<PairedMachine>) -> Result<T, E>,
+        change: impl FnOnce(&str, &mut Vec<PairedMachine>) -> Result<T, E>,
     ) -> Result<T, E> {
         self.state.change(|state| match state {
-            MeshState::Joined { machines, .. } => change(machines),
+            MeshState::Joined { id, machines } => change(id, machines),
             MeshState::Off(error) => Err(off(error.clone())),
         })
     }
@@ -307,8 +308,8 @@ impl Pairing for MemoryPairing {
 
     async fn invite(&self) -> Result<Invitation, PairMachineError> {
         match self.state.get() {
-            MeshState::Joined { .. } => Ok(Invitation {
-                ticket: PairingTicket::new(Self::OWN_TICKET),
+            MeshState::Joined { id, .. } => Ok(Invitation {
+                ticket: Self::ticket_of(&id),
                 lasts: Duration::from_secs(600),
             }),
             MeshState::Off(error) => Err(PairMachineError::OffMesh { error }),
@@ -322,12 +323,13 @@ impl Pairing for MemoryPairing {
     ) -> Result<PairedMachine, AddMachineError> {
         self.changed(
             |error| AddMachineError::OffMesh { error },
-            |machines| {
-                let id = match ticket.as_str() {
-                    Self::OWN_TICKET => return Err(AddMachineError::OwnTicket),
-                    Self::WRONG_TICKET => return Err(AddMachineError::NotATicket),
-                    id => id,
+            |own, machines| {
+                let Some(id) = ticket.as_str().strip_prefix(Self::TICKET) else {
+                    return Err(AddMachineError::NotATicket);
                 };
+                if id == own {
+                    return Err(AddMachineError::OwnTicket);
+                }
                 if machines
                     .iter()
                     .any(|held| held.name == *name && held.id != id)
@@ -367,7 +369,7 @@ impl Pairing for MemoryPairing {
     async fn remove(&self, name: &MachineName) -> Result<PairedMachine, RemoveMachineError> {
         self.changed(
             |error| RemoveMachineError::OffMesh { error },
-            |machines| match machines.iter().position(|held| held.name == *name) {
+            |_, machines| match machines.iter().position(|held| held.name == *name) {
                 Some(at) => Ok(machines.remove(at)),
                 None => Err(RemoveMachineError::UnknownMachine { name: name.clone() }),
             },

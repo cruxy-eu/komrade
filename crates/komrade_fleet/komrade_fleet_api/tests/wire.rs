@@ -61,10 +61,10 @@ fn the_directory_is_its_machines_and_its_factories() {
             directory: Some("/git/cruxy/komrade".into()),
             ..factory("komrade", &["kp"], "github.com/cruxy-eu/komrade")
         }],
-        mesh: Some(Mesh::Joined {
+        mesh: Mesh::Joined {
             id: "3f".into(),
             machines: vec![devbox()],
-        }),
+        },
     };
 
     let written = serde_json::to_value(&directory).expect("written");
@@ -129,7 +129,7 @@ fn changes_keep_the_factories_by_name() {
         this_machine: laptop(),
         machines: vec![Machine { name: laptop() }],
         factories: vec![factory("komrade", &[], "github.com/cruxy-eu/komrade")],
-        mesh: None,
+        mesh: Mesh::Local,
     };
 
     directory.apply(DirectoryChange::FactoryChanged {
@@ -160,7 +160,7 @@ fn the_changes_to_a_later_directory_make_it() {
             factory("komrade", &[], "github.com/cruxy-eu/komrade"),
             factory("robin", &[], "github.com/cruxy-eu/robin"),
         ],
-        mesh: Some(Mesh::Joining),
+        mesh: Mesh::Joining,
     };
     let later = Directory {
         factories: vec![
@@ -168,10 +168,10 @@ fn the_changes_to_a_later_directory_make_it() {
             factory("komrade", &["kp"], "github.com/cruxy-eu/komrade"),
             factory("robin", &[], "github.com/cruxy-eu/robin"),
         ],
-        mesh: Some(Mesh::Joined {
+        mesh: Mesh::Joined {
             id: "3f".into(),
             machines: vec![devbox()],
-        }),
+        },
         ..earlier.clone()
     };
 
@@ -358,15 +358,6 @@ fn how_a_machine_stands_on_the_mesh_says_its_state() {
     );
 }
 
-#[test]
-fn a_directory_of_an_older_daemon_says_nothing_of_the_mesh() {
-    let older = json!({ "this_machine": "laptop", "machines": [], "factories": [] });
-
-    let read: Directory = serde_json::from_value(older).expect("read");
-
-    assert_eq!(read.mesh, None);
-}
-
 /// Each operation on the machines and on the polling, as a client writes it and as the server reads it.
 #[test]
 fn the_operations_on_the_machines_and_the_polling_are_read_by_their_name() {
@@ -524,11 +515,22 @@ fn the_errors_about_machines_say_their_case() {
 }
 
 #[test]
-fn a_ticket_that_is_logged_leaves_its_text_out() {
+fn neither_a_request_nor_an_answer_that_is_logged_has_the_text_of_a_ticket() {
+    let ticket = PairingTicket::new("komrade1");
     let add = AddMachine {
         name: devbox().name,
-        ticket: PairingTicket::new("komrade1"),
+        ticket: ticket.clone(),
+    };
+    let invitation = Invitation {
+        ticket,
+        expires_in_secs: 600,
     };
 
-    assert!(!format!("{add:?}").contains("komrade1"));
+    for logged in [
+        format!("{add:?}"),
+        format!("{:?}", FleetOperation::AddMachine(add.clone())),
+        format!("{invitation:?}"),
+    ] {
+        assert!(!logged.contains("komrade1"), "{logged}");
+    }
 }

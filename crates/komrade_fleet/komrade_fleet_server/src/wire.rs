@@ -140,7 +140,7 @@ pub(crate) fn directory(fleet: &Fleet, mesh: &MeshState) -> Directory {
             .factories()
             .map(|declared| factory(fleet, declared))
             .collect(),
-        mesh: Some(self::mesh(mesh)),
+        mesh: self::mesh(mesh),
     }
 }
 

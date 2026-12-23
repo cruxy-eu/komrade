@@ -327,6 +327,12 @@ Where one differs from a row of the older tables below, it holds, and [what they
 | Once `[projects]` goes, a worktree outside every factory may disappear from the clients. | Tom decided. | [Step A6](plan.md#a6-the-clients) |
 | SQLite in this order: step A6, then a schema version and a backup before a migration for `archive.db`, then the sessions in SQLite with one import of their files, and all of it before step B1. Until then `archive.db` gets new tables or optional fields only. | Tom decided. | [The archive before phase B](plan.md#the-archive-before-phase-b) |
 
+### By these specs, on 2026-12-23
+
+| Decision | Reason | Spec |
+|---|---|---|
+| The health of the daemon, and what it polls, belong to the feature `fleet`, as a subject of its own. | The fleet says what each machine last said, and every daemon mounts it. As a subject it is served also when the directory cannot be read. A feature of its own would hold two fields. | [The health of the daemon](architecture/control-plane.md#the-health-of-the-daemon) |
+
 ### What these replace
 
 | An older decision | Now |

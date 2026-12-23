@@ -190,6 +190,10 @@ The `sessions` feature uses the counts the same way: the terminal of a session t
   A ping and its answer are the ping and the pong of the WebSocket.
   The server ends the stream of a client that went silent, and that client no longer counts.
 - **A client that stops reading is gone**, because it answers no ping.
+- **A client can take a silent daemon for gone.**
+  A daemon that hangs keeps its socket open, and sends no ping.
+  A client that sets a silence limit has its stream end as unreachable when nothing came for that long; without one it waits.
+  The menu bar item sets two ping intervals, and then shows the daemon as not running until it answers again.
 
 ## Over the network
 
@@ -776,11 +780,15 @@ The live state of `fleet` says under `mesh` how the machine of the daemon stands
 | `unknown-machine` | `remove-machine` | No machine has the `name`. |
 | `not-kept` | `add-machine`, `remove-machine` | `machines.toml` could not be written, so nothing changed. |
 
-A ticket is a secret: whoever has it can pair, so neither the daemon nor a client writes it to a log.
+A ticket is a secret: whoever has it can pair.
+It is in the answer that hands it out and in the request that uses it, and never in the live state or in a log.
 
 ### The health of the daemon
 
 How the daemon is doing is a subject of `fleet`, of the kind `daemon`, named by nothing: `GET /api/fleet/subjects/daemon/stream`.
+It is part of `fleet` because the fleet says what each machine last said, and every daemon mounts it.
+It is a subject and no part of the directory, so that a daemon whose directory cannot be read still says how it is doing, and whoever follows the factories is not told of each change of it.
+A feature of its own would hold two fields.
 
 ```json
 { "activity": "active", "github_polling": true }
@@ -789,6 +797,7 @@ How the daemon is doing is a subject of `fleet`, of the kind `daemon`, named by 
 - **`activity` is `active` or `idle`**, as [active and idle](fleet.md#active-and-idle) says.
   A daemon that is not running answers nothing, which is how a client knows.
 - **Following it does not count as activity.**
+  It keeps no daemon active and starts no polling, however long the stream is open: the menu bar item holds it open all day.
 - **Its change is the whole health again**, also when the daemon goes idle because nobody reads the overview.
 - **`change-polling` changes one thing of what is polled**, and answers the health after that.
   Its `change` is `start`, `stop`, `enable-github` or `disable-github`: `{ "operation": "change-polling", "change": "stop" }`.

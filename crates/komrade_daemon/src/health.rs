@@ -143,4 +143,102 @@ mod tests {
 
         assert_eq!(heard, ACTIVE);
     }
+
+    /// A fleet in memory, whose daemon is a real one.
+    struct Fleet {
+        stores: komrade_fleet::MemoryFleetStores,
+        dirs: komrade_fleet::MemoryFactoryDirs,
+        pairing: komrade_fleet::MemoryPairing,
+        health: PollingHealth,
+    }
+
+    impl komrade_fleet_server::FleetContext for Fleet {
+        type Stores = komrade_fleet::MemoryFleetStores;
+        type Dirs = komrade_fleet::MemoryFactoryDirs;
+        type Pairing = komrade_fleet::MemoryPairing;
+        type Health = PollingHealth;
+
+        fn stores(&self) -> &komrade_fleet::MemoryFleetStores {
+            &self.stores
+        }
+
+        fn dirs(&self) -> &komrade_fleet::MemoryFactoryDirs {
+            &self.dirs
+        }
+
+        fn pairing(&self) -> &komrade_fleet::MemoryPairing {
+            &self.pairing
+        }
+
+        fn health(&self) -> &PollingHealth {
+            &self.health
+        }
+
+        fn workspaces_root(&self) -> komrade_fleet::FactoryDir {
+            komrade_fleet::FactoryDir::new("/srv/factories").unwrap()
+        }
+
+        fn this_machine(&self) -> komrade_kernel::MachineName {
+            komrade_kernel::MachineName::new("laptop").unwrap()
+        }
+    }
+
+    /// The menu bar item holds the stream open all day.
+    #[tokio::test]
+    async fn a_client_that_follows_the_health_neither_keeps_the_daemon_active_nor_starts_it_polling()
+     {
+        use komrade_control_api::StreamMessage;
+        use komrade_control_client::{ControlClient, ControlClientConfiguration};
+        use komrade_fleet_client::{Activity, FleetClient};
+
+        const SOON: Duration = Duration::from_millis(300);
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("polling.toml");
+        let polling = Arc::new(Polling::restore(SOON, file.clone()));
+        let fleet = Fleet {
+            stores: komrade_fleet::MemoryFleetStores::new(),
+            dirs: komrade_fleet::MemoryFactoryDirs::default(),
+            pairing: komrade_fleet::MemoryPairing::default(),
+            health: PollingHealth::new(Arc::clone(&polling)),
+        };
+        let bus = komrade_events::MemoryBus::default();
+        let control = crate::Control::default()
+            .with_fleet(fleet, bus)
+            .await
+            .unwrap();
+        let (router, _streams) = control.into_router();
+        let socket = dir.path().join("daemon.sock");
+        let listener = tokio::net::UnixListener::bind(&socket).unwrap();
+        tokio::spawn(async move { axum::serve(listener, router).await });
+        let client =
+            FleetClient::new(ControlClient::new(ControlClientConfiguration::new(socket)).unwrap());
+
+        // It is followed from before it goes idle, and its stream stays open.
+        let mut held_open = client.follow_health().await.unwrap();
+        let went_idle = async {
+            loop {
+                let health = match held_open.next().await.unwrap() {
+                    StreamMessage::Snapshot(state) | StreamMessage::Resync(state) => state.state,
+                    StreamMessage::Change(change) => change.change,
+                };
+                if health.activity == Activity::Idle {
+                    return;
+                }
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(10), went_idle)
+            .await
+            .expect("the daemon goes idle while its health is followed");
+
+        // Another one that comes while it is idle does not wake it, nor does what waits to poll.
+        let mut second = client.follow_health().await.unwrap();
+        second.next().await.unwrap();
+        let polls = tokio::time::timeout(SOON, polling.wait_until_active()).await;
+        assert!(polls.is_err(), "following the health started the polling");
+        assert!(polling.is_idle());
+        assert!(
+            !file.exists(),
+            "following the health changed what is polled"
+        );
+    }
 }

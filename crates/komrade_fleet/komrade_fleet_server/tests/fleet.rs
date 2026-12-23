@@ -500,10 +500,11 @@ fn devbox() -> MachineName {
     MachineName::new("devbox").expect("a machine name")
 }
 
-fn add_devbox(ticket: &str) -> AddMachine {
+/// The operation that adds the machine `9a` as `devbox`.
+fn add_devbox() -> AddMachine {
     AddMachine {
         name: devbox(),
-        ticket: PairingTicket::new(ticket),
+        ticket: PairingTicket::new(MemoryPairing::ticket_of("9a").as_str()),
     }
 }
 
@@ -520,7 +521,7 @@ async fn a_machine_that_is_added_is_reached_and_not_let_in_until_it_is_removed()
     let served = Served::start(Arc::new(MemoryFleetStores::new()));
     served.pairing.tell(joined(vec![]));
 
-    let added = served.client.add_machine(add_devbox("9a")).await;
+    let added = served.client.add_machine(add_devbox()).await;
     let listed = served.client.list_machines().await;
     let removed = served
         .client
@@ -551,7 +552,7 @@ async fn a_daemon_that_is_not_on_the_mesh_says_why_in_its_state_and_to_each_oper
 
     let directory = served.client.directory().await.expect("the directory");
 
-    assert_eq!(directory.mesh, Some(Mesh::Local));
+    assert_eq!(directory.mesh, Mesh::Local);
     assert_eq!(
         served.client.pair_machine().await,
         Ok(Err(PairMachineError::OffMesh {
@@ -559,7 +560,7 @@ async fn a_daemon_that_is_not_on_the_mesh_says_why_in_its_state_and_to_each_oper
         }))
     );
     assert_eq!(
-        served.client.add_machine(add_devbox("9a")).await,
+        served.client.add_machine(add_devbox()).await,
         Ok(Err(AddMachineError::OffMesh {
             error: error.clone()
         }))
@@ -590,7 +591,7 @@ async fn a_follower_of_the_fleet_hears_that_the_daemon_joined_and_who_was_paired
     let joined = stream.next().await.expect("a change");
     let added = served
         .client
-        .add_machine(add_devbox("9a"))
+        .add_machine(add_devbox())
         .await
         .expect("answered")
         .expect("added");
@@ -632,4 +633,23 @@ async fn a_follower_of_the_health_hears_each_change_of_the_polling_also_without_
     assert_eq!(snapshot.state, health(Activity::Active));
     assert_eq!(stopped, Ok(Ok(health(Activity::Idle))));
     assert_eq!(change.change, health(Activity::Idle));
+}
+
+#[tokio::test]
+async fn no_ticket_is_in_the_live_state_neither_one_handed_out_nor_one_that_paired() {
+    let served = Served::start(Arc::new(MemoryFleetStores::new()));
+    served.pairing.tell(joined(vec![]));
+
+    let handed_out = served.client.pair_machine().await;
+    let handed_out = handed_out.expect("answered").expect("a ticket").ticket;
+    let add = add_devbox();
+    let added = served.client.add_machine(add.clone()).await;
+    added.expect("answered").expect("added");
+
+    let mut stream = served.control.follow::<Fleet>().await.expect("followed");
+    let snapshot = stream.next().await.expect("a snapshot");
+    let state = serde_json::to_string(&snapshot).expect("written");
+    for ticket in [handed_out, add.ticket] {
+        assert!(!state.contains(ticket.as_str()), "{state}");
+    }
 }

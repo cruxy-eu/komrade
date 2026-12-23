@@ -67,9 +67,8 @@ pub struct Directory {
     pub machines: Vec<Machine>,
     /// Every factory, by name.
     pub factories: Vec<Factory>,
-    /// How this machine stands on the mesh. An older daemon does not say.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub mesh: Option<Mesh>,
+    /// How this machine stands on the mesh.
+    pub mesh: Mesh,
 }
 
 /// A machine of the fleet.
@@ -140,11 +139,9 @@ impl Directory {
             .map(|factory| DirectoryChange::FactoryRemoved {
                 name: factory.name.clone(),
             });
-        let mesh = later
-            .mesh
-            .iter()
-            .filter(|mesh| self.mesh.as_ref() != Some(mesh))
-            .map(|mesh| DirectoryChange::MeshChanged { mesh: mesh.clone() });
+        let mesh = (later.mesh != self.mesh).then(|| DirectoryChange::MeshChanged {
+            mesh: later.mesh.clone(),
+        });
         changed.chain(removed).chain(mesh).collect()
     }
 
@@ -163,7 +160,7 @@ impl Directory {
             DirectoryChange::FactoryRemoved { name } => {
                 self.factories.retain(|factory| factory.name != name);
             }
-            DirectoryChange::MeshChanged { mesh } => self.mesh = Some(mesh),
+            DirectoryChange::MeshChanged { mesh } => self.mesh = mesh,
         }
     }
 
