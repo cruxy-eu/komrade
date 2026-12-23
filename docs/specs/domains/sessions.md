@@ -231,7 +231,7 @@ Those that are built are described in [the control plane](../architecture/contro
   It never lists the lobby.
 - **A shell in a directory is no session**: it is a tmux session with nothing kept of it, as one that I start by hand.
   `open-terminal` and `start-shell` take the one that is there, and start one when none is.
-  Of several the daemon takes the one that was active last, so no client needs to know when one was, and the live state does not say it.
+  Of several the daemon takes one that komrade started for that directory, which says so itself, before one that I started there by hand, and of those the one that was active last. So no client needs to know when one was, and the live state does not say it.
   A session that lives in the directory is none of them.
 - **`end-session` sends me to the lobby when I end the session I am in.**
   Whoever asks says which tmux session they are in and how the lobby starts, because the daemon does not know it.
@@ -239,8 +239,12 @@ Those that are built are described in [the control plane](../architecture/contro
 - **A session whose tmux session does not end stays**, and `end-session` says so: nothing else would say whose what runs on there is, and I can end it again.
   So does one that is pruned, and those after it are not tried.
 - **A directory is gone only when that is certain**: it is not there, and the directory above it is, with something else in it.
+  Where disks are mounted, as `/Volumes` or `/mnt`, nothing that is missing is certain to be gone, because a disk takes its own directory with it.
   A disk that is not mounted leaves nothing behind, or an empty directory, so a session on it is not pruned, also not by `komrade session prune`.
   One whose directory went together with everything next to it is not pruned for that reason, and I end it by hand.
+- **A session whose directory cannot be reached is not stale.**
+  `komrade session list` and the picker say `unreachable`, and removing it takes no worktree along.
+  While nothing runs in it, it holds up no removal of the directory around it, and whoever started it, as an issue does, gets a new one.
 - **The CLI and the picker do not use these operations yet.**
   They work on the records and on tmux themselves, until [step A6](../plan.md#a6-the-clients).
 - **`end-session` leaves the directory.**

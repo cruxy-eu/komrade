@@ -352,6 +352,7 @@ impl PtyBackend for MockPtyBackend {
                     .find(|(_, of)| *of == name)
                     .map(|(directory, _)| directory.clone())
                     .unwrap_or_default(),
+                is_marked: inner.dirs.values().any(|of| of == name),
                 attached: false,
                 last_active: 0,
                 windows: (0..)
@@ -602,6 +603,7 @@ mod tests {
             [AlivePty {
                 name: PtyName::new("komrade/fix/claude"),
                 directory: PathBuf::from("/work/fix"),
+                is_marked: true,
                 attached: false,
                 last_active: 0,
                 windows: Vec::new(),

@@ -184,7 +184,8 @@ pub enum TerminalOutcome {
 ///
 /// `{ "operation": "start-shell", "directory": "/git/komrade/main" }`
 ///
-/// Of several that are there it answers the one that was active last. A session that lives in the directory is none
+/// Of several that are there it answers one that komrade started for the directory before one started there by hand,
+/// and of those the one that was active last. A session that lives in the directory is none
 /// of them. For whoever attaches to it from a terminal that shows no tmux: [`OpenTerminal`] shows it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StartShell {

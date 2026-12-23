@@ -136,8 +136,9 @@ pub enum Request {
     OpenSession { id: SessionId, show: Option<Show> },
     /// Show the terminal `name`, whoever started it.
     OpenTerminal { name: TerminalName, how: Show },
-    /// Show my shell in `directory` that is no session, or not at all: of several the one that was active last, and a
-    /// new one when there is none.
+    /// Show my shell in `directory` that is no session, or not at all: of several one that is marked as that
+    /// directory's before one that I started there by hand, and of those the one that was active last. A new one when
+    /// there is none.
     OpenShell {
         /// Without a symbolic link in it.
         directory: PathBuf,
@@ -769,6 +770,14 @@ impl Sessions {
         session.made_worktree() && self.place_of(session) == Place::Free
     }
 
+    /// Whether `session` has no directory to run in: it is gone, or it cannot be reached and nothing runs there.
+    fn has_no_directory(&self, session: &Session) -> bool {
+        matches!(
+            self.state_of(session),
+            TerminalState::Gone | TerminalState::Unreachable
+        )
+    }
+
     /// The other sessions in the worktree that goes with `session`. They lose their directory when it is removed.
     pub fn guests_of(&self, session: &Session) -> Vec<&Session> {
         if !self.takes_worktree_along(session) {
@@ -783,7 +792,7 @@ impl Sessions {
         self.records
             .iter()
             .filter(|session| !self.takes_worktree_along(session))
-            .filter(|session| !self.gone.contains(&session.path))
+            .filter(|session| !self.has_no_directory(session))
             .filter(|session| self.directory_of(session).starts_with(directory))
             .collect()
     }
@@ -869,10 +878,11 @@ impl Sessions {
         is_anothers || (self.live.knows(&terminal) == Some(true) && own.as_ref() != Some(&terminal))
     }
 
-    /// The session that `owner` started, and whose directory is there.
+    /// The session that `owner` started, when it has a directory: one that is gone, or that cannot be reached while
+    /// nothing runs there, is none to go on in.
     pub fn by_owner(&self, owner: &Owner) -> Option<&Session> {
         self.records.iter().find(|session| {
-            session.owner.as_ref() == Some(owner) && self.state_of(session) != TerminalState::Gone
+            session.owner.as_ref() == Some(owner) && !self.has_no_directory(session)
         })
     }
 
@@ -1016,7 +1026,7 @@ impl Sessions {
         let running = live
             .iter()
             .filter(|(name, terminal)| terminal.directory == directory && self.is_no_session(name))
-            .max_by_key(|(_, terminal)| terminal.last_active);
+            .max_by_key(|(_, terminal)| (terminal.is_marked, terminal.last_active));
         let (opened, start) = match running {
             Some((name, _)) => {
                 let terminal = name.clone();
@@ -1278,7 +1288,7 @@ impl Sessions {
     fn others_inside(&self, directories: &[PathBuf], place: &Place) -> Vec<Session> {
         self.records
             .iter()
-            .filter(|session| !self.gone.contains(&session.path))
+            .filter(|session| !self.has_no_directory(session))
             .filter(|session| {
                 let own = self.directory_of(session);
                 directories

@@ -438,6 +438,7 @@ fn a_terminal_that_i_started_says_whether_a_client_shows_it_and_which_windows_it
     let mut sessions = sessions(&[], &[]);
     let notes = LiveTerminal {
         directory: PathBuf::from("/home/me"),
+        is_marked: false,
         last_active: 0,
         attached: true,
         windows: vec![vim.clone()],
@@ -888,4 +889,55 @@ fn a_session_with_a_worktree_of_its_own_that_stays_holds_up_no_workspace() {
             answer: Answer::EndedAll(Ok(Vec::new())),
         }]
     );
+}
+
+#[test]
+fn a_session_that_does_not_run_and_whose_directory_cannot_be_reached_holds_up_no_removal() {
+    let nested = Session {
+        path: PathBuf::from(WORKTREE).join("notes"),
+        branch: String::new(),
+        ..session("nested", "notes")
+    };
+    let of_the_workspace = session(ID, "fix-inbox");
+    let records = [of_the_workspace, nested.clone()];
+    let seen = |live: LiveTerminals| {
+        let mut sessions = sessions(&records, &[]);
+        sessions.handle(
+            Input::PlacesStated {
+                places: BTreeMap::from([
+                    (PathBuf::from(WORKTREE), workspace("komrade/fix-inbox")),
+                    (nested.path.clone(), Place::Free),
+                ]),
+            },
+            now(),
+        );
+        let sight = Sight {
+            live,
+            unreachable: [(nested.path.clone(), "no disk".to_owned())].into(),
+            ..Sight::default()
+        };
+        sessions.handle(Input::Seen { sight }, now());
+        sessions
+    };
+    let running = [(terminal("notes"), LiveTerminal::started_in(&nested.path))];
+    let mut down = seen(LiveTerminals::default());
+    let mut live = seen(LiveTerminals::Listed(running.into()));
+    let guests = |sessions: &Sessions| {
+        let guests = sessions.guests_in(std::path::Path::new(WORKTREE));
+        guests.iter().any(|guest| guest.id == nested.id)
+    };
+
+    assert!(!guests(&down));
+    assert!(guests(&live));
+    let is_refused = |outputs: &[Output]| {
+        matches!(
+            outputs,
+            [Output::Answer {
+                answer: Answer::EndedAll(Err(EndAllError::OthersInside { .. })),
+                ..
+            }]
+        )
+    };
+    assert!(!is_refused(&ask(&mut down, end_all())));
+    assert!(is_refused(&ask(&mut live, end_all())));
 }

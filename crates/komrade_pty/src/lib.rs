@@ -103,6 +103,8 @@ pub struct AlivePty {
     pub name: PtyName,
     /// The directory it belongs to: the one it was started for, or else the one it was started in.
     pub directory: PathBuf,
+    /// Whether it says itself that it belongs to that directory, as one does that komrade started.
+    pub is_marked: bool,
     /// Whether a terminal client shows it.
     pub attached: bool,
     /// When something last happened in it, in seconds.

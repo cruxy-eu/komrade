@@ -100,6 +100,9 @@ pub trait Terminals: Send + Sync {
 pub struct LiveTerminal {
     /// The directory it was started for.
     pub directory: PathBuf,
+    /// Whether it says itself that it is that directory's, as one does that komrade started. One that I started there
+    /// by hand says nothing.
+    pub is_marked: bool,
     /// Whether a terminal client shows it.
     pub attached: bool,
     /// When something last happened in it, in seconds: of two, the greater one is later.
@@ -113,6 +116,7 @@ impl LiveTerminal {
     pub fn started_in(directory: impl Into<PathBuf>) -> Self {
         Self {
             directory: directory.into(),
+            is_marked: true,
             attached: false,
             last_active: 0,
             windows: Vec::new(),

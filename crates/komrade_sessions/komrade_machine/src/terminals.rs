@@ -47,6 +47,7 @@ pub fn terminal_name(name: &PtyName) -> TerminalName {
 fn live_terminal(pty: AlivePty) -> LiveTerminal {
     LiveTerminal {
         directory: pty.directory,
+        is_marked: pty.is_marked,
         attached: pty.attached,
         last_active: pty.last_active,
         windows: pty

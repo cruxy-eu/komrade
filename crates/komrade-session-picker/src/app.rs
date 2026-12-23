@@ -670,10 +670,15 @@ impl App {
     }
 
     fn clean_action(&self, row: Row) -> Result<Action, Refusal> {
-        if let Row::Session { session, .. } = row
-            && self.sessions[session].directory == Directory::Gone
-        {
-            return Err(Refusal::Status("the worktree is gone".to_string()));
+        if let Row::Session { session, .. } = row {
+            let refused = match self.sessions[session].directory {
+                Directory::Present => None,
+                Directory::Gone => Some("the worktree is gone"),
+                Directory::Unreachable => Some("the worktree cannot be reached"),
+            };
+            if let Some(refused) = refused {
+                return Err(Refusal::Status(refused.to_string()));
+            }
         }
         let (worktree, name) = self.worktree_of(row)?;
         let build_dirs = self.build_dirs_at(&worktree).map(<[_]>::to_vec);
@@ -1339,6 +1344,25 @@ mod tests {
                     .collect(),
             ),
             ..worktree(path)
+        }
+    }
+
+    #[test]
+    fn a_worktree_that_is_gone_or_out_of_reach_is_not_cleaned_and_says_which() {
+        for (directory, says) in [
+            (Directory::Gone, "the worktree is gone"),
+            (Directory::Unreachable, "the worktree cannot be reached"),
+        ] {
+            let mut app = app();
+            app.sessions[0].directory = directory;
+            let row = Row::Session {
+                group: 0,
+                session: 0,
+            };
+
+            let refused = app.clean_action(row);
+
+            assert!(matches!(refused, Err(Refusal::Status(said)) if said == says));
         }
     }
 

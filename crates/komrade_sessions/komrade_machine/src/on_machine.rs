@@ -4,12 +4,23 @@
 use komrade_pty::PtyName;
 use komrade_session::Session;
 
+use crate::directory::Directory;
 use crate::terminals::pty_name;
 
 /// A session as this machine shows it.
 pub trait SessionOnMachine {
-    /// Whether its directory is not there to work in: gone, or out of reach. Only one that is gone is pruned.
-    fn is_stale(&self) -> bool;
+    /// What this machine sees of its directory.
+    fn directory(&self) -> Directory;
+
+    /// Whether its directory is gone, so that pruning forgets it. One that cannot be reached is not stale.
+    fn is_stale(&self) -> bool {
+        self.directory() == Directory::Gone
+    }
+
+    /// Whether its directory is there to work in: neither gone, nor out of reach.
+    fn reaches_directory(&self) -> bool {
+        self.directory() == Directory::There
+    }
 
     /// The name of its PTY session.
     fn pty(&self) -> PtyName;
@@ -19,8 +30,8 @@ pub trait SessionOnMachine {
 }
 
 impl SessionOnMachine for Session {
-    fn is_stale(&self) -> bool {
-        !self.path.exists()
+    fn directory(&self) -> Directory {
+        Directory::at(&self.path)
     }
 
     fn pty(&self) -> PtyName {
@@ -86,8 +97,16 @@ mod tests {
     }
 
     #[test]
-    fn a_session_whose_directory_is_not_there_is_stale() {
-        assert!(session("/nonexistent/path").is_stale());
+    fn a_session_is_stale_when_its_directory_is_gone_and_not_when_that_is_out_of_reach() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("there")).unwrap();
+        let at = |path: &str| session(&dir.path().join(path).to_string_lossy());
+
+        let [there, gone, unreachable] = ["there", "gone", "no-disk/gone"].map(at);
+
+        assert!(!there.is_stale() && there.reaches_directory());
+        assert!(gone.is_stale() && !gone.reaches_directory());
+        assert!(!unreachable.is_stale() && !unreachable.reaches_directory());
     }
 
     #[test]

@@ -5,7 +5,7 @@ use std::path::Path;
 
 /// What this machine sees of a directory.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Directory {
+pub enum Directory {
     There,
     /// It is no more: the directory above it is there and holds other things, and not this one.
     Gone,
@@ -17,8 +17,9 @@ pub(crate) enum Directory {
 
 impl Directory {
     /// A disk that is not mounted leaves nothing behind, or an empty directory, so what is missing is only gone when
-    /// something else is next to where it was.
-    pub(crate) fn at(path: &Path) -> Self {
+    /// something else is next to where it was. Where disks are mounted, that says nothing: a disk takes its own
+    /// directory with it, and leaves those of the others.
+    pub fn at(path: &Path) -> Self {
         match path.metadata() {
             Ok(_) => return Self::There,
             Err(error) if error.kind() != ErrorKind::NotFound => {
@@ -41,6 +42,14 @@ impl Directory {
                 reason: format!("nothing is above `{}`", path.display()),
             };
         };
+        if holds_disks(&above.canonicalize().unwrap_or_else(|_| above.to_path_buf())) {
+            return Self::Unreachable {
+                reason: format!(
+                    "disks are mounted in `{}`, so its disk may be missing",
+                    above.display()
+                ),
+            };
+        }
         let first = std::fs::read_dir(above).and_then(|mut entries| entries.next().transpose());
         match first {
             Ok(Some(_)) => Self::Gone,
@@ -52,6 +61,16 @@ impl Directory {
             },
         }
     }
+}
+
+/// Whether a directory in `above` is one that a disk is mounted at: `/Volumes/Work` on macOS, `/mnt/work` and
+/// `/media/me/Work` on Linux.
+fn holds_disks(above: &Path) -> bool {
+    let is_one_of = |path: &Path, known: &[&str]| known.iter().any(|it| path == Path::new(it));
+    is_one_of(above, &["/Volumes", "/mnt", "/media", "/run/media"])
+        || above
+            .parent()
+            .is_some_and(|parent| is_one_of(parent, &["/media", "/run/media"]))
 }
 
 #[cfg(test)]
@@ -86,6 +105,30 @@ mod tests {
 
         assert!(is_unreachable(&empty.join("one")));
         assert!(is_unreachable(&dir.path().join("not-mounted/one")));
+    }
+
+    #[test]
+    fn what_is_missing_where_disks_are_mounted_says_nothing() {
+        for above in ["/Volumes", "/mnt", "/media", "/media/me", "/run/media/me"] {
+            assert!(holds_disks(Path::new(above)), "{above}");
+        }
+        for above in [
+            "/",
+            "/Volumes/Work",
+            "/mnt/work",
+            "/media/me/Work",
+            "/home/me",
+        ] {
+            assert!(!holds_disks(Path::new(above)), "{above}");
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_disk_that_is_not_mounted_is_not_gone() {
+        assert!(is_unreachable(Path::new(
+            "/Volumes/no such disk of komrade"
+        )));
     }
 
     #[cfg(unix)]

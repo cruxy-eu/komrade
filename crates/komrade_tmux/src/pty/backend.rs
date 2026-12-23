@@ -8,7 +8,7 @@ use crate::client::{Client, Execute, Operations};
 use crate::prelude::*;
 use crate::{Context, TmuxError};
 
-use super::{TmuxPty, TmuxSession, exact};
+use super::{TmuxPty, TmuxSession};
 
 /// PTY backend where each session is a tmux session on the default tmux
 /// server, so it shows up next to the user's own sessions.
@@ -23,6 +23,23 @@ impl<C: Context> TmuxPtyBackend<C> {
 
     pub(super) fn client(&self) -> Client<&C::Backend> {
         Client::with_backend(self.ctx.backend())
+    }
+
+    /// The session that was just started for `dir`, by the ID that tmux printed: its name may mean another session to
+    /// tmux. With no ID it is not marked, and is found by where it was started.
+    fn started(&self, name: &PtyName, id: Option<String>, dir: &Path) -> TmuxPty<C> {
+        let ctx = Arc::clone(&self.ctx);
+        let Some(id) = id else {
+            tracing::debug!(%name, "tmux did not say the ID of the session it started");
+            return TmuxPty::called(name.clone(), ctx);
+        };
+        let started = TmuxSession {
+            id,
+            name: name.as_str().to_owned(),
+            ..TmuxSession::default()
+        };
+        self.belongs_to(name, &started.target(), dir);
+        TmuxPty::of(&started, ctx)
     }
 
     /// Have the session called `name`, which is at `target`, say that it belongs to `dir`.
@@ -52,32 +69,32 @@ impl<C: Context + 'static> PtyBackend for TmuxPtyBackend<C> {
     type Pty = TmuxPty<C>;
 
     fn spawn(&self, cmd: &str, name: &PtyName, cwd: &Path) -> exn::Result<TmuxPty<C>, SpawnError> {
-        self.client()
+        let created = self
+            .client()
             .new_session()
             .detached()
+            .print("#{session_id}")
             .session_name(name.as_str())
             .start_directory(&cwd.to_string_lossy())
             .shell_command(cmd)
             .execute()
             .or_raise(|| SpawnError::Failed(cmd.to_string()))?;
-        self.belongs_to(name, &exact(name), cwd);
-
-        Ok(TmuxPty::called(name.clone(), Arc::clone(&self.ctx)))
+        Ok(self.started(name, created.line, cwd))
     }
 
     /// No command is passed, so tmux starts its own `default-command` (or
     /// `default-shell`), like a session the user creates by hand.
     fn spawn_shell(&self, name: &PtyName, cwd: &Path) -> exn::Result<TmuxPty<C>, SpawnError> {
-        self.client()
+        let created = self
+            .client()
             .new_session()
             .detached()
+            .print("#{session_id}")
             .session_name(name.as_str())
             .start_directory(&cwd.to_string_lossy())
             .execute()
             .or_raise(|| SpawnError::ShellFailed(name.clone()))?;
-        self.belongs_to(name, &exact(name), cwd);
-
-        Ok(TmuxPty::called(name.clone(), Arc::clone(&self.ctx)))
+        Ok(self.started(name, created.line, cwd))
     }
 
     /// The name is looked up in the list of the sessions: tmux itself takes a name for an ID, a client or a pattern
@@ -106,6 +123,7 @@ impl<C: Context + 'static> PtyBackend for TmuxPtyBackend<C> {
                 .into_iter()
                 .map(|session| AlivePty {
                     name: PtyName::new(session.name),
+                    is_marked: session.belongs_to.is_some(),
                     directory: session.belongs_to.unwrap_or(session.path),
                     attached: session.attached,
                     last_active: session.activity,
@@ -192,6 +210,7 @@ mod tests {
                 AlivePty {
                     name: PtyName::new("fix-login"),
                     directory: "/work/fix-login".into(),
+                    is_marked: true,
                     attached: true,
                     last_active: 10,
                     windows: vec![window(0, "zsh", true)],
@@ -199,6 +218,7 @@ mod tests {
                 AlivePty {
                     name: PtyName::new("notes"),
                     directory: "/work/notes".into(),
+                    is_marked: false,
                     attached: false,
                     last_active: 5,
                     windows: vec![window(0, "zsh", false), window(2, "vim", true)],
@@ -274,6 +294,9 @@ mod tests {
             vec![
                 "new-session",
                 "-d",
+                "-P",
+                "-F",
+                "#{session_id}",
                 "-s",
                 "fix-login",
                 "-c",
@@ -284,9 +307,10 @@ mod tests {
 
     #[test]
     fn a_started_session_says_which_directory_it_belongs_to() {
-        let pty_backend = mock_backend(MockBackend::new().with_stdout(""));
+        // tmux takes `$1` for the session with that ID, which is another one.
+        let pty_backend = mock_backend(MockBackend::new().with_responses(vec!["$7\n", ""]));
         pty_backend
-            .spawn_shell(&PtyName::new("main"), Path::new("/git/komrade/main"))
+            .spawn_shell(&PtyName::new("$1"), Path::new("/git/komrade/main"))
             .unwrap();
 
         assert_eq!(
@@ -294,11 +318,21 @@ mod tests {
             vec![
                 "set-option",
                 "-t",
-                "=main:",
+                "$7:",
                 "@komrade_worktree",
                 "/git/komrade/main"
             ]
         );
+    }
+
+    #[test]
+    fn a_started_session_whose_id_is_not_known_marks_no_other() {
+        let pty_backend = mock_backend(MockBackend::new().with_stdout(""));
+        pty_backend
+            .spawn("vim", &PtyName::new("$1"), Path::new("/git/komrade/main"))
+            .unwrap();
+
+        assert_eq!(pty_backend.ctx.backend().all_args().len(), 1);
     }
 
     #[test]

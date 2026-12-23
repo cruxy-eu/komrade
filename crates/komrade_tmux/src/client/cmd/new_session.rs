@@ -13,6 +13,12 @@ pub struct NewSession<'b, B: Backend> {
     start_directory: Option<String>,
     shell_command: Option<String>,
     environment: Vec<(String, String)>,
+    format: Option<String>,
+}
+
+pub struct NewSessionOutput {
+    /// What `-P` printed, when that was asked.
+    pub line: Option<String>,
 }
 
 impl<'b, B: Backend> NewSession<'b, B> {
@@ -25,6 +31,7 @@ impl<'b, B: Backend> NewSession<'b, B> {
             start_directory: None,
             shell_command: None,
             environment: Vec::new(),
+            format: None,
         }
     }
 
@@ -35,6 +42,12 @@ impl<'b, B: Backend> NewSession<'b, B> {
 
     pub fn detached(mut self) -> Self {
         self.detached = true;
+        self
+    }
+
+    /// Print this about the new session (`-P -F <format>`).
+    pub fn print(mut self, format: &str) -> Self {
+        self.format = Some(format.to_string());
         self
     }
 
@@ -75,6 +88,9 @@ impl<B: Backend> Args for NewSession<'_, B> {
         if self.detached {
             builder.arg("-d");
         }
+        if let Some(format) = &self.format {
+            builder.arg("-P").arg("-F").arg(format);
+        }
         if let Some(name) = &self.session_name {
             builder.arg("-s").arg(name);
         }
@@ -91,9 +107,11 @@ impl<B: Backend> Args for NewSession<'_, B> {
 }
 
 impl<B: Backend> Cmd for NewSession<'_, B> {
-    type Output = ();
+    type Output = NewSessionOutput;
 
-    fn handle(mut process: CmdProcess) -> Result<(), TmuxError> {
+    fn handle(mut process: CmdProcess) -> Result<NewSessionOutput, TmuxError> {
+        let mut printed = String::new();
+        process.stdout.read_to_string(&mut printed)?;
         if let Some(mut child) = process.child {
             let status = child.wait()?;
             if !status.success() {
@@ -102,7 +120,10 @@ impl<B: Backend> Cmd for NewSession<'_, B> {
                 return Err(TmuxError::CommandError(err));
             }
         }
-        Ok(())
+        let line = printed.lines().next().map(str::trim);
+        Ok(NewSessionOutput {
+            line: line.filter(|line| !line.is_empty()).map(str::to_string),
+        })
     }
 }
 
@@ -114,7 +135,7 @@ mod tests {
     #[test]
     fn test_new_session_detached_with_socket_and_dir() {
         let backend = MockBackend::new().with_stdout("");
-        let _: () = NewSession::new(&backend)
+        let _ = NewSession::new(&backend)
             .socket("/tmp/tmux-komrade.sock")
             .detached()
             .session_name("my-session")
@@ -139,9 +160,33 @@ mod tests {
     }
 
     #[test]
+    fn test_new_session_prints_what_is_asked_of_it() {
+        let backend = MockBackend::new().with_stdout("$3\n");
+        let output = NewSession::new(&backend)
+            .detached()
+            .print("#{session_id}")
+            .session_name("dev")
+            .execute()
+            .unwrap();
+        assert_eq!(
+            backend.last_args(),
+            vec![
+                "new-session",
+                "-d",
+                "-P",
+                "-F",
+                "#{session_id}",
+                "-s",
+                "dev"
+            ]
+        );
+        assert_eq!(output.line.as_deref(), Some("$3"));
+    }
+
+    #[test]
     fn test_new_session_with_environment() {
         let backend = MockBackend::new().with_stdout("");
-        let _: () = NewSession::new(&backend)
+        let _ = NewSession::new(&backend)
             .socket("/tmp/tmux.sock")
             .detached()
             .session_name("dev")

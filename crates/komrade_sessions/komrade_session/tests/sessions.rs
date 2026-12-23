@@ -1314,6 +1314,57 @@ fn of_several_shells_in_a_directory_the_one_that_was_active_last_is_shown() {
 }
 
 #[test]
+fn a_shell_that_is_marked_as_the_directory_s_goes_before_one_i_started_there_by_hand() {
+    let shell = |is_marked, last_active| LiveTerminal {
+        is_marked,
+        last_active,
+        ..LiveTerminal::started_in("/work/main")
+    };
+    let live = [
+        (name("by-hand"), shell(false, 9)),
+        (name("early"), shell(true, 1)),
+        (name("late"), shell(true, 5)),
+    ];
+    let mut sessions = Sessions::new();
+    sessions.handle(
+        Input::Seen {
+            sight: Sight {
+                live: LiveTerminals::Listed(live.into()),
+                ..Sight::default()
+            },
+        },
+        now(),
+    );
+
+    assert_eq!(
+        ask(&mut sessions, open_shell("/work/main", &["main"], None)),
+        [answer(Answer::ShellOpened(Ok(OpenedShell::Ran {
+            terminal: name("late"),
+        })))]
+    );
+}
+
+#[test]
+fn the_owner_of_a_session_that_is_down_and_out_of_reach_has_none() {
+    let owned = Session {
+        owner: Some("issue/42".into()),
+        ..session("abc123", "fix-login")
+    };
+    let mut sessions = sessions(std::slice::from_ref(&owned), &[], &[]);
+    sessions.handle(
+        Input::Seen {
+            sight: Sight {
+                unreachable: [(owned.path.clone(), "no disk".to_owned())].into(),
+                ..Sight::default()
+            },
+        },
+        now(),
+    );
+
+    assert_eq!(sessions.by_owner(&"issue/42".into()), None);
+}
+
+#[test]
 fn a_shell_is_started_when_none_is_there_under_the_first_name_that_nothing_has() {
     let down = session("abc123", "main");
     let terminals = [("komrade/main", "/elsewhere", 1)];

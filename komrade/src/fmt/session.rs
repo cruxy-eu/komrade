@@ -1,9 +1,9 @@
 use crate::fmt::checks::{collect_check_columns, format_check_column};
 use crate::fmt::output::Output;
 use crate::fmt::table::Table;
-use komrade_machine::SessionOnMachine;
 use komrade_machine::client::SessionEntry;
 use komrade_machine::status::{CheckResult, CheckStatus, StatusValue};
+use komrade_machine::{Directory, Session, SessionOnMachine};
 use serde::Serialize;
 use std::path::PathBuf;
 
@@ -23,7 +23,11 @@ impl Output for [SessionEntry] {
         let mut table = Table::new().headers(headers);
         for entry in self {
             let session = &entry.session;
-            let status = if session.is_stale() { "stale" } else { "ok" };
+            let status = match SessionStatus::of(session) {
+                SessionStatus::Ok => "ok",
+                SessionStatus::Stale => "stale",
+                SessionStatus::Unreachable => "unreachable",
+            };
 
             let mut row = vec![
                 session.short_id().to_string(),
@@ -76,6 +80,18 @@ pub struct SessionRecord {
 pub enum SessionStatus {
     Ok,
     Stale,
+    /// Its directory cannot be looked at now, and may be there still.
+    Unreachable,
+}
+
+impl SessionStatus {
+    fn of(session: &Session) -> Self {
+        match session.directory() {
+            Directory::There => Self::Ok,
+            Directory::Gone => Self::Stale,
+            Directory::Unreachable { .. } => Self::Unreachable,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -108,11 +124,7 @@ pub enum CheckValue {
 impl From<&SessionEntry> for SessionRecord {
     fn from(entry: &SessionEntry) -> Self {
         let session = &entry.session;
-        let status = if session.is_stale() {
-            SessionStatus::Stale
-        } else {
-            SessionStatus::Ok
-        };
+        let status = SessionStatus::of(session);
         Self {
             id: session.id.as_str().to_string(),
             path: session.path.clone(),
@@ -167,7 +179,6 @@ impl From<&StatusValue> for CheckValue {
 mod tests {
     use super::*;
     use chrono::{TimeZone, Utc};
-    use komrade_machine::prelude::*;
     use komrade_machine::status::GitDiffStats;
 
     #[test]
@@ -207,7 +218,7 @@ mod tests {
                 "id": "a1b2c3d4",
                 "path": "/tmp/komrade-record-test/feat-login",
                 "branch": "feat/login",
-                "status": "stale",
+                "status": "unreachable",
                 "prompt": "add login form",
                 "created_at": "2026-06-25T14:32:00+00:00",
                 "tmux_session": "feat-login",
