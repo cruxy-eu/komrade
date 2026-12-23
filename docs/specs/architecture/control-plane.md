@@ -947,6 +947,7 @@ Nothing ends when the worktree stays:
 
 To agree, a client sends the operation again with `lose` as it was reported.
 The daemon looks again before it removes anything, and refuses when the worktree holds more than that.
+`unpushed` does not count the commits of a branch that its forge says [was merged](../domains/workspaces.md#the-life-of-a-workspace) at exactly the commit that is checked out.
 
 `open-terminal` shows a tmux session in my terminal: `of` names that of a session by the ID of the session, any other by its tmux name, or [my shell](../domains/sessions.md#what-the-feature-serves) in a directory by the path of that directory, which is no session.
 With a `client`, the tmux client of that name switches to it.

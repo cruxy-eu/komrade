@@ -6,16 +6,22 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 use komrade_machine::{Client, Context, StartSessionError, StartSessionOpts};
 use komrade_session::{Place, Session, SessionId, Sessions};
 use komrade_sessions_api::{self as api, EndSessionError};
 use komrade_workspaces::{
-    Checkouts, HeldBack, IfWorkIsLost, Nested, ReadWorktreeError, RemoveWorktreeError, WorkAt,
-    WorktreeToRemove,
+    BranchAt, Checkouts, HeadAt, HeldBack, IfWorkIsLost, MergedAt, Merges, Nested,
+    ReadWorktreeError, RemoveWorktreeError, WorkAt, WorktreeToRemove,
 };
 
 use crate::control::Mounted;
+use crate::workspaces::MergesInReview;
+
+/// How long a forge may take to say whether a branch was merged, before its commits count as work. An end of a
+/// workspace waits as long.
+const MERGED_WITHIN: Duration = Duration::from_secs(5);
 
 /// Makes the client for the repository at a path, with the configuration of that, or says why it cannot.
 pub type ClientIn<C> = Arc<dyn Fn(&Path) -> Result<Client<C>, String> + Send + Sync>;
@@ -115,8 +121,19 @@ impl<C: Context, K: Checkouts> MadeWorktrees<C, K> {
             reason,
         };
         let (path, within) = placed(&session.path).map_err(&stays)?;
+        let agreed = agreed.cloned().unwrap_or_default();
+        let mut merged_at = None;
         let holds = match self.checkouts.work_in(&path, &within).await {
-            Ok(work) => held_by(work),
+            Ok(mut work) => {
+                if !covers(&agreed, &held_by(work.clone())) {
+                    let merges = MergesInReview(mounted.review.get().cloned());
+                    if let Some(head) = merged_head(&merges, &work).await {
+                        work.work = work.work.without_commits_of(&head);
+                        merged_at = Some(head.commit);
+                    }
+                }
+                held_by(work)
+            }
             Err(ReadWorktreeError::NotRead {
                 reason,
                 nested,
@@ -148,15 +165,14 @@ impl<C: Context, K: Checkouts> MadeWorktrees<C, K> {
             directory: session.path.clone(),
             lose: Box::new(lose),
         };
-        let nothing = api::WorkToLose::default();
-        if !covers(agreed.unwrap_or(&nothing), &holds) {
+        if !covers(&agreed, &holds) {
             return Err(would_be_lost(holds));
         }
         let worktree = WorktreeToRemove {
             path,
             if_work_is_lost: if_work_is_lost(&holds),
             named: others,
-            merged_at: None,
+            merged_at,
         };
         match self.checkouts.remove(&worktree, &within).await {
             Ok(()) => Ok(()),
@@ -206,6 +222,19 @@ fn placed(directory: &Path) -> Result<(PathBuf, PathBuf), String> {
     };
     let within = parent.canonicalize().map_err(|error| error.to_string())?;
     Ok((within.join(name), within))
+}
+
+/// The commit that `work` has checked out, when the commits up to it are on no remote and its forge says that its branch
+/// was merged there.
+async fn merged_head(merges: &impl Merges, work: &WorkAt) -> Option<HeadAt> {
+    let head = work.head.as_ref().filter(|head| head.unpushed > 0)?;
+    let branch = BranchAt {
+        repository: work.repository.clone()?,
+        branch: work.branch.clone()?,
+        commit: head.commit.clone(),
+    };
+    let merged = tokio::time::timeout(MERGED_WITHIN, merges.merged_at(&branch)).await;
+    matches!(merged, Ok(MergedAt::Merged { .. })).then(|| head.clone())
 }
 
 fn held_by(work: WorkAt) -> api::WorkToLose {
@@ -285,13 +314,18 @@ mod tests {
     use komrade_git::GitoxideBackend;
     use komrade_machine::Config;
     use komrade_pty::MockPtyBackend;
+    use komrade_review::{ChangeId, CommitId, MergedPullRequest, PullRequestNumber};
+    use komrade_review_memory::MemoryFeed;
     use komrade_session_files::SessionFiles;
     use komrade_sessions_server::SessionsContext;
-    use komrade_workspaces::{BranchNaming, MemoryCheckouts, MemoryWorkspaceStores};
+    use komrade_workspaces::{
+        BranchNaming, MemoryCheckouts, MemoryWorkspaceStores, WorkToLose as Work,
+    };
     use komrade_workspaces_git::GitCheckouts;
     use komrade_workspaces_server::{WorkspacesContext, WorkspacesServer};
 
     use super::*;
+    use crate::control::tests::{forge, nine, review_with};
     use crate::sessions::MachineSessions;
     use crate::sessions::tests::Sessions as InTest;
     use crate::workspaces::{MergesInReview, SessionsInWorkspaces};
@@ -489,6 +523,92 @@ mod tests {
         assert!(!worktree.exists());
         assert!(main.join("src/lib.rs").exists());
         assert!(sessions.list().await.unwrap().sessions.is_empty());
+    }
+
+    fn head_of(directory: &Path) -> String {
+        let mut git = std::process::Command::new("git");
+        git.args(["rev-parse", "HEAD"]).current_dir(directory);
+        let hash = String::from_utf8(git.output().unwrap().stdout).unwrap();
+        hash.trim().to_owned()
+    }
+
+    #[tokio::test]
+    async fn commits_that_the_forge_merged_where_the_worktree_is_are_no_work_and_files_are() {
+        let dir = tempfile::tempdir().unwrap();
+        let main = repository(dir.path());
+        let mounted = with_no_factory();
+        let feed = MemoryFeed::new(forge(), []);
+        mounted.review.get_or_init(|| review_with(feed.clone()));
+        let sessions = sessions_in(dir.path()).next_to(mounted);
+        let started = sessions
+            .start(start(main, "the login", Some("login")))
+            .await
+            .unwrap();
+        let worktree = started.directory.clone();
+        let origin = "git@example.com:acme/widgets.git";
+        git(&worktree, &["remote", "add", "origin", origin]);
+        let merge = |head: &str| {
+            let change = ChangeId {
+                repository: "example.com/acme/widgets".parse().unwrap(),
+                branch: "login".parse().unwrap(),
+            };
+            let merged = MergedPullRequest {
+                number: PullRequestNumber::new(12).unwrap(),
+                head: CommitId::new(head).unwrap(),
+                at: nine(),
+            };
+            feed.merge(change, merged);
+        };
+        let lost = async || match sessions.end(end(&started.id, None)).await {
+            Err(EndSessionError::WorkWouldBeLost { lose, .. }) => (lose.uncommitted, lose.unpushed),
+            other => panic!("the work would be lost: {other:?}"),
+        };
+
+        let not_merged = lost().await;
+        merge(&"e".repeat(40));
+        let merged_elsewhere = lost().await;
+        merge(&head_of(&worktree));
+        std::fs::write(worktree.join("notes"), "").unwrap();
+        let with_a_file = lost().await;
+        std::fs::remove_file(worktree.join("notes")).unwrap();
+        let ended = sessions.end(end(&started.id, None)).await;
+
+        assert_eq!(not_merged, (0, 1));
+        assert_eq!(merged_elsewhere, (0, 1));
+        assert_eq!(with_a_file, (1, 0));
+        assert!(ended.is_ok(), "{ended:?}");
+        assert!(!worktree.exists());
+    }
+
+    /// A forge that never answers.
+    struct Silent;
+
+    impl Merges for Silent {
+        async fn merged_at(&self, _: &BranchAt) -> MergedAt {
+            std::future::pending().await
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn commits_are_work_when_the_forge_does_not_answer_in_time() {
+        let work = WorkAt {
+            path: "/git/one".into(),
+            is_there: true,
+            repository: Some("example.com/acme/widgets".parse().unwrap()),
+            branch: Some("login".parse().unwrap()),
+            head: Some(HeadAt {
+                commit: "a".repeat(40),
+                unpushed: 1,
+            }),
+            work: Work {
+                unpushed: 1,
+                ..Work::default()
+            },
+            nested: Vec::new(),
+            worktrees: BTreeSet::new(),
+        };
+
+        assert_eq!(merged_head(&Silent, &work).await, None);
     }
 
     #[tokio::test]

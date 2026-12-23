@@ -235,6 +235,7 @@ Those that are built are described in [the control plane](../architecture/contro
   The daemon asks the workspaces right before it removes a worktree, and keeps it when it is one, holds one, or is the clone of one, and when that is not known.
 - **Nothing is lost with a made worktree that I did not agree to.**
   What it holds is looked at as for [a workspace](workspaces.md#removing-a-worktree), before anything ends: files that are not committed, commits on no remote, another repository in it, worktrees elsewhere that lose their clone, and what cannot be read.
+  Commits that a [merged pull request](workspaces.md#the-life-of-a-workspace) holds are not lost here either, also when no factory has the worktree: its forge is asked for five seconds at most, and without an answer they are work.
   The refusal says all of it, and I agree to exactly that.
   It is looked at again at the removal, and what came since is refused again.
   Changed files are only counted, so one that had changed already, and changed once more meanwhile, is not told apart.

@@ -67,7 +67,7 @@ pub struct Control {
 pub(crate) struct Mounted {
     /// Review, which shows a pull request with the code that a factory gives its repository, and which the workspaces
     /// ask what was merged.
-    review: OnceLock<ReviewServer>,
+    pub(crate) review: OnceLock<ReviewServer>,
     pub(crate) workspaces: OnceLock<WorkspacesServer>,
     /// The rows of the inbox, which are the workspaces' where there are any.
     rows: OnceLock<WorkspaceRows>,
@@ -415,7 +415,7 @@ async fn follow_bus<S: Subscription<Event = FeatureEvent>>(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::collections::BTreeMap;
     use std::path::{Path, PathBuf};
 
@@ -508,11 +508,17 @@ mod tests {
         }
     }
 
-    fn nine() -> Timestamp {
+    /// Review over what is in memory, with this forge.
+    pub(crate) fn review_with(feed: MemoryFeed) -> ReviewServer {
+        let context = Memory::with_the_worktree([feed], MemoryStores::new());
+        ReviewServer::start(context, RunId::from_random_bits(1)).0
+    }
+
+    pub(crate) fn nine() -> Timestamp {
         chrono::Utc.with_ymd_and_hms(2026, 11, 30, 9, 0, 0).unwrap()
     }
 
-    fn forge() -> ForgeHost {
+    pub(crate) fn forge() -> ForgeHost {
         ForgeHost::new(FORGE).unwrap()
     }
 
