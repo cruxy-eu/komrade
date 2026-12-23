@@ -756,8 +756,9 @@ The live state of `fleet` says under `mesh` how the machine of the daemon stands
 - **A paired machine is not in `machines` of the directory.**
   A machine there can be the hub of a factory, and a paired one cannot, until F1 brings the two together.
 - **The change is `mesh-changed`**, with the whole `mesh`: the daemon joined, or a machine was paired, also when the other side did it, or removed.
-  An edit of `machines.toml` by hand is seen once somebody asks for the machines.
+  An edit of `machines.toml` by hand, also one that makes or deletes it, is seen once somebody asks for the machines.
 - **A machine that is being added is there from when it is asked**, and is gone again when it does not pair.
+  That takes back only what adding it changed: a machine that I removed meanwhile stays removed, one that another attempt added stays, and one that added this machine may still connect.
 - **The live state never says whether a machine answers.**
   Nothing asks at an interval, so `list-machines` asks when it is asked.
 

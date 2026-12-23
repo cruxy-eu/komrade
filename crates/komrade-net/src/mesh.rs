@@ -1,3 +1,4 @@
+use crate::attempts::AttemptId;
 use crate::pairing::{Invites, PairHandler};
 use crate::{Identity, MachineEntry, MachineId, Machines, NetError, PairTicket};
 use exn::{Result, ResultExt, bail};
@@ -139,29 +140,21 @@ impl Mesh {
     ///
     /// The machine is known here before it is asked, so that it is never
     /// asked for what cannot be kept here; that is undone when it refuses,
-    /// does not answer, or nobody waits for the answer any longer.
+    /// does not answer, or nobody waits for the answer any longer. A machine
+    /// that is removed meanwhile stays removed.
     pub async fn pair(&self, name: &str, ticket: &PairTicket) -> Result<MachineEntry, NetError> {
         let id = ticket.machine();
         if id == self.id() {
             bail!(NetError::OwnTicket);
         }
         let machines = &self.inner.machines;
-        let before = machines.find(id);
-        let entry = MachineEntry {
-            name: name
-                .parse::<MachineName>()
-                .or_raise(|| NetError::InvalidName(name.to_string()))?,
-            id,
-            relay_url: ticket.addr.relay_urls().next().map(ToString::to_string),
-            outbound: true,
-            inbound: before.as_ref().is_some_and(|before| before.inbound),
-        };
-        machines.add(entry.clone())?;
+        let name = name
+            .parse::<MachineName>()
+            .or_raise(|| NetError::InvalidName(name.to_string()))?;
+        let relay_url = ticket.addr.relay_urls().next().map(ToString::to_string);
         let tentative = Tentative {
             machines,
-            name,
-            before,
-            kept: false,
+            attempt: Some(machines.attempt(name, id, relay_url)?),
         };
 
         let request = PairRequest {
@@ -174,10 +167,7 @@ impl Mesh {
             .ok()
             .flatten();
         match answer {
-            Some(Ok(())) => {
-                tentative.keep();
-                Ok(entry)
-            }
+            Some(Ok(())) => tentative.keep(),
             Some(Err(refused)) => bail!(NetError::Refused(refused)),
             None => bail!(NetError::Unreachable),
         }
@@ -239,31 +229,27 @@ impl Mesh {
 }
 
 /// A machine known for as long as it takes to ask it to pair. Unless it
-/// is kept, what was known about it before is put back, also when the one
-/// asking gives up half way.
+/// is kept, the attempt is undone, also when the one asking gives up half
+/// way.
 struct Tentative<'a> {
     machines: &'a Machines,
-    name: &'a str,
-    before: Option<MachineEntry>,
-    kept: bool,
+    /// `None` once the machine is kept.
+    attempt: Option<AttemptId>,
 }
 
 impl Tentative<'_> {
-    fn keep(mut self) {
-        self.kept = true;
+    fn keep(mut self) -> Result<MachineEntry, NetError> {
+        let attempt = self.attempt.take().expect("it is kept once");
+        self.machines.keep(attempt)
     }
 }
 
 impl Drop for Tentative<'_> {
     fn drop(&mut self) {
-        if self.kept {
+        let Some(attempt) = self.attempt.take() else {
             return;
-        }
-        let undone = match self.before.take() {
-            Some(before) => self.machines.add(before),
-            None => self.machines.remove(self.name).map(drop),
         };
-        if let Err(e) = undone {
+        if let Err(e) = self.machines.undo(attempt) {
             tracing::warn!("could not stop trusting a machine that did not pair: {e:?}");
         }
     }

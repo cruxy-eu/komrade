@@ -1,5 +1,6 @@
 use komrade_kernel::MachineName;
 
+use crate::attempts::{AttemptId, Attempts};
 use crate::name::MachineNameExt;
 use crate::{MachineId, NetError};
 use exn::{Result, ResultExt, bail};
@@ -68,8 +69,10 @@ impl Stamp {
 /// The file as it was read last.
 #[derive(Debug)]
 struct Read {
-    stamp: Stamp,
-    machines: Vec<MachineEntry>,
+    /// `None` when there was no file.
+    stamp: Option<Stamp>,
+    /// `None` when the file could not be read as a list of machines.
+    machines: Option<Vec<MachineEntry>>,
 }
 
 /// The machines a daemon trusts, kept in one file. Every question looks at
@@ -78,7 +81,8 @@ struct Read {
 #[derive(Debug, Clone)]
 pub struct Machines {
     path: PathBuf,
-    writing: Arc<Mutex<()>>,
+    /// Held for as long as the file is changed.
+    writing: Arc<Mutex<Attempts>>,
     read: Arc<Mutex<Option<Read>>>,
     changes: Arc<watch::Sender<()>>,
 }
@@ -120,35 +124,93 @@ impl Machines {
     fn ask<T>(&self, question: impl FnOnce(&[MachineEntry]) -> T) -> Result<T, NetError> {
         let failed = || NetError::Machines(self.path.clone());
         let stamp = match std::fs::metadata(&self.path) {
-            Ok(file) => Stamp::of(&file).or_raise(failed)?,
-            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(question(&[])),
+            Ok(file) => Some(Stamp::of(&file).or_raise(failed)?),
+            Err(e) if e.kind() == ErrorKind::NotFound => None,
             Err(e) => return Err(e).or_raise(failed),
         };
-        if let Some(read) = self.read().as_ref().filter(|read| read.stamp == stamp) {
-            return Ok(question(&read.machines));
+        if let Some(read) = self.read().as_ref()
+            && read.stamp == stamp
+            && let Some(machines) = &read.machines
+        {
+            return Ok(question(machines));
         }
         // Read without holding up the others who ask.
         let machines = match std::fs::read_to_string(&self.path) {
-            Ok(text) => {
-                toml::from_str::<MachinesFile>(&text)
-                    .or_raise(failed)?
-                    .machines
-            }
-            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(question(&[])),
+            Ok(text) => toml::from_str::<MachinesFile>(&text)
+                .map(|file| file.machines)
+                .or_raise(failed),
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(Vec::new()),
             Err(e) => return Err(e).or_raise(failed),
         };
-        let answer = question(&machines);
-        let before = self.read().replace(Read { stamp, machines });
-        if before.is_some() {
+        let answer = machines.as_deref().ok().map(question);
+        let (machines, damaged) = match machines {
+            Ok(machines) => (Some(machines), None),
+            Err(e) => (None, Some(e)),
+        };
+        let now = Read { stamp, machines };
+        let edited = {
+            let mut read = self.read();
+            let edited = read.as_ref().is_some_and(|read| read.stamp != now.stamp);
+            *read = Some(now);
+            edited
+        };
+        if edited {
             self.changes.send_replace(());
         }
-        Ok(answer)
+        match (answer, damaged) {
+            (Some(answer), _) => Ok(answer),
+            (None, Some(e)) => Err(e),
+            (None, None) => Err(failed().into()),
+        }
     }
 
     /// Know `entry`. It takes the place of what was known about the same
     /// machine; its name must not be another machine's.
     pub fn add(&self, entry: MachineEntry) -> Result<(), NetError> {
-        self.change(|machines| Self::put(machines, entry))
+        self.change(|machines, _| Self::put(machines, entry))
+    }
+
+    /// Know the machine `id` as `name` and reach it, for as long as it takes to ask it to pair:
+    /// [`keep`](Self::keep) or [`undo`](Self::undo) ends the attempt. Whether it may connect here stays as it is.
+    pub(crate) fn attempt(
+        &self,
+        name: MachineName,
+        id: MachineId,
+        relay_url: Option<String>,
+    ) -> Result<AttemptId, NetError> {
+        self.change(|machines, attempts| {
+            let before = machines.iter().find(|m| m.id == id).cloned();
+            let entry = MachineEntry {
+                name,
+                id,
+                relay_url,
+                outbound: true,
+                inbound: before.as_ref().is_some_and(|before| before.inbound),
+            };
+            Self::put(machines, entry.clone())?;
+            Ok(attempts.start(entry, before))
+        })
+    }
+
+    /// The machine of `attempt` paired. Returns it as it is known now, which is not at all when it was removed
+    /// meanwhile.
+    pub(crate) fn keep(&self, attempt: AttemptId) -> Result<MachineEntry, NetError> {
+        self.change(|machines, attempts| {
+            attempts.keep(&attempt);
+            let known = machines.iter().find(|m| m.id == attempt.machine());
+            match known {
+                Some(known) => Ok(known.clone()),
+                None => bail!(NetError::UnknownMachine(attempt.name().to_string())),
+            }
+        })
+    }
+
+    /// The machine of `attempt` did not pair. Takes back what this attempt changed and nobody changed since.
+    pub(crate) fn undo(&self, attempt: AttemptId) -> Result<(), NetError> {
+        self.change(|machines, attempts| {
+            attempts.undo(&attempt, machines);
+            Ok(())
+        })
     }
 
     /// Let in the machine `id`, which calls itself `reported`: under the
@@ -161,7 +223,7 @@ impl Machines {
         id: MachineId,
         relay_url: Option<String>,
     ) -> Result<MachineEntry, NetError> {
-        self.change(|machines| {
+        self.change(|machines, _| {
             let known = machines.iter().find(|m| m.id == id);
             let outbound = known.is_some_and(|known| known.outbound);
             let name = match known {
@@ -188,11 +250,13 @@ impl Machines {
 
     /// Stop trusting the machine called `name`.
     pub fn remove(&self, name: &str) -> Result<MachineEntry, NetError> {
-        self.change(|machines| {
+        self.change(|machines, attempts| {
             let Some(at) = machines.iter().position(|m| m.name == name) else {
                 bail!(NetError::UnknownMachine(name.to_string()));
             };
-            Ok(machines.remove(at))
+            let removed = machines.remove(at);
+            attempts.forget(removed.id);
+            Ok(removed)
         })
     }
 
@@ -200,12 +264,16 @@ impl Machines {
     /// that a change decides on is changed under it.
     fn change<T>(
         &self,
-        change: impl FnOnce(&mut Vec<MachineEntry>) -> Result<T, NetError>,
+        change: impl FnOnce(&mut Vec<MachineEntry>, &mut Attempts) -> Result<T, NetError>,
     ) -> Result<T, NetError> {
-        let _writing = self.writing.lock().unwrap_or_else(|e| e.into_inner());
-        let mut machines = self.list()?;
-        let changed = change(&mut machines)?;
-        self.write(machines)?;
+        let mut kept = self.writing.lock().unwrap_or_else(|e| e.into_inner());
+        let before = self.list()?;
+        let (mut machines, mut attempts) = (before.clone(), kept.clone());
+        let changed = change(&mut machines, &mut attempts)?;
+        if machines != before {
+            self.write(machines)?;
+        }
+        *kept = attempts;
         Ok(changed)
     }
 
@@ -433,6 +501,147 @@ mod tests {
         machines.add(entry("laptop")).unwrap();
         machines.remove("laptop").unwrap();
         assert!(changes.has_changed().unwrap());
+    }
+
+    #[test]
+    fn a_file_that_is_made_deleted_damaged_or_repaired_by_hand_is_told_once_somebody_asks() {
+        let (_dir, machines) = machines();
+        assert_eq!(machines.list().unwrap(), []);
+        let mut changes = machines.changes();
+        let id = Identity::generate().id();
+        let text = format!("[[machine]]\nname = \"devbox\"\nid = \"{id}\"\n");
+        std::fs::create_dir_all(machines.path.parent().unwrap()).unwrap();
+        let mut is_told = |listed: Option<usize>| {
+            assert_eq!(machines.list().ok().map(|machines| machines.len()), listed);
+            assert!(changes.has_changed().unwrap());
+            changes.mark_unchanged();
+            let _ = machines.list();
+            assert!(!changes.has_changed().unwrap());
+        };
+
+        std::fs::write(&machines.path, &text).unwrap();
+        is_told(Some(1));
+        std::fs::remove_file(&machines.path).unwrap();
+        is_told(Some(0));
+        std::fs::write(&machines.path, "machine = 3").unwrap();
+        is_told(None);
+        std::fs::write(&machines.path, &text).unwrap();
+        is_told(Some(1));
+    }
+
+    fn attempt(machines: &Machines, name: &str, id: MachineId) -> AttemptId {
+        machines.attempt(name.parse().unwrap(), id, None).unwrap()
+    }
+
+    #[test]
+    fn an_attempt_that_fails_leaves_what_was_there_before() {
+        let (_dir, machines) = machines();
+        let laptop = entry("laptop");
+        machines.add(laptop.clone()).unwrap();
+        let unknown = Identity::generate().id();
+
+        let first = attempt(&machines, "devbox", unknown);
+        let second = attempt(&machines, "work", laptop.id);
+        machines.undo(first).unwrap();
+        machines.undo(second).unwrap();
+
+        assert_eq!(machines.list().unwrap(), [laptop]);
+    }
+
+    #[test]
+    fn a_machine_that_is_removed_while_it_is_added_does_not_come_back() {
+        let (_dir, machines) = machines();
+        let devbox = entry("devbox");
+        machines.add(devbox.clone()).unwrap();
+
+        let failing = attempt(&machines, "devbox", devbox.id);
+        machines.remove("devbox").unwrap();
+        machines.undo(failing).unwrap();
+
+        assert_eq!(machines.list().unwrap(), []);
+        assert!(!machines.allows(devbox.id));
+
+        let pairing = attempt(&machines, "devbox", devbox.id);
+        machines.remove("devbox").unwrap();
+        let kept = machines.keep(pairing).unwrap_err();
+
+        assert!(matches!(&*kept, NetError::UnknownMachine(name) if name == "devbox"));
+        assert_eq!(machines.list().unwrap(), []);
+    }
+
+    #[test]
+    fn an_attempt_that_fails_after_a_removal_leaves_the_machine_that_was_added_since() {
+        let (_dir, machines) = machines();
+        let id = Identity::generate().id();
+
+        let failing = attempt(&machines, "devbox", id);
+        machines.remove("devbox").unwrap();
+        let added = attempt(&machines, "devbox", id);
+        let added = machines.keep(added).unwrap();
+        machines.undo(failing).unwrap();
+
+        assert_eq!(machines.list().unwrap(), [added]);
+    }
+
+    #[test]
+    fn an_attempt_that_fails_does_not_undo_another_that_paired() {
+        for first_name in ["devbox", "dev1"] {
+            let (_dir, machines) = machines();
+            let id = Identity::generate().id();
+            let older = attempt(&machines, first_name, id);
+            let newer = attempt(&machines, "devbox", id);
+
+            let added = machines.keep(newer).unwrap();
+            machines.undo(older).unwrap();
+
+            assert_eq!(added.name, "devbox");
+            assert_eq!(machines.list().unwrap(), [added]);
+
+            let (_dir, machines) = self::machines();
+            let older = attempt(&machines, first_name, id);
+            let newer = attempt(&machines, "devbox", id);
+
+            machines.keep(older).unwrap();
+            machines.undo(newer).unwrap();
+
+            let listed = machines.list().unwrap();
+            assert_eq!(listed.len(), 1);
+            assert_eq!(listed[0].name, first_name);
+            assert!(listed[0].outbound);
+        }
+    }
+
+    #[test]
+    fn overlapping_attempts_that_all_fail_leave_nothing_in_whatever_order_they_end() {
+        for order in [[1, 0], [0, 1]] {
+            let (_dir, machines) = machines();
+            let id = Identity::generate().id();
+            let attempts = [
+                attempt(&machines, "devbox", id),
+                attempt(&machines, "dev1", id),
+            ];
+
+            for ends in order {
+                machines.undo(attempts[ends].clone()).unwrap();
+            }
+
+            assert_eq!(machines.list().unwrap(), []);
+        }
+    }
+
+    #[test]
+    fn a_machine_that_adds_this_one_during_an_attempt_that_fails_stays_let_in() {
+        let (_dir, machines) = machines();
+        let id = Identity::generate().id();
+
+        let failing = attempt(&machines, "devbox", id);
+        machines.add_reported("laptop", id, None).unwrap();
+        machines.undo(failing).unwrap();
+
+        let listed = machines.list().unwrap();
+        assert_eq!(listed.len(), 1);
+        assert!(listed[0].inbound && !listed[0].outbound);
+        assert!(machines.allows(id));
     }
 
     #[cfg(unix)]
