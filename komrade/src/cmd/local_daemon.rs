@@ -46,14 +46,14 @@ impl From<Option<PathBuf>> for SocketArgs {
     }
 }
 
-/// How long an operation on workspaces may take: the daemon searches directories, asks a forge whether a branch was
+/// How long an operation on worktrees may take: the daemon searches directories, asks a forge whether a branch was
 /// merged, and removes worktrees, which are as slow as the disk and the network.
-const WORKSPACES_TIMEOUT: Duration = Duration::from_hours(1);
+const WORKTREES_TIMEOUT: Duration = Duration::from_hours(1);
 
 /// The control plane of the daemon on this machine.
 pub struct ControlPlane {
     control: ControlClient,
-    /// Waits as long as an operation on workspaces takes.
+    /// Waits as long as an operation on worktrees takes.
     patient: ControlClient,
     socket: PathBuf,
 }
@@ -65,7 +65,7 @@ impl ControlPlane {
         let configuration = ControlClientConfiguration::new(socket.clone());
         let failed = || CmdError::failed("Failed to create the client of the daemon");
         let patient = ControlClient::new(ControlClientConfiguration {
-            request_timeout: WORKSPACES_TIMEOUT,
+            request_timeout: WORKTREES_TIMEOUT,
             ..configuration.clone()
         })
         .or_raise(failed)?;
@@ -79,6 +79,11 @@ impl ControlPlane {
 
     pub fn sessions(&self) -> SessionsClient {
         SessionsClient::new(self.control.clone())
+    }
+
+    /// The sessions, for an operation that makes or removes a worktree.
+    pub fn patient_sessions(&self) -> SessionsClient {
+        SessionsClient::new(self.patient.clone())
     }
 
     pub fn workspaces(&self) -> WorkspacesClient {

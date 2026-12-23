@@ -7,12 +7,12 @@ use chrono::{DateTime, Utc};
 use komrade_kernel::{Address, FactoryName, MachineName, SessionId, WorkspaceAddress};
 use komrade_workspaces::{
     AdoptError, Answer, BranchNaming, CloneToRemove, Consent, End, EndWorkspaceError, FilesLeft,
-    ForgetWorkspaceError, FoundCheckouts, FoundWorktree, HeadAt, HubFactory, IfWorkIsLost, Input,
-    KeptWorkspaces, LeftInError, MergedAt, Nested, Occupant, Output, Placement, ReadOccupantsError,
-    ReadWorktreeError, RemoveCheckoutError, RemoveWorktreeError, Removed, Request, RequestId,
-    UnreadableWorkspace, VacateError, WhatToRemove, WorkAt, WorkToLose, Workspace, WorkspaceDir,
-    WorkspaceRepository, WorkspaceStoreError, Workspaces, WorkspacesEvent, WorktreeKind,
-    WorktreeToRemove,
+    ForgetWorkspaceError, FoundCheckouts, FoundWorktree, HeadAt, HeldBack, HubFactory,
+    IfWorkIsLost, Input, KeptWorkspaces, LeftInError, MergedAt, Nested, Occupant, Output,
+    Placement, ReadOccupantsError, ReadWorktreeError, RemoveCheckoutError, RemoveWorktreeError,
+    Removed, Request, RequestId, UnreadableWorkspace, VacateError, WhatToRemove, WorkAt,
+    WorkToLose, Workspace, WorkspaceDir, WorkspaceRepository, WorkspaceStoreError, Workspaces,
+    WorkspacesEvent, WorktreeKind, WorktreeToRemove,
 };
 
 const ID: RequestId = RequestId::new(1);
@@ -1093,4 +1093,58 @@ fn the_clones_of_a_removed_factory_are_forgotten_and_nothing_else_of_them_goes()
         "the record may still be there: {declared_again:?}"
     );
     assert_eq!(loads, [Output::Load { factory: kp() }]);
+}
+
+/// Whether `path` may go by itself with `others`, where no symbolic link leads anywhere.
+fn may_go(hub: &Workspaces, path: &str, others: &[&str]) -> Result<(), HeldBack> {
+    let claimed = hub.claimed();
+    let others = others.iter().map(PathBuf::from).collect();
+    let paths = claimed.paths().chain(&others).cloned();
+    let resolved = paths
+        .chain([path.into()])
+        .map(|path| (path.clone(), path))
+        .collect();
+    claimed.may_go(Path::new(path), &others, &resolved)
+}
+
+#[test]
+fn a_worktree_goes_by_itself_unless_a_workspace_or_a_factory_would_go_or_lose_its_clone() {
+    let hub = hub(keeps(vec![workspace("kp/authz")]));
+    let authz = || at("kp/authz");
+
+    assert_eq!(may_go(&hub, "/git/kp/web", &[]), Ok(()));
+    assert_eq!(may_go(&hub, "/git/elsewhere", &["/git/other"]), Ok(()));
+    assert_eq!(
+        may_go(&hub, "/git/kp/authz", &[]),
+        Err(HeldBack::IsWorkspace { workspace: authz() })
+    );
+    assert_eq!(
+        may_go(&hub, "/git/elsewhere", &["/git/kp/authz"]),
+        Err(HeldBack::HoldsWorkspace { workspace: authz() })
+    );
+    assert_eq!(
+        may_go(&hub, "/git", &[]),
+        Err(HeldBack::HoldsWorkspace { workspace: authz() })
+    );
+}
+
+#[test]
+fn while_the_workspaces_of_a_factory_are_not_known_only_what_is_elsewhere_goes_by_itself() {
+    let mut hub = Workspaces::new(laptop(), BranchNaming::default());
+    hears(&mut hub, stated());
+
+    assert_eq!(may_go(&hub, "/git/elsewhere", &[]), Ok(()));
+    for (path, others) in [
+        ("/git/kp/authz", &[][..]),
+        ("/git/elsewhere", &["/git/kp/authz"][..]),
+    ] {
+        assert!(matches!(
+            may_go(&hub, path, others),
+            Err(HeldBack::NotKnown { factory, .. }) if factory == kp()
+        ));
+    }
+    assert_eq!(
+        may_go(&hub, "/git", &[]),
+        Err(HeldBack::HoldsFactory { factory: kp() })
+    );
 }

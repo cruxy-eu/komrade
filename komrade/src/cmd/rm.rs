@@ -1,11 +1,10 @@
 use crate::cmd::CmdError;
-use crate::cmd::global::GlobalArgs;
+use crate::cmd::end_session::{Outcome, WhenWorkIsLost, end_with_worktree};
 use crate::cmd::local_daemon::{ControlPlane, SocketArgs};
 use crate::cmd::sessions::{dir_name, find, short_id};
 use crate::cmd::tmux::Here;
 use crate::prompt;
 use clap::Args;
-use komrade_machine::Caller;
 use komrade_machine::prelude::*;
 use komrade_sessions_client::{EndSession, Place, Session};
 
@@ -26,9 +25,6 @@ pub struct RmArgs {
 
     #[command(flatten)]
     pub daemon: SocketArgs,
-
-    #[command(flatten)]
-    pub global: GlobalArgs,
 }
 
 /// Ends a session. The worktree that was made for it goes with it, unless somebody adopted that.
@@ -41,15 +37,29 @@ pub async fn rm(args: RmArgs) -> Result<(), CmdError> {
         println!("Aborted.");
         return Ok(());
     }
+    let caller = Here::find().map(|here| here.of_sessions()).transpose()?;
+    let mut worktree_stays = None;
     if matches!(session.place, Place::Free) && session.branch.is_some() {
-        remove_with_worktree(&args, session).await?;
+        let when = if args.force {
+            WhenWorkIsLost::LoseIt
+        } else {
+            WhenWorkIsLost::Refuse
+        };
+        match end_with_worktree(&daemon, session, caller, when).await? {
+            Outcome::Ended => {}
+            Outcome::WorktreeStays { reason } => worktree_stays = Some(reason),
+            Outcome::Spared => {
+                println!("Aborted.");
+                return Ok(());
+            }
+        }
     } else {
-        let caller = Here::find().map(|here| here.of_sessions()).transpose()?;
         let ended = daemon
             .sessions()
             .end_session(EndSession {
                 id: session.id.clone(),
                 caller,
+                worktree: None,
             })
             .await
             .map_err(|error| daemon.unsent(&error))?;
@@ -63,6 +73,9 @@ pub async fn rm(args: RmArgs) -> Result<(), CmdError> {
         short_id(session),
         dir_name(session)
     );
+    if let Some(reason) = worktree_stays {
+        println!("Its worktree stays: {reason}");
+    }
     Ok(())
 }
 
@@ -74,37 +87,4 @@ fn question(session: &Session) -> String {
         session.branch.as_deref().unwrap_or("-"),
         session.directory.display(),
     )
-}
-
-/// Removes `session` and the worktree that was made for it.
-async fn remove_with_worktree(args: &RmArgs, session: &Session) -> Result<(), CmdError> {
-    // Git is opened at the session's own worktree, wherever this runs from: a session of another repository is removed
-    // from its own.
-    let client = if session.directory.exists() {
-        args.global.client_in(&session.directory)
-    } else {
-        args.global.client()
-    }
-    .or_raise(|| CmdError::failed("Failed to create client"))?;
-    let opts = RemoveSessionOpts::default()
-        .force(args.force)
-        .caller(Here::find().map_or(Caller::Elsewhere, |here| here.of_machine()));
-
-    match client.remove_session(session.id.as_str(), opts).await {
-        Ok(_) => Ok(()),
-        Err(e) => match &e {
-            RemoveSessionError::UncommittedChanges => bail!(CmdError::failed(
-                "Uncommitted changes found. Please commit or stash them before removing the session."
-            )),
-            RemoveSessionError::UnpushedCommits => bail!(CmdError::failed(
-                "Unpushed commits found. Please push or stash them before removing the session."
-            )),
-            RemoveSessionError::WorktreeShared { .. } => {
-                bail!(CmdError::failed(format!("Not removed: {e}.")))
-            }
-            _ => Err(e
-                .raise()
-                .raise(CmdError::failed("Failed to remove session"))),
-        },
-    }
 }

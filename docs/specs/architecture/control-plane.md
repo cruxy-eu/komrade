@@ -896,9 +896,9 @@ A change that the CLI, the picker or tmux made without the daemon comes five sec
 
 | Operation | Takes | Refuses with |
 |---|---|---|
-| `start-session` | A `directory` that is there, as an absolute path. Its `place`: when it is left out or `free`, whose the directory is, so a session is free only in a directory of no place. Its `name`, `terminal` when it is left out, with a number when that is taken. The `prompt` it is started for, when there is one. | `directory-unusable`, `not-started` |
+| `start-session` | A `directory` that is there, as an absolute path. Its `place`: when it is left out or `free`, whose the directory is, so a session is free only in a directory of no place. Its `name`, `terminal` when it is left out, with a number when that is taken. The `prompt` it is started for, when there is one. A [`worktree`](#the-worktree-of-a-session) to make for it. | `directory-unusable`, `not-started`, `worktree-not-made` |
 | `rename-session` | The `id` and the new `name`. Its tmux session is renamed with it, also while it runs. | `unknown-session`, `name-taken`, `not-renamed` |
-| `end-session` | The `id`, and the `caller` when they are in a tmux session. The directory stays. | `unknown-session`. `not-ended` when it could not be forgotten: it runs on. `terminal-left` when its tmux session did not end: the session stays, and can be ended again. `terminal-left-forgotten` when it could not be kept then either |
+| `end-session` | The `id`, and the `caller` when they are in a tmux session. The directory stays, unless its [`worktree`](#the-worktree-of-a-session) is to go. | `unknown-session`. `not-ended` when it could not be forgotten: it runs on. `terminal-left` when its tmux session did not end: the session stays, and can be ended again. `terminal-left-forgotten` when it could not be kept then either. With `worktree`: `work-would-be-lost`, `in-workspace`, `holds-sessions`, `worktree-stays` |
 | `prune-sessions` | The `ids` of the sessions that I saw as `gone` in the live state. It forgets those whose directory is gone still, and ends the tmux session of each that still runs. It leaves out the others, and prunes none that became gone since. | `not-pruned`, with the IDs of those that were `pruned` before one could not be forgotten or its tmux session did not end. That one stays |
 
 ```json
@@ -919,6 +919,34 @@ The daemon reads the time that the lobby greets by from its own clock, because t
   }
 }
 ```
+
+#### The worktree of a session
+
+`start-session` and `end-session` take the field `worktree`, by which a worktree is made for a session and goes with it.
+Both fields leave with the old factory, in [step D6](../plan.md#d6-the-old-factory-leaves): a worktree is a workspace then, and has the [operations of workspaces](#the-operations-of-workspaces).
+
+```json
+{ "operation": "start-session", "directory": "/home/me/git/komrade/main", "prompt": "fix the inbox", "worktree": { "branch": "fix/inbox" } }
+{ "operation": "end-session", "id": "a1b2c3d4", "worktree": {} }
+{ "operation": "end-session", "id": "a1b2c3d4", "worktree": { "lose": { "uncommitted": 2, "unpushed": 1, "only_tagged": 0, "head": "1a2b3c" } } }
+```
+
+`start-session` makes the worktree next to the checkout around `directory`.
+Its branch is named after the `prompt` when `branch` is left out, and `place` and `name` are not set, because the session is named after its worktree.
+
+`end-session` removes the worktree that was made for the session, and then ends the session.
+A session that has none, or whose directory is gone, only ends.
+Nothing ends when the worktree stays:
+
+| Error | Means |
+|---|---|
+| `work-would-be-lost` | The worktree at `directory` holds what I did not agree to lose, and `lose` is all of it: the counts of `uncommitted` files, of `unpushed` commits and of those that are `only_tagged`, the commit at `head`, the `nested` repositories with the same counts, the `worktrees` elsewhere that lose their clone, and why it was `not_read`. |
+| `in-workspace` | The worktree is that of a `workspace`, and goes with that alone. |
+| `holds-sessions` | Other sessions live in it, by their `terminals`. |
+| `worktree-stays` | It cannot be removed, whatever I agree to: `reason` says why. |
+
+To agree, a client sends the operation again with `lose` as it was reported.
+The daemon looks again before it removes anything, and refuses when the worktree holds more than that.
 
 `open-terminal` shows a tmux session in my terminal: `of` names that of a session by the ID of the session, any other by its tmux name, or [my shell](../domains/sessions.md#what-the-feature-serves) in a directory by the path of that directory, which is no session.
 With a `client`, the tmux client of that name switches to it.

@@ -17,6 +17,7 @@ use komrade_machine::{
 use komrade_orchestrator::Orchestrator;
 use komrade_store_sqlite::{SqliteCounters, SqliteIssueRepository, SqliteStore};
 use komrade_workflow::Workflow;
+use komrade_workspaces::Checkouts;
 use tokio::sync::broadcast;
 
 use crate::agents::AgentDirs;
@@ -26,6 +27,7 @@ use crate::error::IntoServerError;
 use crate::events::{EventBus, EventBusSink};
 use crate::health::PollingHealth;
 use crate::machines::LocalMachine;
+use crate::made_worktrees::ClientIn;
 use crate::mesh::{CoreMachines, MeshPlace};
 use crate::overview::{CoreOverview, OverviewRefresher};
 use crate::polling::Polling;
@@ -109,9 +111,14 @@ impl CoreServer {
 }
 
 impl CoreServer {
-    /// The sessions of this machine, as the sessions feature of the control plane opens them.
-    pub fn sessions(&self) -> MachineSessions {
-        MachineSessions::new(Arc::clone(&self.sessions.client))
+    /// The sessions of this machine, as the sessions feature of the control plane opens them. The worktree of one is made
+    /// with a client that `client_in` makes, and removed over `checkouts`.
+    pub fn sessions<K: Checkouts>(
+        &self,
+        client_in: ClientIn<DefaultContext>,
+        checkouts: K,
+    ) -> MachineSessions<DefaultContext, K> {
+        MachineSessions::new(Arc::clone(&self.sessions.client), client_in, checkouts)
     }
 
     /// How this daemon is doing and what it polls, as the fleet says it on the control plane.
@@ -249,7 +256,6 @@ impl SessionsOps for CoreSessions {
             tokio::task::spawn_blocking(move || {
                 let opts = RemoveSessionOpts {
                     force,
-                    confirm: None,
                     caller: Caller::Elsewhere,
                 };
                 tokio::runtime::Handle::current()

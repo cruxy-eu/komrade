@@ -6,10 +6,11 @@ use std::path::{Path, PathBuf};
 use komrade_api_spec::SessionSummary;
 use komrade_kernel::{SessionId, WorkspaceAddress};
 use komrade_sessions_api::{
-    Caller, EndSessionError, OpenTerminal, OpenTerminalError, Opened, Place, PruneSessionsError,
-    Pruned, ReadTerminalError, RenameSession, RenameSessionError, Screen, Session, StartSession,
-    StartSessionError, StartShellError, StartTerminalError, StartedShell, StartedTerminal,
-    Terminal, TerminalName, TerminalOf, TerminalOutcome, TerminalState, Timestamp, Window,
+    Caller, EndSession, EndSessionError, OpenTerminal, OpenTerminalError, Opened, Place,
+    PruneSessionsError, Pruned, ReadTerminalError, RenameSession, RenameSessionError, Screen,
+    Session, StartSession, StartSessionError, StartShellError, StartTerminalError, StartedShell,
+    StartedTerminal, Terminal, TerminalName, TerminalOf, TerminalOutcome, TerminalState, Timestamp,
+    Window,
 };
 use komrade_sessions_server::{
     EndAllError, KeepPlacesError, ListSessionsError, SessionsContext, SessionsSeen, TerminalsSeen,
@@ -93,8 +94,8 @@ impl SessionsContext for DevSessions {
         }
     }
 
-    async fn end(&self, id: SessionId, _: Option<Caller>) -> Result<Session, EndSessionError> {
-        if self.holds(&id) {
+    async fn end(&self, end: EndSession) -> Result<Session, EndSessionError> {
+        if self.holds(&end.id) {
             Err(EndSessionError::NotEnded {
                 reason: RUNS_NOTHING.to_owned(),
             })

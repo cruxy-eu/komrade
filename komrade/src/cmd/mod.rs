@@ -1,5 +1,6 @@
 mod config;
 mod daemon;
+mod end_session;
 mod end_workspace;
 mod factory;
 mod fleet;

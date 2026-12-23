@@ -2,15 +2,12 @@
 //! the directory I am in.
 
 use crate::cmd::CmdError;
-use crate::cmd::global::{GlobalArgs, HasGlobalArgs, ToClient};
 use crate::cmd::local_daemon::{ControlPlane, SocketArgs};
 use crate::cmd::sessions::short_id;
 use crate::cmd::tmux;
 use clap::Args;
-use komrade_machine::StartSessionOpts;
 use komrade_machine::prelude::*;
-use komrade_sessions_client::{OpenTerminal, StartSession, TerminalOf};
-use std::path::{Path, PathBuf};
+use komrade_sessions_client::{NewWorktree, OpenTerminal, StartSession, TerminalOf};
 
 /// Arguments for `komrade session start`.
 #[derive(Args)]
@@ -29,71 +26,41 @@ pub struct SessionStartArgs {
 
     #[command(flatten)]
     pub daemon: SocketArgs,
-
-    #[command(flatten)]
-    pub global: GlobalArgs,
-}
-
-impl HasGlobalArgs for SessionStartArgs {
-    fn global(&self) -> &GlobalArgs {
-        &self.global
-    }
 }
 
 /// Execute `komrade session start`.
 #[tracing::instrument(skip_all)]
 pub async fn session_start(args: SessionStartArgs) -> Result<(), CmdError> {
-    let here = std::env::current_dir()
+    let directory = std::env::current_dir()
         .or_raise(|| CmdError::failed("The directory you are in cannot be read"))?;
-    let client = args
-        .client()
-        .or_raise(|| CmdError::failed("Failed to create client"))?;
-    if client.git().is_err() && !holds_repository(&here) {
-        return start_in_directory(args, here).await;
-    }
-    if args.description.is_empty() {
-        bail!(CmdError::failed(
-            "Say what the session is for: its branch is named after it."
-        ));
-    }
-
-    let mut opts = StartSessionOpts::default().cwd(here).switch(args.switch);
-    if let Some(branch) = args.branch {
-        opts = opts.branch(branch);
-    }
-    let output = client
-        .start_session(&args.description.join(" "), opts)
-        .await
-        .or_raise(|| CmdError::failed("Failed to start session"))?;
-
-    println!("Created session at: {}", output.session.path.display());
-    println!("Session ID: {}", output.session.short_id());
-    println!("tmux session: {}", output.session.terminal());
-    Ok(())
-}
-
-/// Whether git keeps something in `directory` or above it, also when it cannot be read.
-fn holds_repository(directory: &Path) -> bool {
-    let mut above = directory.ancestors();
-    above.any(|directory| directory.join(".git").exists())
-}
-
-/// Starts a session in `directory`, which is in no repository, with no worktree made for it.
-async fn start_in_directory(args: SessionStartArgs, directory: PathBuf) -> Result<(), CmdError> {
-    if args.branch.is_some() {
+    let prompt = (!args.description.is_empty()).then(|| args.description.join(" "));
+    let worktree = if komrade_git::repository_around(&directory).is_some() {
+        if prompt.is_none() {
+            bail!(CmdError::failed(
+                "Say what the session is for: its branch is named after it."
+            ));
+        }
+        Some(NewWorktree {
+            branch: args.branch,
+        })
+    } else if args.branch.is_some() {
         bail!(CmdError::failed(format!(
             "`{}` is in no repository, so there is no branch to make.",
             directory.display()
         )));
-    }
+    } else {
+        None
+    };
+
     let daemon = ControlPlane::at(args.daemon)?;
     let started = daemon
-        .sessions()
+        .patient_sessions()
         .start_session(StartSession {
             directory,
             place: None,
             name: None,
-            prompt: (!args.description.is_empty()).then(|| args.description.join(" ")),
+            prompt,
+            worktree,
         })
         .await
         .map_err(|error| daemon.unsent(&error))?;

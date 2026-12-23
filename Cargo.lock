@@ -6292,6 +6292,7 @@ dependencies = [
  "komrade_workspaces",
  "komrade_workspaces_api",
  "komrade_workspaces_client",
+ "komrade_workspaces_git",
  "komrade_workspaces_server",
  "rand 0.10.3",
  "serde",

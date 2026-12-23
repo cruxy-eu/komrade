@@ -199,7 +199,11 @@ impl<C: SessionsContext> ServedSessions for SessionsServer<C> {
 
     fn end(&self, id: SessionId) -> Answered<'_, ()> {
         Box::pin(async {
-            let end = SessionsOperation::EndSession(EndSession { id, caller: None });
+            let end = SessionsOperation::EndSession(EndSession {
+                id,
+                caller: None,
+                worktree: None,
+            });
             let reply = self.carry_out(end).await;
             tracing::debug!(?reply, "a session was to end with its worktree");
         })
@@ -303,6 +307,7 @@ pub(crate) fn first_session(workspace: &Workspace, directory: PathBuf) -> Option
             }),
             name: None,
             prompt: None,
+            worktree: None,
         }),
     }
 }

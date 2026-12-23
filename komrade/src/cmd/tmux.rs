@@ -4,7 +4,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use komrade_machine::prelude::*;
-use komrade_machine::{Caller, Lobby};
 use komrade_pty::PtyName;
 use komrade_sessions_client as sessions;
 use komrade_tmux::{TmuxConfig, TmuxContext, TmuxPtyBackend};
@@ -66,16 +65,6 @@ impl Here {
             terminal,
             lobby: sessions::Lobby { command, directory },
         })
-    }
-
-    /// Them, as `komrade_machine` takes it.
-    pub fn of_machine(&self) -> Caller {
-        let (command, cwd) = self.lobby.clone();
-        Caller::InSession {
-            terminal: komrade_machine::terminals::terminal_name(&self.terminal),
-            lobby: Lobby { command, cwd },
-            now: chrono::Local::now().fixed_offset(),
-        }
     }
 
     /// Them, as an operation on workspaces takes it.

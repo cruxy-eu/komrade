@@ -61,6 +61,8 @@ komrade_workspaces = { workspace = true, features = ["memory"] }
 komrade_workspaces_client.workspace = true
 # A relay inside the process, for pairing two machines.
 komrade-net = { workspace = true, features = ["testnet"] }
+# The worktrees on disk, for the one that goes with its session.
+komrade_workspaces_git.workspace = true
 # The git backend in memory, for the branches a clone reads.
 komrade_git = { workspace = true, features = ["test-support"] }
 komrade_control_client.workspace = true

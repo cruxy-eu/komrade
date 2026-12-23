@@ -5,17 +5,19 @@ use std::sync::Arc;
 use clap::Args;
 use komrade_archive_sqlite::SqliteArchive;
 use komrade_daemon::{
-    AgentDirs, CoreServer, MeshPairing, MeshPlace, RepoCodesFile, ServeOpts, Service, ServiceKind,
+    AgentDirs, ClientIn, CoreServer, MeshPairing, MeshPlace, RepoCodesFile, ServeOpts, Service,
+    ServiceKind,
 };
 use komrade_dirs::{KomradeDirs, RepoDir};
 use komrade_events::MemoryBus;
 use komrade_machine::prelude::*;
-use komrade_machine::{Client, ConfigResolver};
+use komrade_machine::{Client, ConfigResolver, DefaultContext};
 use komrade_net::{Identity, Machines, Mesh, MeshOpts};
+use komrade_workspaces_git::GitCheckouts;
 
 use crate::cmd::CmdError;
 use crate::cmd::fleet::{FALLBACK_MACHINE, FleetParts};
-use crate::cmd::global::current_repo;
+use crate::cmd::global::{GlobalArgs, current_repo};
 use crate::cmd::review;
 use crate::cmd::service::UserServices;
 use crate::cmd::workspaces::WorkspacesParts;
@@ -237,7 +239,7 @@ pub async fn daemon(args: DaemonArgs) -> Result<(), CmdError> {
     .with_fleet(fleet, bus.clone())
     .await
     .or_raise(|| CmdError::failed("Failed to mount the fleet"))?
-    .with_sessions(ops.sessions())
+    .with_machine_sessions(ops.sessions(client_in(), GitCheckouts))
     .or_raise(|| CmdError::failed("Failed to mount the sessions"))?
     .with_workspaces(workspaces, bus)
     .await
@@ -258,6 +260,14 @@ pub async fn daemon(args: DaemonArgs) -> Result<(), CmdError> {
         let _ = tokio::time::timeout(LEAVE_WAIT, mesh.shutdown()).await;
     }
     served.or_raise(|| CmdError::failed("Server failed"))
+}
+
+/// The client for a repository, with its own configuration over the user's.
+fn client_in() -> ClientIn<DefaultContext> {
+    Arc::new(|repository| {
+        let client = GlobalArgs::default().client_in(repository);
+        client.map_err(|error| error.to_string())
+    })
 }
 
 /// How long the daemon takes to tell the other machines that it goes.

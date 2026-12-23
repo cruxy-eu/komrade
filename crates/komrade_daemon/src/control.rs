@@ -10,16 +10,18 @@ use komrade_control_server::{ControlPlane, ControlServerConfiguration, ControlSt
 use komrade_events::{Bus, ReceiveError, Subscription};
 use komrade_fleet::{FleetDirectory, FleetEvent};
 use komrade_fleet_server::{FleetContext, FleetEvents, FleetServer};
+use komrade_machine::Context;
 use komrade_review::ReviewEvent;
 use komrade_review_server::{ReviewContext, ReviewEvents, ReviewServer};
 use komrade_sessions_api::Sessions;
 use komrade_sessions_server::{SessionsContext, SessionsHandle, SessionsServer};
-use komrade_workspaces::WorkspacesEvent;
+use komrade_workspaces::{Checkouts, WorkspacesEvent};
 use komrade_workspaces_api::Workspaces;
 use komrade_workspaces_server::{WorkspacesContext, WorkspacesEvents, WorkspacesServer};
 
 use crate::checkouts::WorkspaceRows;
 use crate::repo_codes::RepoCodesFile;
+use crate::sessions::MachineSessions;
 use crate::workspaces::{
     MergesInReview, ServedSessions, SessionsInWorkspaces, WorkspacesInFactories, first_session,
     hub_factories, places,
@@ -246,6 +248,24 @@ impl Control {
         self.mounted.sessions.get_or_init(|| handle);
         self.mounted.served_sessions.get_or_init(|| served);
         Ok(self)
+    }
+
+    /// The same control plane, which also mounts the sessions of this machine, as [`with_sessions`](Self::with_sessions)
+    /// does. They ask the workspaces before they remove the worktree of a session: that of a workspace stays.
+    ///
+    /// # Errors
+    ///
+    /// [`ControlError::NotMounted`] when the sessions are mounted already.
+    pub fn with_machine_sessions<C, K>(
+        self,
+        sessions: MachineSessions<C, K>,
+    ) -> exn::Result<Self, ControlError>
+    where
+        C: Context + Send + Sync + 'static,
+        K: Checkouts + 'static,
+    {
+        let mounted = Arc::clone(&self.mounted);
+        self.with_sessions(sessions.next_to(mounted))
     }
 
     /// The same control plane, which also tells `rows`, a source of rows of review, of the workspaces, each time they
@@ -685,8 +705,7 @@ mod tests {
 
         async fn end(
             &self,
-            _: komrade_kernel::SessionId,
-            _: Option<komrade_sessions_api::Caller>,
+            _: komrade_sessions_api::EndSession,
         ) -> Result<komrade_sessions_api::Session, komrade_sessions_api::EndSessionError> {
             Err(komrade_sessions_api::EndSessionError::UnknownSession)
         }
@@ -1281,6 +1300,7 @@ mod tests {
                     config: komrade_machine::Config::default(),
                     registry,
                     pty,
+                    git: None,
                 },
             ));
             let worktree = |name: &str, kind| FoundWorktree {
@@ -1297,9 +1317,19 @@ mod tests {
                     worktree("by-hand", WorktreeKind::Linked),
                 ]),
             };
+            let made = komrade_workspaces::MemoryCheckouts::holding([worktree(
+                "by-hand",
+                WorktreeKind::Linked,
+            )]);
             if let Some(head) = head {
-                in_memory.checkouts.commit_on(&by_hand, head);
+                in_memory.checkouts.commit_on(&by_hand, head.clone());
+                made.commit_on(&by_hand, head);
             }
+            let sessions = MachineSessions::new(
+                Arc::clone(&machine),
+                crate::sessions::tests::in_no_repository(),
+                made,
+            );
             let bus = MemoryBus::default();
             let review = Memory::with_the_worktree(forges, MemoryStores::new());
             let control =
@@ -1309,7 +1339,7 @@ mod tests {
                     .with_fleet(Fleet::default(), bus.clone())
                     .await
                     .unwrap()
-                    .with_sessions(crate::sessions::MachineSessions::new(Arc::clone(&machine)))
+                    .with_machine_sessions(sessions)
                     .unwrap()
                     .with_workspaces(in_memory, bus)
                     .await
@@ -1437,6 +1467,72 @@ mod tests {
         );
         assert_eq!(served.alive(), ["Mine"]);
         assert!(served.kept_once(|_| true).await.is_empty());
+    }
+
+    /// Ending the session `by-hand` with its worktree, agreeing to `lose` that.
+    fn with_its_worktree(
+        lose: Option<komrade_sessions_client::WorkToLose>,
+    ) -> komrade_sessions_client::EndSession {
+        komrade_sessions_client::EndSession {
+            id: "a1b2c3d4".into(),
+            caller: None,
+            worktree: Some(komrade_sessions_client::RemovedWorktree { lose }),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_made_worktree_goes_with_its_session_once_i_agreed_to_what_it_holds_now() {
+        use komrade_sessions_client::{EndSessionError, WorkToLose};
+
+        let dir = tempfile::tempdir().unwrap();
+        let head = komrade_workspaces::HeadAt {
+            commit: HEAD.to_owned(),
+            unpushed: 2,
+        };
+        let served = WithSessions::with_commits(&dir, [], Some(head)).await;
+        let end = async |lose| {
+            let ended = served.sessions.end_session(with_its_worktree(lose)).await;
+            ended.unwrap()
+        };
+
+        let refused = end(None).await;
+        let holds = WorkToLose {
+            unpushed: 2,
+            head: Some(HEAD.to_owned()),
+            ..WorkToLose::default()
+        };
+        let one_since = end(Some(WorkToLose {
+            unpushed: 1,
+            ..holds.clone()
+        }))
+        .await;
+        let after_refusing = served.alive();
+        let ended = end(Some(holds.clone())).await;
+
+        let would_be_lost = Err(EndSessionError::WorkWouldBeLost {
+            directory: served.root.join("by-hand"),
+            lose: Box::new(holds),
+        });
+        assert_eq!(refused, would_be_lost);
+        assert_eq!(one_since, would_be_lost);
+        assert_eq!(after_refusing, ["Mine", "by-hand"]);
+        assert!(ended.is_ok(), "{ended:?}");
+        assert_eq!(served.alive(), ["Mine"]);
+    }
+
+    #[tokio::test]
+    async fn the_worktree_of_a_workspace_never_goes_with_a_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let served = WithSessions::served(&dir).await;
+        let workspace = served.adopt_by_hand().await;
+
+        let refused = served.sessions.end_session(with_its_worktree(None)).await;
+
+        assert_eq!(
+            refused.unwrap(),
+            Err(komrade_sessions_client::EndSessionError::InWorkspace { workspace })
+        );
+        assert_eq!(served.alive(), ["Mine", "by-hand"]);
     }
 
     #[tokio::test]

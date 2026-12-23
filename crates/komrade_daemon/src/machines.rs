@@ -120,7 +120,6 @@ impl Machines for LocalMachine {
             };
             let opts = RemoveSessionOpts {
                 force: false,
-                confirm: None,
                 caller: Caller::Elsewhere,
             };
             match block_on(client.remove_session(session.id.as_str(), opts)) {

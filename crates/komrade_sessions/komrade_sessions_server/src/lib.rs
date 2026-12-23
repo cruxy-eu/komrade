@@ -90,7 +90,8 @@ pub trait SessionsContext: Send + Sync + 'static {
     /// The sessions as they are now.
     fn list(&self) -> impl Future<Output = Result<SessionsSeen, ListSessionsError>> + Send;
 
-    /// Starts a session in a directory that is there. Nothing shows it.
+    /// Starts a session in a directory that is there, or in the worktree that it makes when it is asked for one.
+    /// Nothing shows it.
     ///
     /// # Errors
     ///
@@ -110,17 +111,14 @@ pub trait SessionsContext: Send + Sync + 'static {
         rename: RenameSession,
     ) -> impl Future<Output = Result<Session, RenameSessionError>> + Send;
 
-    /// Ends the session `id`, and returns it as it was. Its directory stays. When `caller` is in the terminal that
-    /// ends, its clients go to the lobby first.
+    /// Ends a session, and returns it as it was. Its directory stays, unless its worktree is to go with it. When the
+    /// caller is in the terminal that ends, its clients go to the lobby first.
     ///
     /// # Errors
     ///
     /// The case of [`EndSessionError`] that kept it from being ended.
-    fn end(
-        &self,
-        id: SessionId,
-        caller: Option<Caller>,
-    ) -> impl Future<Output = Result<Session, EndSessionError>> + Send;
+    fn end(&self, end: EndSession)
+    -> impl Future<Output = Result<Session, EndSessionError>> + Send;
 
     /// Forgets those of the sessions `ids` whose directory is gone still, and returns them as they were.
     ///
@@ -368,9 +366,7 @@ impl<C: SessionsContext, T: Ticks> FeatureServer for SessionsServer<C, T> {
             SessionsOperation::RenameSession(rename) => {
                 Reply::of::<RenameSession>(context.rename(rename).await)
             }
-            SessionsOperation::EndSession(EndSession { id, caller }) => {
-                Reply::of::<EndSession>(context.end(id, caller).await)
-            }
+            SessionsOperation::EndSession(end) => Reply::of::<EndSession>(context.end(end).await),
             SessionsOperation::PruneSessions(PruneSessions { ids }) => {
                 Reply::of::<PruneSessions>(context.prune(ids).await)
             }

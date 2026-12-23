@@ -48,10 +48,10 @@ use komrade_control_server::{
 };
 use komrade_kernel::{FactoryName, MachineName, WorkspaceAddress};
 use komrade_workspaces::{
-    Answer, BranchAt, BranchNaming, BuildDirectoriesError, Checkouts, Cleaned, EnrollError,
-    HubFactory, Input, LeftInError, MergedAt, Merges, Occupants, Output, ReadOccupantsError,
-    ReadWorktreeError, RemoveWorktreeError, Request, RequestId, VacateError, WorkAt,
-    WorkspaceStore, WorkspaceStores, Workspaces, WorkspacesEvent, WorktreeToRemove,
+    Answer, BranchAt, BranchNaming, BuildDirectoriesError, Checkouts, Claimed, Cleaned,
+    EnrollError, HubFactory, Input, LeftInError, MergedAt, Merges, Occupants, Output,
+    ReadOccupantsError, ReadWorktreeError, RemoveWorktreeError, Request, RequestId, VacateError,
+    WorkAt, WorkspaceStore, WorkspaceStores, Workspaces, WorkspacesEvent, WorktreeToRemove,
 };
 use komrade_workspaces_api::{
     AdoptWorktree, BuildDirectories, BuildSizes, CleanBuildDirectories, CleanBuildDirectoriesError,
@@ -142,6 +142,7 @@ enum Message {
         FactoryName,
         oneshot::Sender<Result<BTreeSet<WorkspaceAddress>, LeftInError>>,
     ),
+    Claimed(oneshot::Sender<Claimed>),
 }
 
 /// What a piece of work ends as.
@@ -247,6 +248,14 @@ impl WorkspacesServer {
         let (answer, answered) = oneshot::channel();
         let asked = Message::LeftIn(factory.clone(), answer);
         self.messages.send(asked).ok()?;
+        answered.await.ok()
+    }
+
+    /// What on this machine is a workspace's or a factory's now: see [`Workspaces::claimed`]. `None` when the workspaces
+    /// do not run.
+    pub async fn claimed(&self) -> Option<Claimed> {
+        let (answer, answered) = oneshot::channel();
+        self.messages.send(Message::Claimed(answer)).ok()?;
         answered.await.ok()
     }
 
@@ -417,6 +426,9 @@ impl<C: WorkspacesContext, O: Occupants + 'static, M: Merges + 'static> Task<C, 
             Message::LeftIn(factory, answer) => {
                 // Whoever asked and went away takes no answer.
                 let _ = answer.send(self.workspaces.left_in(&factory));
+            }
+            Message::Claimed(answer) => {
+                let _ = answer.send(self.workspaces.claimed());
             }
         }
     }

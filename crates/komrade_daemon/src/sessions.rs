@@ -6,9 +6,9 @@ use std::sync::Arc;
 
 use komrade_kernel::{SessionId, WorkspaceAddress};
 use komrade_machine::{
-    Caller, Client, Context, DefaultContext, EndSessionError, Lobby, OpenSessionError,
-    OpenSessionOutput, OpenShellError, OpenTerminalError, PruneSessionsError, RenameSessionError,
-    ShowIn, StartInDirectoryError, StartInDirectoryOpts,
+    Caller, Client, Context, EndSessionError, Lobby, OpenSessionError, OpenSessionOutput,
+    OpenShellError, OpenTerminalError, PruneSessionsError, RenameSessionError, ShowIn,
+    StartInDirectoryError, StartInDirectoryOpts,
 };
 use komrade_session::{
     ClientName, EndSessionError as EndRefusal, ForgetSessionsError, OpenSessionError as Refusal,
@@ -20,30 +20,48 @@ use komrade_sessions_api::{self as api, Opened};
 use komrade_sessions_server::{
     EndAllError, KeepPlacesError, ListSessionsError, SessionsContext, SessionsSeen, TerminalsSeen,
 };
+use komrade_workspaces::Checkouts;
 use tokio::sync::Mutex;
+
+use crate::control::Mounted;
+use crate::made_worktrees::{ClientIn, MadeWorktrees};
 
 /// The sessions of this machine, over `komrade_machine`.
 ///
 /// It opens a session as `komrade session open` does: the terminal that shows tmux switches to it, and
 /// `[terminal] focus` brings it to the front.
 /// Every call reads the records and tmux again, so what the CLI or the picker did a moment ago counts.
-pub struct MachineSessions<C: Context = DefaultContext> {
+pub struct MachineSessions<C: Context, K> {
     client: Arc<Client<C>>,
     /// Held while a session is started, opened, renamed, ended or given its place, so that two requests never hand out
     /// one name.
     changing: Arc<Mutex<()>>,
+    made: Arc<MadeWorktrees<C, K>>,
+    /// The features next to the sessions.
+    mounted: Arc<Mounted>,
 }
 
-impl<C: Context> MachineSessions<C> {
-    pub(crate) fn new(client: Arc<Client<C>>) -> Self {
+impl<C: Context, K: Checkouts> MachineSessions<C, K> {
+    /// Next to no workspaces yet, so it removes no worktree.
+    pub(crate) fn new(client: Arc<Client<C>>, client_in: ClientIn<C>, checkouts: K) -> Self {
         Self {
             client,
             changing: Arc::default(),
+            made: Arc::new(MadeWorktrees {
+                client_in,
+                checkouts,
+            }),
+            mounted: Arc::default(),
         }
+    }
+
+    /// The same sessions, next to the features that are `mounted`.
+    pub(crate) fn next_to(self, mounted: Arc<Mounted>) -> Self {
+        Self { mounted, ..self }
     }
 }
 
-impl<C: Context + Send + Sync + 'static> MachineSessions<C> {
+impl<C: Context + Send + Sync + 'static, K: Checkouts + 'static> MachineSessions<C, K> {
     /// Runs `work` where it may wait for tmux and the disk, or returns why it broke off.
     async fn carry_out<T, F>(
         &self,
@@ -82,7 +100,11 @@ impl<C: Context + Send + Sync + 'static> MachineSessions<C> {
     }
 }
 
-impl<C: Context + Send + Sync + 'static> SessionsContext for MachineSessions<C> {
+impl<C, K> SessionsContext for MachineSessions<C, K>
+where
+    C: Context + Send + Sync + 'static,
+    K: Checkouts + 'static,
+{
     async fn list(&self) -> Result<SessionsSeen, ListSessionsError> {
         let now = self
             .carry_out(|client| async move { client.sessions_now().await })
@@ -96,15 +118,30 @@ impl<C: Context + Send + Sync + 'static> SessionsContext for MachineSessions<C> 
 
     async fn start(
         &self,
-        start: api::StartSession,
+        mut start: api::StartSession,
     ) -> Result<api::Session, api::StartSessionError> {
+        let not_started = |reason| api::StartSessionError::NotStarted { reason };
+        if let Some(worktree) = start.worktree.take() {
+            let made = Arc::clone(&self.made);
+            return self
+                .change(move |client| async move {
+                    let id = made.start(start, worktree).await?;
+                    let now = client.sessions_now().await;
+                    let now = now.map_err(|error| not_started(error.reason))?;
+                    let started = now.records().iter().find(|session| session.id == id);
+                    started
+                        .map(|session| listed(&now, session))
+                        .ok_or_else(|| not_started("it ended as it started".to_owned()))
+                })
+                .await
+                .map_err(not_started)?;
+        }
         let opts = StartInDirectoryOpts {
             directory: start.directory,
             place: start.place.map_or(Place::Free, place_from),
             name: start.name,
             prompt: start.prompt,
         };
-        let not_started = |reason| api::StartSessionError::NotStarted { reason };
         let started = self
             .change(|client| async move { client.start_in_directory(opts).await })
             .await
@@ -139,12 +176,14 @@ impl<C: Context + Send + Sync + 'static> SessionsContext for MachineSessions<C> 
         Ok(listed(&renamed.sessions, &renamed.session))
     }
 
-    async fn end(
-        &self,
-        id: SessionId,
-        caller: Option<api::Caller>,
-    ) -> Result<api::Session, api::EndSessionError> {
+    async fn end(&self, end: api::EndSession) -> Result<api::Session, api::EndSessionError> {
+        let api::EndSession {
+            id,
+            caller,
+            worktree,
+        } = end;
         let caller = caller_from(caller);
+        let (made, mounted) = (Arc::clone(&self.made), Arc::clone(&self.mounted));
         let not_ended = |reason| api::EndSessionError::NotEnded { reason };
         // A caller in the session goes with it, and stops waiting for the answer then.
         self.change(move |client| async move {
@@ -152,12 +191,16 @@ impl<C: Context + Send + Sync + 'static> SessionsContext for MachineSessions<C> 
                 .sessions_now()
                 .await
                 .map_err(|error| not_ended(error.reason))?;
-            let was = before
+            let session = before
                 .records()
                 .iter()
                 .find(|session| session.id == id)
-                .map(|session| listed(&before, session))
                 .ok_or(api::EndSessionError::UnknownSession)?;
+            let was = listed(&before, session);
+            if let Some(worktree) = worktree {
+                made.remove(&mounted, &before, session, worktree.lose.as_ref())
+                    .await?;
+            }
             match client.end_session(id, caller).await {
                 Ok(_) => Ok(was),
                 Err(EndSessionError::Refused {
@@ -570,18 +613,34 @@ pub(crate) mod tests {
     use komrade_pty::MockPtyBackend;
     use komrade_pty::PtyName;
     use komrade_session_files::SessionFiles;
+    use komrade_workspaces::MemoryCheckouts;
 
     use super::*;
 
     const SESSION: &str = "a1b2c3d4";
     const TMUX: &str = "widgets/one";
 
-    /// The sessions of a registry in a directory of the test's own, run as tmux sessions in memory, with no git
-    /// and no `[terminal] focus`.
+    /// The sessions of a registry in a directory of the test's own, run as tmux sessions in memory, with no
+    /// `[terminal] focus`.
     pub(crate) struct Sessions {
         pub(crate) config: Config,
         pub(crate) registry: SessionFiles,
         pub(crate) pty: MockPtyBackend,
+        /// The repository that worktrees are made in.
+        pub(crate) git: Option<GitoxideBackend>,
+    }
+
+    /// There is no repository to make a worktree in.
+    pub(crate) fn in_no_repository() -> ClientIn<Sessions> {
+        Arc::new(|repository| Err(format!("no `{}` in this test", repository.display())))
+    }
+
+    fn ending(id: SessionId, caller: Option<api::Caller>) -> api::EndSession {
+        api::EndSession {
+            id,
+            caller,
+            worktree: None,
+        }
     }
 
     impl Context for Sessions {
@@ -594,7 +653,7 @@ pub(crate) mod tests {
         }
 
         fn git(&self) -> komrade_machine::Result<&GitoxideBackend, GitUnavailable> {
-            Err(GitUnavailable.into())
+            self.git.as_ref().ok_or_else(|| GitUnavailable.into())
         }
 
         fn sessions(&self) -> &SessionFiles {
@@ -609,12 +668,20 @@ pub(crate) mod tests {
             &self,
         ) -> komrade_machine::Result<WorktreeManager<'_, &GitoxideBackend>, WorktreesUnavailable>
         {
-            Err(WorktreesUnavailable.into())
+            let git = self.git.as_ref().ok_or(WorktreesUnavailable)?;
+            Ok(WorktreeManager::new(
+                git,
+                &self.config.worktree,
+                &self.config.branch,
+                None,
+            ))
         }
     }
 
+    type Machine = MachineSessions<Sessions, MemoryCheckouts>;
+
     /// The session [`SESSION`] in its worktree in `dir`, whose tmux session is [`TMUX`], alive when `pty` says so.
-    async fn machine(dir: &tempfile::TempDir, pty: MockPtyBackend) -> MachineSessions<Sessions> {
+    async fn machine(dir: &tempfile::TempDir, pty: MockPtyBackend) -> Machine {
         let worktree = dir.path().join("one");
         std::fs::create_dir(&worktree).unwrap();
         let registry = SessionFiles::open(dir.path().join("sessions")).unwrap();
@@ -631,8 +698,10 @@ pub(crate) mod tests {
             config: Config::default(),
             registry,
             pty,
+            git: None,
         };
-        MachineSessions::new(Arc::new(Client::new(context)))
+        let client = Arc::new(Client::new(context));
+        MachineSessions::new(client, in_no_repository(), MemoryCheckouts::default())
     }
 
     /// Opening the session `id` in the client that I used last.
@@ -646,7 +715,7 @@ pub(crate) mod tests {
     }
 
     /// The tmux sessions that a terminal was switched to.
-    fn switched(sessions: &MachineSessions<Sessions>) -> Vec<PtyName> {
+    fn switched(sessions: &Machine) -> Vec<PtyName> {
         sessions.client.pty().unwrap().switches()
     }
 
@@ -787,6 +856,7 @@ pub(crate) mod tests {
                 place: Some(workspace.clone()),
                 name: None,
                 prompt: Some("fix the login".to_owned()),
+                worktree: None,
             })
             .await
             .unwrap();
@@ -797,7 +867,10 @@ pub(crate) mod tests {
             })
             .await
             .unwrap();
-        let ended = sessions.end(started.id.clone(), None).await.unwrap();
+        let ended = sessions
+            .end(ending(started.id.clone(), None))
+            .await
+            .unwrap();
 
         assert_eq!(started.place, workspace);
         assert_eq!(started.prompt.as_deref(), Some("fix the login"));
@@ -970,7 +1043,7 @@ pub(crate) mod tests {
             let sessions = machine(&dir, MockPtyBackend::new().with_alive(TMUX)).await;
 
             let ended = sessions
-                .end(SessionId::from(SESSION), Some(in_session(inside)))
+                .end(ending(SessionId::from(SESSION), Some(in_session(inside))))
                 .await
                 .unwrap();
 
@@ -1038,6 +1111,7 @@ pub(crate) mod tests {
                 place: None,
                 name: None,
                 prompt: None,
+                worktree: None,
             })
             .await
             .unwrap();
@@ -1066,7 +1140,7 @@ pub(crate) mod tests {
         pty.fail_to_kill(&PtyName::from(TMUX));
         let id = || SessionId::from(SESSION);
 
-        let ended = sessions.end(id(), None).await;
+        let ended = sessions.end(ending(id(), None)).await;
         let after_ending = sessions.list().await.unwrap();
         std::fs::remove_dir(dir.path().join("one")).unwrap();
         let pruned = sessions.prune(vec![id()]).await;
@@ -1128,10 +1202,11 @@ pub(crate) mod tests {
                         place: None,
                         name: Some(name("notes")),
                         prompt: None,
+                        worktree: None,
                     });
                     tokio::time::timeout(soon, start).await.is_ok()
                 } else if change == "end" {
-                    let end = sessions.end(SessionId::from(SESSION), None);
+                    let end = sessions.end(ending(SessionId::from(SESSION), None));
                     tokio::time::timeout(soon, end).await.is_ok()
                 } else {
                     let rename = sessions.rename(api::RenameSession {
@@ -1201,6 +1276,7 @@ pub(crate) mod tests {
                 place: None,
                 name: None,
                 prompt: None,
+                worktree: None,
             })
             .await;
         let taken = sessions
@@ -1226,7 +1302,7 @@ pub(crate) mod tests {
         );
         assert_eq!(not_renamed, Err(api::RenameSessionError::UnknownSession));
         assert_eq!(
-            sessions.end(unknown(), None).await,
+            sessions.end(ending(unknown(), None)).await,
             Err(api::EndSessionError::UnknownSession)
         );
     }
