@@ -420,17 +420,20 @@ impl Arranged<'_, '_> {
         attachments
     }
 
-    /// The pull request that merged `change`, and whether it did so at the commit that the checkout of `stated` is at. An
-    /// open one says more.
+    /// The merged pull request of `change`, unless another one says more: see [`MergedBranch::current`]. With it whether
+    /// the checkout of `stated` is at a commit that was merged, by that one or another.
+    ///
+    /// [`MergedBranch::current`]: komrade_review::MergedBranch::current
     fn merged(&self, stated: &StatedRow, change: &ChangeId) -> Option<Attachment> {
         if self.pull_request(change).is_some() {
             return None;
         }
         let head = stated.head.as_ref()?;
         let of_branch = self.changes.merged(change)?;
-        let (merged, checkout) = match of_branch.at(&head.commit) {
-            Some(merged) => (merged, CheckoutAt::MergedCommit),
-            None => (of_branch.newest()?, CheckoutAt::AnotherCommit),
+        let merged = of_branch.current()?;
+        let checkout = match of_branch.at(&head.commit) {
+            Some(_) => CheckoutAt::MergedCommit,
+            None => CheckoutAt::AnotherCommit,
         };
         Some(Attachment::MergedPullRequest {
             number: merged.number,

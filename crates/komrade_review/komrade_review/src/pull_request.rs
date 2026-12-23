@@ -132,6 +132,17 @@ pub struct MergedDetails {
 pub struct MergedBranch {
     pub change: ChangeId,
     pub pull_requests: Vec<MergedPullRequest>,
+    /// The one from the branch that was not merged, when its forge named any.
+    pub unmerged: Option<Unmerged>,
+}
+
+/// A pull request that was not merged, next to the merged ones of its branch, whoever opened it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unmerged {
+    /// One is open.
+    Open,
+    /// None is open, and this is the newest one that was closed.
+    Closed(PullRequestNumber),
 }
 
 impl MergedBranch {
@@ -145,11 +156,15 @@ impl MergedBranch {
             .find(|pull_request| pull_request.head == *commit)
     }
 
-    /// The one that was merged last.
-    pub fn newest(&self) -> Option<&MergedPullRequest> {
-        self.pull_requests
-            .iter()
-            .max_by_key(|pull_request| (pull_request.at, pull_request.number))
+    /// The merged one that is the pull request of the branch, as the session picker has it: an open one is before any
+    /// other, and else it is the newest, by its number. `None` when that one was not merged.
+    pub fn current(&self) -> Option<&MergedPullRequest> {
+        let newest = self.pull_requests.iter().max_by_key(|it| it.number)?;
+        match self.unmerged {
+            Some(Unmerged::Open) => None,
+            Some(Unmerged::Closed(number)) if number > newest.number => None,
+            Some(Unmerged::Closed(_)) | None => Some(newest),
+        }
     }
 }
 

@@ -345,8 +345,10 @@ gmq
   One that is inside the directory of a workspace has a row beside it, `main/nested`.
 - **A row whose branch was merged names the merged pull request**: its number, its title, the branch it went into and its address.
   It says whether the worktree is at the commit that was merged or at another one, which can hold work that nobody merged.
-  Of several, it is the one that was merged at the commit of the worktree, and else the last one.
-  A row with an open pull request names that one alone.
+  Of several, it is the one with the highest number, and the worktree is at a merged commit when any of them was merged there.
+  As in the session picker, another pull request of the branch can say more: one that is open, whoever opened it, or one with a higher number that was closed and not merged.
+  Then the row names no merged one.
+  A pull request from a fork has its branch elsewhere, and counts for nothing here.
   Removing the worktree [asks about work](workspaces.md#removing-a-worktree) all the same.
 - **A workspace that is not finished says so in a badge**: `being made`, `being removed` or `not finished`.
 - **A workspace has one change for each branch of its stack, in each repository it touches.**
@@ -383,7 +385,7 @@ So the machine watches the files that git writes for them, **while someone follo
 
 | What I or an agent do | What the machine hears | What follows |
 |---|---|---|
-| Commit, rebase, or move a branch. | A file of `refs/heads` or `packed-refs` changed in the git directory of the clone. | The rows are read and stated again. |
+| Commit, rebase, or move a branch. | A file of `refs/heads` or `packed-refs` changed in the git directory of the clone. | That clone is read, and no other, and the rows are stated again. |
 | Check another branch out. | The `HEAD` of the clone or of the worktree changed. | The same. |
 | Make or remove a worktree by hand. | An entry of `worktrees` came or went in the git directory of the clone. | The same, and the workspaces [search](workspaces.md#how-a-worktree-is-found) their factories at once, when git has a worktree that they do not know, or they know one that is gone. |
 | Start, rename or end a session. | The daemon did it itself. | The rows are stated again. |
@@ -393,12 +395,19 @@ So the machine watches the files that git writes for them, **while someone follo
 - **The system says that a file changed**: nothing is asked again and again, and no working tree is watched.
 - **The watch is there before the branches are read**, so no commit falls between the two.
 - **A clone is watched at three places, however many worktrees it has**: its git directory, `refs/heads` in it and `worktrees` in it.
+- **A commit costs the read of one clone**, however many there are: its branches, and what its worktrees have checked out.
+  What was read of the others is kept.
+  A worktree that came or went, and anything that the system lost count of, has every clone read.
 - **What changes together is one change**: a rebase is stated once it has been still for half a second, and a long one every five seconds as it goes.
 - **A fetch of remote branches wakes nothing**, and neither does `git status`: they write no local branch and no `HEAD`.
 - **What komrade writes there itself states nothing twice**: reading writes nothing, and a worktree that it makes or removes is known from its workspace, so it leads to no search, and rows that are the same are not stated again.
 - **A watch can fail or miss something**: the system has a limit, loses count, or a disk goes and comes back.
   The log says so where the system does, and when it lost count everything is read again.
+  A place that the system would not watch is tried again with the next read of everything.
+  macOS gives a service room for the watch of seven clones, so the daemon raises its own limit of open files when it starts.
   Refresh is always a way to the truth: it relies on nothing that was heard.
+- **A read that fails is tried again**, ever later and at least every ten seconds, until it works.
+  The rows stay as they were meanwhile, and what woke them is not lost.
 - **Everything is read again once in ten seconds at most.**
   HQ asks for a refresh each time its window comes to the front, and with a hundred worktrees that can be a second of work.
   A refresh within those ten seconds is carried out when they are over, and several of them are one.
@@ -643,9 +652,13 @@ A round starts with one query, which asks for two lists, and for each pull reque
   What I opened is read first.
 - **A round reads everything again.**
   The feed holds nothing between two rounds: a pull request that left both lists, or that is not open any more, is not in the next delivery.
-- **After its delivery, a round asks what was merged**, unless it runs only because I select a row: from each branch that a checkout has, that has no open pull request, and that review knows of no merge of at the commit it is at.
-  One whose merge was kept without its title is asked after with them, until its forge has said it: review then says `MergeDescribed`.
-  They are asked by their names, 50 in one query, and the newest ten merged pull requests of each are read.
+- **After its delivery, a round asks what was merged**, unless it runs only because I select a row: from each branch that a checkout has, and that is on neither list.
+  A branch is left out once the forge answered for it since the daemon started, a merge is known at the commit its checkout is at, and none of its pull requests is open.
+  So one whose merge was kept from before is asked after once, and gets its title then when that was kept without it, unless its forge does not name it any more: review says `MergeDescribed` when it does.
+  Once I had a pull request open from it again, it is asked after again.
+  One that somebody else opens later from a branch that is left out is not heard of until the daemon starts again, or the checkout is at another commit.
+  They are asked by their names, 50 in one query, and the newest ten merged pull requests of each are read, with the numbers of ten open ones and of the newest ten that were closed and not merged.
+  Review says `UnmergedChanged` when that makes another one count.
   So a merge is found that happened while the daemon was off, or before komrade knew the branch.
   A merge that is older than those is not known, and nothing is ever taken for merged that was not found.
   A repository that is not there, or that my login cannot see, has no answer, and the other branches have theirs.
@@ -773,7 +786,7 @@ What a forge last said about the pull requests that concern me.
 | **Root** | `KnownPullRequests` |
 | **Identifier** | A `ForgeHost`: the host of the forge, in lowercase. |
 | **Entities** | None. |
-| **Value objects** | `PullRequestSummary` for every open pull request, the instant of the delivery, and how the last question ended. `KnownMerges` for each branch that a pull request was merged from: the merged ones, and since when no checkout has the branch. |
+| **Value objects** | `PullRequestSummary` for every open pull request, the instant of the delivery, and how the last question ended. `KnownMerges` for each branch that a pull request was merged from: the merged ones, whether one is open or was closed next to them, and since when no checkout has the branch. |
 | **Store** | `KnownPullRequestsStore`: load every root, save one root, remove one root. |
 
 Invariants:

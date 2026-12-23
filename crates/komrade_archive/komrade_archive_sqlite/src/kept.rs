@@ -10,7 +10,7 @@ use komrade_kernel::Repository;
 use komrade_review::{
     BranchName, ChangeId, Checks, CommitId, Concern, FeedError, FetchSource, ForgeHost, ForgeStack,
     KnownMerges, KnownPullRequests, MergedBranch, MergedDetails, MergedPullRequest,
-    PullRequestNumber, PullRequestSummary, SourceStatus,
+    PullRequestNumber, PullRequestSummary, SourceStatus, Unmerged,
 };
 use serde::{Deserialize, Serialize};
 
@@ -77,7 +77,39 @@ struct KeptMerges {
     repository: String,
     branch: String,
     pull_requests: Vec<KeptMerge>,
+    /// No key when there is none, and in what a build before it kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    unmerged: Option<KeptUnmerged>,
     gone_since: Option<DateTime<Utc>>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+enum KeptUnmerged {
+    Open,
+    Closed { number: u64 },
+}
+
+impl KeptUnmerged {
+    fn of(unmerged: Unmerged) -> Self {
+        match unmerged {
+            Unmerged::Open => Self::Open,
+            Unmerged::Closed(number) => Self::Closed {
+                number: number.get(),
+            },
+        }
+    }
+
+    fn into_unmerged(self) -> Result<Unmerged, KeptPartError> {
+        Ok(match self {
+            Self::Open => Unmerged::Open,
+            Self::Closed { number } => {
+                Unmerged::Closed(PullRequestNumber::new(number).or_raise(|| KeptPartError {
+                    part: "number of the closed one",
+                })?)
+            }
+        })
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -133,6 +165,7 @@ impl KeptMerges {
                     details: merged.details.as_ref().map(KeptMergeDetails::of),
                 })
                 .collect(),
+            unmerged: known.branch.unmerged.map(KeptUnmerged::of),
             gone_since: known.gone_since,
         }
     }
@@ -164,6 +197,7 @@ impl KeptMerges {
                     branch: BranchName::new(&self.branch).or_raise(not_valid("merged branch"))?,
                 },
                 pull_requests,
+                unmerged: self.unmerged.map(KeptUnmerged::into_unmerged).transpose()?,
             },
             gone_since: self.gone_since,
         })
@@ -487,6 +521,9 @@ mod tests {
                         details: None,
                     },
                 ],
+                unmerged: Some(Unmerged::Closed(
+                    PullRequestNumber::new(102).expect("a pull request number"),
+                )),
             },
             gone_since: Some(at(9, 0)),
         }]);
@@ -514,6 +551,7 @@ mod tests {
                         },
                         { "number": 103, "head": HEAD, "at": "2026-11-30T08:40:00Z" },
                     ],
+                    "unmerged": { "kind": "closed", "number": 102 },
                     "gone_since": "2026-11-30T09:00:00Z",
                 }],
             })

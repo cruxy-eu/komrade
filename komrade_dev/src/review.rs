@@ -6,7 +6,8 @@
 //! `widgets` has a row for `main`, and a stack: a worktree on `feat/auth`, the session on `feat/login`
 //! that was started from it, and under that session the worktree of an agent it started, on a pull request
 //! of someone else that asks for my review. Next to them are a fix whose checks still run, and a draft.
-//! `gadgets` has a worktree with no pull request, and a pull request with no worktree, which has an item of its own.
+//! `gadgets` has a worktree with no pull request, one whose branch was merged at the commit it is at, and a pull request
+//! with no worktree, which has an item of its own.
 //! Two rows have nothing attached at all.
 //!
 //! The clones are in memory too: they hold the head of each pull request of `widgets`, with a commit or two
@@ -22,7 +23,8 @@ use chrono::TimeZone;
 use komrade_kernel::{Repository, SessionId};
 use komrade_review::{
     BranchName, ChangeDiff, ChangeId, Checks, Commit, CommitId, CommitRange, Concern, FetchSource,
-    ForgeHost, PullRequestNumber, PullRequestSummary, SourceId, Timestamp,
+    ForgeHost, LocalHead, MergedDetails, MergedPullRequest, PullRequestNumber, PullRequestSummary,
+    SourceId, Timestamp,
 };
 use komrade_review_inbox::{Attachment, GroupId, RowId, RowsStated, StatedGroup, StatedRow};
 use komrade_review_memory::{MemoryClones, MemoryFeed, MemoryHead, MemoryRows};
@@ -83,9 +85,19 @@ struct Worktree {
     started_from: Option<&'static str>,
     /// The path of the worktree whose row this one is listed under.
     under: Option<&'static str>,
+    /// The pull request that merged its branch.
+    merged: Option<Merged>,
 }
 
-const WORKTREES: [Worktree; 7] = [
+/// One seeded pull request that was merged into `main`, with its head at the commit that its worktree is at.
+struct Merged {
+    number: u64,
+    title: &'static str,
+    /// The digit that the commit is made of.
+    commit: char,
+}
+
+const WORKTREES: [Worktree; 8] = [
     Worktree {
         path: "/dev/widgets/main",
         title: "main",
@@ -94,6 +106,7 @@ const WORKTREES: [Worktree; 7] = [
         session: None,
         started_from: None,
         under: None,
+        merged: None,
     },
     Worktree {
         path: "/dev/widgets/auth",
@@ -103,6 +116,7 @@ const WORKTREES: [Worktree; 7] = [
         session: None,
         started_from: None,
         under: None,
+        merged: None,
     },
     Worktree {
         path: "/dev/a1b2c3d4",
@@ -112,6 +126,7 @@ const WORKTREES: [Worktree; 7] = [
         session: Some(("a1b2c3d4", "widgets/login")),
         started_from: Some("feat/auth"),
         under: None,
+        merged: None,
     },
     Worktree {
         path: "/dev/widgets/remember-me",
@@ -121,6 +136,7 @@ const WORKTREES: [Worktree; 7] = [
         session: None,
         started_from: Some("feat/login"),
         under: Some("/dev/a1b2c3d4"),
+        merged: None,
     },
     Worktree {
         path: "/dev/e5f6a7b8",
@@ -130,6 +146,7 @@ const WORKTREES: [Worktree; 7] = [
         session: Some(("e5f6a7b8", "widgets/api-timeout")),
         started_from: Some("main"),
         under: None,
+        merged: None,
     },
     Worktree {
         path: "/dev/0099aabb",
@@ -139,6 +156,7 @@ const WORKTREES: [Worktree; 7] = [
         session: Some(("0099aabb", "widgets/cleanup")),
         started_from: Some("main"),
         under: None,
+        merged: None,
     },
     Worktree {
         path: "/dev/gadgets/scratch",
@@ -148,6 +166,21 @@ const WORKTREES: [Worktree; 7] = [
         session: None,
         started_from: None,
         under: None,
+        merged: None,
+    },
+    Worktree {
+        path: "/dev/gadgets/icons",
+        title: "icons",
+        repository: GADGETS,
+        branch: "feat/icons",
+        session: None,
+        started_from: Some("main"),
+        under: None,
+        merged: Some(Merged {
+            number: 3,
+            title: "Draw the icons",
+            commit: '7',
+        }),
     },
 ];
 
@@ -156,9 +189,46 @@ fn row_id(path: &str) -> RowId {
     RowId::new(&format!("worktree:{path}"))
 }
 
+impl Worktree {
+    fn change(&self) -> ChangeId {
+        ChangeId {
+            repository: self.repository.parse().expect("a repository"),
+            branch: BranchName::new(self.branch).expect("a branch name"),
+        }
+    }
+
+    /// The pull request that merged its branch, as the forge says it.
+    fn merged(&self) -> Option<MergedPullRequest> {
+        let merged = self.merged.as_ref()?;
+        Some(MergedPullRequest {
+            number: PullRequestNumber::new(merged.number).expect("a pull request number"),
+            head: commit(merged.commit),
+            at: seeded_at(),
+            details: Some(MergedDetails {
+                title: merged.title.to_owned(),
+                base: BranchName::new("main").expect("a branch name"),
+                url: format!("https://{}/pull/{}", self.repository, merged.number),
+            }),
+        })
+    }
+
+    /// The commit that it is at, when its seed says one. No clone is behind it.
+    fn head(&self) -> Option<LocalHead> {
+        Some(LocalHead {
+            commit: commit(self.merged.as_ref()?.commit),
+            at: seeded_at(),
+            source: FetchSource {
+                address: self.path.to_owned(),
+                head_ref: format!("refs/heads/{}", self.branch),
+            },
+        })
+    }
+}
+
 /// The row of a seeded worktree, in the group of its repository.
 fn worktree_row(worktree: &Worktree) -> StatedRow {
-    let repository: Repository = worktree.repository.parse().expect("a repository");
+    let change = worktree.change();
+    let repository = &change.repository;
     let project = format!("{}/{}", repository.owner(), repository.name());
     let mut attachments = vec![Attachment::Worktree {
         path: PathBuf::from(worktree.path),
@@ -168,10 +238,7 @@ fn worktree_row(worktree: &Worktree) -> StatedRow {
         name: name.to_owned(),
     }));
     attachments.push(Attachment::Branch {
-        change: ChangeId {
-            repository,
-            branch: BranchName::new(worktree.branch).expect("a branch name"),
-        },
+        change,
         base: worktree
             .started_from
             .map(|base| BranchName::new(base).expect("a branch name")),
@@ -183,6 +250,7 @@ fn worktree_row(worktree: &Worktree) -> StatedRow {
         }),
         parent: worktree.under.map(row_id),
         attachments,
+        head: worktree.head(),
         ..StatedRow::new(row_id(worktree.path), worktree.title)
     }
 }
@@ -342,6 +410,11 @@ impl DevReview {
     pub fn seeded(archive: DevArchive) -> Self {
         let forge = ForgeHost::new(FORGE).expect("a host");
         let feed = MemoryFeed::new(forge.clone(), SEEDS.iter().map(pull_request));
+        for worktree in &WORKTREES {
+            if let Some(merged) = worktree.merged() {
+                feed.merge(worktree.change(), merged);
+            }
+        }
         let seeds = MemoryRows::new(RowsStated {
             as_of: seeded_at(),
             rows: rows(),
@@ -427,9 +500,10 @@ fn seeded_at() -> Timestamp {
 #[cfg(test)]
 mod tests {
     use komrade_review::{
-        ChangeFiles, ChangeHead, Clones, Delivery, HeadToFetch, Input, Output, Review, ReviewConfig,
+        ChangeFiles, ChangeHead, Clones, Delivery, HeadToFetch, Input, MergedBranch, MergesFound,
+        Output, Review, ReviewConfig,
     };
-    use komrade_review_inbox::{InboxProjection, Row};
+    use komrade_review_inbox::{CheckoutAt, InboxProjection, Row};
 
     use super::*;
 
@@ -456,6 +530,17 @@ mod tests {
             Input::Delivered(Delivery {
                 host: forge,
                 pull_requests: SEEDS.iter().map(pull_request).collect(),
+            }),
+            Input::MergesFound(MergesFound {
+                host: ForgeHost::new(FORGE).unwrap(),
+                branches: WORKTREES
+                    .iter()
+                    .map(|worktree| MergedBranch {
+                        change: worktree.change(),
+                        pull_requests: worktree.merged().into_iter().collect(),
+                        unmerged: None,
+                    })
+                    .collect(),
             }),
         ];
         inbox.stated(&seeds, stated);
@@ -546,7 +631,10 @@ mod tests {
             listed,
             [
                 (None, vec!["This row has nothing attached"]),
-                (Some("acme/gadgets"), vec!["scratch", "Retry the upload"]),
+                (
+                    Some("acme/gadgets"),
+                    vec!["scratch", "icons", "Retry the upload"]
+                ),
                 (
                     Some("acme/widgets"),
                     vec![
@@ -559,6 +647,16 @@ mod tests {
                 ),
             ]
         );
+        let merged = groups[1].rows[1]
+            .attachments
+            .iter()
+            .find_map(|it| match it {
+                Attachment::MergedPullRequest {
+                    number, checkout, ..
+                } => Some((number.get(), *checkout)),
+                _ => None,
+            });
+        assert_eq!(merged, Some((3, CheckoutAt::MergedCommit)));
         let note = &groups[0].rows[0];
         assert_eq!(note.attachments, []);
         assert_eq!(titles(&note.children), ["and so has the row under it"]);

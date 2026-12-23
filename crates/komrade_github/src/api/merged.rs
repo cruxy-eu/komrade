@@ -25,7 +25,9 @@ pub(super) fn question(branches: &[HeadBranch]) -> Value {
         let _ = writeln!(
             fields,
             "  {}: repository(owner: $o{at}, name: $n{at}) {{ defaultBranchRef {{ name }} \
-             pullRequests(headRefName: $b{at}, {NEWEST}) {{ ...merged }} }}",
+             pullRequests(headRefName: $b{at}, {NEWEST}) {{ ...merged }} \
+             open: pullRequests(headRefName: $b{at}, {OPEN}) {{ ...other }} \
+             closed: pullRequests(headRefName: $b{at}, {CLOSED}) {{ ...other }} }}",
             alias(at)
         );
         variables.insert(format!("o{at}"), json!(branch.repository.owner));
@@ -33,7 +35,7 @@ pub(super) fn question(branches: &[HeadBranch]) -> Value {
         variables.insert(format!("b{at}"), json!(branch.branch));
     }
     json!({
-        "query": format!("query ({parameters}) {{\n{fields}}}\n{MERGED}"),
+        "query": format!("query ({parameters}) {{\n{fields}}}\n{MERGED}\n{OTHER}"),
         "variables": variables,
     })
 }
@@ -44,6 +46,11 @@ fn alias(at: usize) -> String {
 
 /// Which pull requests of a branch are read: a name such as `develop` can have had any number of them.
 const NEWEST: &str = "states: MERGED, first: 10, orderBy: { field: UPDATED_AT, direction: DESC }";
+
+/// Which others of a branch are read, to know whether one of them says more of the branch than a merged one.
+/// Several, because those of a fork are left out.
+const OPEN: &str = "states: OPEN, first: 10";
+const CLOSED: &str = "states: CLOSED, first: 10, orderBy: { field: CREATED_AT, direction: DESC }";
 
 /// What is read of each pull request.
 const MERGED: &str = "fragment merged on PullRequestConnection {
@@ -59,6 +66,14 @@ const MERGED: &str = "fragment merged on PullRequestConnection {
   }
 }";
 
+/// What is read of each one that was not merged.
+const OTHER: &str = "fragment other on PullRequestConnection {
+  nodes {
+    number
+    isCrossRepository
+  }
+}";
+
 /// The data of an answer: each branch by its alias, and `null` for one of a repository that is not there, or that the
 /// login may not read.
 pub(super) type Data = BTreeMap<String, Option<Repository>>;
@@ -67,7 +82,9 @@ pub(super) type Data = BTreeMap<String, Option<Repository>>;
 #[serde(rename_all = "camelCase")]
 pub(super) struct Repository {
     default_branch_ref: Option<Ref>,
-    pull_requests: PullRequests,
+    pull_requests: Nodes<Node>,
+    open: Nodes<Other>,
+    closed: Nodes<Other>,
 }
 
 #[derive(Deserialize)]
@@ -76,8 +93,22 @@ struct Ref {
 }
 
 #[derive(Deserialize)]
-struct PullRequests {
-    nodes: Option<Vec<Option<Node>>>,
+struct Nodes<T> {
+    nodes: Option<Vec<Option<T>>>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Other {
+    number: u64,
+    is_cross_repository: bool,
+}
+
+/// The numbers of `others` whose branch is in the repository itself.
+fn numbers(others: Nodes<Other>) -> Option<Vec<u64>> {
+    let others = others.nodes?.into_iter().flatten();
+    let own = others.filter(|other| !other.is_cross_repository);
+    Some(own.map(|other| other.number).collect())
 }
 
 #[derive(Deserialize)]
@@ -125,6 +156,8 @@ pub(super) fn merged(branches: &[HeadBranch], mut data: Data) -> Vec<MergedBranc
                 branch: branch.clone(),
                 default_branch: found.default_branch_ref.map(|found| found.name),
                 pull_requests,
+                open: numbers(found.open)?,
+                closed: numbers(found.closed)?,
             })
         })
         .collect()
@@ -155,6 +188,8 @@ mod tests {
 
         assert!(query.contains("branch0: repository(owner: $o0, name: $n0)"));
         assert!(query.contains("pullRequests(headRefName: $b1, states: MERGED, first: 10"));
+        assert!(query.contains("open: pullRequests(headRefName: $b1, states: OPEN"));
+        assert!(query.contains("closed: pullRequests(headRefName: $b1, states: CLOSED"));
         assert!(!query.contains("feature"));
         assert_eq!(query.matches('{').count(), query.matches('}').count());
         assert_eq!(
@@ -180,13 +215,17 @@ mod tests {
                 "url": "https://example.com/acme/widgets/pull/7",
             })
         };
+        let other = |number: u64, from_fork: bool| json!({ "number": number, "isCrossRepository": from_fork });
         let body = json!({
             "data": {
                 "branch0": { "defaultBranchRef": { "name": "main" }, "pullRequests": { "nodes": [
                     node(7, "MERGED", false), node(6, "MERGED", true), node(5, "CLOSED", false), null,
+                ] }, "open": { "nodes": [other(9, true), other(8, false)] }, "closed": { "nodes": [
+                    other(5, false), null,
                 ] } },
                 "branch1": null,
-                "branch2": { "defaultBranchRef": null, "pullRequests": { "nodes": [] } },
+                "branch2": { "defaultBranchRef": null, "pullRequests": { "nodes": [] },
+                    "open": { "nodes": [] }, "closed": { "nodes": [] } },
             },
             "errors": [{
                 "type": "NOT_FOUND",
@@ -219,11 +258,15 @@ mod tests {
                         base: "main".into(),
                         url: "https://example.com/acme/widgets/pull/7".into(),
                     }],
+                    open: vec![8],
+                    closed: vec![5],
                 },
                 MergedBranch {
                     branch: branch("two"),
                     default_branch: None,
                     pull_requests: Vec::new(),
+                    open: Vec::new(),
+                    closed: Vec::new(),
                 },
             ]
         );

@@ -40,6 +40,8 @@ pub(crate) struct Learned {
     pub(crate) merged: Vec<MergedPullRequest>,
     /// The ones that were held, and have their details now.
     pub(crate) described: Vec<PullRequestNumber>,
+    /// Another one that was not merged is next to those that were held.
+    pub(crate) is_next_to_another: bool,
 }
 
 impl KnownPullRequests {
@@ -102,11 +104,11 @@ impl KnownPullRequests {
         if ForgeHost::of(&branch.change.repository) != self.host {
             return Learned::default();
         }
-        let mut held = self
-            .merges
-            .remove(&branch.change)
-            .map(|known| known.branch.pull_requests)
-            .unwrap_or_default();
+        let before = self.merges.remove(&branch.change).map(|it| it.branch);
+        let is_next_to_another = before
+            .as_ref()
+            .is_some_and(|it| it.unmerged != branch.unmerged);
+        let mut held = before.map(|it| it.pull_requests).unwrap_or_default();
         let mut described = Vec::new();
         for merged in held.iter_mut().filter(|it| it.details.is_none()) {
             let same = branch
@@ -139,12 +141,17 @@ impl KnownPullRequests {
                     branch: MergedBranch {
                         change: branch.change,
                         pull_requests: kept,
+                        unmerged: branch.unmerged,
                     },
                     gone_since: None,
                 },
             );
         }
-        Learned { merged, described }
+        Learned {
+            merged,
+            described,
+            is_next_to_another,
+        }
     }
 
     /// Checkouts have `branches`, and no other: notes since when each other one is gone, and lets go of what was

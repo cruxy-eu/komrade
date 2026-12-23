@@ -654,6 +654,7 @@ async fn a_merge_that_the_forge_tells_is_an_event_and_is_known_to_the_next_run()
     let known = [MergedBranch {
         change: change.clone(),
         pull_requests: vec![merged.clone()],
+        unmerged: None,
     }];
     assert_eq!(
         told,

@@ -446,6 +446,8 @@ mod tests {
                 base: "main".into(),
                 url: "https://github.com/acme/widgets/pull/5".into(),
             }],
+            open: Vec::new(),
+            closed: Vec::new(),
         }]));
 
         let merged = feed.merged_from(login_form()).await.unwrap();

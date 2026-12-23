@@ -335,6 +335,7 @@ fn route(event: FeatureEvent, mounted: &Mounted) {
             | ReviewEvent::PullRequestChanged { .. }
             | ReviewEvent::PullRequestMerged { .. }
             | ReviewEvent::MergeDescribed { .. }
+            | ReviewEvent::UnmergedChanged { .. }
             | ReviewEvent::BaseChanged { .. }
             | ReviewEvent::ChangeLeft { .. }
             | ReviewEvent::ForgeStatusChanged { .. }

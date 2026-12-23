@@ -132,6 +132,10 @@ pub struct MergedBranch {
     /// The default branch of its repository, when it has one.
     pub default_branch: Option<String>,
     pub pull_requests: Vec<MergedPullRequest>,
+    /// The numbers of the open ones from the branch.
+    pub open: Vec<u64>,
+    /// The numbers of the newest ones that were closed and not merged.
+    pub closed: Vec<u64>,
 }
 
 /// One pull request that was merged.

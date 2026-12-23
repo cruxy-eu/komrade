@@ -319,6 +319,7 @@ A machine searches the directories of its factories for worktrees, and tells the
   That goes for a checkout that git cannot read too.
 - **What komrade makes or removes meanwhile counts.**
   A search that ran while a clone or a worktree came or went is done again, and what it found is left out.
+  So is one that ran when I refreshed the inbox, or when git had a worktree that is not known: it may have passed that one.
 - **Five minutes is no setting.**
 
 ### The primary workspace

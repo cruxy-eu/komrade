@@ -3,7 +3,7 @@
 use komrade_github::{HeadBranch, RepositoryName};
 use komrade_review::{
     BranchName, ChangeId, CommitId, ForgeHost, MergedBranch, MergedDetails, MergedPullRequest,
-    PullRequestNumber,
+    PullRequestNumber, Unmerged,
 };
 
 /// The branch of `change`, as GitHub names it.
@@ -50,11 +50,18 @@ pub(crate) fn merged_branch(
             })
         })
         .collect::<Option<_>>()?;
+    let newest_closed = found.closed.iter().max();
+    let unmerged = match newest_closed {
+        _ if !found.open.is_empty() => Some(Unmerged::Open),
+        Some(number) => Some(Unmerged::Closed(PullRequestNumber::new(*number).ok()?)),
+        None => None,
+    };
     Some(MergedBranch {
         change: ChangeId {
             repository: format!("{host}/{}", found.branch.repository).parse().ok()?,
             branch: BranchName::new(&found.branch.branch).ok()?,
         },
         pull_requests,
+        unmerged,
     })
 }
