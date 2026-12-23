@@ -438,9 +438,7 @@ mod tests {
     }
 
     fn git(directory: &Path, args: &[&str]) {
-        let who = ["-c", "user.name=Me", "-c", "user.email=me@example.com"];
         let ran = std::process::Command::new("git")
-            .args(who)
             .args(args)
             .current_dir(directory)
             .output()
@@ -448,12 +446,15 @@ mod tests {
         assert!(ran.status.success(), "{ran:?}");
     }
 
-    /// A repository with one commit, at `main` in the directory.
+    /// A repository with one commit, at `main` in the directory. It says who I am itself, as making a branch asks for
+    /// that and a machine need not know it.
     fn repository(directory: &Path) -> PathBuf {
         let main = directory.canonicalize().unwrap().join("main");
         std::fs::create_dir_all(main.join("src")).unwrap();
         std::fs::write(main.join("src/lib.rs"), "").unwrap();
         git(&main, &["init", "--quiet"]);
+        git(&main, &["config", "user.name", "Me"]);
+        git(&main, &["config", "user.email", "me@example.com"]);
         git(&main, &["add", "."]);
         git(&main, &["commit", "--quiet", "-m", "one"]);
         main
@@ -561,13 +562,13 @@ mod tests {
         let worktree = started.directory.clone();
         let origin = "git@example.com:acme/widgets.git";
         git(&worktree, &["remote", "add", "origin", origin]);
-        let merge = |head: &str| {
+        let merge = |number: u64, head: &str| {
             let change = ChangeId {
                 repository: "example.com/acme/widgets".parse().unwrap(),
                 branch: "login".parse().unwrap(),
             };
             let merged = MergedPullRequest {
-                number: PullRequestNumber::new(12).unwrap(),
+                number: PullRequestNumber::new(number).unwrap(),
                 head: CommitId::new(head).unwrap(),
                 at: nine(),
             };
@@ -579,9 +580,9 @@ mod tests {
         };
 
         let not_merged = lost().await;
-        merge(&"e".repeat(40));
+        merge(12, &"e".repeat(40));
         let merged_elsewhere = lost().await;
-        merge(&head_of(&worktree));
+        merge(13, &head_of(&worktree));
         std::fs::write(worktree.join("notes"), "").unwrap();
         let with_a_file = lost().await;
         std::fs::remove_file(worktree.join("notes")).unwrap();

@@ -480,7 +480,12 @@ fn a_factory_goes_once_no_workspace_is_left_in_it() {
         }
     );
     let said = with_two.to_string();
-    for named in ["`komrade/fix-inbox`", "`komrade/0.19/authz`", "no command"] {
+    for named in [
+        "`komrade/fix-inbox`",
+        "`komrade/0.19/authz`",
+        "`komrade workspace archive`",
+        "`komrade workspace rm`",
+    ] {
         assert!(said.contains(named), "{said}");
     }
     assert_eq!(
