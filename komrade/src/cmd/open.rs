@@ -87,7 +87,8 @@ pub async fn open(args: OpenArgs) -> Result<(), CmdError> {
                 )));
             }
             Refusal::NotShown {
-                how: Show::Switch, ..
+                how: Show::Switch | Show::SwitchClient { .. },
+                ..
             } => {
                 bail!(CmdError::failed("Failed to switch to the session"));
             }

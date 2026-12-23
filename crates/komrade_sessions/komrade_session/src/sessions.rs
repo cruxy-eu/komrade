@@ -12,8 +12,8 @@ use chrono::{DateTime, FixedOffset, Utc};
 use komrade_kernel::{SessionId, SessionName, WorkspaceAddress};
 
 use crate::contracts::{
-    EndTerminalError, RenameTerminalError, Runs, SessionStoreError, Show, ShowTerminalError,
-    StartTerminal, StartTerminalError,
+    EndTerminalError, LiveTerminal, RenameTerminalError, Runs, SessionStoreError, Show,
+    ShowTerminalError, StartTerminal, StartTerminalError, TerminalWindow,
 };
 use crate::lobby::{Bulletin, Lobby};
 use crate::matcher::SessionMatch;
@@ -53,8 +53,8 @@ pub struct Sight {
 /// The terminals that are alive, as far as the machine could list them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LiveTerminals {
-    /// These, and no others, each with the directory it was started for.
-    Listed(BTreeMap<TerminalName, PathBuf>),
+    /// These, and no others.
+    Listed(BTreeMap<TerminalName, LiveTerminal>),
     /// They could not be listed: whether one is alive is not known.
     NotListed { reason: String },
 }
@@ -129,8 +129,12 @@ pub enum Input {
 pub enum Request {
     /// Show the one session that `query` matches, starting its terminal again first when it is down.
     Open { query: String, how: Show },
+    /// Start the terminal of the session `id` again when it is down, and then show it, or not at all.
+    OpenSession { id: SessionId, show: Option<Show> },
+    /// Show the terminal `name`, whoever started it.
+    OpenTerminal { name: TerminalName, how: Show },
     /// Start a session in a directory.
-    Start(StartSession),
+    Start(Box<StartSession>),
     /// Give a session another name in its place, and its terminal the name that follows.
     Rename { id: SessionId, name: SessionName },
     /// End a session: forget it, and end its terminal last.
@@ -256,6 +260,7 @@ pub struct EnterLobby {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Answer {
     Opened(Result<Opened, OpenSessionError>),
+    TerminalOpened(Result<(), OpenTerminalError>),
     Started(Result<Session, StartSessionError>),
     Renamed(Result<Session, RenameSessionError>),
     Ended(Result<Session, EndSessionError>),
@@ -278,9 +283,9 @@ pub enum RefusedRequest {
 /// A session that was opened, and how.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Opened {
-    /// Its terminal ran, and is shown.
+    /// Its terminal ran, and is shown when that was asked.
     Shown { session: Session },
-    /// Its terminal was down, and was started again before it was shown.
+    /// Its terminal was down, and was started again first.
     Restarted { session: Session },
 }
 
@@ -318,13 +323,15 @@ pub enum TerminalState {
     Unknown,
 }
 
-/// A terminal that I started by hand in the directory of a workspace, or of a Komrade: a session there, of which
-/// nothing is kept. It is named as its terminal is.
+/// A terminal that I started by hand, of which nothing is kept. It is named as its terminal is.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FoundTerminal {
     pub terminal: TerminalName,
     pub directory: PathBuf,
+    /// Whose its directory is. One in no workspace and in no home of a Komrade is [`Place::Free`].
     pub place: Place,
+    pub attached: bool,
+    pub windows: Vec<TerminalWindow>,
 }
 
 /// Why no one session matches a query.
@@ -359,6 +366,17 @@ pub enum OpenSessionError {
         how: Show,
         reason: String,
     },
+}
+
+/// Why a terminal was not shown.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum OpenTerminalError {
+    #[error("no terminal is called `{name}`")]
+    NotThere { name: TerminalName },
+    #[error("whether the terminal `{name}` runs is not known: {reason}")]
+    TerminalsNotListed { name: TerminalName, reason: String },
+    #[error("the terminal `{name}` could not be shown: {reason}")]
+    NotShown { name: TerminalName, reason: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -504,6 +522,9 @@ struct Pending {
 enum About {
     Open {
         opened: Opened,
+    },
+    OpenTerminal {
+        name: TerminalName,
     },
     Start {
         session: Session,
@@ -690,7 +711,7 @@ impl Sessions {
         )
     }
 
-    /// The terminals that I started by hand in the directory of a workspace, or of a Komrade, by name.
+    /// The terminals that I started by hand, by name. The lobby is none.
     ///
     /// `None` when the terminals could not be listed: that says nothing of what runs.
     pub fn found(&self) -> Option<Vec<FoundTerminal>> {
@@ -700,13 +721,12 @@ impl Sessions {
         let found = live
             .iter()
             .filter(|(name, _)| **name != Lobby::name() && self.of_terminal(name).is_none())
-            .filter_map(|(name, directory)| match self.place_at(directory) {
-                Place::Free => None,
-                place => Some(FoundTerminal {
-                    terminal: name.clone(),
-                    directory: directory.clone(),
-                    place,
-                }),
+            .map(|(name, terminal)| FoundTerminal {
+                terminal: name.clone(),
+                directory: terminal.directory.clone(),
+                place: self.place_at(&terminal.directory),
+                attached: terminal.attached,
+                windows: terminal.windows.clone(),
             })
             .collect();
         Some(found)
@@ -794,8 +814,22 @@ impl Sessions {
             }];
         }
         let planned = match request {
-            Request::Open { query, how } => self.open(&query, how),
-            Request::Start(start) => self.start(start, now),
+            Request::Open { query, how } => match self.find(&query) {
+                Ok(session) => self.open(session.clone(), Some(how)),
+                Err(error) => {
+                    Plan::answer(Answer::Opened(Err(OpenSessionError::Unmatched { error })))
+                }
+            },
+            Request::OpenSession { id, show } => match self.record(&id) {
+                Some(session) => self.open(session.clone(), show),
+                None => Plan::answer(Answer::Opened(Err(OpenSessionError::Unmatched {
+                    error: FindSessionError::NotFound {
+                        query: id.to_string(),
+                    },
+                }))),
+            },
+            Request::OpenTerminal { name, how } => self.open_terminal(name, how),
+            Request::Start(start) => self.start(*start, now),
             Request::Rename { id, name } => self.rename(&id, name),
             Request::End { id, caller } => self.end(&id, &caller),
             Request::Forget { ids } => self.forget(&ids),
@@ -815,13 +849,7 @@ impl Sessions {
         }
     }
 
-    fn open(&self, query: &str, how: Show) -> Plan {
-        let session = match self.find(query) {
-            Ok(session) => session.clone(),
-            Err(error) => {
-                return Plan::answer(Answer::Opened(Err(OpenSessionError::Unmatched { error })));
-            }
-        };
+    fn open(&self, session: Session, show: Option<Show>) -> Plan {
         let name = session.terminal();
         match self.state_of(&session) {
             TerminalState::Gone => Plan::answer(Answer::Opened(Err(OpenSessionError::Gone {
@@ -839,7 +867,7 @@ impl Sessions {
                 About::Open {
                     opened: Opened::Shown { session },
                 },
-                [Step::Show(name, how)],
+                show.map(|how| Step::Show(name, how)),
             )),
             TerminalState::Down => {
                 let restarted = self.restarted(session);
@@ -857,9 +885,25 @@ impl Sessions {
                             runs: Runs::Shell,
                         }),
                         Step::Save(restarted),
-                        Step::Show(name, how),
-                    ],
+                    ]
+                    .into_iter()
+                    .chain(show.map(|how| Step::Show(name, how))),
                 ))
+            }
+        }
+    }
+
+    fn open_terminal(&self, name: TerminalName, how: Show) -> Plan {
+        let refused = |error| Plan::answer(Answer::TerminalOpened(Err(error)));
+        match self.live.knows(&name) {
+            Some(true) => Plan::steps(Pending::of(
+                About::OpenTerminal { name: name.clone() },
+                [Step::Show(name, how)],
+            )),
+            Some(false) => refused(OpenTerminalError::NotThere { name }),
+            None => {
+                let reason = self.not_listed().unwrap_or_default();
+                refused(OpenTerminalError::TerminalsNotListed { name, reason })
             }
         }
     }
@@ -1233,14 +1277,17 @@ impl Sessions {
             Step::Remove(session) => self.records.retain(|kept| kept.id != session.id),
             Step::Start(start) => {
                 if let LiveTerminals::Listed(live) = &mut self.live {
-                    live.insert(start.name.clone(), start.directory.clone());
+                    live.insert(
+                        start.name.clone(),
+                        LiveTerminal::started_in(&start.directory),
+                    );
                 }
             }
             Step::Rename { from, to } => {
                 if let LiveTerminals::Listed(live) = &mut self.live
-                    && let Some(directory) = live.remove(from)
+                    && let Some(terminal) = live.remove(from)
                 {
-                    live.insert(to.clone(), directory);
+                    live.insert(to.clone(), terminal);
                 }
             }
             Step::End(name) => {
@@ -1341,7 +1388,7 @@ impl Step {
             Step::Show(name, how) => Output::Show {
                 ticket,
                 name: name.clone(),
-                how: *how,
+                how: how.clone(),
             },
             Step::Rename { from, to } => Output::Rename {
                 ticket,
@@ -1379,6 +1426,7 @@ impl About {
         let answer = |answer| Output::Answer { ticket, answer };
         match self {
             About::Open { opened } => vec![answer(Answer::Opened(Ok(opened)))],
+            About::OpenTerminal { .. } => vec![answer(Answer::TerminalOpened(Ok(())))],
             About::Start { session } => vec![
                 Output::Event(SessionsEvent::SessionStarted {
                     session: session.clone(),
@@ -1427,9 +1475,14 @@ impl About {
             (About::Open { .. }, Step::Show(name, how)) => {
                 vec![answer(Answer::Opened(Err(OpenSessionError::NotShown {
                     name: name.clone(),
-                    how: *how,
+                    how: how.clone(),
                     reason,
                 })))]
+            }
+            (About::OpenTerminal { name }, _) => {
+                vec![answer(Answer::TerminalOpened(Err(
+                    OpenTerminalError::NotShown { name, reason },
+                )))]
             }
             (About::Open { opened }, Step::Save(_)) => {
                 vec![answer(Answer::Opened(Err(

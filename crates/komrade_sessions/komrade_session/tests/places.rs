@@ -7,9 +7,9 @@ use chrono::{DateTime, Utc};
 use komrade_kernel::{Address, WorkspaceAddress};
 use komrade_session::{
     Answer, Called, EndAllError, EndTerminalError, FoundTerminal, Input, KeepPlacesError,
-    LiveTerminals, Output, Place, PlaceNotKept, RenameSessionError, RenameTerminalError, Request,
-    Runs, Session, SessionName, SessionStoreError, Sessions, Show, Sight, StartSession,
-    StartTerminal, TerminalName, TerminalState, Ticket,
+    LiveTerminal, LiveTerminals, Output, Place, PlaceNotKept, RenameSessionError,
+    RenameTerminalError, Request, Runs, Session, SessionName, SessionStoreError, Sessions, Show,
+    Sight, StartSession, StartTerminal, TerminalName, TerminalState, TerminalWindow, Ticket,
 };
 
 const TICKET: Ticket = Ticket(1);
@@ -61,7 +61,9 @@ fn sessions(records: &[Session], live: &[(&str, &str)]) -> Sessions {
             sight: Sight {
                 live: LiveTerminals::Listed(
                     live.iter()
-                        .map(|(name, directory)| (terminal(name), PathBuf::from(directory)))
+                        .map(|(name, directory)| {
+                            (terminal(name), LiveTerminal::started_in(directory))
+                        })
                         .collect(),
                 ),
                 ..Sight::default()
@@ -125,7 +127,7 @@ fn answered(sessions: &mut Sessions, outputs: Vec<Output>) -> Answer {
 }
 
 fn start(id: &str, place: Place, called: Option<&str>) -> Request {
-    Request::Start(StartSession {
+    Request::Start(Box::new(StartSession {
         id: id.into(),
         called: Called::In {
             place,
@@ -138,7 +140,7 @@ fn start(id: &str, place: Place, called: Option<&str>) -> Request {
         source_branch: None,
         owner: None,
         show: None,
-    })
+    }))
 }
 
 fn started(sessions: &mut Sessions, request: Request) -> Session {
@@ -389,7 +391,7 @@ fn a_session_that_an_older_komrade_wrote_again_keeps_its_place_and_its_name() {
 }
 
 #[test]
-fn a_terminal_that_i_started_in_a_workspace_is_found_there_and_no_other() {
+fn a_terminal_that_i_started_is_found_with_whose_directory_it_is_in_and_the_lobby_is_not() {
     let mut sessions = sessions(
         &[session(ID, "fix-inbox")],
         &[
@@ -399,18 +401,60 @@ fn a_terminal_that_i_started_in_a_workspace_is_found_there_and_no_other() {
             ("komrade-lobby", WORKTREE),
         ],
     );
-    assert_eq!(sessions.found(), Some(Vec::new()));
+    let found = |name: &str, directory: &str, place| FoundTerminal {
+        terminal: terminal(name),
+        directory: PathBuf::from(directory),
+        place,
+        attached: false,
+        windows: Vec::new(),
+    };
+    let elsewhere = found("elsewhere", "/home/me", Place::Free);
+    assert_eq!(
+        sessions.found(),
+        Some(vec![
+            found("Scratch", WORKTREE, Place::Free),
+            elsewhere.clone(),
+        ])
+    );
 
     adopt(&mut sessions);
 
     assert_eq!(
         sessions.found(),
-        Some(vec![FoundTerminal {
-            terminal: terminal("Scratch"),
-            directory: PathBuf::from(WORKTREE),
-            place: workspace("komrade/fix-inbox"),
-        }])
+        Some(vec![
+            found("Scratch", WORKTREE, workspace("komrade/fix-inbox")),
+            elsewhere,
+        ])
     );
+}
+
+#[test]
+fn a_terminal_that_i_started_says_whether_a_client_shows_it_and_which_windows_it_has() {
+    let vim = TerminalWindow {
+        index: 1,
+        name: "vim".to_owned(),
+        active: true,
+    };
+    let mut sessions = sessions(&[], &[]);
+    let notes = LiveTerminal {
+        directory: PathBuf::from("/home/me"),
+        attached: true,
+        windows: vec![vim.clone()],
+    };
+    sessions.handle(
+        Input::Seen {
+            sight: Sight {
+                live: LiveTerminals::Listed([(terminal("notes"), notes)].into()),
+                ..Sight::default()
+            },
+        },
+        now(),
+    );
+
+    let found = sessions.found().expect("listed");
+
+    assert!(found[0].attached);
+    assert_eq!(found[0].windows, [vim]);
 }
 
 #[test]

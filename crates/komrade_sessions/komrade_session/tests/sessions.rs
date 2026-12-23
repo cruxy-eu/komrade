@@ -5,11 +5,11 @@ use std::path::PathBuf;
 
 use chrono::{DateTime, FixedOffset, Utc};
 use komrade_session::{
-    Answer, Bulletin, Called, Caller, EndSessionError, EnterLobby, FindSessionError,
-    ForgetSessionsError, Input, LiveTerminals, Lobby, OpenSessionError, Opened, Output,
-    RefusedRequest, Request, Runs, Session, SessionStoreError, Sessions, SessionsEvent, Show,
-    ShowTerminalError, Sight, StartSession, StartSessionError, StartTerminal, StartTerminalError,
-    TerminalName, TerminalState, Ticket,
+    Answer, Bulletin, Called, Caller, ClientName, EndSessionError, EnterLobby, FindSessionError,
+    ForgetSessionsError, Input, LiveTerminal, LiveTerminals, Lobby, OpenSessionError,
+    OpenTerminalError, Opened, Output, RefusedRequest, Request, Runs, Session, SessionStoreError,
+    Sessions, SessionsEvent, Show, ShowTerminalError, Sight, StartSession, StartSessionError,
+    StartTerminal, StartTerminalError, TerminalName, TerminalState, Ticket,
 };
 
 const TICKET: Ticket = Ticket(1);
@@ -50,7 +50,7 @@ fn sessions(records: &[Session], live: &[&str], gone: &[&str]) -> Sessions {
             sight: Sight {
                 live: LiveTerminals::Listed(
                     live.iter()
-                        .map(|live| (name(live), PathBuf::from("/elsewhere")))
+                        .map(|live| (name(live), LiveTerminal::started_in("/elsewhere")))
                         .collect(),
                 ),
                 gone: gone.iter().map(PathBuf::from).collect(),
@@ -199,6 +199,162 @@ fn opening_a_session_that_is_down_starts_its_terminal_again_keeps_its_name_and_s
     assert_eq!(sessions.state_of(&restarted), TerminalState::Live);
 }
 
+fn open_by_id(id: &str, show: Option<Show>) -> Request {
+    Request::OpenSession {
+        id: id.into(),
+        show,
+    }
+}
+
+#[test]
+fn a_session_that_is_down_is_started_again_and_shown_to_nobody_when_nobody_asks_to_see_it() {
+    let fix = session("abc123", "fix-login");
+    let restarted = Session {
+        terminal: Some(name("fix-login")),
+        ..fix.clone()
+    };
+    let mut sessions = sessions(&[fix], &[], &[]);
+
+    assert_eq!(
+        ask(&mut sessions, open_by_id("abc123", None)),
+        [Output::Start {
+            ticket: TICKET,
+            start: StartTerminal {
+                name: name("fix-login"),
+                directory: PathBuf::from("/work/fix-login"),
+                runs: Runs::Shell,
+            },
+        }]
+    );
+    assert_eq!(
+        started(&mut sessions),
+        [Output::Save {
+            ticket: TICKET,
+            session: restarted.clone(),
+        }]
+    );
+    assert_eq!(
+        saved(&mut sessions),
+        [answer(Answer::Opened(Ok(Opened::Restarted {
+            session: restarted,
+        })))]
+    );
+}
+
+#[test]
+fn a_session_that_is_live_has_nothing_left_to_start() {
+    let fix = session("abc123", "fix-login");
+    let mut sessions = sessions(std::slice::from_ref(&fix), &["fix-login"], &[]);
+
+    assert_eq!(
+        ask(&mut sessions, open_by_id("abc123", None)),
+        [answer(Answer::Opened(Ok(Opened::Shown { session: fix })))]
+    );
+}
+
+#[test]
+fn a_session_is_opened_by_its_whole_id_alone_in_the_client_that_is_named() {
+    let fix = session("abc123", "fix-login");
+    let mut sessions = sessions(&[fix], &["fix-login"], &[]);
+    let how = Show::SwitchClient {
+        client: ClientName::new("/dev/ttys004"),
+    };
+
+    for query in ["abc", "fix-login"] {
+        assert_eq!(
+            ask(&mut sessions, open_by_id(query, Some(how.clone()))),
+            [answer(Answer::Opened(Err(OpenSessionError::Unmatched {
+                error: FindSessionError::NotFound {
+                    query: query.to_owned(),
+                },
+            })))]
+        );
+    }
+    assert_eq!(
+        ask(&mut sessions, open_by_id("abc123", Some(how.clone()))),
+        [Output::Show {
+            ticket: TICKET,
+            name: name("fix-login"),
+            how,
+        }]
+    );
+}
+
+fn open_terminal(terminal: &str) -> Request {
+    Request::OpenTerminal {
+        name: name(terminal),
+        how: Show::Switch,
+    }
+}
+
+#[test]
+fn a_terminal_that_no_session_has_is_shown() {
+    let mut sessions = sessions(&[], &["notes"], &[]);
+
+    assert_eq!(
+        ask(&mut sessions, open_terminal("notes")),
+        [Output::Show {
+            ticket: TICKET,
+            name: name("notes"),
+            how: Show::Switch,
+        }]
+    );
+    assert_eq!(
+        shown(&mut sessions),
+        [answer(Answer::TerminalOpened(Ok(())))]
+    );
+}
+
+#[test]
+fn a_terminal_that_is_not_there_or_not_known_to_be_or_not_shown_says_so() {
+    let mut sessions = sessions(&[], &["notes"], &[]);
+    let refused = |error| [answer(Answer::TerminalOpened(Err(error)))];
+
+    let not_there = ask(&mut sessions, open_terminal("gone"));
+    ask(&mut sessions, open_terminal("notes"));
+    let not_shown = sessions.handle(
+        Input::Shown {
+            ticket: TICKET,
+            result: Err(ShowTerminalError {
+                name: name("notes"),
+                reason: "no client".to_owned(),
+            }),
+        },
+        now(),
+    );
+    sessions.handle(
+        Input::Seen {
+            sight: Sight {
+                live: LiveTerminals::NotListed {
+                    reason: "tmux failed".to_owned(),
+                },
+                ..Sight::default()
+            },
+        },
+        now(),
+    );
+    let not_known = ask(&mut sessions, open_terminal("notes"));
+
+    assert_eq!(
+        not_there,
+        refused(OpenTerminalError::NotThere { name: name("gone") })
+    );
+    assert_eq!(
+        not_shown,
+        refused(OpenTerminalError::NotShown {
+            name: name("notes"),
+            reason: "no client".to_owned(),
+        })
+    );
+    assert_eq!(
+        not_known,
+        refused(OpenTerminalError::TerminalsNotListed {
+            name: name("notes"),
+            reason: "tmux failed".to_owned(),
+        })
+    );
+}
+
 #[test]
 fn a_session_whose_directory_is_gone_is_not_opened() {
     let fix = session("abc123", "fix-login");
@@ -305,7 +461,10 @@ fn starting_a_session_keeps_it_starts_its_terminal_and_shows_it() {
         .build();
 
     assert_eq!(
-        ask(&mut sessions, Request::Start(start("/other/fix-login"))),
+        ask(
+            &mut sessions,
+            Request::Start(Box::new(start("/other/fix-login")))
+        ),
         [Output::Save {
             ticket: TICKET,
             session: kept.clone(),
@@ -345,7 +504,10 @@ fn starting_a_session_keeps_it_starts_its_terminal_and_shows_it() {
 #[test]
 fn a_session_whose_terminal_does_not_start_stays_kept_and_says_so() {
     let mut sessions = sessions(&[], &[], &[]);
-    ask(&mut sessions, Request::Start(start("/work/fix-login")));
+    ask(
+        &mut sessions,
+        Request::Start(Box::new(start("/work/fix-login"))),
+    );
     saved(&mut sessions);
 
     let outputs = sessions.handle(
@@ -374,7 +536,10 @@ fn a_session_whose_terminal_does_not_start_stays_kept_and_says_so() {
 #[test]
 fn a_session_that_is_not_kept_starts_no_terminal() {
     let mut sessions = sessions(&[], &[], &[]);
-    ask(&mut sessions, Request::Start(start("/work/fix-login")));
+    ask(
+        &mut sessions,
+        Request::Start(Box::new(start("/work/fix-login"))),
+    );
 
     let outputs = sessions.handle(
         Input::Saved {
@@ -856,7 +1021,7 @@ fn a_session_is_not_opened_nor_started_while_the_terminals_cannot_be_listed() {
     let outputs = sessions.handle(
         Input::Asked {
             ticket: Ticket(2),
-            request: Request::Start(start("/work/other")),
+            request: Request::Start(Box::new(start("/work/other"))),
         },
         now(),
     );

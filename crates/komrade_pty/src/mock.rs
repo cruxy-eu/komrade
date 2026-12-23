@@ -1,6 +1,6 @@
 use crate::{
-    AliveError, AlivePty, AnnounceError, AttachError, ConnectError, KillError, Pty, PtyBackend,
-    PtyName, PtyWindow, RenameError, SpawnError, WindowError, WindowState,
+    AliveError, AlivePty, AliveWindow, AnnounceError, AttachError, ConnectError, KillError, Pty,
+    PtyBackend, PtyName, PtyWindow, RenameError, ScreenError, SpawnError, WindowError, WindowState,
 };
 use exn::{Result, bail};
 use std::collections::{HashMap, HashSet};
@@ -30,6 +30,10 @@ pub enum MockPtyCall {
     },
     SwitchTo {
         name: PtyName,
+    },
+    SwitchClient {
+        name: PtyName,
+        client: String,
     },
     SendClientsTo {
         name: PtyName,
@@ -73,6 +77,9 @@ struct Inner {
     dirs: HashMap<PathBuf, PtyName>,
     spawn_errors: HashSet<PtyName>,
     windows: HashMap<PtyName, Vec<PtyWindow>>,
+    screens: HashMap<PtyName, String>,
+    /// The terminal clients that a session can be shown in by name.
+    clients: HashSet<String>,
 }
 
 /// Mock PTY backend for testing.
@@ -103,6 +110,24 @@ impl MockPtyBackend {
         inner.alive.insert(name.clone());
         inner.dirs.insert(dir.into(), name);
         drop(inner);
+        self
+    }
+
+    /// Have the session called `name` show `screen`. Any other shows nothing.
+    pub fn with_screen(self, name: impl Into<PtyName>, screen: &str) -> Self {
+        let mut inner = self.inner.lock().unwrap();
+        inner.screens.insert(name.into(), screen.to_string());
+        drop(inner);
+        self
+    }
+
+    /// Have a terminal client called `client`, which a session can be shown in.
+    pub fn with_client(self, client: &str) -> Self {
+        self.inner
+            .lock()
+            .unwrap()
+            .clients
+            .insert(client.to_string());
         self
     }
 
@@ -147,6 +172,17 @@ impl MockPtyBackend {
             .into_iter()
             .filter_map(|c| match c {
                 MockPtyCall::SwitchTo { name } => Some(name),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The sessions that a client was switched to by name, each with that client.
+    pub fn switched_clients(&self) -> Vec<(PtyName, String)> {
+        self.calls()
+            .into_iter()
+            .filter_map(|c| match c {
+                MockPtyCall::SwitchClient { name, client } => Some((name, client)),
                 _ => None,
             })
             .collect()
@@ -278,6 +314,7 @@ impl PtyBackend for MockPtyBackend {
     }
 
     /// A session that was only marked alive belongs to no directory: its path is empty.
+    /// No client shows any, and the windows are those that were run in it.
     fn alive(&self) -> Result<Vec<AlivePty>, ConnectError> {
         let inner = self.inner.lock().unwrap();
         Ok(inner
@@ -291,6 +328,15 @@ impl PtyBackend for MockPtyBackend {
                     .find(|(_, of)| *of == name)
                     .map(|(directory, _)| directory.clone())
                     .unwrap_or_default(),
+                attached: false,
+                windows: (0..)
+                    .zip(inner.windows.get(name).into_iter().flatten())
+                    .map(|(index, window)| AliveWindow {
+                        index,
+                        name: window.name.clone(),
+                        active: index == 0,
+                    })
+                    .collect(),
             })
             .collect())
     }
@@ -335,6 +381,22 @@ impl Pty for MockPty {
             name: self.name.clone(),
         });
         Ok(())
+    }
+
+    fn switch_client(&self, client: &str) -> Result<(), AttachError> {
+        self.record(MockPtyCall::SwitchClient {
+            name: self.name.clone(),
+            client: client.to_string(),
+        });
+        if !self.inner.lock().unwrap().clients.contains(client) {
+            bail!(AttachError::Failed);
+        }
+        Ok(())
+    }
+
+    fn screen(&self) -> Result<String, ScreenError> {
+        let inner = self.inner.lock().unwrap();
+        Ok(inner.screens.get(&self.name).cloned().unwrap_or_default())
     }
 
     fn send_clients_to(&self, to: &PtyName) -> Result<(), AttachError> {
@@ -511,8 +573,21 @@ mod tests {
             [AlivePty {
                 name: PtyName::new("komrade/fix/claude"),
                 directory: PathBuf::from("/work/fix"),
+                attached: false,
+                windows: Vec::new(),
             }]
         );
+    }
+
+    #[test]
+    fn a_session_is_shown_in_a_client_that_is_there_and_in_no_other() {
+        let backend = MockPtyBackend::new()
+            .with_alive("notes")
+            .with_client("/dev/ttys004");
+        let pty = backend.connect(&PtyName::new("notes")).unwrap();
+
+        assert!(pty.switch_client("/dev/ttys004").is_ok());
+        assert!(pty.switch_client("/dev/ttys009").is_err());
     }
 
     #[test]

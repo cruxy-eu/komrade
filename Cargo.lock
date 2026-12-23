@@ -6731,6 +6731,7 @@ dependencies = [
 name = "komrade_sessions_api"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "komrade_control_api",
  "komrade_kernel",
  "serde",

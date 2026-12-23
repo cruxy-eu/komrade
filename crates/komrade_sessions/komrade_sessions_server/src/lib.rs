@@ -16,7 +16,7 @@
 //!
 //! The CLI and the session picker start and end sessions without the daemon, and so does anyone who types `tmux`.
 //! Nothing tells the daemon, so it looks while someone follows the live state: when they start,
-//! after each operation, and every [`LOOK_EVERY`]. What changed outside the daemon is seen that much later at
+//! after each operation but reading a terminal, and every [`LOOK_EVERY`]. What changed outside the daemon is seen that much later at
 //! most. When nobody follows it never looks, and no look counts as activity of the daemon.
 //! A look that finds nothing new publishes nothing, and one never starts before the one before it ended.
 //! What could not be read says nothing: when tmux cannot list its sessions, each state is unknown, and no session
@@ -39,9 +39,11 @@ use komrade_control_api::{Revision, RunId, Snapshot};
 use komrade_control_server::{FeatureServer, Publisher, Reply, SnapshotError};
 use komrade_kernel::SessionId;
 use komrade_sessions_api::{
-    EndSession, EndSessionError, OpenSession, OpenSessionError, Opened, Place, RenameSession,
-    RenameSessionError, Session, SessionList, SessionListChange, Sessions, SessionsOperation,
-    StartSession, StartSessionError, Terminal, WorkspaceAddress,
+    Caller, EndSession, EndSessionError, OpenSession, OpenSessionError, OpenTerminal,
+    OpenTerminalError, Opened, Place, PruneSessions, PruneSessionsError, Pruned, ReadTerminal,
+    ReadTerminalError, RenameSession, RenameSessionError, Screen, Session, SessionList,
+    SessionListChange, Sessions, SessionsOperation, StartSession, StartSessionError, StartTerminal,
+    StartTerminalError, StartedTerminal, Terminal, WorkspaceAddress,
 };
 use tokio::task::JoinHandle;
 
@@ -74,7 +76,7 @@ pub struct SessionsSeen {
     pub terminals: TerminalsSeen,
 }
 
-/// The terminals that are no session of komrade's, in the directory of a place.
+/// The terminals that are no session of komrade's.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum TerminalsSeen {
     Listed(Vec<Terminal>),
@@ -83,7 +85,12 @@ pub enum TerminalsSeen {
     NotListed,
 }
 
+/// Why a context that has no terminals does nothing with one.
+const NO_TERMINALS: &str = "these sessions have no terminals";
+
 /// The sessions of a machine, as the feature reaches them.
+///
+/// What it does with terminals has an answer here for a context whose sessions run nowhere: it refuses.
 pub trait SessionsContext: Send + Sync + 'static {
     /// The sessions as they are now.
     fn list(&self) -> impl Future<Output = Result<SessionsSeen, ListSessionsError>> + Send;
@@ -122,6 +129,87 @@ pub trait SessionsContext: Send + Sync + 'static {
     ///
     /// The case of [`EndSessionError`] that kept it from being ended.
     fn end(&self, id: SessionId) -> impl Future<Output = Result<Session, EndSessionError>> + Send;
+
+    /// The same, for `caller`: when they are in the terminal that ends, its clients go to the lobby first.
+    ///
+    /// A context that has no terminals has nobody in one, and [ends](Self::end) it.
+    ///
+    /// # Errors
+    ///
+    /// The case of [`EndSessionError`] that kept it from being ended.
+    fn end_from(
+        &self,
+        id: SessionId,
+        caller: Caller,
+    ) -> impl Future<Output = Result<Session, EndSessionError>> + Send {
+        let _ = caller;
+        self.end(id)
+    }
+
+    /// Forgets every session whose directory is gone, and returns them as they were.
+    ///
+    /// # Errors
+    ///
+    /// [`PruneSessionsError`] when one was not forgotten, with those that were.
+    fn prune(&self) -> impl Future<Output = Result<Pruned, PruneSessionsError>> + Send {
+        async {
+            Err(PruneSessionsError::NotPruned {
+                pruned: Vec::new(),
+                reason: NO_TERMINALS.to_owned(),
+            })
+        }
+    }
+
+    /// Starts the terminal of the session `id` again when it is gone. Nothing shows it.
+    ///
+    /// # Errors
+    ///
+    /// The case of [`StartTerminalError`] that kept it from running.
+    fn start_terminal(
+        &self,
+        id: SessionId,
+    ) -> impl Future<Output = Result<StartedTerminal, StartTerminalError>> + Send {
+        let _ = id;
+        async {
+            Err(StartTerminalError::NotStarted {
+                reason: NO_TERMINALS.to_owned(),
+            })
+        }
+    }
+
+    /// Shows a terminal in the client that is named, or else as [`open`](Self::open) does.
+    ///
+    /// # Errors
+    ///
+    /// The case of [`OpenTerminalError`] that kept it from being shown.
+    fn open_terminal(
+        &self,
+        open: OpenTerminal,
+    ) -> impl Future<Output = Result<Opened, OpenTerminalError>> + Send {
+        let _ = open;
+        async {
+            Err(OpenTerminalError::NotShown {
+                reason: NO_TERMINALS.to_owned(),
+            })
+        }
+    }
+
+    /// Reads what is on the screen of the terminal that is called `terminal`.
+    ///
+    /// # Errors
+    ///
+    /// The case of [`ReadTerminalError`] that kept it from being read.
+    fn read_terminal(
+        &self,
+        terminal: String,
+    ) -> impl Future<Output = Result<Screen, ReadTerminalError>> + Send {
+        let _ = terminal;
+        async {
+            Err(ReadTerminalError::NotRead {
+                reason: NO_TERMINALS.to_owned(),
+            })
+        }
+    }
 
     /// Takes whose each directory is, whole, in place of what was stated before: that of a workspace, or free, for a
     /// worktree in one that is not its own. A session that is in a workspace by its directory alone keeps that place.
@@ -319,8 +407,24 @@ impl<C: SessionsContext, T: Ticks> FeatureServer for SessionsServer<C, T> {
             SessionsOperation::RenameSession(rename) => {
                 Reply::of::<RenameSession>(context.rename(rename).await)
             }
-            SessionsOperation::EndSession(EndSession { id }) => {
-                Reply::of::<EndSession>(context.end(id).await)
+            SessionsOperation::EndSession(EndSession { id, caller }) => {
+                Reply::of::<EndSession>(match caller {
+                    Some(caller) => context.end_from(id, caller).await,
+                    None => context.end(id).await,
+                })
+            }
+            SessionsOperation::PruneSessions(PruneSessions {}) => {
+                Reply::of::<PruneSessions>(context.prune().await)
+            }
+            SessionsOperation::StartTerminal(StartTerminal { id }) => {
+                Reply::of::<StartTerminal>(context.start_terminal(id).await)
+            }
+            SessionsOperation::OpenTerminal(open) => {
+                Reply::of::<OpenTerminal>(context.open_terminal(open).await)
+            }
+            // It changes nothing, and whoever previews a terminal asks it again and again.
+            SessionsOperation::ReadTerminal(ReadTerminal { terminal }) => {
+                return Reply::of::<ReadTerminal>(context.read_terminal(terminal).await);
             }
         };
         self.shared.changed().await;

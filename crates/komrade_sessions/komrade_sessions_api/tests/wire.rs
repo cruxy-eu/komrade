@@ -5,9 +5,12 @@ use std::collections::BTreeSet;
 use komrade_control_api::{AnyOperation, Operation, OperationRequest};
 use komrade_kernel::{Address, SessionId, SessionName};
 use komrade_sessions_api::{
-    EndSession, EndSessionError, OpenSession, OpenSessionError, Opened, Place, RenameSession,
-    RenameSessionError, Session, SessionList, SessionListChange, SessionsOperation, StartSession,
-    StartSessionError, Terminal, TerminalState,
+    Caller, EndSession, EndSessionError, Lobby, OpenSession, OpenSessionError, OpenTerminal,
+    OpenTerminalError, Opened, Place, PruneSessions, PruneSessionsError, Pruned, ReadTerminal,
+    ReadTerminalError, RenameSession, RenameSessionError, Screen, Session, SessionList,
+    SessionListChange, SessionsOperation, StartSession, StartSessionError, StartTerminal,
+    StartTerminalError, StartedTerminal, Terminal, TerminalOf, TerminalOutcome, TerminalState,
+    Window,
 };
 use serde_json::json;
 
@@ -20,6 +23,10 @@ fn name(operation: &SessionsOperation) -> &'static str {
         SessionsOperation::OpenSession(_) => OpenSession::NAME,
         SessionsOperation::RenameSession(_) => RenameSession::NAME,
         SessionsOperation::EndSession(_) => EndSession::NAME,
+        SessionsOperation::PruneSessions(_) => PruneSessions::NAME,
+        SessionsOperation::StartTerminal(_) => StartTerminal::NAME,
+        SessionsOperation::OpenTerminal(_) => OpenTerminal::NAME,
+        SessionsOperation::ReadTerminal(_) => ReadTerminal::NAME,
     }
 }
 
@@ -59,7 +66,31 @@ fn every_operation_reads_as_its_variant_and_every_variant_is_named() {
         ),
         (
             EndSession::NAME,
-            serde_json::to_string(&OperationRequest::new(&EndSession { id: id() })),
+            serde_json::to_string(&OperationRequest::new(&EndSession {
+                id: id(),
+                caller: None,
+            })),
+        ),
+        (
+            PruneSessions::NAME,
+            serde_json::to_string(&OperationRequest::new(&PruneSessions {})),
+        ),
+        (
+            StartTerminal::NAME,
+            serde_json::to_string(&OperationRequest::new(&StartTerminal { id: id() })),
+        ),
+        (
+            OpenTerminal::NAME,
+            serde_json::to_string(&OperationRequest::new(&OpenTerminal {
+                of: TerminalOf::Session { id: id() },
+                client: None,
+            })),
+        ),
+        (
+            ReadTerminal::NAME,
+            serde_json::to_string(&OperationRequest::new(&ReadTerminal {
+                terminal: "notes".to_owned(),
+            })),
         ),
     ];
 
@@ -152,6 +183,7 @@ fn rename_session_and_end_session_name_the_session_by_its_id() {
     };
     let end = EndSession {
         id: SessionId::from(SESSION),
+        caller: None,
     };
 
     assert_eq!(
@@ -161,6 +193,90 @@ fn rename_session_and_end_session_name_the_session_by_its_id() {
     assert_eq!(
         serde_json::to_value(OperationRequest::new(&end)).unwrap(),
         json!({ "operation": "end-session", "id": SESSION })
+    );
+}
+
+#[test]
+fn end_session_says_where_the_caller_is_and_how_the_lobby_starts() {
+    let end = EndSession {
+        id: SessionId::from(SESSION),
+        caller: Some(Caller {
+            terminal: "komrade/fix-inbox/claude".to_owned(),
+            lobby: Lobby {
+                command: "komrade session pick".to_owned(),
+                directory: "/home/tom".into(),
+            },
+            now: "2026-12-23T09:15:00+01:00".parse().unwrap(),
+        }),
+    };
+
+    assert_eq!(
+        serde_json::to_value(OperationRequest::new(&end)).unwrap(),
+        json!({
+            "operation": "end-session",
+            "id": SESSION,
+            "caller": {
+                "terminal": "komrade/fix-inbox/claude",
+                "lobby": { "command": "komrade session pick", "directory": "/home/tom" },
+                "now": "2026-12-23T09:15:00+01:00",
+            },
+        })
+    );
+}
+
+#[test]
+fn open_terminal_names_a_session_or_a_tmux_session_and_the_client_when_there_is_one() {
+    let session = OpenTerminal {
+        of: TerminalOf::Session {
+            id: SessionId::from(SESSION),
+        },
+        client: Some("/dev/ttys004".to_owned()),
+    };
+    let by_hand = OpenTerminal {
+        of: TerminalOf::Terminal {
+            name: "notes".to_owned(),
+        },
+        client: None,
+    };
+
+    assert_eq!(
+        serde_json::to_value(OperationRequest::new(&session)).unwrap(),
+        json!({
+            "operation": "open-terminal",
+            "of": { "kind": "session", "id": SESSION },
+            "client": "/dev/ttys004",
+        })
+    );
+    assert_eq!(
+        serde_json::to_value(OperationRequest::new(&by_hand)).unwrap(),
+        json!({ "operation": "open-terminal", "of": { "kind": "terminal", "name": "notes" } })
+    );
+}
+
+#[test]
+fn starting_pruning_and_reading_answer_what_they_came_to() {
+    let session = list().sessions.remove(0);
+    let written = serde_json::to_value(&session).unwrap();
+
+    is_written_as(
+        StartedTerminal {
+            outcome: TerminalOutcome::Started,
+            session: session.clone(),
+        },
+        json!({ "outcome": "started", "session": written }),
+    );
+    is_written_as(TerminalOutcome::Ran, json!("ran"));
+    is_written_as(
+        Pruned {
+            sessions: vec![session],
+        },
+        json!({ "sessions": [written] }),
+    );
+    is_written_as(
+        Screen {
+            text: "$ ls\n".to_owned(),
+        },
+        json!({ "text": "$ ls\n" }),
     );
 }
 
@@ -211,6 +327,83 @@ fn every_other_error_is_named_by_its_error_key_and_says_what_it_is_about() {
     );
 }
 
+#[test]
+fn every_error_about_a_terminal_and_of_pruning_is_named_by_its_error_key() {
+    let reason = || "no server".to_owned();
+    let not_kept = || "komrade/fix-inbox/claude".to_owned();
+    let gone = json!({ "error": "directory-gone", "directory": "/gone" });
+    let started_not_kept = json!({
+        "error": "started-not-kept",
+        "terminal": "komrade/fix-inbox/claude",
+        "reason": "no server",
+    });
+    is_written_as(
+        PruneSessionsError::NotPruned {
+            pruned: vec![SessionId::from(SESSION)],
+            reason: reason(),
+        },
+        json!({ "error": "not-pruned", "pruned": [SESSION], "reason": "no server" }),
+    );
+    is_written_as(
+        StartTerminalError::UnknownSession,
+        json!({ "error": "unknown-session" }),
+    );
+    is_written_as(
+        StartTerminalError::DirectoryGone {
+            directory: "/gone".into(),
+        },
+        gone.clone(),
+    );
+    is_written_as(
+        StartTerminalError::NotStarted { reason: reason() },
+        json!({ "error": "not-started", "reason": "no server" }),
+    );
+    is_written_as(
+        StartTerminalError::StartedNotKept {
+            terminal: not_kept(),
+            reason: reason(),
+        },
+        started_not_kept.clone(),
+    );
+    is_written_as(
+        OpenTerminalError::UnknownSession,
+        json!({ "error": "unknown-session" }),
+    );
+    is_written_as(
+        OpenTerminalError::UnknownTerminal,
+        json!({ "error": "unknown-terminal" }),
+    );
+    is_written_as(
+        OpenTerminalError::DirectoryGone {
+            directory: "/gone".into(),
+        },
+        gone,
+    );
+    is_written_as(
+        OpenTerminalError::NotStarted { reason: reason() },
+        json!({ "error": "not-started", "reason": "no server" }),
+    );
+    is_written_as(
+        OpenTerminalError::StartedNotKept {
+            terminal: not_kept(),
+            reason: reason(),
+        },
+        started_not_kept,
+    );
+    is_written_as(
+        OpenTerminalError::NotShown { reason: reason() },
+        json!({ "error": "not-shown", "reason": "no server" }),
+    );
+    is_written_as(
+        ReadTerminalError::UnknownTerminal,
+        json!({ "error": "unknown-terminal" }),
+    );
+    is_written_as(
+        ReadTerminalError::NotRead { reason: reason() },
+        json!({ "error": "not-read", "reason": "no server" }),
+    );
+}
+
 fn list() -> SessionList {
     SessionList {
         sessions: vec![
@@ -221,6 +414,9 @@ fn list() -> SessionList {
                 terminal: "komrade/fix-inbox/claude".to_owned(),
                 state: TerminalState::Live,
                 directory: "/git/komrade/fix-inbox".into(),
+                branch: Some("fix/inbox".to_owned()),
+                prompt: Some("fix the inbox".to_owned()),
+                started_at: "2026-12-23T09:15:00Z".parse().unwrap(),
             },
             Session {
                 id: SessionId::from("e5f6a7b8"),
@@ -229,6 +425,9 @@ fn list() -> SessionList {
                 terminal: "Notes_2".to_owned(),
                 state: TerminalState::Down,
                 directory: "/home/tom/notes".into(),
+                branch: None,
+                prompt: None,
+                started_at: "2026-12-22T17:00:00Z".parse().unwrap(),
             },
         ],
         terminals: vec![Terminal {
@@ -237,6 +436,12 @@ fn list() -> SessionList {
                 komrade: "yuri".parse().unwrap(),
             },
             directory: "/home/tom/yuri".into(),
+            attached: true,
+            windows: vec![Window {
+                index: 1,
+                name: "vim".to_owned(),
+                active: true,
+            }],
         }],
     }
 }
@@ -254,6 +459,9 @@ fn the_list_says_where_each_session_lives_what_it_is_called_and_how_its_terminal
                     "terminal": "komrade/fix-inbox/claude",
                     "state": "live",
                     "directory": "/git/komrade/fix-inbox",
+                    "branch": "fix/inbox",
+                    "prompt": "fix the inbox",
+                    "started_at": "2026-12-23T09:15:00Z",
                 },
                 {
                     "id": "e5f6a7b8",
@@ -262,12 +470,15 @@ fn the_list_says_where_each_session_lives_what_it_is_called_and_how_its_terminal
                     "terminal": "Notes_2",
                     "state": "down",
                     "directory": "/home/tom/notes",
+                    "started_at": "2026-12-22T17:00:00Z",
                 },
             ],
             "terminals": [{
                 "name": "scratch",
                 "place": { "kind": "home", "komrade": "yuri" },
                 "directory": "/home/tom/yuri",
+                "attached": true,
+                "windows": [{ "index": 1, "name": "vim", "active": true }],
             }],
         }),
     );
@@ -298,7 +509,7 @@ fn a_change_says_what_one_part_of_the_list_is_now() {
     } = list();
     is_written_as(
         SessionListChange::SessionChanged {
-            session: sessions.remove(1),
+            session: Box::new(sessions.remove(1)),
         },
         json!({
             "change": "session-changed",
@@ -309,6 +520,7 @@ fn a_change_says_what_one_part_of_the_list_is_now() {
                 "terminal": "Notes_2",
                 "state": "down",
                 "directory": "/home/tom/notes",
+                "started_at": "2026-12-22T17:00:00Z",
             },
         }),
     );
@@ -326,6 +538,8 @@ fn a_change_says_what_one_part_of_the_list_is_now() {
                 "name": "scratch",
                 "place": { "kind": "home", "komrade": "yuri" },
                 "directory": "/home/tom/yuri",
+                "attached": true,
+                "windows": [{ "index": 1, "name": "vim", "active": true }],
             }],
         }),
     );

@@ -3,13 +3,12 @@
 //! [`PtyTerminals`] fills [`Terminals`] of `komrade_session`. It translates, and decides nothing.
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
 
-use komrade_pty::{Pty, PtyBackend, PtyName};
+use komrade_pty::{AlivePty, ConnectError, Pty, PtyBackend, PtyName};
 use komrade_session::{
-    AnnounceError, EndTerminalError, ListTerminalsError, RenameTerminalError, Runs,
-    SendClientsError, Show, ShowTerminalError, StartTerminal, StartTerminalError, TerminalName,
-    Terminals,
+    AnnounceError, EndTerminalError, ListTerminalsError, LiveTerminal, ReadTerminalError,
+    RenameTerminalError, Runs, SendClientsError, Show, ShowTerminalError, StartTerminal,
+    StartTerminalError, TerminalName, TerminalWindow, Terminals,
 };
 
 /// The terminals of a PTY backend, or none when the machine has no backend.
@@ -44,8 +43,25 @@ pub fn terminal_name(name: &PtyName) -> TerminalName {
     TerminalName::new(name.as_str())
 }
 
+/// A PTY session that is alive, as the sessions see it.
+fn live_terminal(pty: AlivePty) -> LiveTerminal {
+    LiveTerminal {
+        directory: pty.directory,
+        attached: pty.attached,
+        windows: pty
+            .windows
+            .into_iter()
+            .map(|window| TerminalWindow {
+                index: window.index,
+                name: window.name,
+                active: window.active,
+            })
+            .collect(),
+    }
+}
+
 impl<B: PtyBackend> Terminals for PtyTerminals<'_, B> {
-    async fn live(&self) -> Result<BTreeMap<TerminalName, PathBuf>, ListTerminalsError> {
+    async fn live(&self) -> Result<BTreeMap<TerminalName, LiveTerminal>, ListTerminalsError> {
         let Some(backend) = self.backend else {
             return Ok(BTreeMap::new());
         };
@@ -54,8 +70,25 @@ impl<B: PtyBackend> Terminals for PtyTerminals<'_, B> {
         })?;
         Ok(alive
             .into_iter()
-            .map(|pty| (terminal_name(&pty.name), pty.directory))
+            .map(|pty| (terminal_name(&pty.name), live_terminal(pty)))
             .collect())
+    }
+
+    async fn read(&self, name: &TerminalName) -> Result<String, ReadTerminalError> {
+        let not_read = |reason: String| ReadTerminalError::NotRead {
+            name: name.clone(),
+            reason,
+        };
+        let backend = self
+            .backend
+            .ok_or_else(|| not_read(NO_RUNTIME.to_owned()))?;
+        let pty = backend
+            .connect(&pty_name(name))
+            .map_err(|error| match *error {
+                ConnectError::NotFound => ReadTerminalError::NotThere { name: name.clone() },
+                _ => not_read(error.to_string()),
+            })?;
+        pty.screen().map_err(|error| not_read(error.to_string()))
     }
 
     async fn start(&self, start: &StartTerminal) -> Result<(), StartTerminalError> {
@@ -80,6 +113,7 @@ impl<B: PtyBackend> Terminals for PtyTerminals<'_, B> {
         let pty = self.pty(name).map_err(failed)?;
         let shown = match how {
             Show::Switch => pty.switch_to(),
+            Show::SwitchClient { client } => pty.switch_client(client.as_str()),
             Show::Attach => pty.attach(),
         };
         shown.map_err(|error| failed(error.to_string()))

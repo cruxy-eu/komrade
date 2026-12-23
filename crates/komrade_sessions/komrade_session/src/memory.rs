@@ -7,9 +7,9 @@ use std::sync::{Mutex, MutexGuard};
 use komrade_kernel::SessionId;
 
 use crate::contracts::{
-    AnnounceError, EndTerminalError, ListTerminalsError, RenameTerminalError, SendClientsError,
-    SessionStore, SessionStoreError, Show, ShowTerminalError, StartTerminal, StartTerminalError,
-    Terminals,
+    AnnounceError, EndTerminalError, ListTerminalsError, LiveTerminal, ReadTerminalError,
+    RenameTerminalError, SendClientsError, SessionStore, SessionStoreError, Show,
+    ShowTerminalError, StartTerminal, StartTerminalError, Terminals,
 };
 use crate::place::Place;
 use crate::session::Session;
@@ -94,7 +94,7 @@ pub struct MemoryTerminals {
 
 #[derive(Debug, Default)]
 struct State {
-    live: BTreeMap<TerminalName, PathBuf>,
+    live: BTreeMap<TerminalName, LiveTerminal>,
     calls: Vec<TerminalCall>,
 }
 
@@ -111,7 +111,7 @@ impl MemoryTerminals {
             state: Mutex::new(State {
                 live: live
                     .into_iter()
-                    .map(|(name, directory)| (name.into(), directory.into()))
+                    .map(|(name, directory)| (name.into(), LiveTerminal::started_in(directory)))
                     .collect(),
                 calls: Vec::new(),
             }),
@@ -131,8 +131,17 @@ impl MemoryTerminals {
 }
 
 impl Terminals for MemoryTerminals {
-    async fn live(&self) -> Result<BTreeMap<TerminalName, PathBuf>, ListTerminalsError> {
+    async fn live(&self) -> Result<BTreeMap<TerminalName, LiveTerminal>, ListTerminalsError> {
         Ok(self.state().live.clone())
+    }
+
+    /// Nothing runs in a terminal in memory, so its screen is empty.
+    async fn read(&self, name: &TerminalName) -> Result<String, ReadTerminalError> {
+        if self.state().live.contains_key(name) {
+            Ok(String::new())
+        } else {
+            Err(ReadTerminalError::NotThere { name: name.clone() })
+        }
     }
 
     async fn start(&self, start: &StartTerminal) -> Result<(), StartTerminalError> {
@@ -144,9 +153,10 @@ impl Terminals for MemoryTerminals {
                 reason: "a terminal of that name is alive".to_owned(),
             });
         }
-        state
-            .live
-            .insert(start.name.clone(), start.directory.clone());
+        state.live.insert(
+            start.name.clone(),
+            LiveTerminal::started_in(&start.directory),
+        );
         Ok(())
     }
 
@@ -180,11 +190,11 @@ impl Terminals for MemoryTerminals {
         if state.live.contains_key(to) {
             return Err(failed("a terminal of that name is alive"));
         }
-        let directory = state
+        let terminal = state
             .live
             .remove(from)
             .ok_or_else(|| failed("no terminal has that name"))?;
-        state.live.insert(to.clone(), directory);
+        state.live.insert(to.clone(), terminal);
         Ok(())
     }
 

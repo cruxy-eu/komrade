@@ -8,6 +8,7 @@ rust-version.workspace = true
 description = "What the sessions say over komrade's control plane: the sessions of a machine, and what is done with them"
 
 [dependencies]
+chrono.workspace = true
 komrade_control_api.workspace = true
 komrade_kernel.workspace = true
 serde.workspace = true

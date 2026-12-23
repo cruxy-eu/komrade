@@ -4,11 +4,11 @@ use std::sync::Arc;
 
 use komrade_pty::{
     AliveError, AnnounceError, AttachError, KillError, Pty, PtyName, PtyWindow, RenameError,
-    WindowError, WindowState,
+    ScreenError, WindowError, WindowState,
 };
 
 use crate::client::{Client, Execute, Operations};
-use crate::{Context, WindowId};
+use crate::{Context, TmuxError, WindowId};
 
 use super::exact;
 
@@ -25,6 +25,14 @@ impl<C: Context> TmuxPty<C> {
 
     fn client(&self) -> Client<&C::Backend> {
         Client::with_backend(self.ctx.backend())
+    }
+
+    /// What the active pane of its current window shows.
+    pub(super) fn capture(&self) -> Result<String, TmuxError> {
+        // A pane target names its session with a trailing colon.
+        self.client()
+            .capture_pane(&format!("{}:", exact(&self.name)))
+            .execute()
     }
 
     /// The tmux ids and states of this session's windows, keyed by name.
@@ -93,6 +101,22 @@ impl<C: Context + 'static> Pty for TmuxPty<C> {
             .execute()
             .map_err(|_| AttachError::Failed)?;
         Ok(())
+    }
+
+    fn switch_client(&self, client: &str) -> exn::Result<(), AttachError> {
+        self.client()
+            .switch_client(&exact(&self.name))
+            .client(client)
+            .execute()
+            .map_err(|_| AttachError::Failed)?;
+        Ok(())
+    }
+
+    fn screen(&self) -> exn::Result<String, ScreenError> {
+        let screen = self.capture().map_err(|error| ScreenError::NotRead {
+            reason: error.to_string(),
+        })?;
+        Ok(screen)
     }
 
     fn send_clients_to(&self, to: &PtyName) -> exn::Result<(), AttachError> {
@@ -264,6 +288,28 @@ mod tests {
         let args = last_args(&pty);
         assert!(args.contains(&"switch-client".to_string()));
         assert!(args.windows(2).any(|w| w == ["-t", "=fix-login"]));
+    }
+
+    #[test]
+    fn switch_client_switches_the_client_it_is_told_to_the_exact_session() {
+        let pty = mock_pty();
+        pty.switch_client("/dev/ttys004").unwrap();
+        assert_eq!(
+            last_args(&pty),
+            vec!["switch-client", "-c", "/dev/ttys004", "-t", "=fix-login"]
+        );
+    }
+
+    #[test]
+    fn its_screen_is_what_its_active_pane_shows() {
+        let ctx = Arc::new(MockContext::new(MockBackend::new().with_stdout("$ ls\n")));
+        let pty = TmuxPty::new(PtyName::new("fix-login"), ctx);
+
+        assert_eq!(pty.screen().unwrap(), "$ ls\n");
+        assert_eq!(
+            last_args(&pty),
+            vec!["capture-pane", "-p", "-t", "=fix-login:"]
+        );
     }
 
     #[test]

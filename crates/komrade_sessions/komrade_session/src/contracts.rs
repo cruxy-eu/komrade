@@ -10,7 +10,7 @@ use komrade_kernel::SessionId;
 
 use crate::place::Place;
 use crate::session::Session;
-use crate::terminal::TerminalName;
+use crate::terminal::{ClientName, TerminalName};
 
 /// Where the records of the sessions of this machine are kept, one for each session.
 pub trait SessionStore: Send + Sync {
@@ -44,10 +44,16 @@ pub struct SessionStoreError {
 
 /// The terminals of this machine: tmux sessions on its default server.
 pub trait Terminals: Send + Sync {
-    /// The terminals that are alive, each with the directory it was started for.
+    /// The terminals that are alive, whoever started them.
     fn live(
         &self,
-    ) -> impl Future<Output = Result<BTreeMap<TerminalName, PathBuf>, ListTerminalsError>> + Send;
+    ) -> impl Future<Output = Result<BTreeMap<TerminalName, LiveTerminal>, ListTerminalsError>> + Send;
+
+    /// What is on the screen of a terminal now, as text: that of its active window.
+    fn read(
+        &self,
+        name: &TerminalName,
+    ) -> impl Future<Output = Result<String, ReadTerminalError>> + Send;
 
     /// Starts a terminal, detached.
     fn start(
@@ -55,7 +61,7 @@ pub trait Terminals: Send + Sync {
         start: &StartTerminal,
     ) -> impl Future<Output = Result<(), StartTerminalError>> + Send;
 
-    /// Shows a terminal in my terminal client: switches the client to it, or attaches this terminal to it.
+    /// Shows a terminal in a terminal client: switches a client to it, or attaches this terminal to it.
     /// Attaching returns when I detach.
     fn show(
         &self,
@@ -89,6 +95,37 @@ pub trait Terminals: Send + Sync {
     -> impl Future<Output = Result<(), EndTerminalError>> + Send;
 }
 
+/// A terminal that is alive.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LiveTerminal {
+    /// The directory it was started for.
+    pub directory: PathBuf,
+    /// Whether a terminal client shows it.
+    pub attached: bool,
+    /// Its windows, in order. Empty when nobody looked since it was started here.
+    pub windows: Vec<TerminalWindow>,
+}
+
+impl LiveTerminal {
+    /// A terminal that was just started for `directory`, of which nothing else was seen.
+    pub fn started_in(directory: impl Into<PathBuf>) -> Self {
+        Self {
+            directory: directory.into(),
+            attached: false,
+            windows: Vec::new(),
+        }
+    }
+}
+
+/// A window of a terminal.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TerminalWindow {
+    pub index: u32,
+    pub name: String,
+    /// Whether it is the one that the terminal shows.
+    pub active: bool,
+}
+
 /// A terminal to start: my shell in a directory, or a command there.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StartTerminal {
@@ -107,10 +144,13 @@ pub enum Runs {
 }
 
 /// How a terminal is shown.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Show {
     /// My terminal client switches to it, and the call returns at once. From inside tmux, and from the daemon.
+    /// Of several clients, the runtime takes the one that I used last.
     Switch,
+    /// The terminal client `client` switches to it, and the call returns at once.
+    SwitchClient { client: ClientName },
     /// This terminal attaches to it, until I detach. From outside tmux.
     Attach,
 }
@@ -119,6 +159,15 @@ pub enum Show {
 #[error("the terminals of this machine could not be listed: {reason}")]
 pub struct ListTerminalsError {
     pub reason: String,
+}
+
+/// Why the screen of a terminal was not read.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ReadTerminalError {
+    #[error("no terminal is called `{name}`")]
+    NotThere { name: TerminalName },
+    #[error("the screen of the terminal `{name}` could not be read: {reason}")]
+    NotRead { name: TerminalName, reason: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]

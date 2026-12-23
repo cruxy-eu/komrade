@@ -3,7 +3,7 @@
 mod common;
 
 use common::TempRepo;
-use komrade_machine::{RemoveCloneError, StartInDirectoryOpts};
+use komrade_machine::{Caller, RemoveCloneError, StartInDirectoryOpts};
 use komrade_session::Place;
 use std::process::Command;
 
@@ -65,7 +65,10 @@ async fn refuses_while_a_session_that_was_handed_a_directory_in_it_lives_there()
     );
     assert!(directory.is_dir());
 
-    client.end_session(guest.id).await.unwrap();
+    client
+        .end_session(guest.id, Caller::Elsewhere)
+        .await
+        .unwrap();
     client.remove_clone(&repo.path).await.unwrap();
     assert!(!repo.path.exists());
 }

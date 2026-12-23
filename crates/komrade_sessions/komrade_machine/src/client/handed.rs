@@ -184,7 +184,7 @@ pub(in crate::client) async fn start<C: Context>(
             .map_err(|error| StartInDirectoryError::NotLoaded {
                 reason: error.reason,
             })?;
-    let request = Request::Start(StartSession {
+    let request = Request::Start(Box::new(StartSession {
         id: new_session_id(),
         called: Called::In {
             place: opts.place,
@@ -197,7 +197,7 @@ pub(in crate::client) async fn start<C: Context>(
         source_branch: None,
         owner: None,
         show: None,
-    });
+    }));
     match run.ask(request).await {
         Ok(Answer::Started(Ok(session))) => Ok(ChangedSession {
             session,
@@ -263,17 +263,14 @@ pub(in crate::client) async fn rename<C: Context>(
 pub(in crate::client) async fn end<C: Context>(
     ctx: &C,
     id: SessionId,
+    caller: Caller,
 ) -> Result<Session, EndSessionError> {
     let mut run = Run::load(ctx)
         .await
         .map_err(|error| EndSessionError::NotLoaded {
             reason: error.reason,
         })?;
-    let request = Request::End {
-        id,
-        caller: Caller::Elsewhere,
-    };
-    match run.ask(request).await {
+    match run.ask(Request::End { id, caller }).await {
         Ok(Answer::Ended(Ok(session))) => Ok(session),
         Ok(Answer::Ended(Err(error))) => Err(EndSessionError::Refused { error }),
         Ok(answer) => Err(EndSessionError::NotAnswered {

@@ -3,10 +3,13 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use komrade_api_spec::SessionSummary;
 use komrade_kernel::{SessionId, WorkspaceAddress};
 use komrade_sessions_api::{
-    EndSessionError, OpenSessionError, Opened, Place, RenameSession, RenameSessionError, Session,
-    StartSession, StartSessionError, TerminalState,
+    EndSessionError, OpenSessionError, OpenTerminal, OpenTerminalError, Opened, Place,
+    PruneSessionsError, Pruned, ReadTerminalError, RenameSession, RenameSessionError, Screen,
+    Session, StartSession, StartSessionError, StartTerminalError, StartedTerminal, Terminal,
+    TerminalOf, TerminalOutcome, TerminalState, Timestamp, Window,
 };
 use komrade_sessions_server::{
     EndAllError, KeepPlacesError, ListSessionsError, SessionsContext, SessionsSeen, TerminalsSeen,
@@ -15,30 +18,54 @@ use komrade_sessions_server::{
 /// Why nothing but opening is done with a seeded session.
 const RUNS_NOTHING: &str = "komrade-dev runs no sessions";
 
-/// The seeded sessions, each free and live. Opening one is written to the log, and none is started, renamed or ended.
+/// The seeded sessions, each free and live, next to a tmux session that I would have started by hand. Opening one is
+/// written to the log, and none is started, renamed or ended.
 pub struct DevSessions {
     seeded: Vec<Session>,
+    by_hand: Terminal,
 }
 
 impl DevSessions {
-    pub fn seeded(seeded: Vec<SessionId>) -> Self {
+    pub fn seeded(seeded: Vec<SessionSummary>) -> Self {
         let mut seeded: Vec<Session> = seeded
             .into_iter()
-            .map(|id| Session {
+            .map(|summary| Session {
                 place: Place::Free,
-                name: id.to_string(),
-                terminal: id.to_string(),
+                name: summary.id.to_string(),
+                terminal: summary.id.to_string(),
                 state: TerminalState::Live,
-                directory: format!("/dev/null/{id}").into(),
-                id,
+                directory: format!("/dev/null/{}", summary.id).into(),
+                branch: Some(summary.branch),
+                prompt: Some(summary.prompt),
+                started_at: summary.created_at.parse().unwrap_or(Timestamp::UNIX_EPOCH),
+                id: summary.id,
             })
             .collect();
         seeded.sort_by(|a, b| a.id.as_str().cmp(b.id.as_str()));
-        Self { seeded }
+        let by_hand = Terminal {
+            name: "notes".to_owned(),
+            place: Place::Free,
+            directory: "/dev/null/notes".into(),
+            attached: true,
+            windows: vec![Window {
+                index: 0,
+                name: "vim".to_owned(),
+                active: true,
+            }],
+        };
+        Self { seeded, by_hand }
+    }
+
+    fn find(&self, id: &SessionId) -> Option<&Session> {
+        self.seeded.iter().find(|session| session.id == *id)
     }
 
     fn holds(&self, id: &SessionId) -> bool {
-        self.seeded.iter().any(|session| session.id == *id)
+        self.find(id).is_some()
+    }
+
+    fn runs(&self, terminal: &str) -> bool {
+        self.by_hand.name == terminal || self.seeded.iter().any(|it| it.terminal == terminal)
     }
 }
 
@@ -46,7 +73,7 @@ impl SessionsContext for DevSessions {
     async fn list(&self) -> Result<SessionsSeen, ListSessionsError> {
         Ok(SessionsSeen {
             sessions: self.seeded.clone(),
-            terminals: TerminalsSeen::Listed(Vec::new()),
+            terminals: TerminalsSeen::Listed(vec![self.by_hand.clone()]),
         })
     }
 
@@ -83,6 +110,43 @@ impl SessionsContext for DevSessions {
         } else {
             Err(EndSessionError::UnknownSession)
         }
+    }
+
+    /// Every seeded session is live, so none is pruned.
+    async fn prune(&self) -> Result<Pruned, PruneSessionsError> {
+        Ok(Pruned {
+            sessions: Vec::new(),
+        })
+    }
+
+    async fn start_terminal(&self, id: SessionId) -> Result<StartedTerminal, StartTerminalError> {
+        let session = self.find(&id).ok_or(StartTerminalError::UnknownSession)?;
+        Ok(StartedTerminal {
+            outcome: TerminalOutcome::Ran,
+            session: session.clone(),
+        })
+    }
+
+    async fn open_terminal(&self, open: OpenTerminal) -> Result<Opened, OpenTerminalError> {
+        match &open.of {
+            TerminalOf::Session { id } if !self.holds(id) => {
+                return Err(OpenTerminalError::UnknownSession);
+            }
+            TerminalOf::Terminal { name } if !self.runs(name) => {
+                return Err(OpenTerminalError::UnknownTerminal);
+            }
+            of => tracing::info!(?of, client = ?open.client, "a terminal would be shown"),
+        }
+        Ok(Opened::Shown)
+    }
+
+    async fn read_terminal(&self, terminal: String) -> Result<Screen, ReadTerminalError> {
+        if !self.runs(&terminal) {
+            return Err(ReadTerminalError::UnknownTerminal);
+        }
+        Ok(Screen {
+            text: format!("$ # the screen of {terminal}\n"),
+        })
     }
 
     async fn state_places(&self, _: BTreeMap<PathBuf, Place>) -> Result<(), KeepPlacesError> {

@@ -1,11 +1,12 @@
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use komrade_pty::PtyName;
 
 use crate::client::{Execute, Operations};
 use crate::{Context, TmuxError};
 
-use super::{TmuxPtyBackend, exact};
+use super::{TmuxPty, TmuxPtyBackend, exact};
 
 /// A tmux session on the default server, whoever started it.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -178,10 +179,7 @@ impl<C: Context> TmuxPtyBackend<C> {
 
     /// What the active pane of the session called `name` shows.
     pub fn preview(&self, name: &PtyName) -> Result<String, TmuxError> {
-        // A pane target names its session with a trailing colon.
-        self.client()
-            .capture_pane(&format!("{}:", exact(name)))
-            .execute()
+        TmuxPty::new(name.clone(), Arc::clone(&self.ctx)).capture()
     }
 }
 
@@ -190,7 +188,6 @@ mod tests {
     use super::*;
     use crate::MockContext;
     use crate::client::test_helpers::MockBackend;
-    use std::sync::Arc;
 
     #[test]
     fn a_popup_asks_on_the_first_client_of_the_session() {

@@ -2,7 +2,7 @@ use std::fmt;
 use std::path::Path;
 use std::sync::Arc;
 
-use komrade_pty::{AlivePty, ConnectError, PtyBackend, PtyName, SpawnError};
+use komrade_pty::{AlivePty, AliveWindow, ConnectError, PtyBackend, PtyName, SpawnError};
 
 use crate::client::{Client, Execute, Operations};
 use crate::prelude::*;
@@ -13,7 +13,7 @@ use super::{TmuxPty, TmuxSession, exact};
 /// PTY backend where each session is a tmux session on the default tmux
 /// server, so it shows up next to the user's own sessions.
 pub struct TmuxPtyBackend<C: Context> {
-    ctx: Arc<C>,
+    pub(super) ctx: Arc<C>,
 }
 
 impl<C: Context> TmuxPtyBackend<C> {
@@ -100,6 +100,16 @@ impl<C: Context + 'static> PtyBackend for TmuxPtyBackend<C> {
                 .map(|session| AlivePty {
                     name: PtyName::new(session.name),
                     directory: session.belongs_to.unwrap_or(session.path),
+                    attached: session.attached,
+                    windows: session
+                        .windows
+                        .into_iter()
+                        .map(|window| AliveWindow {
+                            index: window.index,
+                            name: window.name,
+                            active: window.active,
+                        })
+                        .collect(),
                 })
                 .collect()),
             Err(error) if says_no_server(&error) => Ok(Vec::new()),
@@ -157,20 +167,34 @@ mod tests {
     fn assert_sync<T: Sync>() {}
 
     #[test]
-    fn every_session_on_the_server_is_alive_in_the_directory_it_belongs_to() {
+    fn every_session_on_the_server_is_alive_in_the_directory_it_belongs_to_with_its_windows() {
         let backend = mock_backend(MockBackend::new().with_stdout(
             "fix-login\t1\t/work\t/work/fix-login\t10\t0\tzsh\t1\n\
-             notes\t0\t/work/notes\t\t5\t0\tzsh\t1\n",
+             notes\t0\t/work/notes\t\t5\t0\tzsh\t0\n\
+             notes\t0\t/work/notes\t\t5\t2\tvim\t1\n",
         ));
+        let window = |index, name: &str, active| AliveWindow {
+            index,
+            name: name.to_string(),
+            active,
+        };
 
         assert_eq!(
             backend.alive().unwrap(),
-            [("fix-login", "/work/fix-login"), ("notes", "/work/notes")].map(
-                |(name, directory)| AlivePty {
-                    name: PtyName::new(name),
-                    directory: directory.into(),
-                }
-            )
+            [
+                AlivePty {
+                    name: PtyName::new("fix-login"),
+                    directory: "/work/fix-login".into(),
+                    attached: true,
+                    windows: vec![window(0, "zsh", true)],
+                },
+                AlivePty {
+                    name: PtyName::new("notes"),
+                    directory: "/work/notes".into(),
+                    attached: false,
+                    windows: vec![window(0, "zsh", false), window(2, "vim", true)],
+                },
+            ]
         );
     }
 

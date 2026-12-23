@@ -2,6 +2,7 @@
 
 use std::path::PathBuf;
 
+use chrono::{DateTime, FixedOffset};
 use komrade_control_api::{AnyOperation, Operation};
 use komrade_kernel::{SessionId, SessionName};
 use serde::{Deserialize, Serialize};
@@ -17,6 +18,10 @@ pub enum SessionsOperation {
     OpenSession(OpenSession),
     RenameSession(RenameSession),
     EndSession(EndSession),
+    PruneSessions(PruneSessions),
+    StartTerminal(StartTerminal),
+    OpenTerminal(OpenTerminal),
+    ReadTerminal(ReadTerminal),
 }
 
 impl AnyOperation for SessionsOperation {
@@ -25,6 +30,10 @@ impl AnyOperation for SessionsOperation {
         OpenSession::NAME,
         RenameSession::NAME,
         EndSession::NAME,
+        PruneSessions::NAME,
+        StartTerminal::NAME,
+        OpenTerminal::NAME,
+        ReadTerminal::NAME,
     ];
 }
 
@@ -95,6 +104,30 @@ impl Operation for RenameSession {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EndSession {
     pub id: SessionId,
+    /// Who asks, when they are in a tmux session. When it is the one that ends, its clients go to the lobby first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub caller: Option<Caller>,
+}
+
+/// Whoever ends a session from inside a tmux session, which they know and the daemon does not.
+///
+/// `{ "terminal": "komrade/fix-inbox/claude", "lobby": { "command": "komrade session pick", "directory": "/home/tom" },
+/// "now": "2026-12-23T09:15:00+01:00" }`
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Caller {
+    /// What tmux calls the session they are in.
+    pub terminal: String,
+    pub lobby: Lobby,
+    /// The time where they are, which the lobby greets them by.
+    pub now: DateTime<FixedOffset>,
+}
+
+/// How the lobby is started when it does not run: the tmux session that my client goes to when the one it shows ends.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Lobby {
+    /// What runs in it, as a line for the shell.
+    pub command: String,
+    pub directory: PathBuf,
 }
 
 impl Operation for EndSession {
@@ -102,6 +135,114 @@ impl Operation for EndSession {
     const NAME: &'static str = "end-session";
     type Answer = Session;
     type Error = EndSessionError;
+}
+
+/// `prune-sessions`: forget every session whose directory is gone, and end the tmux session of each that still runs.
+///
+/// `{ "operation": "prune-sessions" }`
+///
+/// The live state says beforehand which those are: their state is `gone`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PruneSessions {}
+
+impl Operation for PruneSessions {
+    type Feature = Sessions;
+    const NAME: &'static str = "prune-sessions";
+    type Answer = Pruned;
+    type Error = PruneSessionsError;
+}
+
+/// The sessions that were pruned, each as it was.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Pruned {
+    pub sessions: Vec<Session>,
+}
+
+/// `start-terminal`: start the tmux session of the session `id` again when it is gone, and show it to nobody.
+///
+/// `{ "operation": "start-terminal", "id": "a1b2c3d4" }`
+///
+/// For whoever attaches to it from a terminal that shows no tmux, which the daemon cannot do for them. The session
+/// in the answer says what tmux calls it now.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StartTerminal {
+    pub id: SessionId,
+}
+
+impl Operation for StartTerminal {
+    type Feature = Sessions;
+    const NAME: &'static str = "start-terminal";
+    type Answer = StartedTerminal;
+    type Error = StartTerminalError;
+}
+
+/// A session whose tmux session runs: `{ "outcome": "started", "session": { … } }`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StartedTerminal {
+    pub outcome: TerminalOutcome,
+    pub session: Session,
+}
+
+/// What starting the tmux session of a session came to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum TerminalOutcome {
+    /// It ran already.
+    Ran,
+    /// It was gone, and was started again in its directory.
+    Started,
+}
+
+/// `open-terminal`: show a tmux session in the tmux client `client`: that of a session, or one I started by hand.
+///
+/// `{ "operation": "open-terminal", "of": { "kind": "terminal", "name": "notes" }, "client": "/dev/ttys004" }`
+///
+/// With no client it is shown as [`OpenSession`] shows a session: in the client that I used last, which comes to the
+/// front. The tmux session of a session is started again first when it is gone.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OpenTerminal {
+    pub of: TerminalOf,
+    /// What tmux calls the client: its `#{client_name}`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client: Option<String>,
+}
+
+impl Operation for OpenTerminal {
+    type Feature = Sessions;
+    const NAME: &'static str = "open-terminal";
+    type Answer = Opened;
+    type Error = OpenTerminalError;
+}
+
+/// Which tmux session is meant.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+pub enum TerminalOf {
+    /// That of a session: `{ "kind": "session", "id": "a1b2c3d4" }`.
+    Session { id: SessionId },
+    /// The one that tmux calls `name`, whoever started it: `{ "kind": "terminal", "name": "notes" }`.
+    Terminal { name: String },
+}
+
+/// `read-terminal`: what is on the screen of the tmux session `terminal` now, whoever started it.
+///
+/// `{ "operation": "read-terminal", "terminal": "notes" }`
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReadTerminal {
+    pub terminal: String,
+}
+
+impl Operation for ReadTerminal {
+    type Feature = Sessions;
+    const NAME: &'static str = "read-terminal";
+    type Answer = Screen;
+    type Error = ReadTerminalError;
+}
+
+/// What the active pane of a tmux session shows, as plain text, line by line.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Screen {
+    pub text: String,
 }
 
 /// What opening a session did: `"shown"` or `"started"`.
@@ -181,4 +322,80 @@ pub enum EndSessionError {
     /// The session could not be forgotten, and runs on.
     #[error("the session did not end: {reason}")]
     NotEnded { reason: String },
+}
+
+/// Why not every session whose directory is gone was pruned.
+///
+/// With `serde`: `{ "error": "not-pruned", "pruned": ["a1b2c3d4"], "reason": "the disk is full" }`.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, Serialize, Deserialize)]
+#[serde(tag = "error", rename_all = "kebab-case")]
+pub enum PruneSessionsError {
+    /// Those of `pruned` went before it failed.
+    #[error("not every session was pruned, {} were: {reason}", pruned.len())]
+    NotPruned {
+        pruned: Vec<SessionId>,
+        reason: String,
+    },
+}
+
+/// Why the tmux session of a session was not started.
+///
+/// With `serde`: `{ "error": "not-started", "reason": "no server" }`.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, Serialize, Deserialize)]
+#[serde(tag = "error", rename_all = "kebab-case")]
+pub enum StartTerminalError {
+    /// No session of this machine has that ID.
+    #[error("no session has that ID")]
+    UnknownSession,
+    /// The directory of the session is gone, so there is nowhere to start it again.
+    #[error("the directory of the session is gone: `{directory}`", directory = directory.display())]
+    DirectoryGone { directory: PathBuf },
+    #[error("the tmux session could not be started: {reason}")]
+    NotStarted { reason: String },
+    /// It was started again, and it runs; the session that names it could not be kept.
+    #[error(
+        "the tmux session `{terminal}` was started again, and the session could not be kept: {reason}"
+    )]
+    StartedNotKept { terminal: String, reason: String },
+}
+
+/// Why a tmux session was not shown.
+///
+/// With `serde`: `{ "error": "unknown-terminal" }`.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, Serialize, Deserialize)]
+#[serde(tag = "error", rename_all = "kebab-case")]
+pub enum OpenTerminalError {
+    /// No session of this machine has that ID.
+    #[error("no session has that ID")]
+    UnknownSession,
+    /// tmux has no session of that name.
+    #[error("no tmux session has that name")]
+    UnknownTerminal,
+    /// The directory of the session is gone, so there is nowhere to start it again.
+    #[error("the directory of the session is gone: `{directory}`", directory = directory.display())]
+    DirectoryGone { directory: PathBuf },
+    /// The tmux session of the session was gone and could not be started again, or tmux could not say what runs.
+    #[error("the tmux session could not be started: {reason}")]
+    NotStarted { reason: String },
+    /// It was started again, and it runs; the session that names it could not be kept, and it was not shown.
+    #[error(
+        "the tmux session `{terminal}` was started again, and the session could not be kept: {reason}"
+    )]
+    StartedNotKept { terminal: String, reason: String },
+    /// It runs, and the client is not there, or no terminal shows tmux.
+    #[error("the tmux session could not be shown: {reason}")]
+    NotShown { reason: String },
+}
+
+/// Why the screen of a tmux session was not read.
+///
+/// With `serde`: `{ "error": "unknown-terminal" }`.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, Serialize, Deserialize)]
+#[serde(tag = "error", rename_all = "kebab-case")]
+pub enum ReadTerminalError {
+    /// tmux has no session of that name.
+    #[error("no tmux session has that name")]
+    UnknownTerminal,
+    #[error("the screen could not be read: {reason}")]
+    NotRead { reason: String },
 }
