@@ -17,6 +17,7 @@ use crate::cmd::fleet::{FALLBACK_MACHINE, FleetParts};
 use crate::cmd::global::current_repo;
 use crate::cmd::review;
 use crate::cmd::service::UserServices;
+use crate::cmd::workspaces::WorkspacesParts;
 
 /// Arguments for the daemon command.
 #[derive(Args)]
@@ -166,6 +167,7 @@ pub async fn daemon(args: DaemonArgs) -> Result<(), CmdError> {
         .or_raise(|| CmdError::failed("Failed to load config"))?;
     write_repo_codes(&dirs.repo_codes(), &config.projects.codes());
     let daemon_config = config.daemon.clone();
+    let branch_config = config.branch.clone();
     let client = Client::from_config(config, &dirs)
         .or_raise(|| CmdError::failed("Failed to create client"))?;
     let store = komrade_store_sqlite::SqliteStore::open(dirs.database())
@@ -224,6 +226,7 @@ pub async fn daemon(args: DaemonArgs) -> Result<(), CmdError> {
             .or_raise(|| CmdError::failed("The archive cannot be opened"))?;
     let fleet = FleetParts::new(archive.clone(), &hostname(), &daemon_config, &dirs)
         .or_raise(|| CmdError::failed("`workspaces_root` in [daemon] is no directory"))?;
+    let workspaces = WorkspacesParts::new(archive.clone(), branch_config);
     let bus = MemoryBus::default();
     let control = review::control(
         &dirs.config_file(),
@@ -233,8 +236,11 @@ pub async fn daemon(args: DaemonArgs) -> Result<(), CmdError> {
         bus.clone(),
     )
     .await?
-    .with_fleet(fleet, bus)
+    .with_fleet(fleet, bus.clone())
     .or_raise(|| CmdError::failed("Failed to mount the fleet"))?
+    .with_workspaces(workspaces, bus)
+    .await
+    .or_raise(|| CmdError::failed("Failed to mount the workspaces"))?
     .with_sessions(ops.sessions())
     .or_raise(|| CmdError::failed("Failed to mount the sessions"))?;
     // Joined once this daemon is the one listening, so a second daemon

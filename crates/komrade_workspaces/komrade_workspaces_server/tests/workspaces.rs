@@ -1,24 +1,24 @@
 //! The workspaces on a control server of their own, spoken to through their client, as the CLI does.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use komrade_control_api::{RunId, StreamMessage};
-use komrade_control_client::{ControlClient, ControlClientConfiguration};
+use komrade_control_client::{ControlClient, ControlClientConfiguration, SendError};
 use komrade_control_server::{ControlPlane, ControlServer, ControlServerConfiguration};
 use komrade_kernel::{BranchName, MachineName, RemoteUrl};
 use komrade_workspaces::{
     self as core, BranchNaming, Checkouts, FoundCheckouts, FoundWorktree, HubFactory,
-    MakeCloneError, MakeWorktreeError, MemoryWorkspaceStores, ReadTakenError, ReadWorktreeError,
-    RemoveWorktreeError, Taken, WorkAt, WorkspaceDir, WorkspaceStore, WorkspaceStores,
-    WorkspacesEvent, WorktreeToMake,
+    MakeCloneError, MakeWorktreeError, MemoryCheckouts, MemoryWorkspaceStores, ReadTakenError,
+    ReadWorktreeError, RemoveWorktreeError, Taken, WorkAt, WorkspaceDir, WorkspaceStore,
+    WorkspaceStores, WorkspacesEvent, WorktreeToMake,
 };
 use komrade_workspaces_client::{
-    AdoptWorktree, ArchiveWorkspace, EndWorkspaceError, FactoryStatus, IfWorkIsLost, Placement,
-    RemoveWorkspace, StartWorkspace, StartWorkspaceError, Tree, UnfinishedWork, WorkToLose,
-    Workspace, WorkspacesClient, WorktreeKind,
+    AdoptWorktree, AdoptWorktreeError, ArchiveWorkspace, Consent, EndWorkspaceError, FactoryStatus,
+    Placement, RemoveWorkspace, StartWorkspace, StartWorkspaceError, ToGiveUp, Tree,
+    UnfinishedWork, WorkToLose, Workspace, WorkspacesClient, WorktreeKind,
 };
 use komrade_workspaces_server::{WorkspacesContext, WorkspacesEvents, WorkspacesServer};
 use tempfile::TempDir;
@@ -31,14 +31,16 @@ const DOCS: &str = "github.com/acme/docs";
 /// After this a test fails, instead of waiting for good.
 const LONG_ENOUGH: Duration = Duration::from_secs(10);
 
-/// The worktrees of a machine, in memory.
+/// The worktrees of a machine, in memory, where a test says how long a clone and a search take.
 #[derive(Default)]
 struct Disk {
-    worktrees: Mutex<Vec<FoundWorktree>>,
-    /// The files that are not committed in each worktree.
-    uncommitted: Mutex<BTreeMap<PathBuf, usize>>,
+    checkouts: MemoryCheckouts,
+    /// The directories that were to be removed when nothing is left in them.
+    left_empty: Mutex<Vec<PathBuf>>,
     /// Why no worktree can be made, when none can.
     is_full: Mutex<Option<String>>,
+    /// Where nothing is found, and it is not known whether something is.
+    unseen: Mutex<BTreeSet<PathBuf>>,
     /// How often a worktree was asked for.
     tries: Mutex<usize>,
     /// Says that a clone was asked for.
@@ -55,34 +57,26 @@ fn held<T>(state: &Mutex<T>) -> MutexGuard<'_, T> {
     state.lock().expect("no test panicked with it")
 }
 
-fn found(
-    path: &Path,
-    of: &RemoteUrl,
-    branch: &BranchName,
-    kind: core::WorktreeKind,
-) -> FoundWorktree {
+/// The worktree of the platform at `path`, on `branch`.
+fn of_the_platform(path: &str, branch: &str, kind: core::WorktreeKind) -> FoundWorktree {
     FoundWorktree {
         path: path.into(),
-        origin: Some(of.clone()),
-        branch: Some(branch.clone()),
+        origin: Some(RemoteUrl::ssh(&PLATFORM.parse().expect("a repository"))),
+        branch: Some(branch.parse().expect("a branch")),
         kind,
     }
 }
 
 impl Checkouts for Disk {
-    async fn find(&self, directory: &Path) -> FoundCheckouts {
-        let mut worktrees = held(&self.worktrees).clone();
-        worktrees.retain(|worktree| worktree.path.starts_with(directory));
+    async fn find(&self, directory: &Path, factories: &[PathBuf]) -> FoundCheckouts {
+        let found = self.checkouts.find(directory, factories).await;
         self.looked.notify_one();
         let _until_let_go = self.searching.lock().await;
-        FoundCheckouts {
-            worktrees,
-            bare_clones: vec![],
-        }
+        found
     }
 
-    async fn taken(&self, _: &[PathBuf], _: &Path) -> Result<Taken, ReadTakenError> {
-        Ok(Taken::default())
+    async fn taken(&self, clones: &[PathBuf], folder: &Path) -> Result<Taken, ReadTakenError> {
+        self.checkouts.taken(clones, folder).await
     }
 
     async fn make_clone(
@@ -92,10 +86,7 @@ impl Checkouts for Disk {
     ) -> Result<Option<BranchName>, MakeCloneError> {
         self.clone_asked.notify_one();
         let _until_let_go = self.cloning.lock().await;
-        let main: BranchName = "main".parse().expect("a branch");
-        let clone = found(path, url, &main, core::WorktreeKind::Clone);
-        held(&self.worktrees).push(clone);
-        Ok(Some(main))
+        self.checkouts.make_clone(url, path).await
     }
 
     async fn make(&self, worktree: &WorktreeToMake) -> Result<(), MakeWorktreeError> {
@@ -104,44 +95,34 @@ impl Checkouts for Disk {
             let path = worktree.path.clone();
             return Err(MakeWorktreeError::NotMade { path, reason });
         }
-        let mut worktrees = held(&self.worktrees);
-        let clone = worktrees.iter().find(|it| it.path == worktree.clone);
-        let origin = clone.and_then(|it| it.origin.clone()).expect("a clone");
-        worktrees.push(found(
-            &worktree.path,
-            &origin,
-            &worktree.branch,
-            core::WorktreeKind::Linked,
-        ));
-        Ok(())
+        self.checkouts.make(worktree).await
     }
 
-    async fn work_in(&self, path: &Path, _: &Path) -> Result<WorkAt, ReadWorktreeError> {
-        let worktrees = held(&self.worktrees);
-        let there = worktrees.iter().find(|it| it.path == path);
-        Ok(WorkAt {
-            path: path.into(),
-            repository: there.and_then(|it| it.repository().cloned()),
-            branch: there.and_then(|it| it.branch.clone()),
-            work: core::WorkToLose {
-                uncommitted: held(&self.uncommitted).get(path).copied().unwrap_or(0),
-                unpushed: 0,
-            },
-            holds: None,
-        })
+    async fn work_in(&self, path: &Path, root: &Path) -> Result<WorkAt, ReadWorktreeError> {
+        if held(&self.unseen).contains(path) {
+            let (path, reason) = (path.into(), "its disk may be missing".into());
+            return Err(ReadWorktreeError::NothingFound { path, reason });
+        }
+        self.checkouts.work_in(path, root).await
     }
 
     async fn remove(
         &self,
         path: &Path,
-        _: &Path,
-        _: core::IfWorkIsLost,
+        root: &Path,
+        if_work_is_lost: core::IfWorkIsLost,
     ) -> Result<(), RemoveWorktreeError> {
-        held(&self.worktrees).retain(|worktree| worktree.path != path);
-        Ok(())
+        if held(&self.unseen).contains(path) {
+            let (path, reason) = (path.into(), "its disk may be missing".into());
+            return Err(RemoveWorktreeError::NothingFound { path, reason });
+        }
+        self.checkouts.remove(path, root, if_work_is_lost).await
     }
 
-    async fn remove_if_empty(&self, _: &Path) {}
+    async fn remove_if_empty(&self, directory: &Path) {
+        held(&self.left_empty).push(directory.into());
+        self.checkouts.remove_if_empty(directory).await;
+    }
 }
 
 /// What outlives a daemon: what it kept, and the worktrees of its machine.
@@ -149,6 +130,8 @@ impl Checkouts for Disk {
 struct Machine {
     stores: MemoryWorkspaceStores,
     disk: Disk,
+    /// How often its daemon searches, when not as often as any does.
+    search_every: Option<Duration>,
 }
 
 struct Parts(Arc<Machine>);
@@ -165,12 +148,13 @@ impl WorkspacesContext for Parts {
         &self.0.disk
     }
 
-    fn this_machine(&self) -> MachineName {
-        "laptop".parse().expect("a machine name")
-    }
-
     fn branch_naming(&self) -> BranchNaming {
         BranchNaming::default()
+    }
+
+    fn search_every(&self) -> Duration {
+        // No test takes an hour: only one that says how often sees a search come due.
+        self.0.search_every.unwrap_or(Duration::from_hours(1))
     }
 }
 
@@ -191,7 +175,7 @@ impl Daemon {
         let socket = dir.path().join("daemon.sock");
         let parts = Parts(Arc::clone(&machine));
         let (workspaces, events) =
-            WorkspacesServer::start(parts, factories, RunId::from_random_bits(7));
+            WorkspacesServer::start(parts, laptop(), factories, RunId::from_random_bits(7));
         let mut plane = ControlPlane::new(ControlServerConfiguration::default());
         plane.mount(workspaces.clone()).expect("mounted");
         let server = ControlServer::start(plane, UnixListener::bind(&socket).expect("bound"));
@@ -209,11 +193,9 @@ impl Daemon {
 
     /// The hub of `kp`, at `/git/kp`, with the clone `main` of the platform and what else `machine` has.
     async fn of_kp(machine: Machine) -> Self {
-        let origin = RemoteUrl::ssh(&PLATFORM.parse().expect("a repository"));
-        held(&machine.disk.worktrees).push(found(
-            Path::new("/git/kp/main"),
-            &origin,
-            &"main".parse().expect("a branch"),
+        machine.disk.checkouts.put(of_the_platform(
+            "/git/kp/main",
+            "main",
             core::WorktreeKind::Clone,
         ));
         let daemon = Self::on(Arc::new(machine), vec![factory("kp", &[DOCS])]);
@@ -248,6 +230,16 @@ impl Daemon {
         tree
     }
 
+    async fn adopt(&self, path: &str) -> Result<Workspace, AdoptWorktreeError> {
+        self.client
+            .adopt_worktree(AdoptWorktree {
+                path: path.into(),
+                name: None,
+            })
+            .await
+            .expect("answered")
+    }
+
     async fn start(&self, repository: &str) -> Result<Workspace, StartWorkspaceError> {
         self.client
             .start_workspace(StartWorkspace {
@@ -266,6 +258,10 @@ impl Daemon {
     }
 }
 
+fn laptop() -> MachineName {
+    "laptop".parse().expect("a machine name")
+}
+
 /// The factory `name`, in the directory of its name below `/git`, on the repositories `named`.
 fn factory(name: &str, named: &[&str]) -> HubFactory {
     HubFactory {
@@ -278,6 +274,11 @@ fn factory(name: &str, named: &[&str]) -> HubFactory {
             .collect(),
         default_repositories: BTreeSet::new(),
     }
+}
+
+/// A worktree of the platform that somebody made with git.
+fn by_hand() -> FoundWorktree {
+    of_the_platform("/git/kp/by-hand", "by-hand", core::WorktreeKind::Linked)
 }
 
 /// The workspaces in the folder `0.19` of `kp`.
@@ -294,7 +295,7 @@ fn cut_off() -> core::Workspace {
     core::Workspace {
         metadata: core::Workspace::with_worktrees(),
         address: "kp/0.19/authz".parse().expect("an address"),
-        machine: "laptop".parse().expect("a machine name"),
+        machine: laptop(),
         directory: WorkspaceDir::new(Path::new("0.19/authz")).expect("a directory"),
         title: "authz".into(),
         prompt: Some("authz".into()),
@@ -354,12 +355,16 @@ async fn a_workspace_is_started_archived_and_removed_and_its_events_are_said() {
     let started = daemon.start(PLATFORM).await.expect("started");
     let workspace = started.address.clone();
     let path = started.directory.clone().expect("a directory");
-    held(&daemon.machine.disk.uncommitted).insert(path.clone(), 2);
+    let work = core::WorkToLose {
+        uncommitted: 2,
+        unpushed: 0,
+    };
+    daemon.machine.disk.checkouts.work_on(&path, work);
     let refused = daemon
         .client
         .archive_workspace(ArchiveWorkspace {
             workspace: workspace.clone(),
-            if_work_is_lost: IfWorkIsLost::Refuse,
+            consent: Consent::default(),
         })
         .await
         .expect("answered");
@@ -367,17 +372,21 @@ async fn a_workspace_is_started_archived_and_removed_and_its_events_are_said() {
         .client
         .archive_workspace(ArchiveWorkspace {
             workspace: workspace.clone(),
-            if_work_is_lost: IfWorkIsLost::LoseIt,
+            consent: Consent {
+                lose_work: BTreeSet::from([path.clone()]),
+                ..Consent::default()
+            },
         })
         .await
         .expect("answered")
-        .expect("archived");
+        .expect("archived")
+        .workspace;
     let listed = in_0_19(&daemon.client.tree().await.expect("the tree")).to_vec();
     let removed = daemon
         .client
         .remove_workspace(RemoveWorkspace {
             workspace: workspace.clone(),
-            if_work_is_lost: IfWorkIsLost::Refuse,
+            consent: Consent::default(),
         })
         .await
         .expect("answered");
@@ -387,14 +396,17 @@ async fn a_workspace_is_started_archived_and_removed_and_its_events_are_said() {
     assert_eq!(started.unfinished, None);
     assert_eq!(
         refused,
-        Err(EndWorkspaceError::WorkWouldBeLost {
+        Err(EndWorkspaceError::ConsentNeeded {
             workspace: workspace.clone(),
-            worktrees: vec![WorkToLose {
-                path,
-                uncommitted: 2,
-                unpushed: 0,
-                holds: None,
-            }],
+            to_give_up: Box::new(ToGiveUp {
+                work: vec![WorkToLose {
+                    path,
+                    uncommitted: 2,
+                    unpushed: 0,
+                    holds: None,
+                }],
+                ..ToGiveUp::default()
+            }),
         })
     );
     assert!(archived.archived_at.is_some());
@@ -423,6 +435,138 @@ async fn a_workspace_is_started_archived_and_removed_and_its_events_are_said() {
     );
 }
 
+/// `kp/0.19/authz` on the platform and the docs, which nothing was begun of.
+fn on_two_repositories() -> core::Workspace {
+    let mut workspace = core::Workspace {
+        unfinished: None,
+        ..cut_off()
+    };
+    workspace.repositories.push(core::WorkspaceRepository {
+        repository: DOCS.parse().expect("a repository"),
+        ..workspace.repositories[0].clone()
+    });
+    workspace
+}
+
+fn to_forget(places: &[PathBuf]) -> Consent {
+    Consent {
+        forget: places.iter().cloned().collect(),
+        ..Consent::default()
+    }
+}
+
+async fn remove(
+    daemon: &Daemon,
+    consent: Consent,
+) -> Result<komrade_workspaces_client::Ended, EndWorkspaceError> {
+    let workspace = cut_off().address;
+    let remove = RemoveWorkspace { workspace, consent };
+    let answer = daemon.client.remove_workspace(remove).await;
+    answer.expect("answered")
+}
+
+#[tokio::test]
+async fn a_workspace_that_is_not_found_goes_when_i_agree_to_forget_with_the_worktrees_that_are() {
+    let above = Path::new("/git/kp/0.19/authz");
+    let [unseen, there] = ["platform", "docs"].map(|name| above.join(name));
+    let machine = Machine::default();
+    let kept = machine
+        .stores
+        .workspaces()
+        .save(&on_two_repositories())
+        .await;
+    held(&machine.disk.unseen).insert(unseen.clone());
+    machine.disk.checkouts.put(FoundWorktree {
+        path: there.clone(),
+        origin: Some(RemoteUrl::ssh(&DOCS.parse().expect("a repository"))),
+        branch: Some("feat/authz".parse().expect("a branch")),
+        kind: core::WorktreeKind::Linked,
+    });
+    let daemon = Daemon::of_kp(machine).await;
+
+    let refused = remove(&daemon, Consent::default()).await;
+    let stays = in_0_19(&daemon.client.tree().await.expect("the tree")).len();
+    let forgotten = remove(&daemon, to_forget(std::slice::from_ref(&unseen)));
+    let forgotten = forgotten.await.expect("removed");
+    let after = daemon.client.tree().await.expect("the tree");
+    let on_disk = daemon.machine.disk.checkouts.find(&there, &[]).await;
+
+    assert_eq!(kept, Ok(()));
+    let error = refused.expect_err("refused");
+    assert!(error.to_string().contains("Agree to forget"), "{error}");
+    assert!(
+        matches!(&error, EndWorkspaceError::ConsentNeeded { to_give_up, .. } if to_give_up.not_found.len() == 1),
+        "{error:?}"
+    );
+    assert_eq!(stays, 1);
+    assert_eq!(forgotten.nothing_at, [unseen]);
+    assert_eq!(in_0_19(&after), []);
+    assert_eq!(on_disk.worktrees, []);
+    assert_eq!(*held(&daemon.machine.disk.left_empty), [above]);
+}
+
+#[tokio::test]
+async fn every_worktree_that_is_not_found_is_said() {
+    let places = ["docs", "platform"].map(|name| Path::new("/git/kp/0.19/authz").join(name));
+    let machine = Machine::default();
+    let kept = machine
+        .stores
+        .workspaces()
+        .save(&on_two_repositories())
+        .await;
+    held(&machine.disk.unseen).extend(places.clone());
+    let daemon = Daemon::of_kp(machine).await;
+
+    let refused = remove(&daemon, Consent::default()).await;
+    let ended = remove(&daemon, to_forget(&places)).await.expect("removed");
+
+    assert_eq!(kept, Ok(()));
+    let Err(EndWorkspaceError::ConsentNeeded { to_give_up, .. }) = refused else {
+        panic!("not refused: {refused:?}");
+    };
+    assert_eq!(to_give_up.not_found.len(), 2);
+    assert_eq!(ended.nothing_at, places);
+}
+
+#[tokio::test]
+async fn work_that_is_there_again_survives_the_consent_to_forget_it() {
+    let path = PathBuf::from("/git/kp/0.19/authz");
+    let workspace = core::Workspace {
+        unfinished: None,
+        ..cut_off()
+    };
+    let machine = Machine::default();
+    let kept = machine.stores.workspaces().save(&workspace).await;
+    machine.disk.checkouts.put(of_the_platform(
+        "/git/kp/0.19/authz",
+        "feat/authz",
+        core::WorktreeKind::Linked,
+    ));
+    let work = core::WorkToLose {
+        uncommitted: 2,
+        unpushed: 0,
+    };
+    machine.disk.checkouts.work_on(&path, work);
+    held(&machine.disk.unseen).insert(path.clone());
+    let daemon = Daemon::of_kp(machine).await;
+
+    let not_found = remove(&daemon, Consent::default()).await;
+    held(&daemon.machine.disk.unseen).clear();
+    let refused = remove(&daemon, to_forget(std::slice::from_ref(&path))).await;
+    let on_disk = daemon.machine.disk.checkouts.find(&path, &[]).await;
+
+    assert_eq!(kept, Ok(()));
+    assert!(
+        matches!(&not_found, Err(EndWorkspaceError::ConsentNeeded { to_give_up, .. }) if to_give_up.not_found.len() == 1),
+        "{not_found:?}"
+    );
+    assert!(
+        matches!(&refused, Err(EndWorkspaceError::ConsentNeeded { to_give_up, .. }) if to_give_up.work.len() == 1),
+        "{refused:?}"
+    );
+    assert_eq!(on_disk.worktrees.len(), 1);
+}
+
 #[tokio::test]
 async fn a_clone_that_takes_long_holds_up_nobody_else() {
     let daemon = Daemon::of_kp(Machine::default()).await;
@@ -449,17 +593,88 @@ async fn a_worktree_that_is_made_during_a_search_stays_in_the_tree() {
     // The search that the daemon started with.
     disk.looked.notified().await;
     let searching = disk.searching.lock().await;
+    disk.checkouts.put(by_hand());
 
-    // The search looks in `kp` first, and has done so before the worktree is made.
-    daemon.workspaces.state_factory(factory("robin", &[]));
-    disk.looked.notified().await;
-    let started = daemon.start(PLATFORM).await.expect("started");
-    drop(searching);
+    // Adopting what is not known searches, which has looked before the worktree is made.
+    let (adopted, started) = tokio::join!(daemon.adopt("/git/kp/by-hand"), async {
+        disk.looked.notified().await;
+        let started = daemon.start(PLATFORM).await;
+        drop(searching);
+        started
+    });
+    let tree = daemon.client.tree().await.expect("the tree");
+
+    assert!(adopted.is_ok(), "{adopted:?}");
+    assert_eq!(in_0_19(&tree), [started.expect("started")]);
+}
+
+#[tokio::test]
+async fn a_worktree_that_was_made_by_hand_is_found_when_i_adopt_it() {
+    let daemon = Daemon::of_kp(Machine::default()).await;
+    daemon.machine.disk.checkouts.put(by_hand());
+
+    let adopted = daemon.adopt("/git/kp/by-hand").await.expect("adopted");
+    let nowhere = daemon.adopt("/git/kp/nowhere").await;
+    let elsewhere = daemon.adopt("/tmp/by-hand").await;
+
+    assert_eq!(adopted.address.to_string(), "kp/by-hand");
+    assert_eq!(
+        nowhere,
+        Err(AdoptWorktreeError::UnknownWorktree {
+            path: "/git/kp/nowhere".into()
+        })
+    );
+    assert_eq!(
+        elsewhere,
+        Err(AdoptWorktreeError::NoFactory {
+            path: "/tmp/by-hand".into()
+        })
+    );
+}
+
+#[tokio::test]
+async fn a_worktree_that_was_made_by_hand_is_found_by_the_next_search() {
+    let daemon = Daemon::of_kp(Machine {
+        search_every: Some(Duration::from_millis(10)),
+        ..Machine::default()
+    })
+    .await;
+
+    daemon.machine.disk.checkouts.put(by_hand());
     let tree = daemon
-        .once(|tree| tree.factories[1].status == FactoryStatus::Ready)
+        .once(|tree| tree.factories[0].contents.discovered.len() == 2)
         .await;
 
-    assert_eq!(in_0_19(&tree), [started]);
+    let paths = tree.factories[0].contents.discovered.iter();
+    assert!(
+        paths
+            .map(|it| it.worktree.path.as_path())
+            .any(|path| path == Path::new("/git/kp/by-hand"))
+    );
+}
+
+#[tokio::test]
+async fn workspaces_that_did_not_start_say_that_they_are_unavailable() {
+    let dir = TempDir::new().expect("a temporary directory");
+    let socket = dir.path().join("daemon.sock");
+    let mut plane = ControlPlane::new(ControlServerConfiguration::default());
+    plane
+        .mount(WorkspacesServer::unavailable())
+        .expect("mounted");
+    let _server = ControlServer::start(plane, UnixListener::bind(&socket).expect("bound"));
+    let control = ControlClient::new(ControlClientConfiguration::new(socket)).expect("a client");
+
+    let answer = WorkspacesClient::new(control)
+        .adopt_worktree(AdoptWorktree {
+            path: "/git/kp/main".into(),
+            name: None,
+        })
+        .await;
+
+    assert!(
+        matches!(answer, Err(SendError::Unavailable { .. })),
+        "{answer:?}"
+    );
 }
 
 #[tokio::test]
@@ -488,7 +703,9 @@ async fn what_cannot_be_finished_says_why_and_is_tried_once() {
         .once(|tree| in_0_19(tree).iter().any(|it| reason(it).is_some()))
         .await;
     // Whatever else happens does not have it tried again.
-    daemon.workspaces.state_factory(factory("gmq", &[]));
+    daemon
+        .workspaces
+        .state_factories(vec![factory("gmq", &[]), factory("kp", &[DOCS])]);
     daemon
         .once(|tree| {
             tree.factories
@@ -513,11 +730,11 @@ async fn a_factory_that_is_gone_leaves_the_tree_and_keeps_its_workspaces() {
     let daemon = Daemon::of_kp(Machine::default()).await;
     let started = daemon.start(PLATFORM).await.expect("started");
 
+    daemon.workspaces.state_factories(vec![]);
+    daemon.once(|tree| tree.factories.is_empty()).await;
     daemon
         .workspaces
-        .factory_gone("kp".parse().expect("a factory name"));
-    daemon.once(|tree| tree.factories.is_empty()).await;
-    daemon.workspaces.state_factory(factory("kp", &[DOCS]));
+        .state_factories(vec![factory("kp", &[DOCS])]);
     let again = daemon
         .once(|tree| {
             tree.factories

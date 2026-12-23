@@ -26,6 +26,7 @@ komrade_review_memory.workspace = true
 komrade_review_server.workspace = true
 komrade_sessions_api.workspace = true
 komrade_sessions_server.workspace = true
+komrade_workspaces_server.workspace = true
 komrade_archive.workspace = true
 komrade_dirs.workspace = true
 komrade-api-server.workspace = true

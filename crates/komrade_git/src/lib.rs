@@ -20,7 +20,7 @@ pub use clone::{Access, CommitInfo, FetchError, FetchRef, GitClone, GitCloneErro
 pub use gitoxide::GitoxideBackend;
 pub use gitoxide_clone::GitoxideClone;
 pub use repo_url::{GitRepoUrl, InvalidGitRepoUrl};
-pub use search::{CheckoutKind, FoundCheckout, checkouts_in};
+pub use search::{CheckoutKind, FoundCheckout, SearchedDirectory, checkouts_in};
 
 use std::fmt::Debug;
 use std::path::{Path, PathBuf};

@@ -11,8 +11,8 @@ use komrade_kernel::{
 };
 
 use super::{
-    Factory, Kept, Output, Request, RequestId, Step, Workspaces, WorkspacesEvent, not_started,
-    owner_of,
+    Factory, FactoryUnavailable, NotReady, Output, Request, RequestId, Step, Workspaces,
+    WorkspacesEvent, not_started, owner_of,
 };
 use crate::contracts::{
     AtPath, BranchStart, MakeCloneError, MakeWorktreeError, ReadTakenError, Taken,
@@ -56,7 +56,7 @@ pub enum StartWorkspaceError {
     #[error("the workspaces of the factory `{factory}` are not known: {error}")]
     Unavailable {
         factory: FactoryName,
-        error: WorkspaceStoreError,
+        error: FactoryUnavailable,
     },
     #[error("the factory `{factory}` has no directory on this machine")]
     NoDirectory { factory: FactoryName },
@@ -178,7 +178,14 @@ impl Checkout {
 
 impl Workspaces {
     pub(super) fn start(&mut self, id: RequestId, asked: StartWorkspace) -> Vec<Output> {
-        match self.starting(&asked) {
+        let started = self.starting(&asked);
+        if !self.was_looked_for.remove(&id)
+            && let Some(directory) = self.may_be_missing(&asked.factory, &started)
+            && let Some(searching) = self.look_at(id, &directory, Request::Start(asked.clone()))
+        {
+            return searching;
+        }
+        match started {
             Ok(Start::Named(starting)) => {
                 let output = Output::ReadTaken {
                     id,
@@ -194,6 +201,25 @@ impl Workspaces {
             Ok(Start::Cloned(clones)) => self.hold(id, Request::Start(asked), clones),
             Err(error) => vec![not_started(id, error)],
         }
+    }
+
+    /// The directory of `factory`, when its disk may have gone or come back since the last search and nothing that
+    /// `started` does would notice: a clone is made in the empty directory where a disk was mounted as in any other.
+    /// A worktree is not, because the branches of its clone, which is in the same directory, are read first.
+    fn may_be_missing(
+        &self,
+        factory: &FactoryName,
+        started: &Result<Start, StartWorkspaceError>,
+    ) -> Option<PathBuf> {
+        let factory = self.factories.get(factory)?;
+        let is_in_doubt = match started {
+            Ok(Start::Cloned(_)) => factory.had_something(&self.this_machine, &self.found),
+            Err(StartWorkspaceError::Unavailable { error, .. }) => {
+                matches!(error, FactoryUnavailable::Emptied { .. })
+            }
+            Ok(Start::Named(_)) | Err(_) => false,
+        };
+        factory.stated.directory.clone().filter(|_| is_in_doubt)
     }
 
     /// Holds `request` until `clones` are there, and asks for those that are not being made yet.
@@ -243,6 +269,7 @@ impl Workspaces {
                     .collect();
             }
         };
+        self.outdate(path);
         // A search that ran meanwhile may have found it.
         self.found
             .worktrees
@@ -353,6 +380,9 @@ impl Workspaces {
             Some(Step::Making(making)) => making,
             step => return self.not_now(id, step),
         };
+        for worktree in &worktrees {
+            self.outdate(&worktree.path);
+        }
         if let Err(error) = made {
             return vec![not_started(
                 id,
@@ -495,22 +525,16 @@ impl Workspaces {
             .ok_or_else(|| StartWorkspaceError::NoFactory {
                 factory: name.clone(),
             })?;
-        match &factory.kept {
-            Kept::Loading => Err(StartWorkspaceError::NotLoaded {
+        // A clone that was not found yet would be made once more.
+        match factory.contents() {
+            Ok((workspaces, retired)) => Ok((factory, workspaces, retired)),
+            Err(NotReady::Reading) => Err(StartWorkspaceError::NotLoaded {
                 factory: name.clone(),
             }),
-            Kept::Unavailable { error } => Err(StartWorkspaceError::Unavailable {
+            Err(NotReady::Unavailable { error }) => Err(StartWorkspaceError::Unavailable {
                 factory: name.clone(),
-                error: error.clone(),
+                error,
             }),
-            // A clone that was not found yet would be made once more.
-            Kept::Loaded { .. } if !factory.is_searched => Err(StartWorkspaceError::NotLoaded {
-                factory: name.clone(),
-            }),
-            Kept::Loaded {
-                workspaces,
-                retired,
-            } => Ok((factory, workspaces, retired)),
         }
     }
 

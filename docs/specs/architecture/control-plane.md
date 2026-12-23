@@ -21,7 +21,7 @@ It brings its own operations, its own errors and its own live state.
 |---|---|---|
 | `review` | Changes, stacks, the inbox, marks and content, and later my reviews. See [review on the control plane](#review-on-the-control-plane). | First. |
 | `fleet` | The fleet directory, and the factories declared in it. See [the features](#the-features). | The factories of one machine are built, in [step A3](../plan.md#a3-the-fleet-of-one). |
-| `workspaces` | The tree of every factory, and starting, adopting, archiving and removing a workspace. See [workspaces on the control plane](#workspaces-on-the-control-plane). | Its crates are built, and no daemon mounts it yet: [step A5](../plan.md#a5-the-feature-and-the-host). |
+| `workspaces` | The tree of every factory, and starting, adopting, archiving and removing a workspace. See [workspaces on the control plane](#workspaces-on-the-control-plane). | Built, for a hub that is the machine of its workspaces too. Its sessions come with the rest of [step A5](../plan.md#a5-the-feature-and-the-host). |
 | `walkie-talkie`, `orchestration`, `komrades`, `journal` | The rest of komrade. See [the features](#the-features). | With the phases of [the plan](../plan.md). |
 | `sessions` | The sessions of a machine, the agents in them and their status, and the terminal of each. Today: the sessions, starting, opening, renaming and ending one. See [sessions](#sessions). | The sessions and those operations are built, and the rest comes with phases A and B. |
 
@@ -579,22 +579,39 @@ The stream carries review's state to its clients, and the bus carries what happe
 | Operation | Does | Error |
 |---|---|---|
 | `start-workspace` | Starts a workspace in a factory, or in a folder of it, from a prompt. It answers once the worktrees are made, which takes minutes when a repository is cloned first. | What cannot be started, and why. `not-started` left nothing, and after `not-finished` the workspace is there and unfinished. |
-| `adopt-worktree` | Makes a discovered worktree, by its path, a workspace, under the name I set or the proposed one. | What cannot be adopted, and why: a name that is taken, a path that gives no name. |
-| `archive-workspace` | Removes the worktrees of a workspace, and keeps its branches and its record. | `work-would-be-lost`, with each worktree that holds such work, or `not-ended`. |
+| `adopt-worktree` | Makes a discovered worktree, by its path, a workspace, under the name I set or the proposed one. One that is not known is [looked for](../domains/workspaces.md#how-a-worktree-is-found) first, which takes as long as the search. | What cannot be adopted, and why: a name that is taken, a path that gives no name. `unknown-worktree` when there is none, and `not-read` when a directory there cannot be read. |
+| `archive-workspace` | Removes the worktrees of a workspace, and keeps its branches and its record. | `consent-needed`, with each worktree that holds work that would be lost, or whose work cannot be read, or that is not found while it is [not certain](../domains/workspaces.md#what-was-cut-off) that it is gone. `found-again`, or `not-ended`. |
 | `remove-workspace` | Removes the worktrees and the record. | The same. |
 
 ```json
 { "operation": "start-workspace", "factory": "kp", "folders": ["0.19"], "prompt": "Fix the inbox", "placement": "anywhere" }
-{ "operation": "remove-workspace", "workspace": "kp/0.19/fix-inbox", "if_work_is_lost": "lose-it" }
-{ "error": "work-would-be-lost", "workspace": "kp/0.19/fix-inbox", "worktrees": [
-    { "path": "/git/kp/0.19/fix-inbox", "uncommitted": 2, "unpushed": 0, "holds": "/git/kp/0.19/fix-inbox/target/other" }] }
+{ "operation": "remove-workspace", "workspace": "kp/0.19/fix-inbox", "consent": {
+    "lose_work": ["/git/kp/0.19/fix-inbox/platform"], "forget": ["/git/kp/0.19/fix-inbox/docs"] } }
+{ "error": "consent-needed", "workspace": "kp/0.19/fix-inbox",
+  "work": [{ "path": "/git/kp/0.19/fix-inbox/platform", "uncommitted": 2, "unpushed": 0, "holds": "/git/kp/0.19/fix-inbox/platform/target/other" }],
+  "not_read": [{ "path": "/git/kp/0.19/fix-inbox/web", "reason": "its clone is gone" }],
+  "not_found": [{ "path": "/git/kp/0.19/fix-inbox/docs", "reason": "its clone may be in `/git/kp/docs`, which cannot be read" }] }
 ```
 
 - **Each is answered with the workspace**, as the live state says it, and a removed one as it was last.
+  One that ended though a worktree was not found lists where, as `nothing_at`.
 - **An alias of a factory finds it** wherever an operation names a factory or a workspace.
-- **Archiving and removing refuse when work would be lost**, unless `if_work_is_lost` says `lose-it`.
+- **Archiving and removing give up only what `consent` names**, by the path of each worktree.
+  `lose_work` covers what `work` and `not_read` list, and `forget` what `not_found` lists; either may be missing, and so may `consent`.
   `holds` is another git repository in a directory that git ignores.
+- **`consent-needed` says everything at once**, also what was agreed to already, so one more try with its paths is enough when nothing changed.
+  A list that is empty is missing.
+- **Every worktree is looked at before anything is removed**, and one that is refused keeps the others.
+- **Neither consent stands for the other.**
+  A worktree to `forget` that is there after all stays: the answer is `consent-needed` when it holds work, or `found-again` when it holds none.
+  One in `lose_work` that is not found is not forgotten.
 - **An operation goes on when its client stops waiting**, and the live state says what comes of it.
+- **`archive-workspace` and `remove-workspace` know nothing of sessions yet.**
+  They will end every session of the workspace, whether its agent is busy or not.
+  They remove the directory of a workspace also when a session runs in it, until `WorkspaceArchived` and `WorkspaceRemoved` are routed to `sessions` and end its sessions, later in [step A5](../plan.md#a5-the-feature-and-the-host).
+  Until then no client calls them, and `komrade` has no command for them.
+- **A daemon whose fleet does not run answers `503`** to each of them: which factories there are is not known.
+  It logs why, and serves everything else.
 
 ### The live state of workspaces
 
@@ -618,7 +635,7 @@ The live state is the tree of every factory that the daemon is the hub of.
 | `factory-removed` | The factory is not in the tree any more. |
 | `outside-changed` | The worktrees below the directory of no factory, every one. |
 
-- **The `status` of a factory is `reading`, `ready` or `unavailable`**, the last with why.
+- **The `status` of a factory is `reading`, `ready` or `unavailable`**, the last with why: what was kept of it could not be read, or its directory cannot be, or is empty and had something.
 - **`repositories` is what was kept, and `worktrees` what was found.**
   A worktree that I deleted by hand is not in it.
 - **`archived_at` is on an archived workspace**, which a client leaves out of its list.

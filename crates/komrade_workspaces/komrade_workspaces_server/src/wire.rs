@@ -39,30 +39,26 @@ pub(crate) fn request(operation: WorkspacesOperation) -> Request {
         WorkspacesOperation::AdoptWorktree(AdoptWorktree { path, name }) => {
             Request::Adopt { path, name }
         }
-        WorkspacesOperation::ArchiveWorkspace(ArchiveWorkspace {
-            workspace,
-            if_work_is_lost,
-        }) => Request::End {
-            workspace,
-            how: End::Archive,
-            if_work_is_lost: if_work_is_lost_of(if_work_is_lost),
-        },
-        WorkspacesOperation::RemoveWorkspace(RemoveWorkspace {
-            workspace,
-            if_work_is_lost,
-        }) => Request::End {
-            workspace,
-            how: End::Remove,
-            if_work_is_lost: if_work_is_lost_of(if_work_is_lost),
-        },
+        WorkspacesOperation::ArchiveWorkspace(ArchiveWorkspace { workspace, consent }) => {
+            Request::End {
+                workspace,
+                how: End::Archive,
+                consent: consent_of(consent),
+            }
+        }
+        WorkspacesOperation::RemoveWorkspace(RemoveWorkspace { workspace, consent }) => {
+            Request::End {
+                workspace,
+                how: End::Remove,
+                consent: consent_of(consent),
+            }
+        }
     }
 }
 
-fn if_work_is_lost_of(asked: api::IfWorkIsLost) -> core::IfWorkIsLost {
-    match asked {
-        api::IfWorkIsLost::Refuse => core::IfWorkIsLost::Refuse,
-        api::IfWorkIsLost::LoseIt => core::IfWorkIsLost::LoseIt,
-    }
+fn consent_of(asked: api::Consent) -> core::Consent {
+    let api::Consent { forget, lose_work } = asked;
+    core::Consent { forget, lose_work }
 }
 
 /// The live state.
@@ -77,7 +73,7 @@ pub(crate) fn tree(tree: &core::Tree) -> api::Tree {
                     core::FactoryStatus::Reading => api::FactoryStatus::Reading,
                     core::FactoryStatus::Ready => api::FactoryStatus::Ready,
                     core::FactoryStatus::Unavailable { error } => api::FactoryStatus::Unavailable {
-                        reason: error.reason.clone(),
+                        reason: unavailable(error.clone()),
                     },
                 },
                 contents: contents(&factory.contents),
@@ -171,8 +167,17 @@ fn worktree(found: &core::FoundWorktree) -> Option<api::Worktree> {
     })
 }
 
+/// Why a factory is unavailable.
+fn unavailable(error: core::FactoryUnavailable) -> String {
+    match error {
+        core::FactoryUnavailable::NotKept { error } => error.reason,
+        error @ (core::FactoryUnavailable::NotSearched { .. }
+        | core::FactoryUnavailable::Emptied { .. }) => error.to_string(),
+    }
+}
+
 /// `path` for somebody to read, with a mark for what is no text in it.
-fn readable(path: &Path) -> PathBuf {
+pub(crate) fn readable(path: &Path) -> PathBuf {
     path.to_string_lossy().into_owned().into()
 }
 
@@ -184,7 +189,7 @@ pub(crate) fn start_error(error: core::StartWorkspaceError) -> api::StartWorkspa
         Core::NotLoaded { factory } => Wire::NotLoaded { factory },
         Core::Unavailable { factory, error } => Wire::Unavailable {
             factory,
-            reason: error.reason,
+            reason: unavailable(error),
         },
         Core::NoDirectory { factory } => Wire::NoDirectory { factory },
         Core::NoMachine { machine } => Wire::CannotPlace { machine },
@@ -240,6 +245,10 @@ pub(crate) fn adopt_error(error: core::AdoptError) -> api::AdoptWorktreeError {
         Core::NoWorktree { path } => Wire::UnknownWorktree {
             path: readable(&path),
         },
+        Core::NotRead { path, reason } => Wire::NotRead {
+            path: readable(&path),
+            reason,
+        },
         Core::NoFactory { path } => Wire::NoFactory {
             path: readable(&path),
         },
@@ -250,7 +259,7 @@ pub(crate) fn adopt_error(error: core::AdoptError) -> api::AdoptWorktreeError {
         Core::NotLoaded { factory } => Wire::NotLoaded { factory },
         Core::Unavailable { factory, error } => Wire::Unavailable {
             factory,
-            reason: error.reason,
+            reason: unavailable(error),
         },
         Core::NoFolderName { directory } => Wire::NoFolderName { directory },
         Core::NoName { path } => Wire::NoName {
@@ -272,7 +281,7 @@ pub(crate) fn end_error(error: core::EndWorkspaceError) -> api::EndWorkspaceErro
         Core::NotLoaded { factory } => Wire::NotLoaded { factory },
         Core::Unavailable { factory, error } => Wire::Unavailable {
             factory,
-            reason: error.reason,
+            reason: unavailable(error),
         },
         Core::OnOtherMachine { workspace, machine } => Wire::OnOtherMachine { workspace, machine },
         Core::NoDirectory { factory } => Wire::NoDirectory { factory },
@@ -280,21 +289,20 @@ pub(crate) fn end_error(error: core::EndWorkspaceError) -> api::EndWorkspaceErro
             workspace,
             path: readable(&path),
         },
-        Core::WorkWouldBeLost {
+        Core::ConsentNeeded {
             workspace,
-            worktrees,
-        }
-        | Core::HoldsRepository {
+            to_give_up,
+        } => Wire::ConsentNeeded {
             workspace,
-            worktrees,
-            repository: _,
-        } => Wire::WorkWouldBeLost {
-            workspace,
-            worktrees: worktrees.iter().map(work_to_lose).collect(),
+            to_give_up: Box::new(api::ToGiveUp {
+                work: to_give_up.work.iter().map(work_to_lose).collect(),
+                not_read: unknown(to_give_up.not_read),
+                not_found: unknown(to_give_up.not_found),
+            }),
         },
-        Core::NotRead { workspace, error } => Wire::NotEnded {
+        Core::FoundAgain { workspace, path } => Wire::FoundAgain {
             workspace,
-            reason: error.to_string(),
+            path: readable(&path),
         },
         Core::NotKept { workspace, error } => Wire::NotEnded {
             workspace,
@@ -305,6 +313,14 @@ pub(crate) fn end_error(error: core::EndWorkspaceError) -> api::EndWorkspaceErro
             reason: error.to_string(),
         },
     }
+}
+
+fn unknown(places: Vec<core::Unknown>) -> Vec<api::Unknown> {
+    let unknown = |it: core::Unknown| api::Unknown {
+        path: readable(&it.path),
+        reason: it.reason,
+    };
+    places.into_iter().map(unknown).collect()
 }
 
 fn work_to_lose(at: &core::WorkAt) -> api::WorkToLose {

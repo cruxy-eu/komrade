@@ -4,6 +4,7 @@ mod log;
 mod prompt;
 
 use std::process::ExitCode;
+use std::time::Duration;
 
 use clap::{Parser, Subcommand};
 use cmd::CmdError;
@@ -57,6 +58,11 @@ enum Commands {
     Factory {
         #[command(subcommand)]
         command: FactoryCommands,
+    },
+    /// The workspaces of the factories: one directory for one piece of work
+    Workspace {
+        #[command(subcommand)]
+        command: WorkspaceCommands,
     },
     /// The other machines this one trusts and reaches
     Machine {
@@ -149,6 +155,15 @@ enum FactoryCommands {
 }
 
 #[derive(Subcommand)]
+enum WorkspaceCommands {
+    /// Make a worktree that is there already a workspace. Nothing on disk changes
+    Adopt {
+        #[command(flatten)]
+        args: cmd::WorkspaceAdoptArgs,
+    },
+}
+
+#[derive(Subcommand)]
 enum MachineCommands {
     /// Print a ticket another machine can add this one with
     Pair {
@@ -204,10 +219,25 @@ fn run(result: std::result::Result<(), komrade_machine::prelude::Exn<CmdError>>)
     }
 }
 
-#[tokio::main]
-async fn main() -> ExitCode {
-    let cli = Cli::parse();
+/// How long work on a disk may go on once the command or the daemon is done: a read of a disk that does not answer
+/// has no end.
+const STOP_WAIT: Duration = Duration::from_secs(10);
 
+fn main() -> ExitCode {
+    let cli = Cli::parse();
+    let runtime = match tokio::runtime::Runtime::new() {
+        Ok(runtime) => runtime,
+        Err(error) => {
+            eprintln!("Failed to start: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let code = runtime.block_on(carry_out(cli));
+    runtime.shutdown_timeout(STOP_WAIT);
+    code
+}
+
+async fn carry_out(cli: Cli) -> ExitCode {
     match cli.command {
         Commands::Daemon { command: None, .. } => komrade_logging::init(),
         _ => log::init(),
@@ -236,6 +266,9 @@ async fn main() -> ExitCode {
             FactoryCommands::Set { args } => run(cmd::factory_set(args).await),
             FactoryCommands::List { args } => run(cmd::factory_list(args).await),
             FactoryCommands::Rm { args } => run(cmd::factory_rm(args).await),
+        },
+        Commands::Workspace { command } => match command {
+            WorkspaceCommands::Adopt { args } => run(cmd::workspace_adopt(args).await),
         },
         Commands::Machine { command } => match command {
             MachineCommands::Pair { args } => run(cmd::machine_pair(args).await),

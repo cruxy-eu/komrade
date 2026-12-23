@@ -6,7 +6,6 @@ use std::path::{Path, PathBuf};
 
 use clap::Args;
 use komrade_control_client::{ControlClient, ControlClientConfiguration, SendError, StreamError};
-use komrade_dirs::KomradeDirs;
 use komrade_fleet_client::{
     ChangeFactory, DeclareFactory, Factory, FactoryName, FleetClient, MachineName, NamedRepository,
     RemoveFactory,
@@ -14,6 +13,7 @@ use komrade_fleet_client::{
 use komrade_machine::prelude::*;
 
 use crate::cmd::CmdError;
+use crate::cmd::local_daemon::{daemon_socket, no_daemon};
 
 /// Arguments every `komrade factory` command takes.
 #[derive(Args)]
@@ -103,13 +103,7 @@ pub struct FactoryRmArgs {
 
 /// The fleet of the daemon on `socket`, or on the default socket.
 fn fleet(socket: Option<PathBuf>) -> Result<(FleetClient, PathBuf), CmdError> {
-    let socket = socket
-        .or_else(|| {
-            KomradeDirs::from_env()
-                .ok()
-                .map(|dirs| dirs.socket("daemon"))
-        })
-        .ok_or_raise(|| CmdError::failed("No location for the daemon socket; pass --socket"))?;
+    let socket = daemon_socket(socket)?;
     let control = ControlClient::new(ControlClientConfiguration::new(socket.clone()))
         .or_raise(|| CmdError::failed("Failed to create the client of the daemon"))?;
     Ok((FleetClient::new(control), socket))
@@ -121,13 +115,6 @@ fn unsent(socket: &std::path::Path, error: &SendError) -> CmdError {
         SendError::Unreachable => no_daemon(socket),
         error => CmdError::failed(error.to_string()),
     }
-}
-
-fn no_daemon(socket: &std::path::Path) -> CmdError {
-    CmdError::failed(format!(
-        "No komrade daemon running (nothing listening on {}). Start one with `komrade daemon`.",
-        socket.display()
-    ))
 }
 
 fn factory_name(text: &str) -> Result<FactoryName, CmdError> {

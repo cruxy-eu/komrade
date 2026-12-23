@@ -18,6 +18,8 @@ mod service;
 mod session_start;
 mod start;
 mod stop;
+mod workspace;
+mod workspaces;
 
 pub use config::{ConfigViewArgs, view};
 pub use daemon::{DaemonArgs, daemon, daemon_install, daemon_uninstall};
@@ -38,6 +40,7 @@ pub use rm::{RmArgs, rm};
 pub use session_start::{SessionStartArgs, session_start};
 pub use start::{StartArgs, start};
 pub use stop::{StopArgs, StopAskArgs, stop, stop_ask};
+pub use workspace::{WorkspaceAdoptArgs, workspace_adopt};
 
 use thiserror::Error;
 

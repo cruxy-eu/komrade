@@ -1,0 +1,284 @@
+//! Which directories are searched for worktrees, and when: once a factory has one, from time to time, and when I adopt
+//! a worktree that no search found.
+//!
+//! Each directory is searched by itself, so one that is slow holds up the factories in it alone.
+
+use std::collections::BTreeSet;
+use std::mem;
+use std::path::{Path, PathBuf};
+
+use komrade_kernel::{MachineName, WorkspaceName};
+
+use super::{Factory, HubFactory, Kept, Output, Request, RequestId, Workspaces};
+use crate::discovered::{FoundCheckouts, WorktreeKind};
+use crate::workspace::Workspace;
+
+/// The search of one directory.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Search {
+    Running,
+    /// What it finds may be wrong already, because a worktree came or went, or one was asked for that it may have
+    /// passed. It is done again.
+    Outdated,
+}
+
+/// Whether the directory of a factory was searched.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum Searched {
+    /// Not since that is its directory.
+    NotYet,
+    /// It was, or there is none to search.
+    Whole,
+    /// Nothing at all is in it. Whether something was is known once what was kept is.
+    Empty,
+    /// Nothing at all is in it, and something was: its disk may be missing.
+    Emptied,
+    /// The last search could not read it, or a directory around it.
+    Unreadable { path: PathBuf, reason: String },
+}
+
+impl Searched {
+    /// Before the first search of `directory`.
+    pub(super) fn before(directory: Option<&Path>) -> Self {
+        directory.map_or(Self::Whole, |_| Self::NotYet)
+    }
+}
+
+/// A request that is carried out once what is at `path` was looked for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct LookedFor {
+    id: RequestId,
+    path: PathBuf,
+    request: Request,
+}
+
+impl LookedFor {
+    fn asked(self) -> (RequestId, Request) {
+        (self.id, self.request)
+    }
+}
+
+impl Factory {
+    /// Whether something is, or was, in its directory on `this_machine`, as far as is known: `found` is what the last
+    /// search that saw something there found. What komrade removed itself does not count.
+    pub(super) fn had_something(&self, this_machine: &MachineName, found: &FoundCheckouts) -> bool {
+        let Kept::Loaded {
+            workspaces,
+            retired,
+        } = &self.kept
+        else {
+            return false;
+        };
+        let is_own = |path: &Path| {
+            let own = self.stated.directory.as_deref();
+            own.is_some_and(|own| path.starts_with(own))
+        };
+        let mut here = workspaces
+            .values()
+            .filter(|workspace| &workspace.machine == this_machine);
+        found.worktrees.iter().any(|it| is_own(&it.path))
+            || found.bare_clones.iter().any(|it| is_own(&it.path))
+            || if self.is_cleared {
+                here.any(Workspace::may_have_worktrees)
+            } else {
+                !retired.is_empty() || here.next().is_some()
+            }
+    }
+}
+
+impl Workspaces {
+    /// Takes `factories` in place of those there were.
+    pub(super) fn factories_stated(&mut self, factories: Vec<HubFactory>) -> Vec<Output> {
+        let names: BTreeSet<_> = factories.iter().map(|it| it.name.clone()).collect();
+        self.factories.retain(|name, _| names.contains(name));
+        let mut outputs: Vec<_> = factories
+            .into_iter()
+            .filter_map(|factory| self.factory_stated(factory))
+            .collect();
+
+        let searched = self.searched();
+        let is_searched = |path: &Path| searched.iter().any(|it| path.starts_with(it));
+        self.found.retain(is_searched);
+        for directory in &searched {
+            let is_new = self
+                .factories
+                .values()
+                .any(|factory| factory.searched == Searched::NotYet && factory.is_in(directory));
+            if is_new {
+                outputs.extend(self.search(directory.clone()));
+            }
+        }
+        // The directory that one waited for may be none any more.
+        let (waits, asked_anew): (Vec<_>, Vec<_>) =
+            mem::take(&mut self.looked_for).into_iter().partition(|it| {
+                searched
+                    .iter()
+                    .any(|directory| it.path.starts_with(directory) && self.is_running(directory))
+            });
+        self.looked_for = waits;
+        self.waiting
+            .extend(asked_anew.into_iter().map(LookedFor::asked));
+        outputs
+    }
+
+    /// Searches every directory that is not being searched.
+    pub(super) fn search_all(&mut self) -> Vec<Output> {
+        self.searched()
+            .into_iter()
+            .filter_map(|directory| self.search(directory))
+            .collect()
+    }
+
+    /// Says of each factory whose directory is empty whether something was in it, once what was kept of it is known.
+    ///
+    /// Only then, and not again before the next search: what komrade makes there meanwhile is no sign of a missing disk.
+    pub(super) fn settle_empty(&mut self) {
+        for factory in self.factories.values_mut() {
+            if factory.searched != Searched::Empty || factory.loaded().is_none() {
+                continue;
+            }
+            let had_something = factory.had_something(&self.this_machine, &self.found);
+            factory.searched = if had_something {
+                Searched::Emptied
+            } else {
+                Searched::Whole
+            };
+        }
+    }
+
+    /// Takes what a search of `directory` found, in place of what was known there.
+    pub(super) fn found(&mut self, directory: &Path, checkouts: FoundCheckouts) -> Vec<Output> {
+        let search = self.searches.remove(directory);
+        if !self.searched().contains(directory) {
+            return Vec::new();
+        }
+        if search == Some(Search::Outdated) {
+            return self.search(directory.into()).into_iter().collect();
+        }
+        self.found.renew(directory, checkouts);
+        for factory in self.factories.values_mut() {
+            let Some(own) = &factory.stated.directory else {
+                continue;
+            };
+            if !own.starts_with(directory) {
+                continue;
+            }
+            factory.searched = match self.found.unreadable_at(own) {
+                Some((path, reason)) => Searched::Unreadable {
+                    path: path.into(),
+                    reason: reason.into(),
+                },
+                None if self.found.empty.contains(own) => Searched::Empty,
+                None => {
+                    factory.is_cleared = false;
+                    Searched::Whole
+                }
+            };
+        }
+        self.settle_empty();
+        let (there, waits): (Vec<_>, Vec<_>) = mem::take(&mut self.looked_for)
+            .into_iter()
+            .partition(|it| it.path.starts_with(directory));
+        self.looked_for = waits;
+        for looked_for in there {
+            self.was_looked_for.insert(looked_for.id);
+            self.waiting.push_back(looked_for.asked());
+        }
+        Vec::new()
+    }
+
+    /// A worktree at `path` came or went: a search that runs there may have seen it or not.
+    pub(super) fn outdate(&mut self, path: &Path) {
+        for (directory, search) in &mut self.searches {
+            if path.starts_with(directory) {
+                *search = Search::Outdated;
+            }
+        }
+    }
+
+    /// Has the request `id` wait until the worktree at `path`, which no search found, was looked for, and until its
+    /// factory was searched. None when it is known, was looked for, or is in no directory that is searched.
+    pub(super) fn look_for(
+        &mut self,
+        id: RequestId,
+        path: &Path,
+        name: Option<&WorkspaceName>,
+    ) -> Option<Vec<Output>> {
+        let is_known = self
+            .factory_at(path)
+            .is_some_and(|(_, factory, _)| factory.searched == Searched::Whole)
+            && self
+                .found
+                .worktrees
+                .iter()
+                .any(|it| it.path == path && it.kind != WorktreeKind::HalfMade);
+        if self.was_looked_for.remove(&id) || is_known {
+            return None;
+        }
+        let request = Request::Adopt {
+            path: path.into(),
+            name: name.cloned(),
+        };
+        self.look_at(id, path, request)
+    }
+
+    /// Has `request` wait until a search that begins after this looked at `path`. None when that is in no directory
+    /// that is searched.
+    pub(super) fn look_at(
+        &mut self,
+        id: RequestId,
+        path: &Path,
+        request: Request,
+    ) -> Option<Vec<Output>> {
+        let directory = self
+            .searched()
+            .into_iter()
+            .find(|directory| path.starts_with(directory))?;
+        self.looked_for.push(LookedFor {
+            id,
+            path: path.into(),
+            request,
+        });
+        // One that runs may have passed it already.
+        self.outdate(path);
+        Some(self.search(directory).into_iter().collect())
+    }
+
+    /// The directories to search: those of the factories, but for one below another, which is searched with that one.
+    fn searched(&self) -> BTreeSet<PathBuf> {
+        let all: BTreeSet<_> = self
+            .factories
+            .values()
+            .filter_map(|factory| factory.stated.directory.clone())
+            .collect();
+        let is_outermost = |directory: &PathBuf| {
+            !directory
+                .ancestors()
+                .skip(1)
+                .any(|above| all.contains(above))
+        };
+        all.iter().filter(|it| is_outermost(it)).cloned().collect()
+    }
+
+    fn is_running(&self, directory: &Path) -> bool {
+        self.searches.contains_key(directory)
+    }
+
+    /// Searches `directory`, unless that is being done.
+    fn search(&mut self, directory: PathBuf) -> Option<Output> {
+        if self.is_running(&directory) {
+            return None;
+        }
+        self.searches.insert(directory.clone(), Search::Running);
+        let factories: BTreeSet<_> = self
+            .factories
+            .values()
+            .filter(|factory| factory.is_in(&directory))
+            .filter_map(|factory| factory.stated.directory.clone())
+            .collect();
+        Some(Output::Search {
+            directory,
+            factories: factories.into_iter().collect(),
+        })
+    }
+}

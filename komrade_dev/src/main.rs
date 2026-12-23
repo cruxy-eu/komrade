@@ -13,12 +13,14 @@ mod dev;
 mod fleet;
 mod review;
 mod sessions;
+mod workspaces;
 
 use archive::DevArchive;
 use dev::{DevServer, seed_issues};
 use fleet::DevFleet;
 use review::DevReview;
 use sessions::DevSessions;
+use workspaces::DevWorkspaces;
 
 #[derive(Debug, Parser)]
 #[command(name = "komrade-dev")]
@@ -46,7 +48,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     seed_issues(&issues).await;
     let ops = Arc::new(DevServer::new(events, issues));
 
-    let archive = DevArchive::with(fleet::directory());
+    let archive = DevArchive::with(fleet::directory(), workspaces::kept());
     let bus = MemoryBus::default();
     let control = Control::with_review(
         ControlServerConfiguration::default(),
@@ -54,7 +56,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         bus.clone(),
     )
     .await?
-    .with_fleet(DevFleet::seeded(archive), bus)?
+    .with_fleet(DevFleet::seeded(archive.clone()), bus.clone())?
+    .with_workspaces(DevWorkspaces::seeded(archive), bus)
+    .await?
     .with_sessions(DevSessions::seeded(dev::seeded_sessions()))?;
 
     // A separate socket from the real daemon's, so both can run side by side.

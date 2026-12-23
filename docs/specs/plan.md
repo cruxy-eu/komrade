@@ -264,7 +264,22 @@ Built so far:
 
 - `komrade_daemon` has its name.
 - The feature `sessions` has its live state, and starts, renames and ends a session, each with its place and its name, in a directory that `komrade_machine` is handed.
-  Which directory is which place is handed in by the host, which nothing does until the workspaces are mounted: until then a session has the place it was started with, or none.
+  Which directory is which place is handed in by the host, which nothing does until the sessions are connected to the workspaces: until then a session has the place it was started with, or none.
+- The feature `workspaces`, its three crates, and the daemon that mounts it over the archive and `komrade_workspaces_git`.
+  The fleet tells it of every factory, and it [searches](domains/workspaces.md#how-a-worktree-is-found) their directories.
+- `komrade workspace adopt`.
+- `komrade-dev` seeds workspaces, and worktrees that nobody adopted.
+
+Still to build, next to the rest of what it delivers:
+
+- The host tells the feature `sessions` which directory is which workspace.
+- Archiving and removing a workspace [ends its sessions](architecture/control-plane.md#the-operations-of-workspaces).
+  All of them, whether an agent is busy or not, until [step B1](#b1-hooks-and-status).
+  Until then nothing may call either.
+- `komrade session rm`, and `d` on a session in the picker, end only the session when its worktree is adopted: the workspace and its worktree stay.
+  Today they remove the worktree with it.
+- `komrade factory rm` refuses while the factory has a workspace left, before [step A6](#a6-the-clients).
+  Until then the workspaces of a factory that was removed stay kept, and are there again when it is declared again.
 
 Depends on: A4 and A4b.
 

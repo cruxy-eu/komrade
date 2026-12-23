@@ -21,7 +21,7 @@
 //! One whose worktrees were being made or removed when its daemon ended is [unfinished](Workspaces::unfinished), and
 //! is finished when that is asked for.
 //!
-//! Behind the feature `memory`: the stores in memory, for tests and for `komrade-dev`.
+//! Behind the feature `memory`: the stores and the worktrees in memory, for tests and for `komrade-dev`.
 
 mod contracts;
 mod discovered;
@@ -42,7 +42,7 @@ pub use contracts::{
 };
 pub use discovered::{Discovered, FoundBareClone, FoundCheckouts, FoundWorktree, WorktreeKind};
 #[cfg(feature = "memory")]
-pub use memory::{MemoryWorkspaceStore, MemoryWorkspaceStores};
+pub use memory::{MemoryCheckouts, MemoryWorkspaceStore, MemoryWorkspaceStores};
 pub use naming::{BranchNaming, PromptWords};
 pub use tree::{Contents, FactoryStatus, FactoryTree, Folder, ListedWorkspace, Tree};
 pub use workspace::{
@@ -50,6 +50,7 @@ pub use workspace::{
     WorkspaceRepository,
 };
 pub use workspaces::{
-    AdoptError, Answer, End, EndWorkspaceError, HubFactory, Input, Output, Request, RequestId,
-    StartWorkspace, StartWorkspaceError, Workspaces, WorkspacesEvent,
+    AdoptError, Answer, Consent, End, EndWorkspaceError, FactoryUnavailable, HubFactory, Input,
+    Output, Request, RequestId, StartWorkspace, StartWorkspaceError, ToGiveUp, Unknown, Workspaces,
+    WorkspacesEvent, WorktreeToRemove,
 };

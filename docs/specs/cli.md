@@ -52,7 +52,7 @@ So a command typed in a session knows who asks, and an agent never passes its ow
 | `komrade factory add <name> [--dir <path>] [--repo <url>]... [--default <repo>]... [--alias <a>]... [--hub <machine>]` | Declares a factory, with its directory on this machine, which is made when it is not there. With no `--dir` it is below `[daemon] workspaces_root`. Its repositories are those of the clones in its directory, and those that `--repo` names, by the URL of a remote, which a machine with no clone [clones from](domains/workspaces.md#cloning-one), or as `github.com/owner/name`. `--default` names, in the same way, those that a new workspace takes when I name none, and each of them is the factory's too. Its hub is this machine unless one is named. |
 | `komrade factory set <factory> [--dir <path>] [--repo <url>]... [--default <repo>]... [--no-default] [--alias <a>]... [--no-aliases] [--board nobody\|<komrade>]` | Changes its directory on this machine, its repositories, its [default set](domains/workspaces.md#the-default-set), its aliases, or who works its board. What it names replaces what the factory had; `--no-aliases` takes every alias away, and with `--no-default` a new workspace takes every repository again. `--repo` leaves the default set alone. |
 | `komrade factory move <factory> --hub <machine>` | Moves its state to another machine. |
-| `komrade factory rm <factory>` | Removes a factory that has no workspace left. |
+| `komrade factory rm <factory>` | Removes a factory that has no workspace left. Today it does not look at its workspaces: see [step A5](plan.md#a5-the-feature-and-the-host). |
 
 ## Workspaces
 
@@ -61,14 +61,23 @@ So a command typed in a session knows who asks, and an agent never passes its ow
 | `komrade workspace list [--factory <f>] [--needs-me]` | Lists workspaces as a tree: factory, workspace, sessions with their status. The discovered worktrees of each factory follow its workspaces. |
 | `komrade workspace show <workspace>` | One workspace: its worktrees, its stack, its pull requests, its sessions, its parent. |
 | `komrade workspace start [<factory>[/<folder>]] <prompt>... [--name <n>] [--repo <r>]... [--base <branch>] [--parent <workspace>] [--on <machine> \| --label <l>] [--agent <cli> \| --terminal] [--model <m>]` | Makes a workspace from a prompt: a name, a branch, a worktree for each repository, and a first session. The factory and the folder are those of the directory I am in when none is named. It is placed anywhere unless `--on` or `--label` says otherwise. `--parent` stacks it on another workspace. |
-| `komrade workspace adopt [<path>] [--name <n>]` | Takes a worktree I made by hand as a workspace of the factory whose directory it is below. Its name is made from its directory unless `--name` says one; a name that is taken is refused. |
+| `komrade workspace adopt [<path>] [--name <n>]` | Takes a worktree I made by hand, the one around the path, or around the directory I am in, as a workspace of the factory whose directory it is below. It prints the address, the directory and the branch of the workspace. Its name is made from its directory unless `--name` says one; a name that is taken is refused. |
 | `komrade workspace open <workspace>` | Switches my terminal to its last session, and starts a terminal session when it has none. |
 | `komrade workspace rename <workspace> --title <t>` | Changes what it is shown as. Its name stays. |
-| `komrade workspace archive <workspace>` | Removes its directory and keeps its branches, so it can be restored. |
-| `komrade workspace rm <workspace> [--force]` | Removes it. It refuses when work would be lost, unless forced. |
+| `komrade workspace archive <workspace>` | Removes its directory and keeps its branches, so it can be restored. It ends all its sessions, busy or not. |
+| `komrade workspace rm <workspace> [--force]` | Removes it, and ends all its sessions, busy or not. It asks before work is lost or a worktree is forgotten; `--force` does not ask. |
 | `komrade pick [--new]` | Opens the picker. `--new` opens it on the dialog that starts a workspace. |
 
 `komrade start <prompt>...` is short for `komrade workspace start`.
+
+- **`archive` and `rm` first ask komrade to end the workspace with no consent.**
+  When work would be lost, or a worktree was not found, komrade answers with each of them, and nothing is removed.
+- **Then they show what would be lost and what was not found, and ask me.**
+  When I agree, they ask again with a [consent](architecture/control-plane.md#the-operations-of-workspaces) that names exactly those paths.
+- **`rm --force` skips the question, and nothing else.**
+  It too names only what komrade just reported.
+  When something else turned up meanwhile, it is refused, says what, and does not try again by itself.
+- **No consent ends a workspace while the directory of its factory is missing or cannot be read**, and `--force` does not either.
 
 ## Sessions
 

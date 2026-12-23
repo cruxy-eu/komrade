@@ -58,7 +58,7 @@ Each session is a tmux session of its own, named by its factory, the [folders](w
 |---|---|
 | Live | Its tmux session runs. |
 | Down | Its tmux session is gone, and its directory is there. Opening it starts it again, in the same directory. |
-| Gone | I ended it, or its workspace was archived or removed. |
+| Gone | I ended it, or its workspace was archived or removed, which ends it [also when its agent is busy](workspaces.md#the-life-of-a-workspace). |
 
 ### Its place
 

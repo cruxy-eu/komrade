@@ -9,23 +9,44 @@ use komrade_kernel::{
     Repository, WorkspaceAddress, WorkspaceName,
 };
 use komrade_workspaces::{
-    Answer, AtPath, BranchNaming, BranchStart, End, FirstSession, FoundBareClone, FoundCheckouts,
-    FoundWorktree, HubFactory, IfWorkIsLost, Input, KeptWorkspaces, MakeCloneError,
+    Answer, AtPath, BranchNaming, BranchStart, Consent, End, FirstSession, FoundBareClone,
+    FoundCheckouts, FoundWorktree, HubFactory, IfWorkIsLost, Input, KeptWorkspaces, MakeCloneError,
     MakeWorktreeError, Output, Placement, Request, RequestId, StartWorkspace, StartWorkspaceError,
-    Taken, Unfinished, Workspace, WorkspaceDir, WorkspaceRepository, Workspaces, WorkspacesEvent,
-    WorktreeKind, WorktreeToMake,
+    Taken, Unfinished, WorkAt, WorkToLose, Workspace, WorkspaceDir, WorkspaceRepository,
+    Workspaces, WorkspacesEvent, WorktreeKind, WorktreeToMake, WorktreeToRemove,
 };
 
 const PLATFORM: &str = "github.com/acme/platform";
 const DOCS: &str = "github.com/acme/docs";
 const ID: RequestId = RequestId::new(1);
 
-/// What follows from `input`, but for the tree, which `tests/tree.rs` looks at.
+/// What follows from `input`, but for the tree, which `tests/tree.rs` looks at. A search that a start waits for finds
+/// what is known already.
 fn hears(hub: &mut Workspaces, input: Input) -> Vec<Output> {
     let now = DateTime::from_timestamp(1_900_000_000, 0).expect("a moment");
+    let is_start = matches!(&input, Input::Asked { .. });
     let mut outputs = hub.handle(input, now);
     outputs.retain(|output| !matches!(output, Output::Emit(WorkspacesEvent::TreeStated { .. })));
-    outputs
+    match outputs.as_slice() {
+        [Output::Search { directory, .. }] if is_start => {
+            let worktrees = hub.discovered().map(|found| found.worktree);
+            let checkouts = FoundCheckouts {
+                worktrees: worktrees
+                    .filter(|it| it.path.starts_with(directory))
+                    .collect(),
+                ..FoundCheckouts::default()
+            };
+            let directory = directory.clone();
+            hears(
+                hub,
+                Input::Found {
+                    directory,
+                    checkouts,
+                },
+            )
+        }
+        _ => outputs,
+    }
 }
 
 fn kp() -> FactoryName {
@@ -87,14 +108,14 @@ fn hub(workspaces: Vec<Workspace>, retired: &[&str], worktrees: Vec<FoundWorktre
     let mut hub = Workspaces::new(laptop(), BranchNaming::default());
     hears(
         &mut hub,
-        Input::FactoryStated {
-            factory: HubFactory {
+        Input::FactoriesStated {
+            factories: vec![HubFactory {
                 name: kp(),
                 aliases: BTreeSet::new(),
                 directory: Some("/git/kp".into()),
                 repositories: BTreeSet::new(),
                 default_repositories: BTreeSet::new(),
-            },
+            }],
         },
     );
     hears(
@@ -110,9 +131,10 @@ fn hub(workspaces: Vec<Workspace>, retired: &[&str], worktrees: Vec<FoundWorktre
     hears(
         &mut hub,
         Input::Found {
+            directory: "/git/kp".into(),
             checkouts: FoundCheckouts {
                 worktrees,
-                bare_clones: vec![],
+                ..FoundCheckouts::default()
             },
         },
     );
@@ -469,12 +491,14 @@ fn a_clone_with_no_checkout_is_one_to_share() {
     hears(
         &mut hub,
         Input::Found {
+            directory: "/git/kp".into(),
             checkouts: FoundCheckouts {
                 worktrees: vec![],
                 bare_clones: vec![FoundBareClone {
                     path: "/git/kp".into(),
                     origin: RemoteUrl::ssh(&repository(PLATFORM)),
                 }],
+                ..FoundCheckouts::default()
             },
         },
     );
@@ -539,10 +563,32 @@ fn a_workspace_of_several_repositories_has_one_branch_and_ends_with_the_director
             request: Request::End {
                 workspace: at("kp/fix-links-2"),
                 how: End::Remove,
-                if_work_is_lost: IfWorkIsLost::LoseIt,
+                consent: Consent {
+                    lose_work: BTreeSet::from([
+                        "/git/kp/fix-links-2/docs".into(),
+                        "/git/kp/fix-links-2/platform".into(),
+                    ]),
+                    ..Consent::default()
+                },
             },
         },
     );
+    let worktrees = ["/git/kp/fix-links-2/docs", "/git/kp/fix-links-2/platform"];
+    let work = worktrees.map(|path| {
+        Ok(WorkAt {
+            path: path.into(),
+            is_there: true,
+            repository: None,
+            branch: Some(branch("fix/links-2")),
+            work: WorkToLose {
+                uncommitted: 1,
+                unpushed: 0,
+            },
+            holds: None,
+        })
+    });
+    let work = work.into();
+    hears(&mut hub, Input::WorkRead { id: ID, work });
     let removing = hears(
         &mut hub,
         Input::Saved {
@@ -574,13 +620,14 @@ fn a_workspace_of_several_repositories_has_one_branch_and_ends_with_the_director
         removing,
         [Output::RemoveWorktrees {
             id: ID,
-            worktrees: vec![
-                "/git/kp/fix-links-2/docs".into(),
-                "/git/kp/fix-links-2/platform".into(),
-            ],
+            worktrees: worktrees
+                .map(|path| WorktreeToRemove {
+                    path: path.into(),
+                    if_work_is_lost: IfWorkIsLost::LoseIt,
+                })
+                .into(),
             within: "/git/kp".into(),
             directory_above: Some("/git/kp/fix-links-2".into()),
-            if_work_is_lost: IfWorkIsLost::LoseIt,
         }]
     );
 }
@@ -689,18 +736,22 @@ fn removing_a_parent_leaves_its_children_with_none() {
             request: Request::End {
                 workspace: at("kp/authz"),
                 how: End::Remove,
-                if_work_is_lost: IfWorkIsLost::LoseIt,
+                consent: Consent::default(),
             },
         },
     );
     for input in [
+        Input::WorkRead {
+            id: ID,
+            work: vec![],
+        },
         Input::Saved {
             id: ID,
             saved: Ok(()),
         },
         Input::WorktreesRemoved {
             id: ID,
-            removed: Ok(()),
+            failed: vec![],
         },
         Input::Forgotten {
             id: ID,
@@ -838,17 +889,21 @@ fn what_cannot_be_started_is_refused_before_anything_is_read() {
 
 /// `kp`, at `/git/kp`, on the repositories `named`.
 fn kp_on(named: &[&str]) -> Input {
-    Input::FactoryStated {
-        factory: HubFactory {
-            name: kp(),
-            aliases: BTreeSet::new(),
-            directory: Some("/git/kp".into()),
-            repositories: named
-                .iter()
-                .map(|text| text.parse::<NamedRepository>().expect("a repository"))
-                .collect(),
-            default_repositories: BTreeSet::new(),
-        },
+    Input::FactoriesStated {
+        factories: vec![kp_with(named)],
+    }
+}
+
+fn kp_with(named: &[&str]) -> HubFactory {
+    HubFactory {
+        name: kp(),
+        aliases: BTreeSet::new(),
+        directory: Some("/git/kp".into()),
+        repositories: named
+            .iter()
+            .map(|text| text.parse::<NamedRepository>().expect("a repository"))
+            .collect(),
+        default_repositories: BTreeSet::new(),
     }
 }
 
@@ -935,14 +990,32 @@ fn a_repository_with_no_clone_is_cloned_while_other_requests_go_on() {
 fn a_clone_comes_from_the_real_url_or_the_form_of_the_other_clones_or_over_ssh() {
     let from = |named: &str, origins: &[&str]| {
         let found = origins.iter().enumerate().map(|(index, origin)| {
-            let path = format!("/elsewhere/{index}");
+            let path = format!("/git/other/{index}");
             FoundWorktree {
                 origin: Some(url(origin)),
                 ..clone(&path, PLATFORM)
             }
         });
-        let mut hub = hub(vec![], &[], found.collect());
-        hears(&mut hub, kp_on(&[named]));
+        let other = HubFactory {
+            name: "other".parse().expect("a factory name"),
+            aliases: BTreeSet::new(),
+            directory: Some("/git/other".into()),
+            repositories: BTreeSet::new(),
+            default_repositories: BTreeSet::new(),
+        };
+        let mut hub = hub(vec![], &[], vec![]);
+        let factories = vec![kp_with(&[named]), other];
+        hears(&mut hub, Input::FactoriesStated { factories });
+        hears(
+            &mut hub,
+            Input::Found {
+                directory: "/git/other".into(),
+                checkouts: FoundCheckouts {
+                    worktrees: found.collect(),
+                    ..FoundCheckouts::default()
+                },
+            },
+        );
         match ask(&mut hub, asking("fix links")).as_slice() {
             [Output::Clone { url, .. }] => url.to_string(),
             other => panic!("not cloned: {other:?}"),
@@ -1075,7 +1148,7 @@ fn a_workspace_that_waited_for_a_clone_is_looked_at_anew() {
     let main = || docs_cloned(Ok(Some(branch("main"))));
 
     let mut gone = hub_that_clones_the_docs();
-    hears(&mut gone, Input::FactoryGone { name: kp() });
+    hears(&mut gone, Input::FactoriesStated { factories: vec![] });
     assert_eq!(
         hears(&mut gone, main()),
         [refusal(
@@ -1087,18 +1160,24 @@ fn a_workspace_that_waited_for_a_clone_is_looked_at_anew() {
     let mut moved = hub_that_clones_the_docs();
     hears(
         &mut moved,
-        Input::FactoryStated {
-            factory: HubFactory {
+        Input::FactoriesStated {
+            factories: vec![HubFactory {
                 name: kp(),
                 aliases: BTreeSet::new(),
                 directory: Some("/work".into()),
                 repositories: BTreeSet::new(),
                 default_repositories: BTreeSet::new(),
-            },
+            }],
         },
     );
     let checkouts = FoundCheckouts::default();
-    hears(&mut moved, Input::Found { checkouts });
+    hears(
+        &mut moved,
+        Input::Found {
+            directory: "/work".into(),
+            checkouts,
+        },
+    );
     assert_eq!(
         hears(&mut moved, main()),
         [refusal(
@@ -1342,8 +1421,8 @@ fn a_workspace_takes_the_default_set_when_no_repository_is_named() {
         let mut hub = hub(vec![], &[], vec![clone("/git/kp/main", PLATFORM), docs]);
         hears(
             &mut hub,
-            Input::FactoryStated {
-                factory: HubFactory {
+            Input::FactoriesStated {
+                factories: vec![HubFactory {
                     name: kp(),
                     aliases: BTreeSet::new(),
                     directory: Some("/git/kp".into()),
@@ -1352,7 +1431,7 @@ fn a_workspace_takes_the_default_set_when_no_repository_is_named() {
                         .iter()
                         .map(|text| text.parse().expect("a repository"))
                         .collect(),
-                },
+                }],
             },
         );
         match hears(&mut hub, start_on(ID, named)).as_slice() {
@@ -1378,14 +1457,14 @@ fn a_repository_that_is_in_the_default_set_alone_is_cloned_from_the_url_there() 
     let port = "ssh://git@github.com:2222/acme/docs.git";
     hears(
         &mut hub,
-        Input::FactoryStated {
-            factory: HubFactory {
+        Input::FactoriesStated {
+            factories: vec![HubFactory {
                 name: kp(),
                 aliases: BTreeSet::new(),
                 directory: Some("/git/kp".into()),
                 repositories: BTreeSet::new(),
                 default_repositories: BTreeSet::from([port.parse().expect("a repository")]),
-            },
+            }],
         },
     );
 

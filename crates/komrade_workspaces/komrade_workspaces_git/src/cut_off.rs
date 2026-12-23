@@ -103,6 +103,16 @@ impl CutOff {
     }
 }
 
+/// Whether somebody locked the worktree at `path`: git lets nobody remove it then.
+pub(crate) fn is_locked_by_somebody(path: &Path) -> bool {
+    let is_locked = || {
+        let link = fs::read_to_string(path.join(".git")).ok()?;
+        let of_git = path.join(link.trim_end().strip_prefix("gitdir: ")?);
+        Some(of_git.join("locked").exists())
+    };
+    is_locked().unwrap_or_default() && CutOff::at(path).is_none()
+}
+
 /// The files of one checkout, a worktree or a submodule in one, next to those of its commit.
 struct Files<'a> {
     path: &'a Path,
@@ -364,22 +374,25 @@ pub(crate) struct Gone {
 }
 
 impl Gone {
-    /// The one that was at `path`, where nothing is now, in the clone with the git directory `common`.
-    pub(crate) fn from(common: &Path, path: &Path) -> Option<Self> {
+    /// The one that was at `path`, where nothing is now, in the clone with the git directory `common`. None when that
+    /// one knows of none there.
+    pub(crate) fn from(common: &Path, path: &Path) -> Result<Option<Self>> {
         let wanted = real(&path.join(".git"));
-        fs::read_dir(common.join("worktrees"))
-            .ok()?
-            .flatten()
-            .map(|entry| entry.path())
-            .find(|of_git| {
-                fs::read_to_string(of_git.join("gitdir"))
-                    .is_ok_and(|link| real(&of_git.join(link.trim_end())) == wanted)
-            })
-            .map(|of_git| Self {
-                path: path.into(),
-                lock: fs::read_to_string(of_git.join("locked")).ok(),
-                of_git,
-            })
+        let Some(entries) = if_there(fs::read_dir(common.join("worktrees")))? else {
+            return Ok(None);
+        };
+        for entry in entries {
+            let of_git = entry?.path();
+            let link = if_there(fs::read_to_string(of_git.join("gitdir")))?;
+            if link.is_some_and(|link| real(&of_git.join(link.trim_end())) == wanted) {
+                return Ok(Some(Self {
+                    path: path.into(),
+                    lock: if_there(fs::read_to_string(of_git.join("locked")))?,
+                    of_git,
+                }));
+            }
+        }
+        Ok(None)
     }
 
     /// Whether it was gone before git had made it.
@@ -438,6 +451,17 @@ impl Gone {
         run_git_at(clone, &["worktree", "remove", "--force", "--force", target])
             .map(|_| ())
             .map_err(as_io)
+    }
+}
+
+/// What was `read`, or none when nothing is there.
+fn if_there<T>(read: Result<T>) -> Result<Option<T>> {
+    match read {
+        Ok(read) => Ok(Some(read)),
+        Err(error) if [ErrorKind::NotFound, ErrorKind::NotADirectory].contains(&error.kind()) => {
+            Ok(None)
+        }
+        Err(error) => Err(error),
     }
 }
 

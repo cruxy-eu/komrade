@@ -1,15 +1,16 @@
 //! The workspaces of a hub as a state machine, driven by plain function calls.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Utc};
 use komrade_kernel::{Address, FactoryName, MachineName, WorkspaceAddress, WorkspaceName};
 use komrade_workspaces::{
-    AdoptError, Answer, BranchNaming, End, EndWorkspaceError, FoundCheckouts, FoundWorktree,
-    HubFactory, IfWorkIsLost, Input, KeptWorkspaces, Output, Placement, RemoveWorktreeError,
-    Request, RequestId, Unfinished, WorkAt, WorkToLose, Workspace, WorkspaceDir,
-    WorkspaceRepository, WorkspaceStoreError, Workspaces, WorkspacesEvent, WorktreeKind,
+    AdoptError, Answer, BranchNaming, Consent, End, EndWorkspaceError, FactoryUnavailable,
+    FoundCheckouts, FoundWorktree, HubFactory, IfWorkIsLost, Input, KeptWorkspaces, Output,
+    Placement, RemoveWorktreeError, Request, RequestId, ToGiveUp, Unfinished, WorkAt, WorkToLose,
+    Workspace, WorkspaceDir, WorkspaceRepository, WorkspaceStoreError, Workspaces, WorkspacesEvent,
+    WorktreeKind, WorktreeToRemove,
 };
 
 const PLATFORM: &str = "github.com/acme/platform";
@@ -78,16 +79,19 @@ fn workspace(address: &str, directory: &str, branch: &str) -> Workspace {
     }
 }
 
-fn stated(factory: &str, directory: &str) -> Input {
-    Input::FactoryStated {
-        factory: HubFactory {
+/// The hub has the factories `named`, each in its directory.
+fn stated(named: &[(&str, &str)]) -> Input {
+    let factories = named
+        .iter()
+        .map(|(factory, directory)| HubFactory {
             name: name(factory),
             aliases: BTreeSet::new(),
             directory: Some(directory.into()),
             repositories: BTreeSet::new(),
             default_repositories: BTreeSet::new(),
-        },
-    }
+        })
+        .collect();
+    Input::FactoriesStated { factories }
 }
 
 fn loaded(factory: &str, kept: KeptWorkspaces) -> Input {
@@ -98,11 +102,23 @@ fn loaded(factory: &str, kept: KeptWorkspaces) -> Input {
 }
 
 fn found(worktrees: Vec<FoundWorktree>) -> Input {
+    found_in("/git/kp", worktrees)
+}
+
+fn found_in(directory: &str, worktrees: Vec<FoundWorktree>) -> Input {
     Input::Found {
+        directory: directory.into(),
         checkouts: FoundCheckouts {
             worktrees,
-            bare_clones: vec![],
+            ..FoundCheckouts::default()
         },
+    }
+}
+
+fn search(directory: &str) -> Output {
+    Output::Search {
+        directory: directory.into(),
+        factories: vec![directory.into()],
     }
 }
 
@@ -119,7 +135,7 @@ fn adopt(id: u64, path: &str, called: Option<&str>) -> Input {
 /// The hub of `kp`, at `/git/kp`, which keeps `kept`, on a machine that found `worktrees`.
 fn hub(kept: KeptWorkspaces, worktrees: Vec<FoundWorktree>) -> Workspaces {
     let mut hub = Workspaces::new(laptop(), BranchNaming::default());
-    hub.hears(stated("kp", "/git/kp"));
+    hub.hears(stated(&[("kp", "/git/kp")]));
     hub.hears(loaded("kp", kept));
     hub.hears(found(worktrees));
     hub
@@ -266,12 +282,6 @@ fn what_cannot_be_adopted_is_refused_and_says_why() {
     );
 
     assert_eq!(
-        refused(&mut hub, "/git/kp/nowhere", None),
-        AdoptError::NoWorktree {
-            path: "/git/kp/nowhere".into()
-        }
-    );
-    assert_eq!(
         refused(&mut hub, "/git/notes", None),
         AdoptError::NoFactory {
             path: "/git/notes".into()
@@ -309,7 +319,7 @@ fn a_worktree_is_of_the_factory_with_the_deepest_directory_around_it() {
         KeptWorkspaces::default(),
         vec![worktree("/git/kp/docs/main", "main")],
     );
-    hub.hears(stated("kp-docs", "/git/kp/docs"));
+    hub.hears(stated(&[("kp", "/git/kp"), ("kp-docs", "/git/kp/docs")]));
 
     let loading = discovered(&hub);
     hub.hears(loaded("kp-docs", KeptWorkspaces::default()));
@@ -328,7 +338,7 @@ fn no_name_is_handed_out_before_what_was_kept_is_known() {
         reason: "the disk is gone".into(),
     };
 
-    let asked_for = hub.hears(stated("kp", "/git/kp"));
+    let asked_for = hub.hears(stated(&[("kp", "/git/kp")]));
     hub.hears(found(vec![worktree("/git/kp/main", "main")]));
     let early = refused(&mut hub, "/git/kp/main", None);
     hub.hears(Input::Loaded {
@@ -339,9 +349,12 @@ fn no_name_is_handed_out_before_what_was_kept_is_known() {
 
     assert_eq!(
         asked_for,
-        [Output::Load {
-            factory: name("kp")
-        }]
+        [
+            Output::Load {
+                factory: name("kp")
+            },
+            search("/git/kp"),
+        ]
     );
     assert_eq!(
         early,
@@ -353,7 +366,69 @@ fn no_name_is_handed_out_before_what_was_kept_is_known() {
         unavailable,
         AdoptError::Unavailable {
             factory: name("kp"),
-            error: lost,
+            error: FactoryUnavailable::NotKept { error: lost },
+        }
+    );
+}
+
+#[test]
+fn a_worktree_that_cannot_be_read_is_not_said_to_be_missing() {
+    let mut hub = hub(KeptWorkspaces::default(), vec![]);
+    let mut adopted = |path: &str, checkouts: FoundCheckouts| {
+        assert_eq!(hub.hears(adopt(1, path, None)), [search("/git/kp")]);
+        let outputs = hub.hears(Input::Found {
+            directory: "/git/kp".into(),
+            checkouts,
+        });
+        match outputs.as_slice() {
+            [
+                Output::Answer {
+                    answer: Answer::Adopted(Err(error)),
+                    ..
+                },
+            ] => error.clone(),
+            other => panic!("not refused: {other:?}"),
+        }
+    };
+    let reason = "Permission denied".to_owned();
+    let unread = |path: &str| BTreeMap::from([(path.into(), reason.clone())]);
+    let below = |directory: &str| FoundCheckouts {
+        unreadable: unread(directory),
+        ..FoundCheckouts::default()
+    };
+
+    let closed = adopted("/git/kp/0.19/authz", below("/git/kp/0.19"));
+    let broken = adopted(
+        "/git/kp/authz",
+        FoundCheckouts {
+            broken: unread("/git/kp/authz"),
+            ..FoundCheckouts::default()
+        },
+    );
+    let missing = adopted("/git/kp/authz", below("/git/kp"));
+
+    assert_eq!(
+        closed,
+        AdoptError::NotRead {
+            path: "/git/kp/0.19".into(),
+            reason: reason.clone(),
+        }
+    );
+    assert_eq!(
+        broken,
+        AdoptError::NotRead {
+            path: "/git/kp/authz".into(),
+            reason: reason.clone(),
+        }
+    );
+    assert_eq!(
+        missing,
+        AdoptError::Unavailable {
+            factory: name("kp"),
+            error: FactoryUnavailable::NotSearched {
+                path: "/git/kp".into(),
+                reason: reason.clone(),
+            },
         }
     );
 }
@@ -429,27 +504,35 @@ fn hub_of_authz(kind: WorktreeKind) -> (Workspaces, Workspace) {
 
 const END: RequestId = RequestId::new(5);
 
-fn end(how: End, if_work_is_lost: IfWorkIsLost) -> Input {
+fn end(how: End, consent: Consent) -> Input {
     Input::Asked {
         id: END,
         request: Request::End {
             workspace: at("kp/0.19/authz"),
             how,
-            if_work_is_lost,
+            consent,
         },
+    }
+}
+
+fn to_lose_authz() -> Consent {
+    Consent {
+        lose_work: BTreeSet::from([AUTHZ.into()]),
+        ..Consent::default()
     }
 }
 
 fn work_read(uncommitted: usize) -> Input {
     Input::WorkRead {
         id: END,
-        work: Ok(vec![work_at_authz(uncommitted)]),
+        work: vec![Ok(work_at_authz(uncommitted))],
     }
 }
 
 fn work_at_authz(uncommitted: usize) -> WorkAt {
     WorkAt {
         path: AUTHZ.into(),
+        is_there: true,
         repository: Some(PLATFORM.parse().expect("a repository")),
         branch: Some("feat/authz".parse().expect("a branch")),
         work: WorkToLose {
@@ -479,7 +562,7 @@ fn a_workspace_is_removed_once_its_worktrees_are_and_its_name_stays_taken() {
     gone.metadata.finalizers.clear();
 
     let steps = [
-        end(End::Remove, IfWorkIsLost::Refuse),
+        end(End::Remove, Consent::default()),
         work_read(0),
         Input::Saved {
             id: END,
@@ -487,7 +570,7 @@ fn a_workspace_is_removed_once_its_worktrees_are_and_its_name_stays_taken() {
         },
         Input::WorktreesRemoved {
             id: END,
-            removed: Ok(()),
+            failed: vec![],
         },
         Input::Forgotten {
             id: END,
@@ -510,10 +593,12 @@ fn a_workspace_is_removed_once_its_worktrees_are_and_its_name_stays_taken() {
             }],
             vec![Output::RemoveWorktrees {
                 id: END,
-                worktrees: vec![AUTHZ.into()],
+                worktrees: vec![WorktreeToRemove {
+                    path: AUTHZ.into(),
+                    if_work_is_lost: IfWorkIsLost::Refuse,
+                }],
                 within: "/git/kp".into(),
                 directory_above: None,
-                if_work_is_lost: IfWorkIsLost::Refuse,
             }],
             vec![Output::Forget {
                 id: END,
@@ -546,7 +631,7 @@ fn an_archived_workspace_loses_its_worktrees_and_stays_at_its_hub() {
         ..authz
     };
 
-    hub.hears(end(End::Archive, IfWorkIsLost::Refuse));
+    hub.hears(end(End::Archive, Consent::default()));
     hub.hears(work_read(0));
     hub.hears(Input::Saved {
         id: END,
@@ -554,7 +639,7 @@ fn an_archived_workspace_loses_its_worktrees_and_stays_at_its_hub() {
     });
     hub.hears(Input::WorktreesRemoved {
         id: END,
-        removed: Ok(()),
+        failed: vec![],
     });
     let done = hub.hears(Input::Saved {
         id: END,
@@ -577,16 +662,20 @@ fn an_archived_workspace_loses_its_worktrees_and_stays_at_its_hub() {
 fn a_workspace_with_work_that_is_nowhere_else_stays_as_it_was_unless_told_to_lose_it() {
     let (mut hub, authz) = hub_of_authz(WorktreeKind::Linked);
 
-    hub.hears(end(End::Remove, IfWorkIsLost::Refuse));
+    hub.hears(end(End::Remove, Consent::default()));
     let refused = hub.hears(work_read(2));
     let unchanged = hub.of_factory(&name("kp")).cloned().collect::<Vec<_>>();
-    let forced = hub.hears(end(End::Remove, IfWorkIsLost::LoseIt));
+    hub.hears(end(End::Remove, to_lose_authz()));
+    let forced = hub.hears(work_read(2));
 
     assert_eq!(
         refused,
-        [ended(Err(EndWorkspaceError::WorkWouldBeLost {
+        [ended(Err(EndWorkspaceError::ConsentNeeded {
             workspace: at("kp/0.19/authz"),
-            worktrees: vec![work_at_authz(2)],
+            to_give_up: Box::new(ToGiveUp {
+                work: vec![work_at_authz(2)],
+                ..ToGiveUp::default()
+            }),
         }))]
     );
     assert_eq!(unchanged, [authz]);
@@ -604,21 +693,23 @@ fn a_workspace_whose_worktree_stays_stays_too_and_asking_again_goes_on() {
         reason: "it is locked".into(),
     };
 
-    hub.hears(end(End::Remove, IfWorkIsLost::LoseIt));
+    hub.hears(end(End::Remove, to_lose_authz()));
+    hub.hears(work_read(1));
     hub.hears(Input::Saved {
         id: END,
         saved: Ok(()),
     });
     hub.hears(Input::WorktreesRemoved {
         id: END,
-        removed: Err(error.clone()),
+        failed: vec![error.clone()],
     });
     let left = hub.hears(Input::Saved {
         id: END,
         saved: Ok(()),
     });
     let kept = hub.of_factory(&name("kp")).cloned().collect::<Vec<_>>();
-    let again = hub.hears(end(End::Remove, IfWorkIsLost::LoseIt));
+    hub.hears(end(End::Remove, to_lose_authz()));
+    let again = hub.hears(work_read(1));
 
     assert_eq!(
         left,
@@ -647,14 +738,14 @@ fn a_workspace_whose_worktree_stays_stays_too_and_asking_again_goes_on() {
 fn a_clone_and_a_workspace_that_is_not_there_are_not_removed() {
     let (mut hub, _) = hub_of_authz(WorktreeKind::Clone);
 
-    let clone = hub.hears(end(End::Remove, IfWorkIsLost::LoseIt));
+    let clone = hub.hears(end(End::Remove, to_lose_authz()));
     hub.hears(loaded("docs", KeptWorkspaces::default()));
     let nowhere = hub.hears(Input::Asked {
         id: END,
         request: Request::End {
             workspace: at("docs/main"),
             how: End::Archive,
-            if_work_is_lost: IfWorkIsLost::LoseIt,
+            consent: to_lose_authz(),
         },
     });
 
@@ -676,7 +767,7 @@ fn a_clone_and_a_workspace_that_is_not_there_are_not_removed() {
 #[test]
 fn an_answer_that_nothing_waits_for_changes_nothing() {
     let (mut hub, _) = hub_of_authz(WorktreeKind::Linked);
-    hub.hears(end(End::Remove, IfWorkIsLost::Refuse));
+    hub.hears(end(End::Remove, Consent::default()));
     let before = hub.clone();
 
     let early = hub.hears(Input::Forgotten {
@@ -703,5 +794,113 @@ fn a_workspace_of_several_repositories_has_a_worktree_for_each_in_its_directory(
             PathBuf::from("/git/kp/fix-links/platform"),
             PathBuf::from("/git/kp/fix-links/docs"),
         ]
+    );
+}
+
+#[test]
+fn a_worktree_that_no_search_found_is_looked_for_before_it_is_adopted_or_refused() {
+    let mut hub = hub(KeptWorkspaces::default(), vec![]);
+    let by_hand = vec![worktree("/git/kp/by-hand", "by-hand")];
+
+    let looks = hub.hears(adopt(1, "/git/kp/by-hand", None));
+    // The search that runs may have passed the directory of this one.
+    let waits = hub.hears(adopt(2, "/git/kp/nowhere", None));
+    let again = hub.hears(found(vec![]));
+    let adopts = hub.hears(found(by_hand));
+    let refuses = hub.hears(Input::Saved {
+        id: RequestId::new(1),
+        saved: Ok(()),
+    });
+
+    assert_eq!(looks, [search("/git/kp")]);
+    assert_eq!(waits, []);
+    assert_eq!(again, [search("/git/kp")]);
+    assert_eq!(
+        adopts,
+        [Output::Save {
+            id: RequestId::new(1),
+            workspace: workspace("kp/by-hand", "by-hand", "by-hand"),
+        }]
+    );
+    assert_eq!(
+        refuses.last(),
+        Some(&Output::Answer {
+            id: RequestId::new(2),
+            answer: Answer::Adopted(Err(AdoptError::NoWorktree {
+                path: "/git/kp/nowhere".into()
+            })),
+        })
+    );
+}
+
+#[test]
+fn a_search_that_is_due_finds_what_i_made_by_hand_and_never_runs_twice_at_once() {
+    let mut hub = hub(KeptWorkspaces::default(), vec![]);
+
+    let due = hub.hears(Input::SearchDue);
+    let while_it_runs = hub.hears(Input::SearchDue);
+    let nothing_new = hub.handle(found(vec![]), now());
+    let due_again = hub.hears(Input::SearchDue);
+    hub.hears(found(vec![worktree("/git/kp/by-hand", "by-hand")]));
+
+    assert_eq!(due, [search("/git/kp")]);
+    assert_eq!(while_it_runs, []);
+    assert_eq!(nothing_new, [], "not even the tree is stated");
+    assert_eq!(due_again, [search("/git/kp")]);
+    assert_eq!(
+        discovered(&hub),
+        [("/git/kp/by-hand".into(), Some("kp/by-hand".into()))]
+    );
+}
+
+#[test]
+fn a_directory_that_is_slow_holds_up_no_other_factory() {
+    let mut hub = Workspaces::new(laptop(), BranchNaming::default());
+    let gmq = "/git/gmq/main";
+
+    let asked_for = hub.hears(stated(&[
+        ("gmq", "/git/gmq"),
+        ("kp", "/git/kp"),
+        ("kp-docs", "/git/kp/docs"),
+    ]));
+    hub.hears(loaded("gmq", KeptWorkspaces::default()));
+    let slow = hub.hears(adopt(1, "/git/kp/main", None));
+    hub.hears(found_in("/git/gmq", vec![worktree(gmq, "main")]));
+    let due = hub.hears(Input::SearchDue);
+    let goes_on = hub.hears(adopt(2, gmq, None));
+
+    let of_both = Output::Search {
+        directory: "/git/kp".into(),
+        factories: vec!["/git/kp".into(), "/git/kp/docs".into()],
+    };
+    assert_eq!(asked_for[3..], [search("/git/gmq"), of_both]);
+    assert_eq!(slow, []);
+    assert_eq!(due, [search("/git/gmq")]);
+    assert!(
+        matches!(goes_on.as_slice(), [Output::Save { .. }]),
+        "{goes_on:?}"
+    );
+}
+
+#[test]
+fn a_hub_with_no_factory_searches_nothing_and_one_that_lost_its_factory_answers_who_waited() {
+    let mut hub = Workspaces::new(laptop(), BranchNaming::default());
+    let none = hub.hears(stated(&[]));
+    let due = hub.hears(Input::SearchDue);
+
+    hub.hears(stated(&[("kp", "/git/kp")]));
+    hub.hears(adopt(1, "/git/kp/main", None));
+    let gone = hub.hears(stated(&[]));
+
+    assert_eq!(none, []);
+    assert_eq!(due, []);
+    assert_eq!(
+        gone,
+        [Output::Answer {
+            id: RequestId::new(1),
+            answer: Answer::Adopted(Err(AdoptError::NoFactory {
+                path: "/git/kp/main".into()
+            })),
+        }]
     );
 }

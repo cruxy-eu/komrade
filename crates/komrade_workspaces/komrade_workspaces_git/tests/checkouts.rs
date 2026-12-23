@@ -10,7 +10,8 @@ use std::time::Duration;
 
 use komrade_workspaces::{
     AtPath, BranchStart, Checkouts, FoundBareClone, FoundWorktree, IfWorkIsLost, MakeCloneError,
-    MakeWorktreeError, RemoveWorktreeError, Taken, WorkToLose, WorktreeKind, WorktreeToMake,
+    MakeWorktreeError, ReadWorktreeError, RemoveWorktreeError, Taken, WorkToLose, WorktreeKind,
+    WorktreeToMake,
 };
 use komrade_workspaces_git::GitCheckouts;
 use rustix::process::{Pid, Signal, kill_process_group};
@@ -105,11 +106,11 @@ async fn every_worktree_in_a_directory_is_found_with_its_repository_and_its_bran
     git(&machine.at("notes"), &["init", "--quiet", "-b", "draft"]);
     git(&machine.factory, &["init", "--quiet", "--bare", "bare.git"]);
     let bare = machine.at("bare.git");
-    let found = GitCheckouts.find(&machine.factory).await;
+    let found = GitCheckouts.find(&machine.factory, &[]).await;
     assert_eq!(found.bare_clones, [], "one that names no repository");
     git(&bare, &["remote", "add", "origin", origin]);
 
-    let found = GitCheckouts.find(&machine.factory).await;
+    let found = GitCheckouts.find(&machine.factory, &[]).await;
 
     let worktree = |path: &str, origin: Option<&str>, branch: Option<&str>| FoundWorktree {
         path: machine.at(path),
@@ -215,7 +216,10 @@ async fn a_worktree_that_git_was_cut_off_while_making_is_found_as_that_and_made_
     let path = slow.cut_off().await;
     fs::write(path.join("first"), "a fi").expect("written");
 
-    let found = GitCheckouts.find(&slow.machine.factory).await.worktrees;
+    let found = GitCheckouts
+        .find(&slow.machine.factory, &[])
+        .await
+        .worktrees;
     let unexpected = WorktreeToMake {
         at_path: AtPath::Nothing,
         ..slow.again()
@@ -246,7 +250,10 @@ async fn a_worktree_that_git_was_cut_off_while_making_is_found_as_that_and_made_
             .map(|at| at.work),
         Ok(WorkToLose::default())
     );
-    let found = GitCheckouts.find(&slow.machine.factory).await.worktrees;
+    let found = GitCheckouts
+        .find(&slow.machine.factory, &[])
+        .await
+        .worktrees;
     assert_eq!(found[0].kind, WorktreeKind::Linked);
 }
 
@@ -443,6 +450,101 @@ async fn a_removal_that_stopped_and_was_finished_by_hand_frees_the_branch() {
             git(&main, &["switch", "--quiet", &format!("feat/{name}")]);
         }
     }
+}
+
+#[tokio::test]
+async fn a_removal_that_was_cut_off_is_not_done_while_its_disk_or_its_clone_is_missing() {
+    let machine = Machine::new();
+    fs::create_dir_all(machine.origin.join("held")).expect("a directory");
+    fs::write(machine.origin.join("held/file"), "text").expect("written");
+    git(&machine.origin, &["add", "--all"]);
+    commit(&machine.origin, "files");
+    let main = machine.at("main");
+    git(&main, &["fetch", "--quiet"]);
+    let path = machine.make("authz", "feat/authz").await;
+    stop_removing(&machine, &path).await;
+    let away = machine.factory.with_file_name("away");
+    let look_and_remove = async || {
+        let work = GitCheckouts.work_in(&path, &machine.factory).await;
+        let removed = GitCheckouts
+            .remove(&path, &machine.factory, IfWorkIsLost::LoseIt)
+            .await;
+        (work, removed)
+    };
+
+    fs::rename(&machine.factory, &away).expect("moved");
+    let without_directory = look_and_remove().await;
+    fs::create_dir(&machine.factory).expect("a directory");
+    let in_an_empty_one = look_and_remove().await;
+    fs::remove_dir(&machine.factory).expect("removed");
+    fs::rename(&away, &machine.factory).expect("moved back");
+    assert!(path.join(".git").exists());
+
+    fs::remove_dir_all(&path).expect("removed by hand");
+    let head = main.join(".git/HEAD");
+    let was = fs::read(&head).expect("a HEAD");
+    fs::remove_file(&head).expect("removed");
+    let with_broken_clone = GitCheckouts
+        .remove(&path, &machine.factory, IfWorkIsLost::Refuse)
+        .await;
+    fs::write(&head, was).expect("written");
+    let removed = GitCheckouts
+        .remove(&path, &machine.factory, IfWorkIsLost::Refuse)
+        .await;
+
+    assert!(
+        matches!(
+            without_directory,
+            (
+                Err(ReadWorktreeError::Stays { .. }),
+                Err(RemoveWorktreeError::NotRemoved { .. })
+            )
+        ),
+        "no consent ends it: {without_directory:?}"
+    );
+    assert!(
+        matches!(
+            in_an_empty_one,
+            (
+                Err(ReadWorktreeError::NothingFound { .. }),
+                Err(RemoveWorktreeError::NothingFound { .. })
+            )
+        ),
+        "as where a disk was mounted: {in_an_empty_one:?}"
+    );
+    assert!(
+        matches!(
+            with_broken_clone,
+            Err(RemoveWorktreeError::NothingFound { .. })
+        ),
+        "{with_broken_clone:?}"
+    );
+    assert_eq!(removed, Ok(()));
+    git(&main, &["switch", "--quiet", "feat/authz"]);
+}
+
+#[tokio::test]
+async fn a_search_lists_what_it_cannot_read_and_the_factories_that_are_not_there() {
+    let machine = Machine::new();
+    let (broken, missing) = (machine.at("broken"), machine.at("docs"));
+    fs::create_dir(&broken).expect("a directory");
+    fs::write(broken.join(".git"), "gitdir: ../nowhere\n").expect("written");
+
+    let found = GitCheckouts
+        .find(&machine.factory, std::slice::from_ref(&missing))
+        .await;
+    let gone = GitCheckouts.find(&missing, &[]).await;
+    fs::create_dir(&missing).expect("a directory");
+    let empty = GitCheckouts
+        .find(&machine.factory, std::slice::from_ref(&missing))
+        .await;
+
+    assert_eq!(found.worktrees.len(), 1, "{found:?}");
+    assert!(found.broken.keys().eq([&broken]), "{found:?}");
+    assert!(found.unreadable.keys().eq([&missing]), "{found:?}");
+    assert!(gone.unreadable.keys().eq([&missing]), "{gone:?}");
+    assert!(empty.unreadable.is_empty(), "{empty:?}");
+    assert!(empty.empty.iter().eq([&missing]), "{empty:?}");
 }
 
 #[tokio::test]
@@ -837,12 +939,17 @@ async fn a_worktree_that_the_user_locked_is_whole_and_stays() {
     let locked = machine.make("locked", "feat/locked").await;
     git(&machine.at("main"), &["worktree", "lock", "../locked"]);
 
-    let found = GitCheckouts.find(&machine.factory).await.worktrees;
+    let found = GitCheckouts.find(&machine.factory, &[]).await.worktrees;
+    let work = GitCheckouts.work_in(&locked, &machine.factory).await;
     let forced = GitCheckouts
         .remove(&locked, &machine.factory, IfWorkIsLost::LoseIt)
         .await;
 
     assert_eq!(found[0].kind, WorktreeKind::Linked);
+    assert!(
+        matches!(work, Err(ReadWorktreeError::Stays { .. })),
+        "{work:?}"
+    );
     assert!(forced.is_err() && locked.exists(), "{forced:?}");
 }
 
@@ -910,7 +1017,7 @@ async fn a_worktree_is_made_in_a_clone_that_is_hidden_in_its_directory() {
 
     GitCheckouts.make(&worktree).await.expect("made");
 
-    let found = GitCheckouts.find(&around).await.worktrees;
+    let found = GitCheckouts.find(&around, &[]).await.worktrees;
     assert_eq!(found.len(), 1, "{found:?}");
     assert_eq!(found[0].path, worktree.path);
 }

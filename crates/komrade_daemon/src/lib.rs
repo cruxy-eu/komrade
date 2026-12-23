@@ -24,6 +24,7 @@ mod polling;
 mod serve;
 mod service;
 mod sessions;
+mod workspaces;
 
 pub use agents::AgentDirs;
 pub use checkouts::CheckoutReporter;

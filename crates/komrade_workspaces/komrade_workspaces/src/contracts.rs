@@ -64,9 +64,14 @@ pub trait Checkouts: Send + Sync {
     /// Every worktree in `directory`, itself among them: the main checkout of a clone, and each linked one. Next to
     /// them, the clones that have no checkout.
     ///
-    /// It looks into no hidden directory, into no checkout and through no symbolic link, and what it cannot read is
-    /// not listed. A worktree that git did not finish is listed as [half made](crate::WorktreeKind::HalfMade).
-    fn find(&self, directory: &Path) -> impl Future<Output = FoundCheckouts> + Send;
+    /// It looks into no hidden directory, into no checkout and through no symbolic link, and lists what it cannot read
+    /// as that. `factories` are the directories of factories in `directory`: one that is not there cannot be read.
+    /// A worktree that git did not finish is listed as [half made](crate::WorktreeKind::HalfMade).
+    fn find(
+        &self,
+        directory: &Path,
+        factories: &[PathBuf],
+    ) -> impl Future<Output = FoundCheckouts> + Send;
 
     /// What a new workspace in the directory `folder` cannot be called: the branches of each of `clones`, and what
     /// is in `folder`, which need not be there.
@@ -226,7 +231,9 @@ impl WorkToLose {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorkAt {
     pub path: PathBuf,
-    /// The repository that the `origin` of its clone names now. None when nothing is there.
+    /// Whether a worktree is there. When none is, that is certain.
+    pub is_there: bool,
+    /// The repository that the `origin` of its clone names now. None when that names none, or nothing is there.
     pub repository: Option<Repository>,
     /// What it has checked out now. None when HEAD is detached, or nothing is there.
     pub branch: Option<BranchName>,
@@ -238,10 +245,15 @@ pub struct WorkAt {
 
 /// Why it is not known what a worktree holds.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("the worktree `{}` could not be read: {reason}", path.display())]
-pub struct ReadWorktreeError {
-    pub path: PathBuf,
-    pub reason: String,
+pub enum ReadWorktreeError {
+    #[error("the worktree `{}` could not be read: {reason}", path.display())]
+    NotRead { path: PathBuf, reason: String },
+    /// Whatever it holds, [`remove`](Checkouts::remove) refuses it, also when its work may be lost.
+    #[error("the worktree `{}` cannot be removed: {reason}", path.display())]
+    Stays { path: PathBuf, reason: String },
+    /// Nothing is there, and it may be somewhere that cannot be read now: `reason` says why.
+    #[error("nothing is at `{}`, and {reason}", path.display())]
+    NothingFound { path: PathBuf, reason: String },
 }
 
 /// What to do with a worktree that holds work that is nowhere else.
@@ -275,4 +287,7 @@ pub enum RemoveWorktreeError {
     IsClone { path: PathBuf },
     #[error("the worktree `{}` was not removed: {reason}", path.display())]
     NotRemoved { path: PathBuf, reason: String },
+    /// Nothing is there, and it may be somewhere that cannot be read now: `reason` says why.
+    #[error("nothing is at `{}`, and {reason}", path.display())]
+    NothingFound { path: PathBuf, reason: String },
 }

@@ -1,5 +1,6 @@
 //! The worktrees that a machine found, and the address that komrade proposes for one.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use komrade_kernel::{
@@ -29,6 +30,55 @@ impl FoundWorktree {
 pub struct FoundCheckouts {
     pub worktrees: Vec<FoundWorktree>,
     pub bare_clones: Vec<FoundBareClone>,
+    /// Each directory that could not be read, or not whole, with why: what else is in it is not known.
+    pub unreadable: BTreeMap<PathBuf, String>,
+    /// The directories of factories that hold nothing at all, as one does where no disk is mounted.
+    pub empty: BTreeSet<PathBuf>,
+    /// Each checkout that git cannot read, with why. It is none of the others.
+    pub broken: BTreeMap<PathBuf, String>,
+}
+
+impl FoundCheckouts {
+    /// Keeps what is at a path that `is_kept`.
+    pub(crate) fn retain(&mut self, is_kept: impl Fn(&Path) -> bool) {
+        self.worktrees.retain(|it| is_kept(&it.path));
+        self.bare_clones.retain(|it| is_kept(&it.path));
+        self.unreadable.retain(|path, _| is_kept(path));
+        self.empty.retain(|path| is_kept(path));
+        self.broken.retain(|path, _| is_kept(path));
+    }
+
+    /// Whether something was found at `path`.
+    fn has(&self, path: &Path) -> bool {
+        self.worktrees.iter().any(|it| it.path == path)
+            || self.bare_clones.iter().any(|it| it.path == path)
+            || self.broken.contains_key(path)
+    }
+
+    /// Takes what a search of `directory` found in place of what was known there, but for what that could not read,
+    /// and what was in a factory that is empty now: both stay as they were known.
+    pub(crate) fn renew(&mut self, directory: &Path, found: Self) {
+        self.unreadable
+            .retain(|path, _| !path.starts_with(directory));
+        self.empty.retain(|path| !path.starts_with(directory));
+        self.retain(|path| {
+            let is_out_of_sight = found.unreadable_at(path).is_some()
+                || path.ancestors().any(|part| found.empty.contains(part));
+            !path.starts_with(directory) || (is_out_of_sight && !found.has(path))
+        });
+        self.worktrees.extend(found.worktrees);
+        self.bare_clones.extend(found.bare_clones);
+        self.unreadable.extend(found.unreadable);
+        self.empty.extend(found.empty);
+        self.broken.extend(found.broken);
+    }
+
+    /// The directory at `path`, or around it, that could not be read, and why.
+    pub(crate) fn unreadable_at(&self, path: &Path) -> Option<(&Path, &str)> {
+        path.ancestors()
+            .find_map(|part| self.unreadable.get_key_value(part))
+            .map(|(directory, reason)| (directory.as_path(), reason.as_str()))
+    }
 }
 
 /// A clone with no checkout of its own: a bare one, or the directory around one that is hidden in it.

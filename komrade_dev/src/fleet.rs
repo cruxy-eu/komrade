@@ -14,7 +14,7 @@ use crate::archive::DevArchive;
 const MACHINE: &str = "dev";
 
 /// Where the directories of its factories are, in memory: nothing of them is on disk.
-const ROOT: &str = "/dev/null";
+pub const ROOT: &str = "/dev/null";
 
 /// The seeded factories: each name, its aliases, and the repository of the one clone in its directory.
 const FACTORIES: [(&str, &[&str], &str); 2] = [
@@ -28,7 +28,7 @@ pub struct DevFleet {
     dirs: MemoryFactoryDirs,
 }
 
-fn machine() -> MachineName {
+pub fn machine() -> MachineName {
     MachineName::new(MACHINE).expect("a machine name")
 }
 

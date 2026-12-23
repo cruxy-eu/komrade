@@ -4,9 +4,9 @@ use std::path::PathBuf;
 
 use komrade_kernel::{FactoryName, FolderName};
 
-use crate::contracts::WorkspaceStoreError;
 use crate::discovered::{Discovered, FoundWorktree};
 use crate::workspace::Workspace;
+use crate::workspaces::FactoryUnavailable;
 
 /// Every factory with what is in it, and the worktrees that are in none.
 ///
@@ -33,9 +33,9 @@ pub enum FactoryStatus {
     /// Its workspaces are being read, or its directory was not searched yet.
     Reading,
     Ready,
-    /// What was kept of it could not be read.
+    /// What was kept of it could not be read, or its directory. What is listed of it is what was known last.
     Unavailable {
-        error: WorkspaceStoreError,
+        error: FactoryUnavailable,
     },
 }
 

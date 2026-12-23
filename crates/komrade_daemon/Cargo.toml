@@ -35,6 +35,9 @@ komrade_review_server.workspace = true
 komrade_session.workspace = true
 komrade_sessions_api.workspace = true
 komrade_sessions_server.workspace = true
+komrade_workspaces.workspace = true
+komrade_workspaces_api.workspace = true
+komrade_workspaces_server.workspace = true
 rand.workspace = true
 futures.workspace = true
 backon.workspace = true
@@ -53,6 +56,9 @@ dirs.workspace = true
 # The fleet's stores in memory, and its client, for the fleet next to review.
 komrade_fleet = { workspace = true, features = ["memory"] }
 komrade_fleet_client.workspace = true
+# The workspaces' stores and worktrees in memory, and their client, for the workspaces of the fleet's factories.
+komrade_workspaces = { workspace = true, features = ["memory"] }
+komrade_workspaces_client.workspace = true
 # The git backend in memory, for the branches a clone reads.
 komrade_git = { workspace = true, features = ["test-support"] }
 komrade_control_client.workspace = true
