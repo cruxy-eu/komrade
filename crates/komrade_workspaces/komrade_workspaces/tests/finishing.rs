@@ -1855,6 +1855,14 @@ fn told(hub: &mut Workspaces, merged: &[(&str, MergedAt)]) -> Vec<Output> {
     hears(hub, Input::MergedTold { id: ID, merged })
 }
 
+/// What the forge says of `fix/links` on the platform when it knows no merge.
+fn not_merged() -> MergedAt {
+    MergedAt::NotMerged {
+        repository: repository(PLATFORM),
+        branch: branch("fix/links"),
+    }
+}
+
 fn hub_of_links() -> Workspaces {
     hub(
         &[links(&[PLATFORM], None)],
@@ -1904,8 +1912,8 @@ fn commits_that_are_not_known_to_be_merged_refuse_and_it_is_said_why() {
     };
     for (merged, why) in [
         (
-            MergedAt::NotMerged,
-            "no pull request was merged at the commit that is checked out",
+            not_merged(),
+            "no pull request of the branch `fix/links` in `github.com/acme/platform` was merged at the commit",
         ),
         (
             not_answered,
@@ -1982,7 +1990,7 @@ fn every_worktree_is_asked_about_at_once_and_only_the_one_that_was_not_merged_re
     remove_links(&mut hub, Consent::default());
     let asking = work_read(&mut hub, read());
     let merged = (docs, MergedAt::Merged { pull_request: 7 });
-    let refused = told(&mut hub, &[merged.clone(), (platform, MergedAt::NotMerged)]);
+    let refused = told(&mut hub, &[merged.clone(), (platform, not_merged())]);
     remove_links(&mut hub, to_lose(&[platform]));
     let asking_again = work_read(&mut hub, read());
     let marking = told(&mut hub, &[merged]);
@@ -1990,7 +1998,7 @@ fn every_worktree_is_asked_about_at_once_and_only_the_one_that_was_not_merged_re
     assert_eq!(asking, [asks(&[(docs, DOCS), (platform, PLATFORM)])]);
     let to_give_up = ToGiveUp {
         work: vec![with_commits(platform, PLATFORM, 0)],
-        merged: BTreeMap::from([(platform.into(), MergedAt::NotMerged)]),
+        merged: BTreeMap::from([(platform.into(), not_merged())]),
         ..ToGiveUp::default()
     };
     assert_eq!(refused, [answer(Answer::Ended(Err(needs(to_give_up))))]);
@@ -2041,7 +2049,11 @@ fn nothing_is_asked_when_no_commit_is_in_the_way_or_nobody_can_say() {
         refused_with(detached),
         Some(MergedAt::NotAnswered { reason })
     );
-    assert_eq!(refused_with(without_origin), Some(MergedAt::NoForge));
+    let reason = "its clone has no `origin` that names a repository".into();
+    assert_eq!(
+        refused_with(without_origin),
+        Some(MergedAt::NotAnswered { reason })
+    );
 }
 
 #[test]
@@ -2072,4 +2084,28 @@ fn a_commit_since_the_look_keeps_the_worktree_and_the_next_try_asks_again() {
         )))]
     );
     assert_eq!(asking, [asks(&[(LINKS, PLATFORM)])]);
+}
+
+#[test]
+fn a_removal_of_a_merged_branch_that_was_cut_off_asks_again_and_goes_on() {
+    let mut hub = hub(
+        &[going(IfWorkIsLost::Refuse)],
+        vec![links_worktree(PLATFORM, "fix/links")],
+    );
+
+    finish(&mut hub, "kp/fix-links");
+    let asking = work_read(&mut hub, vec![with_commits(LINKS, PLATFORM, 0)]);
+    let merged = MergedAt::Merged { pull_request: 12 };
+    told(&mut hub, &[(LINKS, merged)]);
+    let removing = marked_and_vacated(&mut hub);
+
+    assert_eq!(asking, [asks(&[(LINKS, PLATFORM)])]);
+    let [Output::RemoveWorktrees { worktrees, .. }] = removing.as_slice() else {
+        panic!("not removed: {removing:?}");
+    };
+    let expected = WorktreeToRemove {
+        merged_at: Some(MERGED.into()),
+        ..removes(LINKS, IfWorkIsLost::Refuse)
+    };
+    assert_eq!(*worktrees, [expected]);
 }

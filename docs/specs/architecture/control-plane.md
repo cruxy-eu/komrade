@@ -604,7 +604,7 @@ The stream carries review's state to its clients, and the bus carries what happe
   `lose_work` covers what `work`, `nested` and `not_read` list, and `forget` what `not_found` lists; either may be missing, and so may `consent`.
   `nested` lists every other git repository or worktree in the worktrees, ignored or not, with its own work, or with `not_read`, which says why that is not known.
   `only_tagged` counts the commits that only a tag holds, and that a remote may have.
-  `merged` says whether the branch of a worktree in `work` was merged at the commit that is checked out: `merged` with its `pull_request`, and then `unpushed` does not count those commits, `not-merged`, `not-answered` with the `reason`, or `no-forge`.
+  `merged` says whether the branch of a worktree in `work` was merged at the commit that is checked out: `merged` with its `pull_request`, and then `unpushed` does not count those commits, `not-merged` with the `repository` and the `branch` that were asked about, `not-answered` with the `reason`, or `no-forge`.
   It is missing when none of the worktree's own commits is in the way.
   Naming a worktree does not name what is nested in it, and what changes later in a path that was named is covered.
   Another workspace in a worktree is `not-ended`, whatever the consent.

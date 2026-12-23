@@ -195,8 +195,12 @@ pub struct BranchAt {
 pub enum MergedAt {
     /// It was, with the pull request of this number.
     Merged { pull_request: u64 },
-    /// Its forge says of no pull request that it was merged at that commit.
-    NotMerged,
+    /// Its forge says of no pull request of this branch, by this name and in this repository, that it was merged at that
+    /// commit.
+    NotMerged {
+        repository: Repository,
+        branch: BranchName,
+    },
     /// It is not known: `reason` says why it could not be asked.
     NotAnswered { reason: String },
     /// Komrade knows no forge of its repository.
@@ -207,9 +211,7 @@ impl fmt::Display for MergedAt {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Merged { pull_request } => write!(f, "its own commits were merged as #{pull_request}"),
-            Self::NotMerged => {
-                f.write_str("no pull request was merged at the commit that is checked out")
-            }
+            Self::NotMerged { repository, branch } => write!(f, "no pull request of the branch `{branch}` in `{repository}` was merged at the commit that is checked out"),
             Self::NotAnswered { reason } => {
                 write!(f, "whether it was merged could not be asked: {reason}")
             }

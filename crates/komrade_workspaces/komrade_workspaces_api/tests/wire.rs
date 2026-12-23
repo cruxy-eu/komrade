@@ -379,9 +379,13 @@ fn it_is_said_what_was_merged_and_why_that_is_not_known() {
             "its own commits were merged as #12",
         ),
         (
-            MergedAt::NotMerged,
-            json!({ "is": "not-merged" }),
-            "no pull request was merged at the commit that is checked out",
+            MergedAt::NotMerged {
+                repository: "github.com/acme/platform".parse().expect("a repository"),
+                branch: "feat/authz".parse().expect("a branch"),
+            },
+            json!({ "is": "not-merged", "repository": "github.com/acme/platform", "branch": "feat/authz" }),
+            "no pull request of the branch `feat/authz` in `github.com/acme/platform` was merged at the commit that is \
+             checked out",
         ),
         (
             MergedAt::NoForge,

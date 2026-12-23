@@ -1801,7 +1801,9 @@ fn to_ask(
                 branches.insert(at.path.clone(), branch);
                 continue;
             }
-            (None, _) => MergedAt::NoForge,
+            (None, _) => MergedAt::NotAnswered {
+                reason: "its clone has no `origin` that names a repository".into(),
+            },
             (Some(_), None) => MergedAt::NotAnswered {
                 reason: "no branch is checked out".into(),
             },

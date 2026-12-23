@@ -409,11 +409,14 @@ async fn a_removal_that_was_killed_leaves_a_worktree_for_as_long_as_it_leaves_a_
 
 /// Has the removal of the worktree at `path` stop at its directory `held`, which cannot be emptied meanwhile.
 async fn stop_removing(machine: &Machine, path: &Path) {
-    let held = path.join("held");
+    stop_removing_this(machine, &to_remove(path, IfWorkIsLost::Refuse)).await;
+}
+
+/// The same, with what was agreed to for `worktree`.
+async fn stop_removing_this(machine: &Machine, worktree: &WorktreeToRemove) {
+    let held = worktree.path.join("held");
     fs::set_permissions(&held, Permissions::from_mode(0o555)).expect("read-only");
-    let stopped = GitCheckouts
-        .remove(&to_remove(path, IfWorkIsLost::Refuse), &machine.factory)
-        .await;
+    let stopped = GitCheckouts.remove(worktree, &machine.factory).await;
     fs::set_permissions(&held, Permissions::from_mode(0o755)).expect("writable");
     assert!(
         matches!(stopped, Err(RemoveWorktreeError::NotRemoved { .. })),
@@ -952,6 +955,44 @@ async fn commits_are_no_work_while_the_commit_that_was_merged_is_checked_out() {
     assert!(!path.exists());
     let main = machine.at("main");
     assert_eq!(git(&main, &["rev-parse", "feat/authz"]), merged);
+}
+
+#[tokio::test]
+async fn a_removal_of_a_merged_branch_that_stopped_half_way_goes_on_at_the_same_commit() {
+    let machine = Machine::new();
+    fs::create_dir_all(machine.origin.join("held")).expect("a directory");
+    fs::write(machine.origin.join("held/file"), "text").expect("written");
+    git(&machine.origin, &["add", "--all"]);
+    commit(&machine.origin, "files");
+    git(&machine.at("main"), &["fetch", "--quiet"]);
+    let path = machine.make("authz", "feat/authz").await;
+    commit(&path, "on no remote");
+    let merged = WorktreeToRemove {
+        merged_at: Some(head(&path)),
+        ..to_remove(&path, IfWorkIsLost::Refuse)
+    };
+
+    stop_removing_this(&machine, &merged).await;
+    let at = GitCheckouts
+        .work_in(&path, &machine.factory)
+        .await
+        .expect("read");
+    let not_known = GitCheckouts
+        .remove(&to_remove(&path, IfWorkIsLost::Refuse), &machine.factory)
+        .await;
+    let removed = GitCheckouts.remove(&merged, &machine.factory).await;
+
+    assert_eq!(at.work, work(0, 1));
+    assert_eq!(at.head.map(|head| head.commit), merged.merged_at);
+    assert_eq!(
+        not_known,
+        Err(RemoveWorktreeError::WorkWouldBeLost {
+            path: path.clone(),
+            work: work(0, 1),
+        })
+    );
+    assert_eq!(removed, Ok(()));
+    assert!(!path.exists());
 }
 
 /// Leaves a commit in the repository at `path` that only the new tag `name` holds.

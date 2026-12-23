@@ -356,7 +356,10 @@ fn merged_at(merged: &core::MergedAt) -> api::MergedAt {
         core::MergedAt::Merged { pull_request } => api::MergedAt::Merged {
             pull_request: *pull_request,
         },
-        core::MergedAt::NotMerged => api::MergedAt::NotMerged,
+        core::MergedAt::NotMerged { repository, branch } => api::MergedAt::NotMerged {
+            repository: repository.clone(),
+            branch: branch.clone(),
+        },
         core::MergedAt::NotAnswered { reason } => api::MergedAt::NotAnswered {
             reason: reason.clone(),
         },

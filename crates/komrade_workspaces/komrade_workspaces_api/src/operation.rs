@@ -173,8 +173,11 @@ pub struct MergedWorktree {
 pub enum MergedAt {
     /// Its commits are not lost, and `unpushed` does not count them.
     Merged { pull_request: u64 },
-    /// Its forge says so of none.
-    NotMerged,
+    /// Its forge says so of none of this branch, by this name and in this repository.
+    NotMerged {
+        repository: Repository,
+        branch: BranchName,
+    },
     /// It could not be asked, for this reason, so the commits count as work to lose.
     NotAnswered { reason: String },
     /// Its repository is on no forge that komrade asks.
@@ -185,8 +188,7 @@ impl fmt::Display for MergedAt {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Merged { pull_request } => write!(f, "its own commits were merged as #{pull_request}"),
-            Self::NotMerged => f.write_str("no pull request was merged at the commit that is checked out"),
-            Self::NotAnswered { reason } => {
+            Self::NotMerged { repository, branch } => write!(f, "no pull request of the branch `{branch}` in `{repository}` was merged at the commit that is checked out"),Self::NotAnswered { reason } => {
                 write!(f, "whether it was merged could not be asked: {reason}")
             }
             Self::NoForge => {

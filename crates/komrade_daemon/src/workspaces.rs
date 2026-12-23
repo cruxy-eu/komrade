@@ -97,7 +97,10 @@ impl Merges for MergesInReview {
             Some(ReviewSays::Merged(merged)) => MergedAt::Merged {
                 pull_request: merged.number.get(),
             },
-            Some(ReviewSays::NotMerged) => MergedAt::NotMerged,
+            Some(ReviewSays::NotMerged) => MergedAt::NotMerged {
+                repository: branch.repository.clone(),
+                branch: branch.branch.clone(),
+            },
             Some(ReviewSays::NotAnswered { error }) => MergedAt::NotAnswered {
                 reason: error.to_string(),
             },

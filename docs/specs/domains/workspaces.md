@@ -358,7 +358,7 @@ stateDiagram-v2
   - Before it refuses, it asks the forge once, for that branch alone and with a short limit.
     I caused that question, so it is asked also when polling the forge is switched off.
     With no answer it refuses, and says that it could not ask.
-    It asks for every worktree side by side, so an end waits five seconds for it at most, and another end waits behind it.
+    It asks for every worktree side by side, so an end waits five seconds for it at most, and every other start, adoption and end waits behind it.
   - It asks only for a worktree whose own commits are on no remote, and that I did not agree to lose.
     A worktree with no branch checked out has no pull request to ask after, and refuses.
   - It compares the commit that is checked out at that moment, and not one that was stated before.
@@ -368,6 +368,9 @@ stateDiagram-v2
   - It rests on a forge that keeps the head of a merged pull request where it was, whatever is pushed to the branch later.
     GitHub does: that was seen on public repositories on 2026-12-22, and its documentation does not say it.
   - A pull request from a fork does not count: its branch is in another repository.
+    One of a branch that I renamed here since does not count either: komrade asks by the name that is checked out.
+    So a refusal names the branch and the repository that it asked about.
+  - A clone has to have an `origin` that names its repository, or there is nothing to ask, and it says so.
 - **It refuses too when a worktree holds another git repository or worktree**, such as one below `.claude/worktrees`, at any depth and whether git ignores it or not.
   It names every one at once, by its path, with its own uncommitted and unpushed work, and each goes only when I agree to lose that path itself.
   Git says nothing of what it ignores, and names a repository that it does not ignore as one file, so its work would go unseen.

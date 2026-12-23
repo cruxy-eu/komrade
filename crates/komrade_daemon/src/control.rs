@@ -1252,7 +1252,7 @@ mod tests {
                 assert_eq!(served.alive(), ["Mine"]);
             } else {
                 let refused = answer.unwrap_err().to_string();
-                let why = "no pull request was merged at the commit that is checked out";
+                let why = "no pull request of the branch `by-hand` in `example.com/acme/widgets` was merged at the commit";
                 assert!(refused.contains(why), "{refused}");
                 assert_eq!(served.alive(), ["Mine", "by-hand"]);
             }
