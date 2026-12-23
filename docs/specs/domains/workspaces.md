@@ -113,6 +113,8 @@ What is in its directory stays.
 
 - **A factory with a workspace left stays**, and the refusal names each of them: I archive or remove them first.
   So does one whose workspaces are not known, and one in which a workspace is being made.
+- **A workspace that is started just as its factory goes is kept**, but not listed.
+  It comes back when I declare the factory again with the same directory.
 - **An archived workspace does not hold it back**, because it has nothing on a disk.
   Its record stays, and it is there again when I declare the factory again.
 - **A repository that I no longer name takes no workspace with it.**

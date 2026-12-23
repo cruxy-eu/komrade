@@ -333,7 +333,7 @@ pub enum RemoveFactoryError {
     UnknownFactory { name: FactoryName },
     /// Workspaces are left in it that are not archived.
     #[error(
-        "the factory `{factory}` still has workspaces: {}. Archive or remove each of them first",
+        "the factory `{factory}` still has workspaces, and no command archives or removes one yet: {}",
         listed(workspaces)
     )]
     HasWorkspaces {

@@ -287,6 +287,9 @@ Delivers:
 - The discovered worktrees in HQ's sidebar and in the picker, each with Adopt, which asks for its name.
   The worktrees outside every factory's directory, listed apart.
 - The CLI of [workspaces and sessions](cli.md#workspaces): `komrade workspace`, `komrade session`, `komrade start`, `komrade attach`.
+- The commands that archive and remove a workspace, and with them the final words of the refusal of `komrade factory rm`, which says until then that no command does either.
+- Owed: a factory can be removed when the record of one of its workspaces cannot be read.
+  Today one unreadable record fails the load of all the workspaces of its factory, so that factory cannot be removed until the record can be read and the daemon is started again.
 - `komrade_picker`, over the clients of the control plane, with everything the picker does today but merging a pull request, which [step 26](#26-merging-through-a-forge) brings back.
 - `pair`, `add`, `list` and `remove` of machines as operations of the feature `fleet`, and `komrade machine` over them.
   They call the pairing that is there, `komrade-net`, which stays as it is, one-way trust included, until [step F1](#f1-one-trust-list).

@@ -108,6 +108,9 @@ impl<C: Send + Sync + 'static> Publisher<C> {
 }
 
 /// Closes a publisher when it is dropped, or when a panic drops it.
+///
+/// A release build aborts at a panic (`panic = "abort"`), which ends the whole daemon and every stream with it: there it
+/// closes only for a task that ends without one.
 pub struct Closing {
     on: ClosesOn,
     close: Box<dyn Fn() + Send + Sync>,

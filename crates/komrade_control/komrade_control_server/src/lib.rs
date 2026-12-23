@@ -37,7 +37,8 @@
 //! - **The server ends a stream with a close frame**: `1001 Going Away` when it stops, and `1011 Internal Error`
 //!   when the feature cannot give a snapshot or does not run any more.
 //! - **A feature that does not run any more closes its publishers**, with the [`Closing`] that its task holds:
-//!   no follower is left with a state that nobody keeps current.
+//!   no follower is left with a state that nobody keeps current. In a release build a panic ends the whole daemon
+//!   (`panic = "abort"`), so only a task that ends without one closes them there.
 //!
 //! # Errors
 //!
